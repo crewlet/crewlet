@@ -260,6 +260,12 @@ type AgentTurnStarted struct {
 	RoleName    string `json:"role"`
 	// TurnID names this run — see ADR-0017.
 	TurnID string `json:"turn_id"`
+	// SeatEpoch is the seat lease's fencing epoch (internal/coord's Lease) the
+	// publishing node held the seat under for this segment, zero where the
+	// node holds no lease (a node with no seat host). It rises with every
+	// tenure, so a step stamped below the newest the seat published came
+	// from a holder the seat has since left: internal/api/livestate drops it.
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey].
 	WorkKey string `json:"work_key,omitempty"`
@@ -343,6 +349,9 @@ type AgentTurnCompleted struct {
 
 	// The turn engine's own summary of the loop.
 	TurnID string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey        string `json:"work_key,omitempty"`
@@ -761,6 +770,9 @@ type AgentPhaseStarted struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
 	TurnID   string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey   string `json:"work_key,omitempty"`
@@ -807,6 +819,9 @@ type AgentPhaseCompleted struct {
 	// dashboard's merge, the store's fold — so it has to be unique per
 	// execution, which is exactly what the work key is not. See ADR-0017.
 	TurnID string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — the set
 	// of trigger events the dispatch derived it from, stable across a
 	// re-run and across nodes, and empty for a trigger with none.
@@ -1150,6 +1165,9 @@ type AgentTurnProgress struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
 	TurnID   string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey   string `json:"work_key,omitempty"`

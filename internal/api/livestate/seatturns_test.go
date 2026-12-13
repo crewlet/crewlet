@@ -109,26 +109,29 @@ func TestTwoConcurrentTurnsOfOneSeatAreBothHeldAndNeitherDropsTheOthers(t *testi
 	}
 }
 
-// A NEWER SPAWN TAKES EACH RUNNING TURN AND LEAVES EACH PARKED ONE, judged per
-// turn: a turn whose newest event is newer than the spawn ran under it and
-// stays.
+// A SPAWN TAKES EACH TURN THE OLD INSTANCE RAN AND LEAVES EACH PARKED ONE,
+// judged per turn by the seat lease epoch its steps name: a turn already
+// running under the spawn's tenure is the new instance's own and stays, and
+// one from an earlier tenure goes, on the same node too (A, B, then A again).
 //
-// Mutation: judge every turn against one seat-wide stamp, or drop parked turns
-// with the running ones, and this fails.
+// Mutation: key the spawn by node, take every running turn at a spawn, or drop
+// parked turns with the running ones, and this fails.
 func TestASpawnIsJudgedAgainstEachTurnOnItsOwn(t *testing.T) {
 	t.Parallel()
 	s := livestate.New()
-	s.Apply(env("agent_turn_started", turnPayload("tn-old", nil), at("2026-06-14T12:00:00Z"), id("o")))
-	s.Apply(env("agent_turn_started", turnPayload("tn-parked", nil), at("2026-06-14T12:00:01Z"), id("p0")))
-	s.Apply(env("agent_turn_completed", turnPayload("tn-parked", map[string]any{"suspended": true}),
+	on := func(epoch int) map[string]any { return map[string]any{"node": "core-1", "seat_epoch": epoch} }
+	s.Apply(env("agent_turn_started", turnPayload("tn-old", on(5)), at("2026-06-14T12:00:00Z"), id("o")))
+	s.Apply(env("agent_turn_started", turnPayload("tn-parked", on(5)), at("2026-06-14T12:00:01Z"), id("p0")))
+	s.Apply(env("agent_turn_completed", turnPayload("tn-parked", with(on(5), map[string]any{"suspended": true})),
 		at("2026-06-14T12:00:02Z"), id("p1")))
-	s.Apply(env("agent_turn_started", turnPayload("tn-new", nil), at("2026-06-14T12:00:20Z"), id("n")))
-	s.Apply(env("agent_spawned", map[string]any{"agent_id": "Lead"}, at("2026-06-14T12:00:10Z"), id("sp")))
+	s.Apply(env("agent_turn_started", turnPayload("tn-new", on(7)), at("2026-06-14T11:00:20Z"), id("n")))
+	s.Apply(env("agent_spawned", map[string]any{"agent_id": "Lead", "node": "core-1", "seat_epoch": 7},
+		at("2026-06-14T11:00:21Z"), id("sp")))
 
 	got := turnIDs(overlayOf(t, s, "Lead"))
-	if len(got) != 2 || got[0] != "tn-parked" || got[1] != "tn-new" {
+	if len(got) != 2 || got[0] != "tn-new" || got[1] != "tn-parked" {
 		t.Errorf("turns = %v, want tn-parked (a park outlives a spawn) and tn-new "+
-			"(newer than the spawn), and not tn-old", got)
+			"(running under the spawn's tenure), and not tn-old", got)
 	}
 }
 

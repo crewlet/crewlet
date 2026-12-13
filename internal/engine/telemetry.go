@@ -81,6 +81,11 @@ type turnTelemetry struct {
 	transport string
 	startedAt time.Time
 	trace     events.TraceContext
+	// seatEpoch is the seat lease's epoch this segment runs under, read once
+	// as it begins and stamped on every step it publishes, so the live
+	// projection can tell a superseded holder's late step from the seat's
+	// current one ([Engine.seatEpochOf]).
+	seatEpoch int64
 
 	// park is the park this segment resumed from or closes, as busy time
 	// counts it (sandbox.PendingRun.CountedPark); nil on a first segment.
@@ -288,6 +293,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 		// so "woken by chat" has one answer.
 		transport: chatMetadataOf(req.Events)[notify.TransportField],
 		startedAt: time.Now().UTC(),
+		seatEpoch: e.seatEpochOf(req.Handle),
 	}
 	// THE TURN'S DEADLINE, fixed here, as the turn begins: every segment and
 	// every run of the turn is held to this one instant, on the fleet's time
@@ -358,6 +364,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 ) runner.Turn {
 	return runner.Turn{
 		RunID: t.runID, WorkKey: t.workKey,
+		SeatEpoch:       t.seatEpoch,
 		AgentID:         t.agentID,
 		Trigger:         t.trigger,
 		ConversationKey: t.convKey, Trace: t.trace,
@@ -472,6 +479,7 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 		// telemetry, so the run's two records cannot disagree on its start.
 		StartedAt: t.startedAt,
 		Resumed:   resumed,
+		SeatEpoch: t.seatEpoch,
 	}, t.trace)
 	ev.DelegationDepth = depth
 	// A copy, never the caller's backing array: the request that holds it
@@ -526,6 +534,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		CallsElided:    calls.Elided,
 		ElidedCalls:    calls.ByTool,
 		TurnID:         t.runID,
+		SeatEpoch:      t.seatEpoch,
 		WorkKey:        t.workKey,
 		ExecuteModel:   spend.ExecuteModel,
 		ReviewModel:    spend.ReviewModel,
@@ -911,6 +920,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		convKey:   in.Run.ConversationKey,
 		partKey:   in.Run.PartitionKey,
 		startedAt: time.Now().UTC(),
+		seatEpoch: e.seatEpochOf(in.Run.AgentHandle),
 		role:      in.Run.Role,
 		agentID:   in.Run.AgentID,
 		// WHO ASKED, off the row rather than off whatever resumed it: an

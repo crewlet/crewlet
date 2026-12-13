@@ -32,10 +32,10 @@ func TestServingNowIsTheWorkInFlightAlone(t *testing.T) {
 	}})
 	state := livestate.New()
 	state.ReconcileExecutors([]livestate.ExecutorRecord{
-		{LaunchID: "run-1", WrittenAt: pinned, Entry: livestate.ExecutorEntry{TurnID: "t-1", AgentHandle: "writer",
+		{LaunchID: "run-1", Entry: livestate.ExecutorEntry{TurnID: "t-1", AgentHandle: "writer",
 			AgentID: "a-writer", ProviderKey: "a", Status: livestate.ExecutorRunning,
 			StartedAt: since.Format(time.RFC3339Nano)}},
-		{LaunchID: "run-2", WrittenAt: pinned, Entry: livestate.ExecutorEntry{TurnID: "t-2", AgentHandle: "night",
+		{LaunchID: "run-2", Entry: livestate.ExecutorEntry{TurnID: "t-2", AgentHandle: "night",
 			AgentID: "a-night", ProviderKey: "b", Status: livestate.ExecutorAwaiting,
 			StartedAt: since.Format(time.RFC3339Nano)}},
 	}, pinned)

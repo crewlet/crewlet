@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,6 +104,52 @@ func TestANodeDoesNotHearItsOwnMove(t *testing.T) {
 	}
 }
 
+// A GAP IN THE FLEET'S ANNOUNCEMENTS TELLS THIS NODE'S LISTENERS, as a peer's
+// move heard does. The subscription is how a node learns of a peer's move, and
+// no poll stands behind it: a peer's announcement lost in a gap left a listener
+// here on a stale catalogue until the next move anywhere.
+//
+// Mutation: join without the gap callback, or answer it with nothing, and the
+// listener is never told.
+func TestAGapInTheFleetsAnnouncementsTellsThisNodesListeners(t *testing.T) {
+	t.Parallel()
+	gaps := &gapAnnouncements{}
+	a := fleetNodeVia(t, queuememory.NewBroker(), "node-a", func(stream announcements) announcements {
+		gaps.announcements = stream
+		return gaps
+	})
+	_, changed := listenAcross(t, a.url, a.url)
+	gap := gaps.gap()
+	if gap == nil {
+		t.Fatal("the node joined the fleet's announcements asking to be told of no gap")
+	}
+	gap(t.Context())
+	toldOnce(t, changed, "a gap in the fleet's announcements")
+}
+
+// gapAnnouncements is a fleet's announcements that keep the gap callback a
+// subscription asked for, which the memory broker never calls.
+type gapAnnouncements struct {
+	announcements
+	mu       sync.Mutex
+	captured func(context.Context)
+}
+
+func (g *gapAnnouncements) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+	opts ...queue.StreamOption) (queue.Unsubscribe, error) {
+	g.mu.Lock()
+	g.captured = queue.ResolveStream(opts...).Gap
+	g.mu.Unlock()
+	return g.announcements.SubscribeStream(ctx, pattern, h, opts...)
+}
+
+// gap is the callback the subscription asked for; nil for none.
+func (g *gapAnnouncements) gap() func(context.Context) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.captured
+}
+
 // fleetMember is one ingress node of a test fleet: an operator surface over
 // halves the case moves, joined to the fleet's broker under its own id, and
 // served over HTTP as the app serves it.
@@ -141,6 +188,13 @@ func listenerSeatControls(opts operator.Options) operator.Options {
 // fleetNode starts one ingress node named id on broker.
 func fleetNode(t *testing.T, broker *queuememory.Broker, id string) fleetMember {
 	t.Helper()
+	return fleetNodeVia(t, broker, id, func(stream announcements) announcements { return stream })
+}
+
+// fleetNodeVia is [fleetNode] joining the fleet through via(its queue).
+func fleetNodeVia(t *testing.T, broker *queuememory.Broker, id string,
+	via func(announcements) announcements) fleetMember {
+	t.Helper()
 	halves := &atomic.Pointer[operator.Halves]{}
 	halves.Store(&operator.Halves{
 		// A READER THAT IS NEVER CALLED: listing a catalogue calls no tool.
@@ -160,7 +214,7 @@ func fleetNode(t *testing.T, broker *queuememory.Broker, id string) fleetMember 
 	if err := client.Start(t.Context()); err != nil {
 		t.Fatalf("start %s's queue: %v", id, err)
 	}
-	listens := NewOperatorListens(server, listeners, client, id)
+	listens := NewOperatorListens(server, listeners, via(client), id)
 	listens.Join(t.Context())
 	if listens.fleet.detach == nil {
 		t.Fatalf("%s did not join the fleet's announcements", id)

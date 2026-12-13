@@ -323,15 +323,20 @@ func TestAPollIntervalNoDutyAdmitsIsRefusedAtBootWithoutASandbox(t *testing.T) {
 
 // EVERY SEAT A NODE TAKES IS ANNOUNCED, on a node that runs no sandbox as on
 // one that does: an unannounced seat stays on whatever state its last owner
-// left (`terminated`, `offline`) until it happens to do some work.
+// left (`terminated`, `offline`) until it happens to do some work. The
+// announcement names the lease epoch the seat is held under, which the live
+// projection keys a superseded holder's late steps by: without it a spawn
+// takes the seat's running turns off it.
+//
+// Mutation: publish the spawn with no epoch, and this fails.
 func TestASeatIsAnnouncedOnANodeThatRunsNoSandbox(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNode(t, parseCompany(t, companyWithoutSandboxDoc))
-	spawned := make(chan string, 8)
+	spawned := make(chan *events.Event, 8)
 	if err := e.backends.Queue.Subscribe(t.Context(),
 		topics.Event(types.AgentSpawned{}.EventType()), "spawn-probe",
 		func(_ context.Context, ev *events.Event) queue.Result {
-			spawned <- ev.Source
+			spawned <- ev
 			return queue.Ack()
 		}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
@@ -344,9 +349,14 @@ func TestASeatIsAnnouncedOnANodeThatRunsNoSandbox(t *testing.T) {
 		t.Fatal("the premise: this node runs no sandbox")
 	}
 	select {
-	case role := <-spawned:
-		if role != "SWE" {
-			t.Errorf("the announcement names role %q, want the seat's SWE", role)
+	case ev := <-spawned:
+		if ev.Source != "SWE" {
+			t.Errorf("the announcement names role %q, want the seat's SWE", ev.Source)
+		}
+		epoch, held := e.node.Host().EpochFor("swe")
+		p, ok := events.DataAs[*types.AgentSpawned](ev)
+		if !ok || p == nil || !held || epoch == 0 || p.SeatEpoch != epoch {
+			t.Errorf("the announcement's seat epoch = %+v, want the lease's %d (held %v)", p, epoch, held)
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the seat was taken and never announced")

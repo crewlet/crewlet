@@ -91,7 +91,7 @@ func (q *Queue) Broadcast(_ context.Context, subject string, payload []byte) err
 	var targets []*listenSub
 	for _, l := range q.broker.listeners {
 		// topics.Match, never a private copy, for the reason
-		// dispatchStreams gives.
+		// feedStreamsLocked gives.
 		if topics.Match(l.pattern, subject) {
 			targets = append(targets, l)
 		}

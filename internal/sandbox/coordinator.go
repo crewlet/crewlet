@@ -4451,8 +4451,8 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 		ev = events.New(types.ExecutorFailed{
 			Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
-			Harness: run.Harness,
-			Reason:  ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
+			Harness: run.Harness, LaunchID: run.LaunchID,
+			Reason: ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
 		}, trace)
 	}
 	ev.ID, ev.Timestamp = endingEventID(run), ending.At.UTC()

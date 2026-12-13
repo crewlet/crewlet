@@ -62,6 +62,11 @@ type Turn struct {
 	// every attempt at one trigger.
 	WorkKey string
 
+	// SeatEpoch is the seat lease's epoch this segment runs under, stamped
+	// on every phase and progress record ([types.AgentTurnStarted.SeatEpoch]);
+	// zero where the node holds no lease.
+	SeatEpoch int64
+
 	// AgentID is the seat's derived agent id, so a consumer can resolve the
 	// seat without the org.
 	AgentID string
@@ -461,6 +466,7 @@ func (e emitter) started(ctx context.Context, ph phase.Phase, iteration int,
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
 		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
 		WorkKey:   e.turn.WorkKey,
 		Iteration: iteration,
 		Phase:     types.Phase(ph),
@@ -491,6 +497,7 @@ func (e emitter) prompted(ctx context.Context, ph phase.Phase, iteration int,
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
 		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
 		WorkKey:   e.turn.WorkKey,
 		Phase:     types.Phase(ph),
 		Iteration: iteration,
@@ -771,6 +778,7 @@ func (e emitter) progress(ctx context.Context, ph phase.Phase, iteration int, wo
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
 		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
 		WorkKey:   e.turn.WorkKey,
 		Phase:     types.Phase(ph),
 		Iteration: iteration,
@@ -899,11 +907,12 @@ func (e emitter) judged(ctx context.Context, host phase.Phase, iteration, hostRo
 		verdict = "extend"
 	}
 	e.publish(ctx, events.New(types.AgentPhaseCompleted{
-		Agent:    e.turn.AgentID,
-		RoleName: e.role,
-		TurnID:   e.turn.RunID,
-		WorkKey:  e.turn.WorkKey,
-		Phase:    types.PhaseJudge,
+		Agent:     e.turn.AgentID,
+		RoleName:  e.role,
+		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
+		WorkKey:   e.turn.WorkKey,
+		Phase:     types.PhaseJudge,
 		// NESTED under the phase that asked, as the dashboard's grouping
 		// expects of every non-turn phase.
 		HostPhase:     types.Phase(host),
@@ -962,11 +971,12 @@ func (e emitter) subagentCompleted(ctx context.Context, res subagent.Result) {
 	system, user := recordedPrompt(res.SystemPrompt), recordedPrompt(res.UserPrompt)
 	available, availableElided := keptNames(res.ToolsAvailable)
 	ev := types.AgentPhaseCompleted{
-		Agent:    e.turn.AgentID,
-		RoleName: e.role,
-		TurnID:   e.turn.RunID,
-		WorkKey:  e.turn.WorkKey,
-		Phase:    types.PhaseSubagent,
+		Agent:     e.turn.AgentID,
+		RoleName:  e.role,
+		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
+		WorkKey:   e.turn.WorkKey,
+		Phase:     types.PhaseSubagent,
 		// THE ROUND THIS RAN IN: identity is (turn, phase, iteration) plus a
 		// task id unique only WITHIN one delegate call (`plan` refuses a
 		// repeat there), so without it a task id reused in a later round
@@ -1065,6 +1075,7 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		Agent:            e.turn.AgentID,
 		RoleName:         e.role,
 		TurnID:           e.turn.RunID,
+		SeatEpoch:        e.turn.SeatEpoch,
 		WorkKey:          e.turn.WorkKey,
 		Iteration:        rec.Iteration,
 		Phase:            types.Phase(rec.Phase),

@@ -8,7 +8,6 @@ package livestate
 import (
 	"encoding/json"
 	"slices"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -651,19 +650,15 @@ var ExecutorStatuses = []ExecutorStatus{
 func (s ExecutorStatus) Valid() bool { return slices.Contains(ExecutorStatuses, s) }
 
 // ExecutorRecord is one run as the DURABLE record states it, for
-// [LiveState.ReconcileExecutors]: the entry it becomes, plus the two facts the
+// [LiveState.ReconcileExecutors]: the entry it becomes, plus the fact the
 // reconcile needs to tell a run that has ended since from one that has not.
 type ExecutorRecord struct {
 	Entry ExecutorEntry
 
-	// LaunchID is the job the record describes. A completion names the job
-	// it finished, so a record still describing that job after its
-	// completion landed is a record that has not caught up.
+	// LaunchID is the job the record describes. Every ending names the job
+	// it ended, so a record still describing that job after its ending
+	// landed is a record that has not caught up.
 	LaunchID string
-
-	// WrittenAt is the record's last write. A failure names no job, so a
-	// record not written since a failure landed is the failed run's.
-	WrittenAt time.Time
 }
 
 // OrgBudget is the org-wide half of the live meter, plus the identity and

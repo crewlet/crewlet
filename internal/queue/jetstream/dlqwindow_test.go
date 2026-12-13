@@ -15,18 +15,19 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 )
 
-// AN EXTERNAL SERVER THAT CAPS THE DUPLICATE WINDOW BELOW THE DEAD LETTERS'
-// FAILS THE OPEN, NAMING WHAT TO CHANGE.
+// AN EXTERNAL SERVER THAT CAPS THE DUPLICATE WINDOW BELOW THE ENGINE'S FAILS
+// THE OPEN, NAMING WHAT TO CHANGE.
 //
-// CREWLET_DLQ declares queue.DeadLetterWindow, which makes a second keep of
-// one identity nothing; a server whose limits cap the window below it
+// CREWLET_EVENTS, provisioned first, and CREWLET_DLQ declare
+// queue.DeadLetterWindow, which makes a second publish or keep of one identity
+// nothing; a server whose limits cap the window below it
 // (`jetstream { limits { duplicate_window } }`) refuses the stream. The
 // broker's words name neither the engine's window nor that setting, so the
 // refusal says both, with the broker's error still wrapped.
 //
 // Mutation: return the refusal without the window and the setting
 // (windowCause answering nothing), and the error names neither.
-func TestAnExternalServerCappingTheDeadLettersWindowFailsTheOpenNamingTheSetting(t *testing.T) {
+func TestAnExternalServerCappingTheEnginesWindowFailsTheOpenNamingTheSetting(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes, func(o *server.Options) {
 		o.JetStreamLimits.Duplicates = 10 * time.Minute
@@ -36,10 +37,10 @@ func TestAnExternalServerCappingTheDeadLettersWindowFailsTheOpenNamingTheSetting
 		if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
 			t.Errorf("Stop: %v", err)
 		}
-		t.Fatal("a server capping the duplicate window at 10m0s opened a queue, want the dead letters refused")
+		t.Fatal("a server capping the duplicate window at 10m0s opened a queue, want the events refused")
 	}
 	t.Logf("the refusal: %v", err)
-	for _, want := range []string{streamDeadLetter, queue.DeadLetterWindow.String(),
+	for _, want := range []string{streamEvents, queue.EventRepeatWindow.String(),
 		"jetstream { limits { duplicate_window } }", "stream.url"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not name %q: %v", want, err)
@@ -64,7 +65,7 @@ func TestTheWindowsLikelyCauseIsNamedOnlyWhereItCanBeTheCause(t *testing.T) {
 	overlap := &jetstream.APIError{Code: 400, ErrorCode: 10065, Description: "subjects overlap"}
 	external := Config{URL: "nats://nats.example.com:4222"}
 	windowed := streamSpec{name: streamDeadLetter, duplicates: queue.DeadLetterWindow}
-	unwindowed := streamSpec{name: streamEvents}
+	unwindowed := streamSpec{name: streamConfig}
 	for name, tc := range map[string]struct {
 		cfg   Config
 		spec  streamSpec
