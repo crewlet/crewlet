@@ -76,56 +76,75 @@ func TestTheEventMintCountsTheInstantsItStampsOnItsOwnClock(t *testing.T) {
 // EVERY EVENT INSTANT A NODE MAKES COMES FROM ITS ONE MINT: the queue New
 // opens stamps a publish that names no instant from it, a held park notice
 // seals on it, and so does a coalesced record whose calls or reads name none.
-// With no measure yet, each such instant is one the mint counts, which an
-// instant off the wall clock is not.
+// A measured offset of a century tells the mint's instant from the wall
+// clock's by its year alone, with no reading of the machine's clock to
+// compare it to.
 //
 // Mutation: open the backends without the mint, or build the park notices or
-// either ledger without it, and that instant goes uncounted.
+// either ledger without it, and that instant is this century's.
 func TestEveryEventInstantANodeMakesComesFromItsMint(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	rec, err := metrics.New()
-	if err != nil {
-		t.Fatalf("metrics.New: %v", err)
-	}
-	e, err := New(t.Context(), Options{Bootstrap: &b, Metrics: rec})
+	e, err := New(t.Context(), Options{Bootstrap: &b})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { e.Stop(context.Background()) })
+	const century, minted = 100 * 365 * 24 * time.Hour, 1950
+	e.fleetTime.reading.Store(&clockReading{fleet: &fleetMeasure{offset: century, within: time.Second}})
 
-	// Each step stamps one instant naming none; anything else the node mints
-	// meanwhile only adds, so a step's own count is at least one.
-	steps := []struct {
-		name string
-		run  func()
-	}{
-		{"a publish naming no instant", func() {
-			ev := events.New(types.SeatProviderReleased{AgentHandle: "pm", Reason: "its models answered"},
-				events.TraceContext{})
-			if err := e.backends.Queue.Publish(t.Context(), "crewlet.events."+ev.Type, ev); err != nil {
-				t.Fatalf("Publish: %v", err)
+	// Only the case's own kinds, so a publish of the node's never fills the
+	// channel and holds its listener.
+	watched := map[string]bool{types.SeatProviderReleased{}.EventType(): true,
+		types.CodeFetched{}.EventType(): true, types.AuxiliarySpend{}.EventType(): true}
+	stamped := make(chan *events.Event, 8)
+	e.backends.Queue.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		if ev != nil && watched[ev.Type] {
+			select {
+			case stamped <- ev:
+			default:
 			}
-		}},
-		{"a held park notice", func() { e.parkNotices.seal(releasedNotice("pm", "its models answered")) }},
-		{"a code read naming none", func() {
-			e.codeReads.Add(readaudit.Read{Fetched: types.CodeFetched{RepoID: "r-1", RepoName: "nimbus",
-				PrincipalKind: types.CodeReaderAgent, Principal: "pm", Kind: "clone"}, Day: "2026-12-13"})
-			e.codeReads.Flush(t.Context())
-		}},
-		{"an auxiliary call naming no end", func() {
-			e.auxSpend.Add(auxspend.Call{Seat: auxspend.Seat{Role: "pm"}, Day: "2026-12-13", Model: "m",
-				Spent: auxspend.Spent{Calls: 1, Input: 1}})
-			e.auxSpend.Flush(t.Context())
-		}},
+		}
+	})
+	instantOf := func(kind string) time.Time {
+		t.Helper()
+		for {
+			select {
+			case ev := <-stamped:
+				if ev.Type == kind {
+					return ev.Timestamp
+				}
+			case <-t.Context().Done():
+				t.Fatalf("no %s was published", kind)
+			}
+		}
 	}
-	for _, step := range steps {
-		was := unmeasuredInstants(rec)
-		step.run()
-		if got := unmeasuredInstants(rec); got == was {
-			t.Errorf("%s was stamped off another clock than the node's mint: it counted nothing", step.name)
+
+	ev := events.New(types.SeatProviderReleased{AgentHandle: "pm", Reason: "its models answered"},
+		events.TraceContext{})
+	if err := e.backends.Queue.Publish(t.Context(), "crewlet.events."+ev.Type, ev); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	queued := instantOf(ev.Type)
+	held := e.parkNotices.seal(releasedNotice("pm", "its models answered")).Timestamp
+	e.codeReads.Add(readaudit.Read{Fetched: types.CodeFetched{RepoID: "r-1", RepoName: "nimbus",
+		PrincipalKind: types.CodeReaderAgent, Principal: "pm", Kind: "clone"}, Day: "2026-12-13"})
+	e.codeReads.Flush(t.Context())
+	read := instantOf(types.CodeFetched{}.EventType())
+	e.auxSpend.Add(auxspend.Call{Seat: auxspend.Seat{Role: "pm"}, Day: "2026-12-13", Model: "m",
+		Spent: auxspend.Spent{Calls: 1, Input: 1}})
+	e.auxSpend.Flush(t.Context())
+	spent := instantOf(types.AuxiliarySpend{}.EventType())
+
+	for name, at := range map[string]time.Time{
+		"a publish naming no instant": queued, "a held park notice": held,
+		"a code read naming none": read, "an auxiliary call naming no end": spent,
+	} {
+		if at.Year() >= minted {
+			t.Errorf("%s was stamped %v, want the mint's, a century behind the wall clock (before %d)",
+				name, at, minted)
 		}
 	}
 }
