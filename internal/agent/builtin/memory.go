@@ -213,8 +213,7 @@ func (t *queryEpisodes) Description() string {
 		"recon on a thin trigger, when the block at the top of your prompt " +
 		"said it found nothing. Pass `conversation` to narrow to one thread, " +
 		"issue or pull request instead. With neither, you get your most " +
-		"recent turns. A long ask or account is shown by its two ends; pass " +
-		"that turn's `id` to read it whole."
+		"recent turns. A long turn shows its two ends; its `id` reads it whole."
 }
 
 func (t *queryEpisodes) Parameters() map[string]any {
@@ -228,9 +227,8 @@ func (t *queryEpisodes) Parameters() map[string]any {
 			},
 			"id": map[string]any{
 				"type": "string",
-				"description": "Optional: one turn's id, as a shortened turn " +
-					"names it, to read that turn whole. Takes precedence over " +
-					"the other arguments",
+				"description": "Optional: a shortened turn's id, to read it " +
+					"whole; overrides the other arguments",
 			},
 			"conversation": map[string]any{
 				"type": "string",
