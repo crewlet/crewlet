@@ -22,8 +22,7 @@
   - `internal/api/workapi.TestTheWorkSurfaceAnswersAPersonInAPersonsWords`
   - `internal/agent/builtin.TestEveryAnswerAPersonCanBeGivenIsWordedForAPerson`
   - `internal/api.TestARefusedAssistedWriteTellsTheModelAndNeverTheAnswer`
-  - `internal/caveat.TestEveryRemedyNamesAKnownSetting`
-  - `internal/caveat.TestARefusalCrossesToAPeerWithItsRemedy`
+  - `internal/caveat.TestARefusalCrossesToAPeerWithItsWords`
   - `internal/caveat.TestTheDashboardKnowsEverySettingARemedyNames`
   - `internal/caveat.TestTheDashboardReadsARemedyAsTheEngineWritesIt`
   - `internal/assistant.TestASpentBudgetNamesTheCeilingToRaise`
@@ -98,12 +97,9 @@ take) answer their code and `tool`, and log what a developer needs.
 The words say what happened; a person who can raise the limit then still has to
 find it. So such a refusal carries a **remedy** beside its words: a value naming
 the setting (`caveat.Setting`: the company's `token_budget`, a seat's, or
-`assistant.token_budget`) and, for a seat's, the seat. It rides the
-`caveat.Refusal` it belongs to (constructed by the catalog's
-`TokenBudgetSpent`, and carried across the estate router with the words), and
-`operator.Fail` answers it as `remedy` beside `detail`. The Dashboard
-Assistant's own refusals answer it too, with no `caveat.Refusal` of their own:
-the turn route's `429 budget_exhausted` and a turn's `budget_exhausted` error
+`assistant.token_budget`) and, for a seat's, the seat. The Dashboard
+Assistant's refusals carry it, with no `caveat.Refusal` of their own: the turn
+route's `429 budget_exhausted` and a turn's `budget_exhausted` error
 frame name the ceiling the meter refused by, through one mapping from the
 meter's scope (`org` or `person`) to the setting. The remedy is a value, not a
 sentence and not an address: the dashboard's link table (`lib/remedy.ts`)

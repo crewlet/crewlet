@@ -5504,7 +5504,7 @@ code. Its class decides its status:
 | `invalid` | `422` |
 | `not_found` | `404` |
 | `forbidden` | `403` |
-| `stale_version`, `conflict`, `not_ready`, `exists`, `already_answered`, `reassignment_budget`, `inbox_full`, `quota_exceeded`, `notes_full`, `notes_spent`, `not_running`, `budget_exhausted`, `company_held` | `409` |
+| `stale_version`, `conflict`, `not_ready`, `exists`, `already_answered`, `reassignment_budget`, `inbox_full`, `quota_exceeded`, `notes_full`, `notes_spent`, `not_running`, `company_held` | `409` |
 | `store_full` | `507` — the object store has no room for what the tool would store: nothing was stored or recorded, and **no** `Retry-After`, since the same call is refused the same until an operator makes room |
 | `unavailable` | `503` |
 | `internal_error` | `500` — a fault of the node's own store or code: a fixed sentence, the error itself only in the node's log, and **no** `Retry-After`, since no wait clears it. It is also the answer for a failure that carried no class |
@@ -5552,8 +5552,8 @@ assistant and this route. A refusal is classed by **what it is about** and
   `quota_exceeded` (the company's plan), `inbox_full` (a person's marks),
   `reassignment_budget` (an item's hand-offs, which must not invite another
   attempt), `notes_full` (the notes a running turn holds unread),
-  `notes_spent` (the notes a turn takes, which must not invite one either)
-  and `budget_exhausted` (a token window).
+  and `notes_spent` (the notes a turn takes, which must not invite one
+  either).
 - **An earlier attempt of the same operation still running** is
   `still_running` (`409`, with a `Retry-After`) on this route and `unavailable`
   for a tool. It is not a refusal, since the earlier attempt's answer decides
