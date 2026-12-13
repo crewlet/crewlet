@@ -11,8 +11,8 @@ import (
 
 // A HOLD LAPSES AT ITS SPAN FROM THE DISMISSAL'S STAMP ON THE LOG'S CLOCK,
 // whatever the writers' own clocks read: every node stores the same lapse, and
-// an opening is held a second before it and admitted at it, on writers three
-// hours ahead and behind.
+// an opening is held a second before it and admitted past its microsecond, on
+// writers three hours ahead and behind.
 //
 // Mutations: store the record's broker instant with no span, or the span
 // before it, and the stored lapse is not the stamp plus the span; judge the
@@ -45,7 +45,7 @@ func TestAHoldLapsesAtItsSpanFromTheLogsStampWhateverTheWritersClockReads(t *tes
 			t.Errorf("an opening a second before the hold lapses on the log's clock: %v, want ErrHeld", err)
 		}
 	}
-	b.logClock.set(lapse)
+	b.logClock.set(lapse.Add(time.Microsecond))
 	b.open(again)
 }
 
@@ -103,7 +103,7 @@ func TestTheExpiryKeepsAHeldKeyUntilItsHoldLapsesOnTheLogsClock(t *testing.T) {
 	for _, c := range []struct {
 		after time.Duration
 		want  int
-	}{{hold - 24*time.Hour, 1}, {hold, 0}} {
+	}{{hold - 24*time.Hour, 1}, {hold + time.Microsecond, 0}} {
 		at := t0.Add(c.after)
 		day, expiry := advisordomain.ExpiryFor(at)
 		e.apply(recordBy(t, advisordomain.RetentionSubject(day), advisordomain.OpExpire, "expire-"+day.Format("0102"),
@@ -113,6 +113,54 @@ func TestTheExpiryKeepsAHeldKeyUntilItsHoldLapsesOnTheLogsClock(t *testing.T) {
 		}
 		if got := e.count(keys); got != c.want {
 			t.Errorf("the expiry %v after the dismissal kept %d held keys, want %d", c.after, got, c.want)
+		}
+	}
+}
+
+// A HOLD STANDS THROUGH ITS STORED LAPSE'S WHOLE MICROSECOND (ADR-0210): the
+// lapse is counted from the dismissal's raw broker instant, which may lie up
+// to a microsecond after the stored one, so an opening on the log's clock at
+// the stored lapse or anywhere in its microsecond is held, and one at the next
+// is admitted. Mutation: lapse the hold at the stored value (`<=`) and the
+// opening at it is admitted early.
+func TestAHoldStandsThroughItsStoredLapsesMicrosecond(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	first := opening(idleKey, advisordomain.SeverityCosts, writerClock)
+	n.open(first)
+	n.move(personCall("ada"), idleKey, dismissal(first.Episode, advisordomain.SeverityCosts, time.Hour))
+	lapse := n.key(idleKey).HoldUntil
+	again := opening(idleKey, advisordomain.SeverityCosts, writerClock.Add(time.Minute))
+	for _, inside := range []time.Duration{0, time.Microsecond - time.Nanosecond} {
+		n.logClock.set(lapse.Add(inside))
+		if _, err := n.writer.Open(t.Context(), engineCall(), again, advisordomain.NoIfMatch); !errors.Is(err, advisordomain.ErrHeld) {
+			t.Errorf("an opening %s past the stored lapse, inside its microsecond: %v, want ErrHeld", inside, err)
+		}
+	}
+	n.logClock.set(lapse.Add(time.Microsecond))
+	n.open(again)
+}
+
+// THE EXPIRY KEEPS A HELD KEY THROUGH ITS STORED LAPSE'S WHOLE MICROSECOND
+// (ADR-0210), on the expiry record's own broker instant at the nanosecond: at
+// the stored lapse or inside its microsecond the key stays, and at the next it
+// goes. Mutation: delete at the stored value (`<=`) and the key goes early.
+func TestTheExpiryKeepsAHeldKeyThroughItsStoredLapsesMicrosecond(t *testing.T) {
+	t.Parallel()
+	hold := 100 * 24 * time.Hour
+	for _, c := range []struct {
+		past time.Duration
+		want int
+	}{{0, 1}, {time.Microsecond - time.Nanosecond, 1}, {time.Microsecond, 0}} {
+		e := newEstate(t)
+		o := opening(idleKey, advisordomain.SeverityCosts, t0)
+		e.apply(record(t, idleKey, advisordomain.OpOpen, "open", o), t0)
+		e.apply(record(t, idleKey, advisordomain.OpMove, "dismiss", dismissal(o.Episode, advisordomain.SeverityCosts, hold)), t0)
+		at := t0.Add(hold + c.past)
+		day, expiry := advisordomain.ExpiryFor(at)
+		e.apply(recordBy(t, advisordomain.RetentionSubject(day), advisordomain.OpExpire, "expire", expiry, engine), at)
+		if got := e.count(`SELECT COUNT(*) FROM advisor_keys`); got != c.want {
+			t.Errorf("the expiry %s past the stored lapse kept %d held keys, want %d", c.past, got, c.want)
 		}
 	}
 }

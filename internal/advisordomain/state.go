@@ -64,12 +64,14 @@ func loadKey(ctx context.Context, tx *sql.Tx, keyID string) (keyState, error) {
 
 // holds reports whether the key's hold keeps an episode of severity quiet at
 // logNow, the advisor log's clock: a hold not yet lapsed on it, with no graver
-// severity. A zero logNow (not read) lapses no hold.
+// severity. A zero logNow (not read) lapses no hold. Lapsed only strictly past
+// the stored lapse's microsecond, since the raw broker instant it was counted
+// from may lie up to a microsecond after the stored one (ADR-0210).
 func (k keyState) holds(severity Severity, logNow time.Time) bool {
 	if !k.hold.Valid || severity.Rank() > k.holdSeverity.Rank() {
 		return false
 	}
-	lapsed := k.hold.Int64 != 0 && !logNow.IsZero() && k.hold.Int64 <= store.EncodeTime(logNow)
+	lapsed := k.hold.Int64 != 0 && !logNow.IsZero() && k.hold.Int64 < store.EncodeTime(logNow)
 	return !lapsed
 }
 

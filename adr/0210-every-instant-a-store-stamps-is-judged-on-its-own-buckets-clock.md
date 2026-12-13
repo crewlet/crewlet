@@ -53,6 +53,8 @@
   - `internal/advisordomain.TestAHoldLapsesAtItsSpanFromTheLogsStampWhateverTheWritersClockReads`
   - `internal/advisordomain.TestAnUnreadLogClockLiftsNoHold`
   - `internal/advisordomain.TestTheExpiryKeepsAHeldKeyUntilItsHoldLapsesOnTheLogsClock`
+  - `internal/advisordomain.TestAHoldStandsThroughItsStoredLapsesMicrosecond`
+  - `internal/advisordomain.TestTheExpiryKeepsAHeldKeyThroughItsStoredLapsesMicrosecond`
   - `internal/advisordomain.TestTheRetentionCutsOnTheLogsStampsNeverARecordsInstant`
   - `internal/advisordomain.TestAZeroStampOrSpanCutsNothing`
   - `internal/store.TestAnUpgradedEstatesAdvisorRowsCarryTheLogsStamps`

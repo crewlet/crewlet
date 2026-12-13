@@ -568,7 +568,7 @@ var expiryStatements = []struct {
 	{`DELETE FROM advisor_findings WHERE closed_at != 0 AND closed_at < ?`,
 		func(e Expiry) time.Duration { return e.ClosedFor }},
 	{`DELETE FROM advisor_keys WHERE current_episode IS NULL AND ineffective = '[]'
-		AND (hold_until IS NULL OR (hold_until != 0 AND hold_until <= ?))
+		AND (hold_until IS NULL OR (hold_until != 0 AND hold_until < ?))
 		AND NOT EXISTS (SELECT 1 FROM advisor_findings WHERE advisor_findings.key_id = advisor_keys.key_id)`,
 		nil},
 	{`DELETE FROM advisor_runs WHERE (status != '' AND recorded_at != 0 AND recorded_at < ?)

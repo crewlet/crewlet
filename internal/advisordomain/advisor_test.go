@@ -167,7 +167,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	graver := opening(idleKey, advisordomain.SeverityBlocks, writerClock.Add(time.Minute))
 	n.open(graver)
 	n.move(engineCall(), idleKey, closing(graver.Episode))
-	n.logClock.set(n.key(idleKey).HoldUntil)
+	n.logClock.set(n.key(idleKey).HoldUntil.Add(time.Microsecond))
 	n.open(opening(idleKey, advisordomain.SeverityCosts, writerClock.Add(2*time.Hour)))
 
 	other := opening(starvedKey, advisordomain.SeverityCosts, writerClock)

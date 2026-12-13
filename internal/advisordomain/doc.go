@@ -50,8 +50,11 @@
 //     (`blocks` > `costs` > `note`; else [ErrHeld]). A dismissal carries its
 //     hold as a span ([Hold]), which the applier sets from the record's own
 //     broker instant; the writer judges the lapse on the advisor log's clock
-//     ([LogClock]), and one it could not read lapses nothing. Only the
-//     writer reads a clock.
+//     ([LogClock]), and one it could not read lapses nothing. A hold lapses
+//     on its RAW broker instant plus the span: the stored lapse is that
+//     instant floored to the microsecond, so the writer and the expiry lift
+//     it only strictly past the stored microsecond. Only the writer reads a
+//     clock.
 //   - `revise`, `refresh` and `explain` on a non-closed episode.
 //   - `move`: open to applied; applied to open (`ineffective`, which adds the
 //     fix's digest to the key's ineffective list); open or applied to closed
