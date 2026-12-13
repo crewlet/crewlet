@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -219,6 +221,11 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 	if p.begin != nil {
 		end = p.begin()
 	}
+	var charging *chargingHost
+	if p.meter == nil && req.Tools != nil {
+		charging = &chargingHost{ToolHost: req.Tools}
+		req.Tools = charging
+	}
 	completion, err := p.inner.Complete(ctx, req)
 	end()
 	ended, endedOn := p.now(), p.clock().Pinned()
@@ -260,13 +267,44 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 		}
 	}
 	p.use.Tally.Add(spent)
+	day := coord.WindowsAt(endedOn, p.zone)[0].Label // period.Periods leads with the day
 	p.ledger.Add(auxspend.Call{
 		Seat: p.seat, Use: p.use, Model: model, ProviderKey: p.key,
-		Day:     coord.WindowsAt(endedOn, p.zone)[0].Label, // period.Periods leads with the day
+		Days:    auxspend.ChargedDays(charging.charged(), spent, day),
 		Started: started, Ended: ended, Failed: err != nil, Spent: spent,
 		Trace: tracing.TraceOf(ctx),
 	})
 	return completion, err
+}
+
+// chargingHost is a call's tool host that keeps the day each of its charges
+// counted in: a run whose requests the turn's own meter charges one by one (the
+// assistant's), so its record names the days they counted in, not the day it
+// returned on. A call this seam charges itself counts on that day alone.
+type chargingHost struct {
+	llm.ToolHost
+	mu   sync.Mutex
+	days []auxspend.DaySpent
+}
+
+// Spent is the host's own charge, its day kept.
+func (h *chargingHost) Spent(u llm.Usage) string {
+	day := h.ToolHost.Spent(u)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.days = auxspend.AddDay(h.days, day, auxspend.Spent{Input: u.Input, Output: u.Output,
+		CacheRead: u.CacheRead, CacheWrite: u.CacheWrite})
+	return day
+}
+
+// charged is every day the host's charges named; none on a nil host.
+func (h *chargingHost) charged() []auxspend.DaySpent {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.days)
 }
 
 // seatSpend records one agent seat's auxiliary spend in the seat's counter and

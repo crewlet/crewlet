@@ -617,8 +617,8 @@ func (d *dispatcher) roundOfRequest(id string) (int, bool) {
 	return 0, false
 }
 
-// Spent charges what the run has spent.
-func (d *dispatcher) Spent(u llm.Usage) {
+// Spent charges what the run has spent, and answers the day it counted in.
+func (d *dispatcher) Spent(u llm.Usage) string {
 	d.mu.Lock()
 	d.spent.Input += u.Input
 	d.spent.Output += u.Output
@@ -635,6 +635,7 @@ func (d *dispatcher) Spent(u llm.Usage) {
 		// call runs and no further request is made.
 		d.cut(err)
 	}
+	return day
 }
 
 // Done is closed when the run must end.

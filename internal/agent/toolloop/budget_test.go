@@ -317,7 +317,7 @@ type silent struct{ *llmtest.Script }
 
 type silentHost struct{ llm.ToolHost }
 
-func (silentHost) Spent(llm.Usage) {}
+func (silentHost) Spent(llm.Usage) string { return "" }
 
 func (s silent) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
 	req.Tools = silentHost{req.Tools}

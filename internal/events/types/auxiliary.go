@@ -233,8 +233,10 @@ type AuxiliarySpend struct {
 	Model       string `json:"model"`
 	ProviderKey string `json:"provider_key"`
 
-	// Day is the company day the calls were charged in (`2026-09-23`).
-	Day string `json:"day"`
+	// SpendDays is the record's spend in the one company day its calls
+	// were charged in ([SpendDay]): a call charged across midnight is
+	// split, each day's share on that day's record.
+	SpendDays []SpendDay `json:"spend_days"`
 
 	// Calls is how many provider calls this record covers, and
 	// FailedCalls how many of them failed. A failed call is still a call:

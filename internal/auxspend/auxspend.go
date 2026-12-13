@@ -78,6 +78,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -192,6 +194,49 @@ func (s *Spent) add(o Spent) {
 	s.Output += o.Output
 	s.CacheRead += o.CacheRead
 	s.CacheWrite += o.CacheWrite
+}
+
+// DaySpent is one company day's share of a call's spend: what the counters
+// charged in the day labelled Day.
+type DaySpent struct {
+	Day   string
+	Spent Spent
+}
+
+// AddDay counts s, charged in day, into days, kept in label order: day labels
+// sort in calendar order. A charge naming no day is counted in none.
+func AddDay(days []DaySpent, day string, s Spent) []DaySpent {
+	if day == "" {
+		return days
+	}
+	i, found := slices.BinarySearchFunc(days, day, func(d DaySpent, day string) int {
+		return strings.Compare(d.Day, day)
+	})
+	if !found {
+		days = slices.Insert(days, i, DaySpent{Day: day})
+	}
+	days[i].Spent.add(s)
+	return days
+}
+
+// ChargedDays is a call's days: the ones its charges named, and on day (the
+// day the call's record was pinned on) whatever of the whole call they did not
+// carry: a call charged by nothing per request, or spend its charges never
+// reported. Always at least one day where day is named.
+func ChargedDays(charged []DaySpent, whole Spent, day string) []DaySpent {
+	days := slices.Clone(charged)
+	var carried Spent
+	for _, d := range charged {
+		carried.add(d.Spent)
+	}
+	rest := Spent{
+		Input: max(whole.Input-carried.Input, 0), Output: max(whole.Output-carried.Output, 0),
+		CacheRead: max(whole.CacheRead-carried.CacheRead, 0), CacheWrite: max(whole.CacheWrite-carried.CacheWrite, 0),
+	}
+	if rest != (Spent{}) || len(days) == 0 {
+		days = AddDay(days, day, rest)
+	}
+	return days
 }
 
 // Tally is one turn segment's in-turn auxiliary spend, kept in process for the
