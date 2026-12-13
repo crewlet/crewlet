@@ -317,6 +317,7 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/colleague"
@@ -348,14 +349,15 @@ func (t *lookupColleague) Name() string { return LookupColleagueTool }
 
 func (t *lookupColleague) Description() string {
 	return "Look up a colleague — AI agent or human teammate — by any " +
-		"identifier: handle, role name, Slack user ID, Jira/Confluence " +
-		"account ID, GitHub or GitLab username. Returns the canonical " +
-		"handle, the seat kind (agent | human), and every known " +
+		"identifier: handle, name, title (what the seat does, e.g. " +
+		"'software engineer'), Slack user ID, Jira/Confluence account ID, " +
+		"GitHub or GitLab username. Returns the canonical handle, the " +
+		"title, the seat kind (agent | human), and every known " +
 		"cross-platform identity; human results add what they own and how " +
 		"to reach them (a mention and an asynchronous reply — never " +
 		A2AAskTool + ", which addresses agents only). Matching is " +
 		"case-insensitive and falls back to partial and fuzzy matching, so " +
-		"'ceo' finds the role 'Agent CEO'; when more than one colleague " +
+		"'ceo' finds the seat 'Agent CEO'; when more than one colleague " +
 		"matches, the candidate list is returned instead of a guess. Use " +
 		"this before " + A2AAskTool + " or before @mentioning anyone."
 }
@@ -366,7 +368,7 @@ func (t *lookupColleague) Parameters() map[string]any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type": "string",
-				"description": "Any colleague identifier: handle, role name " +
+				"description": "Any colleague identifier: handle, name or title " +
 					"(or part of one), or an id on any connected platform",
 			},
 		},
@@ -384,7 +386,7 @@ func (t *lookupColleague) Call(ctx context.Context, args map[string]any) (tools.
 func (t *lookupColleague) CallForTurn(_ context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	query := strings.TrimSpace(argString(args, "query"))
 	if query == "" {
-		return failed(LookupColleagueTool + " needs a `query`: a handle, a role name, or an id on any connected platform."), nil
+		return failed(LookupColleagueTool + " needs a `query`: a handle, a name, a title, or an id on any connected platform."), nil
 	}
 	if turn == nil || turn.Org == nil {
 		return refusedBy(tools.RefusalUnavailable, waitless(),
@@ -416,7 +418,7 @@ func (t *lookupColleague) CallForTurn(_ context.Context, turn *turnctx.Turn, arg
 	// EVERY candidate, uncapped: a handle the model cannot see is one it
 	// cannot retry with. The org chart bounds the list.
 	for _, c := range found {
-		fmt.Fprintf(&b, "  - %s (%s, %s)", c.Seat.Handle, c.Seat.Name, c.Seat.Kind)
+		fmt.Fprintf(&b, "  - %s (%s)", c.Seat.Handle, strings.Join(nonEmpty(c.Seat.Name, c.Seat.Title, c.Seat.Kind), ", "))
 		if label := c.Method.Label(); label != "" {
 			fmt.Fprintf(&b, " — %s", label)
 		}
@@ -444,7 +446,7 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 	var out []colleague.Seat
 	for role := range o.AllRoles() {
 		seat := colleague.Seat{
-			Handle: role.Handle(), Name: role.Name, Kind: string(role.Kind),
+			Handle: role.Handle(), Name: role.Name, Title: role.Title, Kind: string(role.Kind),
 			External: map[string]string{},
 		}
 		if seat.Kind == "" {
@@ -473,7 +475,11 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 // agent that tries it waits on a channel no person watches.
 func describe(s colleague.Seat) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s)\n  handle: %s\n  kind: %s\n", s.Name, s.Kind, s.Handle, s.Kind)
+	fmt.Fprintf(&b, "%s (%s)\n  handle: %s\n", s.Name, s.Kind, s.Handle)
+	if s.Title != "" {
+		fmt.Fprintf(&b, "  title: %s\n", s.Title)
+	}
+	fmt.Fprintf(&b, "  kind: %s\n", s.Kind)
 	if len(s.External) > 0 {
 		for _, transport := range sortedKeys(s.External) {
 			fmt.Fprintf(&b, "  %s: %s\n", transport, s.External[transport])
@@ -493,6 +499,12 @@ func describe(s colleague.Seat) string {
 			A2AAskTool + " addresses AGENTS only and will not reach them.\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// nonEmpty is the values that say something, in order: a seat with no title
+// reads "Ada, agent", never "Ada, , agent".
+func nonEmpty(values ...string) []string {
+	return slices.DeleteFunc(values, func(v string) bool { return v == "" })
 }
 
 // allHandles is every seat's handle, sorted.

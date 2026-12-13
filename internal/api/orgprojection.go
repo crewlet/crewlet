@@ -148,6 +148,7 @@ func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *Org
 // they name or any `mcp_env` credential.
 type OrgSeat struct {
 	Name                 string   `json:"name"`
+	Title                string   `json:"title,omitempty"`
 	Kind                 string   `json:"kind,omitempty"`
 	Handle               string   `json:"handle,omitempty"`
 	Goal                 string   `json:"goal,omitempty"`
@@ -361,6 +362,7 @@ func (b orgBuilder) seats(roles []*org.Role) []OrgSeat {
 	for _, r := range roles {
 		seat := OrgSeat{
 			Name:                 r.Name,
+			Title:                r.Title,
 			Kind:                 string(r.Kind),
 			Handle:               r.DeclaredHandle,
 			Goal:                 r.Goal,

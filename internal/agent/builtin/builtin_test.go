@@ -41,6 +41,7 @@ roles:
     handle: agent-ceo
     llm: p
   - name: Agent CTO
+    title: Chief Technology Officer
     handle: agent-cto
     llm: p
   - name: Founder
@@ -501,6 +502,28 @@ func TestLookupNamesTheSeatAndItsIdentities(t *testing.T) {
 		if !strings.Contains(res.Output, want) {
 			t.Errorf("output does not mention %q:\n%s", want, res.Output)
 		}
+	}
+}
+
+// A SEAT IS FOUND BY WHAT IT DOES, and the answer says it: an agent told to
+// take a question to "the CTO" in words the chart's names do not use still
+// reaches the seat, and learns the title it was found by.
+func TestALookupFindsASeatByItsTitleAndNamesIt(t *testing.T) {
+	t.Parallel()
+	tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
+	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"query": "chief technology officer"})
+	if res.Failed {
+		t.Fatalf("failed: %s", res.Output)
+	}
+	for _, want := range []string{"handle: agent-cto", "title: Chief Technology Officer"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("output does not say %q:\n%s", want, res.Output)
+		}
+	}
+	// A seat with no title says none, rather than an empty line.
+	plain := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"query": "agent-ceo"})
+	if strings.Contains(plain.Output, "title:") {
+		t.Errorf("an untitled seat's answer names a title:\n%s", plain.Output)
 	}
 }
 

@@ -3745,7 +3745,7 @@ The audience a harness names is its own words, so the park resolves it, once, ag
 | `requester` | The seat whose message, notice or ask woke the turn that launched the run. The launch records it on the run (`requester`), because the park runs when the job finishes, perhaps days later on another node, and sees no trigger. |
 | `manager` | The seat's manager. |
 | `team` | The lead of the seat's unit and the **people** in it; the unit's other agents are left out, since the seat could ask them itself. |
-| a name | The one colleague it names exactly: a handle, an id on a chat surface, or a role name, case aside. A partial or approximate match is not a person: a guessed colleague is somebody else's question in their inbox. |
+| a name | The one colleague it names exactly: a handle, an id on a chat surface, a name or a title, case aside. A partial or approximate match is not a person: a guessed colleague is somebody else's question in their inbox. |
 
 When the audience names nobody the chart has (no requester recorded, no manager, the name matches nobody), the question is put to the seat's **lead chain** (its managers, nearest first, or, for a seat nobody manages, the leads of the units that hold it) and `audience_fallback` says so. A question is never parked waiting on nobody while somebody is answerable for the seat, and a person can tell a question put to them from one that reached them because nobody else could be named. `?audience=<handle>` on the board is "what is waiting on me".
 

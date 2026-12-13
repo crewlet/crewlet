@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -565,6 +567,13 @@ func (s *RoleSandbox) ConcurrentRuns() int {
 	return *s.MaxConcurrentRuns
 }
 
+// MaxTitleLen bounds a seat's [Role.Title], in characters. A title shares one
+// roster line with the name and handle in every lead's prompt; the longest a
+// company writes ("Senior Staff Site Reliability Engineer, Platform
+// Infrastructure") is about 65, and 100 leaves room without letting one row
+// spend a lead's roster allowance.
+const MaxTitleLen = 100
+
 // Role is a SEAT in the org chart, held by an AI agent or a human.
 //
 // Each Role is one individual with its own identity, expertise and
@@ -583,8 +592,15 @@ type Role struct {
 	// seat moves nothing that points at it. What still reads it is prose: a
 	// roster row, and a colleague a model addresses by the name it
 	// remembers.
-	Name string   `yaml:"name" json:"name"`
-	Kind RoleKind `yaml:"kind,omitempty" json:"kind,omitempty"`
+	Name string `yaml:"name" json:"name"`
+
+	// Title is what the seat DOES, in a person's words ("Software Engineer",
+	// "Founder"), so the name can be anything ("Ada", "Captain Biscuit").
+	// Empty means the name says it. Prose like the name: it renders beside
+	// the name wherever the seat is introduced, and a colleague lookup
+	// matches it, but nothing references a seat by it.
+	Title string   `yaml:"title,omitempty" json:"title,omitempty"`
+	Kind  RoleKind `yaml:"kind,omitempty" json:"kind,omitempty"`
 
 	// Contact is the external identities of a HUMAN seat. Nil on an agent
 	// seat, and OPTIONAL on a human one: a person reached only through the
@@ -978,9 +994,34 @@ func (r *Role) Validate() error {
 			name, ErrReservedHandle, r.Handle(), words.Or(iam.EngineNames())))
 	}
 
+	if why := titleFault(r.Title); why != "" {
+		add([]any{"title"}, fmt.Errorf("role %q: %w: %s", name, ErrInvalidTitle, why))
+	}
+
 	errs = append(errs, r.fieldFaults(name)...)
 	return errors.Join(errs...)
 }
+
+// titleFault is what is wrong with a title, or "" when nothing is; an empty
+// title is none, which is valid.
+func titleFault(title string) string {
+	switch {
+	case title == "":
+		return ""
+	case strings.TrimSpace(title) == "":
+		return "it is blank; write what the seat does, or leave title out"
+	case strings.ContainsFunc(title, breaksTheLine):
+		return "it holds a line break or another control character; keep it to one line"
+	case utf8.RuneCountInString(title) > MaxTitleLen:
+		return fmt.Sprintf("it is %d characters and the limit is %d; shorten it",
+			utf8.RuneCountInString(title), MaxTitleLen)
+	}
+	return ""
+}
+
+// breaksTheLine is a control character or one of Unicode's line and paragraph
+// separators, which break a line as a newline does but are not controls.
+func breaksTheLine(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp) }
 
 // fieldFaults is every rule about what the seat carries beside its name and
 // handle: the fields a seat of the other kind may not carry, the contact's own,

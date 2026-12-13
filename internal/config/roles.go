@@ -33,6 +33,10 @@ type Role struct {
 	// moves nothing that points at it.
 	Name string `yaml:"name" json:"name" js:"required" desc:"Seat name, shown to people; also the source of the auto-derived handle. Nothing references a seat by it."`
 
+	// Title is what the seat does, so the name can be anything; see
+	// [org.Role.Title].
+	Title string `yaml:"title,omitempty" json:"title,omitempty" js:"maxlen=100" desc:"What the seat does, in words: Software Engineer, Founder. Shown beside the name wherever the seat is introduced, and a colleague lookup finds the seat by it, so the name can be anything. One line, at most 100 characters. Optional."`
+
 	// Kind is agent (the default, a spawned runtime seat) or human (an
 	// addressable-only seat that is never spawned; its contact identities
 	// are optional, and [Company.Warnings] names one that has none on the
@@ -761,6 +765,7 @@ func (r *Role) Seat() *org.Role {
 	}
 	seat := &org.Role{
 		Name:                 r.Name,
+		Title:                r.Title,
 		Kind:                 r.Kind,
 		Contact:              r.Contact.Clone(),
 		Availability:         r.Availability,

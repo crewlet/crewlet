@@ -231,6 +231,8 @@ var problemKinds = []struct {
 	// wrong shape of YAML.
 	{"shape", org.ErrInvalidSchedule},
 	{"shape", org.ErrProviderKeysShape},
+	// A title that is not one short line is text of the wrong shape.
+	{"shape", org.ErrInvalidTitle},
 }
 
 // located is an error placed in the document by the company it came from: the

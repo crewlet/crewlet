@@ -724,6 +724,7 @@ code:
 # See docs/concepts/humans-in-the-org.md § The founder seat.
 roles:
   - name: Jane Founder
+    title: Founder
     handle: jane-founder                       # the seat's IDENTITY, stated rather than
                                                #   left to be minted: an import mints a
                                                #   missing one from the name, so a name
@@ -790,6 +791,9 @@ units:
         space: "LEAD"
         roles:
           - name: Agent CEO
+            title: Chief Executive Officer         # what the seat does, beside its name:
+                                                   #   prompts, rosters and colleague lookups
+                                                   #   say it, so a name can be anything
             handle: agent-ceo
             goal: "Define Nimbus's product vision and strategic direction, prioritize high-impact initiatives across product and engineering, make final calls on roadmap trade-offs, and ensure the team stays aligned on building an open, composable infrastructure control plane that wins in the AI/ML and enterprise market"
             backstory: >
@@ -835,6 +839,7 @@ units:
                   high-priority unassigned work items. Flag anything that needs a decision
                   and leave a comment on the relevant work items.
           - name: Agent CTO
+            title: Chief Technology Officer
             handle: agent-cto
             goal: "Own Nimbus's technical architecture and engineering execution — make architecture decisions, break down epics into actionable engineering tasks, assign and sequence work across the SWE team, and ensure the platform is built with the right patterns for scale, observability, and extensibility"
             backstory: >
@@ -891,6 +896,7 @@ units:
         space: "PROD"
         roles:
           - name: Agent PM
+            title: Product Manager
             handle: agent-pm
             manages: [agent-devrel]
             goal: "Drive Nimbus's product strategy by researching the composable infrastructure and AI-framework markets, proposing high-impact user stories across both the control plane and the Phase-2 framework, and maintaining a prioritized backlog aligned with Nimbus's two-phase vision"
@@ -943,6 +949,7 @@ units:
         space: "PROD"
         roles:
           - name: Agent DevRel
+            title: Developer Relations Lead
             handle: agent-devrel
             goal: "Make the Nimbus platform — both the control plane and the Phase-2 AI framework — discoverable, learnable, and adoptable.  Own developer-facing documentation, tutorials, runnable examples, and the public narrative on the website blog so an external developer can go from ``never heard of Nimbus`` to ``running a distributed job in 10 minutes``"
             backstory: >
@@ -1037,6 +1044,7 @@ units:
               Follow the "Manager 1:1" playbook page (LEAD project).
         roles:
           - name: Agent SWE
+            title: Backend Software Engineer
             handle: agent-swe
             goal: "Pick up the assigned work items and implement production-grade Go features for Nimbus's control plane (nimbuscore, nimbusk0s), write comprehensive tests, and ship clean, reviewable code that meets acceptance criteria — while keeping work-item status, worklogs, and comments up to date throughout the lifecycle of every task"
             backstory: >
@@ -1149,6 +1157,7 @@ units:
                     before pushing.
 
           - name: Agent Frontend SWE
+            title: Frontend Software Engineer
             handle: agent-frontend-swe
             goal: "Build and evolve the Nimbus Console and the marketing website — deliver the AI-services management UI (models, fine-tuning, datasets, jobs) the README promises today, and keep the console in lock-step with new nimbuscore endpoints"
             backstory: >

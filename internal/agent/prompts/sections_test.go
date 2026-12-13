@@ -18,6 +18,45 @@ func TestHumanSeatsAreMarkedInBothIdentityRenderings(t *testing.T) {
 	contains(t, BuildIdentityLine(s), "Sarah Chen (human)")
 }
 
+// A TITLE SAYS WHAT A SEAT DOES WHERE ITS NAME DOES NOT: wherever the prompt
+// introduces a seat (itself, its manager, its reports, its roster), the title
+// stands beside the name, so a lead whose reports are "Ada" and "Captain
+// Biscuit" still knows which one writes the code.
+func TestATitleStandsBesideTheNameWhereverASeatIsIntroduced(t *testing.T) {
+	t.Parallel()
+	o := &org.Organization{
+		Roles: []*org.Role{
+			{Name: "Sarah", Title: "Founder", Kind: org.KindHuman, DeclaredHandle: "sarah", Manages: []string{"grace"}},
+		},
+		Units: []*org.Unit{{
+			Name: "Eng", Type: org.UnitTypeTeam, Lead: "grace",
+			Roles: []*org.Role{
+				{Name: "Grace", Title: "Engineering Manager", DeclaredHandle: "grace"},
+				{Name: "Captain Biscuit", Title: "Software Engineer", DeclaredHandle: "biscuit"},
+				{Name: "Ada", DeclaredHandle: "ada"},
+			},
+		}},
+	}
+	o.Name = "Acme"
+	o.Normalize()
+
+	report := seatIn(o, "biscuit")
+	contains(t, BuildExecutor(report, ExecutorInput{}).Text,
+		"You are **Captain Biscuit**, Software Engineer at **Acme**.",
+		"**Reports to:** Grace (Engineering Manager)")
+	contains(t, BuildIdentityLine(seatIn(o, "grace")),
+		"You are **Grace**, Engineering Manager at **Acme** (reports to: Sarah (Founder, human)).")
+
+	// A seat with no title reads exactly as before.
+	contains(t, BuildIdentityLine(seatIn(o, "ada")), "You are **Ada** at **Acme**")
+
+	lead := BuildExecutor(seatIn(o, "grace"), ExecutorInput{}).Text
+	contains(t, lead,
+		"Captain Biscuit (Software Engineer)",
+		"- **Captain Biscuit**, Software Engineer (biscuit)",
+		"- **Ada** (ada)")
+}
+
 func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 	t.Parallel()
 	mixed := BuildExecutor(seatIn(mixedAcme(), "eng"), ExecutorInput{}).Text
