@@ -1449,12 +1449,13 @@ func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf fu
 // ([Prioritized]) first, so a person waiting on a seat is answered before
 // background work, then oldest event first (receive order alone starves a quiet
 // partition, whose requeued copies re-enter AFTER the hot one's). Within one:
-// event timestamp, not delivery order, so returned messages read correctly
-// beside newer ones. IT ORDERS ONE HANDLER CALL, NOTHING ACROSS TWO: a failed
-// delivery in its backoff misses the drain carrying newer events, and the
-// contract deliberately does not hold them back (a stall, a partition's one
-// outcome charging poison to healthy mail, no guarantee). Stable sorts that
-// fall back to arrival order: ordering must never block delivery.
+// the event's instant, never the stream's order, as a seat's inbox has re-entry
+// by design (a parked partition republished under new sequences, a redelivery
+// beside newer mail), where a projector's live feed orders by the stream's own.
+// IT ORDERS ONE HANDLER CALL, NOTHING ACROSS TWO: a failed delivery in its
+// backoff misses the drain carrying newer events, which nothing holds back (a
+// stall, poison charged to healthy mail, no guarantee). Stable sorts that fall
+// back to arrival order: ordering must never block delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
 	out := slices.Clone(parts)
 	oldest := make(map[string]time.Time, len(out))
