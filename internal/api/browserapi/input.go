@@ -30,12 +30,14 @@ const inputRoute = "POST /executors/{turn_id}/browser/input"
 const batchRetry = time.Second
 
 // inputBody is a batch of a person's input as their panel sends it: the
-// tenure it is given under, named as a renewal names it, and the batch.
+// tenure it is given under, named as a renewal names it, the batch, and how
+// fast the tenure's earlier batches showed, as the panel measured them.
 type inputBody struct {
 	LaunchID uuid.UUID `json:"launch_id"`
 	Take     uuid.UUID `json:"take"`
 	Epoch    int64     `json:"epoch"`
 	browser.Batch
+	Latency []browser.LatencySample `json:"latency,omitzero"`
 }
 
 // played is a batch's 200: whether the box applied it whole or refused one of
@@ -82,7 +84,7 @@ func (s *Service) serveInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	heard, err := s.o.Inputs.Ask(r.Context(), control.Input{Seat: g.agent, Turn: turn.String(), Launch: g.launch,
-		Owner: owner, Epoch: g.epoch, Batch: &body.Batch})
+		Owner: owner, Epoch: g.epoch, Batch: &body.Batch, Latency: body.Latency})
 	if err != nil {
 		// THE CALLER LEFT: nothing is answered; their retry is answered from
 		// the record the box keeps of the batch.
@@ -161,10 +163,10 @@ func (s *Service) endedBy(ctx context.Context, g gesture, owner coord.BrowserCon
 
 // readInputBody reads a batch's body: declared JSON, within
 // browser.MaxBatchBytes, one object of its own members at every depth, naming
-// a job, a take and an epoch from 1, and a batch within browser.CheckBatch's
-// bounds. A refusal is 400 invalid_body naming the event at fault, where one
-// is, and why (browser.BatchFault), never what the body carried: a decoder's
-// own message can quote a value.
+// a job, a take and an epoch from 1, and a batch and its latency samples
+// within browser.CheckBatch's bounds. A refusal is 400 invalid_body naming the
+// event at fault, where one is, and why (browser.BatchFault), never what the
+// body carried: a decoder's own message can quote a value.
 func readInputBody(w http.ResponseWriter, r *http.Request, body *inputBody) bool {
 	if !httpjson.DeclaresJSON(r.Header.Get("Content-Type")) {
 		httpjson.FailWithFields(w, http.StatusUnsupportedMediaType, httpjson.CodeUnsupportedMediaType,
@@ -187,7 +189,7 @@ func readInputBody(w http.ResponseWriter, r *http.Request, body *inputBody) bool
 	case body.Epoch < 1:
 		refused.Why = browser.FaultBounds
 	default:
-		if refused = browser.CheckBatch(body.Batch, nil); refused == nil {
+		if refused = browser.CheckBatch(body.Batch, body.Latency); refused == nil {
 			return true
 		}
 	}

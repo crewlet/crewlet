@@ -170,14 +170,15 @@
 // ([HubHeader]): the relay posts what it holds again only to a hub that has not
 // answered it, so a hub of another build that would take what this one refused
 // is still offered it. A watched box's frames are paced to the rate its hub
-// asks, [WatchFPS] a second; the first frame it takes after applying batches of
-// a person's input that draw goes without waiting its pace and carries the
-// newest one's tag ([BatchTag]), timed by the box's clock, which the engine
-// never compares with its own; a batch that opens a page dialog, or waits for
-// its frame as one opens, is tagged by none. Its bounds ([MaxFrameBytes] and
-// its fellows) decide both sides: the box's config.json is rendered from them.
-// A ready browser below [MinChromiumMajor] has no live view: the suite proves
-// the box's screen on the two pins, and no further down.
+// asks, [WatchFPS] a second, or [ControlFPS] while a person holds its browser,
+// it plays their input and its check-in names that rate; the first frame it
+// takes after applying batches of theirs that draw goes without waiting its
+// pace and carries the newest one's tag ([BatchTag]), timed by the box's clock,
+// which the engine never compares with its own; a batch that opens a page
+// dialog, or waits for its frame as one opens, is tagged by none. Its bounds
+// ([MaxFrameBytes] and its fellows) decide both sides: the box's config.json is
+// rendered from them. A ready browser below [MinChromiumMajor] has no live
+// view: the suite proves the box's screen on the two pins, and no further down.
 //
 // The state names too what the box's pages ask a person: each dialog open on a
 // tab it lists ([Dialog]), at most [MaxDialogs], its message within
@@ -251,10 +252,10 @@
 // carried: a person's keys, text and choices are never quoted, logged or
 // answered back. A select is answered with one value, as the popup select a
 // box offers takes one. The holder takes [BatchRate] batches a second of a
-// job, [BatchBurst] beside them, a retry paying as a batch. How fast a
-// person's earlier batches showed ([LatencySample]) comes beside a batch only
-// from a newer node serving them, at most [MaxLatencySamples], each within
-// [MaxLatencyMS], and no node of this build keeps it.
+// job, [BatchBurst] beside them, a retry paying as a batch. A batch carries
+// how fast the person's earlier batches showed, as their panel measured them
+// ([LatencySample]), at most [MaxLatencySamples], each within [MaxLatencyMS],
+// which the holder keeps beside the box's tags for the hold's trace.
 //
 // The box answers each batch once through the bridge's outcome verb
 // ([Outcome]): applied, refused at one event, those before it applied, or out

@@ -42,12 +42,12 @@ const (
 	// frame sent, and its capture's own time comes on top.
 	WatchFPS = 2
 	// ControlFPS is how many slots a second a watched box's frames are paced
-	// to where its hub asks it, for a person holding its browser while its box
-	// plays their input (internal/browser/screen): what a person driving a
-	// page needs to see their own input follow it, five times the watch rate.
-	// The first frame showing a batch of theirs that draws takes no slot
-	// (internal/browser/boxhelper/live), so a box sends more while such
-	// batches come faster than its slots.
+	// to while a person holds its browser, its box plays their input and its
+	// check-in names this rate (internal/browser/control): what a person
+	// driving a page needs to see their own input follow it, five times the
+	// watch rate. The first frame showing a batch of theirs that draws takes
+	// no slot (internal/browser/boxhelper/live), so a box sends more while
+	// such batches come faster than its slots.
 	ControlFPS = 10
 	// MaxFrameMetaBytes bounds FrameHeader: its fourteen fields, a batch's
 	// tag among them, take under 400 bytes.

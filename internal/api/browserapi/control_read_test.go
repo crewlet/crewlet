@@ -43,7 +43,8 @@ type heardControl struct {
 func (*heardControl) Attach(func())                         {}
 func (*heardControl) Poll(int64, int) (control.Poll, error) { return control.Poll{}, nil }
 func (*heardControl) Box(*browser.StateHold)                {}
-func (*heardControl) Checkin(browser.Checkin)               {}
+func (*heardControl) Checkin(browser.Checkin) bool          { return false }
+func (*heardControl) Frame(*browser.BatchTag)               {}
 func (*heardControl) Report(browser.HoldReport)             {}
 func (*heardControl) Outcome(browser.Outcome)               {}
 func (*heardControl) Close(bool)                            {}

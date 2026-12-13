@@ -156,9 +156,9 @@ type inputRequest struct {
 	Kind     inputKind     `json:"kind"`
 	HandBack HandBack      `json:"hand_back,omitzero"`
 	Batch    browser.Batch `json:"batch,omitzero"`
-	// Latency is how fast the person's earlier batches showed, which a
-	// newer asker hands on beside a batch: declared so that its batch is
-	// read whole and played here, and kept by no holder of this build.
+	// Latency is how fast the person's earlier batches of the epoch showed,
+	// as their panel measured them, which the asker hands on beside a batch
+	// for the hold's trace.
 	Latency []browser.LatencySample `json:"latency,omitzero"`
 
 	// undeclared is the first member the request carried that this build
@@ -498,7 +498,7 @@ func (s *inputServer) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if req.Kind == kindBatch {
-		a := job.Batch(waitCtx, coord.BrowserControlOwner(req.Actor), req.Epoch, req.Batch)
+		a := job.Batch(waitCtx, coord.BrowserControlOwner(req.Actor), req.Epoch, req.Batch, req.Latency)
 		reply.Played, reply.RetryAfterMS = playedOf(a.outcome), a.wait.Milliseconds()
 		if a.wait > 0 && reply.RetryAfterMS == 0 {
 			reply.RetryAfterMS = 1
@@ -540,7 +540,8 @@ const inputAskBudget = browser.InputBudget
 // Input is a person's input to a seat's browser as their node asks the seat's
 // holder to carry it out: whose browser (the run's seat, the run and its job's
 // launch), the tenure it is given under (its owner and epoch), and what it is:
-// the batch where Batch is set, otherwise the hand-back.
+// the batch where Batch is set, with their panel's figures for the epoch's
+// earlier batches, otherwise the hand-back.
 type Input struct {
 	Seat     uuid.UUID
 	Turn     string
@@ -549,6 +550,7 @@ type Input struct {
 	Epoch    int64
 	HandBack HandBack
 	Batch    *browser.Batch
+	Latency  []browser.LatencySample
 }
 
 // InputHeard is what asking a seat's holder to carry out an input came to:
@@ -612,7 +614,7 @@ func (i *Inputs) Ask(ctx context.Context, in Input) (InputHeard, error) {
 	req := inputRequest{Node: i.node, Seat: in.Seat, TurnID: in.Turn, LaunchID: in.Launch,
 		Actor: actor(in.Owner), Epoch: in.Epoch, Kind: kindHandBack, HandBack: in.HandBack}
 	if in.Batch != nil {
-		req.Kind, req.HandBack, req.Batch = kindBatch, HandBack{}, *in.Batch
+		req.Kind, req.HandBack, req.Batch, req.Latency = kindBatch, HandBack{}, *in.Batch, in.Latency
 	}
 	h, err := i.ask.Ask(ctx, req)
 	if err != nil {

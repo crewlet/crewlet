@@ -10,8 +10,11 @@ import (
 // The rates a node's hubs take posts at, a job's and the node's: the package
 // doc's "The limits" says why each is what it is.
 const (
-	// frameRate and frameBurst are a job's frames: twice the fastest a box
-	// sends, as a bucket, so frames bunched in transit are all taken.
+	// frameRate and frameBurst are a job's frames: twice the pace of a box a
+	// person holds (browser.ControlFPS), as a bucket, since frames bunch in
+	// transit. The first frame showing a batch of theirs that draws takes no
+	// slot, so input at browser.BatchRate can bring a box to this rate, past
+	// which a frame waits out its 429.
 	frameRate  = 20
 	frameBurst = 4
 	// reportBurst is a job's states' burst and its check-ins', each at
@@ -25,7 +28,8 @@ const (
 	outcomeRate  = 2 * browser.BatchRate
 	outcomeBurst = 2 * browser.BatchBurst
 	// nodeRate and nodeBurst are a node's, each verb's: ten times a job's
-	// frames, which the browser jobs one node's memory holds never reach.
+	// frames, which the browser jobs one node's memory holds never reach at
+	// the watch rate.
 	nodeRate  = 200
 	nodeBurst = 40
 )

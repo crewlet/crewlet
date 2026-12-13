@@ -29,8 +29,8 @@ import (
 
 // fakeControl is a job's control as a case sets it: what its polls answer, the
 // wake its hub handed it, each after and room its polls were handed, the
-// box's words, check-ins, reports and batches' outcomes it was handed, and
-// its closes.
+// box's words, check-ins, reports, batches' outcomes and frames' tags it was
+// handed, and its closes.
 type fakeControl struct {
 	mu       sync.Mutex
 	poll     control.Poll
@@ -41,6 +41,7 @@ type fakeControl struct {
 	checkins []browser.Checkin
 	reports  []browser.HoldReport
 	outcomes []browser.Outcome
+	tags     []browser.BatchTag
 	view     *control.View
 	heard    []bool
 	closes   []bool
@@ -88,10 +89,11 @@ func (f *fakeControl) Box(hold *browser.StateHold) {
 	f.boxes = append(f.boxes, hold)
 }
 
-func (f *fakeControl) Checkin(c browser.Checkin) {
+func (f *fakeControl) Checkin(c browser.Checkin) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.checkins = append(f.checkins, c)
+	return false
 }
 
 func (f *fakeControl) View(heard bool) *control.View {
@@ -115,6 +117,19 @@ func (f *fakeControl) Outcome(o browser.Outcome) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.outcomes = append(f.outcomes, o)
+}
+
+func (f *fakeControl) Frame(tag *browser.BatchTag) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tags = append(f.tags, *tag)
+}
+
+// tagged is the frames' tags the control was handed, in order.
+func (f *fakeControl) tagged() []browser.BatchTag {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.tags)
 }
 
 // answered is the batches' outcomes the control was handed, in order.
@@ -173,7 +188,13 @@ func (*heldBook) Published(context.Context, control.Held) error { return nil }
 // as one whose seat left.
 func newHubWith(t *testing.T, ctl JobControl) *Hub {
 	t.Helper()
-	h, err := NewHub(HubOptions{Launch: uuid.MustParse(job), Turn: "turn-1", Seat: "dev", Serving: true,
+	return newHubOfWith(t, uuid.MustParse(job), ctl)
+}
+
+// newHubOfWith is newHubWith for launch's job.
+func newHubOfWith(t *testing.T, launch uuid.UUID, ctl JobControl) *Hub {
+	t.Helper()
+	h, err := NewHub(HubOptions{Launch: launch, Turn: "turn-1", Seat: "dev", Serving: true,
 		Limits: NewLimits(nil), Publisher: newPublisher(t, nowhere{}), Control: ctl})
 	if err != nil {
 		t.Fatal(err)
@@ -412,6 +433,119 @@ func TestAHubStatesTheHoldItsJobsControlReadsItsLevelRisingAsItMoves(t *testing.
 	})
 }
 
+// A CONTROLLED BOX IS ASKED FOR FRAMES AT THE CONTROL RATE: over the real
+// control on the memory twin, a poll's answer paces the box at
+// browser.ControlFPS only while a person's hold is live, the box's helper has
+// checked in playing batch and its relay has named that rate, and at
+// browser.WatchFPS before a take, under a take before that check-in, for a
+// relay that names no rate, as an older one, and once the hold ends; the level
+// rises as the rate moves, the check-in that moves it answering the held poll,
+// while one that moves nothing raises nothing.
+//
+// Mutations, each red: pace at the watch rate always; pace at the control
+// rate whatever the hold, whatever the box plays, or whatever its relay names;
+// raise no level on the check-in that moves the rate.
+func TestAControlledBoxIsAskedForFramesAtTheControlRate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		leases := coordmemory.New()
+		controls, err := control.NewControls(t.Context(), leases, &heldBook{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { controls.Close(context.WithoutCancel(t.Context())) })
+		helper := `"connected":true,"since_ms":2,"supervisor":"answering","plays":["hold","batch"],"rates":[2,10]`
+		older := `"connected":true,"since_ms":2,"supervisor":"answering","plays":["hold","batch"]`
+		own := `"connected":false,"since_ms":1,"supervisor":"absent","rates":[2,10]`
+		for _, tc := range []struct {
+			first, helper string
+			fps           int
+		}{
+			{"its helper's", helper, browser.ControlFPS},
+			{"its relay's own", helper, browser.ControlFPS},
+			{"an older relay's", older, browser.WatchFPS},
+		} {
+			launch := uuid.New()
+			ctl, err := controls.Open(control.JobOptions{Launch: launch, Turn: "turn-1", Seat: "dev",
+				Boundary: provenance.NewBoundary()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := newHubOfWith(t, launch, ctl)
+			synctest.Wait()
+			checkin := func(body string) {
+				t.Helper()
+				if err := h.Checkin(t.Context(), readOf([]byte(`{"v":1,"job":"`+launch.String()+`",`+body+
+					`}`))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			paced := func(step string, fps int) browser.PollAnswer {
+				t.Helper()
+				answer, err := h.Answer(browser.PollQuery{})
+				if err != nil || answer.Watch.FPS != fps {
+					t.Fatalf("%s check-in first, %s: the hub answers %+v, %v; want %d frames a second", tc.first, step,
+						answer.Watch, err, fps)
+				}
+				return answer
+			}
+			held := func(level int) <-chan struct{} {
+				t.Helper()
+				_, moved, err := h.Poll(t.Context(), browser.PollQuery{Hub: h.ID(), Level: level})
+				if err != nil || moved == nil {
+					t.Fatalf("a poll at level %d: moved %v, %v; want it held", level, moved, err)
+				}
+				return moved
+			}
+			moved := held(paced("before any take", browser.WatchFPS).Level)
+			if tc.first == "its relay's own" {
+				checkin(own)
+			} else {
+				checkin(tc.helper)
+			}
+			if closedNow(moved) {
+				t.Errorf("%s check-in first, with no hold, raised the level", tc.first)
+			}
+			paced("its check-in, no take", browser.WatchFPS)
+			owner := coord.BrowserControlOwner{Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()),
+				Take: uuid.New()}
+			taken, _, err := leases.TakeBrowserControl(t.Context(), coord.BrowserControlTake{Launch: launch,
+				Turn: uuid.New(), Seat: uuid.New(), Owner: owner, Holder: coord.BrowserControlHolder{Seat: "jane"}},
+				coord.BrowserControlTTL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if !closedNow(moved) {
+				t.Fatalf("%s check-in first: the take left the held poll held", tc.first)
+			}
+			if tc.first == "its relay's own" {
+				answer := paced("a take before its helper's check-in", browser.WatchFPS)
+				moved = held(answer.Level)
+				checkin(tc.helper)
+				if !closedNow(moved) {
+					t.Fatal("the helper's check-in that moved the rate left the held poll held")
+				}
+			}
+			rate := paced("its helper's check-in and the take", tc.fps)
+			moved = held(rate.Level)
+			checkin(tc.helper)
+			if closedNow(moved) {
+				t.Errorf("%s check-in first: a check-in that moved nothing raised the level", tc.first)
+			}
+			if _, ended, err := leases.EndBrowserControl(t.Context(), launch, owner, taken.Current.Epoch,
+				coord.ControlReleased); err != nil || !ended {
+				t.Fatalf("release the control: %v, %v", ended, err)
+			}
+			synctest.Wait()
+			if !closedNow(moved) {
+				t.Fatalf("%s check-in first: the release left the held poll held", tc.first)
+			}
+			paced("once the hold ended", browser.WatchFPS)
+		}
+	})
+}
+
 // otherHubID is a hub id no case's hub draws.
 const otherHubID = "0123456789abcdef0123456789abcdef"
 
@@ -456,11 +590,13 @@ func TestAHubHandsItsControlAPollsAfterOnlyForItsOwnCursor(t *testing.T) {
 // A HUB LEAVES ITS CONTROL THE ROOM ITS OWN FIELDS LEAVE: the room each
 // poll's answer hands the job's control is browser.MaxPollAnswerBytes less
 // the answer as encoding/json writes it with no hold, a cursor of 0 and no
-// commands, whatever its own fields hold, a watch and a level of more digits
-// among them, so whatever the control adds within that room keeps the whole
-// answer within the bound a relay reads of it.
+// commands at the control rate, the wider, whatever its own fields hold, a
+// watch and a level of more digits among them, so whatever the control adds
+// within that room keeps the whole answer within the bound a relay reads of
+// it at either rate, the control's answer to the room saying which.
 //
-// Mutation: hand the control the whole bound, the hub's own fields uncounted.
+// Mutations, each red: hand the control the whole bound, the hub's own fields
+// uncounted; measure them at the watch rate.
 func TestAHubLeavesItsControlTheRoomItsOwnFieldsLeave(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -468,17 +604,27 @@ func TestAHubLeavesItsControlTheRoomItsOwnFieldsLeave(t *testing.T) {
 		h := newHubWith(t, ctl)
 		measure := func(what string) {
 			t.Helper()
-			answer, err := h.Answer(browser.PollQuery{Hub: h.ID(), Level: 99})
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, err := json.Marshal(answer)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if room := ctl.lastAsked().room; len(raw)+room != browser.MaxPollAnswerBytes {
-				t.Errorf("%s's answer takes %d bytes and left its control %d: %d in all, want the bound, %d", what,
-					len(raw), room, len(raw)+room, browser.MaxPollAnswerBytes)
+			for _, fast := range []bool{false, true} {
+				ctl.mu.Lock()
+				ctl.poll.Fast = fast
+				ctl.mu.Unlock()
+				answer, err := h.Answer(browser.PollQuery{Hub: h.ID(), Level: 99})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(answer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch room := ctl.lastAsked().room; {
+				case len(raw)+room > browser.MaxPollAnswerBytes:
+					t.Errorf("%s's answer at %d frames a second takes %d bytes and left its control %d: %d in "+
+						"all, past the bound, %d", what, answer.Watch.FPS, len(raw), room, len(raw)+room,
+						browser.MaxPollAnswerBytes)
+				case fast && len(raw)+room != browser.MaxPollAnswerBytes:
+					t.Errorf("%s's answer at the control rate takes %d bytes and left its control %d: %d in all, "+
+						"want the bound, %d", what, len(raw), room, len(raw)+room, browser.MaxPollAnswerBytes)
+				}
 			}
 		}
 		measure("an unwatched hub at level 0")
@@ -649,6 +795,64 @@ func TestAHubHandsItsControlEachCheckinHoldReportAndBatchOutcomeItTakes(t *testi
 		got[0].Index == nil || *got[0].Index != 1 || got[0].Reason != browser.RefusedSensitiveField {
 		t.Errorf("the control was handed the batches' outcomes %+v, want batch 5's, refused at event 1", got)
 	}
+}
+
+// A HUB HANDS ITS CONTROL THE TAG OF EACH FRAME IT TAKES AS THE NEWEST: a
+// frame tagged with the batch it shows hands the job's control its tag as the
+// hub takes it, whether or not anybody watches; one dropped as stale, one
+// refused, its tag past browser.MaxLatencyMS, and an untagged one hand none.
+//
+// Mutations, each red: hand on the tag of a frame dropped as stale; hand on
+// only a watched frame's.
+func TestAHubHandsItsControlTheTagOfEachFrameItTakesAsTheNewest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctl := &fakeControl{}
+		h := newHubWith(t, ctl)
+		boot := bootOf(1)
+		post := func(seq int64, tag *browser.BatchTag) error {
+			t.Helper()
+			// THE LIMITS ARE NOT THIS CASE'S: each frame waits out the job's
+			// rate.
+			time.Sleep(time.Second)
+			body := shot()
+			meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: seq, Tab: "t1",
+				Capture: browser.CaptureScreenshot, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
+				PageScale: 1, Bytes: len(body), Batch: tag})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return h.Frame(t.Context(), string(meta), readOf(body))
+		}
+		unwatched := browser.BatchTag{Epoch: 2, Seq: 4, BoxMS: 120}
+		watched := browser.BatchTag{Epoch: 2, Seq: 5, BoxMS: 60}
+		for _, f := range []struct {
+			what  string
+			seq   int64
+			tag   *browser.BatchTag
+			watch bool
+			taken bool
+		}{
+			{"a tagged frame nobody watches", 2, &unwatched, false, true},
+			{"a stale tagged frame", 1, &browser.BatchTag{Epoch: 2, Seq: 3, BoxMS: 90}, false, true},
+			{"an untagged frame", 3, nil, false, true},
+			{"a frame tagged past the bound", 4, &browser.BatchTag{Epoch: 2, Seq: 6,
+				BoxMS: browser.MaxLatencyMS + 1}, false, false},
+			{"a tagged frame somebody watches", 5, &watched, true, true},
+		} {
+			if f.watch {
+				if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := post(f.seq, f.tag); (err == nil) != f.taken {
+				t.Errorf("%s was answered %v, want taken %v", f.what, err, f.taken)
+			}
+		}
+		if got := ctl.tagged(); !slices.Equal(got, []browser.BatchTag{unwatched, watched}) {
+			t.Errorf("the control was handed the tags %+v, want the two frames' taken as the newest", got)
+		}
+	})
 }
 
 // A HUB WHOSE BOX PLAYS NO HOLD OFFERS NO CONTROL: over the real control on

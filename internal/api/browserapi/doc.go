@@ -218,8 +218,10 @@
 //
 // # Acting in it
 //
-// A `POST …/input` of `{launch_id, take, epoch, seq, boot, events}` is a batch
-// of the caller's input to the browser they hold (browser.Batch), read within
+// A `POST …/input` of `{launch_id, take, epoch, seq, boot, events, latency}`
+// is a batch of the caller's input to the browser they hold (browser.Batch),
+// with how fast the tenure's earlier batches showed on their panel
+// (browser.LatencySample), handed on for the hold's trace; read within
 // browser.MaxBatchBytes and refused `400 invalid_body` naming the event at
 // fault and why (browser.BatchFault), never what it carried, since a decoder's
 // own message can quote a value. Declared rewriting, it is held as a hand-back
