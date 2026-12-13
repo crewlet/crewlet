@@ -282,7 +282,7 @@ func TestASignInsWindowsOutliveTheNodesRestart(t *testing.T) {
 // A RESTARTED NODE RECALLS EVERY READING HEARD: its file does not say which
 // node made a reading, so a reading this node made and one it heard alike come
 // back heard. It balances on both and publishes neither as its own until it
-// reads the sign-in again.
+// reads the sign-in again, and then publishes what it read as its own.
 //
 // Mutation: recall a reading as this node's own, and this is red.
 func TestARestartedNodeRecallsEveryReadingHeard(t *testing.T) {
@@ -310,6 +310,13 @@ func TestARestartedNodeRecallsEveryReadingHeard(t *testing.T) {
 	}
 	if row := limitsAt(state.Limits, now); len(row) != 0 {
 		t.Errorf("the restarted node publishes %+v, want nothing until it reads", row)
+	}
+
+	planOfEntry(after).Observe([]llm.LimitReading{{Window: llm.LimitSession, Hours: 5, State: llm.LimitOK,
+		Used: &used}}, now.Add(-time.Minute))
+	if row := limitsAt(planOfEntry(after).State(now).Limits, now); len(row) != 1 ||
+		row[0].Window != string(llm.LimitSession) {
+		t.Errorf("after its own reading the node publishes %+v, want that session window alone", row)
 	}
 }
 
