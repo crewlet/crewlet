@@ -94,19 +94,25 @@ type instant struct{ time.Time }
 // instantLayouts are the formats [instant] reads, newest first.
 var instantLayouts = []string{time.RFC3339Nano, "2006-01-02 15:04:05 MST", "2006-01-02 15:04:05 -0700"}
 
-// UnmarshalJSON implements [json.Unmarshaler].
+// UnmarshalJSON implements [json.Unmarshaler]: never an error, see [instant].
 func (t *instant) UnmarshalJSON(raw []byte) error {
+	t.Time = readInstant(raw)
+	return nil
+}
+
+// readInstant is raw as an instant in one of [instantLayouts], zero for
+// anything else.
+func readInstant(raw []byte) time.Time {
 	var s string
 	if json.Unmarshal(raw, &s) != nil {
-		return nil
+		return time.Time{}
 	}
 	for _, layout := range instantLayouts {
 		if at, err := time.Parse(layout, s); err == nil {
-			t.Time = at.UTC()
-			return nil
+			return at.UTC()
 		}
 	}
-	return nil
+	return time.Time{}
 }
 
 type noteable struct {
