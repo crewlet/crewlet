@@ -1,0 +1,185 @@
+name: lint-measure
+
+# A measurement, never merged. Round 3: (a) across recent ci runs, how much
+# slower the slowest lint runner is than a typical one; (b) how long ago each
+# analysis-cache entry a lint reads was last read on main, and what a
+# retention window keeps. Restores only; nothing is saved.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: the lint job across recent ci runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        shell: python3 {0}
+        run: |
+          import json, os, re, statistics, subprocess
+          from datetime import datetime
+          R = os.environ["R"]
+          def gh(path, ok=True):
+              p = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+              if ok and p.returncode: raise SystemExit(p.stderr)
+              return p.stdout
+          def t(s): return datetime.fromisoformat(s.replace("Z", "+00:00"))
+          runs = []
+          for page in (1, 2):
+              runs += json.loads(gh(f"repos/{R}/actions/workflows/ci.yml/runs?per_page=100&page={page}&status=completed"))["workflow_runs"]
+          rows = []
+          for r in runs:
+              if len(rows) >= 150: break
+              jobs = json.loads(gh(f"repos/{R}/actions/runs/{r['id']}/jobs?per_page=100"))["jobs"]
+              j = next((j for j in jobs if j["name"] == "golangci-lint"), None)
+              if not j or j["conclusion"] not in ("success", "failure"): continue
+              dur = {}
+              for s in j["steps"]:
+                  if s.get("started_at") and s.get("completed_at"):
+                      dur[s["name"]] = (t(s["completed_at"]) - t(s["started_at"])).total_seconds()
+              log = gh(f"repos/{R}/actions/jobs/{j['id']}/logs", ok=False)
+              size, sizes = None, {}
+              for line in log.splitlines():
+                  m = re.search(r"Cache Size: ~\d+ MB \((\d+) B\)", line)
+                  if m: size = int(m.group(1))
+                  m = re.search(r"Cache restored from key: (gomod|gobuild|golangci-lint)", line)
+                  if m and size: sizes[m.group(1)] = size; size = None
+              lint = next((v for k, v in dur.items() if k.startswith("Run golangci/golangci-lint-action")), None)
+              def mbs(kind, step):
+                  d = dur.get(step)
+                  return sizes[kind] / 2**20 / d if kind in sizes and d else None
+              rows.append(dict(
+                  run=r["id"], event=r["event"], at=r["created_at"], runner=j.get("runner_name"),
+                  conclusion=j["conclusion"], timeout=("deadline exceeded" in log or "Timeout exceeded" in log),
+                  version=(re.search(r"using '(v[\d.]+)'", log) or [None, None])[1],
+                  build_mbs=mbs("gobuild", "restore build + vet's build cache"),
+                  build_s=dur.get("restore build + vet's build cache"),
+                  lint_mbs=mbs("golangci-lint", "restore the linter's analysis cache"),
+                  mod_mbs=mbs("gomod", "restore the module cache"),
+                  checkout_s=dur.get(next((k for k in dur if k.startswith("Run actions/checkout")), ""), None),
+                  lint_s=lint))
+          for x in rows:
+              f = lambda v: "-" if v is None else (f"{v:.1f}" if isinstance(v, float) else str(v))
+              print("ROW", " ".join(f"{k}={f(v)}" for k, v in x.items()))
+          def summary(key):
+              v = sorted(x[key] for x in rows if x[key])
+              if not v: return
+              med = statistics.median(v)
+              lo = v[0] if key.endswith("_mbs") else v[-1]
+              factor = med / lo if key.endswith("_mbs") else lo / med
+              q = lambda p: v[min(len(v) - 1, int(p * len(v)))]
+              print(f"SUMMARY {key}: n={len(v)} min={v[0]:.1f} p10={q(.1):.1f} median={med:.1f} p90={q(.9):.1f} max={v[-1]:.1f} slowest/median={factor:.2f}")
+          for k in ("build_mbs", "lint_mbs", "mod_mbs", "build_s", "checkout_s", "lint_s"):
+              summary(k)
+          print("SUMMARY timeouts:", [x["run"] for x in rows if x["timeout"]])
+
+  ages:
+    name: ages-${{ matrix.change }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [small, events]
+    steps: &lintsteps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: locate the caches
+        run: |
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint"
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOMODCACHE }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-build-0-measure-${{ github.run_id }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-build-0-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOLANGCI_LINT_CACHE }}
+          key: golangci-lint-${{ runner.os }}-measure-${{ github.run_id }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-
+      - name: install golangci-lint 2.16.0
+        run: |
+          set -euo pipefail
+          V=2.16.0
+          base="https://github.com/golangci/golangci-lint/releases/download/v$V"
+          tgz="golangci-lint-$V-linux-amd64.tar.gz"
+          curl -sSfLO "$base/$tgz"
+          curl -sSfL "$base/golangci-lint-$V-checksums.txt" | grep " $tgz\$" | sha256sum -c -
+          tar xzf "$tgz"
+          echo "$PWD/golangci-lint-$V-linux-amd64" >> "$GITHUB_PATH"
+      - name: measure
+        env:
+          CHANGE: ${{ matrix.change }}
+          WINDOW_HOURS: ${{ matrix.window }}
+        shell: python3 {0}
+        run: |
+          import os, subprocess, time
+          C = os.environ["GOLANGCI_LINT_CACHE"]
+          now = time.time()
+          files = [os.path.join(d, f) for d, _, fs in os.walk(C) for f in fs]
+          # Every entry's age, then each pushed two hours back, so a read
+          # touches it whatever its age (the cache refreshes an entry's mtime
+          # on a read only when it is more than an hour old).
+          pre = {}
+          for p in files:
+              st = os.stat(p)
+              pre[p] = (now - st.st_mtime, st.st_size)
+              os.utime(p, (st.st_atime, st.st_mtime - 7200))
+          print(f"MEASURE restored: {len(pre)} files, {sum(s for _, s in pre.values())} B")
+          w = os.environ.get("WINDOW_HOURS") or ""
+          if w:
+              for p, (age, _) in pre.items():
+                  if age > float(w) * 3600: os.remove(p)
+              kept = {p: v for p, v in pre.items() if v[0] <= float(w) * 3600}
+              z = subprocess.run(f"tar -cf - -C {C} . | zstd -T0 --long=30 -q | wc -c", shell=True, capture_output=True, text=True).stdout.strip()
+              print(f"MEASURE window {w} h keeps {len(kept)} files, {sum(s for _, s in kept.values())} B, zstd {z} B")
+          time.sleep(2)
+          epoch = time.time()
+          target = {"small": "cmd/crewlet/main.go", "events": "internal/events/event.go"}[os.environ["CHANGE"]]
+          with open(target, "a") as f: f.write("\n// lint measurement\n")
+          start = time.time()
+          out = subprocess.run(["golangci-lint", "run", "-v", "--timeout=80m"], capture_output=True, text=True)
+          print(f"MEASURE lint rc={out.returncode} wall={time.time() - start:.0f} s")
+          for line in (out.stdout + out.stderr).splitlines():
+              if "packages loading at" in line or "linters took" in line or "Execution took" in line:
+                  print("MEASURE", line[-150:])
+          if w: raise SystemExit(0)
+          read = [(age, size) for p, (age, size) in pre.items() if os.path.exists(p) and os.stat(p).st_mtime > epoch]
+          print(f"MEASURE read {len(read)} restored files, {sum(s for _, s in read)} B")
+          for h in (1, 3, 6, 12, 24, 48, 72, 96, 120, 168, 336):
+              r = sum(1 for a, _ in read if a <= h * 3600)
+              k = [(a, s) for a, s in pre.values() if a <= h * 3600]
+              print(f"MEASURE window {h:>3} h: keeps {len(k)} files {sum(s for _, s in k)} B; covers {r}/{len(read)} read")
+          ages = sorted(a for a, _ in read)
+          if ages: print(f"MEASURE oldest read entry was {ages[-1] / 3600:.1f} h old; median {ages[len(ages) // 2] / 3600:.1f} h")
+
+  window:
+    name: window-${{ matrix.window }}h-${{ matrix.change }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        change: [small]
+        window: [24, 72, 120]
+    steps: *lintsteps
