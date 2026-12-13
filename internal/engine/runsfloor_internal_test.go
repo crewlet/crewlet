@@ -82,22 +82,22 @@ func TestTheDeploymentGuideSaysTheLeastANodeWithNoBoxLineBootsAt(t *testing.T) {
 // THE PAGES SAY WHAT A SEAL AND A RESTORE KEEP: the runtime's line a node
 // that seals keeps for one seal and one restore at its floors
 // (nodebudget.ArchivesFloorLine), what each further restore adds, and what
-// each holds of the heap (sandbox.SealHeldBytes, sandbox.RestoreHeldBytes).
+// each holds of the heap (executor.SealHeldBytes, executor.RestoreHeldBytes).
 //
 // Mutation: change a figure the lines are made of, and a page goes stale.
 func TestThePagesSayWhatASealAndARestoreKeep(t *testing.T) {
 	t.Parallel()
 	mib := func(n int64) int64 { return (n + 1<<19) >> 20 }
-	if sandbox.SealHeldBytes != sandbox.RestoreHeldBytes {
+	if executor.SealHeldBytes != executor.RestoreHeldBytes {
 		t.Fatalf("a seal holds %d and a restore %d: the code-sandbox page states one figure for both",
-			sandbox.SealHeldBytes, sandbox.RestoreHeldBytes)
+			executor.SealHeldBytes, executor.RestoreHeldBytes)
 	}
 	for path, wants := range map[string][]string{
 		filepath.Join("docs", "guides", "deployment.md"): {fmt.Sprintf("so its floors keep one seal and one "+
 			"restore too, %d MiB of the runtime's line, and past them it keeps more restores at once, %d MiB "+
 			"each", mib(nodebudget.ArchivesFloorLine()), mib(executor.RestorePoolBytes()*10/9))},
 		filepath.Join("docs", "concepts", "code-sandbox.md"): {fmt.Sprintf("a seal holds at most %d MiB of the "+
-			"engine's heap and a restore %d MiB", mib(sandbox.SealHeldBytes), mib(sandbox.RestoreHeldBytes)),
+			"engine's heap and a restore %d MiB", mib(executor.SealHeldBytes), mib(executor.RestoreHeldBytes)),
 			fmt.Sprintf("at most %d minutes, the slowest restore at the bound measured",
 				int(sandbox.RestoreWait/time.Minute))},
 	} {

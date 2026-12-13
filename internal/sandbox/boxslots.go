@@ -5,8 +5,6 @@ import (
 	"errors"
 	"runtime"
 	"time"
-
-	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 )
 
 // WHAT A SEAL AND A RESTORE HOLD of the engine's heap, and how many run at
@@ -24,29 +22,22 @@ import (
 // left the budget already, so the queue costs disk, never a kept box's room.
 const SealsAtOnce = 1
 
-// SealHeldBytes is the most one seal holds of the engine's heap: its upload's
-// part buffers at full width (s3obj.TransferBufferBytes), since a box is
-// sealed only to a bucket, and its own codec beside them, tar, gzip at level
-// 1, the stream sealer and the copies between, [sealCodecBytes].
-const SealHeldBytes = s3obj.TransferBufferBytes + sealCodecBytes
+// SealCodecBytes is what one seal holds of the engine's heap past its
+// upload's part buffers: tar, gzip at level 1, the stream sealer and the
+// copies between. 2.0 MiB measured at full width (TestASealHoldsAtMostItsFigure,
+// its 34.0 MiB less the parts; gzip's window and tables, tar, the copies, the
+// sealer's chunk), rounded up to whole MiB with half again to spare for a home
+// of other shapes. The part buffers are the object store's figure, which
+// internal/sandbox/executor adds (its SealHeldBytes): the sandbox links no
+// backend.
+const SealCodecBytes = 3 << 20
 
-// sealCodecBytes is what a seal holds past its part buffers: 2.0 MiB
-// measured at full width (TestASealHoldsAtMostItsFigure, its 34.0 MiB less
-// the parts; gzip's window and tables, tar, the copies, the sealer's chunk),
-// rounded up to whole MiB with half again to spare for a home of other
-// shapes.
-const sealCodecBytes = 3 << 20
-
-// RestoreHeldBytes is the most one restore holds of the engine's heap: its
-// read's part buffers at full width (s3obj.TransferBufferBytes) and its own
-// codec beside them, [restoreCodecBytes].
-const RestoreHeldBytes = s3obj.TransferBufferBytes + restoreCodecBytes
-
-// restoreCodecBytes is what a restore holds past its part buffers: 0.9 MiB
-// measured at full width over the test's home (TestARestoreHoldsAtMostItsFigure),
-// 2.5 MiB over a home of many small files, whose headers and writes it holds
-// more of; rounded up to whole MiB with room, as [sealCodecBytes] is.
-const restoreCodecBytes = 3 << 20
+// RestoreCodecBytes is what one restore holds past its read's part buffers:
+// 0.9 MiB measured at full width over the test's home
+// (TestARestoreHoldsAtMostItsFigure), 2.5 MiB over a home of many small files,
+// whose headers and writes it holds more of; rounded up to whole MiB with
+// room, as [SealCodecBytes] is.
+const RestoreCodecBytes = 3 << 20
 
 // RestoresAtMost is the most sealed boxes a node running turns turns at once
 // restores at once, and what bounds it ("turns" or "cores"): its turns, at most

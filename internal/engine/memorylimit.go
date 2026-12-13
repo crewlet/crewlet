@@ -9,7 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/redact"
-	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/testbinary"
 )
@@ -154,12 +154,12 @@ func (e *Engine) keepRestores(boot *config.Bootstrap, lines *nodebudget.Lines) {
 	}
 	if e.boxRestores.CompareAndSwap(0, int64(n)) {
 		log.Info("engine_box_restores", "restores", n, "bounded_by", by, "at_most", e.restoresAtMost,
-			"at_most_by", e.restoresBy, "restore_bytes", sandbox.RestoreHeldBytes)
+			"at_most_by", e.restoresBy, "restore_bytes", executor.RestoreHeldBytes)
 	}
 }
 
 // restoresAtOnce is how many sealed boxes this node restores at once
-// ([sandbox.CoordinatorOptions.Restores]): its lines' figure, one before
+// (internal/sandbox's CoordinatorOptions.Restores): its lines' figure, one before
 // they are sized.
 func (e *Engine) restoresAtOnce() int { return int(max(1, e.boxRestores.Load())) }
 

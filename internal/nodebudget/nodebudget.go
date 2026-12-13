@@ -106,7 +106,7 @@
 // evicted kept boxes to move and restores the sealed ones its launches find
 // (internal/sandbox's boxrestore.go; executor.NodeWork.Archives). Both stream
 // through the engine's heap, so they are terms of the runtime's line, each at
-// the live bytes its test measured (internal/sandbox's boxslots.go):
+// the live bytes its test measured (internal/sandbox/executor's pools.go):
 //
 //	term                            at once                     measured by
 //	a seal: SealHeldBytes, its      SealsAtOnce, one, held by   TestASealHoldsAtMostItsFigure

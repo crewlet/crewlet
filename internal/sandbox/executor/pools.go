@@ -3,6 +3,7 @@ package executor
 import (
 	"runtime"
 
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -59,7 +60,7 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 			w.ReadingBudget +
 			int64(w.LiveAdvances)*liveAdvanceHeldBytes()
 		if w.Archives {
-			live += sandbox.SealsAtOnce*sandbox.SealHeldBytes + int64(w.Restores)*sandbox.RestoreHeldBytes
+			live += sandbox.SealsAtOnce*SealHeldBytes + int64(w.Restores)*RestoreHeldBytes
 		}
 	}
 	return live * limitHeadroomHalves / 2
@@ -68,12 +69,23 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 // SealPoolBytes is what the node's seals add to [NodeWork.MemoryPools] where
 // it seals ([NodeWork.Archives]): with the heap's room under the limit.
 func SealPoolBytes() int64 {
-	return sandbox.SealsAtOnce * sandbox.SealHeldBytes * limitHeadroomHalves / 2
+	return sandbox.SealsAtOnce * SealHeldBytes * limitHeadroomHalves / 2
 }
 
 // RestorePoolBytes is what each restore at once adds to
 // [NodeWork.MemoryPools], with the heap's room under the limit.
-func RestorePoolBytes() int64 { return sandbox.RestoreHeldBytes * limitHeadroomHalves / 2 }
+func RestorePoolBytes() int64 { return RestoreHeldBytes * limitHeadroomHalves / 2 }
+
+// SealHeldBytes is the most one seal holds of the engine's heap: its upload's
+// part buffers at full width (s3obj.TransferBufferBytes), since a box is
+// sealed only to a bucket, and its codec beside them ([sandbox.SealCodecBytes]),
+// held to it by sandbox's TestASealHoldsAtMostItsFigure.
+const SealHeldBytes = s3obj.TransferBufferBytes + sandbox.SealCodecBytes
+
+// RestoreHeldBytes is the most one restore holds of the engine's heap: its
+// read's part buffers at full width and its codec beside them
+// ([sandbox.RestoreCodecBytes]), held by TestARestoreHoldsAtMostItsFigure.
+const RestoreHeldBytes = s3obj.TransferBufferBytes + sandbox.RestoreCodecBytes
 
 // ReadingBudgetCeiling is the most a node running turns turns at once lets
 // its readings hold where no box line counts its runs, or its memory is

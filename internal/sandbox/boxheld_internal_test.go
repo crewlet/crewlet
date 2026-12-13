@@ -16,16 +16,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/secrets"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A SEAL HOLDS AT MOST ITS FIGURE of the engine's heap, SealHeldBytes, the
+// A SEAL HOLDS AT MOST ITS FIGURE of the engine's heap, executor.SealHeldBytes, the
 // one the node's memory lines count for it, its upload at full width: tar,
 // gzip and the stream sealer streaming a home into the session store's
 // object through the s3 backend, as the engine's seal does.
@@ -33,10 +34,10 @@ import (
 // Mutation: let an upload hold more parts than partsInFlight, or shrink the
 // figure's codec past what it measured, and this goes red.
 func TestASealHoldsAtMostItsFigure(t *testing.T) {
-	holdsAtMost(t, "seal", SealHeldBytes)
+	holdsAtMost(t, "seal", s3obj.TransferBufferBytes+SealCodecBytes)
 }
 
-// A RESTORE HOLDS AT MOST ITS FIGURE, RestoreHeldBytes: the session store
+// A RESTORE HOLDS AT MOST ITS FIGURE, executor.RestoreHeldBytes: the session store
 // opening a sealed box's object through the s3 backend, its read at full
 // width, and the untar writing it into a staging directory, as the engine's
 // restore does.
@@ -44,7 +45,7 @@ func TestASealHoldsAtMostItsFigure(t *testing.T) {
 // Mutation: let a read take more buffers than partsInFlight, or shrink the
 // figure's codec past what it measured, and this goes red.
 func TestARestoreHoldsAtMostItsFigure(t *testing.T) {
-	holdsAtMost(t, "restore", RestoreHeldBytes)
+	holdsAtMost(t, "restore", s3obj.TransferBufferBytes+RestoreCodecBytes)
 }
 
 // boxHeldHomeFiles and boxHeldFileBytes are the home the cases seal: random files,
@@ -208,7 +209,7 @@ func boxHeldStage(t *testing.T, stage string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn := statelog.NewOpID(time.Now(), "")
+	turn := uuid.NewString()
 	seal := func() objstore.Object {
 		pr, pw := io.Pipe()
 		made := make(chan error, 1)
