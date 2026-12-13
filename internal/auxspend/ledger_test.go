@@ -164,7 +164,7 @@ func TestALedgersBucketNeverStraddlesTwoDays(t *testing.T) {
 func TestACallChargedAcrossMidnightIsFiledInEachDay(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	c := call(types.AuxAssistantTurn, "t-1", 0, 300, 30)
 	c.Failed = true
 	c.Days = []auxspend.DaySpent{
