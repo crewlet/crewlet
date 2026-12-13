@@ -3370,6 +3370,12 @@ type BoxRef struct {
 	// that is not a launch's does.
 	BoxWeight int64
 
+	// Since is the first attach of a box restored from its sealed archive
+	// ([executorkeep.BoxArchiveRow.BoxSince]), which a box new to the row is
+	// dated at in place of the attach's own clock: its home, checkouts
+	// included, is as old as that box ([KeptBoxMaxAge]). Zero dates it now.
+	Since time.Time
+
 	// FreshSessionID is the session of its own a continuing job's script starts in
 	// the continued one's place ([RunHandle.FreshSessionID]), written onto the job's
 	// record by the attach naming its command ([LaunchRecord.FreshSessionID]).

@@ -90,6 +90,16 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 		if got := mustGet(t, s, "t1"); got.SandboxID != "box-10" || got.LaunchNode != "node-b" {
 			t.Errorf("the relaunch's box %q is named on %q, want box-10 on node-b", got.SandboxID, got.LaunchNode)
 		}
+		// A BOX RESTORED FROM A SEALED ONE IS DATED AT THAT BOX'S FIRST ATTACH
+		// ([sandbox.BoxRef.Since]): its checkouts are as old as that box's.
+		sealedSince := attached.Add(-48 * time.Hour)
+		if err := s.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-11", Placement: "direct",
+			Node: "node-b", Harness: "claude-code", Since: sealedSince}, sandbox.Fence{}); err != nil {
+			t.Fatalf("attach a restored box: %v", err)
+		}
+		if dated := mustGet(t, s, "t1").BoxSince; !dated.Equal(sealedSince) {
+			t.Errorf("a restored box was dated %v, want the date of the box it was sealed from, %v", dated, sealedSince)
+		}
 	})
 }
 

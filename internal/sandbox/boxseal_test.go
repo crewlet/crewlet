@@ -315,6 +315,34 @@ func TestAnEvictedKeptBoxIsSealedAndRestoredForItsNextTurn(t *testing.T) {
 	})
 }
 
+// A RESTORED BOX IS AS OLD AS THE BOX IT WAS SEALED FROM: its home, checkouts
+// included, is that box's, so its row is dated at that box's first attach
+// ([BoxRef.Since]), never the restore's. Dated anew, a box moved by a
+// seal and a restore before each seventh day would never age past
+// [KeptBoxMaxAge], and its pushes would outlive Gitlet's grace.
+//
+// Mutation: attach the restored box without the sealed row's date, and this
+// goes red.
+func TestARestoredBoxIsAsOldAsTheBoxItWasSealedFrom(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, _, m, sealed := sealingNode(t, 32<<30)
+		attached := rig.now
+		_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		evict(t, rig)
+		row, named := sealed.row("t2")
+		if !named || !row.BoxSince.Equal(attached) {
+			t.Fatalf("the sealed box was named %+v (%v), want it dated at its attach %v", row, named, attached)
+		}
+		rig.now = rig.now.Add(time.Hour)
+		restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
+		if got := rig.get("t3"); got.SandboxID == "" || !got.BoxSince.Equal(attached) {
+			t.Errorf("the restored box %q is dated %v, want its sealed box's first attach %v",
+				got.SandboxID, got.BoxSince, attached)
+		}
+	})
+}
+
 // A TAKE ON THE NODE STOPS ITS BOX'S SEAL and continues in the box as it
 // stands: an eviction's seal is background work, and a next turn that comes
 // before it is named takes the box in place, nothing named on the log.

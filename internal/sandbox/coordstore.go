@@ -1922,9 +1922,13 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		job = handedSet{}
 		// A BOX NEW TO THE ROW IS DATED HERE, one it names keeps its date
 		// ([PendingRun.BoxSince]): a continued job attaches its turn's kept box
-		// twice, and a re-dated box would never age past [KeptBoxMaxAge].
+		// twice, and a re-dated box would never age past [KeptBoxMaxAge]. A
+		// restored box keeps its sealed one's date ([BoxRef.Since]) likewise.
 		if run.SandboxID != box.SandboxID {
 			run.BoxSince = s.clock()
+			if !box.Since.IsZero() {
+				run.BoxSince = box.Since.UTC()
+			}
 		}
 		run.SandboxID = box.SandboxID
 		run.CommandID = box.CommandID

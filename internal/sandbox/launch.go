@@ -1131,11 +1131,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// Attached before the job starts, for the reason above — WITH ITS CELL,
 	// in the same write: a relaunch may run in another cell than the job
 	// before it, and the row is how every later reader reaches the box.
-	if err = store.AttachSandbox(ctx, req.Turn.TurnID, BoxRef{
-		SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
-		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec,
-		BoxWeight: admission.Weight(),
-	}, fence); err != nil {
+	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
+		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxWeight: admission.Weight()}
+	if took.sealed != nil {
+		ref.Since = took.sealed.BoxSince
+	}
+	if err = store.AttachSandbox(ctx, req.Turn.TurnID, ref, fence); err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
 	}
