@@ -159,7 +159,7 @@ type RunRequest struct {
 // both.
 type RunProgress struct {
 	Run  string    `json:"run"`
-	At   time.Time `json:"at"`
+	At   time.Time `json:"at"` //fleettime:local the running node's own reading, shown; a cut reads the log's stamp
 	Text string    `json:"text"`
 	// Step is what the line is, one of [ProgressSteps]; Failed marks a step
 	// that failed, Why its reason in the engine's words, and Detail what it
@@ -174,6 +174,11 @@ type RunProgress struct {
 	// takes the run over resumes from it rather than starting over; the
 	// newest one a run wrote stands (ADR-0166). Absent from a line alone.
 	Checkpoint json.RawMessage `json:"checkpoint,omitempty"`
+	// Started is when the run began on the fleet's time, minted once before it
+	// ran: a holder closing the run after its writer stopped records that
+	// start, whatever its own clock reads. Absent before version 5, and from a
+	// checkpoint alone.
+	Started fleettime.Started `json:"started,omitzero"`
 }
 
 // MaxProgressBytes bounds one progress line's text, its detail and its why

@@ -11,11 +11,11 @@ import (
 // migration 0227). The file is built as 0226 left it, so 0227 backfills rows
 // a data node already held: after it, no row has a zero stamp but an episode
 // still standing, whose clear nobody took, and a run no record answered yet;
-// each cleared episode keeps the span between its instants, none where that
-// span is not positive. The retention and the alarm window cut on these
-// stamps, and a zero one never cuts, so a row left at zero would outlive every
-// retention. Mutation: drop any backfill, or its condition, and a case goes
-// red.
+// a line keeps no fleet start, which it never carried; each cleared episode
+// keeps the span between its instants, none where that span is not positive.
+// The retention and the alarm window cut on these stamps, and a zero one never
+// cuts, so a row left at zero would outlive every retention. Mutation: drop
+// any backfill, or its condition, and a case goes red.
 func TestAnUpgradedEstatesAdvisorRowsCarryTheLogsStamps(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -86,6 +86,8 @@ func TestAnUpgradedEstatesAdvisorRowsCarryTheLogsStamps(t *testing.T) {
 		{"no stamp on the run no record answered", `SELECT COUNT(*) FROM advisor_runs
 			WHERE run_id = 'asked' AND recorded_at = 0`, 1},
 		{"the line stamped at its instant", `SELECT COUNT(*) FROM advisor_run_progress WHERE logged_at = 40`, 1},
+		{"no fleet start on a line that carried none", `SELECT COUNT(*) FROM advisor_run_progress
+			WHERE run_started = 0`, 1},
 		{"the checkpoint stamped at its instant", `SELECT COUNT(*) FROM advisor_run_checkpoint
 			WHERE logged_at = 50`, 1},
 		{"no other zero stamp", `SELECT

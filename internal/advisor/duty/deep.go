@@ -171,7 +171,8 @@ const DeepScope = "deep"
 // when it ends (a person's presses), or under one id at a slot: a new one, or
 // the id of the run it takes over. prior is what the run did before this
 // investigation, recorded with it as one run: a press's checks, or when the
-// holder it takes the run over from began it.
+// holder it takes the run over from began it. The run's lines carry its start,
+// prior's where there is one, for a holder that closes it after this one stops.
 func (d *Duty) startDeep(ctx context.Context, now time.Time, trigger Trigger, by string, ids []string, prior *Run) {
 	runCtx, cancel := context.WithCancel(ctx)
 	f := &flight{cancel: cancel, done: make(chan struct{})}
@@ -182,7 +183,11 @@ func (d *Duty) startDeep(ctx context.Context, now time.Time, trigger Trigger, by
 	go func() {
 		defer close(f.done)
 		defer cancel()
-		run := d.runDeep(runCtx, now, started, trigger, by, ids[0])
+		from := started
+		if prior != nil {
+			from = prior.StartedAt
+		}
+		run := d.runDeep(runCtx, now, from, trigger, by, ids[0])
 		if prior != nil {
 			run = joined(*prior, run)
 		}
@@ -253,8 +258,9 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (b
 		if i == resume {
 			continue
 		}
-		errs = append(errs, d.conclude(ctx, Run{ID: u.Run, Trigger: TriggerSchedule, StartedAt: storedStart(u.First),
-			EndedAt: storedStart(u.Last), Status: RunInterrupted, Kind: advisordomain.RunKindDeep,
+		ended := d.ended(u.Started)
+		errs = append(errs, d.conclude(ctx, Run{ID: u.Run, Trigger: TriggerSchedule, StartedAt: begun(u, ended),
+			EndedAt: ended, Status: RunInterrupted, Kind: advisordomain.RunKindDeep,
 			Model: map[string]any{"status": string(advisor.PassFailed), "reason": InterruptedSaid}}))
 	}
 	if resume < 0 {
@@ -262,8 +268,19 @@ func (d *Duty) closeUnowned(ctx context.Context, now time.Time, last cadence) (b
 	}
 	u := unowned[resume]
 	log.InfoContext(ctx, "advisor_deep_run_taken_over", "run", u.Run)
-	d.startDeep(ctx, now, TriggerSchedule, "", []string{u.Run}, &Run{StartedAt: storedStart(u.First), Status: RunDone})
+	d.startDeep(ctx, now, TriggerSchedule, "", []string{u.Run},
+		&Run{StartedAt: begun(u, advisor.FleetReading(d.Fleet).Started()), Status: RunDone})
 	return true, errors.Join(errs...)
+}
+
+// begun is when u began on the fleet's time, as its lines carry it, else at:
+// lines an older build wrote carry no start, and the run is shown as of no
+// length at the reading that closes or takes it over.
+func begun(u Unowned, at fleettime.Started) fleettime.Started {
+	if u.Started.IsZero() {
+		return at
+	}
+	return u.Started
 }
 
 // runDeep is one deep run, reconciled with the log where it concluded.
@@ -295,14 +312,16 @@ func (d *Duty) runDeep(ctx context.Context, now time.Time, started fleettime.Sta
 	// resumes it; none once the lease may be a peer's, which owns the run.
 	result, err := d.Deep.Deep(ctx, now, dismissed, live, DeepIO{
 		Progress: func(l Line) {
+			//fleettime:local the line's instant and the claim's are both this node's own readings
 			if !d.holds(l.At) {
 				return
 			}
-			if perr := d.Log.Progress(ctx, id, l); perr != nil {
+			if perr := d.Log.Progress(ctx, id, started, l); perr != nil {
 				log.WarnContext(ctx, "advisor_progress_not_recorded", "run", id, "error", perr.Error())
 			}
 		},
 		Checkpoint: func(at time.Time, body json.RawMessage) {
+			//fleettime:local as a line's: this node judging its own claim
 			if !d.holds(at) {
 				return
 			}
@@ -404,7 +423,7 @@ func (d *Duty) pressed(ctx context.Context, now time.Time, requests []Request) e
 	rules := d.run(ctx, now, true, model, TriggerPerson, first.By, first.Run)
 	rules.Kind = advisordomain.RunKindDeep
 	if skipped == "" {
-		if perr := d.Log.Progress(ctx, first.Run, checksSaid(d.Now().UTC(), rules)); perr != nil {
+		if perr := d.Log.Progress(ctx, first.Run, rules.StartedAt, checksSaid(d.Now().UTC(), rules)); perr != nil {
 			log.WarnContext(ctx, "advisor_progress_not_recorded", "run", first.Run, "error", perr.Error())
 		}
 		d.startDeep(ctx, now, TriggerPerson, first.By, ids, &rules)

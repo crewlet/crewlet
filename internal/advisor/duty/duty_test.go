@@ -39,6 +39,8 @@ type fakeLog struct {
 	// heard is when each run wrote each of its lines, and lines every line.
 	heard map[string][]time.Time
 	lines []duty.Line
+	// started is the start each run's lines carry.
+	started map[string]fleettime.Started
 }
 
 func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error)      { return l.live, nil }
@@ -58,15 +60,16 @@ func (l *fakeLog) LastDone(context.Context) (map[string]fleettime.Started, error
 	return out, nil
 }
 
-func (l *fakeLog) Progress(_ context.Context, run string, line duty.Line) error {
+func (l *fakeLog) Progress(_ context.Context, run string, started fleettime.Started, line duty.Line) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.progress = append(l.progress, run+": "+line.Text)
 	l.lines = append(l.lines, line)
 	if l.heard == nil {
-		l.heard = map[string][]time.Time{}
+		l.heard, l.started = map[string][]time.Time{}, map[string]fleettime.Started{}
 	}
 	l.heard[run] = append(l.heard[run], line.At)
+	l.started[run] = started
 	return nil
 }
 
@@ -81,8 +84,9 @@ func (l *fakeLog) Unowned(context.Context) ([]duty.Unowned, error) {
 			continue
 		}
 		out = append(out, duty.Unowned{Run: run,
-			First: slices.MinFunc(at, time.Time.Compare),  //fixedwait:stated the lines' instants the test's clock set
-			Last:  slices.MaxFunc(at, time.Time.Compare)}) //fixedwait:stated the lines' instants the test's clock set
+			First:   slices.MinFunc(at, time.Time.Compare), //fixedwait:stated the lines' instants the test's clock set
+			Last:    slices.MaxFunc(at, time.Time.Compare), //fixedwait:stated the lines' instants the test's clock set
+			Started: l.started[run]})
 	}
 	slices.SortFunc(out, func(a, b duty.Unowned) int {
 		return a.First.Compare(b.First) //fixedwait:stated the runs' first instants the test's clock set

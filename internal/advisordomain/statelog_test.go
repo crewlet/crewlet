@@ -266,6 +266,10 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-why", advisordomain.OpProgress,
 			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped, Text: "Could not read capacity",
 				Why: "the ledger is down"})
+	case "RunProgress.Started":
+		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-started", advisordomain.OpProgress,
+			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped, Text: "reading capacity",
+				Started: fleettime.StoredStarted(suiteStamped)})
 	case "RunProgress.Checkpoint":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-checkpoint", advisordomain.OpProgress,
 			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped,

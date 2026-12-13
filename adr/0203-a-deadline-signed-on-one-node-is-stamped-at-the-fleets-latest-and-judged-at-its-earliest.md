@@ -135,6 +135,9 @@
   - `internal/advisor.TestAClearIsQuickByTheSpanItsTrackerMeasured`
   - `internal/api/queries.TestTheAlarmsHistoryIsReadOverTheFleetsWeek`
   - `internal/api.TestAnAppliedMoveMintsItsEffectCheckOnTheFleetsTime`
+  - `internal/api/queries.TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun`
+  - `internal/advisor/duty.TestALineIsWrittenOnlyWhileThisHoldersOwnClaimStands`
+  - `internal/advisordomain.TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -220,6 +223,10 @@ early and expires no finding early), the Advisor's alarm window (the week
 its alarm classes read, pinned once per read and set against the log's stamps
 of each raise and clear, so off by at most `WindowClockErr` and the log
 leaders' disagreement, an episode's length the span its own tracker measured),
+the Advisor's deep run (its start a `Started` minted once before it runs and
+carried on its progress lines, so a holder closing it after its writer stopped
+records that start whatever its own clock reads; shown running only while the
+log's stamp of its newest line is recent on the pinned reading),
 and an OpenID Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a

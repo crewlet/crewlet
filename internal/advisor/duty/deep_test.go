@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,8 @@ type fakeDeep struct {
 	// wrote, where set, is told each time a run has written its line and
 	// its checkpoint.
 	wrote chan struct{}
+	// late is a further line each run writes, this long after it began.
+	late []time.Duration
 }
 
 func (f *fakeDeep) Assigned() bool { return f.assigned }
@@ -39,6 +42,9 @@ func (f *fakeDeep) Deep(ctx context.Context, now time.Time, _, _ []advisor.Store
 	f.mu.Unlock()
 	io.Progress(duty.Line{At: now, Step: advisordomain.ProgressRead, Text: "reading capacity", Detail: "capacity"})
 	io.Checkpoint(now, json.RawMessage(fmt.Sprintf(`{"agenda":[{"id":"A1","verdict":"confirmed"}],"run":%d}`, f.runs)))
+	for _, d := range f.late {
+		io.Progress(duty.Line{At: now.Add(d), Step: advisordomain.ProgressNote, Text: "late " + d.String()})
+	}
 	if f.wrote != nil {
 		f.wrote <- struct{}{}
 	}
@@ -241,5 +247,30 @@ func TestOnePressIsOneRunOfTheChecksAndTheInvestigation(t *testing.T) {
 	d.WaitDeep()
 	if deep.runs != 2 || l.runs[len(l.runs)-1].ID != "later" {
 		t.Errorf("a press past the window ran %d investigations, want a second", deep.runs)
+	}
+}
+
+// A LINE IS WRITTEN ONLY WHILE THIS HOLDER'S OWN CLAIM STANDS: the line's
+// instant and the claim's are both this node's own readings, a judgement it
+// makes of itself (//fleettime:local), so a line within LeaseTTL of the claim
+// is written and one at it, when a peer may hold the lease, is not. Mutation:
+// write every line, or judge the claim's lapse late, and a case goes red.
+func TestALineIsWrittenOnlyWhileThisHoldersOwnClaimStands(t *testing.T) {
+	t.Parallel()
+	l, r, c := &fakeLog{}, &fakeReader{signature: "r1"}, &clock{now: start}
+	d := newDuty(l, r, nil, c)
+	deep := &fakeDeep{assigned: true, release: make(chan struct{}),
+		late: []time.Duration{duty.LeaseTTL - time.Second, duty.LeaseTTL}}
+	d.Deep = deep
+	l.requested = []duty.Request{{Run: "pressed", By: "owner", Kind: advisordomain.RunKindDeep}}
+	d.Claim = func(context.Context) (bool, error) { return true, nil }
+	step(t, d)
+	close(deep.release)
+	d.WaitDeep()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	late := slices.DeleteFunc(slices.Clone(l.progress), func(line string) bool { return !strings.Contains(line, ": late ") })
+	if want := []string{"pressed: late " + (duty.LeaseTTL - time.Second).String()}; !slices.Equal(late, want) {
+		t.Errorf("late lines written %q, want %q: none at the claim's lapse", late, want)
 	}
 }

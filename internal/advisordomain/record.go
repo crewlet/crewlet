@@ -22,8 +22,8 @@ import (
 //   - 3: a deep run's checkpoint on its progress record (`checkpoint`).
 //   - 4: a run recorded `interrupted` ([RunInterrupted]), and a progress
 //     line's `step`, `failed`, `detail` and `why` (ADR-0166).
-//   - 5: spans, never instants: a dismissal's hold (`hold.for`, `hold.for_good`,
-//     ADR-0210), the retention (`*_for`) and how long an alarm stood.
+//   - 5: a dismissal's hold (`hold.for`, `hold.for_good`, ADR-0210), the
+//     retention (`*_for`), an alarm's `stood_for` and a deep run's `started`.
 const RecordVersion = 5
 
 // baseRecordVersion is version 1, the base format.
@@ -57,6 +57,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Expiry.ReportsFor", Since: 5, Path: []string{"mutation", "reports_for"}},
 	{Name: "Expiry.AlarmsFor", Since: 5, Path: []string{"mutation", "alarms_for"}},
 	{Name: "AlarmClear.StoodFor", Since: 5, Path: []string{"mutation", "stood_for"}},
+	{Name: "RunProgress.Started", Since: 5, Path: []string{"mutation", "started"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

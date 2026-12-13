@@ -27,8 +27,11 @@
 // and has no row ([Log.Unowned]): a run this holder keeps for its record is
 // recorded again; the newest begun within the current slot, while a deep run is
 // still due, is taken over under its own id and resumes from its checkpoint;
-// any other is recorded interrupted, from its first line to its last. A
-// person's press keeps its request, which the next holder runs (ADR-0166).
+// any other is recorded interrupted, from the start its lines carry, minted on
+// the fleet's time once before it ran, to this holder's reading as it closes
+// it, whatever its own clock reads of the start. Lines carrying no start (an
+// older build's) make a run of no length at the close. A person's press keeps
+// its request, which the next holder runs (ADR-0166).
 //
 // A holder writes only what it provably owns: its last successful claim is
 // younger than [LeaseTTL]. A renewal that fails for that long stops its deep
@@ -198,8 +201,9 @@ type Log interface {
 	// Unowned is every run that wrote progress and has no row (no request,
 	// no record): a deep run at its slot whose holder stopped mid-run.
 	Unowned(ctx context.Context) ([]Unowned, error)
-	// Progress writes one line of a deep run's progress.
-	Progress(ctx context.Context, run string, l Line) error
+	// Progress writes one line of a deep run's progress, with when the run
+	// began on the fleet's time.
+	Progress(ctx context.Context, run string, started fleettime.Started, l Line) error
 	// Checkpoint writes where a deep run stands, which a holder taking it
 	// over resumes from.
 	Checkpoint(ctx context.Context, run string, at time.Time, body json.RawMessage) error
@@ -214,7 +218,7 @@ type Log interface {
 // is, whether that step failed and why, and what it asked (a read's call, a
 // verdict's item and question).
 type Line struct {
-	At     time.Time
+	At     time.Time //fleettime:local the running node's own reading, shown and judged only by it
 	Text   string
 	Step   advisordomain.ProgressStep
 	Failed bool
@@ -223,10 +227,14 @@ type Line struct {
 }
 
 // Unowned is a run whose holder stopped mid-run, and when it was first and
-// last heard from: its first and newest progress lines.
+// last heard from: when the log took its first and newest progress lines,
+// zero where an older data node's answer said none.
 type Unowned struct {
 	Run         string
 	First, Last time.Time
+	// Started is when the run began on the fleet's time, as its lines carry
+	// it; zero where none did.
+	Started fleettime.Started
 }
 
 // Request is a person's Run.

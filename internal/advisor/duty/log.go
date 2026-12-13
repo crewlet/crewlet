@@ -153,7 +153,7 @@ func (l advisorLog) Unowned(ctx context.Context) ([]Unowned, error) {
 	}
 	out := make([]Unowned, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Unowned{Run: r.Run, First: r.First, Last: r.Last})
+		out = append(out, Unowned{Run: r.Run, First: r.First, Last: r.Last, Started: r.Started})
 	}
 	return out, nil
 }
@@ -422,8 +422,9 @@ func (l advisorLog) Resume(ctx context.Context, run string) (json.RawMessage, er
 }
 
 // Progress publishes one line of a deep run's progress.
-func (l advisorLog) Progress(ctx context.Context, run string, line Line) error {
+func (l advisorLog) Progress(ctx context.Context, run string, started fleettime.Started, line Line) error {
 	_, err := l.writes.Progress(ctx, l.call("advisor_progress"), advisordomain.RunProgress{Run: run,
-		At: line.At.UTC(), Text: line.Text, Step: line.Step, Failed: line.Failed, Detail: line.Detail, Why: line.Why})
+		At: line.At.UTC(), Text: line.Text, Step: line.Step, Failed: line.Failed, Detail: line.Detail, Why: line.Why,
+		Started: started})
 	return err
 }

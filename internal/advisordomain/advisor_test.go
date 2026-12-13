@@ -628,6 +628,28 @@ func TestADeepRunsProgressIsReadWhileItRuns(t *testing.T) {
 	}
 }
 
+// UNOWNED RUNS COME FIRST HEARD FIRST ON THE LOG'S STAMPS, never on the
+// instants their writers' clocks said: what the closer reaches first within
+// [advisordomain.MaxPending] is what the log took first. Mutation: order by the
+// lines' own instants, and a run whose writer's clock ran behind jumps ahead.
+func TestUnownedRunsComeFirstHeardFirstOnTheLogsStamps(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	const first, second = "1b3a2f1e-0d9c-4b8a-9f7e-6d5c4b3a2f1e", "2c4b3a2f-1e0d-4c9b-8a7f-6e5d4c3b2a1f"
+	for _, line := range []advisordomain.RunProgress{
+		{Run: first, At: writerClock, Step: advisordomain.ProgressNote, Text: "reading capacity"},
+		{Run: second, At: writerClock.Add(-time.Hour), Step: advisordomain.ProgressNote, Text: "reading capacity"},
+	} {
+		if _, err := n.writer.Progress(t.Context(), engineCall(), line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unowned, err := n.reader().Unowned(t.Context(), stale)
+	if err != nil || len(unowned) != 2 || unowned[0].Run != first || unowned[1].Run != second {
+		t.Errorf("unowned = %+v (%v), want %s then %s, as the log took them", unowned, err, first, second)
+	}
+}
+
 // A RUN WHOSE HOLDER STOPPED IS UNOWNED UNTIL A RECORD CLOSES IT: a run with
 // lines and no row is unowned, with when it was first and last heard from; a
 // press (its request row) and a recorded run are not; and once it is recorded
@@ -649,9 +671,13 @@ func TestARunWhoseHolderStoppedIsUnownedUntilARecordClosesIt(t *testing.T) {
 		}
 	}
 	unowned, err := n.reader().Unowned(t.Context(), stale)
-	if err != nil || len(unowned) != 1 || unowned[0].Run != orphan || !unowned[0].First.Equal(writerClock) ||
-		!unowned[0].Last.Equal(writerClock.Add(time.Minute)) {
-		t.Fatalf("unowned = %+v (%v), want the orphan alone, heard from over its two lines", unowned, err)
+	// First and Last are the log's stamps of its lines, never the instants
+	// their writer's clock said.
+	if err != nil || len(unowned) != 1 || unowned[0].Run != orphan || unowned[0].First.IsZero() ||
+		unowned[0].Last.IsZero() || unowned[0].First.Equal(writerClock) ||
+		unowned[0].Last.Equal(writerClock.Add(time.Minute)) {
+		t.Fatalf("unowned = %+v (%v), want the orphan alone, heard from over its two lines on the log's stamps",
+			unowned, err)
 	}
 	before, err := n.reader().LastRunOfClasses(t.Context(), stale)
 	if err != nil {
