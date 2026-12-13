@@ -265,7 +265,7 @@ type AgentTurnStarted struct {
 	// node holds no lease (a node with no seat host). It rises with every
 	// tenure, so a step stamped below the newest the seat published came
 	// from a holder the seat has since left: internal/api/livestate drops it.
-	SeatEpoch int64 `json:"seat_epoch,omitempty"`
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey].
 	WorkKey string `json:"work_key,omitempty"`
@@ -351,7 +351,7 @@ type AgentTurnCompleted struct {
 	TurnID string `json:"turn_id"`
 	// SeatEpoch is the seat lease's epoch this segment ran under: see
 	// [AgentTurnStarted.SeatEpoch].
-	SeatEpoch int64 `json:"seat_epoch,omitempty"`
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey        string `json:"work_key,omitempty"`
@@ -773,7 +773,7 @@ type AgentPhaseStarted struct {
 	TurnID   string `json:"turn_id"`
 	// SeatEpoch is the seat lease's epoch this segment ran under: see
 	// [AgentTurnStarted.SeatEpoch].
-	SeatEpoch int64 `json:"seat_epoch,omitempty"`
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey   string `json:"work_key,omitempty"`
@@ -822,7 +822,7 @@ type AgentPhaseCompleted struct {
 	TurnID string `json:"turn_id"`
 	// SeatEpoch is the seat lease's epoch this segment ran under: see
 	// [AgentTurnStarted.SeatEpoch].
-	SeatEpoch int64 `json:"seat_epoch,omitempty"`
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — the set
 	// of trigger events the dispatch derived it from, stable across a
 	// re-run and across nodes, and empty for a trigger with none.
@@ -1163,7 +1163,7 @@ type AgentTurnProgress struct {
 	TurnID   string `json:"turn_id"`
 	// SeatEpoch is the seat lease's epoch this segment ran under: see
 	// [AgentTurnStarted.SeatEpoch].
-	SeatEpoch int64 `json:"seat_epoch,omitempty"`
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey   string `json:"work_key,omitempty"`

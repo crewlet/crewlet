@@ -72,7 +72,7 @@ type AgentSpawned struct {
 	// SeatEpoch is the epoch of the seat lease this tenure holds: see
 	// [AgentTurnStarted.SeatEpoch]. A turn the seat ran under an older one
 	// is the previous holder's.
-	SeatEpoch int64 `json:"seat_epoch,omitempty"`
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 }
 
 // EventType is the "agent_spawned" wire type.
