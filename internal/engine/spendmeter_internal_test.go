@@ -121,7 +121,7 @@ func askedByAda(t *testing.T, e *Engine, c *Company) []*events.Event {
 	t.Helper()
 	ctx := t.Context()
 	pub := &capturedEvents{}
-	e.auxSpend = auxspend.NewLedger(pub)
+	e.auxSpend = auxspend.NewLedger(pub, nil)
 	c.Config.Providers.LLM = map[string]config.LLMProvider{"helper": {Model: "sonnet"}}
 	c.Config.Assistant.Model = "helper"
 	c.Helpers = map[string]llm.Provider{"helper": &answeringProvider{in: 30, out: 12}}
