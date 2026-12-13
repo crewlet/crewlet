@@ -151,6 +151,7 @@
   - `internal/notify.TestAnAppsInstantIsHeldToItsReceipt`
   - `internal/notify.TestAWakeWithNoInstantTakesItsDeliverys`
   - `internal/slack.TestTwoRepliesOfOneThreadAreReadInSlacksOrder`
+  - `internal/datadog.TestEveryDatadogCopyIsSequencedOnDatadogsClock`
   - `internal/changefeed.TestADeliveryCarriesItsRecordsBrokerInstant`
   - `internal/engine.TestADomainsWakesAreReadAsItsLogStoredThem`
 - **Tag-status:** unreleased
@@ -383,8 +384,8 @@ clocks within 0.1 to 1 ms.
 **So a wake takes the instant its change's sequencer gave it**, and a
 thread's order does not rest on the band. A vendor's delivery wakes under the
 vendor's own instant (Slack's message `ts`, Jira's and Confluence's
-`timestamp`, and on GitHub and GitLab a comment's, a note's or a review's
-creation, the events that add to a thread), held to [receipt − the vendor's
+`timestamp`, Datadog's alert `date`, and on GitHub and GitLab a comment's, a
+note's or a review's creation, the events that add to a thread), held to [receipt − the vendor's
 retry window, receipt] at receipt (`notify.Sequenced`): a retry keeps its
 instant, one ahead of the receipt is the receipt, and a payload with none is
 the receipt. GitHub's and GitLab's instants are whole seconds before GitLab
@@ -393,9 +394,8 @@ dispatch's stable sort keeps. A domain's change wakes
 under its log's broker instant (`changefeed.Record.StoredAt`), the instant
 its rows order by, which the change feed reads off the record it relays and
 every redelivery reads alike. The band applies only to events minted on
-several nodes with no sequencer: a2a, the scheduler, a vendor's event that
-adds to no thread, and a vendor whose payload names no instant (Datadog's
-template).
+several nodes with no sequencer: a2a, the scheduler, and a code host's event
+that adds to no thread.
 
 **A producer that publishes one value more than once seals its instant from
 the same mint as it builds it**: a held park notice, a coalesced record, the
