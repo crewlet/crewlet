@@ -18,6 +18,10 @@ import (
 // behind it.
 type Ingester interface {
 	Ingest(livestate.Envelope)
+	// FeedGap is the feed having possibly missed events: the projection
+	// forgets which of its state the feed set, so the re-seed after it
+	// decides what the gap hid ([livestate.LiveState.FeedGap]).
+	FeedGap()
 }
 
 // Projector feeds this node's live projection from the whole company's events.
@@ -89,13 +93,15 @@ func (p *Projector) onEvent(_ context.Context, _ string, ev *events.Event) {
 }
 
 // onGap is the feed having possibly missed events: the projection holds what
-// it was told and nothing says what it was not, so the stores it was seeded
-// from are read again. Called in the feed's order, before any event after the
-// gap, so whatever the projection must forget at a gap is forgotten here.
+// it was told and nothing says what it was not, so it forgets which of its
+// state the feed set, then the stores it was seeded from are read again. Called
+// in the feed's order, before any event after the gap: the forgetting precedes
+// every later event, and the re-seed lands behind them, deferring to each.
 func (p *Projector) onGap(ctx context.Context) {
 	log.WarnContext(ctx, "projector_feed_gap", "pattern", topics.EventsWildcard,
 		"detail", "the live feed may have missed events; the projection's boot seeds "+
 			"are read again, and every open screen is sent what they land")
+	p.live.FeedGap()
 	if p.reseed != nil {
 		p.reseed()
 	}

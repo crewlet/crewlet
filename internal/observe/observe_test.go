@@ -39,16 +39,30 @@ func (s *sink) count() int {
 	return len(s.rows)
 }
 
-// ingester records what the projection was pushed.
+// ingester records what the projection was pushed, and how many feed gaps it
+// was told of.
 type ingester struct {
 	mu   sync.Mutex
 	envs []livestate.Envelope
+	gaps int
 }
 
 func (i *ingester) Ingest(env livestate.Envelope) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.envs = append(i.envs, env)
+}
+
+func (i *ingester) FeedGap() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.gaps++
+}
+
+func (i *ingester) gapsTold() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.gaps
 }
 
 func (i *ingester) types() []string {

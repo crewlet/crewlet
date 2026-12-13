@@ -27,13 +27,17 @@ func (g *gapQueue) SubscribeStream(ctx context.Context, pattern string, h queue.
 	return g.EventQueue.SubscribeStream(ctx, pattern, h, opts...)
 }
 
-// A GAP IN THE LIVE FEED READS THE PROJECTION'S SEEDS AGAIN.
+// A GAP IN THE LIVE FEED READS THE PROJECTION'S SEEDS AGAIN, AFTER THE
+// PROJECTION FORGOT WHICH OF ITS STATE THE FEED SET.
 //
 // A feed that may have missed events left the projection holding what it was
 // told and nothing of what it was not, for the life of the process; the stores
-// it was seeded from hold the rest, so the boot seeds are read again.
+// it was seeded from hold the rest, so the boot seeds are read again. Read
+// before the projection forgot, the re-seed would defer to the very state the
+// gap left stale.
 //
-// Mutation: have the projector's Gap read nothing, and the seeds are read once.
+// Mutations: have the projector's Gap read nothing, and the seeds are read
+// once; have it skip FeedGap, and the second read finds the projection untold.
 func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
 	t.Parallel()
 	q := memory.New()
@@ -44,11 +48,18 @@ func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
 	gq := &gapQueue{EventQueue: q}
 
 	var reads atomic.Int64
+	var toldFirst atomic.Bool
+	live := &ingester{}
 	seeding := observe.NewSeeding(observe.BootSeed{
 		Name: "the history", NotSeeded: "history_not_seeded", Seeded: "history_seeded",
-		Attempt: func(context.Context) error { reads.Add(1); return nil },
+		Attempt: func(context.Context) error {
+			if reads.Add(1) == 2 {
+				toldFirst.Store(live.gapsTold() == 1)
+			}
+			return nil
+		},
 	})
-	p := observe.NewProjector(gq, &ingester{}, seeding.Again)
+	p := observe.NewProjector(gq, live, seeding.Again)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -65,6 +76,9 @@ func TestAGapInTheLiveFeedReadsTheProjectionsSeedsAgain(t *testing.T) {
 	}
 	gap(t.Context())
 	waitFor(t, "the seed read again after the gap", func() bool { return reads.Load() == 2 })
+	if !toldFirst.Load() {
+		t.Error("the seeds were read again before the projection was told of the gap")
+	}
 }
 
 // A SEED BEING READ WHEN THE FEED GAPS IS READ ONCE MORE AFTER IT LANDS: what it

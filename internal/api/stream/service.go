@@ -378,6 +378,11 @@ func (s *Service) Ingest(env livestate.Envelope) {
 	}
 }
 
+// FeedGap is the live feed having possibly missed events
+// ([livestate.LiveState.FeedGap]). It moves nothing a screen draws, so it pushes
+// nothing: the re-seed that follows does.
+func (s *Service) FeedGap() { s.state.FeedGap() }
+
 // ReconcileExecutors lands a read of the durable run record on the projection
 // and pushes the sandbox set when it moved — which is what corrects every open
 // panel when an event that would have was lost.
