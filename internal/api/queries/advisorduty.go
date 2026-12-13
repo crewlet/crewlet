@@ -26,7 +26,7 @@ import (
 // engine's questions through ask (ADR-0166).
 func (s Sources) AdvisorDuty(log duty.Log, claim func(context.Context) (bool, error), ask AskQuestion) *duty.Duty {
 	d := &duty.Duty{Log: log, Read: advisorObserver{s: s, ask: ask}, Claim: claim, NewID: uuid.NewString,
-		Now: s.clock, Zone: s.zone}
+		Now: s.clock, Zone: s.zone, Fleet: s.FleetTime}
 	if s.AdvisorModel != nil {
 		d.Model = &modelpass.Service{Models: s.AdvisorModel, Read: s.advisorModelData}
 		d.Deep = &modelpass.DeepService{Models: s.AdvisorModel, Read: s.advisorDeepData(ask),

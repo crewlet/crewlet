@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -112,10 +113,24 @@ func (l advisorLog) Dismissed(ctx context.Context) ([]advisor.Stored, error) {
 // of: five pages of the newest, more than a quarter of daily passes lists.
 const maxDismissedPages = 5
 
-// LastDone is when a run last concluded about each scope and group.
-func (l advisorLog) LastDone(ctx context.Context) (map[string]time.Time, error) {
-	return l.reads.LastRunOfClasses(ctx, fresh)
+// LastDone is when a run last concluded about each scope and group, read back
+// as the fleet's time each run's record was stamped on.
+func (l advisorLog) LastDone(ctx context.Context) (map[string]fleettime.Started, error) {
+	ended, err := l.reads.LastRunOfClasses(ctx, fresh)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]fleettime.Started, len(ended))
+	for scope, at := range ended {
+		out[scope] = storedStart(at)
+	}
+	return out, nil
 }
+
+// storedStart is a run's instant as its record stores it.
+//
+//fleettime:decode
+func storedStart(at time.Time) fleettime.Started { return fleettime.StoredStarted(at) }
 
 // Requested is every Run no run has answered yet.
 func (l advisorLog) Requested(ctx context.Context) ([]Request, error) {
@@ -138,7 +153,7 @@ func (l advisorLog) Unowned(ctx context.Context) ([]Unowned, error) {
 	}
 	out := make([]Unowned, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Unowned{Run: r.Run, First: r.First, Last: r.Last})
+		out = append(out, Unowned{Run: r.Run, First: r.First, Last: r.Last, Started: r.Started})
 	}
 	return out, nil
 }
@@ -407,8 +422,9 @@ func (l advisorLog) Resume(ctx context.Context, run string) (json.RawMessage, er
 }
 
 // Progress publishes one line of a deep run's progress.
-func (l advisorLog) Progress(ctx context.Context, run string, line Line) error {
+func (l advisorLog) Progress(ctx context.Context, run string, started fleettime.Started, line Line) error {
 	_, err := l.writes.Progress(ctx, l.call("advisor_progress"), advisordomain.RunProgress{Run: run,
-		At: line.At.UTC(), Text: line.Text, Step: line.Step, Failed: line.Failed, Detail: line.Detail, Why: line.Why})
+		At: line.At.UTC(), Text: line.Text, Step: line.Step, Failed: line.Failed, Detail: line.Detail, Why: line.Why,
+		Started: started})
 	return err
 }

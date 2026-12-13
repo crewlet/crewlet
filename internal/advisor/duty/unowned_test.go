@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // recordOf is the record l holds for run, nil where it holds none.
@@ -20,12 +22,13 @@ func recordOf(l *fakeLog, run string) *duty.Run {
 	return nil
 }
 
-// heardAt writes run's lines at each instant, as a holder that stopped left them.
+// heardAt writes run's lines at each instant, as a holder that stopped left
+// them, each carrying the first as the run's start.
 func heardAt(t *testing.T, l *fakeLog, run string, at ...time.Time) {
 	t.Helper()
 	for _, a := range at {
-		if err := l.Progress(t.Context(), run, duty.Line{At: a, Step: advisordomain.ProgressNote,
-			Text: "reading capacity"}); err != nil {
+		if err := l.Progress(t.Context(), run, fleettime.StoredStarted(at[0]), duty.Line{At: a,
+			Step: advisordomain.ProgressNote, Text: "reading capacity"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -33,8 +36,8 @@ func heardAt(t *testing.T, l *fakeLog, run string, at ...time.Time) {
 
 // AN ORPHANED SLOT RUN IS RECORDED INTERRUPTED ON THE NEXT TICK: a deep run of
 // an earlier slot that left lines and no record is closed as interrupted, from
-// its first line to its last, saying why, whether or not a model is assigned,
-// and the slot's own run starts fresh. Mutation: leave it, and it reads as
+// the start its lines carry to the closer's reading, saying why, whether or not
+// a model is assigned, and the slot's own run starts fresh. Mutation: leave it, and it reads as
 // running until its lines' retention.
 func TestAnOrphanedSlotRunIsRecordedInterruptedOnTheNextTick(t *testing.T) {
 	t.Parallel()
@@ -48,11 +51,10 @@ func TestAnOrphanedSlotRunIsRecordedInterruptedOnTheNextTick(t *testing.T) {
 		d.Deep = deep
 		step(t, d)
 		d.WaitDeep()
-		got := recordOf(l, "orphan")
+		got, closed := recordOf(l, "orphan"), advisor.FleetReading(d.Fleet).Started()
 		if got == nil || got.Status != duty.RunInterrupted || got.Kind != advisordomain.RunKindDeep ||
-			got.Trigger != duty.TriggerSchedule || !got.StartedAt.Equal(began) ||
-			!got.EndedAt.Equal(began.Add(7*time.Minute)) {
-			t.Fatalf("assigned %v: the orphan's record = %+v, want it interrupted from its first line to its last",
+			got.Trigger != duty.TriggerSchedule || !got.StartedAt.Shown().Equal(began) || !got.EndedAt.Equal(closed) {
+			t.Fatalf("assigned %v: the orphan's record = %+v, want it interrupted from its start to the close",
 				assigned, got)
 		}
 		if model, _ := got.Model.(map[string]any); model["reason"] != duty.InterruptedSaid {
@@ -68,9 +70,10 @@ func TestAnOrphanedSlotRunIsRecordedInterruptedOnTheNextTick(t *testing.T) {
 // AN ORPHAN OF THE CURRENT SLOT IS RESUMED UNDER ITS OWN ID: a deep run begun
 // within the slot whose holder stopped, while no deep run has concluded since,
 // goes on from its checkpoint under its id, recorded once as begun when it
-// began, and no second run starts. Mutation: start the slot's run under a new
-// id, and the company pays for the answered items again while the orphan reads
-// as running.
+// began, its new lines carrying that start, and no second run starts.
+// Mutations: start the slot's run under a new id, and the company pays for the
+// answered items again while the orphan reads as running; carry the resumer's
+// own start, and a third holder closing it shows it begun at the takeover.
 func TestAnOrphanOfTheCurrentSlotIsResumedUnderItsOwnId(t *testing.T) {
 	t.Parallel()
 	slot := time.Date(2030, 1, 9, 3, 0, 0, 0, time.UTC)
@@ -87,8 +90,14 @@ func TestAnOrphanOfTheCurrentSlotIsResumedUnderItsOwnId(t *testing.T) {
 		t.Fatalf("the deep run ran %d times, handed %q; want once, from the orphan's checkpoint", deep.runs, deep.resumed)
 	}
 	got := recordOf(l, "orphan")
-	if got == nil || got.Status != duty.RunDone || !got.StartedAt.Equal(slot) || len(l.runs) != 1 {
+	if got == nil || got.Status != duty.RunDone || !got.StartedAt.Shown().Equal(slot) || len(l.runs) != 1 {
 		t.Errorf("runs = %+v, want the orphan recorded once as done, begun at its first line", l.runs)
+	}
+	l.mu.Lock()
+	carried := l.started["orphan"]
+	l.mu.Unlock()
+	if !carried.Shown().Equal(slot) {
+		t.Errorf("the resumed run's lines carry the start %v, want its own %v", carried.Shown(), slot)
 	}
 	step(t, d)
 	d.WaitDeep()

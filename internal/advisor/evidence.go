@@ -97,8 +97,11 @@ type Evidence struct {
 	// Waiting is each agent seat's wakes queued now, by handle, where its
 	// holder reported them.
 	Waiting map[string]int
-	// Episodes is every alarm episode on any node that stood in the window.
-	Episodes []AlarmEpisode
+	// Episodes is every alarm episode on any node that stood in the window
+	// ending at EpisodesUntil, the fleet's time the advisor log's stamps of
+	// them are read against (ADR-0203), where Until is the reading node's own.
+	Episodes      []AlarmEpisode
+	EpisodesUntil time.Time
 	// Flow is how long each seat's items in progress stood in each flow
 	// state over the window (ADR-0162).
 	Flow []worklet.FlowHours

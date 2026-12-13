@@ -16,15 +16,15 @@ import (
 // it stamps: [Encode] stamps the lowest that reads the record, from
 // [versionedFields], and a record above this is retained.
 //
-//   - 1: the base format: every op of package doc's "Ops", and the
-//     framework's eviction, generation, barrier and trimmed record.
+//   - 1: the base format: package doc's "Ops" and the framework's records.
 //   - 2: a run's kind (`run_kind`) on its request and its record, and a deep
 //     run's progress lines (op `progress`) (ADR-0166).
-//   - 3: a deep run's checkpoint on its progress record (`checkpoint`), which
-//     a holder taking the run over resumes from (ADR-0166).
+//   - 3: a deep run's checkpoint on its progress record (`checkpoint`).
 //   - 4: a run recorded `interrupted` ([RunInterrupted]), and a progress
 //     line's `step`, `failed`, `detail` and `why` (ADR-0166).
-const RecordVersion = 4
+//   - 5: a dismissal's hold (`hold.for`, `hold.for_good`, ADR-0210), the
+//     retention (`*_for`), an alarm's `stood_for` and a deep run's `started`.
+const RecordVersion = 5
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -50,6 +50,14 @@ var versionedFields = statelog.RecordFields{
 	{Name: "RunProgress.Failed", Since: 4, Path: []string{"mutation", "failed"}},
 	{Name: "RunProgress.Detail", Since: 4, Path: []string{"mutation", "detail"}},
 	{Name: "RunProgress.Why", Since: 4, Path: []string{"mutation", "why"}},
+	{Name: "Hold.For", Since: 5, Path: []string{"mutation", "hold", "for"}},
+	{Name: "Hold.ForGood", Since: 5, Path: []string{"mutation", "hold", "for_good"}},
+	{Name: "Expiry.ClosedFor", Since: 5, Path: []string{"mutation", "closed_for"}},
+	{Name: "Expiry.RunsFor", Since: 5, Path: []string{"mutation", "runs_for"}},
+	{Name: "Expiry.ReportsFor", Since: 5, Path: []string{"mutation", "reports_for"}},
+	{Name: "Expiry.AlarmsFor", Since: 5, Path: []string{"mutation", "alarms_for"}},
+	{Name: "AlarmClear.StoodFor", Since: 5, Path: []string{"mutation", "stood_for"}},
+	{Name: "RunProgress.Started", Since: 5, Path: []string{"mutation", "started"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

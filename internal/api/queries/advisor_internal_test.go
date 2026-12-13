@@ -405,20 +405,26 @@ func (l *episodeLog) AlarmEpisodes(_ context.Context, since time.Time, _ statelo
 	return l.rows, nil
 }
 
-// THE ALARMS' HISTORY IS READ OVER THE WEEK the evidence covers, each episode
-// as the log keeps it. Mutation: read since now, and the week's are missed.
-func TestTheAlarmsHistoryIsReadOverTheWeek(t *testing.T) {
+// THE ALARMS' HISTORY IS READ OVER THE FLEET'S WEEK, each episode as the log
+// keeps it: the log stamps the episodes, so a node whose clock runs an hour
+// ahead still reads the week the fleet's time ends, at its earliest.
+// Mutation: read since the node's own clock, or since now, and it goes red.
+func TestTheAlarmsHistoryIsReadOverTheFleetsWeek(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
+	w := fleettime.WindowClockErr
 	raised := now.Add(-time.Hour)
-	l := &episodeLog{rows: []advisordomain.AlarmEpisodeRow{{SeriesID: "s", Node: "data-1", Kind: "pool_starved",
-		Instance: "pool_starved", RaisedAt: raised}}}
-	got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: l}.alarmEpisodes(t.Context(), now)
-	if err != nil || !l.since.Equal(now.Add(-advisor.Window)) {
-		t.Fatalf("read since %s (%v), want the week before %s", l.since, err, now)
+	row := advisordomain.AlarmEpisodeRow{SeriesID: "s", Node: "data-1", Kind: "pool_starved",
+		Instance: "pool_starved", RaisedLogged: raised, ClearedLogged: raised.Add(time.Minute), StoodFor: time.Minute}
+	l := &episodeLog{rows: []advisordomain.AlarmEpisodeRow{row}}
+	ahead := fleettime.New(func() time.Time { return now.Add(time.Hour) },
+		func() (time.Duration, time.Duration, bool) { return time.Hour, w, true })
+	got, until, err := Sources{FleetTime: ahead, Advisor: l}.alarmEpisodes(t.Context())
+	if err != nil || !until.Equal(now.Add(-w)) || !l.since.Equal(until.Add(-advisor.Window)) {
+		t.Fatalf("read since %s up to %s (%v), want the week before the fleet's %s", l.since, until, err, now)
 	}
 	if want := []advisor.AlarmEpisode{{Node: "data-1", Kind: "pool_starved", Instance: "pool_starved",
-		RaisedAt: raised}}; !reflect.DeepEqual(got, want) {
+		RaisedLogged: raised, ClearedLogged: raised.Add(time.Minute), StoodFor: time.Minute}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("episodes %+v, want %+v", got, want)
 	}
 }

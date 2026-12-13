@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisor/duty"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 var start = time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
@@ -38,6 +39,8 @@ type fakeLog struct {
 	// heard is when each run wrote each of its lines, and lines every line.
 	heard map[string][]time.Time
 	lines []duty.Line
+	// started is the start each run's lines carry.
+	started map[string]fleettime.Started
 }
 
 func (l *fakeLog) Live(context.Context) ([]advisor.Stored, error)      { return l.live, nil }
@@ -45,8 +48,8 @@ func (l *fakeLog) Dismissed(context.Context) ([]advisor.Stored, error) { return 
 func (l *fakeLog) Requested(context.Context) ([]duty.Request, error)   { return l.requested, nil }
 func (l *fakeLog) Expire(context.Context, time.Time) error             { l.expired++; return nil }
 
-func (l *fakeLog) LastDone(context.Context) (map[string]time.Time, error) {
-	out := map[string]time.Time{}
+func (l *fakeLog) LastDone(context.Context) (map[string]fleettime.Started, error) {
+	out := map[string]fleettime.Started{}
 	for _, r := range l.runs {
 		for _, s := range r.Scopes {
 			if s.Status == duty.ScopeDone {
@@ -57,15 +60,16 @@ func (l *fakeLog) LastDone(context.Context) (map[string]time.Time, error) {
 	return out, nil
 }
 
-func (l *fakeLog) Progress(_ context.Context, run string, line duty.Line) error {
+func (l *fakeLog) Progress(_ context.Context, run string, started fleettime.Started, line duty.Line) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.progress = append(l.progress, run+": "+line.Text)
 	l.lines = append(l.lines, line)
 	if l.heard == nil {
-		l.heard = map[string][]time.Time{}
+		l.heard, l.started = map[string][]time.Time{}, map[string]fleettime.Started{}
 	}
 	l.heard[run] = append(l.heard[run], line.At)
+	l.started[run] = started
 	return nil
 }
 
@@ -80,8 +84,9 @@ func (l *fakeLog) Unowned(context.Context) ([]duty.Unowned, error) {
 			continue
 		}
 		out = append(out, duty.Unowned{Run: run,
-			First: slices.MinFunc(at, time.Time.Compare),  //fixedwait:stated the lines' instants the test's clock set
-			Last:  slices.MaxFunc(at, time.Time.Compare)}) //fixedwait:stated the lines' instants the test's clock set
+			First:   slices.MinFunc(at, time.Time.Compare), //fixedwait:stated the lines' instants the test's clock set
+			Last:    slices.MaxFunc(at, time.Time.Compare), //fixedwait:stated the lines' instants the test's clock set
+			Started: l.started[run]})
 	}
 	slices.SortFunc(out, func(a, b duty.Unowned) int {
 		return a.First.Compare(b.First) //fixedwait:stated the runs' first instants the test's clock set
@@ -215,7 +220,7 @@ func (c *clock) Now() time.Time { return c.now }
 func newDuty(l *fakeLog, r *fakeReader, m *fakeModel, c *clock) *duty.Duty {
 	n := 0
 	d := &duty.Duty{Log: l, Read: r, Now: c.Now, Zone: func() *time.Location { return time.UTC },
-		NewID: func() string { n++; return "run-" + strconv.Itoa(n) }}
+		NewID: func() string { n++; return "run-" + strconv.Itoa(n) }, Fleet: fleettime.New(c.Now, nil)}
 	if m != nil {
 		d.Model = m
 	}

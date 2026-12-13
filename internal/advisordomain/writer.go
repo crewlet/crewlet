@@ -66,9 +66,19 @@ type WriterDeps struct {
 	Publisher *statelog.Publisher
 	DB        store.ReplicatedReader
 
-	// Now is the clock a record's authored instant and a hold's lapse are
-	// read off; nil is the wall clock in UTC. No row stores it.
+	// Now is the clock a record's authored instant is read off; nil is the
+	// wall clock in UTC. No row stores it.
 	Now func() time.Time
+
+	// LogClock is the advisor log's clock, which a hold's lapse is judged on.
+	LogClock LogClock
+}
+
+// LogClock reads the advisor log's clock now: its stream leader's, the clock
+// every record's broker instant, and so every hold's lapse, is stamped on.
+// Consumer-defined; the engine's domain log satisfies it.
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // Writer is the advisor's write path.
@@ -76,6 +86,7 @@ type Writer struct {
 	publisher *statelog.Publisher
 	db        store.ReplicatedReader
 	now       func() time.Time
+	logClock  LogClock
 }
 
 // NewWriter builds the write path.
@@ -87,8 +98,11 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 	case deps.DB.IsZero():
 		return nil, errors.New("advisordomain: the replicated estate is required: a write " +
 			"decides from this node's own applied rows")
+	case deps.LogClock == nil:
+		return nil, errors.New("advisordomain: the advisor log's clock is required: a hold's " +
+			"lapse is judged on it; pass the domain's log")
 	}
-	w := &Writer{publisher: deps.Publisher, db: deps.DB, now: deps.Now}
+	w := &Writer{publisher: deps.Publisher, db: deps.DB, now: deps.Now, logClock: deps.LogClock}
 	if w.now == nil {
 		w.now = func() time.Time { return time.Now().UTC() }
 	}
@@ -224,12 +238,20 @@ func (w *Writer) Open(ctx context.Context, c Call, o Opening, ifMatch uint64) (s
 	if err := o.validate(); err != nil {
 		return statelog.Result{}, err
 	}
+	reading, err := w.holdClock(ctx, o.Key, o.Severity)
+	if err != nil {
+		return statelog.Result{}, err
+	}
 	return w.finding(ctx, c, o.Key, OpOpen, o, ifMatch, func(tx *sql.Tx, k keyState) error {
 		switch {
 		case k.current != "":
 			return fmt.Errorf("%w: %s has episode %s open: revise, refresh or move it", ErrExists,
 				o.Key, k.current)
-		case k.holds(o.Severity, w.now()):
+		case k.holds(o.Severity, reading.at) && reading.unread != nil:
+			return fmt.Errorf("%w: %s is held at %s until a lapse judged on the advisor log's clock, "+
+				"which could not be read (%w); the next run asks again", ErrHeld, o.Key, k.holdSeverity,
+				reading.unread)
+		case k.holds(o.Severity, reading.at):
 			return fmt.Errorf("%w: %s is held at %s, and a %s episode is no graver; a person's "+
 				"release lifts the hold", ErrHeld, o.Key, k.holdSeverity, o.Severity)
 		}
@@ -242,6 +264,41 @@ func (w *Writer) Open(ctx context.Context, c Call, o Opening, ifMatch uint64) (s
 		}
 		return nil
 	})
+}
+
+// holdReading is the advisor log's clock as an opening judges a hold on it:
+// at, the zero time where it was not read, with why where the read failed.
+type holdReading struct {
+	at     time.Time
+	unread error
+}
+
+// holdClock reads the advisor log's clock for an opening of key at severity,
+// only where the key's applied row holds a dated hold severity does not
+// outrank. A zero reading lapses no dated hold ([keyState.holds]), so a hold
+// that could not be judged, or that a dismissal set since this read, stands:
+// never early. It reads before the snapshot, which decides from rows alone.
+func (w *Writer) holdClock(ctx context.Context, key string, severity Severity) (holdReading, error) {
+	var k keyState
+	if err := w.db.Read(ctx, func(tx *sql.Tx) error {
+		var err error
+		k, err = loadKey(ctx, tx, KeyID(key))
+		return err
+	}); err != nil {
+		return holdReading{}, err
+	}
+	if !k.datedHold(severity) {
+		return holdReading{}, nil
+	}
+	at, err := w.logClock.Clock(ctx)
+	if err == nil && at.IsZero() {
+		err = errors.New("it read no instant")
+	}
+	if err != nil {
+		//nolint:nilerr // An unread clock is a reading: the hold stands, and the opening says why.
+		return holdReading{unread: err}, nil
+	}
+	return holdReading{at: at.UTC()}, nil
 }
 
 // Revise writes a moved verdict or fix on the key's non-closed episode: its
@@ -498,6 +555,10 @@ func (w *Writer) ClearAlarm(ctx context.Context, c Call, node, kind, instance st
 	if a.ClearedAt.IsZero() {
 		return statelog.Result{}, invalid("an alarm's clear names when it cleared (cleared_at)")
 	}
+	if a.StoodFor < 0 {
+		return statelog.Result{}, invalid("an alarm's clear stood for %s, and a span is never negative "+
+			"(stood_for)", a.StoodFor)
+	}
 	subject := AlarmSubject(node, kind, instance)
 	return w.write(ctx, c, subject, ScopeSet{Subject: true}, statelog.PatternArbitrated, OpClear, a,
 		func(tx *sql.Tx) (int64, error) {
@@ -532,8 +593,8 @@ func nothingOr(err error) error {
 // ---- retention ---------------------------------------------------------- //
 
 // Expire removes what is past each retention, once a day: day is the UTC day
-// it is recorded for, and a day recorded already answers [ErrExists]. No
-// cutoff may reach inside its retention ([ExpiryFor] gives each).
+// it is recorded for, and a day recorded already answers [ErrExists]. No span
+// is shorter than its retention ([ExpiryFor] gives each).
 func (w *Writer) Expire(ctx context.Context, c Call, day time.Time, e Expiry) (statelog.Result, error) {
 	if err := c.validate(); err != nil {
 		return statelog.Result{}, err
@@ -781,6 +842,13 @@ func (m Move) validate() error {
 		}
 	}
 	if m.Hold != nil {
+		switch {
+		case m.Hold.ForGood && m.Hold.For != 0:
+			return invalid("a hold is for good or for a span (for), never both")
+		case !m.Hold.ForGood && m.Hold.For <= 0:
+			return invalid("a hold names how long it holds (for), a positive span, or that it holds " +
+				"for good (for_good)")
+		}
 		if !m.Hold.Severity.Valid() {
 			return invalid("a hold's severity %q is not one of %s", m.Hold.Severity, words.Or(Severities))
 		}
@@ -832,7 +900,7 @@ func (r RunRecord) validate() ([]classLine, error) {
 		return nil, invalid("trigger %q is not one of %s", r.Trigger, words.Or(Triggers))
 	case !r.Status.Valid():
 		return nil, invalid("status %q is not one of %s", r.Status, words.Or(RunStatuses))
-	case r.StartedAt.IsZero() || r.EndedAt.Before(r.StartedAt):
+	case r.StartedAt.IsZero() || r.StartedAt.After(r.EndedAt):
 		return nil, invalid("a run names when it started and when it ended, no earlier (started_at, ended_at)")
 	case r.Trigger == TriggerPerson && r.By == "":
 		return nil, invalid("a run a person started names them (by)")
@@ -912,25 +980,22 @@ func series(node, kind, instance string) error {
 }
 
 // validate refuses an expiry for day that is not a UTC day's start, or whose
-// cutoff reaches inside its retention.
+// span is shorter than its retention.
 func (e Expiry) validate(day time.Time) error {
 	if !day.Equal(day.UTC().Truncate(24 * time.Hour)) {
 		return invalid("an expiry names the start of a UTC day, and %s is not one", day)
 	}
-	end := day.UTC().Add(24 * time.Hour)
 	for _, cut := range []struct {
-		field  string
-		at     time.Time
-		retain time.Duration
+		field        string
+		span, retain time.Duration
 	}{
-		{"closed_before", e.ClosedBefore, ClosedRetention},
-		{"runs_before", e.RunsBefore, RunRetention},
-		{"reports_before", e.ReportsBefore, ReportRetention},
-		{"alarms_before", e.AlarmsBefore, AlarmRetention},
+		{"closed_for", e.ClosedFor, ClosedRetention},
+		{"runs_for", e.RunsFor, RunRetention},
+		{"reports_for", e.ReportsFor, ReportRetention},
+		{"alarms_for", e.AlarmsFor, AlarmRetention},
 	} {
-		if cut.at.IsZero() || cut.at.After(end.Add(-cut.retain)) {
-			return invalid("%s is set, and no later than %s before the end of %s", cut.field,
-				cut.retain, Day(day))
+		if cut.span < cut.retain {
+			return invalid("%s is %s, and no shorter than %s", cut.field, cut.span, cut.retain)
 		}
 	}
 	return nil

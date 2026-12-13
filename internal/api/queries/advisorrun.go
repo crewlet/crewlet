@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/notice"
 )
@@ -229,15 +230,12 @@ func (s Sources) latestRun(ctx context.Context) (*AdvisorRunSummary, error) {
 	if err != nil {
 		return nil, advisorUnreadable(err)
 	}
-	if flying && len(lines) > 0 {
-		heard := lines[len(lines)-1].At
-		if (!found || !heard.Before(row.EndedAt)) && s.clock().Sub(heard) < duty.DeepLongest {
-			// A DEEP RUN AT ITS SLOT, which nobody asked for: its first
-			// line is as early as the log says it began.
-			return progress(&AdvisorRunSummary{RunID: live, Trigger: string(advisordomain.TriggerSchedule),
-				StartedAt: lines[0].At, Status: RunRunning, Unread: []string{}, Progress: []AdvisorProgress{},
-				Classes: []AdvisorClassOutcome{}}), nil
-		}
+	if flying && len(lines) > 0 && deepHeard(lines[len(lines)-1].LoggedAt, row, found, s.FleetTime) {
+		// A DEEP RUN AT ITS SLOT, which nobody asked for: its first line
+		// is as early as the log says it began.
+		return progress(&AdvisorRunSummary{RunID: live, Trigger: string(advisordomain.TriggerSchedule),
+			StartedAt: lines[0].At, Status: RunRunning, Unread: []string{}, Progress: []AdvisorProgress{},
+			Classes: []AdvisorClassOutcome{}}), nil
 	}
 	if !found {
 		return nil, nil
@@ -258,6 +256,20 @@ func (s Sources) latestRun(ctx context.Context) (*AdvisorRunSummary, error) {
 		out.Progress = stepsOf(trail, false)
 	}
 	return out, nil
+}
+
+// deepHeard reports whether a deep run whose newest line the log took at heard
+// is still in flight: heard no earlier than the latest run's record, both the
+// log's stamps, and within [duty.DeepLongest] of the fleet's time, one pinned
+// reading, so off by at most WindowClockErr and the log leaders'
+// disagreement (ADR-0203). A stamp an older data node's answer lacks cuts
+// nothing: a line with none reads as heard longest ago, never in flight, and
+// no record with none ends one.
+func deepHeard(heard time.Time, latest advisordomain.RunRow, found bool, fleet fleettime.Clock) bool {
+	if found && !latest.RecordedAt.IsZero() && heard.Before(latest.RecordedAt) {
+		return false
+	}
+	return advisor.FleetReading(fleet).DeadlinesPassedBy().Sub(heard) < duty.DeepLongest
 }
 
 // runSummary is row as a person reads it.
@@ -456,6 +468,7 @@ func (s Sources) advisorNotices(ctx context.Context, _ Params) (any, error) {
 func noticeable(rows []advisordomain.FindingRow, now time.Time) ([]notice.Listed, error) {
 	var out []notice.Listed
 	for _, r := range rows {
+		//fleettime:local a snooze only shapes what a person is told
 		if advisor.State(r.State) != advisor.StateOpen || r.SnoozedUntil.After(now) {
 			continue
 		}

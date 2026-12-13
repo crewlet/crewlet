@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -102,10 +103,13 @@ type Move struct {
 	// FixDigest is the fix an `applied` or `ineffective` move is about.
 	FixDigest string `json:"fix_digest,omitempty"`
 
-	// EffectDueAt is when an `applied` episode's effect is checked, and
-	// SnoozedUntil when a `snoozed` one opens again.
-	EffectDueAt  time.Time `json:"effect_due_at,omitzero"`
-	SnoozedUntil time.Time `json:"snoozed_until,omitzero"`
+	// EffectDueAt is when an `applied` episode's effect is checked: on the
+	// fleet's time, so a fix is never found ineffective early on whichever
+	// node runs the check (ADR-0203).
+	EffectDueAt fleettime.Deadline `json:"effect_due_at,omitzero"`
+
+	// SnoozedUntil is when a `snoozed` episode is listed again.
+	SnoozedUntil time.Time `json:"snoozed_until,omitzero"` //fleettime:local it only shapes what a person is shown
 
 	// Hold holds the key quiet past a `dismissed` close.
 	Hold *Hold `json:"hold,omitempty"`
@@ -114,12 +118,16 @@ type Move struct {
 	Moved json.RawMessage `json:"moved,omitempty"`
 }
 
-// Hold keeps a key from opening again until Until (zero: for good), unless the
-// new episode's severity ranks above Severity.
+// Hold keeps a key from opening again for For from the dismissal's own stamp on
+// the log's clock, or for good where ForGood is set, unless the new episode's
+// severity ranks above Severity. It carries a span, never an instant: the
+// applier sets its lapse on the stamp, so no writer's clock enters it
+// (ADR-0210).
 type Hold struct {
-	Until    time.Time `json:"until,omitzero"`
-	Reason   string    `json:"reason"`
-	Severity Severity  `json:"severity"`
+	For      time.Duration `json:"for,omitzero"`
+	ForGood  bool          `json:"for_good,omitzero"`
+	Reason   string        `json:"reason"`
+	Severity Severity      `json:"severity"`
 }
 
 // Explanation is the model's words for one verdict (op `explain`), written only
@@ -151,7 +159,7 @@ type RunRequest struct {
 // both.
 type RunProgress struct {
 	Run  string    `json:"run"`
-	At   time.Time `json:"at"`
+	At   time.Time `json:"at"` //fleettime:local the running node's own reading, shown; a cut reads the log's stamp
 	Text string    `json:"text"`
 	// Step is what the line is, one of [ProgressSteps]; Failed marks a step
 	// that failed, Why its reason in the engine's words, and Detail what it
@@ -166,6 +174,11 @@ type RunProgress struct {
 	// takes the run over resumes from it rather than starting over; the
 	// newest one a run wrote stands (ADR-0166). Absent from a line alone.
 	Checkpoint json.RawMessage `json:"checkpoint,omitempty"`
+	// Started is when the run began on the fleet's time, minted once before it
+	// ran: a holder closing the run after its writer stopped records that
+	// start, whatever its own clock reads. Absent before version 5, and from a
+	// checkpoint alone.
+	Started fleettime.Started `json:"started,omitzero"`
 }
 
 // MaxProgressBytes bounds one progress line's text, its detail and its why
@@ -184,9 +197,12 @@ type RunRecord struct {
 	// By is the person who pressed Run, empty for another trigger.
 	By string `json:"by,omitempty"`
 
-	StartedAt time.Time `json:"started_at"`
-	EndedAt   time.Time `json:"ended_at"`
-	Status    RunStatus `json:"status"`
+	// StartedAt and EndedAt are the run's start and end on the fleet's time,
+	// at the latest each can be: a group's last run is never aged early by
+	// the node that holds the duty next (ADR-0203).
+	StartedAt fleettime.Started `json:"started_at"`
+	EndedAt   fleettime.Started `json:"ended_at"`
+	Status    RunStatus         `json:"status"`
 
 	// Classes is `[{class,status,observed,opened,resolved,revised}]`, each
 	// status one of [ClassStatuses].
@@ -213,32 +229,37 @@ type AlarmRaise struct {
 	Node     string    `json:"node"`
 	Kind     string    `json:"kind"`
 	Instance string    `json:"instance"`
-	RaisedAt time.Time `json:"raised_at"`
+	RaisedAt time.Time `json:"raised_at"` //fleettime:local the tracker's own reading; a window cuts on the log's stamp
 }
 
 // AlarmClear closes the series' open episode (op `clear`), else writes nothing.
+// StoodFor is how long the episode stood, measured by the one tracker that saw
+// its raise and its clear; zero where its clock could not measure it, which
+// never reads as a quick clear.
 type AlarmClear struct {
-	ClearedAt time.Time `json:"cleared_at"`
+	ClearedAt time.Time     `json:"cleared_at"` //fleettime:local the tracker's own reading, as RaisedAt
+	StoodFor  time.Duration `json:"stood_for,omitzero"`
 }
 
-// Expiry removes what is past each retention (op `expire`), once a day: closed
-// episodes closed before ClosedBefore, runs ended before RunsBefore, reports
-// written before ReportsBefore and alarm episodes cleared before AlarmsBefore.
+// Expiry removes what is past each retention (op `expire`), once a day, each a
+// span back from the record's broker instant, so the cut is on the log's
+// clock: closed episodes closed, runs recorded, reports written and alarm
+// episodes cleared longer ago than ClosedFor, RunsFor, ReportsFor and
+// AlarmsFor. A zero span removes nothing.
 type Expiry struct {
-	ClosedBefore  time.Time `json:"closed_before"`
-	RunsBefore    time.Time `json:"runs_before"`
-	ReportsBefore time.Time `json:"reports_before"`
-	AlarmsBefore  time.Time `json:"alarms_before"`
+	ClosedFor  time.Duration `json:"closed_for,omitzero"`
+	RunsFor    time.Duration `json:"runs_for,omitzero"`
+	ReportsFor time.Duration `json:"reports_for,omitzero"`
+	AlarmsFor  time.Duration `json:"alarms_for,omitzero"`
 }
 
-// ExpiryFor is the day now falls in and the expiry each retention gives at now.
+// ExpiryFor is the UTC day now falls in, which only names the day's one sweep,
+// and the expiry each retention gives.
 func ExpiryFor(now time.Time) (time.Time, Expiry) {
 	now = now.UTC()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	return day, Expiry{
-		ClosedBefore: now.Add(-ClosedRetention), RunsBefore: now.Add(-RunRetention),
-		ReportsBefore: now.Add(-ReportRetention), AlarmsBefore: now.Add(-AlarmRetention),
-	}
+	return day, Expiry{ClosedFor: ClosedRetention, RunsFor: RunRetention, ReportsFor: ReportRetention,
+		AlarmsFor: AlarmRetention}
 }
 
 // Eviction is a node's eviction from this log, or its readmission: pinned at

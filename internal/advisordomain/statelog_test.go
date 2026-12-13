@@ -3,6 +3,7 @@ package advisordomain_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
@@ -148,8 +150,8 @@ func suitePayload(kind advisordomain.ObjectKind, id string) (
 		return findingOn(id), advisordomain.OpOpen, sentinel(), openingOf(id)
 	case advisordomain.KindRun:
 		return advisordomain.RunSubject(id), advisordomain.OpRecord, sentinel(), advisordomain.RunRecord{
-			Run: id, Trigger: advisordomain.TriggerSchedule, StartedAt: suiteStamped,
-			EndedAt: suiteStamped.Add(time.Minute), Status: advisordomain.RunDone,
+			Run: id, Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(suiteStamped),
+			EndedAt: fleettime.StoredStarted(suiteStamped.Add(time.Minute)), Status: advisordomain.RunDone,
 			Classes: json.RawMessage(`[{"class":"suite.class","status":"done","observed":1}]`)}
 	case advisordomain.KindReport:
 		return advisordomain.ReportSubject(id), advisordomain.OpWrite, sentinel(), advisordomain.Report{
@@ -216,7 +218,7 @@ func rawRecordBy(subject advisordomain.Subject, writer, opID string, op advisord
 // suiteWrite is one write through the domain's own production writer: an
 // episode opened on a key nobody recorded, which needs nothing before it.
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
-	w, err := advisordomain.NewWriter(advisordomain.WriterDeps{Publisher: pub, DB: db})
+	w, err := advisordomain.NewWriter(advisordomain.WriterDeps{Publisher: pub, DB: db, LogClock: unreadLog{}})
 	if err != nil {
 		return err
 	}
@@ -227,6 +229,14 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 		OpID: statelog.NewOpID(time.Now(), "suite"),
 	}, o, advisordomain.IfNoRecord)
 	return err
+}
+
+// unreadLog is a log clock no read reaches: the suite's write opens a key that
+// holds no hold, which reads no clock.
+type unreadLog struct{}
+
+func (unreadLog) Clock(context.Context) (time.Time, error) {
+	return time.Time{}, errors.New("the suite's log clock is not read")
 }
 
 // carryingSuiteField is a valid record carrying the named versioned field
@@ -256,14 +266,45 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-why", advisordomain.OpProgress,
 			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped, Text: "Could not read capacity",
 				Why: "the ledger is down"})
+	case "RunProgress.Started":
+		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-started", advisordomain.OpProgress,
+			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped, Text: "reading capacity",
+				Started: fleettime.StoredStarted(suiteStamped)})
 	case "RunProgress.Checkpoint":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-checkpoint", advisordomain.OpProgress,
 			sentinel(), advisordomain.RunProgress{Run: run, At: suiteStamped,
 				Checkpoint: []byte(`{"agenda":[{"id":"A1","verdict":"confirmed"}],"reads":[]}`)})
+	case "Hold.For", "Hold.ForGood":
+		opID, reason := "op-hold-for", advisordomain.ReasonDismissedWontFix
+		hold := &advisordomain.Hold{For: time.Hour, Reason: "wont_fix", Severity: advisordomain.SeverityCosts}
+		if field.Name == "Hold.ForGood" {
+			opID, reason = "op-hold-for-good", advisordomain.ReasonDismissedWrong
+			hold = &advisordomain.Hold{ForGood: true, Reason: "wrong", Severity: advisordomain.SeverityCosts}
+		}
+		episode := uuid.NewSHA1(uuid.NameSpaceOID, []byte("episode/"+field.Name)).String()
+		return rawRecord(findingOn(run), "suite-node", opID, advisordomain.OpMove, sentinel(),
+			advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
+				State: advisordomain.StateDismissed, Reason: reason, Hold: hold})
+	case "Expiry.ClosedFor", "Expiry.RunsFor", "Expiry.ReportsFor", "Expiry.AlarmsFor":
+		spans := map[string]struct {
+			day    int
+			expiry advisordomain.Expiry
+		}{
+			"Expiry.ClosedFor":  {1, advisordomain.Expiry{ClosedFor: advisordomain.ClosedRetention}},
+			"Expiry.RunsFor":    {2, advisordomain.Expiry{RunsFor: advisordomain.RunRetention}},
+			"Expiry.ReportsFor": {3, advisordomain.Expiry{ReportsFor: advisordomain.ReportRetention}},
+			"Expiry.AlarmsFor":  {4, advisordomain.Expiry{AlarmsFor: advisordomain.AlarmRetention}},
+		}
+		day := time.Date(2031, 1, spans[field.Name].day, 0, 0, 0, 0, time.UTC)
+		return rawRecord(advisordomain.RetentionSubject(day), "suite-node", "op-"+field.Name, advisordomain.OpExpire,
+			domain(), spans[field.Name].expiry)
+	case "AlarmClear.StoodFor":
+		return rawRecord(advisordomain.AlarmSubject("node-1", "pool_starved", run), "suite-node", "op-stood-for",
+			advisordomain.OpClear, sentinel(), advisordomain.AlarmClear{ClearedAt: suiteStamped, StoodFor: time.Minute})
 	case "RunStatus interrupted":
 		return rawRecord(advisordomain.RunSubject(run), "suite-node", "op-run-interrupted", advisordomain.OpRecord,
-			sentinel(), advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerSchedule, StartedAt: suiteStamped,
-				EndedAt: suiteStamped, Status: advisordomain.RunInterrupted, Classes: []byte(`[]`)})
+			sentinel(), advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(suiteStamped),
+				EndedAt: fleettime.StoredStarted(suiteStamped), Status: advisordomain.RunInterrupted, Classes: []byte(`[]`)})
 	}
 	return nil, fmt.Errorf("no suite record carries %s", field.Name)
 }

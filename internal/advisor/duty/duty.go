@@ -13,6 +13,12 @@
 // person's Run is a request on the log, which the holder takes on its next
 // tick, so a press on any node runs on the one that holds the duty.
 //
+// Each is due on the fleet's time (ADR-0203): a run's start and end are
+// stamped as fleettime Starts, and a step ages each group's last run, and
+// takes each slot, on one pinned reading held to fleettime.WindowClockErr
+// ([cadence]), so a lease that moves to a node whose clock runs ahead runs no
+// group early, and late by at most 4·WindowClockErr.
+//
 // # A run whose holder stopped
 //
 // A deep run at its slot has no request row, so one whose holder stopped
@@ -21,8 +27,11 @@
 // and has no row ([Log.Unowned]): a run this holder keeps for its record is
 // recorded again; the newest begun within the current slot, while a deep run is
 // still due, is taken over under its own id and resumes from its checkpoint;
-// any other is recorded interrupted, from its first line to its last. A
-// person's press keeps its request, which the next holder runs (ADR-0166).
+// any other is recorded interrupted, from the start its lines carry, minted on
+// the fleet's time once before it ran, to this holder's reading as it closes
+// it, whatever its own clock reads of the start. Lines carrying no start (an
+// older build's) make a run of no length at the close. A person's press keeps
+// its request, which the next holder runs (ADR-0166).
 //
 // A holder writes only what it provably owns: its last successful claim is
 // younger than [LeaseTTL]. A renewal that fails for that long stops its deep
@@ -55,6 +64,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -171,8 +181,9 @@ type Log interface {
 	Live(ctx context.Context) ([]advisor.Stored, error)
 	// Dismissed is every dismissed model finding still held quiet.
 	Dismissed(ctx context.Context) ([]advisor.Stored, error)
-	// LastDone is when a run last concluded about each scope, and each group.
-	LastDone(ctx context.Context) (map[string]time.Time, error)
+	// LastDone is when a run last concluded about each scope, and each group,
+	// on the fleet's time.
+	LastDone(ctx context.Context) (map[string]fleettime.Started, error)
 	// Requested is every Run nobody has run yet.
 	Requested(ctx context.Context) ([]Request, error)
 	// Record publishes one transition decided at now.
@@ -190,8 +201,9 @@ type Log interface {
 	// Unowned is every run that wrote progress and has no row (no request,
 	// no record): a deep run at its slot whose holder stopped mid-run.
 	Unowned(ctx context.Context) ([]Unowned, error)
-	// Progress writes one line of a deep run's progress.
-	Progress(ctx context.Context, run string, l Line) error
+	// Progress writes one line of a deep run's progress, with when the run
+	// began on the fleet's time.
+	Progress(ctx context.Context, run string, started fleettime.Started, l Line) error
 	// Checkpoint writes where a deep run stands, which a holder taking it
 	// over resumes from.
 	Checkpoint(ctx context.Context, run string, at time.Time, body json.RawMessage) error
@@ -206,7 +218,7 @@ type Log interface {
 // is, whether that step failed and why, and what it asked (a read's call, a
 // verdict's item and question).
 type Line struct {
-	At     time.Time
+	At     time.Time //fleettime:local the running node's own reading, shown and judged only by it
 	Text   string
 	Step   advisordomain.ProgressStep
 	Failed bool
@@ -215,10 +227,14 @@ type Line struct {
 }
 
 // Unowned is a run whose holder stopped mid-run, and when it was first and
-// last heard from: its first and newest progress lines.
+// last heard from: when the log took its first and newest progress lines,
+// zero where an older data node's answer said none.
 type Unowned struct {
 	Run         string
 	First, Last time.Time
+	// Started is when the run began on the fleet's time, as its lines carry
+	// it; zero where none did.
+	Started fleettime.Started
 }
 
 // Request is a person's Run.
@@ -231,11 +247,13 @@ type Request struct {
 
 // Run is how one run ended, as the log keeps it.
 type Run struct {
-	ID        string
-	Trigger   Trigger
-	By        string
-	StartedAt time.Time
-	EndedAt   time.Time
+	ID      string
+	Trigger Trigger
+	By      string
+	// StartedAt and EndedAt are on the fleet's time, at the latest each can
+	// be ([advisordomain.RunRecord]).
+	StartedAt fleettime.Started
+	EndedAt   fleettime.Started
 	Status    RunStatus
 	// Scopes is each scope the run concluded about, or could not read, with
 	// how many findings each step took in it.
@@ -299,6 +317,9 @@ type Duty struct {
 	NewID func() string
 	Now   func() time.Time
 	Zone  func() *time.Location
+	// Fleet is the fleet's time, which an applied fix's effect check is
+	// judged on (the engine's FleetTime).
+	Fleet fleettime.Clock
 
 	signature string
 	// reported is the week whose report this holder saw written.
@@ -360,7 +381,7 @@ func (d *Duty) Step(ctx context.Context) error {
 	if len(all) > 0 {
 		return errors.Join(kept, d.pressed(ctx, now, all))
 	}
-	last, err := d.Log.LastDone(ctx)
+	last, err := d.cadence(ctx)
 	if err != nil {
 		return errors.Join(kept, fmt.Errorf("read when each group last ran: %w", err))
 	}
@@ -374,16 +395,16 @@ func (d *Duty) Step(ctx context.Context) error {
 		log.WarnContext(ctx, "advisor_setup_signature_unread", "error", err.Error())
 	}
 	trigger := TriggerSchedule
-	rules := now.Sub(last[string(advisor.GroupEvidence)]) >= RulePassEvery ||
-		now.Sub(last[string(advisor.GroupSetup)]) >= RulePassEvery
+	rules := last.due(string(advisor.GroupEvidence), RulePassEvery) ||
+		last.due(string(advisor.GroupSetup), RulePassEvery)
 	if !rules && err == nil && signature != d.signature {
 		rules, trigger = true, TriggerEvent
 	}
-	if d.deepDue(now, last) {
+	if d.deepDue(last) {
 		d.startDeep(ctx, now, TriggerSchedule, "", []string{d.NewID()}, nil)
 		return kept
 	}
-	model := d.Model != nil && d.Model.Assigned() && last[string(advisor.GroupModel)].Before(d.slot(now))
+	model := d.Model != nil && d.Model.Assigned() && last.before(string(advisor.GroupModel), d.slot(last.at()))
 	if !rules && !model {
 		return errors.Join(kept, d.report(ctx, now))
 	}
@@ -480,19 +501,56 @@ func (d *Duty) slot(now time.Time) time.Time {
 	return slot
 }
 
+// ended is a run's end, begun at started: on the fleet's time, and no earlier
+// than it began where the measure moved back mid-run.
+func (d *Duty) ended(started fleettime.Started) fleettime.Started {
+	if end := advisor.FleetReading(d.Fleet).Started(); !started.After(end) {
+		return end
+	}
+	return started
+}
+
+// cadence is when each scope and group last concluded, and the one reading of
+// the fleet's time a step judges each due on: a lease that moves to a node
+// whose clock runs ahead runs no group early (ADR-0203).
+type cadence struct {
+	last  map[string]fleettime.Started
+	fleet fleettime.Clock
+}
+
+// cadence reads when each scope and group last concluded, on a reading of the
+// fleet's time pinned now.
+func (d *Duty) cadence(ctx context.Context) (cadence, error) {
+	last, err := d.Log.LastDone(ctx)
+	return cadence{last: last, fleet: advisor.FleetReading(d.Fleet)}, err
+}
+
+// due reports whether scope last concluded at least every ago, or never: its
+// age is read at the earliest the fleet's time can be, so never early.
+func (c cadence) due(scope string, every time.Duration) bool {
+	last := c.last[scope]
+	return last.IsZero() || last.Age(c.fleet) >= every
+}
+
+// before reports whether scope last concluded before slot, or never, for a
+// slot taken from [cadence.at]: older than the slot is before it.
+func (c cadence) before(scope string, slot time.Time) bool {
+	last := c.last[scope]
+	return last.IsZero() || last.Older(c.fleet, c.at().Sub(slot))
+}
+
+// at is the instant every slot is taken from: the earliest the fleet's time
+// can be, by which a slot at or before it has passed on every node.
+func (c cadence) at() time.Time { return c.fleet.DeadlinesPassedBy() }
+
 // run runs the rule groups and the model pass as asked, reconciles each with
 // the log, and answers the run's record, ended when it returns. THE RESULT IS
 // NAMED so the deferred end lands in what is returned: an unnamed one is copied
 // before the defer runs, and a run with no end is one the log refuses.
 func (d *Duty) run(ctx context.Context, now time.Time, rules, model bool, trigger Trigger, by, id string) (run Run) {
-	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: now, Status: RunDone}
-	defer func() {
-		// A clock stepped back mid-run still ends it no earlier than it began.
-		if run.EndedAt = d.Now().UTC(); run.EndedAt.Before(run.StartedAt) {
-			run.EndedAt = run.StartedAt
-		}
-	}()
-	reading := advisor.Reading{At: now}
+	reading := advisor.Reading{At: now, Fleet: advisor.FleetReading(d.Fleet)}
+	run = Run{ID: id, Trigger: trigger, By: by, StartedAt: reading.Fleet.Started(), Status: RunDone}
+	defer func() { run.EndedAt = d.ended(run.StartedAt) }()
 	var observed []advisor.Observation
 	if rules {
 		observeCtx, cancel := deadline(ctx, ObserveFor, "the rule pass's reading")

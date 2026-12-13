@@ -1,6 +1,7 @@
 package queries
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -115,7 +116,8 @@ type liveLog struct {
 }
 
 func (liveLog) LiveProgress(context.Context, statelog.Freshness) (string, []advisordomain.ProgressLine, bool, error) {
-	return "run-1", []advisordomain.ProgressLine{{At: time.Unix(100, 0).UTC(), Text: "reading capacity"}}, true, nil
+	return "run-1", []advisordomain.ProgressLine{{At: time.Unix(100, 0).UTC(), LoggedAt: time.Unix(100, 0).UTC(),
+		Text: "reading capacity"}}, true, nil
 }
 func (liveLog) RunProgress(context.Context, string, statelog.Freshness) ([]advisordomain.ProgressLine, error) {
 	return nil, nil
@@ -142,13 +144,13 @@ func (liveLog) Checkpoint(_ context.Context, run string, _ statelog.Freshness) (
 func TestADeepRunInFlightIsTheLatestRunWithItsProgress(t *testing.T) {
 	t.Parallel()
 	now := func() time.Time { return time.Unix(160, 0) }
-	got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: liveLog{}, Now: now}.latestRun(t.Context())
+	got, err := Sources{FleetTime: fleettime.New(now, nil), Advisor: liveLog{}, Now: now}.latestRun(t.Context())
 	if err != nil || got == nil || got.RunID != "run-1" || got.Status != RunRunning || got.Kind != "deep" ||
 		len(got.Progress) != 1 || got.Trigger != string(advisordomain.TriggerSchedule) {
 		t.Fatalf("latest = %+v (%v), want the slot's deep run running with its line", got, err)
 	}
 	pressed := liveLog{pending: []advisordomain.RunRow{{ID: "run-1", By: "ada", Kind: advisordomain.RunKindDeep}}}
-	got, err = Sources{FleetTime: fleettime.New(nil, nil), Advisor: pressed, Now: now}.latestRun(t.Context())
+	got, err = Sources{FleetTime: fleettime.New(now, nil), Advisor: pressed, Now: now}.latestRun(t.Context())
 	if err != nil || got.By != "ada" || got.Kind != "deep" || len(got.Progress) != 1 {
 		t.Errorf("latest = %+v (%v), want ada's deep run with its line", got, err)
 	}
@@ -157,42 +159,69 @@ func TestADeepRunInFlightIsTheLatestRunWithItsProgress(t *testing.T) {
 	}
 }
 
-// staleLog is an advisor log with a deep run that wrote its last line at heard
-// and no record, beside a recorded run that ended at ended.
+// staleLog is an advisor log with a deep run whose last line the log took at
+// heard, its writer's clock reading said, and no record, beside a recorded run
+// the log took at recorded.
 type staleLog struct {
 	noticeLog
-	heard, ended time.Time
+	heard, said, recorded time.Time
+	// ended is the record's end on its writer's fleet reading, recorded where zero.
+	ended time.Time
 }
 
 func (l staleLog) LiveProgress(context.Context, statelog.Freshness) (string, []advisordomain.ProgressLine, bool, error) {
-	return "orphan", []advisordomain.ProgressLine{{At: l.heard.Add(-time.Minute), Text: "reading capacity"},
-		{At: l.heard, Text: "testing a lead"}}, true, nil
+	return "orphan", []advisordomain.ProgressLine{
+		{At: l.said.Add(-time.Minute), LoggedAt: l.heard.Add(-time.Minute), Text: "reading capacity"},
+		{At: l.said, LoggedAt: l.heard, Text: "testing a lead"}}, true, nil
 }
 func (l staleLog) LatestRun(context.Context, statelog.Freshness) (advisordomain.RunRow, bool, error) {
 	return advisordomain.RunRow{ID: "recorded", Status: advisordomain.RunDone, Trigger: advisordomain.TriggerSchedule,
-		StartedAt: l.ended.Add(-time.Minute), EndedAt: l.ended}, true, nil
+		StartedAt: l.recorded.Add(-time.Minute), EndedAt: cmp.Or(l.ended, l.recorded), RecordedAt: l.recorded}, true, nil
 }
 
 // THE LATEST RUN PREFERS NEWER TRUTH OVER A STALE LIVE RUN: a run with lines
-// and no record reads as running only while nothing was recorded after its
-// last line and it was heard from within the longest a deep run lasts; past
-// either its holder stopped, and the latest recorded run stands. Mutation:
-// answer the live run first, and a run whose holder restarted reads as
-// running for hours.
+// and no record reads as running only while the log took nothing recorded
+// after its last line and took that line within the longest a deep run lasts
+// of the fleet's time; past either its holder stopped, and the latest
+// recorded run stands. Both are judged on the log's stamps, never the
+// instant the line's writer said, the record's end its writer's clock said,
+// nor the reading node's own clock. Mutation: answer the live run first, order
+// the line by its writer's instant, set it against the record's end, or age it
+// on the reading node's clock, and a case goes red.
 func TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun(t *testing.T) {
 	t.Parallel()
 	heard := time.Date(2030, 1, 9, 3, 10, 0, 0, time.UTC)
+	ahead := 6 * time.Hour
 	for _, tc := range []struct {
-		name       string
-		ended, now time.Time
-		want       string
+		name                string
+		said, recorded, now time.Time
+		skew                time.Duration
+		want                string
+		ended               time.Time
 	}{
-		{"recorded after its last line", heard.Add(time.Hour), heard.Add(2 * time.Hour), "recorded"},
-		{"unheard past a deep run's longest", heard.Add(-time.Hour), heard.Add(duty.DeepLongest), "recorded"},
-		{"heard since the last record", heard.Add(-time.Hour), heard.Add(time.Minute), "orphan"},
+		{"recorded after its last line", heard, heard.Add(time.Hour), heard.Add(2 * time.Hour), 0, "recorded",
+			time.Time{}},
+		{"unheard past a deep run's longest", heard, heard.Add(-time.Hour), heard.Add(duty.DeepLongest), 0,
+			"recorded", time.Time{}},
+		{"heard since the last record", heard, heard.Add(-time.Hour), heard.Add(time.Minute), 0, "orphan",
+			time.Time{}},
+		{"its writer's clock behind the record", heard.Add(-time.Hour), heard.Add(-30 * time.Minute),
+			heard.Add(time.Minute), 0, "orphan", time.Time{}},
+		{"read on a node hours ahead", heard, heard.Add(-time.Hour), heard.Add(time.Minute), ahead, "orphan",
+			time.Time{}},
+		{"a line the log has no stamp of", heard, heard.Add(-time.Hour), heard.Add(time.Minute), 0, "recorded",
+			time.Time{}},
+		{"a record its writer's clock ended ahead", heard, heard.Add(-time.Hour), heard.Add(time.Minute), 0,
+			"orphan", heard.Add(time.Hour)},
 	} {
-		got, err := Sources{FleetTime: fleettime.New(nil, nil), Advisor: staleLog{heard: heard, ended: tc.ended},
-			Now: func() time.Time { return tc.now }}.latestRun(t.Context())
+		fleet := fleettime.New(func() time.Time { return tc.now.Add(tc.skew) },
+			func() (time.Duration, time.Duration, bool) { return tc.skew, 0, true })
+		log := staleLog{heard: heard, said: tc.said, recorded: tc.recorded, ended: tc.ended}
+		if tc.name == "a line the log has no stamp of" {
+			log.heard = time.Time{}
+		}
+		got, err := Sources{FleetTime: fleet, Advisor: log,
+			Now: func() time.Time { return tc.now.Add(tc.skew) }}.latestRun(t.Context())
 		if err != nil || got == nil || got.RunID != tc.want || (tc.want == "orphan") != (got.Status == RunRunning) {
 			t.Errorf("%s: latest = %+v (%v), want %s", tc.name, got, err, tc.want)
 		}
