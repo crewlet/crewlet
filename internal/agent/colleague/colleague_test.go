@@ -262,3 +262,58 @@ func TestEveryTierSaysWhyToAPerson(t *testing.T) {
 		t.Error("an unknown tier reads as valid")
 	}
 }
+
+// titled is a chart whose names say nothing about the job: the case a title
+// exists for.
+func titled() []colleague.Seat {
+	return []colleague.Seat{
+		{Handle: "ada", Name: "Ada", Title: "Software Engineer", Kind: "agent"},
+		{Handle: "biscuit", Name: "Captain Biscuit", Title: "Founder", Kind: "human"},
+		{Handle: "grace", Name: "Grace", Kind: "agent"},
+	}
+}
+
+// A TITLE FINDS THE SEAT ITS NAME HIDES, at every tier a name would: an agent
+// told to "ask the engineer" has no way to know that means Ada.
+func TestATitleFindsTheSeatItsNameHides(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		query string
+		want  string
+		tier  colleague.Method
+	}{
+		{"Software Engineer", "ada", colleague.MethodExactTitle},
+		{"software_engineer", "ada", colleague.MethodCaseInsensitive},
+		{"engineer", "ada", colleague.MethodSubstring},
+		{"the founder", "biscuit", colleague.MethodSubstring},
+		{"Sofware Engineer", "ada", colleague.MethodFuzzy},
+	} {
+		got := colleague.Resolve(tc.query, titled())
+		if len(got) != 1 || got[0].Seat.Handle != tc.want || got[0].Method != tc.tier {
+			t.Errorf("Resolve(%q) = %v, want %s by %s", tc.query, got, tc.want, tc.tier)
+		}
+	}
+}
+
+// A TITLE SEVERAL SEATS SHARE IS A LIST, never a pick: three engineers are
+// three answers to "Software Engineer", and the caller says which.
+func TestATitleSeveralSeatsShareAnswersEveryOne(t *testing.T) {
+	t.Parallel()
+	seats := append(titled(), colleague.Seat{Handle: "linus", Name: "Linus", Title: "Software Engineer", Kind: "agent"})
+	got := colleague.Resolve("Software Engineer", seats)
+	if !slices.Equal(handles(got), []string{"ada", "linus"}) {
+		t.Fatalf("Resolve(%q) = %v, want both engineers", "Software Engineer", handles(got))
+	}
+}
+
+// AN EXACT NAME AND AN EXACT TITLE ARE BOTH EXACT: a seat named "Founder" and
+// another titled "Founder" are two answers, so the caller is never handed one
+// of them on the strength of which field the word was written in.
+func TestANameAndAnotherSeatsTitleAreBothAnswers(t *testing.T) {
+	t.Parallel()
+	seats := append(titled(), colleague.Seat{Handle: "founder", Name: "Founder", Kind: "agent"})
+	got := colleague.Resolve("Founder", seats)
+	if !slices.Equal(handles(got), []string{"biscuit", "founder"}) {
+		t.Fatalf("Resolve(%q) = %v, want both seats", "Founder", handles(got))
+	}
+}

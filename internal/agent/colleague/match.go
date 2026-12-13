@@ -46,13 +46,14 @@ const (
 type Method string
 
 // The match methods, strongest first. The ORDER is the resolution order: an
-// exact handle beats an external id beats a role name, and the fuzzy pass runs
-// only when nothing above it matched — so a seat is never resolved by an
-// approximate match while an exact one exists.
+// exact handle beats an external id beats a name beats a title, and the fuzzy
+// pass runs only when nothing above it matched — so a seat is never resolved
+// by an approximate match while an exact one exists.
 const (
 	MethodExactHandle     Method = "exact_handle"
 	MethodExternalID      Method = "external_id"
-	MethodExactRole       Method = "exact_role"
+	MethodExactName       Method = "exact_name"
+	MethodExactTitle      Method = "exact_title"
 	MethodCaseInsensitive Method = "case_insensitive"
 	MethodSubstring       Method = "substring"
 	MethodFuzzy           Method = "fuzzy"
@@ -60,7 +61,7 @@ const (
 
 // Methods is every tier [Resolve] answers with, strongest first.
 var Methods = []Method{
-	MethodExactHandle, MethodExternalID, MethodExactRole,
+	MethodExactHandle, MethodExternalID, MethodExactName, MethodExactTitle,
 	MethodCaseInsensitive, MethodSubstring, MethodFuzzy,
 }
 
@@ -88,12 +89,14 @@ func (m Method) Why() string {
 		return "handle matches exactly"
 	case MethodExternalID:
 		return "chat id matches exactly"
-	case MethodExactRole:
-		return "role name matches exactly"
+	case MethodExactName:
+		return "name matches exactly"
+	case MethodExactTitle:
+		return "title matches exactly"
 	case MethodCaseInsensitive:
-		return "name matches, ignoring case and separators"
+		return "handle, name or title matches, ignoring case and separators"
 	case MethodSubstring:
-		return "part of the name matches"
+		return "part of the handle, name or title matches"
 	case MethodFuzzy:
 		return "close spelling"
 	}
@@ -117,6 +120,9 @@ func (m Method) Label() string {
 type Seat struct {
 	Handle string
 	Name   string
+	// Title is what the seat does ("Software Engineer"), or empty. Matched
+	// beside the name, so "the engineer" finds a seat named "Ada".
+	Title string
 	// Kind is "agent" or "human". A human is addressable and never
 	// spawned, and the difference changes how an agent may reach them.
 	Kind string
@@ -145,7 +151,8 @@ type Candidate struct {
 type entry struct {
 	seat   Seat
 	handle string // normalised handle
-	name   string // normalised role name
+	name   string // normalised name
+	title  string // normalised title
 }
 
 // Resolve returns every candidate for a query, best tier first.
@@ -161,7 +168,8 @@ func Resolve(query string, seats []Seat) []Candidate {
 		if s.Handle == "" {
 			continue
 		}
-		corpus = append(corpus, entry{seat: s, handle: Normalize(s.Handle), name: Normalize(s.Name)})
+		corpus = append(corpus, entry{seat: s, handle: Normalize(s.Handle), name: Normalize(s.Name),
+			title: Normalize(s.Title)})
 	}
 
 	var out []Candidate
@@ -175,9 +183,10 @@ func Resolve(query string, seats []Seat) []Candidate {
 	}
 
 	// TIER 1 — exact, case-sensitive, on the identifiers a seat actually
-	// has: its handle, its ids on each transport, its role name. A hit
-	// here is not a guess at all and must never be diluted by a later
-	// tier's near-misses.
+	// has: its handle, its ids on each transport, its name, its title. A
+	// hit here is not a guess at all and must never be diluted by a later
+	// tier's near-misses. A title several seats share answers all of them,
+	// which is the honest list rather than a pick.
 	//
 	// The underscore fold is for chat: Slack renders handles with
 	// underscores and Crewlet's are hyphenated, so an agent copying a
@@ -199,7 +208,12 @@ func Resolve(query string, seats []Seat) []Candidate {
 	}
 	for _, e := range corpus {
 		if e.seat.Name == query {
-			add(e, MethodExactRole, 1)
+			add(e, MethodExactName, 1)
+		}
+	}
+	for _, e := range corpus {
+		if e.seat.Title != "" && e.seat.Title == query {
+			add(e, MethodExactTitle, 1)
 		}
 	}
 	if len(out) > 0 {
@@ -212,10 +226,10 @@ func Resolve(query string, seats []Seat) []Candidate {
 	}
 
 	// TIER 2 — equality once case and separators are folded away. Strong
-	// enough to short-circuit the rest: it means the query IS the handle
-	// or the role name, modulo how it was typed.
+	// enough to short-circuit the rest: it means the query IS the handle,
+	// the name or the title, modulo how it was typed.
 	for _, e := range corpus {
-		if e.handle == q || e.name == q {
+		if e.handle == q || e.name == q || e.title == q {
 			add(e, MethodCaseInsensitive, 1)
 		}
 	}
@@ -228,7 +242,8 @@ func Resolve(query string, seats []Seat) []Candidate {
 		tokens := strings.Fields(q)
 		var hits []entry
 		for _, e := range corpus {
-			if partialMatch(q, tokens, e.handle) || partialMatch(q, tokens, e.name) {
+			if partialMatch(q, tokens, e.handle) || partialMatch(q, tokens, e.name) ||
+				partialMatch(q, tokens, e.title) {
 				hits = append(hits, e)
 			}
 		}
@@ -253,7 +268,7 @@ func Resolve(query string, seats []Seat) []Candidate {
 	}
 	var ranked []scored
 	for _, e := range corpus {
-		score := max(ratio(q, e.handle), ratio(q, e.name))
+		score := max(ratio(q, e.handle), ratio(q, e.name), ratio(q, e.title))
 		if score >= FuzzyCutoff {
 			ranked = append(ranked, scored{e, score})
 		}
