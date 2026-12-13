@@ -3,7 +3,6 @@ package observe
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
@@ -33,14 +32,10 @@ type SandboxSink interface {
 // — and this is what puts the panel back in step with it. See
 // [livestate.LiveState.ReconcileExecutors] for which of the two wins when.
 type SandboxReconciler struct {
-	runs     RunLister
-	sink     SandboxSink
-	interval time.Duration
-	now      func() time.Time
-
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
+	runs RunLister
+	sink SandboxSink
+	now  func() time.Time
+	loop periodic
 }
 
 // NewSandboxReconciler builds a reconciler, or nil for a node with no run record
@@ -50,7 +45,7 @@ func NewSandboxReconciler(runs RunLister, sink SandboxSink) *SandboxReconciler {
 		return nil
 	}
 	return &SandboxReconciler{
-		runs: runs, sink: sink, interval: livestate.ReconcileInterval,
+		runs: runs, sink: sink, loop: periodic{interval: livestate.ReconcileInterval},
 		now: func() time.Time { return time.Now().UTC() },
 	}
 }
@@ -85,36 +80,13 @@ func (r *SandboxReconciler) Start(ctx context.Context) {
 	if r == nil {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.cancel != nil {
-		return
-	}
-	loop, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	// The goroutine closes ITS OWN channel, never the field, which Stop
-	// clears while the goroutine is still unwinding.
-	done := make(chan struct{})
-	r.cancel, r.done = cancel, done
-	go func() {
-		defer close(done)
-		tick := time.NewTicker(r.interval)
-		defer tick.Stop()
-		for {
-			select {
-			case <-loop.Done():
-				return
-			case <-tick.C:
-			}
-			if err := r.Reconcile(loop); err != nil && loop.Err() == nil {
-				// WARN, and try again next interval: what a failed read
-				// costs is a panel as stale as its events left it, and the
-				// next read repairs it.
-				log.WarnContext(loop, "sandbox_panel_not_reconciled", "error", err,
-					"hint", "the running-runs panel shows what the events said; "+
-						"the durable run record is read again next interval")
-			}
-		}
-	}()
+	// WARN, and try again next interval: what a failed read costs is a panel
+	// as stale as its events left it, and the next read repairs it.
+	r.loop.start(ctx, r.Reconcile, func(ctx context.Context, err error) {
+		log.WarnContext(ctx, "sandbox_panel_not_reconciled", "error", err,
+			"hint", "the running-runs panel shows what the events said; "+
+				"the durable run record is read again next interval")
+	})
 }
 
 // Stop ends the loop and waits for it.
@@ -122,15 +94,7 @@ func (r *SandboxReconciler) Stop() {
 	if r == nil {
 		return
 	}
-	r.mu.Lock()
-	cancel, done := r.cancel, r.done
-	r.cancel, r.done = nil, nil
-	r.mu.Unlock()
-	if cancel == nil {
-		return
-	}
-	cancel()
-	<-done
+	r.loop.stop()
 }
 
 // SandboxRecords renders the durable runs as the projection's records.
