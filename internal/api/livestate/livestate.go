@@ -331,6 +331,13 @@ type LiveState struct {
 	// phases and counted each twice.
 	spendIDs map[string]struct{}
 
+	// spendRetired holds the id of each record that left the window (the
+	// count cap's oldest, or one stamped ahead and aged from its arrival)
+	// until its own stamp ages out, when a repeat of it is refused by age
+	// alone: a producer retry, the same sealed event, counts once. See
+	// [LiveState.retireSpend].
+	spendRetired *expiringIDs
+
 	// finishedCalls holds each phase invocation ([callKey]) that completed,
 	// so a straggler round arriving after it cannot seed a live call for a
 	// finished phase, an in-flight row nothing clears. Only the same
@@ -401,6 +408,7 @@ func New(opts ...Option) *LiveState {
 		feedLimit:     EventFeedLimit,
 		feedIDs:       map[string]struct{}{},
 		spendIDs:      map[string]struct{}{},
+		spendRetired:  newExpiringIDs(),
 		finishedCalls: newBoundedSet(dedupeLimit),
 	}
 	for _, opt := range opts {

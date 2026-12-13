@@ -194,10 +194,11 @@ func TestARunsEndingAnnouncedAgainChangesNothing(t *testing.T) {
 	}
 }
 
-// A NOTIFICATION REPEATED PAST THE BROKER'S WINDOW IS LISTED ONCE. A webhook's
-// wake is published under an id derived from the delivery, so a producer retry
-// after the broker's window, behind the turn it woke, is the same event; the
-// feed lists it by that id.
+// A NOTIFICATION THE FEED ALREADY LISTS IS LISTED ONCE. A wake is published to
+// its seat's inbox, which the projection's stream does not carry, so it reaches
+// the feed from the store, keyed (instant, id), under an id and instant derived
+// from what it announces: a producer retry is one stored row. A copy reaching
+// the feed by a second path, behind the turn it woke, is the same row by id.
 //
 // Mutation: list a feed row whatever its id, and the wake is listed twice.
 func TestANotificationRepeatedPastTheBrokersWindowIsListedOnce(t *testing.T) {
@@ -386,4 +387,35 @@ func TestARunsEndingIsHeldForALeaseAndTheRepeatWindow(t *testing.T) {
 			t.Errorf("the ending is listed %d times past the horizon, want once: its key is gone", n)
 		}
 	})
+}
+
+// A CHARGE STAMPED AHEAD IS COUNTED ONCE AFTER IT AGES OUT. A record stamped
+// ahead of the projection's clock is aged from its arrival, so it leaves the
+// window a day after it arrived while its own stamp is still inside it; the
+// ledger's retry publishes the same sealed record, which would then be counted
+// again. Its id is held until its stamp ages out.
+//
+// Mutation: forget a leaving record's id with it, and the repeat is summed again.
+func TestAChargeStampedAheadIsCountedOnceAfterItAgesOut(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	s := livestate.New(livestate.WithClock(func() time.Time { return now }))
+	ahead := now.Add(2 * time.Hour)
+	first := auxiliaryEnv(t, types.AuxiliarySpend{
+		Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
+		Stage: types.AuxStageReflection, Purpose: types.AuxMemoryFilter,
+		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap", Day: "2026-06-14",
+		Calls: 1, TotalTokens: 100, StartedAt: ahead, EndedAt: ahead,
+	}, at(ahead.Format(time.RFC3339Nano)), id("aux-ahead"))
+	s.Apply(first)
+	now = now.Add(livestate.LiveSpendWindow + time.Minute)
+	if s.ExpireSpend(); len(s.SpendRecords()) != 0 {
+		t.Fatalf("set-up: %d records held, want the charge aged out a day after it arrived",
+			len(s.SpendRecords()))
+	}
+	repeat := *first
+	s.Apply(&repeat)
+	if got := s.SpendRecords(); len(got) != 0 {
+		t.Errorf("records = %+v, want none: the repeat is the charge the window already counted", got)
+	}
 }

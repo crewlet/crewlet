@@ -228,7 +228,7 @@ func (s *LiveState) seedSpend(records []tokens.Record) bool {
 		if entry.at.valid && entry.at.t.Before(cutoff) {
 			continue
 		}
-		if _, held := s.spendIDs[entry.EventID]; held {
+		if _, held := s.spendIDs[entry.EventID]; held || s.spendRetired.has(entry.EventID, now) {
 			continue
 		}
 		s.spendIDs[entry.EventID] = struct{}{}

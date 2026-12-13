@@ -67,3 +67,44 @@ func (e *expiringSet) evict(now time.Time) {
 		e.order = e.order[1:]
 	}
 }
+
+// expiringIDs is a set of keys each held until its own instant, for marks whose
+// horizon differs per key. A lookup checks the key's instant, so a key held
+// longer than the one put before it delays only its neighbours' eviction.
+type expiringIDs struct {
+	until map[string]time.Time
+	order []string
+}
+
+func newExpiringIDs() *expiringIDs {
+	return &expiringIDs{until: map[string]time.Time{}}
+}
+
+// put holds key until the later of its held instant and until.
+func (e *expiringIDs) put(key string, until time.Time) {
+	held, seen := e.until[key]
+	if !seen {
+		e.order = append(e.order, key)
+	}
+	if !seen || until.After(held) {
+		e.until[key] = until
+	}
+}
+
+// has reports whether key is held at now.
+func (e *expiringIDs) has(key string, now time.Time) bool {
+	until, ok := e.until[key]
+	return ok && now.Before(until)
+}
+
+// evict forgets the keys at the front whose instant now has reached.
+func (e *expiringIDs) evict(now time.Time) {
+	for len(e.order) > 0 {
+		oldest := e.order[0]
+		if now.Before(e.until[oldest]) {
+			return
+		}
+		delete(e.until, oldest)
+		e.order = e.order[1:]
+	}
+}
