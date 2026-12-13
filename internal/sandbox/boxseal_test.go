@@ -343,6 +343,51 @@ func TestARestoredBoxIsAsOldAsTheBoxItWasSealedFrom(t *testing.T) {
 	})
 }
 
+// A BOX CHAINED THROUGH A SEAL AND A RESTORE STILL AGES OUT AT [KeptBoxMaxAge]
+// FROM ITS FIRST ATTACH: the restored turn's box is kept, and continued in,
+// only until the box it was sealed from would have been that old, however
+// late the restore came. The age is read by both judges a next turn meets:
+// the keep at the turn's end and the relaunch's [PriorBox.ContinuesIn].
+//
+// Mutation: date the restored box at its restore, and at its first attach's
+// seventh day it is still kept and continued in, so this goes red.
+func TestABoxChainedThroughASealAndARestoreAgesOutFromItsFirstAttach(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, _, m, sealed := sealingNode(t, 32<<30)
+		attached := rig.now
+		_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		evict(t, rig)
+		row, named := sealed.row("t2")
+		if !named {
+			t.Fatal("the evicted box was not sealed")
+		}
+		rig.now = rig.now.Add(KeptBoxMaxAge / 2)
+		restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
+		run := settled(rig, "t3")
+		prior := PriorBox{SandboxID: run.SandboxID, Placement: run.Placement, Harness: run.Harness,
+			Status: StatusResumed, LaunchNode: run.LaunchNode, Since: run.BoxSince}
+		spec := Spec{Placement: Placement(run.Placement), Harness: run.Harness}
+		for _, at := range []struct {
+			name  string
+			now   time.Time
+			young bool
+		}{
+			{"a microsecond short of its first attach's seventh day", attached.Add(KeptBoxMaxAge - time.Microsecond), true},
+			{"its first attach's seventh day", attached.Add(KeptBoxMaxAge), false},
+		} {
+			rig.now = at.now
+			if kept := rig.coordinator.keepable(run) == ""; kept != at.young {
+				t.Errorf("at %s the restored box is kept %v (%q), want %v", at.name, kept,
+					rig.coordinator.keepable(run), at.young)
+			}
+			if continues := prior.ContinuesIn(spec, at.now); continues != at.young {
+				t.Errorf("at %s a relaunch continues in the restored box %v, want %v", at.name, continues, at.young)
+			}
+		}
+	})
+}
+
 // A TAKE ON THE NODE STOPS ITS BOX'S SEAL and continues in the box as it
 // stands: an eviction's seal is background work, and a next turn that comes
 // before it is named takes the box in place, nothing named on the log.
