@@ -245,7 +245,8 @@ func delivery(source string) *events.Event {
 	ev := events.New(types.RawWebhook{
 		Body: map[string]any{"issue": "ENG-42"}, Headers: map[string]string{},
 	}, events.NewTrace())
-	ev.Source = source
+	// Delivered, so carrying the instant the queue stamped at its publish.
+	ev.Source, ev.Timestamp = source, time.Now().UTC()
 	return ev
 }
 
@@ -721,7 +722,8 @@ func firstPartyDelivery(source string) *events.Event {
 	ev := events.New(types.RawWebhook{
 		Body: map[string]any{"record": "r-1"}, Headers: map[string]string{}, FirstParty: true,
 	}, events.NewTrace())
-	ev.Source = source
+	// Delivered, so carrying the instant the queue stamped at its publish.
+	ev.Source, ev.Timestamp = source, time.Now().UTC()
 	return ev
 }
 
