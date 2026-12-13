@@ -34,6 +34,10 @@ type heldTurn struct {
 	// one names any: a spawn under a newer epoch takes the turn as the
 	// previous holder's. See [agentLive.superseded].
 	epoch int64
+	// resumed is whether a resumed segment's start was seen: the launch it
+	// resumed from is settled, so until the set holds a new launch of the
+	// turn, the turn is on none ([LiveState.endLostRun]).
+	resumed bool
 }
 
 // turnList is the seat's turns for a reader, oldest first by start, `[]` for
@@ -253,6 +257,9 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 	s.endedTurns.remove(turnID)
 	before := agent.overlay()
 	s.touchTurn(agent, env, payload, StageContext)
+	if held := agent.turns[turnID]; held != nil && flag(payload, "resumed") {
+		held.resumed = true
+	}
 	// THE SEAT IS WORKING FROM ITS TURN'S START, not from its first phase:
 	// the prefetch before it is work, and a seat that looked idle through
 	// it looked idle with a wake in hand.
@@ -268,7 +275,10 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 // ONLY A PARKED TURN ENDS HERE. A run fails while still launching too, when the
 // turn that launched it is still running and goes on to complete on its own —
 // so a turn in any other stage only learns that it carried a failure.
-func (s *LiveState) endLostRun(env Envelope, payload map[string]any) bool {
+//
+// AND ONLY FROM THE LAUNCH THE TURN IS ON, which `end` says by the run the set
+// held ([LiveState.applySandbox]): the package doc's LAUNCHES.
+func (s *LiveState) endLostRun(env Envelope, payload map[string]any, end runEnd) bool {
 	id := str(payload, "agent_id")
 	turnID := str(payload, "turn_id")
 	if id == "" || turnID == "" {
@@ -278,13 +288,15 @@ func (s *LiveState) endLostRun(env Envelope, payload map[string]any) bool {
 	if agent == nil {
 		return false
 	}
-	switch held := agent.turns[turnID]; {
-	case held != nil && held.turn.Stage == StageParked:
+	held := agent.turns[turnID]
+	switch {
+	case held == nil, end == endLeft, end == endUnheld && held.resumed:
+		return false
+	case held.turn.Stage == StageParked:
 		s.endTurnRecord(agent, env, turnID, true, false)
 		return true
-	case held != nil:
-		held.turn.failed = true
 	}
+	held.turn.failed = true
 	return false
 }
 

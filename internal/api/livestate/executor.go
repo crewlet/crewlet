@@ -53,23 +53,44 @@ func runEnding(eventType string) bool {
 	return false
 }
 
-// applySandbox maintains the in-flight sandbox set from one lifecycle event.
-func (s *LiveState) applySandbox(env Envelope, payload map[string]any) {
+// runEnd is what the set made of a run's ending, by the launch it names.
+type runEnd int
+
+const (
+	// endUnheld: the set holds no run of the turn.
+	endUnheld runEnd = iota
+	// endHeld: the ending names the launch the set held, which left it.
+	endHeld
+	// endLeft: the set holds another launch of the turn, so the ending is of
+	// one the turn has left — a repeat, at any age — and moves nothing.
+	endLeft
+)
+
+// applySandbox maintains the in-flight sandbox set from one lifecycle event,
+// and reports what it made of an ending.
+func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 	turnID := str(payload, "turn_id")
 	if turnID == "" {
-		return
+		return endUnheld
 	}
 	switch env.Type {
 	case "executor_finished", "executor_failed", "executor_stopped":
-		// A FAILED RUN LEAVES THE SET TOO. It used to be read by nothing
-		// here, so a run lost to an unreachable box or a stranded claim
-		// was drawn as running until the age-out took it twelve hours
-		// later. And so does a STOPPED one, at once: a person who paused
-		// the seat to stop it is looking at the panel, and a run drawn as
-		// running until the next reconcile is a stop that seems not to
-		// have worked.
+		// A FAILED OR STOPPED RUN LEAVES THE SET AS A FINISHED ONE DOES, at
+		// once, or a lost run reads as running until an age-out and a stop
+		// until the next reconcile. ONLY THE LAUNCH IT NAMES: a turn
+		// launches again after a resume, and the sandbox retries an owed
+		// ending until it lands, so a repeat can arrive past the end mark's
+		// horizon while the turn's next launch runs.
+		launch := str(payload, "launch_id")
+		s.endedRuns.put(runKey(turnID, launch), s.clock())
+		switch held := s.executors[turnID]; {
+		case held == nil:
+			return endUnheld
+		case held.entry.LaunchID != launch:
+			return endLeft
+		}
 		delete(s.executors, turnID)
-		s.endedRuns.put(runKey(turnID, str(payload, "launch_id")), s.clock())
+		return endHeld
 
 	case "executor_launched":
 		s.executors[turnID] = &heldExecutor{seen: s.clock(), entry: ExecutorEntry{
@@ -127,6 +148,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) {
 		// the pause's until the record's own reading replaces it.
 		held.entry.PausedAt = env.Timestamp
 	}
+	return endUnheld
 }
 
 // ReconcileExecutors replaces the live set with what the durable run record

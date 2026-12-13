@@ -8,13 +8,16 @@ import (
 )
 
 // endedRunHorizon is how long a run's ending is remembered, from the instant
-// the projection applied it: the longest a repeat of it can follow. The broker
-// collapses a repeat inside its window ([queue.EventRepeatWindow]); one past
-// it comes from a holder that took the run's row over from a node that
-// announced the ending and stopped before deleting the row, which waits out
-// that node's seat lease (leaseTTL: [seat.SeatLeaseTTL] unless Tier A's
-// coordination.lease_ttl_seconds sets the fleet's) and then publishes within
-// the publish retry budget, which the repeat window bounds.
+// the projection applied it, so that a repeat changes nothing, its feed row
+// included. The broker collapses a repeat inside its window
+// ([queue.EventRepeatWindow]); one past it comes from a holder that took the
+// run's row over from a node that announced the ending and stopped before
+// deleting the row, which waits out that node's seat lease (leaseTTL:
+// [seat.SeatLeaseTTL] unless Tier A's coordination.lease_ttl_seconds sets the
+// fleet's) and then publishes within the publish retry budget, which the
+// repeat window bounds. An owed ending's retry can come later still: it moves
+// nothing either, an ending moving only its own launch (the package doc's
+// LAUNCHES), and lists its row again only if the feed no longer holds it.
 func endedRunHorizon(leaseTTL time.Duration) time.Duration {
 	if leaseTTL <= 0 {
 		leaseTTL = seat.SeatLeaseTTL

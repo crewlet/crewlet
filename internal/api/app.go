@@ -479,7 +479,7 @@ type Options struct {
 	Now func() time.Time
 
 	// LeaseTTL is the fleet's seat lease TTL in force, which bounds how late a
-	// run's ending can be announced again: the projection a nil
+	// takeover announces a run's ending again: the projection a nil
 	// [Options.State] builds holds each ending for it ([livestate.WithLeaseTTL]).
 	// Zero keeps the shipped TTL.
 	LeaseTTL time.Duration

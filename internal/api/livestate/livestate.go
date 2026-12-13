@@ -50,6 +50,20 @@
 // superseded holder's, and moves nothing (turn.go).
 // The in-flight call is gated on round progression within a call.
 //
+// LAUNCHES. A turn can launch its executor more than once (a resumed segment
+// launches again), and the sandbox retries an owed ending until it lands, so a
+// run's ending can arrive again at any age, past its end mark's horizon. An
+// ending moves only the launch it names: it takes a run off the panel only if
+// the panel holds that launch, and a failure ends or fails its turn only from
+// the launch the turn is on — the run the panel holds for the turn, or, the
+// panel holding none, any launch of a turn not seen resumed (its launch was
+// not seen: the API came up mid-run) and none of a resumed segment, which has
+// launched nothing the panel saw. So an ending of a launch the turn has left
+// is inert at any age. A parked turn whose failure is not read so (its
+// launch's announcement lost, the publish being best effort, or its run taken
+// off the panel by a reconcile before the failure arrived) ends on the turn
+// list's next read ([LiveState.ReconcileTurns]).
+//
 // FEED GAP: what each entity live at a gap shows after it. Each is read again
 // from its source, the way a boot reads it, unless an event after the gap
 // marked it first:
@@ -432,7 +446,7 @@ func WithFeedLimit(n int) Option {
 }
 
 // WithLeaseTTL is the fleet's seat lease TTL in force, which bounds how late
-// a run's ending can be announced again ([endedRunHorizon]); zero or less
+// a takeover announces a run's ending again ([endedRunHorizon]); zero or less
 // keeps the shipped [seat.SeatLeaseTTL].
 func WithLeaseTTL(ttl time.Duration) Option {
 	return func(s *LiveState) { s.endedRuns = newExpiringSet(endedRunHorizon(ttl)) }
@@ -663,9 +677,9 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		// one that asks a question makes it need somebody, one that ends
 		// returns it to whatever else is true of it.
 		before := s.states()
-		s.applySandbox(*env, payload)
+		end := s.applySandbox(*env, payload)
 		change.Executors = true
-		if env.Type == "executor_failed" && s.endLostRun(*env, payload) {
+		if env.Type == "executor_failed" && s.endLostRun(*env, payload, end) {
 			change.agentMoved(str(payload, "agent_id"))
 		}
 		s.noteMoved(before, &change)

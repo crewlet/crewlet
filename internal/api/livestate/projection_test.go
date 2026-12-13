@@ -510,7 +510,7 @@ func TestReconcileDoesNotResurrectARunWhoseCompletionLanded(t *testing.T) {
 	// completion is announced while the record still says running. Put
 	// back, the finished job would be drawn as running until the next read.
 	s := sandboxState(t)
-	s.Apply(env("executor_launched", sandboxPayload("tn-1")))
+	s.Apply(env("executor_launched", with(sandboxPayload("tn-1"), map[string]any{"launch_id": "l-1"})))
 	s.Apply(env("executor_finished", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
 
 	s.ReconcileExecutors([]livestate.ExecutorRecord{

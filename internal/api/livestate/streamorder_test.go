@@ -389,6 +389,72 @@ func TestARunsEndingIsHeldForALeaseAndTheRepeatWindow(t *testing.T) {
 	})
 }
 
+// AN ENDING OF A LAUNCH THE TURN HAS LEFT MOVES NOTHING, AT ANY AGE. The
+// sandbox retries an owed ending until it lands, so a repeat can arrive long
+// after its end mark expired, while the same turn runs again: parked on a new
+// launch, or in a resumed segment that has launched nothing yet.
+//
+// Mutation: match an ending to the panel's run by turn only, and the repeat
+// takes the new launch off the panel and ends its parked turn. Read a resumed
+// segment's failure as its own, and the segment's end is drawn as failed.
+func TestALateEndingOfALaunchTheTurnLeftMovesNothing(t *testing.T) {
+	t.Parallel()
+	const lease = 40 * time.Second
+	endedAt := time.Date(2026, 6, 14, 12, 10, 0, 0, time.UTC)
+	late := endedAt.Add(lease + queue.EventRepeatWindow + time.Hour)
+	run := func(launch string, over map[string]any) map[string]any {
+		return turnPayload("tn-1", with(map[string]any{"launch_id": launch, "harness": "claude"}, over))
+	}
+	// resumed is tn-1 after its first launch failed and its own start
+	// reopened it, then the ending of that launch arriving again, late.
+	resumed := func(t *testing.T, relaunch bool) *livestate.LiveState {
+		t.Helper()
+		now := endedAt.Add(-10 * time.Minute)
+		s := livestate.New(livestate.WithClock(func() time.Time { return now }), livestate.WithLeaseTTL(lease))
+		suspended := turnPayload("tn-1", map[string]any{"suspended": true})
+		failed := env("executor_failed", run("l-1", map[string]any{"reason": types.ExecutorFailureAbandoned}),
+			at("2026-06-14T12:10:00Z"), id("end-l-1"))
+		s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), at("2026-06-14T12:00:00Z"), id("s1")))
+		s.Apply(env("executor_launched", run("l-1", nil), at("2026-06-14T12:00:01Z"), id("x1")))
+		s.Apply(env("agent_turn_completed", suspended, at("2026-06-14T12:00:02Z"), id("c1")))
+		now = endedAt
+		s.Apply(failed)
+		s.Apply(env("agent_turn_started", turnPayload("tn-1", map[string]any{"resumed": true}),
+			at("2026-06-14T12:20:00Z"), id("s2")))
+		if relaunch {
+			s.Apply(env("executor_launched", run("l-2", nil), at("2026-06-14T12:20:01Z"), id("x2")))
+			s.Apply(env("agent_turn_completed", suspended, at("2026-06-14T12:20:02Z"), id("c2")))
+		}
+		now = late
+		repeat := *failed
+		s.Apply(&repeat)
+		return s
+	}
+
+	t.Run("while its next launch runs", func(t *testing.T) {
+		t.Parallel()
+		s := resumed(t, true)
+		if got := soleTurn(t, overlayOf(t, s, "Lead").Turns); got == nil || got.Stage != livestate.StageParked {
+			t.Errorf("turn = %+v, want tn-1 still parked on its second launch", got)
+		}
+		if runs := s.ActiveExecutors(); len(runs) != 1 || runs[0].LaunchID != "l-2" {
+			t.Errorf("runs = %+v, want the second launch still on the panel", runs)
+		}
+	})
+	t.Run("while its next segment runs", func(t *testing.T) {
+		t.Parallel()
+		s := resumed(t, false)
+		if got := soleTurn(t, overlayOf(t, s, "Lead").Turns); got == nil || got.Stage != livestate.StageContext {
+			t.Fatalf("turn = %+v, want the resumed segment still gathering context", got)
+		}
+		s.Apply(env("agent_turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:21:00Z"), id("c3")))
+		if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.TurnID != "tn-1" ||
+			last.Outcome != livestate.OutcomeCompleted {
+			t.Errorf("last turn = %+v, want tn-1 completed: the failure was the launch it left", last)
+		}
+	})
+}
+
 // A CHARGE STAMPED AHEAD IS COUNTED ONCE AFTER IT AGES OUT. A record stamped
 // ahead of the projection's clock is aged from its arrival, so it leaves the
 // window a day after it arrived while its own stamp is still inside it; the
