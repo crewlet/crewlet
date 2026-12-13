@@ -1060,6 +1060,42 @@ var budgetCases = []fleetCase{{
 		}
 	},
 }, {
+	name: "a post-charge into a rolled day leaves today's admission untouched",
+	fn: func(h *fleetHarness) {
+		// Spend recorded after its day turned over (a seat's share retried
+		// past midnight) counts in the windows it names: never in today's
+		// day, which today's rounds are judged against, but in a week or
+		// month that day shares with today.
+		today := h.windows()
+		yesterday := windowsAt(today[0].Start.Add(-time.Hour), time.UTC)
+		h.charge(testSeat, 30, day(100), day(100))
+		if _, err := h.f.PostCharge(h.ctx, testSeat, 50, yesterday); err != nil {
+			h.t.Fatalf("PostCharge: %v", err)
+		}
+		if _, err := h.f.PostChargeSeat(h.ctx, testSeat, 20, yesterday); err != nil {
+			h.t.Fatalf("PostChargeSeat: %v", err)
+		}
+		for _, scope := range []string{coord.OrgScope, testSeat} {
+			late := 50
+			if scope == testSeat {
+				late = 70
+			}
+			got := h.usedAt(today, scope)
+			for i, p := range period.Periods {
+				want := 30
+				if yesterday[i].Label == today[i].Label {
+					want += late
+				}
+				if used := got.In(p).Used; used != want {
+					h.t.Fatalf("%s's %s after yesterday's post-charges = %d, want %d", scope, p, used, want)
+				}
+			}
+		}
+		if next := h.charge(testSeat, 60, day(100), day(100)); !next.OK {
+			h.t.Fatalf("today's round = %+v, want it admitted: yesterday's spend is not today's", next)
+		}
+	},
+}, {
 	name: "a post-charge leaves every refusal stamp as it was",
 	fn: func(h *fleetHarness) {
 		// It is not a decision about room, so it neither says the gate

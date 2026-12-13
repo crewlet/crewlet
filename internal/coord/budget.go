@@ -350,7 +350,7 @@ type Budgets interface {
 	// PostCharge adds spend that has ALREADY HAPPENED to the org's counter and
 	// the seat's, and never refuses: spend with no verdict waiting on it (a
 	// detached executor launch, collected later, maybe on another node), in the
-	// windows it is collected in. It answers OK with both counters, for the caller
+	// windows it names alone ([Tally.PostCount]). It answers OK with both counters, for the caller
 	// to compare with its caps; a charge of nothing writes and reads nothing.
 	//
 	// It neither stamps nor clears refusals ([WindowUsage.RefusedAt]). Two writes,
@@ -436,10 +436,12 @@ func slotOf(p period.Period) int {
 
 // Roll moves every slot on an earlier window than w's onto w's window, unspent
 // and not refusing. A slot on w's or a LATER window is kept, NEVER ROLLED BACK:
-// labels sort in calendar order, so a node whose clock trails a peer's across a
-// boundary counts on the next window. That fails closed: a round charged a
-// second early to tomorrow costs tomorrow a round, where a roll back would hand
-// tomorrow its whole allowance again on every such charge.
+// labels sort in calendar order, so a JUDGED round ([Tally.Count]) on a node
+// whose clock trails a peer's across a boundary counts on the next window. That
+// fails closed: a round charged a second early to tomorrow costs tomorrow a
+// round, where a roll back would hand tomorrow its whole allowance again. A
+// post-charge names the windows it was spent in, and counts in those alone
+// ([Tally.PostCount]).
 func (t Tally) Roll(w Windows) Tally {
 	for i := range t.Slots {
 		if t.Slots[i].Label < w[i].Label {
@@ -473,6 +475,24 @@ func (t Tally) Add(tokens int, at time.Time) Tally {
 	}
 	t.At = at
 	return t
+}
+
+// PostCount is one scope's share of a post-charge: spend that already happened
+// in the windows w names, counted only in a slot still on w's label once
+// rolled. A slot already on a LATER window takes none of it: that spend was
+// in a window the counter has left, which usage's history alone still keeps
+// (ADR-0020), and charging it to the window that replaced it would cost
+// today's admission what yesterday spent. A week or month still shared counts
+// it. No verdict, and the stamps are left alone.
+func (t Tally) PostCount(tokens int, w Windows, at time.Time) Tally {
+	rolled := t.Roll(w)
+	for i := range rolled.Slots {
+		if rolled.Slots[i].Label == w[i].Label {
+			rolled.Slots[i].Used += tokens
+		}
+	}
+	rolled.At = at
+	return rolled
 }
 
 // Count is one scope's share of a charge: the tally rolled to w, tokens counted

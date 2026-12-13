@@ -108,6 +108,37 @@ func TestARollMovesASlotForwardOnly(t *testing.T) {
 	}
 }
 
+// A POST-CHARGE COUNTS IN THE WINDOWS IT NAMES, NEVER IN ONE THAT REPLACED
+// THEM: yesterday's spend recorded once the counter is on today stays out of
+// today's day slot, which a judged round of today is admitted against, and
+// lands in the week and month yesterday shares with today. A judged charge
+// from a clock trailing the boundary still counts on today, failing closed.
+//
+// Mutation: add a post-charge to every slot after the roll, as a judged round
+// is, and yesterday's spend costs today's admission.
+func TestAPostChargeIntoARolledDayLeavesTodayUntouched(t *testing.T) {
+	t.Parallel()
+	// Sat 14 and Sun 15 March 2026: one ISO week (W11), one month.
+	yesterday, today := windowsOn(2026, time.March, 14), windowsOn(2026, time.March, 15)
+	tally := coord.Tally{}.Roll(today).Add(30, time.Now())
+
+	late := tally.PostCount(50, yesterday, time.Now())
+	if day := late.Slots[0]; day.Label != "2026-03-15" || day.Used != 30 {
+		t.Fatalf("today's day slot after yesterday's post-charge = %+v, want 2026-03-15 at 30", day)
+	}
+	if late.Slots[1].Used != 80 || late.Slots[2].Used != 80 {
+		t.Fatalf("week/month after yesterday's post-charge = %d/%d, want 80/80: they share its labels",
+			late.Slots[1].Used, late.Slots[2].Used)
+	}
+	if own := tally.PostCount(50, today, time.Now()); own.Slots[0].Used != 80 {
+		t.Fatalf("today's own post-charge left today's day at %d, want 80", own.Slots[0].Used)
+	}
+	judged, _ := tally.Count(50, coord.Caps{period.Day: 1000}, yesterday, time.Now())
+	if day := judged.Slots[0]; day.Label != "2026-03-15" || day.Used != 80 {
+		t.Fatalf("a judged round from a trailing clock left today's day at %+v, want 80: it fails closed", day)
+	}
+}
+
 // A ROLL CLEARS THE WINDOW'S REFUSAL WITH ITS SPEND, and only the window that
 // turned over: a refusal of yesterday is not a refusal of today, and a
 // refusal of this month still is.
