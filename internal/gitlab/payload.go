@@ -78,10 +78,9 @@ type attrs struct {
 	Status       string `json:"status"`
 	Note         string `json:"note"`
 	NoteableType string `json:"noteable_type"`
-	// UpdatedAt is GitLab's instant for the object's newest change (a note's
-	// own, an issue's or a merge request's), FinishedAt a pipeline's end.
-	UpdatedAt  instant `json:"updated_at"`
-	FinishedAt instant `json:"finished_at"`
+	// CreatedAt is GitLab's instant for the object, a note's place in its
+	// thread.
+	CreatedAt instant `json:"created_at"`
 }
 
 // instant is a payload timestamp in either format GitLab has sent: ISO 8601
