@@ -802,7 +802,10 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # `tool_catalogue_elided`; a call held for a person's
                            # approval carries `held` and the one they
                            # approved `approved`, their `arguments` `{}`
-                           # because both ride the run's record sealed
+                           # because both ride the run's record sealed.
+                           # `spend_days` splits its tokens and calls by
+                           # the company day each charge counted in, which
+                           # the usage domain counts them by
 executor_collected         # one LAUNCH of an executor's run, as its
                            # collection read it off the box — published once
                            # per launch, a person's stop and a lost host's
@@ -822,11 +825,14 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # work of the `execute` round that launched it
                            # (`iteration`, `launch_id`), which every spend
                            # reader files it under — the executor's own
-                           # phase record carries no tokens
+                           # phase record carries no tokens. Its
+                           # `spend_days` names the company day its
+                           # charge counted in
 auxiliary_spend            # what the seat's auxiliary model cost for one key —
                            # stage (turn, reflection, background, operator),
                            # purpose, seat or person, turn, model, provider
-                           # entry, company day — coalesced over one flush of
+                           # entry, the company day it was charged in
+                           # (`spend_days`, one entry) — coalesced over one flush of
                            # the node's ledger: calls, failed_calls, tokens,
                            # first call's start and last call's end. No
                            # prompt, no response, no `failed` key. STORED AND

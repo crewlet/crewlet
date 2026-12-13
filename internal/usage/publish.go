@@ -48,7 +48,9 @@ import (
 // ([store.DB.UsageRederive]): each tick derives every day from the oldest
 // marked through the day before yesterday IN FULL, then clears the marks up to
 // the newest it read, so a settle landing mid-pass is stamped above it and
-// derived on the next tick.
+// derived on the next tick. Spend counts in the day its charge named, and a
+// mark carries the oldest such label, from which the pass starts when its cut
+// is older than the instant marked ([Publisher.labelStart]).
 
 // A day owed across a restart. A day this process could not settle, and the
 // day the node stopped in (its tail is in no record), are held as ONE WATERMARK
@@ -71,10 +73,9 @@ import (
 // Never below what the fleet holds. Inside the floor a day only GROWS, so a
 // derivation SMALLER than the fleet's in any figure proves the event log lost
 // rows the record counted (a restore beside a later-copied usage log, an empty
-// start). Published, it
-// would replace the day on every node with less. So EVERY publish is the
-// derivation JOINED with what the fleet holds ([Applied], [Join]): per figure,
-// the larger. A join cannot recover what was lost, and a figure published TOO
+// start). Published, it would replace the day on every node with less. So
+// EVERY publish is the derivation JOINED with what the fleet holds ([Applied],
+// [Join]): per figure, the larger. A join cannot recover what was lost, and a figure published TOO
 // HIGH is never lowered below it. A short derivation is said once per run as
 // `usage_rederive_short` ([Publisher.noteShort]).
 
