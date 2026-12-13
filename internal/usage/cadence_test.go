@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -25,6 +26,7 @@ func TestARunningPublisherPublishesWhatArrivesAfterItsFirstFlush(t *testing.T) {
 	marks := &countedMarks{DB: own}
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return at }, nil),
 		Store: marks, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -61,6 +63,7 @@ func TestARunningPublisherPublishesWhatArrivesAfterItsFirstFlush(t *testing.T) {
 func TestANegativeCadenceIsRefused(t *testing.T) {
 	t.Parallel()
 	_, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(nil, nil),
 		Store: &countedMarks{}, Log: &loopback{t: t}, Estate: store.ReplicatedReader{}, NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -93,5 +96,20 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("waited 10s for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A PUBLISHER WITHOUT THE FLEET'S TIME IS REFUSED: today is cut on it, and a
+// zero Clock would panic on the first tick.
+func TestAPublisherWithoutTheFleetsTimeIsRefused(t *testing.T) {
+	t.Parallel()
+	_, err := usage.NewPublisher(usage.PublisherDeps{
+		Store: &countedMarks{}, Log: &loopback{t: t}, Estate: store.ReplicatedReader{}, NodeID: "node-a", Caught: caught,
+		Generations: unseen,
+		Zone:        func() *time.Location { return santiago },
+		FireHistory: fireHistory,
+	})
+	if err == nil || !strings.Contains(err.Error(), "Fleet") {
+		t.Fatalf("a publisher without the fleet's time was built (%v)", err)
 	}
 }

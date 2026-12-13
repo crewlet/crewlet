@@ -60,6 +60,7 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		// The clock and the chart are read per tick: an apply that moves
 		// the company's timezone moves the next day's cut with it.
 		Zone:     e.Zone,
+		Fleet:    e.FleetTime(),
 		Handle:   e.seatHandle,
 		Segments: &e.busy,
 		Parked:   e.parkedTurns,

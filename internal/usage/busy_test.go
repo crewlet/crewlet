@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -56,6 +57,7 @@ func TestASeatsRecordCarriesTheBusyTimeItsDayCounted(t *testing.T) {
 	t.Parallel()
 	into := openStore(t)
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(nil, nil),
 		Store: oneSeatDay{}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
 		NodeID: "node-a", Caught: caught, Generations: unseen,
 		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,

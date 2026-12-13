@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -89,6 +90,7 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 	}
 	lines := &refusalLines{}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(c.now, nil),
 		Store: st, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: o.caught,
 		Generations: unseen,
 		Handle:      o.handle,
@@ -795,6 +797,7 @@ func TestAnOrderlyStopPublishesTheDaysLastChange(t *testing.T) {
 	marks := &countedMarks{DB: own}
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return noon }, nil),
 		Store: marks, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -845,6 +848,7 @@ func TestTheStopsFlushLeavesAnOlderDayOwed(t *testing.T) {
 	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return noon }, nil),
 		Store: own, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },

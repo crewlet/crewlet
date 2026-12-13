@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -35,6 +36,7 @@ func newPublisher(t *testing.T, node string, own, into *store.DB, now time.Time)
 	t.Helper()
 	log := &loopback{t: t, into: into, node: node}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: log, Estate: into.Replicated(), NodeID: node, Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -424,6 +426,7 @@ func newLoggedPublisher(t *testing.T, node string, own, into *store.DB, now time
 	lines := &refusalLines{}
 	log := &loopback{t: t, into: into, node: node}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: log, Estate: into.Replicated(), NodeID: node, Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -554,5 +557,40 @@ func TestAFullLogsSkipsReopenOnlyWhenANewSubjectLands(t *testing.T) {
 	if !seats["seat-2"] {
 		t.Fatalf("after the log had room again the day holds %v — the seat skipped "+
 			"for the full log, whose content never changed, never reached the fleet", rows)
+	}
+}
+
+// THE TICK CUTS TODAY ON THE FLEET'S TIME, at its latest edge, as a budget
+// window is cut: a node whose own clock still reads 23:59:55 when the fleet's
+// is past midnight publishes the new day, which a cut on its own clock would
+// not reach until its clock did.
+func TestTheTickCutsTodayOnTheFleetsLatest(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	raw := time.Date(2026, 9, 23, 23, 59, 55, 0, santiago)
+	(&events{t: t, db: db}).launch(raw.Add(10*time.Second), "seat-1", "t1", 7, 3)
+	behind := fleettime.New(func() time.Time { return raw },
+		func() (time.Duration, time.Duration, bool) { return -10 * time.Second, time.Second, true })
+	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: behind,
+		Store: db, Log: &loopback{t: t, into: db, node: "node-a"}, Estate: db.Replicated(),
+		NodeID: "node-a", Caught: caught, Generations: unseen,
+		Zone:        func() *time.Location { return santiago },
+		Now:         func() time.Time { return raw },
+		FireHistory: fireHistory,
+	})
+	if err != nil {
+		t.Fatalf("build the publisher: %v", err)
+	}
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: "2026-09-24", To: "2026-09-24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 {
+		t.Error("the fleet's new day, 24 September, was not published while this node's own " +
+			"clock read 23:59:55 on the 23rd: the tick cut today on the node's clock")
 	}
 }

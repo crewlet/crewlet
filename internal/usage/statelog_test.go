@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
@@ -177,6 +178,7 @@ func suiteRepoRead(repo, opID string, version int) usage.Record {
 // as they do in production.
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, estate store.ReplicatedReader) error {
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }, nil),
 		Store: oneSeatDay{}, Log: pub, Estate: estate, NodeID: statelogtest.SuiteWriter,
 		Caught:      caught,
 		Generations: unseen,
