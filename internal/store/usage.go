@@ -529,19 +529,14 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 
 // markUsageRederiveSQL is the statement a kept settle reads the oldest usage
 // row of its batch with: the batch's own in-flight identities, each a seek of
-// the log — driven from them by the CROSS JOIN, as [unsettledSQL] is, so a
-// settle never walks the log.
+// the log driven from them by the CROSS JOIN, as [unsettledSQL] is, so a settle
+// never walks the log. Beside the oldest instant it reads THE OLDEST START OF A
+// TURN SEGMENT'S WORKING STRETCH ([DB.usageBusy]) and THE OLDEST DAY ITS SPEND
+// WAS CHARGED IN (node/0079), each of which can fall before the row's own day.
 //
-// AND THE OLDEST START OF A TURN SEGMENT'S WORKING STRETCH among them, whose
-// park and span count on the days before its row too ([DB.usageBusy]).
-//
-// AND THE OLDEST DAY ITS SPEND WAS CHARGED IN (node/0079), which can be
-// before the day its row falls on: a phase published after midnight.
-//
-// OF A USAGE ROW ONLY: a batch of rows no day is derived from — a
-// notification's outcome, a chat message, a check's ending that names no seat —
-// changes no day ([usageRowsSQL]), and marking it would have the publisher
-// derive every day back to it for nothing.
+// OF A USAGE ROW ONLY: a batch of rows no day is derived from (a notification's
+// outcome, a chat message, a check's ending that names no seat) changes no day
+// ([usageRowsSQL]), and marking it would derive every day back to it for nothing.
 func markUsageRederiveSQL(batchID string) (string, []any) {
 	counted, args := usageRowsSQL()
 	return `SELECT MIN(e.event_time),
