@@ -92,13 +92,13 @@ func (p *Projector) onEvent(_ context.Context, _ string, ev *events.Event) {
 	}
 }
 
-// onGap is the feed having missed events the stream no longer holds (a lost
-// feed the stream still covers is replayed, [queue.OnStreamGap]): the
-// projection holds what it was told and nothing says what it was not, so it
-// forgets which of its state the feed set, then the stores it was seeded from
-// are read again. Called in the feed's order, before any event after the gap:
-// the forgetting precedes every later event, and the re-seed lands behind them,
-// deferring to each.
+// onGap is the feed having missed events the stream no longer holds, or a
+// stream replaced under it (a lost feed the stream still covers is replayed,
+// [queue.OnStreamGap]): the projection holds what it was told and nothing says
+// what it was not, so it forgets which of its state the feed set, then the
+// stores it was seeded from are read again. Called in the feed's order, before
+// any event after the gap: the forgetting precedes every later event, and the
+// re-seed lands behind them, deferring to each.
 func (p *Projector) onGap(ctx context.Context) {
 	log.WarnContext(ctx, "projector_feed_gap", "pattern", topics.EventsWildcard,
 		"detail", "the live feed missed events the stream no longer holds; the projection's boot seeds "+

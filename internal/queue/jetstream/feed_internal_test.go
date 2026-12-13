@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -100,6 +101,77 @@ func TestAFeedWhoseResumePointTheStreamNoLongerHoldsTellsAGap(t *testing.T) {
 	publishType(ctx, t, q, "after")
 	expectHeard(t, heard, "after")
 	told.expect(t, []FeedRestart{FeedLost}, []FeedGap{FeedPurged})
+}
+
+// A FEED WHOSE STREAM WAS REPLACED TELLS A GAP AND BEGINS AT ITS END. While
+// the feed's consumer is gone the events stream is deleted and created again,
+// its sequences restarting, then given fewer events than the feed's resume
+// point or more. Resumed by sequence, the feed would wait silently for the
+// first case to pass its resume point and skip the second's first events. It
+// tells a gap before anything else, and hands over every event published
+// after it, in order, once each.
+//
+// Mutation: drop the stream identity check, and the feed tells no gap: it hears
+// nothing (fewer) or the new stream's events from the old resume point (more).
+func TestAFeedWhoseStreamWasReplacedTellsAGapAndBeginsAtItsEnd(t *testing.T) {
+	t.Parallel()
+	for name, published := range map[string]int{"fewer": 1, "more": 6} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			q := openForTest(t, Config{})
+			told := countFeed(t, q, func() { replaceEventsStream(ctx, t, q, published) })
+			heard := make(chan string, 16)
+			unsubscribe, err := q.SubscribeStream(ctx, "crewlet.events.>",
+				func(_ context.Context, _ string, ev *events.Event) { heard <- ev.Type },
+				queue.OnStreamGap(func(context.Context) { heard <- "gap" }))
+			if err != nil {
+				t.Fatalf("SubscribeStream: %v", err)
+			}
+			t.Cleanup(func() { _ = unsubscribe(context.WithoutCancel(ctx)) })
+
+			for _, kind := range []string{"before-1", "before-2", "before-3"} {
+				publishType(ctx, t, q, kind)
+				expectHeard(t, heard, kind)
+			}
+			deleteFeedConsumer(ctx, t, q)
+			expectHeard(t, heard, "gap")
+			publishType(ctx, t, q, "after-1")
+			publishType(ctx, t, q, "after-2")
+			expectHeard(t, heard, "after-1")
+			expectHeard(t, heard, "after-2")
+			select {
+			case got := <-heard:
+				t.Errorf("the feed told %q after the last event, want each event once", got)
+			default:
+			}
+			told.expect(t, []FeedRestart{FeedLost}, []FeedGap{FeedReplaced})
+		})
+	}
+}
+
+// replaceEventsStream deletes the events stream and creates it again, as an
+// operator's `stream rm` and a booting node's ensure do, then publishes n
+// events to the new one. Called off the test's goroutine: failures are reported.
+func replaceEventsStream(ctx context.Context, t *testing.T, q *Queue, n int) {
+	spec, err := specForPattern("crewlet.events.>", q.cfg.EventRetention)
+	if err == nil {
+		err = q.js.DeleteStream(ctx, spec.name)
+	}
+	if err != nil {
+		t.Errorf("delete the events stream: %v", err)
+		return
+	}
+	q.mu.Lock()
+	delete(q.streams, spec.name)
+	q.mu.Unlock()
+	if err = q.ensureStream(ctx, spec); err != nil {
+		t.Errorf("create the events stream again: %v", err)
+		return
+	}
+	for i := range n {
+		publishFrom(ctx, t, q, fmt.Sprint("new-", i+1))
+	}
 }
 
 // A DELIVERY JUMP IS REPLAYED, NOT TOLD AS A GAP. The consumer counted a

@@ -623,10 +623,12 @@ func serviceInstruments() []Instrument {
 				"restart (`crewlet.queue.feed.restarts`) whose resume point the " +
 				"stream no longer held, its age bound or a purge having removed " +
 				"what the feed had not delivered, logged as " +
-				"`jetstream_feed_purged`. Each gap re-reads what the feed built " +
-				"(the projection's boot seeds); any count is a node whose feed " +
-				"was away longer than the stream keeps events, or a stream " +
-				"purged under it.",
+				"`jetstream_feed_purged`; `replaced`, a restart that found the " +
+				"stream deleted and created again, which begins at the new " +
+				"stream's end, logged as `jetstream_feed_replaced`. Each gap " +
+				"re-reads what the feed built (the projection's boot seeds); any " +
+				"count is a node whose feed was away longer than the stream " +
+				"keeps events, or a stream purged or replaced under it.",
 		},
 		{
 			Name: QueueFeedRestarts, Kind: KindCounter, Unit: UnitCount,

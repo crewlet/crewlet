@@ -613,10 +613,11 @@ type StreamOption func(*StreamOptions)
 type StreamOptions struct {
 	// Gap is told that the subscription missed events: its backend lost
 	// what it was reading through, began again where it stopped, and found
-	// the broker no longer holds what it missed (aged out or purged). A
-	// loss the broker still holds the events of is replayed, in order and
-	// once each, and tells nothing. Called in the handler's order, before
-	// any event delivered after the loss. Nil hears nothing.
+	// the broker no longer holds what it missed (aged out or purged, or the
+	// stream deleted and created again). A loss the broker still holds the
+	// events of is replayed, in order and once each, and tells nothing.
+	// Called in the handler's order, before any event delivered after the
+	// loss. Nil hears nothing.
 	Gap func(ctx context.Context)
 }
 
@@ -1068,7 +1069,8 @@ type EventQueue interface {
 	// ([StreamHandler]). A subscription the broker stops serving is begun
 	// again where it stopped, the broker replaying what it missed, and the
 	// subscriber is told of a gap ([OnStreamGap]) only when the broker no
-	// longer holds that; it never goes silent while the client runs.
+	// longer holds that, purged or in a stream since replaced; it never goes
+	// silent while the client runs.
 	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler, opts ...StreamOption) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every
