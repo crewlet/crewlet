@@ -599,13 +599,16 @@ func TestThePrefetchsAuxiliaryCompletionsAreChargedAndRecorded(t *testing.T) {
 }
 
 // dayHost is a tool host whose charges count in days, one after another, the
-// last standing once they run out: a turn meter's day turning over mid-run.
+// last standing once they run out: a turn meter's day turning over mid-run. It
+// keeps every charge it was told.
 type dayHost struct {
 	llm.ToolHost
-	days []string
+	days    []string
+	charged []llm.Usage
 }
 
-func (h *dayHost) Spent(llm.Usage) string {
+func (h *dayHost) Spent(u llm.Usage) string {
+	h.charged = append(h.charged, u)
 	day := h.days[0]
 	if len(h.days) > 1 {
 		h.days = h.days[1:]

@@ -108,3 +108,31 @@ func TestATitleIsChargedAndRecordedInOneDay(t *testing.T) {
 			"day its record names", days, rec.SpendDays[0].Day)
 	}
 }
+
+// AN ASSISTANT RUN WHOSE HARNESS REPORTS NO USAGE IS RECORDED IN ITS CHARGE'S
+// DAY: its answer's cost is charged through the turn's own host before the
+// record is cut, once, and the record names the day that charge counted in,
+// never the day the call returned on.
+//
+// Mutation: leave the charge to the turn's loop after the call returns, and
+// the record names the 23rd where the turn's meter counted the 22nd.
+func TestAnUnreportedAssistantRunIsRecordedInItsChargesDay(t *testing.T) {
+	t.Parallel()
+	r := newSeamRig(&answeringProvider{in: 300, out: 30}, nil)
+	member, err := r.seam.Auxiliary(dev, turnUse)
+	if err != nil {
+		t.Fatalf("Auxiliary: %v", err)
+	}
+	host := &dayHost{days: []string{"2026-09-22"}}
+	if _, err := member.Provider.Complete(t.Context(), llm.Request{Tools: host}); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if len(host.charged) != 1 || host.charged[0] != (llm.Usage{Input: 300, Output: 30}) {
+		t.Fatalf("the host was charged %+v, want the answer's cost once", host.charged)
+	}
+	rec := oneDay(t, r.flushed(t))
+	if d := rec.SpendDays[0]; d.Day != "2026-09-22" || d.TotalTokens != 330 || d.Calls != 1 {
+		t.Fatalf("the run was recorded as %+v, want its 330 tokens and its call in the "+
+			"day its charge counted in", d)
+	}
+}
