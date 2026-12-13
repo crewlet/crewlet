@@ -429,10 +429,11 @@ honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.
 An event's instant is the node's own clock then too, past the same 10 seconds,
 and each one is counted on `crewlet.event_instants.unmeasured`
-([metrics](../reference/metrics.md)). After a boot a node measures once it
-has read back two of its own clock rows, written one beat (10 seconds) apart
-and both within 40 seconds, so while its beats land its events carry its own
-clock for at most its first two beats, about 20 seconds.
+([metrics](../reference/metrics.md)). After a boot a node stamps its own
+clock until its second clock beat reads back, one beat (10 seconds) after its
+first, while its beats land and a data node's row lands between them; each
+failed beat adds a beat, up to 40 seconds after its first row, past which it
+needs two landed beats again.
 
 ### The room the stream's volume needs
 
