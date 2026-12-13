@@ -821,16 +821,12 @@ func TestEveryFigureOfADayIsHeldAgainstTheFleet(t *testing.T) {
 	}, {
 		name: "a seat's failures",
 		write: func(t *testing.T, own *store.DB, ev *events) {
-			// UNTALLIED: a tallied turn's failure is its turn_completed's, so
-			// forgetting its agent_turn_completed changes nothing.
-			at := noon.Add(-time.Hour)
-			ev.add("agent_turn_completed", at, "seat-1", "Dev", map[string]any{
-				"agent_id": "seat-1", "role": "Dev", "turn_id": "t-a", "failed": true})
-			ev.add("turn_completed", at, "seat-1", "Dev", map[string]any{
-				"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-a",
-				"duration_ms": 60000})
+			ev.turn(noon.Add(-2*time.Hour), "seat-1", "dev", "t-a", false, time.Minute)
+			ev.turn(noon.Add(-time.Hour), "seat-1", "dev", "t-b", true, time.Minute)
 		},
-		forget: func(t *testing.T, own *store.DB) { forgetEvent(t, own, "ev-0001") },
+		// A turn's failure is its tally's, on its turn_completed; the seat's
+		// other turn keeps its day derived, so the forgotten failure is short.
+		forget: func(t *testing.T, own *store.DB) { forgetEvent(t, own, "ev-0004") },
 		read:   `SELECT failed` + seat,
 		want:   1,
 	}, {
