@@ -554,7 +554,10 @@ agent_capability_told      # a turn's first launch carried the seat what
 
 # not stored: a seat acquired or released by this node. Live-only, because
 # placement moves seats on every rebalance; they drive the live projection
-agent_spawned, agent_terminated
+agent_spawned              # carries `seat_epoch`, the lease epoch of the
+                           # claim; the projection takes off the seat every
+                           # running turn whose steps named an older one
+agent_terminated
 
 # task: work reaching a seat, including an executor's detached run (the
 #       execution of one) and a schedule firing (which creates one). There is no task
@@ -689,8 +692,7 @@ agent_turn_started         # a turn, or a resumed segment of one, beginning —
                            # the turn (its start, phases, progress frames
                            # and completion) carries `seat_epoch`, the seat
                            # lease epoch the publishing node held the seat
-                           # under (absent on a node with no seat host),
-                           # and so does agent_spawned
+                           # under (absent on a node with no seat host)
 agent_turn_completed       # full LLM reasoning cycle with tokens and tools,
                            # its calls held to a record's one share of its
                            # message and the rest counted: `calls_elided`,
