@@ -782,9 +782,11 @@ type ModelCondition struct {
 	// environment value, a login, or a harness that declares no lifetime.
 	ExpiresAt time.Time
 
-	// RefusedAt is the latest auth failure on any live node when newer than the
-	// latest answer on any node, zero otherwise; RefusedSaid is what the harness
-	// said.
+	// RefusedAt is the latest auth failure on any live node when no older
+	// than the latest answer on any node, both by age on the node status
+	// bucket's clock (internal/engine's modelConditions), zero otherwise: the
+	// writer's instant, shown only, never judged. RefusedSaid is what the
+	// harness said.
 	RefusedAt   time.Time
 	RefusedSaid string
 

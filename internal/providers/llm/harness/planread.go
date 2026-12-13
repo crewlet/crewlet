@@ -76,7 +76,7 @@ func (p *Provider) ReadPlan(ctx context.Context) ([]llm.LimitReading, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Plan().observe(readings, at, true)
+	p.Plan().observe(readings, at, true, false)
 	return readings, nil
 }
 
@@ -186,11 +186,14 @@ func (pl *Plan) reckon(readings []llm.LimitReading, at time.Time, read bool) {
 	}
 }
 
-// Heard keeps limits another node published for this sign-in, each at the
-// instant it was seen, as if read here: a vendor's word is the account's.
+// Heard keeps limits another node made for this sign-in, each at the instant
+// it was seen, as if read here: a vendor's word is the account's. Each is
+// marked [Limit.Heard], whatever the limit says, and replaces only a reading
+// of its window seen before it, so a copy of this node's own reading leaves
+// it unmarked.
 func (pl *Plan) Heard(limits []Limit) {
 	for _, l := range limits {
-		pl.observe([]llm.LimitReading{l.LimitReading}, l.Seen, l.Read)
+		pl.observe([]llm.LimitReading{l.LimitReading}, l.Seen, l.Read, true)
 	}
 }
 

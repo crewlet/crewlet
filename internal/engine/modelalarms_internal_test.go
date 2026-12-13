@@ -47,18 +47,19 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	early, late := now.Add(-time.Hour), now.Add(-time.Minute)
 	nodes := map[string][]coord.ModelStatus{
 		"node-1": {
-			{Key: "default", Resolves: true, LastAnswer: early,
+			{Key: "default", Resolves: true, LastAnswer: early, AnsweredAgo: time.Hour,
 				SittingOut: &coord.ModelSitOut{Until: now.Add(time.Hour), Left: time.Hour, Window: "session"},
 				Parked:     []coord.ParkedSeat{{Seat: seat, Since: late}}, ParkedFor: time.Minute},
-			{Key: "recovered", Resolves: true, LastFailure: &coord.ModelFailure{Kind: "auth", At: early, Said: "401"}},
+			{Key: "recovered", Resolves: true,
+				LastFailure: &coord.ModelFailure{Kind: "auth", At: early, Ago: time.Hour, Said: "401"}},
 			{Key: "idle"}, {Key: "unsigned-run"},
 		},
 		"node-2": {
 			{Key: "default", Resolves: true,
-				LastFailure: &coord.ModelFailure{Kind: "auth", At: late, Said: "Failed to authenticate"},
+				LastFailure: &coord.ModelFailure{Kind: "auth", At: late, Ago: time.Minute, Said: "Failed to authenticate"},
 				SittingOut:  &coord.ModelSitOut{Until: now.Add(3 * time.Hour), Left: 3 * time.Hour, Window: "weekly"},
 				Parked:      []coord.ParkedSeat{{Seat: seat, Since: early}}, ParkedFor: time.Hour},
-			{Key: "recovered", Resolves: true, LastAnswer: late},
+			{Key: "recovered", Resolves: true, LastAnswer: late, AnsweredAgo: time.Minute},
 		},
 	}
 	stored := map[string]time.Time{"CLAUDE_CODE_OAUTH_TOKEN": now.Add(-360 * 24 * time.Hour)}

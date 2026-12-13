@@ -59,6 +59,19 @@
   - `internal/engine.TestAWaitIsCountedFromTheRowsStampNeverEarly`
   - `internal/engine.TestAWindowThatOnlyRunsDownIsNotRewrittenEachPass`
   - `internal/api/queries.TestAModelsWindowIsJudgedOnTheStatusBucketsClock`
+  - `internal/coord.TestEveryEventOnAModelRowIsAgedFromTheRowsStampOnTheStatusBucketsClock`
+  - `internal/coord.TestARowThisNodeBuiltKeepsItsSpansAsBuilt`
+  - `internal/coord.TestAnAgeIsNeverReadBackLongerNorATimeLeftShorter`
+  - `internal/coord.TestAWindowWithNoTimeLeftWrittenNeverTurnsOverOnItsRow`
+  - `internal/coord.TestARefusalStandsOverAnAnswerNoYoungerThanItATieReadingRefused`
+  - `internal/engine.TestARefusalIsOrderedAgainstAnAnswerByAgeOnTheStatusBucketsClock`
+  - `internal/api/queries.TestAReaderAnHourOffItsWriterIsNeverEarlyOnStaleOrTurnover`
+  - `internal/api/queries.TestTheNewestWindowAcrossNodesIsTheYoungerByAge`
+  - `internal/api/queries.TestARefusalAndAnAnswerOnTwoNodesAreOrderedByAgeOnBothPages`
+  - `internal/api/queries.TestASeatJobsNewestHomeIsTheYoungestByAge`
+  - `internal/api/queries.TestARowWithNoSpansGoesStaleLateAndNeverTurnsOver`
+  - `internal/api/queries.TestAMembersWorkInFlightDatesItsLastServeByItsAge`
+  - `internal/engine.TestAPeersWindowSitsThisNodeOutNeverEarlyWhateverItsWritersClock`
   - `internal/engine.TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock`
   - `internal/engine.TestARestartAskIsAppliedOnce`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
@@ -79,10 +92,16 @@ after, so no writer's clock enters it.
 
 **A span a writer knows travels as a span, judged from the stamp.** A model's
 status row carries what its window had left and how long its first parked
-seat had waited when the row was built, and a reader judges both from the
-row's stamp on the node status bucket's clock: built before the stamp, the
-window ends late by at most the write and the wait counts short, never early
-while one leader stamps and judges.
+seat had waited when the row was built, how long ago its last answer, its
+last failure, each limit reading, each fleet home and each piece of work in
+flight were, and what each reading's window had left; a reader judges all of
+them from the row's stamp on the node status bucket's clock: built before the
+stamp, a window ends late by at most the write and a wait or an age counts
+short, never early while one leader stamps and judges. So the newest report,
+a refusal against an answer (a tie reads refused) and a member's last serve
+are ordered by age, alike on the Models page, in the Fleets view and in the
+model alarms, and a node's plan takes a peer's reading restated on its own
+clock from them, once, at its first hearing.
 A person's retry of a model, or restart of an MCP server, is an ask, which each
 node applies once, clearing what it opened, or restarting what it started,
 before the instant it heard the record less the record's age on the register's

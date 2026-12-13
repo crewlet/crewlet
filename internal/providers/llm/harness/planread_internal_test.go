@@ -175,7 +175,7 @@ func TestAReadingSitsAPlanOutAndBringsItBack(t *testing.T) {
 				window: tc.window})
 			used := tc.used
 			plan.observe([]llm.LimitReading{{Window: llm.LimitWeekly, Hours: 168, State: llm.LimitOK,
-				Used: &used, ResetsAt: at.Add(7 * 24 * time.Hour)}}, at.Add(time.Minute), !tc.run)
+				Used: &used, ResetsAt: at.Add(7 * 24 * time.Hour)}}, at.Add(time.Minute), !tc.run, false)
 			if _, out := plan.wide.sitOut(at.Add(2*time.Minute), ""); out == tc.back {
 				t.Errorf("sitting out after the reading = %v, want %v", out, !tc.back)
 			}
@@ -194,7 +194,7 @@ func TestAnOlderReadingDoesNotEndANewerSitOut(t *testing.T) {
 	plan.wide.record(limitReport{reset: at.Add(24 * time.Hour), said: "limit", at: at, window: llm.LimitWeekly})
 	used := 0.1
 	plan.observe([]llm.LimitReading{{Window: llm.LimitWeekly, State: llm.LimitOK, Used: &used}},
-		at.Add(-time.Minute), true)
+		at.Add(-time.Minute), true, false)
 	if _, out := plan.wide.sitOut(at.Add(time.Minute), ""); !out {
 		t.Error("a reading made before the limit ended its sit-out")
 	}
@@ -233,5 +233,35 @@ func TestTheShippedClaudeCodeProfileReadsItsUsageScreen(t *testing.T) {
 	}
 	if p.profile.PlanRead.Fence["ANTHROPIC_BASE_URL"] == "" {
 		t.Error("the shipped read is not fenced from the model")
+	}
+}
+
+// A READING ANOTHER NODE MADE IS MARKED HEARD, whatever it says, and one this
+// node made is not: the mark is what keeps a heard reading off this node's
+// row. A newer heard reading of a window displaces this node's own, mark and
+// all, and an own reading newer still takes the window back.
+//
+// Mutation: keep a heard limit's own Heard, or mark nothing, and this is red.
+func TestAReadingAnotherNodeMadeIsMarkedHeard(t *testing.T) {
+	t.Parallel()
+	plan := newPlan()
+	at := time.Date(2026, time.November, 25, 6, 0, 0, 0, time.UTC)
+	used := 0.3
+	session := llm.LimitReading{Window: llm.LimitSession, Hours: 5, State: llm.LimitOK, Used: &used}
+	weekly := llm.LimitReading{Window: llm.LimitWeekly, Hours: 168, State: llm.LimitOK, Used: &used}
+	plan.Observe([]llm.LimitReading{session, weekly}, at)
+	plan.Heard([]Limit{{LimitReading: session, Seen: at.Add(time.Minute), Read: true}})
+	heard := map[llm.LimitWindow]bool{}
+	for _, l := range plan.State(at).Limits {
+		heard[l.Window] = l.Heard
+	}
+	if !heard[llm.LimitSession] || heard[llm.LimitWeekly] {
+		t.Errorf("heard marks = %v, want the session window heard and the weekly this node's own", heard)
+	}
+	plan.Observe([]llm.LimitReading{session}, at.Add(2*time.Minute))
+	for _, l := range plan.State(at).Limits {
+		if l.Heard {
+			t.Errorf("the %s window still reads heard after this node's newer reading", l.Window)
+		}
 	}
 }

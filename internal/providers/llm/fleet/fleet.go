@@ -16,7 +16,7 @@
 //   - A member's STATE comes from its sign-in's readings and sit-out ([Read]),
 //     which the engine's plan reads keep current with no model call: sitting
 //     out a vendor's limit or a `reached` window is [Limit], a refused sign-in
-//     newer than its last answer is [SignedOut], a session or weekly window
+//     no older than its last answer is [SignedOut], a session or weekly window
 //     from [llm.LimitWarnAt] is [Near], anything else [Available]. A reading
 //     older than [llm.LimitStaleAfter] says nothing, so the member is
 //     available with its share unknown; a sit-out still holds to its reset.
