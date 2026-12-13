@@ -42,6 +42,6 @@
 //
 // Expiry is judged on the fleet's time; the windows that age an instant the
 // assistant log stamped (a browser call's claim and report, a write's unknown)
-// are elapsed time on that log's clock, read once per judgment ([LogReading],
-// ADR-0210).
+// are elapsed time on that log's clock, read once per judgment
+// ([coord.LogReading], ADR-0210).
 package proposal
