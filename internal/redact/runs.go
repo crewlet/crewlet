@@ -439,6 +439,14 @@ func skipSpaces[T textual](s T, i int) int {
 // closing it is a header only by the lines below ([tableRowClose]).
 func keyLineForm[T textual](text T, start, sep, lead int, colon bool) runForm {
 	rest := text[sep:]
+	// Unless the separator is a bare `:`, a form needs the byte lineDone
+	// decides on, past what skipSpaces skips, to end the line or open a
+	// comment: any other byte answers none without lineDone's and
+	// hashValue's reads, which most keys' lines would pay
+	// (TestAKeyLineFormAnsweredFromOneByteIsTheFullReads).
+	if j := skipSpaces(rest, lead); !colon && j < len(rest) && rest[j] != '\n' && rest[j] != '\\' && rest[j] != '#' {
+		return runNone
+	}
 	switch {
 	case colon && blockHeader(rest, lead):
 		if tableRowClose(text, start, sep, lead) {

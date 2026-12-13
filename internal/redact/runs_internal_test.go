@@ -1241,6 +1241,82 @@ func TestARunOfBackslashesEscapesAtTheLayerItsDecodingReaches(t *testing.T) {
 	}
 }
 
+// keyLineFormRead is [keyLineForm] read in full, with no one-byte answer:
+// the reference its tests hold that answer to.
+func keyLineFormRead[T textual](text T, start, sep, lead int, colon bool) runForm {
+	rest := text[sep:]
+	switch {
+	case colon && blockHeader(rest, lead):
+		if tableRowClose(text, start, sep, lead) {
+			return runNone
+		}
+		return runBlock
+	case lineDone(rest, lead) || hashValue(rest, lead) > 0:
+		return runPlain
+	}
+	return runNone
+}
+
+// A KEY LINE'S FORM ANSWERED FROM ONE BYTE IS THE FULL READ'S: [keyLineForm]
+// answers none from the byte lineDone decides on, and at every byte there,
+// absent or before each way a line ends or a comment opens, after each run
+// of the spaces, tabs and carriage returns [skipSpaces] skips, from a lead
+// before them and past them, with the separator a bare `:` and not, it gives
+// what [keyLineFormRead] gives.
+//
+// Mutation: drop `#` or `\` from the one-byte answer, or skip without `\r`
+// there, and a comment, an escaped break or a CRLF line opens no run.
+func TestAKeyLineFormAnsweredFromOneByteIsTheFullReads(t *testing.T) {
+	t.Parallel()
+	ends := []string{"", "\n", "\r\n", `\n`, `\r\n`, `\\n`, "n", `r\n`, " ", "# ", "#", "#x", " #", "|", "x"}
+	for _, sep := range []string{"=", ":", ": ", "=>"} {
+		for _, pad := range []string{"", " ", "\t", "\r", " \r", "\r ", " \t "} {
+			for b := -1; b < 256; b++ {
+				mid := ""
+				if b >= 0 {
+					mid = string([]byte{byte(b)})
+				}
+				for _, end := range ends {
+					line := "pwd" + sep + pad + mid + end
+					at := len("pwd") + len(sep)
+					for _, lead := range []int{0, skipSpaces(line[at:], 0)} {
+						for _, colon := range []bool{false, true} {
+							got, want := keyLineForm(line, 0, at, lead, colon), keyLineFormRead(line, 0, at, lead, colon)
+							if got != want {
+								t.Errorf("%q, lead %d, colon %v: form %d, the full read's %d", line, lead, colon, got, want)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// FuzzAKeyLineFormAnsweredFromOneByteIsTheFullReads holds [keyLineForm] to
+// [keyLineFormRead] on whole lines, seeded from the scrub's gate shapes: the
+// separator ends at the first `=` or `:`, the lead at it and past its spaces,
+// read as a bare `:` and not.
+func FuzzAKeyLineFormAnsweredFromOneByteIsTheFullReads(f *testing.F) {
+	for _, s := range []string{"pwd=x ", "pwd=\n", "pwd=x\n", `pwd=\n`, "pwd=; ", "password: x ",
+		"password: |\n  x\n", "| Password: |\n", "pwd: # c\r\n", "pwd= \r\n", "pwd: #abc1\n"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		at := strings.IndexAny(line, "=:") + 1
+		if at == 0 {
+			return
+		}
+		for _, lead := range []int{0, skipSpaces(line[at:], 0)} {
+			for _, colon := range []bool{false, true} {
+				if got, want := keyLineForm(line, 0, at, lead, colon), keyLineFormRead(line, 0, at, lead, colon); got != want {
+					t.Errorf("%q, lead %d, colon %v: form %d, the full read's %d", line, lead, colon, got, want)
+				}
+			}
+		}
+	})
+}
+
 // EVERY LAYER FITS A BYTE: a value keeps its ranges' layers as uint8
 // ([aValue]), and [keyLayer] returns only a layer [escapeLayer] or
 // [quoteLayer] gives, or 0. Each is asked at the runs that give its most: one
