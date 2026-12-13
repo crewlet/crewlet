@@ -801,17 +801,17 @@ func runOn[T textual](r lineRun, text T, p, bound int) (to, stop int) {
 	return to, min(len(text), max(bound, 0))
 }
 
-// runBound is where a run below a key ends at the latest, the key's line,
-// real or a string's, beginning at seg ([segmentStart]): [MaxReach] past it.
-// The run covers [lineStart, lineStart+MaxReach): a line
+// runBound is where a run below a key beginning at start ends at the latest:
+// [MaxReach] past the start of the key's line, real or a string's
+// ([segmentStart]). The run covers [lineStart, lineStart+MaxReach): a line
 // beginning before the bound is hidden up to it, and the bytes past it and
 // every later line are read afresh. So the key of a run over any byte s
 // begins at or after s-MaxReach, which [LookBack] holds: it is keyBehind +
 // 4*stageReach, and stageReach alone is MaxReach+512, so a reading begun
 // anywhere reads the key's line of any run it begins inside, and that line's
 // reads back (TestLookBackHoldsARunsKey).
-func runBound(seg int) int {
-	return seg + MaxReach
+func runBound[T textual](text T, start int) int {
+	return segmentStart(text, start) + MaxReach
 }
 
 // runQuote is the quote of a run whose first line begins at p ([lineRun]):
