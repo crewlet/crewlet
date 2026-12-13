@@ -1457,9 +1457,9 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 		return ErrClosed
 	}
 
-	// THE ORIGIN BEFORE THE BYTES, so the message every consumer decodes and
-	// the event every listener is handed name the same node. See
-	// [queue.Options.Stamp].
+	// THE ORIGIN AND THE INSTANT BEFORE THE BYTES, so the message every
+	// consumer decodes and the event every listener is handed name the same
+	// node and instant. See [queue.Options.Stamp].
 	ev = q.contract.Stamp(ev)
 	data, err := json.Marshal(ev)
 	if err != nil {

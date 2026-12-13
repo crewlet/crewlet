@@ -58,15 +58,13 @@ func Resolve(opts ...Option) Options {
 // as [events.Event.Timestamp] when it names none. Every backend calls it FIRST
 // in Publish, before the event is serialized or any listener sees it.
 //
-// ONLY WHEN EMPTY, so the node is an ORIGIN, not a last hop: a node relaying
-// another's event (a parked delivery handed back, a dead letter) must not
-// rename where the work ran, which stored rows (internal/store's
-// EventRecord.Node), a turn's page and an operator's logs rely on. Which store
-// holds the row is a different fact (ADR-0025). And the instant is the
-// event's, not the hop's: a relay keeps it, and so does a producer that sealed
-// one to retry (the store keys a row on the instant and the id). It stamps a
-// shallow COPY: one event published to two topics from two goroutines is
-// legitimate, so writing the caller's struct would race.
+// ONLY WHEN EMPTY: the node is an ORIGIN, not a last hop, which stored rows
+// (EventRecord.Node), a turn's page and an operator's logs rely on; a relay
+// (a parked delivery handed back, a dead letter) keeps it, and which store
+// holds the row is a different fact (ADR-0025). The instant is the event's
+// likewise, kept by a relay and by a producer that sealed one to retry (the
+// store keys a row on it and the id). A shallow COPY: one event published to
+// two topics at once is legitimate, so writing the caller's would race.
 func (o Options) Stamp(ev *events.Event) *events.Event {
 	if ev == nil {
 		return ev

@@ -98,6 +98,15 @@
 //     nothing, and nothing that knew of the hold was left to lift it.
 //     queuetest's a_hold_taken_for_a_detached_attachment_does_not_pause_the_next
 //     holds both backends to it.
+//   - A PUBLISH NAMES WHAT AN EVENT LEAVES WITHOUT, through one stamp both
+//     backends call first (Options.Stamp): the client's node as an event's
+//     origin, and its mint's instant (WithMint) as the timestamp of one that
+//     names none, the engine's fleet-time mint (ADR-0203, "An event's
+//     instant"). Never what an event already names: a relay keeps its origin
+//     and its instant, and a producer that sealed one to publish again
+//     publishes one row. queuetest holds both backends to it:
+//     publish_mints_a_zero_timestamp_from_the_contracts_mint and
+//     a_set_timestamp_is_kept.
 //   - A failed verb is MARKED with one of four sentinels when the failure is
 //     one a caller acts on, and nothing else about it may be branched on:
 //     ErrTooLarge (the event can never fit — permanent), ErrNotLive (this
