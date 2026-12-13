@@ -248,9 +248,7 @@
 // [parkNotices] keeps the newest notice per seat: repeats dropped, newer ones
 // replacing waiting ones, published in decision order ([parkNotices.note]),
 // and held and retried on a backoff while the broker refuses, logged once per
-// outage, since a hot decision path once flooded both broker and log. A notice
-// seals its instant on the node's event mint as it is noted, so every attempt
-// is one event to the store ([parkNotices.seal], ADR-0203).
+// outage, since a hot decision path once flooded both broker and log.
 //
 // # A person's pause, carried out by whichever node holds the seat
 //
