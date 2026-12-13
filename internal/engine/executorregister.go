@@ -369,8 +369,11 @@ func (x executorTrash) TrashedBefore(ctx context.Context, cutoff time.Time,
 // agedArchives is at most limit sealed boxes the log named [sandbox.KeptBoxMaxAge]
 // before its clock reads now, read ONCE per pass: never this node's clock,
 // which running ahead would release a box a next turn may still restore
-// ([executordomain.Reader.AgedBoxArchives]). A clock it cannot read nominates
-// none and says so; no other clock stands in, and the rest of the pass goes on.
+// ([executordomain.Reader.AgedBoxArchives]). Never early, and late by at most
+// the box's seal less its attach: an overhang no restore takes, since a box
+// is continued only until KeptBoxMaxAge from its attach. A clock it cannot
+// read nominates none and says so; no other clock stands in, and the rest of
+// the pass goes on.
 func (x executorTrash) agedArchives(ctx context.Context, limit int) ([]executorkeep.BoxArchiveRow, error) {
 	if x.logClock == nil {
 		log.WarnContext(ctx, "executor_box_archives_unaged", "detail", "no executor log clock, "+

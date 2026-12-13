@@ -165,7 +165,9 @@ The executor log's leader stamps a sealed box's `made_at`, the instant of the
 record that first named it, which a second naming keeps. The trash reaper
 releases the box seven days past that stamp on that log's clock, read once a
 pass, never by the box's first attach, which the attaching node's clock dated.
-Unread, it releases none.
+The naming follows the attach, so none is released early; one outlives its
+last restore by at most its seal less its attach, at most seven days, which
+nothing restores. Unread, it releases none.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so
