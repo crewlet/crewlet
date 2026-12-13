@@ -1369,7 +1369,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 			// window, and leave the give-backs after them less than the
 			// allowance, or none.
 			e := &Engine{}
-			allowance := seat.StopAllowance(e.stopTTL()) - e.admissionShare()
+			allowance := seat.StopAllowance(e.LeaseTTL()) - e.admissionShare()
 			if allowance <= steerSettleStopBudget {
 				t.Fatalf("the premise: the stop's allowance of %v is no longer than the settles' window of %v",
 					allowance, steerSettleStopBudget)

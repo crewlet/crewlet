@@ -554,7 +554,10 @@ agent_capability_told      # a turn's first launch carried the seat what
 
 # not stored: a seat acquired or released by this node. Live-only, because
 # placement moves seats on every rebalance; they drive the live projection
-agent_spawned, agent_terminated
+agent_spawned              # carries `seat_epoch`, the lease epoch of the
+                           # claim; the projection takes off the seat every
+                           # running turn whose steps named an older one
+agent_terminated
 
 # task: work reaching a seat, including an executor's detached run (the
 #       execution of one) and a schedule firing (which creates one). There is no task
@@ -567,7 +570,8 @@ executor_launched        # names the providers.llm entry the launch picked
                            # browser seat's browser, ready or withheld (browser)
 executor_asked
 executor_finished
-executor_failed         # a run failed, once: published under an id and an
+executor_failed         # a run failed, once, naming the job it ended
+                           # (launch_id): published under an id and an
                            # instant its ending recorded on the run's row, so
                            # the node that finishes an ending another decided
                            # repeats the same event (the store keys on it)
@@ -684,7 +688,11 @@ agent_turn_started         # a turn, or a resumed segment of one, beginning —
                            # paired with the turn's agent_turn_completed,
                            # unless the turn died in its own frames — then a
                            # turn.guard_breach under its turn_id says so, or
-                           # its process died under it
+                           # its process died under it. Every step of
+                           # the turn (its start, phases, progress frames
+                           # and completion) carries `seat_epoch`, the seat
+                           # lease epoch the publishing node held the seat
+                           # under (absent on a node with no seat host)
 agent_turn_completed       # full LLM reasoning cycle with tokens and tools,
                            # its calls held to a record's one share of its
                            # message and the rest counted: `calls_elided`,
@@ -1469,7 +1477,7 @@ The JetStream backend implements it as a per-caller **ephemeral consumer** on th
 
 **One order, one call at a time.** Each subscriber is handed the matching events in one order, the broker's, which keeps each publisher's own order, and its handler is never called while an earlier call is still running. A subscriber folding one entity's events from several nodes into state applies them as they arrived and needs no lock against its own feed. The JetStream client pulls on one goroutine per subscription; the twin queues each subscriber's deliveries in history order under its lock, and whichever publisher finds that queue idle drains it, so a lone publisher's handlers still run before its `Publish` returns, and a handler that publishes only queues.
 
-**A lost consumer is replaced where it stopped.** The server reaps a consumer whose client stopped pulling for its threshold (a stalled process, a partition, a leaf link that came back), and a feed that kept pulling from the reaped one would hear nothing more. The backend notices the loss (missed heartbeats, the consumer deleted) and, with backoff, begins a new consumer at the stream sequence after the last event it delivered, so the stream replays what the feed missed, in order and once each. It does the same when a consumer's delivery sequence jumps, which means the server dropped deliveries to a slow client: the delivery in hand is dropped and replayed with the rest. Only when the stream no longer holds that sequence (its age bound or a purge removed it, or the stream was replaced) is the subscriber's gap callback (`queue.OnStreamGap`) called, before any event after it, and the subscriber re-reads whatever state it derives from the stream: the dashboard's projection re-runs its boot seeds (history, paused seats, executors in flight). The broker decides this as it creates the new consumer: asked for a sequence it no longer holds, it starts at its first instead and says so in the create's answer. A resume point counts in one stream, so the feed binds it to the stream's identity ([ADR-0083](../../adr/0083-a-streams-identity-is-the-instant-its-creator-stamped.md)), read on both sides of each create: a stream deleted and created again (an operator's `stream rm`, or every replica lost and a booting node creating it anew) restarts its sequences, and a feed that found it replaced drops the consumer it made, begins a fresh one at the new stream's end and tells a gap. Each restart logs `jetstream_feed_lost` (or `jetstream_feed_missed`) and `jetstream_feed_resumed` and counts `crewlet.queue.feed.restarts` by cause; each gap logs `jetstream_feed_purged` (or `jetstream_feed_replaced`) and counts `crewlet.queue.feed.gaps` by cause ([Metrics](../reference/metrics.md)).
+**A lost consumer is replaced where it stopped.** The server reaps a consumer whose client stopped pulling for its threshold (a stalled process, a partition, a leaf link that came back), and a feed that kept pulling from the reaped one would hear nothing more. The backend notices the loss (missed heartbeats, the consumer deleted) and, with backoff, begins a new consumer at the stream sequence after the last event it delivered, so the stream replays what the feed missed, in order and once each. It does the same when a consumer's delivery sequence jumps, which means the server dropped deliveries to a slow client: the delivery in hand is dropped and replayed with the rest. Only when the stream no longer holds that sequence (its age bound or a purge removed it, or the stream was replaced) is the subscriber's gap callback (`queue.OnStreamGap`) called, before any event after it, and the subscriber re-reads whatever state it derives from the stream: the dashboard's projection forgets which of its state the stream set, its turns' ends excepted, and re-runs its boot seeds (history, paused seats, executors in flight), so the seeds decide what the gap hid. The broker decides this as it creates the new consumer: asked for a sequence it no longer holds, it starts at its first instead and says so in the create's answer. A resume point counts in one stream, so the feed binds it to the stream's identity ([ADR-0083](../../adr/0083-a-streams-identity-is-the-instant-its-creator-stamped.md)), read on both sides of each create: a stream deleted and created again (an operator's `stream rm`, or every replica lost and a booting node creating it anew) restarts its sequences, and a feed that found it replaced drops the consumer it made, begins a fresh one at the new stream's end and tells a gap. Each restart logs `jetstream_feed_lost` (or `jetstream_feed_missed`) and `jetstream_feed_resumed` and counts `crewlet.queue.feed.restarts` by cause; each gap logs `jetstream_feed_purged` (or `jetstream_feed_replaced`) and counts `crewlet.queue.feed.gaps` by cause ([Metrics](../reference/metrics.md)).
 
 **A repeated event is stored once.** A producer that retries a publish whose acknowledgement it lost sends the same sealed event, id and instant, again. A publish on the event topics carries the event's id as its `Nats-Msg-Id`, and `CREWLET_EVENTS` declares a duplicate window of 15 minutes, the longest a publish retries, so the broker stores the repeat as nothing; the twin collapses the same repeat for the same window. Only the event topics collapse: a mailbox hands an event back by publishing it again on purpose. The window covers one producer's retries, not a later producer re-deciding the same fact with a fresh event, which its consumers recognise by key. The store's writer is unaffected: it runs on the publishing node once per `Publish` call, whatever the broker kept, and its row is keyed by the event's instant and id, so a retry already stored nothing there ([Publish Listeners](#publish-listeners)). An event's header costs a little of the transport's ceiling, so every backend refuses an event within `queue.EventFraming` (63 bytes, the one header) of 8 MiB as too large.
 

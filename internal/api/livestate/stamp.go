@@ -5,14 +5,11 @@ import (
 	"time"
 )
 
-// stamp is a timestamp that can still be ORDERED when it did not parse.
-//
-// Every state transition here is gated on the event's timestamp, because the
-// broker orders only within a topic and event types are different topics, so an
-// older event must never clobber newer state. The input is whatever the wire
-// carried: a comparison failing on one malformed value would take the guard
-// down, so an unparseable stamp degrades to lexicographic ordering rather than
-// an error: worse ordering for one bad row, never a broken guard for the rest.
+// stamp is a timestamp that can still be ORDERED when it did not parse: what
+// the display sorts and the spend window read. No guard compares two events'
+// stamps (the package doc's ORDERING). The input is whatever the wire carried,
+// so an unparseable stamp degrades to lexicographic ordering rather than an
+// error: worse ordering for one bad row, never a broken sort for the rest.
 type stamp struct {
 	t     time.Time
 	raw   string
@@ -34,11 +31,6 @@ func newStamp(raw string) stamp {
 	return stamp{raw: raw}
 }
 
-// empty reports whether there was no timestamp at all, which is distinct from
-// one that failed to parse: an absent stamp skips the guard, a malformed one
-// still orders.
-func (s stamp) empty() bool { return s.raw == "" }
-
 // compare orders two stamps: by instant when both parsed, lexicographically
 // when either did not.
 func (s stamp) compare(o stamp) int {
@@ -48,14 +40,11 @@ func (s stamp) compare(o stamp) int {
 	return strings.Compare(s.raw, o.raw)
 }
 
-func (s stamp) before(o stamp) bool { return s.compare(o) < 0 }
-func (s stamp) after(o stamp) bool  { return s.compare(o) > 0 }
-
 // chronological orders two stamps for a SORT: every undateable stamp before
 // every dated one, undateable ones by their text, dated ones by instant.
 //
-// A separate order from [stamp.compare], which a guard uses one pair at a
-// time and which may mix the two rules within one comparison. A sort needs a
+// A separate order from [stamp.compare], which reads one pair at a time and
+// may mix the two rules within one comparison. A sort needs a
 // consistent order across every pair it looks at, and "by instant when both
 // parse, by text otherwise" is not one: a dated stamp can sort before an
 // undateable one by text, and after another dated stamp that sorts after the

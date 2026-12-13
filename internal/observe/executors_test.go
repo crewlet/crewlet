@@ -76,8 +76,8 @@ func TestARecordRendersAsTheEntryItsRunWouldHaveAnnounced(t *testing.T) {
 		t.Fatalf("records = %+v, want only the run still in flight", records)
 	}
 	rec := records[0]
-	if rec.LaunchID != "l-1" || !rec.WrittenAt.Equal(written) {
-		t.Errorf("record names launch %q written %v", rec.LaunchID, rec.WrittenAt)
+	if rec.LaunchID != "l-1" {
+		t.Errorf("record names launch %q, want the run's", rec.LaunchID)
 	}
 	e := rec.Entry
 	if e.Status != livestate.ExecutorAwaiting || e.Owner != "core-2" || e.WorkItem == nil ||

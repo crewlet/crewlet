@@ -2976,7 +2976,7 @@ func (e *Engine) Stop(ctx context.Context) {
 func (e *Engine) stopping() *seat.StopBudget {
 	e.stopBudgetOnce.Do(func() {
 		e.stopBudget = seat.NewStopBudget(
-			seat.StopAllowance(e.stopTTL()) - e.admissionShare())
+			seat.StopAllowance(e.LeaseTTL()) - e.admissionShare())
 	})
 	return e.stopBudget
 }
@@ -3128,10 +3128,11 @@ func (g *tornDownGiveBack) arm(ctx context.Context, b *seat.StopBudget) {
 	g.stop = context.AfterFunc(step, func() { g.cancel(&stopAllowanceSpent{deadline: deadline}) })
 }
 
-// stopTTL is the lease TTL a stop's bounds are fractions of: this node's own,
-// or — for a boot that failed before it was resolved — the shipped one, which
-// is what a lease it took would carry.
-func (e *Engine) stopTTL() time.Duration {
+// LeaseTTL is the seat lease TTL in force on this node (a stop's bounds are
+// fractions of it, and the live projection holds a run's ending for it): the
+// one resolved at boot, or — for a boot that failed before it was resolved —
+// the shipped one, which is what a lease it took would carry.
+func (e *Engine) LeaseTTL() time.Duration {
 	if e.leaseTTL > 0 {
 		return e.leaseTTL
 	}
