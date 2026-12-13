@@ -23,7 +23,6 @@
   - `internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced`
   - `internal/agent/prefetch.TestEveryBlockDefusesWhatItReads`
   - `internal/agent/builtin.TestWhatASeatRemembersReachesItDefused`
-  - `internal/agent/builtin.TestAnAnswerReadsItsSourcesAsTheirWritersWords`
   - `internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused`
   - `internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused`
   - `internal/provenance.TestEveryModelCallIsAccountedFor`

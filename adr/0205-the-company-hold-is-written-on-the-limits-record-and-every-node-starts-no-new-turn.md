@@ -11,7 +11,6 @@
   - `internal/schedule.TestAFireOnAHeldCompanyIsSkippedHeld`
   - `internal/assistant.TestADecisionOnAHeldCompanyResumesItsTurnWhenTheHoldLifts`
   - `internal/api/assistantapi.TestAQuestionOnAHeldCompanyIsAConflictNamingTheHold`
-  - `internal/agent/builtin.TestAHeldCompanyRefusesTheAnswerBeforeItIsWritten`
   - `internal/api/operator.TestAHeldCompanysRefusalIsCompanyHeld`
   - `internal/assistant.TestALiftedHoldKeepsAParkedTurnForItsGrace`
 - **Tag-status:** unreleased
