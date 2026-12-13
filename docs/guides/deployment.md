@@ -428,7 +428,7 @@ where an hour a side could end a short window at once). Then a deadline is
 honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.
 An event's instant is the node's own clock then too, past the same 10 seconds,
-and each one is counted on `crewlet.events.instants.unmeasured`
+and each one is counted on `crewlet.event_instants.unmeasured`
 ([metrics](../reference/metrics.md)). After a boot the gap is bounded: a
 node's first measure needs two of its own clock rows, written one beat (10
 seconds) apart, read back within 40 seconds of each other, so at least its

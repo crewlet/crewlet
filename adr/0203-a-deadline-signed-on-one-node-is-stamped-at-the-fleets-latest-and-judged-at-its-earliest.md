@@ -343,7 +343,7 @@ sees it); one that names an instant keeps it. The engine's mint is one
 function: `Started`'s latest edge on fleet time held to
 `fleettime.WindowClockErr`, read without waiting
 (`fleettime.Clock.StartedMeasured`). Unmeasured it is the node's own clock,
-and counted (`crewlet.events.instants.unmeasured`). So events two measured
+and counted (`crewlet.event_instants.unmeasured`). So events two measured
 nodes publish order on the fleet's time within 2·`WindowClockErr`, where raw
 clocks put them as far apart as the nodes' skew.
 
