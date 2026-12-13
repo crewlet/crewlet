@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // FeedRestart is why a live feed ([Queue.SubscribeStream]) began a new
@@ -136,8 +137,8 @@ type feed struct {
 	delivered uint64
 	// resume is the stream sequence of the last delivery taken, or of the
 	// stream's end when generation 1 began: the next generation begins at the
-	// one after it. born is the identity of the stream resume counts in, its
-	// creation time ([feed.begin]).
+	// one after it. born is the identity of the stream resume counts in
+	// ([feed.streamBorn], [feed.begin]).
 	resume uint64
 	born   time.Time
 	// gapPending is the Gap a restart owes, and why, empty for none: told
@@ -308,8 +309,10 @@ func (f *feed) drop(ctx context.Context, name string) error {
 	return nil
 }
 
-// streamBorn is the stream's identity: its creation time, fixed for its life
-// and new when it is deleted and created again. A read ([askRead]).
+// streamBorn is the stream's identity, ADR-0083's one reading of it
+// ([statelog.StreamCreatedAt]): fixed for the stream's life, a snapshot
+// restore included, and new when it is deleted and created again. A read
+// ([askRead]).
 func (f *feed) streamBorn(ctx context.Context) (time.Time, error) {
 	stream, err := askRead(ctx, f.q, func(ctx context.Context) (jetstream.Stream, error) {
 		return f.q.js.Stream(ctx, f.stream)
@@ -317,7 +320,7 @@ func (f *feed) streamBorn(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read stream %s: %w", f.stream, f.q.brokerFailed(ctx, err))
 	}
-	return stream.CachedInfo().Created, nil
+	return statelog.StreamCreatedAt(stream.CachedInfo())
 }
 
 // take hands one delivery of generation gen to the handler, after the Gap
