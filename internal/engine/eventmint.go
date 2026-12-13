@@ -14,9 +14,10 @@ import (
 // fleettime.WindowClockErr as the budget clock is ([Engine.budgetClock]), and
 // NEVER WAITING: a publish blocked on a measure would stall every event.
 // An instant minted with no measure is this node's own clock, off by at most
-// its skew, and is counted (metrics.EventInstantsUnmeasured).
-func newEventMint(c *fleetClock, rec *metrics.Recorder) func() fleettime.Started {
-	clock := c.clock(time.Now).WithinAtMost(fleettime.WindowClockErr)
+// its skew, and is counted (metrics.EventInstantsUnmeasured). now is the
+// wall clock, time.Now outside a test.
+func newEventMint(c *fleetClock, rec *metrics.Recorder, now func() time.Time) func() fleettime.Started {
+	clock := c.clock(now).WithinAtMost(fleettime.WindowClockErr)
 	return func() fleettime.Started {
 		at, measured := clock.StartedMeasured()
 		if !measured && rec != nil {

@@ -1673,7 +1673,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// before the engine is built: its offset is the clock's the beat measures.
 	fleetTime := newFleetClock()
 	onFleetTime := fleetTime.clock(time.Now)
-	mint := newEventMint(fleetTime, opts.Metrics)
+	mint := newEventMint(fleetTime, opts.Metrics, time.Now)
 	bridge := opts.Bridge
 	if bridge == nil {
 		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
