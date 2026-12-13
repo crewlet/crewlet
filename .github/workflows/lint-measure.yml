@@ -1,0 +1,131 @@
+name: lint-measure
+
+# A measurement, never merged: how long golangci-lint takes on CI's runner,
+# split into package loading and analysis, warm and cold, on two linter
+# versions, and how much of each restored cache the run reuses.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  measure:
+    name: ${{ matrix.case }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: warm-2.16-small-a, version: 2.16.0, warm: true, change: cmd/crewlet/main.go }
+          - { case: warm-2.16-small-b, version: 2.16.0, warm: true, change: cmd/crewlet/main.go }
+          - { case: warm-2.15-small, version: 2.15.0, warm: true, change: cmd/crewlet/main.go }
+          - { case: warm-2.16-events, version: 2.16.0, warm: true, change: internal/events/event.go }
+          - { case: cold-2.16, version: 2.16.0, warm: false, change: cmd/crewlet/main.go }
+          - { case: cold-2.15, version: 2.15.0, warm: false, change: cmd/crewlet/main.go }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: locate the caches
+        run: |
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint"
+          } >> "$GITHUB_ENV"
+          nproc; free -m; swapon --show || true
+      - name: restore the module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOMODCACHE }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - name: restore build + vet's build cache
+        if: matrix.warm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-build-0-measure-${{ github.run_id }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-build-0-
+      - name: restore the linter's analysis cache
+        if: matrix.warm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GOLANGCI_LINT_CACHE }}
+          key: golangci-lint-${{ runner.os }}-measure-${{ github.run_id }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-
+      - name: install golangci-lint ${{ matrix.version }}
+        env:
+          V: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/golangci/golangci-lint/releases/download/v$V"
+          tgz="golangci-lint-$V-linux-amd64.tar.gz"
+          curl -sSfLO "$base/$tgz"
+          curl -sSfL "$base/golangci-lint-$V-checksums.txt" | grep " $tgz\$" | sha256sum -c -
+          tar xzf "$tgz"
+          echo "$PWD/golangci-lint-$V-linux-amd64" >> "$GITHUB_PATH"
+      - name: age the restored caches and list them
+        run: |
+          set -euo pipefail
+          mkdir -p "$GOCACHE" "$GOLANGCI_LINT_CACHE"
+          old="$(TZ=UTC0 date -d '-2 hours' +%Y%m%d%H%M.%S)"
+          for d in "$GOCACHE" "$GOLANGCI_LINT_CACHE"; do
+            TZ=UTC0 find "$d" -type f -exec touch -h -t "$old" {} +
+          done
+          find "$GOCACHE" -type f | sort > "$RUNNER_TEMP/gocache.pre"
+          find "$GOLANGCI_LINT_CACHE" -type f | sort > "$RUNNER_TEMP/lintcache.pre"
+          echo "MEASURE pre gocache $(du -sb "$GOCACHE" | cut -f1) B, $(wc -l < "$RUNNER_TEMP/gocache.pre") files"
+          echo "MEASURE pre lintcache $(du -sb "$GOLANGCI_LINT_CACHE" | cut -f1) B, $(wc -l < "$RUNNER_TEMP/lintcache.pre") files"
+          sleep 2
+          touch "$RUNNER_TEMP/epoch"
+      - name: make the change
+        env:
+          FILE: ${{ matrix.change }}
+        run: |
+          printf '\n// lint measurement %s\n' "$GITHUB_RUN_ID" >> "$FILE"
+      - name: lint
+        run: |
+          set -uo pipefail
+          golangci-lint version
+          vmstat -t 10 > "$RUNNER_TEMP/vmstat.txt" &
+          sampler=$!
+          start=$(date +%s)
+          /usr/bin/time -v golangci-lint run -v --timeout=70m > "$RUNNER_TEMP/lint.txt" 2>&1
+          rc=$?
+          end=$(date +%s)
+          kill "$sampler"
+          grep -E 'loading|took|Memory|Timing|Execution|Running error|Maximum resident|Elapsed|Major|Minor|Voluntary|Involuntary|issues' "$RUNNER_TEMP/lint.txt" | grep -v '^level=info msg="\[runner/' | head -80
+          echo "MEASURE lint rc=$rc wall=$((end - start)) s"
+          echo "MEASURE vmstat (procs r b, swpd, free, si, so, us sy id wa):"
+          awk 'NR > 2 { print "MEASURE vm", $1, $2, $3, $4, $7, $8, $13, $14, $15, $16, $18, $19 }' "$RUNNER_TEMP/vmstat.txt" | awk 'NR % 3 == 1'
+      - name: count what the run reused of each cache
+        if: always()
+        run: |
+          set -euo pipefail
+          for c in gocache:"$GOCACHE" lintcache:"$GOLANGCI_LINT_CACHE"; do
+            n="${c%%:*}" d="${c#*:}"
+            find "$d" -type f | sort > "$RUNNER_TEMP/$n.post"
+            reused=$(find "$d" -type f -newer "$RUNNER_TEMP/epoch" | sort | comm -12 - "$RUNNER_TEMP/$n.pre" | wc -l)
+            reusedB=$(find "$d" -type f -newer "$RUNNER_TEMP/epoch" | sort | comm -12 - "$RUNNER_TEMP/$n.pre" | xargs -d '\n' -r stat -c %s | awk '{ s += $1 } END { print s + 0 }')
+            created=$(comm -13 "$RUNNER_TEMP/$n.pre" "$RUNNER_TEMP/$n.post" | wc -l)
+            createdB=$(comm -13 "$RUNNER_TEMP/$n.pre" "$RUNNER_TEMP/$n.post" | xargs -d '\n' -r stat -c %s | awk '{ s += $1 } END { print s + 0 }')
+            echo "MEASURE $n pre=$(wc -l < "$RUNNER_TEMP/$n.pre") files reused=$reused files (${reusedB:-0} B) created=$created files (${createdB:-0} B) post=$(du -sb "$d" | cut -f1) B"
+          done
+          ls -la "$GOLANGCI_LINT_CACHE" | head -5
+      - name: main's cache entries
+        if: matrix.case == 'warm-2.16-small-a'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$REPO/actions/caches?ref=refs/heads/main&per_page=100" \
+            --jq '.actions_caches[] | "MEASURE cache \(.key) \(.size_in_bytes) \(.created_at)"'
+          gh api "repos/$REPO/actions/cache/usage" --jq '"MEASURE usage \(.active_caches_size_in_bytes) B in \(.active_caches_count)"'
