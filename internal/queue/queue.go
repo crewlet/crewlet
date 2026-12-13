@@ -854,12 +854,15 @@ const DeadLetterWindow = 15 * time.Minute
 // holds to both.
 const EventRepeatWindow = DeadLetterWindow
 
-// EventFraming is the most a backend spends carrying one event beside its
-// encoding: the JetStream header block naming the event's id as the message's
-// (`NATS/1.0`, `Nats-Msg-Id: ` and a 36-character id, 63 bytes). A CONTRACT
-// NUMBER, so the twin refuses exactly what the broker does; twice the block
-// leaves room for a renamed header.
-const EventFraming = 128
+// EventFraming is what a backend spends carrying one event beside its
+// encoding, counted against the transport's ceiling: the header block naming
+// the event's id as the message's, its status line, its one header line (the
+// key, its separator, a 36-character id and the line's end) and the blank line
+// closing it. A CONTRACT NUMBER, so the twin refuses exactly what the broker
+// does; the JetStream backend's test pins it to the block it sends.
+const EventFraming = len("NATS/1.0\r\n") +
+	len("Nats-Msg-Id: ") + len("00000000-0000-0000-0000-000000000000") + len("\r\n") +
+	len("\r\n")
 
 // EventFits reports whether an event encoded as wire can be published: within
 // [EventFraming] of [MaxPayloadBytes]. Every backend's Publish refuses one past

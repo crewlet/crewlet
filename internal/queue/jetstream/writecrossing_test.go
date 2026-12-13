@@ -172,7 +172,8 @@ func leafAcrossSlowLink(t *testing.T, rate int64) *Queue {
 // eventAtTheCeiling is an event whose encoding as q publishes it is exactly the
 // largest an event publishes: the transport's ceiling (no engine stream states a
 // smaller largest message) less the framing its message id travels in
-// (queue.EventFraming), its bulk random text.
+// (queue.EventFraming), so its message, header included, is exactly the
+// ceiling. Its bulk is random text.
 func eventAtTheCeiling(t *testing.T, q *Queue) *events.Event {
 	t.Helper()
 	e := ev(1)
