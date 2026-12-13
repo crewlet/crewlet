@@ -175,16 +175,18 @@ const SORTED_MOVE = "The rows follow the sort. Clear it to move a row.";
 const REFUSED = "This draft is read-only here.";
 
 /**
- * "company", a unit's own type and size, or a seat's kind and handle: the line
- * under a name. `kind: false` leaves a seat's kind out, for a caption that
- * already says its state, which only an agent has.
+ * "company", a unit's own type and size, or a seat's title (else its kind) and
+ * handle: the line under a name, as the chart's card says it. `kind: false`
+ * leaves an untitled seat's kind out, for a caption that already says its
+ * state, which only an agent has.
  */
 function captionOf(view: NodeView, seats: number, { kind = true } = {}): string {
   if (view.type === "company") return "company";
   if (view.type === "unit")
     return `${unitTypeLabel(view).toLowerCase()} · ${plural(seats, "seat")}`;
   const handle = handleLabel(view.handle);
-  return kind ? `${view.kind === "human" ? "human" : "agent"} · ${handle}` : handle;
+  const what = view.title || (kind ? (view.kind === "human" ? "human" : "agent") : "");
+  return what ? `${what} · ${handle}` : handle;
 }
 
 export function TableView() {

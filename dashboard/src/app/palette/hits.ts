@@ -537,7 +537,7 @@ export function matchingSeats(index: OrgIndex, query: string, cap: number): Seat
   return ranked(
     index.seats.filter((s) => s.handle !== ""),
     query,
-    (s) => [s.name, s.handle, s.goal],
+    (s) => [s.name, s.title, s.handle, s.goal],
     cap,
   );
 }

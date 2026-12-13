@@ -557,11 +557,14 @@ export function CommandPalette({
     };
   };
 
+  // THE TITLE FIRST, where a seat has one: it is what a row found by "engineer" was found by.
   const seatHint = (seat: Seat, why?: string) => {
-    if (seat.kind === "human") return why ? `human teammate · ${why}` : "human teammate";
+    if (seat.kind === "human") {
+      return [seat.title, "human teammate", why].filter(Boolean).join(" · ");
+    }
     // THE CHART'S NAMES: "Paused by Jane Founder", never the handle.
     const state = labelOf(liveOf(seat), Date.now(), nameOfIn(index));
-    return [handleLabel(seat.handle), state, why].filter(Boolean).join(" · ");
+    return [seat.title, handleLabel(seat.handle), state, why].filter(Boolean).join(" · ");
   };
 
   // ---- a write, pressed from a row ----------------------------------------

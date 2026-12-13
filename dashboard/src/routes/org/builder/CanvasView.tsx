@@ -793,9 +793,20 @@ function StructureCard({
   );
 }
 
-/** A seat's kind and handle, as its caption and the Table say them: "agent · @pm". */
-function seatWho(seat: Pick<SeatView, "kind" | "handle">): string {
-  return `${seat.kind === "human" ? "human" : "agent"} · ${handleLabel(seat.handle)}`;
+/**
+ * A seat's caption: what it does and its handle, "Software Engineer · @ada", its
+ * kind in place of a title it lacks ("agent · @pm"). A reporting card's seat may
+ * not be in the chart, and has no title to say.
+ */
+type SeatWho = Pick<SeatView, "kind" | "handle"> & { readonly title?: string };
+
+function seatWho(seat: SeatWho): string {
+  return `${seat.title || seatKindWord(seat)} · ${handleLabel(seat.handle)}`;
+}
+
+/** Which kind of seat it is, in the caption's register. */
+function seatKindWord(seat: Pick<SeatView, "kind">): string {
+  return seat.kind === "human" ? "human" : "agent";
 }
 
 /**
@@ -812,13 +823,16 @@ function SeatItem({
   card: TreeCardContext;
   id: string;
   name: string;
-  seat: Pick<SeatView, "kind" | "handle"> & SeatRef;
+  seat: SeatWho & SeatRef;
   children: ReactNode;
 }) {
   const s = useSeatLive(liveHandleOf(seat));
   const live = s && seat.kind !== "human" ? [withWord(s.word, doingLine(s))] : [];
+  // THE KIND ALWAYS, here where nothing cuts: a titled seat's caption says what
+  // it does in place of its kind, which its mark still draws.
+  const who = [seat.title, seatKindWord(seat), handleLabel(seat.handle)];
   return (
-    <div {...card.item(id)} title={[name, ...live, seatWho(seat)].filter(Boolean).join(" · ")}>
+    <div {...card.item(id)} title={[name, ...live, ...who].filter(Boolean).join(" · ")}>
       {children}
     </div>
   );
@@ -837,7 +851,7 @@ function SeatLabel({
 }: {
   mark: OrgLabelMark;
   name: string;
-  seat: Pick<SeatView, "kind" | "handle"> & SeatRef;
+  seat: SeatWho & SeatRef;
   captionMarks: ReactNode;
 }) {
   const s = useSeatLive(liveHandleOf(seat));
