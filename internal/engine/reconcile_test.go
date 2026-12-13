@@ -100,7 +100,7 @@ const grownDayCeiling = 4242000
 type plane struct {
 	engine  *engine.Engine
 	store   *store.DB
-	fleet   coord.Plane
+	fleet   engine.ReconcilePlane
 	recon   *engine.Reconciler
 	applies []applied
 }
@@ -1449,9 +1449,9 @@ func TestAReusedEpochNeverMarksAnUnappliedRevisionAsTheBootRow(t *testing.T) {
 type swappablePlane struct{ current atomic.Pointer[planeBox] }
 
 // planeBox holds a plane in an atomic pointer, which takes a concrete type.
-type planeBox struct{ coord.Plane }
+type planeBox struct{ engine.ReconcilePlane }
 
-func (s *swappablePlane) plane() coord.Plane { return s.current.Load().Plane }
+func (s *swappablePlane) plane() engine.ReconcilePlane { return s.current.Load().ReconcilePlane }
 
 func (s *swappablePlane) Activate(ctx context.Context, req coord.ActivationRequest) (coord.Activation, error) {
 	return s.plane().Activate(ctx, req)
@@ -1477,6 +1477,10 @@ func (s *swappablePlane) Fleet(ctx context.Context) ([]coord.NodeApply, error) {
 	return s.plane().Fleet(ctx)
 }
 
+func (s *swappablePlane) StoreClock(ctx context.Context, bucket coord.BucketClock) (time.Time, error) {
+	return s.plane().StoreClock(ctx, bucket)
+}
+
 // TWO TICKS ON ONE ENGINE FOLLOW THE POINTER IN ITS ORDER: interleaved, the
 // tick that read the OLDER epoch could apply last and walk the boot row back
 // to it. The first tick here is held inside its read of the older revision's
@@ -1497,7 +1501,7 @@ func TestTwoTicksOnOneEngineServeInPointerOrder(t *testing.T) {
 	secondRead := make(chan struct{}, 1)
 	secondApplied := make(chan struct{}, 1)
 	second := planeFor(t, node.engine, func(o *engine.ReconcilerOptions) {
-		o.Fleet = &readSignal{Plane: author.fleet, read: secondRead}
+		o.Fleet = &readSignal{ReconcilePlane: author.fleet, read: secondRead}
 		o.NodeID = "node-a-second"
 		o.OnApply = func(int64, configplane.ApplyStatus) {
 			select {
@@ -1516,7 +1520,7 @@ func TestTwoTicksOnOneEngineServeInPointerOrder(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	held := &heldPayload{Plane: author.fleet, revision: older.RevisionID,
+	held := &heldPayload{ReconcilePlane: author.fleet, revision: older.RevisionID,
 		entered: make(chan struct{}), during: during}
 	first := planeFor(t, node.engine, func(o *engine.ReconcilerOptions) { o.Fleet = held })
 
@@ -1542,7 +1546,7 @@ func TestTwoTicksOnOneEngineServeInPointerOrder(t *testing.T) {
 // the body has been read: the window between a tick's read of the pointer and
 // its apply.
 type heldPayload struct {
-	coord.Plane
+	engine.ReconcilePlane
 	revision string
 	during   func()
 	once     sync.Once
@@ -1550,7 +1554,7 @@ type heldPayload struct {
 }
 
 func (h *heldPayload) Body(ctx context.Context, a coord.Activation) (json.RawMessage, bool, error) {
-	payload, found, err := h.Plane.Body(ctx, a)
+	payload, found, err := h.ReconcilePlane.Body(ctx, a)
 	if a.RevisionID == h.revision {
 		h.once.Do(func() {
 			close(h.entered)
@@ -1562,7 +1566,7 @@ func (h *heldPayload) Body(ctx context.Context, a coord.Activation) (json.RawMes
 
 // readSignal says when a tick has read the pointer.
 type readSignal struct {
-	coord.Plane
+	engine.ReconcilePlane
 	read chan struct{}
 }
 
@@ -1571,7 +1575,7 @@ func (r *readSignal) Target(ctx context.Context) (coord.Activation, bool, error)
 	case r.read <- struct{}{}:
 	default:
 	}
-	return r.Plane.Target(ctx)
+	return r.ReconcilePlane.Target(ctx)
 }
 
 func TestARevisionThatCannotBeBuiltLeavesTheNodeServing(t *testing.T) {
@@ -1604,7 +1608,7 @@ func TestARevisionThatCannotBeBuiltLeavesTheNodeServing(t *testing.T) {
 // bodiless is a plane whose pointer names a body it no longer holds: what a
 // node sees when the pointer moved on between its reads of the target and the
 // body, and the sweep took the body.
-type bodiless struct{ coord.Plane }
+type bodiless struct{ engine.ReconcilePlane }
 
 func (bodiless) Body(context.Context, coord.Activation) (json.RawMessage, bool, error) {
 	return nil, false, nil
@@ -1951,27 +1955,145 @@ func TestAConfirmedLaggardShedsOnlyWhenAPeerHasTheEpoch(t *testing.T) {
 	}
 }
 
-func TestAStalePeerIsNotEvidence(t *testing.T) {
-	t.Parallel()
-	// A node scaled in, redeployed or crashed leaves its `ok` behind;
-	// counting it would have a diverged survivor shed its seats to a node
-	// that no longer exists, taking the company dark instead of degraded.
-	p := newPlane(t)
-	p.activatePayload(t, "broken", brokenRevision)
-	_ = p.recon.Tick(t.Context())
-	target, _, err := p.fleet.Target(t.Context())
-	if err != nil {
-		t.Fatal(err)
+// storeClocked is a reconciler on a coordination twin whose store clock reads
+// storeAt, hours off the reconciler's pinnedNow, until the case jumps it, and
+// whose one attempt at the active epoch has failed: a confirmed laggard,
+// which sheds only while a fresh peer reports the epoch ok.
+func storeClocked(t *testing.T, wrap func(engine.ReconcilePlane) engine.ReconcilePlane) (*plane, *memory.Fleet, int64) {
+	t.Helper()
+	fleet := memory.NewFleet()
+	storeAt := pinnedNow.Add(7 * time.Hour)
+	fleet.Clock = func() time.Time { return storeAt }
+	var reconciled engine.ReconcilePlane = fleet
+	if wrap != nil {
+		reconciled = wrap(fleet)
 	}
-	if err := p.fleet.RecordApply(t.Context(), coord.NodeApply{
-		NodeID: "ghost", Epoch: target.Epoch, Status: string(configplane.StatusOK),
-		UpdatedAt: pinnedNow.Add(-time.Hour),
+	p := planeFor(t, newEngine(t, engine.Options{}), func(o *engine.ReconcilerOptions) { o.Fleet = reconciled })
+	p.fleet = fleet
+	epoch := p.activatePayload(t, "broken", brokenRevision)
+	_ = p.recon.Tick(t.Context())
+	return p, fleet, epoch
+}
+
+// reportOK records peer's ok at epoch, written at its own clock's instant.
+func reportOK(t *testing.T, fleet *memory.Fleet, peer string, epoch int64, wrote time.Time) {
+	t.Helper()
+	if err := fleet.RecordApply(t.Context(), coord.NodeApply{
+		NodeID: peer, Epoch: epoch, Status: string(configplane.StatusOK), UpdatedAt: wrote,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.recon.Posture(t.Context()); got != configplane.PostureIsolated {
-		t.Errorf("posture = %q, want isolated — the only healthy peer is a ghost row", got)
+}
+
+// A PEER COUNTS WHILE ITS ROW IS FRESH IN THE STORE, whatever its own clock
+// wrote in it: freshness is judged on the apply status bucket's clock
+// (ADR-0210). On the writer's UpdatedAt, a peer whose clock ran the bound
+// behind never counted, so a confirmed laggard read isolated beside a healthy
+// peer and kept serving a revision it cannot apply.
+//
+// Mutation: judge row.UpdatedAt against this node's clock again, and the
+// peer behind is red.
+func TestAPeerCountsWhileItsRowIsFreshInTheStoreWhateverItsClock(t *testing.T) {
+	t.Parallel()
+	for name, skew := range map[string]time.Duration{
+		"the bound and a minute behind": -(configplane.PeerStatusFreshness + time.Minute),
+		"an hour ahead":                 time.Hour,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, fleet, epoch := storeClocked(t, nil)
+			reportOK(t, fleet, "node-b", epoch, pinnedNow.Add(skew))
+			if got := p.recon.Posture(t.Context()); got != configplane.PostureShed {
+				t.Errorf("posture = %q, want shed: node-b's row is fresh in the store", got)
+			}
+		})
 	}
+}
+
+// A STALE PEER IS NOT EVIDENCE, and stale is the store's word: a node scaled
+// in, redeployed or crashed leaves its "ok" behind, and counting it would have
+// a diverged survivor shed its seats to a node that no longer exists, taking
+// the company dark instead of degraded. The ghost's clock ran an hour ahead,
+// which kept it counting on its own UpdatedAt; on the apply status bucket's
+// clock it counts until its row has stood the bound, and not a nanosecond
+// after.
+//
+// Mutation: judge row.UpdatedAt, or count a row that has stood exactly the
+// bound, and this is red.
+func TestAGhostStopsCountingOnceItsRowHasStoodTheBoundOnTheStoresClock(t *testing.T) {
+	t.Parallel()
+	p, fleet, epoch := storeClocked(t, nil)
+	reportOK(t, fleet, "ghost", epoch, pinnedNow.Add(time.Hour))
+	fleet.JumpStoreClock(configplane.PeerStatusFreshness - time.Nanosecond)
+	if got := p.recon.Posture(t.Context()); got != configplane.PostureShed {
+		t.Fatalf("posture = %q a nanosecond inside the bound, want shed: the row still counts", got)
+	}
+	fleet.JumpStoreClock(time.Nanosecond)
+	if got := p.recon.Posture(t.Context()); got != configplane.PostureIsolated {
+		t.Errorf("posture = %q, want isolated: the only healthy peer is a ghost row", got)
+	}
+}
+
+// AN UNREAD STORE CLOCK COUNTS NO PEER: with no clock there is no judgment,
+// and counting every row would count a ghost. It is an unread control plane,
+// which fails open to serve, as an unread fleet view does.
+//
+// Mutation: read a failed clock as zero and count the rows, and this is red.
+func TestAnUnreadApplyStatusClockFailsOpenAsAnUnreadPlaneDoes(t *testing.T) {
+	t.Parallel()
+	p, _, _ := storeClocked(t, func(f engine.ReconcilePlane) engine.ReconcilePlane {
+		return unreadClock{f}
+	})
+	if _, err := p.recon.ReadPosture(t.Context()); err == nil {
+		t.Error("ReadPosture concluded a posture on an apply status clock it could not read")
+	}
+	if got := p.recon.Posture(t.Context()); got != configplane.PostureServe {
+		t.Errorf("posture = %q, want serve: an unread plane fails open", got)
+	}
+}
+
+// unreadClock is a plane whose store clock cannot be read.
+type unreadClock struct{ engine.ReconcilePlane }
+
+func (unreadClock) StoreClock(context.Context, coord.BucketClock) (time.Time, error) {
+	return time.Time{}, errors.New("the apply status bucket's leader is unreachable")
+}
+
+// THE ROWS ARE READ BEFORE THE CLOCK, so a ghost is never counted late: the
+// store's clock passes the bound between the two reads here, and a clock read
+// after the rows finds the ghost stood. Read first, it would find the row
+// fresh and count a node that is gone ([coord.ReadStoreNow]).
+//
+// Mutation: read the clock before the fleet view, and this is red.
+func TestAPeersRowIsJudgedOnAClockReadAfterIt(t *testing.T) {
+	t.Parallel()
+	var passing *clockPassesAfterRows
+	p, fleet, epoch := storeClocked(t, func(f engine.ReconcilePlane) engine.ReconcilePlane {
+		passing = &clockPassesAfterRows{ReconcilePlane: f}
+		return passing
+	})
+	passing.fleet = fleet
+	reportOK(t, fleet, "ghost", epoch, pinnedNow)
+	passing.armed.Store(true)
+	if got := p.recon.Posture(t.Context()); got != configplane.PostureIsolated {
+		t.Errorf("posture = %q, want isolated: by the clock read after the rows the ghost had stood the bound", got)
+	}
+}
+
+// clockPassesAfterRows moves the twin's store clock past the bound once, armed,
+// right after it reads the fleet view.
+type clockPassesAfterRows struct {
+	engine.ReconcilePlane
+	fleet *memory.Fleet
+	armed atomic.Bool
+}
+
+func (c *clockPassesAfterRows) Fleet(ctx context.Context) ([]coord.NodeApply, error) {
+	rows, err := c.ReconcilePlane.Fleet(ctx)
+	if c.armed.CompareAndSwap(true, false) {
+		c.fleet.JumpStoreClock(configplane.PeerStatusFreshness)
+	}
+	return rows, err
 }
 
 func TestAnUnreadableControlPlaneKeepsTheNodeServing(t *testing.T) {
@@ -2357,7 +2479,7 @@ func TestAnUnreadableControlPlaneReopensTheGate(t *testing.T) {
 	t.Parallel()
 	var blind atomic.Bool
 	p := newPlane(t, func(o *engine.ReconcilerOptions) {
-		o.Fleet = &blindPlane{planeBackend: o.Fleet, blind: &blind}
+		o.Fleet = &blindPlane{ReconcilePlane: o.Fleet, blind: &blind}
 	})
 	p.activatePayload(t, "broken", brokenRevision)
 	_ = p.recon.Tick(t.Context())
@@ -2395,7 +2517,7 @@ func TestReadPostureReportsAnUnreadablePlaneAndStillReopensTheGate(t *testing.T)
 	t.Parallel()
 	var blind atomic.Bool
 	p := newPlane(t, func(o *engine.ReconcilerOptions) {
-		o.Fleet = &blindPlane{planeBackend: o.Fleet, blind: &blind}
+		o.Fleet = &blindPlane{ReconcilePlane: o.Fleet, blind: &blind}
 	})
 	p.activatePayload(t, "broken", brokenRevision)
 	_ = p.recon.Tick(t.Context())
@@ -2430,13 +2552,9 @@ func TestReadPostureReportsAnUnreadablePlaneAndStillReopensTheGate(t *testing.T)
 }
 
 // blindPlane is a control plane that stops answering on command, as a broker
-// that became unreachable: the state the fail-open rule exists for. Embedded
-// through an alias, because coord.Plane declares a Fleet() method of its own
-// and embedding the interface directly names the field "Fleet".
-type planeBackend = coord.Plane
-
+// that became unreachable: the state the fail-open rule exists for.
 type blindPlane struct {
-	planeBackend
+	engine.ReconcilePlane
 	blind *atomic.Bool
 }
 
@@ -2444,7 +2562,7 @@ func (b *blindPlane) Target(ctx context.Context) (coord.Activation, bool, error)
 	if b.blind.Load() {
 		return coord.Activation{}, false, errors.New("the control plane is unreachable")
 	}
-	return b.planeBackend.Target(ctx)
+	return b.ReconcilePlane.Target(ctx)
 }
 
 // THE PROGRESS TRIPLE IS READ FROM OTHER GOROUTINES THAN THE ONE THAT WRITES
@@ -2535,7 +2653,7 @@ func dayCeiling(c *engine.Company) int {
 // every attempt at that revision fails and none keeps a local copy that would
 // skip the window.
 type midApplyPlane struct {
-	planeBackend
+	engine.ReconcilePlane
 	during   atomic.Pointer[func()]
 	withheld atomic.Pointer[string]
 }
@@ -2547,7 +2665,7 @@ func (m *midApplyPlane) Body(ctx context.Context, a coord.Activation) (json.RawM
 	if id := m.withheld.Load(); id != nil && *id == a.RevisionID {
 		return nil, false, nil
 	}
-	return m.planeBackend.Body(ctx, a)
+	return m.ReconcilePlane.Body(ctx, a)
 }
 
 // observe makes fn the window's observer.
@@ -2602,7 +2720,7 @@ func newRevisionID(t *testing.T) string {
 func TestASuccessfulApplyIsNeverReportedAsADivergence(t *testing.T) {
 	t.Parallel()
 	e := unconfiguredEngine(t)
-	window := &midApplyPlane{planeBackend: e.Backends().Fleet}
+	window := &midApplyPlane{ReconcilePlane: e.Backends().Fleet}
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) { o.Fleet = window })
 
 	var (
@@ -2688,7 +2806,7 @@ func TestASuccessfulApplyIsNeverReportedAsADivergence(t *testing.T) {
 func TestAFailedApplyIsReportedOnceItConcludes(t *testing.T) {
 	t.Parallel()
 	e := newEngine(t, engine.Options{})
-	window := &midApplyPlane{planeBackend: e.Backends().Fleet}
+	window := &midApplyPlane{ReconcilePlane: e.Backends().Fleet}
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) { o.Fleet = window })
 	p.activate(t.Context(), t, grownCompanyDoc)
 	if err := p.recon.Tick(t.Context()); err != nil {
@@ -2756,7 +2874,7 @@ func TestAnApplyThatOutlastsTheGraceIsConfirmedLag(t *testing.T) {
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
 
 	e := newEngine(t, engine.Options{})
-	window := &midApplyPlane{planeBackend: e.Backends().Fleet}
+	window := &midApplyPlane{ReconcilePlane: e.Backends().Fleet}
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) {
 		o.Fleet = window
 		o.Now = now
@@ -2852,7 +2970,7 @@ func TestTheRecoveryApplyIsJudgedOnTheCorrectedEpochAlone(t *testing.T) {
 	clock.Store(pinnedNow.UnixNano())
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
 	e := newEngine(t, engine.Options{})
-	window := &midApplyPlane{planeBackend: e.Backends().Fleet}
+	window := &midApplyPlane{ReconcilePlane: e.Backends().Fleet}
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) {
 		o.Fleet = window
 		o.Now = now
@@ -2899,7 +3017,7 @@ func TestAnEpochNotYetMetCarriesNothingFromTheLastOne(t *testing.T) {
 	clock.Store(pinnedNow.UnixNano())
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
 	e := newEngine(t, engine.Options{})
-	window := &midApplyPlane{planeBackend: e.Backends().Fleet}
+	window := &midApplyPlane{ReconcilePlane: e.Backends().Fleet}
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) {
 		o.Fleet = window
 		o.Now = now
