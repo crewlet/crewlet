@@ -378,7 +378,7 @@ func TestAWakeCarriesTheInstantItsChannelRecorded(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 	if wake := rec.onlyTo(inbox("alice")); len(wake) != 1 || !wake[0].Timestamp.Equal(answered.LastAt) ||
-		!answered.LastAt.After(opened.LastAt) {
+		!answered.LastAt.After(opened.LastAt) { //fixedwait:stated two readings of the case's ticking mint
 		t.Errorf("the answer's wake carries %v, want the channel's new %v", instants(wake), answered.LastAt)
 	}
 }
