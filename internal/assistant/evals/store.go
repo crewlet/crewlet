@@ -642,13 +642,19 @@ func holds(p assistantdomain.Proposal, expiredBy time.Time, browser assistantdom
 		(p.State == wire.ProposalApproved || p.State == wire.ProposalApplying):
 		return !expired
 	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApproved:
-		return p.CreatedAt.After(browser.Unclaimed)
+		return !storedBefore(p.CreatedAt, browser.Unclaimed)
 	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying && p.Path == browser.HandoffPath:
-		return claimed.After(browser.Handoff)
+		return !storedBefore(claimed, browser.Handoff)
 	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying:
-		return claimed.After(browser.Step)
+		return !storedBefore(claimed, browser.Step)
 	}
 	return true
+}
+
+// storedBefore is the domain's `stamp < cutoff`, compared in the store's
+// microseconds as the column holds it.
+func storedBefore(stamp, cutoff time.Time) bool {
+	return stamp.Truncate(time.Microsecond).Before(cutoff.Truncate(time.Microsecond))
 }
 
 // FailCloses makes the next n closes fail with an outcome nobody can confirm.

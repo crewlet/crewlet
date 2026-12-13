@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -650,6 +651,62 @@ func TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed(t *testing.T) {
 	pastWindow.Step = claimed.DecidedAt.Add(time.Second)
 	if due, err := n.reader.ParkedPast(t.Context(), later, pastWindow, 10); err != nil || len(due) != 1 {
 		t.Fatalf("past its report window the backstop nominates %v, %v; want the turn", due, err)
+	}
+}
+
+// THE BACKSTOP NEVER NOMINATES A BROWSER CALL EARLY ON THE BROKER'S
+// NANOSECONDS (ADR-0210): its stamp is stored floored to the microsecond, so
+// the call may have been made or claimed up to a microsecond after the stored
+// value. An unclaimed call, a claimed step and a claimed hand-off each hold
+// their turn at a cutoff on their stamp and anywhere in its microsecond, and
+// are nominated at the next. Mutation: `<=` on any of the three columns and
+// its call is nominated early.
+func TestTheBackstopNeverNominatesABrowserCallEarlyOnTheBrokersNanoseconds(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	for _, call := range []struct {
+		name, path string
+		state      wire.ProposalState
+		cutoffs    func(at time.Time) assistantdomain.BrowserCutoffs
+	}{
+		{"an unclaimed call", "/browser-actions/browser.read", wire.ProposalApproved,
+			func(at time.Time) assistantdomain.BrowserCutoffs {
+				return assistantdomain.BrowserCutoffs{Unclaimed: at, HandoffPath: "/browser-actions/browser.handoff"}
+			}},
+		{"a claimed step", "/browser-actions/browser.act", wire.ProposalApplying,
+			func(at time.Time) assistantdomain.BrowserCutoffs {
+				return assistantdomain.BrowserCutoffs{Step: at, HandoffPath: "/browser-actions/browser.handoff"}
+			}},
+		{"a claimed hand-off", "/browser-actions/browser.handoff", wire.ProposalApplying,
+			func(at time.Time) assistantdomain.BrowserCutoffs {
+				return assistantdomain.BrowserCutoffs{Handoff: at, HandoffPath: "/browser-actions/browser.handoff"}
+			}},
+	} {
+		turn := n.openTurn(c, n.conversation(c, ""))
+		p := n.shaped(c, turn, wire.ScopeBrowser, call.path, call.state)
+		n.park(c, turn)
+		stamp := p.CreatedAt
+		if call.state == wire.ProposalApplying {
+			stamp = p.DecidedAt
+		}
+		nominated := func(cut time.Time) bool {
+			t.Helper()
+			due, err := n.reader.ParkedPast(t.Context(), stamp, call.cutoffs(cut), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return slices.ContainsFunc(due, func(r assistantdomain.TurnRef) bool { return r.Turn == turn })
+		}
+		for _, inside := range []time.Duration{0, time.Microsecond - time.Nanosecond} {
+			if nominated(stamp.Add(inside)) {
+				t.Errorf("%s was nominated at a cutoff %s past its stored stamp, inside its microsecond",
+					call.name, inside)
+			}
+		}
+		if !nominated(stamp.Add(time.Microsecond)) {
+			t.Errorf("%s was not nominated at a cutoff a microsecond past its stored stamp", call.name)
+		}
 	}
 }
 

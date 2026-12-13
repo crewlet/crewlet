@@ -41,6 +41,7 @@
   - `internal/assistant.TestAnUnreadLogClockLeavesOnlyFleetExpiriesToTheReaper`
   - `internal/assistant.TestAServiceOnNoLogClockIsRefused`
   - `internal/assistantdomain.TestTheBackstopNominatesExactlyTheTurnsLapsedCloses`
+  - `internal/assistantdomain.TestTheBackstopNeverNominatesABrowserCallEarlyOnTheBrokersNanoseconds`
   - `internal/assistant/evals.TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits`
   - `internal/coord.TestASitOutAndAWaitAreJudgedFromTheRowsStampOnTheStatusBucketsClock`
   - `internal/coord.TestASitOutWithNoTimeLeftIsNotInForce`

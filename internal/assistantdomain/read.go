@@ -832,8 +832,9 @@ type TurnRef struct {
 }
 
 // BrowserCutoffs are the instants a browser call stops holding its turn: an
-// unclaimed one made at or before Unclaimed, a claimed one claimed at or
-// before Step, or, for the call at HandoffPath, at or before Handoff.
+// unclaimed one made strictly before Unclaimed, a claimed one claimed
+// strictly before Step, or, for the call at HandoffPath, strictly before
+// Handoff, in the store's microseconds, so none is taken early (ADR-0210).
 type BrowserCutoffs struct {
 	Unclaimed, Step, Handoff time.Time
 	HandoffPath              string
@@ -877,11 +878,11 @@ func (r *Reader) ParkedPast(ctx context.Context, expiredBy time.Time, browser Br
 				AND p.state NOT IN (?`+strings.Repeat(", ?", len(settled)-1)+`)
 				AND NOT (p.state = ? AND p.expires_at <= ?)
 				AND NOT (p.scope = ? AND p.state IN (?, ?) AND p.expires_at <= ?)
-				AND NOT (p.scope = ? AND p.state = ? AND p.created_at <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.created_at < ?)
 				AND NOT (p.scope = ? AND p.state = ? AND p.path <> ? AND
-					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) <= ?)
+					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) < ?)
 				AND NOT (p.scope = ? AND p.state = ? AND p.path = ? AND
-					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) <= ?))
+					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) < ?))
 			ORDER BY t.started_at, t.id LIMIT ?`,
 			args,
 			func(row rowScanner) error {

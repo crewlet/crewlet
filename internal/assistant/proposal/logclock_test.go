@@ -77,8 +77,8 @@ func TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t 
 			}
 		}
 		// THE CUTOFFS the backstop's SQL nominates by are the very stamps at
-		// each window's edge, and a stamp is nominated when it is at or
-		// before its cutoff.
+		// each window's edge, and a stamp is nominated only when it is
+		// strictly before its cutoff, so at the edge none is yet.
 		cuts := []struct {
 			name       string
 			edge, want time.Time

@@ -98,10 +98,10 @@ func reportWindow(p assistantdomain.Proposal) (time.Time, time.Duration) {
 // is resumed with what happened rather than closed expired.
 const BrowserLapseGrace = 15 * time.Second
 
-// BrowserCutoffs are the stamps at or before which a browser call no longer
+// BrowserCutoffs are the stamps strictly before which a browser call no longer
 // holds its turn on log: [Lapsed]'s claim and report windows, each with its
 // grace, as the expiry backstop's nomination reads them. Unread, they are the
-// zero instants, which no stamp is at or before, so nothing is nominated.
+// zero instants, which no stamp is before, so nothing is nominated.
 func BrowserCutoffs(log LogReading) assistantdomain.BrowserCutoffs {
 	cut := assistantdomain.BrowserCutoffs{HandoffPath: wire.BrowserActionPath + string(wire.BrowserHandoff)}
 	if !log.Read() {
