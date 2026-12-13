@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/observe"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -50,7 +51,8 @@ var pinned = time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
 // A delivery's RECORD it hands to `node` instead — what a real node does with
 // a published event: its publish listener files the row, and the projection
 // hears the envelope. So a case reads rows and live envelopes exactly as a
-// node would produce them, and the record is never mistaken for a wake.
+// node would produce them, and the record is never mistaken for a wake. Each
+// is stamped first, as a node's queue stamps it ([queue.Options.Stamp]).
 type recorder struct {
 	mu   sync.Mutex
 	sent []*events.Event
@@ -64,6 +66,7 @@ func (r *recorder) Publish(ctx context.Context, topic string, ev *events.Event) 
 		r.mu.Unlock()
 		return r.err
 	}
+	ev = queue.Options{}.Stamp(ev)
 	switch topic {
 	case topics.NotificationsInbound:
 		r.sent = append(r.sent, ev)
