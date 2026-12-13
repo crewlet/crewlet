@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -314,4 +315,75 @@ func TestASupersededHoldersLateStepMovesNothing(t *testing.T) {
 	if o.LastTurn != nil {
 		t.Errorf("last turn = %+v, want none: the turn runs on", o.LastTurn)
 	}
+}
+
+// A RUN'S ENDING IS HELD FOR A LEASE AND THE REPEAT WINDOW, AND NO LONGER. A
+// repeat follows the first announcement by at most a holder's lease (the
+// takeover of a node that announced and stopped) plus the publish retry
+// budget, which the broker's repeat window bounds. At that bound the repeat
+// moves nothing and lists no second row, though the feed's ring has long since
+// dropped the first; a nanosecond past it the key is gone and the feed lists
+// the ending again.
+//
+// Mutation: hold the ending by count, or for the repeat window alone, or check
+// it after its feed row is listed, and this fails.
+func TestARunsEndingIsHeldForALeaseAndTheRepeatWindow(t *testing.T) {
+	t.Parallel()
+	const lease = 40 * time.Second
+	endedAt := time.Date(2026, 6, 14, 12, 10, 0, 0, time.UTC)
+	bound := endedAt.Add(lease + queue.EventRepeatWindow)
+	repeatedAt := func(t *testing.T, when time.Time) *livestate.LiveState {
+		t.Helper()
+		now := endedAt.Add(-10 * time.Minute)
+		s := livestate.New(livestate.WithClock(func() time.Time { return now }),
+			livestate.WithLeaseTTL(lease), livestate.WithFeedLimit(3))
+		run := func(launch string, over map[string]any) map[string]any {
+			return turnPayload("tn-1", with(map[string]any{"launch_id": launch, "harness": "claude"}, over))
+		}
+		suspended := turnPayload("tn-1", map[string]any{"suspended": true})
+		failed := env("executor_failed", run("l-1", map[string]any{"reason": types.ExecutorFailureAbandoned}),
+			at("2026-06-14T12:10:00Z"), id("end-l-1"))
+		s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), at("2026-06-14T12:00:00Z"), id("s1")))
+		s.Apply(env("executor_launched", run("l-1", nil), at("2026-06-14T12:00:01Z"), id("x1")))
+		s.Apply(env("agent_turn_completed", suspended, at("2026-06-14T12:00:02Z"), id("c1")))
+		now = endedAt
+		s.Apply(failed)
+		s.Apply(env("agent_turn_started", turnPayload("tn-1", map[string]any{"resumed": true}),
+			at("2026-06-14T12:20:00Z"), id("s2")))
+		s.Apply(env("executor_launched", run("l-2", nil), at("2026-06-14T12:20:01Z"), id("x2")))
+		s.Apply(env("agent_turn_completed", suspended, at("2026-06-14T12:20:02Z"), id("c2")))
+		now = when
+		repeat := *failed
+		s.Apply(&repeat)
+		return s
+	}
+	listed := func(s *livestate.LiveState) int {
+		n := 0
+		for _, row := range s.RecentEvents(0) {
+			if row.ID == "end-l-1" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("at the bound", func(t *testing.T) {
+		t.Parallel()
+		s := repeatedAt(t, bound)
+		if got := soleTurn(t, overlayOf(t, s, "Lead").Turns); got == nil || got.Stage != livestate.StageParked {
+			t.Errorf("turn = %+v, want tn-1 still parked on its second launch", got)
+		}
+		if runs := s.ActiveExecutors(); len(runs) != 1 || runs[0].LaunchID != "l-2" {
+			t.Errorf("runs = %+v, want the second launch still on the panel", runs)
+		}
+		if n := listed(s); n != 0 {
+			t.Errorf("the repeat is listed %d times, want none: the first was listed, then aged off the ring", n)
+		}
+	})
+	t.Run("past it", func(t *testing.T) {
+		t.Parallel()
+		if n := listed(repeatedAt(t, bound.Add(time.Nanosecond))); n != 1 {
+			t.Errorf("the ending is listed %d times past the horizon, want once: its key is gone", n)
+		}
+	})
 }

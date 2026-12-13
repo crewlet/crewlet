@@ -478,6 +478,12 @@ type Options struct {
 	// and the clock of the projection a nil [Options.State] builds.
 	Now func() time.Time
 
+	// LeaseTTL is the fleet's seat lease TTL in force, which bounds how late a
+	// run's ending can be announced again: the projection a nil
+	// [Options.State] builds holds each ending for it ([livestate.WithLeaseTTL]).
+	// Zero keeps the shipped TTL.
+	LeaseTTL time.Duration
+
 	// FleetTime is the fleet's time a step-up proof is stamped and judged on
 	// (ADR-0203): every route's one reading ([authz.DecidedAt]), the guard's
 	// proof of a credential presented here, and the questions'
@@ -737,7 +743,7 @@ func New(opts Options) (*App, error) {
 		// ON THE APP'S CLOCK: the live spend window is labelled by the
 		// projection's, and one on the wall clock beside a pinned Now
 		// would answer the surface's questions on two clocks.
-		state = livestate.New(livestate.WithClock(now))
+		state = livestate.New(livestate.WithClock(now), livestate.WithLeaseTTL(opts.LeaseTTL))
 	}
 
 	a := &App{

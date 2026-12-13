@@ -113,11 +113,11 @@ const (
 	EventFeedLimit = 400
 
 	// dedupeLimit caps each set of end marks (ended turns, finished phase
-	// invocations, ended runs), whose keys are rows of no structure here, so
-	// nothing else bounds them. A mark must outlive the stragglers and
-	// repeats of its entity: a superseded holder's late round, a run's
-	// ending announced again after a crash. 8000 holds hours of a busy
-	// company's phases in a few hundred kilobytes.
+	// invocations), whose keys are rows of no structure here, so nothing
+	// else bounds them. A mark must outlive the stragglers of its entity: a
+	// superseded holder's late round. 8000 holds hours of a busy company's
+	// phases in a few hundred kilobytes. Ended runs are held by time
+	// instead ([endedRunHorizon]).
 	dedupeLimit = 8000
 
 	// LiveSpendWindow is what the in-memory rollup covers. Deliberately
@@ -299,10 +299,11 @@ type LiveState struct {
 	executors map[string]*heldExecutor
 
 	// endedRuns holds each run the events ended, by its turn and launch
-	// ([runKey]): a reconcile that read the durable record before it caught
-	// up does not put that launch back, and a repeat of the ending is a
-	// no-op. Kept across a feed gap: no event reopens a launch that ended.
-	endedRuns *boundedSet
+	// ([runKey]), for [endedRunHorizon]: a reconcile that read the durable
+	// record before it caught up does not put that launch back, and a repeat
+	// of the ending is a no-op. Kept across a feed gap: no event reopens a
+	// launch that ended.
+	endedRuns *expiringSet
 
 	// endedTurns holds each turn that ENDED, so a straggler of it — a
 	// superseded holder's late round or phase — cannot put it back on its
@@ -395,7 +396,7 @@ func New(opts ...Option) *LiveState {
 	s := &LiveState{
 		agents:        map[string]*agentLive{},
 		executors:     map[string]*heldExecutor{},
-		endedRuns:     newBoundedSet(dedupeLimit),
+		endedRuns:     newExpiringSet(endedRunHorizon(0)),
 		endedTurns:    newBoundedSet(dedupeLimit),
 		feedLimit:     EventFeedLimit,
 		feedIDs:       map[string]struct{}{},
@@ -418,6 +419,13 @@ func WithFeedLimit(n int) Option {
 			s.feedLimit = n
 		}
 	}
+}
+
+// WithLeaseTTL is the fleet's seat lease TTL in force, which bounds how late
+// a run's ending can be announced again ([endedRunHorizon]); zero or less
+// keeps the shipped [seat.SeatLeaseTTL].
+func WithLeaseTTL(ttl time.Duration) Option {
+	return func(s *LiveState) { s.endedRuns = newExpiringSet(endedRunHorizon(ttl)) }
 }
 
 // WithClock pins the clock the spend window is aged and labelled by, the
@@ -624,6 +632,14 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// rather than activity, so it neither takes a feed row nor goes out as an
 	// `event` frame. The catalogue decides, here and in the startup seed alike,
 	// so the two halves of the feed cannot disagree.
+	//
+	// AN ENDING ALREADY APPLIED is a repeat (the run's next holder announces it
+	// again, past the broker's window) and a no-op by the run's key, whatever
+	// the run's turn did since: no second feed row, no change. See
+	// [endedRunHorizon] for how long the key is held.
+	if runEnding(env.Type) && s.endedRuns.has(runKey(str(payload, "turn_id"), str(payload, "launch_id")), s.clock()) {
+		return change
+	}
 	if env.Category != "" && !events.KeptOutOfFeed(env.Type) {
 		s.recordEvent(env)
 		change.Events = true
@@ -633,12 +649,6 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	// state machine below. A LOST run is the one exception that reaches a
 	// seat: it settles the parked turn that was waiting for it.
 	if _, ok := executorEvents[env.Type]; ok {
-		// AN ENDING ALREADY APPLIED is a repeat — the seat's next holder
-		// announces it again, past the broker's window — and a no-op by
-		// the run's key, whatever the run's turn did since.
-		if runEnding(env.Type) && s.endedRuns.has(runKey(str(payload, "turn_id"), str(payload, "launch_id"))) {
-			return change
-		}
 		// A RUN MOVES ITS SEAT'S STATE: one that starts makes it working,
 		// one that asks a question makes it need somebody, one that ends
 		// returns it to whatever else is true of it.

@@ -69,7 +69,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) {
 		// running until the next reconcile is a stop that seems not to
 		// have worked.
 		delete(s.executors, turnID)
-		s.endedRuns.put(runKey(turnID, str(payload, "launch_id")))
+		s.endedRuns.put(runKey(turnID, str(payload, "launch_id")), s.clock())
 
 	case "executor_launched":
 		s.executors[turnID] = &heldExecutor{seen: s.clock(), entry: ExecutorEntry{
@@ -166,7 +166,7 @@ func (s *LiveState) ReconcileExecutors(records []ExecutorRecord, asOf time.Time)
 		moved = true
 	}
 	for turnID, rec := range listed {
-		if s.endedRuns.has(runKey(turnID, rec.LaunchID)) {
+		if s.endedRuns.has(runKey(turnID, rec.LaunchID), s.clock()) {
 			continue
 		}
 		held := s.executors[turnID]

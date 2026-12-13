@@ -1965,6 +1965,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Runtime:      runtime,
 		// Whose inbox moved, from the engine's Worklet applier.
 		Inbox: e,
+		// The seat lease TTL in force, how long the live projection holds a
+		// run's ending against a late repeat of it.
+		LeaseTTL: e.LeaseTTL(),
 		// The node's objective meter, which every committed change the
 		// socket pushes is timed into.
 		Objectives: e.Objectives(),

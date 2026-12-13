@@ -1,0 +1,69 @@
+package livestate
+
+import (
+	"time"
+
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/seat"
+)
+
+// endedRunHorizon is how long a run's ending is remembered, from the instant
+// the projection applied it: the longest a repeat of it can follow. The broker
+// collapses a repeat inside its window ([queue.EventRepeatWindow]); one past
+// it comes from a holder that took the run's row over from a node that
+// announced the ending and stopped before deleting the row, which waits out
+// that node's seat lease (leaseTTL: [seat.SeatLeaseTTL] unless Tier A's
+// coordination.lease_ttl_seconds sets the fleet's) and then publishes within
+// the publish retry budget, which the repeat window bounds.
+func endedRunHorizon(leaseTTL time.Duration) time.Duration {
+	if leaseTTL <= 0 {
+		leaseTTL = seat.SeatLeaseTTL
+	}
+	return leaseTTL + queue.EventRepeatWindow
+}
+
+// expiringSet is a set of keys each held for a fixed horizon from the instant
+// it was put: the marks a repeat can follow for a time the producer bounds,
+// and no longer. Unlike [boundedSet] no count evicts a key, so a burst of
+// endings cannot push out a mark a repeat is still due for.
+type expiringSet struct {
+	horizon time.Duration
+	at      map[string]time.Time
+	order   []string
+}
+
+func newExpiringSet(horizon time.Duration) *expiringSet {
+	return &expiringSet{horizon: horizon, at: map[string]time.Time{}}
+}
+
+// put records key as of now, first forgetting every key past its horizon.
+// Re-putting a key keeps its first instant: the repeat it guards against is
+// of that ending.
+func (e *expiringSet) put(key string, now time.Time) {
+	e.evict(now)
+	if _, seen := e.at[key]; seen {
+		return
+	}
+	e.at[key] = now
+	e.order = append(e.order, key)
+}
+
+// has reports whether key was put within the horizon of now, its bound
+// included.
+func (e *expiringSet) has(key string, now time.Time) bool {
+	at, ok := e.at[key]
+	return ok && now.Sub(at) <= e.horizon
+}
+
+// evict forgets the keys past their horizon, oldest first: put order is
+// instant order on one clock, so the first key still held ends the scan.
+func (e *expiringSet) evict(now time.Time) {
+	for len(e.order) > 0 {
+		oldest := e.order[0]
+		if now.Sub(e.at[oldest]) <= e.horizon {
+			return
+		}
+		delete(e.at, oldest)
+		e.order = e.order[1:]
+	}
+}
