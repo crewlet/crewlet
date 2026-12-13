@@ -550,3 +550,54 @@ func TestAnEntityLiveAcrossAFeedGapIsDrawnAsItWas(t *testing.T) {
 		t.Errorf("Lead activity = %q, want working", lead.Activity)
 	}
 }
+
+// AN END THE TURN RECORD HOLDS IS FINAL. A reconcile reading a turn's end
+// takes it off its seat even where live events drew it running, since nothing
+// of a turn follows its end, and remembers the end: a straggler of the turn and
+// a later read from a store that lags (reading it parked) leave it ended. A
+// last turn the stream set stays.
+//
+// Mutations: let a live event's mark keep the turn, and tn-1 stays running;
+// forget the end, and the straggler or the lagging read puts tn-1 back.
+func TestAnEndTheTurnRecordHoldsIsFinal(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	base := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	plan := map[string]any{"phase": "plan", "iteration": 0}
+	s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), at("2026-06-14T12:00:00Z"), id("s1")))
+	s.Apply(env("agent_phase_started", turnPayload("tn-1", plan), at("2026-06-14T12:00:01Z"), id("p1")))
+	dev := func(turnID string) map[string]any {
+		return map[string]any{"agent_id": "Dev", "turn_id": turnID}
+	}
+	s.Apply(env("agent_turn_started", dev("dv-2"), at("2026-06-14T12:00:02Z"), id("d2")))
+	s.Apply(env("agent_turn_completed", dev("dv-2"), at("2026-06-14T12:00:03Z"), id("d2c")))
+	s.Apply(env("agent_turn_started", dev("dv-3"), at("2026-06-14T12:00:04Z"), id("d3")))
+
+	s.ReconcileTurns([]store.Turn{
+		{TurnID: "tn-1", AgentID: "Lead", StartedAt: base, EndedAt: base.Add(time.Minute), Complete: true},
+		{TurnID: "dv-3", AgentID: "Dev", StartedAt: base.Add(4 * time.Second),
+			EndedAt: base.Add(time.Minute), Complete: true},
+		{TurnID: "dv-2", AgentID: "Dev", StartedAt: base.Add(2 * time.Second),
+			EndedAt: base.Add(3 * time.Second), Complete: true},
+	})
+	lead := overlayOf(t, s, "Lead")
+	if len(lead.Turns) != 0 || lead.Activity == livestate.ActivityWorking {
+		t.Fatalf("Lead turns %+v, activity %q; want tn-1 off the seat", lead.Turns, lead.Activity)
+	}
+	if lead.LastTurn == nil || lead.LastTurn.TurnID != "tn-1" {
+		t.Errorf("Lead last turn = %+v, want tn-1", lead.LastTurn)
+	}
+	if d := overlayOf(t, s, "Dev"); len(d.Turns) != 0 || d.LastTurn == nil || d.LastTurn.TurnID != "dv-2" {
+		t.Errorf("Dev turns %+v, last turn %+v; want dv-3 off the seat and the stream's dv-2 kept",
+			d.Turns, d.LastTurn)
+	}
+
+	s.Apply(env("agent_turn_progress", turnPayload("tn-1", with(plan, map[string]any{"round_num": 2})),
+		streamOnly, at("2026-06-14T12:00:05Z")))
+	s.ReconcileTurns([]store.Turn{
+		{TurnID: "tn-1", AgentID: "Lead", StartedAt: base, EndedAt: base.Add(time.Second), Parked: true},
+	})
+	if got := overlayOf(t, s, "Lead").Turns; len(got) != 0 {
+		t.Errorf("Lead turns = %+v, want none: tn-1's end is final", got)
+	}
+}

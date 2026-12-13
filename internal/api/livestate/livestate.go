@@ -66,7 +66,9 @@
 //     call. The list holds an end or a park once its publisher wrote it: a
 //     data node inline with the publish, a node without data on its next
 //     custody batch (a second). One published inside that window before the
-//     read is read as neither, and the turn keeps what the stream drew;
+//     read is read as neither, and the turn keeps what the stream drew until
+//     the turn list's next read, every [ReconcileInterval]
+//     ([LiveState.ReconcileTurns]), which ends it;
 //   - a turn's end stays marked: an end is final, and a list behind the stream
 //     would draw the ended turn parked again;
 //   - a seat's last turn, from the newest turn the list holds ended whose end
