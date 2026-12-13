@@ -378,7 +378,7 @@ func TestATrimTickSeesAJoinsPinOrTheRowThatReplacedIt(t *testing.T) {
 	}
 	inputs := statelog.TrimInputs{
 		Generation: 1, Now: in.at,
-		Counted:         statelog.CountedSet(in.at, reportedPositions(in.positions, name), nil, nil),
+		Counted:         statelog.CountedSet(coord.LogAt(in.at), reportedPositions(in.positions, name), nil, nil),
 		CountedReadable: in.readable,
 		Holds:           holdsFor(in.holds, in.silent, stream), HoldsReadable: true,
 		HoldStale: statelog.TrimHoldStale,

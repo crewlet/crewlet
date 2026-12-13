@@ -37,7 +37,7 @@ func TestEveryLogCountsTheLiveDataNodes(t *testing.T) {
 	}
 	for _, running := range s.running() {
 		var ids []string
-		for _, n := range shared.counted(running, nil) {
+		for _, n := range shared.counted(running, coord.LogReading{}, nil) {
 			ids = append(ids, n.NodeID)
 			if n.NodeID == "node-unreported" && (n.Seq != 0 || n.Generation != 0) {
 				t.Errorf("%s counts the live data node with no row at %d@%d, want "+

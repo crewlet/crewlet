@@ -435,31 +435,41 @@ func TestAReservedLogsHeadroomIsOfItsOrdinaryCeiling(t *testing.T) {
 	}
 }
 
-// THE REPORT'S COUNTED SET IS THE GATE'S OWN, TO THE INSTANT.
+// THE REPORT'S COUNTED SET IS THE GATE'S OWN, TO THE MICROSECOND, ON THE LOG'S
+// CLOCK.
 //
-// An eviction takes effect one fence window after the gesture. A screen
-// calling it effective before the trim does shows a node dropped from the set
-// the gate still waits on, and the operator walks away.
+// An eviction takes effect one fence window after the gesture, on the clock of
+// the log that stamped its tombstone, strictly past it in the log's
+// microseconds. A screen calling it effective before the trim does shows a
+// node dropped from the set the gate still waits on, and the operator walks
+// away; one judging it on the reporting node's clock does so on a node ahead.
+// An unread log clock leaves it counted, as the trim does.
 func TestAnEvictionIsEffectiveExactlyWhenTheGateSaysSo(t *testing.T) {
 	t.Parallel()
 	evicted := reportAt.Add(-statelog.EvictionFenceWindow)
 	for _, tc := range []struct {
 		name      string
-		at        time.Time
+		node      time.Time
+		log       coord.LogReading
 		effective bool
 		counted   bool
 	}{
-		{"at the window's edge", reportAt, false, true},
-		{"one instant past it", reportAt.Add(time.Nanosecond), true, false},
+		{"at the window's edge", reportAt, coord.LogAt(reportAt), false, true},
+		{"inside the edge's microsecond", reportAt, coord.LogAt(reportAt.Add(999 * time.Nanosecond)), false, true},
+		{"a microsecond past it", reportAt, coord.LogAt(reportAt.Add(time.Microsecond)), true, false},
+		{"at the edge on the log, an hour past it on the node", reportAt.Add(time.Hour),
+			coord.LogAt(reportAt), false, true},
+		{"on an unread log clock", reportAt.Add(time.Hour), coord.LogReading{}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tomb := statelog.Tombstone{NodeID: "node-9", At: evicted, By: "ops-3"}
 			d := healthyDomain("tracker", true)
 			d.Tombstones = []statelog.Tombstone{tomb}
+			d.Clock = tc.log
 			rep := statelog.NewReport(statelog.ReportInputs{
 				NodeID:           "node-1",
-				At:               tc.at,
+				At:               tc.node,
 				RegisterReadable: true,
 				Domains:          []statelog.DomainInputs{d},
 				Register: []coord.NodePositions{{NodeID: "node-9", At: evicted,
@@ -479,6 +489,33 @@ func TestAnEvictionIsEffectiveExactlyWhenTheGateSaysSo(t *testing.T) {
 					row.Counted, tc.counted)
 			}
 		})
+	}
+}
+
+// AN EVICTION IS EFFECTIVE ONLY ONCE EVERY LOG HOLDING IT HAS PASSED ITS
+// WINDOW, each on its own clock: one log whose clock still reads inside it
+// counts the node, so the fleet's row is not yet effective.
+//
+// Mutation: judge the fleet's row on any one log, and it reads effective.
+func TestAnEvictionIsEffectiveOnlyOnceEveryLogHoldingItHasPassed(t *testing.T) {
+	t.Parallel()
+	evicted := reportAt.Add(-statelog.EvictionFenceWindow)
+	tomb := statelog.Tombstone{NodeID: "node-9", At: evicted, By: "ops-3"}
+	tracker, pages := healthyDomain("tracker", true), healthyDomain("pages", true)
+	tracker.Tombstones, pages.Tombstones = []statelog.Tombstone{tomb}, []statelog.Tombstone{tomb}
+	tracker.Clock = coord.LogAt(reportAt.Add(time.Microsecond))
+	pages.Clock = coord.LogAt(reportAt)
+	in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true,
+		Domains: []statelog.DomainInputs{tracker, pages}, Tombstones: []statelog.Tombstone{tomb},
+		Register: []coord.NodePositions{{NodeID: "node-9", At: evicted,
+			Domains: map[string]coord.DomainPosition{"tracker": {Seq: 3}, "pages": {Seq: 3}}}}}
+	if row := statelog.NewReport(in).Nodes[0]; row.Evicted == nil || row.Evicted.Effective || !row.Counted {
+		t.Errorf("with the pages log at its window's edge the row reads %+v, want counted and not yet effective",
+			row)
+	}
+	in.Domains[1].Clock = coord.LogAt(reportAt.Add(time.Microsecond))
+	if row := statelog.NewReport(in).Nodes[0]; row.Evicted == nil || !row.Evicted.Effective || row.Counted {
+		t.Errorf("with every log past the window the row reads %+v, want it effective and uncounted", row)
 	}
 }
 
@@ -526,6 +563,7 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 		{NodeID: "evicted", At: reportAt.Add(-time.Hour)},
 		{NodeID: "half", At: reportAt.Add(-time.Hour)},
 	}
+	tracker.Clock = coord.LogAt(reportAt)
 	pages := healthyDomain("pages", true)
 	row := func(node string, positions map[string]coord.DomainPosition) coord.NodePositions {
 		return coord.NodePositions{NodeID: node, At: reportAt, Domains: positions}

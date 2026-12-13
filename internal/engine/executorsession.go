@@ -314,7 +314,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	if err != nil {
 		return mediaAnswer{unread: mediaReadersUnread(ctx, room, what, err)}
 	}
-	readers := statelog.Readers(statelog.CountedSet(e.now(), reportedPositions(read.rows,
+	readers := statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
 		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
 	if len(readers) == 0 {
 		return mediaAnswer{unread: "no node the executor log counts has said which record version it reads"}
@@ -356,6 +356,7 @@ type mediaReads struct {
 	held    []coord.Lease
 	rows    []coord.NodePositions
 	tombs   []statelog.Tombstone
+	clock   coord.LogReading
 	stamps  []coord.CaptureStampRecord
 	retired []coord.NodeRetirement
 }
@@ -371,6 +372,11 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 		return read, "the position register could not be read", err
 	}
 	read.tombs, _ = logTombstones(room, e.backends.Store, executordomain.Domain{}, 0)
+	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
+	// nobody, the side that holds a writer back.
+	if len(read.tombs) > 0 {
+		read.clock = e.domainLogReading(room, executordomain.Domain{}.Name())
+	}
 	if err = room.Err(); err != nil {
 		return read, "the executor log's evictions could not be read", err
 	}

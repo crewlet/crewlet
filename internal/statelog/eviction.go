@@ -29,7 +29,8 @@ type Tombstone struct {
 	// NodeID is who was evicted.
 	NodeID string
 
-	// At is when the tombstone was written.
+	// At is the broker's instant for the eviction record, floored to the
+	// microsecond as the log stores it: judged on that log's clock alone.
 	At time.Time
 
 	// By is the operator who ran it, which is what a refusal names.
@@ -82,17 +83,17 @@ type Presence struct {
 
 // CountedSet is who the trim counts on ONE LOG: the positions register's rows
 // naming the log, UNION every live data node, MINUS any eviction tombstone
-// older than [EvictionFenceWindow].
+// past [EvictionFenceWindow] on that log's clock ([coord.LogReading.Passed]); an
+// unread clock uncounts nobody.
 //
 // Register keys never expire, so an offline node pins the floor. A live data
-// node with no row yet counts at ZERO and blocks every derived term until its
-// row lands; only DATA nodes, since a node without `data` applies no log and
-// would pin them all. A booting node is not live until after its first row
-// (package doc, "Who may write a log: every writer is counted, but for its own
-// boot"); an adopter is kept by its own hold ([AdoptDeps.Hold]). Tombstones
-// unpin an absent node only after the window: one that has not noticed is
-// still writing.
-func CountedSet(now time.Time, reported []NodePosition,
+// node with no row counts at ZERO until its row lands; only DATA nodes, since
+// one without `data` applies no log. A booting node is not live until after
+// its first row (package doc, "Who may write a log: every writer is counted,
+// but for its own boot"); an adopter is kept by its own hold
+// ([AdoptDeps.Hold]). A tombstone unpins only after the window: a node that
+// has not noticed is still writing.
+func CountedSet(log coord.LogReading, reported []NodePosition,
 	live []Presence, tombs []Tombstone) []NodePosition {
 
 	byID := make(map[string]NodePosition, len(reported)+len(live))
@@ -108,7 +109,7 @@ func CountedSet(now time.Time, reported []NodePosition,
 		}
 	}
 	for _, tomb := range tombs {
-		if now.Sub(tomb.At) > EvictionFenceWindow {
+		if log.Passed(tomb.At, EvictionFenceWindow) {
 			delete(byID, tomb.NodeID)
 		}
 	}

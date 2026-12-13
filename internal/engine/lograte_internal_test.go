@@ -112,6 +112,61 @@ func TestALogInItsFirstTwoDaysMeasuresNothing(t *testing.T) {
 	}
 }
 
+// A LOG'S CREATION IS AGED WITH ROOM FOR THE CLOCK THAT STAMPED IT: the
+// creating node's, or the leader's at creation, either up to twice the skew
+// the fleet allows off the log's clock now. So a log reads settled only once
+// it is two days and that allowance old on its own clock; a log its creator
+// stamped an hour early is never measured over its import day.
+//
+// Mutation: drop the allowance, and the log two days and an hour old on its
+// clock is measured.
+func TestALogsCreationIsAgedWithRoomForTheClockThatStampedIt(t *testing.T) {
+	t.Parallel()
+	settled := logRateSettled + logRateCreatedAllowance
+	for _, c := range []struct {
+		name     string
+		created  time.Time
+		measured bool
+	}{
+		{"two days and an hour old", rateNow.Add(-logRateSettled - time.Hour), false},
+		{"a second short of the allowance", rateNow.Add(-settled + time.Second), false},
+		{"two days and the allowance old", rateNow.Add(-settled), true},
+	} {
+		stats, p := importedLog(c.created)
+		got, err := bytesPerDayOf(stats, rateNow, p.at)
+		if err != nil || (got != nil) != c.measured {
+			t.Errorf("a log %s measured %v (err %v), want measured %v", c.name, deref(got), err, c.measured)
+		}
+	}
+}
+
+// THE DAY IS THE LOG'S OWN, ending at its clock read after its state, whatever
+// the measuring node's clock reads (ADR-0210): the records stored hourly up to
+// the log's now count twenty-five, the day's. A clock that does not read is an
+// error, keeping the last measurement, never a day measured on another clock.
+//
+// Mutation: end the day at the node's clock, and every record of the log
+// counts.
+func TestTheDayMeasuredIsTheLogsOwn(t *testing.T) {
+	t.Parallel()
+	stats, p := hourlyLog(100, 0)
+	l := &fakeRateLog{stats: stats, p: p}
+	got, err := measureRate(t.Context(), l, logClockAt(rateNow), statelog.ReplayStrict)
+	if err != nil || got == nil || *got != 25*1024 {
+		t.Fatalf("a log measured on its own clock gave %v (err %v), want %d", deref(got), err, 25*1024)
+	}
+	want := errors.New("the leader is unreachable")
+	if got, err := measureRate(t.Context(), l, failingLogClock{err: want}, statelog.ReplayStrict); !errors.Is(err, want) ||
+		got != nil {
+		t.Errorf("a log whose clock did not read measured %v (err %v), want the read's error", deref(got), err)
+	}
+}
+
+// failingLogClock is a log's clock that answers err.
+type failingLogClock struct{ err error }
+
+func (c failingLogClock) Clock(context.Context) (time.Time, error) { return time.Time{}, c.err }
+
 // importedLog is a strict log created at created: ten thousand kilobyte
 // records imported over its first two hours, then a hundred a day, evenly, up
 // to rateNow.
@@ -146,14 +201,14 @@ func TestAGaugeFollowsAMeasurementThatBecameUnknown(t *testing.T) {
 	r := &retention{metrics: rec}
 	stats, p := hourlyLog(100, 0)
 	iam := &fakeRateLog{stats: stats, p: p}
-	logs := []measuredLog{{domain: "iam", log: iam, replay: statelog.ReplayStrict}}
-	r.recordRates(t.Context(), rateNow, logs)
+	logs := []measuredLog{{domain: "iam", log: iam, clock: logClockAt(rateNow), replay: statelog.ReplayStrict}}
+	r.recordRates(t.Context(), logs)
 	if got := gaugeValue(t, rec, "iam"); got != 25*1024 {
 		t.Fatalf("precondition: the gauge reads %v", got)
 	}
 
 	iam.stats.CreatedAt = rateNow.Add(-time.Hour)
-	r.recordRates(t.Context(), rateNow, logs)
+	r.recordRates(t.Context(), logs)
 	if got := r.rateOf("iam"); got != nil {
 		t.Fatalf("a re-anchored log still holds a rate of %d", *got)
 	}
@@ -230,7 +285,7 @@ func TestACompactedLogIsNeverMeasured(t *testing.T) {
 	t.Parallel()
 	stats, p := hourlyLog(100, 0)
 	l := &fakeRateLog{stats: stats, p: p}
-	got, err := measureRate(t.Context(), l, statelog.ReplayCompacted, rateNow)
+	got, err := measureRate(t.Context(), l, logClockAt(rateNow), statelog.ReplayCompacted)
 	if err != nil || got != nil {
 		t.Errorf("a compacted log measured %v (err %v), want nothing", deref(got), err)
 	}
@@ -239,7 +294,7 @@ func TestACompactedLogIsNeverMeasured(t *testing.T) {
 			"cannot have", l.read)
 	}
 	// AND THE CONTROL: the same records on a strict log measure.
-	if got, err := measureRate(t.Context(), l, statelog.ReplayStrict, rateNow); err != nil || got == nil {
+	if got, err := measureRate(t.Context(), l, logClockAt(rateNow), statelog.ReplayStrict); err != nil || got == nil {
 		t.Errorf("a strict log measured %v (err %v)", deref(got), err)
 	}
 }
@@ -263,10 +318,10 @@ func TestATickThatCannotReadALogKeepsItsLastMeasurement(t *testing.T) {
 	iam := &fakeRateLog{stats: stats, p: p}
 	vectors := &fakeRateLog{stats: stats, p: p}
 	logs := []measuredLog{
-		{domain: "iam", log: iam, replay: statelog.ReplayStrict},
-		{domain: "vectors", log: vectors, replay: statelog.ReplayCompacted},
+		{domain: "iam", log: iam, clock: logClockAt(rateNow), replay: statelog.ReplayStrict},
+		{domain: "vectors", log: vectors, clock: logClockAt(rateNow), replay: statelog.ReplayCompacted},
 	}
-	r.recordRates(t.Context(), rateNow, logs)
+	r.recordRates(t.Context(), logs)
 	if got := r.rateOf("iam"); got == nil || *got != 25*1024 {
 		t.Fatalf("the first tick measured %v", deref(got))
 	}
@@ -278,7 +333,7 @@ func TestATickThatCannotReadALogKeepsItsLastMeasurement(t *testing.T) {
 	}
 
 	iam.statsErr = errors.New("broker unreachable")
-	r.recordRates(t.Context(), rateNow.Add(statelog.TrimInterval), logs)
+	r.recordRates(t.Context(), logs)
 	if got := r.rateOf("iam"); got == nil || *got != 25*1024 {
 		t.Errorf("a tick that could not read the log left %v, want the last "+
 			"measurement standing", deref(got))

@@ -153,23 +153,23 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				Code: string(statelog.ReasonLogTruncated), Detail: truncated.Error(),
 			}
 		}
-		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR. They are
-		// applied rows, present whether or not the trim has ever run,
-		// and the node block renders an evicted node from them — so
-		// gating them on the duty having ticked would make a fleet's
-		// evictions invisible for the first fifteen minutes of its life
-		// and for the whole life of a fleet whose duty is not running,
-		// which is exactly when somebody is reading this.
+		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR: they are applied
+		// rows, and gating them on the duty having ticked would hide a
+		// fleet's evictions while its duty has not run, exactly when
+		// somebody is reading this.
 		//
-		// AN UNREAD LOG IS NAMED ON ITS OWN ROW, because the node block
-		// cannot say it: the log contributes no tombstone, so every node
-		// reads as not evicted there — the right side for the COUNTED
-		// column and a guess for the EVICTED one.
+		// AN UNREAD LOG IS NAMED ON ITS OWN ROW: it contributes no
+		// tombstone, so every node reads as not evicted there, the right
+		// side for the COUNTED column and a guess for the EVICTED one.
+		//
+		// ITS TOMBSTONES ARE AGED ON ITS OWN CLOCK, as the trim ages them;
+		// unread, no eviction there is effective ([statelog.DomainInputs.Clock]).
 		if running.domain.ClaimsIdentity() {
 			tombs, read := r.tombstones(ctx, running, d.Generation)
 			perLog = append(perLog, tombs)
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
+			d.Clock, _ = readLog(ctx, r.logClockOf(running))
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		r.deferral(&d, running, now)
