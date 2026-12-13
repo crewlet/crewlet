@@ -1445,17 +1445,17 @@ func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf fu
 }
 
 // OrderForDispatch is the one place BOTH levels of a drained batch's ordering
-// are decided. Between partitions: one holding a priority event
-// ([Prioritized]) first, so a person waiting on a seat is answered before
-// background work, then oldest event first (receive order alone starves a quiet
-// partition, whose requeued copies re-enter AFTER the hot one's). Within one:
-// the event's instant, never the stream's order, as a seat's inbox has re-entry
-// by design (a parked partition republished under new sequences, a redelivery
-// beside newer mail), where a projector's live feed orders by the stream's own.
-// IT ORDERS ONE HANDLER CALL, NOTHING ACROSS TWO: a failed delivery in its
-// backoff misses the drain carrying newer events, which nothing holds back (a
-// stall, poison charged to healthy mail, no guarantee). Stable sorts that fall
-// back to arrival order: ordering must never block delivery.
+// are decided. Between partitions: one holding a priority event ([Prioritized])
+// first, so a person waiting is answered before background work, then oldest
+// first (receive order starves a quiet partition, its requeues behind the hot).
+// Within one: the event's instant, never the stream's order, as an inbox has
+// re-entry by design (a parked partition republished, a redelivery beside newer
+// mail). A wake's instant is its sequencer's, a vendor's or a domain log's, so a
+// thread orders as it did; only events minted on several nodes order within the
+// band ADR-0203 states ("An event's instant"). IT ORDERS ONE HANDLER CALL: a
+// failed delivery in backoff misses the drain carrying newer events, which
+// nothing holds back (a stall, poison charged to healthy mail). Stable sorts
+// that fall back to arrival order: ordering must never block delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
 	out := slices.Clone(parts)
 	oldest := make(map[string]time.Time, len(out))

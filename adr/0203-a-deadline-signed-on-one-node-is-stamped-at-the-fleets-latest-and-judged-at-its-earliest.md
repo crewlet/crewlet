@@ -147,6 +147,12 @@
   - `internal/sandbox.TestALaunchsTwoCopiesCarryOneInstant`
   - `internal/sandbox.TestACompletionsTwoCopiesCarryOneInstant`
   - `internal/a2a.TestAWakeCarriesTheInstantItsChannelRecorded`
+  - `internal/engine.TestTheEventMintNeverStepsBackAcrossMeasures`
+  - `internal/notify.TestAnAppsInstantIsHeldToItsReceipt`
+  - `internal/notify.TestAWakeWithNoInstantTakesItsDeliverys`
+  - `internal/slack.TestTwoRepliesOfOneThreadAreReadInSlacksOrder`
+  - `internal/changefeed.TestADeliveryCarriesItsRecordsBrokerInstant`
+  - `internal/engine.TestADomainsWakesAreReadAsItsLogStoredThem`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -365,6 +371,28 @@ every unmeasured instant would pin to one stale instant as long. A client with n
 mint stamps the wall clock (`fleettime.New(nil, nil)`), which steps back only
 when the wall clock does, as every stamp did before the mint.
 
+**Within 2·`WindowClockErr` is the worst case**, 20 seconds: fleet time
+orders events better than raw clocks only where their skew passes about twice
+a measure's `within`. A healthy `within` is about three round trips to the
+register. Measured on one host (a 1 Gbit/s link, 30 beats, true skew zero):
+0.8 to 1.2 ms on a member and 3 to 4 ms on a leaf, p50 to max, and two nodes'
+leads differing by at most 4 ms. Inferred from those round trips: a few
+milliseconds on a LAN and about seconds across regions, where NTP holds
+clocks within 0.1 to 1 ms.
+
+**So a wake takes the instant its change's sequencer gave it**, and a
+thread's order does not rest on the band. A vendor's delivery wakes under the
+vendor's own instant (Slack's message `ts`, Jira's and Confluence's
+`timestamp`, the time GitHub or GitLab gives the resource it changed), held
+to [receipt − the vendor's documented retry window, receipt] at receipt
+(`notify.Sequenced`): a retry keeps its instant, one ahead of the receipt is
+the receipt, and a payload with none is the receipt. A domain's change wakes
+under its log's broker instant (`changefeed.Record.StoredAt`), the instant
+its rows order by, which the change feed reads off the record it relays and
+every redelivery reads alike. The band applies only to events minted on
+several nodes with no sequencer: a2a, the scheduler, and a vendor whose
+payload names no instant (Datadog's template).
+
 **A producer that publishes one value more than once seals its instant from
 the same mint as it builds it**: a held park notice, a coalesced record, the
 two copies of an executor's launch and completion announcements. The instant
@@ -378,7 +406,8 @@ for a measure. `events.Event.Timestamp` takes this type, its JSON unchanged
 ([#1406](https://github.com/crewlet/crewlet/issues/1406)); until then its
 readers take it as a plain time.
 
-Rejected, **the broker's stamp** (JetStream's message time):
+Rejected, **the broker's stamp** (JetStream's message time) as the mint,
+though a domain log's stamp a change feed relays is a wake's instant (above):
 
 - the event store's row is written by the publishing node's publish
   listener (`observe.Writer`), which runs before any acknowledgement and
