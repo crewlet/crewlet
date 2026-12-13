@@ -598,7 +598,8 @@ func TestTheFollowKeysCarryAReasonTheRuleCanRead(t *testing.T) {
 // as Slack ordered them whichever node received each. A ts that is not one is
 // no instant, and the wake falls back to its receipt.
 //
-// Mutation: read event_ts first, or drop the window, and a case goes red.
+// Mutation: read event_ts first, drop the window, or read a ts of any other
+// shape, and a case goes red.
 func TestASlackWakeIsSequencedOnSlacksClock(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -612,6 +613,7 @@ func TestASlackWakeIsSequencedOnSlacksClock(t *testing.T) {
 		{"event_ts without a ts", map[string]any{"event_ts": "1700000009.000200"}, true,
 			time.Unix(1700000009, 200_000).UTC()},
 		{"a ts that is not one", map[string]any{"ts": "yesterday"}, false, time.Time{}},
+		{"a ts short of its microseconds", map[string]any{"ts": "1700000001.5"}, false, time.Time{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
