@@ -371,7 +371,7 @@ func TestASeatsRecoveryAndTheClaimsOfItsRunsExcludeEachOther(t *testing.T) {
 			rig.runner.Finish(Result{Success: true, Text: "checked the monitors"})
 			rig.resumer.failWith(&TurnRefused{Cause: errors.New("llm chain exhausted: usage limit"),
 				Refusal: Refusal{Condition: conditionLimit, Reason: "provider limit: default",
-					Until: time.Now().Add(time.Hour)}})
+					Until: deadlineAt(time.Now().Add(time.Hour))}})
 			rig.resumer.failsInTurn = true
 			payload, ev := rig.completion("t1")
 			var refused *TurnRefused

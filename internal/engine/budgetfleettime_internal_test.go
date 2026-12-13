@@ -124,3 +124,23 @@ func TestAFullWindowRefusesUntilItsEndPassesAtTheEarliest(t *testing.T) {
 			"earliest edge: %+v", got)
 	}
 }
+
+// A MODEL'S LIMIT IS HELD ON THE FLEET'S TIME FROM ITS RECEIPT: the node a
+// resume meets it on, 10 s ahead and measured within a second, converts the
+// vendor's retry instant by what is left of it on its own clock, minted at the
+// fleet's latest edge, so the hold every node then waits on is never early
+// against that reading and stands 9 s short of the instant its own clock
+// named. None stays none: only the park's release lifts it.
+// Mutation: carry the instant as this node's own clock read it.
+func TestAModelsLimitIsHeldOnTheFleetsTimeFromItsReceipt(t *testing.T) {
+	t.Parallel()
+	e := measuredEngine(coordmem.NewFleet(), nil, rawEve, 10*time.Second)
+	retry := rawEve.Add(time.Minute)
+	if got, want := e.atReceipt(retry), deadlineAt(retry.Add(-9*time.Second)); !got.Equal(want) {
+		t.Fatalf("a limit lifting at %v on this node's clock is held until %v; want %v, a minute on "+
+			"from the fleet's latest", retry, got.Shown(), want.Shown())
+	}
+	if got := e.atReceipt(time.Time{}); !got.IsZero() {
+		t.Fatalf("a limit naming no instant is held until %v; want none", got.Shown())
+	}
+}

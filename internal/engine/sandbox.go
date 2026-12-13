@@ -1492,7 +1492,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		// into the same limit until its delivery budget ran out, and an
 		// answer spent its attempts on a wait. (A spent window was held
 		// above, before the abandon.)
-		if refusal, refused := resumeRefusal(err); refused {
+		if refusal, refused := e.resumeRefusal(err); refused {
 			// AND THE SEAT IS PARKED ON IT, as a dispatch that met it
 			// parks it: its one steady condition and its chain's probe,
 			// whose release re-fires this resume (providerpark.go).
@@ -2834,7 +2834,7 @@ func (e *Engine) buildSandboxRuntime(manager *sandbox.Manager) (*sandboxRuntime,
 		return nil, fmt.Errorf("providers.sandbox needs a coordination store: a detached " +
 			"run's state is a fleet record, and without one a seat handoff orphans every box")
 	}
-	return e.sandboxRuntimeOn(sandbox.NewCoordStore(e.backends.Fleet), manager)
+	return e.sandboxRuntimeOn(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), manager)
 }
 
 // sandboxRuntimeOn is the machinery [Engine.buildSandboxRuntime] builds, over
@@ -3437,7 +3437,7 @@ func (e *Engine) admitResume(ctx context.Context, handle, conversation string, r
 		// does not find owned, for the same edges.
 		return nil, nil, &sandbox.TurnRefused{Cause: err, Refusal: sandbox.Refusal{
 			Condition: waitOwnership, Reason: err.Error(),
-			Until: e.now().Add(e.node.Host().HeartbeatInterval())}}
+			Until: e.nextRenew()}}
 	default:
 		return nil, nil, err
 	}
@@ -3645,10 +3645,10 @@ func (e *Engine) judgeResumeFailure(ctx context.Context, company *Company, in re
 
 // resumeWaits reports whether err, a resumed segment's failure, is a WAIT
 // rather than a failure: a budget that holds it ([Engine.heldByBudget]) or a
-// limit every model of its chain reported ([resumeRefusal]) — what a resume is
+// limit every model of its chain reported ([Engine.resumeRefusal]) — what a resume is
 // reverted to wait on, and what a person's stop decides instead.
 func (e *Engine) resumeWaits(ctx context.Context, company *Company, handle string, err error) bool {
-	if _, refused := resumeRefusal(err); refused {
+	if _, refused := e.resumeRefusal(err); refused {
 		return true
 	}
 	return e.heldByBudget(ctx, company, handle, err) != nil
@@ -3665,10 +3665,10 @@ func (e *Engine) resumeWaits(ctx context.Context, company *Company, handle strin
 // a full window, and on one too short for the launch every relaunch makes, and
 // whether or not the segment had acted. A spent window reaching this far is
 // one that has turned over since, which an ordinary retry now runs.
-func resumeRefusal(err error) (sandbox.Refusal, bool) {
+func (e *Engine) resumeRefusal(err error) (sandbox.Refusal, bool) {
 	if limit, limited := llmchain.Limited(err); limited {
 		return sandbox.Refusal{Condition: waitProvider, Reason: limitReason(limit.Keys, limit.RetryAt),
-			Until: limit.RetryAt}, true
+			Until: e.atReceipt(limit.RetryAt)}, true
 	}
 	return sandbox.Refusal{}, false
 }
@@ -3690,7 +3690,7 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 	switch {
 	case !c.Owned:
 		return sandbox.Refusal{Condition: waitOwnership, Reason: "seat is not owned here",
-			Until: e.now().Add(e.node.Host().HeartbeatInterval())}, true
+			Until: e.nextRenew()}, true
 	case c.PauseUnknown:
 		return sandbox.Refusal{Condition: waitPause,
 			Reason: "this node has not yet read whether the seat is paused"}, true
@@ -3709,6 +3709,13 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 		return sandbox.Refusal{Condition: waitPosture, Reason: "config posture refuses new work"}, true
 	}
 	return sandbox.Refusal{}, false
+}
+
+// nextRenew is one heartbeat from now on the fleet's time, held to
+// fleettime.WindowClockErr: when a resume refused on a seat not owned here is
+// asked again, a late renew having had its chance.
+func (e *Engine) nextRenew() fleettime.Deadline {
+	return e.FleetTime().WithinAtMost(fleettime.WindowClockErr).DeadlineIn(e.node.Host().HeartbeatInterval())
 }
 
 // readmitResumes passes on that a condition a resume may be waiting on can have

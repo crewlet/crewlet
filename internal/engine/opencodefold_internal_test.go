@@ -26,7 +26,7 @@ import (
 func TestASecondAdmissionIsCountedWhenServedAndThePollBudgetSpansJobs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRunOn(t, store, runs, "run-1", executor.OpenCodeName)
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder", ByKind: iam.ActorHuman})
@@ -110,7 +110,7 @@ func TestASecondAdmissionIsCountedWhenServedAndThePollBudgetSpansJobs(t *testing
 func TestAFoldIsSaidOnceANoteByItsIDAndNeverWithItsWords(t *testing.T) {
 	logs := captureEngineLogs(t)
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRunOn(t, store, runs, "run-1", executor.OpenCodeName)
 	const words = "deploy to the staging cluster first"

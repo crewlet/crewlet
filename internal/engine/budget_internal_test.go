@@ -35,6 +35,16 @@ func fleetOn(now func() time.Time) func() fleettime.Clock {
 	return func() fleettime.Clock { return fleettime.New(now, nil) }
 }
 
+// deadlineAt is a deadline at at, minted on an unmeasured clock.
+func deadlineAt(at time.Time) fleettime.Deadline { return fixedAt(at).DeadlineIn(0) }
+
+// convertedFrom reports whether d is t converted at receipt on an unmeasured
+// clock ([Engine.atReceipt]): never earlier, later only by the reads between.
+func convertedFrom(d fleettime.Deadline, t time.Time) bool {
+	late := d.Shown().Sub(t) //fixedwait:stated a receipt's deadline against the instant it converted
+	return late >= 0 && late < time.Second
+}
+
 // windowsAt is the windows the fleet's time at cuts (coord.WindowsAt).
 func windowsAt(at time.Time, loc *time.Location) coord.Windows {
 	return coord.WindowsAt(fixedAt(at), loc)

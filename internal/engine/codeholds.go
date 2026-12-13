@@ -221,7 +221,7 @@ func (e *Engine) holdsReader() holdsReader {
 		return r
 	}
 	if e.backends.Fleet != nil {
-		r.runs = sandbox.NewCoordStore(e.backends.Fleet)
+		r.runs = sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	}
 	if e.backends.Coord != nil {
 		r.leases = e.backends.Coord

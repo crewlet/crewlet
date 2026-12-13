@@ -268,7 +268,7 @@ func launchRigRestoring(t *testing.T, c *Company, bridge *mcpbridge.Bridge,
 		t.Fatalf("NewManager: %v", err)
 	}
 	q := memory.New()
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	// Mounted, as serveAPI mounts it on a node with a listener: a bridge no
 	// listener took opens no session.
 	_ = bridge.Handler()

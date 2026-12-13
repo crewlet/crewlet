@@ -18,7 +18,7 @@ func TestAParkIsCountedFromItsParkOrItsTakeOver(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	claim := time.Date(2026, 9, 23, 11, 0, 0, 0, time.UTC)
-	store := sandbox.NewCoordStore(memory.NewFleet()).WithClock(func() time.Time { return claim })
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet).WithClock(func() time.Time { return claim })
 	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe"},
 		sandbox.Fence{Owner: "node-a:1", Epoch: 3}); err != nil {
 		t.Fatal(err)

@@ -113,7 +113,8 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 	// last write dates a pause nothing stamped ([PendingRun.HeldSince]), so
 	// a store left on the wall clock would date it years after the instant
 	// a test advances to and no age assertion below would mean anything.
-	rig.pending = NewCoordStore(memory.NewFleet()).WithClock(func() time.Time { return rig.now })
+	rigNow := func() time.Time { return rig.now }
+	rig.pending = NewCoordStore(memory.NewFleet(), fleetOf(rigNow)).WithClock(rigNow)
 	manager, err := NewManager(ManagerOptions{
 		Providers: map[Placement]Provider{cell: rig.provider},
 		Runners:   map[string]Runner{"claude-code": rig.runner},

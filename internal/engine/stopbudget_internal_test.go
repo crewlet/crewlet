@@ -277,7 +277,7 @@ func TestASandboxsTakerLeaseIsGivenBackOnTheStopsAllowance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(coordmemory.NewFleet()), manager)
+	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}

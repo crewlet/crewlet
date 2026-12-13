@@ -460,7 +460,7 @@ func TestARetriedResumeWaitsForALimitItsModelsKnow(t *testing.T) {
 			if !refused {
 				return
 			}
-			if refusal.Condition != waitProvider || !refusal.Until.Equal(retry) ||
+			if refusal.Condition != waitProvider || !convertedFrom(refusal.Until, retry) ||
 				!strings.Contains(refusal.Reason, "default") {
 				t.Errorf("refusal %+v, want one on %q lifting at the entry's retry %v",
 					refusal, waitProvider, retry)

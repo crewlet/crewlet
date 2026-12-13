@@ -95,7 +95,7 @@ func TestAResumeAtItsModelsLimitIsAWaitNotAFailure(t *testing.T) {
 		release()
 	}
 	var refused *sandbox.TurnRefused
-	if !errors.As(err, &refused) || refused.Condition != waitProvider || !refused.Until.Equal(retry) {
+	if !errors.As(err, &refused) || refused.Condition != waitProvider || !convertedFrom(refused.Until, retry) {
 		t.Fatalf("admitResume of an answer on a limited seat = %v, want a refusal waiting on "+
 			"%q until %v", err, waitProvider, retry)
 	}
@@ -116,25 +116,25 @@ func TestAResumeAtItsModelsLimitIsAWaitNotAFailure(t *testing.T) {
 
 	limitedChain := &chain.Error{Attempted: []string{"default"},
 		Failures: []error{spent.SittingOut()}, Err: spent.SittingOut()}
-	if refusal, ok := resumeRefusal(limitedChain); !ok ||
-		refusal.Condition != waitProvider || !refusal.Until.Equal(retry) {
+	if refusal, ok := e.resumeRefusal(limitedChain); !ok ||
+		refusal.Condition != waitProvider || !convertedFrom(refusal.Until, retry) {
 		t.Errorf("a resume that met the limit = %+v (%v), want it waiting on %q until %v",
 			refusal, ok, waitProvider, retry)
 	}
 	// A SPENT WINDOW IS NEVER THIS REFUSAL'S: the segment is held on its
 	// window before the resume is judged ([Engine.heldByBudget]), and one
 	// that reaches here has turned over since.
-	if _, ok := resumeRefusal(toolloop.ErrBudgetExhausted); ok {
+	if _, ok := e.resumeRefusal(toolloop.ErrBudgetExhausted); ok {
 		t.Error("a spent window was read as the provider's wait")
 	}
-	if _, ok := resumeRefusal(errors.New("server error")); ok {
+	if _, ok := e.resumeRefusal(errors.New("server error")); ok {
 		t.Error("a failure that is not a wait was read as one")
 	}
 
 	// AND ONCE COLLECTED, the completion's resume is refused on the limit its
 	// review's chain knows, and its seat parked on it.
 	refusal, ok := e.collectedRefusal(t.Context(), e.Company(), "swe")
-	if !ok || refusal.Condition != waitProvider || !refusal.Until.Equal(retry) {
+	if !ok || refusal.Condition != waitProvider || !convertedFrom(refusal.Until, retry) {
 		t.Fatalf("collectedRefusal = %+v (%v), want a refusal waiting on %q until %v",
 			refusal, ok, waitProvider, retry)
 	}
@@ -637,7 +637,7 @@ func TestAStopReachesACompletionWaitingForALimit(t *testing.T) {
 	swe := seatIn(t, lr.e, "swe")
 	lr.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe,
 		Pause: &coord.SeatPause{Seat: swe, By: "ana", StopRunning: true}})
-	store := sandbox.NewCoordStore(lr.e.backends.Fleet)
+	store := sandbox.NewCoordStore(lr.e.backends.Fleet, lr.e.FleetTime)
 	eventually(t, "the stopped seat's waiting run to end", func() bool {
 		_, found, err := store.Get(t.Context(), "t1")
 		return err == nil && !found
@@ -715,7 +715,7 @@ func TestAStopDecidesTheLimitAResumesCallMeets(t *testing.T) {
 	e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe,
 		Pause: &coord.SeatPause{Seat: swe, By: "ana", StopRunning: true}})
 	close(model.release)
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	eventually(t, "the stopped seat's run to end", func() bool {
 		_, found, err := store.Get(t.Context(), "t1")
 		return err == nil && !found

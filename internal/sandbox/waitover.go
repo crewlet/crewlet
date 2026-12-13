@@ -129,9 +129,9 @@ func claimedWaitOver(run PendingRun) bool {
 func (s *CoordStore) ClaimWaitOver(ctx context.Context, turnID, launch string, fence Fence,
 ) (PendingRun, bool, error) {
 	var before string
-	now := s.clock()
+	fleet := s.fleet().Pinned()
 	run, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		if run.LaunchID != launch || !waitsForEngine(*run) || superseded(*run, fence) || run.Held(now) {
+		if run.LaunchID != launch || !waitsForEngine(*run) || superseded(*run, fence) || run.Held(fleet) {
 			return false
 		}
 		before = run.Status

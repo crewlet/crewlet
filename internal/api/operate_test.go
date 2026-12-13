@@ -186,7 +186,7 @@ func newOperateWorld(t *testing.T, opts api.Options) operateWorld {
 		opts.Operate.Totals = w.limits
 	}
 	if opts.Operate.Runs == nil {
-		opts.Operate.Runs = sandbox.NewCoordStore(w.limits)
+		opts.Operate.Runs = sandbox.NewCoordStore(w.limits, unmeasuredFleet)
 	}
 	if opts.Backup == nil {
 		opts.Backup = w.backup

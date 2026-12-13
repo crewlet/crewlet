@@ -15,7 +15,8 @@ import (
 // it held back.
 func testAHeldReleaseHoldsTheResumeUntilItsConditionLifts(t *testing.T, s sandbox.PendingStore) {
 	mustLaunched(t, s, run("t1"))
-	until := time.Date(2026, time.September, 24, 0, 0, 0, 0, time.UTC)
+	at := time.Date(2026, time.September, 24, 0, 0, 0, 0, time.UTC)
+	until := fleetAt(at).DeadlineIn(0)
 	held := releaseOf(mustClaim(t, s, "t1"))
 	held.Hold = &sandbox.Refusal{Condition: "budget", Until: until}
 	if released, err := s.ReleaseClaim(t.Context(), "t1", held); err != nil || !released {
@@ -24,9 +25,9 @@ func testAHeldReleaseHoldsTheResumeUntilItsConditionLifts(t *testing.T, s sandbo
 	got := mustGet(t, s, "t1")
 	if got.Status != sandbox.StatusRunning || got.HeldFor != "budget" || !got.HeldUntil.Equal(until) {
 		t.Fatalf("row = %s held for %q until %v, want running and held for budget until %v",
-			got.Status, got.HeldFor, got.HeldUntil, until)
+			got.Status, got.HeldFor, got.HeldUntil.Shown(), at)
 	}
-	if !got.Held(until.Add(-time.Second)) || got.Held(until) {
+	if !got.Held(fleetAt(at.Add(-time.Second))) || got.Held(fleetAt(at)) {
 		t.Error("the row is not held exactly until its refusal lifts")
 	}
 	if lifted, err := s.LiftHold(t.Context(), "t1", "pause", got.Holds); err != nil || lifted {
@@ -41,7 +42,7 @@ func testAHeldReleaseHoldsTheResumeUntilItsConditionLifts(t *testing.T, s sandbo
 	// PAST ITS INSTANT, so the next claim takes the run: a hold that still
 	// stands refuses every claim (testAHeldRunIsClaimedByNoAnnouncementUntilItsHoldLifts).
 	again := releaseOf(mustClaim(t, s, "t1"))
-	again.Hold = &sandbox.Refusal{Condition: "budget", Until: time.Now().UTC().Add(-time.Minute)}
+	again.Hold = &sandbox.Refusal{Condition: "budget", Until: holdIn(-time.Minute)}
 	if released, err := s.ReleaseClaim(t.Context(), "t1", again); err != nil || !released {
 		t.Fatalf("held release: released=%v err=%v", released, err)
 	}
@@ -55,7 +56,7 @@ func testAHeldReleaseHoldsTheResumeUntilItsConditionLifts(t *testing.T, s sandbo
 // newer hold was written (a claim and its resume, held again, between them)
 // leaves that hold standing, since nothing has signalled its condition since.
 func testALiftClearsOnlyTheHoldItRead(t *testing.T, s sandbox.PendingStore) {
-	until := time.Now().UTC().Add(time.Hour)
+	until := holdIn(time.Hour)
 	mustLaunched(t, s, run("t1"))
 	hold := func() sandbox.PendingRun {
 		t.Helper()
@@ -96,7 +97,7 @@ func testALiftClearsOnlyTheHoldItRead(t *testing.T, s sandbox.PendingStore) {
 func testAHeldRunIsClaimedByNoAnnouncementUntilItsHoldLifts(t *testing.T, s sandbox.PendingStore) {
 	mustLaunched(t, s, run("t1"))
 	held := releaseOf(mustClaim(t, s, "t1"))
-	held.Hold = &sandbox.Refusal{Condition: "budget", Until: time.Now().UTC().Add(time.Hour)}
+	held.Hold = &sandbox.Refusal{Condition: "budget", Until: holdIn(time.Hour)}
 	if released, err := s.ReleaseClaim(t.Context(), "t1", held); err != nil || !released {
 		t.Fatalf("held release: released=%v err=%v", released, err)
 	}
@@ -116,7 +117,7 @@ func testAHeldRunIsClaimedByNoAnnouncementUntilItsHoldLifts(t *testing.T, s sand
 
 	// AND ONCE ITS INSTANT HAS PASSED, though nothing lifted it.
 	expired := releaseOf(mustClaim(t, s, "t1"))
-	expired.Hold = &sandbox.Refusal{Condition: "budget", Until: time.Now().UTC().Add(-time.Minute)}
+	expired.Hold = &sandbox.Refusal{Condition: "budget", Until: holdIn(-time.Minute)}
 	if released, err := s.ReleaseClaim(t.Context(), "t1", expired); err != nil || !released {
 		t.Fatalf("held release: released=%v err=%v", released, err)
 	}
@@ -132,7 +133,7 @@ func testAHeldRunIsClaimedByNoAnnouncementUntilItsHoldLifts(t *testing.T, s sand
 // past what an owed refusal records is refused, the claim left as it was.
 func testAHeldReleaseOwesItsCompletionOnTheJobsRecord(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
-	until := time.Now().UTC().Add(time.Hour)
+	until := holdIn(time.Hour)
 	mustLaunched(t, s, run("t1"))
 	held := releaseOf(mustClaim(t, s, "t1"))
 	held.Hold = &sandbox.Refusal{Condition: "budget", Until: until}

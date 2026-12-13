@@ -408,7 +408,8 @@ whose clock runs ahead runs no check early and expires no finding early; its
 alarm classes read the week of the alarms' history on the fleet's time too. A token budget's
 [calendar windows](../concepts/coordination.md#token-budgets-are-windows) are cut at the latest edge and a
 hold on one waits for its end at the earliest, so every node has rolled to the next window before a
-parked seat runs again, each at most 20 seconds off. The reasoning is
+parked seat runs again, each at most 20 seconds off; a resume held on one, or on a model's limit, is
+[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first

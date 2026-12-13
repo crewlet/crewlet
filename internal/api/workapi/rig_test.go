@@ -580,7 +580,7 @@ func (r *rig) operator(c authz.Chart, halves func() (workapi.Halves, bool)) *ope
 		Authorize: builtin.Decide(c, fleettime.New(nil, nil)),
 		Audit:     r.audit,
 		Runs: builtin.RunDeps{Desk: sandbox.AnswerDesk{
-			Pending: sandbox.NewCoordStore(fleet), Queue: queue}},
+			Pending: sandbox.NewCoordStore(fleet, unmeasuredFleet), Queue: queue}},
 		Pauses: builtin.SeatPauseDeps{Pauses: fleet, Announce: queue,
 			Org: func() *org.Organization { return nil }},
 		Steer: builtin.SteerDeps{Asker: queue, Wire: wire, Runs: noRunRecords{}},
@@ -723,3 +723,7 @@ func (r *rig) do(who caller, method, target string, body any,
 	_ = json.Unmarshal(rec.Body.Bytes(), &out.body)
 	return out
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }
