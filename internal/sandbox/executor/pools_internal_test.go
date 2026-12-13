@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -52,6 +53,32 @@ func TestANodeKeepsThePoolsItRunsWithTheLimitsRoom(t *testing.T) {
 	more.LiveAdvances++
 	if got, want := LiveAdvancePoolBytes(), more.MemoryPools(16<<30)-boxes.MemoryPools(16<<30); got != want {
 		t.Errorf("one more set of stage buffers is said to add %d bytes to the pools, and adds %d", got, want)
+	}
+}
+
+// A SEAL AND A RESTORE ARE EACH COUNTED AT THEIR PART BUFFERS AND THEIR CODEC:
+// the sandbox states the codec alone (it links no object store backend) and
+// this package adds the transfer's buffers, so a node that seals keeps what
+// one seal and each restore at once hold whole, with the limit's room.
+//
+// Mutations, each red: count a seal or a restore at its codec alone, or at its
+// buffers alone; count the restores once whatever their number.
+func TestASealAndARestoreAreCountedAtTheirBuffersAndTheirCodec(t *testing.T) {
+	t.Parallel()
+	seal := int64(s3obj.TransferBufferBytes + sandbox.SealCodecBytes)
+	restore := int64(s3obj.TransferBufferBytes + sandbox.RestoreCodecBytes)
+	boxes := NodeWork{Boxes: true, Turns: 32, PeerReads: 64, LiveAdvances: 4}
+	sealing := boxes
+	sealing.Archives, sealing.Restores = true, 3
+	live := sandbox.SealsAtOnce*seal + 3*restore
+	if got, want := sealing.MemoryPools(16<<30)-boxes.MemoryPools(16<<30), live+live/2; got != want {
+		t.Errorf("a node sealing with 3 restores at once keeps %d bytes more for them, want %d", got, want)
+	}
+	if got, want := SealPoolBytes(), sandbox.SealsAtOnce*seal*3/2; got != want {
+		t.Errorf("the seals are said to add %d bytes to the pools, want %d", got, want)
+	}
+	if got, want := RestorePoolBytes(), restore*3/2; got != want {
+		t.Errorf("a restore is said to add %d bytes to the pools, want %d", got, want)
 	}
 }
 
