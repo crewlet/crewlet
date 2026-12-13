@@ -943,8 +943,9 @@ type EventQueue interface {
 	// An event marked [Prioritize] on a laned topic goes to its priority lane
 	// ([SubjectFor]), taken ahead of the topic's other mail; elsewhere the mark
 	// changes nothing. An event whose Node is empty is stamped with this
-	// client's ([WithNode]) before any listener or consumer sees it; one naming
-	// a node keeps it. The caller's event is never written to ([Options.Stamp]).
+	// client's ([WithNode]), and one whose Timestamp is zero with its mint's
+	// instant ([WithMint]), before any listener or consumer sees it; one naming
+	// either keeps it. The caller's event is never written to ([Options.Stamp]).
 	// A nil event is REFUSED, reaching no listener or consumer (its encoding has
 	// no id or type), and one past [EventFits] is refused with [ErrTooLarge].
 	// An event-topic repeat of an id published within [EventRepeatWindow] is

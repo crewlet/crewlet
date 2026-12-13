@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -222,6 +223,52 @@ func (s *suite) runWire(t *testing.T) {
 		}
 	})
 
+	t.Run("publish_mints_a_zero_timestamp_from_the_contracts_mint", func(t *testing.T) {
+		t.Parallel()
+		// THE INSTANT IS THE QUEUE'S TO MINT, on every copy alike, as the
+		// origin is: the store row (a publish listener), the mailbox and the
+		// broadcast key, page and order on it, so all three carry the client's
+		// mint and the SAME value. A fixed mint far from this machine's clock
+		// tells a backend that read its own from one that minted the client's.
+		minted := time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)
+		q := s.start(ctx, t, queue.WithMint(fleettime.New(func() time.Time { return minted }, nil).Started))
+		got := stampedCopies(ctx, t, q, "minted", func() *events.Event {
+			ev := newEvent("minted")
+			ev.Timestamp = time.Time{}
+			return ev
+		})
+		for name, at := range got.seen {
+			if !at.Equal(minted) {
+				t.Errorf("the %s saw the event at %v, want the mint's %v", name, at, minted)
+			}
+		}
+		// Publish READS its argument: a mint written into the caller's
+		// struct races one event published to two topics at once.
+		if !got.sent.Timestamp.IsZero() {
+			t.Errorf("Publish wrote %v into the caller's own event", got.sent.Timestamp)
+		}
+	})
+
+	t.Run("a_set_timestamp_is_kept", func(t *testing.T) {
+		t.Parallel()
+		// A SET INSTANT IS THE EVENT'S: a relay carries its first publisher's,
+		// and a producer that sealed one to retry needs every attempt to be
+		// the one row the store keys on its instant and id.
+		set := time.Date(2025, 6, 7, 8, 9, 10, 11000, time.UTC)
+		minted := set.Add(time.Hour)
+		q := s.start(ctx, t, queue.WithMint(fleettime.New(func() time.Time { return minted }, nil).Started))
+		got := stampedCopies(ctx, t, q, "sealed", func() *events.Event {
+			ev := newEvent("sealed")
+			ev.Timestamp = set
+			return ev
+		})
+		for name, at := range got.seen {
+			if !at.Equal(set) {
+				t.Errorf("the %s saw the event at %v, want its own %v", name, at, set)
+			}
+		}
+	})
+
 	t.Run("publish_stamps_the_publishing_node", func(t *testing.T) {
 		t.Parallel()
 		// THE ORIGIN IS THE QUEUE'S TO NAME, on every copy of the event
@@ -388,4 +435,54 @@ func (s *suite) runWire(t *testing.T) {
 			t.Fatal("no delivery")
 		}
 	})
+}
+
+// stamped is what [stampedCopies] saw: the instant each copy of one event
+// carried, by where it was seen, and the caller's own event after Publish.
+type stamped struct {
+	seen map[string]time.Time
+	sent *events.Event
+}
+
+// stampedCopies publishes one event built by build, labelled label, through q
+// and answers the instant its publish listener, a durable consumer and the
+// broadcast each saw it at.
+func stampedCopies(ctx context.Context, t *testing.T, q queue.EventQueue, label string,
+	build func() *events.Event,
+) stamped {
+	t.Helper()
+	topic := "crewlet.events." + label
+	listened := make(chan time.Time, 1)
+	q.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) {
+		if labelOf(ev) == label {
+			listened <- ev.Timestamp
+		}
+	})
+	delivered := make(chan time.Time, 1)
+	subscribe(ctx, t, q, topic, "grp", func(_ context.Context, ev *events.Event) queue.Result {
+		delivered <- ev.Timestamp
+		return queue.Ack()
+	})
+	broadcast := make(chan time.Time, 1)
+	if _, err := q.SubscribeStream(ctx, "crewlet.events.>",
+		func(_ context.Context, _ string, ev *events.Event) {
+			if labelOf(ev) == label {
+				broadcast <- ev.Timestamp
+			}
+		}); err != nil {
+		t.Fatalf("SubscribeStream: %v", err)
+	}
+	out := stamped{seen: map[string]time.Time{}, sent: build()}
+	publish(ctx, t, q, topic, out.sent)
+	for name, seen := range map[string]chan time.Time{
+		"publish listener": listened, "durable consumer": delivered, "broadcast": broadcast,
+	} {
+		select {
+		case at := <-seen:
+			out.seen[name] = at
+		case <-time.After(stallFor): //fixedwait:liveness
+			t.Errorf("the %s never saw the event", name)
+		}
+	}
+	return out
 }
