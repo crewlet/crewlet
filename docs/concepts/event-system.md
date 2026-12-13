@@ -758,7 +758,16 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # tabs_closed, tabs_more and hubs; and where the
                            # node holding the seat ended it as the person
                            # handed it back, their result (done or couldnt)
-                           # and note, which is on no other record.
+                           # and note, which is on no other record; and how
+                           # fast the person's input showed (latency, null
+                           # where the node took no sample): key_to_paint,
+                           # their screen's, from a batch's first event to
+                           # its paint of the frame showing it, and box, the
+                           # box's claim, from its relay handing the batch
+                           # over to that frame, two clocks never compared,
+                           # each {samples, p50_ms, p95_ms} by nearest rank
+                           # over its newest 1,024 samples, one a batch, or
+                           # null.
                            # Published by the node holding the seat once the
                            # report came or one poll's hold after the end, at
                            # once where the run ended under it, under an id
