@@ -167,14 +167,17 @@
 // each is a report, and a later version refused. The per-job hub that takes
 // them on the seat's holder, internal/browser/screen, decides nothing from what
 // the box says, and every answer it gives while it serves names it
-// ([HubHeader]): the relay posts what it holds again only to a hub that has
-// not answered it, so a hub of another build that would take what this one
-// refused is still offered it. A frame's metadata may name the newest batch of
-// a person's input it is the first to show ([BatchTag]), timed by the box's
-// clock, which the engine never compares with its own. Its bounds
-// ([MaxFrameBytes] and its fellows) decide both sides: the box's config.json is
-// rendered from them. A ready browser below [MinChromiumMajor] has no live
-// view: the suite proves the box's screen on the two pins, and no further down.
+// ([HubHeader]): the relay posts what it holds again only to a hub that has not
+// answered it, so a hub of another build that would take what this one refused
+// is still offered it. A watched box's frames are paced to the rate its hub
+// asks, [WatchFPS] a second; the first frame it takes after applying batches of
+// a person's input that draw goes without waiting its pace and carries the
+// newest one's tag ([BatchTag]), timed by the box's clock, which the engine
+// never compares with its own; a batch that opens a page dialog, or waits for
+// its frame as one opens, is tagged by none. Its bounds ([MaxFrameBytes] and
+// its fellows) decide both sides: the box's config.json is rendered from them.
+// A ready browser below [MinChromiumMajor] has no live view: the suite proves
+// the box's screen on the two pins, and no further down.
 //
 // The state names too what the box's pages ask a person: each dialog open on a
 // tab it lists ([Dialog]), at most [MaxDialogs], its message within

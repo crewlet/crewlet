@@ -34,19 +34,20 @@ const (
 	MaxFrameWidth  = 1280
 	MaxFrameHeight = 800
 	FrameQuality   = 70
-	// WatchFPS is the most frames a second a watched box sends: enough to
-	// follow what a model does to a page, at the cost of one capture a slot
-	// while it changes, two where the first passes MaxFrameBytes and is
-	// taken again smaller, and none while it is still. A slot opens
-	// 1000/WatchFPS ms after the last frame sent, and its capture's own time
-	// comes on top.
+	// WatchFPS is how many slots a second a watched box's frames are paced
+	// to unless it is asked ControlFPS: enough to follow what a model does
+	// to a page, at the cost of one capture a slot while it changes, two
+	// where the first passes MaxFrameBytes and is taken again smaller, and
+	// none while it is still. A slot opens 1000/WatchFPS ms after the last
+	// frame sent, and its capture's own time comes on top.
 	WatchFPS = 2
-	// ControlFPS is the frame rate meant for a person holding a box's browser
-	// while its box plays their input, which the box's relay names in its
-	// check-in among the rates it takes a watch at (ParseCheckin): what a
-	// person driving a page needs to see their own input follow it, five times
-	// the watch rate, and half a job's frame bucket, so a frame retried still
-	// fits beside the next.
+	// ControlFPS is how many slots a second a watched box's frames are paced
+	// to where its hub asks it, for a person holding its browser while its box
+	// plays their input (internal/browser/screen): what a person driving a
+	// page needs to see their own input follow it, five times the watch rate.
+	// The first frame showing a batch of theirs that draws takes no slot
+	// (internal/browser/boxhelper/live), so a box sends more while such
+	// batches come faster than its slots.
 	ControlFPS = 10
 	// MaxFrameMetaBytes bounds FrameHeader: its fourteen fields, a batch's
 	// tag among them, take under 400 bytes.
