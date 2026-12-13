@@ -2311,30 +2311,16 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// `flow_live: false`.
 	e.UsePostures(app.Postures())
 
-	// The other half of observability: the engine persists what this node
-	// publishes (engine.Backends); this puts the whole company's events on
-	// this dashboard, by broadcast subscription since a browser here must see
-	// turns that ran anywhere (observe.Projector). Started before the
-	// handover so no socket opens onto an unfed projection.
-	projector := observe.NewProjector(e.Backends().Queue, app.Stream())
-	if err = projector.Start(ctx); err != nil {
-		app.Stop(context.WithoutCancel(ctx))
-		closeAssistant(ctx, assistantSvc, log)
-		return nil, err
-	}
-
-	// And the history behind it, or every screen it feeds starts at this
-	// process's boot. After the subscription, so an event between read and
-	// subscribe cannot fall in the gap (the projection counts a double once);
-	// before the handover, so the first socket sees the seeded snapshot
-	// ([stream.Service.Seed]). Fleet history comes from every live data node's
+	// The history behind the projection, or every screen it feeds starts at
+	// this process's boot. Fleet history comes from every live data node's
 	// store (one node shows a restarted one only its share); paused seats and
 	// executors in their boxes from the durable record, since no event this
 	// process hears mentions them; then every interval. Side by side, each
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
-	// starved the others.
+	// starved the others. Read again whenever the feed below may have missed
+	// events.
 	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), app.Stream())
-	seeding := observe.StartSeeding(ctx,
+	seeding := observe.NewSeeding(
 		observe.HistorySeed(e.History(), func() *org.Organization {
 			_, composed := companyConfig(e)
 			return composed
@@ -2353,6 +2339,23 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 				"the durable run record is read",
 			Attempt: runs.Reconcile,
 		})
+
+	// The other half of observability: the engine persists what this node
+	// publishes (engine.Backends); this puts the whole company's events on
+	// this dashboard, by broadcast subscription since a browser here must see
+	// turns that ran anywhere (observe.Projector). Started before the
+	// handover so no socket opens onto an unfed projection, and before the
+	// seeds, so an event between read and subscribe cannot fall in the gap
+	// (the projection counts a double once); the seeds land before the
+	// handover, so the first socket sees the seeded snapshot
+	// ([stream.Service.Seed]).
+	projector := observe.NewProjector(e.Backends().Queue, app.Stream(), seeding.Again)
+	if err = projector.Start(ctx); err != nil {
+		app.Stop(context.WithoutCancel(ctx))
+		closeAssistant(ctx, assistantSvc, log)
+		return nil, err
+	}
+	seeding.Start(ctx)
 	seeding.Wait(ctx, projectionSeedBudget)
 	runs.Start(ctx)
 

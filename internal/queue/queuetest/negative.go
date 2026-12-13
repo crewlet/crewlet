@@ -72,6 +72,28 @@ func (s *suite) runNegativePaths(t *testing.T) {
 		}
 	})
 
+	t.Run("an_event_within_its_framing_of_the_ceiling_is_refused", func(t *testing.T) {
+		t.Parallel()
+		// THE TWIN REFUSES WHAT THE BROKER REFUSES: an event on the event
+		// topics travels with its id as its message id, so the ceiling is
+		// the transport's less that framing. One at the ceiling publishes,
+		// which proves the framing holds the header; one byte past is
+		// refused as too large on every backend.
+		//
+		// Mutation: hold the twin to the transport's ceiling alone, and the
+		// event a byte past is published there.
+		q := s.start(ctx, t)
+		limit := queue.MaxPayloadBytes - queue.EventFraming
+		if err := q.Publish(ctx, "crewlet.events.framing", eventOfSize(t, limit)); err != nil {
+			t.Fatalf("an event of %d bytes, at the ceiling less the framing, was refused: %v", limit, err)
+		}
+		err := q.Publish(ctx, "crewlet.events.framing", eventOfSize(t, limit+1))
+		if !errors.Is(err, queue.ErrTooLarge) {
+			t.Fatalf("an event of %d bytes, a byte past the ceiling less the framing, answered %v, "+
+				"want queue.ErrTooLarge", limit+1, err)
+		}
+	})
+
 	t.Run("a_nil_event_is_refused_and_reaches_nobody", func(t *testing.T) {
 		t.Parallel()
 		// THE CONTRACT REFUSES IT, and the backends did not agree. The twin
@@ -396,4 +418,27 @@ func (s *suite) assertUntouched(ctx context.Context, t *testing.T, q queue.Event
 		t.Errorf("%s changed whether (%s, %s) is attached: %v -> %v",
 			what, topic, group, before.attached, after.attached)
 	}
+}
+
+// eventOfSize is an event whose encoding is exactly size bytes, padded in an
+// extra field. It names its node, so no client's stamp changes its size.
+func eventOfSize(t *testing.T, size int) *events.Event {
+	t.Helper()
+	ev := newEvent("sized")
+	ev.Node = "queuetest"
+	ev.Extra = map[string]json.RawMessage{"blob": json.RawMessage(`""`)}
+	base, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("encode the sized event: %v", err)
+	}
+	pad := size - len(base)
+	if pad < 0 {
+		t.Fatalf("an event of %d bytes is smaller than its envelope's %d", size, len(base))
+	}
+	ev.Extra["blob"] = json.RawMessage(`"` + strings.Repeat("x", pad) + `"`)
+	wire, err := json.Marshal(ev)
+	if err != nil || len(wire) != size {
+		t.Fatalf("the sized event encodes to %d bytes (%v), want %d", len(wire), err, size)
+	}
+	return ev
 }

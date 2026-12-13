@@ -214,7 +214,8 @@ type Change struct {
 // exactly one node, which is the delivery shape that caused the divergence.
 type Stream interface {
 	queue.Publisher
-	SubscribeStream(ctx context.Context, topicPattern string, h queue.StreamHandler) (queue.Unsubscribe, error)
+	SubscribeStream(ctx context.Context, topicPattern string, h queue.StreamHandler,
+		opts ...queue.StreamOption) (queue.Unsubscribe, error)
 }
 
 // Options configure a [Syncer].

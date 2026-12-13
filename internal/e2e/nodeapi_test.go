@@ -369,7 +369,7 @@ func wireAPI(
 	// The other half of the observability pipeline: the engine persists what
 	// THIS node publishes, and this is what puts the whole company's events
 	// on this node's dashboard.
-	projector := observe.NewProjector(backends.Queue, app.Stream())
+	projector := observe.NewProjector(backends.Queue, app.Stream(), nil)
 	if err := projector.Start(ctx); err != nil {
 		return fail("projector", err)
 	}

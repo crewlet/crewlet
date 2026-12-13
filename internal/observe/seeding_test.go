@@ -37,7 +37,7 @@ func TestASeedThatMissesTheBootBudgetStillLands(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		live := livestate.New()
 		history := &heldHistory{release: make(chan struct{})}
-		seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(history, noOrg, live))
+		seeding := startSeeding(t.Context(), observe.HistorySeed(history, noOrg, live))
 		defer seeding.Stop()
 
 		pending := seeding.Wait(t.Context(), bootBudget)
@@ -78,7 +78,7 @@ func TestASeedIsReadAgainUntilItCompletes(t *testing.T) {
 			{"a node that did not answer", &flakyHistory{silent: 3}},
 		} {
 			live := livestate.New()
-			seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(c.history, noOrg, live))
+			seeding := startSeeding(t.Context(), observe.HistorySeed(c.history, noOrg, live))
 			if pending := seeding.Wait(t.Context(), time.Hour); len(pending) > 0 {
 				t.Errorf("%s: still pending after an hour: %v", c.name, pending)
 			}
@@ -102,7 +102,7 @@ func TestASeedThatNeverCompletesIsReadAtABoundedRate(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		history := &flakyHistory{silent: -1}
-		seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(history, noOrg, livestate.New()))
+		seeding := startSeeding(t.Context(), observe.HistorySeed(history, noOrg, livestate.New()))
 		if pending := seeding.Wait(t.Context(), time.Hour); len(pending) != 1 {
 			t.Fatalf("pending after an hour = %v, want the seed that cannot complete", pending)
 		}
@@ -137,7 +137,7 @@ func TestASlowSeedDoesNotHoldTheOthers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		history := &heldHistory{release: make(chan struct{})}
 		var paused atomic.Bool
-		seeding := observe.StartSeeding(t.Context(),
+		seeding := startSeeding(t.Context(),
 			observe.HistorySeed(history, noOrg, livestate.New()),
 			observe.BootSeed{Name: "the paused seats", NotSeeded: "seat_pauses_not_seeded",
 				Seeded: "seat_pauses_seeded", Attempt: func(ctx context.Context) error {
@@ -164,7 +164,7 @@ func TestStoppingTheSeedingEndsItsReads(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		history := &heldHistory{release: make(chan struct{})}
-		seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(history, noOrg, livestate.New()))
+		seeding := startSeeding(t.Context(), observe.HistorySeed(history, noOrg, livestate.New()))
 		synctest.Wait()
 		seeding.Stop()
 		if got := history.asked(); got != 1 {
@@ -252,4 +252,11 @@ func (h *flakyHistory) PhaseTokens(context.Context, store.PhaseTokenQuery) ([]to
 
 func (h *flakyHistory) Turns(context.Context, store.TurnQuery) (eventfan.TurnPage, eventfan.Coverage, error) {
 	return eventfan.TurnPage{}, answered("node-1", "node-2"), nil
+}
+
+// startSeeding is seeds, begun under ctx.
+func startSeeding(ctx context.Context, seeds ...observe.BootSeed) *observe.Seeding {
+	s := observe.NewSeeding(seeds...)
+	s.Start(ctx)
+	return s
 }

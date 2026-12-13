@@ -35,14 +35,19 @@ type Projector struct {
 	live  Ingester
 	queue queue.EventQueue
 	stop  queue.Unsubscribe
+	// reseed reads the projection's boot seeds again ([Seeding.Again]), for
+	// a feed that missed events the stream no longer holds. Nil reads nothing.
+	reseed func()
 }
 
 // NewProjector builds a projector, or nil for a node that serves no dashboard.
-func NewProjector(q queue.EventQueue, live Ingester) *Projector {
+// reseed is what the feed calls when it missed events the stream no longer
+// holds: the boot seeds, read again ([Seeding.Again]).
+func NewProjector(q queue.EventQueue, live Ingester, reseed func()) *Projector {
 	if q == nil || live == nil {
 		return nil
 	}
-	return &Projector{queue: q, live: live}
+	return &Projector{queue: q, live: live, reseed: reseed}
 }
 
 // Start attaches the broadcast subscription.
@@ -50,7 +55,8 @@ func (p *Projector) Start(ctx context.Context) error {
 	if p == nil {
 		return nil
 	}
-	stop, err := p.queue.SubscribeStream(ctx, topics.EventsWildcard, p.onEvent)
+	stop, err := p.queue.SubscribeStream(ctx, topics.EventsWildcard, p.onEvent,
+		queue.OnStreamGap(p.onGap))
 	if err != nil {
 		return fmt.Errorf("observe: subscribe %s: %w", topics.EventsWildcard, err)
 	}
@@ -79,5 +85,21 @@ func (p *Projector) Stop(ctx context.Context) {
 func (p *Projector) onEvent(_ context.Context, _ string, ev *events.Event) {
 	if env, ok := Envelope(ev); ok {
 		p.live.Ingest(env)
+	}
+}
+
+// onGap is the feed having missed events the stream no longer holds, or a
+// stream replaced under it (a lost feed the stream still covers is replayed,
+// [queue.OnStreamGap]): the
+// projection holds what it was told and nothing says what it was not, so the
+// stores it was seeded from are read again. Called in the feed's order, before
+// any event after the gap, so whatever the projection must forget at a gap is
+// forgotten here.
+func (p *Projector) onGap(ctx context.Context) {
+	log.WarnContext(ctx, "projector_feed_gap", "pattern", topics.EventsWildcard,
+		"detail", "the live feed missed events the stream no longer holds; the projection's boot seeds "+
+			"are read again, and every open screen is sent what they land")
+	if p.reseed != nil {
+		p.reseed()
 	}
 }
