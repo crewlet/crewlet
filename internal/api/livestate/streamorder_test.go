@@ -650,6 +650,12 @@ func TestAnEndTheTurnRecordHoldsIsFinal(t *testing.T) {
 	if len(lead.Turns) != 0 || lead.Activity == livestate.ActivityWorking {
 		t.Fatalf("Lead turns %+v, activity %q; want tn-1 off the seat", lead.Turns, lead.Activity)
 	}
+	// WITH WHAT THE TURN SET, as the stream's end takes it: its plan call
+	// and the phase a reader draws it at.
+	if len(lead.LiveCalls) != 0 || lead.CurrentPhase != nil {
+		t.Errorf("Lead live calls %+v, phase %v; want tn-1's call and phase gone with it",
+			lead.LiveCalls, lead.CurrentPhase)
+	}
 	if lead.LastTurn == nil || lead.LastTurn.TurnID != "tn-1" {
 		t.Errorf("Lead last turn = %+v, want tn-1", lead.LastTurn)
 	}
