@@ -1092,8 +1092,10 @@ func compareSubscriptions(a, b queue.Subscription) int {
 // Registered on the BROKER, not on this client, because a broadcast is a
 // broker fact: a dashboard attached to one node must see what another node
 // publishes, or the twin would model a fleet in which half the traffic is
-// invisible. The owning client is recorded so Stop takes down only its own.
-func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler) (queue.Unsubscribe, error) {
+// invisible. The owning client is recorded so Stop takes down only its own. A
+// Gap is never called ([queue.OnStreamGap]): the twin loses nothing.
+func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+	_ ...queue.StreamOption) (queue.Unsubscribe, error) {
 	if h == nil {
 		return nil, ErrNilHandler
 	}

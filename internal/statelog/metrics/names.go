@@ -274,6 +274,10 @@ const (
 	QueueAnswerWait      = "crewlet.queue.answers.wait"
 )
 
+// THE LIVE FEEDS' GAPS, which internal/queue/jetstream reports and
+// internal/engine records ([jetstream.Queue.OnFeedGap]).
+const QueueFeedGaps = "crewlet.queue.feed.gaps"
+
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
 // router, internal/engine's fleet broker and internal/assistant/live's stop
 // record these.

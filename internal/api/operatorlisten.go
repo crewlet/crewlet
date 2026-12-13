@@ -60,7 +60,8 @@ type operatorFleet struct {
 // engine's queue.
 type announcements interface {
 	Publish(ctx context.Context, topic string, ev *events.Event) error
-	SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler) (queue.Unsubscribe, error)
+	SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
+		opts ...queue.StreamOption) (queue.Unsubscribe, error)
 }
 
 // operatorToolsTopic is where a node's move is announced to the fleet.

@@ -613,6 +613,23 @@ func serviceInstruments() []Instrument {
 				"answered or collected is a hold never given back.",
 		},
 
+		// ---- the live feeds ----------------------------------------------
+		{
+			Name: QueueFeedGaps, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"cause"},
+			Shows: "A live feed of this node (a broadcast subscription: the " +
+				"dashboard's projection, a seat router's nudge, a config " +
+				"activation's) that may have missed events, by `cause`: " +
+				"`lost`, the broker stopped serving its consumer (reaped after a " +
+				"minute without this node, deleted, or on a member that went " +
+				"away) and a new one began at the stream's end, logged as " +
+				"`jetstream_feed_lost` then `jetstream_feed_resumed`; `missed`, " +
+				"its consumer counted deliveries this node never received, " +
+				"logged as `jetstream_feed_missed`. Each gap re-reads what the " +
+				"feed built (the projection's boot seeds); a steady rise is a " +
+				"node whose connection to the broker keeps dropping.",
+		},
+
 		// ---- signed requests ----------------------------------------------
 		{
 			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,

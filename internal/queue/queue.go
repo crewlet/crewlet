@@ -596,11 +596,45 @@ type Attachment uint64
 // there is no ack, and a handler's failure is logged, never redelivered.
 //
 // ONE ORDER, ONE CALL AT A TIME: a subscription is handed its events in the
-// order the broker stored them, and its handler is never called while a
-// call of it is still running. So a subscriber reading one entity's events
-// from several publishers applies them in arrival order and needs no clock
-// to decide which came later.
+// order the broker stored them, and its handler (with its Gap,
+// [OnStreamGap]) is never called while a call of it is still running. So a
+// subscriber reading one entity's events from several publishers applies
+// them in arrival order and needs no clock to decide which came later.
 type StreamHandler func(ctx context.Context, topic string, ev *events.Event)
+
+// StreamOption is a setting of one stream subscription
+// ([EventQueue.SubscribeStream]).
+type StreamOption func(*StreamOptions)
+
+// StreamOptions is what a backend resolves a subscription's [StreamOption]s
+// into, once, when the subscription is made.
+type StreamOptions struct {
+	// Gap is told that the subscription may have missed events: its
+	// backend lost what it was reading through and began again from the
+	// broker's end, or counted deliveries that never arrived. Called in the
+	// handler's order, before any event delivered after the loss. Nil
+	// hears nothing.
+	Gap func(ctx context.Context)
+}
+
+// OnStreamGap has a stream subscription tell gap when it may have missed
+// events ([StreamOptions.Gap]). A subscriber that holds state built from the
+// stream reads its source again there; a backend that cannot lose events
+// never calls it.
+func OnStreamGap(gap func(ctx context.Context)) StreamOption {
+	return func(o *StreamOptions) { o.Gap = gap }
+}
+
+// ResolveStream applies opts in order, the last one to set a field winning.
+func ResolveStream(opts ...StreamOption) StreamOptions {
+	var o StreamOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	return o
+}
 
 // AnswerFunc answers one scattered request.
 //
@@ -991,8 +1025,10 @@ type EventQueue interface {
 	// subscription — every subscriber receives every matching event.
 	// topicPattern supports `*` (one segment) and `>` (trailing
 	// segments). Each subscriber is handed one order, one call at a time
-	// ([StreamHandler]).
-	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler) (Unsubscribe, error)
+	// ([StreamHandler]). A subscription the broker stops serving is begun
+	// again from the broker's end, and the subscriber told of the gap
+	// ([OnStreamGap]); it never goes silent while the client runs.
+	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler, opts ...StreamOption) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every
 	// publish.
