@@ -419,7 +419,9 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 	}
 	// A SHARE OF SPEND CHARGED IN THE DAY, whenever its record was written
 	// ([DB.usageTokens]).
-	branches = append(branches, `SELECT d.event_time FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e
+	branches = append(branches, `SELECT d.event_time
+		  FROM crewlet_spend_days AS d
+		 CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ? AND e.event_time = d.event_time AND e.event_id = d.event_id
 		   AND `+keptRowSQL)
 	args = append(args, w.Label)
@@ -918,23 +920,22 @@ func (d *DB) usageTokens(ctx context.Context, w UsageWindow,
 // SOUGHT BY THE DAY'S LABEL, then each share's record by its key — the
 // CROSS JOIN fixes that order — so a day reads its own shares and never walks
 // the spend rows of the days around it; the cell is the record's, the counts
-// the share's.
+// the share's. The key is named (`INDEXED BY`): with no statistics the planner
+// prefers the one-column id index. No type filter: only a spend record has
+// shares ([SpendFor]).
 func usageTokensSQL(w UsageWindow) (string, []any) {
-	kinds := spendTypes()
-	holders := strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")
 	return `
 		SELECT e.agent_id, MAX(e.agent_role), e.phase, e.worker, e.model, e.provider_key,
 		       SUM(d.input_tokens), SUM(d.output_tokens),
 		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
 		       SUM(d.total_tokens), SUM(d.calls)
-		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e
+		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ?
 		   AND e.event_time = d.event_time AND e.event_id = d.event_id
-		   AND e.event_type IN (` + holders + `)
 		   AND e.agent_id != '' AND ` + keptRowSQL + `
 		 GROUP BY e.agent_id, e.phase, e.worker, e.model, e.provider_key
 		 ORDER BY e.agent_id, e.phase, e.worker, e.model, e.provider_key`,
-		append([]any{w.Label}, kinds...)
+		[]any{w.Label}
 }
 
 // usagePeople folds the window's auxiliary records spent for a PERSON into
@@ -984,7 +985,7 @@ func usagePeopleSQL(w UsageWindow) (string, []any) {
 		       SUM(d.input_tokens), SUM(d.output_tokens),
 		       SUM(d.cache_read_tokens), SUM(d.cache_write_tokens),
 		       SUM(d.total_tokens), SUM(d.calls)
-		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e
+		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ?
 		   AND e.event_time = d.event_time AND e.event_id = d.event_id
 		   AND e.event_type = ?
