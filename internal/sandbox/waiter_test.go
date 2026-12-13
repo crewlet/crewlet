@@ -15,6 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -33,6 +35,10 @@ type recorder struct {
 	// observable is inside one. Asserted after the fact instead, every one
 	// of those rules passes whatever order the code took.
 	before func()
+
+	// stamp is what the broker's client stamps on every publish, as a
+	// queue's Publish does first ([queue.Options.Stamp]).
+	stamp queue.Options
 }
 
 type publication struct {
@@ -52,6 +58,7 @@ func (r *recorder) Publish(_ context.Context, topic string, ev *events.Event) er
 	if r.err != nil {
 		return r.err
 	}
+	ev = r.stamp.Stamp(ev)
 	r.published = append(r.published, publication{topic: topic, event: ev})
 	return nil
 }
@@ -83,9 +90,21 @@ type waiterRig struct {
 	waiter   *Waiter
 	now      time.Time
 
+	// mint is the event mint the rig's waiter and coordinators seal with, set
+	// by a case before it drives anything; nil mints on now, unmeasured.
+	mint func() fleettime.Started
+
 	// current is what the waiter's manager source answers: the rig's own
 	// manager unless a case swaps it, the way an apply does.
 	current atomic.Pointer[Manager]
+}
+
+// minted is one reading of the rig's mint.
+func (r *waiterRig) minted() fleettime.Started {
+	if r.mint != nil {
+		return r.mint()
+	}
+	return fleetOf(func() time.Time { return r.now })().Started()
 }
 
 // managers is the rig's manager source, as the coordinator's is the engine's.
@@ -127,7 +146,7 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 	waiter, err := NewWaiter(WaiterOptions{
 		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
-		Now: func() time.Time { return rig.now },
+		Now: func() time.Time { return rig.now }, Mint: rig.minted,
 	})
 	if err != nil {
 		t.Fatalf("NewWaiter: %v", err)
@@ -463,6 +482,45 @@ func TestACompletionIsAnnouncedAndRoutedToTheSeatsOwner(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("publish %d went to %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+// A COMPLETION'S TWO COPIES CARRY ONE INSTANT, sealed as the announcement is
+// made: the queue mints a missing instant on each publish, and the store,
+// which every copy reaches, keys a row on the instant and the id.
+//
+// Mutation: leave the announcement's instant to the queue, and the copies
+// carry two.
+func TestACompletionsTwoCopiesCarryOneInstant(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.mint = tickingMint(rig.now)
+	rig.queue.stamp = queue.Options{Mint: rig.mint}
+	rig.launch("t1")
+	rig.runner.Finish(Result{Success: true})
+	rig.tick()
+	rig.queue.mu.Lock()
+	defer rig.queue.mu.Unlock()
+	if len(rig.queue.published) != 2 {
+		t.Fatalf("published %d copies, want the announcement and the control copy", len(rig.queue.published))
+	}
+	first := rig.queue.published[0].event.Timestamp
+	for _, p := range rig.queue.published {
+		if p.event.Timestamp.IsZero() || !p.event.Timestamp.Equal(first) {
+			t.Errorf("the copy on %s carries %v, want the one instant %v", p.topic, p.event.Timestamp, first)
+		}
+	}
+}
+
+// tickingMint is a mint a second later at every call, from at: two
+// publishes that each minted their own instant never carry the same one.
+func tickingMint(at time.Time) func() fleettime.Started {
+	var mu sync.Mutex
+	return func() fleettime.Started {
+		mu.Lock()
+		defer mu.Unlock()
+		at = at.Add(time.Second)
+		return clockAt(at).Started()
 	}
 }
 

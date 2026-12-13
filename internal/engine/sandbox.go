@@ -2873,6 +2873,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// The fleet's time a run's cap, a held call's lapse and a seat's
 		// saves are judged on, read at each judgement.
 		Fleet:       e.FleetTime,
+		Mint:        e.mint,
 		FailureKind: runner.ErrorKind,
 		// A resume this node or its infrastructure failed is handed back
 		// uncounted toward the give-up that ends a run, by the answer the
@@ -3197,7 +3198,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 // by nothing else.
 func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration) sandbox.WaiterOptions {
 	return sandbox.WaiterOptions{
-		Queue: e.backends.Queue, Pending: rt.pending, Fleet: e.FleetTime,
+		Queue: e.backends.Queue, Pending: rt.pending, Fleet: e.FleetTime, Mint: e.mint,
 		// THE COORDINATOR'S CURRENT MANAGER, asked on every tick: an apply
 		// swaps it, and the poll outlives every revision.
 		Manager:  rt.coordinator.Manager,

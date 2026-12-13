@@ -399,6 +399,7 @@ func newCoordRigWith(t *testing.T, with func(*CoordinatorOptions)) *coordRig {
 			}
 		},
 		Now:   func() time.Time { return base.now },
+		Mint:  base.minted,
 		After: rig.retries.after,
 		// THE SEAT HELD UNDER THE LEASE EVERY RIG LAUNCH IS STAMPED WITH, as
 		// a real node's coordinator holds its seats: a case that hands the
