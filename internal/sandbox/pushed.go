@@ -77,7 +77,7 @@ type PushRecord struct {
 }
 
 // MaxPushedRefs is the most refs of a run's push record the engine holds while
-// reading it, and so the most a result carries before [Coordinator.fitResult];
+// reading it, and so the most a result carries before [fitResult];
 // past it a ref is counted, not held. A box chooses how many refs it moves, so
 // holding all could cost a node hundreds of megabytes, and no more could ever
 // be listed: [boundPushed] lists a prefix within [MaxDeliveredRefBytes], each

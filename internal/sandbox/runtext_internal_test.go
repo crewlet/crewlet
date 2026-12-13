@@ -10,30 +10,6 @@ import (
 	"time"
 )
 
-type condenseCall struct {
-	// handle and turn are the run's: a rewrite is a model call charged to the
-	// seat and filed under the run's turn.
-	handle string
-	turn   string
-	part   RunPart
-	bytes  int
-	budget int
-}
-
-type fakeCondenser struct {
-	calls  []condenseCall
-	answer func(part RunPart, text string, budget int) (string, error)
-	// cost is what every call reports it spent, an answer or not.
-	cost AuxTokens
-}
-
-func (f *fakeCondenser) Condense(_ context.Context, run PendingRun, part RunPart, text string,
-	budget int) (string, AuxTokens, error) {
-	f.calls = append(f.calls, condenseCall{run.AgentHandle, run.TurnID, part, len(text), budget})
-	answer, err := f.answer(part, text, budget)
-	return answer, f.cost, err
-}
-
 func lines(prefix string, n int) string {
 	var b strings.Builder
 	for i := range n {
@@ -45,108 +21,65 @@ func lines(prefix string, n int) string {
 	return b.String()
 }
 
-// A report or failure within the record's bound is carried as itself, with no
-// model asked; one past it is condensed by the seat's auxiliary model, and the
-// rewrite is what every later reader carries.
-func TestARunsAccountPastTheRecordIsCondensedNotCut(t *testing.T) {
+// A report or failure within the record's bound is carried as itself.
+func TestARunsAccountWithinTheRecordIsCarriedAsItself(t *testing.T) {
 	t.Parallel()
-	condenser := &fakeCondenser{answer: func(part RunPart, _ string, _ int) (string, error) {
-		return "(condensed) the " + string(part), nil
-	}}
-	c := &Coordinator{condense: condenser}
-	run := PendingRun{AgentHandle: "dev", TurnID: "t1"}
-
 	short := Result{Text: "Outcome: succeeded", Error: "a warning"}
-	if got := c.fitResult(t.Context(), run, short); got.Text != short.Text || got.Error != short.Error {
+	if got := fitResult(short); got.Text != short.Text || got.Error != short.Error {
 		t.Errorf("an account within the bound changed: %+v", got)
-	}
-	if len(condenser.calls) != 0 {
-		t.Fatalf("a model was asked about text that fits: %+v", condenser.calls)
-	}
-
-	long := Result{Text: lines("report", 8000), Error: lines("stderr", 8000)}
-	got := c.fitResult(t.Context(), run, long)
-	if got.Text != "(condensed) the report" || got.Error != "(condensed) the failure" {
-		t.Errorf("the rewrites were not carried: %q / %q", got.Text, got.Error)
-	}
-	want := []condenseCall{
-		{"dev", "t1", PartReport, len(long.Text), MaxRunTextBytes},
-		{"dev", "t1", PartFailure, len(long.Error), MaxRunTextBytes},
-	}
-	if len(condenser.calls) != 2 || condenser.calls[0] != want[0] || condenser.calls[1] != want[1] {
-		t.Errorf("condense calls = %+v, want %+v", condenser.calls, want)
 	}
 }
 
-// NO MODEL, NO CUT. A piece no model could condense keeps WHOLE lines up to
-// the bound and says how many it left out: the report its opening, the
-// failure BOTH ENDS (its end names what broke; its start holds the engine's
-// exit status and harness error). A rewrite past the bound is no rewrite.
+// AN ACCOUNT PAST THE RECORD IS NEVER CUT: it keeps WHOLE lines up to the
+// bound and says how many it left out: the report its opening, the failure
+// BOTH ENDS (its end names what broke; its start holds the engine's exit status
+// and harness error).
 //
 // Mutation: keep a failure's end alone, and the exit status is gone.
-func TestAnUncondensedAccountDropsWholeLinesAndSaysSo(t *testing.T) {
+func TestAnAccountPastTheRecordDropsWholeLinesAndSaysSo(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		condense  Condenser
-		wantCalls bool
-	}{
-		{"no condenser", nil, false},
-		{"the model failed", &fakeCondenser{answer: func(RunPart, string, int) (string, error) {
-			return "", errors.New("aux unavailable")
-		}}, true},
-		{"the rewrite came back too long", &fakeCondenser{answer: func(_ RunPart, _ string, budget int) (string, error) {
-			return strings.Repeat("z", budget+1), nil
-		}}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			c := &Coordinator{condense: tc.condense}
-			report := "Outcome: succeeded\n" + lines("report", 8000)
-			const status = "the harness exited with status 1:\n"
-			failure := status + lines("noise", 8000) + "FATAL: migrations/0007.sql is missing"
-			got := c.fitResult(t.Context(), PendingRun{AgentHandle: "dev"}, Result{Text: report, Error: failure})
+	report := "Outcome: succeeded\n" + lines("report", 8000)
+	const status = "the harness exited with status 1:\n"
+	failure := status + lines("noise", 8000) + "FATAL: migrations/0007.sql is missing"
+	got := fitResult(Result{Text: report, Error: failure})
 
-			head, note, ok := strings.Cut(got.Text, "\n(")
-			if !ok || !strings.Contains(note, "later line(s)") {
-				t.Fatalf("the report's left-out lines are not announced: …%q", got.Text[max(0, len(got.Text)-200):])
-			}
-			if !strings.HasSuffix(head, "\n") || !strings.HasPrefix(report, head) || !strings.HasPrefix(head, "Outcome: succeeded\n") {
-				t.Error("the report did not keep whole lines from its opening")
-			}
-			if len(head) > MaxRunTextBytes {
-				t.Errorf("the report kept %d bytes, past the bound", len(head))
-			}
+	head, note, ok := strings.Cut(got.Text, "\n(")
+	if !ok || !strings.Contains(note, "later line(s)") {
+		t.Fatalf("the report's left-out lines are not announced: …%q", got.Text[max(0, len(got.Text)-200):])
+	}
+	if !strings.HasSuffix(head, "\n") || !strings.HasPrefix(report, head) || !strings.HasPrefix(head, "Outcome: succeeded\n") {
+		t.Error("the report did not keep whole lines from its opening")
+	}
+	if len(head) > MaxRunTextBytes {
+		t.Errorf("the report kept %d bytes, past the bound", len(head))
+	}
 
-			start, rest, ok := strings.Cut(got.Error, "(")
-			note, tail, ok2 := strings.Cut(rest, ")\n")
-			if !ok || !ok2 || !strings.Contains(note, "intervening line(s)") {
-				t.Fatalf("the failure's left-out lines are not announced: %.200q", got.Error)
-			}
-			if !strings.HasPrefix(start, status) || !strings.HasPrefix(failure, start) || !strings.HasSuffix(start, "\n") {
-				t.Errorf("the failure did not keep whole lines from its start, the exit status first: %.120q", start)
-			}
-			if len(start) > MaxRunTextBytes/failureHeadShare {
-				t.Errorf("the failure's start kept %d bytes, past its share", len(start))
-			}
-			if !strings.HasSuffix(failure, "\n"+tail) || !strings.HasSuffix(tail, "FATAL: migrations/0007.sql is missing") {
-				t.Error("the failure did not keep whole lines from its end")
-			}
-			if len(start)+len(tail) > MaxRunTextBytes {
-				t.Errorf("the failure kept %d bytes, past the bound", len(start)+len(tail))
-			}
-			if f, ok := tc.condense.(*fakeCondenser); ok && len(f.calls) != 2 {
-				t.Errorf("condense asked %d times, want once per piece", len(f.calls))
-			}
-		})
+	start, rest, ok := strings.Cut(got.Error, "(")
+	note, tail, ok2 := strings.Cut(rest, ")\n")
+	if !ok || !ok2 || !strings.Contains(note, "intervening line(s)") {
+		t.Fatalf("the failure's left-out lines are not announced: %.200q", got.Error)
+	}
+	if !strings.HasPrefix(start, status) || !strings.HasPrefix(failure, start) || !strings.HasSuffix(start, "\n") {
+		t.Errorf("the failure did not keep whole lines from its start, the exit status first: %.120q", start)
+	}
+	if len(start) > MaxRunTextBytes/failureHeadShare {
+		t.Errorf("the failure's start kept %d bytes, past its share", len(start))
+	}
+	if !strings.HasSuffix(failure, "\n"+tail) || !strings.HasSuffix(tail, "FATAL: migrations/0007.sql is missing") {
+		t.Error("the failure did not keep whole lines from its end")
+	}
+	if len(start)+len(tail) > MaxRunTextBytes {
+		t.Errorf("the failure kept %d bytes, past the bound", len(start)+len(tail))
 	}
 }
 
 // THE COORDINATOR'S OWN PREFIX FITS THE ROOM A RUNNER LEAVES IT: a runner's
 // MaxFailureBytes failure with the wall-clock-cap sentence ([endedAtDeadline])
-// in front must still be what one condensation reads, or the compactor refuses
-// it unasked; the sentence leaves most of the reserve for what redaction adds
-// where the pieces join.
+// in front is still carried whole by the record, so what the runner chose to
+// keep of its harness's error is what a reader sees; the sentence leaves most
+// of the reserve for what redaction adds where the pieces join.
+//
+// Mutation: set failureReserve to zero, and the failure loses lines.
 func TestTheCoordinatorsPrefixFitsTheRoomARunnerLeavesIt(t *testing.T) {
 	t.Parallel()
 	deadline := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
@@ -154,82 +87,13 @@ func TestTheCoordinatorsPrefixFitsTheRoomARunnerLeavesIt(t *testing.T) {
 	if prefix > failureReserve/2 {
 		t.Errorf("the deadline's sentence takes %d of the %d-byte reserve; want at most half", prefix, failureReserve)
 	}
-	if MaxFailureBytes+failureReserve != MaxCondenseBytes {
-		t.Errorf("MaxFailureBytes %d + reserve %d != what one condensation reads, %d",
-			MaxFailureBytes, failureReserve, MaxCondenseBytes)
-	}
-
-	// End to end: the longest failure a runner composes, ended at its deadline,
-	// reaches the condenser WHOLE, sentence and failure. The pre-trim would keep
-	// the handed text in bound whatever the reserve, so the proof that the
-	// reserve holds the prefix is that nothing was trimmed.
-	//
-	// Mutation: set failureReserve to zero, and the failure reaches the
-	// condenser with its middle taken out.
-	var shown string
-	condenser := &fakeCondenser{answer: func(part RunPart, text string, _ int) (string, error) {
-		if part == PartFailure {
-			shown = text
-		}
-		return "(condensed)", nil
-	}}
-	c := &Coordinator{condense: condenser}
 	failure := lines("stderr", MaxFailureBytes/48)
 	failure += strings.Repeat("e", MaxFailureBytes-len(failure))
 	ended := endedAtDeadline(Result{Error: failure}, deadline, "")
-	got := c.fitText(t.Context(), PendingRun{}, ended)
-	if got.Success || got.Error != "(condensed)" {
-		t.Fatalf("the ended run reads success %v, failure %.80q; want it failed and its failure condensed",
-			got.Success, got.Error)
-	}
-	if !strings.HasSuffix(ended.Error, failure) || shown != ended.Error {
-		t.Errorf("the condenser was handed %d bytes; want the deadline's sentence and the runner's "+
-			"failure whole, %d bytes", len(shown), len(ended.Error))
-	}
-	if strings.Contains(shown, "one condensation reads") {
-		t.Error("the failure was trimmed to fit what a condensation reads, so the reserve did not hold its prefix")
-	}
-	if len(shown) > MaxCondenseBytes {
-		t.Errorf("the condenser was handed %d bytes, past the %d it reads", len(shown), MaxCondenseBytes)
-	}
-}
-
-// A FAILURE PAST WHAT ONE CONDENSATION READS IS BROUGHT INSIDE IT, NOT GIVEN UP
-// ON: handed over whole, the compactor refuses it unasked and the resumed
-// executor reads the uncondensed fallback although a model was configured. The
-// failure keeps its start and end in whole lines, notes what it left out
-// inside the bound, and THAT is condensed.
-//
-// Mutation: hand the condenser the failure as it came, and it is past what a
-// condensation reads.
-func TestAFailurePastWhatACondensationReadsIsBroughtInsideIt(t *testing.T) {
-	t.Parallel()
-	var shown string
-	condenser := &fakeCondenser{answer: func(_ RunPart, text string, _ int) (string, error) {
-		shown = text
-		return "(condensed)", nil
-	}}
-	c := &Coordinator{condense: condenser}
-	const opening = "the harness exited with status 1:\n"
-	failure := opening + lines("cli error", 3*MaxCondenseBytes/48) + "FATAL: the last line"
-	got := c.fitResult(t.Context(), PendingRun{}, Result{Error: failure})
-	if got.Error != "(condensed)" {
-		t.Fatalf("the failure was not condensed: %.120q", got.Error)
-	}
-	if len(shown) > MaxCondenseBytes {
-		t.Fatalf("the condenser was shown %d bytes, past the %d it reads", len(shown), MaxCondenseBytes)
-	}
-	if !strings.HasPrefix(shown, opening) || !strings.HasSuffix(shown, "FATAL: the last line") ||
-		!strings.Contains(shown, "intervening line(s)") || !strings.Contains(shown, "one condensation reads") {
-		t.Errorf("the condenser was shown %.120q … %q; want the start, the end and a note between",
-			shown, shown[max(0, len(shown)-60):])
-	}
-
-	// No model: the fallback is taken from the whole failure, one note.
-	plain := (&Coordinator{}).fitResult(t.Context(), PendingRun{}, Result{Error: failure})
-	if n := strings.Count(plain.Error, "not shown:"); n != 1 || len(plain.Error) > MaxRunTextBytes+1024 {
-		t.Errorf("the uncondensed failure carries %d notes in %d bytes; want one, inside the record",
-			n, len(plain.Error))
+	got := fitText(ended)
+	if got.Success || got.Error != ended.Error || !strings.HasSuffix(got.Error, failure) {
+		t.Fatalf("the ended run reads success %v and a %d-byte failure; want it failed, the sentence "+
+			"and the runner's failure whole, %d bytes", got.Success, len(got.Error), len(ended.Error))
 	}
 }
 

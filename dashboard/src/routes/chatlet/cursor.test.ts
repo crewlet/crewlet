@@ -336,7 +336,6 @@ describe("whether a flush is still owed", () => {
     grants: [],
     reason: "",
     retryable,
-    remedy: null,
   });
 
   test("a flush that landed is not owed", () => {

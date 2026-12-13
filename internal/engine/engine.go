@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -352,9 +351,6 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		},
 		Budget: in.Budget,
 		Judge:  in.Judge,
-		// Bound to the turn's attribution, so every rewrite the runner, its
-		// ledgers and its workers ask for is this turn's cost.
-		Compact: in.Compact.For(role, in.Turn.Context.Aux()),
 		// From the caller, for reg's reason: a fact about this node's leases.
 		Fence: in.Fence,
 		// Delegation caps and worker templates from the same pinned epoch,
@@ -428,11 +424,6 @@ type RunnerInput struct {
 	// [metrics.ToolPolicyRefusalLoops] and [metrics.ToolArgsOutsideSchema].
 	// Nil counts nothing.
 	Metrics *metrics.Recorder
-
-	// Compact is the epoch's compactor; the runner binds it to the seat.
-	// Nil rewrites nothing, and its readers carry a payload whole or name it
-	// by size — never a cut.
-	Compact *compact.Compactor
 
 	// Skills is the company's tool-skill registry: it outlives an epoch, but
 	// which one a turn runs against is the node's answer at turn start.

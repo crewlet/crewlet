@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/presence"
@@ -58,10 +57,6 @@ const (
 	answerVersions = 10
 	answerFiles    = 100
 )
-
-// summaryBudget is the most a condensed file weighs in an answer: a third of a
-// read page, so a summary costs less than the page it stands in for.
-const summaryBudget = 16 << 10
 
 // ---- list_artifacts ----------------------------------------------------- //
 
@@ -400,18 +395,12 @@ func (t *getArtifact) Parameters() map[string]any {
 			"offset": map[string]any{
 				"type": "integer",
 				"description": "Where to start reading the file's source, in bytes: 0 for " +
-					"its start, or an answer's `next_offset`. Passing it reads the source " +
-					"itself rather than a condensed account of it.",
+					"its start, or an answer's `next_offset`.",
 			},
 			"max_bytes": map[string]any{
 				"type": "integer",
 				"description": fmt.Sprintf("How much of the file to return, 1..%d "+
 					"(default %d).", maxArtifactRead, defaultArtifactRead),
-			},
-			"focus": map[string]any{
-				"type": "string",
-				"description": "What you need from a long file, which a condensed " +
-					"account keeps. Optional.",
 			},
 			"view": map[string]any{
 				"type": "string", "enum": []any{viewOutline},
@@ -450,7 +439,6 @@ func (t *getArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return failed(fmt.Sprintf(GetArtifactTool+" takes `max_bytes` of 1..%d.",
 			maxArtifactRead)), nil
 	}
-	_, offsetGiven := args["offset"]
 	offset := argInt(args, "offset", 0)
 	if offset < 0 {
 		return failed(GetArtifactTool + " takes an `offset` of 0 or more."), nil
@@ -538,8 +526,7 @@ func (t *getArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		path = version.Manifest.Entry
 	}
 	if path != "" {
-		file, refusal := t.readFile(ctx, read, c, version, path, offset, offsetGiven,
-			maxBytes, strings.TrimSpace(argString(args, "focus")), writers, partial)
+		file, refusal := t.readFile(ctx, read, version, path, offset, maxBytes, writers, partial)
 		if refusal != nil {
 			return *refusal, nil
 		}
@@ -590,11 +577,9 @@ func (t *getArtifact) headAnswer(h artifactsdomain.Head, v artifactsdomain.Versi
 	return out
 }
 
-// readFile is one page of a version's file, fenced under its writers, or a
-// condensed account of a long one a colleague wrote.
-func (t *getArtifact) readFile(ctx context.Context, read *foreignRead, c artifactCaller,
-	v artifactsdomain.Version, path string, offset int,
-	offsetGiven bool, maxBytes int, focus string, writers []provenance.Author,
+// readFile is one page of a version's file, fenced under its writers.
+func (t *getArtifact) readFile(ctx context.Context, read *foreignRead,
+	v artifactsdomain.Version, path string, offset int, maxBytes int, writers []provenance.Author,
 	partial bool) (map[string]any, *tools.Result) {
 
 	clean, err := manifest.CleanPath(path)
@@ -619,25 +604,7 @@ func (t *getArtifact) readFile(ctx context.Context, read *foreignRead, c artifac
 		read.attribute(writers, partial)
 		return file, nil
 	}
-	label := read.label(provenance.SourceArtifactFile, writers, partial)
 	at := fieldPath{}.key("file")
-	// ANOTHER PRINCIPAL'S PAGE PAST ONE READ PAGE IS CONDENSED, unless the
-	// call asked for the source by its offset: a page is markup a model reads
-	// to learn what it shows, and the source an edit quotes is one `offset`
-	// away. Data and code are never condensed, since what they say is
-	// exactly their bytes.
-	if !offsetGiven && label.Trust != provenance.TrustOwn && typ.Essence() == "text/html" &&
-		e.Object.Size > artifacts.ToolReadPageBytes &&
-		c.turn != nil && c.turn.Seat != nil && t.deps.compact != nil {
-		if summary, ok := t.condense(ctx, c, e, focus, label); ok {
-			file["summary_note"] = summary.Note() + " Pass `offset` to read the source, " +
-				"which an edit's `old_str` must quote exactly."
-			read.fence(at.key("summary"), provenance.SourceArtifactFile, writers, partial, summary.Text)
-			file["summary"] = summary.Text
-			file["next_offset"] = 0
-			return file, nil
-		}
-	}
 	text, complete, err := t.deps.Publisher.SourceText(ctx, e, int64(offset+maxBytes))
 	if err != nil {
 		r := sourceFailure(ctx, t.Name(), e.Path, err)
@@ -907,28 +874,6 @@ func (s toolVersionSource) Read(p string) ([]byte, error) {
 	}
 	text, _, err := s.deps.Publisher.SourceText(s.ctx, e, artifacts.MaxTextFileBytes)
 	return text, err
-}
-
-// condense is a long text file a colleague wrote, rewritten to fit by the
-// seat's auxiliary model — which reads it fenced under label, the file's own
-// — or false where it could not be (a node with no auxiliary model, a spent
-// budget): the caller then answers the page itself.
-func (t *getArtifact) condense(ctx context.Context, c artifactCaller, e artifacts.Entry,
-	focus string, label provenance.Label) (compact.Result, bool) {
-
-	text, _, err := t.deps.Publisher.SourceText(ctx, e, artifacts.MaxConflictEntryText)
-	if err != nil {
-		return compact.Result{}, false
-	}
-	if focus == "" {
-		focus = "what this page shows and how it is built"
-	}
-	res, err := t.deps.compact.For(c.turn.Seat, c.turn.Aux()).Labelled(label).Focused(ctx,
-		compact.KindSource, string(text), summaryBudget, focus)
-	if err != nil || !res.Compacted {
-		return compact.Result{}, false
-	}
-	return res, true
 }
 
 // sourceFailure explains a version file's text that could not be read: bytes

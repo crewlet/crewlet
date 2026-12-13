@@ -10,8 +10,8 @@ import (
 )
 
 // Auxiliary spend: what the cheap model a seat's `llm_auxiliary` names cost for
-// work that is not a phase of a turn (memory filter, compaction, reflection,
-// background learning, a person's knowledge-base question). Those calls reached
+// work that is not a phase of a turn (memory filter, reflection, background
+// learning, a person's Dashboard Assistant). Those calls reached
 // no event, so spend figures understated them. Not an `agent_phase_completed`
 // with `phase: auxiliary`: that type DRIVES the live seat state, so a late call
 // would reopen an ended turn and clear a held provider stop; this type is read
@@ -52,9 +52,8 @@ const (
 	// probe.
 	AuxStageBackground AuxStage = "background"
 
-	// AuxStageOperator is spent for a PERSON: a question answered from the
-	// knowledge base on the operator surface, and every round of their
-	// Dashboard Assistant. A person has no seat budget, so it is charged to
+	// AuxStageOperator is spent for a PERSON: every round of their Dashboard
+	// Assistant. A person has no seat budget, so it is charged to
 	// the company's windows alone.
 	AuxStageOperator AuxStage = "operator"
 )
@@ -103,10 +102,6 @@ const (
 	// (internal/engine/providerpark.go).
 	AuxProviderProbe AuxPurpose = "provider_probe"
 
-	// AuxAnswerKnowledge answers a person's question from the company's
-	// pages and work items.
-	AuxAnswerKnowledge AuxPurpose = "answer_knowledge"
-
 	// AuxAssistantTurn is a round of a person's Dashboard Assistant turn:
 	// recorded here on the operator stage, and charged to the company's
 	// windows by the turn's own meter (internal/assistant).
@@ -133,43 +128,17 @@ const (
 	AuxWakeTriage AuxPurpose = "wake_triage"
 )
 
-// auxCondensePrefix is what every compaction's purpose begins with.
-const auxCondensePrefix = "condense_"
-
-// auxCondenseKinds are the kinds of text internal/compact rewrites, as its
-// [github.com/crewlet/crewlet/internal/compact.Kind] values spell them. A COPY, because this package must not
-// import that one; internal/compact's own suite holds the two lists equal in
-// both directions.
-var auxCondenseKinds = []string{
-	"thread", "argument", "tool_error", "write_answer", "produced",
-	"source", "task", "answer", "outcome", "report",
-}
-
-// AuxCondense is the purpose of a compaction of one kind of text:
-// `condense_<kind>`, so a rewrite of a chat thread and one of an executor's
-// report are told apart wherever they are spent.
-func AuxCondense(kind string) AuxPurpose { return AuxPurpose(auxCondensePrefix + kind) }
-
-// AuxCondenseKinds is every compaction kind this build names a purpose for.
-func AuxCondenseKinds() []string { return slices.Clone(auxCondenseKinds) }
-
-// auxPurposes is every purpose this build publishes that is not a compaction.
+// auxPurposes is every purpose this build publishes.
 var auxPurposes = []AuxPurpose{
 	AuxMemoryFilter, AuxKnowledgeQuery, AuxEpisodeSummary,
 	AuxPersistDecider, AuxCounterpartyProfiler, AuxSkillSynthesizer, AuxSkillRefiner,
 	AuxEpisodeCompaction, AuxSkillClustering, AuxSkillPromotion, AuxProviderProbe,
-	AuxAnswerKnowledge, AuxAssistantTurn, AuxAssistantTitle,
+	AuxAssistantTurn, AuxAssistantTitle,
 	AuxAssistantBrief, AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage,
 }
 
-// AuxPurposes is every purpose this build publishes, compactions included.
-func AuxPurposes() []AuxPurpose {
-	out := slices.Clone(auxPurposes)
-	for _, kind := range auxCondenseKinds {
-		out = append(out, AuxCondense(kind))
-	}
-	return out
-}
+// AuxPurposes is every purpose this build publishes.
+func AuxPurposes() []AuxPurpose { return slices.Clone(auxPurposes) }
 
 // HeldByShare reports a learning purpose the share may hold: every one but the
 // compaction the raw-episode cap asks for, which keeps the rows bounded.
@@ -187,12 +156,7 @@ func (p AuxPurpose) Learning() bool {
 }
 
 // Valid reports whether this build knows the purpose.
-func (p AuxPurpose) Valid() bool {
-	if kind, ok := strings.CutPrefix(string(p), auxCondensePrefix); ok {
-		return slices.Contains(auxCondenseKinds, kind)
-	}
-	return slices.Contains(auxPurposes, p)
-}
+func (p AuxPurpose) Valid() bool { return slices.Contains(auxPurposes, p) }
 
 // AuxiliarySpend is what one key's auxiliary calls cost over one flush of a
 // node's ledger: one stage, one seat or person, one turn where there is one,

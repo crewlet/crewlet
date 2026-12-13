@@ -271,7 +271,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 	case usage.KindPerson:
 		subject.Person = id
 		rec.Role = "Founder"
-		rec.Tokens = []usage.Tokens{{Phase: "auxiliary", Worker: "answer_knowledge",
+		rec.Tokens = []usage.Tokens{{Phase: "auxiliary", Worker: "assistant_title",
 			Model: "m", Input: 40, Output: 2, Total: 42, Calls: 1}}
 	case usage.KindRepoRead:
 		return suiteRepoRead(id, opID, version).Encode()

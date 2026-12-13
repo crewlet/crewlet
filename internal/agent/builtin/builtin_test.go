@@ -1028,6 +1028,15 @@ func (e *episodeStore) Recent(_ context.Context, handle string, limit int) ([]le
 	return out, nil
 }
 
+func (e *episodeStore) Get(_ context.Context, handle, id string) (learning.Episode, bool, error) {
+	for _, ep := range e.episodes {
+		if ep.Handle == handle && ep.ID == id {
+			return ep, true, nil
+		}
+	}
+	return learning.Episode{}, false, nil
+}
+
 func (e *episodeStore) ForConversation(_ context.Context, handle, conv string, limit int) ([]learning.Episode, error) {
 	var out []learning.Episode
 	for _, ep := range e.episodes {

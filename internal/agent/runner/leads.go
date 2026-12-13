@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"context"
 	"math"
 	"slices"
 	"strings"
@@ -69,9 +68,7 @@ type toldAgain struct {
 // outcome is two messages and the call is made twice; its ref is still handed
 // on if the section tells it of its own account, for a later brief whose task
 // does not open. One never marked told stays unmarked: that task carries it on.
-// BUILT BEFORE THE BRIEF'S LEAD: a task's prior-work ledger can spend the seat's
-// auxiliary model, charged before the relaunch's last ask of the seat's budget.
-func (r *Runner) leadsAgain(ctx context.Context, history []ledger.Iteration, current int,
+func (r *Runner) leadsAgain(history []ledger.Iteration, current int,
 	b provenance.Boundary, all bool) toldAgain {
 	if r.cfg.Resume == nil {
 		return toldAgain{}
@@ -96,7 +93,7 @@ func (r *Runner) leadsAgain(ctx context.Context, history []ledger.Iteration, cur
 		if lead.Unread == "" && lead.Answer != nil {
 			out.held = append(out.held, toldOf(lead)...)
 		}
-		text, held, shown := r.leadAgain(ctx, told, nested, history, current, b)
+		text, held, shown := r.leadAgain(told, nested, history, current, b)
 		rendered, out.held = append(rendered, text), append(out.held, held...)
 		out.rendered = max(out.rendered, shown)
 	}
@@ -204,7 +201,7 @@ func (t tasksTold) from(place int64) int64 {
 // read off its round's notes it says nothing, as unreadable it claims a copy
 // the engine holds, and among the leads not kept it would sort before the task
 // it can follow, which would then seem to stand over it.
-func (r *Runner) leadAgain(ctx context.Context, told ResumeLead, tasks tasksTold, history []ledger.Iteration,
+func (r *Runner) leadAgain(told ResumeLead, tasks tasksTold, history []ledger.Iteration,
 	current int, b provenance.Boundary) (text string, held []toldHeld, rendered int) {
 
 	lead := told.Lead
@@ -219,9 +216,9 @@ func (r *Runner) leadAgain(ctx context.Context, told ResumeLead, tasks tasksTold
 		}
 		return prompts.ReviewNotKept, nil, 0
 	case toldAsFresh(lead):
-		return r.freshAgain(ctx, lead, tasks.from(lead.Seq), history, current, b)
+		return r.freshAgain(lead, tasks.from(lead.Seq), history, current, b)
 	case toldAsTask(lead):
-		return r.taskAgain(ctx, lead, tasks.from(lead.Seq), history, current, b)
+		return r.taskAgain(lead, tasks.from(lead.Seq), history, current, b)
 	}
 	return prompts.LeadUnread, nil, 0
 }
@@ -252,7 +249,7 @@ func reviewOf(history []ledger.Iteration, iteration int) (string, bool) {
 // task and seem overridden by it. held is the held calls they tell the outcome
 // of; rendered, how many entries of history the task renders as work done,
 // whose calls no list of the brief repeats ([Runner.closedShown]).
-func (r *Runner) taskAgain(ctx context.Context, lead sandbox.Lead, from int64, history []ledger.Iteration,
+func (r *Runner) taskAgain(lead sandbox.Lead, from int64, history []ledger.Iteration,
 	current int, b provenance.Boundary) (string, []toldHeld, int) {
 
 	m := prompts.NextTurn{Fire: notify.Scheduled(r.cfg.Turn.ConversationKey)}
@@ -260,21 +257,21 @@ func (r *Runner) taskAgain(ctx context.Context, lead sandbox.Lead, from int64, h
 		m.BaseTurn, m.EndedAt, m.CapturedAt = provenance.Neutralise(b, base.Turn), base.EndedAt, base.CapturedAt
 		m.WentOn, m.Lost, m.Interrupted = base.WentOn, base.Lost, base.Interrupted
 	}
-	return r.askAgain(ctx, prompts.NextTurnAgain(m), lead, from, history, current, b)
+	return r.askAgain(prompts.NextTurnAgain(m), lead, from, history, current, b)
 }
 
 // freshAgain is a fresh lead told again, to a run working in round current:
 // the turn's ask as the fresh brief rendered it, with the answers that brief
 // told, as [Runner.taskAgain] tells a task's, under [prompts.FreshTaskAgain]
 // rather than a turn boundary, which that brief never said.
-func (r *Runner) freshAgain(ctx context.Context, lead sandbox.Lead, from int64, history []ledger.Iteration,
+func (r *Runner) freshAgain(lead sandbox.Lead, from int64, history []ledger.Iteration,
 	current int, b provenance.Boundary) (string, []toldHeld, int) {
-	return r.askAgain(ctx, prompts.FreshTaskAgain, lead, from, history, current, b)
+	return r.askAgain(prompts.FreshTaskAgain, lead, from, history, current, b)
 }
 
 // askAgain is the turn's ask a task or fresh lead's brief rendered, told again
 // under heading ([Runner.taskAgain], [Runner.freshAgain]).
-func (r *Runner) askAgain(ctx context.Context, heading string, lead sandbox.Lead, from int64,
+func (r *Runner) askAgain(heading string, lead sandbox.Lead, from int64,
 	history []ledger.Iteration, current int, b provenance.Boundary) (string, []toldHeld, int) {
 
 	task := *lead.Task
@@ -283,7 +280,7 @@ func (r *Runner) askAgain(ctx context.Context, heading string, lead sandbox.Lead
 	if task.Reviewed > 0 {
 		reviewed, _ = reviewOf(history, task.Reviewed)
 	}
-	told := heading + "\n\n" + r.turnAsk(ctx, rendered, reviewed).Nested().Text
+	told := heading + "\n\n" + r.turnAsk(rendered, reviewed).Nested().Text
 	answers := earlierAnswers(answersBetween(r.cfg.Resume.Leads, from, lead.Seq), current, rendered, 0, false, b)
 	if answers.section.Text != "" {
 		told += "\n\n" + answers.section.Nested().Text
@@ -310,10 +307,10 @@ func roundsThrough(history []ledger.Iteration, round int) []ledger.Iteration {
 // prior-work block of history, the earlier turns' endings and the seat's access
 // changes. Notes are told again by their own rule ([Runner.toldNotes]), never
 // inside a lead.
-func (r *Runner) turnAsk(ctx context.Context, history []ledger.Iteration, notes string) prompts.Prompt {
+func (r *Runner) turnAsk(history []ledger.Iteration, notes string) prompts.Prompt {
 	return prompts.BuildPhaseUserMessage(prompts.UserMessage{
 		TaskDescription:   r.taskFor(notes),
-		PriorWork:         r.priorWork(ctx, history),
+		PriorWork:         r.priorWork(history),
 		Endings:           r.cfg.Endings,
 		CapabilityChanges: r.cfg.CapabilityChanges,
 	})

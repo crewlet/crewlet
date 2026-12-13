@@ -3,13 +3,15 @@ package ledger
 import (
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // A CALL LINE'S HALVES ARE THE LINE THE LEDGER DRAWS. [CallLine] is what a
 // renderer that draws one call on its own (internal/engine's account of a late
 // call) and every render of a list share, so the two never part: joined with
 // ` → `, its halves are the call's line in [FormatCalls] under the same
-// options, whatever the call — a success, a failure whose error is fitted, a
+// options, whatever the call — a success, a failure whose error is omitted, a
 // withheld call and one whose arguments could not be read.
 //
 // Mutation: draw a half in CallLine apart from the render (a separator, a
@@ -18,10 +20,9 @@ func TestACallLinesHalvesAreTheLineTheLedgerDraws(t *testing.T) {
 	t.Parallel()
 	opts := Format(nil, nil)
 	long := strings.Repeat("e", ValueLimit+1)
-	opts.Fitted = Fitted{{Kind: PieceError, Text: long, Limit: ValueLimit}: "(an error omitted)"}
 	for name, call := range map[string]Call{
 		"a success":           {Name: "post_message", Args: map[string]any{"channel": "#eng", "text": "ship it"}},
-		"a fitted failure":    {Name: "read_page", Args: map[string]any{"id": 7}, Result: long, Failed: true},
+		"an omitted failure":  {Name: "read_page", Args: map[string]any{"id": 7}, Result: long, Failed: true},
 		"a withheld call":     {Name: "tr_close_issue", Withheld: true},
 		"unread arguments":    {Name: "delegate", ArgsUnread: true, Result: "bad JSON", Failed: true},
 		"no arguments at all": {Name: "list_tools"},
@@ -78,25 +79,23 @@ func TestReviewsEvidenceLogKeepsAToolsLineBreaks(t *testing.T) {
 }
 
 // A FRESH RUN IS TOLD WHAT ITS WRITES RETURNED, NEVER A READ'S: under Answers a
-// successful write's line ends with its answer, on one line, fitted past
-// ValueLimit as an error is (a piece the caller rewrites); a read, a failed
-// call and a write that returned nothing keep their lines; and without Answers
-// no line changes.
+// successful write's line ends with its answer, on one line, shown by size and
+// digest past ValueLimit as an error is; a read, a failed call and a write that
+// returned nothing keep their lines; and without Answers no line changes.
 //
-// Mutation: show a read's answer, cut a long answer rather than name it a
-// piece, or show answers without Answers, and a case goes red.
+// Mutation: show a read's answer, cut a long answer rather than omit it, or
+// show answers without Answers, and a case goes red.
 func TestAFreshRunIsToldWhatItsWritesReturned(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("a", ValueLimit) + " ENG-9"
 	opts := Format(nil, []string{"tr_search"})
 	opts.Answers = true
-	opts.Fitted = Fitted{{Kind: PieceAnswer, Text: long, Limit: ValueLimit}: "(created ENG-9)"}
 	for name, c := range map[string]struct {
 		call    Call
 		outcome string
 	}{
 		"a write":                   {Call{Name: "tr_create", Result: "Created ENG-8\nat /eng/8"}, "success: Created ENG-8 at /eng/8"},
-		"a write past the limit":    {Call{Name: "tr_create", Result: long}, "success: (created ENG-9)"},
+		"a write past the limit":    {Call{Name: "tr_create", Result: long}, "success: " + textcut.Omitted(long)},
 		"a read":                    {Call{Name: "tr_search", Result: "ENG-1, ENG-2"}, "success"},
 		"a failed write":            {Call{Name: "tr_create", Result: "denied", Failed: true}, "error: denied"},
 		"a write returning nothing": {Call{Name: "tr_close"}, "success"},
@@ -104,10 +103,6 @@ func TestAFreshRunIsToldWhatItsWritesReturned(t *testing.T) {
 		if _, got := CallLine(c.call, opts); got != c.outcome {
 			t.Errorf("%s: the line ends %q, want %q", name, got, c.outcome)
 		}
-	}
-	pieces := CallPieces([]Call{{Name: "tr_create", Result: long}, {Name: "tr_search", Result: long}}, opts)
-	if len(pieces) != 1 || pieces[0] != (Piece{Kind: PieceAnswer, Text: long, Limit: ValueLimit}) {
-		t.Errorf("the pieces to fit are %+v, want the write's answer alone", pieces)
 	}
 	opts.Answers = false
 	if _, got := CallLine(Call{Name: "tr_create", Result: "Created ENG-8"}, opts); got != "success" {

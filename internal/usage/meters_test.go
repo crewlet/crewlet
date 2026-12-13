@@ -109,7 +109,7 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 					Busy: 999 * time.Millisecond, Working: 5 * time.Second}},
 		},
 		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
-			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
+			{Phase: "auxiliary", Worker: "assistant_title", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
 	})
 	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: agentOne}); len(seat.Tools) !=
 		usage.ToolsPerSeatDay || seat.ToolsElided != 89 {

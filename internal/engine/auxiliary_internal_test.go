@@ -470,7 +470,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 		t.Fatalf("a seat's call: company %d, seat %d — want 42 on both",
 			day(coord.OrgScope), day(scopeOf(t, c, dev)))
 	}
-	call(dev, auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge})
+	call(dev, auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle})
 	if day(coord.OrgScope) != 84 || day(scopeOf(t, c, dev)) != 42 {
 		t.Fatalf("a person's question: company %d, seat %d — want it on the company alone",
 			day(coord.OrgScope), day(scopeOf(t, c, dev)))
@@ -489,7 +489,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	if seat := byPurpose[types.AuxMemoryFilter]; seat.Agent == "" || seat.ActorSeat != "" {
 		t.Errorf("a seat's call was recorded as %+v, want the seat by its agent id", seat)
 	}
-	for _, purpose := range []types.AuxPurpose{types.AuxAnswerKnowledge, types.AuxSkillPromotion} {
+	for _, purpose := range []types.AuxPurpose{types.AuxAssistantTitle, types.AuxSkillPromotion} {
 		rec := byPurpose[purpose]
 		if rec.Agent != "" || rec.RoleName != "" || rec.ActorSeat == "" {
 			t.Errorf("%s was recorded as %+v, want a person's: actor_seat, no agent, no role", purpose, rec)

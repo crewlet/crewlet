@@ -86,13 +86,7 @@ var refusalSamples = map[string]caveat.Refusal{
 	"ArtifactQuotaReached":       caveat.ArtifactQuotaReached(),
 	"ArtifactTrashed":            caveat.ArtifactTrashed(),
 	"MembersChanged":             caveat.MembersChanged(),
-	"ModelAtLimit":               caveat.ModelAtLimit(),
-	"TokenBudgetSpent":           caveat.TokenBudgetSpent(caveat.CompanyTokenBudget()),
-	"TokenBudgetSpent (a seat's)": caveat.TokenBudgetSpent(
-		caveat.Remedy{Setting: caveat.SettingSeatTokenBudget, Seat: "backend-engineer"}),
-	"TokenBudgetSpent (a person's assistant)": caveat.TokenBudgetSpent(
-		caveat.AssistantTokenBudget()),
-	"DatastoreQuotaReached": caveat.DatastoreQuotaReached(),
+	"DatastoreQuotaReached":      caveat.DatastoreQuotaReached(),
 	"MergeGateUnmet": caveat.MergeGateUnmet([]caveat.GateCondition{
 		{Kind: "approval", WaitsOn: []string{"cto"}},
 		{Kind: "check", WaitsOn: []string{"backend-engineer", "cto"}},
@@ -250,18 +244,13 @@ func TestARefusalsWordsRideItsError(t *testing.T) {
 	}
 }
 
-// A REFUSAL CROSSES TO A PEER WHOLE: its words and the remedy beside them,
-// each rebuilt by [caveat.SaidFromPeer] from what [caveat.Refusal.MarshalJSON]
-// wrote. A remedy dropped on the way would leave a person on another node told
-// a budget is spent with nothing to open; one this build does not know is
-// dropped and the words kept, since the words alone are still the person's.
-func TestARefusalCrossesToAPeerWithItsRemedy(t *testing.T) {
+// A REFUSAL CROSSES TO A PEER WHOLE: its words, rebuilt by
+// [caveat.SaidFromPeer] from what [caveat.Refusal.MarshalJSON] wrote, so a
+// person on another node reads the sentence this node's catalog wrote.
+func TestARefusalCrossesToAPeerWithItsWords(t *testing.T) {
 	t.Parallel()
 	for _, words := range []caveat.Refusal{
-		caveat.QuestionRemoved(),
-		caveat.TokenBudgetSpent(caveat.Remedy{Setting: caveat.SettingSeatTokenBudget, Seat: "backend-engineer"}),
-		caveat.TokenBudgetSpent(caveat.AssistantTokenBudget()),
-		caveat.ModelAtLimit(),
+		caveat.QuestionRemoved(), caveat.ArtifactQuotaReached(), caveat.MembersChanged(),
 	} {
 		raw, err := json.Marshal(words)
 		if err != nil {
@@ -269,52 +258,6 @@ func TestARefusalCrossesToAPeerWithItsRemedy(t *testing.T) {
 		}
 		if back, err := caveat.SaidFromPeer(raw); err != nil || back == nil || back.Words != words {
 			t.Errorf("%s crossed as %+v (%v)", raw, back, err)
-		}
-	}
-	for _, raw := range []string{
-		`{"person":"The budget is spent.","remedy":{"setting":"plan_quota"}}`,
-		`{"person":"The budget is spent.","remedy":{"setting":"seat_token_budget"}}`,
-		`{"person":"The budget is spent.","remedy":{"setting":"company_token_budget","seat":"pm"}}`,
-		`{"person":"The budget is spent.","remedy":{"setting":"seat_token_budget","seat":"../../settings"}}`,
-	} {
-		back, err := caveat.SaidFromPeer([]byte(raw))
-		if err != nil || back == nil || back.Words.Person() != "The budget is spent." ||
-			!back.Words.Remedy().IsZero() {
-			t.Errorf("%s was rebuilt as %+v, want the words and no remedy", raw, back)
-		}
-	}
-}
-
-// A LIMIT'S REFUSAL NAMES THE SETTING THAT CAUSED IT, and every setting is one
-// of [caveat.Settings]: the dashboard resolves each to the screen that edits it
-// (TestTheDashboardKnowsEverySettingARemedyNames), so a remedy naming one it
-// does not know would draw nothing. A model's usage limit names the company's
-// models, where it is given a fallback. No other refusal in the catalog carries
-// a remedy, since nothing it refuses for is a limit a person can raise.
-func TestEveryRemedyNamesAKnownSetting(t *testing.T) {
-	t.Parallel()
-	limits := func(name string) bool {
-		return strings.HasPrefix(name, "TokenBudgetSpent") || strings.HasPrefix(name, "ModelAtLimit")
-	}
-	for name, r := range refusalSamples {
-		remedy := r.Remedy()
-		switch {
-		case limits(name) && remedy.IsZero():
-			t.Errorf("%s carries no remedy, so a person is told of a limit "+
-				"with nothing to open", name)
-		case !limits(name) && !remedy.IsZero():
-			t.Errorf("%s carries the remedy %+v for a refusal no limit caused", name, remedy)
-		case !remedy.IsZero() && !remedy.Setting.Valid():
-			t.Errorf("%s names the setting %q, which is not one of %v", name,
-				remedy.Setting, caveat.Settings())
-		}
-	}
-	if got := caveat.ModelAtLimit().Remedy(); got != caveat.ModelProviders() {
-		t.Errorf("a model at its usage limit names %+v, want the company's models", got)
-	}
-	for _, bad := range []caveat.Remedy{{}, {Setting: caveat.SettingSeatTokenBudget, Seat: "Not A Handle"}} {
-		if got := caveat.TokenBudgetSpent(bad).Remedy(); got != caveat.CompanyTokenBudget() {
-			t.Errorf("a spent budget naming %+v carried %+v, want the company's", bad, got)
 		}
 	}
 }

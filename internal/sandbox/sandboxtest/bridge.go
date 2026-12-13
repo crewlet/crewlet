@@ -316,26 +316,3 @@ func testABridgedCallAfterItsJobsClaimStaysOnItsJob(t *testing.T, s sandbox.Pend
 			len(got.Log.Calls), got.Launch.Bridged, bridged(2))
 	}
 }
-
-// WHAT CONDENSING A PARKED JOB'S COLLECTION COST IS PARKED WITH ITS QUESTION,
-// on the job's own record, for the resume the answer drives — which may run
-// days later on another node, with nothing collected — exactly as the job's own
-// tokens are. A second launch on the turn is a new job, and carries none of it.
-func testAParkedJobsCondensationIsKeptForItsAnswer(t *testing.T, s sandbox.PendingStore) {
-	ctx := t.Context()
-	r := run("t-park-condensed")
-	mustLaunched(t, s, r)
-	cost := sandbox.AuxTokens{Input: 900, Output: 60, CacheRead: 300}
-	if err := s.MarkAwaiting(ctx, r.TurnID, sandbox.Clarification{
-		AskedAt: base, InputTokens: 5000, OutputTokens: 400, Condensed: cost,
-	}); err != nil {
-		t.Fatalf("MarkAwaiting: %v", err)
-	}
-	if got := mustGet(t, s, r.TurnID).Launch.Condensed; got != cost {
-		t.Fatalf("the parked job's condensation = %+v, want %+v", got, cost)
-	}
-	mustBeginLaunch(t, s, run("t-park-condensed"))
-	if got := mustGet(t, s, r.TurnID).Launch.Condensed; got != (sandbox.AuxTokens{}) {
-		t.Fatalf("a new job carries the last one's condensation: %+v", got)
-	}
-}

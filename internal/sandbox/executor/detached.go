@@ -460,9 +460,8 @@ type Runner struct {
 
 	// failureBound is how much of the end of a run's error stream's
 	// redaction a collection keeps, and the most a composed failure may be:
-	// [sandbox.MaxFailureBytes] in every runner [New] builds. The failure is
-	// what the coordinator condenses, so it is held to what one condensation
-	// takes beside the coordinator's prefix; from the end, because a process's
+	// [sandbox.MaxFailureBytes] in every runner [New] builds, what the run's
+	// record carries whole beside the coordinator's prefix; from the end, because a process's
 	// conclusion is the last thing it prints. The engine's own sentences come
 	// first and the stream gets what is left ([failureDetail]). A field so the
 	// suite can stage a failure past it in kilobytes, not mebibytes.
@@ -1820,10 +1819,10 @@ func (s *secretsOnce) of(text string) string {
 func unreadNote(unread int64, none bool) string {
 	if none {
 		return fmt.Sprintf("(the error stream, %s, is not shown: the engine's own account of the "+
-			"run fills what one condensation can take)", humanSize(unread))
+			"run fills what a run's record carries of its failure)", humanSize(unread))
 	}
 	return fmt.Sprintf("(the error stream's first %s are not shown: a run's failure shows the end of "+
-		"its redaction, as much of it as one condensation can take beside the engine's own account)",
+		"its redaction, as much of it as a run's record carries beside the engine's own account)",
 		humanSize(unread))
 }
 

@@ -403,7 +403,7 @@ func TestEveryAnswerTheActRouteGivesIsWordedForAPerson(t *testing.T) {
 		if caveats, _ := answer["caveats"].([]any); len(caveats) == 0 {
 			t.Errorf("%s answered no caveats: %v", tc.name, answer)
 		}
-		for _, problem := range caveattest.AnswerProblems(tc.tool, answer) {
+		for _, problem := range caveattest.AnswerProblems(answer) {
 			t.Errorf("%s: %s", tc.name, problem)
 		}
 	}
@@ -420,7 +420,7 @@ func TestEveryAnswerTheActRouteGivesIsWordedForAPerson(t *testing.T) {
 		t.Errorf("a room's new topic answered the receipt %v, want its topic and its "+
 			"purpose as they were stored", answer["receipt"])
 	}
-	for _, problem := range caveattest.AnswerProblems(chatlet.UpdateChannelTool, answer) {
+	for _, problem := range caveattest.AnswerProblems(answer) {
 		t.Errorf("a room's new topic: %s", problem)
 	}
 
@@ -435,7 +435,7 @@ func TestEveryAnswerTheActRouteGivesIsWordedForAPerson(t *testing.T) {
 		t.Errorf("an answer to a parked run answered the receipt %v, want the question "+
 			"as the run asked it", answer["receipt"])
 	}
-	for _, problem := range caveattest.AnswerProblems(builtin.AnswerExecutorTool, answer) {
+	for _, problem := range caveattest.AnswerProblems(answer) {
 		t.Errorf("an answer to a parked run: %s", problem)
 	}
 }

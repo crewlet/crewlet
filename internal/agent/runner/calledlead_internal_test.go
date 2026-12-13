@@ -124,7 +124,7 @@ func TestTheEnginesAnswerKeepsALeadOfItsOwnKind(t *testing.T) {
 		}
 	}
 	unknown := ResumeLead{Lead: sandbox.Lead{Kind: "verdict", Round: 1, Unread: "of a kind this build does not know"}}
-	if told, _, _ := (&Runner{}).leadAgain(t.Context(), unknown, nil, nil, 1, provenance.NewBoundary()); told !=
+	if told, _, _ := (&Runner{}).leadAgain(unknown, nil, nil, 1, provenance.NewBoundary()); told !=
 		prompts.LeadUnread {
 		t.Errorf("a lead of a kind this build does not know is told as:\n%s", told)
 	}

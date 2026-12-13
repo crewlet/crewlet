@@ -112,17 +112,13 @@ export const WRITE_REASONS: Readonly<Record<Exclude<WriteBlock, "held" | "no_acc
 const NEEDS: { readonly [T in ActionTool]: { readonly apps: readonly App[] } } = ACTIONS;
 
 /**
- * The apps ANY ONE of which a change needs — its app for an app's change,
- * every app for one that draws on whichever the caller holds
- * (`answer_knowledge`), none for a change that is no app's (pausing a seat,
- * answering an executor).
+ * The apps a change needs — its app for an app's change, none for a change
+ * that is no app's (pausing a seat, answering an executor).
  *
  * THE ROW'S OWN `apps` (`contract/actions.ts`), which an engine gate holds to
- * the authority table's row for the tool. It used to be read off the row's
- * `domain`, the log the write lands in — a different fact, which agreed only
- * while every app's change landed in that app's log: `answer_knowledge` lands
- * in none and needs an app, so a reader holding neither was told the engine
- * does not make the change rather than what to ask an admin for.
+ * the authority table's row for the tool, never the row's `domain`, the log
+ * the write lands in: a person's chat read cursor and the atlas's writes land
+ * in no log a question reads and still need their app.
  */
 export function actionApps(tool: ActionTool): readonly App[] {
   return NEEDS[tool].apps;

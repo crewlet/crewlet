@@ -55,10 +55,9 @@ func TestTheBackgroundPassesDefuseWhatTheyRead(t *testing.T) {
 	t.Run("episode compaction", func(t *testing.T) {
 		t.Parallel()
 		long := ep
-		long.PlanSummary = strings.Repeat("the deploy log said ", 20)
-		condensed := map[string]string{flatten(long.PlanSummary): "a rewrite " + closer}
+		long.PlanSummary = strings.Repeat("the deploy log said ", 20) + closer
 		defused(t, "the compaction prompt",
-			RenderCluster(b, Cluster{Handle: "ceo", Episodes: []Episode{ep, long}}, condensed))
+			RenderCluster(b, Cluster{Handle: "ceo", Episodes: []Episode{ep, long}}))
 	})
 
 	t.Run("skill promotion", func(t *testing.T) {

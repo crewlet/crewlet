@@ -627,7 +627,7 @@ func decodeTyped(t typedError) (reflect.Value, bool) {
 }
 
 // saidFromPeer rebuilds a refusal's person phrasing a peer carried as
-// `{"Words": {"person": "<sentence>", "remedy": {...}}}`, or reports false for
+// `{"Words": {"person": "<sentence>"}}`, or reports false for
 // missing or unreadable words, which leave the refusal its code's own sentence.
 func saidFromPeer(t typedError) (reflect.Value, bool) {
 	raw, ok := t.Fields["Words"]

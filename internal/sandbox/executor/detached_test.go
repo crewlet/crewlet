@@ -532,19 +532,18 @@ func TestEverythingCollectedIsRedacted(t *testing.T) {
 	}
 }
 
-// THE TRANSCRIPT LEAVES THE RUNNER WHOLE AND REDACTED. The record's bound is
-// the coordinator's to apply, in one place, after it redacts again; a runner
-// that cut it first would decide by position what of the log a reader sees,
-// and a runner that forgot to cut it would no longer be a hole.
+// THE TRANSCRIPT LEAVES THE RUNNER REDACTED, AND WHOLE WHERE THE FAILURE BOUND
+// HOLDS IT. The error stream is read once, for the failure and the transcript
+// alike, to that bound, which sits within the record's; a runner that cut a
+// transcript shorter would decide by position what of the log a reader sees.
 func TestTheTranscriptLeavesTheRunnerWholeAndRedacted(t *testing.T) {
 	t.Parallel()
 	runner := executor.NewClaudeCode()
 	b := box(t, runner)
 	p := paths(b)
 	secret := "sk-ant-" + strings.Repeat("Q7", 20)
-	// Just past the record's bound — the bound this runner must NOT apply —
-	// and well inside the failure bound the stream is read to.
-	stderr := "start " + secret + "\n" + strings.Repeat("日", sandbox.MaxRunTextBytes/3+1024) + "\nTHE CONCLUSION"
+	// Just inside the failure bound the stream is read to.
+	stderr := "start " + secret + "\n" + strings.Repeat("日", (sandbox.MaxFailureBytes-4096)/3) + "\nTHE CONCLUSION"
 	b.Put(p.Findings(), "Outcome: succeeded")
 	b.Put(p.Err(), stderr)
 
@@ -556,7 +555,7 @@ func TestTheTranscriptLeavesTheRunnerWholeAndRedacted(t *testing.T) {
 		t.Error("a credential left the runner unredacted")
 	}
 	if !strings.HasPrefix(res.Transcript, "start ") || !strings.HasSuffix(res.Transcript, "THE CONCLUSION") ||
-		len(res.Transcript) < sandbox.MaxRunTextBytes {
+		len(res.Transcript) < len(stderr)-len(secret) {
 		t.Errorf("the transcript is %d bytes opening %.20q; want the whole of it", len(res.Transcript), res.Transcript)
 	}
 	if !utf8.ValidString(res.Transcript) {
@@ -565,17 +564,16 @@ func TestTheTranscriptLeavesTheRunnerWholeAndRedacted(t *testing.T) {
 }
 
 // A crash explains itself at the bottom, so the failure a run that produced
-// nothing reports is its WHOLE stderr behind its exit status: the runner
-// bounds nothing a model reads, and the coordinator condenses a failure past
-// the record's bound keeping its cause.
+// nothing reports is its WHOLE stderr behind its exit status wherever the
+// failure bound holds it: nothing condenses a failure, so the runner's bound is
+// the most of it the run's record carries.
 func TestACrashDetailIsCarriedWholeBehindItsStatus(t *testing.T) {
 	t.Parallel()
 	runner := executor.NewClaudeCode()
 	b := box(t, runner)
 	p := paths(b)
-	// Past the record's bound, which the runner leaves to the coordinator,
-	// and inside the failure bound it reads the stream to.
-	stderr := strings.Repeat("noise\n", sandbox.MaxRunTextBytes/6+1024) + "FATAL: migrations/0007.sql is missing"
+	// Just inside the failure bound the runner reads the stream to.
+	stderr := strings.Repeat("noise\n", (sandbox.MaxFailureBytes-1024)/6) + "FATAL: migrations/0007.sql is missing"
 	b.Put(p.Err(), stderr)
 	b.Put(p.ExitCode(), "1")
 

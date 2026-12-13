@@ -495,43 +495,6 @@ Static org configuration (mission, vision, policies, role profile, team roster, 
 
 ---
 
-## Answering a question
-
-The same search answers **a person's question**: the dashboard's ⌘K answer block calls the operator tool
-[`answer_knowledge`](../reference/api-endpoints.md#answering-a-question-from-the-companys-knowledge),
-which writes a short Markdown answer from what the company has written down and
-lists its sources.
-
-```mermaid
-sequenceDiagram
-    participant P as Person (⌘K)
-    participant A as answer_knowledge
-    participant C as Company counter
-    participant S as Search
-    participant M as Auxiliary model
-    P->>A: q
-    A->>A: cache hit at this corpus position? → answer, cached, 0 tokens
-    A->>C: any company window with no room?
-    C-->>A: refuse budget_exhausted (nothing spent)
-    A->>S: hybrid: 5 pages + 3 work items
-    S-->>A: sources (bodies read whole)
-    A->>M: any source past 4 KiB, condensed for the question
-    M-->>A: rewrite (marked), or the source is dropped
-    A->>M: numbered sources + the question
-    M-->>A: answer citing [n]
-    A->>C: record the tokens it spent (company only)
-    A-->>P: answer_md, sources, tokens, model
-```
-
-- **From the sources and nothing else.** The model says only what the numbered sources say, cites each claim as `[n]`, and says so in one sentence when they do not answer. Each source reaches it inside a [fence](agent-runtime.md#text-somebody-else-wrote) of a token minted for the call (a page labelled as the search that found it, a work item's description as a colleague's with nobody named), with the standing sentence on what a fence means, so a page that addresses the model is read as the page's words. A long source is condensed under the same label, and the answer has the fence's two escapes applied. Source `[n]` is the n-th entry of `sources`, so a screen links every citation; each source's title is its writers' words and gets the same escapes, and the answer's `provenance` envelope says what the sources were read as (the least trust among them and every writer they name), since a person's assistant reading the answer reads those titles too. A question nothing matches is answered without a model and costs nothing.
-- **A person's, not a seat's, and only what the asker uses.** It takes either app and a caller who holds a seat: it searches pages only for a `doclet` holder and the board only for a `worklet` holder; a caller with neither is refused naming both. The answer cache is kept apart per set of apps, so an answer drawn from pages never reaches somebody who cannot read them. The seat is required (a person's, from the dashboard or their own assistant over `/operator/mcp`, or that of a token or service account the identity directory binds to one) because the spend is on somebody's behalf and runs on that seat's model; every person holds a human seat. A credential bound to no seat (a pipeline's token) is refused rather than answered on the company's default model, since a spend cannot be attributed to it. No seat is given the tool: a seat has `search_knowledge` and its own model, and a second model's summary in its context could not be checked.
-- **Charged to the company.** It runs on the auxiliary model of the asker's seat and is judged against the company's day, week and month (a person has no seat budget). A company window with no room refuses it before the call; after the call, exactly what the reply spent is recorded on the company's counter, whatever becomes of the answer, an empty reply the tool declines to show ("The model wrote no answer") included.
-- **A model at its usage limit is a wait.** Where the asker's auxiliary model has reached a usage limit its harness reported, nothing is launched or spent: the person is told the model has reached its limit, with the company's models as where an administrator gives it a fallback, and the answer carries the time until the model is tried again as its `Retry-After`, as every caller of a model at its limit reads it
-  ([ADR-0064](https://github.com/crewlet/crewlet/blob/main/adr/0064-a-model-at-its-limit-parks-the-seats-it-holds-and-a-seat-says-one-steady-thing.md)).
-- **Cached at a corpus position.** Each node keeps 256 answers, keyed on the question (case and spacing folded) and where its tracker, pages and vector rows last changed. Any write that could change an answer moves the position and retires every answer cached at the old one; a read, even a linearizable one that appends a barrier, moves nothing. A repeat spends nothing and says `cached: true`. A company on Confluence has no position to key on (the wiki changes without the node hearing), so its answers are never cached.
-
----
-
 ## Publishing knowledge docs
 
 Most shared knowledge is authored directly: a seat calls `write_page` (Doclet) or the vendor's MCP tools (Confluence). For docs kept in **version control** (onboarding pages, runbooks, playbooks) there are two paths, one per backend.

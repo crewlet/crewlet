@@ -10,10 +10,11 @@ import (
 	"testing"
 )
 
-// The ledger imports only the standard library and one leaf, as its package doc
-// states: the turn loop, the runner and the parked state all hold ledger
-// values, so they drag in whatever it imports. internal/plainjson is admitted
-// because a test of its own holds it to the standard library. Any other engine
+// The ledger imports only the standard library and two leaves, as its package
+// doc states: the turn loop, the runner and the parked state all hold ledger
+// values, so they drag in whatever it imports. internal/plainjson and
+// internal/textcut are admitted because each imports the standard library
+// alone (TestTextcutImportsOnlyTheStandardLibrary holds textcut to it). Any other engine
 // package ends the property yet still compiles, so only this notices. It reads
 // the package's own files, not its suite: that is what the build links.
 //
@@ -21,14 +22,17 @@ import (
 // naming it.
 func TestTheLedgerImportsNothingButALeaf(t *testing.T) {
 	t.Parallel()
-	const leaf = "github.com/crewlet/crewlet/internal/plainjson"
+	leaves := map[string]bool{
+		"github.com/crewlet/crewlet/internal/plainjson": false,
+		"github.com/crewlet/crewlet/internal/textcut":   false,
+	}
 
 	pkg, err := build.ImportDir(".", 0)
 	if err != nil {
 		t.Fatalf("listing the package's files: %v", err)
 	}
 	fset := token.NewFileSet()
-	checked, sawLeaf := 0, false
+	checked := 0
 	for _, name := range pkg.GoFiles {
 		parsed, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, name), nil, parser.ImportsOnly)
 		if err != nil {
@@ -40,14 +44,14 @@ func TestTheLedgerImportsNothingButALeaf(t *testing.T) {
 				t.Fatalf("%s: unquoting import %s: %v", name, spec.Path.Value, err)
 			}
 			checked++
-			if path == leaf {
-				sawLeaf = true
+			if _, ok := leaves[path]; ok {
+				leaves[path] = true
 				continue
 			}
 			// The first element of every module path holds a dot (it is a
 			// domain) and no standard-library path's does.
 			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") {
-				t.Errorf("%s imports %q, which is neither the standard library nor %s", name, path, leaf)
+				t.Errorf("%s imports %q, which is neither the standard library nor an admitted leaf", name, path)
 			}
 		}
 	}
@@ -58,7 +62,9 @@ func TestTheLedgerImportsNothingButALeaf(t *testing.T) {
 		t.Fatalf("read %d files and %d imports; the walk is not reading the package",
 			len(pkg.GoFiles), checked)
 	}
-	if !sawLeaf {
-		t.Fatalf("no file imports %s; the admitted leaf is stale", leaf)
+	for leaf, saw := range leaves {
+		if !saw {
+			t.Errorf("no file imports %s; the admitted leaf is stale", leaf)
+		}
 	}
 }

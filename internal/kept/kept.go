@@ -30,14 +30,14 @@
 //     compares all the record kept, and nothing the marker added.
 //   - A TOOL'S ARGUMENTS keep their shape: a VALUE past what the record holds
 //     is replaced by a marker naming its size and four bytes of its digest
-//     ([Args]), the way internal/compact's Omitted names a payload it could not
+//     ([Args]), the way internal/textcut's Omitted names a payload it does not
 //     carry, so two left-out values are still told apart. LEAVES go first,
 //     largest first: an identifier is short and stays whole beside the body
 //     that is left out, which is what a reader of the call needs to know where
 //     it went.
 //
-// Never a fragment that reads as the whole, which is the cut internal/compact
-// and internal/textcut were written to remove: a value is left out whole or
+// Never a fragment that reads as the whole, which is the cut internal/textcut
+// was written to remove: a value is left out whole or
 // kept whole, and an opening is always followed by its marker.
 //
 // A reader that COMPARES two calls' arguments, rather than reading them,

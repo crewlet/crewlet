@@ -20,7 +20,7 @@ import { overWords, utf8Bytes } from "./format.ts";
  * of the phrase with the whitespace at its ends trimmed.
  *
  * A SCREEN SENDS NOTHING PAST IT AND SAYS THIS, for every one of the engine's
- * ranked questions (`work_search`, `knowledge`, `answer_knowledge`). Sent, it
+ * ranked questions (`work_search`, `knowledge`, `chat_search`). Sent, it
  * is refused as `bad_params`, and a search that quietly lost its results to a
  * refusal reads as a company with nothing written down. Cut to fit, it is a
  * search on wherever the cut fell — and a `maxLength` on the box is that same

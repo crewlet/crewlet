@@ -60,7 +60,6 @@ const refusal = (code: "conflict" | "unavailable", wait: number | null): ActResu
   reason: "",
   retryable: wait !== null,
   ...(wait === null ? {} : { retryAfterMs: wait }),
-  remedy: null,
 });
 
 describe("the wait before asking again", () => {

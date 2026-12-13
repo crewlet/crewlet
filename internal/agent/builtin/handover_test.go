@@ -55,7 +55,6 @@ import (
 // hand-kept list: the reads somebody remembers are not the reads there are.
 var handsOverWords = map[string]string{
 	builtin.ListRunsTool:             "TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked",
-	builtin.AnswerKnowledgeTool:      "TestEveryUntrustedReadIsFenced/answer_knowledge",
 	builtin.AnswerExecutorTool:       "TestEveryUntrustedReadIsFenced/answer_executor",
 	builtin.CodeBlameTool:            "TestEveryUntrustedReadIsFenced/code_blame",
 	builtin.CodeCherryPickTool:       "TestEveryUntrustedReadIsFenced/code_cherry_pick",
@@ -589,7 +588,6 @@ func commentSweepArgs(artifact string, th artifactsdomain.CommentThread) map[str
 func sweepArgs(artifact string) map[string]map[string]any {
 	return map[string]map[string]any{
 		builtin.A2AAskTool:               {"target": "agent-ceo", "brief": "a plain brief"},
-		builtin.AnswerKnowledgeTool:      {"q": "how do we deploy"},
 		builtin.AnswerExecutorTool:       {"turn_id": "turn-1", "launch_id": "launch-turn-1", "answer": "yes"},
 		builtin.ArtifactFormatTool:       {"kind": "doc"},
 		builtin.ArtifactMarkInboxTool:    {"read": []any{"r-1"}},

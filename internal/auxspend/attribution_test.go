@@ -21,7 +21,7 @@ import (
 // The seam refuses an attribution with no valid purpose at run time, turning a
 // forgotten purpose into a call that never happens, on a path a test may never
 // drive. So the source holds the rule: every call of the seam's method hands it
-// a PURPOSE constant written at the call (`types.Aux…`, `types.AuxCondense(…)`),
+// a PURPOSE constant written at the call (`types.Aux…`),
 // through `.For(…)`, `.Reflecting(…)`, or the `Purpose` of a `Use` literal.
 //
 // Two shapes pass a purpose through, each held one frame further out: a seam
@@ -33,13 +33,14 @@ func TestEveryAuxiliaryCallStatesItsPurpose(t *testing.T) {
 	calls, unstated := auxiliaryCalls(files)
 	for _, where := range unstated {
 		t.Errorf("%s resolves the auxiliary model without stating a "+
-			"purpose constant — write types.Aux… (or types.AuxCondense) at "+
+			"purpose constant — write types.Aux… at "+
 			"the call, so the spend is filed under the line of code that made it", where)
 	}
-	if calls < 10 {
+	if calls < 8 {
 		// THE GATE COUNTS WHAT IT READ: a walk that found no calls would
-		// pass having checked nothing.
-		t.Fatalf("found %d calls of the auxiliary seam, want the dozen-odd the tree makes", calls)
+		// pass having checked nothing. Eight is what the tree makes; a change
+		// that removes one lowers this with it.
+		t.Fatalf("found %d calls of the auxiliary seam, want the eight the tree makes", calls)
 	}
 
 	// The forwarders' callers, one frame out.
@@ -190,18 +191,15 @@ func forwardedPurpose(arg ast.Expr, fn *ast.FuncDecl) bool {
 	return declared && isParam(ident.Name, fn)
 }
 
-// isPurpose is a purpose constant: types.Aux… that is not a stage, or a
-// compaction's types.AuxCondense(…).
+// isPurpose is a purpose constant: types.Aux… that is not a stage.
 func isPurpose(e ast.Expr) bool {
-	switch v := e.(type) {
-	case *ast.SelectorExpr:
-		pkg, ok := v.X.(*ast.Ident)
-		return ok && pkg.Name == "types" && strings.HasPrefix(v.Sel.Name, "Aux") &&
-			!strings.HasPrefix(v.Sel.Name, "AuxStage")
-	case *ast.CallExpr:
-		return isSelector(v.Fun, "types", "AuxCondense")
+	v, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
 	}
-	return false
+	pkg, ok := v.X.(*ast.Ident)
+	return ok && pkg.Name == "types" && strings.HasPrefix(v.Sel.Name, "Aux") &&
+		!strings.HasPrefix(v.Sel.Name, "AuxStage")
 }
 
 func isSelector(e ast.Expr, pkg, name string) bool {

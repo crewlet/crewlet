@@ -93,7 +93,7 @@ func TestAVersionTheHeaderStatedIsAFailedPrecondition(t *testing.T) {
 				t.Errorf("the refusal dropped what it was about or its code's own "+
 					"sentence: %v", got.body)
 			}
-			for _, problem := range caveattest.AnswerProblems(tool, got.body) {
+			for _, problem := range caveattest.AnswerProblems(got.body) {
 				t.Errorf("the refusal: %s", problem)
 			}
 			said := heard.Said()

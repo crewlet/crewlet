@@ -106,7 +106,7 @@ func (d dataTools) serves() bool {
 // artifactDataCandidates are the datastore tools a seat's registry may offer.
 func artifactDataCandidates(deps Deps) []candidate {
 	a := deps.Artifacts
-	a.work, a.compact = deps.Work, deps.Compact
+	a.work = deps.Work
 	return artifactDataToolSet(dataTools{art: a, data: deps.ArtifactData})
 }
 

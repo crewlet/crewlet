@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -418,25 +417,4 @@ func (e *Engine) seamFor(c *Company) (auxiliarySeam, bool) {
 		charge: e.auxiliaryCharge(c), share: e.learningShareFor(c), now: e.now,
 		clock: e.budgetClock,
 	}, true
-}
-
-// compactorFor is the compactor this epoch rewrites over-budget text with: the
-// auxiliary seam, so a rewrite is charged and recorded, over the engine's one
-// cache. Built per call because it is two pointers; the cache is what is kept.
-func (e *Engine) compactorFor(c *Company) *compact.Compactor {
-	models := e.auxiliaryFor(c)
-	if models == nil {
-		return nil
-	}
-	return compact.New(models, e.rewrites)
-}
-
-// seatCompactor is the epoch's compactor bound to one seat and one attribution
-// — the zero [compact.Bound], which rewrites nothing, where the handle names no
-// agent seat or the company has no models.
-func (e *Engine) seatCompactor(c *Company, handle string, use auxspend.Use) compact.Bound {
-	if c == nil || c.Org == nil {
-		return compact.Bound{}
-	}
-	return e.compactorFor(c).For(c.Org.AgentSeatByHandle(handle), use)
 }

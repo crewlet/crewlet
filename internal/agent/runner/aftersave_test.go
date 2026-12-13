@@ -1,7 +1,6 @@
 package runner_test
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,11 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -242,9 +237,8 @@ func TestAContinuationCountsTheDroppedCallsMadeAfterItsSave(t *testing.T) {
 
 // THE CALLS AFTER A SAVE ARE HELD TO THE LEDGER'S BUDGETS. Each is kept up to
 // 16 KiB, so the continuation lists them as the prior-work ledger lists a
-// round: an argument value or a failed call's error past its budget rewritten
-// by the seat's auxiliary model or, with none, omitted by size and digest,
-// never cut and never whole; reads past the ledger's cap counted, not listed;
+// round: an argument value or a failed call's error past its budget omitted by
+// size and digest, never cut and never whole; reads past the ledger's cap counted, not listed;
 // every write listed.
 //
 // Mutation: render the list verbatim, with no budget, and every read and both
@@ -281,13 +275,10 @@ func TestTheCallsAfterASaveAreHeldToTheLedgersBudgets(t *testing.T) {
 // FIRST. The calls after the save and the late calls are one round's, told in
 // one brief under two headings: nine late reads and nine after the save are
 // twelve read lines, every late read and the first three after, whose heading
-// counts the six left out. Only what is shown is rewritten (a read past the cap
-// costs none, a late write's long body one), and on a compactor that remembers
-// the turn's rewrites, as the engine's does, the fresh brief rewrites none again.
+// counts the six left out; the late write's long body is shown by its size.
 //
 // Mutation: a cap per list tells eighteen reads; spending the cap after the
-// save first tells three late reads; naming the payloads list by list rewrites
-// the read the brief never shows.
+// save first tells three late reads.
 func TestAContinuationsToldCallsShareOneReadCap(t *testing.T) {
 	t.Parallel()
 	read := func(n int, channel string) runner.BridgedCall {
@@ -308,8 +299,6 @@ func TestAContinuationsToldCallsShareOneReadCap(t *testing.T) {
 	write.Late = true
 	bridged = append(bridged, write)
 
-	const rewrite = 37
-	meter := &countingMeter{}
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
 	launched, req := launch(t, entries, buildOpts{}, 1, "", nil)
 	parked, _ := launched.Suspended()
@@ -319,8 +308,6 @@ func TestAContinuationsToldCallsShareOneReadCap(t *testing.T) {
 	relauncher := &probingLauncher{basis: basis}
 	lost := runner.Lost{Why: "its host was drained", Losses: 1, Limit: 2}
 	collector, _ := buildWith(t, entries, buildOpts{calls: turnctx.NewCallLog(), launcher: relauncher,
-		budget: meter, compact: compact.New(chargingModels{meter: meter, tokens: rewrite}, compact.NewCache()).
-			For(nil, auxspend.Use{Stage: types.AuxStageTurn}),
 		resume: &runner.Resume{State: parked.State, Bridged: bridged, Lost: &lost}})
 	if _, _, err := collector.Resume(t.Context(), nil); err != nil {
 		t.Fatalf("Resume: %v", err)
@@ -350,15 +337,6 @@ func TestAContinuationsToldCallsShareOneReadCap(t *testing.T) {
 	}
 	if !strings.Contains(late, "a late write") || strings.Contains(late, strings.Repeat("b", 300)) {
 		t.Errorf("the late write is not told within its budget:\n%s", late)
-	}
-	rewrites := 0
-	for _, charge := range meter.charges() {
-		if charge == rewrite {
-			rewrites++
-		}
-	}
-	if rewrites != 1 {
-		t.Errorf("%d rewrites, want the late write's body alone: the read past the cap is never shown", rewrites)
 	}
 }
 
@@ -422,54 +400,6 @@ func TestTheCallsListedAgainTakeTheReadCapLastAndAreNeverOwed(t *testing.T) {
 			t.Errorf("%d after: the launch records %v left out, want none: the session holds the reads listed "+
 				"again", tc.after, s.Told.Omitted)
 		}
-	}
-}
-
-// A CARRIED-ON RELAUNCH LAUNCHES NOTHING WHEN THE CALLS AFTER ITS SAVE FILL THE
-// WINDOW. The continuation's rewrites are charged to the turn's counters and
-// can take the window past its ceiling, so the relaunch asks the meter once
-// every brief's rewrite is spent, before anything is launched or an approved
-// call made: a run with no room left is never launched and paid for whole.
-// The read after the save is one the fresh brief counts past its cap rather
-// than lists, so its rewrite is the continuation's alone.
-//
-// Mutation: build the continued session's brief after the relaunch asks the
-// meter, and the run is launched; rewrite a read the fresh brief counts
-// without listing, and it is charged twice.
-func TestACarriedOnRelaunchLaunchesNothingWhenTheCallsAfterItsSaveFillTheWindow(t *testing.T) {
-	t.Parallel()
-	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
-	launched, req := launch(t, entries, buildOpts{}, 1, "", nil)
-	parked, _ := launched.Suspended()
-	parked.State.ActiveTools = req.Surface.Active()
-	// TWELVE READS THE SESSION HOLDS, and ONE AFTER THE SAVE, its argument past
-	// the ledger's value budget.
-	var bridged []runner.BridgedCall
-	for n := 1; n <= ledger.MaxReadCalls; n++ {
-		bridged = append(bridged, numbered("slack_history", map[string]any{"channel": fmt.Sprintf("C%d", n)}, n,
-			n))
-	}
-	bridged = append(bridged, numbered("slack_history", map[string]any{"channel": strings.Repeat("b", 2000)},
-		ledger.MaxReadCalls+1, ledger.MaxReadCalls+1))
-	meter := &ceilingMeter{ceiling: 100}
-	saved := keptBasis
-	saved.Through = ledger.MaxReadCalls
-	relauncher := &probingLauncher{basis: saved}
-	lost := runner.Lost{Why: "its host was drained", Losses: 1, Limit: 2}
-	collector, _ := buildWith(t, entries, buildOpts{calls: turnctx.NewCallLog(), launcher: relauncher,
-		budget: meter, compact: compact.New(chargingModels{meter: meter, tokens: 150}, nil).
-			For(nil, auxspend.Use{Stage: types.AuxStageTurn}),
-		resume: &runner.Resume{State: parked.State, Bridged: bridged, Lost: &lost}})
-
-	_, _, err := collector.Resume(t.Context(), nil)
-	if !errors.Is(err, toolloop.ErrBudgetExhausted) {
-		t.Fatalf("Resume = %v, want the refusal the brief's own rewrite made certain", err)
-	}
-	if got := meter.charges(); len(got) != 1 || got[0] != 150 {
-		t.Fatalf("charges = %v, want the one rewrite of the call after the save", got)
-	}
-	if relauncher.launched() != 0 {
-		t.Errorf("relaunched %d runs on a window the brief had already filled", relauncher.launched())
 	}
 }
 

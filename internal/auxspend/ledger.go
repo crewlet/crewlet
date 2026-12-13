@@ -14,7 +14,7 @@ import (
 var log = logging.Get("auxspend")
 
 // Seat is who an auxiliary call's spend belongs to: an agent seat, or a person
-// — a person's question on the operator stage, or a background pass on a unit
+// — a person's assistant on the operator stage, or a background pass on a unit
 // a person leads.
 type Seat struct {
 	// AgentID, Handle and Role name an agent seat.

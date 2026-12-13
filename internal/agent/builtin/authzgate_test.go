@@ -120,7 +120,7 @@ func TestNoSeatOnlyVerbIsOfferedToAPerson(t *testing.T) {
 // refused [authz.ReasonUnseated] to an all-grants credential bound to no seat,
 // yet offered to a person bound to a seat holding the same, or a surface
 // refusing everybody would pass. Mutation: drop `seated` from
-// answer_knowledge's row and this goes red.
+// save_home_board's row and this goes red.
 func TestNoSeatedVerbIsOfferedToACredentialActingAsItself(t *testing.T) {
 	t.Parallel()
 	authorize := builtin.Decide(chartLeads, fleettime.New(nil, nil))
@@ -225,7 +225,6 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 	full := fullDeps(t)
 	company := &org.Organization{Name: "Acme"}
 	orgOf := func() *org.Organization { return company }
-	answers := newAnswerRig()
 	ledger := seededAtlasLedger()
 	return builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
@@ -291,14 +290,12 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 		}(),
 		Org: orgOf,
 		// The operator-only verbs (a parked run's answer, a seat's pause
-		// and resume, a note to a running turn, a knowledge answer), each
-		// its own seam: left nil, no walk would see it.
+		// and resume, a note to a running turn), each its own seam: left
+		// nil, no walk would see it.
 		Runs: builtin.RunDeps{Desk: &deskFake{}, Actor: builtin.PrincipalActor},
 		Pauses: builtin.SeatPauseDeps{Pauses: coordmem.NewFleet(), Announce: &announced{},
 			Org: orgOf, Actor: builtin.PrincipalActor},
 		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: builtin.PrincipalActor},
-		Answer: builtin.AnswerDeps{Models: answers.model, Budget: answers.budget,
-			Actor: builtin.PrincipalActor},
 		ScheduleRuns: builtin.ScheduleRunDeps{Runner: stillRunner{}, Org: orgOf,
 			Actor: builtin.PrincipalActor},
 		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),

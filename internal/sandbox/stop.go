@@ -182,7 +182,6 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 	if read {
 		collection.InputTokens, collection.OutputTokens = result.InputTokens, result.OutputTokens
 		collection.CacheReadTokens, collection.CacheWriteTokens = result.CacheReadTokens, result.CacheWriteTokens
-		collection.Condensed = result.Condensed
 		collection.Charged, collection.CompanyCharged, collection.ChargedIn = c.charge(ctx, run, result)
 		charged := run
 		charged.ChargedIn = collection.ChargedIn
@@ -268,7 +267,7 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 	unsettled := errors.Is(err, ErrStoreSilent)
 	switch {
 	case err == nil:
-		return stoppedResult(c.fitText(ctx, run, result)), true, stopUnread{}, nil
+		return stoppedResult(fitText(result)), true, stopUnread{}, nil
 	case errors.Is(err, errReadUnstarted):
 		// NOT ASKED, so nothing of the box is known: the stop is kept for its retry.
 		return Result{}, false, stopUnread{}, fmt.Errorf("sandbox: reading what stopped run %s had spent: %w",

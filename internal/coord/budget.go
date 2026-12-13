@@ -370,10 +370,9 @@ type Budgets interface {
 
 	// PostChargeOrg adds spend that has ALREADY HAPPENED to the COMPANY's counter
 	// alone and never refuses, answering it (an empty [Usage] for a charge of
-	// nothing). It is for spend no seat's TURN made: a person's dashboard question
-	// to the company's knowledge (`answer_knowledge`) runs on the auxiliary model of
-	// the seat they are bound to, but a seat's ceiling is set for its turns, so
-	// there is no seat half. The caller gates BEFORE the call on [Budgets.Used];
+	// nothing). It is for spend no seat's TURN made: a person's Ask Crewlet
+	// conversation runs on the auxiliary model of the seat they are bound to, but
+	// a seat's ceiling is set for its turns, so there is no seat half. The caller gates BEFORE the call on [Budgets.Used];
 	// this records what it cost, past a ceiling included, leaving refusal stamps
 	// alone.
 	PostChargeOrg(ctx context.Context, tokens int, windows Windows) (Usage, error)

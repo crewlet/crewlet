@@ -82,7 +82,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -306,12 +305,6 @@ type Config struct {
 	// here would reach the surface unannotated, read by every classifier as a
 	// tool nobody can prove read-only.
 	Discovery func(surface func() *tools.Surface) []tools.Entry
-
-	// Compact is the PARENT seat's compactor, which rewrites a dependency's
-	// answer that will not fit its share of a dependent task's prompt — see
-	// [dependencyBudget]. The zero value rewrites nothing, and every answer
-	// is then carried whole.
-	Compact compact.Bound
 
 	// Workers are the templates this seat may delegate to, already
 	// narrowed to what its role can see. A task naming one that is not
@@ -783,7 +776,7 @@ func run(ctx context.Context, began time.Time, cfg Config, provider llm.Provider
 		MaxTurns:       task.maxTurns,
 		Skills:         cfg.Skills,
 	})
-	res.UserPrompt = withDependencies(ctx, cfg.Compact, task.Prompt, deps)
+	res.UserPrompt = withDependencies(task.Prompt, deps)
 
 	progress := &toolloop.Progress{}
 	loop, err := toolloop.Run(ctx, toolloop.Config{

@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/compact"
 	llm "github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // answering is a model that returns one canned answer and records what it was
@@ -343,17 +342,10 @@ func TestTheJudgeReportsItsCacheShare(t *testing.T) {
 	}
 }
 
-type judgeFitter struct{ asked []compact.Kind }
-
-func (f *judgeFitter) Fit(_ context.Context, kind compact.Kind, text string, _ int) (compact.Result, error) {
-	f.asked = append(f.asked, kind)
-	return compact.Result{Text: "rewrite of " + string(kind), Compacted: true, From: len(text)}, nil
-}
-
 // WHAT IT LAST SAID IS WHAT IT SAID LAST. The evidence used to be cut to its
 // first eight hundred bytes under a heading promising the last — so a phase
 // that ended by announcing it was done was judged on its opening thoughts.
-// With no compactor it is shown whole; nothing of it is cut away.
+// Within its budget it is shown whole; nothing of it is cut away.
 func TestTheJudgeSeesTheEndOfWhatThePhaseSaid(t *testing.T) {
 	t.Parallel()
 	req := judgeReq()
@@ -397,91 +389,66 @@ func TestTwoCallsThatDifferLateStillRenderDifferently(t *testing.T) {
 	}
 }
 
-// WITH A COMPACTOR, EVIDENCE PAST ITS BUDGET IS REWRITTEN — the task, the
-// last words and an argument — and each rewrite is announced as one.
-func TestTheJudgeCondensesEvidencePastItsBudget(t *testing.T) {
+// EVIDENCE PAST ITS BUDGET IS ELIDED, NEVER CUT, AND SAID: the task and the last
+// words keep both their ends within their budgets with a note where the middle
+// was, so a task whose ask follows a quoted thread is judged with its ask, and
+// an argument past the ledger's limit is shown by its size and digest.
+//
+// Mutation: carry the task whole past its budget, or keep only its start, and
+// a case goes red.
+func TestTheJudgeElidesEvidencePastItsBudget(t *testing.T) {
 	t.Parallel()
 	req := judgeReq()
-	req.Task = strings.Repeat("the quoted thread goes on. ", 400) + "THE ASK"
-	req.LastText = strings.Repeat("x", extension.JudgeTextBudget+1)
-	req.Calls = []ledger.Call{{Name: "post", Args: map[string]any{"text": strings.Repeat("body ", 100)}}}
-	fit := &judgeFitter{}
+	req.Task = "THE START. " + strings.Repeat("the quoted thread goes on.\n", 1000) + "THE ASK"
+	req.LastText = strings.Repeat("x y ", extension.JudgeTextBudget) + "DONE"
+	body := strings.Repeat("body ", 100)
+	req.Calls = []ledger.Call{{Name: "post", Args: map[string]any{"text": body}}}
 	model := &answering{answer: "RESCUE\nx"}
-	if _, err := extension.NewLLMJudge(model, "k").WithCompactor(fit).Decide(t.Context(), req); err != nil {
+	if _, err := extension.NewLLMJudge(model, "k").Decide(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	user := model.seen.Messages[1].Content
-	for _, want := range []string{"rewrite of task", "rewrite of produced", "(condensed) rewrite of argument",
-		"condensed by a model"} {
+	for _, want := range []string{"THE START.", "THE ASK", "DONE", "left out here", textcut.Omitted(body)} {
 		if !strings.Contains(user, want) {
-			t.Errorf("missing %q:\n%s", want, user)
+			t.Errorf("missing %q:\n%.2000s", want, user)
 		}
 	}
-	if len(fit.asked) != 3 {
-		t.Errorf("asked for %d rewrites, want 3", len(fit.asked))
+	if limit := extension.JudgeTaskBudget + extension.JudgeTextBudget + 4<<10; len(user) > limit {
+		t.Errorf("the evidence is %d bytes, past its budgets (%d)", len(user), limit)
 	}
 }
 
 // errFull is the refusal a turn's budget holds once a window is full.
 var errFull = errors.New("toolloop: token budget exhausted (agent day budget)")
 
-// fillingBudget is a turn's budget a rewrite fills: it refuses nothing until
-// the compactor beside it has rewritten something, and everything after.
-type fillingBudget struct {
-	mu   sync.Mutex
-	full bool
-}
+// fullBudget is a turn's budget whose window is full: it refuses every call
+// once full is set.
+type fullBudget struct{ full bool }
 
-func (b *fillingBudget) Held(context.Context) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+func (b *fullBudget) Held(context.Context) error {
 	if b.full {
 		return errFull
 	}
 	return nil
 }
 
-// fillingFitter is the seat's compactor, each rewrite charged to the budget —
-// and taking long enough to be seen on a clock — as a real one's is.
-type fillingFitter struct {
-	budget *fillingBudget
-	took   time.Duration
-	// returned is when the last rewrite came back.
-	returned time.Time
-}
-
-func (f *fillingFitter) Fit(_ context.Context, kind compact.Kind, text string, _ int) (compact.Result, error) {
-	time.Sleep(f.took)
-	f.budget.mu.Lock()
-	f.budget.full = true
-	f.budget.mu.Unlock()
-	f.returned = time.Now()
-	return compact.Result{Text: "rewrite of " + string(kind), Compacted: true, From: len(text)}, nil
-}
-
-// A JUDGE WHOSE OWN EVIDENCE FILLS THE TURN'S WINDOW IS NOT CALLED.
-//
-// Its caller asks the turn's budget before consulting it, and that answer was
-// room; rendering the evidence then rewrote a long task with the seat's
-// auxiliary model, charged to the same counters, and that rewrite filled the
-// window. The judge's call is now certain to be billed and its charge refused,
-// so the judge asks again once the evidence is in hand and calls nothing — and
-// says it was the budget, not a failed judge, and that nothing was called.
-func TestAJudgeWhoseEvidenceFillsTheWindowIsNotCalled(t *testing.T) {
+// A JUDGE WHOSE TURN'S WINDOW IS FULL IS NOT CALLED. The judge asks the turn's
+// budget immediately before its call, and a call certain to be billed and
+// refused is not made: the judge calls nothing and says it was the budget, not
+// a failed judge, and that nothing was called.
+func TestAJudgeWhoseWindowIsFullIsNotCalled(t *testing.T) {
 	t.Parallel()
 	req := judgeReq()
-	req.Task = strings.Repeat("the quoted thread goes on. ", 400) + "THE ASK"
-	budget := &fillingBudget{}
+	budget := &fullBudget{full: true}
 	model := &answering{answer: "EXTEND 4\nprogressing"}
-	judge := extension.NewLLMJudge(model, "k").
-		WithCompactor(&fillingFitter{budget: budget}).WithHold(budget)
+	judge := extension.NewLLMJudge(model, "k").WithHold(budget)
 
 	d, err := judge.Decide(t.Context(), req)
 	if !errors.Is(err, extension.ErrHeld) || !errors.Is(err, errFull) {
 		t.Fatalf("Decide = %v, want ErrHeld carrying the budget's own refusal", err)
 	}
 	if model.calls != 0 {
-		t.Errorf("the judge's model was called %d times on a window its evidence had filled", model.calls)
+		t.Errorf("the judge's model was called %d times on a full window", model.calls)
 	}
 	if d.Asked || d.Tokens() != 0 {
 		t.Errorf("decision = %+v, want nothing asked and nothing to charge", d)
@@ -500,7 +467,7 @@ func TestAJudgeWhoseEvidenceFillsTheWindowIsNotCalled(t *testing.T) {
 func TestAJudgeWithRoomLeftIsCalled(t *testing.T) {
 	t.Parallel()
 	model := &answering{answer: "EXTEND 4\nprogressing"}
-	judge := extension.NewLLMJudge(model, "k").WithHold(&fillingBudget{})
+	judge := extension.NewLLMJudge(model, "k").WithHold(&fullBudget{})
 	if _, err := judge.Decide(t.Context(), judgeReq()); err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -509,25 +476,16 @@ func TestAJudgeWithRoomLeftIsCalled(t *testing.T) {
 	}
 }
 
-// THE CALL'S DEADLINE STARTS WHEN THE CALL DOES. JudgeTimeout bounds the one
-// call; rendering the evidence can wait on rewrites first, each under its own
-// deadline, and a timer started before them handed the call whatever they
-// left — none at all after a slow rewrite.
-func TestTheJudgesTimeoutStartsAfterItsEvidenceIsRendered(t *testing.T) {
+// THE JUDGE'S CALL CARRIES ITS DEADLINE: JudgeTimeout bounds the one call, so a
+// model that never answers costs the turn at most that.
+func TestTheJudgesCallCarriesItsDeadline(t *testing.T) {
 	t.Parallel()
-	req := judgeReq()
-	req.Task = strings.Repeat("the quoted thread goes on. ", 400) + "THE ASK"
-	fit := &fillingFitter{budget: &fillingBudget{}, took: 20 * time.Millisecond}
 	model := &deadlineModel{}
-	if _, err := extension.NewLLMJudge(model, "k").WithCompactor(fit).Decide(t.Context(), req); err != nil {
+	if _, err := extension.NewLLMJudge(model, "k").Decide(t.Context(), judgeReq()); err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
 	if !model.had {
 		t.Fatal("the judge's call carried no deadline")
-	}
-	if earliest := fit.returned.Add(extension.JudgeTimeout); model.deadline.Before(earliest) {
-		t.Errorf("the call's deadline is %v before the rewrite returned plus JudgeTimeout: "+
-			"the rewrite's time was taken out of the call's", earliest.Sub(model.deadline))
 	}
 }
 

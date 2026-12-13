@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -334,9 +333,6 @@ type buildOpts struct {
 	// budget is the turn's meter, for the cases about what a refusal stops.
 	budget toolloop.BudgetMeter
 
-	// compact is the seat's compactor, for what an assembly's rewrite costs.
-	compact compact.Bound
-
 	// fence is the seat fence, for the cases about what a closed one stops.
 	fence func() error
 
@@ -454,7 +450,6 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Runs:              opts.runs,
 		Turn:              runTurn,
 		Budget:            opts.budget,
-		Compact:           opts.compact,
 		Sessions:          sessions,
 		Withheld:          opts.withheld,
 		SkipNames:         opts.skip,

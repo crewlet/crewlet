@@ -33,7 +33,7 @@ type Policy struct {
 
 	// Object builds the object from the matched request. Nil means the
 	// action needs no object beyond its own kind — every [ClassEverybody],
-	// [ClassApp], [ClassAnyApp] and [ClassAdmin] route — and a class that
+	// [ClassApp] and [ClassAdmin] route — and a class that
 	// reads a field of an absent object refuses with [ReasonUnnamed] rather
 	// than guessing.
 	Object func(*http.Request) Object

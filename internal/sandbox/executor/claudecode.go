@@ -1361,7 +1361,7 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 				humanSize(int64(len(last))))}
 		}
 		// Carried as the Error rather than as a report, because it is not
-		// one: the coordinator condenses a failure keeping its cause.
+		// one: a failure keeps its cause, the stream's end.
 		return sandbox.Result{Error: unparsedFailure(text)}
 	}
 	if msg.Type != "result" {

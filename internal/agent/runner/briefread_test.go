@@ -12,7 +12,7 @@ import (
 
 // A RELAUNCH HANDS ITS LAUNCH THE READ ITS BRIEFS WERE BUILT FROM. Every brief
 // of a relaunch is built from one read of the round's log, the collection's,
-// and the launch is readied (probe, long-call rewrite, approved call) before
+// and the launch is readied (probe, approved call) before
 // its opening moves the log on, so a call of the job before landing in between
 // is told by no brief. The launch is handed that read
 // (runner.AgentRunRequest.BriefRead): a relaunch carrying the round on, whose

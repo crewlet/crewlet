@@ -36,7 +36,6 @@ function approve(refused: boolean): Act<"code_review_change"> {
           retryable: false,
           grants: [],
           reason: "",
-          remedy: null,
         }
       : null,
     run: vi.fn(async () => null),
