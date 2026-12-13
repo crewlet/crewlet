@@ -40,7 +40,7 @@ func openAsks(t *testing.T, st a2a.Store, targets ...string) {
 	n := 0
 	svc, err := a2a.New(st, &recorder{}, a2a.Options{
 		Directory: seats,
-		Now:       func() time.Time { return clock },
+		Mint:      mintAt(clock),
 		NewID:     func() string { n++; return fmt.Sprintf("a2a-%d", n) },
 	})
 	if err != nil {
@@ -77,7 +77,7 @@ func TestTheSweepNeedsNoDirectory(t *testing.T) {
 	t.Parallel()
 	st := a2a.NewCoordStore(memory.NewFleet())
 	rec := &recorder{}
-	sweeper, err := a2a.NewSweeper(st, rec, owedTo{}, func() time.Time { return clock })
+	sweeper, err := a2a.NewSweeper(st, rec, owedTo{}, mintAt(clock))
 	if err != nil {
 		t.Fatalf("NewSweeper: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestTheSweepNeedsNoDirectory(t *testing.T) {
 	// without the open's records in the way.
 	svc, err := a2a.New(st, &recorder{}, a2a.Options{
 		Directory: dir{"bob": true},
-		Now:       func() time.Time { return clock },
+		Mint:      mintAt(clock),
 		NewID:     func() string { return "a2a-swept" },
 	})
 	if err != nil {
@@ -156,7 +156,7 @@ func TestTheSweepSparesAChannelWhoseAnswerIsStillOwed(t *testing.T) {
 	st := a2a.NewCoordStore(memory.NewFleet())
 	openAsks(t, st, "bob", "carol")
 	rec := &recorder{}
-	sweeper, err := a2a.NewSweeper(st, rec, owedTo{"a2a-1": {owed: true}}, func() time.Time { return clock })
+	sweeper, err := a2a.NewSweeper(st, rec, owedTo{"a2a-1": {owed: true}}, mintAt(clock))
 	if err != nil {
 		t.Fatalf("NewSweeper: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestTheSweepSparesAChannelItCannotJudge(t *testing.T) {
 	openAsks(t, st, "bob", "carol")
 	blip := errors.New("the run records could not be read")
 	sweeper, err := a2a.NewSweeper(st, &recorder{}, owedTo{"a2a-1": {err: blip}},
-		func() time.Time { return clock })
+		mintAt(clock))
 	if err != nil {
 		t.Fatalf("NewSweeper: %v", err)
 	}

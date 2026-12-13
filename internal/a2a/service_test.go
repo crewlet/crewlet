@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -78,6 +80,11 @@ func inbox(handle string) string { return topics.AgentInbox(seatID(handle)) }
 
 var clock = time.Date(2026, 8, 20, 9, 0, 0, 0, time.UTC)
 
+// mintAt is a mint that always stamps at, as an unmeasured clock would.
+func mintAt(at time.Time) func() fleettime.Started {
+	return fleettime.New(func() time.Time { return at }, nil).Started
+}
+
 func service(t *testing.T, seats dir) (*a2a.Service, a2a.Store, *recorder) {
 	t.Helper()
 	st := a2a.NewCoordStore(memory.NewFleet())
@@ -85,7 +92,7 @@ func service(t *testing.T, seats dir) (*a2a.Service, a2a.Store, *recorder) {
 	n := 0
 	svc, err := a2a.New(st, rec, a2a.Options{
 		Directory: seats,
-		Now:       func() time.Time { return clock },
+		Mint:      mintAt(clock),
 		NewID:     func() string { n++; return "a2a-fixed" },
 	})
 	if err != nil {
@@ -329,6 +336,62 @@ func TestAppendingToTheChainDoesNotRewriteTheCallersRecord(t *testing.T) {
 	}
 }
 
+// AN ASK'S WAKE AND AN ANSWER'S CARRY THE INSTANT THE CHANNEL RECORDED THEM
+// AT, from one reading of the mint: a reader ordering the wake against the
+// channel's row never finds them a tick apart.
+//
+// Mutation: stamp either wake from a second reading, and it is a tick later.
+func TestAWakeCarriesTheInstantItsChannelRecorded(t *testing.T) {
+	t.Parallel()
+	st := a2a.NewCoordStore(memory.NewFleet())
+	rec := &recorder{}
+	var mu sync.Mutex
+	at := clock
+	tick := func() fleettime.Started {
+		mu.Lock()
+		defer mu.Unlock()
+		at = at.Add(time.Second)
+		now := at
+		return fleettime.New(func() time.Time { return now }, nil).Started()
+	}
+	svc, err := a2a.New(st, rec, a2a.Options{Directory: dir{"bob": true, "alice": true}, Mint: tick})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := context.Background()
+	id, err := svc.Open(ctx, a2a.Ask{Requester: "alice", Target: "bob", Brief: "when?"})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	opened, err := st.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if wake := rec.onlyTo(inbox("bob")); len(wake) != 1 || !wake[0].Timestamp.Equal(opened.LastAt) {
+		t.Errorf("the ask's wake carries %v, want the channel's %v", instants(wake), opened.LastAt)
+	}
+	if err := svc.Reply(ctx, a2a.Answer{ChannelID: id, Sender: "bob", Content: "friday"}); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	answered, err := st.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if wake := rec.onlyTo(inbox("alice")); len(wake) != 1 || !wake[0].Timestamp.Equal(answered.LastAt) ||
+		!answered.LastAt.After(opened.LastAt) {
+		t.Errorf("the answer's wake carries %v, want the channel's new %v", instants(wake), answered.LastAt)
+	}
+}
+
+// instants is each event's Timestamp.
+func instants(evs []*events.Event) []time.Time {
+	out := make([]time.Time, 0, len(evs))
+	for _, ev := range evs {
+		out = append(out, ev.Timestamp)
+	}
+	return out
+}
+
 func TestAReplyEchoesTheQuestionBack(t *testing.T) {
 	t.Parallel()
 	// The asker's turn ENDED when it asked and nothing rehydrates it. This
@@ -469,7 +532,7 @@ func TestAnAskOpenedOnOneNodeIsAnsweredFromAnother(t *testing.T) {
 		rec := &recorder{}
 		svc, err := a2a.New(a2a.NewCoordStore(fleet), rec, a2a.Options{
 			Directory: seats,
-			Now:       func() time.Time { return clock },
+			Mint:      mintAt(clock),
 			NewID:     func() string { return "a2a-cross-node" },
 		})
 		if err != nil {
@@ -698,7 +761,7 @@ func TestTheSweepAnnouncesEveryChannelItCloses(t *testing.T) {
 	n := 0
 	svc, err := a2a.New(st, rec, a2a.Options{
 		Directory: dir{"bob": true, "carol": true},
-		Now:       func() time.Time { return clock },
+		Mint:      mintAt(clock),
 		NewID:     func() string { n++; return fmt.Sprintf("a2a-%d", n) },
 	})
 	if err != nil {
@@ -713,7 +776,7 @@ func TestTheSweepAnnouncesEveryChannelItCloses(t *testing.T) {
 		}
 	}
 	rec.sent = nil
-	sweeper, err := a2a.NewSweeper(st, rec, owedTo{}, func() time.Time { return clock })
+	sweeper, err := a2a.NewSweeper(st, rec, owedTo{}, mintAt(clock))
 	if err != nil {
 		t.Fatalf("NewSweeper: %v", err)
 	}
@@ -760,7 +823,7 @@ func TestASweptChannelIsNotSweptTwice(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	sweeper, err := a2a.NewSweeper(st, rec, owedTo{}, func() time.Time { return clock })
+	sweeper, err := a2a.NewSweeper(st, rec, owedTo{}, mintAt(clock))
 	if err != nil {
 		t.Fatalf("NewSweeper: %v", err)
 	}
