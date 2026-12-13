@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // BenchmarkAnOrgCounterChargedThroughLeaves measures what one hot key costs a
@@ -48,7 +49,7 @@ func benchmarkOrgCounter(b *testing.B, nodes int) {
 			sizes = append(sizes, batch)
 		}
 	}
-	w := coord.WindowsAt(time.Now(), time.UTC)
+	w := coord.WindowsAt(fleettime.New(nil, nil), time.UTC)
 	var (
 		next      atomic.Int64
 		failed    atomic.Int64

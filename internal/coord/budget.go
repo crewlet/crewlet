@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -50,14 +51,36 @@ func PersonScope(person uuid.UUID) string { return "person:" + person.String() }
 // agree on "now" exactly when handed the same Windows.
 type Windows [len(period.Periods)]period.Window
 
-// WindowsAt is the day, the week and the month t falls in on the clock loc.
-func WindowsAt(t time.Time, loc *time.Location) Windows {
+// CutAt is the instant a calendar window is cut at: the fleet's time c reads,
+// at its latest edge (internal/fleettime, "The doors"), held to
+// fleettime.WindowClockErr, so a window rolls on no node later than the
+// fleet's time reaches its end and at most twice that error before; a looser
+// measure cuts on this node's own clock (ADR-0019). The one cut every window
+// and the usage tick's day are taken from, so a meter's day and a published
+// day never disagree on which instant they were cut at.
+//
+//fleettime:calendar
+func CutAt(c fleettime.Clock) time.Time {
+	return c.WithinAtMost(fleettime.WindowClockErr).CalendarAt()
+}
+
+// WindowsAt is the day, the week and the month [CutAt] finds the fleet's time
+// c in, on the clock loc.
+func WindowsAt(c fleettime.Clock, loc *time.Location) Windows {
+	at := CutAt(c)
 	var w Windows
 	for i, p := range period.Periods {
-		w[i] = period.At(p, t, loc)
+		w[i] = period.At(p, at, loc)
 	}
 	return w
 }
+
+// WindowEnd is w's end as the deadline a holder of w waits on: judged at the
+// fleet's earliest, it never passes before every node's [WindowsAt] has rolled
+// past w, and at most the judge's error both ways after (ADR-0019).
+//
+//fleettime:calendar
+func WindowEnd(w period.Window) fleettime.Deadline { return fleettime.CalendarDeadline(w.End) }
 
 // Validate refuses a Windows that does not name one window of each period in
 // order. Backends MUST call it: a zero Window has no label, and a slot rolled to
@@ -231,7 +254,7 @@ type WindowUsage struct {
 	// nothing weaker; a charge refused overall leaves other scopes' stamps
 	// alone, so the answer never depends on which scope a backend tests first.
 	// Post-charges neither stamp nor clear: they decide nothing about room.
-	RefusedAt time.Time
+	RefusedAt time.Time //fleettime:local the charging node's reading, shown and never judged
 }
 
 // Usage is one scope's counter, read against a set of windows.
@@ -241,7 +264,7 @@ type Usage struct {
 	// UpdatedAt is when the counter last moved: a charge, admitted or
 	// refused, or a post-charge; never a bare [Budgets.Refuse], which spends
 	// nothing. Zero only for a scope nothing has charged.
-	UpdatedAt time.Time
+	UpdatedAt time.Time //fleettime:local the charging node's reading, shown and never judged
 
 	// Windows is one slot per period, in [period.Periods] order, each
 	// exactly as a charge against the same windows would find it

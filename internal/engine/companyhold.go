@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -113,7 +114,7 @@ func holdReason(h *coord.OperatorHold) string {
 // lifted meanwhile: the hold is recorded first and the copy read after, so
 // either the lift sees the record or this read sees the lift.
 func (e *Engine) holdSeatForCompany(ctx context.Context, seat uuid.UUID, handle string) error {
-	if err := e.hold.parks.take(ctx, e, companyHoldSpec, seat, handle, struct{}{}, time.Time{},
+	if err := e.hold.parks.take(ctx, e, companyHoldSpec, seat, handle, struct{}{}, fleettime.Deadline{},
 		""); err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 )
@@ -24,6 +25,20 @@ var budgetNow = time.Date(2026, time.June, 14, 12, 0, 0, 0, time.UTC)
 
 // fixedClock is a clock that always reads at.
 func fixedClock(at time.Time) func() time.Time { return func() time.Time { return at } }
+
+// fixedAt is the fleet's time at, on a clock with no measure: both edges are
+// at itself.
+func fixedAt(at time.Time) fleettime.Clock { return fleettime.New(fixedClock(at), nil) }
+
+// fleetOn is a meter's clock over now, with no measure.
+func fleetOn(now func() time.Time) func() fleettime.Clock {
+	return func() fleettime.Clock { return fleettime.New(now, nil) }
+}
+
+// windowsAt is the windows the fleet's time at cuts (coord.WindowsAt).
+func windowsAt(at time.Time, loc *time.Location) coord.Windows {
+	return coord.WindowsAt(fixedAt(at), loc)
+}
 
 // spentIn is what scope has spent in the p window of windows, failing the case
 // when the counter is on a different window of that period.
@@ -117,7 +132,7 @@ func TestTheHeadroomIsTheTightestCappedWindow(t *testing.T) {
 			t.Parallel()
 			m := &meter{
 				budgets: counters{used: tc.used}, agentScope: "agent:x",
-				basis: budgetBasis{org: tc.org, seat: tc.seat, zone: time.UTC}, now: fixedClock(budgetNow),
+				basis: budgetBasis{org: tc.org, seat: tc.seat, zone: time.UTC}, clock: fleetOn(fixedClock(budgetNow)),
 			}
 			got, err := m.Remaining(t.Context())
 			if err != nil {
@@ -139,7 +154,7 @@ func TestAnUnreachableCounterRefusesRatherThanReportingZero(t *testing.T) {
 	m := &meter{
 		budgets:    counters{err: errors.New("the coordination store is unreachable")},
 		agentScope: "agent:x", basis: budgetBasis{org: coord.Caps{period.Day: 1000}, zone: time.UTC},
-		now: fixedClock(budgetNow),
+		clock: fleetOn(fixedClock(budgetNow)),
 	}
 	if _, err := m.Remaining(t.Context()); err == nil {
 		t.Fatal("an unreadable counter reported a headroom")
@@ -153,7 +168,7 @@ func TestAnUncappedSeatNeedsNoCounterRead(t *testing.T) {
 	t.Parallel()
 	m := &meter{
 		budgets:    counters{err: errors.New("this must not be called")},
-		agentScope: "agent:x", basis: budgetBasis{zone: time.UTC}, now: fixedClock(budgetNow),
+		agentScope: "agent:x", basis: budgetBasis{zone: time.UTC}, clock: fleetOn(fixedClock(budgetNow)),
 	}
 	got, err := m.Remaining(t.Context())
 	if err != nil || got != 0 {
@@ -177,12 +192,12 @@ func TestARoundIsChargedToTheCompanysDay(t *testing.T) {
 	m := &meter{
 		budgets: fleet, agentScope: "agent:x",
 		basis: budgetBasis{org: coord.Caps{period.Day: 100}, zone: la},
-		now:   func() time.Time { return evening },
+		clock: fleetOn(func() time.Time { return evening }),
 	}
 	if got, err := m.Spend(t.Context(), 100); err != nil || !got.OK {
 		t.Fatalf("Spend = (%+v, %v)", got, err)
 	}
-	onLA := coord.WindowsAt(evening, la)
+	onLA := windowsAt(evening, la)
 	u, err := fleet.Used(t.Context(), coord.OrgScope, onLA)
 	if err != nil {
 		t.Fatalf("Used: %v", err)
@@ -234,7 +249,7 @@ func TestAnUncappedCompanyIsCounted(t *testing.T) {
 	if got, err := m.Spend(ctx, 250); err != nil || !got.OK {
 		t.Fatalf("Spend = (%+v, %v), want admitted: nothing caps it", got, err)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, free)} {
 		day := spentIn(t, fleet, scope, windows, period.Day)
 		month := spentIn(t, fleet, scope, windows, period.Month)
@@ -321,7 +336,7 @@ func TestARefusedRoundIsCountedAndLeavesNoRoomForASmallerOne(t *testing.T) {
 		t.Fatalf("a smaller round after the refusal = (%+v, %v), want refused: the "+
 			"refused round was paid for, and left no room", got, err)
 	}
-	windows := coord.WindowsAt(time.Now(), time.UTC)
+	windows := windowsAt(time.Now(), time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, lead)} {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil || u.In(period.Day).Used != 102 {
@@ -344,7 +359,7 @@ func TestARoundChargedAfterItsTurnEndedIsStillRecorded(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{}, lead)
 	m := &meter{
 		budgets: deadContextRefused{fleet}, agentScope: scopeOf(t, c, lead),
-		basis: basisOf(c, lead), now: time.Now,
+		basis: basisOf(c, lead), clock: fleetOn(time.Now),
 	}
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -353,7 +368,7 @@ func TestARoundChargedAfterItsTurnEndedIsStillRecorded(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || got.OK {
 		t.Fatalf("Spend on an ended turn = (%+v, %v), want the turn's own ending", got, err)
 	}
-	windows := coord.WindowsAt(time.Now(), time.UTC)
+	windows := windowsAt(time.Now(), time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, lead)} {
 		u, err := fleet.Used(t.Context(), scope, windows)
 		if err != nil || u.In(period.Day).Used != 250 {
@@ -367,7 +382,7 @@ func clockedMeter(t *testing.T, fleet *coordmem.Fleet, c *Company, seat *org.Rol
 	t.Helper()
 	return &meter{
 		budgets: fleet, agentScope: scopeOf(t, c, seat),
-		basis: basisOf(c, seat), now: func() time.Time { return *clock },
+		basis: basisOf(c, seat), clock: fleetOn(func() time.Time { return *clock }),
 	}
 }
 
@@ -449,7 +464,7 @@ func TestAnAuxiliaryPostChargeThatFillsAWindowIsHeld(t *testing.T) {
 	clock := time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
 	m := clockedMeter(t, fleet, c, lead, &clock)
 
-	if err := m.Record(ctx, 40, clock); err != nil {
+	if err := m.Record(ctx, 40, fixedAt(clock)); err != nil {
 		t.Fatalf("Record(40): %v", err)
 	}
 	if got, held := m.Refused(t.Context()); held {
@@ -459,7 +474,7 @@ func TestAnAuxiliaryPostChargeThatFillsAWindowIsHeld(t *testing.T) {
 		t.Fatalf("Held after a post-charge that left room = %v", err)
 	}
 
-	if err := m.Record(ctx, 90, clock); err != nil {
+	if err := m.Record(ctx, 90, fixedAt(clock)); err != nil {
 		t.Fatalf("Record(90): %v", err)
 	}
 	got, held := m.Refused(t.Context())
@@ -469,7 +484,7 @@ func TestAnAuxiliaryPostChargeThatFillsAWindowIsHeld(t *testing.T) {
 	if err := m.Held(t.Context()); !errors.Is(err, toolloop.ErrBudgetExhausted) {
 		t.Errorf("Held = %v, want the refusal the turn's next call is certain to meet", err)
 	}
-	windows := coord.WindowsAt(clock, time.UTC)
+	windows := windowsAt(clock, time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, lead)} {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil || u.In(period.Day).Used != 130 {
@@ -496,10 +511,10 @@ func TestAnAuxiliaryPostChargeIsCountedWhenItsCallReturned(t *testing.T) {
 	clock := returned.Add(time.Minute)
 	m := clockedMeter(t, fleet, c, lead, &clock)
 
-	if err := m.Record(ctx, 150, returned); err != nil {
+	if err := m.Record(ctx, 150, fixedAt(returned)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
-	u, err := fleet.Used(ctx, scopeOf(t, c, lead), coord.WindowsAt(returned, time.UTC))
+	u, err := fleet.Used(ctx, scopeOf(t, c, lead), windowsAt(returned, time.UTC))
 	if err != nil || u.In(period.Day).Used != 150 || u.In(period.Day).Window.Label != "2026-03-14" {
 		t.Fatalf("the 14th = (%+v, %v), want the 150 spent before its midnight", u.In(period.Day), err)
 	}
@@ -578,10 +593,10 @@ func TestAHeldCallIsRecordedAsTheGatesRefusal(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{}, lead)
 	clock := time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
 	m := clockedMeter(t, fleet, c, lead, &clock)
-	scope, windows := scopeOf(t, c, lead), coord.WindowsAt(clock, time.UTC)
+	scope, windows := scopeOf(t, c, lead), windowsAt(clock, time.UTC)
 
 	for _, tokens := range []int{60, 70} {
-		if err := m.Record(ctx, tokens, clock); err != nil {
+		if err := m.Record(ctx, tokens, fixedAt(clock)); err != nil {
 			t.Fatalf("Record(%d): %v", tokens, err)
 		}
 	}
@@ -622,9 +637,9 @@ func TestAHeldWindowIsRecordedOnce(t *testing.T) {
 	refusals := &refusalLog{budgetCounter: fleet}
 	m := &meter{
 		budgets: refusals, agentScope: scopeOf(t, c, lead),
-		basis: basisOf(c, lead), now: func() time.Time { return clock },
+		basis: basisOf(c, lead), clock: fleetOn(func() time.Time { return clock }),
 	}
-	if err := m.Record(ctx, 150, clock); err != nil {
+	if err := m.Record(ctx, 150, fixedAt(clock)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 
@@ -647,7 +662,7 @@ func TestAHeldWindowIsRecordedOnce(t *testing.T) {
 	}
 
 	clock = time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC)
-	if err := m.Record(ctx, 120, clock); err != nil {
+	if err := m.Record(ctx, 120, fixedAt(clock)); err != nil {
 		t.Fatalf("Record on the next day: %v", err)
 	}
 	if _, held := m.Refused(ctx); !held {
@@ -671,9 +686,9 @@ func TestAHeldRefusalStampsTheScopeItNames(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{Day: ceiling(100)}, lead)
 	clock := time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
 	m := clockedMeter(t, fleet, c, lead, &clock)
-	scope, windows := scopeOf(t, c, lead), coord.WindowsAt(clock, time.UTC)
+	scope, windows := scopeOf(t, c, lead), windowsAt(clock, time.UTC)
 
-	if err := m.Record(ctx, 120, clock); err != nil {
+	if err := m.Record(ctx, 120, fixedAt(clock)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if got, held := m.Refused(ctx); !held || got.Scope != "org" {
@@ -702,10 +717,10 @@ func TestAHeldRefusalStampsNoWindowTheCounterHasRoomIn(t *testing.T) {
 	clock := time.Date(2026, time.March, 14, 23, 59, 50, 0, time.UTC)
 	m := clockedMeter(t, fleet, c, lead, &clock)
 
-	if err := m.Record(ctx, 120, clock); err != nil {
+	if err := m.Record(ctx, 120, fixedAt(clock)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
-	ahead := coord.WindowsAt(clock.Add(20*time.Second), time.UTC)
+	ahead := windowsAt(clock.Add(20*time.Second), time.UTC)
 	if _, err := fleet.PostCharge(ctx, m.agentScope, 5, ahead); err != nil {
 		t.Fatalf("the peer's post-charge: %v", err)
 	}
@@ -732,13 +747,13 @@ func TestAHeldRefusalIsRecordedOnAContextThatOutlivesItsCaller(t *testing.T) {
 	lead := &org.Role{Name: "Lead", TokenBudget: org.TokenCeilings{period.Day: 100}}
 	c := meteredCompany(config.TokenBudget{}, lead)
 	clock := time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
-	windows := coord.WindowsAt(clock, time.UTC)
+	windows := windowsAt(clock, time.UTC)
 
 	m := &meter{
 		budgets: deadContextRefused{fleet}, agentScope: scopeOf(t, c, lead),
-		basis: basisOf(c, lead), now: func() time.Time { return clock },
+		basis: basisOf(c, lead), clock: fleetOn(func() time.Time { return clock }),
 	}
-	if err := m.Record(ctx, 150, clock); err != nil {
+	if err := m.Record(ctx, 150, fixedAt(clock)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	ended, cancel := context.WithCancel(ctx)
@@ -755,9 +770,9 @@ func TestAHeldRefusalIsRecordedOnAContextThatOutlivesItsCaller(t *testing.T) {
 	c = meteredCompany(config.TokenBudget{}, other)
 	unrecorded := &meter{
 		budgets: failing, agentScope: scopeOf(t, c, other),
-		basis: basisOf(c, other), now: func() time.Time { return clock },
+		basis: basisOf(c, other), clock: fleetOn(func() time.Time { return clock }),
 	}
-	if err := unrecorded.Record(ctx, 150, clock); err != nil {
+	if err := unrecorded.Record(ctx, 150, fixedAt(clock)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	for range 3 {
@@ -785,7 +800,7 @@ func TestAHeldRefusalReportsTheCountersFigureAtTheRefusal(t *testing.T) {
 	clock := time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
 	m := clockedMeter(t, fleet, c, lead, &clock)
 
-	if err := m.Record(ctx, 130, clock); err != nil {
+	if err := m.Record(ctx, 130, fixedAt(clock)); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if _, err := fleet.PostCharge(ctx, m.agentScope, 20, m.windows()); err != nil {
@@ -815,7 +830,7 @@ func TestAGatesRefusalStampsTheScopeAChargeIsRefusedBy(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{Day: ceiling(100)}, lead)
 	clock := time.Date(2026, time.March, 14, 15, 0, 0, 0, time.UTC)
 	m := clockedMeter(t, fleet, c, lead, &clock)
-	scope, windows := scopeOf(t, c, lead), coord.WindowsAt(clock, time.UTC)
+	scope, windows := scopeOf(t, c, lead), windowsAt(clock, time.UTC)
 	if _, err := fleet.PostCharge(ctx, scope, 100, windows); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
@@ -837,7 +852,7 @@ func TestAGatesRefusalStampsTheScopeAChargeIsRefusedBy(t *testing.T) {
 
 	// The next day the company has room, and the seat's month refuses.
 	clock = time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC)
-	windows = coord.WindowsAt(clock, time.UTC)
+	windows = windowsAt(clock, time.UTC)
 	r, refusing, err = m.refusing(ctx)
 	if err != nil || !refusing || r.By != scope || r.Window.Period != period.Month {
 		t.Fatalf("refusing the next day = (%+v, %v, %v), want the seat's month refusing",
@@ -968,7 +983,7 @@ func TestAHeldRefusalLastsTheTurnsOwnCalendar(t *testing.T) {
 		t.Fatalf("Spend(120) = (%+v, %v), want the seat's day refusing", got, err)
 	}
 	// A peer twenty seconds ahead charges the seat in the next day.
-	ahead := coord.WindowsAt(clock.Add(20*time.Second), time.UTC)
+	ahead := windowsAt(clock.Add(20*time.Second), time.UTC)
 	if _, err := fleet.Charge(ctx, coord.ChargeRequest{
 		Seat: m.agentScope, Tokens: 5, Windows: ahead, SeatCaps: m.basis.seat,
 	}); err != nil {
@@ -1028,7 +1043,7 @@ func TestAResumedTurnsMeterHoldsWhatTheCounterAlreadyRefuses(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{}, lead)
 	scope := scopeOf(t, c, lead)
 	// The collected run, post-charged past the seat's day.
-	if _, err := fleet.PostCharge(ctx, scope, 140, coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+	if _, err := fleet.PostCharge(ctx, scope, 140, windowsAt(time.Now(), time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	e := &Engine{backends: &Backends{Fleet: fleet}}
@@ -1044,7 +1059,7 @@ func TestAResumedTurnsMeterHoldsWhatTheCounterAlreadyRefuses(t *testing.T) {
 
 	unreadable := &meter{
 		budgets: counters{err: errors.New("the counter is unreachable")}, agentScope: scope,
-		basis: basisOf(c, lead), now: time.Now,
+		basis: basisOf(c, lead), clock: fleetOn(time.Now),
 	}
 	unreadable.observe(ctx)
 	if got, held := unreadable.Refused(t.Context()); held {
@@ -1115,11 +1130,11 @@ func TestAMeterKnowsWhatItsTurnSpentInEachWindow(t *testing.T) {
 	if got, err := m.Spend(ctx, 80); err != nil || got.OK {
 		t.Fatalf("Spend(80) at 30 of a 100-token day = (%+v, %v), want refused", got, err)
 	}
-	if err := m.Record(ctx, 20, clock()); err != nil {
+	if err := m.Record(ctx, 20, fixedAt(clock())); err != nil {
 		t.Fatalf("Record(20): %v", err)
 	}
 	all := map[period.Period]int{period.Day: 130, period.Week: 130, period.Month: 130}
-	if got := m.chargedIn(coord.WindowsAt(clock(), c.Config.Location())); !maps.Equal(got, all) {
+	if got := m.chargedIn(windowsAt(clock(), c.Config.Location())); !maps.Equal(got, all) {
 		t.Errorf("the turn charged %v in the windows it charged in, want %v: the admitted round, the refused "+
 			"one and the auxiliary call", got, all)
 	}
@@ -1127,7 +1142,7 @@ func TestAMeterKnowsWhatItsTurnSpentInEachWindow(t *testing.T) {
 	at = at.Add(2 * time.Hour)
 	mu.Unlock()
 	next := map[period.Period]int{period.Week: 130, period.Month: 130}
-	if got := m.chargedIn(coord.WindowsAt(clock(), c.Config.Location())); !maps.Equal(got, next) {
+	if got := m.chargedIn(windowsAt(clock(), c.Config.Location())); !maps.Equal(got, next) {
 		t.Errorf("the turn charged %v in the windows of the next day, want %v: the day before's spend is not "+
 			"the new day's", got, next)
 	}

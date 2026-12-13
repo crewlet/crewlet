@@ -793,7 +793,7 @@ func TestALaunchBelowTheExecutorFloorIsABudgetRefusal(t *testing.T) {
 	e.backends.Fleet = fleet
 	id, _ := c.Org.AgentIDFor(seat)
 	if _, err := fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), 10000,
-		coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+		windowsAt(time.Now(), time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	l := launcherOn(e, c, seat, "t1")
@@ -829,7 +829,7 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 	e.backends.Fleet = fleet
 	id, _ := c.Org.AgentIDFor(seat)
 	if _, err := fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), 10000,
-		coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+		windowsAt(time.Now(), time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	l := launcherOn(e, c, seat, "t1")

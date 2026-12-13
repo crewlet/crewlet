@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -97,6 +98,7 @@ func joinFleet(t *testing.T, q *js.Queue, id string, now time.Time) *fleetNode {
 		t.Fatalf("%s: build the write authority: %v", id, err)
 	}
 	publisher, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: db, Log: authority, Estate: db.Replicated().Reader(), NodeID: id, Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },

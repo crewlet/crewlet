@@ -212,7 +212,7 @@ func TestACompletionDuringALimitIsNeverHandedBackAndResumesOnce(t *testing.T) {
 	if n := r.collected.Load(); n != 1 {
 		t.Fatalf("the box was collected %d times, want once", n)
 	}
-	used, err := e.backends.Fleet.Used(t.Context(), scope, coord.WindowsAt(time.Now(), time.UTC))
+	used, err := e.backends.Fleet.Used(t.Context(), scope, windowsAt(time.Now(), time.UTC))
 	if err != nil {
 		t.Fatalf("Used: %v", err)
 	}
@@ -827,7 +827,7 @@ func TestAParkTakenAfterItsSeatLeftIsUndone(t *testing.T) {
 		e, alarms := drained(t, cappedSWEDoc)
 		// THE SEAT'S DAY IS FULL, so its window refuses.
 		if _, err := e.backends.Fleet.PostCharge(t.Context(), coord.AgentScope(seatIn(t, e, "swe").String()),
-			1000, coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+			1000, windowsAt(time.Now(), time.UTC)); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 		// A LAUNCH'S REFUSAL BELOW ITS FLOOR, whose park records the window it
@@ -954,7 +954,7 @@ func TestAParkAskedAfterItsSeatsReleaseIsRefused(t *testing.T) {
 		t.Parallel()
 		e, alarms := drainedEngine(t, cappedSWEDoc)
 		if _, err := e.backends.Fleet.PostCharge(t.Context(), coord.AgentScope(seatIn(t, e, "swe").String()),
-			1000, coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+			1000, windowsAt(time.Now(), time.UTC)); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 		refused := &floorRefusal{floor: staticFloor(e.Company()), left: 0}

@@ -165,7 +165,7 @@ func newKeptLaunchOn(t *testing.T, c *Company, seat *org.Role, contextTokens int
 			t.Fatal("the seat has no agent id")
 		}
 		if _, err := fleet.PostCharge(ctx, coord.AgentScope(id.String()), spent,
-			coord.WindowsAt(time.Now(), c.Config.Location())); err != nil {
+			windowsAt(time.Now(), c.Config.Location())); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 	}

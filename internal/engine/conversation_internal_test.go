@@ -454,7 +454,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int) conversingLaunch {
 			t.Fatal("the seat has no agent id")
 		}
 		if _, err := fleet.PostCharge(ctx, coord.AgentScope(id.String()), spent,
-			coord.WindowsAt(time.Now(), c.Config.Location())); err != nil {
+			windowsAt(time.Now(), c.Config.Location())); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 	}
