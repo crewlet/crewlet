@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
@@ -51,7 +50,7 @@ func TestASeatAtItsCeilingGetsNoBackgroundLearningCall(t *testing.T) {
 			e := engineOver(t)
 			e.backends.Fleet, e.clock = fleet, fixedClock(budgetNow)
 
-			windows := coord.WindowsAt(budgetNow, time.UTC)
+			windows := windowsAt(budgetNow, time.UTC)
 			if _, err = fleet.PostCharge(ctx, scopeOf(t, c, seat), tc.spent, windows); err != nil {
 				t.Fatalf("PostCharge: %v", err)
 			}

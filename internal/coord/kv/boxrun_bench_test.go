@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
@@ -35,7 +36,7 @@ import (
 func BenchmarkABoxRequestOnItsRun(b *testing.B) {
 	ctx := context.Background()
 	fleet := boxRunFleet(b)
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	turn, launch := seedBoxRun(b, store)
 
 	row := func() int {
@@ -281,3 +282,7 @@ func seedBoxRun(b *testing.B, store *sandbox.CoordStore) (turn, launch string) {
 	}
 	return turn, opened.LaunchID
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

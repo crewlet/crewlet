@@ -74,7 +74,7 @@ func (e *Engine) budgetMeter(c *Company, handle string) *meter {
 	if e.backends == nil || e.backends.Fleet == nil || c == nil {
 		return nil
 	}
-	return &meter{budgets: e.budgets(), basis: basisOf(c, nil), now: e.now}
+	return &meter{budgets: e.budgets(), basis: basisOf(c, nil), clock: e.budgetClock}
 }
 
 // seatHandle is a seat's handle, tolerating the nil the gate may be handed.

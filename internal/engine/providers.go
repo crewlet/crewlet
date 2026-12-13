@@ -65,12 +65,12 @@
 // trails); a failed read keeps the last listing. An entry gone at its expiry is
 // a lost wake, counted once fleet-wide by whoever takes its claim (goneKey).
 //
-// # Budget holds on the pinned clock
+// # Budget holds on the fleet's time
 //
-// A meter holds a window it saw full until it turns over on the turn's pinned
-// clock ([meter.Refused]), though a peer may have rolled the shared slot. The
-// turn counts on its own calendar, and a false hold fails closed: it costs
-// work done, never a call billed and refused.
+// A meter holds a window it saw full until its end passes on the fleet's time
+// at the earliest edge ([meter.Refused], coord.WindowEnd), after every node
+// cuts the next one. A false hold fails closed: it costs work done, never a
+// call billed and refused.
 //
 // # Executor launch floor
 //

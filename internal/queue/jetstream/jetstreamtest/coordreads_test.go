@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordkv "github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/period"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -62,7 +63,7 @@ func TestACoordinationReadIsNeverAnsweredByAMemberThatIsBehind(t *testing.T) {
 	// ONE FIXED DAY, because the store reads no clock: every charge and read
 	// below names the same window, so a case running across midnight still
 	// counts both charges in one slot.
-	windows := coord.WindowsAt(time.Date(2026, time.September, 23, 12, 0, 0, 0, time.UTC), time.UTC)
+	windows := coord.WindowsAt(fleettime.New(func() time.Time { return time.Date(2026, time.September, 23, 12, 0, 0, 0, time.UTC) }, nil), time.UTC)
 	charge := coord.ChargeRequest{Seat: scope, Tokens: 1, Windows: windows}
 	const turn = "turn-behind"
 	if _, err := stores[0].Charge(ctx, charge); err != nil {

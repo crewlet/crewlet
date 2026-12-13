@@ -275,7 +275,7 @@ func TestWhatTheLogKeptOfACallIsWhatTheResumedTurnReads(t *testing.T) {
 func TestAResumeHandsTheRunnerTheRoundsCallsAsItsLogNumberedThem(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	opened, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe",
 		AgentID: "a-1", Role: "SWE", Harness: "claude-code", Round: "r1"}, sandbox.Fence{})
 	if err != nil {
@@ -509,7 +509,7 @@ func TestAnUpdateTheStoreRefusesLeavesTheCallsIdentityOnRecord(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		store := &recordOutage{PendingStore: sandbox.NewCoordStore(memory.NewFleet())}
+		store := &recordOutage{PendingStore: sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)}
 		l, logs, launched := ledgerOn(t, store)
 		started := time.Now().UTC()
 		for seq, name := range map[int]string{1: "post_message", 2: "read_page"} {

@@ -34,7 +34,7 @@ import (
 func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	first, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe"}, sandbox.Fence{})
 	if err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
@@ -103,7 +103,7 @@ func (s *appendCounter) AppendBridgeCall(ctx context.Context, turnID string, a s
 func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := &appendCounter{PendingStore: sandbox.NewCoordStore(memory.NewFleet())}
+	store := &appendCounter{PendingStore: sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)}
 	first, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe"}, sandbox.Fence{})
 	if err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
@@ -150,7 +150,7 @@ func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(
 func TestAResumeHandsTheRunnerHowManyLateCallsItsLogDropped(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	first, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe"}, sandbox.Fence{})
 	if err != nil {
 		t.Fatalf("BeginLaunch: %v", err)

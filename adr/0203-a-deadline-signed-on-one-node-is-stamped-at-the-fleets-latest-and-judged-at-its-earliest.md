@@ -206,7 +206,13 @@ backstop's SQL bound, `proposal.ExpiredBy`, which nominates on the one pinned
 reading `Lapsed` then decides on, so no node approves it, nor shows it
 waiting, past it), a seat's save of a running session (its entry's `Until` on
 the seat's save ledger a `Deadline`, so no node that charges the seat stops
-counting it early), an artifact upload's hold on the reservation ledger (its
+counting it early), a resume held on its seat's conditions (its
+`sandbox.Refusal.Until` and its run row's `HeldUntil` a `Deadline`: a budget
+window's end (ADR-0019), a model's limit converted at receipt, or the
+backstop minted where the claim is handed back, no later than the turn's cap;
+judged by every claim's compare-and-swap, the waiter's poll, nudges and
+turn-cap watch, and the coordinator's keeps and their re-fires, so no node
+resumes it early), an artifact upload's hold on the reservation ledger (its
 `until` a `Deadline`, minted where an intent or a publish reserves and judged by
 every ledger change, the storage limit's room and a refusal's `Retry-After`,
 so no node drops it before the collector could have taken its bytes; its
@@ -273,7 +279,8 @@ on its node's raw clock, so its lapse is checked against it as a shape alone:
 within `objstore.AssumedClockSkew` and twice the cap of a day after it. The
 Advisor's effect check and cadence take it too, minted and judged on clocks
 held to it (`advisor.EffectDueOn`, `advisor.FleetReading`): never early, at
-most 40 s late.
+most 40 s late. A held resume takes it too, in `sandbox.PendingRun.Held`, the
+coordinator's keeps and the backstop's mint: never early, at most 40 s late.
 
 **An instant from outside the engine is converted at receipt**: the node that
 receives it measures what is left of it on one reading of its own clock and
@@ -294,6 +301,10 @@ names on the reading it validated it against (`watch.Registration.End`,
 rounded up to the microsecond its row keeps), and the duty's holder judges it
 on `watch.Clock`. A watch's next run is minted the same way by the holder that
 ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
+A model's limit is a third: the node a resume meets it on converts the
+vendor's retry instant, or its limit probe's next call, into the refusal the
+resume is held on (`engine.atReceipt`); the probe's own instant stays that
+node's.
 
 **A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
 held to `fleettime.WindowClockErr` and read once per pass): every judgment it makes

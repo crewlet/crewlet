@@ -43,7 +43,7 @@ func (r *restartRig) boot(t *testing.T) *engine.Backends {
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
-	r.w.store = sandbox.NewCoordStore(back.Fleet)
+	r.w.store = sandbox.NewCoordStore(back.Fleet, unmeasuredFleet)
 	r.w.ledger = ledgerstore.NewMemoryCompletions()
 	return back
 }

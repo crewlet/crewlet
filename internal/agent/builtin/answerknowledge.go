@@ -144,7 +144,7 @@ type BudgetRefusal struct {
 	Window string
 	// ResetsAt is when the window turns over and the company has room
 	// again without a ceiling being raised.
-	ResetsAt    time.Time
+	ResetsAt    time.Time //fleettime:local shown to the person asking
 	Used, Limit int
 }
 

@@ -588,8 +588,8 @@ func TestATurnTheBudgetEndedStillGetsItsCard(t *testing.T) {
 
 	// The segment's meter, holding the seat's day its last call filled.
 	fleet := coordmem.NewFleet()
-	m := &meter{budgets: fleet, agentScope: scopeOf(t, c, seat), basis: basisOf(c, seat), now: time.Now}
-	if err := m.Record(t.Context(), 150, time.Now()); err != nil {
+	m := &meter{budgets: fleet, agentScope: scopeOf(t, c, seat), basis: basisOf(c, seat), clock: fleetOn(time.Now)}
+	if err := m.Record(t.Context(), 150, fixedAt(time.Now())); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if m.Held(t.Context()) == nil {

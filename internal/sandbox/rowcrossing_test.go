@@ -176,7 +176,7 @@ func TestARunsRowAtItsBoundWrittenAcrossALeafsLinkLands(t *testing.T) {
 			if _, err := across.Member.CreateSandboxRun(t.Context(), c.row.TurnID, seeded, nil); err != nil {
 				t.Fatalf("seed a row of %d bytes: %v", len(seeded), err)
 			}
-			store := &stampsAsked{PendingStore: NewCoordStore(across.Leaf)}
+			store := &stampsAsked{PendingStore: NewCoordStore(across.Leaf, fleetOf(time.Now))}
 			rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Pending = store })
 			if why := c.write(t.Context(), rig.coordinator, c.row); why != "" {
 				t.Fatalf("a row of %d bytes written across a link carrying %d KiB a second: %s",

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -80,8 +81,8 @@ func (m assistantModels) Model(_ context.Context, person iam.Principal,
 	}
 	provider, err := picked.called(func(key string, inner llm.Provider) llm.Provider {
 		return recordedProvider{inner: inner, key: key, use: use, seat: seat,
-			ledger: m.e.auxSpend, zone: basisOf(c, nil).zone, now: m.e.now, fleet: picked.fleet,
-			begin: picked.inFlight(m.e.ledger, key)}
+			ledger: m.e.auxSpend, zone: basisOf(c, nil).zone, now: m.e.now, clock: m.e.budgetClock,
+			fleet: picked.fleet, begin: picked.inFlight(m.e.ledger, key)}
 	})
 	if err != nil {
 		return nil, "", err
@@ -190,7 +191,7 @@ func (b assistantBudget) Meter(ctx context.Context, person iam.Principal) (tooll
 		return nil, nil
 	}
 	c := b.e.Company()
-	m := &meter{budgets: b.e.budgets(), basis: basisOf(c, nil), now: b.e.now}
+	m := &meter{budgets: b.e.budgets(), basis: basisOf(c, nil), clock: b.e.budgetClock}
 	if caps := personCaps(c); len(caps) > 0 {
 		m.agentScope, m.basis.seat = coord.PersonScope(person.ID), caps
 		m.observe(ctx)
@@ -292,7 +293,7 @@ func (m companyMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutc
 
 // Record post-charges a call the turn made beside its rounds, the
 // conversation's title, on the company's counter, refusing nothing.
-func (m companyMeter) Record(ctx context.Context, tokens int, at time.Time) error {
+func (m companyMeter) Record(ctx context.Context, tokens int, at fleettime.Clock) error {
 	usage, err := m.org.PostChargeOrg(ctx, tokens, coord.WindowsAt(at, m.basis.zone))
 	if err != nil {
 		return fmt.Errorf("engine: record assistant spend on the company: %w", err)

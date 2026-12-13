@@ -47,14 +47,15 @@ func (m advisorModels) Deps(ctx context.Context, _ *config.Company) (modelpass.D
 	use := auxspend.Use{Stage: types.AuxStageBackground, Purpose: types.AuxAdvisorModel}
 	provider, err := picked.called(func(key string, inner llm.Provider) llm.Provider {
 		return recordedProvider{inner: inner, key: key, use: use, ledger: m.e.auxSpend,
-			zone: basisOf(c, nil).zone, now: m.e.now, fleet: picked.fleet, begin: picked.inFlight(m.e.ledger, key)}
+			zone: basisOf(c, nil).zone, now: m.e.now, clock: m.e.budgetClock, fleet: picked.fleet,
+			begin: picked.inFlight(m.e.ledger, key)}
 	})
 	if err != nil {
 		return modelpass.Deps{}, err
 	}
 	deps := modelpass.Deps{Provider: provider, ProviderKey: picked.key, Host: m.e.sessions, Now: m.e.now}
 	if b := m.e.backends; b != nil && b.Fleet != nil {
-		meter := &meter{budgets: m.e.budgets(), basis: basisOf(c, nil), now: m.e.now}
+		meter := &meter{budgets: m.e.budgets(), basis: basisOf(c, nil), clock: m.e.budgetClock}
 		// A FULL WINDOW the tool loop refuses before the first round, from
 		// what observe reads; an UNREADABLE one observe passes over, so it
 		// is refused here, as every optional auxiliary pass refuses one

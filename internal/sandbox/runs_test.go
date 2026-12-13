@@ -47,7 +47,7 @@ func fileFrom(t *testing.T, store *sandbox.CoordStore, turnID, job, id, from str
 // job's bound on messages, and this goes red.
 func TestARunsMessageIsAnItemOfItsOwnWithinItsJobsBounds(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	job := launchedRun(t, store, "t1")
 	wake, err := fileFrom(t, store, "t1", job, "w-1", "")
 	if err != nil {
@@ -90,7 +90,7 @@ func TestARunsMessageIsAnItemOfItsOwnWithinItsJobsBounds(t *testing.T) {
 func TestAJobsMessagesToOtherRunsAreCountedWithinTheirBound(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	job := launchedRun(t, store, "t1")
 	for range sandbox.MaxJobRunSends {
 		if err := store.CountRunSend(ctx, "t1", job, 1); err != nil {
@@ -200,7 +200,7 @@ func TestAWaitClosingACycleOfRunsIsFound(t *testing.T) {
 func TestAWaitIsAQuestionPutToNobodyRecordedOnItsJob(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	job := launchedRun(t, store, "t1")
 	wait := &sandbox.RunWait{Turn: "0190f3a8-0000-7000-8000-0000000000a1", Seat: "swe",
 		Reason: strings.Repeat("x", sandbox.MaxRunWaitReasonBytes+1)}
@@ -238,7 +238,7 @@ func TestAWaitIsAQuestionPutToNobodyRecordedOnItsJob(t *testing.T) {
 func TestOtherSeatsRunsOnTheWorkAreOneBoundedListing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
 	launch := func(turn, seat, item, conversation string, n int) {
 		t.Helper()
@@ -317,7 +317,7 @@ func TestWhatEitherRunWroteFindsItInOneListingOfTheRows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	runs := &countedRuns{runStore: memory.NewFleet()}
-	store := sandbox.NewCoordStore(runs)
+	store := sandbox.NewCoordStore(runs, unmeasuredFleet)
 	launch := func(turn, seat, item, conversation string) sandbox.PendingRun {
 		t.Helper()
 		run := sandbox.PendingRun{TurnID: turn, AgentHandle: seat, Status: sandbox.StatusLaunching,

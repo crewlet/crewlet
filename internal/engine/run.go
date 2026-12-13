@@ -377,8 +377,9 @@ type Engine struct {
 	// per change, retried while the broker refuses. See parknotice.go.
 	parkNotices parkNotices
 
-	// clock is the instant every token-budget window is read at; nil is the
-	// wall clock, which every engine [New] builds runs on. See [Engine.now].
+	// clock is this engine's clock, every token-budget window cut on its
+	// fleet time; nil is the wall clock, which every engine [New] builds runs
+	// on. See [Engine.now].
 	clock func() time.Time
 
 	// pauses is this node's watched copy of every seat a person paused, and
@@ -1795,19 +1796,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		auxSpend: auxspend.NewLedger(backends.Queue),
 		// Unit-repository reads, on the same queue: every Gitlet node holds data,
 		// so its own event store writes them.
-		codeReads: readaudit.New(backends.Queue),
-		steers:    steers,
-		// Over the fleet's run records, built here, not with the sandbox runtime:
-		// an ingress-only node with no runtime still files a person's note on a
-		// run another node launched.
-		connectMarks:    newConnectMarks(),
-		screenLimits:    screen.NewLimits(nil),
-		screenWires:     screenWires,
-		screenPublisher: screenPublisher,
-		inputWires:      inputWires,
-		runSteers: newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet), backends.Queue).
-			claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
-			seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet)),
+		codeReads:           readaudit.New(backends.Queue),
+		steers:              steers,
+		connectMarks:        newConnectMarks(),
+		screenLimits:        screen.NewLimits(nil),
+		screenWires:         screenWires,
+		screenPublisher:     screenPublisher,
+		inputWires:          inputWires,
 		codeSearchWire:      codeSearchWire,
 		presenceWire:        presenceWire,
 		relayWire:           relayWire,
@@ -1867,6 +1862,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The claim gate's watch: every log whose health gates admission tells it
 	// from its apply loop from boot, and the seat host is built over its gate.
 	e.claims = newGateWatch(e.seatsAdmitted)
+	// Over the fleet's run records, built here, not with the sandbox runtime:
+	// an ingress-only node with no runtime still files a person's note on a
+	// run another node launched. Its claims judge a row's hold on the fleet's
+	// time, so it is built once the engine reads it.
+	e.runSteers = newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet, e.FleetTime), backends.Queue).
+		claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
+		seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet))
 	// The desk files on the same records: a turn's box, handed over in the
 	// write its launch makes to create the run's record (before any box or
 	// harness exists), and every late offer after it (steer.go).
@@ -3827,8 +3829,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// turn: the seat stays un-onboarded, since refusing to work would let a
 	// briefly unreachable knowledge base stop the company. Except a budget
 	// refusal, which ends the turn: its refused round is counted, so the window
-	// reads past its ceiling and every later call is certain to be refused on the
-	// pinned clock ([toolloop.BudgetMeter.Refused]), and entering the loop would
+	// reads past its ceiling and every later call is certain to be refused until
+	// its end ([toolloop.BudgetMeter.Refused]), and entering the loop would
 	// pay for nothing and record an executor phase that ran no round. The turn
 	// publishes as budget_exhausted and the dispatch parks the seat until the
 	// window turns.

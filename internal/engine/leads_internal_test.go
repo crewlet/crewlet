@@ -450,7 +450,7 @@ func TestAResumesLeadsReachItsRelaunchsBrief(t *testing.T) {
 	const turnID = "run-leads-to-brief"
 	e, _ := spendingEngine(t)
 	e.leads = testLeads()
-	rig := rigRunsOn(t, e, sandbox.NewCoordStore(e.backends.Fleet), modelPlayer(t, billingRun))
+	rig := rigRunsOn(t, e, sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), modelPlayer(t, billingRun))
 	res, err := e.runTurn(ctx, Request{
 		Handle: "swe", WorkKey: "wk-leads", RunID: turnID, WorkSince: time.Now().UTC(),
 	})

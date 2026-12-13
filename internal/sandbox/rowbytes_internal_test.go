@@ -1101,7 +1101,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedAt: worstAt, ClaimedAt: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
-		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,
+		HeldFor: Condition(plain(32)), HeldUntil: deadlineAt(worstAt), Holds: math.MaxUint64,
 		Steer: RunSteer{Seat: []byte(plain(512)), Seq: math.MaxInt, Notes: notes, Pulled: uuid.NewString(),
 			Reads: math.MaxInt, Tellings: tellings},
 		FoldIns:     foldIns,

@@ -595,7 +595,7 @@ func TestTheDoubleAnswersEveryPlacement(t *testing.T) {
 // with nothing left to reclaim it.
 func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(memory.NewFleet())
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 	provider := sandbox.NewFakeProvider()
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
@@ -762,7 +762,7 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 	t.Helper()
 	ctx := t.Context()
 	fleet := memory.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},
@@ -931,7 +931,7 @@ func TestABareRetirementSkipsARecordNothingCanRead(t *testing.T) {
 	t.Parallel()
 	swe, pm := uuid.New(), uuid.New()
 	fleet := memory.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	if _, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{
 		TurnID: "t1", AgentHandle: "swe", AgentID: swe.String(), Role: "SWE",
 	}, sandbox.Fence{}); err != nil {
@@ -972,7 +972,7 @@ func TestRetiringASeatEndsItsRunsOrRefusesWithoutACoordinator(t *testing.T) {
 	t.Parallel()
 	swe, pm := uuid.New(), uuid.New()
 	fleet := memory.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	if _, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{
 		TurnID: "t1", AgentHandle: "swe", AgentID: swe.String(), Role: "SWE",
 	}, sandbox.Fence{}); err != nil {
@@ -1443,7 +1443,7 @@ func TestTheEnginesCoordinatorHoldsThisProcesssTakerLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(memory.NewFleet()), manager)
+	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet), manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}

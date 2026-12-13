@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -434,6 +435,7 @@ func TestAPublisherWithoutItsAppliersProgressIsRefused(t *testing.T) {
 	t.Parallel()
 	own := openStore(t)
 	_, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(nil, nil),
 		Store: own, Log: &loopback{t: t}, Estate: own.Replicated(), NodeID: "node-a",
 		Zone:        func() *time.Location { return santiago },
 		FireHistory: fireHistory,

@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -234,7 +236,13 @@ type PublisherDeps struct {
 	// once a tick, each counted as working from its park (ADR-0207). Nil is none.
 	Parked func() []store.RunningPark
 
-	// Now is the clock. Nil is [time.Now].
+	// Fleet is the fleet's time, which the tick cuts today on, as a budget
+	// window is cut ([Publisher.today]). Required.
+	Fleet fleettime.Clock
+
+	// Now is this node's clock, which the live segments are counted to and
+	// the read floor and FireHistory are measured from: both bound this
+	// node's own event log. Nil is [time.Now].
 	Now func() time.Time
 
 	// FireHistory is how long this node's dispatch ledger keeps a fire —
@@ -418,6 +426,9 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 	case d.Zone == nil:
 		return nil, fmt.Errorf("usage: a publisher needs the company's clock, " +
 			"which is what a day is cut on")
+	case d.Fleet.IsZero():
+		return nil, fmt.Errorf("usage: a publisher needs the fleet's time (Fleet), " +
+			"which today is cut at, as every budget window is")
 	case d.Generations == nil:
 		return nil, fmt.Errorf("usage: a publisher needs the usage log's generation " +
 			"on every data node — a rise is a peer's reanchor, which skipped what " +
@@ -521,7 +532,7 @@ func (p *Publisher) Flush(ctx context.Context) error {
 func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now, loc := p.deps.Now(), p.deps.Zone()
+	now, loc := p.deps.Now(), p.deps.Zone() //fleettime:local the horizons of this node's own log
 	var failed []error
 
 	// WHAT A RESTART OWES, read once per process before anything that could
@@ -552,7 +563,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	// THE TWO DAYS A TICK FINGERPRINTS, each on the cut it was first given.
 	// A tick that cannot say which instants they are derives nothing: cut
 	// afresh, a day would count other instants than its record did.
-	window, err := p.window(ctx, now, loc)
+	window, err := p.window(ctx, p.today(), loc)
 	if err != nil {
 		failed = append(failed, err)
 		return false, errors.Join(failed...)
@@ -707,8 +718,14 @@ func (p *Publisher) keepWatermark(ctx context.Context, yesterday period.Window) 
 	return nil
 }
 
+// today is the instant the tick finds today at: the one a budget window is cut
+// at (coord.CutAt), so the day a node publishes as today is the budget's day.
+// An instant, not coord.WindowsAt's day: [Publisher.dayAt] finds the RECORDED
+// cut holding it, which after a zone move need not be that day's label.
+func (p *Publisher) today() time.Time { return coord.CutAt(p.deps.Fleet) }
+
 // window is the two days a tick fingerprints — yesterday and today — each as
-// this node cuts it.
+// this node cuts it, today the one holding now.
 func (p *Publisher) window(ctx context.Context, now time.Time, loc *time.Location) (
 	[]period.Window, error) {
 

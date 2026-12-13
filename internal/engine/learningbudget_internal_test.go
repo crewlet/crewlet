@@ -33,7 +33,7 @@ func TestAnAuxiliaryCompletionPastTheCeilingIsRecordedAndClosesTheGate(t *testin
 	// record: a wall-clock midnight between any two would move the record or
 	// the last gate into a fresh day.
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow)}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	if _, err := fleet.PostCharge(ctx, scopeOf(t, c, lead), 90, windows); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestAnAuxiliaryCompletionPastTheCeilingIsRecordedAndClosesTheGate(t *testin
 	}
 
 	seam := auxiliarySeam{heads: staticHeads{provider: &answeringProvider{in: 30, out: 12}},
-		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now}
+		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now, clock: e.budgetClock}
 	member, err := seam.Auxiliary(lead, auxspend.Use{Stage: types.AuxStageReflection,
 		Purpose: types.AuxPersistDecider, TurnID: "run-1"})
 	if err != nil {
@@ -80,7 +80,7 @@ func TestTheLearningGateDeclinesASeatWithNoRoomLeft(t *testing.T) {
 	if ok, err := gate(ctx, lead.Handle()); err != nil || !ok {
 		t.Fatalf("gate with the whole day left = (%v, %v), want (true, nil)", ok, err)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	if _, err := fleet.PostCharge(ctx, scopeOf(t, c, lead), 100, windows); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestADeclinedReflectionIsRecordedAsTheGatesRefusal(t *testing.T) {
 	// refusal's stamp is the counter's clock, the wall's.
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow)}
 	e.epoch.current.Store(c)
-	scope, windows := scopeOf(t, c, lead), coord.WindowsAt(budgetNow, time.UTC)
+	scope, windows := scopeOf(t, c, lead), windowsAt(budgetNow, time.UTC)
 	gate := e.auxGate(c, "reflection")
 
 	if ok, err := gate(ctx, lead.Handle()); err != nil || !ok {
@@ -182,7 +182,7 @@ func TestAPersonsBackgroundPassIsHeldToTheCompanysWindow(t *testing.T) {
 	if ok, err := gate(ctx, lead.Handle()); err != nil || !ok {
 		t.Fatalf("gate with the company's day left = (%v, %v), want (true, nil)", ok, err)
 	}
-	if _, err := fleet.PostCharge(ctx, coord.OrgScope, 100, coord.WindowsAt(budgetNow, time.UTC)); err != nil {
+	if _, err := fleet.PostCharge(ctx, coord.OrgScope, 100, windowsAt(budgetNow, time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	if ok, err := gate(ctx, lead.Handle()); err != nil || ok {

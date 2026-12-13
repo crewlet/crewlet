@@ -70,7 +70,7 @@ func hostFleetOn(t *testing.T) (store sandbox.PendingStore, a, b *hostNode, brok
 func hostFleetServing(t *testing.T, held, waiting int) (store sandbox.PendingStore, a, b *hostNode,
 	broker *queuemem.Broker) {
 	t.Helper()
-	store = sandbox.NewCoordStore(coordmem.NewFleet())
+	store = sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	broker = queuemem.NewBroker()
 	node := func(id string) *hostNode {
 		q := broker.Client()

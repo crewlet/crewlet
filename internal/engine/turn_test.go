@@ -2288,7 +2288,7 @@ func TestAnAnswerTheStoreCouldNotPlaceIsHandedBackRatherThanRun(t *testing.T) {
 func unreadableAnswerLookup(t *testing.T, awaiting bool) *sandbox.Coordinator {
 	t.Helper()
 	ctx := context.Background()
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	blind := &atomic.Bool{}
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},

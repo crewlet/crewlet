@@ -53,7 +53,7 @@ func newLateRig(t *testing.T, turn string) *lateRig {
 func newLateRigOn(t *testing.T, turn, harness string) *lateRig {
 	t.Helper()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	r := &lateRig{fleet: fleet, store: store, runs: runs, turn: turn}
 	launch := sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
@@ -419,7 +419,7 @@ func TestALateCallOnAnotherNodeReachesTheJobThere(t *testing.T) {
 	r := newLateRig(t, "run-1")
 	r.late(t, 1, tools.Call{Name: "delegate", Args: map[string]any{"to": "qa"}})
 	// ANOTHER NODE: its own store and steers over the same coordination store.
-	other := sandbox.NewCoordStore(r.fleet)
+	other := sandbox.NewCoordStore(r.fleet, unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, other)
 	inbox := boundInbox(t, runs, other, r.turn, r.next.LaunchID)
 	viewHolds(t, inbox, 1)

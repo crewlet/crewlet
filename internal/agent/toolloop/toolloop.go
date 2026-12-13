@@ -756,10 +756,11 @@ type SpendOutcome struct {
 
 	// Period is the refusing window's period, Window its label
 	// (`2026-09-23`, `2026-W39`, `2026-09`) and ResetsAt the instant it
-	// turns over, when its allowance comes back.
+	// turns over, when its allowance comes back: what the agent and a
+	// person are told. The meter judges the window's end itself.
 	Period   period.Period
 	Window   string
-	ResetsAt time.Time
+	ResetsAt time.Time //fleettime:local shown and told, never judged
 }
 
 // BudgetMeter is the shared token counter a turn charges.
@@ -770,10 +771,10 @@ type SpendOutcome struct {
 // stops at the window's turnover ([SpendOutcome.ResetsAt]); a calendar-less
 // window (a worker's slice) never turns over. The meter is told of EVERY
 // charge its turn makes, so it misses only spend outside it (another seat, a
-// background pass), left to the next charge, the gate. It judges ON ITS OWN
-// CALENDAR: a peer's clock ahead can start the next window first and the
-// meter may hold on through that, the closed direction, losing only work never
-// billed. See the engine's meter for why.
+// background pass), left to the next charge, the gate. It judges ON THE
+// FLEET'S TIME, the end never early: a peer may roll the shared counter to the
+// next window first and the meter hold on a little longer, the closed
+// direction, losing only work never billed. See the engine's meter for why.
 type BudgetMeter interface {
 	// Spend records tokens a model call has ALREADY SPENT, and answers whether
 	// they fitted, in ONE operation against the shared counter.
@@ -839,7 +840,7 @@ type BudgetError struct {
 
 	Period   period.Period
 	Window   string
-	ResetsAt time.Time
+	ResetsAt time.Time //fleettime:local shown and told, never judged
 }
 
 // Error names the window and when it resets where the refusal has one, because

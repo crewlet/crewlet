@@ -46,9 +46,10 @@ func TestAnUndeclaredDuplicatesWindowIsTheServersDefaultAndADeclaredOneStillDiff
 	}
 
 	// THE SERVER HOLDS ITS DEFAULT TO THE STREAM'S AGE, and so does the
-	// reading of an undeclared window.
+	// reading of an undeclared window. Its sizes are declared unlimited as the
+	// server spells it (-1), so only the window is left to differ.
 	young := jetstream.StreamConfig{Name: "CREWLET_YOUNG", Subjects: []string{"crewlet.young.>"},
-		Storage: q.storage(), MaxAge: time.Minute}
+		Storage: q.storage(), MaxAge: time.Minute, MaxBytes: -1, MaxMsgSize: -1}
 	if _, err := q.js.CreateStream(ctx, young); err != nil {
 		t.Fatalf("create a stream younger than the default window: %v", err)
 	}

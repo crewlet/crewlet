@@ -19,7 +19,7 @@ func weeklyLimit(until time.Time) error {
 	return &TurnRefused{
 		Cause: errors.New("rate_limit: you have hit your weekly limit"),
 		Refusal: Refusal{Condition: "provider", Reason: "every model of the seat's chain is at its limit",
-			Until: until},
+			Until: deadlineAt(until)},
 	}
 }
 
