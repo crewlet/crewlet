@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/bits"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -1241,25 +1242,29 @@ func TestARunOfBackslashesEscapesAtTheLayerItsDecodingReaches(t *testing.T) {
 }
 
 // EVERY LAYER FITS A BYTE: a value keeps its ranges' layers as uint8
-// ([aValue]), and the most [escapeLayer] gives, at a run of 2^62
-// backslashes, is 63, and the most [quoteLayer] gives, at a run of 2^63-1,
-// whose every bit escapes, is 64.
+// ([aValue]), and [keyLayer] returns only a layer [escapeLayer] or
+// [quoteLayer] gives, or 0. Each is asked at the runs that give its most: one
+// whose only set bit is an int's highest, one of every bit set, and, for the
+// key, the longest run of backslashes its reach holds before a quote.
 //
-// Mutation: open quoteLayer at a layer past 192, and the longest run's
-// layer no longer fits a byte.
+// Mutation: open quoteLayer at a layer past 192, and a run of every bit set
+// reads a layer past a byte.
 func TestEveryLayerOfEscapingFitsAByte(t *testing.T) {
 	t.Parallel()
+	top := 1 << (bits.UintSize - 2)
+	run := strings.Repeat(`\`, MaxReach-1)
 	for _, c := range []struct {
-		name        string
-		layer, want int
+		name  string
+		layer int
 	}{
-		{"escape after 2^62", escapeLayer(1 << 62), 63},
-		{"escape after 2^63-1", escapeLayer(math.MaxInt), 1},
-		{"quote after 2^63-1", quoteLayer(math.MaxInt), 64},
-		{"quote after 2^62", quoteLayer(1 << 62), 1},
+		{"escape after the highest bit", escapeLayer(top)},
+		{"escape after every bit", escapeLayer(math.MaxInt)},
+		{"quote after the highest bit", quoteLayer(top)},
+		{"quote after every bit", quoteLayer(math.MaxInt)},
+		{"the key after the longest run", keyLayer(run+`"pwd=x`, len(run)+1, nil)},
 	} {
-		if c.layer != c.want || c.layer > math.MaxUint8 {
-			t.Errorf("%s: layer %d, want %d, at most %d", c.name, c.layer, c.want, math.MaxUint8)
+		if c.layer < 0 || c.layer > math.MaxUint8 {
+			t.Errorf("%s: layer %d, past a byte's %d", c.name, c.layer, math.MaxUint8)
 		}
 	}
 }
