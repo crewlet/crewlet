@@ -419,3 +419,134 @@ func TestAChargeStampedAheadIsCountedOnceAfterItAgesOut(t *testing.T) {
 		t.Errorf("records = %+v, want none: the repeat is the charge the window already counted", got)
 	}
 }
+
+// A START OPENS ITS TURN, WHATEVER ITS STAMP. A seat's next turn may start on
+// a node whose clock sits behind the one that ended its last: the start is read
+// as it arrives, opening the turn as running, and the last turn stays.
+//
+// Mutation: refuse a start stamped before the seat's newest event, and the
+// running turn is never drawn.
+func TestAStartOpensItsTurnWhateverItsStamp(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	s.Apply(env("agent_turn_started", turnPayload("tn-2", nil), at("2026-06-14T12:10:00Z"), id("s2")))
+	s.Apply(env("agent_turn_completed", turnPayload("tn-2", nil), at("2026-06-14T12:11:00Z"), id("c2")))
+	s.Apply(env("agent_turn_started", turnPayload("tn-3", nil), at("2026-06-14T11:11:00Z"), id("s3")))
+
+	o := overlayOf(t, s, "Lead")
+	if got := soleTurn(t, o.Turns); got == nil || got.TurnID != "tn-3" || got.Stage != livestate.StageContext {
+		t.Errorf("turn = %+v, want tn-3 opened by its start, gathering context", got)
+	}
+	if o.Activity != livestate.ActivityWorking {
+		t.Errorf("activity = %q, want working", o.Activity)
+	}
+	if o.LastTurn == nil || o.LastTurn.TurnID != "tn-2" {
+		t.Errorf("last turn = %+v, want tn-2", o.LastTurn)
+	}
+}
+
+// A PAUSE SEED LIFTS A PAUSE THE RECORD NO LONGER LISTS, unless a live event
+// set it. The record is written before a pause or a resume is announced, so a
+// seat it does not list is not paused, whatever an earlier read said; a live
+// event since the last gap is newer than any read.
+//
+// Mutations: keep a pause the record no longer lists, and Lead stays paused;
+// clear a live one too, and Ops's pause is lost.
+func TestAPauseSeedLiftsAPauseTheRecordNoLongerLists(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	s.SeedPauses([]livestate.SeedPause{
+		{AgentID: "Lead", Paused: livestate.Paused{By: "jane"}},
+		{AgentID: "Dev", Paused: livestate.Paused{By: "jane"}},
+	})
+	s.Apply(env("seat_paused", map[string]any{"agent_id": "Ops", "paused_by": "jane"},
+		at("2026-06-14T12:00:00Z"), id("p1")))
+	s.SeedPauses([]livestate.SeedPause{{AgentID: "Dev", Paused: livestate.Paused{By: "jane"}}})
+
+	if p := overlayOf(t, s, "Lead").Paused; p != nil {
+		t.Errorf("Lead paused = %+v, want lifted: the record no longer lists it", p)
+	}
+	if p := overlayOf(t, s, "Dev").Paused; p == nil {
+		t.Error("Dev's pause, which the record lists, was lifted")
+	}
+	if p := overlayOf(t, s, "Ops").Paused; p == nil {
+		t.Error("Ops's live pause was lifted by a read it is newer than")
+	}
+}
+
+// A TURN SEED TAKES OFF A HELD TURN THE LIST READS COMPLETE. A turn an earlier
+// read drew parked, which no live event has moved since, and the list now
+// shows ended is over; the seat's other turns stay.
+//
+// Mutation: leave a held turn the list reads complete, and tn-1 stays parked.
+func TestATurnSeedTakesOffAHeldTurnTheListReadsComplete(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	base := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	s.Seed(livestate.History{Turns: []store.Turn{
+		{TurnID: "tn-1", AgentID: "Lead", StartedAt: base, EndedAt: base.Add(time.Minute), Parked: true},
+	}})
+	if got := soleTurn(t, overlayOf(t, s, "Lead").Turns); got == nil || got.Stage != livestate.StageParked {
+		t.Fatalf("set-up: turn = %+v, want tn-1 parked", got)
+	}
+	s.Apply(env("agent_turn_started", turnPayload("tn-2", nil), at("2026-06-14T12:05:00Z"), id("s2")))
+	s.Seed(livestate.History{Turns: []store.Turn{
+		{TurnID: "tn-2", AgentID: "Lead", StartedAt: base.Add(5 * time.Minute), EndedAt: base.Add(5 * time.Minute)},
+		{TurnID: "tn-1", AgentID: "Lead", StartedAt: base, EndedAt: base.Add(2 * time.Minute), Complete: true},
+	}})
+
+	if got := turnIDs(overlayOf(t, s, "Lead")); len(got) != 1 || got[0] != "tn-2" {
+		t.Errorf("turns = %v, want tn-2 alone: tn-1 ended", got)
+	}
+}
+
+// AN ENTITY LIVE ACROSS A FEED GAP IS DRAWN AS IT WAS. A turn running at the
+// gap with no event in it, a pause standing through it and the call in flight
+// are each still true: the pause comes back from the record, a turn the list
+// shows neither ended nor parked (or does not list yet) is left as the stream
+// drew it, and the call is kept for its next round.
+//
+// Mutations: take a turn the list does not show ended off the seat at a
+// re-seed, or drop the seat's calls at a gap, and the running turn or its call
+// is lost.
+func TestAnEntityLiveAcrossAFeedGapIsDrawnAsItWas(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	qa := func(over map[string]any) map[string]any {
+		return with(map[string]any{"agent_id": "Qa", "turn_id": "qa-1"}, over)
+	}
+	execute := map[string]any{"phase": "execute", "iteration": 0}
+	s.Apply(env("seat_paused", map[string]any{"agent_id": "Qa", "paused_by": "jane"},
+		at("2026-06-14T12:00:00Z"), id("p1")))
+	s.Apply(env("agent_turn_started", qa(nil), at("2026-06-14T12:00:01Z"), id("s1")))
+	s.Apply(env("agent_phase_started", qa(execute), at("2026-06-14T12:00:02Z"), id("e1")))
+	s.Apply(env("agent_turn_progress", qa(with(execute, map[string]any{
+		"round_num": 0, "prompt": "build it",
+	})), streamOnly, at("2026-06-14T12:00:03Z")))
+	s.Apply(env("agent_turn_started", turnPayload("ld-1", nil), at("2026-06-14T12:00:04Z"), id("s2")))
+
+	s.FeedGap()
+	s.SeedPauses([]livestate.SeedPause{{AgentID: "Qa", Paused: livestate.Paused{By: "jane"}}})
+	base := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	s.Seed(livestate.History{Turns: []store.Turn{
+		{TurnID: "qa-1", AgentID: "Qa", StartedAt: base.Add(time.Second), EndedAt: base.Add(3 * time.Second)},
+	}})
+
+	q := overlayOf(t, s, "Qa")
+	if q.Paused == nil {
+		t.Error("Qa's pause, standing in the record, was lifted")
+	}
+	if got := soleTurn(t, q.Turns); got == nil || got.TurnID != "qa-1" || got.Stage != livestate.StagePhase {
+		t.Errorf("Qa turn = %+v, want qa-1 still running its phase", got)
+	}
+	if call := soleCall(t, q.LiveCalls); call == nil || call.Prompt != "build it" {
+		t.Errorf("Qa live call = %+v, want the call in flight kept", call)
+	}
+	lead := overlayOf(t, s, "Lead")
+	if got := soleTurn(t, lead.Turns); got == nil || got.TurnID != "ld-1" || got.Stage != livestate.StageContext {
+		t.Errorf("Lead turn = %+v, want ld-1, which no list holds yet, still running", got)
+	}
+	if lead.Activity != livestate.ActivityWorking {
+		t.Errorf("Lead activity = %q, want working", lead.Activity)
+	}
+}
