@@ -199,6 +199,7 @@ var humanSeatKeys = []humanSeatKey{
 	{"handle", "sarah", ""},
 	{"email", "sarah@example.com", ""},
 	{"unit", "Eng", ""},
+	{"title", "Founder", ""},
 	{"goal", "Keep the team unblocked", ""},
 	{"backstory", "Twenty years in infrastructure", ""},
 	{"responsibilities", "[Approvals]", ""},
