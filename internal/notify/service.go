@@ -81,10 +81,10 @@ type Routed struct {
 	// WakeAt is the instant a DERIVED wake is stamped with: an engine
 	// producer's own (an alarm's transition, a review's baseline). Zero takes
 	// the delivery's, read in [Service.deliver]: the app's own instant held
-	// to the receipt ([Sequenced]), else the delivery's own. So a vendor's
-	// wake orders as its app ordered the change, never by a receiving node's
-	// clock (ADR-0203, "An event's instant"); a changefeed's parser names its
-	// record's own instant.
+	// to the receipt ([Sequenced]), else the delivery's, which a changefeed
+	// stamps with its log's broker instant. So a wake orders as its log or
+	// its app ordered the change, never by a writer's or a receiving node's
+	// clock (ADR-0203, "An event's instant").
 	//
 	// THE SAME ON EVERY COPY: the timestamp is half of the identity a turn
 	// derives ([inbox.WorkSinceFor] takes the earliest trigger's, and every

@@ -358,10 +358,12 @@ func (r *roundTrip) routeWith(payload []byte, opts doclet.ParserOptions,
 	return routed
 }
 
-// EVERY WAKE CARRIES ITS RECORD'S OWN INSTANT, a watcher's and the lead's
-// fallback alike — see notify.Routed.WakeAt for what the delivery's own clock
-// cost a re-run turn.
-func TestAPageWakeIsStampedWithItsRecordsInstant(t *testing.T) {
+// NO PAGE WAKE IS STAMPED WITH ITS RECORD'S AUTHORED INSTANT, a watcher's and
+// the lead's fallback alike: each takes its delivery's, the log's broker
+// instant, which every redelivery reproduces (notify.Routed.WakeAt).
+//
+// Mutation: stamp the record's CreatedAt again, and it goes red.
+func TestAPageWakeTakesItsDeliverysInstant(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
 	watched := r.write(author("jane"), doclet.NewPage{
@@ -390,9 +392,9 @@ func TestAPageWakeIsStampedWithItsRecordsInstant(t *testing.T) {
 			t.Fatalf("%s reached nobody", name)
 		}
 		for _, got := range routed {
-			if !got.WakeAt.Equal(record.CreatedAt) {
-				t.Errorf("%s to %s is stamped %s, want the record's %s", name,
-					got.To.Handle, got.WakeAt, record.CreatedAt)
+			if !got.WakeAt.IsZero() {
+				t.Errorf("%s to %s is stamped %s, want none, for its delivery's broker instant",
+					name, got.To.Handle, got.WakeAt)
 			}
 		}
 	}

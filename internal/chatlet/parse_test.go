@@ -619,12 +619,13 @@ func TestAnEmptyDeliveryIsRefusedRatherThanRoutedToNobody(t *testing.T) {
 	}
 }
 
-// EVERY WAKE CARRIES ITS RECORD'S OWN INSTANT, which every redelivery of the
-// record reproduces — see notify.Routed.WakeAt for what the delivery's own
-// clock cost a re-run turn: a later start for the unit of work, so every
-// message the turn posts derives an operation id the first run's never
-// collapses onto, and the seat says the same thing twice.
-func TestAWakeIsStampedWithItsRecordsInstant(t *testing.T) {
+// NO WAKE IS STAMPED WITH ITS RECORD'S AUTHORED INSTANT, its writer's clock
+// (record.go: never ordered on): each takes its delivery's, the log's broker
+// instant, which every redelivery reproduces and the room's rows order by
+// (notify.Routed.WakeAt).
+//
+// Mutation: stamp the record's CreatedAt again, and it goes red.
+func TestAWakeTakesItsDeliverysInstant(t *testing.T) {
 	t.Parallel()
 	rec := aPost()
 	rec.CreatedAt = time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
@@ -637,9 +638,9 @@ func TestAWakeIsStampedWithItsRecordsInstant(t *testing.T) {
 		t.Fatalf("a message concerning two seats woke %d", len(routed))
 	}
 	for _, r := range routed {
-		if !r.WakeAt.Equal(rec.CreatedAt) {
-			t.Errorf("%s's wake is stamped %s, want the record's %s",
-				r.To.Handle, r.WakeAt, rec.CreatedAt)
+		if !r.WakeAt.IsZero() {
+			t.Errorf("%s's wake is stamped %s, want none, for its delivery's broker instant",
+				r.To.Handle, r.WakeAt)
 		}
 	}
 }

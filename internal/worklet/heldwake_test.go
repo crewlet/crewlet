@@ -3,6 +3,8 @@ package worklet_test
 import (
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -41,8 +43,8 @@ func TestAnAgentToldAndNotWokenIsAHeldWake(t *testing.T) {
 			Reason: string(worklet.ReasonMention)}); c.Origin != want {
 			t.Errorf("the held wake's origin is %+v, want %+v", c.Origin, want)
 		}
-		if c.WakeID.String() == "" || c.WakeAt.IsZero() {
-			t.Error("the held wake carries no derived id or instant, so a redelivery would count it twice")
+		if c.WakeID == uuid.Nil {
+			t.Error("the held wake carries no derived id, so a redelivery would count it twice")
 		}
 	}
 	if held != 1 || woken != 0 {
