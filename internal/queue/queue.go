@@ -594,6 +594,12 @@ type Attachment uint64
 
 // StreamHandler receives broadcast events. Stream delivery is best-effort:
 // there is no ack, and a handler's failure is logged, never redelivered.
+//
+// ONE ORDER, ONE CALL AT A TIME: a subscription is handed its events in the
+// order the broker stored them, and its handler is never called while a
+// call of it is still running. So a subscriber reading one entity's events
+// from several publishers applies them in arrival order and needs no clock
+// to decide which came later.
 type StreamHandler func(ctx context.Context, topic string, ev *events.Event)
 
 // AnswerFunc answers one scattered request.
@@ -984,7 +990,8 @@ type EventQueue interface {
 	// SubscribeStream creates an ephemeral per-caller broadcast
 	// subscription — every subscriber receives every matching event.
 	// topicPattern supports `*` (one segment) and `>` (trailing
-	// segments).
+	// segments). Each subscriber is handed one order, one call at a time
+	// ([StreamHandler]).
 	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every

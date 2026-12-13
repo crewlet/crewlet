@@ -363,6 +363,24 @@ type streamSub struct {
 	owner   *Queue
 	pattern string
 	handler queue.StreamHandler
+	// ctx is the subscription's, detached from its caller's as the broker's
+	// consumer outlives the call that made it: what every delivery is handed.
+	ctx context.Context
+
+	// pending is what the broker stored for this subscription and has not
+	// handed it, in the order it stored them; draining is a publisher handing
+	// it over, and gone the subscription withdrawn. All under the broker's
+	// lock. See [Broker.drainStream].
+	pending  []streamDelivery
+	draining bool
+	gone     bool
+}
+
+// streamDelivery is one event a stream subscription is owed, and the topic it
+// was published on.
+type streamDelivery struct {
+	topic string
+	ev    *events.Event
 }
 
 // Option configures a Queue at construction.
@@ -532,7 +550,11 @@ func (q *Queue) Stop(ctx context.Context) error {
 	clear(q.current)
 	clear(q.quiescing)
 	q.broker.streams = slices.DeleteFunc(q.broker.streams, func(s *streamSub) bool {
-		return s.owner == q
+		if s.owner != q {
+			return false
+		}
+		s.withdrawLocked()
+		return true
 	})
 	// THIS CLIENT'S LISTENERS END WITH ITS CONNECTION, as a core
 	// subscription ends when the connection that made it closes; a peer's
@@ -667,7 +689,7 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 		}
 	}
 	listeners := slices.Clone(q.listeners)
-	streams := slices.Clone(q.broker.streams)
+	fed := q.broker.feedStreamsLocked(topic, wire, &received)
 	q.broker.mu.Unlock()
 
 	logPublished(topic, &received)
@@ -680,7 +702,9 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	for _, l := range listeners {
 		notifyListener(ctx, l, topic, ev)
 	}
-	dispatchStreams(ctx, streams, topic, wire, &received)
+	for _, sub := range fed {
+		q.broker.drainStream(sub)
+	}
 
 	if len(targets) == 0 {
 		// No durable subscription exists, so there is nothing to retain
@@ -1069,11 +1093,11 @@ func compareSubscriptions(a, b queue.Subscription) int {
 // broker fact: a dashboard attached to one node must see what another node
 // publishes, or the twin would model a fleet in which half the traffic is
 // invisible. The owning client is recorded so Stop takes down only its own.
-func (q *Queue) SubscribeStream(_ context.Context, pattern string, h queue.StreamHandler) (queue.Unsubscribe, error) {
+func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler) (queue.Unsubscribe, error) {
 	if h == nil {
 		return nil, ErrNilHandler
 	}
-	sub := &streamSub{owner: q, pattern: pattern, handler: h}
+	sub := &streamSub{owner: q, pattern: pattern, handler: h, ctx: context.WithoutCancel(ctx)}
 	q.broker.mu.Lock()
 	if q.notStartedLocked() {
 		q.broker.mu.Unlock()
@@ -1092,12 +1116,23 @@ func (q *Queue) SubscribeStream(_ context.Context, pattern string, h queue.Strea
 		before := len(q.broker.streams)
 		q.broker.streams = slices.DeleteFunc(q.broker.streams, func(s *streamSub) bool { return s == sub })
 		removed := before != len(q.broker.streams)
+		if removed {
+			sub.withdrawLocked()
+		}
 		q.broker.mu.Unlock()
 		if removed {
 			log.Debug("stream_subscription_removed", "topic_pattern", pattern)
 		}
 		return nil
 	}, nil
+}
+
+// withdrawLocked ends s: what it was owed is dropped, and a drain handing it
+// over stops before the next delivery. Under the broker's lock.
+func (s *streamSub) withdrawLocked() {
+	s.gone = true
+	clear(s.pending)
+	s.pending = nil
 }
 
 // decodeWire returns one consumer's own event, decoded from the bytes the
@@ -1120,10 +1155,13 @@ func decodeWire(wire []byte, received *events.Event) *events.Event {
 	return &out
 }
 
-func dispatchStreams(
-	ctx context.Context, streams []*streamSub, topic string, wire []byte, received *events.Event,
-) {
-	for _, s := range streams {
+// feedStreamsLocked stores one published event for every stream subscription
+// its topic matches, each its own copy, and returns the subscriptions fed.
+// Under the broker's lock, which is what puts every subscription's events in
+// the one order the broker stored them in ([queue.StreamHandler]).
+func (b *Broker) feedStreamsLocked(topic string, wire []byte, received *events.Event) []*streamSub {
+	var fed []*streamSub
+	for _, s := range b.streams {
 		// topics.Match, never a private copy: two backends with their own
 		// matchers can disagree about which events a dashboard sees, and a
 		// subscriber quietly receiving too few looks exactly like a quiet
@@ -1131,11 +1169,43 @@ func dispatchStreams(
 		if !topics.Match(s.pattern, topic) {
 			continue
 		}
-		deliverStream(ctx, s, topic, decodeWire(wire, received))
+		s.pending = append(s.pending, streamDelivery{topic: topic, ev: decodeWire(wire, received)})
+		fed = append(fed, s)
 	}
+	return fed
 }
 
-func deliverStream(ctx context.Context, s *streamSub, topic string, ev *events.Event) {
+// drainStream hands s what it is owed, oldest first, unless another publisher
+// is already handing it over, who then hands over this too.
+//
+// ON THE PUBLISHER'S GOROUTINE, AND NO NEW ONE, so a lone publisher's event has
+// reached every subscriber when its Publish returns, which the suites read
+// their journals by. ONE DRAINER AT A TIME, so two publishers cannot hand one
+// subscriber two events at once or out of the broker's order; a handler that
+// publishes only queues its event behind its own, with nothing to deadlock on.
+// Counted as busy for [Broker.Idle] while it hands anything over.
+func (b *Broker) drainStream(s *streamSub) {
+	b.mu.Lock()
+	if s.draining || s.gone {
+		b.mu.Unlock()
+		return
+	}
+	s.draining = true
+	b.busyLocked()
+	for len(s.pending) > 0 && !s.gone {
+		next := s.pending[0]
+		s.pending[0] = streamDelivery{}
+		s.pending = s.pending[1:]
+		b.mu.Unlock()
+		deliverStream(s, next.topic, next.ev)
+		b.mu.Lock()
+	}
+	s.draining = false
+	b.restLocked()
+	b.mu.Unlock()
+}
+
+func deliverStream(s *streamSub, topic string, ev *events.Event) {
 	// One browser tab closing mid-frame must not take the publisher down
 	// with it, nor stop the next subscriber being served.
 	defer func() {
@@ -1143,7 +1213,7 @@ func deliverStream(ctx context.Context, s *streamSub, topic string, ev *events.E
 			queue.LogStreamHandlerPanic(log, topic, ev, r)
 		}
 	}()
-	s.handler(ctx, topic, ev)
+	s.handler(s.ctx, topic, ev)
 }
 
 // --- delivery gates -------------------------------------------------------
