@@ -153,23 +153,18 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	return notify.Sequence(build(h, targets, reg), notify.Sequenced{At: sequencedAt(h), Late: DeliveryHorizon}), nil
 }
 
-// sequencedAt is GitHub's instant for what a delivery announces, read off the
-// resource it changed, to the second: a comment's or a review's own, else the
-// item's or the run's last update, which the change being announced made.
-// GitHub retries no delivery; its redelivery, within [DeliveryHorizon], sends
-// the same body.
+// sequencedAt is GitHub's instant for a delivery that adds to a thread, to the
+// second: a comment's creation (on an issue, a pull request's conversation or
+// a diff line) and a review's submission. Every other event is no message in a
+// thread (an assignment, a state change, a failed run), so it keeps its
+// receipt. Ties at one second fall back to arrival order. GitHub retries no
+// delivery; its redelivery, within [DeliveryHorizon], sends the same body.
 func sequencedAt(h hook) time.Time {
 	switch h.Event {
 	case EventIssueComment, EventReviewNote:
-		return h.Comment.UpdatedAt
+		return h.Comment.CreatedAt
 	case EventReview:
 		return h.Review.SubmittedAt
-	case EventIssues:
-		return h.Issue.UpdatedAt
-	case EventPullRequest:
-		return h.PullRequest.UpdatedAt
-	case EventWorkflowRun:
-		return h.WorkflowRun.UpdatedAt
 	}
 	return time.Time{}
 }

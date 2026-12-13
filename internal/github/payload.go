@@ -133,7 +133,6 @@ type item struct {
 	User      user       `json:"user"`
 	Assignees []user     `json:"assignees"`
 	Reviewers []user     `json:"requested_reviewers"`
-	UpdatedAt time.Time  `json:"updated_at"`
 
 	// PullRequest is present, and non-nil, on an ISSUE that is really a
 	// pull request. Its contents are links this integration never
@@ -155,9 +154,8 @@ type comment struct {
 	// most of what a review comment means.
 	Path string `json:"path"`
 	Line int    `json:"line"`
-	// UpdatedAt is GitHub's instant for the comment's newest version, its
-	// creation until it is edited.
-	UpdatedAt time.Time `json:"updated_at"`
+	// CreatedAt is GitHub's instant for the comment, its place in its thread.
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type review struct {
@@ -182,13 +180,12 @@ type changes struct {
 }
 
 type workflowRun struct {
-	Name       string    `json:"name"`
-	HTMLURL    string    `json:"html_url"`
-	Status     string    `json:"status"`
-	Conclusion string    `json:"conclusion"`
-	HeadBranch string    `json:"head_branch"`
-	Actor      user      `json:"actor"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Name       string `json:"name"`
+	HTMLURL    string `json:"html_url"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	HeadBranch string `json:"head_branch"`
+	Actor      user   `json:"actor"`
 	// PullRequests is the pull requests this run belongs to, which is
 	// empty for a run on a branch push. GitHub populates it only for runs
 	// triggered by a pull_request event in the SAME repository, so a fork
