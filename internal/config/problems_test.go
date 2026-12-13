@@ -515,6 +515,8 @@ func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 		{"invalid schedule",
 			"name: Acme\nroles:\n  - name: Dev\n    schedules:\n      - {name: a, cron: \"x\", task: t}\n",
 			"shape"},
+		{"title must be one line",
+			"name: Acme\nroles:\n  - name: Ada\n    title: \"Engineer\\nand on call\"\n", "shape"},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()
