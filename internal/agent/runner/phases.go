@@ -880,7 +880,7 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 // offered reads built's names; from the snapshot `## Your workers` was rendered
 // for no seat. No tool is listed (definitions reach the run over the bridge)
 // and NO TOOL SKILL either: they are the harness's own ([Runner.handSkills]).
-func (r *Runner) executorPrompt(ctx context.Context, notes string,
+func (r *Runner) executorPrompt(notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
 ) (system, user prompts.Prompt) {
 	return r.executorSystem(built), r.executorBrief(notes, history, fresh)

@@ -113,7 +113,7 @@ func (r *Runner) sessionBasis(ctx context.Context) SessionBasis {
 // BUILT BEFORE ITS LEAD: the lead of a round a person's answer carries on says
 // what the approved call returned, made only once every check that could refuse
 // the relaunch has passed ([Runner.continueAgentRun]).
-func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roundCalls, current int,
+func (r *Runner) keptSession(basis SessionBasis, round roundCalls, current int,
 	leadHeld []toldHeld, history []ledger.Iteration, surface *tools.Surface, fresh []steer.Note,
 	branch string, holds sessionHolds, read *heldReading) *keptBrief {
 
@@ -140,7 +140,7 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 	// dropped every lead.
 	var again toldAgain
 	if holds.lacks() {
-		again = r.leadsAgain(ctx, history, current, b, holds.summarized())
+		again = r.leadsAgain(history, current, b, holds.summarized())
 		if again.section != "" {
 			after = append(after, again.section)
 		}
@@ -259,7 +259,7 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 //
 // omitted is the reads the brief counts without listing ([Runner.calledAfter]),
 // recorded on the job it opens for the next brief to that copy.
-func (r *Runner) inPlaceAfter(ctx context.Context, carry carried, round roundCalls, current int,
+func (r *Runner) inPlaceAfter(carry carried, round roundCalls, current int,
 	history []ledger.Iteration, surface *tools.Surface, holds sessionHolds) (after []string, omitted omittedReads,
 	told toldAgain) {
 
@@ -287,11 +287,11 @@ func (r *Runner) inPlaceAfter(ctx context.Context, carry carried, round roundCal
 		// Harness ended its run; the copy may be a summary: told why.
 		after = []string{prompts.MayCompactSession}
 	}
-	again := r.leadsAgain(ctx, history, current, b, holds.summarized())
+	again := r.leadsAgain(history, current, b, holds.summarized())
 	if again.section != "" {
 		after = append(after, again.section)
 	}
-	called, omitted = r.calledInPlace(ctx, round, leadHeld, history, again, holds, surface, b)
+	called, omitted = r.calledInPlace(round, leadHeld, history, again, holds, surface, b)
 	if calls := prompts.CalledAfter(called); calls != "" {
 		after = append(after, calls)
 	}
@@ -1670,7 +1670,7 @@ func owedGone(round roundCalls, owed []int) int {
 // IT TELLS THE ROUND FROM ITS START, so the account of what its brief left out
 // starts afresh: it owes no earlier-counted read, tells every read itself, and
 // answers the reads it leaves out ([Runner.calledAfter]).
-func (r *Runner) calledInPlace(ctx context.Context, round roundCalls, leadHeld []toldHeld,
+func (r *Runner) calledInPlace(round roundCalls, leadHeld []toldHeld,
 	history []ledger.Iteration, again toldAgain, holds sessionHolds, surface *tools.Surface,
 	b provenance.Boundary) (prompts.AfterSave, omittedReads) {
 

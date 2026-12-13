@@ -1111,7 +1111,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// harness ended its own run holds every note it read, and its brief's,
 	// but a read its record marks unanswered or restarted.
 	fresh := r.steerBrief(ctx)
-	system, user := r.executorPrompt(ctx, "", history, built, fresh)
+	system, user := r.executorPrompt("", history, built, fresh)
 	// ITS TOOL SKILLS HANDED AGAIN, as every launch hands them: the box's
 	// copy is the run's artefact, written afresh at every start, and a
 	// session carried on keeps what it loaded, which the rebuilt guard
@@ -1147,7 +1147,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// that carries the round on in the job's box rather than from its kept
 	// capture, built here for the same reason ([Runner.inPlaceAfter]), with
 	// the notes it tells after them ([Runner.inPlaceNotes]).
-	inPlace := r.inPlaceTellings(ctx, carry, basis, round, state.Round, history, built, fresh)
+	inPlace := r.inPlaceTellings(carry, basis, round, state.Round, history, built, fresh)
 	// AND THE TURN'S ANSWERS BEFORE THE ONE CARRYING THE ROUND ON NOW, for a
 	// run that starts a session of its own ([Runner.turnsAnswers]): it holds
 	// none of the briefs before it, so told only the newest carry's lead, an
