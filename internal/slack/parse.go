@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -338,7 +339,43 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, _ *notify.Regist
 			Metadata:  metadata(w.Body, event, seat, msg, kind, ts, thread, reach),
 		},
 		To: notify.Recipient{Handle: handle},
+		// THE MESSAGE'S OWN ts, Slack's clock for every reply of a thread
+		// whichever node receives it; event_ts for an event that is no message.
+		Sequenced: notify.Sequenced{At: eventInstant(event, ts), Late: DeliveryWindow},
 	}}, nil
+}
+
+// DeliveryWindow is the latest Slack delivers an event: three retries within
+// about six minutes, never an event more than two hours late by default, and
+// hourly retries for 24 hours under the Delayed Events setting
+// (docs.slack.dev/apis/events-api, "Retries" and "Delayed events retry").
+const DeliveryWindow = 24 * time.Hour
+
+// eventInstant is a message's ts as an instant, or the event's event_ts where
+// it carries no ts of its own.
+func eventInstant(event map[string]any, ts string) time.Time {
+	if ts == "" {
+		ts = str(event, "event_ts")
+	}
+	return TSInstant(ts)
+}
+
+// TSInstant is a Slack ts ("1718000000.000100", seconds and microseconds on
+// Slack's clock) as an instant, or zero for one that is not a ts.
+func TSInstant(ts string) time.Time {
+	secs, frac, ok := strings.Cut(ts, ".")
+	if !ok || secs == "" || len(frac) != 6 {
+		return time.Time{}
+	}
+	s, err := strconv.ParseInt(secs, 10, 64)
+	if err != nil || s <= 0 {
+		return time.Time{}
+	}
+	us, err := strconv.ParseInt(frac, 10, 64)
+	if err != nil || us < 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, us*int64(time.Microsecond)).UTC()
 }
 
 // isOwn reports a delivery that is this seat's own message coming back.

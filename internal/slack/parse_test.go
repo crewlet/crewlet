@@ -592,3 +592,40 @@ func TestTheFollowKeysCarryAReasonTheRuleCanRead(t *testing.T) {
 		t.Error("a reply in a thread the seat merely spoke in obliges an answer")
 	}
 }
+
+// A SLACK WAKE IS SEQUENCED ON SLACK'S CLOCK: a message's ts, else the event's
+// event_ts, inside Slack's delivery window, so two replies of one thread order
+// as Slack ordered them whichever node received each. A ts that is not one is
+// no instant, and the wake falls back to its receipt.
+//
+// Mutation: read event_ts first, or drop the window, and a case goes red.
+func TestASlackWakeIsSequencedOnSlacksClock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		noTS   bool
+		want   time.Time
+	}{
+		{"the message's ts", map[string]any{"event_ts": "1700000009.000000"}, false,
+			time.Unix(1700000001, 100_000).UTC()},
+		{"event_ts without a ts", map[string]any{"event_ts": "1700000009.000200"}, true,
+			time.Unix(1700000009, 200_000).UTC()},
+		{"a ts that is not one", map[string]any{"ts": "yesterday"}, false, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := event("message", tc.fields)
+			if tc.noTS {
+				delete(w.Body["event"].(map[string]any), "ts")
+			}
+			got := route(t, parser(t, nil), w)
+			if len(got) != 1 {
+				t.Fatalf("want one notification, got %d", len(got))
+			}
+			if s := got[0].Sequenced; !s.At.Equal(tc.want) || s.Late != slack.DeliveryWindow {
+				t.Errorf("Sequenced = %+v, want At %v within %v", s, tc.want, slack.DeliveryWindow)
+			}
+		})
+	}
+}

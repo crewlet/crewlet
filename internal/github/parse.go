@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -149,7 +150,28 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	}
 
 	targets = append(targets, p.thread(ctx, h, fan)...)
-	return build(h, targets, reg), nil
+	return notify.Sequence(build(h, targets, reg), notify.Sequenced{At: sequencedAt(h), Late: DeliveryHorizon}), nil
+}
+
+// sequencedAt is GitHub's instant for what a delivery announces, read off the
+// resource it changed, to the second: a comment's or a review's own, else the
+// item's or the run's last update, which the change being announced made.
+// GitHub retries no delivery; its redelivery, within [DeliveryHorizon], sends
+// the same body.
+func sequencedAt(h hook) time.Time {
+	switch h.Event {
+	case EventIssueComment, EventReviewNote:
+		return h.Comment.UpdatedAt
+	case EventReview:
+		return h.Review.SubmittedAt
+	case EventIssues:
+		return h.Issue.UpdatedAt
+	case EventPullRequest:
+		return h.PullRequest.UpdatedAt
+	case EventWorkflowRun:
+		return h.WorkflowRun.UpdatedAt
+	}
+	return time.Time{}
 }
 
 // routeIssue handles an issue's own lifecycle.

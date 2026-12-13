@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -137,7 +138,19 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	}
 
 	targets = append(targets, p.thread(ctx, h, fan)...)
-	return build(h, targets, reg), nil
+	return notify.Sequence(build(h, targets, reg), notify.Sequenced{At: sequencedAt(h), Late: EventHorizon}), nil
+}
+
+// sequencedAt is GitLab's instant for what a delivery announces: the changed
+// object's last update (a note's own, an issue's, a merge request's), or a
+// pipeline's end. Not the webhook-timestamp header, which is when this copy
+// was SENT. GitLab retries no delivery; a resend, within [EventHorizon],
+// carries the same body.
+func sequencedAt(h hook) time.Time {
+	if h.Kind == "pipeline" {
+		return h.Attrs.FinishedAt.Time
+	}
+	return h.Attrs.UpdatedAt.Time
 }
 
 // routeIssue handles an issue's own lifecycle.

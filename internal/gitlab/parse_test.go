@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlab"
@@ -496,5 +497,62 @@ func TestAMergeRequestNamesItsWorkItemByTheProjectsID(t *testing.T) {
 	if !ok || got.Backend != types.WorkGitLab || got.ID != meta[gitlab.ProjectIDField]+"!42" ||
 		meta[gitlab.ProjectIDField] == "" || got.Key != gitlab.ItemRef(meta) {
 		t.Fatalf("the merge request names %+v (%v) from %v", got, ok, meta)
+	}
+}
+
+// A GITLAB WAKE IS SEQUENCED ON GITLAB'S CLOCK: the changed object's last
+// update (a note's own, a merge request's), or a failed pipeline's end, in
+// either timestamp format GitLab has sent, within the horizon it resends in.
+// A timestamp it cannot read sequences nothing and costs the delivery nothing.
+//
+// Mutation: read updated_at for a pipeline, drop the legacy layout, or fail
+// the decode on a bad timestamp, and a case goes red.
+func TestAGitLabWakeIsSequencedOnGitLabsClock(t *testing.T) {
+	t.Parallel()
+	want := time.Date(2026, 12, 13, 9, 0, 1, 250_000_000, time.UTC)
+	note := func(updated any) types.RawWebhook {
+		return hook("note", map[string]any{
+			"object_attributes": map[string]any{
+				"note": "@" + agentSWE + " can you take this", "noteable_type": "Issue",
+				"updated_at": updated,
+			},
+			"issue": map[string]any{"iid": 42, "title": "Fix it"},
+		})
+	}
+	pipeline := hook("pipeline", map[string]any{
+		"object_attributes": map[string]any{"status": "failed",
+			"updated_at": "2026-12-13T08:00:00.000Z", "finished_at": "2026-12-13T09:00:01.250Z"},
+	})
+	pipeline.Body["user"] = map[string]any{"username": agentSWE}
+	for _, tc := range []struct {
+		name string
+		w    types.RawWebhook
+		at   time.Time
+	}{
+		{"a note", note("2026-12-13T09:00:01.250Z"), want},
+		{"a note before GitLab 19.0", note("2026-12-13 09:00:01 UTC"), want.Truncate(time.Second)},
+		{"a merge request", hook("merge_request", map[string]any{
+			"object_attributes": attrs("update", map[string]any{"updated_at": "2026-12-13T09:00:01.250Z"}),
+			"changes": map[string]any{"reviewers": map[string]any{
+				"previous": users(), "current": users(agentSWE),
+			}},
+		}), want},
+		{"a failed pipeline", pipeline, want},
+		{"an unreadable timestamp", note("yesterday"), time.Time{}},
+		{"a timestamp that is no string", note(float64(17)), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			routed := parse(t, parser(nil), tc.w, registry(t))
+			if len(routed) == 0 {
+				t.Fatal("nobody was woken")
+			}
+			for _, r := range routed {
+				if !r.Sequenced.At.Equal(tc.at) || r.Sequenced.Late != gitlab.EventHorizon {
+					t.Errorf("copy to %+v: Sequenced = %+v, want At %v within %v",
+						r.To, r.Sequenced, tc.at, gitlab.EventHorizon)
+				}
+			}
+		})
 	}
 }

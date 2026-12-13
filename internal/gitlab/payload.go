@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -77,6 +78,35 @@ type attrs struct {
 	Status       string `json:"status"`
 	Note         string `json:"note"`
 	NoteableType string `json:"noteable_type"`
+	// UpdatedAt is GitLab's instant for the object's newest change (a note's
+	// own, an issue's or a merge request's), FinishedAt a pipeline's end.
+	UpdatedAt  instant `json:"updated_at"`
+	FinishedAt instant `json:"finished_at"`
+}
+
+// instant is a payload timestamp in either format GitLab has sent: ISO 8601
+// (GitLab 19.0 on, to the millisecond) or "2016-08-12 15:23:28 UTC" before it
+// (docs.gitlab.com, "Webhook events"). One it cannot read is zero, never a
+// decode error: a timestamp only sequences the wake, which falls back to its
+// receipt, and must not cost the delivery.
+type instant struct{ time.Time }
+
+// instantLayouts are the formats [instant] reads, newest first.
+var instantLayouts = []string{time.RFC3339Nano, "2006-01-02 15:04:05 MST", "2006-01-02 15:04:05 -0700"}
+
+// UnmarshalJSON implements [json.Unmarshaler].
+func (t *instant) UnmarshalJSON(raw []byte) error {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return nil
+	}
+	for _, layout := range instantLayouts {
+		if at, err := time.Parse(layout, s); err == nil {
+			t.Time = at.UTC()
+			return nil
+		}
+	}
+	return nil
 }
 
 type noteable struct {

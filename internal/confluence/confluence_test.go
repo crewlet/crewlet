@@ -1347,3 +1347,43 @@ func TestEachDeploymentIsOfferedItsOwnWebhookCredential(t *testing.T) {
 		t.Error("a Data Center instance is not asked for its address")
 	}
 }
+
+// EVERY COPY IS SEQUENCED ON CONFLUENCE'S CLOCK, the delivery's `timestamp`,
+// within its delivery window: a mention's copy and the space lead's alike. A
+// delivery with no timestamp falls back to its receipt.
+//
+// Mutation: stamp only one route's copies, or read the page's creationDate,
+// and a case goes red.
+func TestEveryConfluenceCopyIsSequencedOnConfluencesClock(t *testing.T) {
+	t.Parallel()
+	stamped := func(w types.RawWebhook, ms any) types.RawWebhook {
+		w.Body["timestamp"] = ms
+		w.Body["page"].(map[string]any)["creationDate"] = float64(1_000)
+		return w
+	}
+	mention := `<p>Can <ri:user ri:account-id="` + acctSWE + `"/> confirm this?</p>`
+	want := time.UnixMilli(1_471_926_091_468).UTC()
+	for _, tc := range []struct {
+		name string
+		w    types.RawWebhook
+		at   time.Time
+	}{
+		{"a mention", stamped(pageEvent("page_updated", "ENG", mention, acctWriter), float64(1_471_926_091_468)), want},
+		{"the space lead", stamped(pageEvent("page_updated", "ENG", "<p>edited</p>", acctOther), float64(1_471_926_091_468)), want},
+		{"no timestamp", stamped(pageEvent("page_updated", "ENG", "<p>edited</p>", acctOther), nil), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := route(t, parser(t, nil), tc.w)
+			if len(got) == 0 {
+				t.Fatal("the page change routed to nobody")
+			}
+			for _, c := range got {
+				if !c.Sequenced.At.Equal(tc.at) || c.Sequenced.Late != confluence.DeliveryWindow {
+					t.Errorf("copy to %+v: Sequenced = %+v, want At %v within %v",
+						c.To, c.Sequenced, tc.at, confluence.DeliveryWindow)
+				}
+			}
+		})
+	}
+}

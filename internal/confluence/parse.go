@@ -193,8 +193,21 @@ func NewParser(opts ParserOptions) *Parser {
 // Source implements [notify.Parser].
 func (p *Parser) Source() string { return Backend }
 
-// Parse implements [notify.Parser].
+// Parse implements [notify.Parser]. Every copy is sequenced on Confluence's
+// clock, the delivery's top-level `timestamp` (epoch milliseconds).
 func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
+	out, err := p.route(ctx, w, reg)
+	return notify.Sequence(out, notify.Sequenced{At: notify.UnixMilli(w.Body["timestamp"]), Late: DeliveryWindow}), err
+}
+
+// DeliveryWindow is the latest a Confluence webhook is taken to arrive.
+// Confluence documents no retry policy, so it is held to the one Atlassian
+// documents for Jira Cloud's webhooks: five retries, each 5 to 15 minutes
+// after the one before (developer.atlassian.com, "Retry policy").
+const DeliveryWindow = 5 * 15 * time.Minute
+
+// route turns one delivery into the copies [Parser.Parse] sequences.
+func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
 	event := firstOf(str(w.Body, "event"), str(w.Body, "webhookEvent"))
 	if !contentEvents[event] {
 		return nil, nil

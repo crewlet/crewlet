@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -125,7 +126,21 @@ func (p *Parser) Source() string { return Backend }
 // makes a direct ask look like background noise. Jira makes that easy to get
 // wrong: it adds a mentioned user to the watcher list, so both reasons are
 // true for the same person on nearly every comment.
+//
+// Every copy is sequenced on Jira's clock, the delivery's top-level
+// `timestamp` (epoch milliseconds), the same on each of its retries.
 func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
+	out, err := p.route(ctx, w, reg)
+	return notify.Sequence(out, notify.Sequenced{At: notify.UnixMilli(w.Body["timestamp"]), Late: DeliveryWindow}), err
+}
+
+// DeliveryWindow is the latest Jira Cloud delivers a webhook: five retries,
+// each 5 to 15 minutes after the one before (developer.atlassian.com, Jira
+// Cloud "Webhooks", "Retry policy").
+const DeliveryWindow = 5 * 15 * time.Minute
+
+// route is the routing rule [Parser.Parse] describes.
+func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
 	event := str(w.Body, "webhookEvent")
 	if !issueEvents[event] && !commentEvents[event] {
 		return nil, nil
