@@ -761,6 +761,13 @@ type SpendOutcome struct {
 	Period   period.Period
 	Window   string
 	ResetsAt time.Time //fleettime:local shown and told, never judged
+
+	// Day is the label of the budget day the charge counted in (the day
+	// window the meter cut for it), on every answer [BudgetMeter.Spend]
+	// gives, an error's included, so the record of the spend names the
+	// day its budget counted it in ([DaySpend]). Empty from a meter that
+	// cuts no day of its own.
+	Day string
 }
 
 // BudgetMeter is the shared token counter a turn charges.
@@ -802,6 +809,12 @@ type BudgetMeter interface {
 	// window ending last within a scope) over every window known full, and is
 	// what the caller reports ([Refusal]).
 	Refused(ctx context.Context) (SpendOutcome, bool)
+
+	// Day is the label of the budget day a charge made now would count in,
+	// asking the counter nothing: the day a record names for spend no
+	// charge carried (a phase whose calls charged no tokens), by the same
+	// cut [BudgetMeter.Spend] makes. Empty from a meter that cuts no day.
+	Day() string
 }
 
 // Refusal is the error a meter's standing refusal answers, or nil: nil for a
@@ -880,6 +893,7 @@ type Progress struct {
 	outputTokens int
 	cacheRead    int
 	cacheWrite   int
+	days         []DaySpend
 	roundsUsed   int
 	maxRounds    int
 	model        string
@@ -901,6 +915,7 @@ func (p *Progress) Snapshot() Result {
 		OutputTokens: p.outputTokens,
 		CacheRead:    p.cacheRead,
 		CacheWrite:   p.cacheWrite,
+		Days:         slices.Clone(p.days),
 		Executions:   append([]Execution(nil), p.executions...),
 		Narration:    append([]Narration(nil), p.narration...),
 		Rounds:       append([]Round(nil), p.rounds...),
@@ -927,6 +942,7 @@ func (p *Progress) record(res Result) {
 	p.invocations = append([]Invocation(nil), res.Invocations...)
 	p.inputTokens, p.outputTokens = res.InputTokens, res.OutputTokens
 	p.cacheRead, p.cacheWrite = res.CacheRead, res.CacheWrite
+	p.days = slices.Clone(res.Days)
 	p.roundsUsed, p.maxRounds, p.model = res.RoundsUsed, res.MaxRounds, res.Model
 	p.providerKey = res.ProviderKey
 	p.steers = append([]SteerMark(nil), res.Steers...)
@@ -961,6 +977,11 @@ type Result struct {
 	// had no answer anywhere a person could read one.
 	CacheRead  int
 	CacheWrite int
+
+	// Days is the tokens above per budget day they were charged in, in
+	// label order ([DaySpend]): what a record of the spend counts in each
+	// day. Unbounded here; a record bounds it ([FoldDays]).
+	Days []DaySpend
 
 	// Rounds is one entry per model request, in order: when it was made,
 	// how long it took, who answered and what it cost. See [Round].
@@ -1302,6 +1323,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 	var rounds []Round
 	var invocations []Invocation
 	var inTokens, outTokens, cacheRead, cacheWrite int
+	var days []DaySpend
 	var model, providerKey string
 	var steers []SteerMark
 	var served, keyServed bool
@@ -1328,6 +1350,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			OutputTokens: outTokens,
 			CacheRead:    cacheRead,
 			CacheWrite:   cacheWrite,
+			Days:         slices.Clone(days),
 			Executions:   append([]Execution(nil), execs...),
 			Narration:    append([]Narration(nil), narration...),
 			Rounds:       append([]Round(nil), rounds...),
@@ -1490,7 +1513,8 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 		execs = append(execs, folded.executions...)
 		narration = append(narration, folded.narration...)
 		rounds = append(rounds, folded.rounds...)
-		used := d.takeSpent()
+		used, usedDays := d.takeSpent()
+		days = mergeDays(days, usedDays)
 		inTokens += used.Input
 		outTokens += used.Output
 		cacheRead += used.CacheRead
@@ -1689,14 +1713,15 @@ func streamTo(cfg Config, rec *sync.Mutex, partial **Partial, d *dispatcher, pub
 	}
 }
 
-// Charge records tokens a model call has already spent on meter, and answers a
-// refusal as the loop reads one: a [*BudgetError], or the counter's own error
-// when it could not be reached. Exported for a caller that spends tokens
-// outside this loop and must charge them by the same rule.
-func Charge(ctx context.Context, meter BudgetMeter, tokens int) (err error) {
+// Charge records tokens a model call has already spent on meter, and answers
+// the day they counted in ([SpendOutcome.Day]) and a refusal as the loop reads
+// one: a [*BudgetError], or the counter's own error when it could not be
+// reached. Exported for a caller that spends tokens outside this loop and must
+// charge them by the same rule.
+func Charge(ctx context.Context, meter BudgetMeter, tokens int) (day string, err error) {
 	defer origin.Stamp(&err)
 	if meter == nil || tokens <= 0 {
-		return nil
+		return "", nil
 	}
 	outcome, err := meter.Spend(ctx, tokens)
 	if err != nil {
@@ -1704,12 +1729,12 @@ func Charge(ctx context.Context, meter BudgetMeter, tokens int) (err error) {
 		// every turn in the company on a store blip; treating a refusal
 		// as unreachable would spend past the cap. They are different
 		// answers and the caller decides.
-		return fmt.Errorf("toolloop: charge %d tokens: %w", tokens, err)
+		return outcome.Day, fmt.Errorf("toolloop: charge %d tokens: %w", tokens, err)
 	}
 	if outcome.OK {
-		return nil
+		return outcome.Day, nil
 	}
-	return budgetError(outcome)
+	return outcome.Day, budgetError(outcome)
 }
 
 // budgetError is the error a refusal answers, the meter's outcome carried

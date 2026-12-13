@@ -267,25 +267,27 @@ var _ toolloop.BudgetMeter = companyMeter{}
 // ([meter.Refused]). On a context that outlives the caller's, for
 // [meter.Spend]'s reason.
 func (m companyMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcome, error) {
-	usage, err := m.org.PostChargeOrg(context.WithoutCancel(ctx), tokens, m.windows())
+	windows := m.windows()
+	day := windows[0].Label
+	usage, err := m.org.PostChargeOrg(context.WithoutCancel(ctx), tokens, windows)
 	if err != nil {
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: %w", err)
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: %w", err)
 	}
-	outcome := toolloop.SpendOutcome{OK: true}
+	outcome := toolloop.SpendOutcome{OK: true, Day: day}
 	for p, ceiling := range m.basis.org {
 		slot := usage.In(p)
 		if slot.Used <= ceiling {
 			continue
 		}
 		refused := toolloop.SpendOutcome{Scope: "org", Used: slot.Used, Limit: ceiling,
-			Period: p, Window: slot.Window.Label, ResetsAt: slot.Window.End}
+			Period: p, Window: slot.Window.Label, ResetsAt: slot.Window.End, Day: day}
 		if outcome.OK || namesBefore(refused, outcome) {
 			outcome = refused
 		}
 	}
 	m.keepFullIn("org", usage, m.basis.org)
 	if cause := context.Cause(ctx); cause != nil {
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: the round is "+
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: the round is "+
 			"recorded and the turn has ended: %w", cause)
 	}
 	return outcome, nil

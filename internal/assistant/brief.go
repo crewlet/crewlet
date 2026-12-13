@@ -566,17 +566,29 @@ var _ toolloop.BudgetMeter = (*briefMeter)(nil)
 
 // Spend charges the windows, then the brief's cap.
 func (m *briefMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcome, error) {
+	day := ""
 	if m.inner != nil {
 		outcome, err := m.inner.Spend(ctx, tokens)
 		if err != nil || !outcome.OK {
 			m.add(tokens)
 			return outcome, err
 		}
+		day = outcome.Day
 	}
 	if spent := m.add(tokens); spent > BriefMaxTokens {
-		return m.refusal(spent), nil
+		refused := m.refusal(spent)
+		refused.Day = day
+		return refused, nil
 	}
-	return toolloop.SpendOutcome{OK: true}, nil
+	return toolloop.SpendOutcome{OK: true, Day: day}, nil
+}
+
+// Day is the windows' meter's, and none where the brief has only its cap.
+func (m *briefMeter) Day() string {
+	if m.inner == nil {
+		return ""
+	}
+	return m.inner.Day()
 }
 
 // Refused is the windows' standing refusal, or the brief's own once its cap

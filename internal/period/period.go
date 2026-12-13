@@ -125,6 +125,20 @@ func (p Period) Valid() bool {
 	return false
 }
 
+// MostDays is the most calendar days one window of p covers: a month's 31, a
+// week's 7, a day's 1; 0 for a period that is none of the three.
+func (p Period) MostDays() int {
+	switch p {
+	case Day:
+		return 1
+	case Week:
+		return 7
+	case Month:
+		return 31
+	}
+	return 0
+}
+
 // Window is one day, week or month on one clock.
 //
 // Start and End are the half-open interval the window covers — Start is its

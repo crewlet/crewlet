@@ -91,6 +91,9 @@ func (m FullMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return m.outcome(), true
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (FullMeter) Day() string { return "" }
+
 func (m FullMeter) outcome() toolloop.SpendOutcome {
 	scope := m.Scope
 	if scope == "" {

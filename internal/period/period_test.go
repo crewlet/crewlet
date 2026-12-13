@@ -517,3 +517,30 @@ func TestDaysIsEveryDayTheRangeTouches(t *testing.T) {
 		t.Errorf("a nil location is UTC, and one nanosecond of it touches %v", labels(got))
 	}
 }
+
+// MOSTDAYS IS THE MOST DAYS A WINDOW COVERS, exactly: a bound that reads short
+// leaves a day of a window still open uncounted in what it bounds, and one
+// that reads long only spends room. Every window of four years (a leap year
+// among them) is walked day by day.
+func TestMostDaysIsTheMostDaysAWindowCovers(t *testing.T) {
+	t.Parallel()
+	loc := time.FixedZone("UTC-5", -5*60*60)
+	from := time.Date(2026, time.January, 1, 0, 0, 0, 0, loc)
+	to := from.AddDate(4, 0, 0)
+	for _, p := range period.Periods {
+		most := 0
+		for w := period.At(p, from, loc); w.Start.Before(to); w = w.Next() {
+			days := 0
+			for d := period.At(period.Day, w.Start, loc); d.Start.Before(w.End); d = d.Next() {
+				days++
+			}
+			most = max(most, days)
+		}
+		if most != p.MostDays() {
+			t.Errorf("%s: the longest window covers %d days, MostDays says %d", p, most, p.MostDays())
+		}
+	}
+	if got := period.Period("year").MostDays(); got != 0 {
+		t.Errorf("an unknown period's MostDays = %d, want 0", got)
+	}
+}

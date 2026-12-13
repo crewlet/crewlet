@@ -895,10 +895,15 @@ type AgentPhaseCompleted struct {
 	// BREAKDOWN of InputTokens, never an addition to it: TotalTokens is
 	// still input plus output, and the cache's share of the input is
 	// cache_read_tokens / input_tokens.
-	CacheReadTokens  int  `json:"cache_read_tokens"`
-	CacheWriteTokens int  `json:"cache_write_tokens"`
-	RoundsUsed       int  `json:"rounds_used"`
-	ExhaustedRounds  bool `json:"exhausted_rounds"`
+	CacheReadTokens  int `json:"cache_read_tokens"`
+	CacheWriteTokens int `json:"cache_write_tokens"`
+	// SpendDays is the tokens above per budget day they were charged in
+	// ([SpendDay]), the days a meter cut for each round's charge: what
+	// usage counts in each day. At most the runner's bound, the oldest
+	// days past it folded into one (internal/agent/toolloop.FoldDays).
+	SpendDays       []SpendDay `json:"spend_days,omitempty"`
+	RoundsUsed      int        `json:"rounds_used"`
+	ExhaustedRounds bool       `json:"exhausted_rounds"`
 	// MaxRounds is the round cap the phase ENDED under — its base budget
 	// plus every extension the judge granted — and RoundCeiling the most
 	// it could ever have been granted. RoundsUsed against MaxRounds is

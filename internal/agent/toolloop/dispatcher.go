@@ -346,6 +346,7 @@ type dispatcher struct {
 	runs      []*run
 	rounds    int // model requests so far, on this invocation's scale
 	spent     llm.Usage
+	days      []DaySpend // the run's charges, per day each counted in
 	suspended *callRec
 
 	// active is a run in progress — between [dispatcher.reopen] and
@@ -624,7 +625,11 @@ func (d *dispatcher) Spent(u llm.Usage) {
 	d.spent.CacheRead += u.CacheRead
 	d.spent.CacheWrite += u.CacheWrite
 	d.mu.Unlock()
-	if err := Charge(d.ctx, d.cfg.Budget, u.Total()); err != nil {
+	day, err := Charge(d.ctx, d.cfg.Budget, u.Total())
+	d.mu.Lock()
+	d.days = addDay(d.days, day, u)
+	d.mu.Unlock()
+	if err != nil {
 		// The tokens are spent and recorded whichever way the meter
 		// answered; what a refusal decides is what FOLLOWS — no further
 		// call runs and no further request is made.

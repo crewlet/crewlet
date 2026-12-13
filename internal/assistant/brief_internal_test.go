@@ -78,6 +78,9 @@ func (m *countingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{}, false
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (*countingMeter) Day() string { return "" }
+
 // A BRIEF'S CAP REFUSES PAST ITS OWN TOKENS, under its own scope, and every
 // round is still charged to the windows. Mutation: charge the cap before the
 // windows and the refused round goes unrecorded.
