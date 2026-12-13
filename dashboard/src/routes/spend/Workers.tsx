@@ -2,9 +2,8 @@
  * "Auxiliary model": what the seats' cheap model (`llm_auxiliary`) spent, by
  * what each call was FOR — the rollup's `by_worker`, which the engine files
  * every `auxiliary_spend` record under by its purpose: the turn-start memory
- * filter, knowledge query and episode summary, every compaction rewrite
- * (`condense_<kind>`), the reflection workers after a turn, the background
- * passes, and a person's answered question.
+ * filter, knowledge query and episode summary, the reflection workers after a
+ * turn, the background passes, and a person's Dashboard Assistant.
  *
  * A BREAKDOWN, NOT AN ADDITION: every one of these calls is already inside
  * the row of the seat — or the person — it was made for, under the Auxiliary

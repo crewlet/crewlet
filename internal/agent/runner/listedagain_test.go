@@ -170,7 +170,7 @@ func TestACallWhoseShownArgumentsDifferIsNotListedAgain(t *testing.T) {
 
 // A VALUE EITHER LINE SHOWS AS A PIECE READS ALIKE ANYTHING. The session may
 // show the held call only as a line too, and a line shows a value past the
-// ledger's budget as a rewrite or by its size. So a held write with long
+// ledger's budget by its size. So a held write with long
 // content and a told write to its path with short content read alike; a told
 // write to another path does not.
 //

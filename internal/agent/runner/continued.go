@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
-	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerfit"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
@@ -111,13 +110,9 @@ func (r *Runner) sessionBasis(ctx context.Context) SessionBasis {
 // a restart, and whether the harness may compact the session. A reading
 // ([heldReading]) only thins the calls.
 
-// BUILT BEFORE ITS LEAD, so before the relaunch asks the seat's budget for the
-// last time: telling calls rewrites an over-budget payload with the seat's
-// auxiliary model, charged to the same counters, and can fill the window; the
-// lead of a round a person's answer carries on says what the approved call
-// returned, made only once every check that could refuse the relaunch has
-// passed ([Runner.continueAgentRun]). Led after the check, the brief costs
-// nothing the check did not count.
+// BUILT BEFORE ITS LEAD: the lead of a round a person's answer carries on says
+// what the approved call returned, made only once every check that could refuse
+// the relaunch has passed ([Runner.continueAgentRun]).
 func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roundCalls, current int,
 	leadHeld []toldHeld, history []ledger.Iteration, surface *tools.Surface, fresh []steer.Note,
 	branch string, holds sessionHolds, read *heldReading) *keptBrief {
@@ -248,17 +243,16 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 // with every lead its record keeps.
 
 // Nil where nothing is left to tell or carry continues no copy in that box (a
-// lost job's, a round lost twice, or a gone box, [carried.boxKept]), so its calls
-// are not rewritten or charged for a brief nothing sends.
+// lost job's, a round lost twice, or a gone box, [carried.boxKept]), so no brief
+// is built that nothing sends.
 //
 // Where the copy may lack the job's brief ([Runner.copyMayLackBrief]) it lacks
 // the leads too, so it is told them again ([Runner.leadsAgain]) after the
 // cut-off section and before the calls, as in [Runner.keptSession]; told is
 // which, for the job's record to mark.
 
-// BUILT BEFORE ITS LEAD, as [Runner.keptSession] is: call rewrites by the
-// seat's auxiliary model are charged to counters the relaunch checks once every
-// brief's rewrites are spent. A launch continuing the copy sends all of it, so
+// BUILT BEFORE ITS LEAD, as [Runner.keptSession] is, for its reason. A launch
+// continuing the copy sends all of it, so
 // its floor grows with it: beside the copy's context where its newest capture or
 // record measured it ([Continuation.ContextTokens]), else the static floor
 // (internal/engine's continuedFloor).
@@ -900,9 +894,9 @@ func (r *Runner) checkoutName() string {
 // beside the lead's account of what it returned.
 
 // THE LISTS ARE RENDERED AS THE PRIOR-WORK LEDGER RENDERS A ROUND, HELD TO ITS
-// BUDGETS ([ledger.Format]), fitted together: skipped meta-tools left out, an
-// over-budget argument value or failed call's error rewritten first by the
-// seat's auxiliary model ([Runner.priorWork]), reads past the cap counted, not
+// BUDGETS ([ledger.Format]): skipped meta-tools left out, an over-budget
+// argument value or failed call's error shown by its size and digest, reads past
+// the cap counted, not
 // listed (the surface's positively read-only tools, the delivery gate's
 // reading). Verbatim, a session saved early in a long round was handed every
 // later call whole, up to the 16 KiB each record keeps. Defused under b:
@@ -1113,8 +1107,7 @@ func (r *Runner) calledAfter(ctx context.Context, round roundCalls, through *int
 			groups = append(groups, bridgedLedger(group))
 		}
 		groups = append(groups, bridgedLedger(owe), again)
-		opts.Fitted = ledgerfit.Fit(ctx, r.cfg.Compact, ledger.CallPieces(slices.Concat(groups...), opts))
-		// Notes come after the fit and walk, before the render, by the places
+		// Notes come after the walk, before the render, by the places
 		// shown ([ledger.ShownIndices]): a note lands on its call's line, and no
 		// call the cap leaves out is marked or marks another.
 		at := ledger.ShownIndices(groups, opts)

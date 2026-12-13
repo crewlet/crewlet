@@ -273,12 +273,8 @@ type ResumeRequest struct {
 	Begin func(ctx context.Context, carry ResumeCarry) error
 
 	// Engine is what the ENGINE spent on the job outside every segment of the
-	// turn (its bridged calls, [LaunchRecord.Bridged], and the condensation,
-	// [LaunchRecord.Condensed]), charged here because no segment tallied it.
-	//
-	// A COLLECTION RETRIED after a failed resume condenses again and only the
-	// attempt the landing resume runs from reaches the item, so the item errs
-	// short of the turn, never past it.
+	// turn (its bridged calls, [LaunchRecord.Bridged]), charged here because no
+	// segment tallied it.
 	Engine EngineSpend
 
 	// Ended is how the harness said the run ended (answer, error, success)
@@ -643,11 +639,6 @@ type CoordinatorOptions struct {
 	// never call f before it returns.
 	After func(d time.Duration, f func()) (stop func() bool)
 
-	// Condense rewrites a collected run's report or failure detail past
-	// [MaxRunTextBytes] ([Condenser]). Nil condenses nothing: such a piece keeps
-	// its whole lines up to the bound and says how many it left out.
-	Condense Condenser
-
 	// Node is this node's id: written on every run it launches as the node whose
 	// host its box is on ([PendingRun.LaunchNode]) and compared with every run it
 	// reads, since a box is touched only on its host (boxhost.go). Empty
@@ -811,9 +802,8 @@ type Coordinator struct {
 	// audience is [CoordinatorOptions.Audience].
 	audience AudienceResolver
 	// answers is [CoordinatorOptions.Answers], leads [CoordinatorOptions.Leads].
-	answers  *AnswerSeal
-	leads    *LeadSeal
-	condense Condenser
+	answers *AnswerSeal
+	leads   *LeadSeal
 	// pushes is [CoordinatorOptions.Pushes].
 	pushes RunPushes
 	ended  func(runID string)
@@ -1174,7 +1164,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		operatorsCondition: opts.OperatorsCondition,
 		answers:            opts.Answers,
 		leads:              opts.Leads,
-		condense:           opts.Condense,
 		ended:              opts.Ended,
 		recovered:          opts.Recovered,
 		connectSettled:     opts.ConnectSettled,
@@ -1884,7 +1873,7 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		Pushed: result.Pushed, PushedElided: result.PushedElided, PushedUnread: result.PushedUnread,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		Engine: run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed}),
+		Engine: run.Launch.Bridged,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
 			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
@@ -2185,12 +2174,9 @@ type runOutcome struct {
 }
 
 // parkedEngineSpend is what the engine spent on a parked job outside every
-// segment, for the resume its answer drives (bridged calls and condensing the
-// parking collection), off the job's own record since nothing was collected.
-func parkedEngineSpend(run PendingRun) EngineSpend {
-	facts := run.Launch
-	return facts.Bridged.Plus(EngineSpend{Aux: facts.Condensed})
-}
+// segment, for the resume its answer drives (its bridged calls), off the job's
+// own record since nothing was collected.
+func parkedEngineSpend(run PendingRun) EngineSpend { return run.Launch.Bridged }
 
 // collect reconnects, reads the result, and pauses the box rather than tearing
 // it down: a relaunch continues in it, a parked run waits in it, a retried
@@ -2232,7 +2218,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	}
 	// HELD TO THE RECORD'S BOUND here, where every collected result enters,
 	// so the launch's record, the park and the run's report carry one text.
-	return run, c.fitText(ctx, run, result), ended, nil
+	return run, fitText(result), ended, nil
 }
 
 // noteReader is a [Runner] whose harness takes a person's notes to its run's turn
@@ -2630,7 +2616,7 @@ func (c *Coordinator) readPushes(ctx context.Context, run PendingRun, result Res
 	case err != nil && errors.Is(ctx.Err(), context.Canceled):
 		return Result{}, fmt.Errorf("sandbox: reading what run %s pushed: %w", run.TurnID, err)
 	case err != nil:
-		// Redacted and bounded where every collected result is ([Coordinator.fitResult]).
+		// Redacted and bounded where every collected result is ([fitResult]).
 		result.PushedUnread = err.Error()
 		result.Opened = asked(run, unopenedUnread(err.Error()))
 		log.WarnContext(ctx, "sandbox_pushes_unread", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -2971,8 +2957,6 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	err := c.pending.MarkAwaiting(ctx, run.TurnID, Clarification{
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		// What condensing this collection cost, paid by the same resume.
-		Condensed: result.Condensed,
 		// WHO IT IS PUT TO, resolved now and written with the question: the label
 		// is the harness's words, and "what is waiting on me" was unanswerable
 		// from the row ([PendingRun.AudienceHandles]).

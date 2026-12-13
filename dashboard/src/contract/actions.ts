@@ -26,14 +26,12 @@
  *    write that lands in no log a question reads. A wrong one is SILENT: a
  *    write filed under `null` raises no floor, so the screen's next read may
  *    come from before the press;
- *  - `apps` — the apps ANY ONE of which the change needs, in the order its
- *    authority row names them: its app for an app's change (Gitlet for every
- *    change on the code log, ADR-0110), the row's own set for one that draws
- *    on whichever of several the caller holds (`answer_knowledge`, the
- *    tracker and the knowledge base it answers from), and none for a change
- *    no app holds (pausing a seat, answering an executor). What a control
- *    the engine does not offer is held with —
- *    "needs Worklet access" — so a reader is told what to ask an admin for
+ *  - `apps` — the app the change needs, as its authority row names it: its
+ *    app for an app's change (Gitlet for every change on the code log,
+ *    ADR-0110), and none for a change no app holds (pausing a seat,
+ *    answering an executor). What a control the engine does not offer is
+ *    held with — "needs Worklet access" — so a reader is told what to ask an
+ *    admin for
  *    (`lib/useWriteAccess.ts`). It is the authority table's, stated per row
  *    rather than guessed from the domain: a change can need an app and land
  *    in no log;
@@ -102,16 +100,6 @@ export const ACTIONS = {
     domain: "tracker",
     apps: ["worklet"],
     refreshes: ["work_search"],
-    scope: "person",
-  },
-  answer_knowledge: {
-    // A WRITE THAT CHANGES NOTHING, because it SPENDS: one model call per
-    // question, and a read would be asked again on every refocus and
-    // reconnect. It lands in no log, so it raises no floor.
-    args: ["q"],
-    domain: null,
-    apps: ["worklet", "doclet"],
-    refreshes: [],
     scope: "person",
   },
   update_work_item: {

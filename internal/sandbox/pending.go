@@ -441,20 +441,18 @@ type RunStop struct {
 
 	// Collected is whether the ending has read the box back
 	// ([Coordinator.collectStopped]); the figures beside it are what the run had
-	// spent: tokens, their cached share, and the seat's auxiliary model cost of
-	// condensing its report. Written by [PendingStore.CollectStop] before the box
+	// spent: tokens and their cached share. Written by [PendingStore.CollectStop] before the box
 	// is reclaimed and read by whichever attempt closes the turn, which charges
 	// the work item ([CoordinatorOptions.CloseStopped]).
 	//
 	// FALSE UNTIL THE STEP LANDS. A box that could not be read leaves it true
 	// with nothing beside it: a gone box has nothing to read, and an ending
 	// waiting for it would never finish.
-	Collected        bool      `json:"collected,omitempty"`
-	InputTokens      int       `json:"input_tokens,omitempty"`
-	OutputTokens     int       `json:"output_tokens,omitempty"`
-	CacheReadTokens  int       `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int       `json:"cache_write_tokens,omitempty"`
-	Condensed        AuxTokens `json:"condensed,omitzero"`
+	Collected        bool `json:"collected,omitempty"`
+	InputTokens      int  `json:"input_tokens,omitempty"`
+	OutputTokens     int  `json:"output_tokens,omitempty"`
+	CacheReadTokens  int  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int  `json:"cache_write_tokens,omitempty"`
 }
 
 // Stoppable are the statuses a stop ENDS: a run whose job is out in a box with
@@ -473,14 +471,12 @@ type StopCollection struct {
 	// Ending is the [RecordedEnding.ID] this is a step of.
 	Ending string
 
-	// InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens and
-	// Condensed are what the read found ([RunStop.Collected]); zero for an
-	// unreadable box.
+	// InputTokens, OutputTokens, CacheReadTokens and CacheWriteTokens are
+	// what the read found ([RunStop.Collected]); zero for an unreadable box.
 	InputTokens      int
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
-	Condensed        AuxTokens
 
 	// Charged, CompanyCharged, ChargedIn and Published are
 	// [PendingRun.Charged], [PendingRun.CompanyCharged], [PendingRun.ChargedIn]
@@ -3069,10 +3065,6 @@ type Clarification struct {
 	CacheReadTokens  int
 	CacheWriteTokens int
 
-	// Condensed is what condensing the parking collection cost the seat's
-	// auxiliary model, carried to the same resume ([LaunchRecord.Condensed]).
-	Condensed AuxTokens
-
 	// Answerers is who may answer, resolved from Audience against the chart
 	// ([PendingRun.AudienceHandles]).
 	Answerers Audience
@@ -3976,12 +3968,6 @@ type LaunchRecord struct {
 	// restart, and a relaunch must not hand one job's spend to the next.
 	Bridged EngineSpend `json:"bridged_spend,omitzero"`
 
-	// Condensed is what condensing the collection that PARKED this job on a question cost
-	// the seat's auxiliary model ([Result.Condensed]), written with the question
-	// ([PendingStore.MarkAwaiting]) and paid by the answer's resume, like
-	// [PendingRun.ParkedInputTokens].
-	Condensed AuxTokens `json:"parked_condensed,omitzero"`
-
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives
 	// this build's status flips, leases, bridged calls and notes, wirekeys.go) and dropped
@@ -4162,12 +4148,6 @@ type AuxTokens struct {
 	CacheWrite int `json:"cache_write,omitempty"`
 }
 
-// Plus is a and b together.
-func (a AuxTokens) Plus(b AuxTokens) AuxTokens {
-	return AuxTokens{Input: a.Input + b.Input, Output: a.Output + b.Output,
-		CacheRead: a.CacheRead + b.CacheRead, CacheWrite: a.CacheWrite + b.CacheWrite}
-}
-
 // newest is the larger of a and b in each figure — see [EngineSpend.Newest].
 func (a AuxTokens) newest(b AuxTokens) AuxTokens {
 	return AuxTokens{Input: max(a.Input, b.Input), Output: max(a.Output, b.Output),
@@ -4179,10 +4159,9 @@ func (a AuxTokens) newest(b AuxTokens) AuxTokens {
 // OWN tokens are not here; they are the job's, reported by its harness
 // ([Result.InputTokens]).
 //
-// Two things put it there, both while no segment runs to tally them: a run's
-// bridge calls, which continue after the launching segment ended, and the
-// condensation of a collected run's account ([Condenser]) made between segments.
-// The segment resuming from the job pays it ([ResumeRequest.Engine]).
+// A run's bridge calls put it there: they continue after the launching segment
+// ended, while no segment runs to tally them. The segment resuming from the job
+// pays it ([ResumeRequest.Engine]).
 type EngineSpend struct {
 	Aux AuxTokens `json:"aux,omitzero"`
 	// Workers is how many delegated workers ran, and WorkerInput and
@@ -4190,12 +4169,6 @@ type EngineSpend struct {
 	Workers      int `json:"workers,omitempty"`
 	WorkerInput  int `json:"worker_input,omitempty"`
 	WorkerOutput int `json:"worker_output,omitempty"`
-}
-
-// Plus is s and o together.
-func (s EngineSpend) Plus(o EngineSpend) EngineSpend {
-	return EngineSpend{Aux: s.Aux.Plus(o.Aux), Workers: s.Workers + o.Workers,
-		WorkerInput: s.WorkerInput + o.WorkerInput, WorkerOutput: s.WorkerOutput + o.WorkerOutput}
 }
 
 // Newest is the larger of s and o in each figure: of two totals one meter took at

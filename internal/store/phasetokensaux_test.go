@@ -23,7 +23,7 @@ func TestThePhaseTokenReadCarriesAuxiliarySpend(t *testing.T) {
 		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
 			Purpose: types.AuxMemoryFilter, TurnID: "t-1", Model: "haiku", Calls: 2, TotalTokens: 40},
 		{ActorSeat: "maya", ActorRole: "Founder", Stage: types.AuxStageOperator,
-			Purpose: types.AuxAnswerKnowledge, Model: "haiku", Calls: 1, TotalTokens: 70},
+			Purpose: types.AuxAssistantTitle, Model: "haiku", Calls: 1, TotalTokens: 70},
 	} {
 		payload, err := json.Marshal(rec)
 		if err != nil {

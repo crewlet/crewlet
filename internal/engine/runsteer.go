@@ -1864,7 +1864,7 @@ func (i *runInbox) Bind(ctx context.Context, launch string, boundary provenance.
 func (i *runInbox) message(ctx context.Context, o openedNote) string {
 	switch {
 	case o.call != nil:
-		return lateItemMessage(ctx, *o.call, i.fence())
+		return lateItemMessage(*o.call, i.fence())
 	case o.wakes != nil:
 		return wakeItemMessage(o.wakes, i.fence(), i.ident.conversation)
 	}

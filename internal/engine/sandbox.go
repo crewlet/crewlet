@@ -27,7 +27,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -1634,9 +1633,8 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		in.Run.DelegationChain, resumeTask(in), resumedReply, e.WithheldContacts())
 	refusedIn := in.Run.Launch.RelaunchRefusedIn
 	return RunnerInput{
-		Task:    resumeTask(in),
-		Compact: e.compactorFor(company),
-		Fleet:   e.FleetTime(),
+		Task:  resumeTask(in),
+		Fleet: e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted
@@ -2942,7 +2940,6 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		Leads: e.leads,
 		// A report, a failure or a question past what the run's record
 		// carries is condensed by the seat's auxiliary model rather than cut.
-		Condense: runCondenser{engine: e},
 		// What a run given repositories pushed to Gitlet is read from
 		// its push rows when it is collected — see runpushes.go.
 		Pushes: e.codeRunPushes(),
@@ -3147,59 +3144,10 @@ func (e *Engine) answerWorked(ctx context.Context, handle string, ev *events.Eve
 	return e.dispatch.AnswerWorked(ctx, handle, ev)
 }
 
-// runCondenser is the coordinator's [sandbox.Condenser]: the seat's own
-// compactor, on the epoch CURRENT at the collection — the coordinator outlives
-// every revision, and a run collected after an apply is condensed by the model
-// the seat is configured with now.
-//
-// The label goes in front and is counted against the budget, because the
-// budget is the record's and the label rides it.
-type runCondenser struct{ engine *Engine }
-
-func (r runCondenser) Condense(ctx context.Context, run sandbox.PendingRun, part sandbox.RunPart,
-	text string, budget int) (string, sandbox.AuxTokens, error) {
-	company := r.engine.Company()
-	if company == nil {
-		return "", sandbox.AuxTokens{}, compact.ErrUnavailable
-	}
-	note := compact.Result{Compacted: true, From: len(text)}.Note()
-	// THE TURN'S OWN COST, filed under the run the report belongs to: the
-	// resumed segment reads it as the executor's answer.
-	//
-	// ITS OWN TALLY, handed back with the text: no segment's tally is open
-	// while a run is collected — the condensation happens between two of
-	// them, on whichever node collects — so the coordinator carries what it
-	// cost to the segment that resumes from the collection, which pays it
-	// to the turn's work item (ADR-0022). A rewrite that failed was paid
-	// for too, so the tally is answered on every path.
-	spent := auxspend.NewTally()
-	use := auxspend.Use{Stage: types.AuxStageTurn, TurnID: run.TurnID, WorkKey: run.WorkKey,
-		Tally: spent}
-	res, err := r.engine.seatCompactor(company, run.AgentHandle, use).Fit(ctx, runPartKind(part), text,
-		budget-len(note)-1)
-	cost := auxTokensOf(spent.Total())
-	if err != nil {
-		return "", cost, err
-	}
-	return note + "\n" + res.Text, cost, nil
-}
-
 // auxTokensOf is an auxiliary tally in the shape a run's row carries.
 func auxTokensOf(s auxspend.Spent) sandbox.AuxTokens {
 	return sandbox.AuxTokens{Input: s.Input, Output: s.Output,
 		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite}
-}
-
-// runPartKind is what the compactor is told a piece of a run's account IS,
-// which decides what its rewrite must keep: a report its findings, a failure
-// its cause.
-func runPartKind(part sandbox.RunPart) compact.Kind {
-	switch part {
-	case sandbox.PartFailure:
-		return compact.KindToolError
-	default:
-		return compact.KindReport
-	}
 }
 
 // startSandboxWaiter starts this node's completion poll, once the node exists

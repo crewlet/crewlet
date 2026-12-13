@@ -12,9 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -579,41 +576,33 @@ func TestAHeldSubmissionIsOneTheSessionShows(t *testing.T) {
 	}
 }
 
-// A FRESH RUN CARRYING A ROUND ON LAUNCHES NOTHING WHEN ITS CALLS FILL THE WINDOW.
-// Telling the round's calls rewrites a payload past its budget with the seat's
-// auxiliary model, charged to the turn, which can take the window past its
-// ceiling. So every relaunch carrying a round on builds that telling and asks the
-// meter after every rewrite is spent, before launching: a run with no room left
-// is never launched and paid for whole past the ceiling. Here the fresh brief
-// (a lost job, no capture) is the only one, so the rewrite is its alone.
+// A RELAUNCH CARRYING A ROUND ON LAUNCHES NOTHING ON A FULL WINDOW. A relaunch
+// asks the turn's meter before it makes an approved call or launches, so a run
+// with no room left is never launched and paid for whole past the ceiling.
 //
-// Mutation: build the fresh telling after the relaunch asks the meter, and the
-// run is launched.
-func TestAFreshRunCarryingARoundOnLaunchesNothingWhenItsCallsFillTheWindow(t *testing.T) {
+// Mutation: drop the relaunch's ask of the meter, and the run is launched.
+func TestARelaunchCarryingARoundOnLaunchesNothingOnAFullWindow(t *testing.T) {
 	t.Parallel()
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
 	launched, req := launch(t, entries, buildOpts{}, 1, "", nil)
 	parked, _ := launched.Suspended()
 	parked.State.ActiveTools = req.Surface.Active()
-	// THE LOST JOB'S ONE CALL, its argument past the ledger's value budget.
-	posted := numbered("slack_post", map[string]any{"text": strings.Repeat("b", 2000)}, 1, 1)
+	posted := numbered("slack_post", map[string]any{"text": "shipped"}, 1, 1)
 	meter := &ceilingMeter{ceiling: 100}
+	if _, err := meter.Spend(t.Context(), 150); err != nil {
+		t.Fatal(err)
+	}
 	relauncher := &playLauncher{}
 	collector, _ := buildWith(t, entries, buildOpts{calls: turnctx.NewCallLog(), launcher: relauncher,
-		budget: meter, compact: compact.New(chargingModels{meter: meter, tokens: 150}, nil).
-			For(nil, auxspend.Use{Stage: types.AuxStageTurn}),
-		resume: &runner.Resume{State: parked.State, Bridged: []runner.BridgedCall{posted},
+		budget: meter, resume: &runner.Resume{State: parked.State, Bridged: []runner.BridgedCall{posted},
 			Lost: lostWithItsBox()}})
 
 	_, _, err := collector.Resume(t.Context(), nil)
 	if !errors.Is(err, toolloop.ErrBudgetExhausted) {
-		t.Fatalf("Resume = %v, want the refusal the fresh brief's own rewrite made certain", err)
-	}
-	if got := meter.charges(); len(got) != 1 || got[0] != 150 {
-		t.Fatalf("charges = %v, want the one rewrite of the round's call", got)
+		t.Fatalf("Resume = %v, want the refusal the full window holds", err)
 	}
 	if n := relauncher.launched(); n != 0 {
-		t.Errorf("relaunched %d runs on a window the fresh brief had already filled", n)
+		t.Errorf("relaunched %d runs on a full window", n)
 	}
 }
 

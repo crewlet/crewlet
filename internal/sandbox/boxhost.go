@@ -59,7 +59,7 @@ func (r BoxRead) Valid() bool { return slices.Contains(BoxReads, r) }
 // part of a collection that touches the box, [Coordinator.readBox]), for a node
 // that holds the run's seat and not its box. What comes back is the run's own
 // account, floored and bounded ([boundBox]), and whether its turn's cap ended
-// it; the asker fits the rest ([Coordinator.fitText]). Four failures, each
+// it; the asker fits the rest ([fitText]). Four failures, each
 // handled apart: the box is gone ([ErrBoxGone]); the host gave no account
 // ([ErrBoxHostSilent], [BoxReadReply.Withdrawn], [ErrBoxHostBusy],
 // [ErrBoxNotAsked]); the host's store did not answer its read of the row

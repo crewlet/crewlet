@@ -293,8 +293,7 @@ func (r *Runner) judged(ctx context.Context, f firstRequest, path, brief string,
 // is the brief's ([Runner.heldReading]): as the held telling, as calls it may
 // already show, minus the calls the reading finds held, with an unreported
 // subagent's calls under its name. Nil where none was asked or the reading reads
-// or moves no call. Its rewrites are spent before the budget's last ask, a piece
-// the held telling fitted answered from the compactor's cache.
+// or moves no call.
 type keptTellings struct {
 	f            firstRequest
 	holds        sessionHolds

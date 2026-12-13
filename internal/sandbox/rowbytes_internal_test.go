@@ -913,9 +913,7 @@ func worstRow(t *testing.T) PendingRun {
 		// at each rate ([LaunchRecord.NextRequestTokens]).
 		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64,
 		Bridged: EngineSpend{Aux: AuxTokens{Input: math.MaxInt, Output: math.MaxInt, CacheRead: math.MaxInt,
-			CacheWrite: math.MaxInt}, Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt},
-		Condensed: AuxTokens{Input: math.MaxInt, Output: math.MaxInt, CacheRead: math.MaxInt,
-			CacheWrite: math.MaxInt}}
+			CacheWrite: math.MaxInt}, Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt}}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —
@@ -1076,8 +1074,7 @@ func worstRow(t *testing.T) PendingRun {
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
 			Collected: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
-			CacheWriteTokens: math.MaxInt, Condensed: AuxTokens{Input: math.MaxInt, Output: math.MaxInt,
-				CacheRead: math.MaxInt, CacheWrite: math.MaxInt}},
+			CacheWriteTokens: math.MaxInt},
 		// THE LONGEST TRACKER A WORK ITEM LIVES IN, `github` and `gitlab`.
 		WorkItem: &types.WorkItem{Backend: types.WorkGitHub, ID: plain(64), Key: plain(64),
 			Project: plain(64)},

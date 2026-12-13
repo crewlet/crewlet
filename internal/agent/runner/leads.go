@@ -69,8 +69,6 @@ type toldAgain struct {
 // outcome is two messages and the call is made twice; its ref is still handed
 // on if the section tells it of its own account, for a later brief whose task
 // does not open. One never marked told stays unmarked: that task carries it on.
-// BUILT BEFORE THE BRIEF'S LEAD: a task's prior-work ledger can spend the seat's
-// auxiliary model, charged before the relaunch's last ask of the seat's budget.
 func (r *Runner) leadsAgain(ctx context.Context, history []ledger.Iteration, current int,
 	b provenance.Boundary, all bool) toldAgain {
 	if r.cfg.Resume == nil {
@@ -313,7 +311,7 @@ func roundsThrough(history []ledger.Iteration, round int) []ledger.Iteration {
 func (r *Runner) turnAsk(ctx context.Context, history []ledger.Iteration, notes string) prompts.Prompt {
 	return prompts.BuildPhaseUserMessage(prompts.UserMessage{
 		TaskDescription:   r.taskFor(notes),
-		PriorWork:         r.priorWork(ctx, history),
+		PriorWork:         r.priorWork(history),
 		Endings:           r.cfg.Endings,
 		CapabilityChanges: r.cfg.CapabilityChanges,
 	})

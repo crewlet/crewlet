@@ -17,7 +17,6 @@
   - `internal/agent/prefetch.TestTheTurnStartJudgementsReadSomebodyElsesWordsFenced`
   - `internal/knowledge.TestRenderFencesEveryHitUnderItsBackendsLabel`
   - `internal/estate.TestAKnowledgeHitsLabelCrossesTheWire`
-  - `internal/compact.TestARewriteReadsItsTextFencedUnderATokenOfItsOwn`
   - `internal/learning.TestAPastTurnsAskIsFencedAsWhoeverWroteIt`
   - `internal/agent/prefetch.TestAPastTurnsAskIsFencedWhereverItIsRead`
   - `internal/agent/builtin.TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt`
@@ -81,7 +80,7 @@ It applies to every read that hands a model somebody else's words: page bodies,
 work item comments, a work search's snippets, the tracker's listings, its
 activity feed and a person's inbox and queue (a change's text under whoever
 made the change, every title and name neutralised with its writers on the
-envelope), project files, a knowledge answer's sources, a parked executor's
+envelope), project files, a parked executor's
 question, the chat thread block a turn is given, the
 body every wake hands a seat on every surface (a message, a comment, a
 description, a change's note, an alert, an unprompted integration's text), a
@@ -192,8 +191,8 @@ labelling it is refused, and a sweep calls every tool a seat or the operator
 catalogue registers against stores whose every declared field and every stored
 body spells a forged closer, so a tool whose answer carries those words
 unfenced, unlabelled or with no case holding its labels fails the build — the
-tracker's listings, a person's inbox, the activity feed, a knowledge answer's
-sources and a parked executor's question were each handed over bare before
+tracker's listings, a person's inbox, the activity feed and a parked
+executor's question were each handed over bare before
 it. So does a wake surface or a kind of
 wake whose foreign text does not reach the turn fenced, and a type anywhere in
 the tree that builds a wake's trigger without being one of those surfaces. A schedule's task is

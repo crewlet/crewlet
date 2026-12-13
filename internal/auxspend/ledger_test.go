@@ -79,7 +79,7 @@ func recordDay(t *testing.T, r types.AuxiliarySpend) types.SpendDay {
 
 // ONE RECORD PER KEY PER FLUSH, carrying every call of it.
 //
-// A compaction of seventy rewrites as seventy rows would push a turn's own
+// Seventy triaged wakes as seventy rows would push a turn's own
 // records out of every bounded read of it; as one row it is what it cost. The
 // record is stamped with its LAST call's instant — the day the counters
 // charged it in — and spans its first call's start to its last call's end,
@@ -88,8 +88,8 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub)
-	l.Add(call(types.AuxCondense("produced"), "t-1", 0, 1000, 100))
-	failed := call(types.AuxCondense("produced"), "t-1", 10*time.Second, 500, 0)
+	l.Add(call(types.AuxWakeTriage, "t-1", 0, 1000, 100))
+	failed := call(types.AuxWakeTriage, "t-1", 10*time.Second, 500, 0)
 	failed.Failed = true
 	l.Add(failed)
 	l.Add(call(types.AuxMemoryFilter, "t-1", 20*time.Second, 300, 20))
@@ -103,14 +103,14 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	for _, r := range got {
 		byPurpose[r.Purpose] = r
 	}
-	r := byPurpose[types.AuxCondense("produced")]
+	r := byPurpose[types.AuxWakeTriage]
 	if r.Calls != 2 || r.FailedCalls != 1 || r.InputTokens != 1500 || r.OutputTokens != 100 ||
 		r.TotalTokens != 1600 || r.CacheReadTokens != 750 {
-		t.Errorf("the compaction's record = %+v, want two calls (one failed) and every token", r)
+		t.Errorf("the triage's record = %+v, want two calls (one failed) and every token", r)
 	}
 	if d := recordDay(t, r); d.Day != "2026-09-23" || d.Calls != 2 || d.InputTokens != 1500 ||
 		d.OutputTokens != 100 || d.TotalTokens != 1600 || d.CacheReadTokens != 750 {
-		t.Errorf("the compaction's day = %+v, want 2026-09-23 holding the record's spend", d)
+		t.Errorf("the triage's day = %+v, want 2026-09-23 holding the record's spend", d)
 	}
 	if !r.StartedAt.Equal(t0) || !r.EndedAt.Equal(t0.Add(12*time.Second)) || r.DurationMS != 4000 {
 		t.Errorf("span = %s..%s over %dms, want the first call's start, the last call's "+
@@ -259,7 +259,7 @@ func TestAPersonsSpendNamesThePerson(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub)
-	c := call(types.AuxAnswerKnowledge, "", 0, 100, 10)
+	c := call(types.AuxAssistantTitle, "", 0, 100, 10)
 	c.Use.Stage = types.AuxStageOperator
 	c.Seat = auxspend.Seat{Person: "maya", PersonRole: "Founder"}
 	l.Add(c)

@@ -65,8 +65,8 @@ figures over live data, a `dashboard` artifact (see Dashboards).
 ## The publishing flow
 
 1. **Read before you write.** Open an existing artifact with `get_artifact`
-   and note its `head_version`. Long files a colleague wrote come back
-   condensed; pass `offset` to read the source itself.
+   and note its `head_version`. A long file comes back a page at a time;
+   pass `offset` to read on.
 2. **Publish on a base.** Every `publish_artifact` names the `base_version` it
    changes. If somebody published since, the call is refused with
    `stale_version` and hands you the live version, who published it, the paths

@@ -35,7 +35,6 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/codesearch"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -1295,13 +1294,6 @@ type Engine struct {
 	// Keyed by chain hash, so a live restructure still re-onboards.
 	onboarded *runner.Latch
 
-	// rewrites is the cache every compaction this process makes is kept in
-	// ([Engine.compactorFor]). On the engine for the latch's reason: a rewrite
-	// is a function of its source text, so it stays right across an apply
-	// that did not touch it, and a turn spanning that apply re-renders its
-	// ledger against the same payloads.
-	rewrites *compact.Cache
-
 	// auxSpend is this node's auxiliary-spend ledger: every auxiliary
 	// completion the seam sees, coalesced and published as `auxiliary_spend`
 	// (auxiliary.go, internal/auxspend). On the engine for the cache's reason,
@@ -1789,7 +1781,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		backends: backends, ownsBackends: ownsBackends, cipher: cipher,
 		envelopes: envelopes, brokerWire: wire,
 		onboarded: runner.NewLatch(), skills: skills.NewRegistry(),
-		rewrites: compact.NewCache(),
 		// On the node's own queue, which without `data` is the publish its
 		// custody hands to a data node, so a stateless node's auxiliary spend
 		// reaches the history like its phases do.
@@ -3762,7 +3753,6 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,
-		Compact: e.compactorFor(company),
 		Context: blocks,
 		Skills:  e.skills,
 		Fleet:   e.FleetTime(),

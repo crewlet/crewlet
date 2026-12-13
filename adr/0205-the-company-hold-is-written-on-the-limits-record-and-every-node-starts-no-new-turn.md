@@ -33,8 +33,8 @@ Every node watches the record. While the company is held:
 - a schedule's fire is recorded `skipped_held`, never sent, and a run asked
   for now is answered `held`: its own outcome, since no seat was paused and
   nobody in the company can act on it;
-- a person's Dashboard Assistant question, and the command palette's answer,
-  are refused `409 company_held` before any model call;
+- a person's Dashboard Assistant question is refused `409 company_held` before
+  any model call;
 - a decision on an assistant turn parked on an approval is recorded, and its
   resume waits on the deciding node for the lift, within the turn's own expiry
   (its proposals'), which no node's expiry backstop shortens while held nor

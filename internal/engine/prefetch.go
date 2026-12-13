@@ -49,9 +49,6 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 		// episode summary each prompt on EVERY turn, and that spend must
 		// reach the seat's counter, ceiling and record.
 		Models: e.auxiliaryFor(company),
-		// The same seam, as a compactor: the middle of a long chat thread
-		// is condensed rather than dropped, on the seat's own aux chain.
-		Compact: e.compactorFor(company),
 		// The chat surfaces' READ half, how a seat woken in a thread is
 		// handed it. Empty on a node with no chat transport, which renders
 		// prefetch.UnreadableThreadHint rather than silently nothing.

@@ -103,7 +103,7 @@ export type WriteFailed =
        * [WORDED_FOR_A_PERSON], ADR-0060), and `""` where it sent none or wrote
        * it for whoever built the request. Where there is one it is also the
        * sentence above ([sentenceOf]); a screen that shows the engine's words
-       * for every refusal reads it here (`answer_knowledge`).
+       * for every refusal reads it here.
        */
       detail: string;
       /** The engine's own remedy, where it sent one. */

@@ -170,7 +170,7 @@ catalogue, coercion, project, tag, dependency and move code, and
 arms); the page tools and Doclet's refusals, the tool-less page verbs among
 them; the artifact tools' remaining arms (an edit that does not apply, content
 and upload refusals, a turn's publish quota, sources, folders, sharing) and
-the artifact data tools; the run, pause, steer and knowledge-answer tools;
+the artifact data tools; the run, pause and steer tools;
 Chatlet's tools and a person's chat gestures (an argument past its grammar or
 its cap, a gesture the room's rule refuses its caller, an archived room, a
 message carrying all the emoji it may, a name another room holds, a room this

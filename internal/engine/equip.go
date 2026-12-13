@@ -48,7 +48,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		GrantHeld:         e.grantHeld,
 		Events:            e.telemetry(),
 		Recall:            e.prefetcher(c),
-		Compact:           e.compactorFor(c),
 		EpisodeLimit:      c.Config.Learning.Episodic.RetrievalLimit,
 		RefreshesPerTurn:  c.Config.Learning.PersonalMemory.MaxRefreshesPerTurn,
 		SkillBodyMax:      refinement.MaxBodyChars,

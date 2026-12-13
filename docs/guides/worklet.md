@@ -331,12 +331,11 @@ attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases, delegated workers, the
 round-cap judge, executor launches, and the **auxiliary** model calls it made
-(turn-start memory filter, knowledge query, episode summary, ledger and tool
-rewrites, card condensing), in input and output with the prompt cache's share
+(turn-start memory filter, knowledge query, episode summary, and those its
+tools made), in input and output with the prompt cache's share
 beside them. That includes the engine's spend on the executor while no part of
-the turn runs (its tool-bridge calls, and condensing a collected launch's
-report, failure or question, paid by the part of the turn that resumes from
-it). Learning afterwards (reflection, diary, skills) is the seat's, not the
+the turn runs (its tool-bridge calls and delegated workers, paid by the part of
+the turn that resumes from it). Learning afterwards (reflection, diary, skills) is the seat's, not the
 task's, but is on the seat's day in the [spend
 history](budgets-and-spend.md#auxiliary-spend). `spend_workers` (delegated
 tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
@@ -375,10 +374,9 @@ turn none of whose segments on this task counted carries no number.
 reviewer's summary or the executor's artifact), the notes of the newest review
 that sent the work back, and each executor tool call with a count; each account
 at most 600 bytes and at most sixteen tools, bounds the writer refuses to
-exceed. A longer account is **condensed** for the card by the seat's auxiliary
-model and marked `(condensed)`, never cut; where no rewrite can be had the card
-says how long it is and to open the turn, and, for a segment that failed
-because a phase did, which phase. Call arguments and results stay on the turn's
+exceed. A longer account keeps its opening and its end on the card, never cut,
+with a note where its middle was saying how much was left out and to open the
+turn; a segment that failed because a phase did names which phase. Call arguments and results stay on the turn's
 trace, which the card links to.
 
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,

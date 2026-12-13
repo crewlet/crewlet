@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -124,8 +123,8 @@ func TestAPathTheFilePathRuleRefusesIsToldInItsWords(t *testing.T) {
 }
 
 // TestEveryArtifactToolResultIsFenced: every text an artifact tool hands a
-// model that somebody else wrote (a version's file, a condensed account of
-// one, the live version a stale publish is handed) arrives inside a fence
+// model that somebody else wrote (a version's file, the live version a stale
+// publish is handed) arrives inside a fence
 // carrying the turn's token and labelled with its writers; no other field of
 // any artifact tool's answer can open or close a fence; and the answer carries
 // the envelope that labels it whole.
@@ -1203,52 +1202,31 @@ func TestAnAgentDoesNotPublishOverSomebodyElsesWork(t *testing.T) {
 	}
 }
 
-// A LONG PAGE A COLLEAGUE WROTE IS CONDENSED, FENCED AND ANNOUNCED, and its
-// source is one `offset` away; the agent's own page is never condensed, since
-// it is the text the agent edits.
-func TestALongPageAColleagueWroteIsCondensedUnlessTheSourceIsAsked(t *testing.T) {
+// A LONG PAGE A COLLEAGUE WROTE IS PAGED AND FENCED, never stood in for: the
+// first read answers its source's first page under the writer's label with the
+// offset of the next, so what the agent reads is what the page says.
+func TestALongPageAColleagueWroteIsPagedUnderItsLabel(t *testing.T) {
 	t.Parallel()
 	f := newFakeArtifacts()
 	chart := artifactChart{}
-	model := &rewriter{answer: "a review table of the release, one row per service"}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{Artifacts: artifactDeps(f, chart, requesters{}),
-		Requesters: requesters{}, Compact: compact.New(model, compact.NewCache()),
-		Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
+		Requesters: requesters{}, Authorize: builtin.Decide(chart, fleettime.New(nil, nil))}); err != nil {
 		t.Fatal(err)
 	}
 	r := artifactRig{f: f, reg: reg}
 	long := "<!doctype html><p>" + strings.Repeat("row ", int(artifacts.ToolReadPageBytes/2)) + "</p>"
-	data := "[" + strings.Repeat("1,", int(artifacts.ToolReadPageBytes)) + "1]"
 	theirs := f.seed("founder", iam.ActorHuman, founder,
-		[]artifacts.Share{shareWith("agent-cto", artifacts.RoleViewer)}, [2]string{"index.html", long},
-		[2]string{"data.json", data})
+		[]artifacts.Share{shareWith("agent-cto", artifacts.RoleViewer)}, [2]string{"index.html", long})
 	turn, b := readerTurn(t)
 
 	got := r.call(t, turn, builtin.GetArtifactTool, map[string]any{"artifact": theirs.ID.String()})
 	seen, answer := fencesIn(t, b, got.Output)
 	assertFences(t, seen, []wantFence{
-		{"source=artifact_file trust=colleague authors=human:founder", "one row per service"},
+		{"source=artifact_file trust=colleague authors=human:founder", "<!doctype html><p>row row"},
 	})
 	file := answer["file"].(map[string]any)
-	if _, raw := file["content"]; raw || !strings.Contains(file["summary_note"].(string), "condensed by a model") {
-		t.Fatalf("a long colleague page answered %v, want a condensed account and no source", file)
-	}
-	got = r.call(t, turn, builtin.GetArtifactTool, map[string]any{"artifact": theirs.ID.String(), "offset": 0})
-	if file := decode(t, got)["file"].(map[string]any); file["content"] == nil || file["next_offset"] == nil {
-		t.Fatalf("the source asked by offset answered %v", file)
-	}
-
-	// DATA IS NEVER CONDENSED: what it says is exactly its bytes.
-	got = r.call(t, turn, builtin.GetArtifactTool, map[string]any{"artifact": theirs.ID.String(),
-		"path": "data.json"})
-	if file := decode(t, got)["file"].(map[string]any); file["summary"] != nil || file["content"] == nil {
-		t.Fatalf("a long data file was condensed: %v", file)
-	}
-
-	mine := f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", long})
-	got = r.call(t, turn, builtin.GetArtifactTool, map[string]any{"artifact": mine.ID.String()})
-	if file := decode(t, got)["file"].(map[string]any); file["summary"] != nil {
-		t.Fatalf("the agent's own page was condensed: %v", file)
+	if file["summary"] != nil || file["summary_note"] != nil || file["next_offset"] == nil || file["complete"] != nil {
+		t.Fatalf("a long colleague page answered %v, want its first page and the next offset", file)
 	}
 }

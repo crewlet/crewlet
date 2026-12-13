@@ -2,21 +2,13 @@ package builtin_test
 
 import (
 	"context"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 )
 
 // What query_episodes says about each past turn it returns.
@@ -32,38 +24,15 @@ func (f fixedEpisodes) ForConversation(context.Context, string, string, int) ([]
 	return f.rows, nil
 }
 
-// rewriter is an auxiliary model that answers every rewrite with one text.
-type rewriter struct {
-	mu     sync.Mutex
-	answer string
-	asked  []string
-	uses   []auxspend.Use
-}
-
-func (r *rewriter) Model() string { return "aux-small" }
-
-func (r *rewriter) Complete(_ context.Context, req llm.Request) (*llm.Completion, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var b strings.Builder
-	for _, m := range req.Messages {
-		b.WriteString(m.Content)
+// Get finds a row by its id alone: a store's own handle scoping is its
+// suite's to prove, and the tool's is that it asks under the turn's seat.
+func (f fixedEpisodes) Get(_ context.Context, handle, id string) (learning.Episode, bool, error) {
+	for _, ep := range f.rows {
+		if ep.ID == id && (ep.Handle == "" || ep.Handle == handle) {
+			return ep, true, nil
+		}
 	}
-	r.asked = append(r.asked, b.String())
-	return &llm.Completion{Model: "aux-small", Content: r.answer}, nil
-}
-
-func (r *rewriter) Auxiliary(_ *org.Role, use auxspend.Use) (chain.Member, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.uses = append(r.uses, use)
-	return chain.Member{Key: "aux", Provider: r}, nil
-}
-
-func (r *rewriter) prompts() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.asked...)
+	return learning.Episode{}, false, nil
 }
 
 var whenever = time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
@@ -145,38 +114,42 @@ func TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt(t *testing.T) 
 	}
 }
 
-// A LONG ACCOUNT IS CONDENSED BY THE SEAT'S AUXILIARY MODEL, never cut: an
-// account is a turn's final answer when no review wrote one, and twenty-five of
-// those whole would spend a phase's context on history.
-func TestQueryEpisodesCondensesALongAccount(t *testing.T) {
+// A LONG ACCOUNT KEEPS BOTH ENDS AND IS ONE READ AWAY WHOLE: an account is a
+// turn's final answer when no review wrote one, and twenty-five of those whole
+// would spend a phase's context on history. So a listing keeps its opening and
+// its conclusion with a note naming the turn's id, and the read by that id
+// hands the account whole. Another seat's turn is not read by its id.
+//
+// Mutation: drop the id argument's branch, or the id line, and the case fails.
+func TestQueryEpisodesShortensALongAccountAndReadsItWholeByID(t *testing.T) {
 	t.Parallel()
-	model := &rewriter{answer: "fixed the cache key that broke the staging deploy"}
 	long := "OPENING-" + strings.Repeat("the deploy log said ", 200) + "and the fix was the cache key."
 	tool := registered(t, builtin.Deps{
 		Episodes: fixedEpisodes{rows: []learning.Episode{{
-			Kind: learning.KindRaw, StartedAt: whenever,
+			ID: "ep-7", Handle: "agent-ceo", Kind: learning.KindRaw, StartedAt: whenever,
 			TaskSummary: "Message from Ana: Slack message", PlanSummary: long,
+		}, {
+			ID: "ep-other", Handle: "agent-cto", Kind: learning.KindRaw, StartedAt: whenever,
+			TaskSummary: "Message from Bo", PlanSummary: "the CTO's own turn",
 		}}},
-		Compact: compact.New(model, compact.NewCache()),
 	}, builtin.QueryEpisodesTool)
 
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{})
-	if !strings.Contains(res.Output, "what it did: fixed the cache key that broke the staging deploy") ||
-		!strings.Contains(res.Output, "condensed by a model") {
-		t.Fatalf("output = %q, want the account condensed and marked as a rewrite", res.Output)
+	listed := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{}).Output
+	if !strings.Contains(listed, "what it did: OPENING-") || !strings.Contains(listed, "the fix was the cache key.") ||
+		!strings.Contains(listed, learning.EpisodeReadWhole) || !strings.Contains(listed, "\n  id: ep-7") {
+		t.Fatalf("output = %q, want the account's two ends, the note and the turn's id", listed)
 	}
-	if strings.Contains(res.Output, "OPENING-") {
-		t.Fatalf("the account's opening was passed off beside its rewrite: %q", res.Output)
+	if strings.Count(listed, "the deploy log said") >= 200 {
+		t.Fatalf("the listing carried the whole account: %d bytes", len(listed))
 	}
-	if asked := model.prompts(); len(asked) != 1 || !strings.Contains(asked[0], "and the fix was the cache key.") {
-		t.Fatalf("the rewrite was not shown the whole account: %d calls", len(asked))
+	whole := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"id": "ep-7"})
+	if whole.Failed || strings.Count(whole.Output, "the deploy log said") != 200 ||
+		strings.Contains(whole.Output, learning.EpisodeReadWhole) {
+		t.Fatalf("the read by id did not hand the account whole: %q", whole.Output)
 	}
-	// THE REWRITE IS THE TURN'S OWN SPEND, named for what it rewrote and
-	// filed under its run and unit of work: the seat asked mid-turn.
-	want := auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxCondense(string(compact.KindOutcome)),
-		TurnID: "run-1", WorkKey: "wk-1"}
-	if len(model.uses) != 1 || model.uses[0] != want {
-		t.Fatalf("the rewrite was filed as %+v, want %+v", model.uses, want)
+	if other := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"id": "ep-other"}); !other.Failed ||
+		strings.Contains(other.Output, "the CTO's own turn") {
+		t.Fatalf("a seat read another seat's turn by its id: %+v", other)
 	}
 }
 
@@ -202,62 +175,6 @@ func TestQueryEpisodesRendersACompactedRowAsItsPattern(t *testing.T) {
 	} {
 		if !strings.Contains(res.Output, want) {
 			t.Fatalf("output =\n%s\nmissing %q", res.Output, want)
-		}
-	}
-}
-
-// timedRewriter is an auxiliary model that records how long each rewrite was
-// given before its deadline.
-type timedRewriter struct {
-	mu   sync.Mutex
-	left []time.Duration
-}
-
-func (r *timedRewriter) Model() string { return "aux-small" }
-
-func (r *timedRewriter) Complete(ctx context.Context, _ llm.Request) (*llm.Completion, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	left := time.Duration(-1)
-	if deadline, ok := ctx.Deadline(); ok {
-		left = time.Until(deadline)
-	}
-	r.left = append(r.left, left)
-	return &llm.Completion{Model: "aux-small", Content: "the account, condensed"}, nil
-}
-
-func (r *timedRewriter) Auxiliary(*org.Role, auxspend.Use) (chain.Member, error) {
-	return chain.Member{Key: "aux", Provider: r}, nil
-}
-
-// EVERY REWRITE THE TOOL MAKES IS HELD TO THE TURN-START BLOCK'S DEADLINE.
-// Unbounded, a slow auxiliary provider holds a tool call for the compactor's
-// own minute and its retry, per account, for an answer the size note would
-// give at once.
-func TestQueryEpisodesHoldsEveryRewriteToTheBlocksDeadline(t *testing.T) {
-	t.Parallel()
-	model := &timedRewriter{}
-	long := strings.Repeat("the deploy log said ", 200)
-	rows := make([]learning.Episode, 5)
-	for i := range rows {
-		rows[i] = learning.Episode{Kind: learning.KindRaw, StartedAt: whenever,
-			TaskSummary: "Message from Ana", PlanSummary: strconv.Itoa(i) + " " + long}
-	}
-	tool := registered(t, builtin.Deps{
-		Episodes: fixedEpisodes{rows: rows},
-		Compact:  compact.New(model, compact.NewCache()),
-	}, builtin.QueryEpisodesTool)
-	callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{})
-
-	model.mu.Lock()
-	defer model.mu.Unlock()
-	if len(model.left) != len(rows) {
-		t.Fatalf("%d rewrites for %d long accounts", len(model.left), len(rows))
-	}
-	for i, left := range model.left {
-		if left <= 0 || left > learning.EpisodeRewriteTimeout {
-			t.Errorf("rewrite %d was given %v, want at most the block's %v", i, left,
-				learning.EpisodeRewriteTimeout)
 		}
 	}
 }

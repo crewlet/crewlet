@@ -78,8 +78,7 @@ budget, so a slow provider costs a search its meaning half rather than holding
 the asker.
 
 **A query is at most 400 bytes**, on every surface: a seat's `search_knowledge`,
-`search_work_items`, `search_messages` and `answer_knowledge`, the operator's
-tools, the API's `knowledge`, `work_search` and `GET /chatlet/search`
+`search_work_items` and `search_messages`, the operator's tools, the API's `knowledge`, `work_search` and `GET /chatlet/search`
 (`bad_params`, naming the size and the limit), and the dashboard, which sends
 nothing past it and says why. Chat search shares this bound and nothing else on
 this page. A longer query is **refused, never cut**: a search on its first part

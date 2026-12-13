@@ -173,7 +173,7 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 		Turn:        resumedTurn(run, seat, company.Org, e.rowHolds(run)),
 		InputTokens: run.Stop.InputTokens, OutputTokens: run.Stop.OutputTokens,
 		CacheRead: run.Stop.CacheReadTokens, CacheWrite: run.Stop.CacheWriteTokens,
-		Engine: run.Launch.Bridged.Plus(sandbox.EngineSpend{Aux: run.Stop.Condensed}),
+		Engine: run.Launch.Bridged,
 	}
 	tel, err := e.describeResume(ctx, company, in)
 	if err != nil {

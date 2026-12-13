@@ -58,10 +58,6 @@
 // registry holds a tool of, never on the keys of mcp_env, which name
 // credentials.
 //
-// [KnowledgeAnswerSystem] ends on [provenance.StandingInstruction] inside the
-// constant, so its prefix stays byte-stable, and every source is fenced under
-// the label its backend gave it (ADR-0040).
-//
 // # Prompt text is behaviour
 //
 // The prose was tuned against observed model behaviour, and nearly every rule

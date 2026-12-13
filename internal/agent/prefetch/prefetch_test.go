@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -1080,49 +1079,30 @@ func TestRecallShowsWhatAPastTurnWasAskedAndDidBesideItsLabel(t *testing.T) {
 	}
 }
 
-// A LONG ACCOUNT IS CONDENSED, NEVER CUT. A turn's account of what it did is
-// its final answer when no review wrote one, and an answer can be pages; the
-// block is in the system prompt and re-sent every round, so past its bound the
-// seat's auxiliary model rewrites it — marked as a rewrite — and the opening
-// of it is never passed off as the whole.
-func TestALongAccountIsCondensedNotCut(t *testing.T) {
+// A LONG ACCOUNT KEEPS BOTH ENDS, NEVER CUT. A turn's account of what it did
+// is its final answer when no review wrote one, and an answer can be pages; the
+// block is in the system prompt and re-sent every round, so past its bound it
+// keeps its opening and its conclusion with a note where the rest was, and the
+// turn's id for the read that shows it whole.
+//
+// Mutation: keep only the opening, and the conclusion is gone.
+func TestALongAccountKeepsBothEndsAndNamesItsTurn(t *testing.T) {
 	t.Parallel()
 	long := "OPENING-" + strings.Repeat("the deploy log said ", 200) + "and the fix was the cache key."
-	model := &aux{answers: []string{"fixed the cache key that broke the staging deploy"}}
 	got := fetch(t, prefetch.Sources{
-		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
-			TaskSummary: "Message from Ana: Slack message", PlanSummary: long,
-		}}}},
-		Embed:   embeds,
-		Compact: compact.New(models{provider: model}, compact.NewCache()),
-	}, request(t)).EpisodeRecall
-	for _, want := range []string{"fixed the cache key that broke the staging deploy", "condensed by a model"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("recall is missing %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "OPENING-") {
-		t.Fatalf("the account's opening was carried alongside its rewrite:\n%s", got)
-	}
-	if model.calls() != 1 || !strings.Contains(model.prompts()[0], "and the fix was the cache key.") {
-		t.Fatalf("the rewrite was not shown the whole account (%d calls)", model.calls())
-	}
-}
-
-// AND ONE NO MODEL CAN CONDENSE IS NAMED BY ITS SIZE, never shown in part: a
-// fragment reads as the whole account.
-func TestAnAccountNoModelCanCondenseIsNamedNotCut(t *testing.T) {
-	t.Parallel()
-	long := "OPENING-" + strings.Repeat("the deploy log said ", 200)
-	got := fetch(t, prefetch.Sources{
-		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
+		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{ID: "ep-3",
 			TaskSummary: "Message from Ana: Slack message", PlanSummary: long,
 		}}}},
 		Embed: embeds,
 	}, request(t)).EpisodeRecall
-	if strings.Contains(got, "OPENING-") || !strings.Contains(got, "what it did: (") ||
-		!strings.Contains(got, "not shown") {
-		t.Fatalf("recall = %q, want the account named by its size", got)
+	for _, want := range []string{"what it did: OPENING-", "and the fix was the cache key.",
+		learning.EpisodeReadWhole, "id: ep-3"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("recall is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "the deploy log said") == 200 {
+		t.Fatalf("the account was carried whole:\n%s", got)
 	}
 }
 
@@ -1171,22 +1151,19 @@ func TestTheEpisodeSummaryIsOptionalAndFailsSoft(t *testing.T) {
 	}
 }
 
-// THE SUMMARY READS THE ACCOUNTS WHOLE, AND NOTHING CONDENSES THEM FIRST. With
-// the summary on, its briefing replaces the bullets, so condensing each long
-// account to the reader's 600 bytes before it was up to three rewrites spent
-// on text the summary threw away — and a summary written from rewrites. The
-// accounts are condensed only where the bullets are what the seat is shown: a
-// summary that did not answer.
-func TestTheEpisodeSummaryReadsTheAccountsWholeAndPaysNoRewrite(t *testing.T) {
+// THE SUMMARY READS THE ACCOUNTS WHOLE. With the summary on, its briefing
+// replaces the bullets, so it is handed each account up to its own larger
+// bound, and the bullets, each long account keeping its two ends, are shown
+// only where the summary did not answer.
+func TestTheEpisodeSummaryReadsTheAccountsWhole(t *testing.T) {
 	t.Parallel()
 	long := "OPENING-" + strings.Repeat("the deploy log said ", 200) + "and the fix was the cache key."
 	hits := episodes{hits: []learning.Hit{{Episode: learning.Episode{
 		TaskSummary: "Message from Ana: Slack message", PlanSummary: long}}}}
 
 	model := &aux{answers: []string{"- fixed the cache key that broke staging"}}
-	seam := models{provider: model}
 	got := fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds, SummarizeEpisodes: true,
-		Models: seam, Compact: compact.New(seam, compact.NewCache()),
+		Models: models{provider: model},
 	}, request(t)).EpisodeRecall
 	if got != "- fixed the cache key that broke staging" {
 		t.Fatalf("recall = %q, want the summary", got)
@@ -1195,91 +1172,16 @@ func TestTheEpisodeSummaryReadsTheAccountsWholeAndPaysNoRewrite(t *testing.T) {
 	if len(prompts) != 1 {
 		t.Fatalf("the summary path made %d auxiliary calls, want the summary alone", len(prompts))
 	}
-	if !strings.Contains(prompts[0], "OPENING-") || !strings.Contains(prompts[0], "and the fix was the cache key.") {
+	if strings.Count(prompts[0], "the deploy log said") != 200 {
 		t.Fatalf("the summary was not shown the account whole:\n%s", prompts[0])
 	}
 
-	// A summary that does not answer leaves the bullets, and THOSE are
-	// condensed: they are what the seat reads.
-	failing := &aux{err: errors.New("503")}
-	rewriter := &aux{answers: []string{"fixed the cache key"}}
 	got = fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds, SummarizeEpisodes: true,
-		Models:  models{provider: failing},
-		Compact: compact.New(models{provider: rewriter}, compact.NewCache()),
+		Models: models{provider: &aux{err: errors.New("503")}},
 	}, request(t)).EpisodeRecall
-	if !strings.Contains(got, "what it did: fixed the cache key") || strings.Contains(got, "OPENING-") {
-		t.Fatalf("after a failed summary, recall = %q, want the condensed bullet", got)
-	}
-}
-
-// timedAux records the deadline every auxiliary call is handed, and answers
-// it — or fails it, after a pause, with err.
-type timedAux struct {
-	mu        sync.Mutex
-	pause     time.Duration
-	err       error
-	answer    string
-	deadlines []time.Time
-}
-
-func (a *timedAux) Model() string { return "aux-model" }
-
-func (a *timedAux) Complete(ctx context.Context, _ llm.Request) (*llm.Completion, error) {
-	deadline, _ := ctx.Deadline()
-	a.mu.Lock()
-	a.deadlines = append(a.deadlines, deadline)
-	a.mu.Unlock()
-	select {
-	case <-time.After(a.pause):
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if a.err != nil {
-		return nil, a.err
-	}
-	return &llm.Completion{Content: a.answer}, nil
-}
-
-func (a *timedAux) seen() []time.Time {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return slices.Clone(a.deadlines)
-}
-
-// THE EPISODE BLOCK WAITS ONE AUXILIARY DEADLINE FOR EVERYTHING IT ASKS A MODEL
-// — its summary and the rewrites of the bullets a failed summary falls back to
-// share it — so it is never the block every turn's start waits on. The bullets
-// after a summary that did not answer were handed thirty seconds of their own,
-// from the same seat's auxiliary chain that had just not answered, which put
-// the block at a minute past the summary's thirty seconds.
-func TestTheEpisodeBlockHoldsItsSummaryAndItsRewritesToOneDeadline(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("the deploy log said ", 200)
-	hits := make([]learning.Hit, 3)
-	for i := range hits {
-		hits[i] = learning.Hit{Episode: learning.Episode{TaskSummary: "Message from Ana",
-			Ask: strconv.Itoa(i) + " asked " + long, PlanSummary: strconv.Itoa(i) + " did " + long}}
-	}
-	summary := &timedAux{pause: 80 * time.Millisecond, err: errors.New("503")}
-	rewrites := &timedAux{answer: "condensed"}
-	got := fetch(t, prefetch.Sources{Episodes: episodes{hits: hits}, Embed: embeds,
-		SummarizeEpisodes: true, Models: models{provider: summary},
-		Compact: compact.New(models{provider: rewrites}, compact.NewCache()),
-	}, request(t)).EpisodeRecall
-	if !strings.Contains(got, "what it did: condensed") {
-		t.Fatalf("after a failed summary, recall = %q, want the condensed bullets", got)
-	}
-	asked, rewritten := summary.seen(), rewrites.seen()
-	if len(asked) != 1 || len(rewritten) != 2*len(hits) {
-		t.Fatalf("%d summary calls and %d rewrites, want one and %d", len(asked),
-			len(rewritten), 2*len(hits))
-	}
-	for i, deadline := range rewritten {
-		if deadline.IsZero() || deadline.After(asked[0].Add(time.Millisecond)) {
-			t.Fatalf("rewrite %d was handed a deadline %v past the summary's: the bullets "+
-				"waited a deadline of their own after the summary had spent one",
-				i, deadline.Sub(asked[0]))
-		}
+	if !strings.Contains(got, "what it did: OPENING-") || !strings.Contains(got, "the fix was the cache key.") ||
+		strings.Count(got, "the deploy log said") == 200 {
+		t.Fatalf("after a failed summary, recall = %q, want the bullet with its two ends", got)
 	}
 }
 
@@ -1287,26 +1189,21 @@ func TestTheEpisodeBlockHoldsItsSummaryAndItsRewritesToOneDeadline(t *testing.T)
 // files each call's spend under the attribution it is handed, so a call
 // handed the turn's identity without its purpose — or one handed none — is
 // spend that every breakdown shows against the wrong line or refuses
-// outright. The memory filter, the knowledge query, the episode summary and
-// the rewrite of a long account each name themselves and carry the run, its
-// work key and its tally.
+// outright. The memory filter, the knowledge query and the episode summary
+// each name themselves and carry the run, its work key and its tally.
 func TestEveryTurnStartCallIsFiledUnderTheTurnAndItsPurpose(t *testing.T) {
 	t.Parallel()
 	uses := &useLog{}
-	// PAST THE SUMMARY'S OWN INPUT BOUND, so even with the summary on the
-	// account is rewritten before the summary reads it.
-	long := strings.Repeat("the deploy log said ", 1200)
 	model := &aux{answers: []string{"[0]"}}
 	seam := models{provider: model, uses: uses}
 	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "always use semantic commits")}},
 		Knowledge: &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}},
 		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
-			TaskSummary: "fixed a redirect loop on staging", PlanSummary: long}}}},
+			TaskSummary: "fixed a redirect loop on staging"}}}},
 		Embed:             embeds,
 		SummarizeEpisodes: true,
 		Models:            seam,
-		Compact:           compact.New(seam, compact.NewCache()),
 	}, request(t))
 
 	seen := map[types.AuxPurpose]bool{}
@@ -1322,7 +1219,6 @@ func TestEveryTurnStartCallIsFiledUnderTheTurnAndItsPurpose(t *testing.T) {
 	}
 	for _, want := range []types.AuxPurpose{
 		types.AuxMemoryFilter, types.AuxKnowledgeQuery, types.AuxEpisodeSummary,
-		types.AuxCondense(string(compact.KindOutcome)),
 	} {
 		if !seen[want] {
 			t.Errorf("no call was filed under %s (saw %v)", want, seen)

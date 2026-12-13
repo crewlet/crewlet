@@ -62,6 +62,10 @@ func TestQueryEpisodesFallsBackToTheShippedLimit(t *testing.T) {
 // countingEpisodes records the limit it was asked for.
 type countingEpisodes struct{ limit int }
 
+func (c *countingEpisodes) Get(context.Context, string, string) (learning.Episode, bool, error) {
+	return learning.Episode{}, false, nil
+}
+
 func (c *countingEpisodes) Recent(_ context.Context, _ string, limit int) ([]learning.Episode, error) {
 	c.limit = limit
 	return nil, nil

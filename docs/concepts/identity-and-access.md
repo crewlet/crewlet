@@ -246,9 +246,7 @@ entry `atlas`, anything else nothing. So:
 - the decisions list carries a work item's ask only to a `worklet` holder or
   the person it names;
 - Spend's task tiles, an agent's current task and a page's `linked_from` tasks
-  need `worklet`;
-- a question answered from the company's knowledge searches pages only for a
-  `doclet` holder and the board only for a `worklet` holder.
+  need `worklet`.
 
 **An artifact row is never shown by its kind.** An artifact belongs to no app,
 and "no app" in that filter means everybody's, so artifact rows go through
@@ -1878,7 +1876,6 @@ the same answer from every surface.
 |---|---|---|
 | **Everybody** | The overview's reads a tool or route asks about: `lookup_colleague`, `GET /iam/seats`; `work.thread` (admits the request; `comment_on_work_item` decides once the item is read); `fleet.health.read`, which `fleet_health` asks of whoever woke a granted seat's turn before reading anything, so a seat whose role carries the health grant reads it for anybody of the company who may act, nobody else; `list_artifacts` (a filter answering only what reading admits); `list_dashboard_sources` (names reads, holds no row); a browser's report that an artifact finished rendering (`artifacts.ready`) | Any principal whose stage may act |
 | **App** | Every Worklet and Doclet read and write: the board, a project, its files, views and reading its catalogue (writing it is Admin's); filing, updating, merging and placing work, a project's tags; reading, listing, searching, writing, saving and commenting on pages. The chat: reading and searching rooms, saying something, reacting, moving one's own membership, and, a person's, making a room, opening a conversation, a room's topic, purpose and whole membership. And the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): every code verb admits a holder of the app and leaves the decision to the repository's grant where it is decided; inside a turn a colleague seat woke, the colleague's grant too (writes: only for the seat's own work, at the access the write needs; [Reads made for somebody else](gitlet.md#reads-made-for-somebody-else), [Writes made for somebody else](gitlet.md#writes-made-for-somebody-else)). **Reads**: `code.read`, `code.git` (git transport), and thirteen tools (`code_list_repos`, `code_get_repo`, `code_resolve`, `code_read`, `code_diff`, `code_compare`, `code_landed_in`, `code_log`, `code_blame`, `code_list_changes`, `code_get_change`, `code_get_check_failures`, `code_search`, which leaves each repository to the Gitlet node that answers it), decided on the node that answers ([Who may read and push](gitlet.md#who-may-read-and-push)). **Branch and repository changes**: ten tools (`code_commit_files`, `code_revert`, `code_cherry_pick`, `code_create_branch`, `code_delete_branch`, `code_create_repo`, `code_update_repo`, `code_delete_repo`, `code_restore_repo`, `code_protect_branch`), on the git transport's footing: a token bound to nobody is refused by the tool before routing; decided by the Gitlet node and the repository's committer for a commit, the data node for a repository's lifecycle ([Engine-built commits](gitlet.md#engine-built-commits), [Repositories made by tools](gitlet.md#repositories-made-by-tools)). **Changes**: `code_open_change`, `code_update_change`, `code_close_change`, decided by the repository's committer from its own chart: whoever may push a branch opens a change from it; its owner, a maintainer or any person steers it ([Opening, editing and closing a change](gitlet.md#opening-editing-and-closing-a-change)). **A change's conversation**: `code_request_review`, `code_review_change`, `code_comment_on_change`, `code_resolve_finding`, `code_apply_suggestions`, `code_rebase_change` and `code_revert_change` (engine writes and forced pushes judged as every engine write; a revert's push opens its own change), decided by the data node that commits the repository: who reviews the repository and did not write the change reviews it; a person is asked to review only where they hold the app; an author answers a finding and its raiser, a maintainer or a person dismisses one ([Reviews and findings](gitlet.md#reviews-and-findings)); `code_merge_change` and `code_dequeue_change`, decided by the committer from the target's gate. **Checks**: `code_get_check_failures` (as the code reads) and `code_rerun_checks`, decided by the repository's checks writer from its own chart: a person reruns any ended attempt, a seat only one its infrastructure ended and only where it may write the repository or wrote the change ([Who records a check](gitlet.md#who-records-a-check)). **Human-only** beside the class: `code_report_check` (a seat runs no CI); `code_import_repo` (Gitlet dials another host; the grant is no question, every person holding the app creates a project for any owner the chart holds); `code_purge_unreachable` (asks a recent proof, by whoever maintains the repository) | The row's app (`worklet`, `doclet`, `chatlet` or `gitlet`), which an administrator holds through `Expand`. WHICH room is the chat's own rule, decided where the write lands: a private room is its members'. WHICH repository, and what on it, is the repository's grant: a person holding `gitlet` maintains every repository, a credential bound to no seat reads every one, and a seat holds the lower of its `code.access` tier and its relation on the chart. Inside a turn somebody woke, the app is decided for them too ([An agent uses only the apps of the person it works for](#an-agent-uses-only-the-apps-of-the-person-it-works-for)) |
-| **Any app** | `answer_knowledge`, a person's question answered from what the company has written down; a principal no seat binds (a token or service account bound to none) is refused, since it runs on the bound seat's model | Any one of the apps the row names (`worklet` or `doclet`): the answer searches pages only for a `doclet` holder and the board only for a `worklet` holder |
 | **App or asked** | Reading one work item, and commenting on it (`get_work_item`, `comment_on_work_item`) | `worklet`, or the person an open ask on the item names, and on the comment only their answer ([You may answer what you were asked](#what-each-app-opens)) |
 | **Self** | The caller's own diary, episodes, skills and onboarding marker, and an agent seat's own executor sessions (`list_sessions`, `read_session`) | The caller, **nobody else**, not even admin |
 | **Own record** | Marking an inbox, pinned views; `mark_chat_read`, marks over one's own code notices (`code_mark_inbox`) and comment notices (`artifact_mark_inbox`, no app), files of a change marked viewed (`code_mark_viewed`), one's own Home board (`save_home_board`, no app, a seated person's) | The owner, or admin, with the row's app |
@@ -1892,16 +1889,16 @@ the same answer from every surface.
 | **Admin** | Configuration, secrets, integrations, the deployment (a verify of a Gitlet node's cache; its health read through `fleet_health` and `code_status`, which an agent seat reads by its role's grant instead, below), the company-wide trail, who read a `visibility: unit` repository (`code_repo_readers`, the operator tool and `GET /gitlet/repos/{name}/readers`; the owning unit's leads read the repository itself: [Who read it](gitlet.md#who-read-it)), the workspace catalogue, a page in the tool-skills container, every directory write, ending every session in the company, the purges (an artifact's, with a person present), artifacts' quota use, and a public chat room taking in everybody the company takes on (`chat.channel.autojoin`, asked inside `update_channel`) | `admin` |
 | **Shared** | One artifact: reading it and its data, writing its data, publishing, renaming, assets and schema, sharing, trashing and restoring, a forced publish, a transfer, a pin, an export | The caller's **role** on the artifact: the best of owning it, a share naming their seat, a unit they sit in or the whole company, and leading the agent that owns it; the verb names the least role it admits, and an authoring verb asks the `artifacts` app beside it. No relation is "not found". Admin through the admin path, marked elevated where nothing else admitted. An agent holds at most `contributor` on work it does not own unless the company allows more ([An artifact is opened by its shares](#an-artifact-is-opened-by-its-shares)) |
 | **Directory** | One person's directory row and what hangs off it (reading it, their credentials and sessions, minting and revoking their machine tokens, ending sessions, changing how they prove who they are) and the directory's listings: people, open invitations, `GET /iam/check`, and the answering node's Tier A token labels joined to the rows holding their logins (`GET /iam/node-tokens`) | The person the row is about, by their **ID**, or admin |
+| **Named** | Approving an agent's production command over SSH (`ssh.operate.approve`, at a step-up); reading the delegated-decisions rules and what delegates decided (`delegated_decisions.read`) | Admin, or a person whose seat the company document names for it (`integrations.ssh.approvers`, a rule's `escalate_to`); never a lead by position in the chart, and never an agent |
 
 **Some verbs are no agent's, whatever their rule says.** Purging a task or a
 page, archiving a project and writing a tool skill carry a mark beside their
 rule: no seat takes them, whatever it holds or leads, because an irreversible
 delete, a project nobody can file into again and the instructions every seat
-obeys are not for a model to decide inside a turn. The seat controls and the
-two answers carry it too: a seat that could pause a colleague, resume itself,
+obeys are not for a model to decide inside a turn. The seat controls and
+`answer_executor` carry it too: a seat that could pause a colleague, resume itself,
 steer another's turn or answer its own run's question would overrule the
-people who run it, and a seat already has `search_knowledge` and a model of its
-own. So does who read a unit's repository: a seat that could ask would be a
+people who run it. So does who read a unit's repository: a seat that could ask would be a
 model watching the people it works for. So does watching a seat's browser,
 whose pages can show a credential in clear, which no redaction finds in
 pixels. The mark composes with the rule (archiving is still the project
@@ -1919,9 +1916,8 @@ reads a seat's executor sessions as its trail (`audit.seat.read`), a lead's or
 admin's. Seat-only is checked where human-only is, before the rule; no row
 carries both.
 
-**And some are made as a seat.** `answer_knowledge` and every chat verb carry
-a third mark, **seated**: the answer is given on the model of the seat its
-asker acts as, and a room renders a speaker by seat, its membership is seats
+**And some are made as a seat.** Every chat verb carries a third mark,
+**seated**: a room renders a speaker by seat, its membership is seats
 and a private room's contents are its members'. A credential acting as itself
 (a Tier A token, a service account the identity directory binds to no seat,
 the development principal) is refused them whatever it holds, the chat's reads
@@ -2131,11 +2127,9 @@ Admin is checked *before* the chart on every rule that has an admin path, so
 an administrator is never told "I cannot tell" by a node that is merely
 lagging. **A refusal names the least that would change it**: any one of the
 permissions it lists, added to what the caller holds, admits them: `[worklet]`
-on a Worklet row, `[admin]` to somebody missing a relation, the apps a gesture
-draws on where any one would do (`[worklet, doclet]` for a question answered
-from both, never an app it reads nothing of), and nothing at all where no
-permission would: a seat-only verb asked by a person, or a verb made as a seat
-asked by a credential bound to none.
+on a Worklet row, `[admin]` to somebody missing a relation, and nothing at all
+where no permission would: a seat-only verb asked by a person, or a verb made
+as a seat asked by a credential bound to none.
 
 ### Some gestures ask how recently you proved who you are
 

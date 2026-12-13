@@ -33,7 +33,7 @@ func TestAReasonIsRedactedWholeThenCut(t *testing.T) {
 		{"BoundFellBack", MaxFellBackBytes, BoundFellBack, reason(MaxFellBackBytes)},
 		{"stampReason", executorkeep.UnkeptReasonMaxBytes, stampReason, reason(executorkeep.UnkeptReasonMaxBytes)},
 		{"PushedUnread", events.MaxDiagnosticBytes, func(s string) string {
-			return (&Coordinator{}).fitText(t.Context(), PendingRun{}, Result{PushedUnread: s}).PushedUnread
+			return fitText(Result{PushedUnread: s}).PushedUnread
 		}, events.Diagnostic},
 		{"Unopened", events.MaxDiagnosticBytes, func(s string) string {
 			return fitOpened([]OpenedChange{{Unopened: s}})[0].Unopened
@@ -63,45 +63,6 @@ func TestAReasonIsRedactedWholeThenCut(t *testing.T) {
 		if got, want := site.got(text), site.want(redacted); got != want {
 			t.Errorf("%s, a %d-byte text: got %q, want %q", site.name, len(text), got[max(0, len(got)-120):],
 				want[max(0, len(want)-120):])
-		}
-	}
-}
-
-// A REWRITE IS MEASURED WHOLE: a model's rewrite is taken only where its whole
-// redaction fits the budget, and then as that redaction, every byte of it; one
-// whose redaction passes the budget by a byte, or grows past it, is refused.
-//
-// Mutation: measure only an opening budget bytes long, and a rewrite past the
-// budget is taken cut.
-func TestARewriteIsMeasuredWhole(t *testing.T) {
-	t.Parallel()
-	const budget = 4 << 10
-	line := "the run did its work\n"
-	fits := strings.Repeat(line, budget/len(line)+1)[:budget]
-	piece := "pwd=" + strings.Repeat(`x\n`, 20) + "\n"
-	grows := strings.Repeat(piece, budget/len(piece))
-	if len(grows) > budget || len(redact.Secrets(grows)) <= budget {
-		t.Fatalf("the growing rewrite is %d bytes and redacts to %d: it must fit %d as written and not redacted",
-			len(grows), len(redact.Secrets(grows)), budget)
-	}
-	for name, tc := range map[string]struct {
-		rewrite string
-		taken   bool
-	}{
-		"exactly the budget":             {fits, true},
-		"a byte past the budget":         {fits + "x", false},
-		"within it until it is redacted": {grows, false},
-	} {
-		c := &Coordinator{condense: &fakeCondenser{answer: func(RunPart, string, int) (string, error) {
-			return tc.rewrite, nil
-		}}}
-		var spent AuxTokens
-		got, ok := c.condensed(t.Context(), PendingRun{}, PartReport, "a long report", budget, &spent)
-		if ok != tc.taken {
-			t.Errorf("%s: taken %v, want %v", name, ok, tc.taken)
-		}
-		if want := redact.Secrets(tc.rewrite); ok && got != want {
-			t.Errorf("%s: took %d bytes, not the whole %d-byte redaction", name, len(got), len(want))
 		}
 	}
 }

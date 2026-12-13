@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -57,6 +56,7 @@ type (
 	EpisodeStore interface {
 		Recent(ctx context.Context, handle string, limit int) ([]learning.Episode, error)
 		ForConversation(ctx context.Context, handle, conversation string, limit int) ([]learning.Episode, error)
+		Get(ctx context.Context, handle, id string) (learning.Episode, bool, error)
 	}
 
 	// DiaryStore is the durable-notes half.
@@ -197,10 +197,6 @@ type queryEpisodes struct {
 	// demand. Nil leaves the tool on the recency and conversation paths.
 	recall Recaller
 
-	// compact condenses a recalled turn's long ask and account of what it
-	// did; nil names such a text by its size (see [learning.PastTurns]).
-	compact *compact.Compactor
-
 	// limit is the company's default hit count, bounded by maxEpisodeLimit
 	// whatever it says: the ceiling is what fits in a prompt.
 	limit int
@@ -217,7 +213,8 @@ func (t *queryEpisodes) Description() string {
 		"recon on a thin trigger, when the block at the top of your prompt " +
 		"said it found nothing. Pass `conversation` to narrow to one thread, " +
 		"issue or pull request instead. With neither, you get your most " +
-		"recent turns."
+		"recent turns. A long ask or account is shown by its two ends; pass " +
+		"that turn's `id` to read it whole."
 }
 
 func (t *queryEpisodes) Parameters() map[string]any {
@@ -228,6 +225,12 @@ func (t *queryEpisodes) Parameters() map[string]any {
 				"type": "string",
 				"description": "Optional: what this task is about, in your " +
 					"own words. Searches by meaning rather than by recency",
+			},
+			"id": map[string]any{
+				"type": "string",
+				"description": "Optional: one turn's id, as a shortened turn " +
+					"names it, to read that turn whole. Takes precedence over " +
+					"the other arguments",
 			},
 			"conversation": map[string]any{
 				"type": "string",
@@ -289,6 +292,9 @@ func (t *queryEpisodes) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	if t.episodes == nil {
 		return refusedBy(tools.RefusalUnavailable, waitless(), "Episode memory is not configured on this deployment."), nil
 	}
+	if id := strings.TrimSpace(argString(args, "id")); id != "" {
+		return t.whole(ctx, turn, id), nil
+	}
 	limit := clampInt(argInt(args, "limit", t.defaultLimit()), 1, maxEpisodeLimit)
 	outcome := strings.TrimSpace(argString(args, "outcome_filter"))
 
@@ -348,7 +354,7 @@ func (t *queryEpisodes) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Your %d %s turns%s:\n\n", len(found), ranked, scope)
-	for _, entry := range t.render(ctx, turn, found) {
+	for _, entry := range t.render(turn, found, learning.EpisodeAccountBytes) {
 		b.WriteString(entry)
 	}
 	if unsearched > 0 {
@@ -370,20 +376,16 @@ func unsearchedNote(n int) string {
 		"with `conversation`, or with neither argument for your most recent turns.", n)
 }
 
-// render renders each recalled turn, its long asks and accounts condensed
-// through [learning.PastTurns], the turn-start block's own rendering: at most
-// [compact.Parallel] rewrites at once, ALL held to one
-// [learning.EpisodeRewriteTimeout], a text no rewrite reached named by its
-// size, so the answer waits at most that long however many turns it carries.
+// render renders each recalled turn, its asks and accounts within bytes
+// through [learning.PastTurns], the turn-start block's own rendering: past
+// them, each keeps its two ends with a note naming the turn's id.
 //
 // EACH TURN IS [learning.RenderPastTurn]'S, under the turn's own token: what a
 // past turn was asked is usually somebody else's words, fenced under the label
 // it was asked with as the turn-start block fences it (ADR-0040), and the rest
 // of the line neutralised.
-func (t *queryEpisodes) render(ctx context.Context, turn *turnctx.Turn, found []learning.Episode) []string {
-	// Each rewrite is the turn's own cost, filed under its run.
-	turns := learning.PastTurns(ctx, found, t.compact.For(turn.Seat, turn.Aux()),
-		learning.EpisodeAccountBytes)
+func (t *queryEpisodes) render(turn *turnctx.Turn, found []learning.Episode, bytes int) []string {
+	turns := learning.PastTurns(found, bytes)
 	fence := turn.FenceBoundary()
 	out := make([]string, 0, len(found))
 	for i, ep := range found {
@@ -392,6 +394,25 @@ func (t *queryEpisodes) render(ctx context.Context, turn *turnctx.Turn, found []
 		}
 	}
 	return out
+}
+
+// whole is one of the seat's own turns read WHOLE by its id: the read a
+// shortened turn's note points at, so no recalled turn's words are out of a
+// model's reach. A seat reads only its own turns: the id is looked up under its
+// handle.
+func (t *queryEpisodes) whole(ctx context.Context, turn *turnctx.Turn, id string) tools.Result {
+	ep, ok, err := t.episodes.Get(ctx, turn.Handle(), id)
+	switch {
+	case err != nil:
+		return nodeFailure(ctx, QueryEpisodesTool, err, "Could not read that turn", "")
+	case !ok:
+		return failed(fmt.Sprintf("You have no turn with the id %q.", clip(id)))
+	}
+	shown := t.render(turn, []learning.Episode{ep}, 0)
+	if len(shown) == 0 {
+		return tools.Result{Output: "That turn recorded nothing it was asked or did."}
+	}
+	return tools.Result{Output: strings.TrimRight(shown[0], "\n")}
 }
 
 // --- refresh_memory ------------------------------------------------------- //

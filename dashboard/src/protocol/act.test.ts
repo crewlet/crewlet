@@ -355,23 +355,6 @@ describe("what a change came to", () => {
     expect(calls).toHaveLength(2);
   });
 
-  // ABANDONED WHILE IT WAITS to ask again: the caller's abort, never an answer.
-  test("an abort while an unknown answer waits to be asked again rejects", async () => {
-    const calls = stub(async () => undecided(2));
-    const controller = new AbortController();
-    const pending = act(
-      "set_pins",
-      {},
-      {
-        signal: controller.signal,
-        floors: new SessionFloors(),
-        onRecheck: () => controller.abort(),
-      },
-    );
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(calls).toHaveLength(1);
-  });
-
   test("a gateway's own 502 is unknown: the engine behind it may have written", async () => {
     stub(async () => new Response("<html>bad gateway</html>", { status: 502 }));
     expect((await settled(act("set_pins", {}, { floors: new SessionFloors() }))).kind).toBe(
@@ -837,21 +820,6 @@ describe("what a change came to", () => {
     const result = await act("set_pins", {}, { floors: new SessionFloors() });
     expect(result).toMatchObject({ kind: "refused", code: "invalid_token" });
     expect(currentSessionNeed()).toBe("sign_in");
-  });
-
-  test("the caller's own abort rejects: it is not an answer", async () => {
-    stub(
-      ({ init }) =>
-        new Promise((_resolve, reject) =>
-          init.signal?.addEventListener("abort", () =>
-            reject(new DOMException("aborted", "AbortError")),
-          ),
-        ),
-    );
-    const controller = new AbortController();
-    const pending = act("set_pins", {}, { signal: controller.signal, floors: new SessionFloors() });
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 });
 

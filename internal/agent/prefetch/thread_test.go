@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -156,51 +155,39 @@ func TestManyShortMessagesAreCarriedWhole(t *testing.T) {
 	if blocks.ThreadContextPosts != total {
 		t.Fatalf("the block rendered %d of %d short messages", blocks.ThreadContextPosts, total)
 	}
-	if strings.Contains(blocks.ThreadContext, "not shown") || strings.Contains(blocks.ThreadContext, "condensed") {
+	if strings.Contains(blocks.ThreadContext, "not shown") {
 		t.Fatalf("a thread inside its bound claimed something was missing:\n%s", blocks.ThreadContext)
 	}
 }
 
-// PAST THE BOUND, THE MIDDLE IS CONDENSED — never cut, never silently gone.
-// The root and the newest render whole, the messages between them as one
-// rewrite marked as one, and the model is shown all of them.
-func TestTheMiddleOfALongThreadIsCondensed(t *testing.T) {
+// A MIDDLE THAT FITS ITS SHARE RENDERS WHOLE: where the newest message alone
+// is what pushed the block past its bound, the messages between it and the
+// root fit the middle's share and are shown as they are, nothing claimed
+// missing.
+//
+// Mutation: leave the middle out whenever the block is past its bound, and the
+// short replies are counted as not shown.
+func TestAMiddleThatFitsItsShareRendersWhole(t *testing.T) {
 	t.Parallel()
 	msgs := []notify.Message{said("U1", "the root question")}
-	for i := 1; i < 60; i++ {
-		msgs = append(msgs, said("U2", "reply "+strconv.Itoa(i)+" "+strings.Repeat("detail ", 30)))
+	for i := 1; i < 6; i++ {
+		msgs = append(msgs, said("U2", "reply "+strconv.Itoa(i)))
 	}
-	model := &aux{answers: []string{"ana and bo agreed to ship on Friday"}}
-	blocks := fetch(t, prefetch.Sources{
-		Threads: &threads{messages: msgs},
-		Compact: compact.New(models{provider: model}, compact.NewCache()),
-	}, threadRequest(t))
-	text := blocks.ThreadContext
-	for _, want := range []string{"the root question", "reply 59 ", "condensed by a model",
-		"ana and bo agreed to ship on Friday"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("missing %q:\n%s", want, text)
-		}
+	// PAST THE BLOCK'S BOUND with the newest alone, so the split runs.
+	msgs = append(msgs, said("U3", "NEWEST "+strings.Repeat("x", 7950)))
+	blocks := fetch(t, prefetch.Sources{Threads: &threads{messages: msgs}}, threadRequest(t))
+	if blocks.ThreadContextPosts != len(msgs) {
+		t.Fatalf("the block rendered %d of %d messages:\n%s", blocks.ThreadContextPosts, len(msgs),
+			blocks.ThreadContext)
 	}
-	if strings.Contains(text, "not shown") {
-		t.Fatalf("a condensed thread also claimed messages were not shown:\n%s", text)
-	}
-	if model.calls() != 1 || !strings.Contains(model.prompts()[0], "reply 1 ") {
-		t.Fatalf("the oldest reply never reached the rewrite (%d calls)", model.calls())
-	}
-	// THE REWRITE READS THEM AS THEIR WORDS (ADR-0040): fenced as the thread
-	// under who said them, an outside party here, as the seat reads the rest.
-	if p := model.prompts()[0]; !strings.Contains(p, " source=chat_thread trust=external authors=external]\n") {
-		t.Fatalf("the rewrite was not handed the middle fenced as the thread:\n%s", p)
-	}
-	if len(text) > 8000+600 {
-		t.Fatalf("the block is %d bytes, past its bound", len(text))
+	if strings.Contains(blocks.ThreadContext, "not shown") {
+		t.Fatalf("a middle within its share was claimed missing:\n%s", blocks.ThreadContext)
 	}
 }
 
-// AND WITH NO REWRITE, THE MIDDLE IS LEFT OUT AND COUNTED: whole messages,
-// oldest first, root and newest kept — the old behaviour, now the fallback.
-func TestTheMiddleIsCountedWhenItCannotBeCondensed(t *testing.T) {
+// A MIDDLE PAST ITS SHARE IS LEFT OUT AND COUNTED: whole messages, root and
+// newest kept, and the seat pointed at its chat tools for them.
+func TestAMiddlePastItsShareIsLeftOutAndCounted(t *testing.T) {
 	t.Parallel()
 	msgs := []notify.Message{said("U1", "the root question")}
 	for i := 1; i < 60; i++ {
@@ -214,7 +201,8 @@ func TestTheMiddleIsCountedWhenItCannotBeCondensed(t *testing.T) {
 	if strings.Contains(text, "reply 1 ") {
 		t.Fatalf("the oldest reply survived the bound:\n%s", text)
 	}
-	if !strings.Contains(text, "earlier message(s) in this thread are not shown") {
+	if !strings.Contains(text, "earlier message(s) in this thread are not shown") ||
+		!strings.Contains(text, "your chat tools") {
 		t.Fatalf("the drop was not reported:\n%s", text)
 	}
 	if strings.Contains(text, "…") {

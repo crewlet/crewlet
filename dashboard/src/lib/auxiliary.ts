@@ -33,7 +33,7 @@ export interface AuxRecord {
   id: string;
   /** `turn`, `reflection`, `background` or `operator`. */
   stage: string;
-  /** What the calls were for: `memory_filter`, `condense_thread`, … */
+  /** What the calls were for: `memory_filter`, `wake_triage`, … */
   purpose: string;
   model: string;
   providerKey: string;
@@ -87,7 +87,7 @@ export function auxiliaryTokens(records: readonly AuxRecord[], stage: string): n
   return records.reduce((n, r) => n + (r.stage === stage ? r.totalTokens : 0), 0);
 }
 
-/** A purpose as a reader says it: `condense_thread` is "condense thread". */
+/** A purpose as a reader says it: `wake_triage` is "wake triage". */
 export function purposeLabel(purpose: string): string {
   return purpose ? purpose.replaceAll("_", " ") : "auxiliary call";
 }

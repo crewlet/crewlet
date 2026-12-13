@@ -890,7 +890,7 @@ test("the auxiliary card names each purpose and its provider calls", async () =>
   mount("#/settings/spend?window=30d", <Spend />, {
     tokens: rollup(500, {
       by_worker: [
-        { worker: "condense_thread", ...bucket(300, { calls: 7 }) },
+        { worker: "wake_triage", ...bucket(300, { calls: 7 }) },
         { worker: "memory_filter", ...bucket(200, { calls: 1 }) },
       ],
     }),
@@ -898,7 +898,7 @@ test("the auxiliary card names each purpose and its provider calls", async () =>
   });
   await settle();
   const card = screen.getByText("Auxiliary model").closest(".spend-card") as HTMLElement;
-  expect(within(card).getByText("condense thread")).toBeTruthy();
+  expect(within(card).getByText("wake triage")).toBeTruthy();
   expect(within(card).getByText("7 calls")).toBeTruthy();
   expect(within(card).getByText("memory filter")).toBeTruthy();
   expect(screen.queryByText("Background workers")).toBeNull();

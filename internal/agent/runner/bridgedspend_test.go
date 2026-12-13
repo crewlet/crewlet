@@ -15,19 +15,19 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// rewritingTool is a seat-scoped tool that asks the auxiliary model for a
-// rewrite, as refresh_memory's filter and query_episodes' compaction do, and
-// adds its cost to the tally of the turn it is called as.
-type rewritingTool struct{ cost auxspend.Spent }
+// auxTool is a seat-scoped tool that asks the auxiliary model, as
+// refresh_memory's filter does, and adds its cost to the tally of the turn it
+// is called as.
+type auxTool struct{ cost auxspend.Spent }
 
-func (rewritingTool) Name() string               { return "recall_notes" }
-func (rewritingTool) Description() string        { return "Recall this seat's notes." }
-func (rewritingTool) Parameters() map[string]any { return map[string]any{"type": "object"} }
-func (rewritingTool) Call(context.Context, map[string]any) (tools.Result, error) {
+func (auxTool) Name() string               { return "recall_notes" }
+func (auxTool) Description() string        { return "Recall this seat's notes." }
+func (auxTool) Parameters() map[string]any { return map[string]any{"type": "object"} }
+func (auxTool) Call(context.Context, map[string]any) (tools.Result, error) {
 	return tools.Result{Output: "no turn", Failed: true}, nil
 }
 
-func (r rewritingTool) CallForTurn(_ context.Context, turn *turnctx.Turn, _ map[string]any) (tools.Result, error) {
+func (r auxTool) CallForTurn(_ context.Context, turn *turnctx.Turn, _ map[string]any) (tools.Result, error) {
 	turn.Aux().Tally.Add(r.cost)
 	return tools.Result{Output: "three notes"}, nil
 }
@@ -37,7 +37,7 @@ func (r rewritingTool) CallForTurn(_ context.Context, turn *turnctx.Turn, _ map[
 // The harness calls the seat's tools over the bridge after the launching
 // segment has parked and charged its spend, so anything counted on that
 // segment's tallies is never read and the work item never pays it. A tool's
-// rewrite and a delegated worker land on the request's own meter instead, which
+// auxiliary call and a delegated worker land on the request's own meter instead, which
 // the engine writes to the run's row for the resuming segment to pay.
 //
 // Mutations: build the bridged surface on the runner's own meter, bind its
@@ -48,7 +48,7 @@ func TestAnAgentRunsBridgedCallsAreCountedOnTheirOwnMeter(t *testing.T) {
 	launcher := &playLauncher{}
 	cost := auxspend.Spent{Calls: 1, Input: 420, Output: 35, CacheRead: 100}
 	reg := tools.NewRegistry()
-	if err := reg.Register(rewritingTool{cost: cost}, tools.OriginBuiltin); err != nil {
+	if err := reg.Register(auxTool{cost: cost}, tools.OriginBuiltin); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	models, err := phase.NewRegistry([]phase.Entry{{Key: "default", Provider: workerProvider{}}})
@@ -97,7 +97,7 @@ func TestAnAgentRunsBridgedCallsAreCountedOnTheirOwnMeter(t *testing.T) {
 
 	want := runner.Bridged{Aux: cost, Workers: 1, WorkerInput: 30, WorkerOutput: 5}
 	if got := req.Spend.Total(); got != want {
-		t.Fatalf("the run's meter holds %+v, want the bridged rewrite and worker %+v", got, want)
+		t.Fatalf("the run's meter holds %+v, want the bridged auxiliary call and worker %+v", got, want)
 	}
 	if got := segment.Total(); got != (auxspend.Spent{}) {
 		t.Errorf("the launching segment's tally moved to %+v after it had charged", got)
