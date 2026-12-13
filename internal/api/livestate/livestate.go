@@ -43,11 +43,35 @@
 // next holder). A SEED fills only what no live event has set. A turn's END and
 // a phase's FINISH are marks no straggler gets past, cleared only by that same
 // turn's or phase's own start. A GAP in the feed ([LiveState.FeedGap]) drops
-// every live mark, so the re-seed it asks for wins for whatever the gap hid. A
-// REPEAT of an event is collapsed by the broker inside its window and is a
+// the other live marks, so the re-seed it asks for wins for whatever the gap
+// hid (FEED GAP, below). A REPEAT of an event is collapsed by the broker inside its window and is a
 // no-op by its entity's key past it. A turn's steps from a node its newest
 // start moved it off are a superseded holder's, and move nothing (turn.go).
 // The in-flight call is gated on round progression within a call.
+//
+// FEED GAP: what each entity live at a gap shows after it. Each is read again
+// from its source, the way a boot reads it, unless an event after the gap
+// marked it first:
+//   - a pause, from the coordination record, which a pause or resume writes
+//     before announcing it, so the record is never behind the stream;
+//   - the executor panel, from the run record ([LiveState.ReconcileExecutors]);
+//   - a held turn, from the turn list: one it reads as ended leaves the seat,
+//     one it reads as parked is drawn parked, and one it reads neither way
+//     keeps what the stream drew. The list cannot tell a turn resumed and
+//     running from one parked (its newest completion is the suspension either
+//     way), so a resumed turn is drawn parked until its next event marks it
+//     again, within one model request or tool call: its phase publishes a
+//     progress frame as each request is read and before and after each tool
+//     call. The list holds an end or a park once its publisher wrote it: a
+//     data node inline with the publish, a node without data on its next
+//     custody batch (a second). One published inside that window before the
+//     read is read as neither, and the turn keeps what the stream drew;
+//   - a turn's end stays marked: an end is final, and a list behind the stream
+//     would draw the ended turn parked again;
+//   - a seat's last turn, from the newest turn the list holds ended whose end
+//     the stream never delivered, read before any turn whose end it did; one
+//     the list holds no row for at all, its start included, is the one case an
+//     older end replaces it, until the seat's next turn ends.
 //
 // CONCURRENCY. A projection like this is often written lock-free on the
 // grounds that a single-threaded scheduler makes every mutation atomic. That
@@ -276,7 +300,7 @@ type LiveState struct {
 
 	// endedTurns holds each turn that ENDED, so a straggler of it — a
 	// superseded holder's late round or phase — cannot put it back on its
-	// seat. Only the turn's own start clears it, or a feed gap.
+	// seat. Only the turn's own start clears it; a feed gap does not.
 	endedTurns *boundedSet
 
 	// feed is a chronological ring of persisted-category events.
@@ -691,17 +715,17 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	return change
 }
 
-// FeedGap is the live feed having possibly missed events: it drops every mark a
-// live event set (the package doc's ORDERING), so the re-seed the gap asks for
-// wins for whatever it hid. The caller calls it in the feed's order, before any
-// event after the gap, and asks for the re-seed after it: an event arriving
-// before the re-seed lands sets its mark again and the seed defers to it,
-// since every later event the seed read follows it on the feed. The runs' end
-// marks stay: no event reopens a launch that ended.
+// FeedGap is the live feed having possibly missed events: it drops the marks
+// that keep the re-seed off what the gap may have moved (a pause, a seat's last
+// turn, a held turn, a finished call), so the re-seed wins for whatever it hid.
+// Called in the feed's order, before any event after the gap, with the re-seed
+// asked after it: an event before the re-seed lands marks its entity again and
+// the seed defers to it. The END marks stay, a turn's and a run's: an end is
+// final, and the turn list read again may not hold it yet ([LiveState.seedTurns]).
+// What each live entity shows after a gap: the package doc's FEED GAP.
 func (s *LiveState) FeedGap() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.endedTurns.reset()
 	s.finishedCalls.reset()
 	for _, agent := range s.agents {
 		agent.lastTurnLive, agent.pauseLive = false, false

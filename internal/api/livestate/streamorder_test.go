@@ -1,6 +1,7 @@
 package livestate_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -69,54 +70,87 @@ func TestAResumedTurnFromAHolderBehindIsDrawnRunning(t *testing.T) {
 	})
 }
 
-// A FEED GAP LETS THE RE-SEED DECIDE WHAT THE GAP HID. Before the gap the
-// stream paused the seat, parked one turn, ended another and set the last
-// turn; during it the pause was lifted, the parked turn ended, the ended turn
-// was resumed and parked again. The re-seed reads all of that, and every live
-// mark left from before the gap would pin the stale state over it. A live
-// event arriving after the gap and before the re-seed lands wins over the
-// re-seed, as at boot: Dev's resume.
+// A FEED GAP HANDS EACH LIVE ENTITY BACK TO ITS SOURCE (the package doc's FEED
+// GAP), set up live and then read again: a pause from the record, held turns
+// and the last turn from a turn list that lags the stream for one seat. Dev's
+// resume lands after the gap and before the re-seed, so it wins as at boot.
 //
-// Mutation: have FeedGap drop no mark, and the seat keeps its pause, its
-// parked turn, its last turn and the ended turn off the seat.
-func TestAFeedGapLetsTheReseedDecideWhatTheGapHid(t *testing.T) {
+// Mutations: ignore the gap, and the lifted pause, the turn ended in the gap
+// and the newer last turn stay as the stream drew them; drop the turns' end
+// marks at a gap, and the lagging list draws ops-2 parked again; read past a
+// turn whose end the stream showed, and Ops's last turn goes back to ops-1.
+func TestAFeedGapHandsEachLiveEntityBackToItsSource(t *testing.T) {
 	t.Parallel()
 	s := livestate.New()
-	s.Apply(env("seat_paused", map[string]any{"agent_id": "Lead", "paused_by": "jane"},
-		at("2026-06-14T12:00:00Z"), id("p1")))
-	s.Apply(env("agent_turn_started", turnPayload("tn-park", nil), at("2026-06-14T12:00:01Z"), id("a1")))
-	s.Apply(env("agent_turn_completed", turnPayload("tn-park", map[string]any{"suspended": true}),
-		at("2026-06-14T12:00:02Z"), id("a2")))
-	s.Apply(env("agent_turn_started", turnPayload("tn-end", nil), at("2026-06-14T12:00:03Z"), id("b1")))
-	s.Apply(env("agent_turn_completed", turnPayload("tn-end", nil), at("2026-06-14T12:00:04Z"), id("b2")))
-	s.Apply(env("seat_paused", map[string]any{"agent_id": "Dev", "paused_by": "jane"},
-		at("2026-06-14T12:00:05Z"), id("p2")))
+	step := 0
+	apply := func(etype string, payload map[string]any) {
+		step++
+		s.Apply(env(etype, payload, at(fmt.Sprintf("2026-06-14T12:00:%02dZ", step)), id(fmt.Sprint("e", step))))
+	}
+	turn := func(seat, turnID string, over map[string]any) map[string]any {
+		return with(map[string]any{"agent_id": seat, "turn_id": turnID}, over)
+	}
+	apply("seat_paused", map[string]any{"agent_id": "Lead", "paused_by": "jane"})
+	apply("seat_paused", map[string]any{"agent_id": "Dev", "paused_by": "jane"})
+	apply("agent_turn_started", turn("Lead", "tn-end", nil))
+	apply("agent_turn_completed", turn("Lead", "tn-end", nil))
+	apply("agent_turn_started", turn("Lead", "tn-park", nil))
+	apply("agent_turn_completed", turn("Lead", "tn-park", map[string]any{"suspended": true}))
+	apply("agent_turn_started", turn("Lead", "tn-res", nil))
+	apply("agent_turn_completed", turn("Lead", "tn-res", map[string]any{"suspended": true}))
+	apply("agent_turn_started", turn("Lead", "tn-res", map[string]any{"resumed": true}))
+	apply("agent_turn_started", turn("Ops", "ops-2", nil))
+	apply("agent_turn_completed", turn("Ops", "ops-2", map[string]any{"suspended": true}))
+	apply("agent_turn_started", turn("Ops", "ops-2", map[string]any{"resumed": true}))
+	apply("agent_turn_completed", turn("Ops", "ops-2", nil))
 
 	s.FeedGap()
-	s.Apply(env("seat_resumed", map[string]any{"agent_id": "Dev"}, at("2026-06-14T12:10:00Z"), id("r2")))
+	apply("seat_resumed", map[string]any{"agent_id": "Dev"})
 
-	// The record was read before Dev's resume reached it.
+	// Read before Dev's resume reached the record. Lead's list caught up
+	// with the gap: tn-park ended in it, tn-new ran and ended whole in it.
+	// Ops's list lags the stream: ops-2's end is not in it yet, and ops-1
+	// ended before this process started.
 	s.SeedPauses([]livestate.SeedPause{{AgentID: "Dev", Paused: livestate.Paused{By: "jane"}}})
 	base := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
+	started := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
 	s.Seed(livestate.History{Turns: []store.Turn{
-		{TurnID: "tn-park", AgentID: "Lead", StartedAt: base.Add(time.Second),
-			EndedAt: base.Add(5 * time.Minute), Complete: true},
-		{TurnID: "tn-end", AgentID: "Lead", StartedAt: base.Add(3 * time.Second),
-			EndedAt: base.Add(6 * time.Minute), Parked: true},
+		{TurnID: "tn-end", AgentID: "Lead", StartedAt: started(3), EndedAt: started(4), Complete: true},
+		{TurnID: "tn-park", AgentID: "Lead", StartedAt: started(5), EndedAt: started(40), Complete: true},
+		{TurnID: "tn-res", AgentID: "Lead", StartedAt: started(7), EndedAt: started(9), Parked: true},
+		{TurnID: "tn-new", AgentID: "Lead", StartedAt: started(30), EndedAt: started(35), Complete: true},
+		{TurnID: "ops-1", AgentID: "Ops", StartedAt: base.Add(-time.Hour), EndedAt: base.Add(-time.Hour), Complete: true},
+		{TurnID: "ops-2", AgentID: "Ops", StartedAt: started(14), EndedAt: started(15), Parked: true},
 	}})
 
-	o := overlayOf(t, s, "Lead")
-	if o.Paused != nil {
-		t.Errorf("paused = %+v, want the pause the gap hid the lifting of gone", o.Paused)
+	lead := overlayOf(t, s, "Lead")
+	if lead.Paused != nil {
+		t.Errorf("Lead paused = %+v, want the pause the record no longer holds lifted", lead.Paused)
 	}
-	if turn := soleTurn(t, o.Turns); turn == nil || turn.TurnID != "tn-end" || turn.Stage != livestate.StageParked {
-		t.Errorf("turns = %+v, want tn-end parked again and tn-park ended", o.Turns)
+	if got := turnIDs(lead); len(got) != 1 || got[0] != "tn-res" || lead.Turns[0].Stage != livestate.StageParked {
+		t.Errorf("Lead turns = %+v, want tn-res alone, drawn parked as the list reads it", lead.Turns)
 	}
-	if o.LastTurn == nil || o.LastTurn.TurnID != "tn-park" {
-		t.Errorf("last turn = %+v, want tn-park, which ended during the gap", o.LastTurn)
+	if lead.LastTurn == nil || lead.LastTurn.TurnID != "tn-new" {
+		t.Errorf("Lead last turn = %+v, want tn-new, which ended in the gap", lead.LastTurn)
+	}
+	ops := overlayOf(t, s, "Ops")
+	if len(ops.Turns) != 0 {
+		t.Errorf("Ops turns = %+v, want none: ops-2 ended, whatever the lagging list says", ops.Turns)
+	}
+	if ops.LastTurn == nil || ops.LastTurn.TurnID != "ops-2" {
+		t.Errorf("Ops last turn = %+v, want ops-2: the lagging list holds no newer end", ops.LastTurn)
 	}
 	if p := overlayOf(t, s, "Dev").Paused; p != nil {
 		t.Errorf("Dev paused = %+v: the re-seed overwrote a resume that arrived after the gap", p)
+	}
+
+	// The resumed turn's next event marks it again: working, in its phase.
+	apply("agent_turn_progress", turn("Lead", "tn-res", map[string]any{"phase": "review", "round_num": 0}))
+	lead = overlayOf(t, s, "Lead")
+	if got := soleTurn(t, lead.Turns); got == nil || got.Stage != livestate.StagePhase ||
+		lead.Activity != livestate.ActivityWorking {
+		t.Errorf("after its next event: turn %+v, activity %q; want it working in its phase",
+			got, lead.Activity)
 	}
 }
 

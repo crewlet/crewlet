@@ -86,10 +86,12 @@ func (s *LiveState) SeededFrom() (eventfan.Coverage, bool) {
 // one seat's newest turn would be filed as its namesake's last turn as well.
 //
 // A SEED FILLS ONLY WHAT NO LIVE EVENT SET since the last feed gap (the package
-// doc's ORDERING): a last turn lands on a seat whose last turn the stream has
-// not set, a parked turn where the stream has not moved that turn and never for
-// one it saw end, and a turn the store says ended leaves a seat the stream has
-// not moved it on since, which is a gap having hidden its end.
+// doc's ORDERING): a parked turn where the stream has not moved that turn and
+// never for one it saw end, and a turn the store says ended leaves a seat the
+// stream has not moved it on since. A last turn lands where the stream set none
+// since the gap, and only from a turn whose end the stream never delivered,
+// read before any turn it did: the list may lag the stream, and an older end
+// must not replace the one the stream showed.
 func (s *LiveState) seedTurns(turns []store.Turn) []string {
 	bySeat := map[string][]store.Turn{}
 	for _, t := range turns {
@@ -106,6 +108,9 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 		agent := s.ensureAgent(id)
 		before := agent.overlay()
 		for _, t := range list {
+			if s.endedTurns.has(t.TurnID) || agent.lastTurn != nil && t.TurnID == agent.lastTurn.TurnID {
+				break
+			}
 			if !t.Complete {
 				continue
 			}
