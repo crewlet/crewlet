@@ -29,7 +29,7 @@ func chargedIn(tb testing.TB, day string, payload []byte) []byte {
 	if err := json.Unmarshal(payload, &body); err != nil {
 		tb.Fatalf("decode a spend record: %v", err)
 	}
-	if _, named := body["spend_days"]; named {
+	if days, named := body["spend_days"]; named && days != nil {
 		return payload
 	}
 	entry := map[string]any{"day": day}
@@ -709,7 +709,7 @@ func TestAUsageDayKeepsItsFirstCut(t *testing.T) {
 	t.Parallel()
 	db := open(t)
 	day := time.Now().UTC().Truncate(24 * time.Hour)
-	first := store.UsageWindow{Start: day, End: day.Add(24 * time.Hour)}
+	first := store.UsageWindow{Start: day, End: day.Add(24 * time.Hour), Label: "today"}
 	got, err := db.PinUsageDay(t.Context(), "today", first)
 	if err != nil || got != first {
 		t.Fatalf("the first cut recorded (%+v, %v), want %+v", got, err, first)
