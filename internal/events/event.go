@@ -140,9 +140,8 @@ var envelopeKeys = map[string]struct{}{
 }
 
 // New builds an event of the given type carrying data, stamping a fresh id
-// and the caller-supplied trace context. Its Timestamp is left ZERO, for the
-// queue to mint at publish ([Event.Timestamp]): a producer that needs the
-// instant before then, or must publish one value more than once, sets it.
+// and the caller-supplied trace context; its Timestamp is left ZERO for the
+// queue to mint ([Event.Timestamp]).
 //
 // The payload is written as a value and stored as a pointer to a copy of it,
 // which is what makes Data's Go type the same here as it is after a decode
