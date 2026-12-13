@@ -347,14 +347,21 @@ and counted (`crewlet.event_instants.unmeasured`). So events two measured
 nodes publish order on the fleet's time within 2·`WindowClockErr`, where raw
 clocks put them as far apart as the nodes' skew.
 
-**A node's measured mint never steps back.** A measured instant is held at
+**A node's measured instants are monotonic.** A measured instant is held at
 the latest measured one the node minted before it, so a later measure with a
 smaller `within` or a larger offset cannot reorder a seat's events. A held
 stamp leads the fleet's time by at most 2·`WindowClockErr`: a measured stamp
 is the fleet's time plus the measure's error plus its `within`, the error at
-most `within` and `within` at most the cap. A client with no mint stamps the
-wall clock (`fleettime.New(nil, nil)`), which steps back only when the wall
-clock does, as every stamp did before the mint.
+most `within` and `within` at most the cap (`WithinAtMost(WindowClockErr)` in
+`newEventMint`). **An unmeasured instant carries no fleet guarantee**, of
+order or of monotonicity across the boot transition: it is the node's own
+clock, off by its skew (at most `objstore.AssumedClockSkew`), about 10 seconds
+after a boot while its beats land and at most 40 seconds on failed beats
+([deployment](../docs/guides/deployment.md#every-machines-clock)). It neither
+raises the floor nor is held at it, since a floor an hour-fast clock raised
+would pin every measured instant after it for that hour. A client with no
+mint stamps the wall clock (`fleettime.New(nil, nil)`), which steps back only
+when the wall clock does, as every stamp did before the mint.
 
 **A producer that publishes one value more than once seals its instant from
 the same mint as it builds it**: a held park notice, a coalesced record, the

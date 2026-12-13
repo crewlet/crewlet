@@ -23,7 +23,9 @@ func newEventMint(c *fleetClock, rec *metrics.Recorder, now func() time.Time) fu
 	// minted before it, since a later measure (a shrunk within, a larger
 	// offset) can put the edge earlier, and the queue orders a seat's events
 	// by instant. Bounded: a measured stamp leads the fleet's time by at most
-	// twice the within it was read with, 2*WindowClockErr under the cap
+	// twice the within it was read with, 2*WindowClockErr under the cap above.
+	// An unmeasured instant neither raises nor reads the floor: raised by a
+	// clock an hour fast, it would pin every measured instant for that hour
 	// (ADR-0203, "An event's instant").
 	var last atomic.Pointer[fleettime.Started]
 	return func() fleettime.Started {
