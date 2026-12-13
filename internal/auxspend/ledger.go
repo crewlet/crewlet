@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coalesce"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -109,11 +110,13 @@ type Ledger struct {
 
 // NewLedger is an empty ledger publishing through pub. A nil publisher is a
 // ledger that publishes nothing and keeps nothing — a node with no queue,
-// which records no event of any kind.
-func NewLedger(pub coalesce.Publisher) *Ledger {
+// which records no event of any kind. mint is the instant of a record whose
+// calls name no end ([coalesce.Records.Mint]).
+func NewLedger(pub coalesce.Publisher, mint func() fleettime.Started) *Ledger {
 	return &Ledger{l: coalesce.New(pub, coalesce.Records[key, bucket]{
 		Type: types.AuxiliarySpend{}.EventType(),
 		Seal: seal,
+		Mint: mint,
 		Held: func(held []*bucket) []any {
 			var spent Spent
 			for _, b := range held {
@@ -219,9 +222,11 @@ func seal(k key, b *bucket) *events.Event {
 		rec.Agent, rec.AgentHandle, rec.RoleName = b.seat.AgentID, b.seat.Handle, b.seat.Role
 	}
 	// THE ID AND THE INSTANT ARE FIXED HERE, once — the id minted by
-	// events.New, the instant set below — and the sealed event is what every
-	// attempt publishes: a retry is then the same event, which the store's
-	// (time, id) key and the live window's id index both collapse.
+	// events.New, the instant set below or, where no call names an end, by
+	// the ledger's mint at the seal ([coalesce.Records.Mint]) — and the
+	// sealed event is what every attempt publishes: a retry is then the same
+	// event, which the store's (time, id) key and the live window's id index
+	// both collapse.
 	ev := events.New(rec, b.trace)
 	// THE LAST CALL'S INSTANT, not the flush's: a reader of the stream
 	// orders the record by it. The day its spend counts in is its own

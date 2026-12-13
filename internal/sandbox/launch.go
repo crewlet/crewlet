@@ -1394,7 +1394,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	ev := events.New(started, events.TraceContext{
 		TraceID: req.Turn.TraceID, ParentSpanID: req.Turn.SpanID,
 	})
-	ev.Source = req.Turn.Role
+	// SEALED for both copies below, one row in the store ([instant]).
+	ev.Source, ev.Timestamp = req.Turn.Role, instant(c.mint)
 
 	// TWO PUBLISHES, as for a completion. The events copy is the
 	// announcement the dashboard's running-sandboxes panel reads; the

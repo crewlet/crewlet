@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
@@ -35,6 +37,32 @@ type gatedNode struct {
 	n     *node.Node
 	q     queue.EventQueue
 	seats []string
+	order *publishOrder
+}
+
+// publishOrder hands the twin a gatedNode's sends in the order they were made,
+// each still published off the test goroutine ([gatedNode.send]). The queue
+// orders a node's events by when it took them, and concurrent publishes have
+// no order: a thread sent as m2, m3, m4 reached the seat as m2, m4, m3. So a
+// send waits for the one before it to be TAKEN, which the twin's publish
+// listeners report once the event is in the mailbox and before any handler
+// runs, and never for its handler: one publisher goroutine would sit behind
+// the first send's blocked handler and serialize what these cases stage.
+type publishOrder struct {
+	mu    sync.Mutex
+	last  chan struct{}
+	taken map[uuid.UUID]chan struct{}
+}
+
+// took marks ev taken, releasing the send made after it. Each send is marked
+// once: by the listener, or by its publish failing before the twin took it.
+func (o *publishOrder) took(ev *events.Event) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if done, ok := o.taken[ev.ID]; ok {
+		delete(o.taken, ev.ID)
+		close(done)
+	}
 }
 
 func gatedFleet(t *testing.T, ceiling int, turn node.TurnFunc, seats ...string) *gatedNode {
@@ -105,7 +133,9 @@ func gatedFleetWith(t *testing.T, ceiling int, wrap func(queue.EventQueue) queue
 	}
 	t.Cleanup(func() { n.Stop(context.WithoutCancel(t.Context())) })
 
-	g := &gatedNode{t: t, n: n, q: publisher, seats: seats}
+	order := &publishOrder{taken: map[uuid.UUID]chan struct{}{}}
+	publisher.AddPublishListener(func(_ context.Context, _ string, ev *events.Event) { order.took(ev) })
+	g := &gatedNode{t: t, n: n, q: publisher, seats: seats, order: order}
 	eventually(t, "the node to hold every seat", func() bool {
 		return len(n.Host().Held()) == len(seats)
 	})
@@ -141,10 +171,27 @@ func (g *gatedNode) send(handle, work string) {
 	// whichever field the node's partition function reads, which is the
 	// blind spot the comment on TestMessagesPilingUpOnOneThread… records.
 	ev.Payload = map[string]any{notify.PartitionField: "c/" + handle}
+	g.publish(handle, ev)
+}
+
+// publish sends ev to handle's inbox off the test goroutine, after every
+// earlier send of g was taken ([publishOrder]).
+func (g *gatedNode) publish(handle string, ev *events.Event) {
+	o := g.order
+	done := make(chan struct{})
+	o.mu.Lock()
+	prev := o.last
+	o.last = done
+	o.taken[ev.ID] = done
+	o.mu.Unlock()
 	ctx := context.WithoutCancel(g.t.Context())
 	go func() {
+		if prev != nil {
+			<-prev
+		}
 		if err := g.q.Publish(ctx, inbox(handle), ev); err != nil {
 			g.t.Errorf("Publish(%s): %v", handle, err)
+			o.took(ev)
 		}
 	}()
 }
@@ -326,12 +373,7 @@ func (g *gatedNode) sendTo(handle, partition, work string) *events.Event {
 			notify.ConversationField: "chat:D1",
 		}
 	}
-	ctx := context.WithoutCancel(g.t.Context())
-	go func() {
-		if err := g.q.Publish(ctx, inbox(handle), ev); err != nil {
-			g.t.Errorf("Publish(%s): %v", handle, err)
-		}
-	}()
+	g.publish(handle, ev)
 	return ev
 }
 

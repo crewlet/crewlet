@@ -79,7 +79,7 @@ func fetch(at time.Duration, bytes int64) readaudit.Read {
 func TestAReadersReadsOfAFlushAreOneRecord(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	first := fetch(0, 100)
 	first.Trace = events.TraceContext{TraceID: "first"}
 	newest := fetch(5*time.Second, 200)
@@ -112,7 +112,7 @@ func TestAReadersReadsOfAFlushAreOneRecord(t *testing.T) {
 func TestEveryReaderWayKindAndDayIsARecordOfItsOwn(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	base := fetch(0, 10)
 	l.Add(base)
 	l.Add(base)
@@ -157,7 +157,7 @@ func TestEveryReaderWayKindAndDayIsARecordOfItsOwn(t *testing.T) {
 func TestADownloadIsARecordOfItsOwnBesideAFetch(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	raw, archive := fetch(0, 10), fetch(time.Second, 20)
 	raw.Fetched.Kind, archive.Fetched.Kind = types.FetchedRaw, types.FetchedArchive
 	l.Add(raw)
@@ -179,7 +179,7 @@ func TestADownloadIsARecordOfItsOwnBesideAFetch(t *testing.T) {
 func TestASeatsReadsAreSourcedToTheSeat(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	seat := fetch(0, 10)
 	seat.Fetched.PrincipalKind, seat.Fetched.Principal, seat.Fetched.Seat = types.CodeReaderAgent, "dev", "dev"
 	seat.Fetched.Via, seat.Fetched.Kind = types.FetchedViaTool, "blob"
@@ -198,7 +198,7 @@ func TestASeatsReadsAreSourcedToTheSeat(t *testing.T) {
 func TestAReadCountsWhatItSays(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	none := fetch(0, 10)
 	none.Fetched.Reads = 0
 	three := fetch(time.Second, 10)
@@ -217,7 +217,7 @@ func TestAReadCountsWhatItSays(t *testing.T) {
 func TestARefusedRecordIsPublishedByTheNextFlush(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{refuse: true}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	l.Add(fetch(0, 100))
 	l.Add(fetch(time.Second, 100))
 	l.Flush(t.Context())
@@ -238,7 +238,7 @@ func TestARefusedRecordIsPublishedByTheNextFlush(t *testing.T) {
 func TestAStopPublishesTheLastReads(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := readaudit.New(pub)
+	l := readaudit.New(pub, nil)
 	l.Run(t.Context())
 	l.Add(fetch(0, 100))
 	l.Stop(t.Context())
@@ -257,7 +257,7 @@ func TestANilLedgerIsInert(t *testing.T) {
 	l.Flush(t.Context())
 	l.Run(t.Context())
 	l.Stop(t.Context())
-	none := readaudit.New(nil)
+	none := readaudit.New(nil, nil)
 	none.Add(fetch(0, 1))
 	none.Flush(t.Context())
 	none.Stop(t.Context())

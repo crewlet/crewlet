@@ -67,6 +67,16 @@ func (c Clock) LapseIn(d time.Duration) Lapse { return Lapse{lapse: c.earliest()
 // latest: another node never ages it early.
 func (c Clock) Started() Started { return Started{started: c.latest()} }
 
+// StartedMeasured is [Clock.Started] from ONE reading, and whether a measure
+// within the cap bounded it: false is this node's own clock, before its first
+// measure, with none at all, or past the cap. The report only, for a caller
+// that counts the instants it mints unmeasured; one reading, so the stamp and
+// the report never disagree at the cap's edge.
+func (c Clock) StartedMeasured() (Started, bool) {
+	t, within, measured := c.read()
+	return Started{started: t.Add(within)}, measured
+}
+
 // Proved is now as the start of an age counted for its grantor, at the
 // earliest: another node never counts it fresh late.
 func (c Clock) Proved() Proved { return Proved{proved: c.earliest()} }
@@ -160,23 +170,23 @@ func (c Clock) Happened(ctx context.Context) (Happened, error) {
 
 // latest is the latest the fleet's time can be now.
 func (c Clock) latest() time.Time {
-	t, within := c.read()
+	t, within, _ := c.read()
 	return t.Add(within)
 }
 
 // earliest is the earliest the fleet's time can be now.
 func (c Clock) earliest() time.Time {
-	t, within := c.read()
+	t, within, _ := c.read()
 	return t.Add(-within)
 }
 
-// read is the fleet's time and its error, or this node's clock and none
-// while there is no measure to correct it by.
-func (c Clock) read() (time.Time, time.Duration) {
+// read is the fleet's time, its error and true, or this node's clock, none
+// and false while there is no measure to correct it by.
+func (c Clock) read() (time.Time, time.Duration, bool) {
 	c.mustBeMade()
 	now := c.now().UTC()
 	if c.offset == nil {
-		return now, 0
+		return now, 0, false
 	}
 	d, within, ok := c.offset()
 	most := objstore.AssumedClockSkew
@@ -184,9 +194,9 @@ func (c Clock) read() (time.Time, time.Duration) {
 		most = min(most, c.most)
 	}
 	if !ok || within < 0 || within > most {
-		return now, 0
+		return now, 0, false
 	}
-	return now.Add(-d), within
+	return now.Add(-d), within, true
 }
 
 // mustBeMade panics on a Clock [New] did not make (package doc, "Zero values

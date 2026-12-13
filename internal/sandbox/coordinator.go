@@ -771,6 +771,12 @@ type CoordinatorOptions struct {
 	// refused resume's hold ([Refusal.Until]) are judged on, read at each
 	// judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
+
+	// Mint is the instant of an event the coordinator publishes more than
+	// once, or hands a resume as its trigger, sealed as it is built: a
+	// launch's announcement and a kept completion's ([announcementOf]). The
+	// engine's event mint; nil is the wall clock.
+	Mint func() fleettime.Started
 }
 
 // Coordinator is the engine's hands on its executors' detached runs.
@@ -877,8 +883,9 @@ type Coordinator struct {
 	endWait time.Duration
 	endPoll time.Duration
 	now     func() time.Time
-	// fleet is [CoordinatorOptions.Fleet].
+	// fleet is [CoordinatorOptions.Fleet], mint [CoordinatorOptions.Mint].
 	fleet func() fleettime.Clock
+	mint  func() fleettime.Started
 
 	// collections is [CoordinatorOptions.Collections] as a semaphore, nil for
 	// none, and collectionsWaiting how many reads wait for one
@@ -1217,6 +1224,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		captureTick:  captureWaitTick,
 		now:          opts.Now,
 		fleet:        opts.Fleet,
+		mint:         opts.Mint,
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
@@ -5416,7 +5424,7 @@ func (c *Coordinator) rearmOwed(ctx context.Context, runs []PendingRun) {
 			if c.carriedLocked(run.TurnID) {
 				continue
 			}
-			ev, trigger := announcementOf(run)
+			ev, trigger := announcementOf(run, instant(c.mint))
 			kept := refusedCompletion{cond: run.Launch.RefusalOwed, ev: ev, trigger: trigger}
 			c.keepLocked(kept)
 			c.refireLocked(kept)

@@ -708,7 +708,7 @@ func TestDescribeTriggerCompactDescriptor(t *testing.T) {
 	// AN EVENT WITH NO ROLE OF ITS OWN, so the actor falls back to the
 	// envelope's source — which is the link this case is about.
 	event := events.New(OrgStarted{OrgName: "Acme"}, events.TraceContext{})
-	event.Source = "PM"
+	event.Source, event.Timestamp = "PM", sampleTime
 
 	trigger := DescribeTrigger(event)
 	if trigger.ID != event.ID.String() {

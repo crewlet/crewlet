@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -1054,6 +1055,11 @@ type Engine struct {
 	// whatever its roles, written by the beat the node runs (fleetclock.go).
 	fleetTime *fleetClock
 
+	// mint is the one mint of every event instant this node makes, on
+	// fleetTime ([newEventMint]): the queue's, and each producer's that seals
+	// one to publish again.
+	mint func() fleettime.Started
+
 	// accessReviews is this node's debounce of its seats' access reviews
 	// (accessreview.go). Atomic: armed by Start while an apply may already
 	// kick it, stopped by the drain.
@@ -1659,6 +1665,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// before the engine is built: its offset is the clock's the beat measures.
 	fleetTime := newFleetClock()
 	onFleetTime := fleetTime.clock(time.Now)
+	mint := newEventMint(fleetTime, opts.Metrics, time.Now)
 	bridge := opts.Bridge
 	if bridge == nil {
 		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
@@ -1742,7 +1749,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	} else {
 		// Assigned, not `opened, err :=`, which would shadow the err above, the
 		// one shape govet cannot tell from the bug its check is on for.
-		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Company, opts.Metrics)
+		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Company, opts.Metrics, queue.WithMint(mint))
 		if err != nil {
 			return nil, err
 		}
@@ -1768,6 +1775,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 
 	e := &Engine{
 		fleetTime: fleetTime,
+		mint:      mint,
 		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
@@ -1779,15 +1787,16 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// fleet view reads a peer's presence row back through.
 		profile:  opts.Bootstrap.Profile(nodeID),
 		backends: backends, ownsBackends: ownsBackends, cipher: cipher,
-		envelopes: envelopes, brokerWire: wire,
+		// A held park notice seals its instant on the mint ([parkNotices.seal]).
+		envelopes: envelopes, brokerWire: wire, parkNotices: parkNotices{mint: mint},
 		onboarded: runner.NewLatch(), skills: skills.NewRegistry(),
 		// On the node's own queue, which without `data` is the publish its
 		// custody hands to a data node, so a stateless node's auxiliary spend
 		// reaches the history like its phases do.
-		auxSpend: auxspend.NewLedger(backends.Queue),
+		auxSpend: auxspend.NewLedger(backends.Queue, mint),
 		// Unit-repository reads, on the same queue: every Gitlet node holds data,
 		// so its own event store writes them.
-		codeReads:           readaudit.New(backends.Queue),
+		codeReads:           readaudit.New(backends.Queue, mint),
 		steers:              steers,
 		connectMarks:        newConnectMarks(),
 		screenLimits:        screen.NewLimits(nil),

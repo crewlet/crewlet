@@ -1571,7 +1571,6 @@ func (s *Service) nudge(ctx context.Context, revisionID, summary, source string,
 		RevisionID: revisionID, RevisionSummary: summary, RevisionSource: source,
 		CreatedBy: by.Name, CreatedByKind: string(by.Kind), OperatorID: by.OperatorID,
 	}, tracing.TraceOf(ctx))
-	ev.Timestamp = s.now()
 	ev.Source = by.Name
 	if err := s.queue.Publish(ctx, topics.ConfigRevisionActivated, ev); err != nil {
 		log.WarnContext(ctx, "activation_nudge_not_published", "revision", revisionID,

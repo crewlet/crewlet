@@ -409,7 +409,10 @@ alarm classes read the week of the alarms' history on the fleet's time too. A to
 [calendar windows](../concepts/coordination.md#token-budgets-are-windows) are cut at the latest edge and a
 hold on one waits for its end at the earliest, so every node has rolled to the next window before a
 parked seat runs again, each at most 20 seconds off; a resume held on one, or on a model's limit, is
-[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). The reasoning is
+[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). An
+[event's](../concepts/event-system.md#an-events-instant) `timestamp` is stamped at the latest edge as it is
+published, held to the same 10 seconds and never waiting for a measure, so events two nodes publish order on
+the fleet's time within 20 seconds. The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first
@@ -424,6 +427,13 @@ grant, a held act's lapse and an Ask Crewlet proposal likewise, so each ends at 
 where an hour a side could end a short window at once). Then a deadline is
 honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.
+An event's instant is the node's own clock then too, past the same 10 seconds,
+and each one is counted on `crewlet.event_instants.unmeasured`
+([metrics](../reference/metrics.md)). After a boot a node stamps its own
+clock until its second clock beat reads back, one beat (10 seconds) after its
+first, while its beats land and a data node's row lands between them; each
+failed beat adds a beat, up to 40 seconds after its first row, past which it
+needs two landed beats again.
 
 ### The room the stream's volume needs
 

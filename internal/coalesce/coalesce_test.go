@@ -10,6 +10,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coalesce"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -72,6 +74,9 @@ type recorder struct {
 	entered chan struct{}
 	// hold, where set, is what every publish waits on before it answers.
 	hold chan struct{}
+	// stamp is what the broker's client stamps on every attempt, as a
+	// queue's Publish does first.
+	stamp queue.Options
 }
 
 func (r *recorder) Publish(_ context.Context, subject string, ev *events.Event) error {
@@ -83,6 +88,7 @@ func (r *recorder) Publish(_ context.Context, subject string, ev *events.Event) 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	ev = r.stamp.Stamp(ev)
 	if subject != "crewlet.events."+ev.Type {
 		return errors.New("published on " + subject)
 	}
@@ -305,6 +311,53 @@ func TestARefusedRecordIsPublishedAgainAsTheSameEvent(t *testing.T) {
 	}
 	if attempts != 3 {
 		t.Errorf("c was asked for %d times, want its two refusals and its publish", attempts)
+	}
+}
+
+// A RECORD ITS OWNER SEALS WITH NO INSTANT TAKES THE MINT'S AT THE SEAL, and
+// keeps it through every attempt: the queue mints a missing instant on each
+// publish, so a record left without one would be a new row per retry in the
+// store, which keys on the instant and the id.
+//
+// Mutation: drop the seal's mint, and each attempt carries the queue's.
+func TestARecordSealedWithNoInstantCarriesOneInstantThroughEveryAttempt(t *testing.T) {
+	t.Parallel()
+	from := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	mint := ticking(from)
+	pub := &recorder{refuse: true, stamp: queue.Options{Mint: mint}}
+	records := tallies(&lines{})
+	records.Mint = mint
+	l := coalesce.New(pub, records)
+	add(l, "a", 1)
+	l.Flush(t.Context())
+	l.Flush(t.Context())
+	pub.setRefuse(false)
+	l.Flush(t.Context())
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	if len(pub.tried) != 3 || len(pub.got) != 1 {
+		t.Fatalf("asked %d times and published %d, want two refusals and one publish",
+			len(pub.tried), len(pub.got))
+	}
+	for i, ev := range pub.tried {
+		if want := from.Add(time.Second); !ev.Timestamp.Equal(want) {
+			t.Errorf("attempt %d carried %v, want the instant minted at the seal, %v",
+				i+1, ev.Timestamp, want)
+		}
+	}
+}
+
+// ticking is a mint a second later at every call, so two attempts that each
+// minted their own instant never carry the same one.
+func ticking(from time.Time) func() fleettime.Started {
+	var mu sync.Mutex
+	at := from
+	return func() fleettime.Started {
+		mu.Lock()
+		defer mu.Unlock()
+		at = at.Add(time.Second)
+		now := at
+		return fleettime.New(func() time.Time { return now }, nil).Started()
 	}
 }
 

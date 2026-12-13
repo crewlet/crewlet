@@ -506,3 +506,66 @@ func TestADisconnectWithNoPublicBaseWithdrawsNothing(t *testing.T) {
 		t.Error("a webhook was deleted by a node that could not name its own address")
 	}
 }
+
+// A DEFINITION WHOSE TEMPLATE IS NOT THE ENGINE'S IS REWRITTEN on the next
+// pass, so an existing integration takes the template this build writes with
+// no step of its own, and an operator's edit to it does not stand.
+func TestAChangedTemplateIsRewrittenOnTheNextPass(t *testing.T) {
+	t.Parallel()
+	reg := newRegion(t)
+	orgOK(reg)
+	noSeats(reg)
+	held := &stored{}
+	serveWebhook(reg, held)
+
+	if _, err := datadog.Reconcile(
+		context.Background(), hookOptions(t, reg, base)); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	held.hook.Payload = `{"id": "$ID", "tags": "$TAGS"}`
+	if _, err := datadog.Reconcile(
+		context.Background(), hookOptions(t, reg, base)); err != nil {
+		t.Fatalf("second pass: %v", err)
+	}
+	if held.updates != 1 {
+		t.Fatalf("the definition was updated %d times, want 1", held.updates)
+	}
+	if held.hook.Payload != datadog.WebhookPayload {
+		t.Errorf("payload = %q, want the engine's template", held.hook.Payload)
+	}
+}
+
+// A CHECK NAMES WHAT DRIFTED: a definition at the right address with another
+// template is reported as its template, never as an address that is right.
+//
+// Mutation: report every drift as a moved address and it goes red.
+func TestACheckNamesTheFieldThatDrifted(t *testing.T) {
+	t.Parallel()
+	reg := newRegion(t)
+	orgOK(reg)
+	noSeats(reg)
+	held := &stored{}
+	serveWebhook(reg, held)
+
+	if _, err := datadog.Reconcile(
+		context.Background(), hookOptions(t, reg, base)); err != nil {
+		t.Fatalf("first pass: %v", err)
+	}
+	held.hook.Payload = `{"id": "$ID", "tags": "$TAGS"}`
+	opts := hookOptions(t, reg, base)
+	opts.ReadOnly = true
+	res, err := datadog.Reconcile(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if held.updates != 0 {
+		t.Error("a read-only pass rewrote the definition")
+	}
+	if res.Webhook == nil || res.Webhook.Blocked == nil {
+		t.Fatalf("result = %+v, want the drift reported", res.Webhook)
+	}
+	detail := res.Webhook.Blocked.Detail
+	if !strings.Contains(detail, "payload template") || strings.Contains(detail, "points at") {
+		t.Errorf("detail = %q, want it to name the payload template, not the address", detail)
+	}
+}

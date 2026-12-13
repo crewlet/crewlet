@@ -215,7 +215,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			Origin: types.TriggerOrigin{Kind: types.OriginWorkItem, ID: record.Notify.Snapshot.Key,
 				Reason: string(c.Reason)}},
 			To: notify.Recipient{Handle: c.Handle}, Held: true,
-			WakeID: changefeed.WakeID(wakeKey(record), c.Handle), WakeAt: record.CreatedAt})
+			WakeID: changefeed.WakeID(wakeKey(record), c.Handle)})
 	}
 	for _, c := range routed {
 		inbound := base
@@ -235,10 +235,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			// open (an unreachable coordination store must not stop
 			// notifications), and this catches what slips through, in the inbox
 			// and the completion ledger.
+			// No WakeAt: the wake takes its delivery's, the log's broker
+			// instant ([notify.Routed.WakeAt]).
 			WakeID: changefeed.WakeID(wakeKey(record), c.Handle),
-			// AND STAMPED WITH THE RECORD'S OWN INSTANT, which every copy
-			// of this wake carries — see [notify.Routed.WakeAt].
-			WakeAt: record.CreatedAt,
 		})
 	}
 	return out, nil

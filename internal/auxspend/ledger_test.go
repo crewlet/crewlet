@@ -87,7 +87,7 @@ func recordDay(t *testing.T, r types.AuxiliarySpend) types.SpendDay {
 func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	l.Add(call(types.AuxWakeTriage, "t-1", 0, 1000, 100))
 	failed := call(types.AuxWakeTriage, "t-1", 10*time.Second, 500, 0)
 	failed.Failed = true
@@ -140,7 +140,7 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 func TestALedgersBucketNeverStraddlesTwoDays(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	late := call(types.AuxPersistDecider, "t-1", 0, 100, 10)
 	late.Days[0].Day = "2026-09-23"
 	early := call(types.AuxPersistDecider, "t-1", time.Minute, 200, 20)
@@ -164,7 +164,7 @@ func TestALedgersBucketNeverStraddlesTwoDays(t *testing.T) {
 func TestACallChargedAcrossMidnightIsFiledInEachDay(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	c := call(types.AuxAssistantTurn, "t-1", 0, 300, 30)
 	c.Failed = true
 	c.Days = []auxspend.DaySpent{
@@ -216,7 +216,7 @@ func TestACallsDaysSumToTheCall(t *testing.T) {
 func TestATurnsEndFlushesThatTurnsBucketsAlone(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	l.Add(call(types.AuxMemoryFilter, "t-1", 0, 100, 10))
 	l.Add(call(types.AuxMemoryFilter, "t-2", 0, 100, 10))
 	l.FlushTurn(t.Context(), "t-1")
@@ -236,7 +236,7 @@ func TestATurnsEndFlushesThatTurnsBucketsAlone(t *testing.T) {
 func TestAStopFlushesWhatTheTimerHasNot(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	l.Run(t.Context())
 	l.Add(call(types.AuxEpisodeCompaction, "", 0, 100, 10))
 	l.Stop(t.Context())
@@ -258,7 +258,7 @@ func TestAStopFlushesWhatTheTimerHasNot(t *testing.T) {
 func TestAPersonsSpendNamesThePerson(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
-	l := auxspend.NewLedger(pub)
+	l := auxspend.NewLedger(pub, nil)
 	c := call(types.AuxAssistantTitle, "", 0, 100, 10)
 	c.Use.Stage = types.AuxStageOperator
 	c.Seat = auxspend.Seat{Person: "maya", PersonRole: "Founder"}
@@ -283,5 +283,5 @@ func TestANilLedgerIsInert(t *testing.T) {
 	l.Flush(t.Context())
 	l.FlushTurn(t.Context(), "t-1")
 	l.Stop(t.Context())
-	auxspend.NewLedger(nil).Add(call(types.AuxMemoryFilter, "t-1", 0, 1, 1))
+	auxspend.NewLedger(nil, nil).Add(call(types.AuxMemoryFilter, "t-1", 0, 1, 1))
 }
