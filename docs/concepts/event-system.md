@@ -567,7 +567,8 @@ executor_launched        # names the providers.llm entry the launch picked
                            # browser seat's browser, ready or withheld (browser)
 executor_asked
 executor_finished
-executor_failed         # a run failed, once: published under an id and an
+executor_failed         # a run failed, once, naming the job it ended
+                           # (launch_id): published under an id and an
                            # instant its ending recorded on the run's row, so
                            # the node that finishes an ending another decided
                            # repeats the same event (the store keys on it)
