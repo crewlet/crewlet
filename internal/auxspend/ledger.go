@@ -222,9 +222,11 @@ func seal(k key, b *bucket) *events.Event {
 		rec.Agent, rec.AgentHandle, rec.RoleName = b.seat.AgentID, b.seat.Handle, b.seat.Role
 	}
 	// THE ID AND THE INSTANT ARE FIXED HERE, once — the id minted by
-	// events.New, the instant set below — and the sealed event is what every
-	// attempt publishes: a retry is then the same event, which the store's
-	// (time, id) key and the live window's id index both collapse.
+	// events.New, the instant set below or, where no call names an end, by
+	// the ledger's mint at the seal ([coalesce.Records.Mint]) — and the
+	// sealed event is what every attempt publishes: a retry is then the same
+	// event, which the store's (time, id) key and the live window's id index
+	// both collapse.
 	ev := events.New(rec, b.trace)
 	// THE LAST CALL'S INSTANT, not the flush's: a reader of the stream
 	// orders the record by it. The day its spend counts in is its own
