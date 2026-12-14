@@ -151,7 +151,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutFloor(ctx, past)
 		}})
 
-	backup := coord.BackupPoint{Owner: plain(coord.MaxNodeIDBytes), At: widestAt, Streams: widestStreams(),
+	backup := coord.BackupPoint{Owner: plain(coord.MaxNodeIDBytes), At: provedAt(widestAt), Streams: widestStreams(),
 		Dir: escaped(coord.MaxBackupDirBytes), Verified: true, Bytes: math.MinInt64}
 	add(PositionsWidest{Class: coord.BackupPointClass, Key: coord.BackupPointKey(backup),
 		Bound: coord.SmallValueBytes, Record: backup,
@@ -347,7 +347,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutWatchRun(ctx, "w-2", append([]byte{' '}, run...))
 		}})
 
-	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, At: widestAt,
+	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, Ask: seat,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelRetryClass, Key: coord.ModelRetryKey(retry.Key),
 		Bound: coord.SmallValueBytes, Record: retry,
@@ -402,7 +402,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
-	restart := coord.MCPRestart{Server: escaped(coord.MaxMCPServerNameBytes), Seat: seat, At: widestAt,
+	restart := coord.MCPRestart{Server: escaped(coord.MaxMCPServerNameBytes), Seat: seat, At: widestAt, Ask: seat,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.MCPRestartClass, Key: coord.MCPRestartKey(restart.Entry()),
 		Bound: coord.SmallValueBytes, Record: restart,

@@ -197,12 +197,12 @@ func windowJudges() []windowJudge {
 
 // AN IDENTITY WINDOW IS HONOURED AT MOST FOUR CAPS LATE, AND NEVER EARLY: the
 // minter's measure and the judge's each err by the whole of
-// [iam.WindowClockErr], the minter's high and the judge's low, and the window
+// [fleettime.WindowClockErr], the minter's high and the judge's low, and the window
 // still ends by four caps past its length; erring the other way, it holds to
 // its length.
 func TestAnIdentityWindowIsHonouredAtMostFourCapsLate(t *testing.T) {
 	t.Parallel()
-	const life, most = time.Hour, iam.WindowClockErr
+	const life, most = time.Hour, fleettime.WindowClockErr
 	late := erringAt(brokerAt, most, most).DeadlineIn(life)
 	early := erringAt(brokerAt, -most, most).DeadlineIn(life)
 	for _, j := range windowJudges() {
@@ -220,7 +220,7 @@ func TestAnIdentityWindowIsHonouredAtMostFourCapsLate(t *testing.T) {
 
 // A MEASURE WIDER THAN THE CAP COUNTS AS NONE: a judge whose clock runs
 // windowAhead past the fleet's, measured exactly but to within a nanosecond
-// more than [iam.WindowClockErr], reads its raw clock, so a window of an hour
+// more than [fleettime.WindowClockErr], reads its raw clock, so a window of an hour
 // has passed at its start; at the cap the measure corrects it. Every row
 // predicate, the SQL bound the listings read by, and the writer's own stamp.
 //
@@ -228,7 +228,7 @@ func TestAnIdentityWindowIsHonouredAtMostFourCapsLate(t *testing.T) {
 // and its half goes red.
 func TestAMeasureWiderThanTheCapJudgesAnIdentityWindowOnTheRawClock(t *testing.T) {
 	t.Parallel()
-	const life, most = time.Hour, iam.WindowClockErr
+	const life, most = time.Hour, fleettime.WindowClockErr
 	window := fleettime.StoredDeadline(brokerAt.Add(life))
 	capped, wide := erringAt(brokerAt, 0, most), erringAt(brokerAt, 0, most+time.Nanosecond)
 	for _, j := range windowJudges() {

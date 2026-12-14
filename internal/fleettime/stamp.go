@@ -2,7 +2,7 @@ package fleettime
 
 import "time"
 
-// EACH STAMP'S FIELD HAS ITS OWN NAME so the four struct types differ in
+// EACH STAMP'S FIELD HAS ITS OWN NAME so the five struct types differ in
 // their underlying type too: with one field name, Deadline(lapse) would be a
 // legal conversion and the polarity a type keeps would be one cast away.
 
@@ -33,6 +33,17 @@ func (d Deadline) Sooner(other Deadline) Deadline {
 	case d.deadline.IsZero(), other.deadline.IsZero():
 		return Deadline{}
 	case other.deadline.Before(d.deadline):
+		return other
+	}
+	return d
+}
+
+// Later is whichever of d and other passes last: the deadline that keeps the
+// longer promise, never shortening either. The zero Deadline has passed
+// already, so it gives way to any other, and a fold that starts from it
+// starts with nothing held.
+func (d Deadline) Later(other Deadline) Deadline {
+	if other.deadline.After(d.deadline) {
 		return other
 	}
 	return d
@@ -69,6 +80,13 @@ func (d *Deadline) UnmarshalJSON(b []byte) error { return unmarshal(b, &d.deadli
 // StoredDeadline is a deadline a decoder read back from its own encoding. Its
 // caller carries the `//fleettime:decode` marker (package doc, "The doors").
 func StoredDeadline(t time.Time) Deadline { return Deadline{deadline: t.UTC()} }
+
+// CalendarDeadline is a calendar window's end as the deadline a holder waits
+// on before the next window: a boundary every node computes alike from the
+// window's label and zone, so no clock's reading, judged at the earliest
+// ([Deadline.Passed]). Its caller carries the `//fleettime:calendar` marker
+// (package doc, "The doors").
+func CalendarDeadline(end time.Time) Deadline { return Deadline{deadline: end.UTC()} }
 
 // Lapse promises its grantor at most the window it was minted for: never
 // honoured late by any node. The zero Lapse has passed.
@@ -109,6 +127,11 @@ func (l Lapse) Until(c Clock) time.Duration {
 	return max(l.lapse.Sub(c.latest()), 0)
 }
 
+// Truncate is l rounded down to a multiple of d since the zero time, as its
+// time's Truncate rounds: never later, so it keeps a lapse's promise, for a
+// lapse an encoding holds only to the second. The zero Lapse stays zero.
+func (l Lapse) Truncate(d time.Duration) Lapse { return Lapse{lapse: l.lapse.Truncate(d)} }
+
 // IsZero reports the zero Lapse, as its time's IsZero does.
 func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
 
@@ -137,6 +160,10 @@ func (l *Lapse) UnmarshalYAML(decode func(any) error) error {
 	l.lapse = t.UTC()
 	return nil
 }
+
+// StoredLapse is a lapse a decoder read back from its own encoding. Its caller
+// carries the `//fleettime:decode` marker.
+func StoredLapse(t time.Time) Lapse { return Lapse{lapse: t.UTC()} }
 
 // Started is the start of an age counted for its holder: never aged early by
 // any node. The zero Started is never older than anything.
@@ -228,6 +255,22 @@ func (p Proved) Lapse(d time.Duration) Lapse {
 	return Lapse{lapse: p.proved.Add(d)}
 }
 
+// Age is the most time that can have passed since p on c, read at the latest
+// the fleet's time can be, never negative. A DOOR (package doc): a duration
+// leaves here for a refusal's words or an alarm, which must never read a
+// proof younger than its grantor would. Zero for the zero Proved.
+func (p Proved) Age(c Clock) time.Duration {
+	if p.proved.IsZero() {
+		return 0
+	}
+	return max(c.latest().Sub(p.proved), 0)
+}
+
+// After reports whether p is later than other, by the two stamps alone and
+// no clock: the newer of two proofs. Two nodes' proofs order within their
+// measures' error.
+func (p Proved) After(other Proved) bool { return p.proved.After(other.proved) }
+
 // IsZero reports the zero Proved, as its time's IsZero does.
 func (p Proved) IsZero() bool { return p.proved.IsZero() }
 
@@ -242,6 +285,39 @@ func (p Proved) MarshalJSON() ([]byte, error) { return p.proved.MarshalJSON() }
 
 // UnmarshalJSON is time.Time's, in UTC.
 func (p *Proved) UnmarshalJSON(b []byte) error { return unmarshal(b, &p.proved) }
+
+// Happened is when something happened, for any node to order against
+// another's: stamped at the latest edge on a clock held to [WindowClockErr]
+// ([Clock.Happened]), so it happened within [at − 2·WindowClockErr, at]. The
+// zero Happened orders against nothing.
+type Happened struct{ at time.Time }
+
+// SurelyAfter reports whether h happened after o whatever either stamp's
+// error: h's earliest possible instant is past o's latest. A zero either side
+// is never after, nor before.
+func (h Happened) SurelyAfter(o Happened) bool {
+	return !h.at.IsZero() && !o.at.IsZero() && h.at.Add(-2*WindowClockErr).After(o.at)
+}
+
+// IsZero reports the zero Happened, as its time's IsZero does.
+func (h Happened) IsZero() bool { return h.at.IsZero() }
+
+// Equal reports whether h and other are one instant.
+func (h Happened) Equal(other Happened) bool { return h.at.Equal(other.at) }
+
+// Shown is h's instant for display, a log line, an encoding or a sort; never
+// judged.
+func (h Happened) Shown() time.Time { return h.at }
+
+// MarshalJSON is time.Time's.
+func (h Happened) MarshalJSON() ([]byte, error) { return h.at.MarshalJSON() }
+
+// UnmarshalJSON is time.Time's, in UTC.
+func (h *Happened) UnmarshalJSON(b []byte) error { return unmarshal(b, &h.at) }
+
+// StoredHappened is an instant a decoder read back from its own encoding. Its
+// caller carries the `//fleettime:decode` marker.
+func StoredHappened(t time.Time) Happened { return Happened{at: t.UTC()} }
 
 // unmarshal decodes b as time.Time does into at, in UTC; JSON null leaves it
 // as it was, as time.Time's own does.

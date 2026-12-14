@@ -9,12 +9,15 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
+	"strings"
 	"sync"
 )
 
 // stageReach is how far a stage reads past a place to decide there, and how
 // far back: [MaxReach], and the bytes a format spells around what it bounds
 // (85 at most), a line break's few and an armour's, with room to spare.
+// At least MaxReach, so a run is decided in the window that opens it
+// (TestARunIsDecidedInsideTheWindowThatOpensIt).
 const stageReach = MaxReach + 512
 
 // stageAdvance is how far a stage moves on at each step, and stageStep how much
@@ -1594,6 +1597,13 @@ type event struct {
 	// decision, never again, since a read of a value that ends at an
 	// escaped break reads the key on the next line too.
 	ran bool
+	// run is the value's [lineRun] where it is written over several lines,
+	// and stop where the line that ends it begins ([aValue]).
+	run  lineRun
+	stop int
+	// layer and alsoLayer are the layers v and also are written apart at
+	// ([aValue]).
+	layer, alsoLayer int
 }
 
 // seamsAt is ev's value's seams in the text as written, each or 0
@@ -1625,7 +1635,8 @@ func (s *ruleStage) decide(text []byte, at int, prior [][2]int, seen *textReads)
 		return event{key: [2]int{start, end}, v: [2]int{end, end}}, found
 	}
 	key, v, found := decideReadIn(s.r, text, at, prior, seen)
-	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran}, found
+	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran,
+		run: v.run, stop: v.stop, layer: int(v.layer), alsoLayer: int(v.alsoLayer)}, found
 }
 
 // scan decides the window from at, limit being where the decisions it can
@@ -1675,6 +1686,11 @@ func (s *ruleStage) scan(text []byte, lo, at, limit int, eof bool) int {
 		case ev.also[1] > ev.also[0]:
 			return s.commit(text, lo, done, min(ev.key[0], limit))
 		case ev.key[0]+stageReach <= limit && (ev.v[1] <= ev.v[0] || ev.v[0]+stageReach <= limit):
+			if ev.layer == 0 {
+				// A break may lie past the window, where the whole text's
+				// read finds it ([keyLayer]).
+				ev.layer = keyLayer(text, ev.key[0], prior)
+			}
 			if next, ok := s.open(text, lo, done, ev, limit); ok {
 				return next
 			}
@@ -1749,6 +1765,9 @@ func (s *ruleStage) trusted(text []byte, ev event) bool {
 	}
 	decided := max(ev.v[1], ev.also[1])
 	switch {
+	case ev.run.form != runNone:
+		// A run is decided where the line that ends it is ([runLine]).
+		decided = max(decided, ev.stop)
 	case s.r.value != nil && s.r.valueIn == nil:
 		// A password's value [valueEnd] ends is decided where it stops
 		// it, past the backslashes before an escaped break, which it
@@ -1796,13 +1815,17 @@ func (s *ruleStage) apply(text []byte, lo, done int, ev event, prior *[][2]int) 
 		return done, beyond(text, ev.key[0])
 	}
 	s.pass(text, lo, done, ev.v[0])
-	s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
+	if ev.run.form != runNone {
+		s.writeRun(text, lo, ev)
+	} else {
+		s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]], ev.layer) }, true)
+	}
 	if s.r.value != nil {
 		*prior = priorWith(*prior, ev.v)
 	}
 	if a := ev.also; a[1] > a[0] {
 		s.pass(text, lo, ev.v[1], a[0])
-		s.replace(lo+a[0], lo+a[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]]) }, true)
+		s.replace(lo+a[0], lo+a[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]], ev.alsoLayer) }, true)
 		*prior = priorWith(*prior, a)
 		return a[1], a[1]
 	}
@@ -1841,6 +1864,13 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 // at or before start, and closed whether end is where it ends, rather than
 // where it is read to so far.
 func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
+	s.mark(start, end, match, write, closed, true)
+}
+
+// mark is [ruleStage.replace], claiming what it replaces where claim is: a
+// value written over several lines writes a marker a line, and is claimed
+// once as a whole ([ruleStage.writeRun]).
+func (s *ruleStage) mark(start, end, match int, write func(io.StringWriter), closed, claim bool) {
 	n := s.outLen
 	write(stageOut{s})
 	if s.raw != nil {
@@ -1849,7 +1879,7 @@ func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), 
 			rawEnd = s.rawEnd(end)
 		}
 		raw := s.raw.at(start)
-		if s.src != nil {
+		if claim && s.src != nil {
 			s.src.token([2]int{raw, rawEnd})
 		}
 		written := s.outLen - n
@@ -1891,6 +1921,32 @@ func (s *ruleStage) closeRun(end int) {
 	s.to.closeEdit(rawEnd)
 }
 
+// writeRun writes the value ev names, written over several lines and read
+// whole in the window: a marker for each line's content, its frame and break
+// as written ([emitRun]), claimed once as one token.
+func (s *ruleStage) writeRun(text []byte, lo int, ev event) {
+	if s.src != nil {
+		s.src.token([2]int{s.raw.at(lo + ev.v[0]), s.rawEnd(lo + ev.v[1])})
+	}
+	emitRun(ev.run, text, ev.v[0], ev.v[1], func(a, c int, marker bool) {
+		if marker {
+			s.markLine(lo+a, lo+c, lo+ev.key[0], true)
+		} else {
+			s.pass(text, lo, a, c)
+		}
+	})
+}
+
+// markLine writes the rule's marker for the content of a line of a value
+// written over several lines, from start to end, closed whether end is where
+// it ends ([ruleStage.mark]).
+func (s *ruleStage) markLine(start, end, match int, closed bool) {
+	if s.mode != replaces {
+		return
+	}
+	s.mark(start, end, match, func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, closed, false)
+}
+
 // rawEnd is where end, the end of a stretch of the stage's input, ends in the
 // text as written: a claims stage's as it always read it, and a piece
 // stream's stage's past a marker it ends inside ([rawMap.through]).
@@ -1921,6 +1977,9 @@ func (s *ruleStage) open(text []byte, lo, at int, ev event, limit int) (int, boo
 		return ev.key[1], true
 	case s.r.value == nil && s.r.run == nil, ev.v[1] <= ev.v[0]:
 		return 0, false
+	case ev.run.form != runNone:
+		// Never: a run is decided inside the window that opens it.
+		panic(fmt.Sprintf("redact: a run read on past the window that opened it at %d (TestARunIsDecidedInsideTheWindowThatOpensIt)", lo+ev.key[0]))
 	}
 	start := ev.v[0]
 	held := 0
@@ -1939,7 +1998,7 @@ func (s *ruleStage) open(text []byte, lo, at int, ev event, limit int) (int, boo
 			held++
 		}
 	}
-	s.run = openRun{on: true, start: lo + start, key: [2]int{lo + ev.key[0], lo + ev.key[1]}, held: held, w: valueWriter{with: s.r.with}}
+	s.run = openRun{on: true, start: lo + start, key: [2]int{lo + ev.key[0], lo + ev.key[1]}, held: held, w: valueWriter{with: s.r.with, layer: ev.layer}}
 	switch s.mode {
 	case reads:
 		s.src.valued([3]int{s.raw.at(lo + ev.key[0]), s.raw.at(lo + ev.key[1]), -1}, s.raw.at(lo+start), s.seamsAt(lo, ev), [2]int{}, s.runsAt(lo, ev))
@@ -2103,13 +2162,13 @@ func (s *ruleStage) repeat(c byte, n int) {
 }
 
 // writeValue writes the next stretch of a value: the backslashes held before
-// it, as few as decide its pieces, and rest.
+// it, as few as decide its pieces ([layerRun]), and rest.
 func (s *ruleStage) writeValue(held int, rest []byte) {
 	if s.mode != replaces {
 		return
 	}
 	n := s.outLen
-	writeStretch(&s.run.w, stageOut{s}, `\\`[:min(held, 2)], rest)
+	writeStretch(&s.run.w, stageOut{s}, strings.Repeat(`\`, layerRun(held, s.run.w.layer)), rest)
 	s.outPos += s.outLen - n
 }
 
@@ -2117,7 +2176,7 @@ func (s *ruleStage) writeValue(held int, rest []byte) {
 // ([passwordTrail]), and claims it once it ends.
 func (s *ruleStage) carryTrail(text []byte, lo, at int, eof bool) int {
 	i := at + passwordTrailAt().FindIndex(text[at:])[1]
-	if !eof && (i == len(text) || text[i] == '\\' && i+1 == len(text)) {
+	if !eof && (i == len(text) || escapedBreakPending(text[i:])) {
 		return i
 	}
 	s.run = openRun{}
@@ -2344,8 +2403,11 @@ func classBytes(re *syntax.Regexp) [256]bool {
 }
 
 // passwordTrail is what a password's key's pattern ends in: the whitespace and
-// escaped breaks after its separator ([passwordRule]).
-const passwordTrail = `(?:\s|\\[nr])*`
+// escaped breaks after its separator ([passwordRule]), the breaks spelled as
+// the value's lines are split at ([escapedBreaks]) and in no other case. Read
+// apart from that list, the trail took a lone `\r` and a `\N` the lines never
+// split at, so a value below began at an escape the read took for its word.
+var passwordTrail = `(?:\s|(?-i:` + escapedBreakPattern() + `))*`
 
 // passwordTrailAt is [passwordTrail] held to begin where it is tried, read as
 // the key's pattern reads it, in any case; built at first use, as the rules

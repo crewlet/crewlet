@@ -77,12 +77,12 @@ func node(at time.Time, raw, err, within time.Duration) fleettime.Clock {
 
 // A STEP-UP WINDOW ENDS AT MOST FOUR CAPS EARLY, AND NEVER LATE: the minting
 // node's measure and the judging node's each err by the whole of
-// [iam.WindowClockErr], either way, and the proof is stale once the fleet is
+// [fleettime.WindowClockErr], either way, and the proof is stale once the fleet is
 // at the window's end and fresh while it is four caps short of it.
 func TestAStepUpWindowEndsAtMostFourCapsEarlyAndNeverLate(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	const window, most = 5 * time.Minute, iam.WindowClockErr
+	const window, most = 5 * time.Minute, fleettime.WindowClockErr
 	for _, errA := range []time.Duration{-most, 0, most} {
 		for _, errB := range []time.Duration{-most, 0, most} {
 			p := iam.Principal{ReauthAt: node(t0, 7*time.Minute, errA, most).
@@ -101,14 +101,14 @@ func TestAStepUpWindowEndsAtMostFourCapsEarlyAndNeverLate(t *testing.T) {
 // A MEASURE WIDER THAN THE CAP NEVER ENDS A STEP-UP WINDOW AT ONCE: a judge
 // whose clock is exact but measured to within half an hour, which the default
 // cap would count, reads a five-minute proof stale the moment it is taken; held
-// to [iam.WindowClockErr], the wide measure counts as none and the judge reads
+// to [fleettime.WindowClockErr], the wide measure counts as none and the judge reads
 // its own clock. At the cap, the measure still counts.
 //
 // Mutation: drop the cap from iam.Principal.Fresh and the wide row is stale.
 func TestAMeasureWiderThanTheCapNeverEndsAStepUpWindowAtOnce(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	const window, most = 5 * time.Minute, iam.WindowClockErr
+	const window, most = 5 * time.Minute, fleettime.WindowClockErr
 	p := iam.Principal{ReauthAt: node(t0, 0, 0, 0).Proved().Lapse(window)}
 	for _, within := range []time.Duration{30 * time.Minute, most + time.Nanosecond} {
 		judge := node(t0.Add(window-time.Nanosecond), 0, 0, within)

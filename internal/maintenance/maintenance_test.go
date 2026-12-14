@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/maintenance"
 )
@@ -623,8 +624,8 @@ func (d *stubDiary) RetireHeld(_ context.Context, now time.Time) (int64, error) 
 	return 1, nil
 }
 
-func (d *stubDiary) Expire(_ context.Context, now time.Time) (int64, error) {
-	d.nows = append(d.nows, now)
+func (d *stubDiary) Expire(_ context.Context, fleet fleettime.Clock) (int64, error) {
+	d.nows = append(d.nows, fleet.LapsesPassedBy())
 	return 3, nil
 }
 
@@ -633,13 +634,14 @@ func (d *stubDiary) TrimLong(_ context.Context, cap int) (int64, error) {
 	return 2, nil
 }
 
-// The diary sweep hands the tick's own clock through, not a cutoff: each
-// short-term entry carries its deadline in the row, so there is no horizon
-// to derive one from, and a sweep that invented one would delete on the
-// wrong clock.
-func TestTheDiarySweepRunsOnNowNotACutoff(t *testing.T) {
+// The diary sweep expires on the fleet's time, not a cutoff and not the
+// tick's own clock: each short-term entry carries the lapse another node
+// minted in the row, so there is no horizon to derive one from, and a sweep
+// on this node's raw clock would keep a note past its time.
+func TestTheDiarySweepExpiresOnFleetTimeNotACutoff(t *testing.T) {
 	d := &stubDiary{}
-	jobs := maintenance.LearningJobs(d)
+	fleetNow := base.Add(90 * time.Minute)
+	jobs := maintenance.LearningJobs(d, fleettime.New(func() time.Time { return fleetNow }, nil))
 	if len(jobs) != 3 || jobs[0].Name != "agent_diary" || jobs[1].Name != "agent_diary_long" ||
 		jobs[2].Name != "agent_diary_held" {
 		t.Fatalf("jobs = %+v, want the diary's expiry, its durable trim and its held retirement", jobs)
@@ -670,15 +672,15 @@ func TestTheDiarySweepRunsOnNowNotACutoff(t *testing.T) {
 	if err != nil || n != 3 {
 		t.Fatalf("Run = (%d, %v), want (3, nil)", n, err)
 	}
-	if len(d.nows) != 1 || !d.nows[0].Equal(base) {
-		t.Fatalf("Expire saw %v, want the tick's now %v", d.nows, base)
+	if len(d.nows) != 1 || !d.nows[0].Equal(fleetNow) {
+		t.Fatalf("Expire judged at %v, want the fleet clock's %v", d.nows, fleetNow)
 	}
 }
 
 // A missing store contributes no job rather than one that fails every tick:
 // a deployment without one is real, and its in-memory twins prune inline.
 func TestAbsentLedgersContributeNoJobs(t *testing.T) {
-	if jobs := maintenance.StoreJobs(nil); len(jobs) != 0 {
+	if jobs := maintenance.StoreJobs(nil, fleettime.New(nil, nil)); len(jobs) != 0 {
 		t.Fatalf("a nil database produced %d jobs", len(jobs))
 	}
 	if jobs := maintenance.ChannelJobs(nil); len(jobs) != 0 {
@@ -687,7 +689,7 @@ func TestAbsentLedgersContributeNoJobs(t *testing.T) {
 	if jobs := maintenance.ScheduleJobs(nil); len(jobs) != 0 {
 		t.Fatalf("a nil schedule ledger produced %d jobs", len(jobs))
 	}
-	if jobs := maintenance.LearningJobs(nil); len(jobs) != 0 {
+	if jobs := maintenance.LearningJobs(nil, fleettime.New(nil, nil)); len(jobs) != 0 {
 		t.Fatalf("a nil diary produced %d jobs", len(jobs))
 	}
 }

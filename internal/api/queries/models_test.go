@@ -155,7 +155,7 @@ func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			LastAnswer: pinned.Add(-time.Hour),
-			SittingOut: &coord.ModelSitOut{Until: soon, Since: pinned.Add(-time.Minute),
+			SittingOut: &coord.ModelSitOut{Until: soon, Since: pinned.Add(-time.Minute), Left: time.Hour,
 				Window: "session", Said: "You've hit your session limit"}},
 		{Key: "codex-review", SignIn: "none",
 			LastFailure: &coord.ModelFailure{Kind: "auth", At: pinned.Add(-2 * time.Hour),
@@ -165,7 +165,7 @@ func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			LastAnswer: pinned.Add(-10 * time.Minute),
-			SittingOut: &coord.ModelSitOut{Until: later, Since: pinned.Add(-time.Minute),
+			SittingOut: &coord.ModelSitOut{Until: later, Since: pinned.Add(-time.Minute), Left: 3 * time.Hour,
 				Window: "weekly", ResetsAt: later},
 			Parked: []coord.ParkedSeat{{Seat: qa, Since: pinned.Add(-20 * time.Minute)}}},
 	}})
@@ -347,7 +347,7 @@ func TestAMemberReadsNoCredentialAccountOrSentence(t *testing.T) {
 	backend := coordmemory.New()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Window: "session",
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Left: time.Hour, Window: "session",
 				Said: "You've hit your session limit"},
 			LastFailure: &coord.ModelFailure{Kind: "rate_limit", At: pinned, Said: "limit"}},
 	}})
@@ -435,13 +435,14 @@ func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 		{Key: "codex-review", SignIn: "none", Limits: []coord.ModelLimit{
 			{Window: "weekly", Hours: 168, State: "reached", Used: used(1), ResetsAt: pinned.Add(-time.Minute),
 				Seen: pinned.Add(-time.Hour)},
-		}, SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Since: pinned.Add(-time.Minute), Window: "session"}},
+		}, SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Since: pinned.Add(-time.Minute), Left: time.Hour,
+			Window: "session"}},
 	}})
 	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", SignIn: "token", Resolves: true, Limits: []coord.ModelLimit{
 			{Window: "session", Hours: 5, State: "ok", Used: used(0.4), Seen: pinned.Add(-time.Minute)},
 		}, SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), ResetsAt: week,
-			Since: pinned.Add(-time.Minute), Window: "model"}},
+			Since: pinned.Add(-time.Minute), Left: time.Hour, Window: "model"}},
 	}})
 	s := modelSources(t, backend)
 	s.Now = func() time.Time { return pinned }
@@ -502,10 +503,10 @@ func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {
 			queries.HealthReady},
 		{"a sit-out over everything", coord.ModelStatus{Key: "default", SignIn: "token",
 			Resolves: true, LastFailure: &coord.ModelFailure{Kind: "auth", At: pinned},
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Minute)}}, queries.HealthSittingOut},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Minute), Left: time.Minute}}, queries.HealthSittingOut},
 		{"a window that ended", coord.ModelStatus{Key: "default", SignIn: "token",
 			Resolves: true, LastAnswer: pinned,
-			SittingOut: &coord.ModelSitOut{Until: pinned.Add(-time.Minute)}}, queries.HealthReady},
+			SittingOut: &coord.ModelSitOut{Until: pinned.Add(-time.Minute), Left: -time.Minute}}, queries.HealthReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -795,5 +796,46 @@ func TestTheModelsScreenNamesEveryCheckState(t *testing.T) {
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Errorf("contract/models.ts ModelCheckState is %v, want exactly the engine's %v", got, want)
+	}
+}
+
+// A MODEL'S WINDOW IS JUDGED ON THE STATUS BUCKET'S CLOCK AND SHOWN ON THE
+// READER'S: each node's time left is carried from its row's stamp, the window
+// with the most left is the entry's, and it is shown ending at the reader's now
+// plus what is left. A node two hours ahead naming the latest Until is not the
+// latest window, and once the bucket's clock passes both, the entry is ready
+// whatever the writers' Untils still say.
+//
+// Mutation: judge Until against the reader's now, pick the latest by Until, or
+// show the writer's Until, and this is red.
+func TestAModelsWindowIsJudgedOnTheStatusBucketsClock(t *testing.T) {
+	t.Parallel()
+	backend := coordmemory.New()
+	stamped := pinned.Add(-30 * time.Minute)
+	fleet := coordmemory.NewFleet()
+	fleet.Clock = func() time.Time { return stamped }
+	recordsBeside.Store(backend, fleet)
+	ahead, behind := pinned.Add(2*time.Hour), pinned.Add(-time.Hour)
+	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+		{Key: "default", SignIn: "token", Resolves: true,
+			SittingOut: &coord.ModelSitOut{Until: ahead.Add(time.Hour), Since: ahead, Left: time.Hour, Window: "session"}},
+	}})
+	presentNode(t, backend, "node-b", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
+		{Key: "default", SignIn: "token", Resolves: true,
+			SittingOut: &coord.ModelSitOut{Until: behind.Add(90 * time.Minute), Since: behind, Left: 90 * time.Minute,
+				Window: "weekly"}},
+	}})
+	stamped = pinned
+	def := entryOf(t, answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer), "default")
+	if def.SittingOut == nil || def.SittingOut.Window != "weekly" || !def.SittingOut.Until.Equal(pinned.Add(time.Hour)) ||
+		!slices.Equal(def.SittingOut.Nodes, []string{"node-a", "node-b"}) {
+		t.Errorf("sitting_out = %+v, want node-b's weekly window, ending an hour from the reader's now, "+
+			"and both nodes", def.SittingOut)
+	}
+	stamped = pinned.Add(time.Hour + time.Second)
+	def = entryOf(t, answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer), "default")
+	if def.SittingOut != nil || def.Health == queries.HealthSittingOut {
+		t.Errorf("past both windows on the bucket's clock, default = %s sitting out %+v, want neither",
+			def.Health, def.SittingOut)
 	}
 }

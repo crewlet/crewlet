@@ -456,14 +456,16 @@ func TestAReplyCarriesOnlyWhatItsAskerLacks(t *testing.T) {
 }
 
 // fullState is the state of boot whose view encoding/json writes widest,
-// MaxStateBytes to the byte. Its words are `<`, six bytes encoded, so a byte
-// of anything else is worth less: MaxTabs tabs under the shortest ids
-// ParseState takes, rev 1 and the browser running; every word in the
-// addresses, which hold the room between them, the first taking what does not
-// share evenly; and no title, dialog or file chooser, nor any flag set, whose
-// bytes the words would write wider.
+// MaxStateBytes to the byte. A select of MaxSelectOptions options, each `{}`,
+// which the view writes with its four members, fifty-seven bytes for two; then
+// words of `<`, six bytes encoded, so a byte of anything else is worth less:
+// MaxTabs tabs under the shortest ids ParseState takes, rev 1 and the browser
+// running; every word in the addresses, which hold the room between them, the
+// first taking what does not share evenly; and no title, dialog or file
+// chooser, nor any flag set, whose bytes the words would write wider.
 func fullState(t *testing.T, boot string) []byte {
 	t.Helper()
+	options := strings.TrimSuffix(strings.Repeat(`{},`, browser.MaxSelectOptions), ",")
 	build := func(url, rest int) []byte {
 		var raw bytes.Buffer
 		raw.WriteString(`{"v":1,"boot":"` + boot + `","rev":1,"running":"` + string(browser.RunStateRunning) +
@@ -478,7 +480,7 @@ func fullState(t *testing.T, boot string) []byte {
 			}
 			raw.WriteString(`{"id":"t` + strconv.Itoa(i) + `","url":"` + address + `"}`)
 		}
-		raw.WriteString(`]}`)
+		raw.WriteString(`],"select":{"id":"s1","tab":"t0","options":[` + options + `]}}`)
 		return raw.Bytes()
 	}
 	room := browser.MaxStateBytes - len(build(0, 0))
@@ -704,6 +706,11 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 				t.Errorf("the reply carrying %s shows %s, control %v, check-in %v, %d watchers and %d more; "+
 					"want %s, both, %d and %d", c.shape, v.Outcome, v.Control != nil, v.Checkin != nil,
 					len(v.Watchers), v.WatchersMore, OutcomeHelperSilent, MaxViewWatchers, MaxWatchersMore)
+			}
+			if watched := c.weight > 0; watched != (v.Select != nil && len(v.Select.Options) ==
+				browser.MaxSelectOptions) {
+				t.Errorf("the reply carrying %s shows the select %v, want it with every option: %v", c.shape,
+					v.Select != nil, watched)
 			}
 			if c.rep.N < 1e18 {
 				t.Errorf("the reply carrying %s counts %d publications, short of nineteen digits", c.shape, c.rep.N)

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -28,11 +29,11 @@ import (
 
 // Models resolves the assistant's model off the company the node runs now, for
 // one turn: the entry `assistant.model` names, run as a helper's run with no
-// tool of its own. Every completion made through it is RECORDED on the
-// auxiliary-spend ledger under use (the operator stage, a person's spend) and
-// charged nowhere: the turn's own [Budget] meter charges, so a round is
-// counted once. An error names why there is no model (none assigned, or one
-// no helper can run on).
+// tool of its own. Every completion through it is RECORDED on the
+// auxiliary-spend ledger under use (the operator stage, a person's spend). A
+// round is charged by the turn's [Budget] meter as the loop makes it; a call
+// beside the rounds carries that meter on use ([seamBudget]), charged by the
+// seam at its record's instant. An error names why there is no model.
 //
 // Unready is the failure a turn's first round would meet as far as the node
 // knows WITHOUT CALLING A MODEL, or nil when it may answer: its plan spent,
@@ -60,8 +61,32 @@ type fleetDecided interface {
 // error is a node with no counter to charge, whose turns are recorded on the
 // ledger and limited by nothing else.
 type Budget interface {
-	Meter(ctx context.Context, person iam.Principal) (toolloop.BudgetMeter, error)
+	Meter(ctx context.Context, person iam.Principal) (Meter, error)
 }
+
+// Meter is a turn's budget meter: the one its rounds are charged through, and
+// the one a call the turn makes beside them (a title, a summary, a web search)
+// is charged through by whoever records it, at the instant pinned when the call
+// returned (Record), so the charge and the record name one day (ADR-0020).
+type Meter interface {
+	toolloop.BudgetMeter
+	Record(ctx context.Context, tokens int, at fleettime.Clock) error
+}
+
+// seamBudget is the turn's meter as the seam asks and charges a call the turn
+// makes beside its rounds ([auxspend.Use.Budget]), nil for a turn with none.
+func seamBudget(m Meter) auxspend.Budget {
+	if m == nil {
+		return nil
+	}
+	return heldMeter{m}
+}
+
+// heldMeter is a [Meter] that answers the seam's question before a call: the
+// refusal every further charge of the turn is certain to meet.
+type heldMeter struct{ Meter }
+
+func (m heldMeter) Held(ctx context.Context) error { return toolloop.Refusal(ctx, m.Meter) }
 
 // Catalogue is the curated tool table cut to what this person may be offered
 // now: catalog.Offered as written, reads by their apps and writes by the act
@@ -86,12 +111,21 @@ type Transcripts interface {
 	Parked(ctx context.Context, owner, turn uuid.UUID) ([]byte, error)
 	Card(ctx context.Context, owner, id uuid.UUID) (assistantdomain.Card, error)
 	// ParkedPast nominates parked turns, of any owner, none of whose
-	// proposals holds them at now (proposal.Lapsed's rule: a settled
-	// proposal never holds, a browser call only through its claim or report
-	// window, as browser says): the expiry backstop's one question across
-	// owners, which only nominates ([Service.ReapLapsed] decides).
-	ParkedPast(ctx context.Context, now time.Time, browser assistantdomain.BrowserCutoffs,
+	// proposals holds them (proposal.Lapsed's rule: a settled proposal never
+	// holds, a proposal past an expiry at or before expiredBy,
+	// proposal.ExpiredBy, no longer does, a browser call only through its
+	// claim or report window, as browser says): the expiry backstop's one
+	// question across owners, which only nominates ([Service.ReapLapsed]
+	// decides).
+	ParkedPast(ctx context.Context, expiredBy time.Time, browser assistantdomain.BrowserCutoffs,
 		limit int) ([]assistantdomain.TurnRef, error)
+}
+
+// LogClock reads the assistant log's clock now: its stream leader's, the clock
+// every proposal's CreatedAt and DecidedAt were stamped on. Consumer-defined;
+// the engine's domain log satisfies it.
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // Records is the write side of the assistant's own domain, one method per

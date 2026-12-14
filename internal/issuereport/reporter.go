@@ -25,11 +25,13 @@ var log = logging.Get("issuereport")
 
 const (
 	// ResendWindow is how long a report the relay accepted holds its
-	// fingerprint off, company-wide: the promise "once per seven days".
+	// fingerprint off, company-wide: the promise "once per seven days",
+	// counted from the outcome's write on the register's clock ([mayResend]).
 	ResendWindow = 7 * 24 * time.Hour
-	// failedRetryAfter is how long a report the relay never accepted waits:
-	// nothing was filed, so the promise does not hold it, and a day keeps a
-	// relay's outage from being retried by every node at every occurrence.
+	// failedRetryAfter is how long a report the relay never accepted waits,
+	// from the outcome's write on the register's clock: nothing was filed, so
+	// the promise does not hold it, and a day keeps a relay's outage from
+	// being retried by every node at every occurrence.
 	failedRetryAfter = 24 * time.Hour
 	// sendingLease is how long a claim stands with no settle, from the
 	// instant the register took it, on the register's clock: long past [maxAttempts] of its requests and waits, so it only
@@ -577,7 +579,7 @@ func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status
 	}
 	first := now
 	if found {
-		if !mayResend(held, now, stored) {
+		if !mayResend(held, stored) {
 			r.holdOff(report.Fingerprint, held, now, stored)
 			return coord.IssueReport{}, false
 		}
@@ -592,7 +594,7 @@ func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status
 	claim, won, err := r.cfg.Store.ClaimIssueReport(ctx, coord.IssueReport{
 		Fingerprint: fingerprint, Class: string(report.Class), Status: status,
 		FirstSent: first, ClaimedAt: now, Payload: json.RawMessage(body),
-	}, func(held coord.IssueReport) bool { return mayResend(held, now, stored) })
+	}, func(held coord.IssueReport) bool { return mayResend(held, stored) })
 	if err != nil {
 		log.Debug("issue_report_not_claimed", "class", string(report.Class), "error", err.Error())
 		return coord.IssueReport{}, false
@@ -604,15 +606,13 @@ func (r *Reporter) claim(ctx context.Context, report Report, body []byte, status
 	return claim, true
 }
 
-// mayResend is the one rule over a held record, by what became of it. A send
-// under way is aged on the instant the register took its claim, on the
-// register's clock (stored): judged by the claiming node's stamp, a node ahead
-// of it by more than the lease would send the report a second time.
-func mayResend(held coord.IssueReport, now time.Time, stored coord.StoreNow[coord.InPositions]) bool {
-	if held.Status == coord.IssueReportSending {
-		return held.StoredAt.StoodFor(stored, sendingLease)
-	}
-	return !now.Before(held.ClaimedAt.Add(holdOf(held.Status)))
+// mayResend is the one rule over a held record: its hold, by what became of
+// it, counted from the instant the register took its newest write, a claim or
+// a settle, on the register's clock (stored; ADR-0210). Judged by the claiming
+// node's stamp against this node's clock, a node ahead of the claimer would
+// file a report again before seven days had passed.
+func mayResend(held coord.IssueReport, stored coord.StoreNow[coord.InPositions]) bool {
+	return held.StoredAt.StoodFor(stored, holdOf(held.Status))
 }
 
 func holdOf(status coord.IssueReportStatus) time.Duration {
@@ -627,16 +627,14 @@ func holdOf(status coord.IssueReportStatus) time.Duration {
 
 // holdOff keeps this node from asking the store again before a held record
 // could let it: without it, each occurrence of a loop is a coordination read.
-// A send under way is held off for what is left of its lease on the
-// register's clock, as [mayResend] reads it, counted on this node's from now;
-// one a write answered, with no stored instant, from its claim.
+// A record is held off for what is left of its hold on the register's clock,
+// as [mayResend] reads it, counted on this node's from now; one a write
+// answered, with no stored instant, for all of it, since this node's own
+// claim or settle has just been taken.
 func (r *Reporter) holdOff(fingerprint Fingerprint, held coord.IssueReport, now time.Time,
 	stored coord.StoreNow[coord.InPositions]) {
 
-	until := held.ClaimedAt.Add(holdOf(held.Status))
-	if held.Status == coord.IssueReportSending && !held.StoredAt.IsZero() {
-		until = now.Add(held.StoredAt.Until(stored, sendingLease))
-	}
+	until := now.Add(held.StoredAt.Until(stored, holdOf(held.Status)))
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.quiet[fingerprint] = until

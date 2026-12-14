@@ -81,7 +81,11 @@ func TestAStampIsJudgedOnlyAgainstItsOwnBucketsClock(t *testing.T) {
 // stamp, and a reader that judged it would read it as older than any window: a
 // send claim it had just taken would read as dead and be taken over. A clock
 // nothing read lets nothing stand. A stamp stands once d has passed on its
-// bucket's clock, not a nanosecond before.
+// bucket's clock, not a nanosecond before, and its age is never negative: a
+// stamp past the clock read (a failover to a leader behind) has stood nothing.
+//
+// Mutation: let Age go negative, or count a missing stamp's age from zero
+// time, and this is red.
 func TestAMissingStampOrClockHasStoodForNothing(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 6, 7, 42, 13, 0, time.UTC)
@@ -92,12 +96,13 @@ func TestAMissingStampOrClockHasStoodForNothing(t *testing.T) {
 		now    coord.StoreNow[coord.InPositions]
 		stood  bool
 		left   time.Duration
+		age    time.Duration
 	}{
 		"no stamp":                     {now: now, left: window},
 		"no clock":                     {stored: coord.StoredOn[coord.InPositions](at.Add(-2 * window)), left: window},
-		"stamped the window ago":       {stored: coord.StoredOn[coord.InPositions](at.Add(-window)), now: now, stood: true},
-		"stamped a nanosecond later":   {stored: coord.StoredOn[coord.InPositions](at.Add(-window + 1)), now: now, left: 1},
-		"stamped a minute ago":         {stored: coord.StoredOn[coord.InPositions](at.Add(-time.Minute)), now: now, left: window - time.Minute},
+		"stamped the window ago":       {stored: coord.StoredOn[coord.InPositions](at.Add(-window)), now: now, stood: true, age: window},
+		"stamped a nanosecond later":   {stored: coord.StoredOn[coord.InPositions](at.Add(-window + 1)), now: now, left: 1, age: window - 1},
+		"stamped a minute ago":         {stored: coord.StoredOn[coord.InPositions](at.Add(-time.Minute)), now: now, left: window - time.Minute, age: time.Minute},
 		"stamped after the clock read": {stored: coord.StoredOn[coord.InPositions](at.Add(time.Minute)), now: now, left: window + time.Minute},
 	}
 	for name, c := range cases {
@@ -106,6 +111,9 @@ func TestAMissingStampOrClockHasStoodForNothing(t *testing.T) {
 		}
 		if got := c.stored.Until(c.now, window); got != c.left {
 			t.Errorf("%s: Until = %v, want %v", name, got, c.left)
+		}
+		if got := c.stored.Age(c.now); got != c.age {
+			t.Errorf("%s: Age = %v, want %v", name, got, c.age)
 		}
 	}
 }

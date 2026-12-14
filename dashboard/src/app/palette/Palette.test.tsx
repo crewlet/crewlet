@@ -3,7 +3,7 @@
  *
  * Every case is a claim the palette makes about itself — in a tab, a hint, a
  * footer or a row — and none of them could fail a type check: a hit that opens
- * the wrong screen, an answer drawn under the wrong question, a suggestion
+ * the wrong screen, a hit drawn under the wrong term, a suggestion
  * that is really a guess and a row that writes as nobody are all well-typed.
  */
 
@@ -14,10 +14,8 @@ import { ToastProvider } from "@crewlethq/ui";
 import { CommandPalette } from "./Palette.tsx";
 import { AssistantControlContext, type AssistantControl } from "../assistant/control.ts";
 import { ProjectSwitcherProvider } from "../header/ProjectSwitcher.tsx";
-import { forgetAnswersForTest } from "./answer.ts";
-import { ANSWER_IDLE_MS, CODE_HITS, CODE_PLACE_HITS, destinationHits } from "./hits.ts";
+import { CODE_HITS, CODE_PLACE_HITS, destinationHits } from "./hits.ts";
 import { QUIET_MS } from "~/lib/useQuiet.ts";
-import { ACT_ERRORS } from "~/contract/errors.ts";
 import { COLLEAGUE_QUERY_MAX, SEARCH_QUERY_MAX } from "~/contract/wire.ts";
 import { Router, href } from "../router.tsx";
 import { DESTINATIONS } from "../nav.ts";
@@ -46,7 +44,7 @@ class InertWebSocket {
   close(): void {}
 }
 
-const EVERY_ACT = ["update_work_item", "create_work_item", "answer_knowledge"];
+const EVERY_ACT = ["update_work_item", "create_work_item"];
 
 const JANE: ViewerState = {
   login: "founder",
@@ -93,20 +91,6 @@ const ANONYMOUS: ViewerState = {
   project: "",
   kind: "",
   anonymous: true,
-};
-
-/**
- * A principal no seat binds — a pipeline, an operator outside the chart. It
- * ACTS, under its own login (ADR-0024); what it lacks is a seat.
- */
-const UNBOUND: ViewerState = {
-  ...ANONYMOUS,
-  login: "ci",
-  owner: "ci",
-  grants: ["worklet"],
-  acts: EVERY_ACT,
-  anonymous: false,
-  unbound: true,
 };
 
 const ORG = {
@@ -238,7 +222,7 @@ function mount({
     // EVERY GESTURE IS AN AWAITED ACT, and React's act returns only once a
     // check of its queue at a task boundary finds it empty: whatever the
     // gesture's microtasks did (the stubbed act route answering, the palette
-    // drawing the answer) has been drawn, so a case reads the page straight
+    // drawing what came back) has been drawn, so a case reads the page straight
     // after one. A case that clicks wraps the click in one the same way.
     type: async (value: string) => {
       await act(async () => {
@@ -260,7 +244,6 @@ function mount({
 beforeEach(() => {
   asked = [];
   posted = [];
-  forgetAnswersForTest();
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
   Element.prototype.scrollIntoView = () => {};
   localStorage.clear();
@@ -728,268 +711,7 @@ describe("the task search has four answers, kept apart", () => {
   });
 });
 
-describe("the knowledge answer", () => {
-  const QUESTION = "why does cluster join flake";
-  const RECEIPT = {
-    answer_md: "**ENG-420** tracks it [1].",
-    sources: [{ kind: "task", ref: "ENG-420", title: "Flaky e2e" }],
-    tokens: { input: 1200, output: 240 },
-    model: "small-model",
-    cached: false,
-  };
-
-  function answering() {
-    engine((tool) =>
-      tool === "answer_knowledge"
-        ? json({ tool, outcome: "applied", position: "", receipt: RECEIPT })
-        : json({ error: "not_found", detail: "no" }, 404),
-    );
-  }
-
-  const settle = async (ms: number) => {
-    await act(async () => {
-      vi.advanceTimersByTime(ms);
-    });
-  };
-
-  test("is asked once per settled question, and drawn with its sources and tokens", async () => {
-    vi.useFakeTimers();
-    answering();
-    const p = mount();
-    await p.type(QUESTION);
-    await settle(ANSWER_IDLE_MS - 1);
-    expect(posted).toEqual([]);
-    await settle(1);
-    expect(posted.map((x) => [x.tool, x.body.args])).toEqual([
-      ["answer_knowledge", { q: QUESTION }],
-    ]);
-    await settle(0);
-    expect(screen.getByText("Answer from your company’s knowledge")).toBeDefined();
-    expect(screen.getByText("1,440 tokens, charged to the company · small-model")).toBeDefined();
-    // Every source is also a row, so the keyboard reaches it.
-    expect(screen.getAllByText("ENG-420").length).toBeGreaterThan(0);
-
-    // THE SAME QUESTION AGAIN spends nothing: kept for the session.
-    await p.type("x");
-    await p.type(`  ${QUESTION.toUpperCase()} `);
-    await settle(ANSWER_IDLE_MS);
-    expect(posted).toHaveLength(1);
-    expect(screen.getByText("Answer from your company’s knowledge")).toBeDefined();
-  });
-
-  // TOKENS, NEVER MONEY — the unit the company's budget counts.
-  test("its footnote is tokens and never a price", async () => {
-    vi.useFakeTimers();
-    answering();
-    const p = mount();
-    await p.type(QUESTION);
-    await settle(ANSWER_IDLE_MS);
-    await settle(0);
-    const lead = screen
-      .getByText("Answer from your company’s knowledge")
-      .closest(".palette-answer")!;
-    expect(lead.textContent).toMatch(/tokens/);
-    expect(lead.textContent).not.toMatch(/[$€£¥]|USD|cost|price/i);
-  });
-
-  // A REFUSAL IS TOLD IN THE ENGINE'S OWN WORDS where it has them: the act
-  // route answers a refusal's `detail` only in a person's words (ADR-0060),
-  // and a spent budget's says whose ceiling it was and that nothing was sent,
-  // which the dashboard's one sentence for the class cannot.
-  test("a refused question is told in the engine's words", async () => {
-    vi.useFakeTimers();
-    const said =
-      "The company's token budget for this window is spent, so nothing was sent. It comes back when the window resets, or as soon as the ceiling is raised.";
-    engine((tool) =>
-      tool === "answer_knowledge"
-        ? json(
-            {
-              error: "budget_exhausted",
-              message:
-                "The token budget for this window is spent, so nothing was spent on this. Raise it, or wait for the window to turn over.",
-              detail: said,
-              remedy: { setting: "company_token_budget" },
-              tool,
-              op_id: "op-1",
-            },
-            409,
-          )
-        : json({ error: "not_found", detail: "no" }, 404),
-    );
-    const p = mount();
-    await p.type(QUESTION);
-    await settle(ANSWER_IDLE_MS);
-    await settle(0);
-    expect(screen.getByText(said)).toBeDefined();
-    expect(screen.queryByText(ACT_ERRORS.budget_exhausted)).toBeNull();
-  });
-
-  test("a new term abandons the question before it, which is never drawn", async () => {
-    vi.useFakeTimers();
-    let release: (r: Response) => void = () => {};
-    const signals: AbortSignal[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_url: string, init: RequestInit) => {
-        signals.push(init.signal as AbortSignal);
-        posted.push({ tool: "answer_knowledge", body: JSON.parse(init.body as string) });
-        return new Promise<Response>((resolve) => {
-          release = resolve;
-        });
-      }),
-    );
-    const p = mount();
-    await p.type(QUESTION);
-    await settle(ANSWER_IDLE_MS);
-    expect(signals).toHaveLength(1);
-    await p.type("who owns the billing runbook");
-    expect(signals[0]!.aborted).toBe(true);
-    release(json({ tool: "answer_knowledge", outcome: "applied", receipt: RECEIPT }));
-    await settle(0);
-    expect(screen.queryByText(/ENG-420 \*\*|tracks it/)).toBeNull();
-  });
-
-  test.each([
-    ["a short term", JANE, "cluster"],
-    ["two words", JANE, "cluster joinflakes"],
-    ["an anonymous reader", ANONYMOUS, QUESTION],
-    // THE ANSWER RUNS ON THE SEAT'S OWN MODEL, so the engine refuses it to a
-    // principal no seat binds — the one change an unbound principal may not
-    // make — and nothing is sent for one.
-    ["an unbound principal", UNBOUND, QUESTION],
-  ])("is never asked for %s", async (_, viewer, term) => {
-    vi.useFakeTimers();
-    answering();
-    const p = mount({ viewer });
-    await p.type(term);
-    await settle(ANSWER_IDLE_MS * 2);
-    expect(posted).toEqual([]);
-  });
-
-  test("an anonymous or unbound reader is told what would let them ask", async () => {
-    const p = mount({ viewer: UNBOUND });
-    await p.type(QUESTION);
-    expect(
-      screen.getByText(
-        "Asking needs a seat. Ask whoever manages people here to bind your login to one.",
-      ),
-    ).toBeDefined();
-    cleanup();
-    const q = mount({ viewer: ANONYMOUS });
-    await q.type(QUESTION);
-    expect(screen.getByText("Sign in to ask.")).toBeDefined();
-  });
-
-  // "ASKING" IS DRAWN FOR A QUESTION ACTUALLY SENT. A reader whose access is
-  // still being read cannot ask, so no timer is armed for them — and when the
-  // viewer answers, the pause starts then. Armed anyway, the timer marked the
-  // question sent while the press was refused, and the moment access arrived
-  // the card claimed to be reading pages nobody had been asked to read.
-  test("a reader who could not ask yet waits for a pause of their own", async () => {
-    vi.useFakeTimers();
-    answering();
-    const p = mount({ viewer: { ...JANE, loading: true } });
-    await p.type(QUESTION);
-    await settle(ANSWER_IDLE_MS * 2);
-    expect(posted).toEqual([]);
-    vi.mocked(useViewer).mockReturnValue(JANE);
-    await p.type(`${QUESTION} `);
-    expect(screen.queryByText("Reading your company’s pages and tasks…")).toBeNull();
-    await settle(ANSWER_IDLE_MS);
-    expect(posted.map((x) => x.tool)).toEqual(["answer_knowledge"]);
-  });
-
-  // THE THREE ACTIONS STAY IN THE FIRST SCREEN under an answer: two hits of
-  // each kind, one line of chips, and every source a row UNDER the actions.
-  test("under an answer, All keeps the actions ahead of the sources", async () => {
-    vi.useFakeTimers();
-    const sources = [
-      { kind: "page", ref: "p1", title: "Runbook: node drain" },
-      { kind: "page", ref: "p2", title: "ADR-0009" },
-      { kind: "page", ref: "p3", title: "Q4 OKRs" },
-      { kind: "page", ref: "p4", title: "Decision log" },
-      { kind: "page", ref: "p5", title: "Incident 2026-09-14" },
-      { kind: "task", ref: "ENG-420", title: "Flaky e2e" },
-    ];
-    engine((tool) =>
-      json({ tool, outcome: "applied", position: "", receipt: { ...RECEIPT, sources } }),
-    );
-    const page = (id: string, title: string) => ({ id, title, container: "ENG", url: "" });
-    const p = mount({
-      answers: {
-        work_search: async () => ({
-          ...OUTCOME,
-          // EACH TASK ITS OWN ID, as the engine sends one: the rows are keyed
-          // by it, and three hits sharing HIT's drew three rows under one key.
-          hits: [HIT, { ...HIT, id: "t2", key: "ENG-421" }, { ...HIT, id: "t3", key: "ENG-422" }],
-          available: true,
-        }),
-        knowledge: async () => ({
-          ...OUTCOME,
-          backend: "native",
-          available: true,
-          hits: [page("p1", "Runbook: node drain"), page("p2", "ADR-0009"), page("p3", "Q4 OKRs")],
-        }),
-      },
-    });
-    await p.type(QUESTION);
-    await settle(ANSWER_IDLE_MS);
-    await settle(0);
-    const actions = screen.getByRole("group", { name: "Actions" });
-    const sourceRows = screen.getByRole("group", { name: "Sources of the answer" });
-    expect(
-      actions.compareDocumentPosition(sourceRows) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      within(screen.getByRole("group", { name: "Tasks" })).getAllByRole("option"),
-    ).toHaveLength(2);
-    expect(
-      within(screen.getByRole("group", { name: "Pages" })).getAllByRole("option"),
-    ).toHaveLength(2);
-    // What the hits already drew — two pages and ENG-420 — is not listed
-    // again; the rest is, numbered as the answer cites it.
-    const cited = within(sourceRows);
-    expect(cited.getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "Q4 OKRs source 3 of the answer",
-      "Decision log source 4 of the answer",
-      "Incident 2026-09-14 source 5 of the answer",
-    ]);
-    expect(document.querySelectorAll(".palette-source")).toHaveLength(4);
-    // A cut chip still says its whole title on hover.
-    for (const chip of document.querySelectorAll<HTMLElement>(".palette-source")) {
-      expect(chip.title).toBe(chip.querySelector(".palette-source-text")!.textContent);
-    }
-    expect(document.querySelector(".palette-sources-more")!.textContent).toMatch(/^\+2/);
-  });
-
-  test("is not asked in the Tasks, Agents or Actions scopes", async () => {
-    vi.useFakeTimers();
-    answering();
-    const p = mount();
-    for (const sigil of ["#", "@", ">"]) {
-      await p.type(`${sigil}${QUESTION}`);
-      await settle(ANSWER_IDLE_MS);
-    }
-    expect(posted).toEqual([]);
-  });
-});
-
 describe("the actions, made as the person", () => {
-  // THE ANSWER'S CLOCK IS HELD for every case here. "rotate the join timeout"
-  // and "swe cluster join" read as questions, so typing one arms the answer's
-  // ANSWER_IDLE_MS pause on a real timer, and a case that took longer than
-  // that between typing and its press — any case, on a loaded machine — had
-  // `answer_knowledge` sent through the same act route as the write it is
-  // about: the route below answers every tool with the write's receipt, the
-  // palette drew that receipt as an answer and threw on its missing sources,
-  // and `posted` held two calls where the case counts one. These cases are
-  // about the writes; the answer's own cases, above, move this clock by hand.
-  // Only setTimeout is held: React's scheduler and the fetch the writes go
-  // through run as they always do.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  });
-
   const TASKS: Answers = {
     work_search: async () => ({ ...OUTCOME, hits: [HIT], available: true }),
     colleague: async (params) =>
@@ -1118,7 +840,7 @@ describe("the actions, made as the person", () => {
   });
 
   test("a refusal stays in the palette, in the engine's words", async () => {
-    engine((tool) => json({ error: "budget_exhausted", tool, detail: "no room" }, 409));
+    engine((tool) => json({ error: "conflict", tool, detail: "no room" }, 409));
     const p = mount({ answers: TASKS });
     await p.type("rotate the join timeout");
     await act(async () => {
@@ -1136,7 +858,7 @@ describe("the actions, made as the person", () => {
     ["an anonymous reader", ANONYMOUS, WRITE_REASONS.anonymous, [/Ask an agent/, /Create task/]],
     [
       "a person the engine does not make it for",
-      { ...JANE, acts: ["answer_knowledge"] },
+      { ...JANE, acts: [] },
       WRITE_REASONS.not_served,
       [/Assign ENG-420/, /Ask an agent/, /Create task/],
     ],
@@ -1263,33 +985,14 @@ describe("the actions, made as the person", () => {
   });
 });
 
-// A PRESS THAT COULD NOT ACT is said UNDER the answer, never in its place:
-// the answer is paid for, and a row this reader cannot use is no reason to
-// take it off the screen.
-describe("a notice beside the answer", () => {
-  test("a blocked row's reason is drawn under an answer already on screen", async () => {
-    vi.useFakeTimers();
-    engine((tool) =>
-      json({
-        tool,
-        outcome: "applied",
-        position: "",
-        receipt: {
-          answer_md: "It flakes under packet loss.",
-          sources: [],
-          tokens: { input: 10, output: 5 },
-          model: "m",
-          cached: false,
-        },
-      }),
-    );
-    const p = mount({ viewer: { ...JANE, acts: ["answer_knowledge"] } });
-    await p.type("why does cluster join flake");
-    await act(async () => {
-      vi.advanceTimersByTime(ANSWER_IDLE_MS);
-    });
+// A PRESS THAT COULD NOT ACT is said UNDER the lead, never in its place: the
+// reason a search did not run is no less true for a row the reader cannot use.
+describe("a notice beside the lead", () => {
+  test("a blocked row's reason is drawn under the search bound's note", async () => {
+    const p = mount({ viewer: { ...JANE, acts: [] } });
+    await p.type("why does the deploy keep failing ".repeat(15).trim());
     await p.press("Enter", { ctrlKey: true });
-    expect(screen.getByText("It flakes under packet loss.")).toBeDefined();
+    expect(screen.getByText(/characters too long for a search/)).toBeDefined();
     expect(screen.getByText(WRITE_REASONS.not_served, { selector: "p" })).toBeDefined();
   });
 });
@@ -1313,19 +1016,15 @@ describe("the colleague question", () => {
 
 describe("the search bound", () => {
   // THE ENGINE REFUSES A PHRASE PAST ITS SEARCH BOUND rather than cutting it,
-  // so a pasted passage asks neither search nor the answer — the list would
-  // lose its tasks and pages to two refusals and the answer card to a third,
-  // with nothing saying why — and the lead says why instead.
+  // so a pasted passage asks no search — the list would lose its tasks and
+  // pages to two refusals with nothing saying why — and the lead says why
+  // instead.
   test("a term past it asks nothing and says why", async () => {
-    vi.useFakeTimers();
     engine(() => json({ error: "not_found", detail: "no" }, 404));
     const p = mount();
     const searches = () => asked.filter((a) => a.kind === "work_search" || a.kind === "knowledge");
     const pasted = "why does the deploy keep failing ".repeat(15).trim();
     await p.type(pasted);
-    await act(async () => {
-      vi.advanceTimersByTime(ANSWER_IDLE_MS * 2);
-    });
     expect(searches()).toEqual([]);
     expect(posted).toEqual([]);
     expect(

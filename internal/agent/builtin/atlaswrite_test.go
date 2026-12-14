@@ -40,6 +40,9 @@ type atlasLedger struct {
 	// failAt refuses the record that would be the log's failAt-th claim, once,
 	// as a node that lost its broker part of the way through a write does.
 	failAt int
+	// brokerAt is the log's instant an agent's claim is stored at, as the
+	// applier stores it; nil keeps the instant the tool stamped.
+	brokerAt func() time.Time
 }
 
 func newAtlasLedger() *atlasLedger {

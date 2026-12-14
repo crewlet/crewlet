@@ -1,8 +1,6 @@
 package runner_test
 
 import (
-	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -12,10 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -394,67 +389,6 @@ func TestARunCarriedOnInItsBoxArmsItsJobsLoadsOnlyWhereItsHarnessEndedItsOwnRun(
 			if bridged[0].Failed != tc.refused {
 				t.Fatalf("slack_post failed %v (%q), want refused %v", bridged[0].Failed, bridged[0].Result,
 					tc.refused)
-			}
-		})
-	}
-}
-
-// A ROUND CARRIED ON IN ITS JOB'S BOX LAUNCHES NOTHING WHEN THE CALLS ITS COPY MAY
-// LACK FILL THE WINDOW, AND CHARGES NOTHING FOR THEM WHERE THE BOX IS GONE.
-// Telling the copy the round's calls rewrites an over-budget payload with the
-// seat's auxiliary model, charged to the turn, so the relaunch asks the meter
-// after every brief's rewrite is spent and before launching: a run left no room
-// is never launched and paid for past the ceiling. A gone box continues nothing,
-// so its calls are neither rewritten nor charged, and the relaunch not refused.
-// The own-run copy lacks a read its job's brief counted unlisted, which the
-// fresh brief also counts past its read cap: the rewrite is the copy's alone.
-//
-// Mutation: build the copy's calls after the meter is asked, and the kept-box
-// run launches; build them whatever the box, and the gone-box run is refused.
-func TestARunCarriedOnInItsBoxLaunchesNothingWhenTheCallsItsCopyMayLackFillTheWindow(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		boxKept bool
-		charges []int
-		refused bool
-	}{
-		"its box kept": {boxKept: true, charges: []int{150}, refused: true},
-		"its box gone": {boxKept: false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
-			launched, req := launch(t, entries, buildOpts{}, 1, "", nil)
-			parked, _ := launched.Suspended()
-			parked.State.ActiveTools = req.Surface.Active()
-			// The reads the copy holds, and one its job's brief counted unlisted,
-			// its argument past the ledger's value budget.
-			var bridged []runner.BridgedCall
-			for n := 1; n <= ledger.MaxReadCalls; n++ {
-				bridged = append(bridged, numbered("slack_history", map[string]any{"channel": fmt.Sprintf("C%d", n)},
-					n, n))
-			}
-			owed := ledger.MaxReadCalls + 1
-			bridged = append(bridged, numbered("slack_history", map[string]any{"channel": strings.Repeat("b", 2000)},
-				owed, owed))
-			meter := &ceilingMeter{ceiling: 100}
-			relauncher := &playLauncher{}
-			collector, _ := buildWith(t, entries, buildOpts{calls: turnctx.NewCallLog(), launcher: relauncher,
-				budget: meter, compact: compact.New(chargingModels{meter: meter, tokens: 150}, nil).
-					For(nil, auxspend.Use{Stage: types.AuxStageTurn}),
-				resume: &runner.Resume{State: parked.State, Bridged: bridged,
-					HarnessEnd: sandbox.HarnessEndOwnRun, Owed: []int{owed},
-					Rotated: &runner.Rotated{SessionID: "sess-1", BoxKept: tc.boxKept}}})
-
-			_, _, err := collector.Resume(t.Context(), nil)
-			if refused := errors.Is(err, toolloop.ErrBudgetExhausted); refused != tc.refused || (!refused && err != nil) {
-				t.Fatalf("Resume = %v, want refused for the window %v", err, tc.refused)
-			}
-			if got := meter.charges(); len(got) != len(tc.charges) || (len(got) > 0 && got[0] != tc.charges[0]) {
-				t.Fatalf("charges = %v, want %v", got, tc.charges)
-			}
-			if n := relauncher.launched(); (n == 0) != tc.refused {
-				t.Errorf("relaunched %d runs, want a launch %v", n, !tc.refused)
 			}
 		})
 	}

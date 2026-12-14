@@ -74,7 +74,7 @@ token_budget: {month: 400000}
 	counter := coordmemory.NewFleet()
 	if _, err := counter.Charge(t.Context(), coord.ChargeRequest{
 		Seat: coord.PersonScope(person.ID), Tokens: 300,
-		Windows:  coord.WindowsAt(budgetsAt, time.UTC),
+		Windows:  coord.WindowsAt(fleettime.New(func() time.Time { return budgetsAt }, nil), time.UTC),
 		SeatCaps: coord.Caps{period.Day: 1000, period.Week: 5000},
 	}); err != nil {
 		t.Fatalf("charge: %v", err)
@@ -98,7 +98,7 @@ token_budget: {month: 400000}
 			if c.company == "uncapped" {
 				cfg = uncapped
 			}
-			r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			r := registryOver(t, queries.Sources{FleetTime: fleettime.New(func() time.Time { return budgetsAt }, nil),
 				State:   livestate.New(),
 				Company: companySource(t, cfg),
 				Budget:  counter,

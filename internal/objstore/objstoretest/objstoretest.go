@@ -151,6 +151,7 @@ func Run(t *testing.T, newBackend Factory, opts Options) {
 		{"a_batch_deletion_removes_exactly_its_names", aBatchDeletionRemovesExactlyItsNames},
 		{"a_served_read_answers_what_a_get_does", aServedReadAnswersWhatAGetDoes},
 		{"the_node_streams_its_served_reads_at_once_and_the_next_in_its_turn", theNodeStreamsItsServedReads},
+		{"the_clock_reads_no_earlier_than_what_it_dated", theClockReadsNoEarlierThanWhatItDated},
 	}
 	for _, c := range cases {
 		// IN PARALLEL: each case is handed a backend of its own from the
@@ -1050,5 +1051,40 @@ func aBatchDeletionRemovesExactlyItsNames(t *testing.T, b objstore.Backend, opts
 	// error, as one deletion of it is not.
 	if err := d.DeleteBatch(t.Context(), doomed[:3]); err != nil {
 		t.Fatalf("DeleteBatch of names already gone: %v", err)
+	}
+}
+
+// THE CLOCK READS NO EARLIER THAN WHAT IT DATED ([objstore.Backend.Clock]): the
+// collector judges an object's Written and an upload's Started against it, so
+// a clock other than the one stamping them would age objects early or never.
+// At the second, which S3's reading is floored to.
+func theClockReadsNoEarlierThanWhatItDated(t *testing.T, b objstore.Backend, opts Options) {
+	put(t, b, "dated", []byte("stamped by the backend"))
+	info, err := b.Stat(t.Context(), "dated")
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	stamps := map[string]time.Time{"the object's Written": info.Written}
+	if opts.Unfinished != nil {
+		p := opts.Unfinished(t, b)
+		listed := pending(t, b)
+		i := slices.IndexFunc(listed, func(q objstore.Pending) bool { return q.ID == p.ID })
+		if i < 0 {
+			t.Fatalf("Pending did not list %+v; it listed %+v", p, listed)
+		}
+		stamps["the upload's Started"] = listed[i].Started
+	}
+	at, err := b.Clock(t.Context())
+	switch {
+	case err != nil:
+		t.Fatalf("Clock: %v", err)
+	case at.Location() != time.UTC:
+		t.Fatalf("Clock read %v in %v; every instant here is UTC", at, at.Location())
+	}
+	for what, stamp := range stamps {
+		//fixedwait:stated the backend's own stamp against its own later reading, at its second
+		if at.Truncate(time.Second).Before(stamp.Truncate(time.Second)) {
+			t.Errorf("Clock read %v after the backend dated %s %v: not the clock it dates on", at, what, stamp)
+		}
 	}
 }

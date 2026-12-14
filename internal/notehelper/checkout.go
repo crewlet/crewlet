@@ -319,7 +319,7 @@ const maxLaunched = 64 << 20
 const skippedLog = "skipped"
 
 // maxSkippedLog bounds [skippedLog]: printed at the error stream's end, of
-// which the engine shows a failure up to sandbox.MaxFailureBytes (2 MiB less
+// which the engine shows a failure up to sandbox.MaxFailureBytes (256 KiB less
 // a reserve), it never pushes the harness's own last words out of what is
 // shown. 64 KiB holds some 250 lines; the first that would pass it is
 // replaced by [skippedCut], written once, and the rest dropped.

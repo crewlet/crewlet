@@ -37,7 +37,7 @@ type fakeDeviceLogin struct {
 	finish chan error
 }
 
-func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, out func(harness.DeviceCode)) error {
+func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 		Lifetime: 15 * time.Minute})
 	select {

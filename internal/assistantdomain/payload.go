@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -234,13 +235,13 @@ type ProposalCreated struct {
 	QuerySealed string `json:"query_sealed,omitempty"`
 	BodySealed  string `json:"body_sealed,omitempty"`
 
-	RequestDigest  string    `json:"request_digest"`
-	Digest         string    `json:"digest"`
-	OpKey          string    `json:"op_key"`
-	SourceRevision string    `json:"source_revision,omitempty"`
-	StepUp         bool      `json:"step_up,omitempty"`
-	CardSealed     string    `json:"card_sealed"`
-	ExpiresAt      time.Time `json:"expires_at"`
+	RequestDigest  string          `json:"request_digest"`
+	Digest         string          `json:"digest"`
+	OpKey          string          `json:"op_key"`
+	SourceRevision string          `json:"source_revision,omitempty"`
+	StepUp         bool            `json:"step_up,omitempty"`
+	CardSealed     string          `json:"card_sealed"`
+	ExpiresAt      fleettime.Lapse `json:"expires_at"`
 }
 
 // ProposalMoved is every proposal move: the state it was decided from, the

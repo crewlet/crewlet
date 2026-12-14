@@ -43,23 +43,38 @@ type Status struct {
 	// Browser is the launch's browser as its record has it, nil where the
 	// record names none of this launch's.
 	Browser *Browser `json:"browser"`
-	// Running, Checkin, RelaySeen and the watchers are the holder's account
-	// of the box where it was asked: what the browser is doing, whether the
-	// job's connection holds it, when the relay was last heard (null before
-	// the hub hears it, as a check-in is null before the first), and who
-	// watches, at most MaxViewWatchers of them and a count of the rest.
+	// Running, Checkin, RelaySeen and the watchers are the hub's account of
+	// the box, told beside its own ready or helper_silent alone ([tell]):
+	// what the browser is doing, whether the job's connection holds it, when
+	// the relay was last heard (null before the hub hears it, as a check-in
+	// is null before the first), and who watches, at most MaxViewWatchers of
+	// them and a count of the rest.
 	Running      browser.RunState `json:"running"`
 	Checkin      *Checkin         `json:"checkin"`
 	RelaySeen    *time.Time       `json:"relay_seen"`
 	Watchers     []StatusWatcher  `json:"watchers"`
 	WatchersMore int              `json:"watchers_more"`
-	// Control is a person's control of the browser where the holder serves
-	// it and the box plays a hold: who holds it, by their seat's handle, and
-	// whether that is the person asking; null otherwise. ControlServed,
-	// which no client is told, is whether the holder serves control at all.
+	// Control is a person's control of the browser, of the hub's account,
+	// where the holder serves it and the box plays a hold: who holds it, by
+	// their seat's handle, and whether that is the person asking; null
+	// otherwise. ControlServed, which no client is told, is that account's
+	// word on whether the holder serves control at all, and false wherever
+	// the account is not told.
 	Control       *StatusControl `json:"control"`
 	ControlServed bool           `json:"-"`
+	// MayControl is whether the person asking may take the browser: a take of
+	// theirs admitted, which the API decides (internal/api/browserapi), beside
+	// a browser a take can hold ([Status.Takable]), so false wherever a take
+	// would be refused before the store, which alone answers who holds it.
+	MayControl bool `json:"may_control"`
 }
+
+// Takable reports whether st tells a browser a take can hold: ready, with the
+// hub's account of who controls it, which it gives only where the holder
+// serves control and the box's check-in names the hold among what it plays.
+// A take refuses any other (internal/api/browserapi), so nobody is offered
+// the browser beside one ([told.statusFor]).
+func (st Status) Takable() bool { return st.Outcome == OutcomeReady && st.Control != nil }
 
 // StatusControl is a person's control of a seat's browser as somebody reading
 // its run is told it: the phase, and of a live tenure its epoch, the holder's
@@ -109,9 +124,10 @@ func browserOf(b *types.ExecutorBrowser) *Browser {
 // every read of it this node makes: a third of [WatchLapse], half the Browser
 // row's twenty-second poll, so one reader is still answered afresh at every
 // poll, while the node asks a launch's holder at most once each ten seconds,
-// whatever its readers do ([Reader.heard]), and the holder keeps each ask's id
-// for the deadline and [ClockAllowance]: 720 ids, about 72 KB, a launch and
-// viewer node.
+// whatever its readers do ([Reader.heard]), and once more after each change
+// to its control a gesture here stored ([Reader.Forget]); the holder keeps
+// each ask's id for the deadline and [ClockAllowance]: 720 ids, about 72 KB,
+// a launch and viewer node, and one a change.
 const readReuse = WatchLapse / 3
 
 // Reader answers what state a seat's browser is in, for a person reading a
@@ -119,7 +135,8 @@ const readReuse = WatchLapse / 3
 // judged by the one judge ([judge]), and only where the record leaves it to
 // the seat's holder, from the holder asked in read mode, which takes no lease
 // and carries no frame and no word of the page. Reads of one launch share one
-// ask, which no reader's end cuts short, and what it heard for [readReuse].
+// ask, which no reader's end cuts short, and what it heard for [readReuse],
+// or until a gesture here changes the launch's control ([Reader.Forget]).
 // Safe for concurrent use.
 type Reader struct {
 	asker *asker
@@ -150,13 +167,15 @@ func NewReader(o FleetOptions) (*Reader, error) {
 
 // ViewQuery is one question of a seat's browser's state: the run's record as
 // the API's decision read it and whether one was found, the run and launch
-// asked about, and the person asking, whom the watchers mark.
+// asked about, the person asking, whom the watchers and the control mark, and
+// whether a take of theirs is admitted, which the API decides on that record.
 type ViewQuery struct {
-	Run      sandbox.PendingRun
-	Found    bool
-	TurnID   string
-	LaunchID uuid.UUID
-	Viewer   uuid.UUID
+	Run          sandbox.PendingRun
+	Found        bool
+	TurnID       string
+	LaunchID     uuid.UUID
+	Viewer       uuid.UUID
+	TakeAdmitted bool
 }
 
 // View answers q from its record, reading no store, and asks the seat's holder
@@ -165,20 +184,14 @@ type ViewQuery struct {
 // does not answer is an outcome, owner_silent.
 func (r *Reader) View(ctx context.Context, q ViewQuery) (Status, error) {
 	v := judge(q.Run, q.Found, q.LaunchID)
-	st := Status{V: StatusVersion, TurnID: q.TurnID, LaunchID: q.LaunchID, Outcome: v.outcome,
-		RecordStatus: v.status, Floor: browser.MinChromiumMajor, Browser: v.browser, Watchers: []StatusWatcher{}}
 	if v.outcome != "" {
-		return st, nil
+		return tell(v, word{}, nil).statusFor(q.TurnID, q.LaunchID, q.Viewer, q.TakeAdmitted), nil
 	}
 	h, err := r.heard(ctx, q.Run, q.LaunchID)
 	if err != nil {
 		return Status{}, err
 	}
-	st.Outcome, st.Node = h.shown()
-	if view := h.Reply.View; h.Answered && view != nil {
-		st.withView(*view, q.Viewer)
-	}
-	return st, nil
+	return tell(v, h.word(), h.Reply.View).statusFor(q.TurnID, q.LaunchID, q.Viewer, q.TakeAdmitted), nil
 }
 
 // heard is what the holder of run's seat says of launch in read mode: what the
@@ -187,7 +200,8 @@ func (r *Reader) View(ctx context.Context, q ViewQuery) (Status, error) {
 // by a reader whose context has ended. The ask runs apart from every reader,
 // on ctx's values but never its cancellation, so a reader whose context ends
 // stops waiting and the ask goes on for the others: the node asks a launch's
-// holder at most once each readReuse, whatever its readers do.
+// holder at most once each readReuse, whatever its readers do, and once more
+// after each [Reader.Forget].
 func (r *Reader) heard(ctx context.Context, run sandbox.PendingRun, launch uuid.UUID) (heard, error) {
 	if err := ctx.Err(); err != nil {
 		return heard{}, err
@@ -215,14 +229,43 @@ func (r *Reader) heard(ctx context.Context, run sandbox.PendingRun, launch uuid.
 }
 
 // ask is shared's one ask, which ends within [askBudget] on its own, since
-// nothing cancels ctx: what it heard, or a record naming no seat, answers every
-// read of the launch until readReuse has passed from its end.
+// nothing cancels ctx: what it heard, or a record naming no seat, answers each
+// read that joined it, and every later read of the launch until readReuse has
+// passed from its end, unless [Reader.Forget] ended the shared read first.
 func (r *Reader) ask(ctx context.Context, shared *read, run sandbox.PendingRun, launch uuid.UUID) {
 	h, err := r.asker.ask(ctx, run, launch, ask{mode: modeRead})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	shared.heard, shared.err, shared.at = h, err, time.Now()
 	close(shared.done)
+}
+
+// Forget ends the node's shared read of launch, heard or still out, as a
+// person's gesture here that stored a change to its control, by this node's
+// write or the holder's, is answered (internal/api/browserapi): a read begun
+// after asks the holder afresh, answered as the holder's hub then tells the
+// control, while a read already waiting on an ask keeps that ask's answer.
+// Each costs the holder at most one ask more than [readReuse] allows. A change
+// a gesture on another node stored, or one the holder's job made on its own,
+// reaches this node's reads within readReuse.
+func (r *Reader) Forget(launch uuid.UUID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.reads, launch)
+}
+
+// statusFor is t as viewer is told it, a read's answer or a stream's
+// ([follower.viewFor]): the hub's account of the box only where t tells one,
+// and whether they may take the browser, where a take of theirs is admitted
+// and t tells one a take can hold, so a read and a stream offer it alike.
+func (t told) statusFor(turnID string, launch, viewer uuid.UUID, admitted bool) Status {
+	st := Status{V: StatusVersion, TurnID: turnID, LaunchID: launch, Outcome: t.outcome, RecordStatus: t.status,
+		Node: t.node, Floor: browser.MinChromiumMajor, Browser: t.browser, Watchers: []StatusWatcher{}}
+	if t.hub != nil {
+		st.withView(*t.hub, viewer)
+	}
+	st.MayControl = admitted && st.Takable()
+	return st
 }
 
 // withView sets st's account of the box from a holder's view, each watcher

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -77,10 +78,11 @@ func (h headsSpy) ReadAfter(context.Context, string, string, int64) (bool, error
 	return h.later, nil
 }
 
-// keptMeterSpy records each next turn's box.
+// keptMeterSpy records each next turn's box, and each box sealed.
 type keptMeterSpy struct {
-	mu   sync.Mutex
-	next []string
+	mu     sync.Mutex
+	next   []string
+	sealed []string
 }
 
 func (m *keptMeterSpy) NextTurnBox(outcome executorkeep.BoxOutcome, reason executorkeep.BoxLoss) {
@@ -90,6 +92,21 @@ func (m *keptMeterSpy) NextTurnBox(outcome executorkeep.BoxOutcome, reason execu
 }
 
 func (m *keptMeterSpy) KeptBytes(int64) {}
+
+func (m *keptMeterSpy) BoxSealed(base executorkeep.BoxBase, _ int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sealed = append(m.sealed, string(base))
+}
+
+func (m *keptMeterSpy) BoxRestored(executorkeep.BoxBase, time.Duration) {}
+
+// sealedBases is the base of every box sealed so far.
+func (m *keptMeterSpy) sealedBases() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.sealed)
+}
 
 func (m *keptMeterSpy) said() []string {
 	m.mu.Lock()
@@ -210,9 +227,19 @@ func keepingNode(t *testing.T, budget int64) (*coordRig, *conversationLog, *keep
 	*keptMeterSpy, *Manager) {
 
 	t.Helper()
+	return keepingNodeOf(t, budget, func(p *keepingProvider) Provider { return p })
+}
+
+// keepingNodeOf is [keepingNode] whose cell is cell over its keeping provider.
+//
+//fixedwait:bubble
+func keepingNodeOf(t *testing.T, budget int64, cell func(*keepingProvider) Provider) (*coordRig, *conversationLog,
+	*keepingProvider, *keptStore, *keptMeterSpy, *Manager) {
+
+	t.Helper()
 	rig, logbook, _ := conversingRig(t)
 	provider := newKeepingProvider(rig.provider)
-	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: cell(provider)},
 		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -384,7 +411,7 @@ func TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt(t *testing.T) {
 		"a refused capture":     {budget: 32 << 30, change: func(r *PendingRun) { r.Capture.State = CaptureRefused }},
 		"no conversation":       {budget: 32 << 30, change: func(r *PendingRun) { r.ConversationKey = "" }},
 		"a sibling":             {budget: 32 << 30, later: true},
-		"a box past its age":    {budget: 32 << 30, change: func(r *PendingRun) { r.BoxSince = r.BoxSince.Add(-KeptBoxMaxAge) }},
+		"a box past its age":    {budget: 32 << 30, change: func(r *PendingRun) { r.BoxSince = olderBy(r.BoxSince, KeptBoxMaxAge) }},
 		"a node keeping none":   {budget: 0},
 		"another node's box":    {budget: 32 << 30, change: func(r *PendingRun) { r.LaunchNode = "node-b" }},
 		"a box past the budget": {budget: 1 << 29},
@@ -411,6 +438,94 @@ func TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A BOX TAKEN BY A NEXT TURN KEEPS ITS FIRST LAUNCH'S DATE: its checkouts are
+// as old as that launch's, so the next turn's attach carries the date the kept
+// record holds rather than date it at its own launch, and a box handed from
+// turn to turn still reaches [KeptBoxMaxAge].
+//
+// Mutation: drop the date from the kept take, and the taker dates the box at
+// its own launch, an hour later.
+func TestABoxTakenByANextTurnKeepsItsFirstLaunchsDate(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run0 := rig.get("t2")
+		if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
+			SessionCapture{LaunchSeq: run0.LaunchSeq, CaptureSeq: 1, Launch: run0.LaunchID,
+				State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		run := rig.get("t2")
+		first := run.BoxSince
+		if first.IsZero() || !rig.coordinator.settleNoted(t.Context(), run, nil) {
+			t.Fatalf("the first turn's box, dated %v, was not settled", first)
+		}
+		if r, ok := store.record(run.SandboxID); !ok || !r.BoxSince.Equal(first) {
+			t.Fatalf("the kept record = %+v (%v), want it dated at the first launch %v", r, ok, first)
+		}
+		rig.now = rig.now.Add(time.Hour)
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+		got := rig.get("t3")
+		if got.SandboxID != run.SandboxID {
+			t.Fatalf("the next turn ran in %s, want the kept box %s", got.SandboxID, run.SandboxID)
+		}
+		if !got.BoxSince.Equal(first) || got.BoxSince.Equal(got.LaunchOpened) {
+			t.Errorf("the taken box is dated %v, want its first launch's %v, not the taker's %v",
+				got.BoxSince, first, got.LaunchOpened)
+		}
+	})
+}
+
+// AN UNREAD RUNS CLOCK NEVER READS A BOX AS YOUNG: a box's age is judged only
+// on the runs bucket's clock, so where it cannot be read the box is not kept,
+// not continued in and not taken by the next turn, which starts in a new box.
+//
+// Mutation: drop the unread check from keepable, from ContinuesIn or from the
+// kept take, and a missing stamp, which has stood for nothing, reads as young.
+func TestAnUnreadRunsClockNeverReadsABoxAsYoung(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run0 := rig.get("t2")
+		if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
+			SessionCapture{LaunchSeq: run0.LaunchSeq, CaptureSeq: 1, Launch: run0.LaunchID,
+				State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		run := rig.get("t2")
+		unread := coord.StoreNow[coord.InRuns]{}
+		read, err := rig.pending.RunsNow(t.Context())
+		if err != nil {
+			t.Fatalf("reading the runs bucket's clock: %v", err)
+		}
+		if why := rig.coordinator.keepable(settled(rig, "t2"), read); why != "" {
+			t.Fatalf("the settled box is not keepable on a read clock: %s", why)
+		}
+		if why := rig.coordinator.keepable(settled(rig, "t2"), unread); why == "" {
+			t.Error("a box was found keepable on an unread runs clock")
+		}
+		prior := PriorBox{SandboxID: run.SandboxID, Placement: run.Placement, Harness: run.Harness,
+			Status: StatusResumed, LaunchNode: run.LaunchNode, Since: run.BoxSince}
+		spec := Spec{Placement: Placement(run.Placement), Harness: run.Harness}
+		if prior.ContinuesIn(spec, unread) {
+			t.Error("a box was continued in on an unread runs clock")
+		}
+		if !rig.coordinator.settleNoted(t.Context(), run, nil) {
+			t.Fatal("the first turn did not settle")
+		}
+		if _, ok := store.record(run.SandboxID); !ok {
+			t.Fatal("the first turn's box was not kept")
+		}
+		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+		if got := rig.get("t3").SandboxID; got == run.SandboxID {
+			t.Errorf("the next turn took the kept box %s on an unread runs clock", got)
+		}
+	})
 }
 
 // NO SWEEP RECLAIMS A KEPT BOX: the host's sweep, which reclaims a box no row
@@ -495,7 +610,7 @@ func TestTheWatchReleasesAKeptBoxNoNextTurnCanTake(t *testing.T) {
 				}
 				if tc.age {
 					r, _ := store.record(run.SandboxID)
-					r.BoxSince = r.BoxSince.Add(-KeptBoxMaxAge)
+					r.BoxSince = olderBy(r.BoxSince, KeptBoxMaxAge)
 					_ = store.Keep(t.Context(), r)
 				}
 				if tc.home {
@@ -545,7 +660,8 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 			}
 			made := provider.Box([]string{"box-1", "box-2"}[i])
 			_ = store.Keep(t.Context(), KeptBox{Box: made.ID(), Turn: id, Bytes: 1 << 30,
-				KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: at, Placement: Direct})
+				KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at),
+				Placement: Direct})
 		}
 		if !rig.coordinator.roomFor(t.Context(), keeper, 2<<30) {
 			t.Fatal("no room was made for a box the budget holds")
@@ -807,4 +923,10 @@ func TestANodeWithABudgetOfZeroKeepsNoBoxAndHandsNoneOut(t *testing.T) {
 			}
 		})
 	})
+}
+
+// olderBy is since dated d earlier on the runs bucket's clock: a box that
+// much older than its row says.
+func olderBy(since coord.Stored[coord.InRuns], d time.Duration) coord.Stored[coord.InRuns] {
+	return coord.StoredOn[coord.InRuns](since.Shown().Add(-d))
 }

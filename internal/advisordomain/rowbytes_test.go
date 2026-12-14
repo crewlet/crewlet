@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -78,7 +79,7 @@ func TestTheAdvisorsListsPageAtTheirBytes(t *testing.T) {
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{
 		Run: "4c7d2e91-3b5a-4f60-8e1d-9a2b7c6d5e4f", Trigger: advisordomain.TriggerSchedule,
-		StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute), Status: advisordomain.RunDone,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)), Status: advisordomain.RunDone,
 		Classes: json.RawMessage(`[{"class":"seats.idle_with_queue","status":"done"},` +
 			`{"class":"capacity.add_seat","status":"done"},{"class":"schedule.frequent","status":"done"}]`),
 	}); err != nil {

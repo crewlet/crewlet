@@ -116,8 +116,8 @@ export interface ThreadProps {
   /** Dial the running turn's stream again. */
   onReconnect: () => void;
   /**
-   * The key of the refused turn whose question the drawer put back in the box,
-   * or null: the one turn whose notice says so (`bounce.ts`).
+   * The key of the refused turn whose question is in the box drawn with the
+   * thread, or null: the one turn whose notice says so (`bounce.ts`).
    */
   inBox?: string | null;
   /**
@@ -168,25 +168,30 @@ export function consequenceOf(turn: TurnView): string {
     : "Nothing changed.";
 }
 
-/** Why a turn this tab stopped was stopped, in one line, by what stopped it. */
+/** Why a turn this tab saw stop was stopped, in one line, by what stopped it. */
 const STOPPED_BY: Record<StopCause, string> = {
   you: "You stopped it before it finished.",
   plan_stopped: "The plan was stopped before it finished.",
   plan_guided: "You switched to Walk me through it before it finished.",
   step_reopened: "Its step was made current again before it finished.",
+  conversation_deleted: "Its conversation was deleted before it finished.",
 };
 
 /**
  * A stopped turn's line: why it stopped, what it left changed, and what
  * picks it up. A STOP ALWAYS SAYS WHY: where this tab did not send it (a
  * reload, another tab), it says only that it was stopped before it finished.
+ * NOTHING PICKS ONE UP in a deleted conversation (`deleted`), which takes no
+ * more questions, whatever stopped it.
  */
-export function stoppedLine(turn: TurnView): string {
+export function stoppedLine(turn: TurnView, deleted: boolean): string {
   const why = turn.stoppedBy ? STOPPED_BY[turn.stoppedBy] : "It was stopped before it finished.";
+  const done = `Stopped. ${why} ${consequenceOf(turn)}`;
+  if (deleted) return done;
   const next = turn.browser
     ? "The step's Try again picks it up where it stands."
     : "Ask again to pick it up where it stopped.";
-  return `Stopped. ${why} ${consequenceOf(turn)} ${next}`;
+  return `${done} ${next}`;
 }
 
 /** What an ended turn's foot copies: the answer as Markdown. */
@@ -240,6 +245,7 @@ function Turn({
   retryDisabledReason,
   inBox,
   technical,
+  deleted,
 }: {
   turn: TurnView;
   now: number;
@@ -252,9 +258,11 @@ function Turn({
     mode: AssistantTurnMode,
   ) => void;
   retryDisabledReason: string | undefined;
-  /** Whether the drawer put this turn's refused question back in the box. */
+  /** Whether this turn's refused question is in the box drawn with the thread. */
   inBox: boolean;
   technical: boolean;
+  /** The conversation was deleted: it takes no more questions. */
+  deleted: boolean;
 }) {
   const open = isOpen(turn.phase);
   const chip = runChipOf(turn, now);
@@ -300,14 +308,14 @@ function Turn({
   };
   return (
     <>
-      {turn.fromPlan ? (
+      {turn.asked ? (
         <Text as="p" variant="caption" tone="secondary">
           {PLAN_ASKED_LINE}
         </Text>
       ) : null}
       <MessageBubble
-        from={turn.fromPlan ? "other" : "self"}
-        label={turn.fromPlan ? PLAN_ASKED_LINE : undefined}
+        from={turn.asked ? "other" : "self"}
+        label={turn.asked ? PLAN_ASKED_LINE : undefined}
         attachment={
           turn.page || turn.attachments.length > 0 ? (
             <Inline gap={1} wrap>
@@ -377,7 +385,7 @@ function Turn({
       {thinking && !siteRun ? (
         <ThinkingIndicator status={thinking.status} elapsed={thinking.elapsed} />
       ) : null}
-      {turn.phase === "stopped" ? <ReplyProse text={stoppedLine(turn)} dimmed /> : null}
+      {turn.phase === "stopped" ? <ReplyProse text={stoppedLine(turn, deleted)} dimmed /> : null}
       {turn.error ? (
         <Callout
           variant="danger"
@@ -485,8 +493,8 @@ function TurnBoundary({
         <>
           {bubble ? (
             <MessageBubble
-              from={turn.fromPlan ? "other" : "self"}
-              label={turn.fromPlan ? PLAN_ASKED_LINE : undefined}
+              from={turn.asked ? "other" : "self"}
+              label={turn.asked ? PLAN_ASKED_LINE : undefined}
             >
               {turn.question}
             </MessageBubble>
@@ -512,8 +520,11 @@ function TurnBoundary({
   );
 }
 
-/** What a turn moving into `phase` announces, once, or null for a move nobody acts on. */
-function announcement(turn: TurnView): string | null {
+/**
+ * What a turn moving into `phase` announces, once, or null for a move nobody
+ * acts on, in a conversation `deleted` or not.
+ */
+function announcement(turn: TurnView, deleted: boolean): string | null {
   switch (turn.phase) {
     case "awaiting_approval": {
       const waiting = turn.cards.find(
@@ -524,7 +535,7 @@ function announcement(turn: TurnView): string | null {
     case "completed":
       return "Answer ready";
     case "stopped":
-      return stoppedLine(turn);
+      return stoppedLine(turn, deleted);
     case "failed":
       return turn.error?.message ?? `The answer failed. ${consequenceOf(turn)}`;
     default:
@@ -537,6 +548,7 @@ function useAnnouncements(view: ConversationView): void {
   const said = useRef<string>("");
   const last = view.turns.at(-1);
   const key = last ? `${last.key}:${last.phase}` : "";
+  const { deleted } = view;
   useEffect(() => {
     if (!last || said.current === key) return;
     const first = said.current === "";
@@ -544,9 +556,9 @@ function useAnnouncements(view: ConversationView): void {
     // A CONVERSATION OPENED FROM HISTORY is not news: nothing is said for
     // the turn it was opened on.
     if (first) return;
-    const words = announcement(last);
+    const words = announcement(last, deleted);
     if (words) announce(words);
-  }, [key, last]);
+  }, [key, last, deleted]);
 }
 
 /**
@@ -596,8 +608,9 @@ export function Thread({
       threadPlansOf(
         view.turns.flatMap((t) => t.cards),
         view.turns,
+        view.deleted,
       ),
-    [view.turns],
+    [view.turns, view.deleted],
   );
   // A FILE HELD FOR A PLAN'S STEP goes with that plan: another conversation,
   // or a newer plan in this one, lets it go.
@@ -629,6 +642,7 @@ export function Thread({
                 retryDisabledReason={retryDisabledReason}
                 inBox={turn.key === inBox}
                 technical={technical}
+                deleted={view.deleted}
               />
             )}
           </TurnBoundary>
@@ -667,6 +681,11 @@ export function Thread({
       ) : view.fault !== null ? (
         <Callout variant="warning" role="alert" title="The answer could not be followed">
           Open the conversation again from Conversations to see where it stands.
+        </Callout>
+      ) : null}
+      {view.behind !== null ? (
+        <Callout variant="warning" role="status" title="This conversation may be out of date">
+          {view.behind} Open it again from Conversations to see where it stands.
         </Callout>
       ) : null}
     </>

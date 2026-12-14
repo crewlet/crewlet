@@ -287,17 +287,22 @@ Datadog posts an **empty body** unless the webhook defines a payload template, w
   "tags": "$TAGS",
   "link": "$LINK",
   "scope": "$ALERT_SCOPE",
-  "event_type": "$EVENT_TYPE"
+  "event_type": "$EVENT_TYPE",
+  "date": "$DATE"
 }
 ```
 
 `$TAGS` is what routing runs on, so an alert cannot reach its owner without it. `$LINK`, `$EVENT_TITLE` and `$ALERT_SCOPE` tell a seat where to look.
 
-`$ID` identifies the **notification**; the webhook edge deduplicates a retry on it. `$ALERT_ID` identifies the **monitor** and makes a trigger and its recovery one conversation: a Datadog title carries the state (`[Triggered] API latency`, then `[Recovered] API latency`), so keying on it would split every incident in two. An alert from a definition written before `monitor_id` existed carries none and falls back to the title.
+`$ID` identifies the **notification**; the webhook edge deduplicates a retry on it. `$ALERT_ID` identifies the **monitor** and makes a trigger and its recovery one conversation: a Datadog title carries the state (`[Triggered] API latency`, then `[Recovered] API latency`), so keying on it would split every incident in two. An alert whose definition carries no `monitor_id` (a hand-edited one) falls back to the title.
+
+`$DATE` is when Datadog says the transition happened, in epoch milliseconds. Each trigger, recovery and re-trigger is its own Datadog event with its own `$DATE`, so an incident's notifications wake their seat in the order the monitor changed state, whichever node received each; `$LAST_UPDATED` would move when the event is edited later. A `date` after the alert arrived, or more than a day before, is held to that day, Datadog documenting retries but no bound on how late they run; an alert without one is ordered by when it arrived ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
 
 Every value is quoted, including `$PRIORITY`: an unquoted variable that expands to nothing yields `"priority": ,`, which is not JSON and which Datadog posts anyway. The engine still accepts a bare number, so a hand-unquoted template loses no alerts until the next pass restores this one.
 
 Every field is optional on the way in: a firing alert is real even if its priority did not come through, so it is never dropped over an edited template.
+
+A webhook whose definition differs from this one is rewritten to it on the next reconcile pass, so an existing integration takes this template with no step of its own.
 
 ## Deduplication
 

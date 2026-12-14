@@ -62,8 +62,8 @@ search results; don't file work there.
 epic in `PROD` can link to its implementation stories in `ENG`. Every
 seat is a member of `LEAD`, so cross-cutting docs (this page,
 Repo Ownership, strategy notes) are reachable from any agent's
-`## Relevant knowledge` search. The CTO sits in `LEAD` but reviews
-`ENG` ADRs constantly — that's fine, the CTO's account is a member of both projects, so both surface in its `## Relevant knowledge` search.
+`search_knowledge`. The CTO sits in `LEAD` but reviews
+`ENG` ADRs constantly — that's fine, the CTO's account is a member of both projects, so both surface in its `search_knowledge`.
 
 **Work-item key conventions.** Work items are `LEAD-N`, `PROD-N`, `ENG-N`.
 The Leadership and Product backlogs are typically epic-heavy; the

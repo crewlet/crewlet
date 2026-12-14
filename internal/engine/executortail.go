@@ -33,7 +33,7 @@ func (e *Engine) armExecutorTails(ctx context.Context) error {
 		// (buildSandboxRuntime refuses it), so there is nothing to watch.
 		return nil
 	}
-	pending := sandbox.NewCoordStore(e.backends.Fleet)
+	pending := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	var q sandboxTailQueue
 	if e.backends.Queue != nil {
 		q = e.backends.Queue

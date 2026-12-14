@@ -287,17 +287,17 @@ func (o EmbedOutcome) Valid() bool {
 	return false
 }
 
-// PrefetchSummary fires once per turn, after the six context blocks the
-// executor's prompt is built from resolve, recording hit and rendered size for
-// each of them.
+// PrefetchSummary fires once per turn, after the context blocks the executor's
+// prompt is built from resolve, recording hit and rendered size for each of
+// them.
 //
 // IT IS THE ONLY VISIBILITY THIS PIPELINE HAS. Every block but two degrades
-// silently on failure by design (an unreachable store, an unconfigured
-// auxiliary model, a filter that selected nothing), so without this event a seat
-// with no memory looks like one whose stores had nothing to say. The two are
-// the knowledge and chat-thread blocks, which say in words when their source
-// could not be read. A block stuck at zero hit rate is a configuration or data
-// problem, not a turn problem.
+// silently on failure by design (an unreachable store, a failing embedder, a
+// seat with nothing kept), so without this event a seat with no memory looks
+// like one whose stores had nothing to say. The two are the chat-thread and
+// systems blocks, which say in words when their source could not be read. A
+// block stuck at zero hit rate is a configuration or data problem, not a turn
+// problem.
 type PrefetchSummary struct {
 	Agent       string `json:"agent_id"`
 	AgentHandle string `json:"agent_handle"`
@@ -311,9 +311,9 @@ type PrefetchSummary struct {
 	// StartedAt is when the context assembly began, UTC, and DurationMS how
 	// long it took, measured where it ran. The prefetch is the stretch
 	// between a turn announcing itself and its first phase opening — it
-	// reads a diary, a thread and a knowledge base, and calls an auxiliary
-	// model for two of them — and without its own measurement a turn's
-	// timeline had a gap there nothing on the record could explain.
+	// reads a diary, a thread and the atlas, and embeds the ask — and
+	// without its own measurement a turn's timeline had a gap there nothing
+	// on the record could explain.
 	StartedAt              time.Time `json:"started_at,omitzero"`
 	DurationMS             int       `json:"duration_ms"`
 	CounterpartyHit        bool      `json:"counterparty_hit"`
@@ -324,16 +324,8 @@ type PrefetchSummary struct {
 	EpisodeRecallBytes     int       `json:"episode_recall_bytes"`
 	PersonalMemoryHit      bool      `json:"personal_memory_hit"`
 	PersonalMemoryBytes    int       `json:"personal_memory_bytes"`
-	RelevantKnowledgeHit   bool      `json:"relevant_knowledge_hit"`
-	RelevantKnowledgeBytes int       `json:"relevant_knowledge_bytes"`
-	// RelevantKnowledgeSelectionCount distinguishes the two hit=true paths: a
-	// non-zero count means the filter rendered real picks, while zero with
-	// hit=true means it ran, found nothing relevant, and rendered the empty
-	// hint. Operators investigating low effectiveness pivot on this to tell "no
-	// signal" from "hint nudge only".
-	RelevantKnowledgeSelectionCount int  `json:"relevant_knowledge_selection_count"`
-	ThreadContextHit                bool `json:"thread_context_hit"`
-	ThreadContextBytes              int  `json:"thread_context_bytes"`
+	ThreadContextHit       bool      `json:"thread_context_hit"`
+	ThreadContextBytes     int       `json:"thread_context_bytes"`
 	// ThreadContextPosts is how many messages of the chat thread the turn
 	// was woken in were handed to the seat. It answers HOW MUCH, and
 	// nothing else: a zero is produced by a thread that could not be read
@@ -374,11 +366,11 @@ type PrefetchSummary struct {
 	SystemsNamed int  `json:"systems_named"`
 	SystemsBytes int  `json:"systems_bytes"`
 	// TriggerRequiresRecon says the trigger was a bare pointer, so the
-	// personal-memory, relevant-knowledge and episode-recall prefetches skipped
-	// their aux-LLM call entirely: their hit and byte counts reflect the GATE,
-	// not a filter that ran and found nothing. This is the field that tells
-	// "empty because gated" from "the filter selected nothing". Such a turn
-	// searches later instead, with the executor's own search_knowledge call.
+	// personal-memory and episode-recall prefetches skipped their similarity
+	// search: the memory block holds the newest notes alone, and the recall
+	// block's hit reflects the GATE, not a search that ran and found nothing.
+	// Such a turn searches later instead, with the executor's own
+	// refresh_memory and query_episodes calls.
 	TriggerRequiresRecon bool `json:"trigger_requires_recon"`
 	// TurnEmbedding is what became of the vector the personal-memory and
 	// episode-recall searches rank by — see [EmbedOutcome]. It is the field
@@ -401,7 +393,7 @@ func (e PrefetchSummary) AgentID() string { return e.Agent }
 
 // SummaryFor counts hits out of every block and flags a gated turn
 // separately: without the flag, a thin trigger and a genuinely empty set of
-// stores produce the same "0/6" and lead an operator to look in the wrong
+// stores produce the same "0/7" and lead an operator to look in the wrong
 // place.
 //
 // THE DENOMINATOR IS THE SLICE'S OWN LENGTH. It was a literal, and a literal
@@ -411,7 +403,7 @@ func (e PrefetchSummary) AgentID() string { return e.Agent }
 func (e PrefetchSummary) SummaryFor(actor string) string {
 	blocks := []bool{
 		e.CounterpartyHit, e.SynthesizedSkillsHit, e.EpisodeRecallHit,
-		e.PersonalMemoryHit, e.RelevantKnowledgeHit, e.ThreadContextHit, e.OpenAsksHit, e.SystemsHit,
+		e.PersonalMemoryHit, e.ThreadContextHit, e.OpenAsksHit, e.SystemsHit,
 	}
 	hits := 0
 	for _, hit := range blocks {
@@ -421,7 +413,7 @@ func (e PrefetchSummary) SummaryFor(actor string) string {
 	}
 	gated := ""
 	if e.TriggerRequiresRecon {
-		gated = " (thin trigger, filters gated)"
+		gated = " (thin trigger, searches gated)"
 	}
 	return lead(actor, fmt.Sprintf("prefetch: %d/%d hits%s", hits, len(blocks), gated))
 }

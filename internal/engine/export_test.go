@@ -6,8 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -19,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -361,4 +367,81 @@ func ForgetPersonBlinderForTest(e *Engine) {
 	e.personBlinds.mu.Lock()
 	defer e.personBlinds.mu.Unlock()
 	e.personBlinds.held = nil
+}
+
+// HandBack is two nodes on one memory broker and coordination store, each
+// armed as New arms a node: B launched a browser seat's job, parked on its
+// executor, holds the seat, and its box checked in playing a hold; A holds
+// nothing, and follows a job from the fleet's run records, B's store. Run is
+// the job's record, which Runs reads as any node of the fleet reads it, for a
+// case outside the package whose subject is a route A serves, which this
+// package cannot import.
+type HandBack struct {
+	A      *Engine
+	Leases *coordmemory.Backend
+	Run    sandbox.PendingRun
+	Runs   sandbox.PendingStore
+	job    screenedLaunch
+}
+
+// NewHandBack is [HandBack], B armed before it launches the job, as New arms a
+// node before its host claims a seat, so the job's hub opens with its control.
+// A's followers are built over B's store as a node with a fleet record builds
+// its own over the fleet's ([Engine.armBrowserScreens]).
+func NewHandBack(t *testing.T) HandBack {
+	t.Helper()
+	var leases *coordmemory.Backend
+	job := launchScreened(t, true, ensureReady(browser.ExpectedChromiumVersion, "expected"),
+		func(e *Engine) { leases = armScreenedNode(t, e) })
+	run := holdScreenedSeat(t, job, leases)
+	checkinScreen(t, job.client, job.endpoint, job.launch)
+	broker := job.engine.backends.Queue.(*queuememory.Queue).Broker().Client()
+	if err := broker.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = broker.Stop(context.WithoutCancel(t.Context())) })
+	a := &Engine{id: "node-a", incarnation: "node-a:" + uuid.NewString(),
+		backends: &Backends{Queue: broker, Coord: leases}, screenWires: testScreenWires(), inputWires: testInputWires()}
+	if err := a.armBrowserScreens(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pending := job.engine.sandbox.Load().pending
+	followers, err := screen.NewFollowers(t.Context(), screen.FleetOptions{Node: a.id, Broker: broker,
+		Leases: leases, Wires: a.screenWires, Records: pending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.browserFollowers = followers
+	t.Cleanup(func() {
+		a.stopBrowserScreens(context.WithoutCancel(t.Context()))
+		a.stopBrowserControls(context.WithoutCancel(t.Context()))
+	})
+	return HandBack{A: a, Leases: leases, Run: run, Runs: pending, job: job}
+}
+
+// Held is the box's poll of B's job once its hub states the take at epoch.
+func (h HandBack) Held(t *testing.T, epoch int64) browser.PollAnswer {
+	t.Helper()
+	opened, _ := h.job.engine.bridge.ScreenOf(uuid.MustParse(h.Run.AgentID), h.job.turn, h.job.launch)
+	if opened == nil {
+		t.Fatal("node B's bridge holds no browser of the job")
+	}
+	heldAt(t, opened, epoch)
+	return pollScreen(t, h.job.client, h.job.endpoint, browser.PollQuery{})
+}
+
+// Next is the box's poll of B's job after told, as its relay asks it.
+func (h HandBack) Next(t *testing.T, told browser.PollAnswer) browser.PollAnswer {
+	t.Helper()
+	return pollScreen(t, h.job.client, h.job.endpoint, browser.PollQuery{Hub: told.Hub, Level: told.Level,
+		After: told.Cursor, NamesAfter: true})
+}
+
+// Shown is the next view s hands its reader that holds, waiting for it as a
+// case of another node's follower does ([nextRecord]).
+func (HandBack) Shown(t *testing.T, what string, s *screen.Stream,
+	holds func(*screen.StreamView) bool) *screen.StreamView {
+
+	t.Helper()
+	return nextRecord(t, what, s, func(r screen.Record) bool { return r.View != nil && holds(r.View) }).View
 }

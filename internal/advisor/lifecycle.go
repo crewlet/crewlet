@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -147,11 +148,13 @@ func Stale(g Group, confirmed, now time.Time) bool {
 
 // Stored is a finding as the store keeps it.
 type Stored struct {
-	ID          string
-	Version     uint64
-	State       State
-	Revision    int
-	EffectDueAt time.Time
+	ID       string
+	Version  uint64
+	State    State
+	Revision int
+	// EffectDueAt is when an applied finding's effect is checked, on the
+	// fleet's time: its fix is never found ineffective early.
+	EffectDueAt fleettime.Deadline
 	// AppliedFix is the option an applied finding's person sent, by its digest.
 	AppliedFix string
 	// Ineffective are the options applied for its key that did not clear
@@ -177,20 +180,32 @@ type Stored struct {
 // Reading is what one run concluded about: the groups it ran, and the sources
 // it could not read, whose classes it says nothing about.
 type Reading struct {
-	At     time.Time
+	At time.Time
+	// Fleet is the fleet's time the run judges an applied fix's effect check
+	// on, pinned once per run and held to [fleettime.WindowClockErr]
+	// ([FleetReading]).
+	Fleet  fleettime.Clock
 	Groups []Group
 	Unread []string
 	// Held reports whether the company still has the subject; nil holds every one.
 	Held func(Subject) bool
 	// LastDone is when a run last concluded about each scope ([ScopeOf]), for
-	// the findings this run says nothing about.
-	LastDone map[string]time.Time
+	// the findings this run says nothing about, aged on Fleet: a finding no
+	// run confirms is never expired early by a holder whose clock runs ahead.
+	LastDone map[string]fleettime.Started
 	// Partial is a reading cut short by its bound that listed what it had:
 	// what it observed opens or refreshes, and what it did not observe stays
 	// as it is rather than closing. Cuts is the same for the findings each
 	// cut record may have dropped alone ([Answer.Partial], [Cut.Holds]).
 	Partial bool
 	Cuts    []Cut
+}
+
+// FleetReading is the clock a run judges its effect checks on: fleet held to
+// [fleettime.WindowClockErr] and pinned, so every finding in one run is judged
+// on one reading, never early and at most 4·WindowClockErr late (ADR-0203).
+func FleetReading(fleet fleettime.Clock) fleettime.Clock {
+	return fleet.WithinAtMost(fleettime.WindowClockErr).Pinned()
 }
 
 // holdsOpen reports whether r, not observing f, says nothing of it: r was cut
@@ -290,7 +305,7 @@ func Reconcile(stored []Stored, observed []Observation, r Reading) []Transition 
 		}
 		kept := *o
 		kept.Finding = WithoutIneffective(withWordsOf(o.Finding, s.Observation.Finding), s.Ineffective)
-		if t, ok := again(s, &kept, r.At); ok {
+		if t, ok := again(s, &kept, r.Fleet); ok {
 			out = append(out, t)
 		}
 	}
@@ -301,7 +316,7 @@ func Reconcile(stored []Stored, observed []Observation, r Reading) []Transition 
 		case seen[key]:
 		case r.holdsOpen(f) && r.Concludes(f):
 		case !r.Concludes(f):
-			if last, ok := r.LastDone[ScopeOf(f)]; ok && r.At.Sub(last) > StaleAfter*GroupOf(f).Interval()+ExpireAfter {
+			if r.LastDone[ScopeOf(f)].Older(r.Fleet, StaleAfter*GroupOf(f).Interval()+ExpireAfter) {
 				out = append(out, Transition{Step: StepClose, Stored: s, State: StateExpired, Reason: ReasonNotConfirmed})
 			}
 		case !held(f.Subject):
@@ -328,11 +343,11 @@ func withWordsOf(o, was Finding) Finding {
 }
 
 // again is the step a live finding observed again takes, false for none.
-func again(s *Stored, o *Observation, now time.Time) (Transition, bool) {
+func again(s *Stored, o *Observation, fleet fleettime.Clock) (Transition, bool) {
 	was := s.Observation.Finding
 	moved := MovedFacts(was.Evidence, o.Finding.Evidence)
 	switch {
-	case s.State == StateApplied && !s.EffectDueAt.IsZero() && !now.Before(s.EffectDueAt):
+	case s.State == StateApplied && !s.EffectDueAt.IsZero() && s.EffectDueAt.Passed(fleet):
 		return Transition{Step: StepIneffective, Stored: s, Observed: o, State: StateOpen, Moved: moved}, true
 	case VerdictDigest(was) != VerdictDigest(o.Finding) || FixDigest(was.Fix) != FixDigest(o.Finding.Fix):
 		return Transition{Step: StepRevise, Stored: s, Observed: o, State: s.State,

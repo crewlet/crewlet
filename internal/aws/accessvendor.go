@@ -68,9 +68,10 @@ func (accessVendor) BoxDefaults(c *config.Company, role *config.Role) seataccess
 // level change reached a live session within about 2 minutes, live.
 const settleFor = 2 * time.Minute
 
-// settling marks a grant the step wrote as still applying.
-func settling() *seataccess.Settling {
-	return &seataccess.Settling{Reason: "AWS is still applying the change", Until: time.Now().Add(settleFor)}
+// settling marks a grant the step wrote as still applying, read on this
+// node's clock after the write; the sync converts it at receipt.
+func settling() *seataccess.StepSettling {
+	return &seataccess.StepSettling{Reason: "AWS is still applying the change", Until: time.Now().Add(settleFor)}
 }
 
 // levelInfo is how the Agents tab names a level, and its note.

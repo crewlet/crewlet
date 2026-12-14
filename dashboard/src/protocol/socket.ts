@@ -51,7 +51,7 @@ import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
 import { auth } from "./auth.ts";
-import { readRefusal, RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
+import { engineWaitMs, readRefusal, RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
 import { retryAfterMs } from "./retry.ts";
 import {
   needSession,
@@ -267,6 +267,19 @@ export function isLogRefusal(refusal: QueryRefusal | LogRefusal): refusal is Log
 export function unavailableRetryMs(refusal: QueryRefusal | LogRefusal | null): number | null {
   if (refusal === null || !isLogRefusal(refusal)) return UNAVAILABLE_RETRY_MS;
   return retryAfterMs(refusal.retryAfter);
+}
+
+/**
+ * The wait before a question `err` refused is asked again, in milliseconds,
+ * or `null` where it is not: an `unavailable` answer's ({@link
+ * unavailableRetryMs}), whether a frame said it or a code read over REST
+ * (`codeRest`, which refuses as a {@link QueryError}). Every other refusal is
+ * a decision, and a failure that is no refusal names no wait.
+ */
+export function questionWaitMs(err: unknown): number | null {
+  return err instanceof QueryError && err.message === "unavailable"
+    ? unavailableRetryMs(err.refusal)
+    : null;
 }
 
 /**
@@ -1104,11 +1117,11 @@ export class LiveSocket {
    * THE READ FIRST, so the dial names the reader the tab has just recorded
    * and the engine refuses it if the cookie moves before it lands. The
    * engine's `401` is nobody, the sign-in need every transport raises
-   * ([RestError.needsSignIn]). ANY OTHER FAILURE
-   * DIALS NOTHING and asks again on the backoff: the read says nothing about
-   * who this is, and a dial now would be served as whoever holds the cookie
-   * to a tab that could not tell them from its next reader. A session the
-   * app hands the tab over for dials nothing: the tab is being reloaded.
+   * ([RestError.needsSignIn]). ANY OTHER FAILURE DIALS NOTHING and asks
+   * again when the engine said, as a refused dial does ([redialWhenSaid]),
+   * or on the backoff: a dial now would be served as whoever holds the
+   * cookie to a tab that could not tell them from its next reader. A
+   * session the app hands the tab over for dials nothing: it is reloading.
    */
   private async learnReader(): Promise<void> {
     this.learning = true;
@@ -1118,7 +1131,7 @@ export class LiveSocket {
     } catch (err) {
       this.learning = false;
       if (err instanceof RestError && err.needsSignIn) this.authRejected();
-      else this.scheduleReconnect();
+      else this.scheduleReconnect(engineWaitMs(err) ?? undefined);
       return;
     }
     this.learning = false;

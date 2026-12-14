@@ -34,8 +34,8 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			// THE VERSIONED-FIELD TABLE, and a record carrying each field alone: a
 			// begin, a capture's context and cut-off (version 2); an end's sessions that
 			// ran out of context (3); an end's went_on and last word (4); the other
-			// conversations an end served (5). A build reading a lower version retains
-			// each rather than applies it.
+			// conversations an end served (5); each op on a seat's harness files (16).
+			// A build reading a lower version retains each rather than applies it.
 			Fields:     executordomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
 			Kinds:      kindNames(),
@@ -176,9 +176,24 @@ func suitePayload(kind executordomain.ObjectKind, id string) (
 			executordomain.Generation{V: 1, Generation: 2, By: "suite", StreamAt: suiteStamped}
 	case executordomain.KindBarrier:
 		return executordomain.Subject{Kind: kind, ID: id}, executordomain.OpBarrier, sentinel, nil
+	case executordomain.KindHarness:
+		return executordomain.HarnessSubject(id, "claude-code"), executordomain.OpHarnessApply, seatScope(id),
+			harnessOf(id)
 	}
 	return executordomain.Subject{Kind: kind, ID: id}, executordomain.OpSeatDelete, sentinel,
 		executordomain.SeatDelete{V: 1, Handle: id}
+}
+
+// harnessOf is one turn's apply of id's harness files: one memory file
+// written whole, inline.
+func harnessOf(id string) executordomain.HarnessFiles {
+	content := "remember " + id
+	turn := executorkeep.TurnProvenance{Turn: suiteTurn(id)}
+	return executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code", Turn: &turn,
+		Put: []executordomain.HarnessPut{{Path: "memory/" + id + ".md", Kind: executorkeep.FileMemory,
+			Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(content),
+			Size: int64(len(content)), Content: content,
+			Entries: []executordomain.HarnessEntries{{Turn: turn.Turn, Keys: []string{""}}}}}}
 }
 
 // suiteMedia is one media object a capture of id's names.
@@ -196,8 +211,27 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op      executordomain.OpKind
 		scope   executordomain.ScopeSet
 		payload any
+		subject = executordomain.ConversationSubject(id, suiteConversation, suiteTurn(id))
 	)
 	switch field.Name {
+	case "RecordEnvelope.Op harness_apply":
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), harnessOf(id)
+	case "RecordEnvelope.Op harness_put":
+		h := harnessOf(id)
+		h.Turn, h.Put[0].Entries[0].Turn = nil, ""
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessPut, seatScope(id), h
+	case "RecordEnvelope.Op harness_remove":
+		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessRemove, seatScope(id)
+		payload = executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code",
+			Remove: []string{"memory/" + id + ".md"}}
+	case "RecordEnvelope.Op harness_remove_entry":
+		h := harnessOf(id)
+		h.Turn, h.Put[0].Entries[0].Turn = nil, ""
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessRemoveEntry, seatScope(id), h
 	case "RecordEnvelope.Op begin":
 		op, scope, payload = executordomain.OpBegin, executordomain.ScopeSet{Subject: true}, beginOf(id)
 	case "Capture.ContextTokens":
@@ -262,6 +296,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
 		payload = executordomain.End{V: 1, Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}}
+	case "RecordEnvelope.Op box_archive":
+		// A TURN'S BOX SEALED for its conversation's next turn: an older build
+		// retains the record rather than leave the object named by no row.
+		op, scope = executordomain.OpBoxArchive, seatScope(id)
+		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
+			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveRelease,
+			Object: objstore.KeyAt(suiteStamped).String(), Reason: executorkeep.BoxReleaseRestored}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.
@@ -306,8 +347,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	}
 	return executordomain.Encode(executordomain.MutationRecord{
 		RecordEnvelope: executordomain.RecordEnvelope{
-			OpID: "suite-carrying", Subject: executordomain.ConversationSubject(id, suiteConversation,
-				suiteTurn(id)),
+			OpID: "suite-carrying", Subject: subject,
 			Op: op, CreatedAt: suiteStamped, Gen: 1, Writer: "suite-node", Scope: scope,
 		},
 		Mutation: body, Actor: "suite", ActorKind: iam.ActorSystem,
@@ -390,4 +430,29 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 			Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: "suite: not kept"}},
 	})
 	return err
+}
+
+// EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED HarnessRecordVersion, above
+// every build before them, so such a build defers the seat's records rather
+// than apply an op it has no case for. Mutation: drop one op's row from the
+// versioned-field table, and its record is stamped where an older build reads
+// it.
+func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, op := range []executordomain.OpKind{executordomain.OpHarnessApply, executordomain.OpHarnessPut,
+		executordomain.OpHarnessRemove, executordomain.OpHarnessRemoveEntry} {
+		field := statelog.VersionedField{Name: "RecordEnvelope.Op " + string(op)}
+		raw, err := carryingSuiteRecord(field)
+		if err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		env, err := executordomain.DecodeEnvelope(raw)
+		if err != nil {
+			t.Fatalf("%s: decode: %v", op, err)
+		}
+		if env.Op != op || env.V != executordomain.HarnessRecordVersion {
+			t.Errorf("a %s record is stamped %d (op %s); want %d", op, env.V, env.Op,
+				executordomain.HarnessRecordVersion)
+		}
+	}
 }

@@ -18,12 +18,14 @@ func TestEveryClockIsReadOffTheBucketThatStampsIt(t *testing.T) {
 	t.Parallel()
 	f := openFleet(t, embeddedNATS(t))
 	for clock, stamps := range map[coord.BucketClock]jetstream.KeyValue{
-		coord.PositionsClock:  f.positions,
-		coord.MailboxesClock:  f.mailboxes,
-		coord.DeliveriesClock: f.deliveries,
-		coord.ClaimsClock:     f.claims,
-		coord.SpendsClock:     f.spends,
-		coord.ChatReadsClock:  f.chatReads,
+		coord.PositionsClock:   f.positions,
+		coord.MailboxesClock:   f.mailboxes,
+		coord.DeliveriesClock:  f.deliveries,
+		coord.ClaimsClock:      f.claims,
+		coord.SpendsClock:      f.spends,
+		coord.ChatReadsClock:   f.chatReads,
+		coord.NodeStatusClock:  f.nodeStatus,
+		coord.ApplyStatusClock: f.status,
 	} {
 		kv, err := f.clockedBucket(clock)
 		if err != nil {

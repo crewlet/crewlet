@@ -551,7 +551,7 @@ func TestTheTokenArmNeedsItsDirectoryChartAndFleetTime(t *testing.T) {
 
 // A TIER A TOKEN PROVES ITSELF ON THE CAPPED CLOCK: the guard stamps the
 // proof a token presented here makes on the fleet's time held to
-// [iam.WindowClockErr], so on a node two hours ahead measured to within a
+// [fleettime.WindowClockErr], so on a node two hours ahead measured to within a
 // nanosecond more, the proof is the raw clock's and the step-up window runs
 // whole from it; at the cap, from the fleet's earliest.
 //
@@ -564,7 +564,7 @@ func TestATierATokensProofIsStampedOnTheCappedClock(t *testing.T) {
 	b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: value, Grants: []iam.Grant{iam.GrantWorklet}}}
 	for _, tc := range []struct {
 		within, proved time.Duration
-	}{{iam.WindowClockErr, -iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+	}{{fleettime.WindowClockErr, -fleettime.WindowClockErr}, {fleettime.WindowClockErr + time.Nanosecond, ahead}} {
 		fleet := fleettime.New(func() time.Time { return at.Add(ahead) },
 			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })
 		got, _ := present(t, auth.New(&b, fleet), http.MethodGet, "/agents", value)
@@ -579,7 +579,7 @@ func TestATierATokensProofIsStampedOnTheCappedClock(t *testing.T) {
 
 // A TOKEN'S LIFETIME IS CARRIED ON THE CAPPED CLOCK: the clock a request
 // through a machine token carries to whatever ends with it (a live view's
-// timer) counts a measure past [iam.WindowClockErr] as none, so on a node two
+// timer) counts a measure past [fleettime.WindowClockErr] as none, so on a node two
 // hours ahead it reads the raw clock; at the cap, the fleet's latest.
 //
 // Mutation: build the arm on the clock as handed, and this is red.
@@ -588,7 +588,7 @@ func TestATokensLifetimeIsCarriedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	const ahead = 2 * time.Hour
 	for _, tc := range []struct {
 		within, reads time.Duration
-	}{{iam.WindowClockErr, iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, ahead}} {
+	}{{fleettime.WindowClockErr, fleettime.WindowClockErr}, {fleettime.WindowClockErr + time.Nanosecond, ahead}} {
 		m := newMachineRig(t)
 		m.fleet = fleettime.New(func() time.Time { return m.at.Add(ahead) },
 			func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })

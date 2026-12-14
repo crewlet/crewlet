@@ -50,8 +50,7 @@
 import { ACTIONS } from "../contract/actions.ts";
 import { session, type SessionDomain, type SessionFloors } from "./session.ts";
 import { layoutOpID } from "./gate.ts";
-import { isAbort, pathSegment, rest, RestError } from "./rest.ts";
-import { retryAfterMs } from "./retry.ts";
+import { engineWaitMs, pathSegment, rest, RestError } from "./rest.ts";
 import {
   CONNECTION_DROPPED,
   writeFailed,
@@ -60,7 +59,6 @@ import {
   type Caveat,
   type CaveatAction,
 } from "./writeOutcome.ts";
-import type { Remedy } from "./remedy.ts";
 import { refusedFieldSentence } from "./refusedFields.ts";
 
 /** A change the dashboard may make: a key of `contract/actions.ts`. */
@@ -129,8 +127,7 @@ export type ActResult =
        * (`writeOutcome.ts`'s `WORDED_FOR_A_PERSON`, ADR-0060), and `""` where
        * it sent none or wrote it for whoever built the request. Where there is
        * one it is also the sentence above (`writeOutcome.ts`'s `sentenceOf`); a
-       * screen that shows the engine's words for every refusal reads it here
-       * (`answer_knowledge`).
+       * screen that shows the engine's words for every refusal reads it here.
        */
       detail: string;
       /** The engine's own remedy, where it sent one. */
@@ -167,8 +164,6 @@ export type ActResult =
        * press sent again on its own waits.
        */
       retryAfterMs?: number;
-      /** Where the limit that caused it is changed, for a refusal a limit caused (a spent budget, a model at its usage limit). */
-      remedy: Remedy | null;
     };
 
 export interface ActOptions {
@@ -178,7 +173,6 @@ export interface ActOptions {
    * attempt, or a retry would be a second write.
    */
   opId?: string;
-  signal?: AbortSignal;
   /** The floors a write raises. The tab's own unless a suite brings one. */
   floors?: SessionFloors;
   /** Called before each wait to ask an unknown answer again ([CONFIRM_ASKS]). */
@@ -197,21 +191,9 @@ export interface ActOptions {
  */
 export const CONFIRM_ASKS = 3;
 
-/** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  const aborted = () => new DOMException("The press was abandoned.", "AbortError");
-  return new Promise((done, fail) => {
-    if (signal?.aborted) return fail(aborted());
-    const stop = () => {
-      clearTimeout(timer);
-      fail(aborted());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", stop);
-      done();
-    }, ms);
-    signal?.addEventListener("abort", stop, { once: true });
-  });
+/** Resolves after ms. */
+function pause(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms));
 }
 
 /**
@@ -265,7 +247,7 @@ export async function act<T extends ActionTool>(
   for (let asked = 0; reask && asked < CONFIRM_ASKS; asked++) {
     if (result.kind !== "unknown" || result.retryAfterMs === undefined) break;
     options.onRecheck?.();
-    await pause(result.retryAfterMs, options.signal);
+    await pause(result.retryAfterMs);
     const again = await attempt(tool, args, opId, options);
     if (again.kind === "refused") break;
     result = again;
@@ -289,10 +271,8 @@ async function attempt<T extends ActionTool>(
       body: { args },
       contentType: "application/json",
       headers: { "Idempotency-Key": opId },
-      signal: options.signal,
     }));
   } catch (err) {
-    if (isAbort(err)) throw err;
     if (!(err instanceof RestError)) return unknown(CONNECTION_DROPPED);
     return refusalOf(tool, opId, err, floors);
   }
@@ -324,7 +304,7 @@ function refusalOf(
   const failed = writeFailed(err);
   if (failed.kind === "unknown") {
     // THE ENGINE'S WAIT, where its 503 named one; none for no answer at all.
-    const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+    const wait = engineWaitMs(err);
     return {
       kind: "unknown",
       tool,

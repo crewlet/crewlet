@@ -88,7 +88,7 @@ var _ builtin.DelegatedDesk = delegatedDesk{}
 
 func (d delegatedDesk) answers() sandbox.AnswerDesk {
 	b := d.engine.backends
-	return sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(b.Fleet), Queue: b.Queue, Seal: d.engine.AnswerSeal()}
+	return sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(b.Fleet, d.engine.FleetTime), Queue: b.Queue, Seal: d.engine.AnswerSeal()}
 }
 
 func (d delegatedDesk) Rule(kind delegated.Kind) ([]string, int, int, bool) {
@@ -178,12 +178,12 @@ func (d delegatedDesk) Allow(ctx context.Context, bucket string, limit int, now 
 
 func (d delegatedDesk) Give(ctx context.Context, run sandbox.PendingRun,
 	v sandbox.HeldVerdict) (sandbox.HeldCall, bool, error) {
-	return sandbox.NewCoordStore(d.engine.backends.Fleet).GiveDelegateVerdict(ctx, run.TurnID, run.LaunchID,
+	return sandbox.NewCoordStore(d.engine.backends.Fleet, d.engine.FleetTime).GiveDelegateVerdict(ctx, run.TurnID, run.LaunchID,
 		run.HeldCall.ID, v)
 }
 
 func (d delegatedDesk) Escalate(ctx context.Context, run sandbox.PendingRun, e sandbox.HeldEscalation) (bool, error) {
-	return sandbox.NewCoordStore(d.engine.backends.Fleet).EscalateHeld(ctx, run.TurnID, run.LaunchID,
+	return sandbox.NewCoordStore(d.engine.backends.Fleet, d.engine.FleetTime).EscalateHeld(ctx, run.TurnID, run.LaunchID,
 		run.HeldCall.ID, e)
 }
 
@@ -259,7 +259,7 @@ func (e *Engine) wakeDelegates(ctx context.Context, run sandbox.PendingRun) {
 		// A DELEGATE'S OWN REQUEST goes to people now, not at its deadline
 		// (ownRequest).
 		if e.backends != nil && e.backends.Fleet != nil {
-			escalateHeld(ctx, sandbox.NewCoordStore(e.backends.Fleet), sshServers{engine: e},
+			escalateHeld(ctx, sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), sshServers{engine: e},
 				delegatedDesk{engine: e}.RawArguments, run, word, said, time.Now())
 		}
 		return
@@ -390,7 +390,7 @@ func (e *Engine) delegatedRequest(ctx context.Context, handle string,
 	if e.backends == nil || e.backends.Fleet == nil {
 		return &types.DelegatedRequest{Unread: "this node reaches no run records"}, true
 	}
-	run, found, err := sandbox.NewCoordStore(e.backends.Fleet).Get(ctx, r.HeldTurn)
+	run, found, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).Get(ctx, r.HeldTurn)
 	switch {
 	case err != nil:
 		return &types.DelegatedRequest{Unread: "the run holding it could not be read"}, true
@@ -645,7 +645,7 @@ func (s *delegatedSweep) holds(ctx context.Context) (bool, error) {
 // and logs what it could not.
 func (s *delegatedSweep) pass(ctx context.Context) {
 	rules := delegatedRules{engine: s.engine}
-	store := sandbox.NewCoordStore(s.engine.backends.Fleet)
+	store := sandbox.NewCoordStore(s.engine.backends.Fleet, s.engine.FleetTime)
 	// AN UNREAD RECORD ESCALATES NOTHING: its rules read as none, so every
 	// request waiting on its delegates would go to people on a node that has
 	// only not heard whether approvals are withheld yet.

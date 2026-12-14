@@ -230,6 +230,27 @@ roles:
 	}
 }
 
+// A SEAT'S TITLE REACHES THE RUNNING SEAT: every prompt, roster and lookup
+// reads the runtime seat, so a transform that dropped it leaves a document
+// that says "Software Engineer" and a company that never hears it.
+func TestSeatTransformCarriesTheTitle(t *testing.T) {
+	t.Parallel()
+	cfg := mustCompany(t, `
+name: Acme
+roles:
+  - name: Captain Biscuit
+    title: Software Engineer
+  - name: Sarah
+    kind: human
+    title: Founder
+`)
+	for i, want := range []string{"Software Engineer", "Founder"} {
+		if got := cfg.Roles[i].Seat().Title; got != want {
+			t.Errorf("roles[%d].Seat().Title = %q, want %q", i, got, want)
+		}
+	}
+}
+
 // Building the org is where the hierarchy actually forms: seats declared at
 // the root with a unit reference move in, unit credentials layer under
 // their members', and a lead picks up the members nobody else manages.

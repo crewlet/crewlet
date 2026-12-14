@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 var log = logging.Get("api.queries")
@@ -641,9 +642,9 @@ type Sources struct {
 	//
 	// The store is handed it where an answer labels what the store counts
 	// ([store.EventLog.PhaseTokens]), or heading and rows are two windows.
-	// What the store labels itself stays on its own clock: a listing's read
-	// floor, which must agree with the retention sweep; `event_series`' axis;
-	// `fleet`'s lease countdowns, on the lease table's ([coord.TimeLeft]).
+	// What the store labels itself is not on it: a history read's pair and
+	// `event_series`' axis are on the fleet's time ([eventfan.Fleet.AskedAt]),
+	// `fleet`'s lease countdowns on the lease table's ([coord.TimeLeft]).
 	Now func() time.Time
 
 	// Models is the engine's half of the model questions (`llm_entries`):
@@ -731,6 +732,10 @@ func (s Sources) clock() time.Time {
 	}
 	return s.Now().UTC()
 }
+
+// trackerNow is the instant a tracker read is asked at ([worklet.TrackerNow]):
+// read once per answer, so every judgment in it is on one reading.
+func (s Sources) trackerNow() time.Time { return worklet.TrackerNow(s.FleetTime) }
 
 // zone is the company's ONE clock (ADR-0018) as the current epoch sets it, or
 // UTC before one is running: what every day this surface cuts — a `due=`

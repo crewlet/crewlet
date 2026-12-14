@@ -47,7 +47,7 @@ func TestTheLiveAndStoredProducersAgreeOnAnAuxiliaryRecord(t *testing.T) {
 			Calls: 4, InputTokens: 900, OutputTokens: 40, TotalTokens: 940,
 			CacheReadTokens: 300},
 		"a person's": {ActorSeat: "maya", ActorRole: "Founder",
-			Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge,
+			Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 			Model: "haiku", ProviderKey: "cheap", Calls: 1, TotalTokens: 70},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -122,7 +122,7 @@ func appendSpend(t *testing.T, log *store.EventLog, eventType, id string, at tim
 
 func phaseTokens(t *testing.T, log *store.EventLog) []tokens.Record {
 	t.Helper()
-	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{SinceDays: 1})
+	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}

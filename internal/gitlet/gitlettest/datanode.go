@@ -543,10 +543,12 @@ var codeTables = func() []objstore.ReferenceTable {
 }()
 
 // CollectAt runs one collection of objects over the code estate as this node
-// holds it, over codeTables, with the collector's clock at at.
+// holds it, over codeTables, with the collector's clock and the object
+// store's both at at: the collector judges what the store dated on the
+// store's own clock, so a pass "a day on" moves that one too.
 func (d *DataNode) CollectAt(t testing.TB, objects objstore.Backend, at time.Time) collect.CollectionReport {
 	t.Helper()
-	report, err := d.collector(t, objects, at).Collect(t.Context())
+	report, err := d.collector(t, clockAt(objects, at), at).Collect(t.Context())
 	if err != nil {
 		t.Fatalf("gitlettest: a collection: %v", err)
 	}
@@ -583,6 +585,33 @@ func (d *DataNode) collector(t testing.TB, objects objstore.Backend, at time.Tim
 		t.Fatalf("gitlettest: a collector: %v", err)
 	}
 	return c
+}
+
+// clockAt is b with its clock reading at, every other answer b's own. A
+// backend that deletes in batches still does ([objstore.BatchDeleter]), so a
+// collection deletes the way it does over b.
+func clockAt(b objstore.Backend, at time.Time) objstore.Backend {
+	at = at.UTC()
+	if batches, ok := b.(objstore.BatchDeleter); ok {
+		return batchingAt{atClock{Backend: b, at: at}, batches}
+	}
+	return atClock{Backend: b, at: at}
+}
+
+type atClock struct {
+	objstore.Backend
+	at time.Time
+}
+
+func (c atClock) Clock(ctx context.Context) (time.Time, error) { return c.at, ctx.Err() }
+
+type batchingAt struct {
+	atClock
+	batches objstore.BatchDeleter
+}
+
+func (b batchingAt) DeleteBatch(ctx context.Context, names []string) error {
+	return b.batches.DeleteBatch(ctx, names)
 }
 
 // Evict publishes an operator's eviction of node through this node's log,
@@ -742,6 +771,23 @@ func (d *DataNode) LogStats(ctx context.Context) (js.LogStats, error) {
 			"running", d.o.ID)
 	}
 	return p.log.Stats(ctx)
+}
+
+// Clock is the code log's clock read through this node's own client, the one
+// its broker stamps every record on, moved with the fleet's Clock as the
+// instants its records are applied at are: what a Gitlet node's compactor and
+// mirrors age the rows' instants on (compact.Options.LogClock).
+func (d *DataNode) Clock(ctx context.Context) (time.Time, error) {
+	p := d.proc()
+	if p == nil {
+		return time.Time{}, fmt.Errorf("gitlettest: the code log's clock through data node %s, which is not "+
+			"running", d.o.ID)
+	}
+	at, err := p.log.Clock(ctx)
+	if err != nil || d.o.Clock == nil {
+		return at, err
+	}
+	return at.Add(d.o.Clock.offset()), nil
 }
 
 // PauseApplier halts the node's applier until resume, which moves its

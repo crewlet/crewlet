@@ -24,6 +24,9 @@ func (m *fullMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{Scope: "agent", Used: 200, Limit: 200}, true
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (*fullMeter) Day() string { return "" }
+
 // askedJudge counts the judgements it was asked for.
 type askedJudge struct{ asked atomic.Int32 }
 

@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
@@ -26,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -39,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -111,13 +115,19 @@ type fakeRuntime struct {
 	// tails reads a running executor's live output, nil for an engine that
 	// built no reader.
 	tails queries.ExecutorTails
-	// browsers reads a seat's browser's state, a stub where a case sets none
-	// so every route walk sees the question; readsNone is an engine that
-	// built no reader of a seat's browser at all, and followsNone one that
-	// built no followers of one, so mounts no stream of it.
-	browsers    queries.ExecutorBrowsers
+	// browsers reads a seat's browser's state, the one reader
+	// executor_browser asks and a take reads and tells, as the engine's is,
+	// a stub where a case sets none so every route walk sees the question;
+	// readsNone is an engine that built no reader of a seat's browser at all,
+	// and followsNone one that built no followers of one, so mounts no stream
+	// of it.
+	browsers    browserapi.Views
 	readsNone   bool
 	followsNone bool
+	// controls is the store's control of a seat's browser, none by default:
+	// api.New refuses one beside no run records, which a case names in its
+	// Sources.Sandbox.
+	controls browserapi.Controls
 
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
@@ -199,6 +209,22 @@ func (launchingBrowsers) View(_ context.Context, q screen.ViewQuery) (screen.Sta
 		Outcome: screen.OutcomeLaunching, Floor: browser.MinChromiumMajor, Watchers: []screen.StatusWatcher{}}, nil
 }
 
+// Forget has no shared read to end: the stand-in asks no holder.
+func (launchingBrowsers) Forget(uuid.UUID) {}
+
+// BrowserViews is the reader ExecutorBrowsers answers, as the engine's runtime
+// answers one reader for both: what a take decides on the view, and what it
+// tells it, is held by browserapi's own suite.
+func (f *fakeRuntime) BrowserViews() browserapi.Views {
+	switch {
+	case f.readsNone:
+		return nil
+	case f.browsers != nil:
+		return f.browsers
+	}
+	return launchingBrowsers{}
+}
+
 // BrowserWatches is a stand-in that starts no stream, so every route walk sees
 // the stream's route, and none for an engine that built no followers.
 func (f *fakeRuntime) BrowserWatches() browserapi.Watches {
@@ -216,6 +242,33 @@ func (noWatches) Admit(screen.WatchSpec) (screen.Admission, error) { return scre
 
 func (noWatches) Watch(context.Context, screen.Admission) (browserapi.Watched, error) {
 	return nil, screen.ErrFollowersClosed
+}
+
+// BrowserControls is the control a case set, none otherwise.
+func (f *fakeRuntime) BrowserControls() browserapi.Controls { return f.controls }
+
+// BrowserInputs hears nobody holding any seat: what a hand-back does is held
+// by browserapi's own cases.
+func (f *fakeRuntime) BrowserInputs() browserapi.Inputs { return silentHolders{} }
+
+// silentHolders is a fleet where nobody holds a seat.
+type silentHolders struct{}
+
+func (silentHolders) Ask(context.Context, control.Input) (control.InputHeard, error) {
+	return control.InputHeard{}, nil
+}
+
+// unanchoredControls is a memory store's control class opening no run's seat,
+// so a take decides nothing: what a take does is held by browserapi's own
+// suite.
+type unanchoredControls struct{ coord.BrowserControls }
+
+func anyControls() browserapi.Controls {
+	return unanchoredControls{BrowserControls: coordmemory.New()}
+}
+
+func (unanchoredControls) RunSeat(sandbox.PendingRun) (builtin.RunSeat, func()) {
+	return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}, func() {}
 }
 
 func (f *fakeRuntime) SeatPauses() queries.SeatPauseLister { return nil }
@@ -413,7 +466,7 @@ func withRequired(opts api.Options) api.Options {
 		opts.Sources.Holders = nobodyHolds{}
 	}
 	if opts.Sources.Events == nil {
-		opts.Sources.Events = eventfan.Solo(config.DefaultNodeID, sharedEvents)
+		opts.Sources.Events = eventfan.Solo(config.DefaultNodeID, sharedEvents, fleettime.New(nil, nil))
 	}
 	if opts.Sources.NodeID == "" {
 		opts.Sources.NodeID = config.DefaultNodeID

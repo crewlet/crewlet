@@ -87,7 +87,7 @@ func (s Sources) turn(ctx context.Context, p Params) (any, error) {
 	// DEGRADES rather than failing the answer: the rows are what the caller
 	// came for, and a follow-up that could not be read costs the attempt
 	// count rather than the screen.
-	key, siblings := s.attemptsOf(ctx, id, records, detail.At)
+	key, siblings := s.attemptsOf(ctx, id, records, detail.FloorAt, detail.At)
 	return map[string]any{
 		"turn_id": id,
 		// The unit of work this run was an attempt at, and every run of it
@@ -140,10 +140,10 @@ func originOfRows(records []store.EventRecord) *types.TriggerOrigin {
 // THE WINDOW IS THE DETAIL READ'S, not the turns list's default ([store.Turn]
 // takes a week when asked for nothing; [store.EventLog.Turn] floors at
 // [store.EventHistory]), or a turn eight to thirty days old reported no
-// attempt, itself included. THE INSTANT IS TOO (`at`, [eventfan.TurnDetail.At]):
-// a fresh clock reading put the listing's horizon above the detail's.
+// attempt, itself included. SO IS ITS PAIR ([eventfan.TurnDetail.At]): a
+// fresh reading put the listing's horizon above the detail's.
 func (s Sources) attemptsOf(ctx context.Context, id string,
-	records []store.EventRecord, at time.Time,
+	records []store.EventRecord, floorAt, at time.Time,
 ) (string, []store.Turn) {
 	key := ""
 	for _, rec := range records {
@@ -167,6 +167,7 @@ func (s Sources) attemptsOf(ctx context.Context, id string,
 		WorkKey:   key,
 		SinceDays: store.MaxTurnDays,
 		Limit:     store.MaxTurnPage,
+		FloorAt:   floorAt,
 		At:        at,
 	})
 	if err != nil {

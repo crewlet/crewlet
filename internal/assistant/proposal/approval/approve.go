@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -94,6 +95,18 @@ func unread(what string, err error) error {
 	return fmt.Errorf("approval: %s: %w", what, err)
 }
 
+// requestLog is a decision's one reading of the assistant log's clock, about
+// the proposal or turn id names. One that could not be read is logged and
+// judged as the zero reading: no write is then read unknown, so its Retry
+// waits for a clock that reads.
+func (a *Approver) requestLog(ctx context.Context, about string, id uuid.UUID) coord.LogReading {
+	onLog, err := a.logReading(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "assistant_log_clock_unread", about, id, "error", err)
+	}
+	return onLog
+}
+
 // move records one move, answering [Decided] where the proposal left the state
 // it was decided from and [Unconfirmed] where the record was sent and nobody
 // can say it landed.
@@ -157,8 +170,8 @@ func (a *Approver) Approve(ctx context.Context, ap Approval) (wire.ProposalAnswe
 	if err != nil {
 		return wire.ProposalAnswer{}, err
 	}
-	now := a.d.Now()
-	switch state := proposal.StateNow(p, now); {
+	onLog := a.requestLog(ctx, "proposal", p.ID)
+	switch state := proposal.StateNow(p, a.d.Clock.Pinned(), onLog); {
 	case state == wire.ProposalExpired && p.State == wire.ProposalProposed:
 		a.expire(ctx, d, p)
 		return wire.ProposalAnswer{}, ErrExpired
@@ -209,7 +222,7 @@ func (a *Approver) Approve(ctx context.Context, ap Approval) (wire.ProposalAnswe
 		// same key recorded the approval and this node has not applied it.
 		// What that attempt went on to do is its own; nothing is sent twice.
 		a.d.Grants.Revoke(read.ID())
-		return a.answerNow(ctx, d, p.ID)
+		return a.answerNow(ctx, d, p.ID, onLog)
 	}
 	if p.Scope == wire.ScopePage {
 		a.d.Grants.Revoke(read.ID())
@@ -258,15 +271,18 @@ func (a *Approver) repeat(ctx context.Context, d decider, p assistantdomain.Prop
 	return answer(p, state, wire.TurnAccepted{TurnID: p.Turn}), nil
 }
 
-// answerNow re-reads a proposal and answers its state now.
-func (a *Approver) answerNow(ctx context.Context, d decider, id uuid.UUID) (wire.ProposalAnswer, error) {
+// answerNow re-reads a proposal and answers its state now, on the request's
+// one reading of the assistant log.
+func (a *Approver) answerNow(ctx context.Context, d decider, id uuid.UUID,
+	onLog coord.LogReading) (wire.ProposalAnswer, error) {
+
 	p, err := a.load(ctx, d.person.ID, id)
 	if err != nil {
 		// THIS REQUEST'S DECISION IS RECORDED (an earlier attempt landed
 		// it), and only its state now went unread.
 		return wire.ProposalAnswer{}, unsettled(d.key, err)
 	}
-	state := proposal.StateNow(p, a.d.Now())
+	state := proposal.StateNow(p, a.d.Clock.Pinned(), onLog)
 	if state == wire.ProposalProposed {
 		// Recorded and not yet applied here: the record's own state.
 		state = wire.ProposalApproved

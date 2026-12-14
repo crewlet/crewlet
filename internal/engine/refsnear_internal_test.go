@@ -43,7 +43,7 @@ func TestTheRefsAlarmIsMeasuredOnTheTrimTick(t *testing.T) {
 		fail  error
 		logs  bytes.Buffer
 	)
-	r := &retention{
+	r := onDutysClock(&retention{
 		logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		refs: func(context.Context, time.Time) (gitlet.RefsNear, bool, error) {
 			reads++
@@ -52,7 +52,7 @@ func TestTheRefsAlarmIsMeasuredOnTheTrimTick(t *testing.T) {
 			}
 			return gitlet.RefsNear{Repos: 1, Worst: "web", Live: 60_000, Recent: 45_000}, true, nil
 		},
-	}
+	})
 	now := time.Now().UTC()
 	evaluate := func() (alarm statelog.Alarm, firing bool) {
 		for range 10 {

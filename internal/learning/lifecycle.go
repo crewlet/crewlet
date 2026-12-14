@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/workkey"
 )
 
@@ -1204,43 +1204,14 @@ func cleanStrings(in []string) []string {
 // a resolved provider, which would pull provider types into this package.
 type CompleteFunc func(ctx context.Context, handle, system, user string) (string, error)
 
-// FitFunc rewrites one text that will not fit budget bytes, on one seat's
-// behalf — the engine's compactor, behind a function for [CompleteFunc]'s
-// reason: the compactor and the chain it runs on stay on the engine's side of
-// it, metered there like any auxiliary call. The seat is named by its HANDLE,
-// for [CompleteFunc]'s reason too. field says which of a turn's two accounts
-// the text is, because what a rewrite must keep differs: a task keeps what was
-// asked and where, an outcome what was delivered.
-type FitFunc func(ctx context.Context, handle string, field EpisodeField, text string, budget int) (string, error)
-
-// EpisodeField names one of a turn's prose fields a [FitFunc] is asked to
-// condense.
-type EpisodeField string
-
-const (
-	// FieldTask is [Episode.TaskSummary]: the label of the event that woke
-	// the turn — the only account of what it was asked a stored episode has.
-	FieldTask EpisodeField = "task"
-	// FieldOutcome is [Episode.PlanSummary]: what the turn did.
-	FieldOutcome EpisodeField = "outcome"
-)
-
-// Valid reports whether the field is one this package names.
-func (f EpisodeField) Valid() bool { return f == FieldTask || f == FieldOutcome }
-
 // NewSummarizer builds the model-backed [Summarizer]: it renders the cluster,
 // makes one call, and parses what comes back.
-//
-// fit condenses a turn's field past [perTurnDetail] before the cluster is
-// rendered — see [RenderCluster]. Nil condenses nothing, and such a field is
-// carried whole.
-func NewSummarizer(complete CompleteFunc, fit FitFunc) Summarizer {
-	return modelSummarizer{complete: complete, fit: fit}
+func NewSummarizer(complete CompleteFunc) Summarizer {
+	return modelSummarizer{complete: complete}
 }
 
 type modelSummarizer struct {
 	complete CompleteFunc
-	fit      FitFunc
 }
 
 func (m modelSummarizer) Summarize(ctx context.Context, c Cluster) (Summary, error) {
@@ -1262,7 +1233,7 @@ func (m modelSummarizer) Summarize(ctx context.Context, c Cluster) (Summary, err
 	// A TOKEN FOR THE CALL, though it carries no fence: every field is a
 	// label or a seat's account, neutralised under it ([RenderCluster]).
 	raw, err := m.complete(ctx, c.Handle, CompactorSystemPrompt,
-		RenderCluster(provenance.NewBoundary(), c, m.condense(ctx, c)))
+		RenderCluster(provenance.NewBoundary(), c))
 	if err != nil {
 		return Summary{}, err
 	}
@@ -1298,7 +1269,7 @@ If the turns share no coherent pattern, answer {"common_task_pattern": "(heterog
 `
 
 // perTurnDetail is the budget one turn's task or plan has in the prompt, past
-// which it is CONDENSED rather than carried — never cut.
+// which its middle is left out with a note — never cut.
 //
 // A cluster can be as large as the batch (200 turns), and every turn renders
 // four lines. At 280 bytes each for the task and its plan that is roughly 120
@@ -1306,85 +1277,21 @@ If the turns share no coherent pattern, answer {"common_task_pattern": "(heterog
 // Without a bound one turn carrying a pasted stack trace sets the size of the
 // call; with a CUT, the compactor inferred the pattern from that turn's first
 // 280 bytes, which is the paste's opening and none of what the turn was for.
-// So a field past it is rewritten by the seat's auxiliary model first — only
-// the outliers, which is a handful of calls on a pass that runs monthly.
+// So a field past it keeps its opening and its end, where it concluded, with a
+// note where the rest was ([textcut.Middle]).
 const perTurnDetail = 280
-
-// condense rewrites every task and outcome of the cluster past
-// [perTurnDetail], keyed by the flattened text so [RenderCluster] finds each
-// one. A field that cannot be rewritten is left out of the map and rendered
-// whole.
-//
-// [condenseParallel] at a time, because a long-lived seat's cluster is mostly
-// outliers on its outcome field — a turn's account of what landed is rarely
-// under 280 bytes — so a full batch is a few hundred rewrites, and one at a
-// time each under its own call budget is a pass that holds its lease for
-// hours.
-func (m modelSummarizer) condense(ctx context.Context, c Cluster) map[string]string {
-	if m.fit == nil {
-		return nil
-	}
-	type job struct {
-		field EpisodeField
-		flat  string
-	}
-	var jobs []job
-	seen := map[string]bool{}
-	for _, ep := range c.Episodes {
-		for _, f := range []struct {
-			field EpisodeField
-			text  string
-		}{{FieldTask, ep.TaskSummary}, {FieldOutcome, ep.PlanSummary}} {
-			flat := flatten(f.text)
-			if len(flat) <= perTurnDetail || seen[flat] {
-				continue
-			}
-			seen[flat] = true
-			jobs = append(jobs, job{f.field, flat})
-		}
-	}
-	var (
-		mu  sync.Mutex
-		out = make(map[string]string, len(jobs))
-	)
-	var group errgroup.Group
-	group.SetLimit(condenseParallel)
-	for _, j := range jobs {
-		group.Go(func() error {
-			rewritten, err := m.fit(ctx, c.Handle, j.field, j.flat, perTurnDetail)
-			if err != nil {
-				log.DebugContext(ctx, "episode_field_not_condensed", "agent_handle", c.Handle,
-					"field", string(j.field), "bytes", len(j.flat), "error", err.Error())
-				return nil
-			}
-			mu.Lock()
-			out[j.flat] = flatten(rewritten)
-			mu.Unlock()
-			return nil
-		})
-	}
-	_ = group.Wait() // every job answers nil: a failed rewrite is a whole field
-	return out
-}
-
-// condenseParallel is how many of a cluster's rewrites run at once — the
-// compactor's own chunk parallelism, so a pass asks a provider for no more
-// at once than one long rewrite already does.
-const condenseParallel = 4
 
 // RenderCluster is the user half of the compaction prompt: the cluster as a
 // numbered list of turn summaries.
 //
-// condensed is the rewrite of each task or plan past [perTurnDetail], keyed by
-// its flattened text; a field past the budget that is not in it renders whole.
+// A task or plan past [perTurnDetail] keeps its two ends with a note between.
 // NOTHING IS CUT, the tool sequence included.
 //
 // EVERY FIELD IS NEUTRALISED under b (ADR-0040): what woke a turn names its
 // sender as they chose to be named, what it did is the seat's own account of
-// work that read other people's words, and a rewrite is a model's answer —
-// and what the compactor writes back is a pattern the seat reads as its own
+// work that read other people's words — and what the compactor writes back is a pattern the seat reads as its own
 // history, so nothing here may open or close a fence.
-func RenderCluster(b provenance.Boundary, c Cluster, condensed map[string]string) string {
+func RenderCluster(b provenance.Boundary, c Cluster) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Cluster of %d similar agent turns from one agent.\n\n", len(c.Episodes))
 	out.WriteString("Turns (numbered):\n")
@@ -1401,8 +1308,8 @@ func RenderCluster(b provenance.Boundary, c Cluster, condensed map[string]string
 		// UNDER THE NAMES OF WHAT THEY ARE (see [describeTurn]): the
 		// label of the event that woke the turn, and what the turn did.
 		fmt.Fprintf(&out, "%d. [%s] woken by: %s\n", i, provenance.Neutralise(b, ep.ReviewOutcome),
-			provenance.Neutralise(b, oneLine(ep.TaskSummary, condensed)))
-		fmt.Fprintf(&out, "   did: %s\n", provenance.Neutralise(b, oneLine(ep.PlanSummary, condensed)))
+			provenance.Neutralise(b, oneLine(ep.TaskSummary)))
+		fmt.Fprintf(&out, "   did: %s\n", provenance.Neutralise(b, oneLine(ep.PlanSummary)))
 		fmt.Fprintf(&out, "   tools: %s\n", tools)
 		fmt.Fprintf(&out, "   when: %s\n", ep.EndedAt.UTC().Format(time.DateOnly))
 	}
@@ -1411,19 +1318,13 @@ func RenderCluster(b provenance.Boundary, c Cluster, condensed map[string]string
 	return out.String()
 }
 
-// oneLine flattens one field of a turn and takes its rewrite where it has one.
+// oneLine flattens one field of a turn and holds it to [perTurnDetail].
 //
 // Newlines become spaces because the rendering is a numbered list and a turn
 // summary containing its own newlines would look like more turns than there
 // are — a model that miscounts the cluster writes the pattern of a cluster
 // that does not exist.
-func oneLine(s string, condensed map[string]string) string {
-	flat := flatten(s)
-	if rewritten, ok := condensed[flat]; ok && len(flat) > perTurnDetail {
-		return "(condensed) " + rewritten
-	}
-	return flat
-}
+func oneLine(s string) string { return textcut.Middle(flatten(s), perTurnDetail, "") }
 
 func flatten(s string) string { return strings.Join(strings.Fields(s), " ") }
 

@@ -1,6 +1,8 @@
 package fleettime
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -12,6 +14,10 @@ type Clock struct {
 	now    func() time.Time
 	offset func() (d, within time.Duration, ok bool)
 	most   time.Duration
+	// next is the measure's signal ([Clock.WithMeasured]); pinned marks a
+	// [Clock.Pinned] reading, which no later measure moves.
+	next   func() <-chan struct{}
+	pinned bool
 	made   bool
 }
 
@@ -38,6 +44,17 @@ func (c Clock) WithinAtMost(most time.Duration) Clock {
 	return c
 }
 
+// WithMeasured is c told when its source measures next: next answers a
+// channel its source closes at the next measure it takes (a beat's reading,
+// measured or not), and a fresh one after, so [Clock.Happened] waits for a
+// measure rather than minting without one. A source that stops measuring
+// closes nothing, which leaves a wait to its context. A Clock with an offset
+// and no next refuses to mint a [Happened].
+func (c Clock) WithMeasured(next func() <-chan struct{}) Clock {
+	c.next = next
+	return c
+}
+
 // DeadlineIn is a deadline d from now, stamped at the latest the fleet's time
 // can be: another node never reads it as passed early.
 func (c Clock) DeadlineIn(d time.Duration) Deadline { return Deadline{deadline: c.latest().Add(d)} }
@@ -50,9 +67,24 @@ func (c Clock) LapseIn(d time.Duration) Lapse { return Lapse{lapse: c.earliest()
 // latest: another node never ages it early.
 func (c Clock) Started() Started { return Started{started: c.latest()} }
 
+// StartedMeasured is [Clock.Started] from ONE reading, and whether a measure
+// within the cap bounded it: false is this node's own clock, before its first
+// measure, with none at all, or past the cap. The report only, for a caller
+// that counts the instants it mints unmeasured; one reading, so the stamp and
+// the report never disagree at the cap's edge.
+func (c Clock) StartedMeasured() (Started, bool) {
+	t, within, measured := c.read()
+	return Started{started: t.Add(within)}, measured
+}
+
 // Proved is now as the start of an age counted for its grantor, at the
 // earliest: another node never counts it fresh late.
 func (c Clock) Proved() Proved { return Proved{proved: c.earliest()} }
+
+// ProvedAgo is a proof d before now, stamped at the earliest the fleet's time
+// can be: an act from outside the engine that its sender dates d ago,
+// converted at receipt (package doc) and never counted fresh late.
+func (c Clock) ProvedAgo(d time.Duration) Proved { return Proved{proved: c.earliest().Add(-d)} }
 
 // DeadlinesPassedBy is the instant every [Deadline] at or before which has
 // passed on c, the earliest the fleet's time can be: a DOOR (package doc) for
@@ -65,6 +97,32 @@ func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
 // a column of lapses.
 func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 
+// StartsAgedAt is the instant every [Started] is aged to on c, the earliest
+// the fleet's time can be: a DOOR (package doc) for a query whose column holds
+// starts, `start < StartsAgedAt().Add(-d)` selecting exactly those
+// [Started.Older] by d would, so a sweep or a horizon drops none early.
+func (c Clock) StartsAgedAt() time.Time { return c.earliest() }
+
+// AskedAt is ONE reading's two edges, for a read that pins the instant it is
+// asked at: floor, the earliest, is what a history's horizon is counted back
+// from, as [Clock.StartsAgedAt]; ceiling, the latest, caps its newest rows, so
+// no row stamped at or before the fleet's time is hidden. A row stamped past
+// the ceiling is not lost: it lands on a later read. An event's instant leads
+// the fleet's time by at most 2·[WindowClockErr] when measured, or by its
+// node's skew, at most [objstore.AssumedClockSkew], when not (ADR-0203, "An
+// event's instant"). A DOOR.
+func (c Clock) AskedAt() (floor, ceiling time.Time) {
+	t, within, _ := c.read()
+	return t.Add(-within), t.Add(within)
+}
+
+// CalendarAt is the instant a calendar window (a token budget's day, week or
+// month) is cut at, the latest the fleet's time can be: a window rolls on no
+// node later than the fleet's time does. A DOOR (package doc) only a function
+// carrying the `//fleettime:calendar` marker reads; the window's end waits as
+// a [CalendarDeadline].
+func (c Clock) CalendarAt() time.Time { return c.latest() }
+
 // Pinned is c fixed at ONE reading: this node's clock and its measure, read
 // once, here, so every later stamp and judgement of the result is made at that
 // one instant, on the edges it gave. For one decision asked several times, as
@@ -74,7 +132,7 @@ func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 func (c Clock) Pinned() Clock {
 	c.mustBeMade()
 	now := c.now().UTC()
-	pinned := Clock{now: func() time.Time { return now }, most: c.most, made: true}
+	pinned := Clock{now: func() time.Time { return now }, most: c.most, next: c.next, pinned: true, made: true}
 	if c.offset != nil {
 		d, within, ok := c.offset()
 		pinned.offset = func() (time.Duration, time.Duration, bool) { return d, within, ok }
@@ -82,25 +140,77 @@ func (c Clock) Pinned() Clock {
 	return pinned
 }
 
+// ErrUnmeasured is a [Happened] a pinned Clock cannot mint: its one reading
+// holds no measure within the cap a Happened is held to.
+var ErrUnmeasured = errors.New("fleettime: this node's fleet time is not measured within " +
+	WindowClockErr.String() + ", so no instant can be stamped for another node to order")
+
+// errNoMeasure is a Happened minted on an offset no measure signals: the
+// Clock was built without [Clock.WithMeasured], a wiring fault.
+var errNoMeasure = errors.New("fleettime: a Happened was minted on a measured clock built " +
+	"without WithMeasured, so it cannot wait for a measure")
+
+// Happened is now, for any node to order against another's ([Happened]),
+// stamped at the latest edge on ONE reading whose measure errs by at most
+// [WindowClockErr] (or the tighter cap [Clock.WithinAtMost] set). It waits
+// for such a measure, until ctx ends (its error), and never mints without
+// one: a clock with no offset at all, a process that is no node, mints on
+// its own clock at once; a pinned one answers [ErrUnmeasured] rather than
+// wait.
+func (c Clock) Happened(ctx context.Context) (Happened, error) {
+	c.mustBeMade()
+	if c.offset == nil {
+		return Happened{at: c.now().UTC()}, nil
+	}
+	most := WindowClockErr
+	if c.most > 0 {
+		most = min(most, c.most)
+	}
+	if c.next == nil && !c.pinned {
+		return Happened{}, errNoMeasure
+	}
+	for {
+		// The signal taken BEFORE the read, so a measure landing between
+		// the two still wakes the wait.
+		var next <-chan struct{}
+		if !c.pinned {
+			next = c.next()
+		}
+		now := c.now().UTC()
+		d, within, ok := c.offset()
+		if ok && within >= 0 && within <= most {
+			return Happened{at: now.Add(-d).Add(within)}, nil
+		}
+		if c.pinned {
+			return Happened{}, ErrUnmeasured
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return Happened{}, ctx.Err()
+		}
+	}
+}
+
 // latest is the latest the fleet's time can be now.
 func (c Clock) latest() time.Time {
-	t, within := c.read()
+	t, within, _ := c.read()
 	return t.Add(within)
 }
 
 // earliest is the earliest the fleet's time can be now.
 func (c Clock) earliest() time.Time {
-	t, within := c.read()
+	t, within, _ := c.read()
 	return t.Add(-within)
 }
 
-// read is the fleet's time and its error, or this node's clock and none
-// while there is no measure to correct it by.
-func (c Clock) read() (time.Time, time.Duration) {
+// read is the fleet's time, its error and true, or this node's clock, none
+// and false while there is no measure to correct it by.
+func (c Clock) read() (time.Time, time.Duration, bool) {
 	c.mustBeMade()
 	now := c.now().UTC()
 	if c.offset == nil {
-		return now, 0
+		return now, 0, false
 	}
 	d, within, ok := c.offset()
 	most := objstore.AssumedClockSkew
@@ -108,9 +218,9 @@ func (c Clock) read() (time.Time, time.Duration) {
 		most = min(most, c.most)
 	}
 	if !ok || within < 0 || within > most {
-		return now, 0
+		return now, 0, false
 	}
-	return now.Add(-d), within
+	return now.Add(-d), within, true
 }
 
 // mustBeMade panics on a Clock [New] did not make (package doc, "Zero values

@@ -37,9 +37,11 @@ func seedMemory(t *testing.T, db *store.DB) {
 		}
 	}
 	exec(`INSERT INTO agent_diary (id, agent_id, kind, content, source, turn_id,
-		metadata, retrieval_count, embedding, embedding_model, created_at)
+		metadata, retrieval_count, embedding, embedding_model, created_at,
+		told_stream, told_through, told_keyed_to)
 		VALUES (?, ?, 'diary_long', 'the release train is thursdays', 'reflect',
-		't1', '{}', 3, ?, 'fixture-model', ?)`, "d1", seat.AgentID, embedding, at)
+		't1', '{}', 3, ?, 'fixture-model', ?, 'access', 42, 1767225600000000)`,
+		"d1", seat.AgentID, embedding, at)
 	exec(`INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
 		ended_at, plan_summary, task_summary, tool_sequence, review_outcome,
 		duration_ms, embedding, embedding_model, kind)
@@ -193,6 +195,37 @@ func TestAVectorsModelTravelsWithIt(t *testing.T) {
 		if model != "fixture-model" {
 			t.Errorf("%s arrived naming model %q", table, model)
 		}
+	}
+}
+
+// A PREFERENCE NOTE ARRIVES NAMING ITS PERSON: the node a seat moves to shows
+// it only on a turn that person speaks in, so a copy that lost any of the four
+// columns would hide it there for good, or keep it from the person it is about.
+//
+// Mutation: drop a person column from the diary's carried columns and this
+// goes red.
+func TestAPreferenceNoteCarriesItsPerson(t *testing.T) {
+	t.Parallel()
+	oldOwner, newOwner := openStore(t), openStore(t)
+	if _, err := oldOwner.SQL().ExecContext(t.Context(), `INSERT INTO agent_diary (id, agent_id, kind,
+		content, source, turn_id, metadata, created_at, provenance, person_handle,
+		person_external_id, person_platform, person_name)
+		VALUES ('p1', ?, 'diary_long', 'prefers terse replies', 'tool:reflect_and_persist',
+		't1', '{}', 1, 'preference', 'sam', 'U0SAM', 'slack', 'Sam')`, seat.AgentID); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if carried := carry(t, oldOwner, newOwner); carried != 1 {
+		t.Fatalf("carried %d rows, want the one note", carried)
+	}
+	var handle, external, platform, name string
+	if err := newOwner.SQL().QueryRowContext(t.Context(), `SELECT person_handle, person_external_id,
+		person_platform, person_name FROM agent_diary WHERE id = 'p1'`).Scan(
+		&handle, &external, &platform, &name); err != nil {
+		t.Fatalf("read the carried person: %v", err)
+	}
+	if handle != "sam" || external != "U0SAM" || platform != "slack" || name != "Sam" {
+		t.Errorf("the carried note names %q %q %q %q, want sam U0SAM slack Sam",
+			handle, external, platform, name)
 	}
 }
 

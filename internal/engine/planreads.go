@@ -21,7 +21,9 @@ import (
 // of the live nodes signing it in with a login, and the node ranked k takes
 // over once the newest reading is k read intervals old. Readings travel on the
 // status records' model limits, which every node keeps ([harness.Plan.Heard]).
-// A sign-in is read at once when first seen here and when a call hears a limit.
+// A sign-in is read at once when first seen here and when a call hears a limit,
+// and a peer's reading is restated on this node's clock as it is heard
+// ([receipt]).
 //
 // Who has to agree: nobody. A reading is the vendor's word about an account.
 
@@ -50,6 +52,9 @@ const planReadHeardGap = time.Minute
 type planReads struct {
 	mu   sync.Mutex
 	rows map[harness.SignInID]*planReadRow
+	// heard is every peer reading as restated at its first hearing, by
+	// what the peer reported, kept while it still reports it.
+	heard map[peerReading]heardReading
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -63,6 +68,22 @@ type planReadRow struct {
 	failures           int
 	// off is a read that ran a model turn: not read again by this build.
 	off bool
+}
+
+// peerReading is one reading a peer reports: the node, the sign-in, the
+// window and the peer's Seen as shown, compared only for equality.
+type peerReading struct {
+	node   string
+	id     harness.SignInID
+	window string
+	shown  time.Time
+}
+
+// heardReading is a peer reading restated at its first hearing: when it was
+// seen and when its window turns over (zero where unknown), on this node's
+// clock, never published as anybody's but this node's plan's.
+type heardReading struct {
+	seen, resetsAt time.Time
 }
 
 // startPlanReads reads every sign-in now and keeps them read.
@@ -114,17 +135,30 @@ func (e *Engine) readPlans(ctx context.Context) {
 	entries := e.planEntries()
 	if len(entries) == 0 {
 		e.planReads.mu.Lock()
-		e.planReads.rows = nil
+		e.planReads.rows, e.planReads.heard = nil, nil
 		e.planReads.mu.Unlock()
 		return
 	}
 	nodes, err := e.liveModelRows(ctx)
-	if err != nil {
+	read := err == nil
+	if !read {
 		// Read as if alone: a store outage must not stop every node reading.
 		nodes = nil
 	}
-	self := e.selfNode()
+	// THE BUCKET'S CLOCK, read after the rows it judges, and this node's own
+	// instant right after it ([receipt]).
+	statusNow, err := e.statusClock(ctx)
+	//fleettime:local peers' readings are restated on it, then judged on this node's clock alone.
 	now := e.now()
+	if err != nil {
+		statusNow = coord.StoreNow[coord.InNodeStatus]{}
+		if len(nodes) > 0 {
+			log.WarnContext(ctx, "llm_plan_read_status_clock_unread", "error", err.Error(), "age_unread", true,
+				"detail", "peers' readings are dated by their own spans alone, as at their rows' writes, "+
+					"so they go stale and turn over late, never early")
+		}
+	}
+	self := e.selfNode()
 	r := &e.planReads
 	r.mu.Lock()
 	if r.rows == nil {
@@ -136,13 +170,14 @@ func (e *Engine) readPlans(ctx context.Context) {
 		}
 	}
 	r.mu.Unlock()
+	peers := r.receive(statusNow, now)
 	for _, id := range slices.Sorted(maps.Keys(entries)) {
 		if ctx.Err() != nil {
 			return
 		}
 		agent := entries[id]
 		_, wasOut := agent.SitOut()
-		rank := heardFromPeers(agent, id, nodes, self)
+		rank := peers.hearFrom(agent, id, nodes, self)
 		r.mu.Lock()
 		row := r.rows[id]
 		if row == nil {
@@ -161,6 +196,26 @@ func (e *Engine) readPlans(ctx context.Context) {
 			e.rearmProbesOn(ctx, id)
 		}
 	}
+	// An unread record keeps all that was heard, so a blip restates nothing
+	// anew.
+	if read {
+		r.settle(peers)
+	}
+}
+
+// receive opens one pass's hearing of the peers, at statusNow on the bucket's
+// clock and now on this node's.
+func (r *planReads) receive(statusNow coord.StoreNow[coord.InNodeStatus], now time.Time) *receipt {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return &receipt{statusNow: statusNow, now: now, held: r.heard, kept: map[peerReading]heardReading{}}
+}
+
+// settle keeps what pass p heard and forgets what no peer reports any more.
+func (r *planReads) settle(p *receipt) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heard = p.kept
 }
 
 // rearmProbesOn fires every provider-park probe whose chain names an entry on
@@ -174,10 +229,27 @@ func (e *Engine) rearmProbesOn(ctx context.Context, id harness.SignInID) {
 	}
 }
 
-// heardFromPeers keeps on agent's plan every reading another live node
-// published for sign-in id, and answers this node's rank among the nodes that
-// read it: those signing it in with a login, this one included.
-func heardFromPeers(agent *harness.Provider, id harness.SignInID, nodes map[string][]coord.ModelStatus,
+// receipt is one pass's hearing of the peers' readings: the bucket's clock and
+// this node's instant beside it, the readings restated on earlier passes, and
+// those this pass heard.
+//
+// A PEER'S READING IS RESTATED AT RECEIPT: seen its age before the hearing,
+// turning over its time left after, both judged from the peer's row stamp on
+// the node status bucket's clock, so its writer's Seen and ResetsAt decide
+// nothing and the plan judges it as one of its own. Each is restated once and
+// held while the peer reports it, so a pass that hears nothing new hands the
+// plan nothing new.
+type receipt struct {
+	statusNow coord.StoreNow[coord.InNodeStatus]
+	now       time.Time
+	held      map[peerReading]heardReading
+	kept      map[peerReading]heardReading
+}
+
+// hearFrom keeps on agent's plan every reading another live node published
+// for sign-in id, restated at receipt, and answers this node's rank among the
+// nodes that read it: those signing it in with a login, this one included.
+func (p *receipt) hearFrom(agent *harness.Provider, id harness.SignInID, nodes map[string][]coord.ModelStatus,
 	self string) int {
 	short := id.Short()
 	readers := []string{self}
@@ -190,7 +262,7 @@ func heardFromPeers(agent *harness.Provider, id harness.SignInID, nodes map[stri
 			if row.Plan != short {
 				continue
 			}
-			agent.Plan().Heard(limitsOf(row.Limits))
+			agent.Plan().Heard(p.limitsOf(node, id, row))
 			reads = reads || (row.Resolves && row.SignIn == string(harness.RouteCredentials))
 		}
 		if reads {
@@ -200,16 +272,27 @@ func heardFromPeers(agent *harness.Provider, id harness.SignInID, nodes map[stri
 	return slices.Index(rendezvous.Order(short, readers), self)
 }
 
-// limitsOf is a status record's limits in harness's words.
-func limitsOf(in []coord.ModelLimit) []harness.Limit {
-	out := make([]harness.Limit, 0, len(in))
-	for _, l := range in {
+// limitsOf is node's row's limits in harness's words, each restated at its
+// first hearing: seen its age before now, turning over its time left after.
+func (p *receipt) limitsOf(node string, id harness.SignInID, row coord.ModelStatus) []harness.Limit {
+	out := make([]harness.Limit, 0, len(row.Limits))
+	for _, l := range row.Limits {
 		reading := llm.LimitReading{Window: llm.LimitWindow(l.Window), Hours: l.Hours, Model: l.Model,
-			State: llm.LimitState(l.State), Used: l.Used, ResetsAt: l.ResetsAt}
+			State: llm.LimitState(l.State), Used: l.Used}
 		if !reading.Window.Valid() || !reading.State.Valid() || l.Seen.IsZero() {
 			continue
 		}
-		out = append(out, harness.Limit{LimitReading: reading, Seen: l.Seen, Read: l.Read})
+		key := peerReading{node: node, id: id, window: reading.Key(), shown: l.Seen}
+		at, held := p.held[key]
+		if !held {
+			at.seen = p.now.Add(-row.LimitAge(l, p.statusNow))
+			if left, known := row.LimitLeft(l, p.statusNow); known {
+				at.resetsAt = p.now.Add(left)
+			}
+		}
+		p.kept[key] = at
+		reading.ResetsAt = at.resetsAt
+		out = append(out, harness.Limit{LimitReading: reading, Seen: at.seen, Read: l.Read})
 	}
 	return out
 }

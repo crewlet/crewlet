@@ -12,9 +12,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // aSeedOn is a founder seed onto seat, under a fresh link minted at at.
@@ -108,9 +108,35 @@ func TestAStaleFounderSeedIsNotIssued(t *testing.T) {
 	}
 }
 
+// A FOUNDER SEED'S ID IS AN OUTSIDE INSTANT, JUDGED WITH ITS ALLOWANCES ON ONE
+// READING OF THIS NODE'S CLOCK (ADR-0203): minted up to founderSkew ahead (the
+// two hosts' clocks) or MintHorizon behind is fresh, and past either is not.
+//
+// Mutation: founderSkew to zero, and an id four minutes ahead is refused.
+func TestAFounderSeedsIDIsJudgedWithItsAllowancesOnThisNodesClock(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
+	e := &Engine{}
+	for _, tc := range []struct {
+		name   string
+		minted time.Time
+		fresh  bool
+	}{
+		{"four minutes ahead", now.Add(4 * time.Minute), true},
+		{"six minutes ahead", now.Add(6 * time.Minute), false},
+		{"a minute inside the horizon behind", now.Add(-statelog.MintHorizon + time.Minute), true},
+		{"a minute past the horizon behind", now.Add(-statelog.MintHorizon - time.Minute), false},
+	} {
+		seed := aSeedOn(t, founderSeat, tc.minted)
+		if got := e.founderIDFresh(t.Context(), seed.InvitationID, now); got != tc.fresh {
+			t.Errorf("an id minted %s reads fresh %v, want %v", tc.name, got, tc.fresh)
+		}
+	}
+}
+
 // A FOUNDER SEED'S INVITATION IS STAMPED ON THE CAPPED CLOCK: handed a fleet
 // time whose measure says the fleet is an hour ahead of this node, to within
-// a nanosecond more than [iam.WindowClockErr], the seed's expiry is stamped on
+// a nanosecond more than [fleettime.WindowClockErr], the seed's expiry is stamped on
 // the raw clock; at the cap, at the fleet's latest.
 //
 // Mutation: stamp on the clock as handed, and this is red.
@@ -120,7 +146,7 @@ func TestAFounderSeedIsStampedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	raw := time.Now().UTC().Truncate(time.Millisecond)
 	for _, tc := range []struct {
 		within, from time.Duration
-	}{{iam.WindowClockErr, time.Hour + iam.WindowClockErr}, {iam.WindowClockErr + time.Nanosecond, 0}} {
+	}{{fleettime.WindowClockErr, time.Hour + fleettime.WindowClockErr}, {fleettime.WindowClockErr + time.Nanosecond, 0}} {
 		seed := aSeedOn(t, founderSeat, time.Now())
 		fleet := fleettime.New(func() time.Time { return raw },
 			func() (time.Duration, time.Duration, bool) { return -time.Hour, tc.within, true })

@@ -29,6 +29,7 @@ import { ConfigScreen } from "./Config.tsx";
 afterEach(() => {
   cleanup();
   resetPageContextForTest();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
 });
@@ -263,6 +264,31 @@ test("the document is checked under the read's revision, and a problem is placed
     "Line 3: cannot unmarshal !!str many into int",
   );
   expect(within(placed as HTMLElement).getByRole("button", { name: "Line 3" })).toBeTruthy();
+});
+
+// THE EDITOR'S READ IS ITS OWN, made as it opens: one the engine refused
+// naming a wait is made again once that ends ([readConfigText]), and the
+// editor opens on what it answered. Mutation: read the document once, as a
+// press does, and the editor says it could not be read.
+test("the editor reads the document again after the wait the engine named", async () => {
+  let refuse = true;
+  const calls = stubEngine((call) => {
+    if (call.method !== "GET") return validAnswer();
+    if (!refuse) return yamlAnswer();
+    refuse = false;
+    return engineAnswer({ error: "unavailable", detail: "catching up" }, 503, {
+      "Retry-After": "2",
+    });
+  });
+  await show(<ConfigScreen />, "#/settings/config");
+  vi.useFakeTimers();
+  await press(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.queryByLabelText("The company document, as YAML")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await act(afterMicrotasks);
+  expect(calls.map(request)).toEqual(["GET /config?format=yaml", "GET /config?format=yaml"]);
+  const editor = screen.getByLabelText("The company document, as YAML") as HTMLTextAreaElement;
+  expect(editor.value).toBe(YAML);
 });
 
 test("a save checks first, then stores the document under the read's revision with its summary", async () => {

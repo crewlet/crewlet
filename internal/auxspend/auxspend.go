@@ -6,9 +6,9 @@
 //
 // # Why the record is separate from the counter
 //
-// Every auxiliary completion — the turn-start memory filter, knowledge query
-// and episode summary, each compaction rewrite, the reflection workers, the
-// background learning passes, a person's answered question — is charged to the
+// Every auxiliary completion — a busy seat's wake triage, the reflection
+// workers, the background learning passes, a person's Dashboard Assistant —
+// is charged to the
 // fleet's token counters, and until this package none reached an event, so
 // every spend figure folded from events understated the counters by exactly
 // that. The record is made at the same ONE SEAM the charge is, and
@@ -78,10 +78,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -100,7 +102,7 @@ type Use struct {
 
 	// TurnID is the run the call serves or learns from, and WorkKey the
 	// unit of work behind it (ADR-0017). Empty for a call that serves no
-	// turn — a background pass, a person's question — and for one whose
+	// turn — a background pass, a person's assistant — and for one whose
 	// caller could not say, which is then filed on the seat's day alone.
 	TurnID  string
 	WorkKey string
@@ -113,11 +115,13 @@ type Use struct {
 	Tally *Tally
 
 	// Budget is the turn's own budget meter ([Budget]), which the seam
-	// charges the call through and asks before making it: set by a turn on
-	// its in-turn calls, beside Tally, and refused on any other stage for
-	// Tally's reason — reflection and a background pass are the seat's
-	// learning, judged by their own gate before they start, and a turn's
-	// meter has no say over spend made once the turn is over.
+	// charges the call through and asks before making it: set by a seat's
+	// turn on its in-turn calls, beside Tally, and by a person's assistant
+	// turn on the calls it makes beside its rounds (the operator stage), so
+	// the charge and the record read one instant. Refused on any other
+	// stage: reflection and a background pass are the seat's learning,
+	// judged by their own gate before they start, and a turn's meter has no
+	// say over spend made once the turn is over.
 	Budget Budget
 }
 
@@ -139,10 +143,10 @@ type Budget interface {
 	Held(ctx context.Context) error
 
 	// Record adds tokens a call has ALREADY spent to the turn's counters,
-	// in the windows current at the instant given, refusing nothing — and
-	// keeps every window the counters' answer shows full, so Held reports
-	// it before the turn's next call.
-	Record(ctx context.Context, tokens int, at time.Time) error
+	// in the windows the fleet's time at (pinned when the call returned)
+	// cuts, refusing nothing — and keeps every window the counters' answer
+	// shows full, so Held reports it before the turn's next call.
+	Record(ctx context.Context, tokens int, at fleettime.Clock) error
 }
 
 // For is this attribution with one call's purpose — the shape a caller holding
@@ -150,6 +154,22 @@ type Budget interface {
 func (u Use) For(purpose types.AuxPurpose) Use {
 	u.Purpose = purpose
 	return u
+}
+
+// useKey carries a [Use] on a context.
+type useKey struct{}
+
+// WithUse is ctx carrying the attribution a model call made further down on a
+// caller's behalf is recorded and charged under: a route an assistant turn asks
+// in process, which runs on the turn's meter ([UseFrom]).
+func WithUse(ctx context.Context, u Use) context.Context {
+	return context.WithValue(ctx, useKey{}, u)
+}
+
+// UseFrom is the attribution [WithUse] put on ctx, and whether there is one.
+func UseFrom(ctx context.Context) (Use, bool) {
+	u, ok := ctx.Value(useKey{}).(Use)
+	return u, ok
 }
 
 // ErrUnattributed is an auxiliary call whose attribution cannot file its
@@ -166,9 +186,9 @@ func (u Use) Validate() error {
 	case u.Tally != nil && u.Stage != types.AuxStageTurn:
 		return fmt.Errorf("%w: a %s call carries a turn's tally, which only the turn "+
 			"stage is charged to the work item through (ADR-0022)", ErrUnattributed, u.Stage)
-	case u.Budget != nil && u.Stage != types.AuxStageTurn:
+	case u.Budget != nil && u.Stage != types.AuxStageTurn && u.Stage != types.AuxStageOperator:
 		return fmt.Errorf("%w: a %s call carries a turn's budget meter, which only the "+
-			"turn stage is charged through", ErrUnattributed, u.Stage)
+			"turn and operator stages are charged through", ErrUnattributed, u.Stage)
 	}
 	return nil
 }
@@ -192,6 +212,49 @@ func (s *Spent) add(o Spent) {
 	s.Output += o.Output
 	s.CacheRead += o.CacheRead
 	s.CacheWrite += o.CacheWrite
+}
+
+// DaySpent is one company day's share of a call's spend: what the counters
+// charged in the day labelled Day.
+type DaySpent struct {
+	Day   string
+	Spent Spent
+}
+
+// AddDay counts s, charged in day, into days, kept in label order: day labels
+// sort in calendar order. A charge naming no day is counted in none.
+func AddDay(days []DaySpent, day string, s Spent) []DaySpent {
+	if day == "" {
+		return days
+	}
+	i, found := slices.BinarySearchFunc(days, day, func(d DaySpent, day string) int {
+		return strings.Compare(d.Day, day)
+	})
+	if !found {
+		days = slices.Insert(days, i, DaySpent{Day: day})
+	}
+	days[i].Spent.add(s)
+	return days
+}
+
+// ChargedDays is a call's days: the ones its charges named, and on day (the
+// day the call's record was pinned on) whatever of the whole call they did not
+// carry: a call charged by nothing per request, or spend its charges never
+// reported. Always at least one day where day is named.
+func ChargedDays(charged []DaySpent, whole Spent, day string) []DaySpent {
+	days := slices.Clone(charged)
+	var carried Spent
+	for _, d := range charged {
+		carried.add(d.Spent)
+	}
+	rest := Spent{
+		Input: max(whole.Input-carried.Input, 0), Output: max(whole.Output-carried.Output, 0),
+		CacheRead: max(whole.CacheRead-carried.CacheRead, 0), CacheWrite: max(whole.CacheWrite-carried.CacheWrite, 0),
+	}
+	if rest != (Spent{}) || len(days) == 0 {
+		days = AddDay(days, day, rest)
+	}
+	return days
 }
 
 // Tally is one turn segment's in-turn auxiliary spend, kept in process for the

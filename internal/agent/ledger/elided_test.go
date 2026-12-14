@@ -65,7 +65,7 @@ func TestWhatARecordDidNotKeepIsSaid(t *testing.T) {
 		t.Error("a record that dropped nothing says something")
 	}
 	block := RenderIterations([]Iteration{{Iteration: 1, Calls: []Call{{Name: "post_message"}},
-		Elided: elided}}, []string{"activate_tool"}, nil)
+		Elided: elided}}, []string{"activate_tool"})
 	if !strings.Contains(block, line) {
 		t.Errorf("the round's ledger block does not carry its tally:\n%s", block)
 	}
@@ -122,7 +122,7 @@ func TestASpanOfDroppedRoundsRendersItsRoundsAndTheirCallsByTool(t *testing.T) {
 		}},
 		{Iteration: 41, Through: 42},
 		{Iteration: 43, Through: 43, Elided: []Elided{{Name: "read_file", Calls: 2, Failed: 2}}},
-	}, []string{"activate_tool"}, nil)
+	}, []string{"activate_tool"})
 	for _, want := range []string{
 		"### Iteration 1\nSet out to: draft the reply",
 		"### Iterations 2–40\n" + spanNotKept + "\nCalled:\n- (15 call(s) these rounds' runs made, which the " +
@@ -152,11 +152,11 @@ func TestASpanOfDroppedRoundsRendersItsRoundsAndTheirCallsByTool(t *testing.T) {
 func TestARoundWhoseCallsAreAllTalliedIsNotSaidToHaveCalledNothing(t *testing.T) {
 	t.Parallel()
 	tallied := RenderIterations([]Iteration{{Iteration: 1,
-		Elided: []Elided{{Name: "post_message", Calls: 200, Failed: 100}}}}, nil, nil)
+		Elided: []Elided{{Name: "post_message", Calls: 200, Failed: 100}}}}, nil)
 	if strings.Contains(tallied, noCalls) || !strings.Contains(tallied, "post_message ×200 (100 failed)") {
 		t.Errorf("a round whose calls are tallied renders:\n%s", tallied)
 	}
-	if idle := RenderIterations([]Iteration{{Iteration: 1}}, nil, nil); !strings.Contains(idle, noCalls) {
+	if idle := RenderIterations([]Iteration{{Iteration: 1}}, nil); !strings.Contains(idle, noCalls) {
 		t.Errorf("a round that called nothing renders:\n%s", idle)
 	}
 }

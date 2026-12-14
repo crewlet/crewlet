@@ -37,7 +37,7 @@ func TestAHistogramReturnsEveryBucketInTheWindow(t *testing.T) {
 	seedEvent(t, log, "c", base.Add(3*time.Hour), "task", "PM")
 
 	got, err := log.Histogram(t.Context(), store.HistogramQuery{
-		ListQuery: store.ListQuery{Since: base, Until: base.Add(5 * time.Hour)},
+		ListQuery: store.ListQuery{FloorAt: time.Now(), At: time.Now(), Since: base, Until: base.Add(5 * time.Hour)},
 		Bucket:    store.BucketHour,
 	})
 	if err != nil {
@@ -79,11 +79,11 @@ func TestAHistogramFiltersExactlyAsTheListingDoes(t *testing.T) {
 		q    store.ListQuery
 		want int
 	}{
-		{"everything", store.ListQuery{}, 3},
-		{"one category", store.ListQuery{Category: "system"}, 2},
-		{"one actor", store.ListQuery{Actor: "PM"}, 1},
-		{"a category with nothing in it", store.ListQuery{Category: "webhook"}, 0},
-		{"a type", store.ListQuery{Type: "thing_happened"}, 3},
+		{"everything", store.ListQuery{FloorAt: time.Now(), At: time.Now()}, 3},
+		{"one category", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Category: "system"}, 2},
+		{"one actor", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Actor: "PM"}, 1},
+		{"a category with nothing in it", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Category: "webhook"}, 0},
+		{"a type", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Type: "thing_happened"}, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			q := c.q
@@ -121,6 +121,7 @@ func TestAHistogramIgnoresThePagingCursor(t *testing.T) {
 	ask := func(before *store.Cursor) int {
 		got, err := log.Histogram(t.Context(), store.HistogramQuery{
 			ListQuery: store.ListQuery{
+				FloorAt: time.Now(), At: time.Now(),
 				Since: base, Until: base.Add(time.Hour), Before: before, Limit: 2,
 			},
 			Bucket: store.BucketHour,
@@ -149,6 +150,7 @@ func TestAHistogramsEdgesAreWholeBuckets(t *testing.T) {
 		// Asked for from ten past to fifty past: inside one hour, off the
 		// boundary at both ends.
 		ListQuery: store.ListQuery{
+			FloorAt: time.Now(), At: time.Now(),
 			Since: base.Add(10 * time.Minute), Until: base.Add(50 * time.Minute),
 		},
 		Bucket: store.BucketHour,
@@ -184,6 +186,7 @@ func TestAHistogramsEdgesAreWholeBuckets(t *testing.T) {
 	seedEvent(t, log, "late", base.Add(time.Hour+30*time.Minute), "system", "node-0")
 	wide, err := log.Histogram(t.Context(), store.HistogramQuery{
 		ListQuery: store.ListQuery{
+			FloorAt: time.Now(), At: time.Now(),
 			Since: base.Add(10 * time.Minute), Until: base.Add(time.Hour + 50*time.Minute),
 		},
 		Bucket: store.BucketHour,
@@ -215,7 +218,7 @@ func TestAHistogramWithNoTopEdgeDrawsTheBucketInProgress(t *testing.T) {
 	got, err := log.Histogram(t.Context(), store.HistogramQuery{
 		// NO Until. The bottom edge is named so the window is a couple
 		// of bars rather than the whole retention floor.
-		ListQuery: store.ListQuery{Since: at.Truncate(time.Hour).Add(-time.Hour)},
+		ListQuery: store.ListQuery{FloorAt: time.Now(), At: time.Now(), Since: at.Truncate(time.Hour).Add(-time.Hour)},
 		Bucket:    store.BucketHour,
 	})
 	if err != nil {
@@ -294,7 +297,7 @@ func TestEveryCountOnTheAxisIsFlooredAtTheInstantItIsCutAgainst(t *testing.T) {
 		}
 	}
 
-	got, err := log.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour, At: at})
+	got, err := log.Histogram(t.Context(), store.HistogramQuery{FloorAt: at, Bucket: store.BucketHour, At: at})
 	if err != nil {
 		t.Fatalf("histogram: %v", err)
 	}
@@ -351,7 +354,7 @@ func TestAWindowTheFloorClipsIsCutAsEveryNodeCutsItAndShownFromItsFirstWholeBar(
 	}
 
 	part, err := log.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour,
-		ListQuery: store.ListQuery{At: at}})
+		ListQuery: store.ListQuery{FloorAt: at, At: at}})
 	if err != nil {
 		t.Fatalf("histogram: %v", err)
 	}
@@ -405,7 +408,7 @@ func TestAWindowTheFloorClipsIsCutAsEveryNodeCutsItAndShownFromItsFirstWholeBar(
 		"under the floor":           floor.Add(-2 * time.Hour),
 	} {
 		below, err := log.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour,
-			ListQuery: store.ListQuery{At: at, Until: top}})
+			ListQuery: store.ListQuery{FloorAt: at, At: at, Until: top}})
 		if err != nil {
 			t.Fatalf("histogram: %v", err)
 		}
@@ -421,7 +424,7 @@ func TestAWindowTheFloorClipsIsCutAsEveryNodeCutsItAndShownFromItsFirstWholeBar(
 	// bucket holding it, with nothing to drop.
 	point := first.Add(2 * time.Hour)
 	one, err := log.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour,
-		ListQuery: store.ListQuery{At: at, Since: point, Until: point}})
+		ListQuery: store.ListQuery{FloorAt: at, At: at, Since: point, Until: point}})
 	if err != nil {
 		t.Fatalf("histogram: %v", err)
 	}
@@ -441,7 +444,7 @@ func TestAHistogramRefusesAWindowItCannotDraw(t *testing.T) {
 	log := open(t).Events()
 	now := time.Now().UTC()
 	_, err := log.Histogram(t.Context(), store.HistogramQuery{
-		ListQuery: store.ListQuery{Since: now.Add(-20 * 24 * time.Hour), Until: now},
+		ListQuery: store.ListQuery{FloorAt: time.Now(), At: time.Now(), Since: now.Add(-20 * 24 * time.Hour), Until: now},
 		Bucket:    store.BucketMinute,
 	})
 	if !errors.Is(err, store.ErrHistogramSpan) {
@@ -454,7 +457,7 @@ func TestAHistogramRefusesABucketItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
 	for _, bad := range []store.EventBucket{"", "week", "5m", "MINUTE"} {
-		_, err := log.Histogram(t.Context(), store.HistogramQuery{Bucket: bad})
+		_, err := log.Histogram(t.Context(), store.HistogramQuery{FloorAt: time.Now(), At: time.Now(), Bucket: bad})
 		if !errors.Is(err, store.ErrHistogramBucket) {
 			t.Errorf("bucket %q: err = %v, want ErrHistogramBucket", bad, err)
 		}
@@ -476,7 +479,7 @@ func TestAHistogramRefusesTheFilterItCannotMatch(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
 	_, err := log.Histogram(t.Context(), store.HistogramQuery{
-		ListQuery: store.ListQuery{RelatedAgent: "PM"},
+		ListQuery: store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "PM"},
 		Bucket:    store.BucketHour,
 	})
 	if !errors.Is(err, store.ErrHistogramRelated) {
@@ -511,18 +514,18 @@ func TestFacetCountsLiftTheirOwnFilterAndKeepTheRest(t *testing.T) {
 	}
 
 	// UNFILTERED: both categories, with their real counts.
-	if got := ask(store.ListQuery{}); got["system"] != 2 || got["task"] != 2 {
+	if got := ask(store.ListQuery{FloorAt: time.Now(), At: time.Now()}); got["system"] != 2 || got["task"] != 2 {
 		t.Errorf("by_category = %v, want system 2 and task 2", got)
 	}
 	// WITH A CATEGORY CHOSEN: still both, so the reader can see what
 	// switching would give. Counted through its own filter, `task` would
 	// read 0 here and the chip would be a dead end.
-	if got := ask(store.ListQuery{Category: "system"}); got["system"] != 2 || got["task"] != 2 {
+	if got := ask(store.ListQuery{FloorAt: time.Now(), At: time.Now(), Category: "system"}); got["system"] != 2 || got["task"] != 2 {
 		t.Errorf("by_category with a category chosen = %v, want both still counted", got)
 	}
 	// WITH ANOTHER FILTER: narrowed by it. A chip has to answer "how many,
 	// given what is already narrowed", not "how many in the whole window".
-	got := ask(store.ListQuery{Actor: "PM"})
+	got := ask(store.ListQuery{FloorAt: time.Now(), At: time.Now(), Actor: "PM"})
 	if got["task"] != 1 {
 		t.Errorf("by_category for one actor = %v, want task 1", got)
 	}
@@ -546,7 +549,7 @@ func TestFacetCountsCoverTheWindowAskedFor(t *testing.T) {
 	seedEvent(t, log, "asked", hour.Add(20*time.Minute), "system", "node-0")
 	seedEvent(t, log, "snapped-in", hour.Add(5*time.Minute), "system", "node-0")
 
-	asked := store.ListQuery{Since: hour.Add(10 * time.Minute), Until: hour.Add(30 * time.Minute)}
+	asked := store.ListQuery{FloorAt: time.Now(), At: time.Now(), Since: hour.Add(10 * time.Minute), Until: hour.Add(30 * time.Minute)}
 	got, err := log.Histogram(t.Context(), store.HistogramQuery{
 		ListQuery: asked, Bucket: store.BucketHour,
 	})
@@ -597,7 +600,7 @@ func TestAHistogramSplitsEachBarsFailures(t *testing.T) {
 		}
 	}
 	got, err := log.Histogram(t.Context(), store.HistogramQuery{
-		ListQuery: store.ListQuery{Since: base, Until: base.Add(3 * time.Hour)},
+		ListQuery: store.ListQuery{FloorAt: time.Now(), At: time.Now(), Since: base, Until: base.Add(3 * time.Hour)},
 		Bucket:    store.BucketHour,
 	})
 	if err != nil {
@@ -644,9 +647,9 @@ func TestTheChannelAndSeatFiltersNarrowTheListingAndItsAxis(t *testing.T) {
 		q    store.ListQuery
 		want []string
 	}{
-		{"channel", store.ListQuery{ChannelID: "ch-1"}, []string{"answered", "asked"}},
-		{"seat", store.ListQuery{AgentID: "id-sre"}, []string{"elsewhere", "asked"}},
-		{"both", store.ListQuery{ChannelID: "ch-1", AgentID: "id-sre"}, []string{"asked"}},
+		{"channel", store.ListQuery{FloorAt: time.Now(), At: time.Now(), ChannelID: "ch-1"}, []string{"answered", "asked"}},
+		{"seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-sre"}, []string{"elsewhere", "asked"}},
+		{"both", store.ListQuery{FloorAt: time.Now(), At: time.Now(), ChannelID: "ch-1", AgentID: "id-sre"}, []string{"asked"}},
 	} {
 		rows, err := log.List(t.Context(), c.q)
 		if err != nil {
@@ -707,7 +710,7 @@ func TestTheFailedFilterIsTheRuleEveryReadStamps(t *testing.T) {
 	// THE TYPE IS THE CATALOGUE'S, read back through the row's own mark
 	// rather than assumed: if `executor_failed` ever leaves the failure
 	// set this names the case instead of passing on a wrong expectation.
-	all, err := log.List(t.Context(), store.ListQuery{Since: base, Until: base.Add(time.Hour)})
+	all, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), Since: base, Until: base.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,10 +728,10 @@ func TestTheFailedFilterIsTheRuleEveryReadStamps(t *testing.T) {
 		q    store.ListQuery
 		want []string
 	}{
-		{"failures", store.ListQuery{Failed: &yes}, []string{"by-type", "tagged"}},
-		{"clean", store.ListQuery{Failed: &no}, []string{"clean-tag", "untagged"}},
-		{"either", store.ListQuery{}, []string{"by-type", "clean-tag", "tagged", "untagged"}},
-		{"failures involving a seat", store.ListQuery{Failed: &yes, RelatedAgent: "a-pm"}, []string{"by-type", "tagged"}},
+		{"failures", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Failed: &yes}, []string{"by-type", "tagged"}},
+		{"clean", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Failed: &no}, []string{"clean-tag", "untagged"}},
+		{"either", store.ListQuery{FloorAt: time.Now(), At: time.Now()}, []string{"by-type", "clean-tag", "tagged", "untagged"}},
+		{"failures involving a seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Failed: &yes, RelatedAgent: "a-pm"}, []string{"by-type", "tagged"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			q := c.q

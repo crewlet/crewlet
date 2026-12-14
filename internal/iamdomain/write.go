@@ -91,7 +91,7 @@ type Writer struct {
 	// Fleet is the fleet's time, for every window another node judges: a
 	// link's, an invitation's or a token's expiry is minted on it and judged
 	// at its earliest, so a node whose clock runs ahead never ends one early
-	// (ADR-0203). [NewWriter] holds it to [iam.WindowClockErr].
+	// (ADR-0203). [NewWriter] holds it to [fleettime.WindowClockErr].
 	Fleet fleettime.Clock
 
 	// events announces what a landed record decided ([Events]).

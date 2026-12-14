@@ -168,15 +168,15 @@ func TestADeclarationIsReadOnlyWhenItIsSafeToWrite(t *testing.T) {
 // table read as retired or derived is audited by nobody and accounted for by
 // no backup, and a retired or derived one read as live pages somebody about
 // bytes nobody needs. So the zero value — a declaration that forgot the field —
-// is refused by name, the refusal names all three remedies, and no statement
-// is built from it; and so is every spelling that is not one of the three.
+// is refused by name, the refusal names all four remedies, and no statement
+// is built from it; and so is every spelling that is not one of the four.
 func TestADeclarationStatesItsStanding(t *testing.T) {
 	t.Parallel()
 	declared := func(s Standing) ReferenceTable {
 		return ReferenceTable{Domain: "tracker", Table: "t", Key: "object", Hash: "hash",
 			Size: "size", Owner: []string{"path"}, Standing: s}
 	}
-	for _, s := range []Standing{"", "other", "live", "Required", "required ", "RETIRED", "Derived", " derived"} {
+	for _, s := range []Standing{"", "other", "live", "Required", "required ", "RETIRED", "Derived", " derived", "Expendable", "expendable "} {
 		t.Run("refused "+strconv.Quote(string(s)), func(t *testing.T) {
 			t.Parallel()
 			ref := declared(s)
@@ -187,7 +187,8 @@ func TestADeclarationStatesItsStanding(t *testing.T) {
 			if err == nil {
 				t.Fatalf("a declaration with standing %q validated", s)
 			}
-			for _, remedy := range []string{"objstore.Required", "objstore.Retired", "objstore.Derived"} {
+			for _, remedy := range []string{"objstore.Required", "objstore.Retired", "objstore.Derived",
+				"objstore.Expendable"} {
 				if !strings.Contains(err.Error(), remedy) {
 					t.Errorf("the refusal %q does not name %s", err, remedy)
 				}
@@ -200,7 +201,7 @@ func TestADeclarationStatesItsStanding(t *testing.T) {
 			}
 		})
 	}
-	for _, s := range []Standing{Required, Retired, Derived} {
+	for _, s := range Standings {
 		ref := declared(s)
 		if !s.Valid() {
 			t.Errorf("Standing(%q).Valid() = false", s)
@@ -214,12 +215,13 @@ func TestADeclarationStatesItsStanding(t *testing.T) {
 	}
 }
 
-// A WALK READS ONLY THE STANDINGS ITS PASS IS OWED (ADR-0081). A retired or
-// derived row keeps its object from the collector exactly as a live one does
-// (so the collector's batch question is one statement whatever the standing)
-// and names nothing the company is owed. So the audit's walk and a backup's,
-// and a backup's question about given keys, are REFUSED for either; a store
-// move's walk also reads a derived table, and still refuses a retired one.
+// A WALK READS ONLY THE STANDINGS ITS PASS IS OWED (ADR-0081). A retired,
+// derived or expendable row keeps its object from the collector exactly as a
+// live one does (so the collector's batch question is one statement whatever
+// the standing) and names nothing the company is owed. So the audit's walk and
+// a backup's, and a backup's question about given keys, are REFUSED for each; a
+// store move's walk also reads a derived table, and still refuses a retired or
+// an expendable one.
 // Each refusal comes on the first page, before anything is read, so a pass
 // that forgot to leave such a table out fails at once rather than paging
 // somebody about an object nobody repairs or copying it into every backup.
@@ -258,6 +260,7 @@ func TestAWalkReadsOnlyTheStandingsItsPassIsOwed(t *testing.T) {
 		{Required, []Pass{PassAudit, PassBackup, PassMove}, true},
 		{Retired, nil, false},
 		{Derived, []Pass{PassMove}, false},
+		{Expendable, nil, false},
 	} {
 		t.Run(string(c.standing), func(t *testing.T) {
 			t.Parallel()

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/learning/memsync"
@@ -299,14 +300,16 @@ type backgroundCloser interface {
 // It does NOT re-validate the topology (config.Bootstrap.Validate does), but
 // embedded-KV coordination rides the stream's broker, so the slots are not
 // independent at runtime. The COMPANY gives the embedding vector width.
-//
 // A NIL COMPANY IS A REAL CASE: a node whose store activated no revision, and
 // `-import-company`, which reads none so an unrunnable stored revision does not
 // refuse the boot that replaces it. Both open at width 0 and learn it from the
-// first epoch ([store.DB.LearnEmbeddingDim]); it is immutable once non-zero
-// ([Engine.buildEmbedder]), since a wrong width silently empties recall.
-// rec counts what a backend does from its first request; nil counts nothing.
-func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, rec *metrics.Recorder) (*Backends, error) {
+// first epoch ([store.DB.LearnEmbeddingDim]), immutable once non-zero
+// ([Engine.buildEmbedder]): a wrong width silently empties recall. rec counts
+// a backend's requests from the first (nil, none); opts set its queue client
+// beside its node id ([New]'s event mint).
+func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, rec *metrics.Recorder,
+	opts ...queue.Option,
+) (*Backends, error) {
 	if b == nil {
 		return nil, fmt.Errorf("engine: no bootstrap config")
 	}
@@ -317,7 +320,7 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, r
 	var err error
 	switch b.Stream.Type {
 	case config.StreamNATS, config.StreamEmbedded, "":
-		out, err = openNATS(ctx, b, rec)
+		out, err = openNATS(ctx, b, rec, opts...)
 	default:
 		err = fmt.Errorf("engine: unknown stream type %q", b.Stream.Type)
 	}
@@ -452,8 +455,8 @@ func heldLogs(b *config.Bootstrap) int {
 // ends up without a fleet store — which is not a startup error but a panic
 // hours later in whichever subsystem reached for it first. rec is the node's
 // recorder, handed on to the embedded broker's refusals ([openStream]) and to
-// the object store ([openObjects]).
-func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder) (*Backends, error) {
+// the object store ([openObjects]); opts are [OpenBackends]'.
+func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, opts ...queue.Option) (*Backends, error) {
 	cfg, err := streamConfig(b)
 	if err != nil {
 		return nil, err
@@ -464,7 +467,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder) (
 	// store is written inline on the publishing node and a reader holding
 	// any one row or frame has only that to find the node whose store holds
 	// the rest — see events.Event.Node.
-	out, conn, err := openStream(ctx, b, cfg, rec, queue.WithNode(nodeID))
+	out, conn, err := openStream(ctx, b, cfg, rec, append([]queue.Option{queue.WithNode(nodeID)}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -816,6 +819,8 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		if err != nil {
 			return nil, nil, fmt.Errorf("engine: stream: %w", err)
 		}
+		q.OnFeedGap(countFeedGaps(rec))
+		q.OnFeedRestart(countFeedRestarts(rec))
 		// NO stopServer: this node dialled a broker its peers are using
 		// and must never take it down. And no `conn` either — the QUEUE
 		// owns this connection, so Close must not close it a second time
@@ -838,6 +843,8 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		server.Shutdown()
 		return nil, nil, fmt.Errorf("engine: stream client: %w", err)
 	}
+	q.OnFeedGap(countFeedGaps(rec))
+	q.OnFeedRestart(countFeedRestarts(rec))
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
 		carrier: q.ProveDataPath}
@@ -891,6 +898,30 @@ func countRefusals(rec *metrics.Recorder) func(jetstream.PeerRefusal, uint64) {
 		}
 		rec.Add(metrics.BrokerPeerRefusals, n, metrics.Attrs{
 			"listener": string(r.Listener), "presented": string(r.Presented)})
+	}
+}
+
+// countFeedGaps is the sink a node's queue hands each live feed's gap to:
+// crewlet.queue.feed.gaps, by why ([jetstream.Queue.OnFeedGap]). A nil
+// recorder counts nothing.
+func countFeedGaps(rec *metrics.Recorder) func(jetstream.FeedGap) {
+	return func(why jetstream.FeedGap) {
+		if rec == nil {
+			return
+		}
+		rec.Add(metrics.QueueFeedGaps, 1, metrics.Attrs{"cause": string(why)})
+	}
+}
+
+// countFeedRestarts is the sink a node's queue hands each live feed's restart
+// to: crewlet.queue.feed.restarts, by why ([jetstream.Queue.OnFeedRestart]). A
+// nil recorder counts nothing.
+func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
+	return func(why jetstream.FeedRestart) {
+		if rec == nil {
+			return
+		}
+		rec.Add(metrics.QueueFeedRestarts, 1, metrics.Attrs{"cause": string(why)})
 	}
 }
 
@@ -961,7 +992,11 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 // EVERY BOOT, on every topology: one headers-only pass of the runs' standing,
 // and a floor at or below the counter changes nothing, so concurrent nodes agree.
 func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, home string) error {
-	floors, err := sandbox.NewCoordStore(fleet).OwnerEpochs(ctx)
+	// AT BOOT no beat has measured the fleet's time, so its reading is this
+	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
+	// the epochs judges no hold.
+	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
+	floors, err := sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
 			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+

@@ -105,8 +105,8 @@ func DecideWithin(ctx context.Context, p iam.Principal, c Ceiling, a Action, o O
 //
 // An agent holds every app (ADR-0033), so somebody kept off an app could have
 // an agent use it for them: a verb whose row names an app is admitted only
-// when the requester holds it (any one of a [ClassAnyApp] set; on a
-// [ClassAppOrAsked] row, the requester an open ask names). THE ROW'S APP AND
+// when the requester holds it (or, on a [ClassAppOrAsked] row, is the one
+// an open ask names). THE ROW'S APP AND
 // NOTHING ELSE: their other relations stay the agent's own, or an agent would
 // be refused its own inbox. A stranger, a requester who may not act and an
 // unfilled ceiling use no app: [ReasonCeiling], with [Decision.RequesterReason]
@@ -128,11 +128,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 		return Decision{Reason: ReasonCeiling}
 	}
 	r, _ := ruleOf(a)
-	apps := r.anyOf
-	if r.app != "" {
-		apps = []iam.Grant{r.app}
-	}
-	if len(apps) == 0 {
+	if r.app == "" {
 		// A ROW NAMING NO APP is not this half's to bound: whatever bounds
 		// it for the requester is the relation [DecideWithin] decides.
 		return d
@@ -148,13 +144,11 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 		return Decision{Reason: ReasonCeiling, Ceiling: c.Kind, RequesterReason: ReasonStage,
 			RequesterKind: q.Kind}
 	}
-	refused := Decision{Reason: ReasonCeiling, Ceiling: c.Kind, RequesterGrants: slices.Clone(apps),
-		RequesterReason: ReasonNoGrant, RequesterKind: q.Kind}
-	for _, app := range apps {
-		if q.Can(app) {
-			return d
-		}
+	if q.Can(r.app) {
+		return d
 	}
+	refused := Decision{Reason: ReasonCeiling, Ceiling: c.Kind, RequesterGrants: []iam.Grant{r.app},
+		RequesterReason: ReasonNoGrant, RequesterKind: q.Kind}
 	if r.class == ClassAppOrAsked {
 		// THE PERSON ASKED, as the row admits them asking themselves: by the
 		// seat they hold or the login they act under.
@@ -178,7 +172,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 // app gates asks nothing of the requester's apps, so it costs no read of them.
 func NamesApp(a Action) bool {
 	r, _ := ruleOf(a)
-	return r.app != "" || len(r.anyOf) > 0
+	return r.app != ""
 }
 
 // ownedBy reports whether p is o's owner, by the login it acts under or the

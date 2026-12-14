@@ -40,9 +40,12 @@ type recordStream struct {
 	pages, maxPages int
 }
 
-func (s Sources) streamOf(since, until time.Time, eventType string, failed *bool) *recordStream {
+// streamOf is the records of eventType in [since, until], floored counting
+// back from floorAt, the earliest edge of the caller's one reading of the
+// fleet's time ([fleettime.Clock.StartsAgedAt]).
+func (s Sources) streamOf(floorAt, since, until time.Time, eventType string, failed *bool) *recordStream {
 	return &recordStream{s: s, eventType: eventType, q: store.ListQuery{Type: eventType, Failed: failed,
-		Since: since, Until: until, Limit: stopPage, At: until}}
+		Since: since, Until: until, Limit: stopPage, FloorAt: floorAt}}
 }
 
 // next is the stream's next record, false once it holds no more.
@@ -91,10 +94,11 @@ func (r *recordStream) peek(ctx context.Context) (store.EventRecord, bool, error
 }
 
 // eachOf hands every record of eventType in [since, until] to fold, newest
-// first, with no ceiling: what the caller keeps of them is its own.
-func (s Sources) eachOf(ctx context.Context, since, until time.Time, eventType string,
+// first, with no ceiling: what the caller keeps of them is its own. floorAt is
+// [Sources.streamOf]'s.
+func (s Sources) eachOf(ctx context.Context, floorAt, since, until time.Time, eventType string,
 	fold func(store.EventRecord)) error {
-	stream := s.streamOf(since, until, eventType, nil)
+	stream := s.streamOf(floorAt, since, until, eventType, nil)
 	for {
 		rec, ok, err := stream.next(ctx)
 		if err != nil || !ok {
@@ -238,13 +242,16 @@ func (f *stopFold) done() {
 // pause, open since before the event history where it is; its pause and model
 // limit events over the history; and its budget refusals, each until its
 // window reset. A stop whose end its records do not give leaves the seat
-// unmeasured. Each seat's stops are clipped to [from, to) and merged.
-func (s Sources) seatStops(ctx context.Context, from, to, now time.Time) (map[string][]span, error) {
-	floor := now.Add(-store.EventHistory)
+// unmeasured. Each seat's stops are clipped to [from, to) and merged. The
+// history's floor counts back from floorAt, the question's ONE reading of the
+// fleet's time, as the store's own floor does, so the fold's floor is the
+// streams'.
+func (s Sources) seatStops(ctx context.Context, floorAt, from, to time.Time) (map[string][]span, error) {
+	floor := floorAt.Add(-store.EventHistory)
 	fold := newStopFold(from, to, floor)
 	streams := make([]*recordStream, len(stopEvents))
 	for i, kind := range stopEvents {
-		streams[i] = s.streamOf(floor, to, kind.kind, nil)
+		streams[i] = s.streamOf(floorAt, floor, to, kind.kind, nil)
 	}
 	for {
 		best := -1
@@ -270,19 +277,21 @@ func (s Sources) seatStops(ctx context.Context, from, to, now time.Time) (map[st
 		fold.mark(newest.AgentID, kind.cause, kind.begins, newest.Time.UTC())
 	}
 	fold.done()
-	// A PAUSE OLDER THAN THE HISTORY has no event left, only its record.
+	// EVERY LIVE PAUSE STANDS FROM ITS RECORD, whatever its event says: one
+	// older than the history has no event left, and one whose record and
+	// event straddle the floor on their two stamps is read by neither half
+	// if the record is taken only below it. The span its event gives is the
+	// same stop, and a span set's union takes it once.
 	if s.Pauses != nil {
 		pauses, err := s.Pauses.ListSeatPauses(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("queries: list the seats' pauses: %w", err)
 		}
 		for _, p := range pauses {
-			if p.At.Before(floor) {
-				fold.set(p.Seat.String()).add(span{p.At, to})
-			}
+			fold.set(p.Seat.String()).add(span{p.At, to})
 		}
 	}
-	if err := s.refusalStops(ctx, maxTime(from.AddDate(0, -1, 0), floor), to, fold); err != nil {
+	if err := s.refusalStops(ctx, floorAt, maxTime(from.AddDate(0, -1, 0), floor), to, fold); err != nil {
 		return nil, err
 	}
 	out := make(map[string][]span, len(fold.sets))
@@ -297,12 +306,12 @@ func (s Sources) seatStops(ctx context.Context, from, to, now time.Time) (map[st
 // in the record's payload alone, so it is read once per seat and window: a
 // refusal inside a window already read, which the company's clock places by
 // the window's period, is that window's.
-func (s Sources) refusalStops(ctx context.Context, since, to time.Time, fold *stopFold) error {
+func (s Sources) refusalStops(ctx context.Context, floorAt, since, to time.Time, fold *stopFold) error {
 	type window struct{ from, resets time.Time }
 	known := map[string]window{}
 	chart := s.chartHandles()
 	zone := s.zone()
-	stream := s.streamOf(since, to, types.BudgetExhausted{}.EventType(), nil)
+	stream := s.streamOf(floorAt, since, to, types.BudgetExhausted{}.EventType(), nil)
 	for {
 		rec, ok, err := stream.next(ctx)
 		if err != nil || !ok {
@@ -324,6 +333,7 @@ func (s Sources) refusalStops(ctx context.Context, since, to time.Time, fold *st
 			}
 			w = window{}
 			if resets, perr := time.Parse(time.RFC3339, refused.ResetsAt); perr == nil {
+				//fleettime:local a window's end as the refusal named it, bounding what is shown
 				w = window{from: windowStart(resets, refused.Period, zone), resets: resets.UTC()}
 			}
 			known[rec.AgentID] = w

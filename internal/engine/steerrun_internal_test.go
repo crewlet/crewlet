@@ -58,7 +58,7 @@ func steerable(t *testing.T, e *Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.runSteers = newRunSteers(seals, sandbox.NewCoordStore(e.backends.Fleet), e.backends.Queue)
+	e.runSteers = newRunSteers(seals, sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime), e.backends.Queue)
 	e.steers = mustSteerDesk(t, steerRing)
 	e.steers.runs = e.runSteers
 }
@@ -297,7 +297,7 @@ func TestANoteToARunningRunIsFiledOnItsRecord(t *testing.T) {
 	if _, ok := c.e.runSteers.open("run-1", row.Steer.Notes[0]); !ok {
 		t.Error("the note on the record does not open as this turn's")
 	}
-	if seat := c.e.runSteers.openSeat(row); seat.Agent != row.AgentID || seat.Handle != "swe" {
+	if seat, _ := c.e.runSteers.openSeat(row); seat.Agent != row.AgentID || seat.Handle != "swe" {
 		t.Errorf("the record's anchor opens as %+v, want the run's seat", seat)
 	}
 }
@@ -525,7 +525,7 @@ func TestARunIsSteerableAfterItsLaunchingNodeRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := newRunSteers(seals, sandbox.NewCoordStore(c.e.backends.Fleet), c.e.backends.Queue)
+	other := newRunSteers(seals, sandbox.NewCoordStore(c.e.backends.Fleet, c.e.FleetTime), c.e.backends.Queue)
 	if filed, err := other.File(t.Context(), "run-1", steer.Note{ID: "req-after",
 		Text: "and tag the release", By: "founder"}); err != nil || filed.Status != steer.StatusAccepted {
 		t.Fatalf("another node's filing = %+v, %v", filed, err)
@@ -597,7 +597,7 @@ func (s failingStore) WatchNotes(ctx context.Context, turnID string) (<-chan san
 // retry.
 func TestAStoreFailureAnswersEmptyNeverAnError(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -706,7 +706,7 @@ func TestAReviewsTakeWhoseAnswerWasLostHandsItsNotesOver(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T, failSettles int) (*sandbox.CoordStore, *runSteers, *rowSource) {
 		t.Helper()
-		store := sandbox.NewCoordStore(coordmem.NewFleet())
+		store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 		runs, _ := steersOver(t, steerRing, &lostAnswerStore{PendingStore: store, failSettles: failSettles})
 		runs.stopped = t.Context().Done()
 		launch := workingRun(t, store, runs, "run-1")
@@ -910,7 +910,7 @@ func TestAReviewsTakeWhoseAnswerWasLostHandsItsNotesOver(t *testing.T) {
 func TestARelaunchsBriefTellsANoteAHooksServePlacedAtThatPlace(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	serve := func(take string, ids ...string) {
@@ -993,7 +993,7 @@ func TestARelaunchsBriefTellsANoteAHooksServePlacedAtThatPlace(t *testing.T) {
 func TestAReviewsTakeLostAtItsSegmentsEndIsMarkedBeforeItReturns(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, &lostAnswerStore{PendingStore: store, failSettles: 1})
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1230,7 +1230,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 	t.Run("its store answering a minute after", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			answerAt := time.Now().Add(time.Minute)
 			settles := &gatedSettles{PendingStore: store,
 				unavailable: func() bool { return time.Now().Before(answerAt) }}
@@ -1251,7 +1251,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 		t.Run("its node stopping first, "+kind.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				store := sandbox.NewCoordStore(coordmem.NewFleet())
+				store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 				settles := &gatedSettles{PendingStore: store, unavailable: func() bool { return true }}
 				runs, _ := steersOver(t, steerRing, settles)
 				e := &Engine{}
@@ -1280,7 +1280,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 			func(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
-					store := sandbox.NewCoordStore(coordmem.NewFleet())
+					store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 					var back, joined atomic.Bool
 					var runs *runSteers
 					var launch string
@@ -1318,7 +1318,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 		t.Run("a settle handed off once its node stopped, "+kind.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				store := sandbox.NewCoordStore(coordmem.NewFleet())
+				store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 				settles := &gatedSettles{PendingStore: store}
 				runs, _ := steersOver(t, steerRing, settles)
 				e := &Engine{}
@@ -1338,7 +1338,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 		t.Run("a settle asked once its node waited its settles out, "+kind.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				store := sandbox.NewCoordStore(coordmem.NewFleet())
+				store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 				settles := &gatedSettles{PendingStore: store}
 				runs, _ := steersOver(t, steerRing, settles)
 				e := &Engine{}
@@ -1358,7 +1358,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 	t.Run("its last attempts in a window of their own, beside the stop's allowance", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			// A STORE THAT NEVER ANSWERS: every attempt waits until its
 			// context ends.
 			settles := &gatedSettles{PendingStore: store, gate: make(chan struct{})}
@@ -1369,7 +1369,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 			// window, and leave the give-backs after them less than the
 			// allowance, or none.
 			e := &Engine{}
-			allowance := seat.StopAllowance(e.stopTTL()) - e.admissionShare()
+			allowance := seat.StopAllowance(e.LeaseTTL()) - e.admissionShare()
 			if allowance <= steerSettleStopBudget {
 				t.Fatalf("the premise: the stop's allowance of %v is no longer than the settles' window of %v",
 					allowance, steerSettleStopBudget)
@@ -1402,7 +1402,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 	t.Run("a take joining the round the store first answers, past the patience", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			answerAt := time.Now().Add(steerSettlePatience)
 			var runs *runSteers
 			var joined atomic.Bool
@@ -1432,7 +1432,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 	t.Run("a job's hook settles, merged into one ask a round", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			gate := make(chan struct{})
 			settles := &gatedSettles{PendingStore: store, gate: gate}
 			runs, _ := steersOver(t, steerRing, settles)
@@ -1479,7 +1479,7 @@ func TestASettleAsksUntilItsStoreAnswersAndNoLongerThanItsNode(t *testing.T) {
 	t.Run("two takes of one run", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			gate := make(chan struct{})
 			settles := &gatedSettles{PendingStore: store, gate: gate}
 			runs, _ := steersOver(t, steerRing, settles)
@@ -1525,7 +1525,7 @@ func (unservingStore) ServeNotes(context.Context, string, sandbox.NoteServe) ([]
 func TestAPolledNoteIsServedOnItsRecordBeforeItIsAnswered(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1610,7 +1610,7 @@ func TestAConfirmationWhoseAnswerWasLostReportsItsNoteOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			runs, p := steersOver(t, steerRing, tc.store(store))
 			launch := workingRun(t, store, runs, "run-1")
 			fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1675,7 +1675,7 @@ func TestAConfirmationWhoseAnswerWasLostReportsItsNoteOnce(t *testing.T) {
 func TestAConfirmationAnInboxServingNoJobCannotTakeSaysSo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1731,7 +1731,7 @@ func TestAConfirmationAnInboxServingNoJobCannotTakeSaysSo(t *testing.T) {
 func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1798,7 +1798,7 @@ func TestAConfirmationItsJobsRecordNoLongerTakesSaysSo(t *testing.T) {
 func TestAConfirmationIsJudgedByTheRecordReadAfterItsTake(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1841,7 +1841,7 @@ func TestAConfirmationIsJudgedByTheRecordReadAfterItsTake(t *testing.T) {
 func TestAConfirmationTurnedAwayStillReportsWhatItsJobReadBefore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -1927,7 +1927,7 @@ func (s frozenWatch) WatchNotes(ctx context.Context, turnID string) (<-chan sand
 func TestAnOpeningIsFiledOnlyOnceItsInboxIsBound(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -2070,7 +2070,7 @@ func confirmOn(t *testing.T, client *http.Client, route string, ids ...string) i
 // Mutation: answer the finish from the view, and the note is missed.
 func TestStopReadsTheStoreEvenWhenTheViewIsStale(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, failingStore{PendingStore: store, deafWatch: true})
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -2092,7 +2092,7 @@ func TestStopReadsTheStoreEvenWhenTheViewIsStale(t *testing.T) {
 func TestAParkedRunHoldsItsNotesForWhatResumesIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-before", Text: "use staging", By: "founder"})
@@ -2175,7 +2175,7 @@ func mustRow(t *testing.T, store sandbox.PendingStore, turnID string) sandbox.Pe
 func TestAnEndingExpiresWaitingNotesOnceUnderStableIDs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-read", Text: "use staging", By: "founder"})
@@ -2230,7 +2230,7 @@ func TestAnEndingExpiresWaitingNotesOnceUnderStableIDs(t *testing.T) {
 func TestAnEndingReportsEachNoteAsItsRecordKnowsIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	for _, id := range []string{"n-read", "n-missed", "n-absent", "n-handed", "n-waiting"} {
@@ -2330,7 +2330,7 @@ func TestAMarkedNoteIsDeliveredWhereALaterLaunchToldItAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			runs, p := steersOver(t, steerRing, store)
 			launch := workingRun(t, store, runs, "run-1")
 			fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -2747,7 +2747,7 @@ func TestANoteTheBoxHeldAtTheLaunchIsReadBeforeOneFiledDuringIt(t *testing.T) {
 			}
 		})
 	})
-	store := &launchWindow{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &launchWindow{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	var direct builtin.RunFiled
 	store.written = func(ctx context.Context, turnID string) {
 		var err error
@@ -3065,7 +3065,7 @@ func TestANoteFiledDuringTheReviewEndsTheReviewersRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.PendingStore = sandbox.NewCoordStore(e.backends.Fleet)
+	store.PendingStore = sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	e.runSteers = newRunSteers(seals, store, e.backends.Queue)
 	e.steers = mustSteerDesk(t, steerRing)
 	e.steers.runs = e.runSteers
@@ -3119,7 +3119,7 @@ func TestAnEndingReportsAHookServedNoteAtItsServe(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	for _, id := range []string{"n-live", "n-lost", "n-absent"} {
@@ -3188,7 +3188,7 @@ func TestAnEndingReportsAHookServedNoteAtItsServe(t *testing.T) {
 func TestAnEndingReportsAHookServedNoteAMarkedTakeReadAtItsServe(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, &lostAnswerStore{PendingStore: store, failSettles: 1})
 	runs.stopped = ctx.Done()
 	launch := workingRun(t, store, runs, "run-1")
@@ -3245,7 +3245,7 @@ func TestAnItemForAJobNeverLeavesIt(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		fleet := coordmem.NewFleet()
-		store := sandbox.NewCoordStore(fleet)
+		store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 		runs, p := steersOver(t, steerRing, store)
 		launch := workingRun(t, store, runs, "run-1")
 		// THE ITEMS ON THE RECORD FIRST, so the record of a confirmation that took
@@ -3322,7 +3322,7 @@ func TestAnItemForAJobNeverLeavesIt(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
 		fleet := coordmem.NewFleet()
-		store := sandbox.NewCoordStore(fleet)
+		store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 		runs, p := steersOver(t, steerRing, store)
 		launch := workingRun(t, store, runs, "run-1")
 		placeItemFor(t, runs, fleet, "run-1", "i-held", launch)

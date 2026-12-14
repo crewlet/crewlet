@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -66,8 +67,15 @@ type FindingRow struct {
 	ImpactMinutes, ImpactTokens  *int64
 	OpenedAt, RevisedAt, FactsAt time.Time
 
-	ClosedAt, SnoozedUntil, EffectDueAt, AppliedAt, IneffectiveAt, UsefulAt time.Time
-	AppliedFix, AppliedBy, IneffectiveFix, UsefulBy                         string
+	ClosedAt, AppliedAt, IneffectiveAt, UsefulAt    time.Time
+	AppliedFix, AppliedBy, IneffectiveFix, UsefulBy string
+
+	// SnoozedUntil is when a snoozed episode is listed again.
+	SnoozedUntil time.Time //fleettime:local it only shapes what a person is shown
+
+	// EffectDueAt is when an applied episode's effect is checked, on the
+	// fleet's time ([Move.EffectDueAt]).
+	EffectDueAt fleettime.Deadline
 
 	// SeenBefore is how many episodes of the key opened before this one.
 	SeenBefore int
@@ -114,12 +122,22 @@ func scanFinding(rows interface{ Scan(...any) error }) (FindingRow, error) {
 		f.ImpactTokens = &tokens.Int64
 	}
 	f.OpenedAt, f.RevisedAt, f.FactsAt = store.DecodeTime(opened), store.DecodeTime(revised), store.DecodeTime(facts)
-	f.ClosedAt, f.SnoozedUntil, f.EffectDueAt = decodeOptional(closed), decodeOptional(snoozed), decodeOptional(due)
+	f.ClosedAt, f.SnoozedUntil, f.EffectDueAt = decodeOptional(closed), decodeOptional(snoozed), deadlineAt(due)
 	f.AppliedAt, f.IneffectiveAt, f.UsefulAt = decodeOptional(applied), decodeOptional(ineffective),
 		decodeOptional(useful)
 	f.Body, f.KeyVersion = json.RawMessage(body), uint64(version)
 	return f, nil
 }
+
+// deadlineAt is a deadline column read back: zero for none.
+//
+//fleettime:decode
+func deadlineAt(v int64) fleettime.Deadline { return fleettime.StoredDeadline(decodeOptional(v)) }
+
+// startedAt is a start column read back: zero for none.
+//
+//fleettime:decode
+func startedAt(v int64) fleettime.Started { return fleettime.StoredStarted(decodeOptional(v)) }
 
 // scanFindings reads every row of a [findingColumns] query, and closes them.
 func scanFindings(rows *sql.Rows) ([]FindingRow, error) {
@@ -451,9 +469,9 @@ type KeyRow struct {
 	Episodes   int
 	Current    string
 
-	// HoldUntil is when the hold lapses, zero for none or for one that holds
-	// for good (HoldForGood); HoldEpisode is the episode whose dismissal set
-	// it.
+	// HoldUntil is when the hold lapses on the advisor log's clock, zero for
+	// none or for one that holds for good (HoldForGood); HoldEpisode is the
+	// episode whose dismissal set it.
 	HoldUntil               time.Time
 	HoldForGood             bool
 	HoldReason, HoldEpisode string
@@ -539,14 +557,15 @@ func (r *Reader) Counts(ctx context.Context, fresh statelog.Freshness) (map[Seve
 // ---- runs --------------------------------------------------------------- //
 
 // RunRow is one run: requested by a person, recorded when it ended, or both.
-// Status is empty while it is only requested.
+// Status is empty while it is only requested. RecordedAt is when the log took
+// its record, zero until it has one (and in an older data node's answer).
 type RunRow struct {
 	ID      string
 	Trigger Trigger
 	By      string
 
-	RequestedAt, StartedAt, EndedAt time.Time
-	Status                          RunStatus
+	RequestedAt, StartedAt, EndedAt, RecordedAt time.Time
+	Status                                      RunStatus
 
 	Classes json.RawMessage
 	Model   json.RawMessage
@@ -555,23 +574,23 @@ type RunRow struct {
 }
 
 // runColumns are a [RunRow]'s columns, in [scanRun]'s order.
-const runColumns = `run_id, trigger_kind, by_name, requested_at, started_at, ended_at, status, classes, model,
-	kind FROM advisor_runs`
+const runColumns = `run_id, trigger_kind, by_name, requested_at, started_at, ended_at, recorded_at, status,
+	classes, model, kind FROM advisor_runs`
 
 // scanRun reads one row of [runColumns].
 func scanRun(rows interface{ Scan(...any) error }) (RunRow, error) {
 	var (
 		r                                     RunRow
 		trigger, status, classes, model, kind string
-		requested, started, ended             int64
+		requested, started, ended, recorded   int64
 	)
-	if err := rows.Scan(&r.ID, &trigger, &r.By, &requested, &started, &ended, &status, &classes,
+	if err := rows.Scan(&r.ID, &trigger, &r.By, &requested, &started, &ended, &recorded, &status, &classes,
 		&model, &kind); err != nil {
 		return RunRow{}, err
 	}
 	r.Trigger, r.Status = Trigger(trigger), RunStatus(status)
-	r.RequestedAt, r.StartedAt, r.EndedAt = decodeOptional(requested), decodeOptional(started),
-		decodeOptional(ended)
+	r.RequestedAt, r.StartedAt, r.EndedAt, r.RecordedAt = decodeOptional(requested), decodeOptional(started),
+		decodeOptional(ended), decodeOptional(recorded)
 	r.Classes, r.Model, r.Kind = json.RawMessage(classes), json.RawMessage(model), RunKind(kind).OrRules()
 	return r, nil
 }
@@ -861,43 +880,56 @@ func (r *Reader) Tally(ctx context.Context, from, to time.Time, fresh statelog.F
 // ---- alarm episodes ----------------------------------------------------- //
 
 // AlarmEpisodeRow is one episode of an alarm series: raised, and cleared or
-// still open (ClearedAt zero).
+// still open. RaisedLogged and ClearedLogged are the broker instants the log
+// took its raise and its clear at (the clear zero while it stands, both zero
+// in an answer from a build before them), which a window cuts on; StoodFor is
+// how long it stood as its one tracker measured it, zero where none was.
 type AlarmEpisodeRow struct {
-	SeriesID             string
-	Node, Kind, Instance string
-	RaisedAt, ClearedAt  time.Time
+	SeriesID                    string
+	Node, Kind, Instance        string
+	RaisedLogged, ClearedLogged time.Time
+	StoodFor                    time.Duration
 }
 
-// AlarmEpisodes reads every episode open at any instant since since: those
-// still open and those cleared at or after it, oldest raised first, refusing
-// past [MaxAlarmEpisodes].
+// episodeColumns are an [AlarmEpisodeRow]'s, then the raise's instant and
+// position its page's cursor orders by.
+const episodeColumns = `series_id, node, kind, instance, raised_logged_at, cleared_logged_at,
+	stood_for_micros, raised_at, raised_position`
+
+// scanEpisode reads one row of [episodeColumns].
+func scanEpisode(rows *sql.Rows) (e AlarmEpisodeRow, raised, position int64, err error) {
+	var (
+		raisedLogged, clearedLogged int64
+		stood                       sql.NullInt64
+	)
+	err = rows.Scan(&e.SeriesID, &e.Node, &e.Kind, &e.Instance, &raisedLogged, &clearedLogged, &stood,
+		&raised, &position)
+	e.RaisedLogged, e.ClearedLogged = decodeOptional(raisedLogged), decodeOptional(clearedLogged)
+	e.StoodFor = time.Duration(stood.Int64) * time.Microsecond
+	return e, raised, position, err
+}
+
+// AlarmEpisodes reads every episode open at any instant since since, a
+// broker instant: those still open and those the log took a clear of at or
+// after it, oldest raised first, refusing past [MaxAlarmEpisodes].
 func (r *Reader) AlarmEpisodes(ctx context.Context, since time.Time,
 	fresh statelog.Freshness) ([]AlarmEpisodeRow, error) {
 
 	var out []AlarmEpisodeRow
 	_, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		out = nil
-		rows, err := tx.QueryContext(ctx, `
-			SELECT series_id, node, kind, instance, raised_at, cleared_at FROM advisor_alarm_episodes
-			WHERE cleared_at IS NULL OR cleared_at >= ?
+		rows, err := tx.QueryContext(ctx, `SELECT `+episodeColumns+` FROM advisor_alarm_episodes
+			WHERE cleared_position IS NULL OR cleared_logged_at >= ?
 			ORDER BY raised_at, series_id, raised_position LIMIT ?`,
 			store.EncodeTime(since), MaxAlarmEpisodes+1)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var (
-				e       AlarmEpisodeRow
-				raised  int64
-				cleared sql.NullInt64
-			)
-			if err := rows.Scan(&e.SeriesID, &e.Node, &e.Kind, &e.Instance, &raised, &cleared); err != nil {
+			e, _, _, err := scanEpisode(rows)
+			if err != nil {
 				_ = rows.Close()
 				return err
-			}
-			e.RaisedAt = store.DecodeTime(raised)
-			if cleared.Valid {
-				e.ClearedAt = store.DecodeTime(cleared.Int64)
 			}
 			out = append(out, e)
 		}
@@ -945,10 +977,8 @@ func (r *Reader) AlarmEpisodesPage(ctx context.Context, since time.Time, cursor 
 	)
 	_, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		out, next = nil, ""
-		rows, err := tx.QueryContext(ctx, `
-			SELECT series_id, node, kind, instance, raised_at, cleared_at, raised_position
-			FROM advisor_alarm_episodes
-			WHERE (cleared_at IS NULL OR cleared_at >= ?) AND (? = '' OR
+		rows, err := tx.QueryContext(ctx, `SELECT `+episodeColumns+` FROM advisor_alarm_episodes
+			WHERE (cleared_position IS NULL OR cleared_logged_at >= ?) AND (? = '' OR
 				(raised_at, series_id, raised_position) > (?, ?, ?))
 			ORDER BY raised_at, series_id, raised_position LIMIT ?`,
 			store.EncodeTime(since), cursor, raisedAfter, seriesAfter, posAfter, MaxAlarmEpisodes)
@@ -957,19 +987,10 @@ func (r *Reader) AlarmEpisodesPage(ctx context.Context, since time.Time, cursor 
 		}
 		held, last := statelog.RowsOf(ctx), ""
 		for rows.Next() {
-			var (
-				e               AlarmEpisodeRow
-				raised, raisedP int64
-				cleared         sql.NullInt64
-			)
-			if err := rows.Scan(&e.SeriesID, &e.Node, &e.Kind, &e.Instance, &raised, &cleared,
-				&raisedP); err != nil {
+			e, raised, raisedP, err := scanEpisode(rows)
+			if err != nil {
 				_ = rows.Close()
 				return err
-			}
-			e.RaisedAt = store.DecodeTime(raised)
-			if cleared.Valid {
-				e.ClearedAt = store.DecodeTime(cleared.Int64)
 			}
 			if !held.TakeEncoded(e) {
 				next = last
@@ -988,29 +1009,32 @@ func (r *Reader) AlarmEpisodesPage(ctx context.Context, since time.Time, cursor 
 
 // ProgressLine is one line of a deep run's progress as the log keeps it: its
 // step is empty for a line written before steps, which reads as a note.
+// LoggedAt is when the log took it, which a cut reads (zero in an older data
+// node's answer).
 type ProgressLine struct {
-	At     time.Time
-	Text   string
-	Step   ProgressStep
-	Failed bool
-	Detail string
-	Why    string
+	At       time.Time //fleettime:local the running node's own reading, shown with the line
+	LoggedAt time.Time
+	Text     string
+	Step     ProgressStep
+	Failed   bool
+	Detail   string
+	Why      string
 }
 
 // progressColumns are a [ProgressLine]'s columns, in [scanProgress]'s order.
-const progressColumns = `at, text, step, failed, detail, why`
+const progressColumns = `at, logged_at, text, step, failed, detail, why`
 
 // scanProgress reads one row of [progressColumns].
 func scanProgress(rows interface{ Scan(...any) error }) (ProgressLine, error) {
 	var (
-		l    ProgressLine
-		at   int64
-		step string
+		l          ProgressLine
+		at, logged int64
+		step       string
 	)
-	if err := rows.Scan(&at, &l.Text, &step, &l.Failed, &l.Detail, &l.Why); err != nil {
+	if err := rows.Scan(&at, &logged, &l.Text, &step, &l.Failed, &l.Detail, &l.Why); err != nil {
 		return ProgressLine{}, err
 	}
-	l.At, l.Step = store.DecodeTime(at), ProgressStep(step)
+	l.At, l.LoggedAt, l.Step = store.DecodeTime(at), decodeOptional(logged), ProgressStep(step)
 	return l, nil
 }
 
@@ -1026,7 +1050,7 @@ func (r *Reader) LiveProgress(ctx context.Context, fresh statelog.Freshness) (st
 		err := tx.QueryRowContext(ctx, `SELECT p.run_id FROM advisor_run_progress p
 			LEFT JOIN advisor_runs r ON r.run_id = p.run_id
 			WHERE r.run_id IS NULL OR r.status = ''
-			ORDER BY p.at DESC, p.position DESC LIMIT 1`).Scan(&run)
+			ORDER BY p.position DESC LIMIT 1`).Scan(&run)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1034,7 +1058,7 @@ func (r *Reader) LiveProgress(ctx context.Context, fresh statelog.Freshness) (st
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+progressColumns+` FROM advisor_run_progress WHERE run_id = ?
-			ORDER BY at, position LIMIT ?`, run, MaxProgressLines)
+			ORDER BY position LIMIT ?`, run, MaxProgressLines)
 		if err != nil {
 			return err
 		}
@@ -1058,33 +1082,38 @@ func (r *Reader) LiveProgress(ctx context.Context, fresh statelog.Freshness) (st
 // record. Only a deep run at its slot writes one, so its holder stopped mid-run.
 type UnownedRun struct {
 	Run string
-	// First and Last are when its first and newest lines were written.
+	// First and Last are when the log took its first and newest lines, zero
+	// in an older data node's answer.
 	First, Last time.Time
+	// Started is when the run began on the fleet's time, as its lines carry
+	// it: zero where none did (an older build's lines, an older data node's
+	// answer).
+	Started fleettime.Started
 }
 
-// Unowned is every [UnownedRun], the oldest first, at most [MaxPending]: what
-// the duty's holder closes or takes over.
+// Unowned is every [UnownedRun], the first heard first by the log's stamps, at
+// most [MaxPending]: what the duty's holder closes or takes over.
 func (r *Reader) Unowned(ctx context.Context, fresh statelog.Freshness) ([]UnownedRun, error) {
 	var out []UnownedRun
 	_, err := r.log.Read(ctx, fresh.Query(RunsScope(), true), func(tx *sql.Tx) error {
 		out = nil
-		rows, err := tx.QueryContext(ctx, `SELECT p.run_id, MIN(p.at), MAX(p.at) FROM advisor_run_progress p
-			LEFT JOIN advisor_runs r ON r.run_id = p.run_id
+		rows, err := tx.QueryContext(ctx, `SELECT p.run_id, MIN(p.logged_at), MAX(p.logged_at), MAX(p.run_started)
+			FROM advisor_run_progress p LEFT JOIN advisor_runs r ON r.run_id = p.run_id
 			WHERE r.run_id IS NULL
-			GROUP BY p.run_id ORDER BY MIN(p.at), p.run_id LIMIT ?`, MaxPending)
+			GROUP BY p.run_id ORDER BY MIN(p.logged_at), p.run_id LIMIT ?`, MaxPending)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var (
-				u           UnownedRun
-				first, last int64
+				u                    UnownedRun
+				first, last, started int64
 			)
-			if err := rows.Scan(&u.Run, &first, &last); err != nil {
+			if err := rows.Scan(&u.Run, &first, &last, &started); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			u.First, u.Last = store.DecodeTime(first), store.DecodeTime(last)
+			u.First, u.Last, u.Started = decodeOptional(first), decodeOptional(last), startedAt(started)
 			out = append(out, u)
 		}
 		return errors.Join(rows.Err(), rows.Close())
@@ -1126,7 +1155,7 @@ func (r *Reader) RunProgress(ctx context.Context, run string, fresh statelog.Fre
 	_, err := r.log.Read(ctx, fresh.Query(RunsScope(), true), func(tx *sql.Tx) error {
 		lines = nil
 		rows, err := tx.QueryContext(ctx, `SELECT `+progressColumns+` FROM advisor_run_progress WHERE run_id = ?
-			ORDER BY at, position LIMIT ?`, run, MaxProgressLines)
+			ORDER BY position LIMIT ?`, run, MaxProgressLines)
 		if err != nil {
 			return err
 		}

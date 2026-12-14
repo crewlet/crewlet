@@ -266,7 +266,7 @@ type Options struct {
 
 	// Org is the company chart, resolved per call because a config apply
 	// replaces it. An operator has no turn to carry one: `search_knowledge`
-	// and `answer_knowledge` are scoped against it, and nil serves neither;
+	// is scoped against it, and nil serves none;
 	// `steer_turn` names the seat a reply comes from through it where it
 	// can. A pause resolves the seat it names through [Options.Pauses]' own
 	// Org, which is required.
@@ -303,15 +303,6 @@ type Options struct {
 	// every call as `unavailable`, listed yet failing on each use.
 	Steer builtin.SteerDeps
 
-	// Answer answers a person's question from the company's knowledge
-	// (`answer_knowledge`): the model, the company's budget, the corpus
-	// position the answers are cached at and the cache itself — built once
-	// per node, since a catalogue built per call that made its own would
-	// cache nothing. It searches through the halves' knowledge and work
-	// search, so it is served only where those are. Its Actor is set per
-	// call.
-	Answer builtin.AnswerDeps
-
 	// Listeners is the registry this server keeps the streams MCP clients
 	// listen on in — ONE per node, so whoever announces that the node's
 	// tools changed reaches every stream whichever catalogue answered it
@@ -339,7 +330,6 @@ type Server struct {
 	runs      builtin.RunDeps
 	pauses    builtin.SeatPauseDeps
 	steer     builtin.SteerDeps
-	answer    builtin.AnswerDeps
 	audit     AuditPublisher
 	listeners *Listeners
 	counter   tools.Counter
@@ -408,7 +398,7 @@ func New(opts Options) (*Server, error) {
 	return &Server{
 		halves: opts.Halves, org: opts.Org, authorize: opts.Authorize,
 		runs: opts.Runs, pauses: opts.Pauses,
-		steer: opts.Steer, answer: opts.Answer, audit: opts.Audit, counter: opts.Counter,
+		steer: opts.Steer, audit: opts.Audit, counter: opts.Counter,
 		listeners: listeners,
 	}, nil
 }
@@ -467,9 +457,8 @@ func (s *Server) catalogueFor() (catalogue, bool) {
 	instructions.Actor = workActor
 	scheduleRuns := halves.ScheduleRuns
 	scheduleRuns.Actor, scheduleRuns.Org = workActor, s.org
-	runs, pauses, steer, answer := s.runs, s.pauses, s.steer, s.answer
-	runs.Actor, pauses.Actor, steer.Actor, answer.Actor =
-		workActor, workActor, workActor, workActor
+	runs, pauses, steer := s.runs, s.pauses, s.steer
+	runs.Actor, pauses.Actor, steer.Actor = workActor, workActor, workActor
 	callables := builtin.OperatorTools(builtin.OperatorDeps{
 		Work: work, Pages: kb, Chat: talk, Knowledge: halves.Knowledge,
 		Artifacts: arts, ArtifactData: halves.ArtifactData, Code: repos,
@@ -477,7 +466,7 @@ func (s *Server) catalogueFor() (catalogue, bool) {
 		AtlasRefresh: atlasRefresh, HomeBoard: homeBoard, Instructions: instructions,
 		ScheduleRuns: scheduleRuns, Org: s.org,
 		Authorize: s.authorize, Runs: runs, Pauses: pauses,
-		Steer: steer, Answer: answer,
+		Steer: steer,
 	})
 	c := catalogue{
 		byName:  make(map[string]tools.Callable, len(callables)),

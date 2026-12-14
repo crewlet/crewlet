@@ -169,7 +169,8 @@ type MCPListing struct {
 	// ([LiveMCPListings]).
 	Epoch int64 `json:"epoch"`
 
-	// At is when the node last changed the listing.
+	// At is when the node last changed the listing, on its own clock:
+	// shown, never compared ([MCPListing.WrittenAfter] orders listings).
 	At time.Time `json:"at"`
 
 	// Shared is one instance for the company rather than one per seat.
@@ -190,10 +191,18 @@ type MCPListing struct {
 	// ([MCPListedTool.Blocked]) alike, sorted by name.
 	Tools []MCPListedTool `json:"tools"`
 
-	// Version is the store's version of the record as it was read. Not on
-	// the wire.
+	// Version is the store's version of the record as it was read, which
+	// orders writes within the positions bucket: compare only versions of
+	// that one bucket. Not on the wire.
 	Version uint64 `json:"-"`
 }
+
+// WrittenAfter reports whether l was written after o. The write order is the
+// order of real changes because the engine's PutMCPListing pass
+// (internal/engine's mcplistings.go) is the only writer, and writes only when
+// the listing's fingerprint changed or the node's presence epoch is new: a
+// writer that rewrote an unchanged listing would break it.
+func (l MCPListing) WrittenAfter(o MCPListing) bool { return l.Version > o.Version }
 
 // MCPServerInfo is a server's identity as its handshake gave it.
 type MCPServerInfo struct {

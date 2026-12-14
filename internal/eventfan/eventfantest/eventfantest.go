@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -251,7 +252,7 @@ func Run(t *testing.T, factory Factory) {
 			Tags: map[string]string{"notification_source": "gitlab"}})
 
 		got, coverage, err := asker(nodes).NotificationOutcomes(t.Context(),
-			store.OutcomeQuery{Since: at.Add(-time.Hour), At: at})
+			store.OutcomeQuery{Since: at.Add(-time.Hour), FloorAt: at, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +283,7 @@ func Run(t *testing.T, factory Factory) {
 			t.Fatal(err)
 		}
 		got, coverage, err := asker(nodes).NotificationOutcomes(t.Context(),
-			store.OutcomeQuery{Since: at.Add(-time.Hour), At: at})
+			store.OutcomeQuery{Since: at.Add(-time.Hour), FloorAt: at, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,7 +316,7 @@ func Run(t *testing.T, factory Factory) {
 		check := func(state string) {
 			t.Helper()
 			fan := asker(nodes)
-			fan.Clock = func() time.Time { return at }
+			fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 			axis, coverage, err := fan.Histogram(t.Context(), store.HistogramQuery{
 				Bucket: store.BucketHour, ListQuery: store.ListQuery{Since: at.Add(-time.Hour)}})
 			if err != nil {
@@ -446,7 +447,7 @@ func asker(nodes []*member) *eventfan.Fleet {
 	return &eventfan.Fleet{
 		Self: nodes[0].id, Local: nodes[0].log, Queue: nodes[0].q,
 		Roster: func(context.Context) ([]string, error) { return roster, nil },
-		Budget: Budget,
+		Budget: Budget, FleetTime: fleettime.New(nil, nil),
 	}
 }
 

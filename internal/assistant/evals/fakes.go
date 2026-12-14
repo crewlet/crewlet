@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
@@ -200,9 +199,16 @@ func (m Models) ReadsImages() bool { return m.Images && m.Err == nil }
 func (m Models) Searches() bool { return m.Search && m.Err == nil }
 
 // Model implements [assistant.Models].
-func (m Models) Model(_ context.Context, _ iam.Principal, use auxspend.Use) (llm.Provider, string, error) {
+func (m Models) Model(ctx context.Context, _ iam.Principal, use auxspend.Use) (llm.Provider, string, error) {
 	if m.Err != nil {
 		return nil, "", m.Err
+	}
+	// A CALL BESIDE THE ROUNDS IS HELD ON THE TURN'S METER, as the engine's
+	// seam holds it before the call (internal/engine's recordedProvider).
+	if use.Budget != nil {
+		if err := use.Budget.Held(ctx); err != nil {
+			return nil, "", err
+		}
 	}
 	if use.Purpose == types.AuxAssistantSummary && m.Summary != nil {
 		return m.Summary, m.Key, nil
@@ -234,14 +240,14 @@ func (m Models) Unready(ctx context.Context) error {
 
 // Budget hands every turn one meter, or none.
 type Budget struct {
-	M toolloop.BudgetMeter
+	M assistant.Meter
 	// Err is what every meter is refused with, nil for none: a held company
 	// ([assistant.Held]) or a hold not read yet.
 	Err error
 }
 
 // Meter implements [assistant.Budget].
-func (b Budget) Meter(context.Context, iam.Principal) (toolloop.BudgetMeter, error) {
+func (b Budget) Meter(context.Context, iam.Principal) (assistant.Meter, error) {
 	if b.Err != nil {
 		return nil, b.Err
 	}

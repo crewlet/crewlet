@@ -50,7 +50,7 @@
 //   - A seat's access is its level plus its live grants (ADR-0150): one
 //     vendor permission each beside the level, stored in the seat's block
 //     and saved as the level is, never applied past its expiry on the
-//     fleet's time, at the latest edge (ADR-0203, iam.WindowClockErr),
+//     fleet's time, at the latest edge (ADR-0203, fleettime.WindowClockErr),
 //     and off the credential [LapseLead] before it ([Grant]).
 //
 //   - On a lane whose vendor offers it, a seat may hold its own identity

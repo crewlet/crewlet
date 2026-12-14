@@ -98,8 +98,9 @@ type Claim struct {
 	Source Source `json:"source"`
 
 	// ObservedAt is when the source saw what it claims, never later than the
-	// log took it. Zero for a person, seen as the log takes it, so the
-	// broker's instant orders people's words.
+	// log took it. Set only by an integration's read; zero for a person and
+	// an agent, seen as the log takes it, so the broker's instant orders
+	// their words and an agent's claim is aged on the log's clock alone.
 	ObservedAt time.Time `json:"observed_at,omitzero"`
 }
 

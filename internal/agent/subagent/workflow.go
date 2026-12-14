@@ -9,8 +9,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // The task graph one `delegate` call runs.
@@ -310,23 +310,16 @@ func assignWaves(tasks []resolved) error {
 }
 
 // dependencyBudget is the most the answers a task waited for may add to its
-// prompt, TOGETHER.
+// prompt, TOGETHER: eight workers' answers land on a worker that usually runs
+// on a small model, and 64 KiB is about sixteen thousand tokens, leaving the
+// task its own room. Nothing upstream bounds one answer (a worker's text or
+// submission is as long as it wrote it).
 //
-// Each answer is already bounded where made, so only the fan-in meets this:
-// eight workers' answers land on a worker that usually runs on a small model.
-// 64 KiB is about sixteen thousand tokens, leaving the task its own room.
-//
-// PAST IT, AN ANSWER IS REWRITTEN, NEVER CUT: a cut submission is half a JSON
-// document a model reads as the whole answer. Each answer over its share is
-// rewritten by the parent seat's auxiliary model (a submission as JSON of the
-// same shape); where no rewrite can be had it is carried whole, since a prompt
-// too heavy fails loudly where a fragment fails silently.
+// PAST IT, AN ANSWER OVER ITS SHARE KEEPS BOTH ENDS, NEVER A CUT: its middle is
+// left out with a note saying how much and that the delegating seat holds the
+// whole ([textcut.Middle]), so a submission whose JSON lost its middle reads as
+// incomplete rather than as the whole answer.
 const dependencyBudget = 64 << 10
-
-// fitter rewrites an answer to fit its share — the parent seat's compactor.
-type fitter interface {
-	Fit(ctx context.Context, kind compact.Kind, text string, budget int) (compact.Result, error)
-}
 
 // withDependencies prefixes a task's prompt with the answers it waited for.
 //
@@ -339,7 +332,7 @@ type fitter interface {
 // preamble, each dependency's answer as a section of its own (keyed by
 // position, because a task id is whatever the parent's model typed) and the
 // task. An answer is prose or JSON, so its headings stay inside its section.
-func withDependencies(ctx context.Context, fit fitter, prompt string, deps []Result) prompts.Prompt {
+func withDependencies(prompt string, deps []Result) prompts.Prompt {
 	b := prompts.NewBuilder("")
 	if len(deps) > 0 {
 		answers := make([]string, len(deps))
@@ -351,17 +344,7 @@ func withDependencies(ctx context.Context, fit fitter, prompt string, deps []Res
 		if total > dependencyBudget {
 			share := dependencyBudget / len(deps)
 			for i, answer := range answers {
-				if len(answer) <= share {
-					continue
-				}
-				res, err := fit.Fit(ctx, compact.KindAnswer, answer, share)
-				if err != nil {
-					log.WarnContext(ctx, "subagent_dependency_not_condensed",
-						"task", deps[i].ID, "bytes", len(answer), "share", share, "error", err.Error(),
-						"detail", "the answer is carried whole; the dependent task's prompt is heavier than its budget")
-					continue
-				}
-				answers[i] = res.Note() + "\n" + res.Text
+				answers[i] = textcut.Middle(answer, share, "the seat that delegated this work holds the whole answer")
 			}
 		}
 		b.Heading("dependencies", "## Results you were given\n\n"+

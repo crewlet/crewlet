@@ -193,11 +193,24 @@ func NewParser(opts ParserOptions) *Parser {
 // Source implements [notify.Parser].
 func (p *Parser) Source() string { return Backend }
 
-// Parse implements [notify.Parser].
+// Parse implements [notify.Parser]. Every copy is sequenced on Confluence's
+// clock, the delivery's top-level `timestamp` (epoch milliseconds).
 func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
+	return notify.Sequence(p.route(ctx, w, reg),
+		notify.Sequenced{At: notify.UnixMilli(w.Body["timestamp"]), Late: DeliveryWindow}), nil
+}
+
+// DeliveryWindow is how late a Confluence delivery's instant is honoured: a
+// day, as Jira's (its DeliveryWindow says why). Confluence documents no
+// retry policy (developer.atlassian.com, Confluence "Webhooks"), so it is held
+// to Jira's, the same platform's, whose single-attempt mode has no cap.
+const DeliveryWindow = 24 * time.Hour
+
+// route turns one delivery into the copies [Parser.Parse] sequences.
+func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Registry) []notify.Routed {
 	event := firstOf(str(w.Body, "event"), str(w.Body, "webhookEvent"))
 	if !contentEvents[event] {
-		return nil, nil
+		return nil
 	}
 	page, _ := w.Body["page"].(map[string]any)
 	comment, _ := w.Body["comment"].(map[string]any)
@@ -237,12 +250,12 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	if p.skillsSpace != "" && space == p.skillsSpace {
 		// Machinery, not knowledge. A seat woken because its own
 		// company's prompt fragment changed has nothing to do about it.
-		return nil, nil
+		return nil
 	}
 
 	base, ok := p.base(w.Body, page, comment, event, space, pageID)
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	actor := base.Metadata[notify.ActorField]
 
@@ -276,9 +289,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	p.subscribe(ctx, pageID, mentioned, author, reg)
 
 	if len(copies) > 0 {
-		return copies, nil
+		return copies
 	}
-	return p.leadCopy(base, space, actor, reg), nil
+	return p.leadCopy(base, space, actor, reg)
 }
 
 // subscribed builds one copy per seat that has touched this page before.

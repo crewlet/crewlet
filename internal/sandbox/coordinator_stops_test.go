@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -476,6 +477,20 @@ var coordinatorEntries = map[string][]entryDrive{
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1") },
+	}},
+	// A read of the log moves no run, so neither drive can stop one: the
+	// property holds trivially, sealing off or naming a box.
+	"SealedBoxOf": {{
+		name: "a next turn's lead read on a node that seals no box",
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
+	}, {
+		name: "a next turn's lead read of the sealed box its last turn left",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			log := newSealedLog()
+			log.rows["t1"] = executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1"}
+			rig.coordinator.kept.archives = log
+		},
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
 	}},
 	"KickKeptWatch": {{
 		name: "a launch asking the kept-box watch for a pass",
@@ -1016,6 +1031,13 @@ func (s *refusingStore) Get(ctx context.Context, turnID string) (PendingRun, boo
 	return s.inner.Get(ctx, turnID)
 }
 
+func (s *refusingStore) RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error) {
+	if s.called("RunsNow") {
+		return coord.StoreNow[coord.InRuns]{}, errRefusedCall
+	}
+	return s.inner.RunsNow(ctx)
+}
+
 // RowCrossing is the inner store's, never refused nor recorded: a figure the
 // store states about its connection, which reaches nothing.
 func (s *refusingStore) RowCrossing() time.Duration { return s.inner.RowCrossing() }
@@ -1223,6 +1245,13 @@ func (s *refusingStore) AddCodeHolds(ctx context.Context, turnID string, keys []
 		return false, errRefusedCall
 	}
 	return s.inner.AddCodeHolds(ctx, turnID, keys)
+}
+
+func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {
+	if s.called("RecordBrowserHold") {
+		return false, errRefusedCall
+	}
+	return s.inner.RecordBrowserHold(ctx, turnID, hold)
 }
 
 func (s *refusingStore) RaiseCodeFloor(ctx context.Context, turnID, launchID string,

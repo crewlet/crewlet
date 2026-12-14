@@ -504,16 +504,15 @@ client at `/operator/mcp` with your API token:
 ```
 
 It gets the same tracker, knowledge-base and chat tools a seat holds (twenty
-over the tracker, five over the pages and nine in the chat) and thirty-two
+over the tracker, five over the pages and nine in the chat) and thirty-one
 more that no seat is given: the saved views, the catalogue write, a person's own
 queue, inbox, pins, Home board and Ask Crewlet instructions, the trash, the board drag, the chat's furniture (making
 a room, opening a conversation, a room's settings and membership, editing and
 taking back a message, how far you have read), and the gestures a person
 makes about the company rather than its work: pausing and resuming a seat,
 running one of its schedules now, steering a running turn, answering an
-executor's question, asking for a read of one of the atlas's sources now,
-answering a question from the company's knowledge and, where the company hosts
-its code, reading who read a unit's repository and marking your own code notices
+executor's question, asking for a read of one of the atlas's sources now
+and, where the company hosts its code, reading who read a unit's repository and marking your own code notices
 and the files of a change you viewed. With the Atlas permission it also gets the
 company's atlas: the same three tools a seat holds to read it, and the atlas's
 eleven writes, which add, correct and confirm what it says.
@@ -785,8 +784,8 @@ each), then wire them in:
 - Connect a work-item tracker: [Jira](../integrations/jira.md), or the issue
   tracker of the code host you already run
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
-  so shared procedures surface in the executor's `## Relevant knowledge`
-  block; publish version-controlled docs with `crewlet confluence import`
+  so seats find shared procedures with `search_knowledge`; publish
+  version-controlled docs with `crewlet confluence import`
 - Connect a code host, [GitLab](../integrations/gitlab.md) or
   [GitHub](../integrations/github.md), and give each seat that pushes its
   code-host token in `role.sandbox.env` plus the git-auth setup step

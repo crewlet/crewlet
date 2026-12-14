@@ -97,7 +97,7 @@ func (c *core) openAdvisor(sl *stateLog) error {
 		return fmt.Errorf("engine: advisor reader: %w", err)
 	}
 	writer, err := advisordomain.NewWriter(advisordomain.WriterDeps{
-		Publisher: running.publisher, DB: sl.estate().Reader(),
+		Publisher: running.publisher, DB: sl.estate().Reader(), LogClock: running.log,
 	})
 	if err != nil {
 		return fmt.Errorf("engine: advisor writer: %w", err)

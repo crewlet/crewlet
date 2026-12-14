@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -181,6 +182,7 @@ var person = iam.Actor{Name: "ana", Kind: iam.ActorHuman}
 
 func applyRig(log *applyLog, observed []advisor.Observation, cfg *applyConfig) rechecker {
 	return rechecker{log: log, read: applyReader{observed: observed}, config: cfg, now: func() time.Time { return applyAt },
+		fleet: fleettime.New(func() time.Time { return applyAt }, nil),
 		finding: func(_ context.Context, id string) (queries.AdvisorFinding, error) {
 			return queries.AdvisorFinding{ID: id, State: advisor.State(log.row.State)}, nil
 		}}
@@ -223,8 +225,45 @@ func TestTheSendIsBoundToTheRevisionTheRecheckRead(t *testing.T) {
 	}
 	m := log.moves[len(log.moves)-1]
 	if m.State != advisordomain.StateApplied || m.FixDigest != advisor.OptionDigest(capFinding(60).Fix.Options[0]) ||
-		!m.EffectDueAt.Equal(applyAt.Add(advisor.Window)) {
+		!m.EffectDueAt.Shown().Equal(applyAt.Add(advisor.Window)) {
 		t.Errorf("the finding was marked %+v, want applied with its option and a week's horizon", m)
+	}
+}
+
+// AN APPLIED FIX'S EFFECT CHECK IS MINTED ON THE FLEET'S TIME: on a node an
+// hour behind the fleet, measured within WindowClockErr, the check falls its
+// horizon past the latest the fleet's time can be, so no node finds the fix
+// ineffective early; a measure erring past the cap the check is judged to is
+// not trusted, and the check falls on the node's own clock.
+//
+// Mutations: mint on the node's own clock and the check falls an hour early;
+// mint without the cap and the untrusted measure moves it.
+func TestAnAppliedMoveMintsItsEffectCheckOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		within time.Duration
+		want   time.Time
+	}{
+		{5 * time.Second, applyAt.Add(time.Hour + 5*time.Second + advisor.Window)},
+		{fleettime.WindowClockErr + time.Second, applyAt.Add(advisor.Window)},
+	} {
+		log := newApplyLog(t, capFinding(60))
+		cfg := &applyConfig{entity: map[string]any{"handle": "dev", "sandbox": map[string]any{"max_turns": 30}}}
+		rc := applyRig(log, []advisor.Observation{observedNow(capFinding(60))}, cfg)
+		within := c.within
+		rc.fleet = fleettime.New(func() time.Time { return applyAt },
+			func() (time.Duration, time.Duration, bool) { return -time.Hour, within, true })
+		out, err := rc.recheck(t.Context(), "f-1", recheckAsk{}, person)
+		if err != nil || out.Send == nil {
+			t.Fatalf("re-check = %+v (%v), want holds with a request", out, err)
+		}
+		cfg.entity = out.Send.Body.(map[string]any)
+		if err := rc.applied(t.Context(), "f-1", out.Digest, person); err != nil {
+			t.Fatal(err)
+		}
+		if got := log.moves[len(log.moves)-1].EffectDueAt.Shown(); !got.Equal(c.want) {
+			t.Errorf("measured within %v, the effect check falls at %v, want %v", c.within, got, c.want)
+		}
 	}
 }
 
@@ -320,7 +359,8 @@ func TestAFindingAppliedInAnotherWindowIsSaidInWords(t *testing.T) {
 	t.Parallel()
 	log := newApplyLog(t, capFinding(60))
 	log.row.State = advisordomain.StateApplied
-	log.row.AppliedAt, log.row.EffectDueAt = applyAt.Add(-time.Minute), applyAt.Add(29*time.Minute)
+	log.row.AppliedAt = applyAt.Add(-time.Minute)
+	log.row.EffectDueAt = fleettime.StoredDeadline(applyAt.Add(29 * time.Minute))
 	rc := applyRig(log, []advisor.Observation{observedNow(capFinding(60))}, &applyConfig{})
 	_, err := rc.recheck(t.Context(), "f-1", recheckAsk{}, person)
 	rec := httptest.NewRecorder()
@@ -417,7 +457,7 @@ func TestOneCauseOnManySeatsIsSentAsOneActionOfSeveralChanges(t *testing.T) {
 		"dev": {"handle": "dev", "sandbox": map[string]any{"max_turns": 30}},
 		"qa":  {"handle": "qa", "sandbox": map[string]any{"max_turns": 30}}}}
 	rc := rechecker{log: log, read: applyReader{observed: []advisor.Observation{observedNow(f)}}, config: cfg,
-		now: func() time.Time { return applyAt },
+		now: func() time.Time { return applyAt }, fleet: fleettime.New(func() time.Time { return applyAt }, nil),
 		finding: func(_ context.Context, id string) (queries.AdvisorFinding, error) {
 			return queries.AdvisorFinding{ID: id, State: advisor.State(log.row.State)}, nil
 		}}
@@ -456,8 +496,10 @@ func (w moveWork) Task(_ context.Context, key string, _ worklet.DetailWants, _ s
 // has started, at its version, to the seat the finding suggests, with a row
 // for each; an item moved or started since is left where it is. The finding
 // is applied once the busy seat holds none of them, and not before.
-// Mutation: answer a started item, or mark it applied with an item unmoved,
-// and work is taken from under a turn or a fix reads as done.
+// Its effect check falls on the fleet's time. Mutation: answer a started
+// item, or mark it applied with an item unmoved, and work is taken from under
+// a turn or a fix reads as done; mint its check on the node's own clock and
+// it falls an hour early.
 func TestAReassignmentIsRecheckedAndMovedItemByItem(t *testing.T) {
 	t.Parallel()
 	f := advisor.Finding{Class: advisor.ClassWorkImbalance, Severity: advisor.SeverityCosts, Actor: advisor.ActorOwner,
@@ -476,6 +518,8 @@ func TestAReassignmentIsRecheckedAndMovedItemByItem(t *testing.T) {
 	}
 	rc := applyRig(log, []advisor.Observation{observedNow(f)}, &applyConfig{})
 	rc.work = work
+	rc.fleet = fleettime.New(func() time.Time { return applyAt },
+		func() (time.Duration, time.Duration, bool) { return -time.Hour, time.Second, true })
 	out, err := rc.recheck(t.Context(), "f-1", recheckAsk{reassign: true}, person)
 	if err != nil || out.Outcome != advisor.RecheckHolds || out.Send != nil || len(out.Moves) != 2 {
 		t.Fatalf("re-check = %+v (%v), want ENG-1 and ENG-4 to move", out, err)
@@ -498,5 +542,9 @@ func TestAReassignmentIsRecheckedAndMovedItemByItem(t *testing.T) {
 	if err := rc.applied(t.Context(), "f-1", out.Digest, person); err != nil || len(log.moves) == 0 ||
 		log.moves[len(log.moves)-1].State != advisordomain.StateApplied {
 		t.Fatalf("a report with both moved: %v, moves %+v", err, log.moves)
+	}
+	if got, want := log.moves[len(log.moves)-1].EffectDueAt.Shown(), applyAt.Add(time.Hour+time.Second+
+		advisor.EffectHorizon(f)); !got.Equal(want) {
+		t.Errorf("on a node an hour behind the fleet, the effect check falls at %v, want %v", got, want)
 	}
 }

@@ -71,7 +71,10 @@ func googleClients(cfg *config.Company, grants map[string]coord.OAuthGrant) []no
 		}
 		rc := &out[i]
 		use := notice.ClientUse{Name: string(p.Kind), Title: p.Name}
-		// A GRANT MADE AS ANOTHER CLIENT says nothing of this one's list.
+		// A GRANT MADE AS ANOTHER CLIENT says nothing of this one's list. The
+		// newest sign-in is judged by its stamp on the signing node's clock,
+		// for display only (which redirect the notice lists): two sign-ins
+		// within ADR-0203's skew bound may order either way.
 		if g, held := grants[string(p.Kind)]; held && g.ClientID == client.ID && g.At.After(rc.At) {
 			rc.Redirect, rc.At = g.Redirect, g.At
 			rc.Uses = append([]notice.ClientUse{use}, rc.Uses...)

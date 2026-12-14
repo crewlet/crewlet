@@ -1360,7 +1360,7 @@ record the move ends with.
 - `-to s3` names where the files go; an S3-compatible bucket is the one other store.
 - `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
 - Either pass is refused on a node whose memory could not keep its floors with the bucket's buffers counted, naming the shortfall and what to raise.
-- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-and-derived-references) row names (which the engine would otherwise rebuild on every node). Run it as often as you like; it copies only what is missing.
+- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node). Run it as often as you like; it copies only what is missing.
 - `-final` runs the pass that moves the fleet. Every node must be running `crewlet run -mode maintenance`, so no record naming a new file can be written meanwhile. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
 
 It prints what the pass found: objects the files name, how many the bucket
@@ -2095,7 +2095,7 @@ vector log, identity estate, artifacts log, artifact
 datastore, Ask Crewlet, executor log and usage log have no wake
 feed, and an absent term differs from one that permits nothing. Where a log has
 one, its `feed_ack_floor` is that log's own feed. `PER DAY` prints `-` where nothing was measured (a
-compacted log, a log in its first two days, a node whose trim has not ticked)
+compacted log, a log in its first two days and two hours, a node whose trim has not ticked)
 and `0 B` only for a log that took in nothing; see
 [Retention](../guides/retention.md#the-one-rate-and-what-it-is-held-against).
 
@@ -3112,6 +3112,16 @@ through and a captured token or an exported bundle is stored in. Without it
 the command refuses, naming the flag — as it does on a member of a cluster
 whose engine is stopped, where `-api` names a running member.
 
+A login installed here (`login`, `-from-host`, and `import` of a bundle carrying
+no install record) is stamped on the **fleet's time**, through the same node: the
+one `-api` names, else this node's engine while it runs, with `CREWLET_API_TOKEN`
+set ([`GET /fleet/time`](api-endpoints.md#the-fleets-time)). A node that cannot
+stamp yet is asked once more, a beat later, then fails the command. With no Tier
+A, or with this node stopped and the whole fleet, the login is stamped on this
+host's clock; a stopped node of a larger fleet, or a `seats` node, is refused,
+naming `-api` ([the newest login
+wins](../concepts/llm-backends.md#the-newest-login-wins)).
+
 `llm list`'s `SIGN-IN` column is the first route `doctor` would name — both
 restore the entry's configured bundle first, as the engine does:
 `credentials` (files a login wrote), `token` (a headless token), `api key`
@@ -3258,7 +3268,7 @@ The engine also restores a bundle **itself**, at boot and at every apply it
 publishes (never for a revision it refuses), from
 `auth.credential_bundle` or the conventional
 `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` variable: into a credential directory
-holding no login, or over a login installed before the bundle's, since the
+holding no login, or over a login installed surely before the bundle's, since the
 newest login wins by the install record a bundle carries ([the newest login
 wins](../concepts/llm-backends.md#the-newest-login-wins)), and never after a
 `logout` until a login is written again. `import` never replaces a login, as

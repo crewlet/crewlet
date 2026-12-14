@@ -12,11 +12,40 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/watch"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 var now = time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+
+// fleetAt is the fleet's time read at t on a node with no measure of its skew.
+func fleetAt(t time.Time) fleettime.Clock { return fleettime.New(func() time.Time { return t }, nil) }
+
+// node is one node of a fleet: its clock runs skew from the fleet's, and its
+// measure of that is off by err, known within fleettime.WindowClockErr.
+type node struct{ skew, err time.Duration }
+
+// at is n's own clock when the fleet's true time is t.
+func (n node) at(t time.Time) time.Time { return t.Add(n.skew) }
+
+// clock is n's fleet time when the fleet's true time is t.
+func (n node) clock(t time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return n.at(t) },
+		func() (time.Duration, time.Duration, bool) { return n.skew + n.err, fleettime.WindowClockErr, true })
+}
+
+// nodes are an hour ahead, an hour behind and true, each measure off by its
+// whole bound either way.
+func nodes() []node {
+	var out []node
+	for _, skew := range []time.Duration{time.Hour, -time.Hour, 0} {
+		for _, err := range []time.Duration{-fleettime.WindowClockErr, fleettime.WindowClockErr} {
+			out = append(out, node{skew: skew, err: err})
+		}
+	}
+	return out
+}
 
 func probeSpec() check.Spec {
 	return check.Spec{Kind: check.KindVendorProbe, Integration: "github", Probe: "workflow_run",
@@ -80,11 +109,10 @@ func TestAWatchRunsAtItsCadenceWithinItsJitter(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for range 200 {
 		for _, backoff := range []int{0, 1, 2, 4} {
-			got := watch.Next(now, 5*time.Minute, backoff, rnd)
+			got := watch.Next(5*time.Minute, backoff, rnd)
 			base := 5 * time.Minute * time.Duration(max(backoff, 1))
-			//fixedwait:stated the test's constant now and the run Next computed from it
-			if got.Before(now.Add(base*9/10)) || got.After(now.Add(base*11/10)) {
-				t.Fatalf("backoff %d: next run at %s, want within a tenth of %s after %s", backoff, got, base, now)
+			if got < base*9/10 || got > base*11/10 {
+				t.Fatalf("backoff %d: next run %s on, want within a tenth of %s", backoff, got, base)
 			}
 		}
 	}
@@ -172,13 +200,14 @@ func (s *scripted) Evaluate(context.Context, string, check.Spec, *check.Result) 
 
 func newDuty(tr *fakeTracker, ev watch.Evaluator, clock *time.Time) *watch.Duty {
 	return &watch.Duty{Watches: tr, Schedule: memSchedule{}, Check: ev, Now: func() time.Time { return *clock },
-		Rand: rand.New(rand.NewPCG(3, 4)), Limited: func(err error) bool { return strings.Contains(err.Error(), "429") }}
+		Fleet: fleettime.New(func() time.Time { return *clock }, nil),
+		Rand:  rand.New(rand.NewPCG(3, 4)), Limited: func(err error) bool { return strings.Contains(err.Error(), "429") }}
 }
 
 func running(wakeOn worklet.WakeOn) worklet.Watch {
 	spec, _ := json.Marshal(probeSpec())
 	return worklet.Watch{ID: "w-1", Task: "t-1", Seat: "release", Check: spec, Every: 300,
-		Until: now.Add(48 * time.Hour), WakeOn: wakeOn}
+		Until: fleetAt(now).DeadlineIn(48 * time.Hour), WakeOn: wakeOn}
 }
 
 func result(outcome check.Outcome, digest string) check.Result {
@@ -257,8 +286,7 @@ func TestAWatchEndsWithItsUntilOrItsItemAndBacksOffARateLimit(t *testing.T) {
 	d := newDuty(tr, ev, &clock)
 	_, _ = d.Tick(context.Background())
 	sched := d.Schedule.(memSchedule)
-	//fixedwait:stated the test's constant now and the next run the duty computed from its fake clock
-	if r := sched["w-1"]; r.Backoff != 2 || r.Next.Before(now.Add(9*time.Minute)) {
+	if r := sched["w-1"]; r.Backoff != 2 || r.Next.Until(fleetAt(now)) < 9*time.Minute {
 		t.Fatalf("after a rate limit the run is %+v, want its cadence doubled", r)
 	}
 	if len(tr.woken) != 0 {
@@ -347,5 +375,107 @@ func TestAReadingThatHasNotSettledIsNoChange(t *testing.T) {
 	}
 	if len(tr.woken) != 1 || !strings.Contains(tr.woken[0], "success") {
 		t.Fatalf("woken %v, want one wake on the settled reading that differs from the first", tr.woken)
+	}
+}
+
+// A WATCH'S END IS NEVER EARLY ON ANOTHER NODE: the node that registers it
+// converts the until it was asked for on its own reading (Registration.End),
+// and a duty holder on any node, an hour either way and its measure off by
+// its whole bound, keeps it running a nanosecond before that instant and ends
+// it once 4·fleettime.WindowClockErr past. Mutation: mint the end on the node's own
+// clock, or judge it with time.Now, and a node ahead ends it early.
+func TestAWatchsEndIsNeverEarlyOnAnotherNode(t *testing.T) {
+	t.Parallel()
+	const asked = 48 * time.Hour
+	for _, reg := range nodes() {
+		for _, judge := range nodes() {
+			r := registration()
+			r.Until = reg.at(now).Add(asked)
+			end := r.End(reg.at(now), reg.clock(now))
+			for _, tc := range []struct {
+				at      time.Time
+				expired bool
+			}{
+				{now.Add(asked - time.Nanosecond), false},
+				{now.Add(asked + 4*fleettime.WindowClockErr + time.Microsecond), true},
+			} {
+				clock := judge.at(tc.at)
+				tr := &fakeTracker{watches: []worklet.Watch{running(worklet.WakeOnChange)}, busy: true}
+				tr.watches[0].Until = end
+				d := newDuty(tr, &scripted{results: []check.Result{result(check.OutcomeFailed, "a")}}, &clock)
+				d.Fleet = judge.clock(tc.at)
+				if _, err := d.Tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if got := tr.watches[0].End == worklet.WatchExpired; got != tc.expired {
+					t.Errorf("registered on %+v, judged on %+v at %s past now: expired %v, want %v",
+						reg, judge, asked, got, tc.expired)
+				}
+			}
+		}
+	}
+}
+
+// A WATCH'S END IS KEPT TO THE MICROSECOND ITS ROW HOLDS, rounded up: the
+// tracker keeps microseconds, and an end it truncated would pass early.
+func TestAWatchsEndIsRoundedUpToItsRow(t *testing.T) {
+	t.Parallel()
+	r := registration()
+	r.Until = now.Add(time.Hour + 1500*time.Nanosecond)
+	end := r.End(now, fleetAt(now))
+	if !end.Equal(fleetAt(now).DeadlineIn(time.Hour + 2*time.Microsecond)) {
+		t.Fatalf("the end is %s, want the asked instant rounded up to its microsecond", end.Shown())
+	}
+	r.Until = now.Add(time.Hour)
+	if end := r.End(now, fleetAt(now)); !end.Equal(fleetAt(now).DeadlineIn(time.Hour)) {
+		t.Fatalf("a whole microsecond moved to %s", end.Shown())
+	}
+}
+
+// A WATCH'S NEXT RUN IS NEVER EARLY ON THE NEXT HOLDER: the duty moves
+// between nodes, and the one that holds it next keeps the run its previous
+// holder set for when its cadence ends, then runs it once past it.
+// Mutation: judge Next on the holder's own clock, and one ahead runs early.
+func TestAWatchsNextRunIsNeverEarlyOnTheNextHolder(t *testing.T) {
+	t.Parallel()
+	every := watch.Next(5*time.Minute, 1, rand.New(rand.NewPCG(3, 4)))
+	for _, first := range nodes() {
+		for _, next := range nodes() {
+			for _, tc := range []struct {
+				after time.Duration
+				runs  int
+			}{
+				{every - time.Nanosecond, 1},
+				{every + 4*fleettime.WindowClockErr, 2},
+			} {
+				tr := &fakeTracker{watches: []worklet.Watch{running(worklet.WakeOnPass)}, busy: true}
+				ev := &scripted{results: []check.Result{result(check.OutcomeFailed, "a")}}
+				clock := first.at(now)
+				d := newDuty(tr, ev, &clock)
+				d.Fleet = first.clock(now)
+				if _, err := d.Tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				clock = next.at(now.Add(tc.after))
+				d.Fleet = next.clock(now.Add(tc.after))
+				if _, err := d.Tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if ev.runs != tc.runs {
+					t.Errorf("held on %+v then %+v, %s on: %d runs, want %d", first, next, tc.after, ev.runs, tc.runs)
+				}
+			}
+		}
+	}
+}
+
+// A DUTY WITH NO FLEET CLOCK IS REFUSED rather than judging on its node's own.
+func TestADutyWithNoFleetClockIsRefused(t *testing.T) {
+	t.Parallel()
+	clock := now
+	d := newDuty(&fakeTracker{}, &scripted{}, &clock)
+	d.Fleet = fleettime.Clock{}
+	if _, err := d.Tick(context.Background()); err == nil || !strings.Contains(err.Error(), "Duty.Fleet") {
+		t.Fatalf("a duty with no fleet clock ticked (%v), want it refused naming Duty.Fleet", err)
 	}
 }

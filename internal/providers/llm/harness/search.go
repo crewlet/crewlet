@@ -30,14 +30,21 @@ var ErrNoSearch = errors.New("harness: this harness has no measured search-only 
 // query, handed the query alone, and answers the results its search tool
 // returned, at most [MaxSearchHits], each an https address once, and the
 // tokens the run spent.
-func (p *Provider) Search(ctx context.Context, query string) ([]SearchHit, int, error) {
+//
+// The run is made through the provider named through: p itself where nil, or
+// p wrapped by a caller that records and charges the call. The results are read off p's own
+// lines, which reach it on ctx whatever wraps it.
+func (p *Provider) Search(ctx context.Context, query string, through llm.Provider) ([]SearchHit, int, error) {
 	w := p.profile.WebSearch
 	if p.profile.EffectiveWebTools() != harnessprofile.WebToolsSearch || w == nil {
 		return nil, 0, ErrNoSearch
 	}
 	reader := &searchReader{format: w.Format, tool: w.Tool, calls: map[string]bool{},
 		seen: map[string]bool{}}
-	comp, err := p.Complete(withLineObserver(ctx, reader.read), llm.Request{Messages: []llm.Message{
+	if through == nil {
+		through = p
+	}
+	comp, err := through.Complete(withLineObserver(ctx, reader.read), llm.Request{Messages: []llm.Message{
 		{Role: llm.RoleUser, Content: searchPrompt(query)},
 	}})
 	if err != nil {
@@ -188,7 +195,7 @@ func (p *Provider) searchProbe(ctx context.Context) (verdict, problem, kind stri
 	who := fmt.Sprintf("the %q harness's search-only run", p.harness)
 	check := fmt.Sprintf("check overrides.web_search against the installed version (%s)",
 		orNone(run.profile.WebSearch.Note))
-	hits, _, err := run.Search(ctx, searchProbeQuery)
+	hits, _, err := run.Search(ctx, searchProbeQuery, nil)
 	switch {
 	case err != nil:
 		problem = fmt.Sprintf("%s failed: %v. Where the entry's own calls answer, %s", who, err, check)

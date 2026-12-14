@@ -234,7 +234,7 @@ func TestAJobContinuedInItsKeptBoxStartsOnRefreshedFiles(t *testing.T) {
 			Fleet:   fleetOf(func() time.Time { return rig.now }),
 			Answers: rigAnswers(), Queue: rig.queue, Pending: rig.pending, Manager: rig.manager,
 			Resume: &resumeSpy{}, Audience: &audienceSpy{}, Lease: leased(rigLease), Pushes: &pushSpy{},
-			// The rig's clock, which dated the kept box ([KeptBoxMaxAge]).
+			// The rig's clock, as its store's and runs bucket's are.
 			Now: func() time.Time { return rig.now },
 			Refresh: func(_ context.Context, m *Manager, run PendingRun, box Sandbox, _ RecordHanded) {
 				if m != rig.manager {

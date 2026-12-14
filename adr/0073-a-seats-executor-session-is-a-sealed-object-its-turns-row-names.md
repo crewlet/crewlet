@@ -309,7 +309,6 @@
   - `internal/engine.TestAResumeReadsHowTheJobsHarnessEnded`
   - `internal/agent/runner.TestARunCarriedOnInItsBoxIsToldTheCallsItsCopyMayLack`
   - `internal/agent/runner.TestARunCarriedOnInItsBoxArmsItsJobsLoadsOnlyWhereItsHarnessEndedItsOwnRun`
-  - `internal/agent/runner.TestARunCarriedOnInItsBoxLaunchesNothingWhenTheCallsItsCopyMayLackFillTheWindow`
   - `internal/agent/runner.TestARunCarriedOnInItsBoxIsToldAgainEveryNoteTheTurnRead`
   - `internal/agent/prompts.TestACopyCutOffInItsBoxIsToldSoWithoutASave`
   - `internal/agent/prompts.TestNotesToldAgainAreOnesTheSessionMayAlreadyShow`
@@ -455,7 +454,7 @@
   - `internal/agent/runner.TestAFreshRunsToldCallsAreDefusedUnderItsToken`
   - `internal/agent/runner.TestAHeldSubmissionIsOneTheSessionShows`
   - `internal/agent/runner.TestTheCallsABriefLeftOutAreTheOnesItsRenderCounted`
-  - `internal/agent/runner.TestAFreshRunCarryingARoundOnLaunchesNothingWhenItsCallsFillTheWindow`
+  - `internal/agent/runner.TestARelaunchCarryingARoundOnLaunchesNothingOnAFullWindow`
   - `internal/agent/runner.TestEveryBriefRecordsTheReadsItsCapLeftOut`
   - `internal/agent/runner.TestAReadWithNoPlaceIsNeverRecordedLeftOut`
   - `internal/sandbox.TestALaunchRecordsTheOmittedCallsOfEachBrief`
@@ -2481,8 +2480,8 @@ call.
 **What it costs.** A continuation of a capture cut off is told every call
 after its point, those its session holds among them (every call of its
 round where no raise applied), within the prior-work ledger's budgets, so its
-brief is the longer for it, and the floor its launch is held to, and any
-rewrite of a long call by the seat's auxiliary model, grow with it. Its skill
+brief is the longer for it, and the floor its launch is held to grows with
+it. Its skill
 guard arms the session's loads through the point alone, so a skill it loaded
 after the point is loaded again before a call it covers, its body never assumed
 to have reached the session.
@@ -2810,9 +2809,8 @@ kept no copy of it to tell again until the amendment on a session's leads
 (below), since which it is told them again.
 
 **What it costs.** The told calls are held to the prior-work ledger's budgets,
-built before the relaunch's last ask of the seat's budget, so a rewrite of a
-long call by the seat's auxiliary model is charged before anything is launched;
-none is built where the job's box is gone. The notes are told whole, as every
+a long value shown by its size and digest, and none is built where the job's
+box is gone. The notes are told whole, as every
 brief tells them. The brief is the longer for every call of the round and every
 note the turn has read, for every copy not known to have ended its own run,
 which includes every relaunch after a replaced sign-in whose refused harness
@@ -3119,8 +3117,8 @@ run makes its own.
 
 **And a call no brief read is marked by the opening.** A relaunch that carries
 the round on builds its briefs from one read of the round's log, then readies
-its launch — its probe of the kept session, a rewrite of a long call by the
-seat's auxiliary model, the call a person approved — before its opening moves
+its launch — its probe of the kept session, the call a person approved —
+before its opening moves
 the log on. A call of the job it replaces that lands in between was taken as
 that job's own, told by no brief, and held by the save point of a later
 capture placed by its own read: the same under-tell. So the read's count rides
@@ -3641,9 +3639,8 @@ calls' words for a run with no session above, and how many such the log
 dropped; the log's tally once, after the last of those counts. Never the call a
 person approved that the reseed's lead tells. Each is a section of its own, so
 the frame the phase publishes for a box that starts a session of its own keeps
-its outline. It is built before the relaunch's last ask of the seat's budget,
-whatever else the relaunch offers, since its box may fall back to the fresh
-brief, so its rewrites are charged before anything is launched; and the base's
+its outline. It is built whatever else the relaunch offers, since its box may
+fall back to the fresh brief; and the base's
 continuation takes the reseed whole, the calls with it. And every form of
 `Asked.Reseed` now ends its account of the run before it as `Lost.Reseed` and
 `Rotated.Reseed` do: what that run did through the seat's tools did happen, to
@@ -3690,9 +3687,7 @@ off's, starts the account afresh. No guard counts a load differently:
 an owed read came before its brief's read, so it is never the job's own.
 
 **What it costs.** The fresh telling is built for every relaunch that carries a
-round on, held to the ledger's budgets, and a rewrite another brief of the same
-relaunch already made is not made again, the seat's rewrites being kept by their
-text for the turn. The fresh brief is the longer for every call of the round,
+round on, held to the ledger's budgets. The fresh brief is the longer for every call of the round,
 and the launch's floor counts it (ADR-0066's amendment on a launch's brief). A
 set of reads left out is at most `sandbox.MaxBridgeCalls` places, refused past
 it at the launch and at a capture's stamp, and the row's measured figures
@@ -4515,7 +4510,7 @@ same text, or the number or boolean it spells; and a value a record left out in
 place (`kept.IsLeftOut`, the marker under any record's name), at any depth,
 alike any value. Either line, because the session may show either call only as
 a line (a fresh brief's prior work, the calls an earlier brief told), and a line
-shows a value past the ledger's budget as a rewrite, or omitted by its size, so
+shows a value past the ledger's budget omitted by its size and digest, so
 two writes to one path whose contents differ there read alike in their lines,
 digests apart. Never by how much a record kept (`ArgsBytes`): a record that
 kept a call's arguments less than whole says so in them, each value it left out
@@ -4651,7 +4646,7 @@ brief carries an empty one.
 alike, a closed one 40 bytes more for its note, 75 bytes for each told call
 another call of the brief could be taken for, and for the calls no list holds
 one by one 220 bytes and 69 to 110 for each part with the tools' names, in the
-brief and so in its launch's floor and any rewrite of a long value. A brief is
+brief and so in its launch's floor. A brief is
 byte for byte what it was only where its held, closed and told calls, the
 leads' held calls and the work already done it renders read apart, no call of
 the round has unknown arguments, and no part of the calls no list holds one by
@@ -4666,7 +4661,7 @@ digest) reads alike every held and closed call of its tool, so on the copy
 whose harness ended its own run, which holds every call of the round but the
 late ones, or beside many closed rounds, a single late call of a much-used
 tool lists every held and closed call of that tool again, each write whole and
-each long value rewritten by the seat's auxiliary model, within the ledger's
+each long value shown by its size and digest, within the ledger's
 budgets and its one read cap, spent on these last. The closed rounds the park
 keeps are held to the row's share (`ExecuteStateBytes`), which bounds them. A
 launch's floor that a kept session's context and brief cannot meet in one
@@ -4737,9 +4732,8 @@ only where at least one call is asked, since the reader refuses an ask of
 none. A restart in the capture's job is no bar: the reading counts a call only
 past the main thread's last restart, and the telling it thins keeps every word
 a session that may be a summary is told (the cut-off section, every lead the
-record keeps, every note the turn has read, an empty guard). Its wait and
-every rewrite its telling makes are spent before the budget's last ask, as
-every brief's are.
+record keeps, every note the turn has read, an empty guard). Its wait is spent
+before the budget's last ask, as every brief's is.
 
 **What it is asked** (`runner.holdingsAsk`). Every call the round's log lists
 but the ones a person approved, which the engine made on its host, each by its

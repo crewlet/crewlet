@@ -2,133 +2,95 @@ package prefetch
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
-// Personal memory: what this seat has learned and kept.
-//
-// # An auxiliary model filters, not cosine similarity
-//
-// "Rule X applies to task Y" is what matters, and similarity misses it ("use
-// semantic commit messages" vs "fix the search indexing bug"): candidates come
-// from similarity and recency, and a small model picks.
-//
-// # There is no unfiltered fallback, deliberately
-//
-// A failed filter gives an empty block: "the most recent eight" would leak a
-// memory about one person into another's turn, on the unwatched outages.
+// Personal memory, ranked in code with no model: the seat's notes most similar
+// to what the turn was asked, then its newest ones. Similarity finds what the
+// task is about, recency the standing rules that match no task. The block
+// shows the first [memoryShown] and says how many more the seat may read, so a
+// note past the cut is one refresh_memory call away rather than lost. A
+// preference note is shown only on a turn its person speaks in, in the store's
+// query and again here ([learning.DiaryEntry.ShownTo]).
 
 const (
 	// memoryVectorLimit and memoryRecencyLimit are the two halves of the
-	// candidate pool, UNIONED. Their sum is what bounds the pool — there is
-	// no third cap over the union, and the one that used to sit there was
-	// unreachable arithmetic: a dedup of two 50-row halves cannot exceed
-	// 100, so a `> 100` trim never fired.
-	//
-	// Similarity finds what the task is about; recency finds the
-	// broadly-applicable rules that match no particular task and apply to
-	// all of them. Either alone misses a whole category — 50 and 50 leave
-	// the cap biting only on heavily-overlapping pools.
+	// candidate pool, UNIONED, and their sum bounds it. Fifty each leaves
+	// the ranking a pool far past what it shows, so the similarity half
+	// fills the block on a turn that asks about something the seat knows.
 	memoryVectorLimit  = 50
 	memoryRecencyLimit = 50
 
-	// memoryMaxSelected caps what the filter may pick. Eight memories is
-	// already a paragraph of standing instructions in front of the task.
-	memoryMaxSelected = 8
+	// memoryShown caps what the block shows. Eight memories is already a
+	// paragraph of standing instructions in front of the task; the rest are
+	// counted and left to refresh_memory.
+	memoryShown = 8
 
-	// memoryMarkBudget bounds the detached write that records which
-	// memories the filter picked.
+	// memoryMarkBudget bounds the detached write that records which notes a
+	// similarity search surfaced.
 	//
-	// ONE indexed UPDATE over at most memoryMaxSelected ids against a
-	// local file, so the work is sub-millisecond and this is a guard
-	// against a wedged store rather than a real allowance. It has to be
-	// finite because the write deliberately outlives the turn's context:
-	// an unbounded detached write on a store that never answers would
-	// park a goroutine per turn for the life of the process.
+	// ONE indexed UPDATE over at most memoryShown ids against a local file,
+	// so the work is sub-millisecond and this is a guard against a wedged
+	// store rather than a real allowance. It has to be finite because the
+	// write deliberately outlives the turn's context: an unbounded detached
+	// write on a store that never answers would park a goroutine per turn
+	// for the life of the process.
 	memoryMarkBudget = 5 * time.Second
 )
 
-// EmptyMemoryHint is what the block says when the seat HAS memories and none
-// surfaced.
-//
-// Without it a context-thin trigger and a brand-new agent render the same
-// empty block, leaving the executor no signal that looking again would help.
-// The wording points at the tool that re-runs the filter, because after
-// recon the trigger is no longer thin and the answer may genuinely differ.
-const EmptyMemoryHint = "(no stored memories surfaced at turn start — re-run " +
-	"the filter with your memory-refresh tool once you have gathered more " +
-	"context about what this task actually needs)"
-
-// memoryFilterSystemPrompt is the filter's whole instruction.
-//
-// The three rules rest on what a memory is about. An operational memory is
-// about a situation; a per-subject memory is about a person. Subject matching
-// applies to the second only: an operational rule may name somebody
-// incidentally, and excluding it on a name mismatch would drop the memories
-// that matter most. Rules 1 and 3 state that once.
-//
-// "Most relevant first" is the model's half of the cap: [memoryMaxSelected]
-// keeps the array's head, so order decides what survives; the code enforces
-// the number.
-const memoryFilterSystemPrompt = `You are a memory-relevance filter for an AI agent.
-
-Given the agent's current task and a numbered list of its stored personal memories, answer with a JSON array of the integer indices of the memories relevant to the task, most relevant first, and nothing else; [] if none is.
-
-A memory is relevant if any one of these holds:
-
-1. It is operational context bearing on the task's topic: the state of the world that affects how to handle this kind of task now (routing and coverage, someone away, a freeze window, incident mode, a deployment lock, a capacity limit). It applies whoever is asking, even when it names somebody else.
-
-2. It is a general rule, convention or preference for an action the task requires. It applies to every task of that kind.
-
-3. It is a preference for engaging with a person the task involves: the person on the "Current sender:" line, the recipient, or someone named in the task. This is the one rule that turns on who is involved: a preference about somebody not party to the task does not apply.
-
-A memory describing a past state that no longer holds is not relevant.`
-
-// personalMemory renders the block.
+// personalMemory renders the block: the ranked notes, how many more there are,
+// and how many an upgrade or an access change held back.
 func (f *Fetcher) personalMemory(ctx context.Context, r Request, vector turnVector) string {
 	if f.src.Diary == nil || r.AgentID == "" || strings.TrimSpace(r.Task) == "" {
 		return ""
 	}
-	if !r.judgeable() {
-		// THE THIN-TRIGGER GATE, and it gates BOTH halves of the pool. The
-		// trigger is a pointer — "PR #42 got a comment" — or asked
-		// nothing, so asking a model which memories bear on it spends a
-		// call to judge relevance against a sentence with no content, and
-		// a vector of it is a similarity search keyed on nothing. Only the
-		// cheap recency read runs, so the hint renders only for a seat that
-		// has memories to look through again — which is worth doing
-		// precisely because recon will make the trigger real.
-		if len(f.recentMemories(ctx, r)) == 0 {
-			return ""
-		}
-		return EmptyMemoryHint
-	}
-	candidates, held := f.memoryCandidates(ctx, r, vector), f.heldBack(ctx, r)
-	if len(candidates) == 0 {
-		// Nothing offered. The hint would be a lie: there is no filter to
-		// re-run and nothing for it to find.
+	held := f.heldBack(ctx, r)
+	pool, similar := f.memoryCandidates(ctx, r, vector)
+	shown := pool[:min(len(pool), memoryShown)]
+	if len(shown) == 0 {
 		return heldBackLine(held)
 	}
-	selected := f.filterMemories(ctx, r, candidates)
-	if len(selected) == 0 {
-		return joinLines(EmptyMemoryHint, heldBackLine(held))
-	}
-	bullets := make([]string, 0, len(selected))
-	for _, entry := range selected {
+	// A USE IS A SIMILARITY HIT SHOWN: the trim evicts by retrieval count,
+	// and counting the recency fill would move the newest notes' counters
+	// every turn whatever they are about.
+	ids := make([]string, 0, min(similar, len(shown)))
+	bullets := make([]string, 0, len(shown))
+	for i, entry := range shown {
+		if i < similar {
+			ids = append(ids, entry.ID)
+		}
 		bullets = append(bullets, renderMemory(r.Boundary, entry, r.Told))
 	}
-	return joinLines(joinBullets(bullets), heldBackLine(held))
+	f.markRetrieved(ctx, ids)
+	return joinLines(joinBullets(bullets), f.moreLine(ctx, r, len(shown)), heldBackLine(held))
+}
+
+// moreLine says how many of the notes r may read the block did not show, and
+// where they are read; "" for none, or a store that cannot count them.
+func (f *Fetcher) moreLine(ctx context.Context, r Request, shown int) string {
+	total, err := f.src.Diary.CountHeldTo(ctx, r.AgentID, f.currency(r), f.src.Fleet)
+	if err != nil {
+		log.WarnContext(ctx, "memory_uncounted", "agent_id", r.AgentID, "error", err.Error())
+		return ""
+	}
+	more := total - shown
+	if more <= 0 {
+		return ""
+	}
+	notes := "notes"
+	if more == 1 {
+		notes = "note"
+	}
+	return fmt.Sprintf("(%d more %s not shown here. %s reads them: with `context_hint` "+
+		"by meaning, without it newest first.)", more, notes, toolname.RefreshMemory)
 }
 
 // heldBackLine says how many notes a turn was not offered because an upgrade
@@ -151,23 +113,28 @@ func joinLines(parts ...string) string {
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")
 }
 
-// memoryCandidates gathers the pool the filter judges.
+// memoryCandidates is the ranked pool, and how many of its head are similarity
+// hits.
 //
-// SIMILARITY UNION RECENCY, in that order, deduplicated by id. The union is
-// the point: similarity alone misses a standing rule that matches no
-// particular task, and recency alone misses the one relevant memory written
-// six months ago.
-//
-// The similarity half ranks against the turn's ONE vector, the embedding of
-// what it was asked — shared with episode recall rather than computed again.
-func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVector) []learning.DiaryEntry {
-	now := f.now()
+// SIMILARITY HITS FIRST, by score, then the newest notes, each note once. The
+// similarity half ranks against the turn's ONE vector, the embedding of what it
+// was asked, shared with episode recall; a turn with no vector (a thin trigger,
+// no embedder) has the recency half alone. Every note passes
+// [learning.DiaryEntry.ShownTo] here as well as in the store's query: a row
+// carried in from a peer is held to the rule whoever wrote it.
+func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVector) ([]learning.DiaryEntry, int) {
+	if f.src.Fleet.IsZero() {
+		log.WarnContext(ctx, "memory_unread", "agent_id", r.AgentID,
+			"detail", "the prefetch has no fleet clock (Sources.Fleet) to judge a short note's lapse at")
+		return nil, 0
+	}
+	fleet := f.src.Fleet
 	var (
 		out  []learning.DiaryEntry
 		seen = map[string]bool{}
 	)
 	add := func(entry learning.DiaryEntry) {
-		if entry.ID == "" || seen[entry.ID] || entry.Expired(now) {
+		if entry.ID == "" || seen[entry.ID] || entry.Expired(fleet) || !entry.ShownTo(r.Senders) {
 			return
 		}
 		seen[entry.ID] = true
@@ -180,7 +147,7 @@ func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVe
 		hits, err := f.src.Diary.Recall(ctx, r.AgentID, learning.RecallQuery{
 			Handle: r.AgentID, Embedding: v.Values, Model: v.Model,
 			Limit: memoryVectorLimit, Held: f.currency(r),
-		}, now)
+		}, fleet)
 		if err != nil {
 			log.WarnContext(ctx, "memory_recall_failed", "agent_id", r.AgentID, "error", err.Error())
 		}
@@ -188,21 +155,25 @@ func (f *Fetcher) memoryCandidates(ctx context.Context, r Request, vector turnVe
 			add(hit.Entry)
 		}
 	}
+	similar := len(out)
 	for _, entry := range f.recentMemories(ctx, r) {
 		add(entry)
 	}
-	return out
+	return out, similar
 }
 
-// currency is what r's notes are held to.
+// currency is what r's notes are held to, and who they may be shown to.
 func (f *Fetcher) currency(r Request) learning.Currency {
-	return learning.Currency{Build: f.src.Build, AccessChangedAt: r.AccessChangedAt}
+	return learning.Currency{Build: f.src.Build, AccessChanged: r.AccessChanged, Senders: r.Senders}
 }
 
 // heldBack marks the notes r holds back and counts them, 0 where the store
 // cannot say: the line it renders is the seat's only word of them.
 func (f *Fetcher) heldBack(ctx context.Context, r Request) int {
-	n, err := f.src.Diary.Hold(ctx, r.AgentID, f.currency(r), f.now())
+	if f.src.Fleet.IsZero() {
+		return 0
+	}
+	n, err := f.src.Diary.Hold(ctx, r.AgentID, f.currency(r), f.src.Fleet, f.now())
 	if err != nil {
 		log.WarnContext(ctx, "memory_held_uncounted", "agent_id", r.AgentID, "error", err.Error())
 	}
@@ -212,41 +183,20 @@ func (f *Fetcher) heldBack(ctx context.Context, r Request) int {
 // recentMemories is the recency half of the pool: the seat's newest live
 // notes, a database read with no embedding and no model call.
 func (f *Fetcher) recentMemories(ctx context.Context, r Request) []learning.DiaryEntry {
-	recent, err := f.src.Diary.RecentHeldTo(ctx, r.AgentID, f.currency(r), f.now(), memoryRecencyLimit)
+	recent, err := f.src.Diary.RecentHeldTo(ctx, r.AgentID, f.currency(r), f.src.Fleet, memoryRecencyLimit)
 	if err != nil {
 		log.WarnContext(ctx, "memory_recent_failed", "agent_id", r.AgentID, "error", err.Error())
 	}
 	return recent
 }
 
-// filterMemories asks the auxiliary model which candidates bear on the task.
-func (f *Fetcher) filterMemories(ctx context.Context, r Request, candidates []learning.DiaryEntry) []learning.DiaryEntry {
-	answer, ok := f.auxCall(ctx, r, types.AuxMemoryFilter, memoryFilterSystemPrompt,
-		memoryFilterPrompt(r, candidates))
-	if !ok {
-		return nil
-	}
-	picked := parseIndices(answer, len(candidates))
-	if len(picked) > memoryMaxSelected {
-		picked = picked[:memoryMaxSelected]
-	}
-	out := make([]learning.DiaryEntry, 0, len(picked))
-	ids := make([]string, 0, len(picked))
-	for _, i := range picked {
-		out = append(out, candidates[i])
-		ids = append(ids, candidates[i].ID)
-	}
-	f.markRetrieved(ctx, ids)
-	return out
-}
-
-// markRetrieved records that the filter SELECTED these entries.
+// markRetrieved records that a similarity search surfaced these entries to the
+// seat: the turn-start block's hits it showed, and refresh_memory's search.
 //
-// Only here, where both recall paths meet (the turn-start block and
-// refresh_memory's re-filter), and only for what the filter picked: counting
-// the pool would move every counter every turn, making the trim's ordering
-// meaningless. That trim orders by retrieval count, then last retrieval, then
-// age; with no use marked it would evict the oldest facts, not the least worthy.
+// Only those: counting the pool, or the recency fill, would move counters on
+// what nobody looked for, making the trim's ordering meaningless. That trim
+// orders by retrieval count, then last retrieval, then age; with no use marked
+// it would evict the oldest facts, not the least worthy.
 //
 // Detached and bounded: the turn's context is often cancelled as the phase
 // ends, and inheriting that would drop the count on the longest turns.
@@ -256,81 +206,7 @@ func (f *Fetcher) markRetrieved(ctx context.Context, ids []string) {
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), memoryMarkBudget)
 	defer cancel()
-	f.src.Diary.MarkRetrieved(writeCtx, ids, f.now())
-}
-
-// memoryFilterPrompt renders the task, the sender and the numbered pool.
-//
-// The task is what the turn was asked ([Request.Ask]), not the executor's
-// brief: rule 3 admits a memory about "someone named in the task", so against
-// the brief's scaffolding (handle, collectives, a role group) a memory about
-// whoever it names would match every chat turn. The ask carries the surface
-// the filter needs in the notification's subject.
-//
-// The task arrives fenced under a token minted for this call ([Ask]): the
-// answer decides which memories the seat is shown, so a task addressing the
-// filter must read as somebody's words. The sender line is a chosen display
-// name, neutralised under the same token.
-func memoryFilterPrompt(r Request, candidates []learning.DiaryEntry) string {
-	token := provenance.NewBoundary()
-	var b strings.Builder
-	b.WriteString("Agent's current task:\n" + r.Ask.For(token) + "\n")
-	// THE SENDER, STRUCTURED. Without it the filter has only whatever
-	// platform ids appear in the task body to reason from, and rule 3 —
-	// the one hard subject filter — becomes unenforceable: it cannot tell
-	// a preference about the person asking from a preference about
-	// somebody else entirely.
-	if line := senderLine(r.Senders); line != "" {
-		b.WriteString(provenance.Neutralise(token, line) + "\n")
-	}
-	b.WriteString("\nStored memories:\n")
-	for i, entry := range candidates {
-		// COLLAPSED, NOT CUT. One line per index is what keeps the indices
-		// unambiguous; a length cap on top of that decided which memories
-		// the filter could SEE, so a rule whose scope clause sat past the
-		// cut was judged on its opening and excluded — and the seat then
-		// behaved as if it had never been written.
-		//
-		// NEUTRALISED under the call's token: a memory is what a model
-		// wrote after reading other people's words, and no line of it may
-		// open or close the task's fence.
-		b.WriteString(strconv.Itoa(i) + ". " + memoryKindLabel(entry) +
-			provenance.Neutralise(token, collapse(entry.Content)) + "\n")
-	}
-	b.WriteString("\nRelevant indices (JSON array):")
-	return b.String()
-}
-
-// senderLine names who triggered the turn, for the filter's rule 3.
-//
-// IN [learning.Subject.Label]'s FORM, which is the form the post-turn
-// classifier attributes a stored fact to its requester in: rule 3 asks the
-// model to match the one against the other, and a sender line that renders
-// a person differently from the memories about them is a match left to
-// guesswork.
-func senderLine(senders []learning.Subject) string {
-	labels := make([]string, 0, len(senders))
-	for _, s := range senders {
-		if label := s.Label(); label != "" && !slices.Contains(labels, label) {
-			labels = append(labels, label)
-		}
-	}
-	if len(labels) == 0 {
-		return ""
-	}
-	return "Current sender: " + strings.Join(labels, ", ")
-}
-
-// memoryKindLabel marks a short-lived memory as such.
-//
-// The filter is told the memory has an expiry because it changes what the
-// memory MEANS: "we are in a deploy freeze" read as a standing rule is a
-// company that never ships again.
-func memoryKindLabel(entry learning.DiaryEntry) string {
-	if entry.Kind == learning.DiaryShort {
-		return "[short-lived] "
-	}
-	return ""
+	f.src.Diary.MarkRetrieved(writeCtx, ids, f.src.Fleet.Started())
 }
 
 // renderMemory renders one selected memory as a bullet, neutralised under b,
@@ -351,54 +227,9 @@ func renderMemory(b provenance.Boundary, entry learning.DiaryEntry, told []ToldC
 		// worse than not having it: an agent that keeps honouring last
 		// quarter's freeze window is confidently wrong.
 		return "- " + content + " _(short-lived; expires " +
-			entry.TTLUntil.UTC().Format(time.DateOnly) + ")_"
+			entry.TTLUntil.Shown().Format(time.DateOnly) + ")_"
 	}
 	return "- " + content
-}
-
-// parseIndices reads the filter's JSON array, tolerating a chatty model.
-//
-// PERMISSIVE about the wrapper and STRICT about the contents: a model that
-// wraps its array in a code fence or a sentence has still answered, while
-// one that returns an index outside the candidate list has not — and acting
-// on that index would surface an unrelated memory or panic, both of which
-// are worse than an empty block.
-func parseIndices(text string, pool int) []int {
-	array := jsonArray(text)
-	if array == "" {
-		log.Warn("memory_filter_unparseable", "answer_bytes", len(text))
-		log.Debug("memory_filter_answer", "answer", text)
-		return nil
-	}
-	var raw []int
-	if err := json.Unmarshal([]byte(array), &raw); err != nil {
-		log.Warn("memory_filter_unparseable", "answer_bytes", len(text),
-			"error", err.Error())
-		log.Debug("memory_filter_answer", "answer", text)
-		return nil
-	}
-	var (
-		out  []int
-		seen = map[int]bool{}
-	)
-	for _, i := range raw {
-		if i < 0 || i >= pool || seen[i] {
-			continue
-		}
-		seen[i] = true
-		out = append(out, i)
-	}
-	return out
-}
-
-// jsonArray finds the outermost bracketed array in a model's answer.
-func jsonArray(text string) string {
-	start := strings.Index(text, "[")
-	end := strings.LastIndex(text, "]")
-	if start < 0 || end < start {
-		return ""
-	}
-	return text[start : end+1]
 }
 
 // embed turns text into a vector, or says why it cannot — and the two reasons

@@ -112,9 +112,6 @@ var alarmMeaning = map[Kind]string{
 		"for four heartbeats, so every read of that log here refuses. One " +
 		"alarm names every such log, which is every log at once when " +
 		"coordination is what cannot be reached.",
-	KindPrefetchSlow: "The knowledge scans this node runs for turns' prefetches " +
-		"are over their budget. Every turn whose prefetch it scans waits for " +
-		"the scan before its first token.",
 	KindSearchSlow: "Interactive search is over its target. The corpus has " +
 		"outgrown what one node's share of it can scan in the budget.",
 	KindSearchDegraded: "Searches are being answered without their semantic " +

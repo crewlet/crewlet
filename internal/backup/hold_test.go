@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -535,6 +536,53 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
+// A BACKUP'S POINT IS STAMPED AT THE COPY'S START ON THE FLEET'S TIME, whatever
+// the taker's own clock reads: a node three hours ahead or behind, as its beat
+// measured, announces the instant the copy started as the fleet counts it, so
+// every node's trim ages the copy as old as it is. Stamped on the raw clock,
+// the copy read three hours young or old on every other node; stamped at the
+// copy's end, younger by however long the copy took.
+//
+// Mutations: stamp the raw clock, or stamp at the end, and both cases go red.
+func TestABackupsPointIsItsStartOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	for _, skew := range []time.Duration{3 * time.Hour, -3 * time.Hour} {
+		db := openStore(t)
+		seedCursor(t, db, "CREWLET_TRACKER_LOG", 2, 900)
+		fleet := memory.NewFleet()
+		// EVERY READING OF THE TAKER'S CLOCK A MINUTE ON, its own and its
+		// fleet time's alike, so a stamp taken after the copy's first reading
+		// reads later than its start.
+		var mu sync.Mutex
+		reads := 0
+		tick := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			reads++
+			return clock.Add(skew + time.Duration(reads-1)*time.Minute)
+		}
+		service := build(t, backup.Options{
+			Store: db, Estate: backup.HoldsReplicated, NodeID: "node-0", Holds: fleet, Backups: fleet,
+			Now: tick, Clock: fleettime.New(tick, func() (time.Duration, time.Duration, bool) {
+				return skew, 0, true
+			}),
+		})
+		if _, err := service.Take(t.Context(), filepath.Join(t.TempDir(), "b")); err != nil {
+			t.Fatalf("skew %s: take: %v", skew, err)
+		}
+		points, err := fleet.BackupPoints(t.Context())
+		if err != nil {
+			t.Fatalf("skew %s: BackupPoints: %v", skew, err)
+		}
+		newest, ok := coord.NewestBackupOf(points, "CREWLET_TRACKER_LOG")
+		start := fleettime.New(func() time.Time { return clock }, nil).Proved()
+		if !ok || !newest.At.Equal(start) {
+			t.Errorf("a taker %s off the fleet's clock announced %s (found %v), want the copy's "+
+				"start on the fleet's time, %s", skew, newest.At.Shown(), ok, start.Shown())
+		}
+	}
+}
+
 // TestAFinishedBackupAnnouncesWhatItCovers is the input the trim's backup term
 // has and nothing else can supply.
 //
@@ -573,13 +621,13 @@ func TestAFinishedBackupAnnouncesWhatItCovers(t *testing.T) {
 	if newest.Owner != "node-0" || !newest.Verified {
 		t.Fatalf("the point is %+v, want node-0's own verified copy", newest)
 	}
-	if !newest.At.Equal(clock) {
+	if !newest.At.Equal(fleettime.New(func() time.Time { return clock }, nil).Proved()) {
 		// THE INSTANT THE COPY STARTED, not the one it finished:
 		// nothing in the artefact is older than that, and the term's
 		// age comparison is about the state the copy describes rather
 		// than about how long writing it took.
 		t.Fatalf("the point is stamped %s, want the copy's own start %s",
-			newest.At, clock)
+			newest.At.Shown(), clock)
 	}
 	at, covers := newest.Streams["CREWLET_TRACKER_LOG"]
 	if !covers || at.Seq != 900 || at.Generation != 2 {

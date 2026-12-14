@@ -23,7 +23,7 @@ func TestEvictionFenceHoldsTheTrimUntilTheNodeCanNotice(t *testing.T) {
 		{NodeID: "b", Generation: 1, Seq: 100},
 	}
 
-	fresh := statelog.CountedSet(now, reported, nil, []statelog.Tombstone{
+	fresh := statelog.CountedSet(coord.LogAt(now), reported, nil, []statelog.Tombstone{
 		{NodeID: "b", At: now.Add(-time.Second), By: "operator"},
 	})
 	if len(fresh) != 2 {
@@ -32,12 +32,71 @@ func TestEvictionFenceHoldsTheTrimUntilTheNodeCanNotice(t *testing.T) {
 			"and until it does it is still writing", len(fresh))
 	}
 
-	settled := statelog.CountedSet(now, reported, nil, []statelog.Tombstone{
+	settled := statelog.CountedSet(coord.LogAt(now), reported, nil, []statelog.Tombstone{
 		{NodeID: "b", At: now.Add(-statelog.EvictionFenceWindow - time.Second), By: "operator"},
 	})
 	if len(settled) != 1 || settled[0].NodeID != "a" {
 		t.Fatalf("counted %v after the fence window, want only a — an eviction "+
 			"that never takes effect leaves the floor pinned for ever", settled)
+	}
+}
+
+// A TOMBSTONE IS AGED ON ITS LOG'S CLOCK, IN THE LOG'S MICROSECONDS: it is the
+// broker's instant of the eviction record, floored as the log stores it, so it
+// is past its window only once the log's clock reads a microsecond past the
+// edge, whatever the counting node's clock reads (ADR-0210). An unread clock
+// ages none of them, so it uncounts nobody, the side that holds the trim.
+//
+// Mutations: compare in nanoseconds or not strictly, and the node is uncounted
+// inside the edge's microsecond; age an unread clock as any instant, and it
+// uncounts a node.
+func TestATombstoneIsAgedOnItsLogsClock(t *testing.T) {
+	t.Parallel()
+	evicted := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	edge := evicted.Add(statelog.EvictionFenceWindow)
+	reported := []statelog.NodePosition{{NodeID: "a", Seq: 9}, {NodeID: "b", Seq: 1}}
+	tombs := []statelog.Tombstone{{NodeID: "b", At: evicted, By: "operator"}}
+	for _, c := range []struct {
+		name    string
+		log     coord.LogReading
+		counted int
+	}{
+		{"at the edge", coord.LogAt(edge), 2},
+		{"inside the edge's microsecond", coord.LogAt(edge.Add(999 * time.Nanosecond)), 2},
+		{"a microsecond past it", coord.LogAt(edge.Add(time.Microsecond)), 1},
+		{"on an unread clock", coord.LogReading{}, 2},
+	} {
+		if got := statelog.CountedSet(c.log, reported, nil, tombs); len(got) != c.counted {
+			t.Errorf("%s the log counts %v, want %d node(s)", c.name, got, c.counted)
+		}
+	}
+}
+
+// AN UNREAD LOG CLOCK UNCOUNTS NOBODY, however old the tombstone reads: an
+// early uncount lets the trim pass the position of a node that comes back, and
+// it replays from a log that no longer holds what it has to apply. A node
+// evicted a year ago stays counted and pins the trim at its position until a
+// read of the log's own clock passes the window (ADR-0210).
+//
+// Mutation: uncount on an unread clock, and the trim passes the node.
+func TestAnUnreadLogClockUncountsNobody(t *testing.T) {
+	t.Parallel()
+	in, now := baseInputs(), time.Now()
+	back := statelog.NodePosition{NodeID: "back", Generation: 1, Seq: 5_000, At: now}
+	reported := append(slices.Clone(in.Counted), back)
+	tombs := []statelog.Tombstone{{NodeID: "back", At: now.AddDate(-1, 0, 0), By: "operator"}}
+	isBack := func(n statelog.NodePosition) bool { return n.NodeID == "back" }
+
+	in.Counted = statelog.CountedSet(coord.LogReading{}, reported, nil, tombs)
+	if !slices.ContainsFunc(in.Counted, isBack) {
+		t.Fatalf("an unread clock uncounted a node evicted a year ago: %v", in.Counted)
+	}
+	if d := statelog.Trim(in.Terms()); d.To > back.Seq {
+		t.Fatalf("on an unread clock the trim reaches %d, past the evicted node's %d", d.To, back.Seq)
+	}
+	// READ, THE SAME TOMBSTONE UNCOUNTS IT: the unread clock is what kept it.
+	if slices.ContainsFunc(statelog.CountedSet(coord.LogAt(now), reported, nil, tombs), isBack) {
+		t.Fatal("a read clock a year past the eviction still counts the node")
 	}
 }
 
@@ -48,7 +107,7 @@ func TestEvictionFenceHoldsTheTrimUntilTheNodeCanNotice(t *testing.T) {
 func TestANodeWithNoPositionYetIsCountedAtZero(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	counted := statelog.CountedSet(now,
+	counted := statelog.CountedSet(coord.LogAt(now),
 		[]statelog.NodePosition{{NodeID: "a", Generation: 1, Seq: 9_000}},
 		[]statelog.Presence{{NodeID: "unreported"}}, nil)
 
@@ -262,7 +321,7 @@ func TestTheReadersAreTheTrimsCountedSet(t *testing.T) {
 		{NodeID: "lower", Generation: 1, Seq: 8_000, RecordVersion: 1},
 		{NodeID: "gone", Generation: 1, Seq: 10, RecordVersion: 1},
 	}
-	readers := statelog.Readers(statelog.CountedSet(now, reported,
+	readers := statelog.Readers(statelog.CountedSet(coord.LogAt(now), reported,
 		[]statelog.Presence{{NodeID: "unreported"}, {NodeID: "new"}},
 		[]statelog.Tombstone{{NodeID: "gone",
 			At: now.Add(-statelog.EvictionFenceWindow - time.Second)}}))

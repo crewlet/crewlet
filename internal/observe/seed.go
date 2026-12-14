@@ -24,11 +24,12 @@ import (
 // node's store — which is what a restarted node's feed, rollup and seat rows
 // used to describe, a third of a three-node fleet — does not compile.
 //
-// The windowed reads are measured from the instant each query carries
+// The windowed reads are measured from the pair each query carries
 // ([store.PhaseTokenQuery.At], [store.TurnQuery.At]), which the seed reads
-// ONCE: a second reading per read would seed windows a few microseconds apart,
-// each longer than the projection's own.
+// ONCE (AskedAt): a second reading per read would seed windows a few
+// microseconds apart, each longer than the projection's own.
 type FleetHistory interface {
+	AskedAt() (floorAt, at time.Time)
 	List(ctx context.Context, q store.ListQuery) (eventfan.Listing, eventfan.Coverage, error)
 	PhaseTokens(ctx context.Context, q store.PhaseTokenQuery) ([]tokens.Record, eventfan.Coverage, error)
 	Turns(ctx context.Context, q store.TurnQuery) (eventfan.TurnPage, eventfan.Coverage, error)
@@ -107,13 +108,14 @@ func Seed(ctx context.Context, history FleetHistory, organization *org.Organizat
 		return true
 	}
 
-	// ONE READING OF THE CLOCK for every windowed read: the store measures
-	// each window from the instant it is handed, so a second reading would
-	// seed a spend window a few microseconds longer than the projection's
-	// own and a turn page cut from another "now".
-	at := time.Now().UTC()
+	// ONE READING OF THE FLEET'S TIME for every windowed read: the store
+	// measures each window from the pair it is handed, so a second reading
+	// would seed a spend window a few microseconds longer than the
+	// projection's own and a turn page cut from another "now".
+	floorAt, at := history.AskedAt()
 	wg.Go(func() {
-		listing, c, err := history.List(ctx, store.ListQuery{Limit: livestate.EventFeedLimit, FeedOnly: true})
+		listing, c, err := history.List(ctx, store.ListQuery{Limit: livestate.EventFeedLimit, FeedOnly: true,
+			FloorAt: floorAt, At: at})
 		if !report(c, err, "the activity feed's history") {
 			return
 		}
@@ -128,16 +130,17 @@ func Seed(ctx context.Context, history FleetHistory, organization *org.Organizat
 		// only while LiveSpendWindow is whole days (36 hours in days seeds 24
 		// while the projection keeps 36, silently).
 		records, c, err := history.PhaseTokens(ctx, store.PhaseTokenQuery{
-			Since: at.Add(-livestate.LiveSpendWindow),
-			Limit: livestate.SpendRecordLimit,
-			At:    at,
+			Since:   at.Add(-livestate.LiveSpendWindow),
+			Limit:   livestate.SpendRecordLimit,
+			FloorAt: floorAt,
+			At:      at,
 		})
 		if report(c, err, "the live spend window's history") {
 			h.Spend = records
 		}
 	})
 	wg.Go(func() {
-		turns, cs, asked, err := seedTurns(ctx, history, agentSeats(organization), at)
+		turns, cs, asked, err := seedTurns(ctx, history, agentSeats(organization), floorAt, at)
 		// A company with no agent seat asks nobody anything, and a read
 		// that was never made says nothing about who answered it.
 		if !asked {
@@ -200,7 +203,7 @@ func agentSeats(organization *org.Organization) []seatRead {
 // read that succeeded are returned beside it. The coverage is returned read by
 // read rather than combined, so the caller folds it into the seed's own
 // combination exactly as it does its other reads.
-func seedTurns(ctx context.Context, history FleetHistory, seats []seatRead, at time.Time) (
+func seedTurns(ctx context.Context, history FleetHistory, seats []seatRead, floorAt, at time.Time) (
 	[]store.Turn, []eventfan.Coverage, bool, error,
 ) {
 	var (
@@ -229,7 +232,7 @@ func seedTurns(ctx context.Context, history FleetHistory, seats []seatRead, at t
 			}
 			defer func() { <-slots }()
 			page, c, err := history.Turns(ctx, store.TurnQuery{
-				AgentID: seat, Sort: store.TurnSortStarted, Limit: read.turns, At: at,
+				AgentID: seat, Sort: store.TurnSortStarted, Limit: read.turns, FloorAt: floorAt, At: at,
 			})
 			mu.Lock()
 			defer mu.Unlock()

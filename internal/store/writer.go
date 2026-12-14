@@ -252,19 +252,62 @@ func SpendFor(eventType string, payload []byte) *Spend {
 		// THE AUXILIARY MODEL'S SPEND, filed where every reader already
 		// looks for it: phase `auxiliary`, its purpose as the worker. The
 		// record names no phase, host phase or iteration of its own, and its
-		// calls are the ones it coalesced — at least the one that produced
-		// it.
+		// calls are the ones it coalesced: none on an earlier day's share of
+		// a call that ended on a later one (internal/auxspend).
 		spend.Phase, spend.HostPhase, spend.Iteration = phaseAuxiliary, "", 0
 		spend.Worker = jsonString(body["purpose"])
 		spend.Stage = jsonString(body["stage"])
-		spend.Calls = max(jsonInt(body["calls"]), 1)
+		spend.Calls = jsonInt(body["calls"])
 	}
+	spend.Days = spendDays(body["spend_days"], spend.Calls)
 	if spend.Model == "" {
 		// An entry that names no model is identified by the provider
 		// slot it ran on, so the rollup always has a model to group by.
 		spend.Model = jsonString(body["provider_key"])
 	}
 	return spend
+}
+
+// spendDays is a spend record's `spend_days` as its rows: the days named, the
+// oldest first, one entry a day, and none with nothing to count.
+//
+// ITS CALLS SUM TO THE RECORD'S, so a day counts no call twice and none is
+// lost: each day takes the charges it names, as many as are left, and the
+// newest takes the rest. A count of the record's own decides how many calls
+// it is ([tokens.PhaseCalls]); the days only say where they fell.
+func spendDays(raw json.RawMessage, calls int) []SpendDay {
+	var named []SpendDay
+	if len(raw) == 0 || json.Unmarshal(raw, &named) != nil {
+		return nil
+	}
+	named = slices.DeleteFunc(named, func(d SpendDay) bool { return d.Day == "" })
+	slices.SortStableFunc(named, func(a, b SpendDay) int { return strings.Compare(a.Day, b.Day) })
+	var days []SpendDay
+	for _, d := range named {
+		if n := len(days); n > 0 && days[n-1].Day == d.Day {
+			last := &days[n-1]
+			last.InputTokens += d.InputTokens
+			last.OutputTokens += d.OutputTokens
+			last.CacheReadTokens += d.CacheReadTokens
+			last.CacheWriteTokens += d.CacheWriteTokens
+			last.TotalTokens += d.TotalTokens
+			last.Calls += d.Calls
+			continue
+		}
+		days = append(days, d)
+	}
+	left := max(calls, 0)
+	for i := range days {
+		if i == len(days)-1 {
+			days[i].Calls = left
+			break
+		}
+		days[i].Calls = min(max(days[i].Calls, 0), left)
+		left -= days[i].Calls
+	}
+	return slices.DeleteFunc(days, func(d SpendDay) bool {
+		return d == SpendDay{Day: d.Day}
+	})
 }
 
 // phaseCalls is a phase record's provider calls, by [tokens.PhaseCalls] — the

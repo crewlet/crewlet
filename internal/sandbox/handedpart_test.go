@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -28,7 +29,7 @@ func TestWhatABoxWasHandedIsKeptBesideItsRowForItsJobAlone(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	fleet := memory.NewFleet()
-	store := NewCoordStore(fleet)
+	store := NewCoordStore(fleet, fleetOf(time.Now))
 	fence := Fence{Owner: "n1", Epoch: 1}
 	seat := uuid.NewString()
 

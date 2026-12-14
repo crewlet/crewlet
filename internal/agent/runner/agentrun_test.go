@@ -15,12 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -349,60 +345,6 @@ func TestTheExecutorLaunchesNothingOnAStandingRefusal(t *testing.T) {
 	}
 	if _, ok := r.Suspended(); ok {
 		t.Error("a launch that never happened recorded a state")
-	}
-}
-
-// chargingModels is the seat's auxiliary seam as the engine's is for a turn:
-// every rewrite it makes is charged to the turn's meter, here the very meter
-// the runner judges its calls by.
-type chargingModels struct {
-	meter  toolloop.BudgetMeter
-	tokens int
-}
-
-func (m chargingModels) Auxiliary(*org.Role, auxspend.Use) (chain.Member, error) {
-	return chain.Member{Key: "cheap", Provider: chargingRewriter(m)}, nil
-}
-
-type chargingRewriter chargingModels
-
-func (chargingRewriter) Model() string { return "cheap" }
-
-func (r chargingRewriter) Complete(ctx context.Context, _ llm.Request) (*llm.Completion, error) {
-	if _, err := r.meter.Spend(ctx, r.tokens); err != nil {
-		return nil, err
-	}
-	return &llm.Completion{Content: "condensed: the earlier round drafted the summary"}, nil
-}
-
-// THE EXECUTOR LAUNCHES NOTHING WHEN ITS OWN BRIEF FILLS THE WINDOW.
-//
-// The meter says there is room before the brief is built, but building it
-// rewrites a prior round's long output with the seat's auxiliary model on the
-// same counters, taking the window past its ceiling. So the executor asks
-// again once the brief exists, and is refused.
-func TestTheExecutorLaunchesNothingWhenItsBriefFillsTheWindow(t *testing.T) {
-	t.Parallel()
-	launcher := &playLauncher{}
-	meter := &ceilingMeter{ceiling: 100}
-	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-		buildOpts{launcher: launcher, budget: meter,
-			compact: compact.New(chargingModels{meter: meter, tokens: 150}, nil).
-				For(nil, auxspend.Use{Stage: types.AuxStageTurn})})
-	history := []ledger.Iteration{{Text: strings.Repeat("drafting the weekly summary. ", 400)}}
-
-	_, _, err := r.Execute(context.Background(), 2, "", history)
-	if !errors.Is(err, toolloop.ErrBudgetExhausted) {
-		t.Fatalf("Execute = %v, want the refusal the brief's own rewrite made certain", err)
-	}
-	if got := meter.charges(); len(got) != 1 || got[0] != 150 {
-		t.Fatalf("charges = %v, want the one rewrite this case is about", got)
-	}
-	if launcher.launched() != 0 {
-		t.Errorf("launched %d runs on a window the brief had already filled", launcher.launched())
-	}
-	if _, ok := r.Suspended(); ok {
-		t.Error("a launch that never happened recorded a suspension")
 	}
 }
 

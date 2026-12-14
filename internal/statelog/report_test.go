@@ -13,12 +13,38 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // reportAt is the instant every case is assembled at: fixed, because the
 // report compares against instants and a moving one makes a boundary flake.
 var reportAt = time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+
+// fleetAt is the fleet's time read at at, with no measure to widen it.
+func fleetAt(at time.Time) fleettime.Clock {
+	return fleettime.New(func() time.Time { return at }, nil)
+}
+
+// provedAt is at as a backup point's instant ([coord.BackupPoint.At]).
+func provedAt(at time.Time) fleettime.Proved { return fleetAt(at).Proved() }
+
+// backedUp is d with its backup taken at at, aged at reportAt as the engine
+// ages it.
+func backedUp(d statelog.DomainInputs, at time.Time) statelog.DomainInputs {
+	d.BackupAt, d.BackupAge = at, statelog.Age(provedAt(at).Age(fleetAt(reportAt)))
+	return d
+}
+
+// backupOf is d with the backup in counts, shown and aged on in's fleet time:
+// none where in counts none.
+func backupOf(d statelog.DomainInputs, in statelog.TrimInputs) statelog.DomainInputs {
+	d.BackupAt, d.BackupAge = in.BackupAt.Shown(), nil
+	if !in.BackupAt.IsZero() {
+		d.BackupAge = statelog.Age(in.BackupAt.Age(in.FleetTime))
+	}
+	return d
+}
 
 // replayWindow is the shipped `min_age`, which the trim-blocked cases hold a
 // block against.
@@ -28,12 +54,12 @@ const replayWindow = 7 * 24 * time.Hour
 // age floor binding, plenty of headroom.
 func healthyDomain(name string, feed bool) statelog.DomainInputs {
 	in := statelog.TrimInputs{
-		Now:             reportAt,
+		FleetTime:       fleetAt(reportAt),
 		Counted:         []statelog.NodePosition{{NodeID: "node-1", Seq: 900, At: reportAt}},
 		CountedReadable: true,
 		HoldsReadable:   true,
 		BackupFloor:     880,
-		BackupAt:        reportAt.Add(-time.Hour),
+		BackupAt:        provedAt(reportAt.Add(-time.Hour)),
 		HasBackupFloor:  true,
 		BackupMaxAge:    24 * time.Hour,
 		FeedAckFloor:    890,
@@ -42,7 +68,7 @@ func healthyDomain(name string, feed bool) statelog.DomainInputs {
 		AgeFloor:        800,
 		HoldStale:       statelog.TrimHoldStale,
 	}
-	return statelog.DomainInputs{
+	return backupOf(statelog.DomainInputs{
 		Domain:         name,
 		Stream:         "CREWLET_" + strings.ToUpper(name),
 		Replay:         statelog.ReplayStrict,
@@ -56,8 +82,7 @@ func healthyDomain(name string, feed bool) statelog.DomainInputs {
 		FloorState:     statelog.TrimFloorPublished,
 		// THE BACKUP THE TRIM ABOVE COUNTS, an hour old, so a case that
 		// sets a backup policy is quiet on it.
-		BackupAt: in.BackupAt,
-	}
+	}, in)
 }
 
 // term finds one term's row.
@@ -292,12 +317,10 @@ func TestAMeasuredZeroRateSurvivesTheWireAndAnUnmeasuredOneIsAbsent(t *testing.T
 // blocked and unsaid.
 func TestTheBackupAlarmAgesEachLogsOwnBackup(t *testing.T) {
 	t.Parallel()
-	fresh := healthyDomain("tracker", true)
-	fresh.BackupAt = reportAt.Add(-time.Hour)
-	stale := healthyDomain("pages", true)
-	stale.BackupAt = reportAt.Add(-30 * time.Hour)
+	fresh := backedUp(healthyDomain("tracker", true), reportAt.Add(-time.Hour))
+	stale := backedUp(healthyDomain("pages", true), reportAt.Add(-30*time.Hour))
 	uncovered := healthyDomain("usage", false)
-	uncovered.BackupAt = time.Time{}
+	uncovered.BackupAt, uncovered.BackupAge = time.Time{}, nil
 	rep := statelog.NewReport(statelog.ReportInputs{
 		NodeID:       "node-1",
 		At:           reportAt,
@@ -435,31 +458,41 @@ func TestAReservedLogsHeadroomIsOfItsOrdinaryCeiling(t *testing.T) {
 	}
 }
 
-// THE REPORT'S COUNTED SET IS THE GATE'S OWN, TO THE INSTANT.
+// THE REPORT'S COUNTED SET IS THE GATE'S OWN, TO THE MICROSECOND, ON THE LOG'S
+// CLOCK.
 //
-// An eviction takes effect one fence window after the gesture. A screen
-// calling it effective before the trim does shows a node dropped from the set
-// the gate still waits on, and the operator walks away.
+// An eviction takes effect one fence window after the gesture, on the clock of
+// the log that stamped its tombstone, strictly past it in the log's
+// microseconds. A screen calling it effective before the trim does shows a
+// node dropped from the set the gate still waits on, and the operator walks
+// away; one judging it on the reporting node's clock does so on a node ahead.
+// An unread log clock leaves it counted, as the trim does.
 func TestAnEvictionIsEffectiveExactlyWhenTheGateSaysSo(t *testing.T) {
 	t.Parallel()
 	evicted := reportAt.Add(-statelog.EvictionFenceWindow)
 	for _, tc := range []struct {
 		name      string
-		at        time.Time
+		node      time.Time
+		log       coord.LogReading
 		effective bool
 		counted   bool
 	}{
-		{"at the window's edge", reportAt, false, true},
-		{"one instant past it", reportAt.Add(time.Nanosecond), true, false},
+		{"at the window's edge", reportAt, coord.LogAt(reportAt), false, true},
+		{"inside the edge's microsecond", reportAt, coord.LogAt(reportAt.Add(999 * time.Nanosecond)), false, true},
+		{"a microsecond past it", reportAt, coord.LogAt(reportAt.Add(time.Microsecond)), true, false},
+		{"at the edge on the log, an hour past it on the node", reportAt.Add(time.Hour),
+			coord.LogAt(reportAt), false, true},
+		{"on an unread log clock", reportAt.Add(time.Hour), coord.LogReading{}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tomb := statelog.Tombstone{NodeID: "node-9", At: evicted, By: "ops-3"}
 			d := healthyDomain("tracker", true)
 			d.Tombstones = []statelog.Tombstone{tomb}
+			d.Clock = tc.log
 			rep := statelog.NewReport(statelog.ReportInputs{
 				NodeID:           "node-1",
-				At:               tc.at,
+				At:               tc.node,
 				RegisterReadable: true,
 				Domains:          []statelog.DomainInputs{d},
 				Register: []coord.NodePositions{{NodeID: "node-9", At: evicted,
@@ -479,6 +512,33 @@ func TestAnEvictionIsEffectiveExactlyWhenTheGateSaysSo(t *testing.T) {
 					row.Counted, tc.counted)
 			}
 		})
+	}
+}
+
+// AN EVICTION IS EFFECTIVE ONLY ONCE EVERY LOG HOLDING IT HAS PASSED ITS
+// WINDOW, each on its own clock: one log whose clock still reads inside it
+// counts the node, so the fleet's row is not yet effective.
+//
+// Mutation: judge the fleet's row on any one log, and it reads effective.
+func TestAnEvictionIsEffectiveOnlyOnceEveryLogHoldingItHasPassed(t *testing.T) {
+	t.Parallel()
+	evicted := reportAt.Add(-statelog.EvictionFenceWindow)
+	tomb := statelog.Tombstone{NodeID: "node-9", At: evicted, By: "ops-3"}
+	tracker, pages := healthyDomain("tracker", true), healthyDomain("pages", true)
+	tracker.Tombstones, pages.Tombstones = []statelog.Tombstone{tomb}, []statelog.Tombstone{tomb}
+	tracker.Clock = coord.LogAt(reportAt.Add(time.Microsecond))
+	pages.Clock = coord.LogAt(reportAt)
+	in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true,
+		Domains: []statelog.DomainInputs{tracker, pages}, Tombstones: []statelog.Tombstone{tomb},
+		Register: []coord.NodePositions{{NodeID: "node-9", At: evicted,
+			Domains: map[string]coord.DomainPosition{"tracker": {Seq: 3}, "pages": {Seq: 3}}}}}
+	if row := statelog.NewReport(in).Nodes[0]; row.Evicted == nil || row.Evicted.Effective || !row.Counted {
+		t.Errorf("with the pages log at its window's edge the row reads %+v, want counted and not yet effective",
+			row)
+	}
+	in.Domains[1].Clock = coord.LogAt(reportAt.Add(time.Microsecond))
+	if row := statelog.NewReport(in).Nodes[0]; row.Evicted == nil || !row.Evicted.Effective || row.Counted {
+		t.Errorf("with every log past the window the row reads %+v, want it effective and uncounted", row)
 	}
 }
 
@@ -526,6 +586,7 @@ func TestTheCountedMarkIsTheTrimsSetLogByLog(t *testing.T) {
 		{NodeID: "evicted", At: reportAt.Add(-time.Hour)},
 		{NodeID: "half", At: reportAt.Add(-time.Hour)},
 	}
+	tracker.Clock = coord.LogAt(reportAt)
 	pages := healthyDomain("pages", true)
 	row := func(node string, positions map[string]coord.DomainPosition) coord.NodePositions {
 		return coord.NodePositions{NodeID: node, At: reportAt, Domains: positions}
@@ -631,7 +692,7 @@ func TestTheExitCodeIsTheAlarms(t *testing.T) {
 	// trim has kept what a working one would have removed, which is the
 	// condition `trim_blocked` fires on.
 	blocked := healthyDomain("tracker", true)
-	in := statelog.TrimInputs{Now: reportAt, HoldsReadable: true,
+	in := statelog.TrimInputs{FleetTime: fleetAt(reportAt), HoldsReadable: true,
 		BackupMaxAge: 24 * time.Hour, AgeFloor: 800}
 	blocked.Decision = statelog.Trim(in.Terms())
 	blocked.BlockedSince = reportAt.Add(-(replayWindow + statelog.TrimInterval + time.Hour))
@@ -673,7 +734,7 @@ func TestABlockedTrimsAlarmReadsWhatTheLogHoldsPastTheWindow(t *testing.T) {
 		d := healthyDomain("tracker", true)
 		// THE BACKUP TERM BLOCKS, as it does on every fresh deployment.
 		in := statelog.TrimInputs{
-			Now: reportAt, HoldsReadable: true, CountedReadable: true,
+			FleetTime: fleetAt(reportAt), HoldsReadable: true, CountedReadable: true,
 			Counted:      []statelog.NodePosition{{NodeID: "node-1", Seq: 900, At: reportAt}},
 			BackupMaxAge: 24 * time.Hour, HasFeed: true, FeedReadable: true,
 			FeedAckFloor: 890, AgeFloor: ageFloor, HoldStale: statelog.TrimHoldStale,
@@ -833,13 +894,13 @@ func TestTheAlarmsRaisedPerLogAreTheOnesTheTableFlags(t *testing.T) {
 	// comes first so the hold is trim_blocked's own: one on the backup term
 	// folds under backup_age, and trim_blocked would list nothing.
 	in := statelog.TrimInputs{
-		Now: reportAt, HoldsReadable: true,
+		FleetTime: fleetAt(reportAt), HoldsReadable: true,
 		BackupMaxAge: 24 * time.Hour, HasFeed: true, FeedReadable: true,
 		FeedAckFloor: 890, AgeFloor: 800, HoldStale: statelog.TrimHoldStale,
 	}
 	d.Decision = statelog.Trim(in.Terms())
 	d.BlockedSince = reportAt.Add(-(replayWindow + statelog.TrimInterval + time.Hour))
-	d.BackupAt = time.Time{}
+	d.BackupAt, d.BackupAge = time.Time{}, nil
 	// HOLDING A RECORD PAST THE GRACE, and unable to read its floor.
 	d.DeferredAge = statelog.DeferralGrace + time.Minute
 	d.FloorUnknownFor = statelog.FloorCacheStale + time.Second
@@ -906,7 +967,7 @@ func alarmedKind(alarms []statelog.Alarm, kind statelog.Kind) bool {
 func TestABlockedDomainWithNoInstantDatesItselfFromThisTick(t *testing.T) {
 	t.Parallel()
 	d := healthyDomain("tracker", true)
-	d.Decision = statelog.Trim(statelog.TrimInputs{Now: reportAt, HoldsReadable: true}.Terms())
+	d.Decision = statelog.Trim(statelog.TrimInputs{FleetTime: fleetAt(reportAt), HoldsReadable: true}.Terms())
 	rep := statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, Domains: []statelog.DomainInputs{d}})
 	if got := rep.Domains[0].BlockedSince; !got.Equal(reportAt) {
 		t.Errorf("blocked_since is %v, want this tick (%v)", got, reportAt)
@@ -1079,7 +1140,7 @@ func TestTheReportNamesTheLevelItCouldAnswerAt(t *testing.T) {
 func TestATermThatBindsNothingReportsUnboundedRatherThanTheSentinel(t *testing.T) {
 	t.Parallel()
 	in := statelog.TrimInputs{
-		Now:             reportAt,
+		FleetTime:       fleetAt(reportAt),
 		Counted:         []statelog.NodePosition{{NodeID: "node-1", Seq: 900, At: reportAt}},
 		CountedReadable: true,
 		// NO HOLDS AND ONE NODE: the first makes min_hold unbounded, the
@@ -1087,7 +1148,7 @@ func TestATermThatBindsNothingReportsUnboundedRatherThanTheSentinel(t *testing.T
 		// two terms that can be, and both are ordinary healthy states.
 		HoldsReadable:  true,
 		BackupFloor:    880,
-		BackupAt:       reportAt.Add(-time.Hour),
+		BackupAt:       provedAt(reportAt.Add(-time.Hour)),
 		HasBackupFloor: true,
 		BackupMaxAge:   24 * time.Hour,
 		FeedAckFloor:   890,
@@ -1145,14 +1206,14 @@ func TestATermThatBindsNothingReportsUnboundedRatherThanTheSentinel(t *testing.T
 func TestASequenceOfZeroSurvivesTheWire(t *testing.T) {
 	t.Parallel()
 	in := statelog.TrimInputs{
-		Now: reportAt,
+		FleetTime: fleetAt(reportAt),
 		// A NODE THAT HAS APPLIED NOTHING: `applied` is 0, readable, and
 		// binding — a fleet on its first minute.
 		Counted:         []statelog.NodePosition{{NodeID: "node-1", Seq: 0, At: reportAt}},
 		CountedReadable: true,
 		HoldsReadable:   true,
 		BackupFloor:     880,
-		BackupAt:        reportAt.Add(-time.Hour),
+		BackupAt:        provedAt(reportAt.Add(-time.Hour)),
 		HasBackupFloor:  true,
 		BackupMaxAge:    24 * time.Hour,
 		FeedAckFloor:    890,

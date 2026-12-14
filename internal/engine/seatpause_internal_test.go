@@ -22,6 +22,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/node"
@@ -822,7 +823,7 @@ func TestALiftWhoseSeatWasLetGoInItsWindowSaysNothingHoldsIt(t *testing.T) {
 		park := func() {
 			t.Helper()
 			if err := e.providerParks.take(live, e, providerParkSpec, ceoSeat, "ceo", providerBasis{},
-				time.Time{}, "every model is limited"); err != nil {
+				fleettime.Deadline{}, "every model is limited"); err != nil {
 				t.Errorf("take: %v", err)
 			}
 		}

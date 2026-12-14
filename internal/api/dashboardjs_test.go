@@ -1074,19 +1074,14 @@ const (
 	// is the four of them and room for the design system to re-cut them — and
 	// a FIFTH face, which every text-bearing screen would fetch, does not fit.
 	fontBudget = 90_000
-	// treeBudget is the whole of static/dashboard, raw, which every engine binary
-	// and image carries whether or not anybody opens the page. It began at 3 MiB
-	// over a 2.3 MB baseline and is set so a bundle that doubled the baseline is
-	// still refused; screens fetched only when opened (the rich editor, the brand
-	// and folder screens, the assistant's panel, Gitlet) and kit releases account
-	// for its growth, and the last measure was 7766.6 KiB, with a seat's browser
-	// watched beside a run's live output, Ask Crewlet's plans worked in the
-	// desktop app's browser to their goal, their acts claimed across tabs, moved
-	// from the chat and pressed one at a time, the browser page chip and tab
-	// calls, a message kept while an answer runs, a browser report settled by the
-	// turn's next read, the notices' banners, a pasted artifact link read back and
-	// a withheld feature's notice, on kit 0.208.0. A raise names its size and cause.
-	treeBudget = 5<<20 + 2647<<10
+	// treeBudget is the whole of static/dashboard, raw, which every binary and image
+	// carries, opened or not. It began at 3 MiB over a 2.3 MB baseline, so a doubled
+	// baseline is still refused; screens fetched only when opened (the rich editor,
+	// brand and folder screens, the assistant's panel, Gitlet) and kit releases account
+	// for its growth. The last measure was 7776.5 KiB, on kit 0.208.0, and
+	// docs/reference/dashboard-design.md lists what each raise carried. A raise names
+	// its size and cause there and in its commit.
+	treeBudget = 5<<20 + 2657<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers

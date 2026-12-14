@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"slices"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // AN APPLY RE-CHECKS FIRST (ADR-0164): a finding may sit while the company
@@ -91,6 +93,14 @@ func EffectHorizon(f Finding) time.Duration {
 		return time.Hour
 	}
 	return Window
+}
+
+// EffectDueOn is the effect check of a fix applied to f now: [EffectHorizon]
+// on fleet, held to the cap [FleetReading] judges it on, so whichever node
+// runs the check finds the fix ineffective never early and at most
+// 4·WindowClockErr late (ADR-0203).
+func EffectDueOn(fleet fleettime.Clock, f Finding) fleettime.Deadline {
+	return fleet.WithinAtMost(fleettime.WindowClockErr).DeadlineIn(EffectHorizon(f))
 }
 
 // WithoutIneffective is f with every option whose change did not clear it

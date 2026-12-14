@@ -31,7 +31,7 @@ func BuildIdentitySection(s Seat, reports roster) []string {
 	}
 	parts := []string{
 		"## Your Identity",
-		"You are **" + s.Role.Name + "** at **" + s.Org.Name + "**.",
+		"You are " + introduced(s.Role) + " at **" + s.Org.Name + "**.",
 	}
 	unit := s.unit()
 	if unit != nil {
@@ -57,20 +57,39 @@ func BuildIdentityLine(s Seat) string {
 	if !s.ok() {
 		return ""
 	}
-	return "You are **" + s.Role.Name + "** at **" + s.Org.Name +
+	return "You are " + introduced(s.Role) + " at **" + s.Org.Name +
 		"** (reports to: " + managerLabel(s.manager()) + ")."
 }
 
-// seatLabel renders a colleague reference, marking human seats.
+// introduced is a seat as a sentence or a roster row introduces it: its name
+// in bold, then what it does when the seat has a title ("**Ada**, Software
+// Engineer"). The name alone may say nothing about the job ("Captain
+// Biscuit"), and the job is what a model decides who does the work by.
+func introduced(r *org.Role) string {
+	if r.Title == "" {
+		return "**" + r.Name + "**"
+	}
+	return "**" + r.Name + "**, " + r.Title
+}
+
+// seatLabel renders a colleague reference, with its title and marking human
+// seats: "Sarah (Founder, human)".
 //
 // The marker is load-bearing: it is how an agent knows its manager or report
 // replies asynchronously over an external surface rather than running a turn
 // (see [BuildHumanColleaguesNote]).
 func seatLabel(r *org.Role) string {
-	if r.IsHuman() {
-		return r.Name + " (human)"
+	var notes []string
+	if r.Title != "" {
+		notes = append(notes, r.Title)
 	}
-	return r.Name
+	if r.IsHuman() {
+		notes = append(notes, "human")
+	}
+	if len(notes) == 0 {
+		return r.Name
+	}
+	return r.Name + " (" + strings.Join(notes, ", ") + ")"
 }
 
 // managerLabel and reportsLabel make both identity renderings answer alike
@@ -252,7 +271,7 @@ func rosterGapLine(n int) string {
 // this colleague answers asynchronously off-engine; stripped of it, the name
 // reads as an agent that can simply be asked.
 func rosterHead(report *org.Role) string {
-	head := "- **" + report.Name + "**"
+	head := "- " + introduced(report)
 	switch {
 	case report.IsHuman():
 		head += " (" + report.Handle() + ") — **human teammate**"

@@ -280,7 +280,7 @@ func (g growthPass) delegate(ctx context.Context, rec coord.GoogleIdentity) (*in
 	}
 	if !slices.Contains(heldBy(pol, prov).plain, tokenCreator) {
 		if _, werr := awaitObserved(ctx, g.client.clock(), readDelegated, func() (bool, error) {
-			eerr := g.client.EditAccountPolicy(ctx, rec.Email, func(p *Policy) bool {
+			_, eerr := g.client.EditAccountPolicy(ctx, rec.Email, func(p *Policy) bool {
 				return grant(p, prov, []string{tokenCreator})
 			})
 			switch googleauth.Status(eerr) {

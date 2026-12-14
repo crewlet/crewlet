@@ -60,7 +60,7 @@ func newBusySeat(t *testing.T, resume func(*busySeat) sandbox.Resumer) *busySeat
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	s := &busySeat{q: q, store: sandbox.NewCoordStore(coordmemory.NewFleet()), manager: manager,
+	s := &busySeat{q: q, store: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), manager: manager,
 		runner: runner, retries: &handCranked{}, ordinary: &turns{}}
 	ledger := ledgerstore.NewMemoryCompletions()
 	d := &engine.Dispatcher{
@@ -377,7 +377,9 @@ func answerAgainst(run sandbox.PendingRun, answer string) *events.Event {
 		AnsweredBy: "founder", AnsweredByKind: "human", OperatorID: "pat:founder-token",
 		LaunchID: run.LaunchID,
 	}, events.TraceContext{})
-	ev.Source = types.OperatorSource
+	// STAMPED AS THE QUEUE STAMPS IT, which a delivery off the control topic
+	// always is.
+	ev.Source, ev.Timestamp = types.OperatorSource, time.Now().UTC()
 	return ev
 }
 

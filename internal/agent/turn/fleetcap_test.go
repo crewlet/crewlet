@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // capEnds is the fleet's true instant a case's wall-clock cap ends at.
@@ -71,14 +70,14 @@ func TestTheLoopJudgesTheTurnsCapAtItsEdge(t *testing.T) {
 func TestATurnsCapIsNeverReachedEarlyOnANodeAhead(t *testing.T) {
 	t.Parallel()
 	deadline := fleettime.StoredDeadline(capEnds)
-	for _, within := range []time.Duration{iam.WindowClockErr, time.Second} {
+	for _, within := range []time.Duration{fleettime.WindowClockErr, time.Second} {
 		for _, err := range []time.Duration{-within, 0, within} {
 			clock := measuredAt(capEnds.Add(-time.Nanosecond), 40*time.Minute, err, within)
 			if res := runCapped(t, deadline, clock); res.Breach != nil {
 				t.Errorf("a node forty minutes ahead, its measure off by %v within %v, ended the turn before "+
 					"its cap: %+v", err, within, res.Breach)
 			}
-			late := measuredAt(capEnds.Add(2*iam.WindowClockErr), 40*time.Minute, err, within)
+			late := measuredAt(capEnds.Add(2*fleettime.WindowClockErr), 40*time.Minute, err, within)
 			if res := runCapped(t, deadline, late); res.Breach == nil {
 				t.Errorf("a node forty minutes ahead, its measure off by %v within %v, ran the turn past its "+
 					"cap by twice the window's cap", err, within)

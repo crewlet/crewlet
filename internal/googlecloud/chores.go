@@ -185,7 +185,7 @@ func holdReader(ctx context.Context, c *Client, company string) ([]integration.F
 	if ok {
 		return nil, nil
 	}
-	if err := c.EditAccountPolicy(ctx, email, func(p *Policy) bool {
+	if _, err := c.EditAccountPolicy(ctx, email, func(p *Policy) bool {
 		return grant(p, principal, []string{workloadIdentityUser})
 	}); err != nil {
 		return chore(ctx, c, "let Crewlet act as "+email, subjectReader, err)

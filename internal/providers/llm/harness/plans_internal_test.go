@@ -303,7 +303,7 @@ func TestARefusedSignInIsTheSignInsLastFailure(t *testing.T) {
 // every login command does.
 func recordInstall(t *testing.T, p *Provider, id string, at time.Time) {
 	t.Helper()
-	raw, err := json.Marshal(LoginInstall{ID: id, At: at})
+	raw, err := json.Marshal(LoginInstall{ID: id, At: stampAt(t, at)})
 	if err != nil {
 		t.Fatal(err)
 	}

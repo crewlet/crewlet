@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -272,12 +273,8 @@ type ResumeRequest struct {
 	Begin func(ctx context.Context, carry ResumeCarry) error
 
 	// Engine is what the ENGINE spent on the job outside every segment of the
-	// turn (its bridged calls, [LaunchRecord.Bridged], and the condensation,
-	// [LaunchRecord.Condensed]), charged here because no segment tallied it.
-	//
-	// A COLLECTION RETRIED after a failed resume condenses again and only the
-	// attempt the landing resume runs from reaches the item, so the item errs
-	// short of the turn, never past it.
+	// turn (its bridged calls, [LaunchRecord.Bridged]), charged here because no
+	// segment tallied it.
 	Engine EngineSpend
 
 	// Ended is how the harness said the run ended (answer, error, success)
@@ -320,12 +317,20 @@ type RunEnding struct {
 // The charge comes AFTER the spend, so it stops nothing, and is RECORDED
 // whatever the caps say: a dropped spend would under-state the company when its
 // cap bound. The boolean says the run took a counter PAST its cap; both counters
-// hold it either way. companyCharged says an earlier attempt charged the
-// COMPANY's counter and failed on the seat's, so this records the seat's share
-// alone; a [coord.SeatUncountedError] is that partial, reached now. Any other
-// error records nothing the caller can count on.
+// hold it either way. companyIn names the windows an earlier attempt charged the
+// COMPANY's counter in before failing on the seat's, so this records the seat's
+// share alone, in them; none for a first charge. A [coord.SeatUncountedError] is
+// that partial, reached now. Any other error records nothing the caller can
+// count on. The windows answered are the ones the charge counted in, an
+// error's included ([PendingRun.ChargedIn]).
 type Accountant interface {
-	Charge(ctx context.Context, agentID, handle string, tokens int, companyCharged bool) (refused bool, err error)
+	Charge(ctx context.Context, agentID, handle string, tokens int,
+		companyIn []BudgetWindow) (in []BudgetWindow, refused bool, err error)
+
+	// Day is the label of the day a charge of agentID's made now would count
+	// in, asking the counter nothing: the day a launch no charge carried
+	// names ([Coordinator.spendDay]).
+	Day(agentID string) string
 }
 
 // AudienceResolver resolves the audience a harness named for its question
@@ -634,11 +639,6 @@ type CoordinatorOptions struct {
 	// never call f before it returns.
 	After func(d time.Duration, f func()) (stop func() bool)
 
-	// Condense rewrites a collected run's report or failure detail past
-	// [MaxRunTextBytes] ([Condenser]). Nil condenses nothing: such a piece keeps
-	// its whole lines up to the bound and says how many it left out.
-	Condense Condenser
-
 	// Node is this node's id: written on every run it launches as the node whose
 	// host its box is on ([PendingRun.LaunchNode]) and compared with every run it
 	// reads, since a box is touched only on its host (boxhost.go). Empty
@@ -763,13 +763,32 @@ type CoordinatorOptions struct {
 	Heads     ConversationHeads
 	KeptMeter KeptMeter
 
+	// BoxArchives is the fleet's sealed boxes (boxrestore.go): with it, a kept
+	// box evicted here is sealed for its conversation's next turn on any node,
+	// and a next turn finding none here restores the one the log names. Nil
+	// seals none.
+	BoxArchives BoxArchives
+
+	// Restores is how many sealed boxes the node restores at once, read once,
+	// at its first restore: its memory lines' (internal/nodebudget's
+	// Lines.Restores), at most [RestoresAtMost]. Nil, or under one, restores
+	// one at a time.
+	Restores func() int
+
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 
 	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]), a
-	// held call's lapse ([HeldCall.LapsesAt]) and a seat's save allowance are
-	// judged on, read at each judgement: the engine's FleetTime. Required.
+	// held call's lapse ([HeldCall.LapsesAt]), a seat's save allowance and a
+	// refused resume's hold ([Refusal.Until]) are judged on, read at each
+	// judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
+
+	// Mint is the instant of an event the coordinator publishes more than
+	// once, or hands a resume as its trigger, sealed as it is built: a
+	// launch's announcement and a kept completion's ([announcementOf]). The
+	// engine's event mint; nil is the wall clock.
+	Mint func() fleettime.Started
 }
 
 // Coordinator is the engine's hands on its executors' detached runs.
@@ -801,9 +820,8 @@ type Coordinator struct {
 	// audience is [CoordinatorOptions.Audience].
 	audience AudienceResolver
 	// answers is [CoordinatorOptions.Answers], leads [CoordinatorOptions.Leads].
-	answers  *AnswerSeal
-	leads    *LeadSeal
-	condense Condenser
+	answers *AnswerSeal
+	leads   *LeadSeal
 	// pushes is [CoordinatorOptions.Pushes].
 	pushes RunPushes
 	ended  func(runID string)
@@ -877,8 +895,9 @@ type Coordinator struct {
 	endWait time.Duration
 	endPoll time.Duration
 	now     func() time.Time
-	// fleet is [CoordinatorOptions.Fleet].
+	// fleet is [CoordinatorOptions.Fleet], mint [CoordinatorOptions.Mint].
 	fleet func() fleettime.Clock
+	mint  func() fleettime.Started
 
 	// collections is [CoordinatorOptions.Collections] as a semaphore, nil for
 	// none, and collectionsWaiting how many reads wait for one
@@ -1164,7 +1183,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		operatorsCondition: opts.OperatorsCondition,
 		answers:            opts.Answers,
 		leads:              opts.Leads,
-		condense:           opts.Condense,
 		ended:              opts.Ended,
 		recovered:          opts.Recovered,
 		connectSettled:     opts.ConnectSettled,
@@ -1218,6 +1236,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		captureTick:  captureWaitTick,
 		now:          opts.Now,
 		fleet:        opts.Fleet,
+		mint:         opts.Mint,
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
@@ -1282,8 +1301,20 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
 	c.kept.parked = map[string]int64{}
+	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
+	c.kept.seals = make(chan struct{}, SealsAtOnce)
+	c.kept.restores = sync.OnceValue(func() chan struct{} {
+		n := 1
+		if opts.Restores != nil {
+			n = max(1, opts.Restores())
+		}
+		return make(chan struct{}, n)
+	})
 	if c.kept.store != nil {
 		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
+		if c.kept.archives != nil {
+			c.inflight.Go(func() { c.runSealer(c.life) })
+		}
 	}
 	return c, nil
 }
@@ -1727,7 +1758,7 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 		}
 		log.DebugContext(ctx, "sandbox_completion_held_here",
 			"turn_id", ev.TurnID, "agent", ev.AgentHandle, "condition", string(refusal.Condition),
-			"until", refusal.Until.UTC().Format(time.RFC3339))
+			"until", refusal.Until.Shown().UTC().Format(time.RFC3339))
 		return fmt.Errorf("%w: %w", ErrResumeUnavailable, &TurnRefused{Refusal: refusal})
 	}
 	// NO CONVERSATION FOR A COMPLETION: its run holds the conversation's one
@@ -1778,7 +1809,7 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 		if held {
 			log.InfoContext(ctx, "sandbox_completion_held_here",
 				"turn_id", ev.TurnID, "agent", ev.AgentHandle, "condition", string(refusal.Condition),
-				"reason", refusal.Reason, "until", refusal.Until.UTC().Format(time.RFC3339),
+				"reason", refusal.Reason, "until", refusal.Until.Shown().UTC().Format(time.RFC3339),
 				"detail", "the resume met a condition its gate could not see; this node refuses "+
 					"the job's announcements until the condition's instant or its signal, and a "+
 					"restart or the seat's next holder asks its own models")
@@ -1874,7 +1905,7 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		Pushed: result.Pushed, PushedElided: result.PushedElided, PushedUnread: result.PushedUnread,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		Engine: run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed}),
+		Engine: run.Launch.Bridged,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
 			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
@@ -1998,7 +2029,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
-	run.Charged, run.CompanyCharged = c.charge(ctx, run, result)
+	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
 }
@@ -2175,12 +2206,9 @@ type runOutcome struct {
 }
 
 // parkedEngineSpend is what the engine spent on a parked job outside every
-// segment, for the resume its answer drives (bridged calls and condensing the
-// parking collection), off the job's own record since nothing was collected.
-func parkedEngineSpend(run PendingRun) EngineSpend {
-	facts := run.Launch
-	return facts.Bridged.Plus(EngineSpend{Aux: facts.Condensed})
-}
+// segment, for the resume its answer drives (its bridged calls), off the job's
+// own record since nothing was collected.
+func parkedEngineSpend(run PendingRun) EngineSpend { return run.Launch.Bridged }
 
 // collect reconnects, reads the result, and pauses the box rather than tearing
 // it down: a relaunch continues in it, a parked run waits in it, a retried
@@ -2222,7 +2250,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	}
 	// HELD TO THE RECORD'S BOUND here, where every collected result enters,
 	// so the launch's record, the park and the run's report carry one text.
-	return run, c.fitText(ctx, run, result), ended, nil
+	return run, fitText(result), ended, nil
 }
 
 // noteReader is a [Runner] whose harness takes a person's notes to its run's turn
@@ -2620,7 +2648,7 @@ func (c *Coordinator) readPushes(ctx context.Context, run PendingRun, result Res
 	case err != nil && errors.Is(ctx.Err(), context.Canceled):
 		return Result{}, fmt.Errorf("sandbox: reading what run %s pushed: %w", run.TurnID, err)
 	case err != nil:
-		// Redacted and bounded where every collected result is ([Coordinator.fitResult]).
+		// Redacted and bounded where every collected result is ([fitResult]).
 		result.PushedUnread = err.Error()
 		result.Opened = asked(run, unopenedUnread(err.Error()))
 		log.WarnContext(ctx, "sandbox_pushes_unread", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -2683,35 +2711,68 @@ func withUnopened(run PendingRun, result Result, finished bool) Result {
 // failed on the seat is recorded as that ([PendingRun.CompanyCharged]), the retry
 // finishing the seat's alone. One OVER A CAP is recorded like any other
 // ([Accountant]): "unrecorded" would charge an over-cap run once per retry.
-func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) (charged, companyCharged bool) {
+func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) (charged, companyCharged bool,
+	in []BudgetWindow) {
 	tokens := result.InputTokens + result.OutputTokens
 	if run.Charged {
 		log.InfoContext(ctx, "sandbox_charge_already_recorded",
 			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
-		return true, run.CompanyCharged
+		return true, run.CompanyCharged, run.ChargedIn
 	}
 	if c.account == nil || tokens == 0 {
-		return false, run.CompanyCharged
+		return false, run.CompanyCharged, run.ChargedIn
 	}
-	over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, run.CompanyCharged)
+	var companyIn []BudgetWindow
+	if run.CompanyCharged {
+		companyIn = run.ChargedIn
+	}
+	in, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, companyIn)
 	var partial *coord.SeatUncountedError
 	switch {
 	case errors.As(err, &partial):
 		log.WarnContext(ctx, "sandbox_accounting_partial", "turn_id", run.TurnID,
 			"agent_id", run.AgentID, "tokens", tokens, "error", err.Error(),
 			"detail", "the company's counter holds this run and the seat's does not; a "+
-				"retry of the completion records the seat's share alone")
-		return false, true
+				"retry of the completion records the seat's share alone, in the same windows")
+		return false, true, in
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_accounting_failed", "turn_id", run.TurnID, "error", err.Error())
-		return false, run.CompanyCharged
+		return false, run.CompanyCharged, run.ChargedIn
 	}
 	if over {
 		log.WarnContext(ctx, "sandbox_spend_over_budget",
 			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
 	}
 	// RECORDED EITHER WAY, because the counters moved either way.
-	return true, true
+	return true, true, in
+}
+
+// spendDay is the day a launch's record counts its spend in: the day its
+// charge counted in, off the row, so a publish retried a day later or on
+// another node names the counters' day ([PendingRun.ChargedIn]); for a launch
+// no charge carried, the day the accountant would charge now.
+func (c *Coordinator) spendDay(run PendingRun) string {
+	for _, w := range run.ChargedIn {
+		if w.Period == period.Day {
+			return w.Label
+		}
+	}
+	if c.account == nil {
+		return ""
+	}
+	return c.account.Day(run.AgentID)
+}
+
+// launchDays is a launch's spend as the one day it counts in, none where
+// nothing names a day.
+func launchDays(day string, result Result) []types.SpendDay {
+	if day == "" {
+		return nil
+	}
+	return []types.SpendDay{{Day: day,
+		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
+		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
+		TotalTokens: result.InputTokens + result.OutputTokens, Calls: result.Turns}}
 }
 
 // publishCollected publishes the collected launch's own record
@@ -2732,6 +2793,7 @@ func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, resu
 		return run.Launch
 	}
 	rec := collectedRecord(run, facts, result, c.pinnedWindow(run.Harness, facts.Model), c.now())
+	rec.SpendDays = launchDays(c.spendDay(run), result)
 	ev := events.New(rec, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
 	ev.Source = run.Role
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
@@ -2927,8 +2989,6 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	err := c.pending.MarkAwaiting(ctx, run.TurnID, Clarification{
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		// What condensing this collection cost, paid by the same resume.
-		Condensed: result.Condensed,
 		// WHO IT IS PUT TO, resolved now and written with the question: the label
 		// is the harness's words, and "what is waiting on me" was unanswerable
 		// from the row ([PendingRun.AudienceHandles]).
@@ -4147,22 +4207,16 @@ func (c *Coordinator) unclaim(ctx context.Context, run PendingRun, detail string
 // the package doc, "Holding a refused resume".
 func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal Refusal) (Refusal, error) {
 	if refusal.Until.IsZero() {
-		refusal.Until = c.now().Add(answerWaitBackstop)
+		refusal.Until = windowClock(c.fleet()).DeadlineIn(answerWaitBackstop)
 	}
-	// THE DEADLINE SHOWN AGAINST A RAW HOLD (pending.go's HeldUntil): the hold
-	// lifts on its judge's own clock, so up to that clock's lead on the fleet's
-	// (objstore.AssumedClockSkew at most) plus 2·iam.WindowClockErr before
-	// PastDeadline holds, or up to its lag after. Sound because the hold only
-	// times when the completion is asked again: the run is ended only by
-	// PastDeadline, on fleet time, so an early lift costs a refused resume and a
-	// late one holds the run past its cap by up to that lag.
-
-	if deadline := run.Deadline.Shown(); !run.Deadline.IsZero() && deadline.Before(refusal.Until) {
-		refusal.Until = deadline
+	// NO LATER THAN THE TURN'S CAP, both on the fleet's time: the hold lifts
+	// once PastDeadline would end the run, never after.
+	if !run.Deadline.IsZero() {
+		refusal.Until = refusal.Until.Sooner(run.Deadline)
 	}
 	log.InfoContext(ctx, "sandbox_resume_held",
 		"turn_id", run.TurnID, "agent", run.AgentHandle, "condition", string(refusal.Condition),
-		"reason", refusal.Reason, "until", refusal.Until.UTC().Format(time.RFC3339),
+		"reason", refusal.Reason, "until", refusal.Until.Shown().UTC().Format(time.RFC3339),
 		"detail", "the job stays collected in its paused box and its seat held behind it; "+
 			"its completion is announced again when the refusal lifts")
 	return refusal, c.unclaimAt(ctx, run, resumeUnrevertedDetail, failure{}, &refusal, refusal.Window)
@@ -4413,8 +4467,8 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 		ev = events.New(types.ExecutorFailed{
 			Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
-			Harness: run.Harness,
-			Reason:  ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
+			Harness: run.Harness, LaunchID: run.LaunchID,
+			Reason: ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
 		}, trace)
 	}
 	ev.ID, ev.Timestamp = endingEventID(run), ending.At.UTC()
@@ -5394,7 +5448,7 @@ func (c *Coordinator) rearmOwed(ctx context.Context, runs []PendingRun) {
 			if c.carriedLocked(run.TurnID) {
 				continue
 			}
-			ev, trigger := announcementOf(run)
+			ev, trigger := announcementOf(run, instant(c.mint))
 			kept := refusedCompletion{cond: run.Launch.RefusalOwed, ev: ev, trigger: trigger}
 			c.keepLocked(kept)
 			c.refireLocked(kept)
@@ -5431,7 +5485,7 @@ func (c *Coordinator) keepHeldRows(ctx context.Context, runs []PendingRun, seen 
 	for _, run := range kept {
 		log.InfoContext(ctx, "sandbox_completion_hold_kept",
 			"turn_id", run.TurnID, "launch_id", run.LaunchID, "agent", run.AgentHandle,
-			"condition", string(run.HeldFor), "until", run.HeldUntil.UTC().Format(time.RFC3339),
+			"condition", string(run.HeldFor), "until", run.HeldUntil.Shown().UTC().Format(time.RFC3339),
 			"detail", "a holder of the seat handed the job's resume back held on its row; this holder keeps "+
 				"its completion for the hold's instant, and lifts the hold and re-fires it on its condition's signal")
 	}

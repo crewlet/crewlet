@@ -127,7 +127,7 @@ type BudgetRefused struct {
 	Window   string
 	Used     int
 	Limit    int
-	ResetsAt time.Time
+	ResetsAt time.Time //fleettime:local shown, and a client's Retry-After
 }
 
 func (e *BudgetRefused) Error() string {

@@ -758,7 +758,7 @@ func (renderOnly) Serve(context.Context, llm.ServeOptions) (llm.Served, error) {
 	return llm.Served{}, errors.New("a host for rendering serves no harness")
 }
 func (renderOnly) Observe(llm.Turn)         {}
-func (renderOnly) Spent(llm.Usage)          {}
+func (renderOnly) Spent(llm.Usage) string   { return "" }
 func (renderOnly) Done() <-chan struct{}    { return nil }
 func (renderOnly) Halted() bool             { return false }
 func (h renderOnly) Pending() []llm.Message { return h.pending }

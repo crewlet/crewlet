@@ -11,8 +11,8 @@ import (
 // THE DASHBOARD SENDS NO SEARCH THE ENGINE WOULD REFUSE.
 //
 // The palette, the work search, the knowledge screen and the chat screen's
-// search and room finder ask `work_search`, `knowledge`, `answer_knowledge`
-// and `chat_search` with what a person typed, and the engine refuses a phrase
+// search and room finder ask `work_search`, `knowledge` and `chat_search`
+// with what a person typed, and the engine refuses a phrase
 // past [knowledge.MaxQueryBytes] as `bad_params`. So each withholds a longer
 // phrase and says why, which only works while the two numbers agree: a
 // dashboard bound above the engine's sends phrases that are refused — a list

@@ -465,6 +465,9 @@ func (m *refusingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{Scope: "org", Used: m.spent, Limit: m.refuseOver}, m.refused
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (*refusingMeter) Day() string { return "" }
+
 // THE ROUND BUDGET IS THE MODEL'S REQUESTS: on the last round it allows, the
 // calls run and the run ends before the harness can ask again — exhausted, for the
 // caller's judge to extend or rescue.

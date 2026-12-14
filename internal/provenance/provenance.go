@@ -211,6 +211,11 @@ const (
 	// in (ADR-0186). Written by whoever runs that site, so it is read at
 	// [TrustExternal] naming no writer.
 	SourceBrowserPage Source = "browser_page"
+
+	// SourceBrowserHandBack is the note a person handed a seat's browser back
+	// to its agent with (internal/browser/control), on a surface the engine
+	// hosts: read by the hosted rule, naming the person by their seat.
+	SourceBrowserHandBack Source = "browser_hand_back"
 )
 
 // Sources are every surface.
@@ -223,7 +228,7 @@ var Sources = []Source{
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
 	SourceTurnEnding, SourceServerOutput, SourceDelegatedRequest, SourceAtlas, SourceWebPage,
-	SourceBrowserPage, SourceAssistantInstructions,
+	SourceBrowserPage, SourceBrowserHandBack, SourceAssistantInstructions,
 }
 
 // Valid reports whether s is one of [Sources].
@@ -251,10 +256,10 @@ type Author struct {
 	Seat string        `json:"seat,omitempty"`
 }
 
-// outside reports whether the author is not a company principal: a person who
+// Outside reports whether the author is not a company principal: a person who
 // holds no seat (a chat participant the company does not know), or a writer
 // of no kind and no seat, which nothing can vouch for.
-func (a Author) outside() bool {
+func (a Author) Outside() bool {
 	if a.Seat != "" {
 		return false
 	}
@@ -578,7 +583,7 @@ func authorLabel(b Boundary, authors []Author) string {
 	parts := make([]string, 0, len(authors))
 	for _, a := range authors {
 		var part string
-		if a.outside() {
+		if a.Outside() {
 			// SEATLESS BY DEFINITION, so the kind alone: who they are is
 			// beside the text where the surface names them (a chat line's
 			// speaker), and this says only that nothing vouches for them.
@@ -647,7 +652,7 @@ func TrustFor(self string, authors []Author) Trust {
 	}
 	own := self != ""
 	for _, a := range authors {
-		if a.outside() {
+		if a.Outside() {
 			return TrustExternal
 		}
 		if a.Seat != self {
@@ -713,7 +718,7 @@ func hostedWriters(named []Author) ([]Author, bool) {
 	var known []Author
 	unnamed := false
 	for _, a := range named {
-		if a.outside() {
+		if a.Outside() {
 			unnamed = true
 			continue
 		}

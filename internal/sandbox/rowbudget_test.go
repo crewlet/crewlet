@@ -332,7 +332,7 @@ func TestEveryWriteOfARunsRowIsGivenTheRowsCrossingBesideItsReason(t *testing.T)
 // cross nothing.
 func TestARowsWriteInTheStoresOwnProcessIsGivenItsReasonAlone(t *testing.T) {
 	t.Parallel()
-	store := NewCoordStore(memory.NewFleet())
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 	if got := store.RowCrossing(); got != 0 {
 		t.Errorf("the store in the node's own process says a row takes %v to cross, want none", got)
 	}

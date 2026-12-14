@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -65,7 +64,7 @@ func (e *Engine) buildReflectionWorkers(c *Company) []learning.Worker {
 	if models != nil && cfg.Reflect.Enabled.Or(true) && cfg.Reflect.PersistDecider.Or(true) {
 		decider, err := learning.NewPersistDecider(models,
 			learning.NewDiary(db, learning.WithEmbed(e.embedText)),
-			learning.PersistOptions{})
+			learning.PersistOptions{Clock: e.FleetTime()})
 		if err != nil {
 			log.Warn("persist_decider_unavailable", "error", err,
 				"detail", "turns will not be classified and nothing will be "+
@@ -402,7 +401,7 @@ func (e *Engine) learningPasses(ctx context.Context, c *Company) learning.Backgr
 	if summarize := e.auxSummarizer(c); summarize != nil {
 		opts := lifecycleOptions(&cfg.EpisodeLifecycle, &cfg.SkillSynthesis)
 		opts.Budget = e.auxGate(c, string(types.AuxEpisodeCompaction))
-		passes.Lifecycle = learning.NewLifecycle(db, learning.NewSummarizer(summarize, e.episodeFit(c)), opts)
+		passes.Lifecycle = learning.NewLifecycle(db, learning.NewSummarizer(summarize), opts)
 	} else {
 		log.WarnContext(ctx, "episode_compaction_unavailable",
 			"reason", "no auxiliary model is configured for any seat",
@@ -604,38 +603,6 @@ func (e *Engine) auxSummarizer(c *Company) learning.CompleteFunc {
 			return "", nil
 		}
 		return completion.Content, nil
-	}
-}
-
-// episodeFit is the compaction pass's [learning.FitFunc]: the epoch's
-// compactor, on the seat the cluster belongs to — named by the handle its
-// episodes are keyed on, which is what [org.Organization.Role] resolves — with
-// the rewrite instructions for the field it is asked about.
-//
-// Nil where the company has no models, which the summarizer reads as "carry
-// every field whole" — the call is then larger, never wrong.
-func (e *Engine) episodeFit(c *Company) learning.FitFunc {
-	fitter := e.compactorFor(c)
-	if fitter == nil {
-		return nil
-	}
-	return func(ctx context.Context, handle string, field learning.EpisodeField, text string, budget int) (string, error) {
-		seat := c.Org.Role(handle)
-		if seat == nil {
-			return "", fmt.Errorf("engine: condensing an episode for %q: this "+
-				"revision has no seat with that handle", handle)
-		}
-		kind := compact.KindTask
-		if field == learning.FieldOutcome {
-			kind = compact.KindOutcome
-		}
-		// The background stage, as the summary it feeds is.
-		res, err := fitter.For(seat, auxspend.Use{Stage: types.AuxStageBackground}).
-			Fit(ctx, kind, text, budget)
-		if err != nil {
-			return "", err
-		}
-		return res.Text, nil
 	}
 }
 

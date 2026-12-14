@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/httprelay"
@@ -34,16 +35,16 @@ import (
 // note to a running turn, a box read, the tool bridge's relay, the Dashboard
 // Assistant's replays and stops, a code search, an MCP server's test, a parked
 // run's answer, a run's kept leads, a note on a run record, its seat anchor, a
-// wake on it, another run's message, a watch of a seat's browser) and the
-// sealed ones that are no instruction (presence, the live relay, the
-// assistant's frames, a seat's browser screen). The domain is in the derived
-// key and the MAC, so two channels sharing one verify each other's frames: an
-// estate reply sent as a broker request, a state-log record replayed as a
-// note. Nothing else compares the names;
+// wake on it, another run's message, a watch of a seat's browser and a
+// person's hand-back of it) and the sealed ones that are no instruction
+// (presence, the live relay, the assistant's frames, a seat's browser screen).
+// The domain is in the derived key and the MAC, so two channels sharing one
+// verify each other's frames (an estate reply as a broker request, a state-log
+// record as a note), and nothing else compares the names:
 // TestEverySignedChannelTheTreeBuildsIsClaimed holds the tree to this list.
 func TestEveryInstructionChannelSignsInDomainsOfItsOwn(t *testing.T) {
 	t.Parallel()
-	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+33 {
+	if owner := claimedDomains(t); len(owner) != len(registeredDomains())+35 {
 		t.Fatalf("%d domains claimed: %v", len(owner), owner)
 	}
 }
@@ -116,6 +117,10 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inputs, err := control.NewWires(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
 	owner := map[string]string{}
 	claim := func(domain, by string) {
 		if prior, taken := owner[domain]; taken {
@@ -127,16 +132,17 @@ func claimedDomains(t *testing.T) map[string]string {
 		claim(d.Name(), "the "+d.Name()+" state log")
 	}
 	for name, domains := range map[string][2]string{
-		"the estate service":           pair(envelopes.Domains()),
-		"the fleet broker":             pair(broker.Domains()),
-		"a note to a running turn":     pair(desk.wire.Domains()),
-		"a box read asked of its host": pair(boxReads.wire.Domains()),
-		"the assistant's replay":       pair(assistant.replays.Domains()),
-		"the assistant's stop":         pair(assistant.stops.Domains()),
-		"the live relay":               pair(liveWire.Domains()),
-		"a code search":                pair(searchWire.Domains()),
-		"an MCP server's test":         pair(checks.wire.Domains()),
-		"a watch of a seat's browser":  pair(screens.ViewDomains()),
+		"the estate service":                   pair(envelopes.Domains()),
+		"the fleet broker":                     pair(broker.Domains()),
+		"a note to a running turn":             pair(desk.wire.Domains()),
+		"a box read asked of its host":         pair(boxReads.wire.Domains()),
+		"the assistant's replay":               pair(assistant.replays.Domains()),
+		"the assistant's stop":                 pair(assistant.stops.Domains()),
+		"the live relay":                       pair(liveWire.Domains()),
+		"a code search":                        pair(searchWire.Domains()),
+		"an MCP server's test":                 pair(checks.wire.Domains()),
+		"a watch of a seat's browser":          pair(screens.ViewDomains()),
+		"a person's input to a seat's browser": pair(inputs.InputDomains()),
 	} {
 		claim(domains[0], name+"'s requests")
 		claim(domains[1], name+"'s replies")

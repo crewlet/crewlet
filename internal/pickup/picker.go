@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -87,6 +88,10 @@ func (o Outcome) Settled() bool {
 	return false
 }
 
+// errNoFleet is a pass made where [Picker.Fleet] is unset.
+var errNoFleet = errors.New("pickup: a pass reads ready work at the fleet's time; set " +
+	"Picker.Fleet to the engine's FleetTime()")
+
 // Picker decides seats' pickups, pass by pass: the one sequence every node
 // that holds seats runs.
 type Picker struct {
@@ -97,6 +102,11 @@ type Picker struct {
 	Publisher Publisher
 	Trace     func(ctx context.Context) events.TraceContext
 	Now       func() time.Time
+
+	// Fleet is the fleet's time a seat's ready work is read at, once a pass
+	// ([worklet.TrackerNow]). Required: the engine's FleetTime(); a pass
+	// without it decides every seat unknown, naming this field.
+	Fleet fleettime.Clock
 
 	// Cooldown is the least time between two pickups of one seat.
 	Cooldown time.Duration
@@ -137,9 +147,17 @@ func (p *Picker) Pass(ctx context.Context, seats []Seat) []Outcome {
 	if p.People != nil {
 		people = p.People()
 	}
+	if p.Fleet.IsZero() {
+		for _, seat := range seats {
+			out = append(out, Outcome{Seat: seat, Skip: SkipUnknown, Err: errNoFleet})
+		}
+		return out
+	}
+	// THE READY WORK'S INSTANT ONCE A PASS, for every seat it reads.
+	judged := worklet.TrackerNow(p.Fleet)
 	for _, seat := range seats {
 		held[seat.ID] = true
-		out = append(out, p.decide(ctx, seat, people))
+		out = append(out, p.decide(ctx, seat, people, judged))
 	}
 	p.forget(held)
 	return out
@@ -203,7 +221,7 @@ func (p *Picker) settle(seat uuid.UUID, idleNow bool) bool {
 	return before
 }
 
-func (p *Picker) decide(ctx context.Context, seat Seat, people []worklet.PersonSeat) Outcome {
+func (p *Picker) decide(ctx context.Context, seat Seat, people []worklet.PersonSeat, judged time.Time) Outcome {
 	out := Outcome{Seat: seat}
 	cond := p.Holder.Conditions(ctx, seat)
 	cond.IdleBefore = p.settle(seat.ID, IdleNow(cond))
@@ -218,7 +236,7 @@ func (p *Picker) decide(ctx context.Context, seat Seat, people []worklet.PersonS
 	// ADR-0162), and only while its lane is empty.
 	// A SEAT FOUND IDLE BUT FOR ITS SETTLE has an empty inbox, lane included.
 	laneRead := IdleNow(cond)
-	pick, err := p.choose(ctx, seat, people, now, !idle, func(c candidate) (bool, Skip, error) {
+	pick, err := p.choose(ctx, seat, people, now, judged, !idle, func(c candidate) (bool, Skip, error) {
 		if !laneRead {
 			laneRead = true
 			waiting, err := p.Holder.LaneWaiting(ctx, seat)
@@ -305,11 +323,12 @@ func onLane(item worklet.ReadyItem) bool {
 	return item.Priority == worklet.PriorityUrgent || item.Why == types.PickupDue
 }
 
-// choose walks the seat's ready work page by page and asks the ledger key by
-// key, offering each item the seat has not had until offer takes one. An item
-// offer answers neither taken nor stopped is cooling, and the walk goes on.
+// choose walks the seat's ready work, read at judged, page by page and asks
+// the ledger key by key, offering each item the seat has not had until offer
+// takes one. An item offer answers neither taken nor stopped is cooling, and
+// the walk goes on.
 // With laneOnly the walk stops, unread, at the first item not [onLane].
-func (p *Picker) choose(ctx context.Context, seat Seat, people []worklet.PersonSeat, now time.Time,
+func (p *Picker) choose(ctx context.Context, seat Seat, people []worklet.PersonSeat, now, judged time.Time,
 	laneOnly bool, offer func(candidate) (bool, Skip, error)) (picked, error) {
 
 	var out picked
@@ -327,7 +346,7 @@ func (p *Picker) choose(ctx context.Context, seat Seat, people []worklet.PersonS
 		// pass to land, and a stale answer costs a pickup the ledger refuses.
 		ready, err := p.Ready.ReadyWork(ctx, worklet.ReadyWorkQuery{
 			Handle: seat.Handle, Level: statelog.ReadStale, Page: page, People: people,
-		}, now)
+		}, judged)
 		if err != nil {
 			return out, fmt.Errorf("read %s's ready work: %w", seat.Handle, err)
 		}

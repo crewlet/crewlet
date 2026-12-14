@@ -142,7 +142,7 @@ func (s Sources) workRouting(ctx context.Context, p Params) (any, error) {
 		MaxLag:    fresh.MaxLag,
 		MaxLagSeq: fresh.MaxLagSeq,
 		Floors:    fresh.Floors,
-	}, s.clock())
+	}, s.trackerNow())
 	if err != nil {
 		return nil, err
 	}

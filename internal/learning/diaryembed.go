@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A diary note's vector is computed as it is written ([Diary.Write]) and
@@ -67,7 +67,7 @@ func (d *Diary) embedNote(ctx context.Context, e DiaryEntry) Vector {
 //
 // A note with no text is never returned: a row that could never be filled
 // would be read on every pass for ever.
-func (d *Diary) Unfilled(ctx context.Context, agentID, model string, now time.Time,
+func (d *Diary) Unfilled(ctx context.Context, agentID, model string, fleet fleettime.Clock,
 	after FillCursor, limit int,
 ) ([]Unfilled, error) {
 	if agentID == "" || model == "" {
@@ -76,7 +76,7 @@ func (d *Diary) Unfilled(ctx context.Context, agentID, model string, now time.Ti
 	if limit <= 0 {
 		limit = defaultDiaryListing
 	}
-	args := []any{agentID, store.EncodeTime(now), model, d.vectorBytes(), d.vectorBytes()}
+	args := []any{agentID, liveAt(fleet), model, d.vectorBytes(), d.vectorBytes()}
 	args = append(args, cursorArgs(after)...)
 	args = append(args, limit)
 	rows, err := d.db.SQL().QueryContext(ctx,
@@ -98,7 +98,7 @@ func (d *Diary) Unfilled(ctx context.Context, agentID, model string, now time.Ti
 	out := make([]Unfilled, len(notes))
 	for i, note := range notes {
 		out[i] = Unfilled{ID: note.ID, Text: note.Content,
-			Cursor: FillCursor{At: note.CreatedAt, ID: note.ID}}
+			Cursor: FillCursor{At: note.CreatedAt.Shown(), ID: note.ID}}
 	}
 	return out, nil
 }

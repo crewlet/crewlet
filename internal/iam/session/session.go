@@ -73,7 +73,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -352,7 +351,7 @@ type Options struct {
 	// bearer carries was written on another node, so it is stamped at the
 	// latest the fleet's time can be and judged at the earliest: an idle
 	// deadline is never read as passed early, and honoured late by the two
-	// nodes' measured errors alone, each held to [iam.WindowClockErr]
+	// nodes' measured errors alone, each held to [fleettime.WindowClockErr]
 	// (ADR-0203). WALL CLOCK, NOT MONOTONIC: a monotonic reading's epoch is
 	// per-boot.
 	Clock fleettime.Clock
@@ -388,7 +387,7 @@ func New(opts Options) (*Signer, error) {
 	}
 	// Every deadline a bearer carries is a session's end: its clock is held to
 	// the identity windows' measure (ADR-0203).
-	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock.WithinAtMost(iam.WindowClockErr),
+	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock.WithinAtMost(fleettime.WindowClockErr),
 		limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {

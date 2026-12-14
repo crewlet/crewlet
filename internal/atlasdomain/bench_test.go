@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
@@ -180,7 +181,7 @@ func BenchmarkAtlasFold(b *testing.B) {
 	now := t0.Add(time.Hour)
 	b.ResetTimer()
 	for b.Loop() {
-		v := atlas.Fold(claims, now)
+		v := atlas.Fold(claims, coord.LogAt(now))
 		b.ReportMetric(float64(len(v.Entries)), "entries")
 	}
 }

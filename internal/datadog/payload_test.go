@@ -73,7 +73,7 @@ func TestTheDecoderReadsNoKeyTheTemplateOmits(t *testing.T) {
 	read := map[string]bool{
 		"id": true, "monitor_id": true, "title": true, "body": true,
 		"alert_transition": true, "priority": true, "tags": true,
-		"link": true, "scope": true, "event_type": true,
+		"link": true, "scope": true, "event_type": true, "date": true,
 	}
 	for key := range body {
 		if !read[key] {

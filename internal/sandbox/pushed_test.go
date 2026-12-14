@@ -437,7 +437,7 @@ func TestPushedRefsShareTheRefsBound(t *testing.T) {
 	left := 100*len(ref(0).line()) + len(long.line())/2
 	delivered := []string{"https://h/" + strings.Repeat("d", MaxDeliveredRefBytes-left-len("https://h/"))}
 
-	got := (&Coordinator{}).fitResult(t.Context(), PendingRun{}, Result{
+	got := fitResult(Result{
 		Success: true, DeliveredRefs: delivered, Pushed: pushed, PushedElided: 7,
 	})
 	size := len(delivered[0])
@@ -462,7 +462,7 @@ func TestPushedRefsShareTheRefsBound(t *testing.T) {
 	// WITH NO OWN LINES, THE PUSH RECORD HAS THE WHOLE BOUND, and what it
 	// lists is redacted.
 	secret := "ghp_" + strings.Repeat("A", 36)
-	alone := (&Coordinator{}).fitResult(t.Context(), PendingRun{}, Result{Pushed: []PushedRef{
+	alone := fitResult(Result{Pushed: []PushedRef{
 		{Repo: "web", Ref: "refs/heads/" + secret, Old: gitref.ZeroOID, New: oidC, Pushes: 1},
 	}})
 	if len(alone.Pushed) != 1 || strings.Contains(alone.Pushed[0].Ref, secret) || alone.PushedElided != 0 {

@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -43,7 +43,7 @@ func newNode(t *testing.T, owner string) *node {
 		Skills:     learning.NewSkills(db),
 		Profiles:   learning.NewCounterparties(db),
 		Onboarding: learning.NewOnboarding(db),
-		Now:        func() time.Time { return pinned.Add(time.Hour) },
+		Fleet:      fleettime.New(func() time.Time { return pinned.Add(time.Hour) }, nil),
 	}}
 }
 
@@ -78,7 +78,7 @@ func (n *node) remember(t *testing.T, handle, whose string, count int) {
 		if err := n.stores.Diary.Write(t.Context(), learning.DiaryEntry{
 			ID: whose + "-d-" + strconv.Itoa(i), AgentID: seatID(handle).String(),
 			Kind: learning.DiaryLong, Content: whose + " note " + strconv.Itoa(i),
-			Source: learning.PersistSource, CreatedAt: at,
+			Source: learning.PersistSource, CreatedAt: startedAt(at),
 		}); err != nil {
 			t.Fatalf("diary: %v", err)
 		}
@@ -755,9 +755,8 @@ func TestAListedEpisodeCarriesItsOpeningsAndOneReadHasItWhole(t *testing.T) {
 
 // WHAT A SEAT IS SHOWN WHOLE IS LISTED WHOLE. The screen's opening is the
 // prompt's own figure (learning.EpisodeAccountBytes): an ask exactly that long
-// is one a recalled turn shows a seat whole — no rewrite asked for — and the
-// listing carries it whole too; a byte longer, the prompt condenses it and the
-// listing opens it. Two figures, they drift: a screen cutting what every seat
+// is one a recalled turn shows a seat whole, and the listing carries it whole
+// too; a byte longer, the prompt leaves its middle out and the listing opens it. Two figures, they drift: a screen cutting what every seat
 // reads whole, or listing whole what no seat was ever shown.
 func TestWhatASeatIsShownWholeIsListedWhole(t *testing.T) {
 	t.Parallel()
@@ -776,10 +775,12 @@ func TestWhatASeatIsShownWholeIsListedWhole(t *testing.T) {
 			t.Fatalf("episode %s: %v", ep.ID, err)
 		}
 	}
-	// The zero binding can rewrite nothing: a text the prompt asks it to
-	// condense would fail, and one shown whole never reaches it.
-	if prompt := learning.PastTurns(t.Context(), turns[:1], compact.Bound{}, at); prompt[0].Ask != shown {
+	prompt := learning.PastTurns(turns, at)
+	if prompt[0].Ask != shown || prompt[0].Elided {
 		t.Fatalf("the prompt showed a %d-byte ask as %q, want it whole", at, prompt[0].Ask)
+	}
+	if !prompt[1].Elided {
+		t.Fatalf("the prompt showed a %d-byte ask whole", at+1)
 	}
 	reader := &memread.Reader{Owner: n.owner, Local: n.stores}
 	got, err := reader.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{})
@@ -890,7 +891,7 @@ func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
 		if err := n.stores.Diary.Write(t.Context(), learning.DiaryEntry{
 			ID: "note-" + strconv.Itoa(i), AgentID: seatID("swe").String(),
 			Kind: learning.DiaryLong, Content: strings.Repeat("n", learning.MaxContentChars),
-			Source: learning.PersistSource, CreatedAt: pinned.Add(time.Duration(i) * time.Second),
+			Source: learning.PersistSource, CreatedAt: startedAt(pinned.Add(time.Duration(i) * time.Second)),
 		}); err != nil {
 			t.Fatalf("diary: %v", err)
 		}
@@ -948,4 +949,9 @@ func TestTheCollectionsSharesFitTheReply(t *testing.T) {
 		t.Errorf("a page of %d bytes leaves the reply of %d less than half for its envelope",
 			memread.PageBytes, queue.MaxPayloadBytes)
 	}
+}
+
+// startedAt is a stamp minted at at on an unmeasured clock.
+func startedAt(at time.Time) fleettime.Started {
+	return fleettime.New(func() time.Time { return at }, nil).Started()
 }

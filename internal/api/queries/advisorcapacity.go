@@ -22,8 +22,9 @@ import (
 // parkSpans is every seat's park stretch over [since, to], by the seat's
 // handle (its agent id where the chart no longer holds it).
 func (s Sources) parkSpans(ctx context.Context, company *config.Company, since, to time.Time) ([]advisor.ParkSpan, error) {
-	parked := s.streamOf(since, to, types.SeatProviderParked{}.EventType(), nil)
-	released := s.streamOf(since, to, types.SeatProviderReleased{}.EventType(), nil)
+	floorAt := s.FleetTime.StartsAgedAt()
+	parked := s.streamOf(floorAt, since, to, types.SeatProviderParked{}.EventType(), nil)
+	released := s.streamOf(floorAt, since, to, types.SeatProviderReleased{}.EventType(), nil)
 	type run struct {
 		// end is a release read whose park is not read yet.
 		end    time.Time

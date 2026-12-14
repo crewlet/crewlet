@@ -271,7 +271,7 @@ func raceClaims(ctx context.Context, f coord.Fleet, round int, _ time.Time) []er
 // which is a company's turn stopped by its own concurrency.
 func raceBudgets(ctx context.Context, f coord.Fleet, round int, at time.Time) []error {
 	seat := coord.AgentScope(fmt.Sprintf("raced-%d", round))
-	windows := coord.WindowsAt(at, time.UTC)
+	windows := windowsAt(at, time.UTC)
 	won, errs := race(func() (bool, error) {
 		spend, err := f.Charge(ctx, coord.ChargeRequest{Seat: seat, Tokens: 1, Windows: windows})
 		return spend.OK, err

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
@@ -141,7 +142,7 @@ func TestTheAtlasReadsEveryNameAndCertificate(t *testing.T) {
 	if read.Calls != 12 {
 		t.Errorf("the read made %d calls, want 12", read.Calls)
 	}
-	v := atlas.Fold(read.Claims, atlasNow)
+	v := atlas.Fold(read.Claims, coord.LogAt(atlasNow))
 	account := find(t, v, atlas.KindAccount, "cloudflare/"+testAccount)
 	if got := factOf(account, atlas.FactAccountName); !slices.Equal(got, []string{"Acme Inc"}) {
 		t.Errorf("the account's name: %v", got)
@@ -272,7 +273,7 @@ func TestNoCredentialShapeReachesTheAtlasFromCloudflare(t *testing.T) {
 		}
 		// What sat beside a credential is still read, and a tunnel whose
 		// name was refused is still an entry, by its id.
-		v := atlas.Join(atlas.Fold(read.Claims, atlasNow), atlas.Joined{}, atlasNow)
+		v := atlas.Join(atlas.Fold(read.Claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 		find(t, v, atlas.KindWorkload, "cloudflare/workers/edge-api")
 		find(t, v, atlas.KindWorkload, "cloudflare/pages/docs")
 		find(t, v, atlas.KindBucket, "cloudflare/r2/assets")

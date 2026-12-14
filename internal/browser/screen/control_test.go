@@ -29,7 +29,8 @@ import (
 
 // fakeControl is a job's control as a case sets it: what its polls answer, the
 // wake its hub handed it, each after and room its polls were handed, the
-// box's words, check-ins and reports it was handed, and its closes.
+// box's words, check-ins, reports and batches' outcomes it was handed, and
+// its closes.
 type fakeControl struct {
 	mu       sync.Mutex
 	poll     control.Poll
@@ -39,6 +40,7 @@ type fakeControl struct {
 	boxes    []*browser.StateHold
 	checkins []browser.Checkin
 	reports  []browser.HoldReport
+	outcomes []browser.Outcome
 	view     *control.View
 	heard    []bool
 	closes   []bool
@@ -109,6 +111,19 @@ func (f *fakeControl) Report(r browser.HoldReport) {
 	f.reports = append(f.reports, r)
 }
 
+func (f *fakeControl) Outcome(o browser.Outcome) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.outcomes = append(f.outcomes, o)
+}
+
+// answered is the batches' outcomes the control was handed, in order.
+func (f *fakeControl) answered() []browser.Outcome {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.outcomes)
+}
+
 // reported is the reports the control was handed, in order.
 func (f *fakeControl) reported() []browser.HoldReport {
 	f.mu.Lock()
@@ -146,10 +161,12 @@ func (f *fakeControl) handed() []*browser.StateHold {
 	return slices.Clone(f.boxes)
 }
 
-// heldBook is a node's hold book that keeps nothing: these cases trace no
-// hold, which the control package and the across-the-wire case hold.
+// heldBook is a node's hold book that keeps nothing: these cases record and
+// trace no hold, which the control package and the across-the-wire case hold.
 type heldBook struct{}
 
+func (*heldBook) Opened(context.Context, control.Held) error    { return nil }
+func (*heldBook) Ended(context.Context, control.Held) error     { return nil }
 func (*heldBook) Published(context.Context, control.Held) error { return nil }
 
 // newHubWith is a serving hub of the case's job asking ctl, closed as t ends
@@ -587,13 +604,15 @@ func TestAnAnswersCommandsAreItsOwnWhileItsControlMovesItsQueue(t *testing.T) {
 	})
 }
 
-// A HUB HANDS ITS CONTROL EACH CHECK-IN AND HOLD REPORT IT TAKES: a check-in
-// and a hold's report its relay posts reach the job's control whole, once the
-// post is charged and read; one the hub refuses reaches nothing.
+// A HUB HANDS ITS CONTROL EACH CHECK-IN, HOLD REPORT AND BATCH OUTCOME IT
+// TAKES: a check-in, a hold's report and a batch's outcome its relay posts
+// reach the job's control whole, each as what its t names, once the post is
+// charged and read; one the hub refuses, of a kind neither is or a batch's
+// past its bounds, reaches nothing.
 //
 // Mutations, each red: hand the control no check-in; hand it a report the hub
-// refused.
-func TestAHubHandsItsControlEachCheckinAndHoldReportItTakes(t *testing.T) {
+// refused; read a batch's outcome as a report.
+func TestAHubHandsItsControlEachCheckinHoldReportAndBatchOutcomeItTakes(t *testing.T) {
 	t.Parallel()
 	ctl := &fakeControl{}
 	h := newHubWith(t, ctl)
@@ -607,8 +626,15 @@ func TestAHubHandsItsControlEachCheckinAndHoldReportItTakes(t *testing.T) {
 	if err := h.Outcome(t.Context(), body(report)); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Outcome(t.Context(), body(`{"v":1,"t":"outcome","epoch":2}`)); err == nil {
-		t.Error("an outcome of another kind was taken")
+	outcome := `{"v":1,"t":"outcome","epoch":2,"seq":5,"result":"refused","applied":1,"index":1,` +
+		`"reason":"sensitive_field"}`
+	if err := h.Outcome(t.Context(), body(outcome)); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []string{`{"v":1,"t":"told","epoch":2}`, `{"v":1,"t":"outcome","epoch":2}`} {
+		if err := h.Outcome(t.Context(), body(refused)); err == nil {
+			t.Errorf("the outcome %s was taken", refused)
+		}
 	}
 	ctl.mu.Lock()
 	checkins := slices.Clone(ctl.checkins)
@@ -618,6 +644,10 @@ func TestAHubHandsItsControlEachCheckinAndHoldReportItTakes(t *testing.T) {
 	}
 	if got := ctl.reported(); len(got) != 1 || got[0].Epoch != 2 || got[0].ModelRefused != 1 {
 		t.Errorf("the control was handed the reports %+v, want the one taken, epoch 2", got)
+	}
+	if got := ctl.answered(); len(got) != 1 || got[0].Seq != 5 || got[0].Result != browser.BatchRefused ||
+		got[0].Index == nil || *got[0].Index != 1 || got[0].Reason != browser.RefusedSensitiveField {
+		t.Errorf("the control was handed the batches' outcomes %+v, want batch 5's, refused at event 1", got)
 	}
 }
 
@@ -687,7 +717,8 @@ func TestAQueryAndAStreamMarkTheHolderYouAndCarryNoPersonID(t *testing.T) {
 		want := StatusControl{Phase: control.PhaseHeld, Epoch: 3, Holder: "jane-founder", You: you, Since: &since}
 		var query Status
 		query.withView(view, viewer)
-		stream := j.viewFor(shownState{outcome: OutcomeReady, view: &view}, viewer)
+		stream := j.viewFor(shownState{told: tell(verdict{relays: true}, word{outcome: OutcomeReady, own: true},
+			&view), page: &view}, &Stream{person: viewer})
 		for what, st := range map[string]Status{"the query": query, "a stream": stream.Status} {
 			if st.Control == nil || !reflect.DeepEqual(*st.Control, want) || !st.ControlServed {
 				t.Errorf("%s of %s shows %+v (served %v), want %+v", what, viewer, st.Control, st.ControlServed, want)

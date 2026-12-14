@@ -79,12 +79,14 @@ holds parked on a chain naming the entry, and what the CLI says of a login kept
 on its disk. A reader joins every node's rows, as `mcp_servers_status` does; a
 node that did not report is a column of its own, never a row of zeros.
 
-**Retry and clear are a record every node applies by its stamp.** A person's
-"retry now" or "clear" is one `llm_retry` record per entry in the coordination
-store; every node watches the class and clears the entry's sign-in of the
-windows reported before the stamp, then fires every provider-park probe whose
-chain names it. A report after the stamp stands, so a late, repeated or
-post-restart delivery clears exactly what an on-time one would. "Retry now"
+**Retry and clear are an ask every node applies once.** A person's "retry
+now" or "clear" is one `llm_retry` record per entry in the coordination store,
+naming its ask; the latest write stands. Every node watches the class and, on
+an ask it has not applied, clears the entry's sign-in of the windows reported
+before the ask, the instant it heard the record less the record's age on the
+store's clock (ADR-0210), then fires every provider-park probe whose chain
+names it. A report after the ask stands, so a late or post-restart delivery
+clears what an on-time one would, and a repeated one nothing more. "Retry now"
 writes the record only after one probe call answered.
 
 **A run refused on a replaced sign-in is carried on once.** A launch stamps the

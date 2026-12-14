@@ -47,6 +47,7 @@ var RuntimeAuditTypes = []string{
 	AssistantConversationRead{}.EventType(),
 	AssistantTurnCompleted{}.EventType(),
 	ExecutorBrowserWatched{}.EventType(),
+	ExecutorBrowserControlled{}.EventType(),
 }
 
 // AuditOutcome is what became of an audited call.

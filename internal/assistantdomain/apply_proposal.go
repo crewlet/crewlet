@@ -103,7 +103,7 @@ func applyProposalCreated(ctx context.Context, tx *sql.Tx, c applyContext, conve
 		proposal, conversation, p.Turn, p.Owner, p.Tool, p.Act, string(p.Scope),
 		p.Method, p.Path, p.QuerySealed, p.BodySealed, p.RequestDigest, p.Digest,
 		p.OpKey, p.SourceRevision, stepUp, p.CardSealed, string(wire.ProposalProposed),
-		store.EncodeTime(p.ExpiresAt), c.at(), c.packed)
+		store.EncodeTime(p.ExpiresAt.Shown()), c.at(), c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("assistantdomain: create proposal %s at %s: %w",
 			proposal, c.position, err)

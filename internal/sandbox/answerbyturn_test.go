@@ -749,6 +749,7 @@ func TestTheChatAnswerPathRecordsWhoAnswered(t *testing.T) {
 	reply := events.New(types.ExternalNotification{
 		NotificationSource: "slack", Sender: "Ada", Body: "use main",
 	}, events.TraceContext{})
+	reply.Timestamp = time.Now().UTC()
 	d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe", chatReply(answerOnTheDM, "use main", reply))
 	if err != nil || d != AnswerConsumed {
 		t.Fatalf("TryResumeFromAnswer = %q, %v", d, err)

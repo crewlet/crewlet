@@ -874,7 +874,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	h := newHarness()
 	const why = "the vendor is still applying the grant"
 	until := at.Add(10 * time.Minute)
-	h.v.Settle = map[seataccess.Op]*seataccess.Settling{seataccess.OpCreate: {Reason: why, Until: until}}
+	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
 	c := company(&config.RoleDatadog{Enabled: yes(), Role: "a"})
 	c.MCPServers = []config.MCPServer{{Name: "datadog", Transport: config.TransportHTTP,
 		URL: "https://mcp.datadoghq.com/v1/mcp", Shared: org.Off()}}
@@ -883,7 +883,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	}
 	lane := h.record(t).Lanes[dd]
 	if lane.Sync == nil || lane.Sync.Outcome != seataccess.OutcomeOK || lane.Settling == nil ||
-		lane.Settling.Reason != why || !lane.Settling.Until.Equal(until) {
+		lane.Settling.Reason != why || !lane.Settling.Until.Equal(fleetAt(at).DeadlineIn(10*time.Minute)) {
 		t.Fatalf("lane = %+v, want an OK sync whose grant is settling", lane)
 	}
 	want, _ := seataccess.DesiredOf(&c.Roles[0], dd)
@@ -895,7 +895,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"while it settles":    {at, seataccess.ToolWaiting, why},
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
-		tool, reason := seataccess.ToolOf(c, "sre", dd, want, lane.Observed, lane.Settling, tc.now)
+		tool, reason := seataccess.ToolOf(c, "sre", dd, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}

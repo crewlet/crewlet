@@ -111,7 +111,7 @@ type deviceSignIns struct {
 	stopping bool
 
 	// login is harness.DeviceLogin outside a test.
-	login func(ctx context.Context, p *harness.Provider, out func(harness.DeviceCode)) error
+	login func(ctx context.Context, p *harness.Provider, stamp harness.Stamper, out func(harness.DeviceCode)) error
 
 	// approveBudget and finalBudget are [deviceApproveBudget] and
 	// [deviceFinalWriteBudget] outside a test.
@@ -236,7 +236,10 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 	sessionCtx, cancel := session.ctx, session.cancel
 	go func() {
 		defer cancel(nil)
-		loginErr := login(sessionCtx, agent, func(code harness.DeviceCode) {
+		// STAMPED ON THE FLEET'S TIME, under the session's own context: a
+		// sign-in on a node not yet measured waits for its beat, and fails
+		// with the session if it ends first.
+		loginErr := login(sessionCtx, agent, e.FleetTime(), func(code harness.DeviceCode) {
 			pending, werr := e.updateDeviceSignIn(sessionCtx, key, stored.ID, func(s *coord.DeviceSignIn) bool {
 				if s.Status.Ended() {
 					return false
@@ -321,7 +324,7 @@ type reservedSession struct {
 // session counts in the node's wait from here, so a stop that begins after
 // this waits for it.
 func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSession,
-	func(context.Context, *harness.Provider, func(harness.DeviceCode)) error, error) {
+	func(context.Context, *harness.Provider, harness.Stamper, func(harness.DeviceCode)) error, error) {
 
 	d := &e.signIns
 	d.mu.Lock()

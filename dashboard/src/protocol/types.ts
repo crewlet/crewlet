@@ -1610,6 +1610,8 @@ export type TokenBudget = {
 /** One seat in the company document, as `config.Role` writes it. */
 export interface ConfigRole {
   name: string;
+  /** What the seat does ("Software Engineer"), so the name can be anything. */
+  title?: string;
   kind?: string;
   handle?: string;
   email?: string;
@@ -1901,6 +1903,8 @@ export type PhaseLLM =
  */
 export interface OrgSeat {
   name: string;
+  /** What the seat does, drawn beside its name; absent when the seat has none. */
+  title?: string;
   kind?: string;
   handle?: string;
   goal?: string;
@@ -5664,13 +5668,16 @@ export interface ExecutorBrowserAnswer {
   floor: number;
   /** Null where the job's record names no browser. */
   browser: ExecutorBrowserRecord | null;
-  /** What the browser is doing, as the holder last heard; "" where the holder
-   *  was not asked or has heard no state. */
+  /** What the browser is doing, as the holder last heard; "" before it heard a
+   *  state. It, `checkin`, `relay_seen` and the watchers are the hub's account
+   *  of the box, sent only with the hub's own `ready` or `helper_silent`:
+   *  empty with an outcome the record decides, with `owner_silent`, and from a
+   *  holder serving no screen for the job. */
   running: "" | (typeof BROWSER_RUN_STATES)[number];
-  /** Null before the relay checked in, and where the holder was not asked. */
+  /** Null before the relay checked in. */
   checkin: BrowserCheckin | null;
   /** When the holder last heard the box's relay, by its clock; null before it
-   *  has, and where the holder was not asked. */
+   *  has. */
   relay_seen: string | null;
   /** Who watches, each person once, at most 64, and how many more. */
   watchers: BrowserWatcher[];

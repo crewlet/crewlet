@@ -1440,13 +1440,13 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	stores := &memread.Stores{
 		Diary: learning.NewDiary(db), Episodes: learning.NewEpisodes(db),
 		Skills: learning.NewSkills(db), Onboarding: learning.NewOnboarding(db),
-		Now: func() time.Time { return pinned },
+		Fleet: fleettime.New(func() time.Time { return pinned }, nil),
 	}
 	if err := stores.Diary.Write(t.Context(), learning.DiaryEntry{
 		ID: "d-1", AgentID: ceo, Kind: learning.DiaryShort,
 		Content:  "the release window moved to Thursday",
-		TTLUntil: pinned.Add(time.Hour), Source: "tool:reflect_and_persist",
-		TurnID: "turn-1", CreatedAt: pinned,
+		TTLUntil: stores.Fleet.LapseIn(time.Hour), Source: "tool:reflect_and_persist",
+		TurnID: "turn-1", CreatedAt: stores.Fleet.Started(),
 	}); err != nil {
 		t.Fatalf("diary: %v", err)
 	}
@@ -1758,10 +1758,10 @@ func TestIntegrationOutcomesAreCountedAtTheDeliveriesInstant(t *testing.T) {
 	log := db.Events()
 	first := time.Now().UTC().Add(-time.Hour)
 	var readings atomic.Int64
-	fleet := eventfan.Solo("node-a", log)
-	fleet.Clock = func() time.Time {
+	fleet := eventfan.Solo("node-a", log, fleettime.New(nil, nil))
+	fleet.FleetTime = fleettime.New(func() time.Time {
 		return first.Add(time.Duration(readings.Add(1)-1) * 2 * time.Second)
-	}
+	}, nil)
 	edge := first.Add(-store.EventHistory).Add(time.Second)
 	for _, r := range []store.EventRecord{
 		{ID: "w0", Type: "webhook:push", Source: "gitlab", Category: "webhook", Tags: map[string]string{"route": "gitlab"}, Summary: "push"},
@@ -1840,8 +1840,7 @@ func TestIntegrationOutcomesOutnumberingDeliveriesCoverTheInboundWindow(t *testi
 	db := openStore(t)
 	log := db.Events()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	fleet := eventfan.Solo("node-a", log)
-	fleet.Clock = func() time.Time { return at }
+	fleet := eventfan.Solo("node-a", log, fleettime.New(func() time.Time { return at }, nil))
 	oldest := at.Add(-21 * 24 * time.Hour)
 
 	// The third is written at the instant the answer is read, which is past
@@ -1907,8 +1906,7 @@ func TestNoDeliveryCountsTheOutcomesOfTheWholeHistory(t *testing.T) {
 	t.Parallel()
 	log := openStore(t).Events()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	fleet := eventfan.Solo("node-a", log)
-	fleet.Clock = func() time.Time { return at }
+	fleet := eventfan.Solo("node-a", log, fleettime.New(func() time.Time { return at }, nil))
 	floor := at.Add(-store.EventHistory)
 	appendOutcome(t, log, "drop-1", "notification_skipped", "slack", floor.Add(time.Hour))
 	appendOutcome(t, log, "drop-2", "notification_skipped", "slack", at.Add(-time.Hour))
@@ -1952,8 +1950,7 @@ func TestACappedDeliveryPageNamesTheWindowItsOutcomesAreCountedOver(t *testing.T
 	db := openStore(t)
 	log := db.Events()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	fleet := eventfan.Solo("node-a", log)
-	fleet.Clock = func() time.Time { return at }
+	fleet := eventfan.Solo("node-a", log, fleettime.New(func() time.Time { return at }, nil))
 
 	newest := at.Add(-time.Minute)
 	deliveries := make([]store.EventRecord, 0, queries.MaxEventPage+1)
@@ -2002,8 +1999,7 @@ func TestTheNewestDeliveryIsNeverBeforeItsWindow(t *testing.T) {
 	t.Parallel()
 	log := openStore(t).Events()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-	fleet := eventfan.Solo("node-a", log)
-	fleet.Clock = func() time.Time { return at }
+	fleet := eventfan.Solo("node-a", log, fleettime.New(func() time.Time { return at }, nil))
 	second := at.Add(-time.Minute)
 	var newest time.Time
 	deliveries := make([]store.EventRecord, 0, queries.MaxEventPage+1)

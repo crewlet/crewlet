@@ -327,19 +327,25 @@ updates.
   Ask Crewlet turn running on another node (the running node hands the turn
   over, or stops it, for the person the request names), a code search of
   several repositories (each Gitlet node reads its repositories as the asker
-  the request names, judged by that asker's grants), and a test of an MCP
+  the request names, judged by that asker's grants), a test of an MCP
   server asked of the nodes it runs on (each launches the server's command, or
   dials its address, as the company and with the credentials the server is
-  started with, a draft entry's included), and a person's watch of a seat's
+  started with, a draft entry's included), a person's watch of a seat's
   browser, asked of the node holding the seat (that node has the box's
-  browser show its screen to the fleet, and lists the person as watching).
+  browser show its screen to the fleet, and lists the person as watching),
+  a person's hand-back of a seat's browser, asked of that node too (it
+  ends the person's control and hands the box their note for the agent), and
+  a person's input to a seat's browser they hold, asked of that node too (it
+  has the box apply their clicks, keys and text to the browser).
   Unsigned, each would let anything the broker admitted write as anybody,
   change the broker's quorum past every check the operator's route makes, put
   words in front of a running agent under anybody's name, have a run's box
   read back and paused, call a running seat's tools as that seat, stop
   anybody's Ask Crewlet turn, read any repository as anybody, have a node
-  launch any command, or dial any address, with the company's credentials, or
-  have any box's browser show its screen, or list anybody as watching it.
+  launch any command, or dial any address, with the company's credentials,
+  have any box's browser show its screen or list anybody as watching it,
+  end anybody's control of a seat's browser and put words in front of its
+  agent under their name, or act in a held browser as the person holding it.
   So is the live relay, which only reads but whose answers a data node whose
   own copy is out of service pushes to its dashboards as a sound peer's
   committed chat messages and datastore documents: unsigned, anything the
@@ -349,13 +355,18 @@ updates.
   encrypted under the keyring because it carries the person's conversation,
   and a watched seat's browser screen as its box shows it, which is not: the
   pages a watched browser shows cross the fleet network in clear, in that
-  broadcast and in a watch's reply.
+  broadcast and in a watch's reply. A person's input is signed and not
+  encrypted too: what they type and paste, and what a copy reads, cross the
+  fleet network in clear, in the request and in its reply.
   Each request is bound to an id and a deadline inside its signature, and a
   node refuses an id it has taken for as long as the request's deadline, with
   the allowance its channel gives two machines' clocks, could still admit it;
   a node that restarted inside that window has forgotten the ids it took, so
   what keeps a replay harmless there is the channel's own receiver: a box read
-  is made only where the run's record licenses it. A frame under a key the
+  is made only where the run's record licenses it, and a hand-back is carried
+  out only by the process it names, as a compare-and-set at the hold's epoch
+  for its owner that ends nothing twice, and a person's input applies once and
+  only under its hold, by its epoch and its number. A frame under a key the
   receiver does not hold is not applied, or not run; one that fails under a key
   it holds is refused and logged. Neither the admission nor the signing
   encrypts: the records, the event stream and the coordination store cross the

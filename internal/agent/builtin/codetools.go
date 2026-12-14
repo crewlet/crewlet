@@ -81,6 +81,12 @@ type CodeReader interface {
 	FloorOf(repoID string) statelog.Position
 }
 
+// TaskReader reads one work item whole, for the item a change write names.
+type TaskReader interface {
+	Task(ctx context.Context, idOrKey string, want worklet.DetailWants,
+		fresh statelog.Freshness) (worklet.TaskDetail, error)
+}
+
 // CodeDeps are what the code tools read through. The zero value serves none
 // of them: a company that hosts no code.
 type CodeDeps struct {

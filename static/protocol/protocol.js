@@ -1442,7 +1442,7 @@ var LIMIT_SETTINGS = [
 * A refusal's remedy, read off the wire: where a person changes the limit a
 * refusal was caused by (ADR-0060). The engine sends it beside a budget
 * refusal's words, on a question the assistant refused (`429
-* budget_exhausted`), a turn's error frame, and an act's refusal.
+* budget_exhausted`) and a turn's error frame.
 *
 * READ, NEVER TRUSTED AS TYPED: a setting this build does not know, or a seat
 * remedy naming no seat, reads as no remedy at all, so a refusal from a newer
@@ -1460,6 +1460,64 @@ function remedyOf(raw) {
 		setting: known,
 		seat: handle
 	};
+}
+// src/protocol/retry.ts
+/**
+* When to ask the engine again after it said it cannot answer yet.
+*
+* THE ENGINE SAYS WHEN, and every retry path in this dashboard reads that one
+* way, here. A socket query's or a watch's `unavailable` frame carries
+* `retry_after`, and a REST `503` the engine wrote carries a `Retry-After`
+* header; both are whole seconds decided by the engine — the refusal's derived
+* hint where it has one, the node's health tick where it has none — and ZERO
+* where waiting will not change the answer: a log at its byte ceiling, a
+* record this node cannot decode, a barrier its broker refused.
+*
+* A `429`'S WAIT IS READ HERE TOO, apart from a hint ([throttledWaitMs]): a
+* budget, the engine's or a proxy's, saying when it takes the request again.
+*
+* PURE ARITHMETIC OVER A NUMBER, bounded by the engine's own ceiling
+* {@link RETRY_AFTER_MAX_MS}, declared in `contract/retry.ts` beside the
+* fallback a caller waits when an answer carried no hint at all.
+*/
+/**
+* The wait a hint of `seconds` asks for, in milliseconds, or `null` for "do not
+* ask again on a timer".
+*
+* ZERO IS THE ANSWER, never an omission: the engine is saying waiting will not
+* change it, so nothing re-asks — the screen shows the refusal and what it
+* names, and it is asked again only when something a person does could have
+* changed it (a reconnect, a write, a reload). A caller whose answer carried no
+* hint at all does not come here: what an absent hint means is the caller's.
+*
+* BOUNDED, because the one hint the engine does not fix — a backlog divided by
+* a drain rate — runs to minutes on a node that has just joined, and a screen
+* that says "this fills in on its own" for that long is not believed.
+*
+* The hint is whole seconds and never negative — both parsers that read one
+* admit nothing else — so anything at or under zero is the zero.
+*/
+function retryAfterMs(seconds) {
+	if (!(seconds > 0)) return null;
+	return Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
+}
+/**
+* The wait a `429`'s `Retry-After` of `seconds` names, in milliseconds, or
+* `null` where it named none: what an absent header means is the caller's,
+* as is the least it waits.
+*
+* NOT [retryAfterMs]: a budget's zero is "now", where a hint's is "never on a
+* timer".
+*
+* BOUNDED AS A HINT IS: the bound cuts a proxy's header or a date far off,
+* which unbounded holds a screen (or a button a person waits on) for as long
+* as it names, or past 2^31-1 ms fires its timer at once. The budgets waited
+* out through here name a few seconds (a read, a check, a write, a stream's
+* open) and the sign-in curve thirty, or up to five more behind an attempt of
+* the same pair still waiting, which the bound cuts at one refusal more.
+*/
+function throttledWaitMs(seconds) {
+	return seconds === null ? null : Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
 }
 // src/lib/segment.ts
 /**
@@ -1889,6 +1947,60 @@ async function refused(response, text) {
 */
 async function retryHintOf(response) {
 	return (await readRefusal(response)).retryHint;
+}
+/**
+* The wait before a request `err` refused is made again, or `null` where it
+* is not: only the engine's own, a `503` it wrote naming one
+* ([RestError.retryHint], read by `retryAfterMs`). A failure nobody answered,
+* a gateway's page and any other refusal name none, and nothing asks again on
+* a timer of the client's own: what follows them is the caller's.
+*/
+function engineWaitMs(err) {
+	return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
+}
+/**
+* `read`, made again after the wait the engine named on a refusal of it
+* ([engineWaitMs], or `waitOf` for a route with a budget of its own), as
+* often as it names one, until it answers or is refused naming none: the
+* REST loader's retry, for a reader outside it that holds what it draws
+* through the wait. Any other refusal, and a failure nobody answered, is
+* the reader's at once. `signal` ends a wait as it ends a read, rejecting
+* as an abort.
+*/
+async function readThroughWaits(read, signal, waitOf = engineWaitMs) {
+	for (;;) try {
+		return await read(signal);
+	} catch (err) {
+		const wait = waitOf(err);
+		if (wait === null || signal.aborted) throw err;
+		await waitOut(wait, signal);
+	}
+}
+/** The browser's own timer, which a wait runs on unless its reader keeps a clock. */
+function browserTimer(fire, ms) {
+	const timer = setTimeout(fire, ms);
+	return () => clearTimeout(timer);
+}
+/**
+* Resolves once `ms` is out on `setTimer`, or rejects with `signal`'s reason
+* once it aborts.
+*/
+function waitOut(ms, signal, setTimer = browserTimer) {
+	return new Promise((done, stop) => {
+		if (signal.aborted) {
+			stop(signal.reason);
+			return;
+		}
+		const end = () => {
+			cancel();
+			stop(signal.reason);
+		};
+		const cancel = setTimer(() => {
+			signal.removeEventListener("abort", end);
+			done();
+		}, ms);
+		signal.addEventListener("abort", end, { once: true });
+	});
 }
 /**
 * A request that never reached the engine: DNS, a dropped connection. Status
@@ -2479,12 +2591,18 @@ var auth = {
 		headers: { Authorization: `Bearer ${token}` },
 		forReader: false
 	})).body,
-	/** Render an invitation without spending it. */
-	viewInvite: async (id, secret) => (await rest.request("GET", `/auth/invite/${pathSegment(id)}`, { headers: { [INVITE_SECRET_HEADER]: secret } })).body,
+	/** Render an invitation without spending it; `signal` ends the read. */
+	viewInvite: async (id, secret, signal) => (await rest.request("GET", `/auth/invite/${pathSegment(id)}`, {
+		headers: { [INVITE_SECRET_HEADER]: secret },
+		signal
+	})).body,
 	/** Redeem an invitation, which creates the person and signs them in. */
 	redeemInvite: async (id, body) => await rest.post(`/auth/invite/${pathSegment(id)}`, body),
-	/** Say whose password a reset link sets, without spending it. */
-	viewReset: async (id, secret) => (await rest.request("GET", `/auth/reset/${pathSegment(id)}`, { headers: { [RESET_SECRET_HEADER]: secret } })).body,
+	/** Say whose password a reset link sets, without spending it; `signal` ends the read. */
+	viewReset: async (id, secret, signal) => (await rest.request("GET", `/auth/reset/${pathSegment(id)}`, {
+		headers: { [RESET_SECRET_HEADER]: secret },
+		signal
+	})).body,
 	/**
 	* Set a new password from a reset link, once. It ends every session the
 	* person held and signs nobody in: the person signs in next.
@@ -2566,64 +2684,6 @@ var auth = {
 		await rest.post("/auth/logout/all", {});
 	}
 };
-// src/protocol/retry.ts
-/**
-* When to ask the engine again after it said it cannot answer yet.
-*
-* THE ENGINE SAYS WHEN, and every retry path in this dashboard reads that one
-* way, here. A socket query's or a watch's `unavailable` frame carries
-* `retry_after`, and a REST `503` the engine wrote carries a `Retry-After`
-* header; both are whole seconds decided by the engine — the refusal's derived
-* hint where it has one, the node's health tick where it has none — and ZERO
-* where waiting will not change the answer: a log at its byte ceiling, a
-* record this node cannot decode, a barrier its broker refused.
-*
-* A `429`'S WAIT IS READ HERE TOO, apart from a hint ([throttledWaitMs]): a
-* budget, the engine's or a proxy's, saying when it takes the request again.
-*
-* PURE ARITHMETIC OVER A NUMBER, bounded by the engine's own ceiling
-* {@link RETRY_AFTER_MAX_MS}, declared in `contract/retry.ts` beside the
-* fallback a caller waits when an answer carried no hint at all.
-*/
-/**
-* The wait a hint of `seconds` asks for, in milliseconds, or `null` for "do not
-* ask again on a timer".
-*
-* ZERO IS THE ANSWER, never an omission: the engine is saying waiting will not
-* change it, so nothing re-asks — the screen shows the refusal and what it
-* names, and it is asked again only when something a person does could have
-* changed it (a reconnect, a write, a reload). A caller whose answer carried no
-* hint at all does not come here: what an absent hint means is the caller's.
-*
-* BOUNDED, because the one hint the engine does not fix — a backlog divided by
-* a drain rate — runs to minutes on a node that has just joined, and a screen
-* that says "this fills in on its own" for that long is not believed.
-*
-* The hint is whole seconds and never negative — both parsers that read one
-* admit nothing else — so anything at or under zero is the zero.
-*/
-function retryAfterMs(seconds) {
-	if (!(seconds > 0)) return null;
-	return Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
-}
-/**
-* The wait a `429`'s `Retry-After` of `seconds` names, in milliseconds, or
-* `null` where it named none: what an absent header means is the caller's,
-* as is the least it waits.
-*
-* NOT [retryAfterMs]: a budget's zero is "now", where a hint's is "never on a
-* timer".
-*
-* BOUNDED AS A HINT IS: the bound cuts a proxy's header or a date far off,
-* which unbounded holds a screen (or a button a person waits on) for as long
-* as it names, or past 2^31-1 ms fires its timer at once. The budgets waited
-* out through here name a few seconds (a read, a check, a write, a stream's
-* open) and the sign-in curve thirty, or up to five more behind an attempt of
-* the same pair still waiting, which the bound cuts at one refusal more.
-*/
-function throttledWaitMs(seconds) {
-	return seconds === null ? null : Math.min(seconds * 1e3, RETRY_AFTER_MAX_MS);
-}
 // src/protocol/socket.ts
 /**
 * The dashboard's single connection to the engine.
@@ -2784,6 +2844,16 @@ function isLogRefusal(refusal) {
 function unavailableRetryMs(refusal) {
 	if (refusal === null || !isLogRefusal(refusal)) return UNAVAILABLE_RETRY_MS;
 	return retryAfterMs(refusal.retryAfter);
+}
+/**
+* The wait before a question `err` refused is asked again, in milliseconds,
+* or `null` where it is not: an `unavailable` answer's ({@link
+* unavailableRetryMs}), whether a frame said it or a code read over REST
+* (`codeRest`, which refuses as a {@link QueryError}). Every other refusal is
+* a decision, and a failure that is no refusal names no wait.
+*/
+function questionWaitMs(err) {
+	return err instanceof QueryError && err.message === "unavailable" ? unavailableRetryMs(err.refusal) : null;
 }
 /**
 * The {@link QueryErrorCode}s whose frame carries the engine's own sentence in
@@ -3453,11 +3523,11 @@ var LiveSocket = class {
 	* THE READ FIRST, so the dial names the reader the tab has just recorded
 	* and the engine refuses it if the cookie moves before it lands. The
 	* engine's `401` is nobody, the sign-in need every transport raises
-	* ([RestError.needsSignIn]). ANY OTHER FAILURE
-	* DIALS NOTHING and asks again on the backoff: the read says nothing about
-	* who this is, and a dial now would be served as whoever holds the cookie
-	* to a tab that could not tell them from its next reader. A session the
-	* app hands the tab over for dials nothing: the tab is being reloaded.
+	* ([RestError.needsSignIn]). ANY OTHER FAILURE DIALS NOTHING and asks
+	* again when the engine said, as a refused dial does ([redialWhenSaid]),
+	* or on the backoff: a dial now would be served as whoever holds the
+	* cookie to a tab that could not tell them from its next reader. A
+	* session the app hands the tab over for dials nothing: it is reloading.
 	*/
 	async learnReader() {
 		this.learning = true;
@@ -3467,7 +3537,7 @@ var LiveSocket = class {
 		} catch (err) {
 			this.learning = false;
 			if (err instanceof RestError && err.needsSignIn) this.authRejected();
-			else this.scheduleReconnect();
+			else this.scheduleReconnect(engineWaitMs(err) ?? void 0);
 			return;
 		}
 		this.learning = false;
@@ -4142,6 +4212,13 @@ var BROKER_REMOVE_TIMEOUT_MS = 185e3;
 * drawing the last person's company for as long as it stays open. Two, not
 * one: a tick passes over a tab the engine answered less than an interval
 * ago, and that answer may have come just before the sign-in.
+*
+* A READ THE ENGINE REFUSED NAMING A WAIT (a `503` it wrote, as while the
+* node cannot read its sessions) renewed nothing, though it counts as an
+* answer ([lastAnsweredAt]): it is made again once that wait is out, as often
+* as the engine names one, while the keepalive runs and the socket is open,
+* as every read no press made waits out the engine's wait (`rest.ts`'s
+* [engineWaitMs]). Any other failure waits for the next tick.
 */
 /**
 * How often an open tab makes sure the engine has heard from it, in ms:
@@ -4153,6 +4230,8 @@ var SESSION_KEEPALIVE_MS = 3e5;
 var SessionKeepAlive = class {
 	socket;
 	timer = 0;
+	/** The read made again once the wait the engine named for the last one is out. */
+	again = 0;
 	constructor(socket) {
 		this.socket = socket;
 	}
@@ -4163,12 +4242,32 @@ var SessionKeepAlive = class {
 	stop() {
 		clearInterval(this.timer);
 		this.timer = 0;
+		clearTimeout(this.again);
+		this.again = 0;
 	}
 	/** One interval: a read, unless the socket is down or a request already answered. */
 	tick(now = Date.now()) {
 		if (!this.socket.connected) return;
 		if (now - lastAnsweredAt() < 3e5) return;
-		auth.keepAlive().catch(() => void 0);
+		this.read();
+	}
+	/**
+	* The session read. A refusal is noted by `rest.ts` (the engine's 401 needs
+	* a sign-in, a `reader_changed` hands the tab over); one naming a wait is
+	* read again once it is out while the keepalive runs (see the module's
+	* note), and nothing else asks before the next tick.
+	*/
+	read() {
+		clearTimeout(this.again);
+		this.again = 0;
+		auth.keepAlive().catch((err) => {
+			const wait = engineWaitMs(err);
+			if (wait === null || this.timer === 0) return;
+			this.again = setTimeout(() => {
+				this.again = 0;
+				if (this.socket.connected) this.read();
+			}, wait);
+		});
 	}
 };
 // src/contract/actions.ts
@@ -4200,14 +4299,12 @@ var SessionKeepAlive = class {
 *    write that lands in no log a question reads. A wrong one is SILENT: a
 *    write filed under `null` raises no floor, so the screen's next read may
 *    come from before the press;
-*  - `apps` — the apps ANY ONE of which the change needs, in the order its
-*    authority row names them: its app for an app's change (Gitlet for every
-*    change on the code log, ADR-0110), the row's own set for one that draws
-*    on whichever of several the caller holds (`answer_knowledge`, the
-*    tracker and the knowledge base it answers from), and none for a change
-*    no app holds (pausing a seat, answering an executor). What a control
-*    the engine does not offer is held with —
-*    "needs Worklet access" — so a reader is told what to ask an admin for
+*  - `apps` — the app the change needs, as its authority row names it: its
+*    app for an app's change (Gitlet for every change on the code log,
+*    ADR-0110), and none for a change no app holds (pausing a seat,
+*    answering an executor). What a control the engine does not offer is
+*    held with — "needs Worklet access" — so a reader is told what to ask an
+*    admin for
 *    (`lib/useWriteAccess.ts`). It is the authority table's, stated per row
 *    rather than guessed from the domain: a change can need an app and land
 *    in no log;
@@ -4264,13 +4361,6 @@ var ACTIONS = {
 		domain: "tracker",
 		apps: ["worklet"],
 		refreshes: ["work_search"],
-		scope: "person"
-	},
-	answer_knowledge: {
-		args: ["q"],
-		domain: null,
-		apps: ["worklet", "doclet"],
-		refreshes: [],
 		scope: "person"
 	},
 	update_work_item: {
@@ -5248,7 +5338,7 @@ var ACTIONS = {
 * (`protocol/writeOutcome.ts`, `sentenceOf`): a refusal the engine answered
 * with a `detail`, which it writes only in a person's words (ADR-0060), is
 * shown in that `detail`, as an executor's question somebody already
-* answered names who did and a spent token budget names whose it was; and a
+* answered names who did; and a
 * sentence below that asks for a wait (`unavailable`, `identity_unavailable`)
 * gives way to the engine's own sentence for the code where the answer
 * carries no `Retry-After`, since the engine said waiting won't change it.
@@ -5289,7 +5379,6 @@ var ACT_ERRORS = {
 	notes_full: "The turn already holds as many notes as it can before it reads them. Send this again once it has read them, at its next step.",
 	notes_spent: "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
 	not_running: "It is not running any more.",
-	budget_exhausted: "The token budget for this window is spent. Raise it, or wait for the window to reset.",
 	company_held: "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
 	store_full: "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
 	unavailable: "This node could not make the change just now. Try again in a moment.",
@@ -5425,7 +5514,7 @@ function writeFailed(err) {
 		kind: "unknown",
 		reason: err.status === 0 ? CONNECTION_DROPPED : `The answer was lost (status ${err.status}).`
 	};
-	const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+	const wait = engineWaitMs(err);
 	const retryable = wait !== null;
 	const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
 	return {
@@ -5440,7 +5529,6 @@ function writeFailed(err) {
 		reason: err.reason,
 		retryable,
 		...wait === null ? {} : { retryAfterMs: wait },
-		remedy: err.remedy,
 		lookAgain: LOOK_AGAIN.has(code)
 	};
 }
@@ -5475,7 +5563,6 @@ var WORDED_FOR_A_PERSON = /* @__PURE__ */ new Set([
 	"notes_full",
 	"notes_spent",
 	"not_running",
-	"budget_exhausted",
 	"company_held",
 	"unavailable",
 	"internal_error",
@@ -5615,21 +5702,9 @@ function refusedFieldSentence(tool, fields) {
 * abort, which is not an answer at all.
 */
 var ROWS = ACTIONS;
-/** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
-function pause(ms, signal) {
-	const aborted = () => new DOMException("The press was abandoned.", "AbortError");
-	return new Promise((done, fail) => {
-		if (signal?.aborted) return fail(aborted());
-		const stop = () => {
-			clearTimeout(timer);
-			fail(aborted());
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", stop);
-			done();
-		}, ms);
-		signal?.addEventListener("abort", stop, { once: true });
-	});
+/** Resolves after ms. */
+function pause(ms) {
+	return new Promise((done) => setTimeout(done, ms));
 }
 /**
 * A fresh operation key: a UUIDv7, stamped with the instant the gesture began.
@@ -5669,7 +5744,7 @@ async function act(tool, args, options = {}) {
 	for (let asked = 0; reask && asked < 3; asked++) {
 		if (result.kind !== "unknown" || result.retryAfterMs === void 0) break;
 		options.onRecheck?.();
-		await pause(result.retryAfterMs, options.signal);
+		await pause(result.retryAfterMs);
 		const again = await attempt(tool, args, opId, options);
 		if (again.kind === "refused") break;
 		result = again;
@@ -5690,11 +5765,9 @@ async function attempt(tool, args, opId, options) {
 		({body} = await rest.request("POST", `/operator/act/${pathSegment(tool)}`, {
 			body: { args },
 			contentType: "application/json",
-			headers: { "Idempotency-Key": opId },
-			signal: options.signal
+			headers: { "Idempotency-Key": opId }
 		}));
 	} catch (err) {
-		if (isAbort(err)) throw err;
 		if (!(err instanceof RestError)) return unknown(CONNECTION_DROPPED);
 		return refusalOf(tool, opId, err, floors);
 	}
@@ -5716,7 +5789,7 @@ async function attempt(tool, args, opId, options) {
 function refusalOf(tool, opId, err, floors) {
 	const failed = writeFailed(err);
 	if (failed.kind === "unknown") {
-		const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+		const wait = engineWaitMs(err);
 		return {
 			kind: "unknown",
 			tool,
@@ -5738,4 +5811,4 @@ function refusalOf(tool, opId, err, floors) {
 		opId
 	};
 }
-export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, readFault, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, throttledWaitMs, unavailableRetryMs, unreadAnswer, whenRequestsSettle };
+export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, engineWaitMs, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, questionWaitMs, readFault, readThroughWaits, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, throttledWaitMs, unavailableRetryMs, unreadAnswer, whenRequestsSettle };

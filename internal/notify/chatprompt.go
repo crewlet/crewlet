@@ -328,8 +328,8 @@ func (p ChatPrompt) author(meta map[string]string, parties Parties) provenance.A
 //
 // A PRINCIPLE, NOT A METHOD. It was a numbered procedure with worked examples
 // ("Engineers, welcome @newhire" → …), and a current model tells who a message
-// is for as well without them — while the examples read to the turn-start
-// relevance filters as people and roles the task involved. What the model
+// is for as well without them — while the examples read to the models judging
+// the turn as people and roles the task involved. What the model
 // cannot know is how THIS seat is addressed here (its marker, the backend's
 // collectives), and that silence is the expected answer to most of what an
 // open channel carries: a company where every agent answers every message is

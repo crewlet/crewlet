@@ -176,6 +176,11 @@ export function checkRequest(inputs: RequestInputs): ConfigRequest {
   return request(inputs, { dry_run: "true" }, {});
 }
 
+/** Whether `request` is a dry run ([checkRequest]), which stores nothing. */
+export function isCheckRequest(request: ConfigRequest): boolean {
+  return request.query.dry_run === "true";
+}
+
 /** The save of a draft, carrying its audit summary. */
 export function saveRequest(inputs: RequestInputs, summary: string): ConfigRequest {
   return request(inputs, {}, { _summary: summary });

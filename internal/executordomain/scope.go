@@ -208,6 +208,14 @@ func subjectPath(s Subject) string {
 		return ScopeTerm{Kind: TermConversation, Seat: handle, Conversation: conversation}.Path()
 	case KindSeat:
 		return ScopeTerm{Kind: TermSeat, Seat: s.ID}.Path()
+	case KindHarness:
+		// A HARNESS'S FILES ARE THE SEAT'S: every harness record declares
+		// the seat ([harnessScope]), and its subject sits there too.
+		handle, _, ok := strings.Cut(s.ID, ".")
+		if !ok || handle == "" {
+			return pathDomain
+		}
+		return ScopeTerm{Kind: TermSeat, Seat: handle}.Path()
 	case KindBarrier, KindTrimmed:
 		// THE FRAMEWORK'S OWN SCOPE: neither framework record writes a row
 		// of this domain's, so neither may intersect any read's closure.
@@ -222,6 +230,12 @@ func subjectPath(s Subject) string {
 func seatScope(handle string) ScopeSet {
 	return ScopeSet{Terms: []ScopeTerm{{Kind: TermSeat, Seat: handle}}}
 }
+
+// harnessScope is the term every record of a seat's harness files declares:
+// the SEAT, never a narrower term. Its apply weighs the seat's removal, which
+// a seat-wide record writes, and every build reads a seat term exactly, so a
+// node that cannot decode one defers the seat's later records, not the domain.
+func harnessScope(handle string) ScopeSet { return seatScope(handle) }
 
 // DomainScope is the closure of a read about every seat: the retention duty's
 // nomination, the collector's pin, the census of sealed keys.

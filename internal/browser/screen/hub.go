@@ -112,6 +112,8 @@ type JobControl interface {
 	View(heard bool) *control.View
 	// Report hands the control a hold's report its box posted.
 	Report(r browser.HoldReport)
+	// Outcome hands the control a batch's outcome its box posted.
+	Outcome(o browser.Outcome)
 	// Close ends the control with the hub, saying whether the run is over.
 	Close(runOver bool)
 }
@@ -333,17 +335,33 @@ func (h *Hub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
 }
 
 // Outcome takes an outcome of its relay's, charged first ([Hub.admit]), then
-// read whole as a hold's report (browser.ParseHoldReport) and handed to the
-// job's control, which drops one of no hold it traces, as a hub with no
-// control drops every one. nil for one taken or dropped alike.
+// read whole as its t says (browser.OutcomeKindOf): a hold's report
+// (browser.ParseHoldReport) or a batch's outcome (browser.ParseOutcome),
+// handed to the job's control, which drops one of no hold it traces or no
+// batch it waits on, as a hub with no control drops every one. nil for one
+// taken or dropped alike.
 func (h *Hub) Outcome(ctx context.Context, read func() ([]byte, error)) error {
 	body, err := h.admit(ctx, "outcome", h.limits.Outcomes, read)
 	if err != nil {
 		return err
 	}
-	r, err := browser.ParseHoldReport(body)
+	kind, err := browser.OutcomeKindOf(body)
 	if err != nil {
 		return h.refused(ctx, "outcome", err)
+	}
+	var hand func(JobControl)
+	if kind == browser.OutcomeBatch {
+		o, err := browser.ParseOutcome(body)
+		if err != nil {
+			return h.refused(ctx, "outcome", err)
+		}
+		hand = func(c JobControl) { c.Outcome(o) }
+	} else {
+		r, err := browser.ParseHoldReport(body)
+		if err != nil {
+			return h.refused(ctx, "outcome", err)
+		}
+		hand = func(c JobControl) { c.Report(r) }
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -351,7 +369,7 @@ func (h *Hub) Outcome(ctx context.Context, read func() ([]byte, error)) error {
 		return browser.ErrScreenClosed
 	}
 	if h.control != nil {
-		h.control.Report(r)
+		hand(h.control)
 	}
 	return nil
 }
@@ -711,7 +729,7 @@ func (h *Hub) viewLocked(now time.Time) View {
 	}
 	if s := h.state; s != nil {
 		v.Running, v.Tabs, v.Boot, v.Rev = s.Running, s.Tabs, s.Boot, s.Rev
-		v.Dialogs, v.FileChooser = s.Dialogs, s.FileChooser
+		v.Dialogs, v.FileChooser, v.Select = s.Dialogs, s.FileChooser, s.Select
 	}
 	if c := h.checkin; c != nil {
 		v.Checkin = &Checkin{Connected: c.connected, Supervisor: c.supervisor, Since: c.since}

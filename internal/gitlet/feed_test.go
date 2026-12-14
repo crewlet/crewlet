@@ -84,8 +84,8 @@ func writtenBy(w *types.NotificationWriter) string {
 // THE CODE FEED DERIVES ONLY WAKES, AND ONLY SEATS': a change's record is
 // relayed exactly when its routing tells a seat something, and the parser wakes
 // each such seat once, under its own reason, with an id from the record, the
-// change and the seat, the change's name, its announcer, and the change as the
-// turn's start. A person is never queue-woken: their notice row is where they
+// change and the seat and no instant of its own (its delivery's, the log's),
+// the change's name, its announcer, and the change as the turn's start. A person is never queue-woken: their notice row is where they
 // read it. A record telling only its actor or persons, and a push moving no
 // change, are acknowledged undelivered; a newer build's record is deferred.
 //
@@ -135,8 +135,8 @@ func TestTheCodeFeedDerivesOnlyWakes(t *testing.T) {
 	switch {
 	case wake.WakeID != changefeed.WakeID(gitlet.NoticeID(rec.OpID, change), "plat-lead"):
 		t.Errorf("the wake's id is %s, want the one derived from the record, the change and the seat", wake.WakeID)
-	case !wake.WakeAt.Equal(rec.CreatedAt):
-		t.Errorf("the wake is stamped %v, want the record's own instant %v", wake.WakeAt, rec.CreatedAt)
+	case !wake.WakeAt.IsZero():
+		t.Errorf("the wake is stamped %v, want none, for its delivery's broker instant", wake.WakeAt)
 	case wake.Source != gitlet.Source || wake.Metadata[gitlet.MetaChangeRef] != "web!1" ||
 		wake.Metadata[gitlet.MetaChangeID] != change || wake.Body != "the retry loop":
 		t.Errorf("the wake is %+v, want web!1 by its id on the code source, carrying the ask's note", wake.Inbound)

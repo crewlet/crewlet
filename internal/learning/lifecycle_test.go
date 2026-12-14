@@ -1207,7 +1207,7 @@ func TestTheModelSummarizerMakesOneCallAndParsesIt(t *testing.T) {
 		calls++
 		gotSystem, gotUser = system, user
 		return `{"common_task_pattern":"posted updates","subjects_involved":["finance"]}`, nil
-	}, nil)
+	})
 	got, err := s.Summarize(context.Background(), Cluster{
 		Handle: "ceo", Episodes: []Episode{rawEp("a", t0, "slack_post")},
 	})
@@ -1225,11 +1225,11 @@ func TestTheModelSummarizerMakesOneCallAndParsesIt(t *testing.T) {
 	}
 
 	boom := errors.New("rate limited")
-	s = NewSummarizer(func(context.Context, string, string, string) (string, error) { return "", boom }, nil)
+	s = NewSummarizer(func(context.Context, string, string, string) (string, error) { return "", boom })
 	if _, err := s.Summarize(context.Background(), Cluster{Episodes: []Episode{rawEp("a", t0)}}); !errors.Is(err, boom) {
 		t.Errorf("model error = %v, want it propagated", err)
 	}
-	if _, err := NewSummarizer(nil, nil).Summarize(context.Background(), Cluster{Episodes: []Episode{rawEp("a", t0)}}); err == nil {
+	if _, err := NewSummarizer(nil).Summarize(context.Background(), Cluster{Episodes: []Episode{rawEp("a", t0)}}); err == nil {
 		t.Error("a summarizer with no model answered")
 	}
 	if _, err := s.Summarize(context.Background(), Cluster{}); err == nil {
@@ -1296,16 +1296,16 @@ func TestParseSummaryToleratesWhatAModelActuallySends(t *testing.T) {
 	}
 }
 
-func TestRenderClusterFlattensAndCarriesEveryFieldWhole(t *testing.T) {
+func TestRenderClusterFlattensAndKeepsEveryFieldsEnds(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("x", perTurnDetail+50)
+	long := "OPENING " + strings.Repeat("x ", perTurnDetail) + "CONCLUSION"
 	first := rawEp("a", t0, "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9")
 	first.TaskSummary = "line one\nline two"
 	first.PlanSummary = long
 	second := rawEp("b", t0.Add(-time.Hour))
 	second.ReviewOutcome = "failed"
 
-	got := RenderCluster(provenance.NewBoundary(), Cluster{Handle: "ceo", Episodes: []Episode{first, second}}, nil)
+	got := RenderCluster(provenance.NewBoundary(), Cluster{Handle: "ceo", Episodes: []Episode{first, second}})
 
 	if !strings.Contains(got, "Cluster of 2 similar agent turns") {
 		t.Errorf("the count is not stated:\n%s", got)
@@ -1316,11 +1316,12 @@ func TestRenderClusterFlattensAndCarriesEveryFieldWhole(t *testing.T) {
 	if !strings.Contains(got, "woken by: line one line two") {
 		t.Errorf("newlines were not flattened:\n%s", got)
 	}
-	// NOTHING IS CUT. A field past the budget with no rewrite is carried
-	// whole: the pattern inferred from a stack trace's first 280 bytes is
-	// the trace's opening and none of what the turn was for.
-	if !strings.Contains(got, "   did: "+long+"\n") {
-		t.Errorf("an unrewritten field was not carried whole:\n%s", got)
+	// NOTHING IS CUT. A field past the budget keeps its opening and its end
+	// with a note between: the pattern inferred from a stack trace's first
+	// 280 bytes is the trace's opening and none of what the turn was for.
+	if !strings.Contains(got, "   did: OPENING ") || !strings.Contains(got, "left out here") ||
+		!strings.Contains(got, " CONCLUSION\n") || strings.Contains(got, long) {
+		t.Errorf("a field past the budget did not keep both ends with a note:\n%s", got)
 	}
 	// The whole tool sequence. A shortened one reads as a shorter procedure
 	// — which is the pattern the compactor then writes down as the seat's
@@ -1339,78 +1340,6 @@ func TestRenderClusterFlattensAndCarriesEveryFieldWhole(t *testing.T) {
 	}
 	if strings.Count(got, "\n1. ") != 1 {
 		t.Errorf("turns are not numbered once each:\n%s", got)
-	}
-
-	// A REWRITE IS LABELLED, so the compactor reading it knows the wording
-	// is not the turn's own — and only a field past the budget takes one.
-	condensed := map[string]string{long: "posted the release notes to #eng", "line one line two": "nope"}
-	got = RenderCluster(provenance.NewBoundary(), Cluster{Handle: "ceo", Episodes: []Episode{first}}, condensed)
-	if !strings.Contains(got, "did: (condensed) posted the release notes to #eng\n") || strings.Contains(got, long) {
-		t.Errorf("the rewrite was not rendered in the field's place:\n%s", got)
-	}
-	if !strings.Contains(got, "woken by: line one line two\n") {
-		t.Errorf("a field within the budget took a rewrite:\n%s", got)
-	}
-}
-
-// The summarizer rewrites only the fields past the budget, each once, as the
-// account it is — and a field whose rewrite failed is carried whole rather
-// than dropped or cut.
-func TestTheSummarizerCondensesOnlyTheOutliersBeforeTheCall(t *testing.T) {
-	t.Parallel()
-	longTask := strings.Repeat("stack frame ", 40)
-	longPlan := strings.Repeat("deployed the fix and posted it ", 20)
-	broken := strings.Repeat("unrewritable ", 40)
-	a := rawEp("a", t0)
-	a.TaskSummary, a.PlanSummary = longTask, longPlan
-	b := rawEp("b", t0.Add(-time.Hour))
-	b.TaskSummary, b.PlanSummary = longTask, "short" // the same long task twice
-	c := rawEp("c", t0.Add(-2*time.Hour))
-	c.PlanSummary = broken
-
-	var (
-		mu     sync.Mutex
-		asked  = map[string]EpisodeField{}
-		budget int
-	)
-	fit := func(_ context.Context, handle string, field EpisodeField, text string, n int) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		// THE SEAT'S HANDLE, never its role: the handle is what
-		// addresses the seat's chain, and the role is prose.
-		if handle != "ceo" {
-			t.Errorf("fit asked on seat %q, want the cluster's handle", handle)
-		}
-		if _, again := asked[text]; again {
-			t.Errorf("one text was rewritten twice")
-		}
-		asked[text], budget = field, n
-		if text == flatten(broken) {
-			return "", errors.New("aux unavailable")
-		}
-		return "rewrote " + string(field), nil
-	}
-	var user string
-	s := NewSummarizer(func(_ context.Context, _, _, u string) (string, error) {
-		user = u
-		return `{"common_task_pattern":"p"}`, nil
-	}, fit)
-	if _, err := s.Summarize(context.Background(), Cluster{Handle: "ceo", Role: "ceo-role",
-		Episodes: []Episode{a, b, c}}); err != nil {
-		t.Fatalf("Summarize: %v", err)
-	}
-	if len(asked) != 3 || asked[flatten(longTask)] != FieldTask || asked[flatten(longPlan)] != FieldOutcome ||
-		asked[flatten(broken)] != FieldOutcome || budget != perTurnDetail {
-		t.Errorf("rewrites asked = %v at %d bytes, want the three outliers as their fields at %d",
-			asked, budget, perTurnDetail)
-	}
-	if strings.Count(user, "woken by: (condensed) rewrote task") != 2 ||
-		!strings.Contains(user, "did: (condensed) rewrote outcome") ||
-		!strings.Contains(user, "did: short\n") {
-		t.Errorf("the rewrites did not reach the prompt:\n%s", user)
-	}
-	if !strings.Contains(user, "did: "+flatten(broken)+"\n") {
-		t.Errorf("a field whose rewrite failed was not carried whole:\n%s", user)
 	}
 }
 

@@ -478,6 +478,12 @@ type Options struct {
 	// and the clock of the projection a nil [Options.State] builds.
 	Now func() time.Time
 
+	// LeaseTTL is the fleet's seat lease TTL in force, which bounds how late a
+	// takeover announces a run's ending again: the projection a nil
+	// [Options.State] builds holds each ending for it ([livestate.WithLeaseTTL]).
+	// Zero keeps the shipped TTL.
+	LeaseTTL time.Duration
+
 	// FleetTime is the fleet's time a step-up proof is stamped and judged on
 	// (ADR-0203): every route's one reading ([authz.DecidedAt]), the guard's
 	// proof of a credential presented here, and the questions'
@@ -737,7 +743,7 @@ func New(opts Options) (*App, error) {
 		// ON THE APP'S CLOCK: the live spend window is labelled by the
 		// projection's, and one on the wall clock beside a pinned Now
 		// would answer the surface's questions on two clocks.
-		state = livestate.New(livestate.WithClock(now))
+		state = livestate.New(livestate.WithClock(now), livestate.WithLeaseTTL(opts.LeaseTTL))
 	}
 
 	a := &App{
@@ -991,14 +997,33 @@ func New(opts Options) (*App, error) {
 	// engine built followers: decided as `executor_browser` is, by the same
 	// decision over the same record, and held to its credential as the
 	// socket is (internal/api/browserapi).
+	// TAKEN by a person who may steer the seat, where the engine's store
+	// offers the control class: decided on the run's record and the holder's
+	// view, and handed back through the seat's holder, which a node with
+	// followers always reads and asks, so browserapi.New refuses a control
+	// missing any of them rather than mounting none. Whether the person
+	// asking may take it is offered on `executor_browser` too, its reader
+	// asked with the take's own admission (browserapi.Service.Offering).
 	if watches := opts.Runtime.BrowserWatches(); watches != nil {
-		a.browser, err = browserapi.New(browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
+		o := browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
 			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
-			Guard: authz.ContextGuard(sources.Chart, opts.FleetTime), Clock: opts.FleetTime, CrossSite: a.csrf,
-			Audit: opts.Audit, Now: now})
+			Chart: sources.Chart, Clock: opts.FleetTime, CrossSite: a.csrf, Audit: opts.Audit, Now: now}
+		if controls := opts.Runtime.BrowserControls(); controls != nil {
+			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
+			o.Inputs = opts.Runtime.BrowserInputs()
+			o.Company = func() *org.Organization {
+				if sources.Company == nil {
+					return nil
+				}
+				_, company := sources.Company()
+				return company
+			}
+		}
+		a.browser, err = browserapi.New(o)
 		if err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}
+		sources.ExecutorBrowser = a.browser.Offering(sources.ExecutorBrowser)
 	}
 	// Only the engine knows which parsers registered and what its ${VAR}s
 	// resolved to, so both are read off the runtime rather than taken from
@@ -1520,6 +1545,9 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	a.mountFeedDeadLetters(mount)
 	// An administrator's answer to a queued insight record. See insights.go.
 	a.mountInsights(mount)
+	// An instant on the fleet's time, for the CLI to stamp a login it
+	// installs beside a running node. See fleettime.go.
+	mount("GET /fleet/time", "", a.serveFleetTime)
 }
 
 // deploymentPolicy is the verb one deployment route is decided under: a read

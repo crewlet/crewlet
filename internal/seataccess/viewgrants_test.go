@@ -1,6 +1,8 @@
 package seataccess_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -199,36 +202,125 @@ func TestALapsedGrantAndAnUnreadCatalogueAreSaidAsSuch(t *testing.T) {
 	}
 }
 
-// THE OPEN REQUESTS ARE EVERY READABLE ONE STILL OPEN, OLDEST FIRST.
+// THE OPEN REQUESTS ARE EVERY READABLE ONE STILL OPEN, OLDEST FIRST BY THE
+// REGISTER'S STAMP: each asker's AskedAt here runs the other way, and orders
+// nothing.
 func TestTheOpenRequestsAreEveryOneStillOpen(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
+	register := now
 	fleet := memory.NewFleet()
+	fleet.Clock = func() time.Time { return register }
 	requests, err := seataccess.NewCoordRequests(fleet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := seataccess.GrantRequest{Kind: integration.KindCloudflare, Lane: seataccess.LaneCloudflare,
-		Handle: "sre", Permission: "Origin Write", Hours: 4, Reason: "add the rule", Item: "ENG-58",
-		Ask: "ada"}
 	for id, age := range map[string]time.Duration{"aaaaa11111": time.Hour, "bbbbb22222": 3 * time.Hour,
 		"ccccc33333": seataccess.RequestTTL + time.Hour} {
-		r := base
-		r.ID, r.AskedAt = id, now.Add(-age)
-		if err := requests.Put(t.Context(), r); err != nil {
+		register = now.Add(-age)
+		if err := requests.Put(t.Context(), askedRequest(id, now.Add(age))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := fleet.PutGrantRequest(t.Context(), "ddddd44444", []byte("{not json")); err != nil {
 		t.Fatal(err)
 	}
-	open, err := requests.Open(t.Context(), now)
+	register = now
+	open, err := requests.Open(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(open) != 2 || open[0].ID != "bbbbb22222" || open[1].ID != "aaaaa11111" {
 		t.Fatalf("open = %+v, want the two within the month, oldest first", open)
 	}
+}
+
+// A REQUEST LAPSES ON THE REGISTER'S CLOCK, NEVER ITS ASKER'S: an asker two
+// hours behind wrote an AskedAt a month and an hour old when the register has
+// held the request a month less an hour, so judging AskedAt would delete a
+// request with an hour to run. It lapses at the month, to the instant.
+func TestARequestLapsesOnTheRegistersClockNotItsAskers(t *testing.T) {
+	t.Parallel()
+	took := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
+	register := took
+	fleet := memory.NewFleet()
+	fleet.Clock = func() time.Time { return register }
+	requests, err := seataccess.NewCoordRequests(fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requests.Put(t.Context(), askedRequest("aaaaa11111", took.Add(-2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	held := func(when string, want bool) {
+		t.Helper()
+		open, err := requests.Open(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listed := len(open) == 1; listed != want {
+			t.Errorf("%s: open = %+v, want it listed %v", when, open, want)
+		}
+		if err := requests.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := requests.Request(t.Context(), "aaaaa11111"); (err == nil) != want {
+			t.Errorf("%s: after the sweep the request reads %v, want it kept %v", when, err, want)
+		}
+	}
+	register = took.Add(seataccess.RequestTTL - time.Hour)
+	held("a month less an hour on", true)
+	register = took.Add(seataccess.RequestTTL - time.Nanosecond)
+	held("a nanosecond short of the month", true)
+	register = took.Add(seataccess.RequestTTL)
+	held("the month on", false)
+}
+
+// A REGISTER CLOCK NOBODY COULD READ LAPSES NOTHING: the sweep, which deletes
+// for good, deletes nothing, not even a request it cannot read, and the open
+// requests are every readable one, the month-old included.
+func TestAnUnreadRegisterClockLapsesNoRequest(t *testing.T) {
+	t.Parallel()
+	took := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
+	register := took
+	fleet := memory.NewFleet()
+	fleet.Clock = func() time.Time { return register }
+	requests, err := seataccess.NewCoordRequests(unreadClock{fleet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requests.Put(t.Context(), askedRequest("aaaaa11111", took)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fleet.PutGrantRequest(t.Context(), "bbbbb22222", []byte("{not json")); err != nil {
+		t.Fatal(err)
+	}
+	register = took.Add(2 * seataccess.RequestTTL)
+	if err := requests.Sweep(t.Context()); err == nil {
+		t.Error("a sweep with no clock reading reported nothing wrong")
+	}
+	if listed, err := fleet.GrantRequests(t.Context()); err != nil || len(listed) != 2 {
+		t.Fatalf("after a sweep with no clock reading the register holds %d requests (%v), want both",
+			len(listed), err)
+	}
+	open, err := requests.Open(t.Context())
+	if err != nil || len(open) != 1 || open[0].ID != "aaaaa11111" {
+		t.Fatalf("open = %+v, %v; want the readable request, lapsed or not", open, err)
+	}
+}
+
+// unreadClock is a register whose clock no read reaches.
+type unreadClock struct{ *memory.Fleet }
+
+func (unreadClock) StoreClock(context.Context, coord.BucketClock) (time.Time, error) {
+	return time.Time{}, errors.New("the register's leader did not answer")
+}
+
+// askedRequest is a valid request asked at asked on its asker's clock.
+func askedRequest(id string, asked time.Time) seataccess.GrantRequest {
+	return seataccess.GrantRequest{ID: id, Kind: integration.KindCloudflare, Lane: seataccess.LaneCloudflare,
+		Handle: "sre", Permission: "Origin Write", Hours: 4, Reason: "add the rule", Item: "ENG-58",
+		Ask: "ada", AskedAt: asked}
 }
 
 // WHAT TO ADD AT THE VENDOR IS ONE STEP: each permission the connection lacks,

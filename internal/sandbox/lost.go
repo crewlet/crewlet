@@ -192,19 +192,19 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	// has its pushes on the record, and its report says what each became
 	// rather than that nothing was recorded ([Coordinator.readPushes]). A
 	// lost job did not finish, so no change it asked to open is opened. Held
-	// to the record's bound with the rest of the result ([Coordinator.fitText]).
+	// to the record's bound with the rest of the result ([fitText]).
 	result, err = c.readPushes(ctx, run, cutOff(result, loss.Cause))
 	if err != nil {
 		return nil, c.collectFailed(ctx, run, err)
 	}
-	result = c.fitText(ctx, run, result)
+	result = fitText(result)
 	var outcome runOutcome
 	if read {
 		// THE BOX ANSWERED, which ends any run of failed reads behind this
 		// one, and the record rides the claim from here as a collected
 		// job's does ([Coordinator.completeAdmitted]).
 		run.Collected = true
-		run.Charged, run.CompanyCharged = c.charge(ctx, run, result)
+		run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 		run.Launch = c.publishCollected(ctx, run, result)
 		if run.asked() {
 			// IT ASKED BEFORE IT WENT: the question was written and its harness
@@ -220,7 +220,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	}
 	outcome.Pushed, outcome.PushedElided, outcome.PushedUnread = result.Pushed, result.PushedElided,
 		result.PushedUnread
-	outcome.Engine = run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed})
+	outcome.Engine = run.Launch.Bridged
 	outcome.Lost = &LostRun{
 		Cause: loss.Cause, Why: loss.Cause.Why(),
 		BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",

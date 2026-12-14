@@ -23,6 +23,10 @@ import (
 // watchNow is the clock every watch case reads.
 var watchNow = time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 
+// watchFleet is the fleet's time at watchNow on a node with no measure of its
+// skew.
+func watchFleet() fleettime.Clock { return fleettime.New(func() time.Time { return watchNow }, nil) }
+
 // fakeWatcher is the engine's watch side: the bounds a check is held to, the
 // pickup switch, the running counts, and every record it was handed.
 type fakeWatcher struct {
@@ -98,6 +102,13 @@ func watchArgs() map[string]any {
 // turn's seat (eng) holds in progress, decided by chart.
 func watchRig(t *testing.T, chart authz.Chart) (*tools.Registry, *fakeTracker, *fakeWatcher) {
 	t.Helper()
+	return watchRigOn(t, chart, watchFleet())
+}
+
+// watchRigOn is watchRig on a node whose fleet's time is fleet.
+func watchRigOn(t *testing.T, chart authz.Chart, fleet fleettime.Clock) (*tools.Registry, *fakeTracker,
+	*fakeWatcher) {
+	t.Helper()
 	trk, w := newFakeTracker(), newFakeWatcher()
 	item := trk.tasks["ENG-1"]
 	item.Task.Assignee, item.Task.Status = "eng", worklet.StatusInProgress
@@ -105,7 +116,7 @@ func watchRig(t *testing.T, chart authz.Chart) (*tools.Registry, *fakeTracker, *
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
 		Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Watches: w.as,
-			Now: func() time.Time { return watchNow }},
+			Now: func() time.Time { return watchNow }, Fleet: fleet},
 		Authorize: builtin.Decide(chart, fleettime.New(nil, nil)),
 	}); err != nil {
 		t.Fatalf("register: %v", err)
@@ -173,6 +184,28 @@ func TestAWatchIsRefusedSayingWhatToChange(t *testing.T) {
 	}
 }
 
+// A WATCH'S END IS CONVERTED AT RECEIPT: the until an agent names is read
+// against this node's clock and recorded as that long on the fleet's time, so
+// a node an hour ahead whose measure corrects it records the end an hour
+// sooner on the fleet's time, never the instant as named. Mutation: record
+// the named instant, and every node behind ends the watch an hour late.
+func TestAWatchsEndIsConvertedAtReceipt(t *testing.T) {
+	t.Parallel()
+	ahead := fleettime.New(func() time.Time { return watchNow },
+		func() (time.Duration, time.Duration, bool) { return time.Hour, time.Second, true })
+	reg, trk, w := watchRigOn(t, chartRefuses, ahead)
+	if got := callWorkAs(colleagueCaller(), t, reg, worklet.WatchWorkItemTool, watchArgs()); got.Failed {
+		t.Fatalf("the registration failed: %s", got.Output)
+	}
+	want := ahead.DeadlineIn(48 * time.Hour)
+	if len(w.records) != 1 || w.records[0].Until == nil || !w.records[0].Until.Equal(want) {
+		t.Fatalf("the definition is %+v, want its end at %s on the fleet's time", w.records, want.Shown())
+	}
+	if len(trk.patched) != 1 || trk.patched[0].StartAt == nil || !trk.patched[0].StartAt.Equal(want.Shown()) {
+		t.Fatalf("the item's wait is %+v, want it to start at the watch's end", trk.patched)
+	}
+}
+
 // A REGISTRATION IS TWO WRITES: the watch's definition, then the item's wait
 // under the watch's words until the watch's end, both by the seat.
 func TestARegistrationRecordsTheWatchThenSetsTheItemAside(t *testing.T) {
@@ -189,7 +222,7 @@ func TestARegistrationRecordsTheWatchThenSetsTheItemAside(t *testing.T) {
 	until := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
 	said := "watching github workflow run of acme/web deploy.yml"
 	if rec.Event != worklet.WatchRegistered || rec.Task != "i1" || rec.Seat != "eng" ||
-		rec.Every != 300 || rec.Until == nil || !rec.Until.Equal(until) ||
+		rec.Every != 300 || rec.Until == nil || !rec.Until.Equal(watchFleet().DeadlineIn(48*time.Hour)) ||
 		rec.WakeOn != worklet.WakeOnChange || rec.Said != said ||
 		!strings.Contains(string(rec.Check), `"repo":"acme/web"`) {
 		t.Errorf("the definition is %+v, want eng's watch of i1 every 300s until %s, waking on "+

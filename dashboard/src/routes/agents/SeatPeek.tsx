@@ -325,7 +325,9 @@ function SeatPeekBody({
         <div className="seat-peek-who">
           <h2 className="seat-peek-name">{seat.name}</h2>
           <span className="seat-peek-sub">
-            {[handleLabel(seat.handle), place || "Above every unit"].filter(Boolean).join(" · ")}
+            {[seat.title, handleLabel(seat.handle), place || "Above every unit"]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </div>
       </header>

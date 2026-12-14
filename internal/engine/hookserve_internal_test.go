@@ -131,7 +131,7 @@ func (s *lostServeStore) asked() []sandbox.HookSettle {
 // there, or answer no take, and a check goes red.
 func TestAHooksTakeServesAndPublishesNothing(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, published := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -177,7 +177,7 @@ func TestAHooksTakeServesAndPublishesNothing(t *testing.T) {
 func TestALiveServedNoteTakesNoRoomInTheNextAnswer(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	inbox := boundInbox(t, runs, store, "run-1", launch)
@@ -206,7 +206,7 @@ func TestALiveServedNoteTakesNoRoomInTheNextAnswer(t *testing.T) {
 func TestAServeWhoseWriteFailedIsRemovedOffThePath(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	lost := &lostServeStore{PendingStore: store, lose: 1, failSettles: 1}
 	runs, published := steersOver(t, steerRing, lost)
 	runs.stopped = ctx.Done()
@@ -253,7 +253,7 @@ func TestAServeWhoseWriteFailedIsRemovedOffThePath(t *testing.T) {
 func TestAnUnansweredServeIsServedAgainAtTheNextBoundary(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	lost := &lostServeStore{PendingStore: store, lose: 1, held: make(chan struct{})}
 	runs, _ := steersOver(t, steerRing, lost)
 	runs.stopped = ctx.Done()
@@ -293,7 +293,7 @@ func TestALostStopAnswerWaitsForTheReview(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := sandbox.NewCoordStore(coordmem.NewFleet())
+			store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 			lost := &lostServeStore{PendingStore: store, lose: 1}
 			if held {
 				lost.held = make(chan struct{})
@@ -333,7 +333,7 @@ func TestALostStopAnswerWaitsForTheReview(t *testing.T) {
 func TestANoteIsServedToAJobAtMostThreeTimes(t *testing.T) {
 	logs := captureSteerLogs(t)
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -377,7 +377,7 @@ func TestANoteIsServedToAJobAtMostThreeTimes(t *testing.T) {
 func TestANoteServedAfterALaterOneSaysItWasSentBefore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	inbox := boundInbox(t, runs, store, "run-1", launch)
@@ -422,7 +422,7 @@ func TestANoteServedAfterALaterOneSaysItWasSentBefore(t *testing.T) {
 func TestACollectionDeniesOnlyOnAThreadThatProvesAbsence(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, published := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})
@@ -460,7 +460,7 @@ func TestACollectionDeniesOnlyOnAThreadThatProvesAbsence(t *testing.T) {
 func TestAnUnreadSessionLeavesItsServesUnconfirmed(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, published := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	fileSealed(t, runs, "run-1", steer.Note{ID: "n-1", Text: "use staging", By: "founder"})

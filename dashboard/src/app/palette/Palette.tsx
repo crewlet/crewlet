@@ -53,10 +53,6 @@
  * one holding the top task hit first, as a suggestion the person still
  * presses. A person whose team owns no project can still file work; what
  * they cannot do is have it filed somewhere nobody chose.
- *
- * And the ANSWER (`answer.ts`): a paragraph from the company's own pages and
- * tasks, over the rows, when the term reads as a question — spent in tokens,
- * on the asker's behalf, and said so.
  */
 
 import {
@@ -72,8 +68,6 @@ import {
   CommandPalette as KitPalette,
   Kbd,
   KeyChip,
-  overflowWords,
-  shownBeforeOverflow,
   ThemeSwatch,
   useToast,
   type CommandPaletteGroup,
@@ -82,7 +76,6 @@ import {
 } from "@crewlethq/ui";
 import { isThemeId, themeGroups, themeRegistry } from "@crewlethq/tokens";
 import {
-  BookOpenGlyph,
   CircleAlertGlyph,
   Columns3Glyph,
   FileTextGlyph,
@@ -94,7 +87,7 @@ import {
   UsersGlyph,
   ZapGlyph,
 } from "@crewlethq/icons/glyphs";
-import { buildHash, useNavigator, useRoute } from "../router.tsx";
+import { useNavigator, useRoute } from "../router.tsx";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { useAssistantControl } from "../assistant/control.ts";
 import { capsOf, keyRow, matchesRow } from "../keymap.ts";
@@ -131,8 +124,6 @@ import { PROJECT_PAGE } from "~/contract/work.ts";
 import { itemPath, projectPath, statusLabel, unfinished } from "~/lib/work.ts";
 import { rankProjects } from "~/lib/projectRank.ts";
 import { useOpenProjectSwitcher } from "../header/ProjectSwitcher.tsx";
-import { fmtCount } from "~/lib/format.ts";
-import { renderMarkdown } from "~/lib/markdown.ts";
 import { goSignIn } from "~/lib/session.ts";
 import { copyPageLink } from "~/lib/pageLink.ts";
 import type { ActResult } from "~/protocol/act.ts";
@@ -145,10 +136,8 @@ import { NamedGlyph } from "@crewlethq/icons/glyphs/registry";
 import { QueryState } from "~/components/common.tsx";
 import {
   ALL_ROWS,
-  ALL_ROWS_UNDER_ANSWER,
   GO_TO_ROWS,
   SCOPES,
-  SOURCE_CHIPS,
   ARTIFACT_HITS,
   artifactHits,
   CODE_HITS,
@@ -178,14 +167,10 @@ import {
   type ScopeId,
   type Standing,
 } from "./hits.ts";
-import { useKnowledgeAnswer, type AnswerState, type KnowledgeAnswerReceipt } from "./answer.ts";
 import { useServicesRun, useServicesAsk } from "~/lib/services.ts";
-import { LimitRemedy } from "~/components/LimitRemedy.tsx";
-import { SOURCE_NOUN } from "~/lib/listNouns.ts";
 
 /** What a project step files once the person has chosen where. */
-type Filing =
-  { kind: "create"; title: string } | { kind: "ask"; seat: Seat; question: string; body: string };
+type Filing = { kind: "create"; title: string } | { kind: "ask"; seat: Seat; question: string };
 
 /**
  * The project a project step offers first — the one the top task hit is
@@ -198,7 +183,7 @@ type ProjectSuggestion = { key: string; why: string } | null;
 type Pick =
   | { kind: "assign"; item: string }
   /** Which agent to ask; `project` "" means the project step follows. */
-  | { kind: "ask"; question: string; body: string; project: string; suggested: ProjectSuggestion }
+  | { kind: "ask"; question: string; project: string; suggested: ProjectSuggestion }
   /** Which project to file into. */
   | { kind: "project"; filing: Filing; suggested: ProjectSuggestion };
 
@@ -211,7 +196,7 @@ interface Notice {
 
 /** The note a notice is drawn as. */
 function noticeClass(notice: Notice): string {
-  return notice.refused ? "palette-answer-note is-refused" : "palette-answer-note";
+  return notice.refused ? "palette-note is-refused" : "palette-note";
 }
 
 export function CommandPalette({
@@ -319,9 +304,9 @@ export function CommandPalette({
   const searchTerm = useDeferredValue(term);
 
   // ---- the three questions ---------------------------------------------
-  // A TERM PAST THE ENGINE'S SEARCH BOUND ASKS NEITHER SEARCH NOR THE ANSWER,
-  // and the lead says why (`searchTooLong`): sent, both would be refused, and
-  // a list that silently lost its tasks and pages reads as nothing matching.
+  // A TERM PAST THE ENGINE'S SEARCH BOUND ASKS NO SEARCH, and the lead says
+  // why (`searchTooLong`): sent, each would be refused, and a list that
+  // silently lost its tasks and pages reads as nothing matching.
   const searchable =
     (scope === "all" || scope === "tasks" || scope === "pages" || scope === "artifacts") &&
     !picking;
@@ -446,17 +431,6 @@ export function CommandPalette({
   const titleAnswer = useSettled(titled, term, wantsTitles);
   const nameAnswer = useSettled(names, nameTerm, wantsNames);
 
-  // ---- the answer --------------------------------------------------------
-  const answer = useKnowledgeAnswer(
-    term,
-    runs.knowledge && !picking && (scope === "all" || scope === "pages"),
-  );
-  // A QUESTION THIS READER WILL BE ANSWERED leads the list with a card, and
-  // All makes room for the actions under it (`ALL_ROWS_UNDER_ANSWER`).
-  const answering =
-    answer.kind === "waiting" || answer.kind === "asking" || answer.kind === "answered";
-  const allRows = answering ? ALL_ROWS_UNDER_ANSWER : ALL_ROWS;
-
   // ---- the writes --------------------------------------------------------
   const assign = useAct("update_work_item");
   const create = useAct("create_work_item");
@@ -557,11 +531,14 @@ export function CommandPalette({
     };
   };
 
+  // THE TITLE FIRST, where a seat has one: it is what a row found by "engineer" was found by.
   const seatHint = (seat: Seat, why?: string) => {
-    if (seat.kind === "human") return why ? `human teammate · ${why}` : "human teammate";
+    if (seat.kind === "human") {
+      return [seat.title, "human teammate", why].filter(Boolean).join(" · ");
+    }
     // THE CHART'S NAMES: "Paused by Jane Founder", never the handle.
     const state = labelOf(liveOf(seat), Date.now(), nameOfIn(index));
-    return [handleLabel(seat.handle), state, why].filter(Boolean).join(" · ");
+    return [seat.title, handleLabel(seat.handle), state, why].filter(Boolean).join(" · ");
   };
 
   // ---- a write, pressed from a row ----------------------------------------
@@ -593,15 +570,9 @@ export function CommandPalette({
     if (settle(result)) onClose();
   };
 
-  const doAsk = async (seat: Seat, question: string, body: string, where: string) => {
+  const doAsk = async (seat: Seat, question: string, where: string) => {
     const result = await create.run(
-      {
-        title: question,
-        assignee: seat.handle,
-        ask: seat.handle,
-        project: where,
-        ...(body ? { body } : {}),
-      },
+      { title: question, assignee: seat.handle, ask: seat.handle, project: where },
       { done: `Asked ${seat.name}` },
     );
     if (settle(result)) onClose();
@@ -624,7 +595,7 @@ export function CommandPalette({
   /** File what a project step was holding, into the project chosen. */
   const file = (filing: Filing, where: string) => {
     if (filing.kind === "create") void doCreate(filing.title, where);
-    else void doAsk(filing.seat, filing.question, filing.body, where);
+    else void doAsk(filing.seat, filing.question, where);
   };
 
   /** Where a create lands, as a row's hint says it: "in ENG · Core platform". */
@@ -660,8 +631,6 @@ export function CommandPalette({
   // --- end assistant page actions (WP12) ---
 
   // ---- the three action rows -----------------------------------------------
-  const answeredMd = answer.kind === "answered" ? answer.answer : null;
-
   const actionRows = (): CommandPaletteItem[] => {
     if (picking) return [];
     const rows: CommandPaletteItem[] = [];
@@ -702,7 +671,6 @@ export function CommandPalette({
         : noProjects
           ? "No projects yet. Add one in Worklet."
           : "";
-      const body = answeredMd ? answerBody(answeredMd) : "";
       const choose = hitProject
         ? `choose a project, ${hitProject.key} suggested`
         : "choose a project";
@@ -719,13 +687,10 @@ export function CommandPalette({
           : () => {
               stay();
               if (!suggested) {
-                openPick({ kind: "ask", question: term, body, project, suggested: hitProject });
-              } else if (project) void doAsk(suggested.seat, term, body, project);
+                openPick({ kind: "ask", question: term, project, suggested: hitProject });
+              } else if (project) void doAsk(suggested.seat, term, project);
               else
-                openProjectPick(
-                  { kind: "ask", seat: suggested.seat, question: term, body },
-                  hitProject,
-                );
+                openProjectPick({ kind: "ask", seat: suggested.seat, question: term }, hitProject);
             },
       });
       rows.push({
@@ -897,36 +862,6 @@ export function CommandPalette({
     } else nav.to(["doclet", "pages", id]);
   };
 
-  // THE ANSWER'S SOURCES ARE ROWS TOO, where the search did not already list
-  // them: a chip in the lead is reached by a pointer, and the arrows are the
-  // only way a keyboard reaches anything here. Their own group, UNDER the
-  // actions and numbered as the answer cites them, so a long list of sources
-  // does not push the three writes off the first screen.
-  const sourceRows = (drawn: Set<string>): CommandPaletteItem[] => {
-    if (!answeredMd) return [];
-    return answeredMd.sources.flatMap((s, i) =>
-      drawn.has(`${s.kind}:${s.ref}`)
-        ? []
-        : [
-            {
-              id: `source-${s.kind}-${s.ref}`,
-              icon: s.kind === "task" ? <SearchGlyph size="sm" /> : <FileTextGlyph size="sm" />,
-              label:
-                s.kind === "task" ? (
-                  <>
-                    <span className="palette-key">{s.ref}</span> {s.title}
-                  </>
-                ) : (
-                  s.title
-                ),
-              hint: `source ${i + 1} of the answer`,
-              onSelect: () =>
-                s.kind === "task" ? nav.to(["worklet", s.ref]) : openPage(s.ref, s.url ?? ""),
-            },
-          ],
-    );
-  };
-
   const agentGroups = (cap: number, withUnits: boolean): CommandPaletteGroup[] => {
     // THE ENGINE'S TIERS FIRST, in its order, each with why; then the local
     // index's matches it did not list — so a seat the tiers skip (a goal
@@ -1064,12 +999,8 @@ export function CommandPalette({
       stay();
       if (pick?.kind === "assign") void doAssign(pick.item, seat);
       else if (pick?.kind === "ask") {
-        if (pick.project) void doAsk(seat, pick.question, pick.body, pick.project);
-        else
-          openProjectPick(
-            { kind: "ask", seat, question: pick.question, body: pick.body },
-            pick.suggested,
-          );
+        if (pick.project) void doAsk(seat, pick.question, pick.project);
+        else openProjectPick({ kind: "ask", seat, question: pick.question }, pick.suggested);
       }
     };
     // WHO HOLDS IT NOW, on the assign step: re-assigning a task to its own
@@ -1142,17 +1073,12 @@ export function CommandPalette({
           ...switchHits.filter((hit) => score(hit.label, lower) >= 0),
         ]),
       );
-      push("projects", "Projects", projectRows(allRows));
-      push("tasks", "Tasks", taskRows(allRows));
-      push("pages", "Pages", pageRows(allRows));
+      push("projects", "Projects", projectRows(ALL_ROWS));
+      push("tasks", "Tasks", taskRows(ALL_ROWS));
+      push("pages", "Pages", pageRows(ALL_ROWS));
       for (const g of agentGroups(ALL_ROWS, true)) push(g.id, g.label, g.items);
       push("tools", "Tools", asItems(toolHits(tools, lower, nav, ALL_ROWS)));
       push("actions", "Actions", actionRows());
-      const drawn = new Set([
-        ...(taskAnswer.data?.hits ?? []).slice(0, allRows).map((h) => `task:${h.key}`),
-        ...(pageAnswer.data?.hits ?? []).slice(0, allRows).map((p) => `page:${p.id}`),
-      ]);
-      push("sources", "Sources of the answer", sourceRows(drawn));
       push("search", "Search", asItems(searchHits(term, nav, runs)));
       // CODE TOO, as a scope to go on in: its three questions are its own.
       if (term.length >= SEARCH_MIN && runs.code && viewer.gitlet) {
@@ -1171,7 +1097,7 @@ export function CommandPalette({
       }
       // A SCOPE TO GO ON IN, NOT A MATCH: with nothing found above it, a row
       // first in the list is the one Enter takes, and Enter on a question then
-      // left the reader in the artifacts scope rather than at an answer.
+      // left the reader in the artifacts scope rather than on a row of All.
       if (term.length >= SEARCH_MIN && tooLong === null) {
         push("artifacts", "Artifacts", [
           {
@@ -1202,8 +1128,6 @@ export function CommandPalette({
     push("tasks", "Tasks", rows);
   } else if (scope === "pages") {
     push("pages", "Pages", pageRows(Infinity));
-    const drawn = new Set((pageAnswer.data?.hits ?? []).map((p) => `page:${p.id}`));
-    push("sources", "Sources of the answer", sourceRows(drawn));
   } else if (scope === "artifacts") {
     push("artifacts", "Artifacts", asItems(artifactHits(artifactAnswer.data?.contents ?? [], nav)));
   } else if (scope === "code") {
@@ -1342,16 +1266,13 @@ export function CommandPalette({
           loading={false}
         />
       ) : tooLong ? (
-        // NOT SENT, and said where an answer would be: All still lists the
-        // screens and actions the term matches, and nothing else on the
-        // surface would say why its tasks and pages are missing.
-        <p className="palette-answer-note">{tooLong}</p>
-      ) : (
-        <AnswerLead state={answer} nav={nav} openPage={openPage} />
-      )}
-      {/* WHAT A PRESS CAME TO, UNDER the answer rather than in its place: an
-          answer already paid for is not taken off the screen by a row that
-          could not act, or by the engine refusing one that could. */}
+        // NOT SENT, and said in the lead: All still lists the screens and
+        // actions the term matches, and nothing else on the surface would say
+        // why its tasks and pages are missing.
+        <p className="palette-note">{tooLong}</p>
+      ) : null}
+      {/* WHAT A PRESS CAME TO, under the lead rather than in its place: the
+          reason a search did not run stays beside a row that could not act. */}
       <NoticeLine notice={notice} busy={create.busy} />
     </>
   );
@@ -1590,131 +1511,9 @@ function modeWord(...answers: (SearchOutcome | null | undefined)[]): {
   };
 }
 
-/** The body of an ask filed from a term the knowledge base already answered. */
-function answerBody(answer: KnowledgeAnswerReceipt): string {
-  // WHAT THE ASKER ALREADY SAW, so the agent starts where they are rather
-  // than repeating the search: the answer, and the sources its [n] cite.
-  const sources = answer.sources
-    .map((s, i) => `[${i + 1}] ${s.kind === "task" ? `${s.ref} ` : ""}${s.title}`)
-    .join("\n");
-  return (
-    "What the company's knowledge answered when this was asked:\n\n" +
-    answer.answer_md +
-    (sources ? `\n\nSources:\n${sources}` : "")
-  );
-}
-
-/**
- * A term's answer from the company's knowledge, or the one line that says
- * what would let this reader have one.
- */
-function AnswerLead({
-  state,
-  nav,
-  openPage,
-}: {
-  state: AnswerState;
-  nav: ReturnType<typeof useNavigator>;
-  openPage: (id: string, url: string) => void;
-}) {
-  switch (state.kind) {
-    case "none":
-    case "waiting":
-      return null;
-    case "blocked":
-      return (
-        <p className="palette-answer-note">
-          <BookOpenGlyph size="sm" /> {state.reason}
-        </p>
-      );
-    case "asking":
-      return (
-        <div className="palette-answer" aria-busy="true">
-          <AnswerHead />
-          <p className="palette-answer-wait">Reading your company’s pages and tasks…</p>
-        </div>
-      );
-    case "refused":
-      return (
-        <div className="palette-answer">
-          <p className="palette-answer-note">
-            <BookOpenGlyph size="sm" /> {state.sentence}
-          </p>
-          <LimitRemedy remedy={state.remedy} />
-        </div>
-      );
-    case "unknown":
-      return (
-        <p className="palette-answer-note">
-          <BookOpenGlyph size="sm" /> No answer: {state.reason}
-        </p>
-      );
-    case "answered": {
-      const { answer } = state;
-      const spent = answer.tokens.input + answer.tokens.output;
-      const shownSources = shownBeforeOverflow(answer.sources.length, SOURCE_CHIPS);
-      return (
-        <div className="palette-answer">
-          <AnswerHead />
-          <div className="prose md muted palette-answer-body">
-            {renderMarkdown(answer.answer_md)}
-          </div>
-          {answer.sources.length > 0 && (
-            <div className="palette-answer-sources">
-              <span className="palette-sources-label">Sources</span>
-              {answer.sources.slice(0, shownSources).map((s, i) => (
-                <a
-                  key={`${s.kind}-${s.ref}`}
-                  className="palette-source"
-                  title={s.kind === "task" ? s.ref : s.title}
-                  href={s.kind === "task" ? buildHash(["worklet", s.ref]) : undefined}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    if (s.kind === "task") nav.to(["worklet", s.ref]);
-                    else openPage(s.ref, s.url ?? "");
-                  }}
-                  // NOT A TAB STOP: focus stays in the field, and every source
-                  // is also a row the arrows reach.
-                  tabIndex={-1}
-                >
-                  <span className="palette-source-n">{i + 1}</span>
-                  <span className="palette-source-text">
-                    {s.kind === "task" ? <span className="palette-key">{s.ref}</span> : s.title}
-                  </span>
-                </a>
-              ))}
-              {answer.sources.length > shownSources && (
-                <span className="palette-sources-more">
-                  {overflowWords(answer.sources.length - shownSources, SOURCE_NOUN)}
-                  <span className="sr-only">, listed under Sources of the answer</span>
-                </span>
-              )}
-            </div>
-          )}
-          {/* TOKENS, NEVER MONEY — the unit the company's budget counts. */}
-          <p className="palette-answer-foot">
-            {answer.cached
-              ? "Cached answer, no tokens spent"
-              : `${fmtCount(spent)} tokens, charged to the company`}
-            {answer.model ? ` · ${answer.model}` : ""}
-          </p>
-        </div>
-      );
-    }
-  }
-}
-
-function AnswerHead() {
-  return (
-    <span className="palette-answer-head">
-      <BookOpenGlyph size="sm" /> Answer from your company’s knowledge
-    </span>
-  );
-}
-
 /** What a press came to, while it is out or when it was refused. */
 function NoticeLine({ notice, busy }: { notice: Notice | null; busy: boolean }) {
-  if (busy) return <p className="palette-answer-note">Sending…</p>;
+  if (busy) return <p className="palette-note">Sending…</p>;
   if (!notice) return null;
   return <p className={noticeClass(notice)}>{notice.text}</p>;
 }
@@ -1762,7 +1561,7 @@ function PickLead({
         </p>
       )}
       {busy ? (
-        <p className="palette-answer-note">Sending…</p>
+        <p className="palette-note">Sending…</p>
       ) : notice ? (
         <p className={noticeClass(notice)}>{notice.text}</p>
       ) : null}

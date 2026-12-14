@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -49,7 +50,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		return raw
 	}
 	var tally coord.Tally
-	for i, w := range coord.WindowsAt(time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC), time.UTC) {
+	for i, w := range coord.WindowsAt(fleettime.New(func() time.Time { return time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC) }, nil), time.UTC) {
 		tally.Slots[i] = coord.Slot{Label: w.Label, Used: math.MinInt, RefusedAt: widestInstant}
 	}
 	tally.At = widestInstant

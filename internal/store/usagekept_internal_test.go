@@ -14,14 +14,13 @@ import (
 // IT COUNTS.
 //
 // Each statement leaves out a custody batch in flight ([keptRowSQL]) on two
-// non-default plans: THE LOG IS SOUGHT BY TYPE AND TIME (`event_type IN (…)`
-// walks every row of the type, thirty days of spend for one day's), and THE
+// non-default plans: THE LOG IS SOUGHT BY TYPE AND TIME, a day's spend by its
+// label (`event_type IN (…)` walks thirty days of a type for one day's), and THE
 // IN-FLIGHT IDENTITIES ARE SOUGHT, ONE PROBE PER ROW by `(event_time,
 // event_id)` (`NOT IN` is checked whole per row: 2.4 s at five thousand rows).
 // It must still READ the custody key once per log step, UNION branches too.
 // Mutation: drop [keptRowSQL] from a statement or branch, write it `NOT IN`,
-// use `event_type IN (…)`, compare a turn id to the bare JSON value in
-// [usageLegacyTurnsSQL], or join the log first in [markUsageRederiveSQL].
+// use `event_type IN (…)`, or join the log first in [markUsageRederiveSQL].
 func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 	t.Parallel()
 	db, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
@@ -52,43 +51,11 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 		seeksWindowProbingEachRow(t, s.name, planOf(t, db, query, args))
 	}
 
-	// THE RECORDS OF A TURN WHOSE END STATES NO TALLY are found by the turn
-	// rather than by the day — they can fall on the day before — so that
-	// read seeks the turn index once per turn named, and still probes the
-	// in-flight key from each row it folds.
-	legacy, legacyArgs, err := usageLegacyTurnsSQL(UsageWindow{Start: w.Start, End: w.End,
-		Accepted: "done", SentBack: "self_iterate"}, []string{"t-1", "t-2"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := planOf(t, db, legacy, legacyArgs)
-	turnSeeks, turnProbes := 0, 0
-	for _, step := range strings.Split(plan, "\n") {
-		switch {
-		case scansLog(step), strings.HasPrefix(step, "SCAN u"),
-			strings.Contains(step, "LIST SUBQUERY"):
-			t.Errorf("an untallied turn's records: the plan is %q — step %q walks what it "+
-				"should seek", plan, step)
-		case strings.HasPrefix(step, "SEARCH e "):
-			turnSeeks++
-			if !strings.Contains(step, "crewlet_events_turn_idx (turn_id=?)") {
-				t.Errorf("an untallied turn's records: the plan is %q — step %q does not "+
-					"seek the turn index", plan, step)
-			}
-		case strings.HasPrefix(step, "SEARCH u "):
-			turnProbes++
-		}
-	}
-	if turnSeeks != 1 || turnProbes != 1 {
-		t.Errorf("an untallied turn's records: the plan is %q — want one seek of the turn "+
-			"index and one probe of the batches in flight", plan)
-	}
-
 	// A REPOSITORY'S NAME is a label read once per repository, off the row of
 	// its newest read — found by that read's INSTANT, a seek of the log's key
 	// rather than of the window — and the row it reads is one this node keeps.
 	name, nameArgs := usageRepoNameSQL("repo-1", EncodeTime(at))
-	plan = planOf(t, db, name, nameArgs)
+	plan := planOf(t, db, name, nameArgs)
 	nameSeeks, nameProbes := 0, 0
 	for _, step := range strings.Split(plan, "\n") {
 		switch {
@@ -112,9 +79,9 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 	query, args := markUsageRederiveSQL("batch-1")
 	if plan := planOf(t, db, query, args); !strings.HasPrefix(plan,
 		"SEARCH u USING INDEX custody_unsettled_rows_batch_idx") ||
-		!strings.Contains(plan, "SEARCH e ") || scansAnyLog(plan) {
+		!strings.Contains(plan, "SEARCH e ") || scansAnyLog(plan) || strings.Contains(plan, "SCAN d") {
 		t.Errorf("a kept settle's mark: the plan is %q — it must start from the batch's "+
-			"identities and seek the log for each", plan)
+			"identities and seek the log, and each row's days, for each", plan)
 	}
 }
 
@@ -295,6 +262,15 @@ func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
 				t.Errorf("%s: the plan is %q: step %q does not seek the spans by their length",
 					name, plan, step)
 			}
+		case strings.HasPrefix(step, "SEARCH d "):
+			// A DAY'S SHARES OF SPEND, sought by its label (node/0079).
+			logSteps++
+			if !strings.Contains(step, "crewlet_spend_days_day_idx (charge_day=?") {
+				t.Errorf("%s: the plan is %q: step %q does not seek the day's label, so it "+
+					"walks every day's shares of spend", name, plan, step)
+			}
+		case strings.HasPrefix(step, "SEARCH e ") && strings.Contains(step, "event_time=? AND event_id=?"):
+			// A SHARE'S RECORD, by its key: one row a share, read with it.
 		case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
 			logSteps++
 			if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {

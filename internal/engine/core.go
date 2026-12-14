@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
@@ -86,10 +87,18 @@ type core struct {
 	assistantReader *assistantdomain.Reader
 	assistantWriter *assistantdomain.Writer
 
+	// assistantLog is the assistant log's clock, which stamped every
+	// proposal's instants the assistant's windows are judged against.
+	assistantLog assistant.LogClock
+
 	// executorReader and executorWriter are the executor log's two sides,
 	// built on every data node for the same reason ([core.openExecutor]).
 	executorReader *executordomain.Reader
 	executorWriter *executordomain.Writer
+
+	// executorClock is the executor log's clock, which a sealed box's age is
+	// judged on ([executorTrash.agedArchives]).
+	executorClock logClock
 
 	// accessReader and accessWriter are the access log's two sides, built on
 	// every data node for the same reason ([core.openAccess]).
@@ -178,7 +187,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	if err = c.openAssistant(e, sl); err != nil {
 		return err
 	}
-	if err = c.openExecutor(sl); err != nil {
+	if err = c.openExecutor(e, sl); err != nil {
 		return err
 	}
 	if err = c.openAccess(e, sl); err != nil {

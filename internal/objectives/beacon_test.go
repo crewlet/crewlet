@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -148,7 +147,7 @@ func edge(at time.Time, off, err time.Duration) fleettime.Clock {
 }
 
 // AN HONEST REPORT IS ADMITTED WITH BOTH EDGES AT THE CAP, and one a
-// nanosecond longer is not: the minter's measure errs iam.WindowClockErr late
+// nanosecond longer is not: the minter's measure errs fleettime.WindowClockErr late
 // (its latest stamps two caps past the fleet's time) and the judge's as far
 // early (its earliest reads two caps short), so the lifetime less the time
 // left undercounts the true time by four caps, which the bound gives back.
@@ -158,8 +157,8 @@ func TestAnHonestReportIsAdmittedWithBothEdgesAtTheCap(t *testing.T) {
 	t.Parallel()
 	minted := time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)
 	const elapsed = 10 * time.Minute
-	expires := edge(minted, -iam.WindowClockErr, iam.WindowClockErr).DeadlineIn(artifacts.TicketLifetime)
-	judge := edge(minted.Add(elapsed), iam.WindowClockErr, iam.WindowClockErr)
+	expires := edge(minted, -fleettime.WindowClockErr, fleettime.WindowClockErr).DeadlineIn(artifacts.TicketLifetime)
+	judge := edge(minted.Add(elapsed), fleettime.WindowClockErr, fleettime.WindowClockErr)
 	for _, tc := range []struct {
 		elapsed time.Duration
 		admit   bool

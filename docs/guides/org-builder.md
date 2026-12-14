@@ -45,7 +45,8 @@ what the engine answers, never whether somebody is signed in:
 | the active revision (the fleet's, which every node answers whatever it runs) | the organization, ready to edit |
 | `404 no_active_revision` (no fleet activation, this node knows no company) and the organization the node pushes names no company | creating the company |
 | `404 no_active_revision`, while the organization names a company | "This node is still catching up". Try again shortly, or use another node |
-| `503 unavailable`: the node could not read the fleet's activation from the coordination store | "The engine could not serve the configuration", with **Retry**. A coordination store electing a leader is out for a few seconds |
+| `503 unavailable` naming a wait: the node could not read the fleet's activation from the coordination store, which is out for a few seconds while it elects a leader | what it showed (the page loading, at first), until the read made again once the wait is out answers |
+| `503 unavailable` naming no wait: a condition of the node waiting does not clear | "The engine could not serve the configuration", in the engine's words, with **Retry** |
 | `401` or `403`, to somebody signed in | the organization from the org projection, read-only, every edit and control held with its reason in its tooltip. Where the projection names no company yet, "Reading the configuration needs Admin access.", with **Sign in as somebody else** |
 | `401` or `403`, to nobody signed in | "Editing the organization needs you to sign in.", with **Sign in**, which comes back to the builder |
 | any other `404`, the engine's or one something in front of it wrote | "This process does not serve the configuration." It has no configuration store; open the dashboard on a node running the engine |
@@ -346,7 +347,7 @@ The company is the root; the top-level seats and units hang off it, and each
 unit's seats and child units off that unit, every seat a node joined to its unit
 by an orthogonal branch. A node shows its mark (an agent's figure, a person's
 ringed glyph, a unit's glyph or the company's logo) and its name. Under a seat's
-name are its kind and handle: "agent · @pm". An agent's live state is a dot on
+name are its title, else its kind, and handle: "Product Manager · @pm", "agent · @pm". An agent's live state is a dot on
 the corner of its mark, explained by the status legend, with its word in the
 node's tooltip; a state change never changes a node's size. A person's seat, and
 an agent the engine has given no state yet, draw no dot. Under a unit's name is
@@ -431,7 +432,7 @@ seat, in the chart's order, with the columns:
 
 | Column | What it holds |
 |---|---|
-| **Name** | the node's mark and name, with a select box before it, and under the name a seat's kind and handle ("agent · @qa", "human · @avery"), a unit's type and size, or "company". A seat's name opens its page. Each team and the company carry a small add pill beside the name ("Add to *team*": unit, agent seat, human seat) |
+| **Name** | the node's mark and name, with a select box before it, and under the name a seat's title, else its kind, and handle ("QA Engineer · @qa", "agent · @qa", "human · @avery"), a unit's type and size, or "company". A seat's name opens its page. Each team and the company carry a small add pill beside the name ("Add to *team*": unit, agent seat, human seat) |
 | **Status** | a seat's state over what else is true of it, in the row's two lines (see [The running company](#the-running-company)); a team's or the company's, a summary of the agents in it, what waits on a person over the rest |
 | **Reports to** | a seat's primary manager, or a team's lead, drawn as that seat; a seat's chip opens its page |
 | **Problems** | what a person would act on about the seat, as the worst one's tag and a count of the rest, each with its sentence in its tooltip: a failure, every model at its plan's limit, running on its fallback, a spent or nearly spent budget, a seat no node runs |
@@ -609,8 +610,8 @@ Fields are split into tabs:
 
 | Node | Tabs |
 |---|---|
-| Agent seat | **Profile** (name, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (learning, workers, placement and the executor box's numbers, then what the configuration document sets, and Delete) |
-| Human seat | **Profile** (name, email, handle and kind; the **Person** who holds the seat; and the role: goal, backstory, responsibilities), **Contact** (contact identities and availability), **Work** (manages, and Delete) |
+| Agent seat | **Profile** (name, title, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (learning, workers, placement and the executor box's numbers, then what the configuration document sets, and Delete) |
+| Human seat | **Profile** (name, title, email, handle and kind; the **Person** who holds the seat; and the role: goal, backstory, responsibilities), **Contact** (contact identities and availability), **Work** (manages, and Delete) |
 | Unit | **Profile** (name, key, type, purpose, goals), **Leadership** (Reports to, the unit's lead, and channel), **Work** (owns, references, schedules), **Advanced** (tool credentials, and Delete) |
 
 The company's name form is one field, with no tabs. A tab carries one marker, the most urgent: the number of problems in it, else a warning, else a dot for changes made there and not applied. A field that stops **Apply** marks its tab the same way, and pressing Enter in any field opens the tab holding the reason.
@@ -660,6 +661,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | You can change | Notes |
 |---|---|
 | Name | Prose; two seats may share a name. A renamed seat keeps its handle, memory and mailbox, but an agent seat onboards again: its onboarding progress is stamped with its own name and the names of the units above it. |
+| Title | What the seat does ("Software Engineer", "Founder"), one line, beside the name. Optional: with one, the name can be anything. The seat's header, its card on the chart and the seat finders show it, and a colleague lookup finds the seat by it. Emptying the box removes it. |
 | Handle | The address every lead, `manages` entry and mention names the seat by, and the seat's identity: its mailbox, schedules and everything it has learned (diary, episodes, skills, colleague profiles, executor sessions) are keyed on it. Editable on a seat this draft added; shown and not edited on a saved one, where **Replace this seat…** gives the role another handle (see [Replacing a seat](#replacing-a-seat)). |
 | Kind | Never. A seat keeps the kind it was added with; see [A seat keeps its kind](#a-seat-keeps-its-kind). |
 | Profile icon: character, color | Agent seats. One of the thirty Crewlet characters and one of six colours, written to the seat's `avatar`; it is the seat's badge on every screen and its node on both charts. A seat that never chose is drawn as the look the engine picks from its handle, and changing only one of the two writes only that one. |
@@ -776,7 +778,7 @@ The **audit summary** is prefilled from the changes and recorded with the revisi
 
 A save whose answer is lost (a dropped connection, a gateway timeout) may still have been stored. The builder never assumes either way: it reads the revision history and treats the save as done when it finds a revision whose parent is the draft's base and whose summary carries the write id. It walks back from the active revision, so it also finds a save somebody has built on since; it then says "Saved. Revision `<id>`, built on it, is active now.", naming that later revision, which every node applies with your changes in it. If the save did not land, it says so and offers to save again. If the engine cannot be asked, editing pauses and the review offers **Check again** and **Save again**; a second save carries the same write id, so a first save that did land is recognized as yours rather than replayed on top of itself.
 
-The same holds when you leave the builder, or the tab reloads, before the answer arrives. The kept draft is marked with the save's write id before the save is sent, so the next time the builder opens in this tab it settles that save first. If it landed, the builder says "Your last save was stored and is being applied" (or, when a revision built on it is active by then, "Your last save was stored. Revision `<id>`, built on it, is active now.") and does not offer the draft again, since replaying it onto its own revision would apply every change twice. If it did not, the draft comes back as any kept draft does. While the engine still cannot say, editing stays paused, with **Check again**. Coming back while that save is still on its way, the builder waits for its own answer before settling anything.
+The same holds when you leave the builder, or the tab reloads, before the answer arrives. The kept draft is marked with the save's write id before the save is sent, so the next time the builder opens in this tab it settles that save first. If it landed, the builder says "Your last save was stored and is being applied" (or, when a revision built on it is active by then, "Your last save was stored. Revision `<id>`, built on it, is active now.") and does not offer the draft again, since replaying it onto its own revision would apply every change twice. If it did not, the draft comes back as any kept draft does. While the engine still cannot say, editing stays paused, with **Check again**; when it names a wait, the builder asks again by itself once the wait is out. Coming back while that save is still on its way, the builder waits for its own answer before settling anything.
 
 ### After saving
 
@@ -794,7 +796,7 @@ The strip under the toolbar follows the revision:
 | Revision `<id>` has been activated since. | another revision was activated before every node had applied yours, often one built on it, carrying your changes. Every node has either applied yours or gone straight to the later one without running yours (two activations inside one reconcile tick are never attempted one by one) and failed to apply it there. Also said of a save whose answer was lost, found afterwards, by when another revision had been activated. The strip stops following it; **Settings › Nodes** shows how the nodes take the newer one |
 | Whether it has been applied can't be followed from here. The org chart shows its changes once this node applies them. | a unit lead's save whose answer was lost. Without `admin` the strip reads no fleet, and the save carries no epoch to compare this node's against until this node attempts the saved revision, when the strip follows it from there |
 
-Beside it: **View changes**, which opens what the save changed on the Configuration screen (the saved revision against the one the draft started from; after creating the company it is **View the configuration**, since a first revision has nothing to differ from), and **Copy as YAML**, which reads the active company as YAML (credentials redacted, as every configuration read is) so a `company.yaml` kept in a repository can be brought back in step. `crewlet config import company.yaml` writes it back. Both read the company document, so a lead without `admin` is offered neither.
+Beside it: **View changes**, which opens what the save changed on the Configuration screen (the saved revision against the one the draft started from; after creating the company it is **View the configuration**, since a first revision has nothing to differ from), and **Copy as YAML**, which reads the active company as YAML (credentials redacted, as every configuration read is) so a `company.yaml` kept in a repository can be brought back in step. `crewlet config import company.yaml` writes it back. Both read the company document, so a lead without `admin` is offered neither. Copy as YAML's dialog stays loading through a `503` naming a wait, until the read made again once the wait is out answers; any other refusal is said in the dialog.
 
 Without `admin`, the strip follows a save by the node serving the dashboard alone: its health push says the epoch it applied and what its last attempt made of which revision, so a refusal there is said as one rather than as an apply that never ends. With `admin`, each node's row in the fleet view is read by the same rule, since the row carries the epoch the node last applied beside the one it last attempted: a node that moved past the save's epoch has applied the save once it has applied an epoch at or past it (even if it has refused a still later one since), or when it runs the saved revision, which only the row says. While the dashboard has lost its connection to the engine, the strip keeps what the node last said about the save rather than going back to saying it is being applied, and so does Structure opened during the outage after another page.
 
@@ -871,9 +873,10 @@ setup flow in Company › Integrations) is found at the next check, not at the
 save. The status reads "The configuration changed", editing pauses, and a
 banner offers **Show what changed** (the newer revision against the draft's
 base, to a reader who may read the company document) and **Update my draft**.
-A builder with no changes moves onto the newer revision by itself. An open
-editor keeps what you typed and the selection stays, so an unapplied edit
-applies to the newer revision.
+A builder with no changes moves onto the newer revision by itself, asking
+again once any wait the engine names is out. An open editor keeps what you
+typed and the selection stays, so an unapplied edit applies to the newer
+revision.
 
 Updating replays each change onto the revision the engine holds now, with one
 of three outcomes:

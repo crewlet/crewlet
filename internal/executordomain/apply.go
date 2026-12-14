@@ -130,6 +130,8 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 		return applyConversation(ctx, tx, c, payload)
 	case KindSeat:
 		return applySeat(ctx, tx, c, payload)
+	case KindHarness:
+		return applyHarness(ctx, tx, c, payload)
 	}
 	// A KIND THIS BUILD DOES NOT KNOW REACHES HERE ONLY AT A VERSION IT CAN
 	// READ, which is a writer publishing a kind it never declared; failing is

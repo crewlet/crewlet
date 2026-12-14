@@ -75,6 +75,7 @@ func ownRecordToolsDecidedBy(t *testing.T, person *personSpy, views *viewStore,
 	out := map[string]tools.Callable{}
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
 		Work: builtin.WorkDeps{
+			Fleet:  fleettime.New(nil, nil),
 			Reader: trk, Writer: trk.as,
 			PersonWriter: func(builtin.Actor) builtin.PersonWriter { return person },
 			ViewWriter:   func(builtin.Actor) builtin.ViewWriter { return views },
@@ -302,6 +303,7 @@ func personDeps(person *personSpy, dir *directory) builtin.WorkDeps {
 	trk := newFakeTracker()
 	company := ownRecordCompany()
 	return builtin.WorkDeps{
+		Fleet:  fleettime.New(nil, nil),
 		Reader: trk, Writer: trk.as, Inbox: trk,
 		PersonWriter: func(builtin.Actor) builtin.PersonWriter { return person },
 		Seats:        func() []colleague.Seat { return builtin.Corpus(company, nil, nil) },

@@ -136,7 +136,6 @@ func operatorArguments(t *testing.T) map[string]map[string]any {
 	t.Helper()
 	full := fullDeps(t)
 	company := &org.Organization{Name: "Acme"}
-	answers := newAnswerRig()
 	actor := full.Work.Actor
 	out := map[string]map[string]any{}
 	talk := full.Chat
@@ -151,8 +150,7 @@ func operatorArguments(t *testing.T) map[string]map[string]any {
 		Runs: builtin.RunDeps{Desk: &deskFake{}, Actor: actor},
 		Pauses: builtin.SeatPauseDeps{Pauses: coordmem.NewFleet(), Announce: &announced{},
 			Org: func() *org.Organization { return company }, Actor: actor},
-		Steer:  builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
-		Answer: builtin.AnswerDeps{Models: answers.model, Budget: answers.budget, Actor: actor},
+		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
 
 		// AND THE ARTIFACTS' TOOLS, which name what they write by `artifact`.
 		Artifacts: full.Artifacts, ArtifactData: full.ArtifactData,

@@ -47,7 +47,7 @@ func TestASeatsLearningWaitsAtItsShareOfTheDay(t *testing.T) {
 		{"at the share exactly", 150, types.AuxPersistDecider, day, true},
 		{"past the share", 160, types.AuxSkillSynthesizer, day, true},
 		{"the raw cap's compaction past the share", 160, types.AuxEpisodeCompaction, day, false},
-		{"work that is not learning past the share", 160, types.AuxMemoryFilter, day, false},
+		{"work that is not learning past the share", 160, types.AuxWakeTriage, day, false},
 		{"the next company day", 160, types.AuxPersistDecider, day.Add(24 * time.Hour), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -55,13 +55,13 @@ func TestASeatsLearningWaitsAtItsShareOfTheDay(t *testing.T) {
 			fleet := coordmem.NewFleet()
 			seatScope, learningScope := coord.AgentScope("a-1"), coord.LearningScope("a-1")
 			for scope, tokens := range map[string]int{seatScope: 1000, learningScope: c.learned} {
-				if _, err := fleet.PostChargeSeat(ctx, scope, tokens, coord.WindowsAt(day, time.UTC)); err != nil {
+				if _, err := fleet.PostChargeSeat(ctx, scope, tokens, windowsAt(day, time.UTC)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			inner := &countingProvider{}
 			p := recordedProvider{inner: inner, use: auxspend.Use{Stage: types.AuxStageReflection, Purpose: c.purpose},
-				now:   func() time.Time { return c.at },
+				now: func() time.Time { return c.at }, clock: fleetOn(func() time.Time { return c.at }),
 				share: &learningShare{budgets: fleet, seat: seatScope, learning: learningScope, zone: time.UTC, max: 0.15}}
 			if !c.purpose.Learning() {
 				p.share = nil
@@ -73,7 +73,7 @@ func TestASeatsLearningWaitsAtItsShareOfTheDay(t *testing.T) {
 			if c.held || !c.purpose.Learning() {
 				return
 			}
-			learned, err := fleet.Used(ctx, learningScope, coord.WindowsAt(c.at, time.UTC))
+			learned, err := fleet.Used(ctx, learningScope, windowsAt(c.at, time.UTC))
 			if err != nil || learned.In(period.Day).Used < 50 {
 				t.Errorf("the learning counter reads %+v (%v), want the call's 50 tokens counted", learned, err)
 			}

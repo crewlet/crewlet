@@ -8,7 +8,7 @@
 |---|---|
 | `queue` | The EventQueue contract: durable mailboxes, ephemeral ask/broadcast, dead letters; the `memory` and `jetstream` backends certified by one `queuetest` suite. |
 | `coord` | Cross-process ownership and fleet agreement: TTL leases with a monotonic fencing epoch, and the contracts for every record the whole company must agree on now (activation pointer, counters, claims, node statuses, sandbox runs), kept by `coord/kv` and the `coord/memory` twin. |
-| `fleettime` | The fleet's time as an interval over a node's measured clock offset, and the four stamps whose type is the promise they keep (a deadline never early, a lapse never late, an age either way): no raw edge leaves it (ADR-0203) |
+| `fleettime` | Fleet time as an interval over a node's measured offset; five stamps whose type is their promise (deadline never early, lapse never late, age either way, an event ordered past its error): no raw edge leaves it (ADR-0203) |
 | `store` | The node's local databases: its own file (audit log, learning memory, config revisions) and the replicated estate beside it, which only a state log's applier writes; backup copies, locks and migrations. |
 | `statelog` | The replicated state-log framework: one ordered stream per domain is the write-ahead log every data node derives identical SQL rows from, with its write authority, read levels, retention, recovery and alarm table. |
 | `textindex` | The engine's own lexical search: the analyzer that turns a document into terms, BM25 ranking over the inverted list, and term search of a single text; pure functions, the SQL is `search`'s. |
@@ -128,7 +128,7 @@
 | `usage` | What each node's seats, schedules and people did each company day, and who read unit-private repositories: one record per node and day, replicated by `statelog` (ADR-0020), summed by the reader. |
 | `gitlet` | The code domain of Gitlet, the engine's own git host: repositories, their changes, reviews and merge queue as records on the `CREWLET_CODE_LOG` state log, with the packs' bytes in the object store. |
 | `chatlet` | Chatlet, the engine's own chat and `statelog`'s ninth domain: channels, rooms, DMs, threads, messages, reactions, retention, erase and prune, with the routing snapshot a wake derives from. |
-| `knowledge` | The backend-neutral seam through which turn-start knowledge prefetch and `search_knowledge` search the one team knowledge base, best effort, plus the one bound on ranked-search query text. |
+| `knowledge` | The backend-neutral seam through which `search_knowledge` searches the one team knowledge base, best effort, plus the one bound on ranked-search query text. |
 | `providers/llm` | The model contract a harness implements: a conversation in, an answer and usage out, and for a seat at work the phase's tools as a `ToolHost` the harness calls natively |
 | `providers/llm/chain` | The seat's model fallback: an `llm.Provider` over its entries tried in order, per call, with a per-launch `Pick` for executors and `Unready`/`KnownLimit` to answer without a call |
 | `providers/llm/fleet` | The LLM fleet balancer: which member of a fleet of entries takes a seat job's next piece of work, from its sign-ins' readings, sit-outs and refusals, and the walk a failed call takes |
@@ -218,7 +218,7 @@
 | `api/secretsapi` | `/secrets`: the company's credentials, written through a running node because the coordination broker has no socket; admin-only, reveals are break-glass and logged, a write re-activates the revision that reads it. |
 | `api/stream` | The dashboard's `/ws/stream` socket: pushes decided per reader and room, its query channel, and how any held connection's credential is decided again. |
 | `api/dictation` | The `/ws/dictation` socket: a person's audio to the recognizer and its partials and finals back, admitted and kept decided as `/ws/stream` is, with its session limits. |
-| `api/browserapi` | A person's REST surface onto a seat's browser: the frames stream, decided by `executors.browser.watch` on the run's seat, held to its credential, served inert under a fixed type and audited as one watch session. Decisions are in the package doc. |
+| `api/browserapi` | A person's REST surface onto a seat's browser: the frames stream, and taking, handing back and acting in it, each decided on the run's seat; the stream held to its credential and served inert; each watch and take audited. Decisions are in the package doc. |
 | `observe` | The observability edge: what becomes a durable event-store row, what reaches the live dashboard, and the custody that lets a node without `data` keep its events on the fleet's data nodes. |
 | `eventfan` | Answers the fleet's turn-level history (events, turns, traces, tool calls, outcomes) by asking every data node its own store at query time and merging exactly, with a coverage naming nodes that did not answer (ADR-0021) |
 | `tokens` | Rolls LLM spend into the one breakdown a dashboard renders (phase, model, provider, worker, seat, time), for the live window and for named windows read from the replicated `usage` domain. |
@@ -245,8 +245,7 @@
 | `capability` | What one agent seat can reach, as the seat is told it: a pure snapshot of its access, the closed list of what counts as a change, the difference between two snapshots, and the two prompt sections that say them. |
 | `fleetsecrets` | The company's credential store on the coordination KV: this package owns the sealing key, coordination owns the bytes; an operator view and a separate engine view over one bucket. |
 | `vaultkeyring`, `vaultkeyring/vaultkeyringtest` | Opens a keyring kept as Vault transit ciphertext (`secrets.vault`) at start, one login and one decrypt per entry, the token dropped; and a recorded fake of those two calls. |
-| `compact` | Fits text to a size budget by having the seat's auxiliary model rewrite it, never by cutting it; refuses with an error rather than degrade to a cut. |
-| `textcut` | Shortening a string on a rune boundary, with one marker and one rule for every cut: the last resort, never a way to fit text a model or person acts on |
+| `textcut` | Shortening text with one marker for every cut: a payload named by size and digest, a long text kept at both ends, a rune-boundary cut last |
 | `activityline` | The executor activity transcript's line grammar: a numbered call, its whole input where cut, its timed result; written by `sandbox/executor`, read by `assistant` and the dashboard. |
 | `tabular` | CSV and XLSX downloads of a table, one implementation of each, escaping formula-like cells and refusing what a format cannot hold, shared by the datastore export and the assistant's table cards |
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
@@ -266,7 +265,7 @@
 | `browser/boxhelper/control` | The box helper's side of a person's control of a seat's browser: the hold and what the model is told at its end, the person's input, read against the engine's lists, the field guard before their typing, and what its pages ask. Decisions are in the package doc. |
 | `browser/boxhelper/live` | The box helper's live view of a seat's browser: its tabs, its screen while somebody watches, the check-in, and the relay, one per job, that carries them over `relay.sock` to the run's bridge. Decisions are in the package doc. |
 | `browser/chromiumtest` | Test support: the two pinned Chromiums a case drives (`Newest`, `Floor`, `Each`), how one is launched, and what its protocol describes (`Protocol`), never the machine's Chrome. |
-| `browser/control` | A person's control of a seat's browser on the node holding the seat: the lease followed through one class watch a node, the hold each job's hub restates to its box and its words, who holds it, and each hold's trace. Decisions are in the package doc. |
+| `browser/control` | A person's control of a seat's browser on the seat's holder: the lease, followed by one class watch a node; the hold a hub restates to its box; who holds it, its words and trace; hand-back and input on a signed channel; `wait_for_browser`. Decisions are in the package doc. |
 | `browser/holderask` | The one loop asking a seat's holder on the browser's signed channels, generic over the channel: the seat's lease read, the incarnation it names asked, only its bound reply believed, a move followed within one budget. Decisions are in the package doc. |
 | `browser/hostreach` | The launch's check that a browser seat's box is off its host's network: the box on the engine's own kernel (`EngineKernel`), and no route of it reaching a listener on the engine's loopback (`Check`), with the box's half (`reach.js`). |
 | `browser/screen` | A seat's browser screen across the fleet: the hub on the seat's holder bounding what a box's relay posts, and the follower streaming it to whoever watches. Decisions are in the package doc. |

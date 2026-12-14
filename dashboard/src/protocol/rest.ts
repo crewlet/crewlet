@@ -47,6 +47,7 @@ import {
 import type { LogRefusal, QueryRefusal } from "./types.ts";
 import { answeredByEngine, markedByEngine } from "./engineAnswer.ts";
 import { remedyOf, type Remedy } from "./remedy.ts";
+import { retryAfterMs } from "./retry.ts";
 
 /**
  * What the engine said when it refused.
@@ -464,6 +465,77 @@ export function streamRefusal(status: number, envelope: Record<string, unknown>)
  */
 export async function retryHintOf(response: Response): Promise<number | null> {
   return (await readRefusal(response)).retryHint;
+}
+
+/**
+ * The wait before a request `err` refused is made again, or `null` where it
+ * is not: only the engine's own, a `503` it wrote naming one
+ * ([RestError.retryHint], read by `retryAfterMs`). A failure nobody answered,
+ * a gateway's page and any other refusal name none, and nothing asks again on
+ * a timer of the client's own: what follows them is the caller's.
+ */
+export function engineWaitMs(err: unknown): number | null {
+  return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
+}
+
+/**
+ * `read`, made again after the wait the engine named on a refusal of it
+ * ([engineWaitMs], or `waitOf` for a route with a budget of its own), as
+ * often as it names one, until it answers or is refused naming none: the
+ * REST loader's retry, for a reader outside it that holds what it draws
+ * through the wait. Any other refusal, and a failure nobody answered, is
+ * the reader's at once. `signal` ends a wait as it ends a read, rejecting
+ * as an abort.
+ */
+export async function readThroughWaits<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+  waitOf: (err: unknown) => number | null = engineWaitMs,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await read(signal);
+    } catch (err) {
+      const wait = waitOf(err);
+      if (wait === null || signal.aborted) throw err;
+      await waitOut(wait, signal);
+    }
+  }
+}
+
+/** Runs `fire` once after `ms`; the result cancels it. */
+export type SetTimer = (fire: () => void, ms: number) => () => void;
+
+/** The browser's own timer, which a wait runs on unless its reader keeps a clock. */
+function browserTimer(fire: () => void, ms: number): () => void {
+  const timer = setTimeout(fire, ms);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * Resolves once `ms` is out on `setTimer`, or rejects with `signal`'s reason
+ * once it aborts.
+ */
+export function waitOut(
+  ms: number,
+  signal: AbortSignal,
+  setTimer: SetTimer = browserTimer,
+): Promise<void> {
+  return new Promise((done, stop) => {
+    if (signal.aborted) {
+      stop(signal.reason);
+      return;
+    }
+    const end = () => {
+      cancel();
+      stop(signal.reason);
+    };
+    const cancel = setTimer(() => {
+      signal.removeEventListener("abort", end);
+      done();
+    }, ms);
+    signal.addEventListener("abort", end, { once: true });
+  });
 }
 
 /**

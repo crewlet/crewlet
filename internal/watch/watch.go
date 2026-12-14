@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -86,7 +87,8 @@ func MinInterval(k check.Kind) (time.Duration, bool) {
 	return 0, false
 }
 
-// Registration is a watch as an agent or a plan asks for it.
+// Registration is a watch as an agent or a plan asks for it. Until is the
+// instant asked for, read on the registering node's clock ([Registration.End]).
 type Registration struct {
 	Item   string
 	Seat   string
@@ -146,6 +148,21 @@ func (r Registration) Validate(now time.Time, running Running) error {
 	return errors.Join(faults...)
 }
 
+// Clock is c held to [fleettime.WindowClockErr]: the clock a watch's end and its
+// next run are minted and judged on.
+func Clock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
+
+// End is r's until converted at receipt (ADR-0203): what is left of it on
+// now, the reading [Registration.Validate] held it to, minted on fleet, read
+// right after now on this node. Never earlier than until relative to that
+// reading, and at most 4·fleettime.WindowClockErr later. It is rounded UP to the
+// microsecond the tracker's row keeps (store.EncodeTime), so the row and the
+// record carry one end and neither is shortened.
+func (r Registration) End(now time.Time, fleet fleettime.Clock) fleettime.Deadline {
+	end := Clock(fleet).DeadlineIn(r.Until.Sub(now))
+	return end.Plus((time.Microsecond - time.Duration(end.Shown().Nanosecond())%time.Microsecond) % time.Microsecond)
+}
+
 // Said is a check in the engine's words, the item's wait reason while it is
 // watched: built from the check's kind and bound values only.
 func Said(s check.Spec) string {
@@ -178,15 +195,15 @@ func Said(s check.Spec) string {
 	return out
 }
 
-// Next is when a watch run at last runs again: its cadence stretched by
+// Next is how long after a run a watch runs again: its cadence stretched by
 // backoff (1 for none), with Jitter each way.
-func Next(last time.Time, every time.Duration, backoff int, rnd *rand.Rand) time.Time {
+func Next(every time.Duration, backoff int, rnd *rand.Rand) time.Duration {
 	if backoff < 1 {
 		backoff = 1
 	}
 	d := float64(every) * float64(backoff)
 	spread := (rnd.Float64()*2 - 1) * Jitter * d
-	return last.Add(time.Duration(d + spread))
+	return time.Duration(d + spread)
 }
 
 // Wakes reports whether r wakes w's item: a result that differs from the

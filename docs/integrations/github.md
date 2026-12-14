@@ -1075,7 +1075,7 @@ GitHub stays on the read/review/track side. Once the pull request exists, its `r
 
 ### Tracking context across async work
 
-An agent that starts async work whose result returns later should capture the context with `reflect_and_persist(ttl_days=30)`: what was started, the repository and number, and where the request came from. That is the SHORT-tier personal memory shape ([agent-learning.md](../concepts/agent-learning.md#2-diary-and-reflect_and_persist-in-flight-personal-memory)). When the review request arrives, the turn-start prefetch filters that diary against the trigger, so the original ask shows up in the agent's `## Personal memory` block and it can report back to whoever asked.
+An agent that starts async work whose result returns later should capture the context with `reflect_and_persist(kind="short", ttl_days=30)`: what was started, the repository and number, and where the request came from. That is the SHORT-tier personal memory shape ([agent-learning.md](../concepts/agent-learning.md#2-diary-and-reflect_and_persist-in-flight-personal-memory)). When the review request arrives, the turn-start prefetch filters that diary against the trigger, so the original ask shows up in the agent's `## Personal memory` block and it can report back to whoever asked.
 
 Roles with GitHub credentials also see the bundled `mcp:github` [Tool Skill](../concepts/tool-skills.md) in their executor prompt, which frames the GitHub tools as read/review/track tools, with authoring done in the run's own checkout with its shell and git.
 

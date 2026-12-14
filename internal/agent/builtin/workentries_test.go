@@ -38,7 +38,8 @@ func entrySurface(t *testing.T, trk *fakeTracker) *tools.Registry {
 	t.Helper()
 	reg := tools.NewRegistry()
 	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Work:      builtin.WorkDeps{Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor},
+		Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Actor: builtin.PrincipalActor,
+			Fleet: fleettime.New(nil, nil)},
 		Atlas:     builtin.AtlasDeps{Settings: runsAcmeServers},
 		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
 	}) {

@@ -19,6 +19,7 @@ export {
   isLogRefusal,
   queryErrorCode,
   DETAILED_QUERY_ERRORS,
+  questionWaitMs,
   unavailableRetryMs,
 } from "./socket.ts";
 export type { RoomListener, WithheldRefusal } from "./socket.ts";
@@ -29,9 +30,11 @@ export {
   rest,
   RestError,
   REQUEST_TIMEOUT_MS,
+  engineWaitMs,
   isAbort,
   lastAnsweredAt,
   readFault,
+  readThroughWaits,
   refusedGrants,
   retryAfterSeconds,
   unreadAnswer,

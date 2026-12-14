@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -23,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -53,7 +53,7 @@ func newLateRig(t *testing.T, turn string) *lateRig {
 func newLateRigOn(t *testing.T, turn, harness string) *lateRig {
 	t.Helper()
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	r := &lateRig{fleet: fleet, store: store, runs: runs, turn: turn}
 	launch := sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
@@ -252,7 +252,7 @@ func TestAPersonsNoteIsNeverLeftWaitingForItems(t *testing.T) {
 		args := map[string]any{}
 		for k := 0; ; k++ {
 			args[fmt.Sprintf("k%02d", k)] = strings.Repeat("x", 150)
-			msg := lateItemMessage(t.Context(), sandbox.LateCall{Call: sandbox.BridgeCall{Name: name,
+			msg := lateItemMessage(sandbox.LateCall{Call: sandbox.BridgeCall{Name: name,
 				Args: mustJSON(t, args)}}, provenance.NewBoundary())
 			if executor.UTF16Len(msg) > 4000 {
 				return tools.Call{Name: name, Args: args}
@@ -268,7 +268,7 @@ func TestAPersonsNoteIsNeverLeftWaitingForItems(t *testing.T) {
 	// beside the note, which never fits beside both.
 	widest := executor.UTF16Len(prompts.SteerMessage(note.By, note.Text))
 	for _, item := range r.items(t) {
-		units := executor.UTF16Len(lateItemMessage(t.Context(), *item.LateCall, provenance.NewBoundary()))
+		units := executor.UTF16Len(lateItemMessage(*item.LateCall, provenance.NewBoundary()))
 		if 2*units+2 > executor.ClaudeContextBudget || widest+units+2 > executor.ClaudeContextBudget ||
 			widest+2*units+4 <= executor.ClaudeContextBudget {
 			t.Fatalf("the premise: an item of %d units beside a note of %d does not split the answer as the "+
@@ -419,7 +419,7 @@ func TestALateCallOnAnotherNodeReachesTheJobThere(t *testing.T) {
 	r := newLateRig(t, "run-1")
 	r.late(t, 1, tools.Call{Name: "delegate", Args: map[string]any{"to": "qa"}})
 	// ANOTHER NODE: its own store and steers over the same coordination store.
-	other := sandbox.NewCoordStore(r.fleet)
+	other := sandbox.NewCoordStore(r.fleet, unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, other)
 	inbox := boundInbox(t, runs, other, r.turn, r.next.LaunchID)
 	viewHolds(t, inbox, 1)
@@ -474,7 +474,6 @@ func TestALateItemIsNeutralisedUnderTheSessionsToken(t *testing.T) {
 // passes its bound.
 func TestTheWidestLateItemFitsBesideTheWidestNote(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	rockets := func(n int) string { return strings.Repeat("\U0001F680", n) }
 	values := map[string]any{}
 	for k := 0; len(mustJSON(t, values)) < sandbox.MaxBridgeArgsBytes; k++ {
@@ -489,7 +488,7 @@ func TestTheWidestLateItemFitsBesideTheWidestNote(t *testing.T) {
 		"a whole submission": {Name: sandbox.SubmitWorkTool, Args: mustJSON(t, submission)},
 		"a long value":       {Name: "post_message", Args: mustJSON(t, map[string]any{"channel": "#eng", "text": long})},
 	} {
-		msg := lateItemMessage(ctx, sandbox.LateCall{Call: call}, provenance.NewBoundary())
+		msg := lateItemMessage(sandbox.LateCall{Call: call}, provenance.NewBoundary())
 		if units := executor.UTF16Len(msg); units > maxLateItemUnits ||
 			executor.HookNotesThatFit(executor.ClaudeCodeName, []string{widestNote(), msg}) != 2 {
 			t.Errorf("%s: the account is %d units, past the %d beside the widest note", name, units, maxLateItemUnits)
@@ -500,9 +499,9 @@ func TestTheWidestLateItemFitsBesideTheWidestNote(t *testing.T) {
 		}
 		t.Logf("%s: %d units of %d", name, executor.UTF16Len(msg), maxLateItemUnits)
 	}
-	msg := lateItemMessage(ctx, sandbox.LateCall{Call: sandbox.BridgeCall{Name: "post_message",
+	msg := lateItemMessage(sandbox.LateCall{Call: sandbox.BridgeCall{Name: "post_message",
 		Args: mustJSON(t, map[string]any{"channel": "#eng", "text": long})}}, provenance.NewBoundary())
-	if !strings.Contains(msg, compact.Omitted(long)) || strings.Contains(msg, long[:250]) ||
+	if !strings.Contains(msg, textcut.Omitted(long)) || strings.Contains(msg, long[:250]) ||
 		!strings.Contains(msg, `"channel":"#eng"`) {
 		t.Errorf("a value past the ledger's budget is not omitted by size and digest beside the short one:\n%s", msg)
 	}

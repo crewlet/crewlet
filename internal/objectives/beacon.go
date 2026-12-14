@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -112,7 +111,7 @@ type ReadyReport struct {
 type Beacon struct {
 	meter *Meter
 	// clock is the fleet's time a ticket's expiry is judged on, held to
-	// iam.WindowClockErr as its mint was; now times the buckets alone.
+	// fleettime.WindowClockErr as its mint was; now times the buckets alone.
 	clock fleettime.Clock
 	now   func() time.Time
 
@@ -146,7 +145,7 @@ func NewBeacon(meter *Meter, now func() time.Time, clock fleettime.Clock) (*Beac
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Beacon{meter: meter, clock: clock.WithinAtMost(iam.WindowClockErr), now: now,
+	return &Beacon{meter: meter, clock: clock.WithinAtMost(fleettime.WindowClockErr), now: now,
 		maxFrames: MaxRememberedFrames, frames: map[string]fleettime.Deadline{},
 		viewers: map[string]*bucket{}}, nil
 }
@@ -202,10 +201,10 @@ func (b *Beacon) Accept(r ReadyReport) error {
 // less the mint's latest, and an expiry at most [artifacts.TicketLifetime]
 // past that latest makes the lifetime less [fleettime.Deadline.Until] no
 // shorter. The true time is at most that plus both edges' widths, the mint's
-// and this judge's, each twice [iam.WindowClockErr], and an honest Elapsed,
+// and this judge's, each twice [fleettime.WindowClockErr], and an honest Elapsed,
 // by the browser's clock from after the mint, is at most the true time.
 func longestElapsed(expires fleettime.Deadline, fleet fleettime.Clock) time.Duration {
-	return artifacts.TicketLifetime - expires.Until(fleet) + 4*iam.WindowClockErr
+	return artifacts.TicketLifetime - expires.Until(fleet) + 4*fleettime.WindowClockErr
 }
 
 // roomFor makes room for one more remembered frame, forgetting every frame

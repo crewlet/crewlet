@@ -14,18 +14,14 @@
 // # What attaches
 //
 // The control is no attachment of its own. The live view builds it beside
-// itself, on the supervisor's clock and log, hands it relay.sock's hold, ended
-// and batch records, each relay's hello, each browser the supervisor serves,
-// its registry of pages, the frames its screen sent and the model connection's
-// job, lets it observe its pages and send its job's relay a record, puts its
-// hold and what pages ask in each state, and names in each check-in what it
-// plays, hold and batch (internal/browser's Play). The supervisor asks it of
-// each call of an allowed tool, which carries its connection's fence, tells it
-// how many run, cuts them off at its word, and makes its tab calls on a model
-// connection, their answers kept from the model (internal/browser/boxhelper's
-// "Serving the browser"). A live view built without it ends a relay's
-// connection on a hold, ended or batch record, as on any record it does not
-// read after the hello.
+// itself, on the supervisor's clock and log, hands it relay.sock's hold, ended,
+// told and batch records, each relay's hello, each browser the supervisor
+// serves, its registry of pages, the frames its screen sent and the model
+// connection's job, lets it observe its pages and send its job's relay a
+// record, puts its hold and what pages ask in each state, and names in each
+// check-in what it plays, hold and batch (internal/browser's Play). It builds
+// on the supervisor's hooks for the model's calls (internal/browser/boxhelper's
+// "Serving the browser").
 //
 // # The hold
 //
@@ -91,6 +87,14 @@
 // reaches it, and a repeat changes nothing. The log counts what it tells,
 // never its words.
 //
+// A told record says a run's wait told the model of an epoch's end: its untold
+// end is dropped, so deny-once does not tell it again. One that comes first,
+// its ended overtaken or its hold still live here, is kept, the newest
+// control.untold of them, and that end records nothing. A told needs no hold
+// and applies once an epoch; one off its shape or with an undeclared key ends
+// the relay's connection. A call that comes before the told is refused once all
+// the same.
+//
 // # The hold report
 //
 // While a hold lives the control gathers its report (internal/browser's
@@ -112,20 +116,20 @@
 //
 // # Input
 //
-// A relay hands on each batch its hub queued (internal/browser's Batch),
-// read whole against this build's lists, the engine's, and config.json's
-// bounds, or refused whole, undeclared, so no event it cannot read leaves
-// half a batch applied; one made against another boot's frames and ids is
-// refused boot_changed. Batches are answered once each, in their epoch's
-// order from seq 1. One past the next waits up to control.gap_ms
-// (internal/browser's InputBudget) for the one missing before it, which
-// takes its turn and frees it, and is otherwise answered out_of_order,
-// naming the seq expected, taking no place, so the hub's retry of the
-// missing one still applies. One below the next is answered again from the
-// last control.records answers of its epoch, and out_of_order past them;
-// one being applied or waiting joins it, logged. The newest two epochs are
-// kept, since a hub may still retry the last as the next begins; a batch of
-// an older one is not_held, a newer hold having replaced its own.
+// A relay hands on each batch its hub queued (internal/browser's Batch), read
+// whole against this build's lists, the engine's, and config.json's bounds, or
+// refused whole, undeclared, so no event it cannot read leaves half a batch
+// applied; one made against another boot's frames and ids is refused
+// boot_changed. Batches are answered once each, in their epoch's order from seq
+// 1, an out_of_order naming the next seq the box takes. One past the next waits
+// up to control.gap_ms (internal/browser's InputBudget) for the one missing
+// before it, which takes its turn and frees it; else it is given up with every
+// seq before it not yet in its turn, so a seq names one batch for good. One
+// below the next is answered again from its epoch's last control.records
+// answers, and out_of_order past them; one being applied or waiting joins it,
+// logged. The newest two epochs are kept, a hub perhaps retrying the last as
+// the next begins; an older one's batch is not_held, a newer hold having
+// replaced its own.
 //
 // Each event, and each call to the browser it makes, applies only while the
 // hold of the batch's epoch holds, so one under way as the hold ends stops at
@@ -139,14 +143,14 @@
 // browser holds a press or a choice whose page opens a dialog, and a wheel
 // while one is open (the wheel's own move may open it), until it is answered
 // (both pins), or at control.event_ms, page_unresponsive, left to run and its
-// late failure logged; a navigation is done as it commits, nav_failed past
-// that bound. Everything pressed is let go, the last first, at a release
-// event, a tab event, a gap timed out and every end of the hold, so nothing
-// stays down under the model's next click; a relaunch forgets it, its browser
-// holding none. Each answer goes to the batch's relay as an outcome, which it
-// posts; a batch not applied whole is logged by its epoch, seq, kind counts
-// and outcome, with a refused field's id, never by a word, a key, a value, a
-// point or what a copy read.
+// late failure logged; a navigation is done as it commits, nav_failed past that
+// bound. Everything pressed is let go, the last first, before the next batch,
+// at a release event, a tab event, every end of the hold, and a gap timed out
+// in its turn under its own hold alone, so nothing stays down under the model's
+// next click; a relaunch forgets it, its browser holding none. Each answer goes
+// to the batch's relay as an outcome, which it posts; a batch not applied whole
+// is logged by its epoch, seq, kind counts and outcome, with a refused field's
+// id, never by a word, a key, a value, a point or what a copy read.
 //
 // # The guard
 //
@@ -298,11 +302,10 @@
 // pin (boxhelpertest.Each) where the browser does: dialogs, the file chooser
 // and a person's input. They speak relay.sock as a relay would
 // (boxhelpertest.Box.DialRelay), or run the job's relay against a stand-in
-// bridge carrying the engine's batches (boxhelpertest.FakeBridge), and drive
-// the model through the shim, holding a call open (boxhelpertest.MCP.Begin) on
-// a page whose request the case lets go (boxhelpertest.HeldPage). The probe
-// runs the guard on a supervisor of its own, and the hold, the input, the
-// classifier and the control over its clock and stand-ins
+// bridge (boxhelpertest.FakeBridge), and drive the model through the shim,
+// holding a call open (boxhelpertest.MCP.Begin) on a page whose request the
+// case lets go (boxhelpertest.HeldPage). The probe runs the guard on a
+// supervisor of its own, and the rest over its clock and stand-ins
 // (boxhelper_probe.mjs); internal/browser/screen carries a hold across the real
 // bridge from a lease.
 package control

@@ -10,11 +10,10 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
-	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerfit"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/provenance"
 	llm "github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 var log = logging.Get("agent.extension")
@@ -50,17 +49,18 @@ const (
 	// largest thing in a prompt whose point is being cheap.
 	judgeCallsShown = 12
 
-	// JudgeTaskBudget is the size the task is REWRITTEN to past it — never
-	// cut. Eight kibibytes: the judge is a cheap model asked a small
-	// question, and the task is context for the log, which is the
-	// evidence. It used to be cut at 1500 bytes from the HEAD, so a task
-	// whose ask came after its quoted thread was judged without its ask.
+	// JudgeTaskBudget bounds the task: past it, its middle is left out with
+	// a note and both ends kept ([textcut.Middle]), never cut from the head.
+	// Eight kibibytes: the judge is asked a small question, and the task is
+	// context for the log, which is the evidence. Nothing upstream bounds a
+	// turn's task. Both ends, because a task whose ask comes after a quoted
+	// thread must be judged with its ask.
 	JudgeTaskBudget = 8 << 10
 
-	// JudgeTextBudget is the size the phase's own last words are rewritten
-	// to past it. Four kibibytes, for the task's reason. They used to be cut
-	// at 800 bytes from the HEAD — so "what it last said" was what the
-	// phase said FIRST.
+	// JudgeTextBudget bounds the phase's own last words, as the task is: a
+	// round's text is every message of its tool loop, unbounded upstream.
+	// Four kibibytes, for the task's reason, and the end is kept, because
+	// "what it last said" must be what the phase said LAST.
 	JudgeTextBudget = 4 << 10
 )
 
@@ -95,17 +95,9 @@ type LLMJudge struct {
 	// indistinguishable from a phase that genuinely deserved no extension.
 	key string
 
-	// fit rewrites evidence past its budget — see [LLMJudge.WithCompactor].
-	fit Fitter
-
 	// hold is the turn's budget, asked once the evidence is rendered — see
 	// [LLMJudge.WithHold].
 	hold Hold
-}
-
-// Fitter rewrites a text that will not fit its budget: the seat's compactor.
-type Fitter interface {
-	Fit(ctx context.Context, kind compact.Kind, text string, budget int) (compact.Result, error)
 }
 
 // Hold is the turn's budget as the judge asks it: the refusal its call is
@@ -132,28 +124,13 @@ func NewLLMJudge(model Completer, key string) *LLMJudge {
 	return &LLMJudge{model: model, key: key}
 }
 
-// WithCompactor makes the judge rewrite evidence past its budget — a pasted
-// document in a call's arguments, a whole error page, a long task — with the
-// seat's auxiliary model rather than show it whole. Without one, the task and
-// the phase's words are shown whole and an over-budget argument by its size
-// and digest, which still tells two identical calls from two different ones.
-// Nil-safe, so the engine can chain it on a judge that does not exist.
-func (j *LLMJudge) WithCompactor(fit Fitter) *LLMJudge {
-	if j != nil {
-		j.fit = fit
-	}
-	return j
-}
-
 // WithHold makes the judge ask the turn's budget before it calls its model,
-// and call nothing on a refusal ([ErrHeld]). Nil-safe, like WithCompactor.
+// and call nothing on a refusal ([ErrHeld]). Nil-safe, so the engine can chain
+// it on a judge that does not exist.
 //
-// ASKED AFTER THE EVIDENCE IS RENDERED, never only before the judge is
-// consulted: rendering can rewrite the task, the phase's last words or a
-// call's arguments with the seat's auxiliary model, and each rewrite is
-// charged to the same counters the judge's call is. A rewrite that fills a
-// window leaves the judge's call certain to be refused, and asked only
-// beforehand, that call was made, billed, and then refused.
+// ASKED IMMEDIATELY BEFORE THE CALL, on its context: a window that filled
+// since the phase's last round leaves the judge's call certain to be refused,
+// and a call made anyway is billed and then refused.
 func (j *LLMJudge) WithHold(hold Hold) *LLMJudge {
 	if j != nil {
 		j.hold = hold
@@ -168,10 +145,10 @@ func (j *LLMJudge) Decide(ctx context.Context, req Request) (Decision, error) {
 	}
 	// UNDER A TOKEN OF THE CALL'S OWN (ADR-0040): the task's fences are moved
 	// off the turn's token onto one minted here, and everything else the
-	// evidence carries — the calls, what the phase last said, a rewrite — is
+	// evidence carries — the calls, what the phase last said — is
 	// neutralised under it, so the judge reads somebody else's
 	// words as theirs and never meets the turn's token to echo.
-	evidence := provenance.Rekey(j.render(ctx, req), req.Boundary, provenance.NewBoundary())
+	evidence := provenance.Rekey(j.render(req), req.Boundary, provenance.NewBoundary())
 	if j.hold != nil {
 		if held := j.hold.Held(ctx); held != nil {
 			// NOT ASKED: no call was made, so there is nothing to report
@@ -179,10 +156,7 @@ func (j *LLMJudge) Decide(ctx context.Context, req Request) (Decision, error) {
 			return Decision{}, fmt.Errorf("%w: %w", ErrHeld, held)
 		}
 	}
-	// THE CALL'S OWN CLOCK, started once the evidence is in hand: rendering
-	// can wait on rewrites, each under its own deadline, and a timer started
-	// before it handed the one call [JudgeTimeout] bounds whatever the
-	// rewrites left of it — none at all after a slow one.
+	// THE CALL'S OWN CLOCK, [JudgeTimeout].
 	call, cancel := context.WithTimeout(ctx, JudgeTimeout)
 	defer cancel()
 
@@ -266,13 +240,12 @@ You are shown the phase's task, its tool-call log and what it last said. Answer 
 
 // render turns the evidence into the user message.
 //
-// NOTHING IN IT IS CUT. The counters are small by construction; the task,
-// the phase's last words, a call's argument values and a failed
-// call's error are rewritten past their budgets by the seat's auxiliary model
-// (or, with none, shown whole — and an argument by its size and digest). The
-// calls render exactly as the prior-work ledger renders them, so a payload
-// the ledger has already condensed this turn is answered from the cache.
-func (j *LLMJudge) render(ctx context.Context, req Request) string {
+// NOTHING IN IT IS CUT. The counters are small by construction; the task and
+// the phase's last words keep both ends past their budgets with a note where
+// the middle was ([textcut.Middle]); a call's argument values and a failed
+// call's error past the ledger's limit are shown by size and digest, exactly
+// as the prior-work ledger renders them.
+func (j *LLMJudge) render(req Request) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Phase: %s\n", req.Phase)
 	fmt.Fprintf(&b, "Rounds already used: %d\n", req.RoundsUsed)
@@ -281,7 +254,7 @@ func (j *LLMJudge) render(ctx context.Context, req Request) string {
 
 	if task := strings.TrimSpace(req.Task); task != "" {
 		b.WriteString("\n## Task\n")
-		b.WriteString(j.fitted(ctx, compact.KindTask, task, JudgeTaskBudget))
+		b.WriteString(textcut.Middle(task, JudgeTaskBudget, ""))
 		b.WriteString("\n")
 	}
 
@@ -300,9 +273,8 @@ func (j *LLMJudge) render(ctx context.Context, req Request) string {
 		// THE LEDGER'S OWN RENDERING, with its argument budget: one line
 		// per call, its arguments as sorted JSON — so the same call always
 		// renders the same way and a loop cannot read as progress — and
-		// every payload past the budget fitted rather than cut.
+		// every payload past the budget shown by its size rather than cut.
 		opts := ledger.FormatOptions{ValueLimit: ledger.ValueLimit}
-		opts.Fitted = ledgerfit.Fit(ctx, j.fitter(), ledger.CallPieces(shown, opts))
 		b.WriteString("\n")
 		b.WriteString(ledger.FormatCalls(shown, opts))
 		b.WriteString("\n")
@@ -310,37 +282,11 @@ func (j *LLMJudge) render(ctx context.Context, req Request) string {
 
 	if last := strings.TrimSpace(req.LastText); last != "" {
 		b.WriteString("\n## What it last said\n")
-		b.WriteString(j.fitted(ctx, compact.KindProduced, last, JudgeTextBudget))
+		b.WriteString(textcut.Middle(last, JudgeTextBudget, ""))
 		b.WriteString("\n")
 	}
 	b.WriteString("\nVerdict:")
 	return b.String()
-}
-
-// fitted is text within budget: whole if it already fits, the seat's
-// rewrite, announced as one, if it does not — and whole again if no rewrite
-// can be had, because the judge cannot weigh a phase against a task it was
-// shown none of, and the rescue its failure falls back to is safe.
-func (j *LLMJudge) fitted(ctx context.Context, kind compact.Kind, text string, budget int) string {
-	if len(text) <= budget || j.fit == nil {
-		return text
-	}
-	res, err := j.fit.Fit(ctx, kind, text, budget)
-	if err != nil {
-		log.DebugContext(ctx, "extension_judge_evidence_whole", "model", j.key,
-			"kind", string(kind), "bytes", len(text), "error", err.Error())
-		return text
-	}
-	return res.Note() + "\n" + res.Text
-}
-
-// fitter is the judge's compactor as ledgerfit takes one — a nil interface,
-// not a typed nil, when the judge has none.
-func (j *LLMJudge) fitter() ledgerfit.Fitter {
-	if j.fit == nil {
-		return nil
-	}
-	return j.fit
 }
 
 // ParseVerdict reads a judge's answer.

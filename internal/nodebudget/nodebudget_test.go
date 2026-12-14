@@ -526,3 +526,86 @@ func TestANodeShortOfItsFloorKeepsItAllTheSame(t *testing.T) {
 			"its memory", memory, short.Boxes, short.Kept(), floor)
 	}
 }
+
+// A NODE THAT SEALS ITS BOXES KEEPS A SEAL AND ITS RESTORES IN THE RUNTIME'S
+// LINE: its floors one seal and one restore, ArchivesFloorLine more than a
+// node sealing none; past the floors more restores at once, taking their turn
+// with the readings and the sets, each held to its own count, up to
+// RestoresAtMost ("cores") or what is past the floors backs ("memory"). A node
+// sealing none keeps no restore.
+//
+// Mutations, each red: count the restores one short; count no seal; count the
+// restores past the first in the floors; take a restore past RestoresAtMost
+// or out of turn.
+func TestANodeThatSealsItsBoxesKeepsASealAndItsRestoresInTheRuntimesLine(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	sealing := func(n nodebudget.Node, most int) nodebudget.Node {
+		n.Work.Archives, n.RestoresAtMost, n.RestoresAtMostBy = true, most, "cores"
+		return n
+	}
+	runtimeOf := func(n nodebudget.Node, l nodebudget.Lines, memory int64) int64 {
+		at := n.Work
+		at.LiveAdvances, at.ReadingBudget, at.Restores = l.LiveAdvances, l.ReadingBudget, l.Restores
+		return at.MemoryPools(memory) * 10 / 9
+	}
+	for _, memory := range []int64{2 * gib, 8 * gib, 64 * gib} {
+		plain := seatsNode(8)
+		sealed := sealing(plain, 8)
+		p, s := plain.Of(memory, 0), sealed.Of(memory, 0)
+		if p.Restores != 0 || s.Restores != 1 || s.Runtime != runtimeOf(sealed, s, memory) {
+			t.Errorf("%d GiB: floors of %d restores sealing none and %d sealing, in a runtime line of %d; want "+
+				"none, and one in the line", memory/gib, p.Restores, s.Restores, s.Runtime)
+		}
+		if grew := s.Runtime - p.Runtime; grew < nodebudget.ArchivesFloorLine()-1 ||
+			grew > nodebudget.ArchivesFloorLine()+1 {
+			t.Errorf("%d GiB: sealing grew the floors' runtime line %d, want a seal and a restore, "+
+				"ArchivesFloorLine %d", memory/gib, grew, nodebudget.ArchivesFloorLine())
+		}
+	}
+	if want := (executor.SealPoolBytes() + executor.RestorePoolBytes()) * 10 / 9; nodebudget.ArchivesFloorLine() !=
+		want {
+		t.Errorf("ArchivesFloorLine is %d, want a seal's and a restore's pools over nine tenths, %d",
+			nodebudget.ArchivesFloorLine(), want)
+	}
+	step, set := readingStep(), setStep()
+	restore := (executor.RestorePoolBytes()*10 + 8) / 9
+	node := func(most int) nodebudget.Node {
+		n := sealing(seatsNode(8), most)
+		n.PageCacheSized = false
+		return n
+	}
+	// Restores alone past the floors: no set past the first, and no reading
+	// past the floor, which one turn's runs never reach.
+	alone := func(most int) nodebudget.Node {
+		n := node(most)
+		n.LiveAdvancesAtMost, n.Work.Turns = 1, 1
+		return n
+	}
+	for _, tc := range []struct {
+		name                     string
+		node                     nodebudget.Node
+		past                     int64
+		readings, sets, restores int
+		by                       string
+	}{
+		{"three of each past the floors", node(8), 3 * (step + set + restore), 4, 4, 4, "memory"},
+		{"held to two restores past the first", alone(3), 5 * restore, 1, 1, 3, "cores"},
+		{"two and a half restores past the floors", alone(8), 2*restore + restore/2, 1, 1, 3, "memory"},
+	} {
+		memory := tc.node.Of(0, 0).Kept() + cache.ServingMemoryPerCore + tc.past
+		l := tc.node.WithSets(memory, 0, 0)
+		if l.PastFloors != tc.past || l.Readings != tc.readings || l.LiveAdvances != tc.sets ||
+			l.Restores != tc.restores || l.RestoresBy != tc.by {
+			t.Errorf("%s: %d readings, %d sets and %d restores (bounded by %q) from %d past the floors, want "+
+				"%d, %d and %d (by %q) from %d", tc.name, l.Readings, l.LiveAdvances, l.Restores, l.RestoresBy,
+				l.PastFloors, tc.readings, tc.sets, tc.restores, tc.by, tc.past)
+		}
+		if l.Runtime != runtimeOf(tc.node, l, memory) {
+			t.Errorf("%s: the runtime's line %d does not count its %d restores", tc.name, l.Runtime, l.Restores)
+		}
+	}
+	if l := seatsNode(8).WithSets(64*gib, 0, 0); l.Restores != 0 || l.RestoresBy != "" {
+		t.Errorf("a node sealing none keeps %d restores (%q), want none", l.Restores, l.RestoresBy)
+	}
+}

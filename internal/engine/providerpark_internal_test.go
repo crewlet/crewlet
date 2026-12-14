@@ -17,6 +17,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
@@ -459,7 +460,7 @@ func TestARetriedResumeWaitsForALimitItsModelsKnow(t *testing.T) {
 			if !refused {
 				return
 			}
-			if refusal.Condition != waitProvider || !refusal.Until.Equal(retry) ||
+			if refusal.Condition != waitProvider || !convertedFrom(refusal.Until, retry) ||
 				!strings.Contains(refusal.Reason, "default") {
 				t.Errorf("refusal %+v, want one on %q lifting at the entry's retry %v",
 					refusal, waitProvider, retry)
@@ -979,14 +980,14 @@ func TestAParkTakenAsItsSeatsReleaseLiftsKeepsTheSeatHeld(t *testing.T) {
 	seat := seatOf("ceo")
 	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
 	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, "ceo", providerBasis{},
-		time.Time{}, "every model is limited"); err != nil {
+		fleettime.Deadline{}, "every model is limited"); err != nil {
 		t.Fatalf("take: %v", err)
 	}
 
 	staged := &foldAtResume{EventQueue: q, subject: subject, hold: providerParkSpec.hold,
 		fold: func() {
 			if err := e.providerParks.take(ctx, e, providerParkSpec, seat, "ceo",
-				providerBasis{}, time.Time{}, "every model is limited again"); err != nil {
+				providerBasis{}, fleettime.Deadline{}, "every model is limited again"); err != nil {
 				t.Errorf("the park in the release's window: %v", err)
 			}
 		}}
@@ -1220,7 +1221,7 @@ func TestAReleaseThatTookAParksHoldBackSaysTheInboxStaysHeld(t *testing.T) {
 	park := func(why string) {
 		t.Helper()
 		if err := e.providerParks.take(ctx, e, providerParkSpec, seat, "ceo", providerBasis{},
-			time.Time{}, why); err != nil {
+			fleettime.Deadline{}, why); err != nil {
 			t.Errorf("take: %v", err)
 		}
 	}

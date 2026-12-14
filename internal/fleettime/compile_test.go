@@ -77,9 +77,13 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 			_ = c.LapseIn(time.Minute).After(c.DeadlineIn(time.Hour))`, "cannot use"},
 		{"a lapse ordered against a raw time", `
 			_ = c.LapseIn(time.Minute).After(c.LapseIn(time.Hour).Shown())`, "cannot use"},
-		{"a proof compared by After", `
-			a, b := c.Proved(), c.Proved()
-			_ = a.After(b)`, "has no field or method After"},
+		{"control: two proofs ordered, and a proof's age", `
+			a, b := c.Proved(), c.ProvedAgo(time.Minute)
+			_ = a.After(b) || a.Age(c) > 0`, ""},
+		{"a proof ordered against a start", `
+			_ = c.Proved().After(c.Started())`, "cannot use"},
+		{"a proof ordered against a raw time", `
+			_ = c.Proved().After(c.Proved().Shown())`, "cannot use"},
 		{"a deadline ordered by <", `
 			a, b := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
 			_ = a < b`, "operator < not defined"},
@@ -93,8 +97,27 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 		{"a proof's window where a deadline is wanted", `
 			var dl fleettime.Deadline = c.Proved().Lapse(time.Minute)
 			_ = dl`, "as fleettime.Deadline value"},
+		{"control: a stored lapse truncated and judged", `
+			_ = fleettime.StoredLapse(c.LapseIn(time.Minute).Shown()).Truncate(time.Second).Passed(c)`, ""},
+		{"a stored lapse where a deadline is wanted", `
+			var dl fleettime.Deadline = fleettime.StoredLapse(c.LapseIn(time.Minute).Shown())
+			_ = dl`, "as fleettime.Deadline value"},
 		{"a lapse sooner than a deadline", `
 			_ = c.LapseIn(time.Minute).Sooner(c.DeadlineIn(time.Hour))`, "cannot use"},
+		{"control: two happenings ordered past their error", `
+			a, _ := c.Happened(nil)
+			b, _ := c.Happened(nil)
+			_ = a.SurelyAfter(b) || a.Equal(b)`, ""},
+		{"a happening ordered by After", `
+			a, _ := c.Happened(nil)
+			b, _ := c.Happened(nil)
+			_ = a.After(b)`, "has no field or method After"},
+		{"a happening ordered against a start", `
+			a, _ := c.Happened(nil)
+			_ = a.SurelyAfter(c.Started())`, "cannot use"},
+		{"a happening converted to a start", `
+			a, _ := c.Happened(nil)
+			_ = fleettime.Started(a)`, "cannot convert"},
 		{"a raw edge read off a clock", `
 			_ = c.latest()`, "c.latest undefined"},
 	} {

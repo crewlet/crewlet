@@ -41,6 +41,7 @@ roles:
     handle: agent-ceo
     llm: p
   - name: Agent CTO
+    title: Chief Technology Officer
     handle: agent-cto
     llm: p
   - name: Founder
@@ -110,6 +111,11 @@ func callFor(t *testing.T, tool tools.Callable, turn *turnctx.Turn, args map[str
 func gated(deps builtin.Deps) builtin.Deps {
 	if deps.Authorize == nil {
 		deps.Authorize = builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))
+	}
+	// THE FLEET'S TIME A CASE'S TRACKER READS ARE ASKED AT, on the case's own
+	// clock where it set one; a case about an unset one registers ungated.
+	if deps.Work.Fleet.IsZero() {
+		deps.Work.Fleet = fleettime.New(deps.Work.Now, nil)
 	}
 	// THE COMPOSER A FAMILY'S CASE WIRED, handed to the registry as a seat's
 	// registry is handed one (internal/engine's equip), so the gate binds the
@@ -496,6 +502,28 @@ func TestLookupNamesTheSeatAndItsIdentities(t *testing.T) {
 		if !strings.Contains(res.Output, want) {
 			t.Errorf("output does not mention %q:\n%s", want, res.Output)
 		}
+	}
+}
+
+// A SEAT IS FOUND BY WHAT IT DOES, and the answer says it: an agent told to
+// take a question to "the CTO" in words the chart's names do not use still
+// reaches the seat, and learns the title it was found by.
+func TestALookupFindsASeatByItsTitleAndNamesIt(t *testing.T) {
+	t.Parallel()
+	tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
+	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"query": "chief technology officer"})
+	if res.Failed {
+		t.Fatalf("failed: %s", res.Output)
+	}
+	for _, want := range []string{"handle: agent-cto", "title: Chief Technology Officer"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("output does not say %q:\n%s", want, res.Output)
+		}
+	}
+	// A seat with no title says none, rather than an empty line.
+	plain := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"query": "agent-ceo"})
+	if strings.Contains(plain.Output, "title:") {
+		t.Errorf("an untitled seat's answer names a title:\n%s", plain.Output)
 	}
 }
 
@@ -887,10 +915,11 @@ func (d *diaryStore) Write(_ context.Context, e learning.DiaryEntry) error {
 	return nil
 }
 
-func (d *diaryStore) Recent(_ context.Context, agentID string, _ time.Time, limit int) ([]learning.DiaryEntry, error) {
+func (d *diaryStore) RecentHeldTo(_ context.Context, agentID string, c learning.Currency, _ fleettime.Clock,
+	limit int) ([]learning.DiaryEntry, error) {
 	var out []learning.DiaryEntry
 	for _, e := range d.wrote {
-		if e.AgentID == agentID && len(out) < limit {
+		if e.AgentID == agentID && e.ShownTo(c.Senders) && len(out) < limit {
 			out = append(out, e)
 		}
 	}
@@ -902,7 +931,7 @@ func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
 	// The DERIVED id, never the handle: a seat removed and created again
 	// under another handle is another seat, with a memory of its own.
 	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	turn := turnFor(t, "agent-ceo")
 	if res := callFor(t, tool, turn, map[string]any{
 		"content": "Deploys go out on Thursdays.",
@@ -935,7 +964,7 @@ func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
 func TestANoteSaysWhatItIsAboutAsTheSeatNamesIt(t *testing.T) {
 	t.Parallel()
 	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	turn := turnFor(t, "agent-ceo")
 	for _, args := range []map[string]any{
 		{"content": "My box has no browser.", "about": "capability"},
@@ -959,7 +988,7 @@ func TestAnOverlongNoteIsRefusedWithTheReason(t *testing.T) {
 	// A note is re-read in later prompts, so its cost is paid on every turn
 	// that recalls it — not once.
 	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	res := callFor(t, tool, turnFor(t, "agent-ceo"),
 		map[string]any{"content": strings.Repeat("x", 5000)})
 	if !res.Failed || len(d.wrote) != 0 {
@@ -973,8 +1002,8 @@ func TestAnOverlongNoteIsRefusedWithTheReason(t *testing.T) {
 func TestRefreshReadsOnlyThisSeatsNotes(t *testing.T) {
 	t.Parallel()
 	d := &diaryStore{}
-	write := registered(t, builtin.Deps{Diary: d}, builtin.ReflectAndPersistTool)
-	read := registered(t, builtin.Deps{Diary: d}, builtin.RefreshMemoryTool)
+	write := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
+	read := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.RefreshMemoryTool)
 
 	callFor(t, write, turnFor(t, "agent-ceo"), map[string]any{"content": "ceo fact"})
 	callFor(t, write, turnFor(t, "agent-cto"), map[string]any{"content": "cto fact"})
@@ -998,6 +1027,15 @@ func (e *episodeStore) Recent(_ context.Context, handle string, limit int) ([]le
 		}
 	}
 	return out, nil
+}
+
+func (e *episodeStore) Get(_ context.Context, handle, id string) (learning.Episode, bool, error) {
+	for _, ep := range e.episodes {
+		if ep.Handle == handle && ep.ID == id {
+			return ep, true, nil
+		}
+	}
+	return learning.Episode{}, false, nil
 }
 
 func (e *episodeStore) ForConversation(_ context.Context, handle, conv string, limit int) ([]learning.Episode, error) {
@@ -1122,7 +1160,7 @@ func (searcher) Search(context.Context, knowledge.Query) knowledge.Result {
 func fullDeps(t *testing.T) builtin.Deps {
 	t.Helper()
 	store := &skillStore{}
-	return builtin.Deps{
+	return builtin.Deps{Fleet: fleettime.New(nil, nil),
 		A2A: &asker{}, Skills: store, Refinable: store,
 		Episodes: &episodeStore{}, Diary: &diaryStore{},
 		Onboarding: &onboardingStore{},
@@ -1143,6 +1181,7 @@ func fullDeps(t *testing.T) builtin.Deps {
 			// AND THE MOVE, AND THE WATCH.
 			Moves:   newFakeTracker().moves,
 			Watches: newFakeWatcher().as,
+			Fleet:   watchFleet(),
 			Search:  newFakeTracker(),
 			// AND THE PROJECT FILES, both halves and the store their
 			// bytes live in — the four file tools register only with all

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -136,6 +137,10 @@ type ObserveInput struct {
 	// Records are the ledger's records for this kind, by handle, including
 	// seats the document no longer has.
 	Records map[string]Record
+
+	// Fleet is the fleet's time a record's [Settling] is judged on; a
+	// session that judges one refuses it unset.
+	Fleet fleettime.Clock
 }
 
 // Handles is every handle a pass reads back, sorted and each once: the
@@ -289,21 +294,54 @@ type StepResult struct {
 
 	// Settling is set by a step whose grant the vendor has written and is
 	// still applying, so the seat cannot use it yet. The sync records it on
-	// the lane and ends OK: nobody owes a step, so it is never a [Waiting].
-	Settling *Settling
+	// the lane, from a step that then failed too, since the vendor applies
+	// the write whatever came after it. It is never a [Waiting]: nobody owes
+	// a step.
+	Settling *StepSettling
+}
+
+// StepSettling is a step's guess at when its vendor has applied what it
+// wrote: Until on this node's clock, read as the step wrote, never earlier
+// than the write plus the vendor's window. The sync converts it at receipt
+// into the lane's [Settling], so no other node ever judges it.
+type StepSettling struct {
+	Reason string
+	Until  time.Time
 }
 
 // Settling is a grant the vendor is still applying: until Until the lane's
 // tool reads waiting, for Reason, a sentence in the engine's own words ("the
 // vendor is still applying the grant"). Past Until it clears itself.
+//
+// UNTIL IS FLEET TIME (ADR-0203): the syncing node converts its vendor's
+// guess at receipt, on the pass's one reading held to [fleettime.WindowClockErr]
+// ([StepSettling]), so every node that judges it reads it passed never
+// earlier than that reading put it, and at most 4·WindowClockErr later.
 type Settling struct {
-	Reason string    `json:"reason"`
-	Until  time.Time `json:"until"`
+	Reason string             `json:"reason"`
+	Until  fleettime.Deadline `json:"until"`
 }
 
-// active reports whether s still holds the lane's tool at now.
-func (s *Settling) active(now time.Time) bool {
-	return s != nil && now.Before(s.Until)
+// SettleClock is c held to [fleettime.WindowClockErr], the clock a [Settling] is
+// minted and judged on.
+func SettleClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
+
+// active reports whether s still holds the lane's tool on fleet.
+func (s *Settling) active(fleet fleettime.Clock) bool {
+	return s != nil && !s.Until.Passed(SettleClock(fleet))
+}
+
+// later is whichever of s and o the vendor is applying longer, nil standing
+// for none: a grant still applying is never cut short by a quicker write
+// after it.
+func (s *Settling) later(o *Settling) *Settling {
+	switch {
+	case s == nil:
+		return o
+	case o == nil, s.Until.Later(o.Until).Equal(s.Until):
+		return s
+	}
+	return o
 }
 
 // Minted is one credential a step created.

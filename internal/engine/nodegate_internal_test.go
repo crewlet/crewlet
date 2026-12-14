@@ -27,8 +27,8 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 	s := e.core.Load().log
 	self := s.nodeID
 	const away = "node-away"
-	r := &retention{fleet: back.Fleet, state: s, db: back.Store, nodeID: self,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}}
+	r := onDutysClock(&retention{fleet: back.Fleet, state: s, db: back.Store, nodeID: self,
+		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
 	identity := identityLogs(t, s)
 	for _, running := range identity {
 		for range 3 {
@@ -110,8 +110,11 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		}
 	}
 
-	tick := func(at time.Time) {
+	// EACH TICK READS at ON THE DUTY'S CLOCK and onLog on every log's: the
+	// fence window and min_age are aged on the logs' (ADR-0210).
+	tick := func(at, onLog time.Time) {
 		t.Helper()
+		r.logClocks = func(*runningLog) logClock { return logClockAt(onLog) }
 		shared := fleetInputs{at: at, readable: true, positions: positions(),
 			previous: map[string]coord.TrimFloor{}}
 		floors, err := fleetFloors(t.Context(), back.Fleet)
@@ -123,7 +126,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		}
 		// ONE VERIFIED BACKUP COVERING EVERY LOG, as `crewlet backup`
 		// records one: the newest point is what the backup term reads.
-		point := coord.BackupPoint{Owner: self, At: at, Verified: true,
+		point := coord.BackupPoint{Owner: self, At: provedAt(at), Verified: true,
 			Streams: map[string]coord.Position{}}
 		for _, running := range identity {
 			stream := running.spec.Name
@@ -145,7 +148,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		if !read {
 			t.Fatalf("%s's evictions could not be read", running.domain.Name())
 		}
-		set := statelog.CountedSet(at, reportedPositions(positions(), running.domain.Name()),
+		set := statelog.CountedSet(coord.LogAt(at), reportedPositions(positions(), running.domain.Name()),
 			nil, tombs)
 		return slices.ContainsFunc(set, func(n statelog.NodePosition) bool {
 			return n.NodeID == away
@@ -168,7 +171,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 	// INSIDE THE FENCE WINDOW THE NODE IS STILL COUNTED, on every log — the
 	// window a live node has to read its own tombstone.
 	now := time.Now().UTC()
-	tick(now)
+	tick(now, now)
 	for _, running := range identity {
 		name := running.domain.Name()
 		if !counted(running, now) {
@@ -179,9 +182,19 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		}
 	}
 
-	// PAST IT, EVERY LOG STOPS COUNTING IT and trims past where it stood.
+	// A DUTY PAST IT ON ITS OWN CLOCK ALONE STILL COUNTS IT: the logs' clocks
+	// have not passed the window. Mutation: count on the duty's, and this is red.
 	later := now.Add(statelog.EvictionFenceWindow + time.Second)
-	tick(later)
+	tick(later, now)
+	for _, running := range identity {
+		if name := running.domain.Name(); trimTo(name) >= targets[name] {
+			t.Fatalf("%s's trim passed %s on the duty's clock with the window unpassed on the log",
+				name, away)
+		}
+	}
+
+	// PAST IT, EVERY LOG STOPS COUNTING IT and trims past where it stood.
+	tick(later, later)
 	for _, running := range identity {
 		name := running.domain.Name()
 		if counted(running, later) {
@@ -410,5 +423,55 @@ func TestTheGateBudgetsCoverWhatEachPhaseWaitsOn(t *testing.T) {
 	if want := GateJudgeBudget + GateLogBudget; GateAnswerBudget != want {
 		t.Errorf("GateAnswerBudget is %v, want the judgement and the logs end to end, %v",
 			GateAnswerBudget, want)
+	}
+}
+
+// THE REPORT READS AN EVICTION EFFECTIVE ON ITS LOGS' CLOCKS: a duty an hour
+// past the fence window on its own clock reads it pending while the logs have
+// not passed it, and logs past it read it effective (ADR-0210).
+//
+// Mutation: age the report's tombstones on the duty's clock, and this is red.
+func TestTheReportReadsAnEvictionEffectiveOnItsLogsClocks(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	const away = "node-away"
+	row := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
+		Domains: map[string]coord.DomainPosition{}}
+	for _, running := range identityLogs(t, e.core.Load().log) {
+		at := running.runner.Committed()
+		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
+			Seq: at.Seq, AppliedThrough: at.Seq}
+	}
+	if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatalf("publish %s's row: %v", away, err)
+	}
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{
+		Node: away, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evict %s: %v (%+v)", away, err, res)
+	}
+
+	now := time.Now().UTC()
+	evicted := func(duty, onLog time.Time) *statelog.EvictionReport {
+		t.Helper()
+		r.now = func() time.Time { return duty }
+		r.logClocks = func(*runningLog) logClock { return logClockAt(onLog) }
+		for _, node := range r.Report(t.Context()).Nodes {
+			if node.NodeID == away {
+				return node.Evicted
+			}
+		}
+		return nil
+	}
+	waitUntil(t, 20*time.Second, "the report to name the eviction", func() bool {
+		return evicted(now, now) != nil
+	})
+	past := now.Add(statelog.EvictionFenceWindow + time.Hour)
+	if ev := evicted(past, now); ev == nil || ev.Effective {
+		t.Errorf("a duty past the window on its own clock alone reads the eviction %+v, want it pending", ev)
+	}
+	if ev := evicted(now, past); ev == nil || !ev.Effective {
+		t.Errorf("logs past the window read the eviction %+v, want it effective", ev)
 	}
 }

@@ -5,9 +5,8 @@
 //
 // There is deliberately only one of these: a second copy is how a surface ends
 // up redacting a token shape its neighbour already knows about. It imports
-// nothing of the engine but internal/plainjson, a leaf over the standard
-// library, which is what lets internal/logging pass every record through it and
-// internal/secrets and internal/config depend on it.
+// nothing of the engine but internal/plainjson, a standard-library leaf, so
+// internal/logging, internal/secrets and internal/config can depend on it.
 //
 // The patterns are a DENYLIST OF KNOWN CREDENTIAL SHAPES, which bounds what
 // this can promise: it catches the vendor prefixes, the engine's own per-run
@@ -18,8 +17,10 @@
 // handed. An AWS session's secret access key and session token have no shape
 // of their own, so each is read as a password is, by the key AWS writes it
 // under ([awsSecretKeys]): printed under one, it is taken out on every
-// surface; printed bare, under none, it is published. It is the last line, not
-// the first — the first is not putting a credential in the text.
+// surface; printed bare, under none, it is published. Over several lines,
+// the first meets the key line's test ([awsLines]): a short placeholder shows
+// in every form. It is the last line, not the first: the first is not
+// putting a credential in the text.
 //
 // # Text that is still being written
 //
@@ -52,9 +53,10 @@
 // Every rule decides what it replaces by text no further than [MaxReach] from
 // where it decides, and the few bytes its format spells around that, 85 at
 // most, so whatever holds that much of a text around a place redacts that
-// place as the whole text does. At the bound a read decides as though the
-// text ended there, or began there for a read back, and what that publishes
-// is text no credential's format writes:
+// place as the whole text does. A value over several lines ends MaxReach past
+// its key line's start ([runBound]). At the bound a read decides as though the
+// text ended there, or began there for a read back, and what that publishes is
+// text no credential's format writes:
 //
 //   - an armour line whose label runs past 64 bytes, which is no armour, so a
 //     token or a password's value written up to it runs on through it;
@@ -170,19 +172,15 @@
 //
 // # A text whose pieces say what they stand for
 //
-// [NewPieceStream] is a Stream whose writer is told, of each piece of the
-// redaction, the written bytes it copies or the stretch a marker replaced, so
-// a reader can keep part of a text from the rules it reads past. A plain
-// stream builds none of it. ADR-0073's amendment "a payload-like run is kept
-// from the shape rules" has why and how.
+// [NewPieceStream] tells its writer what each piece it writes copies or
+// replaced, so a reader can keep part of a text from the rules it reads past
+// (ADR-0073's amendment "a payload-like run is kept from the shape rules").
 //
 // # A key's block beside a password
 //
-// The keys' blocks are read beside what the rules claim in the text as written
-// ([claims]), and the rules then read the text the blocks leave, so a
-// password's value is read twice, by the claims and by the rule past the keys'
-// markers, and the two readings must name one value, but under a key's line
-// with no gutter (below).
+// A password's value is read twice, by the claims ([claims]) and by the rule
+// in the text the keys' blocks leave, and the two readings must name one
+// value, but under a key's line with no gutter (below).
 //
 // A PASSWORD IS CLAIMED AS ITS KEY AND ITS VALUE, never the stretch between
 // them: between a key and a value read below it ([readValue]) lie the
@@ -215,14 +213,14 @@
 // The claim carries the run on each line that spells it, the keys write a
 // block over each ([claims.keyRuns]), and the gutter seam ends before it, so
 // both readings read the value past the same marker. A key the claims read no
-// value of is written whole
-// too: where the line below opens with the gutter and then an armour, the
-// claims read no value, the armour ending the read, while the rule, in the text
-// the blocks leave, reads the armour and the gutter before it as one marker and
-// redacts the word after it as the value; cut, the key's line would open
-// otherwise, and the word would be shown. The password's marker on the line the
-// read stops at is the value a pass redacted there ([claims.readsAValue]), so a
-// second pass cuts the block as the first did. And the markup the key's line
+// value of is written whole too: where the line below opens with the gutter
+// and then an armour, the claims read no value, the armour ending the read,
+// while the rule, in the text the blocks leave, reads the armour and the
+// gutter before it as one marker and redacts the word after it as the value;
+// cut, the key's line would open otherwise, and the word would be shown. The
+// password's marker on the line the read stops at is the value a pass
+// redacted there ([claims.readsAValue]), so a second pass cuts the block as
+// the first did. And the markup the key's line
 // opened before the key's label ([pastMarkup]), a table row's `|`, is read as
 // the gutter is: a block is written apart from it, and from the line break
 // before it where only spaces stand before it ([claims.openingApart]).
@@ -272,13 +270,13 @@
 //
 // # What a password's rule still publishes
 //
-// A password's value is read on its key's line, or on a later one where the
-// wrapping every line shares puts it ([readValue]). Markup the line opens with
-// that the key's line does not (`|`, `-`, `>`) is read past to the value and
-// replaced with it ([ownMarkup]); a JSON string escaped in layers is read
-// decoded too ([decodedReading]). THE RULE LEANS TO HIDE: replaced markup
-// costs formatting, markup taken for a value shows it. What neither finds is
-// published:
+// A password's value is read on its key's line, or below where the wrapping
+// every line shares puts it, past spacing ([readValue], [escapedSpacing]).
+// Markup the line opens with that the key's does not (`|`, `-`, `>`) is
+// replaced with the value ([ownMarkup]); a JSON string escaped in layers is
+// read decoded too ([decodedReading]), and a run reads its layers by
+// [escapeStep]. THE RULE LEANS TO HIDE: replaced markup costs formatting,
+// markup taken for a value shows it. What neither finds is published:
 //
 //   - a value under a quoted key whose name is more than a name — letters,
 //     digits, `_`, `-` and `.` — such as `{"Admin Password": "x"}`
@@ -291,10 +289,11 @@
 //   - a value shaped like the word the key's line opens with, a space after
 //     it on both (`pass2 next` under `pass1 Retype password:`), read as the
 //     gutter;
-//   - a value written over several lines — a YAML block scalar, a YAML
-//     sequence under the key, a heredoc — of which the first word at most is
-//     read, and a diff whose key is on a context line and whose value
-//     changed, of which the removed line's value alone is read;
+//   - of a value over several lines: a heredoc's, a quoted or triple-quoted
+//     string's and a diff hunk's lines, a map under its key, a sequence's
+//     items from its first map, other sources' lines among it, its lines past
+//     MaxReach of its key's line, read afresh, and all of it whose first
+//     line begins past there;
 //   - a value under a gutter that holds an armour, or under a blank line of
 //     the wrapping whose gutter holds a password's key;
 //   - under a wrapping's suffix, a value on a line that holds a password's key
@@ -446,7 +445,7 @@ func (r rule) apply(text string) string {
 	// beside ([readValue]).
 	var prior [][2]int
 	var seen textReads
-	start, end, also, found := r.nextAlso(text, 0, nil, &seen)
+	start, end, v, found := r.nextAlso(text, 0, nil, &seen)
 	if !found {
 		return text
 	}
@@ -455,18 +454,22 @@ func (r rule) apply(text string) string {
 	done := 0
 	for found {
 		b.WriteString(text[done:start])
-		r.write(&b, text[start:end])
+		if v.run.form != runNone {
+			writeRun(r, &b, text, start, end, v.run)
+		} else {
+			r.write(&b, text[start:end], int(v.layer))
+		}
 		done = end
 		if r.value != nil {
 			prior = append(prior, [2]int{start, end})
 		}
-		if also[1] > also[0] {
+		if also := v.also; also[1] > also[0] {
 			b.WriteString(text[done:also[0]])
-			r.write(&b, text[also[0]:also[1]])
+			r.write(&b, text[also[0]:also[1]], int(v.alsoLayer))
 			done, end = also[1], also[1]
 			prior = append(prior, also)
 		}
-		start, end, also, found = r.nextAlso(text, end, prior, &seen)
+		start, end, v, found = r.nextAlso(text, end, prior, &seen)
 	}
 	b.WriteString(text[done:])
 	return b.String()
@@ -474,30 +477,47 @@ func (r rule) apply(text string) string {
 
 // write writes what the rule makes of replaced, one thing it replaces: its
 // marker — or, for a rule with a value, a marker for each PIECE of the value
-// between the escaped line breaks in it, the breaks written as they stand.
+// between the escaped line breaks in it at layer, the layer the value was read
+// at, the breaks written as they stand ([writeValue]).
 //
-// A value runs on through an escaped break: `export PASSWORD=Xk9\nQ2#vL8`
-// holds one password, `"pwd=hunter2\nnext"` a password and the next line, and
-// the text cannot say which. Replaced whole, two lines would become one and a
-// second pass read a key across them; ended at the break, a password's rest
-// would be published. In pieces, nothing is published and every line stays,
-// at the cost of redacting the word after a break that is a line's.
-func (r rule) write(b *strings.Builder, replaced string) { writeRule(r, b, replaced) }
+// A value runs on through an escaped break: in a string, the break is a line's
+// and each piece is replaced apart, every line staying. Outside one
+// (`export PASSWORD=Xk9\nQ2#vL8`) the text does not say whether `\n` is a
+// break or the password's, so the value is one piece: a word read across the
+// break hides to the next spacing (`password: abc1\nuser: bob` hides `user:`).
+func (r rule) write(b *strings.Builder, replaced string, layer int) {
+	writeRule(r, b, replaced, layer)
+}
 
 // writeRule is [rule.write] of a replaced stretch of either kind ([textual]).
-func writeRule[T textual](r rule, b io.StringWriter, replaced T) {
+func writeRule[T textual](r rule, b io.StringWriter, replaced T, layer int) {
 	if r.value == nil {
 		_, _ = b.WriteString(r.with)
 		return
 	}
-	writeValue(b, r.with, replaced)
+	writeValue(b, r.with, replaced, layer)
 }
 
-// writeValue writes replaced, a value, as a rule with a value writes it: with
-// for each piece of it between its escaped line breaks, the breaks as they
-// stand ([rule.write]).
-func writeValue[T textual](b io.StringWriter, with string, replaced T) {
-	w := valueWriter{with: with}
+// writeRun writes the value text holds from from to to, written over several
+// lines as run ([lineRun]): each line's content the rule's marker, its gutter,
+// indent and break as written ([emitRun]).
+func writeRun[T textual](r rule, b io.StringWriter, text T, from, to int, run lineRun) {
+	emitRun(run, text, from, to, func(a, c int, marker bool) {
+		if marker {
+			_, _ = b.WriteString(r.with)
+		} else {
+			_, _ = b.WriteString(tString(text[a:c]))
+		}
+	})
+}
+
+// writeValue writes replaced, a value read at layer, as a rule with a value
+// writes it: with for each piece of it between its escaped line breaks of
+// that layer ([escapeLayer]), the breaks as they stand ([rule.write]). A break
+// of another layer is the value's text, and at layer 0, where the read knows
+// none, the value is one piece.
+func writeValue[T textual](b io.StringWriter, with string, replaced T, layer int) {
+	w := valueWriter{with: with, layer: layer}
 	writeStretch(&w, b, "", replaced)
 	w.close(b)
 }
@@ -507,11 +527,13 @@ func writeValue[T textual](b io.StringWriter, with string, replaced T) {
 // end is not read yet, where the whole text writes it at once. writeValue is
 // one handed the whole value, so the two are one implementation.
 type valueWriter struct {
-	with string
+	with  string
+	layer int
 	// marked is whether the piece being written has its marker already, and
 	// pending the end of the stretch handed last that the next can make an
-	// escaped break of: a `\`, or the `\r` a break can open with, and the
-	// `\` after it.
+	// escaped break of at the layer: a run of backslashes, or the `\r` a
+	// break can open with and the backslashes after it, each run as few
+	// backslashes as decide it ([layerRun]).
 	marked  bool
 	pending string
 }
@@ -525,58 +547,94 @@ func (w *valueWriter) write(b io.StringWriter, s string) { writeStretch(w, b, ""
 func writeStretch[T textual](w *valueWriter, b io.StringWriter, head string, s T) {
 	head = w.pending + head
 	w.pending = ""
-	// The stretch is head then s; from is where what is still to write
-	// begins in it, an escaped break being two or four bytes that may
-	// begin in head.
 	n := len(head) + len(s)
+	if w.layer == 0 {
+		w.piece(b, n > 0)
+		return
+	}
 	at := func(i int) byte {
 		if i < len(head) {
 			return head[i]
 		}
 		return s[i-len(head)]
 	}
-	from := 0
+	// runBack is where the run of backslashes ending before i begins, no
+	// earlier than from.
+	runBack := func(i, from int) int {
+		for i > from && at(i-1) == '\\' {
+			i--
+		}
+		return i
+	}
+	spelled := 1 << (w.layer - 1)
+	from, scan := 0, 0
 	for {
-		i := -1
-		for k := from; k < len(head) && k+1 < n; k++ {
-			if at(k) == '\\' && at(k+1) == 'n' {
-				i = k
+		// Every break ends in a backslash and an `n`, its last.
+		k := -1
+		for i := scan; i < len(head) && i+1 < n; i++ {
+			if at(i) == '\\' && at(i+1) == 'n' {
+				k = i
 				break
 			}
 		}
-		if i < 0 {
-			lo := max(from, len(head)) - len(head)
-			if k := tIndex(s[lo:], `\n`); k >= 0 {
-				i = len(head) + lo + k
+		if lo := max(scan, len(head)) - len(head); k < 0 && lo < len(s) {
+			if i := tIndex(s[lo:], `\n`); i >= 0 {
+				k = len(head) + lo + i
 			}
 		}
-		if i < 0 {
+		if k < 0 {
 			break
 		}
-		next := i + 2
-		if i-2 >= from && at(i-2) == '\\' && at(i-1) == 'r' {
-			i -= 2
+		q := runBack(k+1, from)
+		scan = k + 2
+		if escapeLayer(k+1-q) != w.layer {
+			continue
+		}
+		i := k + 1 - spelled
+		if k+1-q == spelled && q-1 > from && at(q-1) == 'r' {
+			if r := runBack(q-1, from); escapeLayer(q-1-r) == w.layer {
+				i = q - 1 - spelled
+			}
 		}
 		w.piece(b, i > from)
-		if next-i == 4 {
-			_, _ = b.WriteString(`\r\n`)
-		} else {
-			_, _ = b.WriteString(`\n`)
-		}
+		writeSpan(b, head, s, i, k+2)
 		w.marked = false
-		from = next
+		from = k + 2
 	}
-	keep := 0
-	switch {
-	case n-from >= 3 && at(n-3) == '\\' && at(n-2) == 'r' && at(n-1) == '\\':
-		keep = 3
-	case n-from >= 2 && at(n-2) == '\\' && at(n-1) == 'r':
-		keep = 2
-	case n-from >= 1 && at(n-1) == '\\':
-		keep = 1
+	// The end a later stretch can make a break of: a run of backslashes,
+	// after a `\r` of this layer's where it is no longer than a break's.
+	keep, t := n, runBack(n, from)
+	if t < n || n > from && at(n-1) == 'r' {
+		keep = t
+		if r := t - 1; r > from && at(r) == 'r' && n-t <= spelled {
+			if q := runBack(r, from); escapeLayer(r-q) == w.layer {
+				keep = r - spelled
+				w.pending = strings.Repeat(`\`, spelled) + "r"
+			}
+		}
 	}
-	w.piece(b, n-from > keep)
-	w.pending = [...]string{"", `\`, `\r`, `\r\`}[keep]
+	w.piece(b, keep > from)
+	w.pending += strings.Repeat(`\`, layerRun(n-t, w.layer))
+}
+
+// layerRun is as few backslashes as decide what a run of n of them is at
+// layer, followed by more or not: as many modulo twice a break's, and past
+// the break's own where n is.
+func layerRun(n, layer int) int {
+	if m := 2 << max(layer-1, 0); n >= m {
+		return m + n%m
+	}
+	return n
+}
+
+// writeSpan writes the bytes from i to j of head and then s.
+func writeSpan[T textual](b io.StringWriter, head string, s T, i, j int) {
+	if i < len(head) {
+		_, _ = b.WriteString(head[i:min(j, len(head))])
+	}
+	if j > len(head) {
+		_, _ = b.WriteString(tString(s[max(i, len(head))-len(head) : j-len(head)]))
+	}
 }
 
 // close writes what is left of the value.
@@ -611,21 +669,22 @@ func (r rule) next(text string, from int, prior [][2]int) (int, int, bool) {
 	return start, end, found
 }
 
-// nextAlso is [rule.next] with the second range a password's value names, its
-// reads looking back through text by seen, text's own, or by a record of this
-// call's own where seen is nil, since the call reads on past every key that
-// names nothing ([textReads]).
-func (r rule) nextAlso(text string, from int, prior [][2]int, seen *textReads) (int, int, [2]int, bool) {
+// nextAlso is [rule.next] with the value read ([aValue]): the second range a
+// password's value names, and the [lineRun] of one written over several
+// lines, its reads looking back through text by seen, text's own, or by a
+// record of this call's own where seen is nil, since the call reads on past
+// every key that names nothing ([textReads]).
+func (r rule) nextAlso(text string, from int, prior [][2]int, seen *textReads) (int, int, aValue, bool) {
 	if seen == nil {
 		seen = &textReads{}
 	}
 	for {
 		key, v, found := decideReadIn(r, text, from, prior, seen)
 		if !found {
-			return 0, 0, v.also, false
+			return 0, 0, aValue{}, false
 		}
 		if v.to > v.from {
-			return v.from, v.to, v.also, true
+			return v.from, v.to, v, true
 		}
 		from = beyond(text, key[0])
 	}
@@ -665,6 +724,8 @@ func decideReadIn[T textual](r rule, text T, from int, prior [][2]int, seen *tex
 		switch {
 		case r.read:
 			return [2]int{start, end}, readValue(text, start, end, prior, seen), true
+		case r.valueIn != nil:
+			return [2]int{start, end}, awsRead(text, start, end, prior), true
 		case r.value != nil:
 			v.from, v.to = callValue(r.value, text, start, end, prior)
 			return [2]int{start, end}, v, true
@@ -1120,10 +1181,12 @@ var awsSecretKeys = []struct{ key, what string }{
 // ([passwordClose], [passwordSeparator]), or the spaces alone a command's
 // argument is written after its flag with (`aws configure set
 // aws_session_token …`), either's spaces being spaces, tabs or escaped
-// line breaks ([awsSpace]). NEVER A REAL LINE BREAK, so the rule reads
-// nothing [Settled] has to hold back: an escaped one is a string's, on the
-// same real line. And [MaxReach] AT MOST ([awsSecretValue]): the value's
-// decision reads back across it to its key.
+// line breaks ([awsSpace]). NEVER A REAL LINE BREAK: a key's line that ends
+// after it is crossed only into a value written over several lines that its
+// next line not blank opens, read from that line's first byte past its
+// gutter and indent within [MaxReach] ([awsLines]), and [Settled] holds the
+// key until a line decides it. And [MaxReach] AT MOST ([awsSecretValue]):
+// the value's decision reads back across it to its key.
 const awsSecretSeparator = `(?:` + passwordClose + awsSpace + `*` + passwordSeparator + awsSpace + `*|` + awsSpace + `+)`
 
 // awsSpace is a space of an AWS secret's separator ([awsSecretSeparator]): a
@@ -1180,15 +1243,134 @@ func awsSecretValue[T textual](text T, start, end int, _ [][2]int) (int, int) {
 		// The value's opening quote, escaped as its key's close may be.
 		from = q + 1
 	}
+	if to, ok := awsValueRun(text, from); ok {
+		return from, to
+	}
+	return end, end
+}
+
+// awsValueRun is where the run of what an AWS secret's value is written in
+// that begins at from ends, and whether it reads as a value: awsSecretMin
+// long and random, or awsSecretWhole long.
+func awsValueRun[T textual](text T, from int) (int, bool) {
 	to, random := from, false
 	for ; to < len(text) && awsSecretByte(text[to]); to++ {
 		c := text[to]
 		random = random || '0' <= c && c <= '9' || c == '+' || c == '/'
 	}
-	if n := to - from; n < awsSecretMin || n < awsSecretWhole && !random {
-		return end, end
+	n := to - from
+	return to, n >= awsSecretMin && (n >= awsSecretWhole || random)
+}
+
+// awsRead is the value an AWS secret's key and separator, from start to end,
+// name: on the key's line ([awsSecretValue]), or written over several lines
+// below it where the key's line ends after the separator ([awsLines]); end
+// twice where they name none.
+func awsRead[T textual](text T, start, end int, prior [][2]int) aValue {
+	if br, _ := breakWithin(text, start, end); br >= 0 {
+		// The separator runs on past an escaped break, a string's: the
+		// key's line ends there, and a value written over several lines
+		// below it is read as below a real one; else the value after the
+		// break is read as on the key's line ([awsSecretSeparator]).
+		v := awsLines(text, start, br, prior)
+		if v.to <= v.from {
+			v.from, v.to = awsSecretValue(text, start, end, prior)
+			v.decided = max(v.decided, end)
+		}
+		return v
 	}
-	return from, to
+	if from, to := awsSecretValue(text, start, end, prior); to > from {
+		return aValue{from: from, to: to, decided: end}
+	}
+	return awsLines(text, start, end, prior)
+}
+
+// awsLines is the value written over several lines ([lineRun]) below an AWS
+// secret's key whose line ends after its separator, as a password's is read
+// ([valueRead.runBelow]), or none: its first line not blank, within [MaxReach]
+// of the key, must open the run its key's line says (a block's header, or
+// nothing, opening a plain value or a sequence) and pass the inline value's
+// test ([awsValueRun]) from where its content begins, so a placeholder under
+// the key is shown in every form and the next key read afresh. The lines
+// after it go on as the run's form says, whatever their length. It is decided
+// where the line that decides it begins, as a password's is ([aValue]): the
+// key's, that first line's, or the one that ends the run, len(text) while
+// none is written yet.
+func awsLines[T textual](text T, start, end int, prior [][2]int) aValue {
+	none := aValue{from: end, to: end, decided: end}
+	if awsSeparatorLen(text[start:end]) > MaxReach {
+		return none
+	}
+	op := start + tIndexAny(text[start:end], ":=")
+	colon := op >= start && text[op] == ':' && (op+1 == len(text) || text[op+1] != '=')
+	form := keyLineForm(text, start, end, skipSpaces(text[end:], 0), colon)
+	if form == runNone {
+		return none
+	}
+	lineEnd, next := lineAt(text, end)
+	if next < 0 {
+		none.decided = len(text)
+		return none
+	}
+	// The key's real line where a real break ends it, else its piece of a
+	// string from the string's quote, as a password's read reads its gutter
+	// ([valueRead.gutter]), the head of the key's word left out
+	// ([valueRead.keyPrefix]).
+	lo := segmentStart(text, start)
+	switch {
+	case lineEnd < len(text) && text[lineEnd] == '\n':
+		lo = max(0, start-MaxReach-1)
+		if i := tLastIndexByte(text[lo:start], '\n'); i >= 0 {
+			lo += i + 1
+		}
+	case lo == 0 || text[lo-1] == '\n':
+		lo = stringOpening(text, lo, start, prior)
+	}
+	found := lo == 0 || text[lo-1] == '\n' || lo >= 2 && tEqual(text[lo-2:lo], `\n`)
+	prefix, noGutter := gutterFrom(text, lo, found, start, prior)
+	if noGutter {
+		return none
+	}
+	head, lead := min(len(prefix), keyHead(text, lo, start)), leadingSpace(text[lo:start])
+	// The first line neither blank nor its gutter alone, within the bound.
+	bound := runBound(text, start)
+	p := next
+	var content T
+	lineLead := 0
+	for ; p >= 0 && p < bound; p = next {
+		var e int
+		e, next = lineAt(text, p)
+		line := text[p:e]
+		lineLead = leadingSpace(line)
+		content = trimDebris(line[lineLead:])
+		if !runGutterOnly(content, prefix, head, lead, lineLead) {
+			break
+		}
+	}
+	if p < 0 || p >= bound {
+		none.decided = len(text)
+		if p >= 0 {
+			none.decided = p
+		}
+		return none
+	}
+	none.decided = p
+	if otherSource(prefix[:len(prefix)-head], content) {
+		return none
+	}
+	st, ok := openLines(form, runState(prefix, head, lead, lineLead, content, runQuote(text, p)), text, p)
+	if !ok {
+		return none
+	}
+	_, from := runLine(st, text, p)
+	if _, ok := awsValueRun(text, from); !ok || from >= bound {
+		return none
+	}
+	to, stop := runOn(st, text, p, bound)
+	if to <= from {
+		return none
+	}
+	return aValue{from: from, to: to, run: st, stop: stop, decided: stop}
 }
 
 // awsSeparatorLen is how long the separator ending match, an AWS secret's key
@@ -1359,15 +1541,22 @@ func quotedElsewhere[T textual](text T, at int) bool {
 	if q == 0 {
 		return false
 	}
-	j, floor := at, max(0, at-MaxReach)
-	for j > floor && keyName(text[j-1]) {
-		j--
-	}
-	if j > 0 && j == floor {
+	j, ok := nameBefore(text, at)
+	if !ok {
 		// The name runs on past the bound: the key's own string.
 		return false
 	}
 	return j == 0 || text[j-1] != q
+}
+
+// nameBefore is where the name a key at at runs into begins ([keyName]), read
+// back [MaxReach] at most, and whether it begins within that bound.
+func nameBefore[T textual](text T, at int) (int, bool) {
+	j, floor := at, max(0, at-MaxReach)
+	for j > floor && keyName(text[j-1]) {
+		j--
+	}
+	return j, j == 0 || j > floor
 }
 
 // keyName reports whether b is a byte of a name a quoted key may run into:
@@ -1430,15 +1619,14 @@ func passwordKeyEnd[T textual](text T, i int) int {
 	return passwordTrailEnd(text, j)
 }
 
-// passwordTrailEnd is where [passwordTrail] read from j ends, its letters in
-// either case under (?i).
+// passwordTrailEnd is where [passwordTrail] read from j ends.
 func passwordTrailEnd[T textual](text T, j int) int {
 	for j < len(text) {
-		switch {
+		switch n := escapedBreakAt(text, j); {
 		case reSpace(text[j]):
 			j++
-		case text[j] == '\\' && j+1 < len(text) && strings.ContainsRune("nNrR", rune(text[j+1])):
-			j += 2
+		case n > 0:
+			j += n
 		default:
 			return j
 		}
@@ -1488,7 +1676,63 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 		// the key's raw line, where no hold stands ([valueHolds]).
 		v = unionReading(v, o)
 	}
+	if v.to > v.from && tIndex(whole[v.from:v.to], `\n`) >= 0 || v.also[1] > v.also[0] && tIndex(whole[v.also[0]:v.also[1]], `\n`) >= 0 {
+		layer := uint8(keyLayer(whole, start, prior))
+		v.layer, v.alsoLayer = layer, layer
+	}
 	return v
+}
+
+// keyLayer is the layer of escaped break the lines of the string a key at
+// start stands in are written apart at, which its value is written apart at
+// ([writeValue]): of the quote on the key's piece that opens that string as
+// [stringOpening] reads it, one of its breaks' layer where one stands, else
+// the nearest ([quoteLayer]); else of the escaped break the piece follows
+// ([escapeLayer]), looking back no further than [MaxReach]. A key outside
+// any string, after a real line break or none, is at 0: the text does not say
+// what its escaped breaks are ([rule.write]).
+func keyLayer[T textual](text T, start int, prior [][2]int) int {
+	want, nearest := breakLayerAfter(text, start), 0
+	for i := start - 1; i >= max(0, start-MaxReach); i-- {
+		switch {
+		case text[i] == '\n':
+			return nearest
+		case text[i] == '"' && !inSpan(prior, i):
+			k := 0
+			for k < i && text[i-1-k] == '\\' {
+				k++
+			}
+			l := quoteLayer(k)
+			if l == want {
+				return l
+			}
+			if nearest == 0 {
+				nearest = l
+			}
+		case text[i] == 'n' && i > 0 && text[i-1] == '\\':
+			k := 1
+			for k < i && text[i-1-k] == '\\' {
+				k++
+			}
+			if nearest > 0 {
+				return nearest
+			}
+			return escapeLayer(k)
+		}
+	}
+	return nearest
+}
+
+// quoteLayer is the layer of the string a quote after a run of k backslashes
+// opens or closes: one past the layers [escapeStep] finds it escaped at, so
+// `"` is a string's at layer 1, `\"` its string's at layer 2.
+func quoteLayer(k int) int {
+	for layer := 1; ; layer++ {
+		var escapes bool
+		if k, escapes = escapeStep(k); !escapes {
+			return layer
+		}
+	}
 }
 
 // readValuePlain is [readValue] of the text as it is written: the reading of
@@ -1497,9 +1741,10 @@ func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textRea
 // from the string's quote and from the line's start as well. A reading on a
 // later piece that the first overlaps joins it; one that does not is
 // [aValue]'s also, the second range, held to [MaxReach] past the key and not
-// to its line, since a reading can join two later pieces. Read one way alone,
-// a value the other way names was published, and a second pass read the line
-// the first wrote otherwise.
+// to its line, since a reading can join two later pieces; a third apart from
+// both joins the nearer of the two ([joinReading]). Read one way alone, a
+// value the other way names was published, and a second pass read the line the
+// first wrote otherwise.
 func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *lineStarts) aValue {
 	v := readValueAs(whole, start, end, prior, 0, lines)
 	if !v.firstQuote {
@@ -1520,23 +1765,21 @@ func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *l
 			continue
 		}
 		if o.to <= o.from || o.from < v.to && v.from < o.to && v.to > v.from {
-			if o.to > o.from && v.to > v.from {
+			// A run's lines are each the run's to write ([writeRun]).
+			if o.to > o.from && v.to > v.from && v.run.form == runNone {
 				v.from, v.to = min(v.from, o.from), max(v.to, o.to)
 			}
+			continue
+		}
+		if v.run.form != runNone && o.from < v.from {
+			// Between the key and a run, on blank lines the run went past.
 			continue
 		}
 		o.to = min(o.to, len(whole), start+MaxReach)
 		if o.to <= o.from {
 			continue
 		}
-		switch {
-		case v.to <= v.from:
-			v.from, v.to, v.ran = o.from, o.to, false
-		case v.also[1] <= v.also[0]:
-			v.also = [2]int{o.from, o.to}
-		case o.from < v.also[1] && v.also[0] < o.to:
-			v.also = [2]int{min(v.also[0], o.from), max(v.also[1], o.to)}
-		}
+		v = joinReading(v, [2]int{o.from, o.to})
 	}
 	if v.also[1] > v.also[0] && v.also[0] < v.to && v.from < v.also[1] {
 		v.from, v.to, v.also = min(v.from, v.also[0]), max(v.to, v.also[1]), [2]int{}
@@ -1547,6 +1790,34 @@ func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *l
 	}
 	v.runs = mergeSpans(v.runs)
 	return v
+}
+
+// joinReading is v with o, the range a reading of a later piece names, apart
+// from v's first range, put in v's two ([readValuePlain]): as the first where
+// v names none, as the second where v has no second, and else joined to the
+// nearer of the two by the bytes between, the first on a tie, so the second
+// where o overlaps it. A third range has no place in an aValue, and dropped,
+// it was a value shown: the join hides only the bytes between two ranges
+// already hidden, both past the key, and ends no further than they do.
+// [unionReading] joins a third so.
+func joinReading(v aValue, o [2]int) aValue {
+	switch {
+	case v.to <= v.from:
+		v.from, v.to, v.ran = o[0], o[1], false
+	case v.also[1] <= v.also[0]:
+		v.also = o
+	case spanGap([2]int{v.from, v.to}, o) <= spanGap(v.also, o):
+		v.from, v.to = min(v.from, o[0]), max(v.to, o[1])
+	default:
+		v.also = [2]int{min(v.also[0], o[0]), max(v.also[1], o[1])}
+	}
+	return v
+}
+
+// spanGap is how many bytes lie between two ranges, below zero where they
+// overlap.
+func spanGap(a, b [2]int) int {
+	return max(a[0], b[0]) - min(a[1], b[1])
 }
 
 // quotedMarker is where a marker begins in text at i past a quote, escaped or
@@ -1583,23 +1854,60 @@ func sameLine[T textual](text T, a, b int) bool {
 func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, lines *lineStarts) (v aValue) {
 	text := whole[:min(len(whole), start+MaxReach)]
 	end = min(end, len(text))
-	sep := start + tIndexAny(text[start:end], ":=") + 1
+	sep := separatorEnd(text, start, end)
 	r := valueRead[T]{text: text, whole: whole, start: start, end: end, from: end, prior: prior, pick: pick,
 		held: lines != nil}
 	if r.held {
 		r.starts = *lines
 	}
+	// noRun is where the line begins that says no run opens below a key
+	// whose line opens a block or holds a `#` value: what the read finds
+	// instead on the key's line is decided no sooner, since a line below may
+	// yet open a run ([valueRead.runBelow], [hashValue]).
+	noRun := 0
 	defer func() {
 		v.firstQuote = len(r.wrapper) != 0 && !r.later
+		v.decided = max(v.decided, noRun)
+		if r.form == runBlock && v.to > v.from {
+			// Cut after the key's line, a block's header names no value.
+			v.unread = false
+		}
 		if r.held {
 			*lines = r.starts
 		}
 	}()
+	if pick == 0 && sep > start {
+		colon := text[sep-1] == ':' && (sep == len(text) || text[sep] != '=')
+		// A `#` value opens a plain value's form, so a line that opens
+		// none holds none ([keyLineForm]).
+		lead := skipSpaces(text[sep:], 0)
+		if r.form = keyLineForm(text, start, sep, lead, colon); r.form != runNone {
+			if i := hashValue(text[sep:], lead); i > 0 {
+				r.hash = sep + i
+			}
+			var ok bool
+			if ok, noRun = r.runBelow(sep, &v); ok {
+				return v
+			}
+			if r.form != runBlock && r.hash == 0 {
+				noRun = 0
+			}
+		} else if colon && tableRowClose(text, start, sep, lead) {
+			r.form, r.tableRow = runBlock, true
+			var ok bool
+			if ok, noRun = r.runBelow(sep, &v); ok && v.run.form != runNone {
+				return v
+			}
+			r.form, r.tableRow = runNone, false
+		}
+	}
 	if !tContains(text[sep:end], "\n") && !tContains(text[sep:end], `\n`) {
 		// The separator's line goes on: what follows it there, past the
-		// markup that closes what the line opened, its first word read as
-		// the rule's `\S+` read it.
-		r.from, r.opening = pastMarkup(text, start, sep-1, end, prior)
+		// markup that closes what the line opened and the spacing after
+		// it, its first word read as the rule's `\S+` read it.
+		var markupEnd int
+		markupEnd, r.opening = pastMarkup(text, start, sep-1, end, prior)
+		r.from = pastSpacing(text, markupEnd, len(text), len(text) < len(whole), false)
 		if q := quotedMarker(text, r.from); q > r.from {
 			// A quote and then a marker: a pass took the value, as a
 			// marker where the value begins says ([valueRead.lines]).
@@ -1616,11 +1924,11 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 				return aValue{from: r.from, to: keyLineValue(whole, text, r.from, r.record()), decided: end, ran: true}
 			}
 			r.setSuffix(trimLine(text[r.from:lineEnd]))
-		case r.from > end:
+		case markupEnd > end:
 			// The markup alone ends the key's line, or its piece of a
 			// string: read with no suffix, a blank row below gave its
 			// closing for the value and the value under it was shown.
-			markup := tTrimRight(text[end:r.from], " \t")
+			markup := tTrimRight(text[end:markupEnd], " \t")
 			r.setSuffix(outermost(trimLine(markup)))
 			r.markupOnly = true
 			r.closer = [2]int{end + len(markup) - len(r.suffix), end + len(markup)}
@@ -1656,7 +1964,7 @@ func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, l
 // word after it that is a value ([ownMarkup]) and that key's label: the label's
 // words are the key's (`*** Retype password:`), no value.
 func keyLineValue[T textual](whole, text T, from int, c *lineStarts) int {
-	return valueEnd(whole, ownMarkup(text, from, len(text), keyBefore(text, from)), c)
+	return valueEnd(whole, ownMarkup(text, from, len(text), len(text) < len(whole), keyBefore(text, from)), c)
 }
 
 // restValue is the value on the rest of a line an escaped break left, from
@@ -1666,7 +1974,7 @@ func keyLineValue[T textual](whole, text T, from int, c *lineStarts) int {
 // key's (`- Confirm password:`), and markup with no value before it is read
 // as it was.
 func restValue[T textual](whole, text T, rest int, c *lineStarts) (aValue, bool) {
-	at := ownMarkup(text, rest, len(text), keyBefore(text, rest))
+	at := ownMarkup(text, rest, len(text), len(text) < len(whole), keyBefore(text, rest))
 	return aValue{from: rest, to: valueEnd(whole, at, c)}, at > rest
 }
 
@@ -1687,13 +1995,14 @@ func outermost[T textual](markup T) T {
 // word there is a value ([isValue]); or, where that word and those after it are
 // markup alone (a table's `|`, a bullet's `-`, a quote's `>`, a list's number,
 // [listMarker]) and a word that is a value follows on the line, at that word,
-// the markup read as the line's own and replaced with it. Where keyBefore says
-// a key begins at or before that word, or the keys' reading holds it
-// ([keysHold]), the markup is the value, as a
-// masked `***` is: the key names its own value, and the run is the key's.
+// the markup read as the line's own and replaced with it, its words read
+// apart past spacing ([pastSpacing], cut saying text goes on past end unread).
+// Where keyBefore says a key begins at or before that word, or the keys'
+// reading holds it ([keysHold]), the markup is the value, as a masked `***`
+// is: the key names its own value, and the run is the key's.
 // It reads no further than the first value word, so a line of many keys is
 // read once ([TestALineOfManyPasswordKeysIsLinear]).
-func ownMarkup[T textual](text T, from, end int, keyBefore func(w int) bool) int {
+func ownMarkup[T textual](text T, from, end int, cut bool, keyBefore func(w int) bool) int {
 	for i := from; i < end; {
 		w := i + 1
 		for w < end && !valueSpace(text[w]) && !tHasPrefix(text[w:], `\n`) {
@@ -1705,9 +2014,7 @@ func ownMarkup[T textual](text T, from, end int, keyBefore func(w int) bool) int
 			}
 			return i
 		}
-		for i = w; i < end && (text[i] == ' ' || text[i] == '\t'); {
-			i++
-		}
+		i = pastSpacing(text, w, end, cut, false)
 		if i < end && (valueSpace(text[i]) || tHasPrefix(text[i:], `\n`)) {
 			// The line ends in markup alone, the value: read no further, so
 			// a key's read costs its own line, whatever follows.
@@ -1944,7 +2251,6 @@ func labelEnd[T textual](text T, w, bound int) int {
 // pieces reads on with where the value runs past its window ([Stream]).
 type aValue struct {
 	from, to, decided int
-	unread, ran       bool
 	// The value's SEAMS are where the stretches the read depends on and
 	// the rule never replaces lie, which the keys' blocks are written apart
 	// from ([claims.apart]), each 0 where there is none. gutter is where, on
@@ -1956,15 +2262,29 @@ type aValue struct {
 	gutter, ending, opening int
 	// also is a second range a reading of an ambiguous first piece names,
 	// after [from, to), or zeros, and alsoSeams its own seams where the
-	// reading that named it read them ([unionReading]); firstQuote whether
-	// the read's key sat on a string's first piece after a quote.
-	also       [2]int
-	alsoSeams  [3]int
-	firstQuote bool
+	// reading that named it read them ([unionReading]).
+	also      [2]int
+	alsoSeams [3]int
 	// runs are the stretches of a key's last run the read went past to a
 	// value below ([valueRead.withRuns]), in order and apart, or none: the
 	// keys write a block over each ([claims.keyRuns]).
 	runs [][2]int
+	// run is the value's [lineRun] where it is written over several lines,
+	// its form runNone where it is not, and stop where the line that ends it
+	// begins, at the latest [MaxReach] past its key line's start
+	// ([runBound]), len(text) where none does: what decides to.
+	run  lineRun
+	stop int
+	// firstQuote is whether the read's key sat on a string's first piece
+	// after a quote. The bytes sit last, together, so the struct pads once:
+	// every read copies it by value.
+	unread, ran, firstQuote bool
+	// layer and alsoLayer are the layer of escaped break the rule writes
+	// each range apart at, the key's string's ([keyLayer]), or 0 where the
+	// value holds no break, or the key stands in no string: one piece
+	// ([writeValue]). A layer is at most 64
+	// (TestEveryLayerOfEscapingFitsAByte).
+	layer, alsoLayer uint8
 }
 
 // seams is a password's value's seams, where the gutter of the key's line
@@ -1999,6 +2319,11 @@ type valueRead[T textual] struct {
 	// appending what a line after the first of a file written a line at a
 	// time ends in ([appendingOf]), each or "".
 	suffix, closing, appending T
+	// tableRow is whether the read tries a table's row's closing `|` as a
+	// block's header ([tableRowClose]): a line below that ends in `|` is
+	// another row and ends the block; where no block's line follows, the row
+	// is read as a row.
+	tableRow bool
 	// markupOnly is whether the suffix is the markup that closes the key's
 	// line ([outermost]) and nothing else: the suffix of a line that ends in
 	// it, and of no other, which is read as though nothing had followed the
@@ -2018,6 +2343,11 @@ type valueRead[T textual] struct {
 	// later is whether the wrapper is the string's first piece's, the key
 	// being on a later piece of it ([valueRead.gutter]).
 	later bool
+	// realTo is where the real line the read is in ends, and realWord where
+	// its last piece holding a word begins, or -1 ([valueRead.realEnd]);
+	// spelledTo is where the real line ends whose first piece spelled the
+	// gutter, each piece before it read as that line ([valueRead.ending]).
+	realTo, realWord, spelledTo int
 	// gutterAt is where on the key's line the gutter of the line the read
 	// is at ends, and endingAt where on the line the value was read on what
 	// it ends in begins ([aValue]), each or 0. opening is where the markup
@@ -2035,6 +2365,12 @@ type valueRead[T textual] struct {
 	runs    [][2]int
 	through T
 	runNext int
+	// form is the run the key's line opens ([keyLineForm]): what follows its
+	// separator there is a block's header, or nothing, so a value below may
+	// be written over several lines ([valueRead.runBelow]); hash, where a `#`
+	// value on that line begins, or 0 ([hashValue]).
+	form runForm
+	hash int
 }
 
 // setSuffix makes s the read's suffix.
@@ -2196,11 +2532,15 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 		trimmed := trimLine(line)
 		key := keyAtLine(r.record(), r.text, pos, lineEnd, keyBelow)
 		suffixed := len(r.suffix) != 0
+		spelled := suffixed && (pos < r.spelledTo || r.spellsGutter(trimDebris(line[leadingSpace(line):]), crossed))
+		if spelled && escapedOnly(lineEnd, next, len(r.whole)) {
+			r.spelledTo, _ = r.realEnd(next)
+		}
 		if suffixed && r.markupOnly && len(trimmed) != 0 {
 			// A row a pass has replaced a value on closes as the key's
 			// did only where nothing the marker stands for could have
 			// carried its closing past the bound ([readValue]).
-			_, suffixed = r.ending(trimmed, lineEnd, next)
+			_, suffixed = r.ending(trimmed, lineEnd, next, spelled)
 			suffixed = suffixed && !tContains(line, passwordMarker)
 		}
 		switch {
@@ -2231,9 +2571,17 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			lead := leadingSpace(line)
 			at := pos + lead
 			content := trimDebris(line[lead:])
+			lineCut := lineEnd == len(r.text) && len(r.text) < len(r.whole)
 			if suffixed {
-				ended, ok := r.ending(trimmed, lineEnd, next)
-				if !ok && r.reached(lineEnd, next) && r.taken(content, crossed) {
+				ended, ok := r.ending(trimmed, lineEnd, next, spelled)
+				if !ok && spelled && r.reached(lineEnd, next, spelled) && gutterOnly(content, r.gutterEnd(content, crossed), lineCut, false) {
+					// A piece the gutter alone spells, its real line cut by
+					// the bound: the piece after it says where the value
+					// begins, as a second pass, a marker there pushing the
+					// line's end past the bound, must read it.
+					break
+				}
+				if !ok && r.reached(lineEnd, next, spelled) && r.taken(content, crossed) {
 					// READ TO THE BOUND, with a marker where the value
 					// would begin: the key's value was taken by a pass
 					// before, whose marker, longer than the value,
@@ -2249,8 +2597,12 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 				content = ended
 			}
 			gutterEnd, g, k := r.gutterIn(content, crossed)
-			rest := tTrimLeft(content[gutterEnd:], " \t")
-			blank := len(tTrimSpace(rest)) == 0
+			rest := content[pastSpacing(content, gutterEnd, len(content), lineCut, false):]
+			blank := gutterOnly(content, gutterEnd, lineCut, false)
+			if !suffixed && !blank && g >= 0 && otherSource(r.gutters[k], content) {
+				// A line of another source names no value ([runAnotherSource]).
+				return r.decided(r.end, r.end, pos, false)
+			}
 			// The longest the read has spelled: a blank line of the
 			// wrapping is one only by its whole gutter.
 			if g > 0 {
@@ -2262,15 +2614,17 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			to, ran := from, false
 			if !blank {
 				keyAt := func(w int) bool { return key >= 0 && pos+key < w }
-				to, ran = valueEnd(r.whole, ownMarkup(r.text, from, at+len(content), keyAt), r.record()), true
+				to, ran = valueEnd(r.whole, ownMarkup(r.text, from, at+len(content), lineCut, keyAt), r.record()), true
 			}
 			if suffixed && to >= at+len(content) {
 				to, ran = at+len(content), false
 			}
-			if key >= 0 && pos+key < to {
+			if key >= 0 && pos+key < to || !suffixed && !blank && keyedLine(r.text, pos, from, contentEnd(r.text, from, lineEnd), to) {
 				// The key on the line is where the value would be: in
 				// the gutter, which the key's own line can have spelled
-				// the same way, or in the first word after it.
+				// the same way, or in the first word after it. So is any
+				// keyed rule's key, and a map's line names keys of its
+				// own, no value ([mapLine]).
 				return r.decided(r.end, r.end, pos, false)
 			}
 			if blank {
@@ -2308,7 +2662,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 // UP TO THE END OF THE REAL LINE: punctuation a further escaped break follows
 // is the string's next line, and may be the value, which a second pass would
 // otherwise read elsewhere.
-func (r *valueRead[T]) ending(trimmed T, lineEnd, next int) (T, bool) {
+func (r *valueRead[T]) ending(trimmed T, lineEnd, next int, spelled bool) (T, bool) {
 	ends, cut, endAt := trimmed, true, lineRest(r.text, lineEnd, next, len(r.whole))
 	if endAt != lineEnd {
 		ends, cut = trimLine(r.text[next:endAt]), false
@@ -2322,6 +2676,34 @@ func (r *valueRead[T]) ending(trimmed T, lineEnd, next int) (T, bool) {
 		// the bound, took the key's own quote.
 		return trimmed[:0], false
 	}
+	// A piece spelling the gutter whole (spelled), a word later on its real
+	// line, ends as that real line does, as does each piece after it there:
+	// judged by its first piece, a record opening with a break
+	// (`{"log": "\n hunter2x9"}` under `{"log": "password:"}`) ended in no
+	// `}`, and the key's `"}` was taken for the value. A piece of the gutter
+	// (`printf '%s\n'`) or punctuation alone after it is no such line.
+	if content, ok := r.endsAs(trimmed, ends, cut); ok || !cut || !spelled || !escapedOnly(lineEnd, next, len(r.whole)) {
+		return content, ok
+	}
+	endAt, word := r.realEnd(next)
+	if r.cutAt(endAt) || word < next {
+		return trimmed[:0], false
+	}
+	return r.endsAs(trimmed, trimLine(r.text[next:endAt]), false)
+}
+
+// spellsGutter reports whether content, a line below the key trimmed, opens
+// with the whole of the gutter the key's line has ([gutterLen]).
+func (r *valueRead[T]) spellsGutter(content T, crossed bool) bool {
+	_, at, k := r.gutterIn(content, crossed)
+	return at > 0 && at == len(r.gutters[k])
+}
+
+// endsAs is trimmed's content, and whether it ends as the key's line did
+// ([valueRead.ending]), ends being what it ends in: cut, the line itself,
+// whose content is what precedes the suffix; else what follows it up to the
+// end of its real line, its content then trimmed whole.
+func (r *valueRead[T]) endsAs(trimmed, ends T, cut bool) (T, bool) {
 	for i, s := range [...]T{r.suffix, r.closing, r.appending, unquoted(r.suffix), unquoted(r.closing), unquoted(r.appending)} {
 		if len(s) == 0 || !tHasSuffixOf(ends, s) {
 			continue
@@ -2339,6 +2721,43 @@ func (r *valueRead[T]) ending(trimmed T, lineEnd, next int) (T, bool) {
 		return tTrimRight(content, " \t"), true
 	}
 	return trimmed[:0], false
+}
+
+// realEnd is [realLineEnd] for the real line the piece starting at next
+// belongs to, read once per real line: the read goes forward, so a piece at
+// or before the end it read last is of that line, and a line of many escaped
+// breaks is read once, not once for each piece.
+func (r *valueRead[T]) realEnd(next int) (int, int) {
+	if next > r.realTo {
+		r.realTo, r.realWord = realLineEnd(r.text, next, len(r.whole))
+	}
+	return r.realTo, r.realWord
+}
+
+// realLineEnd is where the real line ends that the line starting at pos is a
+// piece of ([lineAt]), in a text total bytes long, past every escaped break
+// with no real one after it; and where the last piece from pos holding a
+// letter or a digit begins, or -1.
+func realLineEnd[T textual](s T, pos, total int) (int, int) {
+	word := -1
+	for {
+		end, next := lineAt(s, pos)
+		if !wordless(trimLine(s[pos:end])) {
+			word = pos
+		}
+		if !escapedOnly(end, next, total) {
+			return end, word
+		}
+		pos = next
+	}
+}
+
+// gutterOnly reports whether content, a line or a piece of one trimmed, holds
+// nothing past n, where the gutter it shares with the key's line ends
+// ([gutterLen]), but spacing ([pastSpacing], cut and layered as there): it is
+// a blank line of the wrapping, and the read goes on past it.
+func gutterOnly[T textual](content T, n int, cut, layered bool) bool {
+	return len(tTrimSpace(content[pastSpacing(content, n, len(content), cut, layered):])) == 0
 }
 
 // unquoted is suffix without the quote it opens with, where a redirect or a
@@ -2378,18 +2797,23 @@ func lineRest[T textual](s T, lineEnd, next, total int) int {
 // changed where [valueRead.ending] says the line ends: the line goes on past
 // the bound, or the line after an escaped break that ends it does and what was
 // read of that holds no letter and no digit, so it could still turn out to be
-// the punctuation the line ends in.
+// the punctuation the line ends in; or, spelled, the real line does.
 //
 // NOT WHERE WHAT WAS READ OF THE LINE AFTER THE BREAK HOLDS A WORD: such a line
 // is none the line ends in however it goes on, and the bound decided nothing;
 // read as cut, it named no value, where a second pass, the value's marker now
 // ending the line inside the bound, took the key's quote.
-func (r *valueRead[T]) reached(lineEnd, next int) bool {
+func (r *valueRead[T]) reached(lineEnd, next int, spelled bool) bool {
 	switch {
 	case r.cutAt(lineEnd):
 		return true
 	case !escapedOnly(lineEnd, next, len(r.whole)):
 		return false
+	}
+	if end, _ := r.realEnd(next); spelled && r.cutAt(end) {
+		// A piece spelling the gutter ends as its real line does
+		// ([valueRead.ending]).
+		return true
 	}
 	end, _ := lineAt(r.text, next)
 	return r.cutAt(end) && wordless(r.text[next:end])
@@ -2492,6 +2916,136 @@ func (r *valueRead[T]) runOn(content T, at, n, g, k int, rest T, next int) {
 	}
 	r.runs = append(r.runs, [2]int{r.keyLineAt(k, cut[0]), r.keyLineAt(k, cut[1])}, [2]int{at + from, at + i})
 	r.runNext = next
+}
+
+// runBelow sets *v to the value written over several lines ([lineRun]) below
+// the key, its separator ending at sep, the key's line opening one
+// ([keyLineForm]), where its first line not blank, within [MaxReach] of the
+// key, does ([valueRead.runAt]), and reports whether the read ends here; else
+// it goes on as for a value on one line ([valueRead.lines]). A block's header
+// ends the key's line: with no line below it yet, it is no value so far.
+// Where no run opens, at is where the line begins that says so, or the bound.
+func (r *valueRead[T]) runBelow(sep int, v *aValue) (ok bool, at int) {
+	lineEnd, pos := lineAt(r.whole, sep)
+	crossed := !escapedOnly(lineEnd, pos, len(r.whole))
+	for bound := runBound(r.whole, r.start); pos >= 0 && pos < bound; {
+		// Read whole, a line with no blank, `-` or backslash in it is
+		// neither indented nor an item, so it opens no run ([runLine]); with
+		// no quote either and not blank, under a key whose line holds
+		// nothing before it ([valueRead.gutter]), it is no gutter alone, read
+		// on past. The gutter read stays read: the read on reads it again.
+		// The uncrossed gutter would answer alike: where the crossed one
+		// alone holds bytes, they end in a break or quote no flat line spells.
+		if flatLineAt(r.whole, pos) && len(r.gutter(crossed)) == 0 {
+			return false, pos
+		}
+		lineEnd, next := lineAt(r.whole, pos)
+		switch fate, at := r.runAt(v, pos, lineEnd, next, bound, crossed); fate {
+		case runContinues:
+			return true, 0
+		case runEnds:
+			return false, at
+		}
+		crossed = crossed || !escapedOnly(lineEnd, next, len(r.whole))
+		pos = next
+	}
+	if pos >= 0 && pos < len(r.whole) || r.form != runBlock {
+		// None within the bound, or no line below yet.
+		return false, min(len(r.whole), runBound(r.whole, r.start))
+	}
+	*v = r.decided(r.end, r.end, len(r.whole), false)
+	return true, 0
+}
+
+// runAt reads the line below the key from pos to its break at lineEnd, the
+// next at next ([valueRead.runBelow]): blank, or
+// a gutter alone, as the run reads one ([runLine]), or else opening the run
+// ([openLines]) whose value it sets *v to, or none, at where the read goes on.
+// The run's frame and key column are those the line and the key's gutter give
+// ([runState]); a key's line with none ([gutterFrom]) opens none. The value
+// runs from where the line's content begins to the end of the content of the
+// run's last line ([runOn]), and it is decided where the line that ends it
+// begins, or len(text) while it runs on.
+func (r *valueRead[T]) runAt(v *aValue, pos, lineEnd, next, bound int, crossed bool) (fate runFate, at int) {
+	line := r.whole[pos:lineEnd]
+	lead := leadingSpace(line)
+	quote := runQuote(r.whole, pos)
+	if e, closed := runContentEnd(lineRun{quote: quote}, r.whole, runBlanks(r.whole, pos, quote), lineEnd); closed && e == runBlanks(r.whole, pos, quote) {
+		// The string closes before the line holds a byte: a
+		// concatenation's, read as the text's wrapping.
+		return runEnds, pos
+	}
+	// The read goes on as for a value on one line where no run opens,
+	// with what it reads first unread: the gutters read are kept, as
+	// read the same way again.
+	content := trimDebris(line[lead:])
+	gutterEnd, g, k := r.gutterIn(content, crossed)
+	prefix, head := r.keyPrefix(k)
+	keyLead := leadingSpace(r.text[r.los[k]:r.start])
+	if gutterOnly(content, gutterEnd, false, true) && runGutterOnly(content, prefix, head, keyLead, lead) {
+		// A line the gutter would be all of only in the read's eyes is
+		// the value's first line.
+		return runBlank, 0
+	}
+	if r.tableRow && tHasSuffix(tTrimRight(content, " \t\r"), "|") {
+		// Another row of the key's table ([valueRead.tableRow]).
+		return runEnds, pos
+	}
+	ok := !r.none[k] && !otherSource(prefix[:len(prefix)-head], content)
+	var st lineRun
+	if ok {
+		st = runState(prefix, head, keyLead, lead, content, quote)
+		st, ok = openLines(r.form, st, r.whole, pos)
+	}
+	if !ok {
+		return runEnds, pos
+	}
+	_, from := runLine(st, r.whole, pos)
+	if from >= bound {
+		// Its content begins past the bound, as a line below it would.
+		return runEnds, min(len(r.whole), bound)
+	}
+	if marksAValue(st, r.whole, from, lineEnd, passwordMarker) {
+		// The value a pass wrote, which leaves none to replace: the run's
+		// still, so no other reading takes its markup ([readValuePlain]).
+		*v = r.decided(from, from, pos, false)
+		v.run = st
+		return runContinues, 0
+	}
+	r.runOn(content, pos+lead, gutterEnd, g, k, tTrimLeft(content[gutterEnd:], " \t"), next)
+	*v = r.runFrom(st, pos, next)
+	return runContinues, 0
+}
+
+// runFrom is the value of run st, opened on its first line, which begins at
+// pos, the next at next ([valueRead.runBelow]), from a `#` value on the key's
+// line where one stands ([hashValue]).
+func (r *valueRead[T]) runFrom(st lineRun, pos, next int) aValue {
+	bound := runBound(r.whole, r.start)
+	_, from := runLine(st, r.whole, pos)
+	to, stop := runOn(st, r.whole, pos, bound)
+	if r.hash > 0 {
+		from = r.hash
+	}
+	// Decided where the line that ends it begins: a text cut before that
+	// reads fewer of its lines ([valueHolds]).
+	v := r.decided(from, to, stop, false)
+	v.decided = max(v.decided, stop)
+	v.run, v.stop = st, stop
+	if len(r.runs) > 0 {
+		v = r.withRuns(v, next)
+	}
+	return v
+}
+
+// keyPrefix is what the key's line holds before the key in the read's gutter
+// k, and how much of its end is the head of the key's word: a key the rule
+// reads from inside its word (`DB_PASSWORD`, an AWS secret's `aws_s`) stands
+// where the word does, which is the column the value's lines are indented
+// past, unless they share the head as a gutter ([runState]).
+func (r *valueRead[T]) keyPrefix(k int) (T, int) {
+	p := r.gutters[k]
+	return p, min(len(p), keyHead(r.text, r.los[k], r.start))
 }
 
 // withRuns is v, a value read below its key or none read there, with the key's
@@ -2647,6 +3201,31 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 	return r.gutters[k]
 }
 
+// flatLineAt is whether the line from pos in s, read whole to its break as
+// [lineAt] reads one, holds no blank, `-`, backslash or quote, and a byte
+// that is no carriage return: a byte of no break, so it is not blank
+// ([valueRead.runBelow]). It reads the line's bytes and its end in one pass:
+// a backslash with `n` after it is the first layer's break and ends the
+// line; any other, a deeper layer's break among them, makes the line no flat
+// one, which the reader below then reads whole.
+func flatLineAt[T textual](s T, pos int) bool {
+	held := false
+	for i := pos; i < len(s); i++ {
+		switch s[i] {
+		case '\n':
+			return held
+		case '\\':
+			return held && i+1 < len(s) && s[i+1] == 'n'
+		case ' ', '\t', '-', '"':
+			return false
+		case '\r':
+		default:
+			held = true
+		}
+	}
+	return held
+}
+
 // stringOpening is where the string a key at start is written in begins on the
 // real line that starts at lo: past the last quote before start that no
 // backslash escapes and no value prior holds, or lo where there is none
@@ -2654,13 +3233,62 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 // in a string spelled none of its gutter, and a row's opening was taken for the
 // value. A later piece begins inside its string, so its wrapping is what the
 // string's first piece has up to this opening, start being that piece's end.
+// Where the first escaped break after start is a layer down ([escapeLayer]),
+// a quote of that layer is the opening where one stands ([quoteLayer]), or a
+// key first in a string logged twice took the inner quote into its gutter.
+// The key's own quote opens none ([keysOwnQuote]).
 func stringOpening[T textual](text T, lo, start int, prior [][2]int) int {
+	layer := breakLayerAfter(text, start)
+	open := lo
 	for i := start - 1; i >= lo; i-- {
-		if text[i] == '"' && (i == lo || text[i-1] != '\\') && !inSpan(prior, i) {
+		if text[i] != '"' || inSpan(prior, i) {
+			continue
+		}
+		k := 0
+		for i-k > lo && text[i-1-k] == '\\' {
+			k++
+		}
+		if keysOwnQuote(text, i-k, i+1, start) {
+			continue
+		}
+		if quoteLayer(k) == layer {
 			return i + 1
 		}
+		if k == 0 && open == lo {
+			open = i + 1
+		}
 	}
-	return lo
+	return open
+}
+
+// breakLayerAfter is the layer of the first escaped break after start on its
+// real line ([escapeLayer]), within [MaxReach], or 1 where none stands: the
+// layer a key's string is read at ([stringOpening], [keyLayer]).
+func breakLayerAfter[T textual](text T, start int) int {
+	for i := start; i+1 < min(len(text), start+MaxReach) && text[i] != '\n'; i++ {
+		if text[i] == '\\' && text[i+1] == 'n' {
+			k := 1
+			for i-k >= start && text[i-k] == '\\' {
+				k++
+			}
+			return max(escapeLayer(k), 1)
+		}
+	}
+	return 1
+}
+
+// keysOwnQuote reports whether the quote text[q:e] opens the key at start's
+// own name: the name the key runs into begins at e ([nameBefore]) and the
+// same quote closes it, as `\"` does `\"password\":`.
+func keysOwnQuote[T textual](text T, q, e, start int) bool {
+	if n, ok := nameBefore(text, start); !ok || n != e {
+		return false
+	}
+	j := start
+	for j < len(text) && keyName(text[j]) {
+		j++
+	}
+	return tHasPrefix(text[j:], tString(text[q:e]))
 }
 
 // gutterFrom is what a key's line has before the key at start: [keyPrefix] from
@@ -2711,7 +3339,8 @@ func keyPrefix[T textual](text T, lo, start int, prior [][2]int) (T, int) {
 	for ; i < len(prior) && prior[i][0] < start; i++ {
 		from, to := max(prior[i][0], lo), min(prior[i][1], start)
 		b.WriteString(tString(text[at:from]))
-		writeValue(&b, passwordMarker, text[from:to])
+		// No break lies between lo and start ([segmentStart]): one piece.
+		writeValue(&b, passwordMarker, text[from:to], 0)
 		at = to
 	}
 	b.WriteString(tString(text[at:start]))
@@ -2988,6 +3617,99 @@ func valueSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
 }
 
+// escapedSpacing is an escape that spells whitespace or a control character,
+// a code point at or below U+0020 or U+007F, as loggers write one: JSON's
+// `\b \f \n \r \t \u001b`, Go's %q (`\a \v \x1b`), Python's repr (`\x0b`),
+// Rust's {:?} (`\0`, `\u{1b}`, the brace form JavaScript and Swift write too),
+// Ruby's inspect (`\e`), and `\U0000001b`, in either case, as an upper-cased
+// log spells them. A WORD OF IT ALONE IS SPACING, NEVER A VALUE
+// ([pastSpacing]): read as a word, its letter made `\t` the value and the
+// value after it was published. Glued to a word, it is that word's, so a value
+// that opens with one is hidden whole and a path (`C:\Names`) is read as it is.
+const escapedSpacing = `\\` + spacingEscape
+
+// spacingEscape is what an [escapedSpacing] spells after its backslash.
+const spacingEscape = `(?:[0abefnrtv]` +
+	`|x` + spacingCode +
+	`|u00` + spacingCode +
+	`|U000000` + spacingCode +
+	`|u\{(?:0{0,5}[0-9A-Fa-f]|0{0,4}` + spacingCode + `)\})`
+
+// spacingCode is two hex digits of a code point [escapedSpacing] spells.
+const spacingCode = `(?:[01][0-9A-Fa-f]|20|7[Ff])`
+
+// spacingWordPattern is a word of [escapedSpacing] alone, in either case.
+var spacingWordPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?i:(?:` + escapedSpacing + `)+)$`)
+})
+
+// escapedBlankLen is how long the spacing an escape spells at s[i] is, written
+// at any layer: a run of backslashes ([escapeLayer]) and an
+// [escapedSpacing]'s escape, no escaped break ([layeredAt]); or 0.
+func escapedBlankLen[T textual](s T, i int) int {
+	l := 0
+	for i+l < len(s) && s[i+l] == '\\' {
+		l++
+	}
+	if escapeLayer(l) == 0 || i+l == len(s) || layeredAt(s, i, escapedBreaks[:]) > 0 {
+		return 0
+	}
+	if loc := reFindIndex(spacingEscapePattern(), s[i+l:min(len(s), i+l+maxSpacingEscape)]); loc != nil {
+		return l + loc[1]
+	}
+	return 0
+}
+
+// spacingEscapePattern is a [spacingEscape] that begins a text, in either case.
+var spacingEscapePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?i:` + spacingEscape + `)`)
+})
+
+// maxSpacingEscape is how long the longest [spacingEscape] is: `U0000001b`.
+const maxSpacingEscape = len("U0000001b")
+
+// pastSpacing is where a value is read from, from i before end: past the
+// bytes a value's word ends at ([valueSpace]) but a line break, and the words
+// of [escapedSpacing] alone there, a word ending as [wordEnd] ends one. Read
+// past spaces and tabs alone, a line below that opened with a CR read its
+// value from it, where the value's word ends, and hid nothing. Where text goes
+// on past end unread (cut), a word that reaches end may be glued to what
+// follows it, and is read as a word. Layered, a word is read at any layer
+// ([escapedBlankLen]).
+func pastSpacing[T textual](text T, i, end int, cut, layered bool) int {
+	for i < end {
+		switch {
+		case text[i] != '\n' && valueSpace(text[i]):
+			i++
+		case text[i] == '\\':
+			w := wordEnd(text[:end], i)
+			if w == i || w == end && cut || !spacingWord(text[i:w], layered) {
+				return i
+			}
+			i = w
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// spacingWord reports whether word is [escapedSpacing]'s alone, layered at any
+// layer ([escapedBlankLen]).
+func spacingWord[T textual](word T, layered bool) bool {
+	if !layered {
+		return reMatch(spacingWordPattern(), word)
+	}
+	for i := 0; i < len(word); {
+		n := escapedBlankLen(word, i)
+		if n == 0 {
+			return false
+		}
+		i += n
+	}
+	return true
+}
+
 // lineEndUnnamed is where the line holding from ends, and whether a password's
 // key and separator begin on it first.
 //
@@ -3095,7 +3817,8 @@ func gutterLen[T textual](content, prefix T) (n, at int) {
 
 // gutterShapeAt is [shapeAt] as a password's value is read past a gutter by
 // ([gutterLen]): a run of digits takes with it the fraction after it, a `.`
-// and digits.
+// and digits, and spacing an escape spells is a blank ([escapedBlankLen]),
+// so a logged tab ends a line number's gutter as the tab did.
 //
 // Because a log writes a timestamp's fraction only where it is not zero — Go's
 // RFC 3339 with nanoseconds drops a zero one, and every trailing zero — so
@@ -3104,6 +3827,18 @@ func gutterLen[T textual](content, prefix T) (n, at int) {
 // value and the value after it was published.
 func gutterShapeAt[T textual](p T, i int) (byte, int) {
 	c, next := shapeAt(p, i)
+	if n := escapedBlankLen(p, i); n > 0 {
+		c, next = ' ', i+n
+	}
+	for c == ' ' && next < len(p) {
+		if n := escapedBlankLen(p, next); n > 0 {
+			next += n
+		} else if isSpace(p[next]) {
+			next++
+		} else {
+			break
+		}
+	}
 	if c == '0' && next+1 < len(p) && p[next] == '.' && '0' <= p[next+1] && p[next+1] <= '9' {
 		_, next = shapeAt(p, next+1)
 	}
@@ -3195,6 +3930,28 @@ func valueBack[T textual](text T, at, i int) int {
 // a marker for each piece between them ([writeValue]), which [GrowthBound]
 // counts.
 var escapedBreaks = [...]string{`\n`, `\r\n`}
+
+// escapedBreakPattern is [escapedBreaks] as a regular expression's
+// alternatives.
+func escapedBreakPattern() string {
+	quoted := make([]string, len(escapedBreaks))
+	for i, b := range escapedBreaks {
+		quoted[i] = regexp.QuoteMeta(b)
+	}
+	return strings.Join(quoted, "|")
+}
+
+// escapedBreakPending reports whether rest, the end of a window, opens an
+// escaped break it ends before ([escapedBreaks]): whether the bytes after
+// decide if the trail goes on.
+func escapedBreakPending[T textual](rest T) bool {
+	for _, b := range escapedBreaks {
+		if len(rest) > 0 && len(rest) < len(b) && strings.HasPrefix(b, string(rest)) {
+			return true
+		}
+	}
+	return false
+}
 
 // escapedBreakAt is how long the escaped line break beginning at i is
 // ([escapedBreaks]), or 0.
@@ -3301,7 +4058,7 @@ func valueHolds(text string, read *int) []valueHold {
 		}
 		v := readValue(text, start, end, prior, &seen)
 		if strings.IndexByte(text[start:v.decided], '\n') >= 0 {
-			holds = append(holds, valueHold{start: start, decided: v.decided, unread: v.unread})
+			holds = append(holds, valueHold{start: start, sepEnd: separatorEnd(text, start, end), decided: v.decided, unread: v.unread})
 		}
 		from = beyond(text, start)
 		if v.to > v.from {
@@ -3348,12 +4105,19 @@ func isTokenMarker(m string) bool {
 	return false
 }
 
-// valueHold is a password key [valueHolds] reports: where it begins, where the
-// line that decided its value begins, and whether a text cut before that line
-// reads the same value ([aValue]).
+// valueHold is a password key [valueHolds] reports: where it begins and where
+// its separator ends ([separatorEnd], 0 where none was read), where the line
+// that decided its value begins, and whether a text cut past the separator and
+// before that line reads the same value ([aValue]).
 type valueHold struct {
-	start, decided int
-	unread         bool
+	start, sepEnd, decided int
+	unread                 bool
+}
+
+// separatorEnd is where the separator of the password key text matches from
+// start to end ends: past the match's first `:` or `=`.
+func separatorEnd[T textual](text T, start, end int) int {
+	return start + tIndexAny(text[start:end], ":=") + 1
 }
 
 // passwordInput is text as the password's rule reads it in [Secrets]: its keys'
@@ -3367,7 +4131,7 @@ type valueHold struct {
 // not (`[REDACTED:private-key]" >> key.pem`), and read off the raw text a live
 // view replaced a `"` the whole text left as it was.
 func passwordInput(text string, spans [][2]int) written {
-	w := written{text: text}.replace(spans, keyMarker)
+	w := written{text: text}.replace(spans, nil, keyMarker)
 	for _, r := range rules() {
 		if r.keyed == passwordRule() {
 			break
@@ -3375,48 +4139,94 @@ func passwordInput(text string, spans [][2]int) written {
 		if r.keyed == nil && !r.pattern.MatchString(w.text) {
 			continue
 		}
-		var matches [][2]int
-		for start, end, found := r.next(w.text, 0, nil); found; start, end, found = r.next(w.text, end, nil) {
-			matches = append(matches, [2]int{start, end})
+		var matches, prior [][2]int
+		var runs []lineRun
+		var seen textReads
+		for from := 0; ; {
+			key, v, found := decideReadIn(r, w.text, from, prior, &seen)
+			if !found {
+				break
+			}
+			if r.valueIn != nil && strings.IndexByte(w.text[key[0]:max(key[0], v.decided)], '\n') >= 0 {
+				// An AWS secret's key decided on a later line ([awsLines]).
+				w.holds = append(w.holds, valueHold{start: w.at(key[0]), decided: w.at(v.decided)})
+			}
+			if v.to <= v.from {
+				from = beyond(w.text, key[0])
+				continue
+			}
+			matches, runs = append(matches, [2]int{v.from, v.to}), append(runs, v.run)
+			if r.value != nil {
+				prior = append(prior, [2]int{v.from, v.to})
+			}
+			from = v.to
 		}
-		w = w.replace(matches, r.with)
+		w = w.replace(matches, runs, r.with)
 	}
 	return w
 }
 
 // written is a text some ranges of which were replaced by markers, and where
 // each marker stands: where it begins and ends in text, and where the range it
-// replaced began and ended in the text it was written from.
+// replaced began and ended in the text it was written from. spans are those
+// ranges as written, one for each, a value written over several lines one
+// though it be written as a marker a line ([emitRun]).
 type written struct {
 	text  string
 	edits [][4]int
+	spans [][2]int
+	// holds are the AWS secrets' keys decided on a later line than their
+	// own, where they stand in the text written from ([valueHolds]).
+	holds []valueHold
 }
 
-// replace is w with each of ranges — in order, apart, and none of them in a
-// marker — replaced by with.
-func (w written) replace(ranges [][2]int, with string) written {
+// replace is w with each of ranges (in order, apart, and none of them in a
+// marker but a run's) replaced by with, a value written over several lines
+// as runs says ([writeRule]), runs nil where none is. A marker a run's line
+// holds goes with the line's content.
+func (w written) replace(ranges [][2]int, runs []lineRun, with string) written {
 	if len(ranges) == 0 {
 		return w
 	}
 	var b strings.Builder
 	b.Grow(len(w.text))
 	edits := make([][4]int, 0, len(w.edits)+len(ranges))
-	old, shift, done := w.edits, 0, 0
-	for _, r := range ranges {
-		for ; len(old) > 0 && old[0][0] < r[0]; old = old[1:] {
+	spans := slices.Clip(w.spans)
+	old, shift := w.edits, 0
+	keep := func(to int) {
+		for ; len(old) > 0 && old[0][0] < to; old = old[1:] {
 			edits = append(edits, [4]int{old[0][0] + shift, old[0][1] + shift, old[0][2], old[0][3]})
 		}
-		edits = append(edits, [4]int{r[0] + shift, r[0] + shift + len(with), w.at(r[0]), w.at(r[1])})
-		shift += len(with) - (r[1] - r[0])
-		b.WriteString(w.text[done:r[0]])
+	}
+	mark := func(a, c int) {
+		keep(a)
+		for len(old) > 0 && old[0][0] < c {
+			old = old[1:]
+		}
+		edits = append(edits, [4]int{a + shift, a + shift + len(with), w.at(a), w.at(c)})
+		shift += len(with) - (c - a)
 		b.WriteString(with)
+	}
+	done := 0
+	for i, r := range ranges {
+		b.WriteString(w.text[done:r[0]])
+		spans = append(spans, [2]int{w.at(r[0]), w.at(r[1])})
+		if runs == nil || runs[i].form == runNone {
+			mark(r[0], r[1])
+		} else {
+			emitRun(runs[i], w.text, r[0], r[1], func(a, c int, marker bool) {
+				if marker {
+					mark(a, c)
+				} else {
+					b.WriteString(w.text[a:c])
+				}
+			})
+		}
 		done = r[1]
 	}
-	for _, e := range old {
-		edits = append(edits, [4]int{e[0] + shift, e[1] + shift, e[2], e[3]})
-	}
+	keep(len(w.text) + 1)
 	b.WriteString(w.text[done:])
-	return written{text: b.String(), edits: edits}
+	return written{text: b.String(), edits: edits, spans: spans, holds: w.holds}
 }
 
 // at is where place i of w.text was written from: in the text a marker
@@ -5917,10 +6727,7 @@ func promptAt(line string) int {
 // secret's too, are claimed whether or not a value follows yet.
 func claimed(text string) (tokens [][2]int, passwords [][12]int, runs [][2]int) {
 	w := passwordInput(text, nil)
-	for _, e := range w.edits {
-		tokens = append(tokens, [2]int{e[2], e[3]})
-	}
-	tokens = mergeSpans(tokens)
+	tokens = mergeSpans(slices.Clone(w.spans))
 	// An AWS secret's key and separator are claimed among the passwords', as
 	// what names a value: its value is claimed as a token's is, a marker in
 	// the text the passwords are read in, but its key is no token's, and a key
@@ -6476,18 +7283,18 @@ func inBase64(c byte) bool {
 	return c == '+' || c == '/' || c == '='
 }
 
-// Settled is how much of text, a text still being written a complete line at
-// a time, can be redacted and shown now: the length of its longest prefix
-// ending on a line break whose redaction nothing written after it can change.
-// THE PROMISE IS EXACT: redacting the text in pieces cut at each point it
-// returns is redacting it whole, however the rest arrives. A line is held back
-// by a key's block still OPEN ([keyBlocks]); by lines an END NOT WRITTEN YET
-// could read back over ([backHold]), so a mixed-case name waits as a key's
-// line; by a key whose block runs across the point; and by a password key
-// whose value, as the rule ([valueHolds]) or the claims read it (unalike after
-// `-----END RSA PRIVATE KEY-----|passwd:`), a later line decides, within
-// [MaxReach]. Nothing past the last line break settles. READ IN ANY PIECES,
-// IT ANSWERS WHAT IT ANSWERS WHOLE ([settling]), and never falls.
+// Settled is how much of text, a text still being written a complete line at a
+// time, can be redacted and shown now: the length of its longest prefix ending
+// on a line break whose redaction nothing written after it can change. THE
+// PROMISE IS EXACT: redacting the text in pieces cut at each point it returns
+// is redacting it whole, however the rest arrives. A line is held back by a
+// key's block still OPEN ([keyBlocks]); by lines an END NOT WRITTEN YET could
+// read back over ([backHold]), so a mixed-case name waits as a key's line; by a
+// key whose block runs across the point; and by a password key whose separator,
+// or whose value as the rule ([valueHolds]) or the claims read it (unalike
+// after `-----END RSA PRIVATE KEY-----|passwd:`), a later line decides, within
+// [MaxReach]. Nothing past the last line break settles. READ IN ANY PIECES, IT
+// ANSWERS WHAT IT ANSWERS WHOLE ([settling]), and never falls.
 func Settled(text string) int {
 	s := settling[string]{text: text}
 	return s.next()
@@ -6607,8 +7414,9 @@ func holding(text string) (h heldLines, read int) {
 	input := passwordInput(reading(h.whole), written)
 	h.holds = valueHolds(input.text, &read)
 	for k, v := range h.holds {
-		h.holds[k].start, h.holds[k].decided = input.at(v.start), input.at(v.decided)
+		h.holds[k].start, h.holds[k].sepEnd, h.holds[k].decided = input.at(v.start), input.at(v.sepEnd), input.at(v.decided)
 	}
+	h.holds = append(h.holds, input.holds...)
 	if k := pendingInToken(h.whole, input); k >= 0 {
 		h.holds = append(h.holds, valueHold{start: k, decided: len(h.whole)})
 	}
@@ -6620,7 +7428,7 @@ func holding(text string) (h heldLines, read int) {
 	if c != nil && c.read {
 		raw := passwordInput(reading(h.whole), nil)
 		for _, v := range valueHolds(raw.text, &read) {
-			v.start, v.decided = raw.at(v.start), raw.at(v.decided)
+			v.start, v.sepEnd, v.decided = raw.at(v.start), raw.at(v.sepEnd), raw.at(v.decided)
 			h.holds = append(h.holds, v)
 			h.claims = append(h.claims, v)
 		}
@@ -6663,6 +7471,17 @@ func (h heldLines) settled() int {
 	rw := h.sweep(bars, end, end, nil)
 	for _, v := range h.holds {
 		bars = append(bars, bar{lo: v.start, hi: v.decided, unread: v.unread})
+		if !v.unread {
+			continue
+		}
+		if k := lineStart(h.whole, v.sepEnd); k > v.start {
+			// An unread hold's value reads the same at any cut past its
+			// key's separator, never at one before it, which leaves no
+			// key: past `pwd\n` alone, `:` and the value below it are no
+			// key's ([valueHold]). Every line start before the separator's
+			// end is at or before its line's.
+			bars = append(bars, bar{lo: v.start, hi: k})
+		}
 	}
 	slices.SortFunc(bars, byHi)
 	return h.sweep(bars, end, rw, h.claimPairs())

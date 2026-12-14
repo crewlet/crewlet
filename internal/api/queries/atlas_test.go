@@ -448,7 +448,7 @@ func rich(t *testing.T) atlas.View {
 		ok(atlas.Says(db, atlas.FactPort, "5432", sre, atlasNow)),
 		ok(atlas.Names(svc, atlas.RelationOwnedBy, atlas.ExternalUnit, "payments", ada, atlasNow)),
 	}
-	return atlas.Join(atlas.Fold(claims, atlasNow), atlas.Joined{
+	return atlas.Join(atlas.Fold(claims, coord.LogAt(atlasNow)), atlas.Joined{
 		Use: map[atlas.Ref][]atlas.Use{db: {{Channel: atlas.UseCommand, Counted: true, Week: 2, Month: 5,
 			Last: atlasNow.Add(-time.Hour), Seats: []string{"sre"}}}},
 		Holders: map[atlas.Ref][]atlas.Holder{db: {{Seat: "sre", Lane: "account", Level: "read", Enabled: true,

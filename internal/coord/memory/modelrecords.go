@@ -86,7 +86,7 @@ func (r *entryRecords[T, U]) watchLocked(ctx context.Context, f *Fleet) <-chan U
 func newRetryRecords() entryRecords[coord.ModelRetry, coord.ModelRetryUpdate] {
 	return entryRecords[coord.ModelRetry, coord.ModelRetryUpdate]{
 		stamp: func(v coord.ModelRetry, version uint64) coord.ModelRetry {
-			v.At, v.Version = v.At.UTC(), version
+			v.Version = version
 			return v
 		},
 		update: func(v *coord.ModelRetry, entry string, current bool) coord.ModelRetryUpdate {
@@ -127,7 +127,8 @@ func (f *Fleet) ListModelRetries(context.Context) ([]coord.ModelRetry, error) {
 	return f.retries.sortedLocked(), nil
 }
 
-// PutModelRetry records a retry, keeping the later stamp.
+// PutModelRetry records a retry over whatever the entry holds, stamped on the
+// twin's clock as the register stamps it.
 func (f *Fleet) PutModelRetry(_ context.Context, r coord.ModelRetry) (coord.ModelRetry, error) {
 	if err := r.Validate(); err != nil {
 		return coord.ModelRetry{}, err
@@ -137,10 +138,10 @@ func (f *Fleet) PutModelRetry(_ context.Context, r coord.ModelRetry) (coord.Mode
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if held, ok := f.retries.records[r.Key]; ok && !r.At.After(held.At) {
-		return held, nil
-	}
-	return f.retries.storeLocked(f, r.Key, r), nil
+	r.StoredAt = stamp[coord.InPositions](f)
+	stored := f.retries.storeLocked(f, r.Key, r)
+	stored.StoredAt = coord.Stored[coord.InPositions]{} // a write's answer, as the KV's, is told no stored instant
+	return stored, nil
 }
 
 // DeleteModelRetry removes an entry's retry at a version.

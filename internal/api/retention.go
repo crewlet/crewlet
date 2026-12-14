@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -101,7 +102,8 @@ func (a *App) serveRetentionAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	takenAt = takenAt.UTC()
-	if now := a.now().UTC(); takenAt.After(now) {
+	now := a.now().UTC()
+	if takenAt.After(now) {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeTakenAtInFuture, map[string]string{
 			"detail": fmt.Sprintf("taken_at %s is later than this node's clock, which reads %s. "+
 				"Give when the copy was taken, by this node's clock",
@@ -132,7 +134,10 @@ func (a *App) serveRetentionAck(w http.ResponseWriter, r *http.Request) {
 	by := iam.ActorFor(caller)
 	point := coord.BackupPoint{
 		Owner: coord.OperatorBackupOwner,
-		At:    takenAt,
+		// DATED AT RECEIPT (internal/fleettime, "Converting at receipt"):
+		// the person dates the copy by this node's clock, so its age on that
+		// clock becomes a proof on the fleet's that no trim counts fresh late.
+		At: a.fleet.WithinAtMost(fleettime.WindowClockErr).ProvedAgo(now.Sub(takenAt)),
 		Streams: map[string]coord.Position{
 			stream: {Stream: stream, Generation: generation, Seq: position},
 		},

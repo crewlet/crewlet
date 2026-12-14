@@ -98,6 +98,13 @@ func browseAsk(ctx context.Context, args codingArgs, hooks codingHooks, thread *
 	if err = browseHold(os.Getenv(ReleaseEnv)); err != nil {
 		return err
 	}
+	return s.ask(ctx, hooks, thread, stream)
+}
+
+// ask asks the seat's manager over the bridge as [codingAsk] asks, and plays
+// the run's Stop hook as it ends its turn.
+func (s browseSessions) ask(ctx context.Context, hooks codingHooks, thread *codingSessionThread,
+	stream codingStream) error {
 	id := ClaudeID("toolu_")
 	input := codingQuestionInput()
 	input["to"] = askToManager
@@ -134,6 +141,13 @@ func browseCarryOn(ctx context.Context, args codingArgs, hooks codingHooks, thre
 	if err = browseHold(os.Getenv(ReleaseEnv)); err != nil {
 		return err
 	}
+	return s.submit(ctx, hooks, thread, stream)
+}
+
+// submit submits the run's work over the bridge as [codingHeldSubmit] does,
+// plays its hooks and ends on its report.
+func (s browseSessions) submit(ctx context.Context, hooks codingHooks, thread *codingSessionThread,
+	stream codingStream) error {
 	id := ClaudeID("toolu_")
 	input := map[string]any{"outcome": "delivered", "summary": browseReport}
 	stream.toolUse(id, toolname.SubmitWork, input)

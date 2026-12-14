@@ -127,3 +127,39 @@ func TestPinningAZeroClockPanicsNamingNew(t *testing.T) {
 	Clock{}.Pinned()
 	t.Fatal("a zero Clock was pinned")
 }
+
+// AN UNMEASURED MINT IS REPORTED, AND STAMPED AS STARTED STAMPS: the report
+// rides on the stamp's own reading, so a caller counting the instants it mints
+// unmeasured counts exactly the ones stamped on this node's own clock, and the
+// stamp is Started's latest edge whichever way the report goes.
+func TestStartedMeasuredStampsWhatStartedStampsAndSaysWhetherAMeasureBoundIt(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	now := func() time.Time { return at }
+	measured := func(d, within time.Duration, ok bool) func() (time.Duration, time.Duration, bool) {
+		return func() (time.Duration, time.Duration, bool) { return d, within, ok }
+	}
+	for _, tc := range []struct {
+		name     string
+		clock    Clock
+		stamp    time.Time
+		measured bool
+	}{
+		{"no measure at all", New(now, nil), at, false},
+		{"a measure within the cap", New(now, measured(time.Minute, 2*time.Second, true)).
+			WithinAtMost(WindowClockErr), at.Add(-time.Minute + 2*time.Second), true},
+		{"a failed measure", New(now, measured(time.Minute, 2*time.Second, false)), at, false},
+		{"a measure past the cap", New(now, measured(time.Minute, WindowClockErr+time.Second, true)).
+			WithinAtMost(WindowClockErr), at, false},
+	} {
+		got, ok := tc.clock.StartedMeasured()
+		if !got.Shown().Equal(tc.stamp) || ok != tc.measured {
+			t.Errorf("%s: StartedMeasured = %v, %v; want %v, %v", tc.name, got.Shown(), ok,
+				tc.stamp, tc.measured)
+		}
+		if want := tc.clock.Started(); !got.Equal(want) {
+			t.Errorf("%s: StartedMeasured stamps %v, Started %v: one formula, two answers",
+				tc.name, got.Shown(), want.Shown())
+		}
+	}
+}

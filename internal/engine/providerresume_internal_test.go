@@ -95,7 +95,7 @@ func TestAResumeAtItsModelsLimitIsAWaitNotAFailure(t *testing.T) {
 		release()
 	}
 	var refused *sandbox.TurnRefused
-	if !errors.As(err, &refused) || refused.Condition != waitProvider || !refused.Until.Equal(retry) {
+	if !errors.As(err, &refused) || refused.Condition != waitProvider || !convertedFrom(refused.Until, retry) {
 		t.Fatalf("admitResume of an answer on a limited seat = %v, want a refusal waiting on "+
 			"%q until %v", err, waitProvider, retry)
 	}
@@ -116,25 +116,25 @@ func TestAResumeAtItsModelsLimitIsAWaitNotAFailure(t *testing.T) {
 
 	limitedChain := &chain.Error{Attempted: []string{"default"},
 		Failures: []error{spent.SittingOut()}, Err: spent.SittingOut()}
-	if refusal, ok := resumeRefusal(limitedChain); !ok ||
-		refusal.Condition != waitProvider || !refusal.Until.Equal(retry) {
+	if refusal, ok := e.resumeRefusal(limitedChain); !ok ||
+		refusal.Condition != waitProvider || !convertedFrom(refusal.Until, retry) {
 		t.Errorf("a resume that met the limit = %+v (%v), want it waiting on %q until %v",
 			refusal, ok, waitProvider, retry)
 	}
 	// A SPENT WINDOW IS NEVER THIS REFUSAL'S: the segment is held on its
 	// window before the resume is judged ([Engine.heldByBudget]), and one
 	// that reaches here has turned over since.
-	if _, ok := resumeRefusal(toolloop.ErrBudgetExhausted); ok {
+	if _, ok := e.resumeRefusal(toolloop.ErrBudgetExhausted); ok {
 		t.Error("a spent window was read as the provider's wait")
 	}
-	if _, ok := resumeRefusal(errors.New("server error")); ok {
+	if _, ok := e.resumeRefusal(errors.New("server error")); ok {
 		t.Error("a failure that is not a wait was read as one")
 	}
 
 	// AND ONCE COLLECTED, the completion's resume is refused on the limit its
 	// review's chain knows, and its seat parked on it.
 	refusal, ok := e.collectedRefusal(t.Context(), e.Company(), "swe")
-	if !ok || refusal.Condition != waitProvider || !refusal.Until.Equal(retry) {
+	if !ok || refusal.Condition != waitProvider || !convertedFrom(refusal.Until, retry) {
 		t.Fatalf("collectedRefusal = %+v (%v), want a refusal waiting on %q until %v",
 			refusal, ok, waitProvider, retry)
 	}
@@ -212,7 +212,7 @@ func TestACompletionDuringALimitIsNeverHandedBackAndResumesOnce(t *testing.T) {
 	if n := r.collected.Load(); n != 1 {
 		t.Fatalf("the box was collected %d times, want once", n)
 	}
-	used, err := e.backends.Fleet.Used(t.Context(), scope, coord.WindowsAt(time.Now(), time.UTC))
+	used, err := e.backends.Fleet.Used(t.Context(), scope, windowsAt(time.Now(), time.UTC))
 	if err != nil {
 		t.Fatalf("Used: %v", err)
 	}
@@ -637,7 +637,7 @@ func TestAStopReachesACompletionWaitingForALimit(t *testing.T) {
 	swe := seatIn(t, lr.e, "swe")
 	lr.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe,
 		Pause: &coord.SeatPause{Seat: swe, By: "ana", StopRunning: true}})
-	store := sandbox.NewCoordStore(lr.e.backends.Fleet)
+	store := sandbox.NewCoordStore(lr.e.backends.Fleet, lr.e.FleetTime)
 	eventually(t, "the stopped seat's waiting run to end", func() bool {
 		_, found, err := store.Get(t.Context(), "t1")
 		return err == nil && !found
@@ -715,7 +715,7 @@ func TestAStopDecidesTheLimitAResumesCallMeets(t *testing.T) {
 	e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe,
 		Pause: &coord.SeatPause{Seat: swe, By: "ana", StopRunning: true}})
 	close(model.release)
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	eventually(t, "the stopped seat's run to end", func() bool {
 		_, found, err := store.Get(t.Context(), "t1")
 		return err == nil && !found
@@ -827,7 +827,7 @@ func TestAParkTakenAfterItsSeatLeftIsUndone(t *testing.T) {
 		e, alarms := drained(t, cappedSWEDoc)
 		// THE SEAT'S DAY IS FULL, so its window refuses.
 		if _, err := e.backends.Fleet.PostCharge(t.Context(), coord.AgentScope(seatIn(t, e, "swe").String()),
-			1000, coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+			1000, windowsAt(time.Now(), time.UTC)); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 		// A LAUNCH'S REFUSAL BELOW ITS FLOOR, whose park records the window it
@@ -954,7 +954,7 @@ func TestAParkAskedAfterItsSeatsReleaseIsRefused(t *testing.T) {
 		t.Parallel()
 		e, alarms := drainedEngine(t, cappedSWEDoc)
 		if _, err := e.backends.Fleet.PostCharge(t.Context(), coord.AgentScope(seatIn(t, e, "swe").String()),
-			1000, coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+			1000, windowsAt(time.Now(), time.UTC)); err != nil {
 			t.Fatalf("PostCharge: %v", err)
 		}
 		refused := &floorRefusal{floor: staticFloor(e.Company()), left: 0}

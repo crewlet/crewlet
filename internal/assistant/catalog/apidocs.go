@@ -422,8 +422,8 @@ func (g generic) mayRead(route Route) bool {
 
 // mayUse reports whether the person could be admitted to route at all, by the
 // parts of its verb's row that no object changes: a verb only a seat takes,
-// one whose app (or every one of whose apps) the person does not hold, and an
-// administrator's verb they are not one for are left out; every other route is
+// one whose app the person does not hold, and an administrator's verb they
+// are not one for are left out; every other route is
 // listed, and decided when it is sent.
 func (g generic) mayUse(route Route) bool {
 	if route.Action == "" {
@@ -433,10 +433,6 @@ func (g generic) mayUse(route Route) bool {
 		return false
 	}
 	if app, _ := authz.AppOf(route.Action); app != "" && !g.person.Can(app) {
-		return false
-	}
-	if apps, _ := authz.AnyOf(route.Action); len(apps) > 0 &&
-		!slices.ContainsFunc(apps, g.person.Can) {
 		return false
 	}
 	class, _ := authz.ClassOf(route.Action)

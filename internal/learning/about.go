@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // About is what a memory note is about, a closed class the writer names. It is
@@ -31,22 +31,29 @@ var Abouts = []About{AboutCompany, AboutPreference, AboutCapability, AboutPlatfo
 func (a About) Valid() bool { return slices.Contains(Abouts, a) }
 
 // Currency is what a note is held to at a turn: the engine build running it,
-// and when the seat was last told its access (its newest told record, however
-// old, or the turn itself where it tells a change); zero for never told.
+// and where on the access log the seat's access last changed (its newest told
+// change, however old, or the place this turn's own change will land); zero
+// for never changed or unknown. Senders are who spoke to the turn: a
+// preference note is shown only where its person is one of them
+// ([DiaryEntry.ShownTo]), so a read with none shows no preference note.
 type Currency struct {
-	Build           string
-	AccessChangedAt time.Time
+	Build         string
+	AccessChanged types.ToldPosition
+	Senders       []Subject
 }
 
 // HeldBack reports whether d may be false at c: a platform note another build
-// wrote, or a capability note written before the seat's access last changed.
-// A note of any other class is never held back.
+// wrote, or a capability note whose turn was told through a position before
+// the seat's access last changed. By the log's order alone: a note or a change
+// not on one known stream holds nothing back. A note of any other class is
+// never held back.
 func (d DiaryEntry) HeldBack(c Currency) bool {
 	switch d.About {
 	case AboutPlatform:
 		return c.Build != "" && d.EngineBuild != c.Build
 	case AboutCapability:
-		return !c.AccessChangedAt.IsZero() && d.CreatedAt.Before(c.AccessChangedAt)
+		before, err := d.ToldThrough.Before(c.AccessChanged)
+		return err == nil && before
 	}
 	return false
 }
@@ -56,13 +63,15 @@ func (d DiaryEntry) HeldBack(c Currency) bool {
 // place of one it would offer. TestTheHeldPredicateIsHeldBack holds the two to
 // each other.
 func heldWhere(c Currency) (string, []any) {
-	var changed int64
-	if !c.AccessChangedAt.IsZero() {
-		changed = store.EncodeTime(c.AccessChangedAt)
+	changed := c.AccessChanged
+	ordered := 0
+	if changed.Ordered() {
+		ordered = 1
 	}
 	return `((provenance = 'platform' AND ? <> '' AND engine_build <> ?)
-		OR (provenance = 'capability' AND ? > 0 AND created_at < ?))`,
-		[]any{c.Build, c.Build, changed, changed}
+		OR (provenance = 'capability' AND ? = 1 AND told_stream = ? AND told_keyed_to = ?
+			AND told_through > 0 AND told_through < ?))`,
+		[]any{c.Build, c.Build, ordered, changed.Stream, encodeKeyedTo(changed.KeyedTo), changed.Packed}
 }
 
 // HeldNoteLife is how long a note stays held back before the retention sweep

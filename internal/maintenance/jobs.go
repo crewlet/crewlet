@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -79,7 +80,7 @@ const (
 // A nil database contributes nothing rather than a job that fails every tick:
 // a deployment with no store is real, and its in-memory twins prune themselves
 // inline.
-func StoreJobs(db *store.DB) []Job {
+func StoreJobs(db *store.DB, fleet fleettime.Clock) []Job {
 	if db == nil {
 		return nil
 	}
@@ -87,10 +88,11 @@ func StoreJobs(db *store.DB) []Job {
 	return []Job{
 		// The event log carries its OWN horizon — retention is a property
 		// of the log, set where the log is configured — so it declares no
-		// Horizon here and ignores the cutoff.
+		// Horizon here and ignores the cutoff, which is the worker's clock:
+		// the log's is the fleet's time (store.EventLog.Purge).
 		{Name: "events", Scope: NodeLocal,
 			Run: func(ctx context.Context, _, _ time.Time) (int64, error) {
-				return log.Purge(ctx)
+				return log.Purge(ctx, fleet)
 			}},
 		// NOT HERE any more: webhook_deliveries, rate_limits,
 		// turn_completions, config_apply_status and chat_thread_follows.
@@ -208,9 +210,9 @@ type CounterpartyStore interface {
 // DiaryStore is the slice of the learning diary this sweep calls. Declared
 // here, by the consumer, like every other seam in this tree.
 type DiaryStore interface {
-	// Expire deletes short-term entries whose deadline has passed,
+	// Expire deletes short-term entries that have lapsed at fleet time,
 	// reporting how many went.
-	Expire(ctx context.Context, now time.Time) (int64, error)
+	Expire(ctx context.Context, fleet fleettime.Clock) (int64, error)
 
 	// TrimLong drops a seat's least-useful durable entries once it holds
 	// more than cap of them. Zero takes the shipped cap.
@@ -224,7 +226,8 @@ type DiaryStore interface {
 // LearningJobs is the sweep for the learning subsystem's diary.
 //
 // No Horizon: every short-term entry carries its own deadline (`ttl_until`),
-// so the job needs now rather than a cutoff, and long-term entries (NULL
+// so the job needs the fleet's time rather than a cutoff (the tick's now is
+// this node's clock, and another node minted the lapse), and long-term entries (NULL
 // deadline) are never touched. Recall filters expired rows but reads cannot
 // delete, so without this every expired memory stays a row the per-agent
 // vector scan pays for on every turn start.
@@ -232,15 +235,15 @@ type DiaryStore interface {
 // [NodeLocal]: diary rows are written into whichever node ran the turn and
 // memsync carries them as a compacted changelog, so every node holds rows only
 // its own sweep can reach.
-func LearningJobs(d DiaryStore) []Job {
+func LearningJobs(d DiaryStore, fleet fleettime.Clock) []Job {
 	if d == nil {
 		return nil
 	}
 	return []Job{
 		{
 			Name: "agent_diary", Scope: NodeLocal,
-			Run: func(ctx context.Context, now, _ time.Time) (int64, error) {
-				return d.Expire(ctx, now)
+			Run: func(ctx context.Context, _, _ time.Time) (int64, error) {
+				return d.Expire(ctx, fleet)
 			},
 		},
 		{

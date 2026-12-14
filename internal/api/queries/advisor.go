@@ -211,7 +211,7 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		log.WarnContext(ctx, "advisor_schedule_fires_unreadable", "error", err.Error())
 		ev.FiresUnread = true
 	}
-	if ev.Episodes, err = s.alarmEpisodes(ctx, now); err != nil {
+	if ev.Episodes, ev.EpisodesUntil, err = s.alarmEpisodes(ctx); err != nil {
 		log.WarnContext(ctx, "advisor_alarm_episodes_unreadable", "error", err.Error())
 		ev.EpisodesUnread = true
 	}
@@ -258,22 +258,26 @@ func (s Sources) flowHours(ctx context.Context, now time.Time) ([]worklet.FlowHo
 		Level: statelog.ReadStale})
 }
 
-// alarmEpisodes is every alarm episode on any node that stood in the window
-// before now, as the advisor log keeps them.
-func (s Sources) alarmEpisodes(ctx context.Context, now time.Time) ([]advisor.AlarmEpisode, error) {
+// alarmEpisodes is every alarm episode on any node that stood in the window,
+// as the advisor log keeps them, and the window's end: the log stamps them,
+// so the window is on the fleet's time, one reading pinned for the read and
+// every class judging it (ADR-0203).
+func (s Sources) alarmEpisodes(ctx context.Context) ([]advisor.AlarmEpisode, time.Time, error) {
 	if s.Advisor == nil {
-		return nil, errors.New("queries: this node reaches no advisor log to read the alarms' history from")
+		return nil, time.Time{}, errors.New("queries: this node reaches no advisor log to read the alarms' " +
+			"history from")
 	}
-	rows, err := s.Advisor.AlarmEpisodes(ctx, now.Add(-advisor.Window), advisorFresh)
+	until := advisor.FleetReading(s.FleetTime).DeadlinesPassedBy()
+	rows, err := s.Advisor.AlarmEpisodes(ctx, until.Add(-advisor.Window), advisorFresh)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	out := make([]advisor.AlarmEpisode, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, advisor.AlarmEpisode{Node: r.Node, Kind: r.Kind, Instance: r.Instance,
-			RaisedAt: r.RaisedAt, ClearedAt: r.ClearedAt})
+			RaisedLogged: r.RaisedLogged, ClearedLogged: r.ClearedLogged, StoodFor: r.StoodFor})
 	}
-	return out, nil
+	return out, until, nil
 }
 
 // failedRunsPage is how many records one read of the week takes, and

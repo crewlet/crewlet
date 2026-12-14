@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
@@ -237,7 +238,7 @@ func (e *Engine) providerPark(ctx context.Context, handle string, limit chain.Li
 		e.leaveLimitProbe(seat, old.basis)
 	}
 	// NO INSTANT OF ITS OWN: the chain's probe releases it.
-	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, time.Time{},
+	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, fleettime.Deadline{},
 		"its models answered"); err != nil {
 		return "", false, fmt.Errorf("engine: park %s on its models' limit: %w", handle, err)
 	}
@@ -292,7 +293,7 @@ func (e *Engine) fleetEmptyPark(ctx context.Context, handle, fleet string) (stri
 	if old := e.providerParks.parking(seat); old != nil && probeKeyOf(old.basis) != probeKeyOf(basis) {
 		e.leaveLimitProbe(seat, old.basis)
 	}
-	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, time.Time{},
+	if err := e.providerParks.take(ctx, e, providerParkSpec, seat, handle, basis, fleettime.Deadline{},
 		"its fleet has a member"); err != nil {
 		return "", false, fmt.Errorf("engine: hold %s until fleet %s has a member: %w", handle, fleet, err)
 	}
@@ -412,7 +413,21 @@ func (e *Engine) providerParkRefusal(handle string) (sandbox.Refusal, bool) {
 	if !next.IsZero() {
 		reason = limitReason(parking.basis.keys, next)
 	}
-	return sandbox.Refusal{Condition: waitProvider, Reason: reason, Until: next}, true
+	return sandbox.Refusal{Condition: waitProvider, Reason: reason, Until: e.atReceipt(next)}, true
+}
+
+// atReceipt is t, a model's limit or its probe's next call on this node's own
+// clock, converted at receipt to the deadline a held resume waits on (package
+// fleettime, "Converting at receipt"): what is left of it, d = t − now, minted
+// on the fleet's time read right after, held to fleettime.WindowClockErr. So
+// never early against this node's reading, and at most 4·WindowClockErr late.
+// Zero stays zero: only an event lifts that refusal.
+func (e *Engine) atReceipt(t time.Time) fleettime.Deadline {
+	if t.IsZero() {
+		return fleettime.Deadline{}
+	}
+	left := t.Sub(e.now()) //fleettime:local this node's own instant, read once
+	return e.FleetTime().WithinAtMost(fleettime.WindowClockErr).DeadlineIn(left)
 }
 
 // limitProbeNext is when the probe of the chain basis names makes its next
@@ -741,7 +756,7 @@ func (e *Engine) probeModels(ctx context.Context, c *Company, handle string, key
 // ([firstCallMembers]), which differs where the seat names its own reviewer: a
 // seat whose executor sits out a spent plan while its `llm_review` answers has
 // a run to review, and held on the executor's limit it waited out the vendor's
-// window. A later call meets its own limit mid-turn ([resumeRefusal]). The
+// window. A later call meets its own limit mid-turn ([Engine.resumeRefusal]). The
 // returned [chain.KnownLimit] is what a collected resume parks on
 // ([Engine.collectedRefusal]), keyless where a member refuses otherwise.
 func (e *Engine) providerRefusing(ctx context.Context, c *Company, handle string,
@@ -769,7 +784,7 @@ func (e *Engine) providerRefusing(ctx context.Context, c *Company, handle string
 		return sandbox.Refusal{}, chain.Limit{}, false
 	}
 	limit, _ := chain.KnownLimit(ctx, members)
-	return sandbox.Refusal{Condition: waitProvider, Reason: limitReason(keys, retry), Until: retry},
+	return sandbox.Refusal{Condition: waitProvider, Reason: limitReason(keys, retry), Until: e.atReceipt(retry)},
 		limit, true
 }
 

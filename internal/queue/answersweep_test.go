@@ -66,6 +66,9 @@ var answerDecls = map[string]answerDecl{
 	// A watch's reply carrying a frame or its view acquires; a read's, or
 	// one carrying neither, is a view without the page's words, small.
 	"internal/browser/screen|viewSubject(o.Node)": {kind: "AnswerBrowserView", in: "internal/browser/screen"},
+	"internal/browser/control|inputSubject(o.Node)": {small: "a hand-back's verdict or one batch's outcome: " +
+		"a result, counts and at most browser.MaxTextChars characters a copy read, under 16 KiB escaped " +
+		"(internal/browser/control's inputReply)"},
 }
 
 // answerKindNames is every kind by the name a declaration gives it.

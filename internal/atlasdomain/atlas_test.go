@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -233,7 +234,7 @@ func TestAVoicesNewerClaimReplacesItsOlderOne(t *testing.T) {
 		AND superseded_at = ?`, position(2).Packed(), store.EncodeTime(t1)); got != 1 {
 		t.Errorf("%d claims replaced by ada's second at %s, want her first", got, t1)
 	}
-	if v := atlas.Fold(live, t3); len(v.Entries) != 1 || v.Entries[0].Facts[0].Value.Text != "Bills customers" {
+	if v := atlas.Fold(live, coord.LogAt(t3)); len(v.Entries) != 1 || v.Entries[0].Facts[0].Value.Text != "Bills customers" {
 		t.Errorf("the fold reads %+v, want the newest person's purpose", v.Entries)
 	}
 }
@@ -250,14 +251,14 @@ func TestARetiredEntryIsRestoredByAPersonsNewerWord(t *testing.T) {
 	if got := e.count(`SELECT COUNT(*) FROM atlas_entries WHERE retired = 1`); got != 1 {
 		t.Fatalf("grace's retirement left %d entries retired, want 1", got)
 	}
-	if v := atlas.Fold(e.live(), t3); v.Entries[0].State != atlas.StateRetired {
+	if v := atlas.Fold(e.live(), coord.LogAt(t3)); v.Entries[0].State != atlas.StateRetired {
 		t.Fatalf("the fold reads the retired entry as %s", v.Entries[0].State)
 	}
 	e.apply(claimRecord(t, "op-3", must(t)(atlas.Exists(checkout, ada, t2))), t2)
 	if got := e.count(`SELECT COUNT(*) FROM atlas_entries WHERE retired = 1`); got != 0 {
 		t.Errorf("ada's restore left %d entries retired, want 0", got)
 	}
-	if v := atlas.Fold(e.live(), t3); v.Entries[0].State == atlas.StateRetired {
+	if v := atlas.Fold(e.live(), coord.LogAt(t3)); v.Entries[0].State == atlas.StateRetired {
 		t.Error("the restored entry still reads as retired")
 	}
 }
@@ -513,7 +514,7 @@ func TestTheApplierJudgesNoText(t *testing.T) {
 	if reason := e.apply(body, t0); reason != "" {
 		t.Fatalf("a claim with a fact this build does not know was dropped as %s", reason)
 	}
-	v := atlas.Fold(e.live(), t1)
+	v := atlas.Fold(e.live(), coord.LogAt(t1))
 	if len(v.Skipped) != 1 || v.Skipped[0].Subject != checkout {
 		t.Errorf("the fold reads %+v, want the claim skipped by name", v)
 	}

@@ -90,7 +90,7 @@ func runBusySeat(t *testing.T, q queue.EventQueue) {
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
 
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},

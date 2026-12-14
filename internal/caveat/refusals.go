@@ -315,43 +315,6 @@ func ValueInWrongForm() Refusal {
 		"again, or make the change yourself."}
 }
 
-// TokenBudgetSpent is a call a token budget refused before anything was spent,
-// carrying where the ceiling that refused it is changed. NEVER "WAIT" ALONE:
-// the window turning over is one way back, and a raised ceiling is the other,
-// which is the one the remedy beside these words opens.
-func TokenBudgetSpent(where Remedy) Refusal {
-	const back = " It comes back when the window resets, or as soon as the " +
-		"ceiling is raised."
-	if !where.valid() {
-		where = CompanyTokenBudget()
-	}
-	var whose string
-	switch where.Setting {
-	case SettingSeatTokenBudget:
-		whose = "@" + where.Seat + "'s token budget"
-	case SettingAssistantTokenBudget:
-		whose = "Your own Ask Crewlet budget"
-	default:
-		whose = "The company's token budget"
-	}
-	return Refusal{person: whose + " for this window is spent, so nothing was " +
-		"sent." + back, remedy: where}
-}
-
-// ModelAtLimit is a question no model was asked, because the model that
-// answers it has reached a usage limit it reported, carrying the company's
-// models as where it is given a fallback or its plan changed (ADR-0064). NO
-// TIME, for [AnsweredAlready]'s reason: an instant in these words is on no
-// reader's clock, and when the model is tried again rides beside them as the
-// answer's Retry-After, for a screen to say on its own. And NEVER "WAIT"
-// ALONE, for [TokenBudgetSpent]'s.
-func ModelAtLimit() Refusal {
-	return Refusal{person: "The model that answers questions has reached its " +
-		"usage limit, so this wasn't answered and nothing was spent. It answers " +
-		"again once the limit lifts, or sooner if the company's models change.",
-		remedy: ModelProviders()}
-}
-
 // AtlasCredentialShaped is an atlas write whose key or value is shaped like a
 // credential. THE VALUE IS NEVER REPEATED: the sentence says what was refused
 // and what to record in its place.

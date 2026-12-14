@@ -167,6 +167,8 @@ type OperatorNotice struct {
 	Body  string `json:"body,omitempty" untrusted:"fence"`
 
 	// EndsAt is when the notice closes, nil for one open until removed.
+	//
+	//fleettime:local an announced end shapes only what people see (fleettime's package doc).
 	EndsAt *time.Time `json:"ends_at,omitempty"`
 }
 

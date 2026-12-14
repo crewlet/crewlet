@@ -26,7 +26,13 @@ import {
 import { KINDS, type Grammar, type Kind, type State, type Token } from "~/lib/syntax/types.ts";
 import { codeRest } from "~/lib/useCodeQuery.ts";
 import type { DiffHunk, DiffSpan } from "~/components/DiffView.tsx";
-import { QueryError, type CodeBlobAnswer, type CodeDiffFile } from "~/protocol/index.ts";
+import {
+  QueryError,
+  questionWaitMs,
+  readThroughWaits,
+  type CodeBlobAnswer,
+  type CodeDiffFile,
+} from "~/protocol/index.ts";
 import "~/styles/gitlet-code.css";
 
 /** The one place a token's class is written (`styles/codehost.test.ts`). */
@@ -195,41 +201,49 @@ export function useBlobLines(
     if (!enabled || oid === null || want < 1) return;
     if (at && (at.over || at.failed || at.through >= want)) return;
     const base: Held = at ?? { oid, through: 0, lines: [], size: null, over: false, failed: false };
-    let alive = true;
+    const stop = new AbortController();
+    const alive = () => !stop.signal.aborted;
     void (async () => {
       let text = "";
       let size = base.size;
       try {
         let cursor = "";
         do {
-          const answer = await codeRest.query("code_blob", {
-            name: repo,
-            ref: oid,
-            start_line: base.through + 1,
-            ...(Number.isFinite(want) ? { end_line: want } : {}),
-            ...(cursor ? { cursor } : {}),
-          });
+          // A PAGE THE ENGINE NAMED A WAIT FOR is read again once it is out,
+          // the lines drawn plain meanwhile ([questionWaitMs]).
+          const asked = cursor;
+          const read = (signal: AbortSignal) =>
+            codeRest.query(
+              "code_blob",
+              {
+                name: repo,
+                ref: oid,
+                start_line: base.through + 1,
+                ...(Number.isFinite(want) ? { end_line: want } : {}),
+                ...(asked ? { cursor: asked } : {}),
+              },
+              signal,
+            );
+          const answer = await readThroughWaits(read, stop.signal, questionWaitMs);
           const page = answer.blob;
           if (!page) throw new Error("not a blob");
           size = page.size;
           // PAST THE BOUND, OR BINARY: its first page says so, and nothing more is read.
           if (page.binary || page.size >= SYNTAX_MAX_BYTES) {
-            if (alive) setHeld({ ...base, size, over: true });
+            if (alive()) setHeld({ ...base, size, over: true });
             return;
           }
           text += page.text ?? "";
           cursor = answer.next ?? "";
         } while (cursor);
       } catch {
-        if (alive) setHeld({ ...base, size, failed: true });
+        if (alive()) setHeld({ ...base, size, failed: true });
         return;
       }
-      if (alive)
+      if (alive())
         setHeld({ ...base, lines: [...base.lines, ...linesOf(text)], size, through: want });
     })();
-    return () => {
-      alive = false;
-    };
+    return () => stop.abort();
   }, [enabled, oid, repo, want]);
   // ONE ARRAY UNTIL A READ LANDS, so a render that read nothing walks nothing.
   const lines = useMemo(

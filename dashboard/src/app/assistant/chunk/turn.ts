@@ -57,9 +57,14 @@ import type {
   AssistantStatusEvent,
   AssistantStepEvent,
   AssistantTranscript,
+  AssistantTurnAsked,
   AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
-import { ASSISTANT_ACTION_CONTEXT_INVALIDATE } from "~/contract/assistant.ts";
+import {
+  ASSISTANT_ACTION_CONTEXT_INVALIDATE,
+  ASSISTANT_REDACTION_MARKER,
+} from "~/contract/assistant.ts";
+import { trimLikeEngine } from "~/lib/trim.ts";
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
 import type { StreamState } from "~/protocol/assistant.ts";
 import type { ActionLocal } from "./pageActions.ts";
@@ -126,7 +131,27 @@ export interface SendRefusal {
   retryAfterSeconds: number | null;
   /** Where the limit that refused it is raised, for a refusal a limit caused (a spent budget). */
   remedy: Remedy | null;
+  /**
+   * Whether the question may have landed all the same, which only a refusal
+   * the engine wrote rules out: no answer came back, one came that the engine
+   * did not write ([RestError.unanswered]), the engine said it cannot tell
+   * (`outcome: unknown`), or this tab failed where nothing places the failure
+   * before the question left. The conversation is read again for it, after
+   * any wait the engine named (`session.ts`), and a read holding its turn
+   * drops it ([unsentTail]) and the words it gave back to the box ([takenBy]).
+   */
+  unknown: boolean;
 }
+
+/** What a question sent into a conversation deleted elsewhere is told. */
+export const DELETED_REFUSAL: SendRefusal = {
+  code: "conversation_deleted",
+  sentence: "Your question was not sent: this conversation was deleted.",
+  hint: null,
+  retryAfterSeconds: null,
+  remedy: null,
+  unknown: false,
+};
 
 /** A proposal's state as the drawer holds it, with what the person's gesture added. */
 export interface ProposalLocal {
@@ -148,11 +173,13 @@ export interface DecisionRefusal {
 }
 
 /**
- * Who or what stopped a turn this tab stopped: the person's own Stop, or a
+ * Who or what stopped a turn this tab saw stop: the person's own Stop, a
  * plan taking its step's run back (stopped, walked through, a step made
- * current again).
+ * current again), or its conversation deleted, whose turns the engine stops
+ * as it clears it.
  */
-export type StopCause = "you" | "plan_stopped" | "plan_guided" | "step_reopened";
+export type StopCause =
+  "you" | "plan_stopped" | "plan_guided" | "step_reopened" | "conversation_deleted";
 
 /** One turn, and everything the drawer draws for it. */
 export interface TurnView {
@@ -206,7 +233,10 @@ export interface TurnView {
   refusal: SendRefusal | null;
   /** A stop is on its way. */
   stopping: boolean;
-  /** Who or what stopped the turn, where this tab sent the stop; absent otherwise. */
+  /**
+   * Who or what stopped the turn, where this tab sent the stop or saw its
+   * conversation deleted; absent otherwise.
+   */
   stoppedBy?: StopCause;
   /**
    * The plan step the turn works in the desktop browser, from the request
@@ -214,8 +244,19 @@ export interface TurnView {
    * inside that step, never as a question of the person's.
    */
   browser?: AssistantTurnBrowser;
-  /** A plan's own question (its runner asking for a step), never the person's words. */
-  fromPlan?: boolean;
+  /**
+   * For a plan's own question (its runner, or the person's Prepare or Do it),
+   * never the person's words: the step it asked about and what for, from the
+   * request this tab sent or the engine's record of it.
+   */
+  asked?: AssistantTurnAsked;
+  /**
+   * For a question this tab asked: the newest of the engine's turns it drew as
+   * it asked, "" for none. Only a turn after it in a read can be the question's
+   * own, as the engine keeps a conversation's turns in order, and only one
+   * holding the question as the engine records it ([takenIn]).
+   */
+  askedAfter?: string;
 }
 
 /** Why the conversation's stream stopped for good, as the drawer says it. */
@@ -230,9 +271,12 @@ export interface Opening {
   id: string;
   /** `reading` while on its way, `missing` on a 404, `failed` on any other failure. */
   state: "reading" | "missing" | "failed";
-  /** Why it could not be read, in the engine's words where it gave them. */
+  /** Why it could not be read, in the engine's words where it gave them ([NOT_SENT] where not). */
   sentence: string | null;
 }
+
+/** What a failed read of a conversation is said as where the engine gave no words for it. */
+export const NOT_SENT = "The engine did not send it.";
 
 /** One administrator's compliance read of the conversation (D06). */
 export type AuditRead = AssistantTranscript["audit_reads"][number];
@@ -253,6 +297,11 @@ export interface ConversationView {
   opening: Opening | null;
   /** The conversation was deleted while open here (in another tab, or found gone on a send). */
   deleted: boolean;
+  /**
+   * Why this conversation, read again, could not be, for a reason no wait
+   * clears: what is drawn may be behind until a read answers.
+   */
+  behind: string | null;
 }
 
 /** A conversation nobody has started: the drawer's home. */
@@ -266,6 +315,7 @@ export const EMPTY: ConversationView = {
   fault: null,
   opening: null,
   deleted: false,
+  behind: null,
 };
 
 /** Every way a conversation moves. */
@@ -279,7 +329,7 @@ export type TurnEvent =
       mode: AssistantTurnMode;
       at: string;
       browser?: AssistantTurnBrowser;
-      fromPlan?: boolean;
+      asked?: AssistantTurnAsked;
     }
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
@@ -304,6 +354,8 @@ export type TurnEvent =
   | { type: "transcript"; transcript: AssistantTranscript }
   | { type: "opening"; id: string }
   | { type: "open_failed"; id: string; missing: boolean; sentence: string | null }
+  /** A read of conversation `id` again failed for a reason no wait clears, which `sentence` says. */
+  | { type: "reread_failed"; id: string; sentence: string }
   | { type: "renamed"; id: string; title: string }
   | { type: "deleted"; id: string }
   | { type: "reset" };
@@ -563,6 +615,129 @@ function applyFrame(turn: TurnView, frame: AssistantNarrowFrame): TurnView {
   }
 }
 
+/** `view` without question `key` on its way, if it is. */
+function withoutSending(view: ConversationView, key: string): ConversationView {
+  const turns = view.turns.filter((t) => t.key !== key || t.phase !== "sending");
+  return turns.length === view.turns.length ? view : { ...view, turns };
+}
+
+/**
+ * The questions at the end of `turns` that `read` does not show the engine
+ * took: on their way, refused by it, or with an outcome unknown
+ * ([SendRefusal.unknown]) that no turn of `read` holds ([takenIn]). One that
+ * `read` holds ends the tail, as a question the engine took does.
+ */
+function unsentTail(turns: readonly TurnView[], read: AssistantTranscript): TurnView[] {
+  const taken = takenIn(turns, read);
+  let from = turns.length;
+  while (from > 0 && notTaken(turns[from - 1]!, taken)) from -= 1;
+  return turns.slice(from);
+}
+
+/** Whether `turn` is a question the engine has not taken, `taken` naming the ones a read holds. */
+function notTaken(turn: TurnView, taken: ReadonlySet<string>): boolean {
+  if (turn.id !== "") return false;
+  if (turn.phase === "sending") return true;
+  if (turn.refusal === null) return false;
+  return !turn.refusal.unknown || !taken.has(turn.key);
+}
+
+/** One turn of a transcript, as it stands. */
+type ReadTurn = AssistantTranscript["turns"][number];
+
+/**
+ * The keys of the questions of `turns` whose outcome is unknown that a turn of
+ * `read` holds: each claims the first turn after those this tab drew as it
+ * asked ([TurnView.askedAfter]) that holds it as the engine records it
+ * ([recorded]) and no question asked before it claimed, so of two asked in the
+ * same words one turn stands for one. Nothing in a read names a question's
+ * request, so a turn asked elsewhere in the same words stands for it too, but
+ * never the turn the engine gave another question of `turns` as it took it
+ * (asked again from the box, say): that turn is the other question's.
+ */
+function takenIn(turns: readonly TurnView[], read: AssistantTranscript): Set<string> {
+  const claimed = new Set(turns.filter((t) => t.id !== "" && t.key !== t.id).map((t) => t.id));
+  const taken = new Set<string>();
+  for (const question of turns) {
+    if (question.id !== "" || question.refusal?.unknown !== true) continue;
+    const after = read.turns.findIndex((t) => t.turn_id === question.askedAfter);
+    const own = read.turns
+      .slice(after + 1)
+      .find((t) => !claimed.has(t.turn_id) && recorded(read, t, question));
+    if (own === undefined) continue;
+    claimed.add(own.turn_id);
+    taken.add(question.key);
+  }
+  return taken;
+}
+
+/**
+ * The questions whose outcome is unknown that `read` shows the engine took
+ * ([takenIn]): those `view` draws, judged as its transcript drops them
+ * ([unsentTail]), then of `others`, asked in the read's conversation, those it
+ * draws no longer.
+ */
+export function takenBy(
+  view: ConversationView,
+  read: AssistantTranscript,
+  others: readonly TurnView[],
+): ReadonlySet<string> {
+  const drawn = view.id === read.conversation.id ? view.turns : [];
+  const keys = new Set(drawn.map((t) => t.key));
+  return takenIn([...drawn, ...others.filter((t) => !keys.has(t.key))], read);
+}
+
+/**
+ * Whether `turn` of `read` holds `question` as the engine records it: a run in
+ * the desktop browser by the plan step it works, and a plan's own question by
+ * the step it asks about and what for, as the engine words both; the person's
+ * by its words ([sameWords]) and its images, each once, as the engine keeps them.
+ */
+function recorded(read: AssistantTranscript, turn: ReadTurn, question: TurnView): boolean {
+  const { browser, asked } = question;
+  if (browser !== undefined || turn.browser !== undefined) {
+    return turn.browser?.plan_id === browser?.plan_id && turn.browser?.step === browser?.step;
+  }
+  if (asked !== undefined || turn.asked !== undefined) {
+    return (
+      turn.asked?.plan_id === asked?.plan_id &&
+      turn.asked?.step === asked?.step &&
+      turn.asked?.act === asked?.act
+    );
+  }
+  const held = read.messages.find((m) => m.turn_id === turn.turn_id && m.role === "user");
+  if (held === undefined || !sameWords(held.text, question.question)) return false;
+  const files = held.attachments ?? [];
+  const sent = new Set(question.attachments.map((a) => a.file_id));
+  return files.length === sent.size && files.every((f) => sent.has(f.file_id));
+}
+
+/** A credential the engine redacted from words it recorded: its marker, what it was, and `]`. */
+const REDACTED = new RegExp(
+  `${ASSISTANT_REDACTION_MARKER.replace(/[[\]\\^$.*+?(){}|]/g, "\\$&")}[^\\]]*\\]`,
+);
+
+/**
+ * Whether `held`, a question's words as a read holds them, can be `typed`, as
+ * this tab sent them: the engine records them trimmed as it trims them
+ * ([trimLikeEngine]), each credential in them replaced by its marker
+ * ([REDACTED]), which stands for whatever was typed there, at least a character.
+ */
+function sameWords(held: string, typed: string): boolean {
+  const pieces = held.split(REDACTED);
+  const words = trimLikeEngine(typed);
+  const last = pieces.length - 1;
+  if (last === 0) return held === words;
+  if (!words.startsWith(pieces[0]!)) return false;
+  let at = pieces[0]!.length;
+  for (const piece of pieces.slice(1, last)) {
+    const found = words.indexOf(piece, at + 1);
+    if (found < 0) return false;
+    at = found + piece.length;
+  }
+  return words.endsWith(pieces[last]!) && words.length - pieces[last]!.length > at;
+}
+
 /** A turn as a reloaded transcript describes it. */
 function fromTranscript(transcript: AssistantTranscript): TurnView[] {
   const order: string[] = [];
@@ -607,7 +782,7 @@ function fromTranscript(transcript: AssistantTranscript): TurnView[] {
         ...(ended?.browser ? { browser: ended.browser } : {}),
         // THE PLAN'S OWN QUESTION, as the engine recorded it: drawn as the
         // plan's after a reload and in every other view, never as the person's.
-        ...(ended?.asked ? { fromPlan: true } : {}),
+        ...(ended?.asked ? { asked: ended.asked } : {}),
       };
       turns.set(message.turn_id, turn);
     }
@@ -690,11 +865,16 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
             refusal: null,
             stopping: false,
             ...(event.browser ? { browser: event.browser } : {}),
-            ...(event.fromPlan ? { fromPlan: true } : {}),
+            ...(event.asked ? { asked: event.asked } : {}),
+            askedAfter: view.turns.findLast((t) => t.id !== "")?.id ?? "",
           },
         ],
       };
     case "accepted": {
+      // THE QUESTION'S TURN DRAWN ALREADY, by a read the engine answered after
+      // taking it: that is the question, as the engine holds it, and the one
+      // on its way leaves rather than drawing it twice.
+      if (view.turns.some((t) => t.id === event.turnId)) return withoutSending(view, event.key);
       const accepted = withTurn(
         view,
         (t) => t.key === event.key && t.phase === "sending",
@@ -720,13 +900,11 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         (t) => t.key === event.key && t.phase === "sending",
         (t) => ({ ...t, phase: "refused", refusal: event.refusal }),
       );
-    case "withdrawn": {
+    case "withdrawn":
       // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
       // thread: its words wait to go next (`session.ts`'s queue), and a refusal
       // standing for them would draw them twice, once as turned away.
-      const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
-      return turns.length === view.turns.length ? view : { ...view, turns };
-    }
+      return withoutSending(view, event.key);
     case "frame": {
       const { frame } = event;
       const withTitle =
@@ -844,18 +1022,29 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
           return moved ? { ...turn, proposals } : turn;
         }),
       };
-    case "transcript":
+    case "transcript": {
+      const id = event.transcript.conversation.id;
+      // THE QUESTIONS ENDING THE THREAD THAT THE READ DOES NOT SHOW TAKEN stay
+      // at the end of the conversation read again: no read holds one it
+      // refused, one on its way is its answer's to settle, and a refusal's
+      // notice and wait are the box's (`bounce.ts`). One the thread went on
+      // past goes, as a reload drops it, and so does one whose outcome is
+      // unknown that a turn of the read holds ([takenIn]): kept, it would be
+      // drawn twice, once as not sent. Held by none, it was not taken.
+      const unsent = view.id === id ? unsentTail(view.turns, event.transcript) : [];
       return {
-        id: event.transcript.conversation.id,
+        id,
         title: event.transcript.conversation.title ?? "",
         auditReads: event.transcript.audit_reads,
-        turns: fromTranscript(event.transcript),
+        turns: [...fromTranscript(event.transcript), ...unsent],
         stream: "closed",
         reconnectingSince: null,
         fault: null,
         opening: null,
         deleted: false,
+        behind: null,
       };
+    }
     case "opening":
       // NOTHING OF THE CONVERSATION LEFT is drawn under the one asked for.
       return { ...EMPTY, opening: { id: event.id, state: "reading", sentence: null } };
@@ -870,13 +1059,29 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
             },
           }
         : view;
+    case "reread_failed":
+      return view.id === event.id ? { ...view, behind: event.sentence } : view;
     case "renamed":
       return view.id === event.id ? { ...view, title: event.title } : view;
     case "deleted":
       if (view.opening?.id === event.id) {
         return { ...view, opening: { id: event.id, state: "missing", sentence: null } };
       }
-      return view.id === event.id ? { ...view, deleted: true } : view;
+      if (view.id !== event.id) return view;
+      // NOTHING OF A DELETED CONVERSATION IS IN FLIGHT: the engine stopped its
+      // turns as it cleared it, and no frame of theirs comes to end them, so
+      // an answer at work is drawn stopped, for its conversation's deletion; a
+      // question still on its way was not sent.
+      return {
+        ...view,
+        deleted: true,
+        behind: null,
+        turns: view.turns.map((t) => {
+          if (t.phase === "sending") return { ...t, phase: "refused", refusal: DELETED_REFUSAL };
+          if (!isOpen(t.phase)) return t;
+          return { ...t, phase: "stopped", stopping: false, stoppedBy: "conversation_deleted" };
+        }),
+      };
   }
 }
 

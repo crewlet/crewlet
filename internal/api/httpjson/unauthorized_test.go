@@ -221,3 +221,31 @@ func TestAWithheldFeaturesRefusalNamesThePlanPageOnlyWhereOneIsSet(t *testing.T)
 		t.Errorf("a refusal with no plan page says %q, want the code's own sentence", said)
 	}
 }
+
+// A CONTROL REFUSAL'S SENTENCE IS TRUE FOR ITS DETAIL. browser_held names the
+// caller's own other take as theirs, control_unavailable a holder that serves
+// no control as the holder's doing, not the box's, and a box that plays no
+// input as refusing the person's input, not a take; every other detail keeps
+// the code's own sentence.
+//
+// Mutation: drop any situated row, and its case reads the code's sentence.
+func TestAControlRefusalsSentenceIsTrueForItsDetail(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		code   httpjson.Code
+		detail httpjson.Detail
+		says   string
+	}{
+		{httpjson.CodeBrowserHeld, httpjson.Detail{"you": true}, "You already control this browser"},
+		{httpjson.CodeBrowserHeld, httpjson.Detail{"you": false}, httpjson.CodeBrowserHeld.Message()},
+		{httpjson.CodeControlUnavailable, httpjson.Detail{"why": "holder"},
+			"while the node holding its agent serves no control"},
+		{httpjson.CodeControlUnavailable, httpjson.Detail{"why": "box"}, httpjson.CodeControlUnavailable.Message()},
+		{httpjson.CodeControlUnavailable, httpjson.Detail{"why": "box", "play": "batch"},
+			"cannot take your input"},
+	} {
+		if got, _ := httpjson.Envelope(c.code, c.detail)["message"].(string); !strings.Contains(got, c.says) {
+			t.Errorf("%s with %v says %q, want %q", c.code, c.detail, got, c.says)
+		}
+	}
+}

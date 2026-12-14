@@ -103,12 +103,6 @@ type OperatorDeps struct {
 	// Steer sends a note to a running turn — see steer.go. A nil asker
 	// omits the tool.
 	Steer SteerDeps
-
-	// Answer answers a person's question from the company's knowledge —
-	// see answerknowledge.go. It searches through Knowledge and the work
-	// search above, so it is served only with Knowledge and Org; a nil
-	// model, budget or actor omits it.
-	Answer AnswerDeps
 }
 
 // OperatorTools is the catalogue for one operator surface.
@@ -217,10 +211,6 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		// directing it past the person who asked for the work.
 		{&steerTurn{deps: deps.Steer, authorize: deps.Authorize, org: deps.Org},
 			deps.Steer.Asker != nil},
-		// NOR THIS: it is a person's question answered by a model at the
-		// company's expense, and a seat has search_knowledge and a model
-		// of its own — see answerknowledge.go.
-		{newAnswerKnowledge(deps), answerable(deps)},
 		// NOR THIS: who read a unit's repository is an audit, admin's
 		// (authz.ActionCodeRepoReaders), and a seat asking it would be a model
 		// watching the people it works for (codereaders.go). Served on the code
@@ -287,26 +277,4 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		}
 	}
 	return out
-}
-
-// answerable reports whether the operator surface can serve answer_knowledge:
-// a search to answer from, a chart to scope it and resolve the asker's seat,
-// and a model, a budget and an actor to ask, charge and attribute it.
-func answerable(deps OperatorDeps) bool {
-	a := deps.Answer
-	return deps.Knowledge != nil && deps.Org != nil &&
-		a.Models != nil && a.Budget != nil && a.Actor != nil
-}
-
-// newAnswerKnowledge builds the answer tool over the node's ONE cache, which
-// [AnswerDeps.Cache] carries in: the catalogue is built per request, so a cache
-// built here would be one request's. A company that moves to another
-// knowledge backend never reads the last one's answers from it, because an
-// answer is keyed on the corpus position and only Doclet has one
-// ([answerKnowledge.cacheKey]).
-func newAnswerKnowledge(deps OperatorDeps) *answerKnowledge {
-	return &answerKnowledge{
-		search: deps.Knowledge, items: deps.Work.Search, org: deps.Org,
-		pages: deps.Pages.Reader, tasks: deps.Work.Reader, deps: deps.Answer,
-	}
 }

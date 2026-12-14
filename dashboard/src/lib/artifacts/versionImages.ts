@@ -6,10 +6,13 @@
  * Nothing is loaded from an address the content names.
  *
  * Every object URL is revoked when the version or the set of pictures changes,
- * and when the artifact is closed.
+ * and when the artifact is closed. Each picture is shown as it is read, and
+ * one the engine refused naming a wait is read again once that is out
+ * ([readThroughWaits]), the others shown meanwhile.
  */
 
 import { useEffect, useState } from "react";
+import { readThroughWaits } from "~/protocol/rest.ts";
 import { versionFile } from "./api.ts";
 
 /** The image types a native kind may show, by extension (the engine's raster and SVG essences). */
@@ -72,23 +75,22 @@ export function useVersionImages(
     if (wanted.length === 0) return undefined;
     const ctl = new AbortController();
     const made: string[] = [];
-    void Promise.all(
-      wanted.map(async (path) => {
-        const type = imageType(path);
-        if (!type) return null;
-        try {
-          const blob = await versionFile(id, version, path, ctl.signal);
+    for (const path of wanted) {
+      const type = imageType(path);
+      if (!type) continue;
+      readThroughWaits((signal) => versionFile(id, version, path, signal), ctl.signal).then(
+        (blob) => {
+          // A READ THAT OUTLIVED THE VERSION makes no URL, which nothing would revoke.
+          if (ctl.signal.aborted) return;
           const url = URL.createObjectURL(new Blob([blob], { type }));
           made.push(url);
-          return [path, url] as const;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((entries) => {
-      if (ctl.signal.aborted) return;
-      setUrls(new Map(entries.filter((e): e is readonly [string, string] => e !== null)));
-    });
+          setUrls((was) => new Map(was).set(path, url));
+        },
+        () => {
+          // A PICTURE THAT FAILED is its placeholder or alt text.
+        },
+      );
+    }
     return () => {
       ctl.abort();
       for (const url of made) URL.revokeObjectURL(url);

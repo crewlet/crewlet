@@ -397,13 +397,14 @@ export function FileStack({
   // THE WALK GOES ON when its frontier's file comes near; a file near past it
   // while the frontier is far (a jump) is read alone.
   const { frontier, refused, files: walked } = walk;
-  const { more, paging, pageError, next, refresh } = walk.paged;
+  const { more, paging, pageError, next, follow, refresh } = walk.paged;
   const frontierKey = useMemo(() => {
     const f = files.find((one) => indexOf(one) === frontier);
     return f ? fileKey(f) : null;
   }, [files, indexOf, frontier]);
   // A FAILED PAGE IS ASKED AGAIN ONLY BY ITS PRESS; a refused cursor reads the
-  // held pages again first, for a cursor the engine resumes.
+  // held pages again first, for a cursor the engine resumes. The walk's own
+  // pages are followed ([Paged.follow]), so a wait the engine names is waited.
   const goOn = useCallback(() => {
     if (pageError === "bad_params") refresh();
     next();
@@ -411,7 +412,7 @@ export function FileStack({
   useEffect(() => {
     if (refused) return;
     if (frontierKey !== null && near.has(frontierKey) && more && !paging && pageError === null) {
-      next();
+      follow();
     }
     for (const f of files) {
       const key = fileKey(f);
@@ -435,7 +436,7 @@ export function FileStack({
     more,
     paging,
     pageError,
-    next,
+    follow,
     frontierKey,
     alone,
     folded,
@@ -699,10 +700,10 @@ const FileSection = memo(function FileSection({
   const { drawn: lineDrawn, reached } = useMemo(() => placeOf(hunks ?? [], line), [hunks, line]);
   const short = line > 0 && !lineDrawn && reached < line;
   const follow = alone && short && paged.more && !paged.paging && !paged.pageError;
-  const { next: nextPage } = paged;
+  const { follow: followPage } = paged;
   useEffect(() => {
-    if (follow) nextPage();
-  }, [follow, nextPage]);
+    if (follow) followPage();
+  }, [follow, followPage]);
   const complete = alone ? patch.data !== undefined && !paged.more : Boolean(fromWalk?.complete);
   const outside = line > 0 && hunks !== null && !lineDrawn && (reached >= line || complete);
   const isLine = useCallback((d: DiffLine) => d.after === line, [line]);

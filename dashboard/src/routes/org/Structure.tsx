@@ -87,26 +87,25 @@ function isSeatPage(to: Route): boolean {
 const FIND_LIMIT = 8;
 
 /**
- * The seats a finder term matches, best first: a name or handle that STARTS
- * with the term before one that merely contains it, then one whose unit does,
- * then the chart's order.
+ * The seats a finder term matches, best first: a name, title or handle that
+ * STARTS with the term before one that merely contains it, then one whose unit
+ * does, then the chart's order. The title counts as the name does: "engineer"
+ * finds a seat called Ada that is one.
  */
 export function findSeats(index: OrgIndex, term: string, limit = FIND_LIMIT): Seat[] {
   const needle = term.trim().toLowerCase();
   if (!needle) return [];
   const scored: { seat: Seat; score: number; at: number }[] = [];
   index.seats.forEach((seat, at) => {
-    const name = seat.name.toLowerCase();
-    const handle = seat.handle.toLowerCase();
+    const words = [seat.name, seat.title, seat.handle].map((w) => w.toLowerCase());
     const place = unitPath(seat.unit).toLowerCase();
-    const score =
-      name.startsWith(needle) || handle.startsWith(needle)
-        ? 0
-        : name.includes(needle) || handle.includes(needle)
-          ? 1
-          : place.includes(needle)
-            ? 2
-            : -1;
+    const score = words.some((w) => w.startsWith(needle))
+      ? 0
+      : words.some((w) => w.includes(needle))
+        ? 1
+        : place.includes(needle)
+          ? 2
+          : -1;
     if (score >= 0) scored.push({ seat, score, at });
   });
   scored.sort((a, b) => a.score - b.score || a.at - b.at);
@@ -132,7 +131,9 @@ export function FindSeat() {
         value: seat.key,
         label: seat.name,
         leading: <ChoiceFace seat={seat} />,
-        hint: [handleLabel(seat.handle), unitPath(seat.unit)].filter(Boolean).join(" · "),
+        hint: [seat.title, handleLabel(seat.handle), unitPath(seat.unit)]
+          .filter(Boolean)
+          .join(" · "),
       })),
     [found],
   );
@@ -155,7 +156,7 @@ export function FindSeat() {
         open={open && term.trim() !== ""}
         onOpenChange={setOpen}
         options={options}
-        emptyMessage="No seat by that name, handle or unit"
+        emptyMessage="No seat by that name, title, handle or unit"
         onCommit={(option) => {
           const seat = found.find((s) => s.key === option.value);
           if (!seat) return;

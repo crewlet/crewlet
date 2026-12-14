@@ -93,11 +93,6 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				FloorUnknownCause: "coordination unreachable"},
 			"unreadable here for 2m: coordination unreachable",
 		},
-		"a slow prefetch": {
-			statelog.KindPrefetchSlow,
-			statelog.Reading{PrefetchP95: time.Second},
-			"the knowledge scans this node ran for turns' prefetches",
-		},
 		"a slow search": {
 			statelog.KindSearchSlow,
 			statelog.Reading{SearchP95: 3 * time.Second},
@@ -447,8 +442,8 @@ func TestAZeroReadingRaisesNothing(t *testing.T) {
 //
 // A histogram quantile is the upper boundary of the bucket it falls in
 // ([metrics.Snapshot.Quantile]), so a percentile alarm is exact only where its
-// budget is a boundary: `prefetch_slow`'s 500 ms fired for any p95 past 256 ms
-// and said 512 ms. The budgets are FOUND, not listed: each duration field
+// budget is a boundary: a 500 ms budget over power-of-two boundaries fires for
+// any p95 past 256 ms and says 512 ms. The budgets are FOUND, not listed: each duration field
 // named for a percentile (…P95) is set alone and the largest duration raising
 // nothing is bisected out, so a new or retuned alarm is held without a line here.
 //

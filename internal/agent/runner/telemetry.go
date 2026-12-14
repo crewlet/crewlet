@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -60,6 +61,11 @@ type Turn struct {
 	// with no ledgerable trigger; beside RunID so a reader can ask for
 	// every attempt at one trigger.
 	WorkKey string
+
+	// SeatEpoch is the seat lease's epoch this segment runs under, stamped
+	// on every phase and progress record ([types.AgentTurnStarted.SeatEpoch]);
+	// zero where the node holds no lease.
+	SeatEpoch int64
 
 	// AgentID is the seat's derived agent id, so a consumer can resolve the
 	// seat without the org.
@@ -109,6 +115,12 @@ type emitter struct {
 	// dashboard groups a sub-agent under it; zero, and unread, on an
 	// ordinary phase's emitter.
 	hostIteration int
+
+	// budget is the turn's meter, whose day a record names for spend no
+	// charge carried, and metrics counts the records whose days were
+	// folded ([emitter.spendDays]). Either may be nil.
+	budget  toolloop.BudgetMeter
+	metrics *metrics.Recorder
 }
 
 // nestedAt is this emitter bound to the round a nested phase runs under.
@@ -130,7 +142,37 @@ func (r *Runner) emitter() emitter {
 		role: r.cfg.Seat.Role.Name, handle: r.cfg.Seat.Role.Handle(),
 		tally: &r.spend, mu: &r.mu,
 		onPhase: r.cfg.OnPhase,
+		budget:  r.cfg.Budget, metrics: r.cfg.Metrics,
 	}
+}
+
+// spendDays is a record's spend per budget day it was charged in, held to
+// [toolloop.MaxSpendDays], each fold counted ([metrics.UsageSpendDaysFolded]).
+// A record no charge carried any spend of (a phase whose calls charged no
+// tokens) names the day the turn's meter would charge now, so its calls are
+// counted in a day; with no meter, which tests alone run, it names none.
+func (e emitter) spendDays(days []toolloop.DaySpend) []types.SpendDay {
+	if len(days) == 0 {
+		if e.budget == nil {
+			return nil
+		}
+		if day := e.budget.Day(); day != "" {
+			return []types.SpendDay{{Day: day}}
+		}
+		return nil
+	}
+	days, folded := toolloop.FoldDays(days)
+	if folded {
+		e.metrics.Add(metrics.UsageSpendDaysFolded, 1, nil)
+	}
+	out := make([]types.SpendDay, len(days))
+	for i, d := range days {
+		out[i] = types.SpendDay{Day: d.Day,
+			InputTokens: d.Usage.Input, OutputTokens: d.Usage.Output,
+			CacheReadTokens: d.Usage.CacheRead, CacheWriteTokens: d.Usage.CacheWrite,
+			TotalTokens: d.Usage.Total(), Calls: d.Charges}
+	}
+	return out
 }
 
 // Spend is what one turn's phases cost, accumulated as they complete, so the
@@ -424,6 +466,7 @@ func (e emitter) started(ctx context.Context, ph phase.Phase, iteration int,
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
 		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
 		WorkKey:   e.turn.WorkKey,
 		Iteration: iteration,
 		Phase:     types.Phase(ph),
@@ -454,6 +497,7 @@ func (e emitter) prompted(ctx context.Context, ph phase.Phase, iteration int,
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
 		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
 		WorkKey:   e.turn.WorkKey,
 		Phase:     types.Phase(ph),
 		Iteration: iteration,
@@ -734,6 +778,7 @@ func (e emitter) progress(ctx context.Context, ph phase.Phase, iteration int, wo
 		Agent:     e.turn.AgentID,
 		RoleName:  e.role,
 		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
 		WorkKey:   e.turn.WorkKey,
 		Phase:     types.Phase(ph),
 		Iteration: iteration,
@@ -849,7 +894,7 @@ type phaseRecord struct {
 // token breakdown and no charge, and a misconfigured judge rescuing every
 // phase looks like phases that deserved no extension.
 func (e emitter) judged(ctx context.Context, host phase.Phase, iteration, hostRound int,
-	granted int, d extension.Decision, began time.Time, took time.Duration,
+	granted int, d extension.Decision, began time.Time, took time.Duration, day string,
 ) {
 	// Tallied first, as everywhere here: the turn's own accounting must not
 	// depend on whether anyone is listening.
@@ -862,11 +907,12 @@ func (e emitter) judged(ctx context.Context, host phase.Phase, iteration, hostRo
 		verdict = "extend"
 	}
 	e.publish(ctx, events.New(types.AgentPhaseCompleted{
-		Agent:    e.turn.AgentID,
-		RoleName: e.role,
-		TurnID:   e.turn.RunID,
-		WorkKey:  e.turn.WorkKey,
-		Phase:    types.PhaseJudge,
+		Agent:     e.turn.AgentID,
+		RoleName:  e.role,
+		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
+		WorkKey:   e.turn.WorkKey,
+		Phase:     types.PhaseJudge,
 		// NESTED under the phase that asked, as the dashboard's grouping
 		// expects of every non-turn phase.
 		HostPhase:     types.Phase(host),
@@ -883,8 +929,10 @@ func (e emitter) judged(ctx context.Context, host phase.Phase, iteration, hostRo
 		TotalTokens:      d.Tokens(),
 		CacheReadTokens:  d.CacheRead,
 		CacheWriteTokens: d.CacheWrite,
-		StartedAt:        began.UTC(),
-		WorkItem:         e.workItem(),
+		// The judge's one call, in the day its charge counted in.
+		SpendDays: e.spendDays(judgeDays(day, d)),
+		StartedAt: began.UTC(),
+		WorkItem:  e.workItem(),
 		// `Notes` is the judge's reason: what makes a rescue readable, and on
 		// failure the only thing naming what went wrong.
 		Decision: verdict,
@@ -923,11 +971,12 @@ func (e emitter) subagentCompleted(ctx context.Context, res subagent.Result) {
 	system, user := recordedPrompt(res.SystemPrompt), recordedPrompt(res.UserPrompt)
 	available, availableElided := keptNames(res.ToolsAvailable)
 	ev := types.AgentPhaseCompleted{
-		Agent:    e.turn.AgentID,
-		RoleName: e.role,
-		TurnID:   e.turn.RunID,
-		WorkKey:  e.turn.WorkKey,
-		Phase:    types.PhaseSubagent,
+		Agent:     e.turn.AgentID,
+		RoleName:  e.role,
+		TurnID:    e.turn.RunID,
+		SeatEpoch: e.turn.SeatEpoch,
+		WorkKey:   e.turn.WorkKey,
+		Phase:     types.PhaseSubagent,
 		// THE ROUND THIS RAN IN: identity is (turn, phase, iteration) plus a
 		// task id unique only WITHIN one delegate call (`plan` refuses a
 		// repeat there), so without it a task id reused in a later round
@@ -969,6 +1018,7 @@ func (e emitter) subagentCompleted(ctx context.Context, res subagent.Result) {
 		TotalTokens:      res.Tokens(),
 		CacheReadTokens:  res.CacheRead,
 		CacheWriteTokens: res.CacheWrite,
+		SpendDays:        e.spendDays(res.Days),
 		RoundsUsed:       res.Rounds,
 		ExhaustedRounds:  res.Exhausted,
 		// A worker has no extension: its cap is its ceiling.
@@ -1025,6 +1075,7 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		Agent:            e.turn.AgentID,
 		RoleName:         e.role,
 		TurnID:           e.turn.RunID,
+		SeatEpoch:        e.turn.SeatEpoch,
 		WorkKey:          e.turn.WorkKey,
 		Iteration:        rec.Iteration,
 		Phase:            types.Phase(rec.Phase),
@@ -1050,6 +1101,7 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		TotalTokens:      rec.Result.InputTokens + rec.Result.OutputTokens,
 		CacheReadTokens:  rec.Result.CacheRead,
 		CacheWriteTokens: rec.Result.CacheWrite,
+		SpendDays:        e.spendDays(rec.Result.Days),
 		RoundsUsed:       rec.Result.RoundsUsed,
 		ExhaustedRounds:  rec.Exhausted,
 		MaxRounds:        rec.Caps.max,
@@ -1440,4 +1492,14 @@ func (e emitter) traceFor(ctx context.Context) events.TraceContext {
 		return tracing.TraceOf(ctx)
 	}
 	return e.turn.Trace
+}
+
+// judgeDays is the round-cap judge's one call as the days a record carries:
+// its tokens in the day its charge counted in, none where nothing named one.
+func judgeDays(day string, d extension.Decision) []toolloop.DaySpend {
+	if day == "" {
+		return nil
+	}
+	return []toolloop.DaySpend{{Day: day, Charges: 1, Usage: llm.Usage{
+		Input: d.InputTokens, Output: d.OutputTokens, CacheRead: d.CacheRead, CacheWrite: d.CacheWrite}}}
 }

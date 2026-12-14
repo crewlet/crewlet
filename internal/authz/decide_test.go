@@ -250,35 +250,6 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 			authz.ActionPageCreate, authz.Object{Kind: authz.KindPage},
 			true, authz.ReasonGrant},
 
-		// --- any app --------------------------------------------------- //
-		{"a person using Doclet asks it", personLeading("sam", doclet),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			true, authz.ReasonGrant},
-		{"so does a person using Worklet", personLeading("sam", worklet),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			true, authz.ReasonGrant},
-		{"somebody using neither has nothing to search", personLeading("sam"),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			false, authz.ReasonNoGrant},
-		// AND CHAT IS NOT ONE OF THE APPS IT DRAWS ON: the answer searches
-		// the pages and the board, never a room, so a person using chat alone
-		// has nothing to search either.
-		{"a person using chat alone has nothing to search", personLeading("sam", chat),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			false, authz.ReasonNoGrant},
-		{"a seat never does — it has a search and a model of its own",
-			seat("sre", iam.Apps...), authz.ActionKnowledgeAnswer,
-			authz.Object{Kind: authz.KindCompany}, false, authz.ReasonSeatRefused},
-		// AND NEITHER DOES A CREDENTIAL ACTING AS ITSELF, whatever it holds:
-		// the answer runs on the model of the seat its asker acts as, and it
-		// acts as none.
-		{"a credential bound to no seat has no model to answer on",
-			machine("ci:release", admin), authz.ActionKnowledgeAnswer,
-			authz.Object{Kind: authz.KindCompany}, false, authz.ReasonUnseated},
-		{"nor does a person the directory binds to none", person("jane.doe", admin),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			false, authz.ReasonUnseated},
-
 		// --- the chat -------------------------------------------------- //
 		{"chat posts in a room", personLeading("sam", chat), authz.ActionChatPost,
 			authz.Object{Kind: authz.KindChannel}, true, authz.ReasonGrant},
@@ -1103,13 +1074,13 @@ func TestANameNobodyResolvedIsDecidedBeforeTheDirectoryIsAsked(t *testing.T) {
 
 // NO LOGIN OR SEAT IS THE OWNER OF AN UNRESOLVED OBJECT.
 //
-// Steering a turn, reading a run's trail and watching its browser are decided
-// first under [authz.UnresolvedOwner], before the record naming the run's seat
-// is read. No grammar a principal is named in admits it, so the self arm never
-// admits on it; and it is not empty, so the owner-or-lead class reaches its
-// lead arm rather than refusing every caller as unnamed. Mutation: without its
-// parentheses the sentinel is a seat handle; emptied, admin and a lead are
-// refused as unnamed.
+// Steering a turn, reading a run's trail, and watching and taking its browser
+// are decided first under [authz.UnresolvedOwner], before the record naming
+// the run's seat is read. No grammar a principal is named in admits it, so
+// the self arm never admits on it; and it is not empty, so the owner-or-lead
+// class reaches its lead arm rather than refusing every caller as unnamed.
+// Mutation: without its parentheses the sentinel is a seat handle; emptied,
+// admin and a lead are refused as unnamed.
 func TestNoLoginOrSeatIsTheOwnerOfAnUnresolvedObject(t *testing.T) {
 	t.Parallel()
 	owner := authz.UnresolvedOwner
@@ -1124,7 +1095,7 @@ func TestNoLoginOrSeatIsTheOwnerOfAnUnresolvedObject(t *testing.T) {
 	unresolved := authz.Object{Kind: authz.KindPerson, ID: uuid.NewString(),
 		Owner: owner, Unresolved: true}
 	for _, action := range []authz.Action{authz.ActionTurnSteer, authz.ActionSeatTrailRead,
-		authz.ActionBrowserWatch} {
+		authz.ActionBrowserWatch, authz.ActionBrowserControl} {
 		t.Run(string(action), func(t *testing.T) {
 			t.Parallel()
 			for _, c := range []struct {

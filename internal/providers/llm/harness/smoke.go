@@ -87,7 +87,7 @@ func (h *smokeHost) Observe(t llm.Turn) {
 	h.turns = append(h.turns, t)
 }
 
-func (h *smokeHost) Spent(llm.Usage)        {}
+func (h *smokeHost) Spent(llm.Usage) string { return "" }
 func (h *smokeHost) Done() <-chan struct{}  { return h.done }
 func (h *smokeHost) Halted() bool           { return false }
 func (h *smokeHost) Pending() []llm.Message { return nil }

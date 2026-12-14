@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -90,6 +91,13 @@ func (m FullMeter) Spend(context.Context, int) (toolloop.SpendOutcome, error) {
 func (m FullMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return m.outcome(), true
 }
+
+// Day is the day no charge names: this fake cuts none.
+func (FullMeter) Day() string { return "" }
+
+// Record implements [assistant.Meter]: a call made beside the rounds is
+// recorded, and refuses nothing.
+func (FullMeter) Record(context.Context, int, fleettime.Clock) error { return nil }
 
 func (m FullMeter) outcome() toolloop.SpendOutcome {
 	scope := m.Scope

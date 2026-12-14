@@ -202,7 +202,8 @@ type Vendor struct {
 	accounts map[string]*Account
 	next     int
 
-	// Refuse makes Apply refuse every step of an op with this refusal.
+	// Refuse makes Apply refuse every step of an op with this refusal,
+	// answering the op's Settle beside it: a step that wrote, then failed.
 	Refuse map[seataccess.Op]*seataccess.Refusal
 
 	// Wait makes Apply answer Waiting for every step of an op.
@@ -210,7 +211,7 @@ type Vendor struct {
 
 	// Settle makes Apply report every step of an op done with its grant
 	// still settling at the vendor ([seataccess.StepResult.Settling]).
-	Settle map[seataccess.Op]*seataccess.Settling
+	Settle map[seataccess.Op]*seataccess.StepSettling
 
 	// Applied is every step taken, as "handle/lane/op/verb".
 	Applied []string
@@ -365,7 +366,7 @@ func (v *Vendor) Apply(_ context.Context, in seataccess.ApplyInput) (seataccess.
 	}, "/"))
 	v.Priors = append(v.Priors, len(in.Prior))
 	if r := v.Refuse[in.Step.Op]; r != nil {
-		return seataccess.StepResult{}, r
+		return seataccess.StepResult{Settling: v.Settle[in.Step.Op]}, r
 	}
 	if w := v.Wait[in.Step.Op]; w != nil {
 		return seataccess.StepResult{Waiting: w}, nil

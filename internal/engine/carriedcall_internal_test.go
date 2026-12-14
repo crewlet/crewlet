@@ -26,7 +26,7 @@ func TestACallLandingBeforeASendBacksOpeningReachesTheSentBackJob(t *testing.T) 
 	t.Parallel()
 	const turn = "run-carried"
 	fleet := coordmem.NewFleet()
-	store := sandbox.NewCoordStore(fleet)
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := sandbox.PendingRun{TurnID: turn, AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
 		Harness: "claude-code", TraceID: "tr-1", CreatedAt: time.Now().UTC(),

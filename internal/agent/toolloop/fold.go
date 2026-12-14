@@ -413,13 +413,14 @@ func (d *dispatcher) chargeUnreported(u llm.Usage) {
 	d.Spent(u)
 }
 
-// takeSpent is what the run reported spending, and resets it for the next.
-func (d *dispatcher) takeSpent() llm.Usage {
+// takeSpent is what the run reported spending, in all and per day it was
+// charged in, and resets both for the next.
+func (d *dispatcher) takeSpent() (llm.Usage, []DaySpend) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	used := d.spent
-	d.spent = llm.Usage{}
-	return used
+	used, days := d.spent, d.days
+	d.spent, d.days = llm.Usage{}, nil
+	return used, days
 }
 
 // invocation is the record of the run that just ended.

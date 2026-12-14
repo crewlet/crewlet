@@ -828,8 +828,8 @@ read off rows inside it:
 
 Both come off the one record that ends the turn, which states the whole turn
 however its other records were spread over the data nodes (a turn whose end
-states no tally, one a build before that record ended or one resumed from a park
-such a build made, is read off its records, as that build read it). So once a
+states no tally, one resumed from a park a build before that record made, counts
+nowhere). So once a
 batch settles as kept its rows count on the days they fall on and on no other,
 which can be days back after a long partition. The settle records the oldest of
 them (the node's own `usage_rederive` rows) and the next tick derives every day

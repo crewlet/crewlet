@@ -628,3 +628,29 @@ func TestAServersUseIsCountedPerServerAndSeat(t *testing.T) {
 		t.Error("a week that starts before its month was accepted")
 	}
 }
+
+// A SEAT'S TOLD ANSWER NAMES THE STREAM ITS POSITIONS ARE ON: the stream this
+// node's checkpoint is keyed to, read in the same transaction, so a told
+// position read on a stream since remade from scratch orders nothing against
+// one read on the new stream.
+//
+// Mutation: leave Recent.KeyedTo zero, and the answer names no stream.
+func TestARecentAnswerNamesItsStream(t *testing.T) {
+	t.Parallel()
+	log := openAccessLog(t)
+	node := newWriteNode(t, log, "data-1")
+	if _, err := node.writer.Tell(t.Context(), engineCall(), told(t, "sre", uuid.NewString(), "operate", true)); err != nil {
+		t.Fatal(err)
+	}
+	recent, err := node.reader().Recent(t.Context(), "sre", time.Time{}, statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, found, err := statelog.CheckpointOf(t.Context(), node.db, accessdomain.Domain{}.Stream().Name)
+	if err != nil || !found {
+		t.Fatalf("read the checkpoint: found %v, %v", found, err)
+	}
+	if cp.KeyedTo.IsZero() || !recent.KeyedTo.Equal(cp.KeyedTo) {
+		t.Fatalf("Recent.KeyedTo = %v; want the checkpoint's stream identity %v", recent.KeyedTo, cp.KeyedTo)
+	}
+}

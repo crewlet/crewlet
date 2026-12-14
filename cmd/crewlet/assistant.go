@@ -70,6 +70,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	// THE CATALOGUE: the curated tools now, and the generic API tools once
 	// the API this node builds next binds its route table ([bindRoutes]).
 	tools := &catalog.API{}
+	logClock := engine.AssistantLogClock(e)
 	svc, err := assistant.New(assistant.Deps{
 		Node:         e.Node().ID(),
 		Incarnation:  e.Incarnation(),
@@ -91,6 +92,8 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Instructions: engine.AssistantInstructions(e),
 		Sessions:     engine.AssistantToolSessions(e),
 		Checks:       engine.AssistantCheckReads(e),
+		Clock:        e.FleetTime(),
+		LogClock:     logClock,
 		OwnURLs:      assistantOwnURLs(boot.API),
 	})
 	if err != nil {
@@ -114,6 +117,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		StepOp:   statelog.StepOpID,
 		DomainOf: engine.LogDomain,
 		Clock:    e.FleetTime(),
+		LogClock: logClock,
 	})
 	if err != nil {
 		return nil, err

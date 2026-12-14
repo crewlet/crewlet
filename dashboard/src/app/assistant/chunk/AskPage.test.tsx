@@ -79,6 +79,8 @@ function engine(
     /** Holds every transcript read until it settles. */
     hold?: Promise<void>;
   } = {},
+  /** How the engine answers a question, where it does not take it. */
+  refuse?: () => Response,
 ) {
   const sent: { url: URL; init: RequestInit }[] = [];
   let held = [...rows];
@@ -135,6 +137,7 @@ function engine(
         return json({ outcome: "applied", position: null });
       }
       if (path.endsWith("/turns")) {
+        if (refuse) return refuse();
         return json(
           {
             turn_id: "0f9c",
@@ -266,6 +269,32 @@ test("a question asked on the page carries no screen, and its new conversation i
   await waitFor(() => expect(turns()).toHaveLength(1));
   expect(JSON.parse(String(turns()[0]!.init.body)).page_context).toBeNull();
   await waitFor(() => expect(window.location.hash).toBe(`#/ask/${MADE}`));
+});
+
+// THE NOTICE SAYS A QUESTION IS BACK ONLY IN THE BOX IT WENT BACK TO: the page
+// drawn again has a box of its own, which a question put back in the box it
+// had before never reached, so its notice says nothing of the box. Mutation:
+// read a question as in the box wherever it went back, and the page drawn
+// again says it is in its empty box.
+test("a refused question put back in the page's box is said to be in no box of the page drawn again", async () => {
+  engine([summary(PAYROLL, "Payroll", 60_000)], undefined, {}, () =>
+    json({ error: "budget_exhausted", remedy: { setting: "company_token_budget" } }, 429),
+  );
+  const first = mount(`#/ask/${PAYROLL}`);
+  await screen.findByText("About Payroll");
+  const box = () => screen.getByRole("textbox", { name: "Ask Crewlet" }) as HTMLTextAreaElement;
+  fireEvent.change(box(), { target: { value: "Who spent most this week?" } });
+  await act(async () => {
+    fireEvent.keyDown(box(), { key: "Enter" });
+  });
+  await waitFor(() => expect(box().value).toBe("Who spent most this week?"));
+  expect(document.body.textContent).toContain("Your question is back in the box below.");
+
+  first.unmount();
+  mount(`#/ask/${PAYROLL}`);
+  await screen.findByText("The company's token budget for this window is spent.");
+  expect(box().value).toBe("");
+  expect(document.body.textContent).not.toContain("back in the box");
 });
 
 test("Delete asks first, then deletes the conversation from the engine and the list", async () => {

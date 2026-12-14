@@ -519,7 +519,8 @@ type EvictionReport struct {
 	// reads the unchanged watermark as a failure.
 	EffectiveAt time.Time `json:"effective_at"`
 
-	// Effective says the window has passed.
+	// Effective says the window has passed on every log holding the
+	// tombstone, each on its own clock ([CountedSet]).
 	Effective bool `json:"effective"`
 }
 
@@ -602,8 +603,14 @@ type DomainInputs struct {
 	EvictionsUnreadable bool
 
 	// BackupAt is when the backup this log's trim counts was taken — see
-	// [DomainReport.BackupAt] — and zero where none covers the log.
+	// [DomainReport.BackupAt] — and zero where none covers the log. Shown,
+	// never judged: BackupAge is its age.
 	BackupAt time.Time
+
+	// BackupAge is how old that copy is as the trim judges it, the most its
+	// proof can be on the fleet's time (coord.BackupPoint.At's Age): what the
+	// backup-age alarm ages. Nil where no backup covers the log.
+	BackupAge *time.Duration
 
 	// SnapshotSkip is this node's snapshot loop's own reason for taking
 	// none, empty when it is taking them.
@@ -644,6 +651,10 @@ type DomainInputs struct {
 	// the three inputs the trim and the node block's counted mark
 	// ([ReportInputs.nodes]) count the log's nodes from.
 	Tombstones []Tombstone
+
+	// Clock is this log's clock as the report read it, which ages its
+	// tombstones as the trim's does ([CountedSet]); unread, none has passed.
+	Clock coord.LogReading
 }
 
 // ReportInputs is everything the report is assembled from, already read:
@@ -921,6 +932,9 @@ func (in ReportInputs) nodes() []NodeReport {
 	// One set over every log's rows would count a node evicted on one log
 	// beside another it never ran.
 	counted := make(map[string]bool)
+	// pending is every node some log still counts through its tombstone,
+	// judged on that log's clock: its eviction is not yet effective there.
+	pending := make(map[string]bool)
 	for _, d := range in.Domains {
 		var named []NodePosition
 		for _, row := range in.Register {
@@ -928,8 +942,17 @@ func (in ReportInputs) nodes() []NodeReport {
 				named = append(named, NodePosition{NodeID: row.NodeID, At: row.At})
 			}
 		}
-		for _, n := range CountedSet(in.At, named, in.Live, d.Tombstones) {
+		for _, n := range CountedSet(d.Clock, named, in.Live, d.Tombstones) {
 			counted[n.NodeID] = true
+		}
+		here := map[string]bool{}
+		for _, t := range d.Tombstones {
+			here[t.NodeID] = here[t.NodeID] || d.Clock.Passed(t.At, EvictionFenceWindow)
+		}
+		for id, past := range here {
+			if !past {
+				pending[id] = true
+			}
 		}
 	}
 
@@ -1003,10 +1026,10 @@ func (in ReportInputs) nodes() []NodeReport {
 				By:          t.By,
 				At:          t.At.UTC(),
 				EffectiveAt: t.At.Add(EvictionFenceWindow).UTC(),
-				// [CountedSet]'s comparison, to the instant, so
-				// the screen never drops a node the trim still
-				// waits for.
-				Effective: in.At.Sub(t.At) > EvictionFenceWindow,
+				// [CountedSet]'s comparison on each log's own
+				// clock, so the screen never drops a node any
+				// log's trim still waits for.
+				Effective: !pending[id],
 			}
 		}
 		out = append(out, row)
@@ -1091,9 +1114,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		if d.BlockedBy != "" && !d.BlockedSince.IsZero() {
 			perDomain.TrimBlockedFor = in.At.Sub(d.BlockedSince)
 		}
-		if !d.BackupAt.IsZero() {
-			perDomain.BackupAge = Age(in.At.Sub(d.BackupAt))
-		}
+		perDomain.BackupAge = held.BackupAge
 		fired := Evaluate(perDomain)
 		// Folded only where both fire on this log: the trim_blocked raised
 		// on the backup term and the log's own backup_age.

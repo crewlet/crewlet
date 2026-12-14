@@ -360,11 +360,13 @@ type SessionDecision struct {
 	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
 	// so the guard is armed empty; InPlace that it is continued in the box
 	// that turn left ([SessionContinuation.Brief]), Recreated that box's
-	// container made again ([SessionContinuation.Recreated]); and Moved why it
+	// container made again ([SessionContinuation.Recreated]), Restored its home
+	// restored into a new box ([SessionContinuation.Restored]); and Moved why it
 	// is not, where the brief handed says so ([SessionContinuation.Taken],
-	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone]).
-	Base, InPlace, Recreated bool
-	Moved                    executorkeep.BoxLoss
+	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone],
+	// [SessionContinuation.Unsealed]).
+	Base, InPlace, Recreated, Restored bool
+	Moved                              executorkeep.BoxLoss
 
 	// Exact says the brief the launch handed is the one told by a reading
 	// of what the kept session holds ([SessionContinuation.Exact]): its
@@ -408,10 +410,13 @@ type SessionContinuation struct {
 	// one changes (continued.go). Of a session the conversation's last turn
 	// left, Brief is for the box that turn left, kept where it ran, "" where
 	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
-	// its container made again; Taken for a new box where another turn took
-	// that one first, Gone where its home is gone, and Elsewhere where another
-	// node keeps it ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Gone string
+	// its container made again; Restored for its home restored into a new box,
+	// "" where the log names no sealed box of it ([BaseBasis.Sealed]); Taken
+	// for a new box where another turn took that one first, Gone where its
+	// home is gone, Unsealed where its sealed home could not be read back,
+	// Unrestored where the node's restores stayed busy past the launch's wait,
+	// and Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -768,9 +773,13 @@ type BaseBasis struct {
 
 	// Box is the box that turn left, where it is kept on this node for the
 	// launch to take (internal/sandbox's KeptBoxOf); nil where none is. KeptOn
-	// is the node its end says keeps it, "" for none.
+	// is the node its end says keeps it, "" for none. Sealed is that box's
+	// home sealed to move, as the executor log names it (internal/sandbox's
+	// SealedBoxOf), nil where it does not: read once, for its lead here and
+	// for the launch's restore.
 	Box    *KeptBoxBasis
 	KeptOn string
+	Sealed *executorkeep.BoxArchiveRow
 }
 
 // KeptBoxBasis is the box a conversation's last turn left, kept where it ran:
@@ -851,7 +860,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// that reaches no run's record ([Runner.steerReturn]), and recorded
 	// delivered only once the launch has opened its job ([Runner.steerBriefed]).
 	fresh := r.steerBrief(ctx)
-	user := r.executorBrief(ctx, notes, history, fresh)
+	user := r.executorBrief(notes, history, fresh)
 	// AND THE TURN'S ANSWERS, of a reviewer's send-back, in a segment that
 	// collected the turn's last run ([Runner.turnsAnswers]): a run that starts
 	// a session of its own on this brief holds none of the briefs before it,
@@ -946,17 +955,6 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// than listed in its prompt (handedskills.go), matched against the
 	// surface it is launched with.
 	handed := r.handSkills(ctx, built)
-	// AND ASKED AGAIN once the brief exists, before anything is on the
-	// record: assembling it rewrites the prior rounds' payloads past their
-	// budgets with the seat's auxiliary model — and the calls after a
-	// continued session's save ([Runner.keptSession]) — charged to the same
-	// counters, and the rewrite can be what fills the window. Asked only at
-	// the top of the phase, that run was launched and paid for whole past the
-	// ceiling.
-	if refused := toolloop.Refusal(ctx, r.cfg.Budget); refused != nil {
-		r.steerReturn(ctx, Launched{}, fresh)
-		return turn.Work{}, turn.Surface{}, fmt.Errorf("runner: %s: %w", phase.Execute, refused)
-	}
 	// THE PROMPT REACHES THE RECORD, published here because the collection's
 	// record carries no prompt: otherwise an operator sees a finished run and
 	// not what it was asked.
@@ -1122,7 +1120,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// harness ended its own run holds every note it read, and its brief's,
 	// but a read its record marks unanswered or restarted.
 	fresh := r.steerBrief(ctx)
-	system, user := r.executorPrompt(ctx, "", history, built, fresh)
+	system, user := r.executorPrompt("", history, built, fresh)
 	// ITS TOOL SKILLS HANDED AGAIN, as every launch hands them: the box's
 	// copy is the run's artefact, written afresh at every start, and a
 	// session carried on keeps what it loaded, which the rebuilt guard
@@ -1132,9 +1130,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// launch gets (continued.go) where the launcher says it can; a round lost
 	// a second time starts fresh rather than replay the state it was lost in
 	// ([Lost]). ITS BRIEF IS BUILT HERE, all but its lead
-	// ([Runner.keptSession]): telling the calls after the save can call the
-	// auxiliary model, which the budget asked below must count, while the lead
-	// says what the approved call returned, made only after that. So neither
+	// ([Runner.keptSession]): the lead says what the approved call returned,
+	// made only after the budget asked below. So neither
 	// brief lists that call; a later attempt finds it in the round's log
 	// ([carried.tellsHeld]). THE PROBE IS ASKED OF EVERY RELAUNCH: even a
 	// twice-lost round continues nothing, but the session read is the only
@@ -1149,8 +1146,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// EACH PATH'S TELLINGS ITS VERDICT MAY HAND (firstrequest.go): the held one,
 	// and the one told as a session its harness may hand its model as a
 	// summary, each only where the verdict before any brief does not rule it
-	// out, both built here so every rewrite either makes is spent before the
-	// budget's last ask; which one is handed is judged once the lead exists.
+	// out; which one is handed is judged once the lead exists.
 	var kept keptTellings
 	if carry.keeps() {
 		kept = r.keptTellings(ctx, basis, round, state.Round, leadsHeld(carry, state.Round), history, built, fresh,
@@ -1160,7 +1156,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// that carries the round on in the job's box rather than from its kept
 	// capture, built here for the same reason ([Runner.inPlaceAfter]), with
 	// the notes it tells after them ([Runner.inPlaceNotes]).
-	inPlace := r.inPlaceTellings(ctx, carry, basis, round, state.Round, history, built, fresh)
+	inPlace := r.inPlaceTellings(carry, basis, round, state.Round, history, built, fresh)
 	// AND THE TURN'S ANSWERS BEFORE THE ONE CARRYING THE ROUND ON NOW, for a
 	// run that starts a session of its own ([Runner.turnsAnswers]): it holds
 	// none of the briefs before it, so told only the newest carry's lead, an
@@ -1177,13 +1173,11 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// the approved call the reseed's lead tells (made after this), nor one an
 	// earlier answer approved. Closed rounds are not listed again: the brief
 	// already renders each as work done.
-	freshTold, freshOmitted, _ := r.calledAfter(ctx, round, new(0), nil, history, toldAs{fresh: true,
+	freshTold, freshOmitted, _ := r.calledAfter(round, new(0), nil, history, toldAs{fresh: true,
 		leads: slices.Concat(leadsHeld(carry, state.Round), answers.held), rendered: history}, built, fence)
-	// ASKED ONCE EVERY BRIEF'S REWRITES ARE SPENT, as a launch asks it
-	// ([Runner.executeAsAgentRun]): the prior rounds' payloads and the calls
-	// each brief tells, each past its budget, are rewritten by the seat's
-	// auxiliary model, charged to the same counters, and the rewrite can be
-	// what fills the window.
+	// THE SEAT'S BUDGET, ASKED BEFORE THE APPROVED CALL AND THE LAUNCH, as
+	// [Runner.Execute] asks it: the run is post-charged at its collection, so
+	// a refusal already certain launches nothing.
 	if refused := toolloop.Refusal(ctx, r.cfg.Budget); refused != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, fmt.Errorf("runner: %s: %w", phase.Execute, refused)
@@ -1585,7 +1579,6 @@ func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 	return execstate.Frozen{
 		ThreadContext:       blocks.ThreadContext,
 		PersonalMemory:      blocks.PersonalMemory,
-		RelevantKnowledge:   blocks.RelevantKnowledge,
 		EpisodeRecall:       blocks.EpisodeRecall,
 		CounterpartyProfile: blocks.CounterpartyProfile,
 		SynthesizedSkills:   blocks.SynthesizedSkills,
@@ -1603,7 +1596,6 @@ func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 	return prefetch.Blocks{
 		ThreadContext:       f.ThreadContext,
 		PersonalMemory:      f.PersonalMemory,
-		RelevantKnowledge:   f.RelevantKnowledge,
 		EpisodeRecall:       f.EpisodeRecall,
 		CounterpartyProfile: f.CounterpartyProfile,
 		SynthesizedSkills:   f.SynthesizedSkills,

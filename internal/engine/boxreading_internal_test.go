@@ -59,7 +59,7 @@ func TestASeatIsToldItsBoxAsARunLastFoundIt(t *testing.T) {
 	company := boxedCompany(t, "registry.example.com/coding:1")
 	told := func(c *Company) string {
 		t.Helper()
-		return e.capabilityFor(ctx, c, "ceo", "turn-1").access
+		return e.capabilityFor(ctx, c, "ceo", "turn-1", "wk-turn-1", time.Now().UTC()).access
 	}
 	unread := "- Your box: a container on the engine host, held to 4 GB of memory. No run has read yet"
 	if got := told(company); !strings.Contains(got, unread) {

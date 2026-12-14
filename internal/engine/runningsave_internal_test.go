@@ -32,7 +32,7 @@ func TestTheWaiterTheEngineBuildsOffersItsBoxesForASave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(coordmem.NewFleet()), manager)
+	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet), manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
 	}

@@ -330,13 +330,10 @@ nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases, delegated workers, the
-round-cap judge, executor launches, and the **auxiliary** model calls it made
-(turn-start memory filter, knowledge query, episode summary, ledger and tool
-rewrites, card condensing), in input and output with the prompt cache's share
+round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
 beside them. That includes the engine's spend on the executor while no part of
-the turn runs (its tool-bridge calls, and condensing a collected launch's
-report, failure or question, paid by the part of the turn that resumes from
-it). Learning afterwards (reflection, diary, skills) is the seat's, not the
+the turn runs (its tool-bridge calls and delegated workers, paid by the part of
+the turn that resumes from it). Learning afterwards (reflection, diary, skills) is the seat's, not the
 task's, but is on the seat's day in the [spend
 history](budgets-and-spend.md#auxiliary-spend). `spend_workers` (delegated
 tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
@@ -375,10 +372,9 @@ turn none of whose segments on this task counted carries no number.
 reviewer's summary or the executor's artifact), the notes of the newest review
 that sent the work back, and each executor tool call with a count; each account
 at most 600 bytes and at most sixteen tools, bounds the writer refuses to
-exceed. A longer account is **condensed** for the card by the seat's auxiliary
-model and marked `(condensed)`, never cut; where no rewrite can be had the card
-says how long it is and to open the turn, and, for a segment that failed
-because a phase did, which phase. Call arguments and results stay on the turn's
+exceed. A longer account keeps its opening and its end on the card, never cut,
+with a note where its middle was saying how much was left out and to open the
+turn; a segment that failed because a phase did names which phase. Call arguments and results stay on the turn's
 trace, which the card links to.
 
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,
@@ -584,6 +580,8 @@ Every axis draws the absent value as its own labelled column: "nobody is assigne
 **Earlier** exists because "overdue" means open *and* past its date: late-delivered work is not overdue, and filing it under Overdue would claim it is still owed. It is empty on the default open-only list, and appears when finished work is asked for. **This week** ends where the week does, Monday-anchored like `due=range:sow..eow`: on a Sunday it holds nothing, rather than rolling seven days into next week.
 
 The day is cut at **the company's own midnight, on the company's [clock](../getting-started/configuration.md#the-companys-clock)** (the top-level `timezone`, UTC when absent): the instant a row's overdue mark derives from, every `due=` filter resolves against, and a person's own day and the workload's overdue counts are cut on, whether a seat, an operator's assistant or the dashboard asked. That is why the bands are the engine's, not each screen's: cut in a browser they used the *reader's* midnight and week, so a task could sit under Earlier on a row the same answer marked due today and not overdue.
+
+Every read that judges whether a time has passed (the day cut, an item's start, the stuck and quiet windows) asks at the earliest the fleet's time can be, so a node whose clock runs ahead reads no start passed, date overdue or item stuck early by its skew, and an answer's "as of" is at most 20 seconds behind.
 
 "Midnight" means the first moment of the company's date, which in a few zones is not 00:00. Chile, Cuba, Lebanon and Egypt start summer time by moving the clock from 00:00 to 01:00, so that day (and "today", and an all-day due date) begins at 01:00; where a zone sets the clock back from 01:00 to 00:00, as Cuba does, midnight happens twice and the day begins at the first. The week is the ISO week, Monday to Monday.
 
@@ -805,7 +803,7 @@ Seat tools read at the **`linearizable`** level: a seat that files a task and th
 
 ### Watching an outside check
 
-When an item waits on something outside Crewlet (a deploy run, a store review, a DNS record), its seat can have the engine watch it instead of picking a date: `watch_work_item {item, check, every, until, wake_on}`. The check is a [vendor probe or a public URL check](../concepts/checks.md); `wake_on` is `change` (the default: a result that differs from the first), `pass` or `fail`. A run that errored is never the first. A reading of something still in progress (`pending`), an `unknown` one or an error wakes nothing. Registering one sets the item's start to `until` and its wait reason to the watch's words ("Watching github workflow run of acme/web deploy.yml"), so the item reads `waiting`. The engine runs the check at the cadence with no model turn, and when the result wakes it, moves the item's start to now and ends the watch, so the seat is handed the item once with the result as its reason. At `until` with no wake the start passes by itself. A watch also ends when the item leaves `in_progress`, and `{item, stop: <watch id>}` ends it and takes off the wait it set, unless another watch still runs for the item; the assignee, the project's lead and an administrator may stop one, from the item's rail too.
+When an item waits on something outside Crewlet (a deploy run, a store review, a DNS record), its seat can have the engine watch it instead of picking a date: `watch_work_item {item, check, every, until, wake_on}`. The check is a [vendor probe or a public URL check](../concepts/checks.md); `wake_on` is `change` (the default: a result that differs from the first), `pass` or `fail`. A run that errored is never the first. A reading of something still in progress (`pending`), an `unknown` one or an error wakes nothing. Registering one sets the item's start to `until` and its wait reason to the watch's words ("Watching github workflow run of acme/web deploy.yml"), so the item reads `waiting`. The engine runs the check at the cadence with no model turn, and when the result wakes it, moves the item's start to now and ends the watch, so the seat is handed the item once with the result as its reason. At `until` with no wake the start passes by itself. The node that registers a watch fixes its `until` once, in the fleet's time, and the node running the watches fixes each next run the same way, so neither ends early on another node and either is at most 40 seconds late. A watch also ends when the item leaves `in_progress`, and `{item, stop: <watch id>}` ends it and takes off the wait it set, unless another watch still runs for the item; the assignee, the project's lead and an administrator may stop one, from the item's rail too.
 
 Refused with nothing written: an item that is not the seat's or not in progress, work pickup off (nothing would hand the item back), a check that is not the company's, an engine route read, a setup requirement or an agent check, a cadence under five minutes, an `until` more than 14 days ahead, and an eleventh watch for the seat or a 201st for the company. A vendor's rate limit doubles a watch's cadence, up to four times its own. The item's rail lists each watch with its words, cadence, last result and end.
 
@@ -1057,9 +1055,12 @@ Both ends are written, in order: the blocker's row is read first, so a blocker
 that is gone, tombstoned or already at its 64 dependents refuses the edge before
 anything is published. Then the authored edge lands, then the mirror. The mirror
 is **best effort** (the edge is durable without it), so one that lost its race
-leaves a **one-sided** edge and the `tracker` duty writes the missing commit 30
-seconds later. That repair is the only wake the blocker's side gets: the
-authored commit routes to the *dependent's* watchers.
+leaves a **one-sided** edge and the `tracker` duty writes the missing commit
+once 30 seconds have passed on the tracker log's own clock since the log took
+the edge, whatever the writer's or the duty node's clock says. A pass that
+cannot read that clock repairs nothing and fails, logged as
+`maintenance_tick_failed`, until one can. That repair is the only wake the
+blocker's side gets: the authored commit routes to the *dependent's* watchers.
 
 When the mirror can never be written (blocker gone, removed since, or full), the
 edge is stamped **permanently** one-sided and never retried. Both states are in

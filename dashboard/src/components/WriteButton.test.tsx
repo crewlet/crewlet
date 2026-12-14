@@ -103,7 +103,6 @@ test("a refusal the node caused offers to try again, under the same request", ()
       retryable: true,
       grants: [],
       reason: "",
-      remedy: null,
     },
   });
   render(
@@ -128,7 +127,6 @@ test("a refusal the request caused offers no retry: the same request would be re
           retryable: false,
           grants: [],
           reason: "",
-          remedy: null,
         },
       })}
       onPress={() => {}}
@@ -151,7 +149,6 @@ test("an argument the engine names in backticks is drawn as a value, not punctua
           retryable: false,
           grants: [],
           reason: "",
-          remedy: null,
         },
       })}
       onPress={() => {}}
@@ -174,7 +171,6 @@ function refusedFor(reason: string, grants: string[], sentence: string) {
       retryable: false,
       grants,
       reason,
-      remedy: null,
     },
   });
 }
@@ -224,7 +220,6 @@ const REFUSED = {
   retryable: true,
   grants: [],
   reason: "",
-  remedy: null,
 };
 
 // A CONTROL IN A ROW KEEPS THE ROW. The refusal was drawn in the control's own

@@ -268,7 +268,7 @@ func launchRigRestoring(t *testing.T, c *Company, bridge *mcpbridge.Bridge,
 		t.Fatalf("NewManager: %v", err)
 	}
 	q := memory.New()
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	// Mounted, as serveAPI mounts it on a node with a listener: a bridge no
 	// listener took opens no session.
 	_ = bridge.Handler()
@@ -793,7 +793,7 @@ func TestALaunchBelowTheExecutorFloorIsABudgetRefusal(t *testing.T) {
 	e.backends.Fleet = fleet
 	id, _ := c.Org.AgentIDFor(seat)
 	if _, err := fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), 10000,
-		coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+		windowsAt(time.Now(), time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	l := launcherOn(e, c, seat, "t1")
@@ -829,7 +829,7 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 	e.backends.Fleet = fleet
 	id, _ := c.Org.AgentIDFor(seat)
 	if _, err := fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), 10000,
-		coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+		windowsAt(time.Now(), time.UTC)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 	l := launcherOn(e, c, seat, "t1")

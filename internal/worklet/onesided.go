@@ -24,8 +24,11 @@ import (
 // how long a running gesture may take to reach its last step. An age, because
 // a dependency gesture takes no claim (a move or merge waits on [ClaimTTL]).
 // Shorter races live writers into a second mirror record and a second wake;
-// longer leaves a dependency written during a restart unannounced. Measured
-// from the edge's AUTHORED instant, not the task's `updated_at`, which any edit
+// longer leaves a dependency written during a restart unannounced. Elapsed
+// time on the TRACKER LOG'S clock since the log took the edge (`broker_at`,
+// [relationStamps]), never on a writer's or the duty node's (ADR-0210): exact
+// while one leader stamps and judges, early by at most the two leaders'
+// disagreement across a failover. Not the task's `updated_at`, which any edit
 // resets, postponing the busiest tasks' repairs indefinitely.
 const OneSidedRepairAge = 30 * time.Second
 
@@ -103,8 +106,8 @@ const oneSidedStatement = `
 		  -- unrelated edit to the dependent resets that column, and a
 		  -- busy task would postpone its own repair indefinitely --
 		  -- while the busiest tasks are exactly the ones that acquire
-		  -- dependencies.
-		  AND r.created_at <= ?
+		  -- dependencies. STRICT, on the floored stamp: see ScanOneSided.
+		  AND r.broker_at < ?
 		ORDER BY r.task_id, r.other_id
 		LIMIT ?`
 
@@ -118,11 +121,17 @@ func blockerDependentsStatement(n int) string {
 		GROUP BY task_id`
 }
 
-// ScanOneSided reads the edges whose mirror has not been written.
+// ScanOneSided reads the edges whose mirror has not been written and that the
+// tracker log took before cutoff, an instant on that log's clock.
 //
 // Selected on the stored flag the applier derives on both ends: an indexed
 // read of exactly the broken edges, nothing on a healthy fleet.
-func ScanOneSided(ctx context.Context, db store.ReplicatedReader, before time.Time,
+//
+// STRICTLY BEFORE, compared in the store's microseconds: a stamp s is stored
+// floored, and floor(s) < floor(cutoff) holds only when s < cutoff, so no edge
+// is taken early, and one is taken at most a microsecond late. At or before
+// would take an edge the log took within the cutoff's microsecond.
+func ScanOneSided(ctx context.Context, db store.ReplicatedReader, cutoff time.Time,
 	limit int) ([]OneSided, error) {
 
 	if db.IsZero() {
@@ -130,7 +139,7 @@ func ScanOneSided(ctx context.Context, db store.ReplicatedReader, before time.Ti
 	}
 	var out []OneSided
 	err := db.Read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, oneSidedStatement, store.EncodeTime(before), limit)
+		rows, err := tx.QueryContext(ctx, oneSidedStatement, store.EncodeTime(cutoff), limit)
 		if err != nil {
 			return fmt.Errorf("worklet: read the one-sided dependency edges: %w", err)
 		}

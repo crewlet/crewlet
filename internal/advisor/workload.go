@@ -82,8 +82,8 @@ func imbalances(c *config.Company, ev Evidence) []imbalance {
 }
 
 // twinsOf is every set of two agent seats or more doing one job: in one
-// place stating one goal and one set of responsibilities, or in one place
-// named alike but for a number ("Engineer", "Engineer 2").
+// place stating one title, goal and set of responsibilities, or in one place
+// called alike ([jobWord]).
 func twinsOf(c *config.Company) [][]string {
 	var out [][]string
 	seen := map[string]bool{}
@@ -99,7 +99,7 @@ func twinsOf(c *config.Company) [][]string {
 	stems := map[string][]string{}
 	var order []string
 	for _, g := range groupsOf(c) {
-		if r := g.roles[0]; r.Goal != "" || len(r.Responsibilities) > 0 {
+		if r := g.roles[0]; r.Title != "" || r.Goal != "" || len(r.Responsibilities) > 0 {
 			add(g.handles()) // seats that state no job are not one job
 		}
 		unit := ""
@@ -107,7 +107,7 @@ func twinsOf(c *config.Company) [][]string {
 			unit = g.unit.ID
 		}
 		for _, r := range g.roles {
-			k := unit + "\x00" + nameStem(r.Name)
+			k := unit + "\x00" + jobWord(r)
 			if _, ok := stems[k]; !ok {
 				order = append(order, k)
 			}
@@ -118,6 +118,17 @@ func twinsOf(c *config.Company) [][]string {
 		add(stems[k])
 	}
 	return out
+}
+
+// jobWord is what a seat is called for its job: its title ("Software
+// Engineer" for "Ada" and "Linus" alike), or, with none, its name without a
+// trailing number ("Engineer", "Engineer 2"). A titled seat's name is its own
+// and says nothing about the job.
+func jobWord(r *config.Role) string {
+	if title := strings.TrimSpace(r.Title); title != "" {
+		return strings.ToLower(title)
+	}
+	return nameStem(r.Name)
 }
 
 // nameStem is a seat's name without a trailing number, as a person reads it.

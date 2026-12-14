@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -36,7 +37,7 @@ type PersistDecider struct {
 	diary  DiaryStore
 
 	timeout time.Duration
-	now     func() time.Time
+	clock   fleettime.Clock
 	newID   func() string
 }
 
@@ -63,7 +64,7 @@ type Models interface {
 // turn-start digest.
 type DiaryStore interface {
 	Write(ctx context.Context, e DiaryEntry) error
-	Recent(ctx context.Context, agentID string, now time.Time, limit int) ([]DiaryEntry, error)
+	Recent(ctx context.Context, agentID string, fleet fleettime.Clock, limit int) ([]DiaryEntry, error)
 }
 
 // PersistSource is stamped on every row the decider writes, so a row written
@@ -74,18 +75,18 @@ type DiaryStore interface {
 const PersistSource = "persist_decider"
 
 const (
-	// shortTTLDefaultDays is what a SHORT tier gets when the model
+	// ShortTTLDefaultDays is what a SHORT tier gets when its writer
 	// proposes no usable duration. A month outlives the operational
 	// context the tier is for — a sprint, an incident, someone's leave —
 	// without pinning a fact into the prompt for a quarter.
-	shortTTLDefaultDays = 30
+	ShortTTLDefaultDays = 30
 
-	// shortTTLMaxDays caps what the model may propose. Beyond half a year
+	// ShortTTLMaxDays caps what a writer may propose. Beyond half a year
 	// a fact is not "short-lived with a known expiry", it is a LONG the
 	// model mislabelled, and an uncapped proposal turns one
 	// misclassification into a row that sits in the prompt effectively
 	// for ever.
-	shortTTLMaxDays = 180
+	ShortTTLMaxDays = 180
 
 	// dedupPoolLimit bounds the memories rendered into the prompt for
 	// dedup. The signal saturates well before this: what the classifier
@@ -109,15 +110,17 @@ const (
 	DefaultAuxTimeout = 60 * time.Second
 )
 
-// PersistOptions configure a decider. The zero value is the shipped one.
+// PersistOptions configure a decider.
 type PersistOptions struct {
 	// CallTimeout bounds one auxiliary call; zero takes DefaultAuxTimeout.
 	CallTimeout time.Duration
 
-	// Now and NewID are injectable so the suite can pin the clock and the
-	// row id. Nil takes the real ones, so the zero-value path is the one
-	// that ships.
-	Now   func() time.Time
+	// Clock is the fleet's time, required: a note's start and a short
+	// note's lapse are judged on other nodes (ADR-0203).
+	Clock fleettime.Clock
+
+	// NewID is injectable so the suite can pin the row id; nil takes the
+	// real one.
 	NewID func() string
 }
 
@@ -132,15 +135,15 @@ func NewPersistDecider(models Models, d DiaryStore, opts PersistOptions) (*Persi
 		// completed turn to produce a tier it cannot act on.
 		return nil, fmt.Errorf("learning: the persist decider needs a diary to write to")
 	}
+	if opts.Clock.IsZero() {
+		return nil, fmt.Errorf("learning: the persist decider needs the fleet's clock (PersistOptions.Clock)")
+	}
 	p := &PersistDecider{
 		models: models, diary: d,
-		timeout: opts.CallTimeout, now: opts.Now, newID: opts.NewID,
+		timeout: opts.CallTimeout, clock: opts.Clock, newID: opts.NewID,
 	}
 	if p.timeout <= 0 {
 		p.timeout = DefaultAuxTimeout
-	}
-	if p.now == nil {
-		p.now = func() time.Time { return time.Now().UTC() }
 	}
 	if p.newID == nil {
 		p.newID = uuid.NewString
@@ -223,7 +226,7 @@ func (d *PersistDecider) Reflect(ctx context.Context, t Turn) ([]events.Payload,
 		// holding nothing.
 		ev.Scope = types.MemoryScopeAgent
 		if !dec.Entry.TTLUntil.IsZero() {
-			ev.TTLUntil = dec.Entry.TTLUntil.UTC().Format(time.RFC3339)
+			ev.TTLUntil = dec.Entry.TTLUntil.Shown().Format(time.RFC3339)
 		}
 	}
 	return []events.Payload{ev}, err
@@ -242,13 +245,12 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		return Decision{Tier: types.PersistNOOP}, fmt.Errorf("learning: no auxiliary model: %w", err)
 	}
 
-	now := d.now()
 	// Failure here degrades to a prompt with no dedup block rather than
 	// skipping the turn: running without the block is the behaviour that
 	// shipped before dedup existed, and it writes a possible duplicate
 	// where the alternative silently drops every fact for as long as the
 	// store is unhappy.
-	existing, err := d.diary.Recent(ctx, t.Event.Agent, now, dedupPoolLimit)
+	existing, err := d.diary.Recent(ctx, t.Event.Agent, d.clock, dedupPoolLimit)
 	if err != nil {
 		log.WarnContext(ctx, "persist_decider_dedup_unavailable",
 			"turn_id", t.Event.TurnID, "agent_id", t.Event.Agent, "error", err)
@@ -324,6 +326,20 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		log.WarnContext(ctx, "persist_decider_unknown_about", "turn_id", t.Event.TurnID, "about", string(about))
 		return Decision{Tier: types.PersistNOOP}, nil
 	}
+	// A PREFERENCE NAMES ITS PERSON, one of the turn's senders, or is not
+	// kept: no read shows a preference naming nobody ([DiaryEntry.ShownTo]).
+	var person Subject
+	if about == AboutPreference && tier != types.PersistDoc {
+		named := stringField(parsed, "person")
+		found, ok := PersonAmong(named, turnSenders(t))
+		if !ok {
+			log.WarnContext(ctx, "persist_decider_preference_unattributed", "turn_id", t.Event.TurnID,
+				"person_bytes", len(named),
+				"detail", "a preference naming none of the turn's senders was not kept")
+			return Decision{Tier: types.PersistNOOP}, nil
+		}
+		person = found
+	}
 
 	switch tier {
 	case types.PersistDoc:
@@ -338,7 +354,7 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		return Decision{Tier: types.PersistDoc, Directive: dir}, nil
 
 	case types.PersistLong:
-		entry, err := d.write(ctx, t, content, about, DiaryLong, time.Time{}, now)
+		entry, err := d.write(ctx, t, content, about, person, DiaryLong, fleettime.Lapse{})
 		return Decision{Tier: types.PersistLong, Entry: entry}, err
 
 	case types.PersistShort:
@@ -349,8 +365,8 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		// "Sarah is OOO until Friday" — into a fact the seat repeats for
 		// ever, and the diary refuses a short row with no deadline
 		// precisely so that mistake cannot be made quietly.
-		ttl := now.Add(time.Duration(coerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
-		entry, err := d.write(ctx, t, content, about, DiaryShort, ttl, now)
+		ttl := d.clock.LapseIn(time.Duration(CoerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
+		entry, err := d.write(ctx, t, content, about, person, DiaryShort, ttl)
 		return Decision{Tier: types.PersistShort, Entry: entry}, err
 	}
 
@@ -364,7 +380,8 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 
 // write records one row and returns what landed, zero on failure.
 func (d *PersistDecider) write(
-	ctx context.Context, t Turn, content string, about About, kind DiaryKind, ttl, now time.Time,
+	ctx context.Context, t Turn, content string, about About, person Subject, kind DiaryKind,
+	ttl fleettime.Lapse,
 ) (DiaryEntry, error) {
 	entry := DiaryEntry{
 		ID:       d.newID(),
@@ -372,6 +389,7 @@ func (d *PersistDecider) write(
 		Kind:     kind,
 		Content:  content,
 		About:    about,
+		Person:   person,
 		TTLUntil: ttl,
 		Source:   PersistSource,
 		TurnID:   t.Event.TurnID,
@@ -383,7 +401,10 @@ func (d *PersistDecider) write(
 			"review_outcome": t.Event.ReviewOutcome,
 			"agent_handle":   t.Event.AgentHandle,
 		},
-		CreatedAt: now,
+		CreatedAt: d.clock.Started(),
+		// Where the turn was told through, off its completion: what orders
+		// a capability note against the seat's access changes.
+		ToldThrough: toldThrough(t.Event.ToldThrough),
 	}
 	if len(content) > MaxContentChars {
 		// SKIPPED, and said out loud. The tool path refuses an over-long
@@ -406,7 +427,7 @@ func (d *PersistDecider) write(
 	// an absent field wearing a value.
 	deadline := ""
 	if !ttl.IsZero() {
-		deadline = ttl.UTC().Format(time.RFC3339)
+		deadline = ttl.Shown().Format(time.RFC3339)
 	}
 	log.InfoContext(ctx, "persist_decider_stored", "turn_id", t.Event.TurnID, "doc_id", entry.ID,
 		"kind", string(kind), "agent_handle", t.Event.AgentHandle, "ttl_until", deadline)
@@ -417,7 +438,7 @@ func (d *PersistDecider) write(
 //
 // A const, so it is byte-stable: prompt caching keys on the prefix. It states
 // only what the code does not do: the SHORT tier's default and cap are
-// [coerceTTLDays]'s. One example per tier, since the DOC/LONG boundary is what
+// [CoerceTTLDays]'s. One example per tier, since the DOC/LONG boundary is what
 // an example settles; the attribution example is written as [Subject.Label]
 // renders a person, the form a stored fact is later matched against.
 //
@@ -458,13 +479,16 @@ Rules for LONG and SHORT:
 5. Say what the fact is about in "about": "company" (how the company works),
    "preference" (how a person likes to work), "capability" (what the agent
    can reach or run) or "platform" (how the engine itself works).
+6. A preference names in "person" whose it is: the id in parentheses on that
+   person's Requester line ("slack:U0TESTUSER1" above). A preference of
+   anyone the turn lists no Requester line for is not kept.
 
 Answer with one JSON object and nothing else:
 
   {"kind": "NOOP"}
   {"kind": "DOC", "content": "<the rule itself>", "target_hint": "<where it belongs, or empty>"}
-  {"kind": "LONG", "content": "<declarative fact>", "about": "<company|preference|capability|platform>"}
-  {"kind": "SHORT", "content": "<declarative fact>", "ttl_days": <int>, "about": "<company|preference|capability|platform>"}
+  {"kind": "LONG", "content": "<declarative fact>", "about": "<company|preference|capability|platform>", "person": "<for a preference>"}
+  {"kind": "SHORT", "content": "<declarative fact>", "ttl_days": <int>, "about": "<company|preference|capability|platform>", "person": "<for a preference>"}
 ` + "\n" + provenance.StandingInstruction
 
 // buildPersistPrompt renders the turn and the seat's existing memory, every
@@ -510,6 +534,18 @@ func buildPersistPrompt(b provenance.Boundary, t Turn, existing []DiaryEntry) st
 	return out.String()
 }
 
+// turnSenders is every identifiable sender of t's interactions, as the
+// Requester lines name them.
+func turnSenders(t Turn) []Subject {
+	out := make([]Subject, 0, len(t.Event.Interactions))
+	for _, in := range t.Event.Interactions {
+		if s := SubjectOf(in.Sender); s.Valid() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // renderExistingMemories renders the dedup block, "" when there is nothing to
 // render — a fresh seat and a seat whose diary could not be read produce the
 // same compact prompt rather than a header over an empty list.
@@ -537,7 +573,7 @@ func renderExistingMemories(b provenance.Boundary, memories []DiaryEntry) string
 		// restating.
 		if !m.TTLUntil.IsZero() {
 			out.WriteString(" (until ")
-			out.WriteString(m.TTLUntil.UTC().Format(time.RFC3339))
+			out.WriteString(m.TTLUntil.Shown().Format(time.RFC3339))
 			out.WriteString(")")
 		}
 		n++
@@ -549,14 +585,16 @@ func renderExistingMemories(b provenance.Boundary, memories []DiaryEntry) string
 	return out.String()
 }
 
-// coerceTTLDays clamps the model's proposed duration into the supported band.
+// CoerceTTLDays clamps a proposed duration into the supported band: the one
+// band of a SHORT note, whichever writer keeps it (this decider, or a seat's
+// own reflect_and_persist).
 //
 // A JSON number arrives as a float64 and a model that answers "45" arrives as
 // a string; both are honoured, because rejecting the string form would demote
 // a correctly-classified SHORT to the default month for a formatting choice.
 // Anything else — null, a word, a negative — takes the default: the tier was
 // chosen, only its duration was not.
-func coerceTTLDays(v any) int {
+func CoerceTTLDays(v any) int {
 	var days int
 	switch n := v.(type) {
 	case float64:
@@ -566,22 +604,22 @@ func coerceTTLDays(v any) int {
 	case json.Number:
 		parsed, err := n.Int64()
 		if err != nil {
-			return shortTTLDefaultDays
+			return ShortTTLDefaultDays
 		}
 		days = int(parsed)
 	case string:
 		parsed, err := strconv.Atoi(strings.TrimSpace(n))
 		if err != nil {
-			return shortTTLDefaultDays
+			return ShortTTLDefaultDays
 		}
 		days = parsed
 	default:
-		return shortTTLDefaultDays
+		return ShortTTLDefaultDays
 	}
 	if days < 1 {
-		return shortTTLDefaultDays
+		return ShortTTLDefaultDays
 	}
-	return min(days, shortTTLMaxDays)
+	return min(days, ShortTTLMaxDays)
 }
 
 // extractJSONObject reads a model's object out of a response.
@@ -638,4 +676,12 @@ func orElse(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// toldThrough is a completion's told position, zero where it states none.
+func toldThrough(p *types.ToldPosition) types.ToldPosition {
+	if p == nil {
+		return types.ToldPosition{}
+	}
+	return *p
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -56,6 +57,7 @@ func flushFixed(t *testing.T, d store.UsageDay) *store.DB {
 	t.Helper()
 	into := openStore(t)
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }, nil),
 		Store: fixedDay{day: d}, Log: &loopback{t: t, into: into, node: "node-a"}, Estate: into.Replicated(),
 		NodeID: "node-a", Caught: caught, Generations: unseen,
 		Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
@@ -107,7 +109,7 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 					Busy: 999 * time.Millisecond, Working: 5 * time.Second}},
 		},
 		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
-			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
+			{Phase: "auxiliary", Worker: "assistant_title", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
 	})
 	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: agentOne}); len(seat.Tools) !=
 		usage.ToolsPerSeatDay || seat.ToolsElided != 89 {
@@ -122,7 +124,7 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	}
 
 	none := flushFixed(t, store.UsageDay{Schedules: []store.UsageSchedule{{ScopeType: "role", ScopeID: "Dev",
-		Name: "standup", Fires: []store.UsageFire{{At: time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)}}}}})
+		Name: "standup", Fires: []store.UsageFire{{At: fleettime.StoredStarted(time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC))}}}}})
 	if m, held := applied(t, none, usage.Subject{Kind: usage.KindMeters}); held {
 		t.Errorf("a day that counted nothing holds meters %+v", m.Meters)
 	}

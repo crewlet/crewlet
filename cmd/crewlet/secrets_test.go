@@ -512,7 +512,7 @@ func TestALockedStoreIsRoutedThroughTheRunningNode(t *testing.T) {
 	locked := fmt.Errorf("open store: %w: /var/lib/crewlet/index.db is held by "+
 		"pid 41 on host-a since 2026-01-01T00:00:00Z", store.ErrLocked)
 
-	target, err := throughTheRunningNode(operator, boot, "crewlet.yaml",
+	target, err := secretsThroughTheRunningNode(operator, boot, "crewlet.yaml",
 		storeRun{command: "crewlet secrets set", offline: true}, locked)
 	if err != nil {
 		t.Fatalf("a locked store was refused instead of routed: %v", err)
@@ -562,7 +562,7 @@ func TestARoutedStoreThatCannotReachTheNodeSaysBothWhy(t *testing.T) {
 	} {
 		t.Run(tc.run.command, func(t *testing.T) {
 			t.Parallel()
-			_, err := throughTheRunningNode(noEnviron, boot, "crewlet.yaml", tc.run, locked)
+			_, err := secretsThroughTheRunningNode(noEnviron, boot, "crewlet.yaml", tc.run, locked)
 			if err == nil {
 				t.Fatal("a node with no HTTP surface was accepted as a write target")
 			}
@@ -608,7 +608,7 @@ func TestARunThatRevealsAsksForATierAToken(t *testing.T) {
 	boot := bootWithAPI(t, "127.0.0.1", 8000, "ops-token")
 	locked := fmt.Errorf("%w: held by pid 41", store.ErrLocked)
 
-	_, err := throughTheRunningNode(noEnviron, boot, "crewlet.yaml",
+	_, err := secretsThroughTheRunningNode(noEnviron, boot, "crewlet.yaml",
 		storeRun{command: "crewlet gitlab provision", reveals: true}, locked)
 	if err == nil {
 		t.Fatal("a run with no bearer was routed through the node")
@@ -622,7 +622,7 @@ func TestARunThatRevealsAsksForATierAToken(t *testing.T) {
 		t.Errorf("a run that reveals was offered an access token: %v", err)
 	}
 
-	_, err = throughTheRunningNode(noEnviron, boot, "crewlet.yaml",
+	_, err = secretsThroughTheRunningNode(noEnviron, boot, "crewlet.yaml",
 		storeRun{command: "crewlet secrets set", offline: true}, locked)
 	if err == nil || !strings.Contains(err.Error(), "access token") {
 		t.Errorf("a write was not offered the machine token it may use: %v", err)
@@ -640,7 +640,7 @@ func TestOnlyALockedStoreIsRoutedThroughTheAPI(t *testing.T) {
 	boot := bootWithAPI(t, "127.0.0.1", 8000, "ops-token")
 	other := errors.New("the keyring cannot open this store")
 
-	target, err := throughTheRunningNode(noEnviron, boot, "crewlet.yaml",
+	target, err := secretsThroughTheRunningNode(noEnviron, boot, "crewlet.yaml",
 		storeRun{command: "crewlet secrets list"}, other)
 	if target != nil {
 		t.Fatal("an unrelated failure was answered with an API client, so a " +
@@ -680,9 +680,9 @@ func TestRoutingTheSecretStoreAlwaysRoutesALockedOne(t *testing.T) {
 			continue
 		}
 		checked = true
-		if !calls(fn, "throughTheRunningNode") {
+		if !calls(fn, "secretsThroughTheRunningNode") {
 			t.Errorf("routeSecretStore returns the store's error without "+
-				"throughTheRunningNode at %s — a locked store would be "+
+				"secretsThroughTheRunningNode at %s — a locked store would be "+
 				"reported with no route to the fleet", fset.Position(fn.Pos()))
 		}
 	}
@@ -755,9 +755,13 @@ func TestEveryStoreOpenerAnswersALockedStore(t *testing.T) {
 	answeredBy := map[string][]string{
 		// The fleet's store, reached with the engine stopped, asks the node
 		// database's lock first and hands a held one back as it came: the
-		// one route every secret-store run takes ROUTES it through the node.
-		"openFleetStore":  {"routeSecretStore"},
+		// one route every secret-store run takes ROUTES it through the node
+		// (TestRoutingTheSecretStoreAlwaysRoutesALockedOne).
+		"openFleetStore":  {"secretsThroughTheRunningNode"},
 		"openConfigStore": {"openConfigStore"},
+		// A login's stamp asks the lock to learn whether the engine runs,
+		// and stamps a held one through that node.
+		"probeNodeStore": {"loginStamp"},
 		// The boot's claim ([store.Hold]) is taken while the handle
 		// openConfigStore opened still holds the file, so the lock it could
 		// meet is the one that open already answered.

@@ -78,19 +78,22 @@ type Routed struct {
 	// a shared id would deduplicate all but the first. See [changefeed.WakeID].
 	WakeID uuid.UUID
 
-	// WakeAt is when the change a DERIVED wake announces was made — the
-	// record's own instant — and it becomes the wake's timestamp.
+	// WakeAt is the instant a DERIVED wake is stamped with: an engine
+	// producer's own (an alarm's transition, a review's baseline). Zero takes
+	// the delivery's ([Service.deliver]): the app's own held to the receipt
+	// ([Sequenced]), else the delivery's, a changefeed's log's broker instant,
+	// so a wake orders as its log or app did (ADR-0203, "An event's instant").
 	//
-	// WITH THE ID: the timestamp is half of the identity a turn derives
-	// ([inbox.WorkSinceFor] takes the earliest trigger's, and every operation
-	// id carries it). A fresh clock on each producer retry gave a re-run turn
-	// different operation ids, so its writes were not collapsed. The record's
-	// instant is the same on every copy and earlier than the wake, the safe
-	// side for a lower bound.
-	//
-	// Zero keeps the wake's own instant, right only for a record that
-	// carries none; a delivery-derived id takes the delivery's instant.
+	// THE SAME ON EVERY COPY: the timestamp is half of the identity a turn
+	// derives ([inbox.WorkSinceFor] takes the earliest trigger's, and every
+	// operation id carries it), so a producer retry must reproduce it. Each
+	// source above does, and is no later than the wake, the safe side for
+	// that lower bound.
 	WakeAt time.Time
+
+	// Sequenced is the app's own instant for what a vendor's delivery
+	// announces, held to its receipt where WakeAt is zero ([Sequenced]).
+	Sequenced Sequenced
 
 	// Held is a recipient the change told and does not wake: nothing is
 	// delivered, and an agent seat's held wake is recorded ([types.WakeHeld]).
@@ -648,9 +651,13 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	}
 	// EVERY WAKE CARRIES A DERIVED ID — see [Routed.WakeID]: one its parser
 	// derived, or else one derived here from the delivery's own and the
-	// recipient's, under the delivery's own instant.
+	// recipient's. And an instant read off the delivery where its parser named
+	// none ([Routed.WakeAt]): the app's, held to the receipt, else the receipt.
 	if r.WakeID == uuid.Nil {
-		r.WakeID, r.WakeAt = DeliveryWakeID(ev.ID, party.Handle), ev.Timestamp
+		r.WakeID = DeliveryWakeID(ev.ID, party.Handle)
+	}
+	if r.WakeAt.IsZero() {
+		r.WakeAt = r.Sequenced.Received(ev.Timestamp)
 	}
 	if r.Held {
 		return s.held(ctx, ev, r, party)

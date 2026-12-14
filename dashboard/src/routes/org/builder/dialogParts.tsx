@@ -224,6 +224,10 @@ export const NAME_HELP = {
   unit: "Shown to people, and may repeat: everything that names this unit uses its key.",
 } as const;
 
+/** What a seat's title is for, so its name can be anything. */
+export const TITLE_HELP =
+  "What this seat does, shown beside its name. Colleagues find the seat by it too.";
+
 /**
  * What a handle or a key is, said where one is chosen and where one is shown.
  *

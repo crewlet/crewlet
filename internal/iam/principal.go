@@ -188,7 +188,7 @@ func (p Principal) Can(g Grant) bool {
 }
 
 // Fresh reports whether this principal's proof of identity still holds on c,
-// held to [WindowClockErr] as every identity window's clock is: a wider
+// held to [fleettime.WindowClockErr] as every identity window's clock is: a wider
 // measure counts as none, so it never ends a step-up window early by more
 // than four caps, where the default cap could end a short one at once.
 //
@@ -197,7 +197,7 @@ func (p Principal) Can(g Grant) bool {
 // nobody bounded, and reading that as "never expires" turns a field somebody
 // forgot to fill in into a session that outlives the company.
 func (p Principal) Fresh(c fleettime.Clock) bool {
-	return !p.ReauthAt.IsZero() && !p.ReauthAt.Passed(c.WithinAtMost(WindowClockErr))
+	return !p.ReauthAt.IsZero() && !p.ReauthAt.Passed(c.WithinAtMost(fleettime.WindowClockErr))
 }
 
 // Proved reports whether this principal's proof of identity is recent enough

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
@@ -16,7 +16,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/knowledge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -27,15 +27,16 @@ import (
 // model the ordinary way is charged against `token_budget` AND recorded as an
 // event without knowing either is happening, so a caller added later does both.
 
-// countingMeter records what it was asked to record, and when.
+// countingMeter records what it was asked to record, and the fleet's time it
+// was handed to cut its windows on.
 type countingMeter struct {
 	spent int
 	calls int
-	at    []time.Time
+	at    []fleettime.Clock
 	err   error
 }
 
-func (m *countingMeter) Record(_ context.Context, tokens int, at time.Time) error {
+func (m *countingMeter) Record(_ context.Context, tokens int, at fleettime.Clock) error {
 	m.calls++
 	m.at = append(m.at, at)
 	if m.err != nil {
@@ -125,11 +126,12 @@ type seamRig struct {
 func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{dev}}
 	pub := &capturedEvents{}
-	ledger := auxspend.NewLedger(pub)
+	ledger := auxspend.NewLedger(pub, nil)
 	r := &seamRig{pub: pub, ledger: ledger, org: o}
 	r.seam = auxiliarySeam{
 		heads: staticHeads{provider: provider}, org: o, zone: time.UTC, ledger: ledger,
-		now: func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
+		now:   func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
+		clock: fleetOn(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }),
 	}
 	if meter != nil {
 		r.seam.charge = func(*org.Role, types.AuxStage) spendRecorder { return meter }
@@ -137,7 +139,7 @@ func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	return r
 }
 
-var turnUse = auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxMemoryFilter,
+var turnUse = auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage,
 	TurnID: "run-1", WorkKey: "wk-1"}
 
 func (r *seamRig) complete(t *testing.T, role *org.Role, use auxspend.Use) (*llm.Completion, error) {
@@ -177,9 +179,10 @@ func TestAnAuxiliaryCompletionIsChargedAndRecorded(t *testing.T) {
 	id, _ := r.org.AgentIDFor(dev)
 	got := recs[0]
 	if got.Agent != id.String() || got.AgentHandle != dev.Handle() || got.RoleName != "Dev" ||
-		got.Stage != types.AuxStageTurn || got.Purpose != types.AuxMemoryFilter ||
+		got.Stage != types.AuxStageTurn || got.Purpose != types.AuxWakeTriage ||
 		got.TurnID != "run-1" || got.WorkKey != "wk-1" || got.Model != "test-model" ||
-		got.ProviderKey != "cheap" || got.Day != "2026-09-23" || got.Calls != 1 ||
+		got.ProviderKey != "cheap" || len(got.SpendDays) != 1 || got.SpendDays[0].Day != "2026-09-23" ||
+		got.SpendDays[0].TotalTokens != 1000 || got.Calls != 1 ||
 		got.FailedCalls != 0 || got.InputTokens != 700 || got.OutputTokens != 300 ||
 		got.TotalTokens != 1000 || got.CacheReadTokens != 200 || got.ActorSeat != "" {
 		t.Errorf("recorded %+v", got)
@@ -198,7 +201,7 @@ func TestAnUnattributedCallIsRefusedBeforeAModelIsResolved(t *testing.T) {
 	for _, use := range []auxspend.Use{
 		{},
 		{Stage: types.AuxStageTurn},
-		{Purpose: types.AuxMemoryFilter},
+		{Purpose: types.AuxWakeTriage},
 		{Stage: types.AuxStageReflection, Purpose: types.AuxPersistDecider, Tally: auxspend.NewTally()},
 	} {
 		if _, err := r.seam.Auxiliary(dev, use); !errors.Is(err, auxspend.ErrUnattributed) {
@@ -380,10 +383,10 @@ func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 	}
 }
 
-// THE DAY IS THE CHARGE'S: the instant a call returned is read once, and both
-// the counter's windows and the record's company day are cut from it, so a call
-// just before the company's midnight is never charged to one day and recorded
-// on the next.
+// THE DAY IS THE CHARGE'S: the fleet's time a call returned at is pinned once,
+// and both the counter's windows and the record's company day are cut from it,
+// so a call just before the company's midnight is never charged to one day and
+// recorded on the next, however late the second cut reads the clock.
 func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 	t.Parallel()
 	santiago, err := time.LoadLocation("America/Santiago")
@@ -393,26 +396,28 @@ func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 	meter := &countingMeter{}
 	r := newSeamRig(&answeringProvider{in: 1, out: 1}, meter)
 	r.seam.zone = santiago
-	// 23:59:59.9 in Santiago on 22 September, which is 02:59 UTC on the 23rd.
+	// 23:59:59.9 in Santiago on 22 September, which is 02:59 UTC on the 23rd;
+	// every read of the clock after the first is past midnight.
 	ended := time.Date(2026, 9, 22, 23, 59, 59, 900_000_000, santiago)
-	ticks := []time.Time{ended.Add(-time.Second), ended}
-	r.seam.now = func() time.Time {
-		next := ticks[0]
-		ticks = ticks[1:]
-		return next
-	}
+	var reads atomic.Int32
+	r.seam.clock = fleetOn(func() time.Time {
+		if reads.Add(1) == 1 {
+			return ended
+		}
+		return ended.Add(time.Second)
+	})
 	if _, err := r.complete(t, dev, turnUse); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	if len(meter.at) != 1 || !meter.at[0].Equal(ended) {
-		t.Fatalf("the counter was charged at %v, want the instant the call returned, %v", meter.at, ended)
+	if len(meter.at) != 1 {
+		t.Fatalf("the counter was charged %d times, want once", len(meter.at))
 	}
 	recs := r.flushed(t)
-	if len(recs) != 1 || recs[0].Day != "2026-09-22" {
+	if len(recs) != 1 || len(recs[0].SpendDays) != 1 || recs[0].SpendDays[0].Day != "2026-09-22" {
 		t.Fatalf("recorded on %+v, want the company day the charge fell in, 2026-09-22", recs)
 	}
-	if day := coord.WindowsAt(meter.at[0], santiago)[0].Label; day != recs[0].Day {
-		t.Fatalf("the counter's day %s and the record's %s disagree", day, recs[0].Day)
+	if day := coord.WindowsAt(meter.at[0], santiago)[0].Label; day != recs[0].SpendDays[0].Day {
+		t.Fatalf("the counter's day %s and the record's %s disagree", day, recs[0].SpendDays[0].Day)
 	}
 }
 
@@ -435,7 +440,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	}
 	c.Models = registry
 	pub := &capturedEvents{}
-	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub),
+	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub, nil),
 		clock: fixedClock(budgetNow)}
 	seam := e.auxiliaryFor(c)
 
@@ -449,7 +454,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 			t.Fatalf("Complete: %v", err)
 		}
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	day := func(scope string) int {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil {
@@ -463,7 +468,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 		t.Fatalf("a seat's call: company %d, seat %d — want 42 on both",
 			day(coord.OrgScope), day(scopeOf(t, c, dev)))
 	}
-	call(dev, auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge})
+	call(dev, auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle})
 	if day(coord.OrgScope) != 84 || day(scopeOf(t, c, dev)) != 42 {
 		t.Fatalf("a person's question: company %d, seat %d — want it on the company alone",
 			day(coord.OrgScope), day(scopeOf(t, c, dev)))
@@ -479,10 +484,10 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	for _, rec := range pub.records(t) {
 		byPurpose[rec.Purpose] = rec
 	}
-	if seat := byPurpose[types.AuxMemoryFilter]; seat.Agent == "" || seat.ActorSeat != "" {
+	if seat := byPurpose[types.AuxWakeTriage]; seat.Agent == "" || seat.ActorSeat != "" {
 		t.Errorf("a seat's call was recorded as %+v, want the seat by its agent id", seat)
 	}
-	for _, purpose := range []types.AuxPurpose{types.AuxAnswerKnowledge, types.AuxSkillPromotion} {
+	for _, purpose := range []types.AuxPurpose{types.AuxAssistantTitle, types.AuxSkillPromotion} {
 		rec := byPurpose[purpose]
 		if rec.Agent != "" || rec.RoleName != "" || rec.ActorSeat == "" {
 			t.Errorf("%s was recorded as %+v, want a person's: actor_seat, no agent, no role", purpose, rec)
@@ -501,7 +506,7 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	c := meteredCompany(config.TokenBudget{}, free)
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow)}
 	seam := auxiliarySeam{heads: staticHeads{provider: &answeringProvider{in: 30, out: 12}},
-		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now}
+		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now, clock: e.budgetClock}
 	member, err := seam.Auxiliary(free, turnUse)
 	if err != nil {
 		t.Fatalf("Auxiliary: %v", err)
@@ -509,7 +514,7 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	if _, err := member.Provider.Complete(ctx, llm.Request{}); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
+	windows := windowsAt(budgetNow, time.UTC)
 	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, free)} {
 		u, err := fleet.Used(ctx, scope, windows)
 		if err != nil || u.In(period.Day).Used != 42 {
@@ -519,74 +524,66 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	}
 }
 
-// searchableKnowledge is a knowledge backend that will always search, so the
-// prefetch's knowledge block reaches its auxiliary query call.
-type searchableKnowledge struct{}
-
-func (searchableKnowledge) Backend() string                             { return "test" }
-func (searchableKnowledge) CanSearch(*org.Role, *org.Organization) bool { return true }
-func (searchableKnowledge) Search(context.Context, knowledge.Query) knowledge.Result {
-	return knowledge.Result{}
+// dayHost is a tool host whose charges count in days, one after another, the
+// last standing once they run out: a turn meter's day turning over mid-run. It
+// keeps every charge it was told.
+type dayHost struct {
+	llm.ToolHost
+	days    []string
+	charged []llm.Usage
 }
 
-// queryingProvider answers a usable search query at a known token cost.
-type queryingProvider struct{ in, out, calls int }
-
-func (p *queryingProvider) Model() string { return "test-model" }
-
-func (p *queryingProvider) Complete(context.Context, llm.Request) (*llm.Completion, error) {
-	p.calls++
-	return &llm.Completion{Model: "test-model", Content: "deploy runbook",
-		InputTokens: p.in, OutputTokens: p.out}, nil
+func (h *dayHost) Spent(u llm.Usage) string {
+	h.charged = append(h.charged, u)
+	day := h.days[0]
+	if len(h.days) > 1 {
+		h.days = h.days[1:]
+	}
+	return day
 }
 
-// THE TURN-START PREFETCH'S AUXILIARY CALLS ARE CHARGED, RECORDED AND TALLIED:
-// the memory filter, knowledge query and episode summary each send a full
-// prompt on EVERY turn, so they resolve through the seam, never the bare
-// registry. This drives a real Fetch through the engine's own sources and
-// reads the counters, the record and the turn's tally back.
-func TestThePrefetchsAuxiliaryCompletionsAreChargedAndRecorded(t *testing.T) {
+// chargedRun is a harness run whose requests its host charges one by one, as
+// the assistant's turn meter charges each round.
+type chargedRun struct{ requests []llm.Usage }
+
+func (chargedRun) Model() string { return "test-model" }
+
+func (p chargedRun) Complete(_ context.Context, req llm.Request) (*llm.Completion, error) {
+	var in, out int
+	for _, u := range p.requests {
+		req.Tools.Spent(u)
+		in, out = in+u.Input, out+u.Output
+	}
+	return &llm.Completion{Model: "test-model", InputTokens: in, OutputTokens: out}, nil
+}
+
+// AN ASSISTANT TURN IS COUNTED IN EACH DAY IT WAS CHARGED: a run this seam does
+// not charge, whose rounds the turn's own meter charges one by one, is
+// recorded in the days those charges counted in, never wholly in the day it
+// returned on, so the spend history and the counter agree across midnight.
+//
+// Mutation: record the run on the day it returned, as a call the seam charges
+// itself is, and yesterday's round is counted today.
+func TestAnAssistantTurnIsCountedInEachDayItWasCharged(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	fleet := coordmem.NewFleet()
-	seat := &org.Role{Name: "Dev"}
-	c := meteredCompany(config.TokenBudget{}, seat)
-	provider := &queryingProvider{in: 300, out: 25}
-	models, err := phase.NewRegistry([]phase.Entry{{Key: "aux", Provider: provider}})
+	r := newSeamRig(chargedRun{requests: []llm.Usage{{Input: 100, Output: 10}, {Input: 200, Output: 20}}}, nil)
+	member, err := r.seam.Auxiliary(dev, turnUse)
 	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
+		t.Fatalf("Auxiliary: %v", err)
 	}
-	c.Models = models
-	pub := &capturedEvents{}
-	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub),
-		clock: fixedClock(budgetNow)}
-
-	src := e.prefetchSources(c)
-	src.Knowledge = searchableKnowledge{}
-	tally := auxspend.NewTally()
-	prefetch.New(src).Fetch(ctx, prefetch.Request{
-		Seat: seat, Org: c.Org, Task: "ship the release", Ask: prefetch.PlainAsk("ship the release"),
-		Aux: auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1", Tally: tally},
-	})
-	if provider.calls != 1 {
-		t.Fatalf("the auxiliary model was called %d times, want the one knowledge "+
-			"query — the case exercises nothing otherwise", provider.calls)
+	host := &dayHost{days: []string{"2026-09-22", "2026-09-23"}}
+	if _, err := member.Provider.Complete(t.Context(), llm.Request{Tools: host}); err != nil {
+		t.Fatalf("Complete: %v", err)
 	}
-	windows := coord.WindowsAt(budgetNow, time.UTC)
-	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, seat)} {
-		u, err := fleet.Used(ctx, scope, windows)
-		if err != nil || u.In(period.Day).Used != 325 {
-			t.Errorf("%s's day = (%+v, %v), want the 325 tokens the prefetch's "+
-				"knowledge query spent", scope, u.In(period.Day), err)
+	byDay := map[string]types.AuxiliarySpend{}
+	for _, rec := range r.flushed(t) {
+		if len(rec.SpendDays) != 1 {
+			t.Fatalf("a record carries days %+v, want its one", rec.SpendDays)
 		}
+		byDay[rec.SpendDays[0].Day] = rec
 	}
-	e.auxSpend.FlushTurn(ctx, "run-1")
-	recs := pub.records(t)
-	if len(recs) != 1 || recs[0].Purpose != types.AuxKnowledgeQuery || recs[0].TurnID != "run-1" ||
-		recs[0].TotalTokens != 325 {
-		t.Fatalf("recorded %+v, want the knowledge query's 325 tokens under the turn", recs)
-	}
-	if got := tally.Total().Tokens(); got != 325 {
-		t.Fatalf("the turn's tally holds %d, want the 325 its context cost", got)
+	if before, after := byDay["2026-09-22"], byDay["2026-09-23"]; len(byDay) != 2 ||
+		before.TotalTokens != 110 || before.Calls != 0 || after.TotalTokens != 220 || after.Calls != 1 {
+		t.Fatalf("records by day = %+v, want each round's tokens in the day its charge counted in", byDay)
 	}
 }

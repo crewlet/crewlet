@@ -10,11 +10,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -144,8 +146,10 @@ type Release struct {
 	Charged bool
 
 	// CompanyCharged is the same for the company's share where the seat's is
-	// not ([PendingRun.CompanyCharged]).
+	// not ([PendingRun.CompanyCharged]), and ChargedIn the windows the charge
+	// counted in ([PendingRun.ChargedIn]).
 	CompanyCharged bool
+	ChargedIn      []BudgetWindow
 
 	// Published is the same for the launch's `executor_collected` record
 	// ([LaunchRecord.Published]).
@@ -439,20 +443,18 @@ type RunStop struct {
 
 	// Collected is whether the ending has read the box back
 	// ([Coordinator.collectStopped]); the figures beside it are what the run had
-	// spent: tokens, their cached share, and the seat's auxiliary model cost of
-	// condensing its report. Written by [PendingStore.CollectStop] before the box
+	// spent: tokens and their cached share. Written by [PendingStore.CollectStop] before the box
 	// is reclaimed and read by whichever attempt closes the turn, which charges
 	// the work item ([CoordinatorOptions.CloseStopped]).
 	//
 	// FALSE UNTIL THE STEP LANDS. A box that could not be read leaves it true
 	// with nothing beside it: a gone box has nothing to read, and an ending
 	// waiting for it would never finish.
-	Collected        bool      `json:"collected,omitempty"`
-	InputTokens      int       `json:"input_tokens,omitempty"`
-	OutputTokens     int       `json:"output_tokens,omitempty"`
-	CacheReadTokens  int       `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int       `json:"cache_write_tokens,omitempty"`
-	Condensed        AuxTokens `json:"condensed,omitzero"`
+	Collected        bool `json:"collected,omitempty"`
+	InputTokens      int  `json:"input_tokens,omitempty"`
+	OutputTokens     int  `json:"output_tokens,omitempty"`
+	CacheReadTokens  int  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int  `json:"cache_write_tokens,omitempty"`
 }
 
 // Stoppable are the statuses a stop ENDS: a run whose job is out in a box with
@@ -471,20 +473,20 @@ type StopCollection struct {
 	// Ending is the [RecordedEnding.ID] this is a step of.
 	Ending string
 
-	// InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens and
-	// Condensed are what the read found ([RunStop.Collected]); zero for an
-	// unreadable box.
+	// InputTokens, OutputTokens, CacheReadTokens and CacheWriteTokens are
+	// what the read found ([RunStop.Collected]); zero for an unreadable box.
 	InputTokens      int
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
-	Condensed        AuxTokens
 
-	// Charged, CompanyCharged and Published are [PendingRun.Charged],
-	// [PendingRun.CompanyCharged] and [LaunchRecord.Published], recorded in the
+	// Charged, CompanyCharged, ChargedIn and Published are
+	// [PendingRun.Charged], [PendingRun.CompanyCharged], [PendingRun.ChargedIn]
+	// and [LaunchRecord.Published], recorded in the
 	// same write so a retry after a crash neither charges nor publishes twice.
 	Charged        bool
 	CompanyCharged bool
+	ChargedIn      []BudgetWindow
 	Published      bool
 }
 
@@ -979,18 +981,19 @@ type PendingRun struct {
 	SandboxID string `json:"sandbox_id"`
 	Harness   string `json:"harness"`
 
-	// BoxSince is when the box this row names was first attached to it, on the
-	// attaching node's clock: the age a relaunch reads off the box before
-	// continuing in it ([KeptBoxMaxAge], [PriorBox.ContinuesIn]). Zero where the
-	// row names no box.
+	// BoxSince is the age of the box this row names: the runs bucket's stamp of
+	// the launch that made it ([PendingRun.LaunchOpened]), judged on that
+	// bucket's clock (ADR-0210), so every node reads one age. What a relaunch
+	// reads off the box before continuing in it ([KeptBoxMaxAge],
+	// [PriorBox.ContinuesIn]). Zero where the row names no box.
 	//
 	// WRITTEN BY THE ATTACH OF A BOX THE ROW DOES NOT ALREADY NAME, kept by
-	// every other: a job continued in the turn's kept box attaches the same box
-	// again, and re-dating it each time would never age it, which the bound
-	// exists to stop. Dated in the attach's own write so no attach can name a
-	// box undated; the attach follows setup and precedes the first job, so every
-	// checkout in it is younger. Cleared wherever the row stops naming a box.
-	BoxSince time.Time `json:"box_since,omitzero"`
+	// every other: re-dating a box each time it is attached would never age it,
+	// which the bound exists to stop. A box older than its launch, kept or
+	// sealed by an earlier turn, keeps that box's date ([BoxRef.Since]). The
+	// launch's write precedes the box's setup, so every checkout in it is
+	// younger. Cleared wherever the row stops naming a box.
+	BoxSince coord.Stored[coord.InRuns] `json:"box_since,omitzero"`
 
 	// BoxWeight is what the box this row names holds of its node's box budget
 	// ([BoxBudget]): its run's harness at the session it resumes, written by
@@ -1028,6 +1031,13 @@ type PendingRun struct {
 	// Minted by the store, never the caller (a chosen id could be reused), in the
 	// write that creates the row and every relaunch; never empty on a row.
 	LaunchID string `json:"launch_id,omitempty"`
+
+	// LaunchOpened is the runs bucket's stamp of the write that opened this
+	// launch ([PendingStore.BeginLaunch]): written zero by it, read as that
+	// revision's stamp, and carried forward by every write after (ADR-0210).
+	// It precedes the box's setup, so a box new to the launch is dated at it
+	// ([PendingRun.BoxSince]).
+	LaunchOpened coord.Stored[coord.InRuns] `json:"launch_opened,omitzero"`
 
 	// LaunchSeq is the launch's ORDINAL in its turn, from 1, minted with LaunchID
 	// by [PendingStore.BeginLaunch], one past the launch before. Every capture of
@@ -1552,6 +1562,15 @@ type PendingRun struct {
 	// Written and cleared exactly as Charged is.
 	CompanyCharged bool `json:"company_charged,omitempty"`
 
+	// ChargedIn is the windows the first charge of this launch's tokens to
+	// reach a counter counted in, one per period: the seat's share a retry
+	// records goes into them, never into the windows of the retry's own
+	// instant, and the launch's record names their day. So a charge either
+	// side of midnight counts in one day on both counters and in usage.
+	// Labels, never instants ([BudgetWindow]). Written and cleared exactly
+	// as Charged is.
+	ChargedIn []BudgetWindow `json:"charged_in,omitempty"`
+
 	PauseTTLSeconds float64 `json:"pause_ttl_seconds"`
 
 	// PausedAt is when the run's box was paused, zero when no pause was recorded.
@@ -1665,6 +1684,12 @@ type PendingRun struct {
 	// ([PendingRun.carriedOnFromRefusal], [Coordinator.refusedReply]).
 	RoundRefusals []RoundRefusal `json:"round_refusals,omitempty"`
 
+	// BrowserHolds is the people who held the browser of the round's jobs, for
+	// the round's review, written by the node holding the seat as each hold
+	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
+	// round; read through [PendingRun.RoundBrowserHolds].
+	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
 	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
 	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
 	// on the clock) or until the condition HeldFor names is signalled
@@ -1675,8 +1700,8 @@ type PendingRun struct {
 	// at once, every retry re-collected the job and reran its review. ONLY WHAT EVERY NODE
 	// READS ALIKE: a model's limit is the resuming node's and is held in its memory
 	// ([Coordinator.keepRefused]), else it would silence the job for every holder.
-	HeldFor   Condition `json:"held_for,omitempty"`
-	HeldUntil time.Time `json:"held_until,omitzero"`
+	HeldFor   Condition          `json:"held_for,omitempty"`
+	HeldUntil fleettime.Deadline `json:"held_until,omitzero"`
 	// Holds counts the holds releases have put on the run, the current one last:
 	// a lift names the hold it read, so one read before a newer hold clears
 	// nothing ([PendingStore.LiftHold]).
@@ -2114,9 +2139,9 @@ func (r PendingRun) PastDeadline(c fleettime.Clock) bool {
 
 // windowClock is c as every window this package keeps on the fleet's time is
 // minted and judged on (a turn's cap, a held call's lapse, a save's count):
-// its measure counted only within iam.WindowClockErr, the one cap of every
+// its measure counted only within fleettime.WindowClockErr, the one cap of every
 // window's clock, so each errs its safe way by at most 40 s (ADR-0203).
-func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.WindowClockErr) }
+func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(fleettime.WindowClockErr) }
 
 // PendingStore is the persistence surface for detached runs.
 //
@@ -2127,6 +2152,11 @@ func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(iam.
 // the sandboxtest suite certifies apart from any caller, and because a
 // coordinator case can stage a store refusing one write only by wrapping it.
 type PendingStore interface {
+	// RunsNow reads the clock a row's stamps are judged on, the runs bucket's
+	// ([PendingRun.BoxSince]), after the row it judges: a reading taken later
+	// only ages a stamp more, never less (ADR-0210).
+	RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error)
+
 	// BeginLaunch opens a launch on this turn's row: it creates the row or RESETS an
 	// existing one to launching (clearing the previous job's parked state, question and
 	// charge record, keeping identity and box), minting a new [PendingRun.LaunchID] and
@@ -2534,6 +2564,16 @@ type PendingStore interface {
 	// [MaxCodeHolds]. Unfenced: a hold is a fact about what the turn named, true
 	// whoever holds the seat, and a turn whose lease moved writes nothing else here.
 	AddCodeHolds(ctx context.Context, turnID string, keys []string) (bool, error)
+
+	// RecordBrowserHold puts a person's hold of a job's browser on the round's
+	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
+	// an entry of its launch and epoch is completed where hold ends it, and is
+	// otherwise as the row holds it, which writes nothing; a hold of a job the
+	// row no longer runs joins no round. True where the row then holds it,
+	// written now or before. FALSE AND NO ERROR where the row is gone or its
+	// ending is decided. An invalid hold is an error. Unfenced, as a code hold:
+	// a hold of the run's browser is true whoever holds the seat.
+	RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error)
 
 	// RaiseCodeFloor raises a run's [PendingRun.CodeFloor], only while the row holds
 	// launch: raise gets the floor as it stands (token, "" for none) and answers the
@@ -3040,10 +3080,6 @@ type Clarification struct {
 	CacheReadTokens  int
 	CacheWriteTokens int
 
-	// Condensed is what condensing the parking collection cost the seat's
-	// auxiliary model, carried to the same resume ([LaunchRecord.Condensed]).
-	Condensed AuxTokens
-
 	// Answerers is who may answer, resolved from Audience against the chart
 	// ([PendingRun.AudienceHandles]).
 	Answerers Audience
@@ -3341,6 +3377,13 @@ type BoxRef struct {
 	// that is not a launch's does.
 	BoxWeight int64
 
+	// Since is the date of a box older than this launch, kept by the
+	// conversation's last turn or restored from its sealed archive
+	// ([executorkeep.BoxArchiveRow.BoxSince]), which a box new to the row is
+	// dated at in place of its launch: its home, checkouts included, is as old
+	// as that box ([KeptBoxMaxAge]). Zero dates it at its launch.
+	Since coord.Stored[coord.InRuns]
+
 	// FreshSessionID is the session of its own a continuing job's script starts in
 	// the continued one's place ([RunHandle.FreshSessionID]), written onto the job's
 	// record by the attach naming its command ([LaunchRecord.FreshSessionID]).
@@ -3411,9 +3454,9 @@ type PriorBox struct {
 	// box is on ([PendingRun.LaunchNode]), the one node it may be continued in or
 	// reclaimed by.
 	LaunchNode string
-	// Since is when the box was first attached ([PendingRun.BoxSince]): how old its
-	// checkouts can be.
-	Since time.Time
+	// Since is the box's date ([PendingRun.BoxSince]): how old its checkouts can
+	// be.
+	Since coord.Stored[coord.InRuns]
 	// Handed is what the job that used the box was handed, sealed
 	// ([PendingStore.Handed]): a job continuing in the box carries it forward, since
 	// the box holds those values and the session it resumes their lines
@@ -3445,19 +3488,28 @@ type PriorBox struct {
 	Wakes []RunNote
 }
 
-// KeptBoxMaxAge is how old a turn's box may be, from its first attach
-// ([PendingRun.BoxSince]), for a relaunch to still continue in it
-// ([PriorBox.ContinuesIn]); an older one is reclaimed and the job starts fresh from the
-// pushed branch. A BOX'S CHECKOUTS ARE AS OLD AS THE BOX and no one job bounds that
-// (unbounded pause_ttl_seconds would keep one working as long as the turn). Gitlet keeps a deleted seat branch's engine commits gitlet.PruneGrace
-// (fourteen days) and refuses a box's push carrying one it no longer holds
-// (forged_committer); a job's credential lives gitlet/host's RunTokenTTL (seven days). So
-// SEVEN DAYS, the grace less the credential; gitlet/host holds the three to that sum at
-// compile time. EVERY KEPT BOX IS HELD TO IT, a run with no repository included, since a
-// later job in the box may hold a grant the checking-out one lacked. A fresh box costs the
-// provisioning and clone and a parked session, replaced by telling the job the question and
-// answer ([LaunchRequest.Continue]).
-const KeptBoxMaxAge = 7 * 24 * time.Hour
+// KeptBoxMaxAge is how old a turn's box may be ([PendingRun.BoxSince]) for a
+// launch to still continue in it ([PriorBox.ContinuesIn]); an older one is reclaimed
+// and the job starts fresh from the pushed branch. A BOX'S CHECKOUTS ARE AS OLD AS THE
+// BOX and no one job bounds that. Gitlet keeps a deleted seat branch's engine commits
+// gitlet.PruneGrace (14 days, on the code log's clock) and refuses a box's push carrying
+// one it no longer holds (forged_committer); a job's credential lives gitlet/host's
+// RunTokenTTL (7 days, a fleettime.Deadline). So the grace less the credential, less
+// each clock's error: two failovers' disagreement, twice objstore.AssumedClockSkew each
+// (the box's age on the runs bucket, the prune on the code log), and the token's
+// 4·fleettime.WindowClockErr late; rounded down to the hour, 163 hours. gitlet/host
+// holds the sum at compile time. EVERY KEPT BOX IS HELD TO IT, a run with no repository
+// included, since a later job in the box may hold a grant the checking-out one lacked.
+const KeptBoxMaxAge = (keptBoxPushGrace - keptBoxTokenLife - 4*objstore.AssumedClockSkew -
+	4*fleettime.WindowClockErr) / time.Hour * time.Hour
+
+// keptBoxPushGrace and keptBoxTokenLife are gitlet.PruneGrace and gitlet/host's
+// RunTokenTTL, which the sandbox links neither of: land.go fails the build where
+// either moves past what [KeptBoxMaxAge] was derived from.
+const (
+	keptBoxPushGrace = 14 * 24 * time.Hour
+	keptBoxTokenLife = 7 * 24 * time.Hour
+)
 
 // ContinuesIn reports whether a launch of spec, at now, may continue in this box
 // rather than a fresh one.
@@ -3468,12 +3520,13 @@ const KeptBoxMaxAge = 7 * 24 * time.Hour
 // claim) is reclaimed, not shared, since two jobs in one checkout overwrite each
 // other.
 //
-// AND ONLY A BOX YOUNGER THAN [KeptBoxMaxAge]; a box the row never dated has no age
-// to hold to the bound and is not continued either.
-func (p PriorBox) ContinuesIn(spec Spec, now time.Time) bool {
+// AND ONLY A BOX YOUNGER THAN [KeptBoxMaxAge] by the runs bucket's clock read
+// after the row; a box the row never dated, or a clock nothing read, holds no
+// age to the bound, and the box is not continued.
+func (p PriorBox) ContinuesIn(spec Spec, now coord.StoreNow[coord.InRuns]) bool {
 	return p.SandboxID != "" && p.Status == StatusResumed &&
 		p.Placement == string(spec.Placement) && p.Harness == spec.Harness &&
-		!p.Since.IsZero() && now.Sub(p.Since) < KeptBoxMaxAge
+		!p.Since.IsZero() && !now.IsZero() && !p.Since.StoodFor(now, KeptBoxMaxAge)
 }
 
 // ReachableFrom reports whether node can reach the box at all: one node launched
@@ -3947,12 +4000,6 @@ type LaunchRecord struct {
 	// restart, and a relaunch must not hand one job's spend to the next.
 	Bridged EngineSpend `json:"bridged_spend,omitzero"`
 
-	// Condensed is what condensing the collection that PARKED this job on a question cost
-	// the seat's auxiliary model ([Result.Condensed]), written with the question
-	// ([PendingStore.MarkAwaiting]) and paid by the answer's resume, like
-	// [PendingRun.ParkedInputTokens].
-	Condensed AuxTokens `json:"parked_condensed,omitzero"`
-
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives
 	// this build's status flips, leases, bridged calls and notes, wirekeys.go) and dropped
@@ -4133,12 +4180,6 @@ type AuxTokens struct {
 	CacheWrite int `json:"cache_write,omitempty"`
 }
 
-// Plus is a and b together.
-func (a AuxTokens) Plus(b AuxTokens) AuxTokens {
-	return AuxTokens{Input: a.Input + b.Input, Output: a.Output + b.Output,
-		CacheRead: a.CacheRead + b.CacheRead, CacheWrite: a.CacheWrite + b.CacheWrite}
-}
-
 // newest is the larger of a and b in each figure — see [EngineSpend.Newest].
 func (a AuxTokens) newest(b AuxTokens) AuxTokens {
 	return AuxTokens{Input: max(a.Input, b.Input), Output: max(a.Output, b.Output),
@@ -4150,10 +4191,9 @@ func (a AuxTokens) newest(b AuxTokens) AuxTokens {
 // OWN tokens are not here; they are the job's, reported by its harness
 // ([Result.InputTokens]).
 //
-// Two things put it there, both while no segment runs to tally them: a run's
-// bridge calls, which continue after the launching segment ended, and the
-// condensation of a collected run's account ([Condenser]) made between segments.
-// The segment resuming from the job pays it ([ResumeRequest.Engine]).
+// A run's bridge calls put it there: they continue after the launching segment
+// ended, while no segment runs to tally them. The segment resuming from the job
+// pays it ([ResumeRequest.Engine]).
 type EngineSpend struct {
 	Aux AuxTokens `json:"aux,omitzero"`
 	// Workers is how many delegated workers ran, and WorkerInput and
@@ -4161,12 +4201,6 @@ type EngineSpend struct {
 	Workers      int `json:"workers,omitempty"`
 	WorkerInput  int `json:"worker_input,omitempty"`
 	WorkerOutput int `json:"worker_output,omitempty"`
-}
-
-// Plus is s and o together.
-func (s EngineSpend) Plus(o EngineSpend) EngineSpend {
-	return EngineSpend{Aux: s.Aux.Plus(o.Aux), Workers: s.Workers + o.Workers,
-		WorkerInput: s.WorkerInput + o.WorkerInput, WorkerOutput: s.WorkerOutput + o.WorkerOutput}
 }
 
 // Newest is the larger of s and o in each figure: of two totals one meter took at
@@ -4181,9 +4215,11 @@ func (s EngineSpend) Newest(o EngineSpend) EngineSpend {
 		WorkerInput: max(s.WorkerInput, o.WorkerInput), WorkerOutput: max(s.WorkerOutput, o.WorkerOutput)}
 }
 
-// Held reports whether the row's resume is held back at now ([PendingRun.HeldFor]).
-func (r PendingRun) Held(now time.Time) bool {
-	return r.HeldFor != "" && now.Before(r.HeldUntil)
+// Held reports whether the row's resume is held back on c ([PendingRun.HeldFor]):
+// until HeldUntil passes on the fleet's time at its earliest, so no node lifts
+// it early whatever its own clock reads.
+func (r PendingRun) Held(c fleettime.Clock) bool {
+	return r.HeldFor != "" && !r.HeldUntil.Passed(windowClock(c))
 }
 
 // Handle is the job this row holds now, as every read of its box is handed it:

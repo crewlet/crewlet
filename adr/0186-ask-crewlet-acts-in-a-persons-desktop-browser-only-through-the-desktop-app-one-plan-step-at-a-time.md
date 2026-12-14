@@ -276,9 +276,10 @@ the person's say over every risky step there.
   call is reported within three minutes (fifteen for a hand-off to the
   person); past that the tab ends the step's scope in the app and reports the
   call `cancelled`. A tab that never reports leaves the backstop to close the
-  turn. A Stop takes back a call no tab has claimed. A turn makes at most
-  sixty browser calls across its resumes, and its model reads only the
-  newest page it read.
+  turn. These windows are elapsed time on the assistant log's clock, which
+  stamped the call (ADR-0210). A Stop takes back a call no tab has claimed. A
+  turn makes at most sixty browser calls across its resumes, and its model
+  reads only the newest page it read.
 - **The run is the step's.** The bound turn's record names its plan and step,
   so the drawer draws the run inside that step (its calls, a wait on the
   person, a change it prepares, how it ended), never as a question of the

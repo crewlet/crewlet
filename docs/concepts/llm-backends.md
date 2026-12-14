@@ -402,8 +402,8 @@ their peak memory: each harness is a full Node or Rust runtime, measured at 120
 to 630 MiB resident on one turn ([Each runner's
 memory](code-sandbox.md#each-runners-memory)), so four can hold about 2.5 GB,
 and seats starting turns together could exhaust a small host. A process holds its slot for its whole run, and a model call made from
-*inside* one of its tool calls on the same entry (a delegated worker, a condensing
-pass) borrows the run's slot when no free one comes first, since the run is idle
+*inside* one of its tool calls on the same entry (a delegated worker, a memory
+filter) borrows the run's slot when no free one comes first, since the run is idle
 until the call answers and waiting on a slot only its caller can free would wait
 for ever. Subscription plans throttle concurrency well below what an API key
 allows, so a much higher number mostly buys rate-limit errors. A call waiting for a
@@ -636,17 +636,15 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-`llm_auxiliary` serves the calls around a turn: the turn-start prefetch (the knowledge query, the relevance filter, a recalled turn's rewrite), condensing a tool result too large for the conversation, and every reflection and learning pass. `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
+`llm_auxiliary` serves the calls around a turn: every reflection and learning pass. No turn waits on it before it starts: the turn-start blocks ask no model. `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
-| The turn-start prefetch — the knowledge query and the relevance filter, each call; a recalled turn's rewrite, the whole render | 30 s |
 | The extension judge | 30 s |
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
-| Condensing a tool result or a payload, each piece | 60 s |
 | Each reflection and learning pass — the persist decider, the counterparty profiler, skill synthesis, refinement and promotion, episode compaction | 60 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the prefetch is latency a person waits through, the judge runs on a phase already out of rounds, the triage holds the seat's router until it answers, and a hung learning pass holds up the company's reflection. A call cut off degrades rather than fails: the prefetch goes without what it would have added (a summary falls back to the raw recalled turns), the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own, the learning pass persists nothing. A slow auxiliary model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the judge runs on a phase already out of rounds, the triage holds the seat's router until it answers, and a hung learning pass holds up the company's reflection. A call cut off degrades rather than fails: the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own, the learning pass persists nothing. A slow auxiliary model quietly does less.
 
 **Point `llm_auxiliary`, `llm_judge` and `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off at thirty seconds.
 
@@ -747,7 +745,7 @@ A member's state comes from its plan, never from traffic: no call is sent to a m
 
 - **Claude Code signed in with a login kept in files** reads its usage screen, `claude -p /usage --output-format json`: no turn, no API time, no cost (measured on 2.1.325), with each window's percent used and reset. The model's address is pointed at a closed local port for the read, so a build that no longer knows the command cannot send it to a model, and a read that reports a turn is refused and not made again by that build. A setup token (`CLAUDE_CODE_OAUTH_TOKEN`) carries no scope to read the plan, and an API key has no plan, so those entries keep the newest status their own runs reported.
 - **Every sign-in is read about every five minutes** (jittered between four and six), at once when a node first sees it (an apply, a new sign-in) and when a call hears a limit (at most once a minute). The read's endpoint refuses a burst past five reads; one every thirty seconds held for minutes, so this is a tenth of what it allows.
-- **One node reads each sign-in**: the first, in rendezvous order, of the live nodes that sign it in with a login. Each further node takes over once the newest reading is an interval older per place it stands behind, so a reader that stops answering costs one interval. Readings travel on every node's status record, and each node keeps the newest it hears, so every node routes by the same reading.
+- **One node reads each sign-in**: the first, in rendezvous order, of the live nodes that sign it in with a login. Each further node takes over once the newest reading is an interval older per place it stands behind, so a reader that stops answering costs one interval. A node's status record carries only the readings that node made, and every node keeps the newest it hears, so every node routes by the same reading: the youngest by its age on the coordination store's clock, restated on the hearing node's own clock once, when it first hears it, so a node whose clock is off neither ends nor opens a window early. A reader that stops takes its readings off the records, while every node keeps them until the next reader in rank reads the sign-in. A node keeps its readings across a restart, but as heard, since it does not keep which node made each, so it publishes none until it reads the sign-in again: at once in first place, otherwise an interval per place behind it after it first sees the sign-in, the same wait as for a reader that stopped, while the first in rank, reading on its own schedule, publishes the window.
 - **A reading decides.** A session or weekly window at 100% sits the sign-in out until that window's reset, on every node. A reading below 80% used (`llm.LimitWarnAt`, the same line at which an LLM fleet stops giving a member new work) ends a session or weekly sit-out opened before it: the plan reset or was raised. Between the two the sit-out holds to its reset.
 - **A read that fails changes nothing**, and is tried again after 5, 10, 20, then 30 minutes. A member is never taken out because its read failed: the vendor's status endpoint being down says nothing about its model. A stale reading (older than 30 minutes) leaves a sit-out to run to its reset, and otherwise reads as share unknown, so the member serves and reports.
 
@@ -915,7 +913,7 @@ last to finish wipes again. Each call takes one of the entry's `max_concurrent`
 slots while its harness lives, as does a seat's auxiliary command (an export, a
 usage report), inside the slot of the call it brackets. One exception: a model
 call made from *inside* a run's tool call on the same entry (the workers a
-`delegate` call starts, a tool's condensing pass) borrows that run's slot when
+`delegate` call starts) borrows that run's slot when
 the entry has none free, one borrower at a time, since the run's harness is idle
 until the call answers.
 
@@ -1332,7 +1330,7 @@ A profile declares each of the two kinds its harness has:
 | Call | First | Then | Then |
 |---|---|---|---|
 | A seat's run — every harness run of a phase, the seat's tools served to it (an `llm.Request` with `Agent` set) | `append_system_prompt` | `system_prompt` | the transcript |
-| Every other call: a side pass the engine runs on the seat's behalf — the turn-start prefetch, condensing a tool result, the reflection and learning passes, episode compaction, the round-cap judge | `system_prompt` | `append_system_prompt` | the transcript |
+| Every other call: a side pass the engine runs on the seat's behalf — the turn-start prefetch, the reflection and learning passes, episode compaction, the round-cap judge | `system_prompt` | `append_system_prompt` | the transcript |
 
 **A seat keeps the vendor's prompt**: it is written for an agent and moves with
 every model the vendor ships, and the seat's prompt follows it. **A side pass
@@ -1507,7 +1505,7 @@ append_system_prompt:
   next.
 - `{system}` substitutes the text itself into argv, for a harness with no file
   variant. A seat's system prompt carries the org chart, policies, the seat's
-  backstory and roster, and its `## Personal memory` and `## Relevant knowledge`
+  backstory and roster, and its `## Personal memory` and `## Similar prior work`
   prefetches; on argv all of it is readable by every account on the machine
   through `/proc/<pid>/cmdline`, and bounded by `ARG_MAX` (256 KB on macOS, the
   limit `grok`'s channels live under).
@@ -2366,14 +2364,32 @@ restored bundle. `crewlet llm logout` removes it with the login. A refresh a sea
 or a box carries back is the same login and leaves the record alone. The
 record is no credential path: no seat's home, box or harness is ever handed it.
 
+`at` is on the **fleet's time**, at the latest edge of the clock's measure, so two
+nodes' records order however far apart their clocks are:
+
+- the device sign-in stamps it on its node's fleet clock, waiting for the node's
+  clock to be measured (a node starting measures at its second 10-second beat);
+- a `crewlet llm` command stamps it through the running node beside it
+  ([`GET /fleet/time`](../reference/api-endpoints.md#the-fleets-time)): the node `-api`
+  names, else this node's engine while it runs, with `CREWLET_API_TOKEN` set. A
+  node that cannot stamp fails the command; it never falls back to the host's
+  clock. With no Tier A, or with the node stopped and the whole fleet (a single
+  node, as on the quickstart's first login), it stamps this host's own clock; a
+  stopped node of a larger fleet is refused, naming `-api`;
+- a sign-in is stamped as it starts, before its browser flow, so the record
+  precedes the login by the length of the flow;
+- a restored bundle keeps the record it carries.
+
 A bundle carries its login's record in its manifest, and the restore compares the
 two:
 
 - a directory holding **no login** takes the bundle, whatever it carries;
 - a directory holding a login takes the bundle only when the bundle's record names
-  a **different** login installed **later**. A login with no record (one a bundle
-  without a record restored) counts as installed at the beginning of time, so any
-  recorded bundle replaces it;
+  a **different** login installed **surely later**: more than 20 seconds (twice the
+  window clock error, one measure's error on each side) after the held login's.
+  Two installs closer than that keep the login the node holds. A login with no
+  record (one a bundle without a record restored) counts as installed at the
+  beginning of time, so any recorded bundle replaces it;
 - a bundle **with no record** replaces nothing, so it restores only into a
   directory holding no login;
 - the [logout's record](#1-broker-the-vendors-own-login-any-harness) outranks every
@@ -2387,9 +2403,7 @@ a new one, so every node restoring one bundle holds one record for it, and a
 second restore writes nothing. A restore that replaces a login replaces all of
 it, keeping only the old files that are no login, and moves the operator epoch as
 `-from-host` does, so a sign-in running on that node meanwhile is not read as a
-refresh of it ([Token refresh across seats](#token-refresh-across-seats)). The
-instants are each node's wall clock, so nodes whose clocks disagree by more than
-the time between two logins can order them wrongly.
+refresh of it ([Token refresh across seats](#token-refresh-across-seats)).
 
 `crewlet llm import` never replaces a login, newer or not: it refuses one the
 target already holds, as below. It writes the bundle's record, and a new one for a
@@ -3073,15 +3087,18 @@ node runs on every call, and the dashboard asks again when the node applies one.
 
 **Status comes from every node's status record.** Each node publishes, per model: how it signs in
 there, whether it sits out a vendor's limit and until when, last answer and last failure, seats
-parked on it, its sign-in's limit windows as its calls last heard them and, for a harness login,
-that login's state on disk. The page joins them. A model is `sitting_out` while any live node sits
-it out, `no_sign_in` when nothing signs it in on the node answering, `rejected` after a refusal
-newer than its last answer or past its credential's expiry, `expiring` within seven days of that
-expiry, `untested` before anything said whether it works, and `ready` otherwise. A live node with no
-[status record](coordination.md#its-status-record) counted is shown as one that did not say. Each
-model's **Limits** draw one bar per window from the newest report across nodes: a warning from 80%
-used, the window it sits out as reached until it is tried again, a reading older than half an hour
-as stale; a model whose harness reports none says "None reported". The list draws each window on one
+parked on it, the limit windows its own calls and plan reads last reported and, for a harness
+login, that login's state on disk. The page joins them. A model is `sitting_out` while any live node sits
+it out, `no_sign_in` when nothing signs it in on the node answering, `rejected` after a sign-in
+refusal no older than its last answer, whatever else failed since, or past its credential's expiry,
+`expiring` within seven days of that expiry, `untested` before anything said whether it works, and
+`ready` otherwise. A live node with no [status record](coordination.md#its-status-record) counted
+is shown as one that did not say. Each model's **Limits** draw one bar per window from the newest
+report across nodes: a warning from 80% used, the window it sits out as reached until it is tried
+again, a reading older than half an hour as stale, and a window past its reset as turned over; a
+model whose harness reports none says "None reported". A window shows only from the node that read
+it: once that node stops or restarts, the window leaves the page until a reader reads the sign-in
+again, while every node still routes by it. The list draws each window on one
 line; hovering or focusing it lists every window's use and exact reset (also each bar's accessible
 name). The model's page writes the reset under each bar. Members read every condition; only an admin
 reads the credential's name, hint, who stored it and when, the account a login names and the
@@ -3101,7 +3118,15 @@ subscription, for a self-hosted company; the wizard says so beside it.
 **Retry and clear.** A model sitting out can be probed now (one call on the answering node; if it
 answers, every node clears the sit-out) or cleared without a call, when the person knows the limit
 is over: every chain parked on it probes again at once, and one still limited parks again with the
-vendor's fresh word.
+vendor's fresh word. Each node clears the windows it opened before the ask, however late it hears
+it, and keeps the vendor's word after; whether a model sits out on another node, and until when,
+is judged on the coordination store's clock, never a node's own
+([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)). So is
+every other order and age the page and the Fleets view read off two nodes' records: which report of a
+window is the newest, when it goes stale or turns over, whether a refusal stands over the last answer
+(one at the same moment does), and which home a seat's job last took. Each record carries how long
+ago each of these was when it was written, which the reader ages from the record's stamp; the times
+shown are still the reporting node's.
 
 **Test** runs `crewlet llm doctor`'s checks on the answering node, line by line, with or without
 real completions; a test of an existing model is a real call on its sign-in, remembered as any call

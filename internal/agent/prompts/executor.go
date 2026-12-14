@@ -168,14 +168,9 @@ type ExecutorInput struct {
 	// prefix caching.
 	EpisodeRecall string
 
-	// PersonalMemory is the agent-scope diary block, already filtered for
-	// relevance to this task. Empty when the filter is unavailable, fails,
-	// or finds no candidates.
+	// PersonalMemory is the agent-scope diary block, ranked for this task.
+	// Empty when the seat keeps no note this turn may be shown.
 	PersonalMemory string
-
-	// RelevantKnowledge is the team knowledge-base prefetch: pages found by
-	// a query-time search built from the trigger, frozen at turn start.
-	RelevantKnowledge string
 
 	// ThreadContext is the chat thread this turn was woken in, read at turn
 	// start; empty for a trigger that is not a chat thread reply.
@@ -258,9 +253,6 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	if in.SynthesizedSkills != "" {
 		b.Heading(KeySynthesizedSkills, "\n## Synthesized skills you've learned", in.SynthesizedSkills)
 	}
-	if in.RelevantKnowledge != "" {
-		b.Heading(KeyRelevantKnowledge, "\n## Relevant knowledge", in.RelevantKnowledge)
-	}
 	if in.EpisodeRecall != "" {
 		b.Heading(KeyEpisodeRecall, "\n## Similar prior work", in.EpisodeRecall)
 	}
@@ -337,7 +329,6 @@ const (
 	KeyThreadContext     = "thread_context"
 	KeyPersonalMemory    = "personal_memory"
 	KeySynthesizedSkills = "synthesized_skills"
-	KeyRelevantKnowledge = "relevant_knowledge"
 	KeyEpisodeRecall     = "episode_recall"
 	KeyCounterparty      = "counterparty"
 	KeyOpenAsks          = "open_asks"

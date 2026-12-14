@@ -188,7 +188,7 @@ type ExternalNotification struct {
 	Metadata    map[string]string `json:"metadata,omitempty"`
 	// ContextRequiresRecon is true when Body is a POINTER (a webhook naming a
 	// thing-that-changed) rather than the context itself. The turn-start
-	// relevance-filter prefetches skip their aux-LLM call when it is set.
+	// prefetch skips its similarity searches when it is set.
 	ContextRequiresRecon bool `json:"context_requires_recon"`
 
 	// SubjectIsLabel is true when Subject is the SURFACE's name for the

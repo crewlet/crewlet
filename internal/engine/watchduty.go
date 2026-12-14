@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/expo"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -139,7 +140,8 @@ func (e *Engine) watchTickHere(now func() time.Time, rnd *rand.Rand) (watchTick,
 	if n == nil || n.trackerReader == nil || w == nil || e.backends == nil || e.backends.Fleet == nil {
 		return watchTick{}, false
 	}
-	return watchTick{reader: n.trackerReader, writer: w, runs: e.backends.Fleet, now: now, rand: rnd}, true
+	return watchTick{reader: n.trackerReader, writer: w, runs: e.backends.Fleet, now: now,
+		fleet: e.FleetTime(), rand: rnd}, true
 }
 
 // ---- one tick ------------------------------------------------------------ //
@@ -165,7 +167,10 @@ type watchTick struct {
 	runs   coord.WatchRuns
 	reads  func(ctx context.Context, seat string) (reads.Reads, error)
 	now    func() time.Time
-	rand   *rand.Rand
+	// fleet is the fleet's time a watch's end and next run are judged on: the
+	// duty moves between nodes (watch.Duty.Fleet).
+	fleet fleettime.Clock
+	rand  *rand.Rand
 }
 
 // run is one pass of the duty, then the drop of every run kept for a watch
@@ -174,7 +179,7 @@ func (t watchTick) run(ctx context.Context) (watch.Tally, int, error) {
 	tracker := &watchTracker{reader: t.reader, writer: t.writer, now: t.now, listed: map[string]bool{}}
 	d := watch.Duty{Watches: tracker, Schedule: watchSchedule{runs: t.runs},
 		Check:   &watchEvaluator{reads: t.reads, now: t.now, held: map[string]seatReads{}},
-		Limited: watchRateLimited, Now: t.now, Rand: t.rand}
+		Limited: watchRateLimited, Now: t.now, Fleet: t.fleet, Rand: t.rand}
 	tally, err := d.Tick(ctx)
 	if !tracker.whole {
 		return tally, 0, err

@@ -522,7 +522,7 @@ export function mountBuilder({
   storage?: DraftStorage | null;
   /** Where the builder mints keys and write ids; the browser's random source otherwise. */
   keys?: KeySource;
-  /** The clock the check's debounce and backoff run on. */
+  /** The clock the check's debounce and backoff, and a refused read's wait, run on. */
   clock?: ManualClock;
   /** What the socket's query channel answers, by name. */
   query?: (what: string) => unknown;
@@ -567,7 +567,7 @@ export function mountBuilder({
       </ViewerProvider>
     </ClientContext.Provider>,
   );
-  /** Moves the check's clock forward by `ms`, firing every timer that falls due. */
+  /** Moves the builder's clock forward by `ms`, firing every timer that falls due. */
   const advance = (ms: number) => act(() => clock.advance(ms));
   /**
    * Waits for the change just made to arm the check's debounce, then lets it

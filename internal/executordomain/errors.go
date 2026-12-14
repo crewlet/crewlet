@@ -57,9 +57,15 @@ var (
 	ErrUnreadable = errors.New("executordomain: the session's object cannot be read")
 
 	// ErrConflict reports a write that lost its compare-and-set every round:
-	// something kept changing the conversation.
-	ErrConflict = errors.New("executordomain: the conversation kept changing under " +
-		"this write")
+	// something kept changing the conversation, or the harness's files.
+	ErrConflict = errors.New("executordomain: what this write decides from kept " +
+		"changing under it")
+
+	// ErrNoObjects reports a harness write on a node that runs no object
+	// store ([WriterDeps.Objects]): a file past its record's room is kept in
+	// one, and a merge reads a kept one back from it.
+	ErrNoObjects = errors.New("executordomain: this node runs no object store, which a seat's " +
+		"harness files are kept in past a record's room: configure store.objects")
 
 	// ErrInvalid reports a write whose input the domain refuses, naming the
 	// field and what to change.
@@ -71,6 +77,16 @@ var (
 	// reads the record has applied it, answers.
 	ErrIncomplete = errors.New("executordomain: this node may be missing rows the " +
 		"answer needs")
+
+	// ErrBoxArchiveTaken reports a take of a sealed box that a live turn other
+	// than the taker took first, or that the taker may not take: its row is
+	// gone, has ended, or does not continue the archived turn's session. The
+	// taker starts in a new box.
+	ErrBoxArchiveTaken = errors.New("executordomain: the sealed box is not this turn's to take")
+
+	// ErrBoxArchiveNamed is a turn whose sealed box is named already, beside
+	// [ErrInvalid]: a turn's box is sealed once.
+	ErrBoxArchiveNamed = errors.New("executordomain: the turn's sealed box is named already")
 )
 
 // invalid is an [ErrInvalid] naming what to change.

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
@@ -90,6 +91,9 @@ func TestASeatCarriesOnlyItsTokensAndOnlyItsAccount(t *testing.T) {
 			}
 			home, gen := seeded()
 			gen.Mode = mode
+			if mode == syncLogin {
+				gen.Installed = recordAt(t, time.Now())
+			}
 			for _, rel := range profile.CredentialPaths {
 				// A FILE THE COPY LACKS IS ABSENT from the home, not as seeded.
 				if content, held := copied[filepath.Base(rel)]; held {

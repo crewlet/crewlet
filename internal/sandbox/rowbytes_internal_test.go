@@ -837,6 +837,16 @@ func worstRow(t *testing.T) PendingRun {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
 	}
+	// AND THE PEOPLE WHO HELD ITS BROWSER, as many as the round keeps, each
+	// ended, its holder's handle at a seat handle's width and its end the
+	// longest this build writes.
+	browserHolds := &BrowserHolds{Round: uuid.NewString(), Dropped: math.MaxInt,
+		Holds: make([]BrowserHold, MaxBrowserHolds)}
+	for i := range browserHolds.Holds {
+		browserHolds.Holds[i] = BrowserHold{Launch: uuid.NewString(), Epoch: math.MaxInt64,
+			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack,
+			Result: browser.HandBackCouldnt}
+	}
 	handBack := paddedTo(t, MaxAnswerBytes, []HandedBack{{ID: uuid.NewString(), Original: uuid.NewString()}},
 		func(h *[]HandedBack, pad string) {
 			(*h)[0].Event = json.RawMessage(`"` + pad + `"`)
@@ -903,9 +913,7 @@ func worstRow(t *testing.T) PendingRun {
 		// at each rate ([LaunchRecord.NextRequestTokens]).
 		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64,
 		Bridged: EngineSpend{Aux: AuxTokens{Input: math.MaxInt, Output: math.MaxInt, CacheRead: math.MaxInt,
-			CacheWrite: math.MaxInt}, Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt},
-		Condensed: AuxTokens{Input: math.MaxInt, Output: math.MaxInt, CacheRead: math.MaxInt,
-			CacheWrite: math.MaxInt}}
+			CacheWrite: math.MaxInt}, Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt}}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —
@@ -1035,12 +1043,14 @@ func worstRow(t *testing.T) PendingRun {
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,
+		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
+		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
 		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.
 		RunSendsFor: uuid.NewString(), RunSends: MaxJobRunSends,
 		// THE RUN ITS TURN'S LEADS ARE KEPT FOR, a launch id as the create
 		// writes it, and how many leads that part has taken, at its widest.
 		LeadsRun: uuid.NewString(), LeadsAppended: math.MaxInt,
-		BoxSince: worstAt, Capture: capture, Kept: capture, Saving: &save, Base: &base,
+		BoxSince: coord.StoredOn[coord.InRuns](worstAt), Capture: capture, Kept: capture, Saving: &save, Base: &base,
 		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: plain(executorkeep.SessionIDMaxBytes),
 			Loss: executorkeep.Loss(plain(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
 		NotContinued: slices.Repeat([]executorkeep.NotContinued{*worstVerdict()}, executorkeep.NotContinuedMaxEntries),
@@ -1061,13 +1071,12 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
 			Collected: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
-			CacheWriteTokens: math.MaxInt, Condensed: AuxTokens{Input: math.MaxInt, Output: math.MaxInt,
-				CacheRead: math.MaxInt, CacheWrite: math.MaxInt}},
+			CacheWriteTokens: math.MaxInt},
 		// THE LONGEST TRACKER A WORK ITEM LIVES IN, `github` and `gitlab`.
 		WorkItem: &types.WorkItem{Backend: types.WorkGitHub, ID: plain(64), Key: plain(64),
 			Project: plain(64)},
@@ -1080,6 +1089,9 @@ func worstRow(t *testing.T) PendingRun {
 			WorkingFor: workingFor()}.WithQuestion(keptQuestion(markup(1 << 20)))),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
+		// The widest labels each period spells.
+		ChargedIn: []BudgetWindow{{Period: period.Day, Label: "2026-09-23"},
+			{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}},
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
@@ -1091,7 +1103,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedAt: worstAt, ClaimedAt: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
-		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,
+		HeldFor: Condition(plain(32)), HeldUntil: deadlineAt(worstAt), Holds: math.MaxUint64,
 		Steer: RunSteer{Seat: []byte(plain(512)), Seq: math.MaxInt, Notes: notes, Pulled: uuid.NewString(),
 			Reads: math.MaxInt, Tellings: tellings},
 		FoldIns:     foldIns,
@@ -1239,6 +1251,13 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if ExecuteStateBytes+RestBytes != RowBytes {
 		t.Error("the row's two shares do not add up to its budget")
 	}
+	withoutWakes := run
+	withoutWakes.Steer.Notes = slices.DeleteFunc(slices.Clone(run.Steer.Notes), func(n RunNote) bool {
+		return n.Wake != nil
+	})
+	if wakes := whole - encoded(t, withoutWakes); wakes == 0 || wakes > wakeRowBytes {
+		t.Errorf("the turn's wake items weigh %d, past their figure %d or none", wakes, wakeRowBytes)
+	}
 	withoutKeys := run
 	withoutKeys.WroteKeys = nil
 	if keys := whole - encoded(t, withoutKeys); keys > wroteRowBytes {
@@ -1248,6 +1267,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutParked.ParkedCalls = nil
 	if parked := whole - encoded(t, withoutParked); parked > parkedRowBytes {
 		t.Errorf("the calls the job parked on weigh %d, past their figure %d", parked, parkedRowBytes)
+	}
+	withoutHolds := run
+	withoutHolds.BrowserHolds = nil
+	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
+		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {

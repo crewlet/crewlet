@@ -93,8 +93,8 @@ const deviceTailLines = 5
 // APPROVED is the harness exiting 0 having printed a code, with a login where
 // the entry reads one, carried over under the shared login's lock with a new
 // install record ([LoginInstall]); exit 0 with no login is refused.
-func DeviceLogin(ctx context.Context, p *Provider, out func(DeviceCode)) error {
-	return deviceLogin(ctx, p, out, deviceLoginTimingDefault)
+func DeviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(DeviceCode)) error {
+	return deviceLogin(ctx, p, stamp, out, deviceLoginTimingDefault)
 }
 
 // deviceLogin is [DeviceLogin] on a timing of the caller's, which the suite
@@ -109,7 +109,7 @@ func DeviceLogin(ctx context.Context, p *Provider, out func(DeviceCode)) error {
 // thirty seconds ([deviceLoginTimingDefault]); a harness that prints no code
 // within a minute is stopped. A lapsed code answers [ErrDeviceCodeExpired], a
 // cancelled ctx the context's error.
-func deviceLogin(ctx context.Context, p *Provider, out func(DeviceCode), timing deviceTiming) error {
+func deviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(DeviceCode), timing deviceTiming) error {
 	if !p.profile.HasDeviceLogin() {
 		return fmt.Errorf("%w: the %q harness has no device sign-in, so it cannot be signed in "+
 			"without a terminal on the engine host: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
@@ -127,7 +127,7 @@ func deviceLogin(ctx context.Context, p *Provider, out func(DeviceCode), timing 
 	if err != nil {
 		return err
 	}
-	holds, err := p.inCredentialHome(ctx, syncLogin, nil,
+	holds, err := p.inCredentialHome(ctx, syncLogin, stamp, nil,
 		func(ctx context.Context, home string, env []string) error {
 			return p.runDeviceLogin(ctx, home, env, rx, timing, out)
 		})

@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -31,6 +30,9 @@ func fleetOf(now func() time.Time) func() fleettime.Clock {
 // lapseAt is a lapse at at, minted on an unmeasured clock.
 func lapseAt(at time.Time) fleettime.Lapse { return clockAt(at).LapseIn(0) }
 
+// deadlineAt is a deadline at at, minted on an unmeasured clock.
+func deadlineAt(at time.Time) fleettime.Deadline { return clockAt(at).DeadlineIn(0) }
+
 // fleetNode is a node whose clock runs skew from the fleet's true time, its
 // measure of that off by err and known within.
 type fleetNode struct{ skew, err, within time.Duration }
@@ -43,11 +45,11 @@ func (n fleetNode) at(fleet time.Time) fleettime.Clock {
 
 // fleetNodes are measured nodes ahead of the fleet, behind it and on it, each
 // measure off by its whole bound either way, every bound within
-// iam.WindowClockErr.
+// fleettime.WindowClockErr.
 func fleetNodes() []fleetNode {
 	var out []fleetNode
 	for _, skew := range []time.Duration{40 * time.Minute, -3 * time.Minute, 0} {
-		for _, within := range []time.Duration{iam.WindowClockErr, 500 * time.Millisecond} {
+		for _, within := range []time.Duration{fleettime.WindowClockErr, 500 * time.Millisecond} {
 			for _, sign := range []time.Duration{-1, 0, 1} {
 				out = append(out, fleetNode{skew: skew, err: sign * within, within: within})
 			}
@@ -77,7 +79,7 @@ func TestARunsTurnCapIsNeverPassedEarlyOnAnyNode(t *testing.T) {
 			if left := run.Deadline.Until(windowClock(judge.at(early))); left <= 0 {
 				t.Errorf("a cap minted on %+v has %v left on %+v before it ends, want some", minter, left, judge)
 			}
-			late := fleetBegan.Add(turnCap + 4*iam.WindowClockErr)
+			late := fleetBegan.Add(turnCap + 4*fleettime.WindowClockErr)
 			if !run.PastDeadline(judge.at(late)) {
 				t.Errorf("a cap minted on %+v has not passed on %+v four caps past its end", minter, judge)
 			}
@@ -96,7 +98,7 @@ func TestATurnsCapIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	wide := fleetNode{err: -30 * time.Second, within: 30 * time.Second}
 	at := fleetBegan.Add(time.Hour - time.Second)
 	if (PendingRun{Deadline: deadline}).PastDeadline(wide.at(at)) {
-		t.Errorf("a measure erring past iam.WindowClockErr ended a cap a second before it on the node's own clock")
+		t.Errorf("a measure erring past fleettime.WindowClockErr ended a cap a second before it on the node's own clock")
 	}
 }
 
@@ -169,7 +171,7 @@ func TestAHeldCallsLapseIsNeverHonouredLateOnAnyNode(t *testing.T) {
 			if !held.Lapsed(judge.at(fleetBegan.Add(HeldLapse))) {
 				t.Errorf("a lapse minted on %+v is honoured past its day on %+v", minter, judge)
 			}
-			if held.Lapsed(judge.at(fleetBegan.Add(HeldLapse - 4*iam.WindowClockErr - time.Nanosecond))) {
+			if held.Lapsed(judge.at(fleetBegan.Add(HeldLapse - 4*fleettime.WindowClockErr - time.Nanosecond))) {
 				t.Errorf("a lapse minted on %+v lapsed more than four caps early on %+v", minter, judge)
 			}
 		}
@@ -204,15 +206,15 @@ func TestACallWithNoLapseNeverLapses(t *testing.T) {
 // fleet's clock is refused; widen the bound, and the far lapses stand.
 func TestAGrowthActsLapseIsShapedAgainstItsHold(t *testing.T) {
 	t.Parallel()
-	for _, n := range append(fleetNodes(), fleetNode{skew: time.Hour, err: iam.WindowClockErr,
-		within: iam.WindowClockErr}, fleetNode{skew: -time.Hour, err: -iam.WindowClockErr,
-		within: iam.WindowClockErr}) {
+	for _, n := range append(fleetNodes(), fleetNode{skew: time.Hour, err: fleettime.WindowClockErr,
+		within: fleettime.WindowClockErr}, fleetNode{skew: -time.Hour, err: -fleettime.WindowClockErr,
+		within: fleettime.WindowClockErr}) {
 		heldAt := fleetBegan.Add(n.skew)
 		if lapses := HeldLapseIn(n.at(fleetBegan)).Shown(); !heldLapseShaped(heldAt, lapses) {
 			t.Errorf("a lapse minted on %+v at %v, held at %v, was refused", n, lapses, heldAt)
 		}
 	}
-	bound := objstore.AssumedClockSkew + 2*iam.WindowClockErr
+	bound := objstore.AssumedClockSkew + 2*fleettime.WindowClockErr
 	day := fleetBegan.Add(HeldLapse)
 	for _, c := range []struct {
 		lapses time.Time
@@ -241,7 +243,7 @@ func TestASaveIsCountedNoShorterThanItsUntilOnAnyNode(t *testing.T) {
 			if live := ledger.live(judge.at(fleetBegan.Add(saveLedgerHold - time.Nanosecond))); len(live) != 1 {
 				t.Errorf("a save minted on %+v stopped counting early on %+v", minter, judge)
 			}
-			if live := ledger.live(judge.at(fleetBegan.Add(saveLedgerHold + 4*iam.WindowClockErr))); len(live) != 0 {
+			if live := ledger.live(judge.at(fleetBegan.Add(saveLedgerHold + 4*fleettime.WindowClockErr))); len(live) != 0 {
 				t.Errorf("a save minted on %+v still counts on %+v four caps past its end", minter, judge)
 			}
 		}

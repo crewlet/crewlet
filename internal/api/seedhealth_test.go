@@ -32,8 +32,9 @@ func TestHealthSaysTheSeedIsCompleteOnceALateSeedLands(t *testing.T) {
 		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil), Company: active(t)},
 	})
 	history := &releasedHistory{release: make(chan struct{})}
-	seeding := observe.StartSeeding(t.Context(), observe.HistorySeed(history,
+	seeding := observe.NewSeeding(observe.HistorySeed(history,
 		func() *org.Organization { return nil }, a.Stream()))
+	seeding.Start(t.Context())
 	t.Cleanup(seeding.Stop)
 
 	// THE READ IS HELD, so the handover's budget passes with it pending
@@ -58,6 +59,12 @@ func TestHealthSaysTheSeedIsCompleteOnceALateSeedLands(t *testing.T) {
 
 // releasedHistory is one node whose feed read answers once released.
 type releasedHistory struct{ release chan struct{} }
+
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (*releasedHistory) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
 
 func (h *releasedHistory) List(ctx context.Context, _ store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	select {

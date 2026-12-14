@@ -114,7 +114,7 @@ func (w *seatWait) answer() SeatRunsWaiting {
 // the cap is Shown beside the call's bound, which its process stamped raw. The
 // line can name the later of two that stand closer than their stampers'
 // clocks stand from the fleet's (objstore.AssumedClockSkew each at most; the
-// cap's 2·iam.WindowClockErr where measured); each wait ends at its own judge.
+// cap's 2·fleettime.WindowClockErr where measured); each wait ends at its own judge.
 func waitEnds(run PendingRun, call BridgeCall) time.Time {
 	deadline := run.Deadline.Shown()
 	switch {

@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 )
 
 var grantedAt = time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
@@ -34,11 +33,11 @@ func (n grantNode) at(fleet time.Time) fleettime.Clock {
 
 // grantNodes are measured nodes ahead of the fleet, behind it (the fleet
 // ahead of them) and on it, each measure off by its whole bound either way,
-// every bound within [iam.WindowClockErr].
+// every bound within [fleettime.WindowClockErr].
 func grantNodes() []grantNode {
 	var out []grantNode
 	for _, skew := range []time.Duration{40 * time.Minute, -3 * time.Minute, 0} {
-		for _, within := range []time.Duration{iam.WindowClockErr, 500 * time.Millisecond} {
+		for _, within := range []time.Duration{fleettime.WindowClockErr, 500 * time.Millisecond} {
 			for _, sign := range []time.Duration{-1, 0, 1} {
 				out = append(out, grantNode{skew: skew, err: sign * within, within: within})
 			}
@@ -134,7 +133,7 @@ func TestAGrantIsNeverHonouredPastItsExpiryOnAnyNode(t *testing.T) {
 }
 
 // A GRANT'S CLOCK COUNTS NO MEASURE ERRING PAST ITS CAP: a node with no
-// measure, or one erring past iam.WindowClockErr though inside
+// measure, or one erring past fleettime.WindowClockErr though inside
 // objstore.AssumedClockSkew, mints and judges on its raw clock, so a one-hour
 // grant it mints stands at least an hour less 40 s on it, by Live and by its
 // time left, where half an hour a side would end it as it is minted.
@@ -143,10 +142,10 @@ func TestAGrantIsNeverHonouredPastItsExpiryOnAnyNode(t *testing.T) {
 func TestAGrantsClockCountsNoMeasureErringPastItsCap(t *testing.T) {
 	t.Parallel()
 	for _, n := range []grantNode{{unmeasured: true}, {within: 30 * time.Minute}, {within: 30 * time.Minute,
-		err: 30 * time.Minute}, {skew: -5 * time.Second, within: iam.WindowClockErr,
-		err: iam.WindowClockErr}} {
+		err: 30 * time.Minute}, {skew: -5 * time.Second, within: fleettime.WindowClockErr,
+		err: fleettime.WindowClockErr}} {
 		g := config.SeatGrant{ExpiresAt: config.SeatGrantLapseIn(n.at(grantedAt), time.Hour)}
-		stands := time.Hour - 4*iam.WindowClockErr
+		stands := time.Hour - 4*fleettime.WindowClockErr
 		if !g.Live(n.at(grantedAt.Add(stands - time.Nanosecond))) {
 			t.Errorf("%+v: a one-hour grant lapsed before %s", n, stands)
 		}

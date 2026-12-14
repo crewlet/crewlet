@@ -163,8 +163,8 @@
 // source moved nothing landing a record of nothing (gitlet.MirrorSync.Current),
 // which moves that instant all the same, and a pull mirror's import that
 // landed whole moving it to its end — so the listing stops at the first
-// mirror synced within the interval on every node, this one after a restart
-// included; this node's memory of its last attempts holds a mirror whose
+// mirror synced within the interval on the code log's clock (ADR-0210), on
+// every node, this one after a restart included; this node's memory of its last attempts holds a mirror whose
 // last attempt failed back for RetryAfter. What a whole listing does not
 // name, the worker forgets ([Mirrors.Due]).
 //

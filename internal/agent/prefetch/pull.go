@@ -6,23 +6,22 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
 // The PULL side of the same two searches the turn-start prefetch pushes.
 //
-// Both blocks are the prefetch's own, re-run on demand (`## Similar prior work`
-// and `## Personal memory`); a second implementation would drift from the
-// block shown at turn start.
+// Both are the prefetch's own searches, re-run on demand (`## Similar prior
+// work` and the similarity half of `## Personal memory`); a second
+// implementation would drift from the block shown at turn start.
 //
 // # Why a pull exists at all
 //
 // The push runs once against the trigger, and a thin one ("PR #42 got a
-// comment") is a pointer: similarity against it returns recent work, so both
-// blocks render a hint telling the executor to look again after recon. These
-// methods are what it looks with.
+// comment") is a pointer: neither block searches by meaning against it, the
+// episode block says to look again after recon, and the memory block shows
+// only the newest notes. These methods are what the seat looks with.
 
 // RecallEpisodes returns the seat's past turns most similar to text.
 //
@@ -66,39 +65,55 @@ func (f *Fetcher) RecallEpisodes(ctx context.Context, seat *org.Role, text strin
 	return learning.EpisodeSearch{Hits: hits, Unsearched: unsearched}, nil
 }
 
-// RecallMemories re-runs the personal-memory filter against a hint.
+// SearchMemories returns the seat's notes most similar to hint, most similar
+// first, at most limit: the turn-start block's similarity half, under the same
+// hold and the same rule on who a note may be shown to (senders, the turn's).
 //
-// The same pool, filter and refusal to fall back as the block: a failed filter
-// gives empty, since "the most recent eight" would leak a memory about one
-// person into another's turn. With the turn's senders, which the per-subject
-// rule cannot judge "party to the task" without.
-//
-// With the turn's attribution (aux): the call is the turn's cost, filed under
-// the turn and its tally like the turn-start filter's; unattributed, the seam
-// refuses it and the tool recalls nothing.
-func (f *Fetcher) RecallMemories(ctx context.Context, seat *org.Role, agentID, hint string,
-	senders []learning.Subject, aux auxspend.Use,
+// Three answers, as [Fetcher.RecallEpisodes] gives: the notes (none means none
+// searched resembles the hint), [ErrNoSimilarity] for a company with no
+// embeddings, and an error wrapping [ErrSimilarityFailed] for a search that
+// could not run. What it returns is marked retrieved, as the block's hits are.
+func (f *Fetcher) SearchMemories(ctx context.Context, seat *org.Role, agentID, hint string,
+	senders []learning.Subject, limit int,
 ) ([]learning.DiaryEntry, error) {
-	if f == nil || f.src.Diary == nil || seat == nil || agentID == "" {
-		return nil, nil
+	if f == nil || f.src.Diary == nil || seat == nil || agentID == "" || f.src.Fleet.IsZero() {
+		return nil, fmt.Errorf("%w: this node holds no diary for the seat", ErrSimilarityFailed)
 	}
 	if strings.TrimSpace(hint) == "" {
 		return nil, nil
 	}
-	// THE HINT IS THE ASK: it is the executor's own account of what the
-	// task is about, written after recon, and the whole of what the filter
-	// and the vector are judged against here.
-	request := Request{Seat: seat, AgentID: agentID, Task: hint, Ask: PlainAsk(hint),
-		Senders: senders, Aux: aux}
-	if f.src.AccessTold != nil {
-		// THE SAME HOLD AS THE TURN'S START: when the seat was last told its access.
-		request.AccessChangedAt = f.src.AccessTold(ctx, seat.Handle())
+	embedCtx, cancel := context.WithTimeout(ctx, EmbedBudget)
+	vector, err := f.embed(embedCtx, hint)
+	cancel()
+	if errors.Is(err, learning.ErrNoEmbeddings) {
+		return nil, ErrNoSimilarity
 	}
-	candidates := f.memoryCandidates(ctx, request, f.vectorFor(ctx, request, nil))
-	if len(candidates) == 0 {
-		return nil, nil
+	if err != nil {
+		return nil, fmt.Errorf("%w: embedding the hint: %w", ErrSimilarityFailed, err)
 	}
-	return f.filterMemories(ctx, request, candidates), nil
+	// THE SAME HOLD AS THE TURN'S START: when the seat was last told its access.
+	request := Request{Seat: seat, AgentID: agentID, Senders: senders}
+	if f.src.AccessChanged != nil {
+		request.AccessChanged = f.src.AccessChanged(ctx, seat.Handle())
+	}
+	hits, err := f.src.Diary.Recall(ctx, agentID, learning.RecallQuery{
+		Handle: agentID, Embedding: vector.Values, Model: vector.Model,
+		Limit: limit, Held: f.currency(request),
+	}, f.src.Fleet)
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading %s's notes: %w", ErrSimilarityFailed, seat.Handle(), err)
+	}
+	out := make([]learning.DiaryEntry, 0, len(hits))
+	ids := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		if hit.Entry.Expired(f.src.Fleet) || !hit.Entry.ShownTo(senders) {
+			continue
+		}
+		out = append(out, hit.Entry)
+		ids = append(ids, hit.Entry.ID)
+	}
+	f.markRetrieved(ctx, ids)
+	return out, nil
 }
 
 // ErrNoSimilarity reports that this company configured no embeddings, so a

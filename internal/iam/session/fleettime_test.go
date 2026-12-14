@@ -104,7 +104,7 @@ func TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly(t *testing.T) {
 
 // A MEASURE WIDER THAN THE CAP COUNTS AS NONE: a session of an hour, judged at
 // its start by a node two hours ahead, measured exactly but to within a
-// nanosecond more than [iam.WindowClockErr], reads ended on the raw clock; at
+// nanosecond more than [fleettime.WindowClockErr], reads ended on the raw clock; at
 // the cap the measure corrects it and the session stands.
 //
 // Mutation: build the signer on the clock as handed, and this is red.
@@ -134,7 +134,7 @@ func TestASessionIsJudgedOnTheRawClockPastTheMeasuresCap(t *testing.T) {
 	for _, tc := range []struct {
 		within time.Duration
 		want   session.Row
-	}{{iam.WindowClockErr, session.RowValid}, {iam.WindowClockErr + time.Nanosecond, session.RowEnded}} {
+	}{{fleettime.WindowClockErr, session.RowValid}, {fleettime.WindowClockErr + time.Nanosecond, session.RowEnded}} {
 		judge, err := session.New(session.Options{Material: keyring(), Limits: limits,
 			Clock: fleettime.New(func() time.Time { return fleet.Add(ahead) },
 				func() (time.Duration, time.Duration, bool) { return ahead, tc.within, true })})

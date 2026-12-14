@@ -233,7 +233,7 @@ func (f *benchFleet) compactor(b *testing.B, minMerge int, puts *traffic) (*comp
 	est := &recordedEstate{Estate: served{f.fleet}}
 	c, err := compact.New(compact.Options{Cache: f.home().Cache(), Objects: countingPuts{Store: f.store, t: puts},
 		Estate: est, Maintainers: maintainers{maintains: true}, NodeID: f.home().ID(), Limits: gitlet.DefaultLimits,
-		Metrics: rec, Logger: slog.New(slog.DiscardHandler)})
+		LogClock: logClock(time.Now), Metrics: rec, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -1177,7 +1177,7 @@ func benchPoll(b *testing.B, n int) {
 			reached := &unreached{}
 			c, err := compact.New(compact.Options{Cache: reached, Objects: countingPuts{Store: store, t: &traffic{}},
 				Estate: pagedListing{due: listed}, Maintainers: maintained, NodeID: "bench",
-				Limits: gitlet.DefaultLimits, Logger: slog.New(slog.DiscardHandler)})
+				Limits: gitlet.DefaultLimits, LogClock: logClock(time.Now), Logger: slog.New(slog.DiscardHandler)})
 			if err != nil {
 				b.Fatal(err)
 			}

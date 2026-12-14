@@ -58,28 +58,15 @@ func scopeOf(t *testing.T, tool string) string {
 }
 
 // appsOf is the apps a row has to declare, read off the authority table: the
-// row's own app for a change one app opens, its set for one ANY OF SEVERAL
-// apps opens ([authz.ClassAnyApp], [authz.AnyOf] — a question answered from
-// whichever halves the caller holds), and none for a change no app holds.
+// row's own app for a change an app opens, and none for a change no app holds.
 // Read on the tool's OWN verb, the one [builtin.Admits] asks when the act
-// transport offers it, and in the row's order, which is the order its refusal
-// names them in.
+// transport offers it.
 func appsOf(t *testing.T, tool string) []string {
 	t.Helper()
-	action := authz.Action(tool)
-	class, ok := authz.ClassOf(action)
+	app, ok := authz.AppOf(authz.Action(tool))
 	if !ok {
 		t.Fatalf("%s has no row in the authority table", tool)
 	}
-	if class == authz.ClassAnyApp {
-		set, _ := authz.AnyOf(action)
-		out := make([]string, 0, len(set))
-		for _, app := range set {
-			out = append(out, string(app))
-		}
-		return out
-	}
-	app, _ := authz.AppOf(action)
 	if app == "" {
 		return []string{}
 	}
@@ -352,6 +339,7 @@ func fullSurface(t *testing.T) *operator.Server {
 				Merges:          func(builtin.Actor) builtin.WorkMerger { return nil },
 				Moves:           func(builtin.Actor) builtin.WorkMover { return nil },
 				Watches:         func(builtin.Actor) builtin.WorkWatcher { return nil },
+				Fleet:           fleettime.New(nil, nil),
 				Search:          struct{ builtin.WorkSearcher }{},
 				ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 				CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },
@@ -403,10 +391,6 @@ func fullSurface(t *testing.T) *operator.Server {
 		Runs:   builtin.RunDeps{Desk: struct{ builtin.RunDesk }{}},
 		Pauses: builtin.SeatPauseDeps{Pauses: struct{ builtin.SeatPauseStore }{}},
 		Steer:  builtin.SteerDeps{Asker: struct{ builtin.FleetAsker }{}},
-		Answer: builtin.AnswerDeps{
-			Models: struct{ builtin.AnswerModels }{},
-			Budget: struct{ builtin.AnswerBudget }{},
-		},
 	})
 	// EVERY CHAT GESTURE A PERSON MAKES IS AMONG THEM, the read-state flush
 	// included: the chat screen writes through nothing else (ADR-0024), so a

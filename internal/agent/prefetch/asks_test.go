@@ -3,13 +3,17 @@ package prefetch_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -21,11 +25,13 @@ type ownAsks struct {
 	mu    sync.Mutex
 	open  map[string]int
 	asked []string
+	at    []time.Time
 }
 
-func (o *ownAsks) OwnAsks(_ context.Context, asker, person string, limit int) (worklet.OwnAsks, error) {
+func (o *ownAsks) OwnAsks(_ context.Context, asker, person string, limit int,
+	now time.Time) (worklet.OwnAsks, error) {
 	o.mu.Lock()
-	o.asked = append(o.asked, asker+"->"+person)
+	o.asked, o.at = append(o.asked, asker+"->"+person), append(o.at, now)
 	o.mu.Unlock()
 	n := o.open[person]
 	out := worklet.OwnAsks{Asks: []worklet.OwnAskRow{}, Total: worklet.ClaimTotal{Total: n}}
@@ -70,7 +76,7 @@ func TestATurnWithAPersonListsTheSeatsOpenAsksToThem(t *testing.T) {
 			{Handle: "ana", Name: "Ana Lind"}, {ExternalID: "U9", Platform: "chat", Name: "Stranger"},
 			{Handle: "bo", Name: "Bo Reyes"},
 		}}
-	got := fetch(t, prefetch.Sources{Asks: asks}, r).OpenAsks
+	got := fetch(t, prefetch.Sources{Asks: asks, Fleet: fleettime.New(nil, nil)}, r).OpenAsks
 
 	if strings.Join(asks.asked, ",") != "lead->ana,lead->bo" {
 		t.Errorf("read the asks to %v, want the two people once each", asks.asked)
@@ -89,8 +95,71 @@ func TestATurnWithAPersonListsTheSeatsOpenAsksToThem(t *testing.T) {
 	if strings.Contains(got, "Quality") {
 		t.Errorf("the block names an agent colleague's asks:\n%s", got)
 	}
-	none := fetch(t, prefetch.Sources{Asks: &ownAsks{open: map[string]int{}}}, r).OpenAsks
+	none := fetch(t, prefetch.Sources{Asks: &ownAsks{open: map[string]int{}}, Fleet: fleettime.New(nil, nil)},
+		r).OpenAsks
 	if none != "" {
 		t.Errorf("a seat with no open asks was handed %q", none)
+	}
+}
+
+// A TURN'S OPEN ASKS ARE READ AT THE FLEET'S EARLIEST EDGE, ONCE (ADR-0203):
+// on a node an hour ahead every person's asks are read at
+// [worklet.TrackerNow] of one reading, never the node's own clock.
+//
+// Mutation: read at the fetcher's own clock, or the fleet per person, and
+// this fails.
+func TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce(t *testing.T) {
+	t.Parallel()
+	o := &org.Organization{Name: "Acme", Units: []*org.Unit{{
+		Name: "Engineering", Lead: "lead",
+		Roles: []*org.Role{
+			{Name: "Tech Lead", DeclaredHandle: "lead"},
+			{Name: "Ana Lind", DeclaredHandle: "ana", Kind: org.KindHuman},
+			{Name: "Bo Reyes", DeclaredHandle: "bo", Kind: org.KindHuman},
+		},
+	}}}
+	o.Normalize()
+	fleet, within := time.Date(2031, 4, 16, 9, 0, 0, 0, time.UTC), 5*time.Second
+	reads := 0
+	clock := fleettime.New(func() time.Time { reads++; return fleet.Add(time.Hour) },
+		func() (time.Duration, time.Duration, bool) { return time.Hour, within, true })
+	asks := &ownAsks{open: map[string]int{"ana": 1, "bo": 1}}
+	fetch(t, prefetch.Sources{Asks: asks, Fleet: clock}, prefetch.Request{Seat: o.Role("lead"),
+		AgentID: "agent-1", Org: o, Boundary: provenance.NewBoundary(),
+		Senders: []learning.Subject{{Handle: "ana", Name: "Ana Lind"}, {Handle: "bo", Name: "Bo Reyes"}}})
+	if len(asks.at) != 2 || reads != 1 {
+		t.Fatalf("read the asks %d times on %d readings of the fleet, want two on one", len(asks.at), reads)
+	}
+	for _, at := range asks.at {
+		if !at.Equal(fleet.Add(-within)) {
+			t.Errorf("the asks were read at %v, want the fleet's earliest edge %v", at, fleet.Add(-within))
+		}
+	}
+}
+
+// OPEN ASKS WITH NO FLEET CLOCK ARE REFUSED, NAMING THE SETTING: the block is
+// left out and the node logs which source to set, rather than reading on its
+// own clock (a node ahead reads a start passed early) or failing as a panic.
+// The logger is process-wide, so the case is never parallel.
+//
+// Mutation: drop the refusal and the read panics into the block's recovery.
+func TestOpenAsksWithNoFleetClockAreRefused(t *testing.T) {
+	logs := &lockedBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	o := &org.Organization{Name: "Acme", Units: []*org.Unit{{Name: "Engineering", Lead: "lead",
+		Roles: []*org.Role{{Name: "Tech Lead", DeclaredHandle: "lead"},
+			{Name: "Ana Lind", DeclaredHandle: "ana", Kind: org.KindHuman}}}}}
+	o.Normalize()
+	unread := &ownAsks{open: map[string]int{"ana": 1}}
+	got := fetch(t, prefetch.Sources{Asks: unread}, prefetch.Request{Seat: o.Role("lead"),
+		AgentID: "agent-1", Org: o, Boundary: provenance.NewBoundary(),
+		Senders: []learning.Subject{{Handle: "ana", Name: "Ana Lind"}}}).OpenAsks
+	if got != "" || len(unread.asked) != 0 {
+		t.Errorf("open asks with no fleet clock read %v and rendered %q, want neither", unread.asked, got)
+	}
+	if line := logs.String(); !strings.Contains(line, "prefetch_open_asks_unread") ||
+		!strings.Contains(line, "Sources.Fleet") || strings.Contains(line, "panicked") {
+		t.Errorf("the node logged %s, want the refusal naming Sources.Fleet", line)
 	}
 }

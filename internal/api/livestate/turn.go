@@ -20,16 +20,24 @@ import (
 // no event of one turn is read against another's. An event of a turn the seat
 // does not hold opens it, however old, unless its end was seen.
 //
-// ORDERING. Start, phases and completion travel on different subjects and can
-// overtake one another. Two guards, as for the in-flight call: a stage moves
-// only on an event not older than the one that set THAT turn's stage, and an
-// ENDED turn is remembered by id so a straggler cannot put it back on the seat.
+// ORDERING is the package doc's: a turn's events apply as they arrive, and an
+// ENDED turn is remembered by id, so a straggler cannot put it back on the
+// seat until the turn's own start reopens it (a parked turn's resumed segment).
 
-// heldTurn is a turn the seat is on and `at`, the instant of the event that
-// last moved it: the turn's own reorder guard.
+// heldTurn is a turn the seat is on.
 type heldTurn struct {
 	turn *LiveTurn
-	at   stamp
+	// live is whether a live event moved the turn since the last feed gap:
+	// a seed leaves such a turn as the stream left it.
+	live bool
+	// epoch is the seat lease epoch the turn's newest step named, zero until
+	// one names any: a spawn under a newer epoch takes the turn as the
+	// previous holder's. See [agentLive.superseded].
+	epoch int64
+	// resumed is whether a resumed segment's start was seen: the launch it
+	// resumed from is settled, so until the set holds a new launch of the
+	// turn, the turn is on none ([LiveState.endLostRun]).
+	resumed bool
 }
 
 // turnList is the seat's turns for a reader, oldest first by start, `[]` for
@@ -95,6 +103,57 @@ func ownFailure(env Envelope, payload map[string]any) bool {
 	return env.Failed && str(payload, "host_phase") == ""
 }
 
+// superseded reports whether an event is a turn's step stamped with a seat
+// lease epoch below the newest the seat has shown: a SUPERSEDED HOLDER's
+// straggler, published before the seat changed hands and arriving after its
+// next tenure began. Applied, it would draw the turn back on the old node,
+// replace the new holder's call, or end the turn while it runs. The epoch
+// rises with every tenure, a holder's return included (A, B, then A again), so
+// the key is exact. A step naming no epoch and a nested record (a worker's,
+// published by the node driving the run's box, see [phaseStage]) pass.
+func (a *agentLive) superseded(eventType string, payload map[string]any) bool {
+	if a == nil || !tenureStep(eventType, payload) {
+		return false
+	}
+	epoch := epochOf(payload)
+	return epoch > 0 && epoch < a.epoch
+}
+
+// noteEpoch raises the seat's newest epoch to an accepted step's or spawn's.
+func (a *agentLive) noteEpoch(eventType string, payload map[string]any) {
+	if eventType != "agent_spawned" && !tenureStep(eventType, payload) {
+		return
+	}
+	if epoch := epochOf(payload); epoch > a.epoch {
+		a.epoch = epoch
+	}
+}
+
+// tenureStep reports whether an event is a turn's own step, published by the
+// node holding the seat under the epoch it names.
+func tenureStep(eventType string, payload map[string]any) bool {
+	switch eventType {
+	case "agent_turn_started", "agent_turn_progress", "agent_phase_started",
+		"agent_phase_completed", "agent_turn_completed":
+		return str(payload, "host_phase") == ""
+	}
+	return false
+}
+
+// epochOf is an event's seat lease epoch ([types.AgentTurnStarted.SeatEpoch]),
+// zero for none.
+func epochOf(payload map[string]any) int64 {
+	switch v := payload["seat_epoch"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	}
+	return 0
+}
+
 // markTurn is [LiveState.touchTurn] and [LiveState.noteTurn]: `moves` says
 // whether the event moves the turn's stage.
 func (s *LiveState) markTurn(agent *agentLive, env Envelope, payload map[string]any, stage Stage, moves bool) {
@@ -102,36 +161,29 @@ func (s *LiveState) markTurn(agent *agentLive, env Envelope, payload map[string]
 	if turnID == "" {
 		return
 	}
-	at := newStamp(env.Timestamp)
-	if ended, ok := s.endedTurns.get(turnID); ok && (at.empty() || !at.after(ended)) {
+	if s.endedTurns.has(turnID) {
 		return
 	}
 	held := agent.turns[turnID]
 	if held == nil {
-		// OPENED HOWEVER OLD THE EVENT: the seat's other turns say nothing
+		// OPENED BY ANY EVENT OF IT: the seat's other turns say nothing
 		// about this one, which may be a second turn running beside them.
-		held = &heldTurn{turn: &LiveTurn{TurnID: turnID, StartedAt: env.Timestamp, Stage: stage}, at: at}
+		held = &heldTurn{turn: &LiveTurn{TurnID: turnID, StartedAt: env.Timestamp, Stage: stage}}
 		if agent.turns == nil {
 			agent.turns = map[string]*heldTurn{}
 		}
 		agent.turns[turnID] = held
 	}
+	held.live = true
 	cur := held.turn
-	// A STAGE FROM AN OLDER EVENT DOES NOT MOVE IT. The start is published
-	// before the prefetch and the phase after it, but they are two subjects:
-	// a start that lands after its phase began would otherwise put a working
-	// seat back to gathering context. A RESUMED segment's start is newer
-	// than the suspension that parked it, so it moves the turn on.
-	if at.empty() || held.at.empty() || !at.before(held.at) {
-		if moves {
-			cur.Stage = stage
-			if !at.empty() {
-				held.at = at
-			}
-		}
-		if node := str(payload, "node"); node != "" {
-			cur.Node = node
-		}
+	if moves {
+		cur.Stage = stage
+	}
+	if node := str(payload, "node"); node != "" {
+		cur.Node = node
+	}
+	if epoch := epochOf(payload); epoch > held.epoch && tenureStep(env.Type, payload) {
+		held.epoch = epoch
 	}
 	if item := workItemOf(payload); item != nil {
 		cur.WorkItem = item
@@ -163,8 +215,7 @@ func (s *LiveState) endTurnRecord(agent *agentLive, env Envelope, turnID string,
 	if turnID == "" {
 		return
 	}
-	at := newStamp(env.Timestamp)
-	s.endedTurns.put(turnID, at)
+	s.endedTurns.put(turnID)
 	if held := agent.turns[turnID]; held != nil {
 		failed = failed || held.turn.failed
 		delete(agent.turns, turnID)
@@ -176,18 +227,8 @@ func (s *LiveState) endTurnRecord(agent *agentLive, env Envelope, turnID string,
 	case failed:
 		outcome = OutcomeFailed
 	}
-	s.setLastTurn(agent, LastTurn{TurnID: turnID, EndedAt: env.Timestamp, Outcome: outcome}, at)
-}
-
-// setLastTurn replaces the seat's last turn with `last`, unless the one held
-// ended later.
-func (s *LiveState) setLastTurn(agent *agentLive, last LastTurn, at stamp) {
-	if agent.lastTurn != nil && !at.empty() && !agent.lastTurnAt.empty() &&
-		at.before(agent.lastTurnAt) {
-		return
-	}
-	agent.lastTurn = &last
-	agent.lastTurnAt = at
+	agent.lastTurn = &LastTurn{TurnID: turnID, EndedAt: env.Timestamp, Outcome: outcome}
+	agent.lastTurnLive = true
 }
 
 // extendLastTurn moves the last turn's end to a later event OF THAT TURN — the
@@ -198,14 +239,10 @@ func (s *LiveState) extendLastTurn(agent *agentLive, env Envelope, turnID string
 	if last == nil || turnID == "" || last.TurnID != turnID {
 		return
 	}
-	at := newStamp(env.Timestamp)
-	if at.empty() || !at.after(agent.lastTurnAt) {
-		return
-	}
 	dup := *last
 	dup.EndedAt = env.Timestamp
 	agent.lastTurn = &dup
-	agent.lastTurnAt = at
+	agent.lastTurnLive = true
 }
 
 // applyTurnStarted is `agent_turn_started`: the turn is announced before its
@@ -215,26 +252,18 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 	if turnID == "" {
 		return false
 	}
-	if ended, ok := s.endedTurns.get(turnID); ok {
-		if at := newStamp(env.Timestamp); at.empty() || !at.after(ended) {
-			return false
-		}
-	}
+	// THE TURN'S OWN START reopens it, the one event that may: a parked
+	// turn's resumed segment, on whichever node holds the seat now.
+	s.endedTurns.remove(turnID)
 	before := agent.overlay()
 	s.touchTurn(agent, env, payload, StageContext)
+	if held := agent.turns[turnID]; held != nil && flag(payload, "resumed") {
+		held.resumed = true
+	}
 	// THE SEAT IS WORKING FROM ITS TURN'S START, not from its first phase:
 	// the prefetch before it is work, and a seat that looked idle through
-	// it looked idle with a wake in hand. On the state machine's own
-	// reorder guard, so a start older than the seat's newest state — a
-	// failure hold that came after it — moves nothing.
-	at := newStamp(env.Timestamp)
-	if held := agent.turns[turnID]; held != nil && held.turn.Stage == StageContext &&
-		(at.empty() || agent.stateTS.empty() || !at.before(agent.stateTS)) {
-		agent.working()
-		if !at.empty() {
-			agent.stateTS = at
-		}
-	}
+	// it looked idle with a wake in hand.
+	agent.working()
 	return !sameTurnOverlay(before, agent.overlay())
 }
 
@@ -246,7 +275,10 @@ func (s *LiveState) applyTurnStarted(agent *agentLive, env Envelope, payload map
 // ONLY A PARKED TURN ENDS HERE. A run fails while still launching too, when the
 // turn that launched it is still running and goes on to complete on its own —
 // so a turn in any other stage only learns that it carried a failure.
-func (s *LiveState) endLostRun(env Envelope, payload map[string]any) bool {
+//
+// AND ONLY FROM THE LAUNCH THE TURN IS ON, which `end` says by the run the set
+// held ([LiveState.applySandbox]): the package doc's LAUNCHES.
+func (s *LiveState) endLostRun(env Envelope, payload map[string]any, end runEnd) bool {
 	id := str(payload, "agent_id")
 	turnID := str(payload, "turn_id")
 	if id == "" || turnID == "" {
@@ -256,13 +288,15 @@ func (s *LiveState) endLostRun(env Envelope, payload map[string]any) bool {
 	if agent == nil {
 		return false
 	}
-	switch held := agent.turns[turnID]; {
-	case held != nil && held.turn.Stage == StageParked:
+	held := agent.turns[turnID]
+	switch {
+	case held == nil, end == endLeft, end == endUnheld && held.resumed:
+		return false
+	case held.turn.Stage == StageParked:
 		s.endTurnRecord(agent, env, turnID, true, false)
 		return true
-	case held != nil:
-		held.turn.failed = true
 	}
+	held.turn.failed = true
 	return false
 }
 

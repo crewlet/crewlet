@@ -186,6 +186,8 @@ type Joined struct {
 // what it deploys ([deliver]), and marks every entry of a counted channel
 // with no use in [NotUsedFor] as not used recently. It is pure, like the fold:
 // v's own entries are left as they were.
+//
+//fleettime:local decides only the not-used-recently mark a reader sees, a month against stamps from several writers; a skew shifts the mark by at most that skew.
 func Join(v View, j Joined, now time.Time) View {
 	v.Entries = slices.Clone(v.Entries)
 	for i := range v.Entries {

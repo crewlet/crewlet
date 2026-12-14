@@ -15,7 +15,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { introducedWarnings } from "~/protocol/configAnswer.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
-import { dryRunEntity, getEntity, putEntity } from "~/protocol/configWrite.ts";
+import { dryRunEntity, putEntity, readEntity } from "~/protocol/configWrite.ts";
 import type { AdvisorFinding, AdvisorOption } from "~/protocol/advisor.ts";
 import type { ConfigWarning } from "~/protocol/types.ts";
 
@@ -178,7 +178,7 @@ export function FixDialog({
  */
 async function preview(option: AdvisorOption, signal: AbortSignal): Promise<Check> {
   const { entity: kind, id } = option.change;
-  const read = await getEntity(kind, id, signal);
+  const read = await readEntity(kind, id, signal);
   if (read.kind !== "entity") {
     return { kind: "refused", message: refusalWords(read, COMPANY).message };
   }

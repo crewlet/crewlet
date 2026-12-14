@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // EVERY RELATION IS DRAWN IN ONE FAMILY: a request's path, what an entry
@@ -55,7 +56,7 @@ func described(t *testing.T) atlas.View {
 		m(atlas.Relates(sumGuess, atlas.RelationBelongsTo,
 			atlas.MustRef(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef"), unbacked, now)),
 		m(atlas.Relates(sumHost, atlas.RelationResolvesTo, sumGuess, ada, now)),
-	), now)
+	), coord.LogAt(now))
 }
 
 // A ROW SAYS WHO ANSWERS FOR AN ENTRY, WHAT IT IS FOR AND HOW MUCH RELIES ON
@@ -158,7 +159,7 @@ func TestAReasonIsTheEnginesOwnWords(t *testing.T) {
 		m(atlas.Says(host, atlas.FactPort, "2222", sre, now.Add(-time.Hour))),
 		m(atlas.Exists(sumSvc, ada, now)),
 	}
-	v := atlas.Join(atlas.Fold(claims, now), atlas.Joined{Signals: map[atlas.Ref][]atlas.Signal{tool: {
+	v := atlas.Join(atlas.Fold(claims, coord.LogAt(now)), atlas.Joined{Signals: map[atlas.Ref][]atlas.Signal{tool: {
 		{Kind: atlas.SignalSignInExpiring, Severity: atlas.SeverityWarning, Audience: atlas.AudienceHolders},
 		{Kind: atlas.SignalToolServerDown, Severity: atlas.SeverityDanger, Audience: atlas.AudienceHolders},
 		{Kind: atlas.SignalStandingAlarm, Severity: atlas.SeverityDanger, Audience: atlas.AudienceAdmins, Alarm: hostile},

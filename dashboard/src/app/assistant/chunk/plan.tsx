@@ -1068,7 +1068,10 @@ export function Plan({
    * engine turned it away, null where it did not.
    */
   const askAbout = (step: AssistantPlanStep, act: AssistantPlanStepRequest["act"]) =>
-    on.askForPlan?.({ card_id: cardId, step: step.id, act }) ?? Promise.resolve(null);
+    on.askForPlan?.(
+      { card_id: cardId, step: step.id, act },
+      { plan_id: plan.plan_id, step: step.id, act },
+    ) ?? Promise.resolve(null);
 
   /** Fill `step`'s setup field beside the panel and ask Ask Crewlet to fill it: settles once asked. */
   async function doIt(step: AssistantPlanStep): Promise<void> {

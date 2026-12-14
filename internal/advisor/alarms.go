@@ -48,16 +48,30 @@ const (
 	quickClear     = 10 * time.Minute
 )
 
-// AlarmEpisode is one stretch an alarm instance stood on a node: from its
-// raise to its clear, the clear zero while it stands.
+// AlarmEpisode is one stretch an alarm instance stood on a node. RaisedLogged
+// and ClearedLogged are when the advisor log took its raise and its clear (the
+// clear zero while it stands), the stamps a window cuts on; StoodFor is how
+// long it stood as the one tracker that saw both measured it, zero where none
+// was. A raise with no stamp (an older data node's answer) counts nowhere.
 type AlarmEpisode struct {
-	Node, Kind, Instance string
-	RaisedAt, ClearedAt  time.Time
+	Node, Kind, Instance        string
+	RaisedLogged, ClearedLogged time.Time
+	StoodFor                    time.Duration
 }
 
-// stood is how long the episode stood within [from, until].
+// stood is how long the episode stood within [from, until], a window on the
+// fleet's time its log stamps are read against, off by at most WindowClockErr
+// and the log's leaders' disagreement: one wholly inside counts the span its
+// tracker measured, else the overlap of its stamps with the window, a
+// standing one up to until.
 func (e AlarmEpisode) stood(from, until time.Time) time.Duration {
-	start, end := e.RaisedAt, e.ClearedAt
+	if e.RaisedLogged.IsZero() {
+		return 0
+	}
+	start, end := e.RaisedLogged, e.ClearedLogged
+	if e.StoodFor > 0 && !end.IsZero() && !start.Before(from) && !end.After(until) {
+		return e.StoodFor
+	}
 	if end.IsZero() || end.After(until) {
 		end = until
 	}
@@ -90,15 +104,16 @@ type waitedOn struct {
 // its own load, not a burst ([waitedOn]), the nodes sorted.
 func waitsOf(ev Evidence, kind string) []waitedOn {
 	nodes, by := episodesOf(ev, kind)
+	until := ev.EpisodesUntil
 	var out []waitedOn
 	for _, node := range nodes {
 		var day int64
 		var total time.Duration
 		for _, e := range by[node] {
-			if !e.RaisedAt.Before(ev.Until.Add(-24 * time.Hour)) {
+			if !e.RaisedLogged.IsZero() && !e.RaisedLogged.Before(until.Add(-24*time.Hour)) {
 				day++
 			}
-			total += e.stood(ev.Until.Add(-Window), ev.Until)
+			total += e.stood(until.Add(-Window), until)
 		}
 		if day < minWaitsADay && total < minWaitTotal {
 			continue
@@ -151,15 +166,17 @@ func boxMemoryHeld(ev Evidence, _ func(string) SeatKind) []Finding {
 // falseAlarm is one finding per node whose `objective_burn` alarm cleared within
 // [quickClear] of its raise [minQuickClears] times in the week: the engine's
 // objective judging short bursts the node recovered from, said so that nobody
-// reads them as outages.
+// reads them as outages. Quick is the span its tracker measured, never the
+// distance between two records' stamps, which a late write stretches; a clear
+// that carried none is never quick.
 func falseAlarm(ev Evidence, _ func(string) SeatKind) []Finding {
 	nodes, by := episodesOf(ev, AlarmObjectiveBurn)
 	var out []Finding
 	for _, node := range nodes {
 		var quick int64
 		for _, e := range by[node] {
-			if !e.ClearedAt.IsZero() && e.ClearedAt.Sub(e.RaisedAt) <= quickClear &&
-				!e.RaisedAt.Before(ev.Until.Add(-Window)) {
+			if e.StoodFor > 0 && e.StoodFor <= quickClear && !e.RaisedLogged.IsZero() &&
+				!e.RaisedLogged.Before(ev.EpisodesUntil.Add(-Window)) {
 				quick++
 			}
 		}

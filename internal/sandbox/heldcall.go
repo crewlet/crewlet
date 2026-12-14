@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -326,14 +325,14 @@ func (h HeldCall) Calling() bool { return !h.CallingAt.IsZero() }
 
 // HeldLapseIn is a growth act's lapse held now on c ([HeldCall.LapsesAt]):
 // [HeldLapse] on, minted at the fleet's earliest with its measure held to
-// iam.WindowClockErr, so it is honoured never late and at most 40 s early.
+// fleettime.WindowClockErr, so it is honoured never late and at most 40 s early.
 func HeldLapseIn(c fleettime.Clock) fleettime.Lapse {
 	return windowClock(c).LapseIn(HeldLapse)
 }
 
 // Lapsed reports whether the call lapses and has lapsed on c
 // ([HeldCall.LapsesAt]), judged at the fleet's latest with its measure held to
-// iam.WindowClockErr: it then takes Deny alone, never an answer that makes it.
+// fleettime.WindowClockErr: it then takes Deny alone, never an answer that makes it.
 // A call with no lapse never has, though a zero Lapse has passed.
 func (h HeldCall) Lapsed(c fleettime.Clock) bool {
 	return !h.LapsesAt.IsZero() && h.LapsesAt.Passed(windowClock(c))
@@ -822,12 +821,12 @@ func (s *CallSeal) OpenResult(turnID string, h HeldCall) (HeldResult, error) {
 // is the node's raw clock, and the lapse its fleet clock's earliest edge read
 // at once ([HeldLapseIn]), which stands from the raw clock by the node's skew
 // (objstore.AssumedClockSkew at most, the fleet's bound on any clock), the
-// measure's error and the edge's width (iam.WindowClockErr each at most). A
+// measure's error and the edge's width (fleettime.WindowClockErr each at most). A
 // shape rule on two stored instants, judging no clock.
 func heldLapseShaped(heldAt, lapses time.Time) bool {
 	if lapses.IsZero() {
 		return false
 	}
 	off := lapses.Sub(heldAt.Add(HeldLapse))
-	return max(off, -off) <= objstore.AssumedClockSkew+2*iam.WindowClockErr
+	return max(off, -off) <= objstore.AssumedClockSkew+2*fleettime.WindowClockErr
 }

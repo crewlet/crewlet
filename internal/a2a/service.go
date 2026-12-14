@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -90,13 +90,17 @@ type Options struct {
 	// Mailboxes confirms a seat's mailbox before an ask or an answer
 	// addressed to it records anything ([Mailboxes]). Nil confirms nothing.
 	Mailboxes Mailboxes
-	Now       func() time.Time
-	NewID     func() string
+	// Mint is the instant a channel records an open, a message or a close
+	// at, and the instant the wake an ask or an answer sends carries, from
+	// ONE reading each: the engine's event mint (ADR-0203, "An event's
+	// instant"). Nil is the wall clock.
+	Mint  func() fleettime.Started
+	NewID func() string
 }
 
 // New builds a service.
 func New(channels Store, pub queue.Publisher, opts Options) (*Service, error) {
-	k, err := newKeeper(channels, pub, opts.Now)
+	k, err := newKeeper(channels, pub, opts.Mint)
 	if err != nil {
 		return nil, err
 	}

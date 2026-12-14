@@ -126,13 +126,6 @@ const (
 	// running, or not waiting for what the call supplies.
 	RefusalNotRunning Refusal = "not_running"
 
-	// RefusalBudgetExhausted — the company's token budget has no room left
-	// in one of its windows, so a call that would spend tokens was not
-	// made. Nothing was spent. It clears when that window turns over or
-	// when somebody raises its ceiling, never by trying again sooner — the
-	// sentence names the window and when it resets.
-	RefusalBudgetExhausted Refusal = "budget_exhausted"
-
 	// RefusalCompanyHeld — whatever runs the engine holds the company
 	// (ADR-0205), so a call that would start new work was not made.
 	// Nothing was spent. Only lifting the hold clears it, never a retry,
@@ -181,7 +174,7 @@ var Refusals = []Refusal{
 	RefusalStaleVersion, RefusalConflict, RefusalNotReady, RefusalExists,
 	RefusalAlreadyAnswered, RefusalReassignmentBudget, RefusalInboxFull,
 	RefusalQuotaExceeded, RefusalNotesFull, RefusalNotesSpent,
-	RefusalNotRunning, RefusalBudgetExhausted, RefusalCompanyHeld,
+	RefusalNotRunning, RefusalCompanyHeld,
 	RefusalStoreFull, RefusalUnavailable, RefusalInternalError, RefusalVendorForbidden,
 }
 

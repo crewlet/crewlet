@@ -67,7 +67,7 @@ type TokensDeps struct {
 	// Fleet is the fleet's time a token's expiry is judged on, at its
 	// earliest, so a node whose clock runs ahead never refuses one early,
 	// and its proof is stamped on, at its earliest, so none honours it late
-	// (ADR-0203); held to [iam.WindowClockErr]. REQUIRED: the engine's
+	// (ADR-0203); held to [fleettime.WindowClockErr]. REQUIRED: the engine's
 	// FleetTime().
 	Fleet fleettime.Clock
 }
@@ -87,7 +87,7 @@ func NewTokens(deps TokensDeps) (*Tokens, error) {
 			"fleet's time a token's expiry is judged on; pass the engine's FleetTime()")
 	}
 	return &Tokens{directory: deps.Directory, chart: deps.Chart,
-		fleet: deps.Fleet.WithinAtMost(iam.WindowClockErr)}, nil
+		fleet: deps.Fleet.WithinAtMost(fleettime.WindowClockErr)}, nil
 }
 
 // WithTokens installs the machine-token arm and returns the guard for

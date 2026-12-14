@@ -44,10 +44,10 @@ export async function answerHeldCall(
 /**
  * The held call `id` whole, as whoever may answer it reads it before Allow
  * once of a call its tool asks about every time: every argument, and the
- * digest the answer names.
+ * digest the answer names. `signal` ends the read.
  */
-export async function readHeldCall(id: string): Promise<McpHeldWhole> {
-  const read = await rest.request("GET", `/mcp-approvals/${pathSegment(id)}`);
+export async function readHeldCall(id: string, signal: AbortSignal): Promise<McpHeldWhole> {
+  const read = await rest.request("GET", `/mcp-approvals/${pathSegment(id)}`, { signal });
   return read.body as McpHeldWhole;
 }
 

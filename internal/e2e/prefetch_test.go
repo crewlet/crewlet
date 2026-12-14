@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/store"
@@ -58,7 +59,7 @@ func remember(t *testing.T, n *node, content string) {
 	err := diary.Write(t.Context(), learning.DiaryEntry{
 		ID: "mem-" + content[:4], AgentID: seat.AgentID.String(),
 		Kind: learning.DiaryLong, Content: content,
-		Source: "test", CreatedAt: time.Now().UTC(),
+		Source: "test", CreatedAt: fleettime.New(nil, nil).Started(),
 	})
 	if err != nil {
 		t.Fatalf("write memory: %v", err)
@@ -227,14 +228,14 @@ func wakeWithPointer(t *testing.T, n *node, handle string) {
 	}
 }
 
-// THE WHOLE RECON PATH: a pointer trigger gates the turn-start search off,
-// and the executor recovers it by ASKING — with a query it writes once it
-// knows what the task actually needs.
+// THE EXECUTOR SEARCHES THE KNOWLEDGE BASE ITSELF, with a query it writes once
+// it knows what the task actually needs: the turn start searches nothing, and
+// on a pointer trigger the pointer would be the worst query there is.
 //
-// Neither half is observable without a knowledge backend, which is why this
-// test stands one up: with no searcher the gate and the recovery both render
-// nothing and a broken wire looks exactly like a working one.
-func TestAPointerTriggerDefersTheKnowledgeSearchToTheExecutor(t *testing.T) {
+// Not observable without a knowledge backend, which is why this test stands
+// one up: with no searcher the search renders nothing and a broken wire looks
+// exactly like a working one.
+func TestTheExecutorSearchesTheKnowledgeBaseItself(t *testing.T) {
 	t.Parallel()
 	wiki := fakeWiki(t)
 	n := startWith(t, wikiCompany(wiki.url))
@@ -248,14 +249,8 @@ func TestAPointerTriggerDefersTheKnowledgeSearchToTheExecutor(t *testing.T) {
 	wakeWithPointer(t, n, "ceo")
 	waitForTurn(t, n)
 
-	// THE PROMPT says to look again rather than carrying pages found by
-	// searching "PR !42 got a comment".
-	system := executorPrompt(t, n)
-	if !strings.Contains(system, "no team documents surfaced at turn start") {
-		t.Fatalf("the gated prompt does not say to search later:\n%s", tail(system))
-	}
-	// And the executor holds the tool that does the looking, or the
-	// instruction points at nothing. OFFERED, not named in the system prompt:
+	// The executor holds the tool that does the looking. OFFERED, not named
+	// in the system prompt:
 	// a held tool's whole definition reaches the model with every request,
 	// and the system prompt lists only the tools a seat could still discover.
 	if offered := executorOffered(t, n); !slices.Contains(offered, "search_knowledge") {
@@ -294,11 +289,10 @@ func TestAPointerTriggerDefersTheKnowledgeSearchToTheExecutor(t *testing.T) {
 	}
 }
 
-// A SUBSTANTIVE TRIGGER searches once at turn start and the executor does not
-// ask again: the prefetch already ran against a real trigger, and searching
-// anyway would spend a model call and a search to produce the block the agent
-// has already read.
-func TestASubstantiveTriggerSearchesOnceAtTurnStart(t *testing.T) {
+// A TURN START SEARCHES NO KNOWLEDGE, however substantive its trigger: the
+// pages a turn needs are the executor's to search for, and a search made on
+// the trigger's words would put pages in front of it nobody chose.
+func TestATurnStartSearchesNoKnowledge(t *testing.T) {
 	t.Parallel()
 	wiki := fakeWiki(t)
 	n := startWith(t, wikiCompany(wiki.url))
@@ -307,22 +301,11 @@ func TestASubstantiveTriggerSearchesOnceAtTurnStart(t *testing.T) {
 	n.wake(t, "ceo", "the staging login redirect keeps looping, can you look")
 	waitForTurn(t, n)
 
-	if system := executorPrompt(t, n); !strings.Contains(system, "Staging runbook") {
-		t.Fatalf("the executor did not receive the knowledge block:\n%s", tail(system))
+	if system := executorPrompt(t, n); strings.Contains(system, "Staging runbook") {
+		t.Fatalf("the executor was handed a page nobody searched for:\n%s", tail(system))
 	}
-	if got := len(wiki.searched()); got != 1 {
-		t.Fatalf("a substantive trigger ran %d searches, want exactly one", got)
-	}
-
-	// AND THE PAGE IT WAS GIVEN IS RECORDED AS READ, against the page and
-	// the backend its id is an address in — the half of "which pages does
-	// this company's staff read" that no tool call ever shows, because the
-	// engine searched on the seat's behalf.
-	read := knowledgeReadVia(t, n, types.ReadViaPrefetch)
-	if read.Backend != "confluence" || read.AgentHandle != "ceo" || read.Phase != "" ||
-		len(read.Pages) != 1 || read.Pages[0].ID != "page-1" || read.Pages[0].Rank != 1 ||
-		read.Query == "" {
-		t.Errorf("prefetch read = %+v; want page-1 at rank 1 on confluence, with its query and no phase", read)
+	if got := wiki.searched(); len(got) != 0 {
+		t.Fatalf("the turn start searched the knowledge base: %q", got)
 	}
 }
 
@@ -333,7 +316,7 @@ func knowledgeReadVia(t *testing.T, n *node, via types.KnowledgeReadVia) *types.
 	var found *types.KnowledgeRead
 	waitFor(t, "a knowledge_read via "+string(via)+" to be stored", func() bool {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Type: "knowledge_read", Limit: 50})
+			store.ListQuery{FloorAt: time.Now(), Type: "knowledge_read", Limit: 50})
 		if err != nil {
 			return false
 		}

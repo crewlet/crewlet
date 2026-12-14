@@ -70,7 +70,7 @@ func hostFleetOn(t *testing.T) (store sandbox.PendingStore, a, b *hostNode, brok
 func hostFleetServing(t *testing.T, held, waiting int) (store sandbox.PendingStore, a, b *hostNode,
 	broker *queuemem.Broker) {
 	t.Helper()
-	store = sandbox.NewCoordStore(coordmem.NewFleet())
+	store = sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	broker = queuemem.NewBroker()
 	node := func(id string) *hostNode {
 		q := broker.Client()
@@ -380,7 +380,7 @@ func TestABoxReadTheFleetDidNotSignReadsNothing(t *testing.T) {
 }
 
 // A REPLY TOO LARGE FOR THE BROKER IS CARRIED AT THE SMALLER BOUND. A host holds
-// each piece of a run's own text to the most one condensation reads before it
+// each piece of a run's own text to the first of sandbox.BoxReadCarries before it
 // signs its reply; three such pieces fit the broker's ceiling unless JSON grows
 // them several-fold, which text full of quotes and angle brackets makes it do —
 // and a reply the broker refuses is a host that never answered, every
@@ -395,7 +395,7 @@ func TestAReplyTooLargeForTheBrokerIsCarriedAtTheSmallerBound(t *testing.T) {
 	store, a, b := hostFleet(t)
 	run := runOnHost(t, store, a, "t1")
 	// EACH PIECE AT THE FIRST BOUND, written so JSON grows it about fourfold.
-	heavy := strings.Repeat(strings.Repeat(`"<`, 40)+"\n", sandbox.MaxCondenseBytes/81)
+	heavy := strings.Repeat(strings.Repeat(`"<`, 40)+"\n", sandbox.BoxReadCarries[0]/81)
 	a.runner.Finish(sandbox.Result{Text: heavy, Error: heavy})
 	claimed, won, err := store.ClaimForResume(t.Context(), "t1",
 		sandbox.CompletionTail(run.LaunchID), sandbox.Fence{})

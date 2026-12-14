@@ -18,10 +18,18 @@ import {
   useSavedRevision,
   type SavedRevision,
 } from "./savedRevision.ts";
-import { company, EDITOR, Engine, InertWebSocket, json, mountBuilder } from "./testkit.tsx";
+import {
+  company,
+  EDITOR,
+  Engine,
+  InertWebSocket,
+  json,
+  mountBuilder,
+  type Script,
+} from "./testkit.tsx";
 import { toastText } from "~/testing.tsx";
 import { healthFrame } from "~/test/health.ts";
-import { settled } from "~/test/settle.ts";
+import { eventually, settled } from "~/test/settle.ts";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -958,6 +966,69 @@ describe("in the builder", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Copy as YAML" }));
     const dialog = await screen.findByRole("dialog", { name: "The company as YAML" });
     expect(await within(dialog).findByText(said)).toBeDefined();
+  });
+
+  /** An engine refusing the first read of the company as YAML with a `503` naming a two-second wait. */
+  function refusingTheYamlOnce(): Script {
+    let refused = false;
+    return (r) => {
+      if (r.query.get("format") !== "yaml") return null;
+      if (refused) {
+        return new Response("name: Acme\n", {
+          status: 200,
+          headers: { "Content-Type": "application/yaml", ETag: '"r-saved"' },
+        });
+      }
+      refused = true;
+      return json({ error: "unavailable", message: "Can't answer right now." }, 503, {
+        "Retry-After": "2",
+      });
+    };
+  }
+  const yamlReads = (engine: Engine) =>
+    engine.requests.filter((r) => r.method === "GET" && r.query.get("format") === "yaml").length;
+
+  // THE DIALOG'S OWN READ, made as it opens: one the engine refused naming a
+  // wait is made again once the wait is out, and no sooner, the dialog
+  // loading meanwhile. Read once, it said the refusal at once and never read
+  // again. Mutation: read the company once, as a press does, and this fails.
+  test("Copy as YAML refused naming a wait reads the company again once the wait is out", async () => {
+    const engine = new Engine(company());
+    engine.script = refusingTheYamlOnce();
+    await save(engine, () => null);
+    const copy = await screen.findByRole("button", { name: "Copy as YAML" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(copy);
+    await settled(() => engine.requests.length);
+    const dialog = screen.getByRole("dialog", { name: "The company as YAML" });
+    expect(yamlReads(engine)).toBe(1);
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(within(dialog).getByText("Loading the saved revision")).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(1_999));
+    await settled(() => engine.requests.length);
+    expect(yamlReads(engine)).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await settled(() => engine.requests.length);
+    expect(yamlReads(engine)).toBe(2);
+    await eventually(() => expect(dialog.querySelector("code")?.textContent).toBe("name: Acme"));
+  });
+
+  // CLOSED DURING THE WAIT, the dialog reads nothing more. Mutation: leave its
+  // read going as it closes, and this fails.
+  test("Copy as YAML closed during the engine's wait reads the company no more", async () => {
+    const engine = new Engine(company());
+    engine.script = refusingTheYamlOnce();
+    await save(engine, () => null);
+    const copy = await screen.findByRole("button", { name: "Copy as YAML" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(copy);
+    await settled(() => engine.requests.length);
+    expect(yamlReads(engine)).toBe(1);
+    const dialog = screen.getByRole("dialog", { name: "The company as YAML" });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await settled(() => engine.requests.length);
+    expect(yamlReads(engine)).toBe(1);
   });
 
   test("Copy as YAML says when what it read is a later revision", async () => {

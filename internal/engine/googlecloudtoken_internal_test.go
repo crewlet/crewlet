@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -158,8 +159,9 @@ roles:
 }
 
 // googleCloudEngine is an engine on c whose secret store holds the federation
-// key and whose ledger records builder's account as made at made, issuing
-// through g and nothing else.
+// key and whose ledger records builder's account as made and granted at made,
+// the grant's settling minted then as a sync mints it, issuing through g and
+// nothing else.
 func googleCloudEngine(t *testing.T, c *Company, g *seatGoogle, made time.Time) *Engine {
 	t.Helper()
 	e := &Engine{environ: config.MapSource{googlecloud.FederationKeySecret: testFederationKey(t)},
@@ -173,6 +175,10 @@ func googleCloudEngine(t *testing.T, c *Company, g *seatGoogle, made time.Time) 
 		Kind: integration.KindGoogleCloud, Handle: "builder",
 		Account: &seataccess.Account{ID: gcpBuilderID, Name: "crewlet-builder-0a1b@acme-crewlet-id.iam.gserviceaccount.com",
 			CreatedAt: made, CreatedByPass: "test", State: seataccess.AccountActive},
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
+			Settling: &seataccess.Settling{Reason: googlecloud.ReasonGranting,
+				Until: seataccess.SettleClock(fleettime.New(func() time.Time { return made }, nil)).
+					DeadlineIn(googlecloud.GrantSettle)}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

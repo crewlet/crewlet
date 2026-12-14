@@ -83,12 +83,6 @@ const (
 	// the estate router asks the next.
 	ReadBudget = 2 * time.Second
 
-	// PrefetchScanBudget is what the knowledge scan a turn's prefetch runs was
-	// promised: the turn waits for it before its first token, so it is half of
-	// what a person searching on purpose waits ([InteractiveSearchTarget]).
-	// Read off the node that coordinates the scan.
-	PrefetchScanBudget = 500 * time.Millisecond
-
 	// HeadroomAlarmFraction is how little of a log's byte ceiling may remain
 	// before an operator is told: a tenth, as raising a ceiling needs a
 	// maintenance window and a tenth of a 29 GiB log is days of writing. The
@@ -277,7 +271,6 @@ const (
 	KindTrimBlocked         Kind = "trim_blocked"
 	KindDeferredOld         Kind = "deferred_old"
 	KindFloorUnknown        Kind = "floor_unknown"
-	KindPrefetchSlow        Kind = "prefetch_slow"
 	KindSearchSlow          Kind = "search_slow"
 	KindSearchDegraded      Kind = "search_degraded"
 	KindSearchScoped        Kind = "search_scoped"
@@ -421,10 +414,8 @@ type Reading struct {
 	FloorUnknownFor   time.Duration
 	FloorUnknownCause string
 
-	// PrefetchP95 and SearchP95 are the knowledge scans this node coordinated:
-	// a turn's prefetch, and those somebody ran on purpose. Two series, each
-	// held to its own budget.
-	PrefetchP95, SearchP95 time.Duration
+	// SearchP95 is the knowledge scans this node coordinated.
+	SearchP95 time.Duration
 
 	// SearchDegradedFraction and SearchScopedFraction are the fractions of
 	// searches answered without the semantic half and without the whole
@@ -782,9 +773,11 @@ type ModelCondition struct {
 	// environment value, a login, or a harness that declares no lifetime.
 	ExpiresAt time.Time
 
-	// RefusedAt is the latest auth failure on any live node when newer than the
-	// latest answer on any node, zero otherwise; RefusedSaid is what the harness
-	// said.
+	// RefusedAt is the latest auth failure on any live node when no older
+	// than the latest answer on any node, both by age on the node status
+	// bucket's clock (internal/engine's modelConditions), zero otherwise: the
+	// writer's instant, shown only, never judged. RefusedSaid is what the
+	// harness said.
 	RefusedAt   time.Time
 	RefusedSaid string
 
@@ -792,11 +785,14 @@ type ModelCondition struct {
 	// or the assistant names it. An entry nobody runs is no alarm.
 	NoSignIn bool
 
-	// SittingOut is the latest window it sits out across live nodes, nil if none.
-	SittingOut *coord.ModelSitOut
-
-	// WaitingSince is the earliest instant a seat was parked on a chain naming
-	// it, across live nodes; zero when none waits.
+	// SittingOut is the window with the most left across live nodes, nil if
+	// none, and WaitingSince when the longest wait began; zero when none
+	// waits. Each is RESTATED ON THE GATHERING NODE'S CLOCK from what the
+	// node status bucket's clock leaves of it (internal/engine's
+	// modelConditions), after [Reading.ModelsAt]: a reading is judged only
+	// where it was gathered, so a window ends late and a wait counts short
+	// against ModelsAt, never early.
+	SittingOut   *coord.ModelSitOut
 	WaitingSince time.Time
 }
 
@@ -1282,24 +1278,6 @@ var table = []rule{
 			"named: its reads are still served from the floor it last read, " +
 			"though its writes at an expectation of zero are already refused. See " +
 			"docs/guides/retention.md, \"An unreadable trim floor\".",
-	},
-	{
-		kind:  KindPrefetchSlow,
-		title: "Knowledge lookups are slow",
-		person: "Agents wait longer than planned for knowledge lookups before each turn. " +
-			"Add a data server, or check the server's storage.",
-		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("the knowledge scans this node ran for turns' prefetches "+
-					"are past their %s budget at p95: up to %s", spoken(PrefetchScanBudget),
-					spoken(r.PrefetchP95)),
-				r.PrefetchP95 > PrefetchScanBudget
-		},
-		remedy: "Every turn whose knowledge prefetch this node scans waits for the " +
-			"scan before its first token, whichever node the turn runs on. Check " +
-			"this node's store latency (`pool_starved`, `barrier_slow`) and the " +
-			"corpus against what one node's share can scan in the budget: adding " +
-			"a data node divides the buckets again, with no configuration and no " +
-			"rebuild. See docs/guides/search.md.",
 	},
 	{
 		kind:  KindSearchSlow,

@@ -210,6 +210,14 @@ func (s *Decisions) refuse(w http.ResponseWriter, r *http.Request, key string, e
 		httpjson.Fail(w, http.StatusConflict, httpjson.CodeActionAlreadyClaimed)
 	case errors.Is(err, approval.ErrNotDue):
 		httpjson.Fail(w, http.StatusConflict, httpjson.CodeActionNotDue)
+	case errors.Is(err, approval.ErrLogUnread):
+		// NOT A CLOSED WINDOW: nothing was judged or recorded, and the same
+		// report sent again once the assistant log's clock reads decides it.
+		s.log.WarnContext(r.Context(), "assistant_decision_log_unread", "path", r.URL.Path,
+			"error", err)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
+			httpjson.Detail{"detail": "The assistant log's clock could not be read, so this " +
+				"browser step's claim could not be judged. Send it again."})
 	case errors.Is(err, approval.ErrStepUp):
 		// THE STEP-UP THE WRITE'S OWN VERB, OR A SHARE TO THE WHOLE
 		// COMPANY, ASKS (D09), answered on the approval itself: nothing was

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -224,7 +225,8 @@ func (r *roundTrip) writerClaiming(claims coord.Backend) *worklet.Writer {
 		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID,
 		Claims: claims, Leads: r.leads,
 		Actor: "ana", ActorKind: worklet.AuthorHuman,
-		Now: func() time.Time { return r.at },
+		Now:   func() time.Time { return r.at },
+		Fleet: fleettime.New(func() time.Time { return r.at }, nil),
 	})
 	if err != nil {
 		r.t.Fatalf("build the writer: %v", err)

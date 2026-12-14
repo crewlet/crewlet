@@ -47,10 +47,10 @@ import { ClientContext } from "./store-hooks.ts";
 import { useAskedAgainOnFailure } from "./failedReads.ts";
 import { APPLIED_REVISION, EVERY_QUESTION, session } from "~/protocol/session.ts";
 import {
+  engineWaitMs,
   isAbort,
   readFault,
   RestError,
-  retryAfterMs,
   type LogRefusal,
   type QueryRefusal,
 } from "~/protocol/index.ts";
@@ -255,7 +255,7 @@ export function useRest<T>(
       }));
       // THE ENGINE'S WAIT, read the one way every retry here reads it: a
       // zero — no `Retry-After` on its 503 — is never on a timer.
-      const wait = error.retryHint === null ? null : retryAfterMs(error.retryHint);
+      const wait = engineWaitMs(error);
       if (wait !== null) {
         retry.current = setTimeout(() => {
           if (generation.current === mine) void run(true);

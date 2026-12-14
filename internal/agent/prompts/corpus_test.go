@@ -1,6 +1,11 @@
 package prompts
 
-import "github.com/crewlet/crewlet/internal/org"
+import (
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/org"
+)
 
 // The REAL-SHAPED inputs the outline tests build every prompt from: embedded
 // content carries headings of its own, as production content does, so an
@@ -115,7 +120,6 @@ func richExecutorInput() ExecutorInput {
 		SynthesizedSkills:   "## Deploy summaries\nLead with the version.",
 		EpisodeRecall:       "### 2026-09-30 — deploy 2.2\nposted in #eng",
 		PersonalMemory:      "# Diary\n- Ana likes threads",
-		RelevantKnowledge:   "## Runbook: deploys\n1. tag\n2. ship 🚢",
 		ThreadContext:       "- Ana: ## not a heading of ours\n- Bo: ok",
 		OpenAsks:            "To Ana Lind (ana), 1 open:\n- ACME-12 \"Ship it\": \"Merge now?\"",
 		Systems:             "- orders-db (datastore, on/ssh/db-1/postgres/5432): confirmed; runs_on db-1",
@@ -123,6 +127,10 @@ func richExecutorInput() ExecutorInput {
 			"- GitHub (acme/api): Contents Read and write. Not in your Crewlet grant: Workflows.",
 	}
 }
+
+// anasHold is a person's hold of the agent's browser, released.
+var anasHold = BrowserHold{Seat: "ana", From: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC),
+	To: time.Date(2026, 10, 1, 9, 4, 0, 0, time.UTC), EndedBy: coord.ControlReleased}
 
 func richReviewInput() ReviewInput {
 	return ReviewInput{
@@ -132,6 +140,7 @@ func richReviewInput() ReviewInput {
 		OpenQuestions:     "Which channel next week? 🤔",
 		Produced:          producedReport,
 		ToolLog:           "- `slack_post` → success",
+		BrowserHolds:      BrowserHolds([]BrowserHold{anasHold}, 1),
 		RefusedReplies:    RefusedReplies([]RefusedReply{{Messages: 2, Bytes: 600 << 10, MaxBytes: 512 << 10}}),
 		EarlierIterations: iterationLedger,
 		Delivered:         DeliveredRefs([]string{"acme/api#41 — fix the flake 🧪"}, 2),

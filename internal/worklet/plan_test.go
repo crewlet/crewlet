@@ -667,6 +667,7 @@ func taskReads() map[string]indexedRead {
 		// reads of who names the purged task.
 		"a task's relations cleared": seek(relationsKey,
 			childClearStatement("tracker_relations"), task),
+		"a task's edge instants kept": seek(relationsKey, relationStampsStatement, task),
 		"a task's relations written": seek(mirrorKey, store.InsertStatement(
 			relationsInsertPrefix, relationsInsertRow, relationsInsertConflict, 1),
 			task, other, "waiting_on", "waiting_on", other, task, 0, "", 1),

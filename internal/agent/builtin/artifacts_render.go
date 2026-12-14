@@ -75,7 +75,7 @@ const renderDir = ".crewlet/renders"
 // renderCandidates are the render tool a seat's registry may offer.
 func renderCandidates(deps Deps) []candidate {
 	a := deps.Artifacts
-	a.work, a.compact = deps.Work, deps.Compact
+	a.work = deps.Work
 	d := dataTools{art: a, data: deps.ArtifactData}
 	r := deps.Render
 	return []candidate{

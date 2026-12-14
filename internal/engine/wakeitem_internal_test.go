@@ -61,7 +61,7 @@ func joinedRecords(p *pub) map[uuid.UUID]types.AgentTurnJoined {
 // check (wake-any-job), and this goes red.
 func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	t.Parallel()
-	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet()))
+	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	w := wakeAbout("w-1", "use staging, not production")
 	sealed, err := runs.sealWake("run-1", "job-1", w)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 		t.Fatal(err)
 	}
 	other, _ := steersOver(t, recordseal.OneKey("k2", "another fleet's key material"),
-		sandbox.NewCoordStore(coordmem.NewFleet()))
+		sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	opens := func(by *runSteers, turnID, job string, w sandbox.SealedWake) bool {
 		_, ok := by.openWake(turnID, job, w)
 		return ok
@@ -109,7 +109,7 @@ func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 func TestAWakeItemIsHandedToItsJobAsAWakeAndNeverAsANote(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	if err := runs.fileWake(ctx, "run-1", launch, wakeAbout("w-1", "the deploy target is staging")); err != nil {
@@ -157,7 +157,7 @@ func TestAWakeItemIsHandedToItsJobAsAWakeAndNeverAsANote(t *testing.T) {
 func TestAWakeItemIsServedToItsJobsHooksOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	if err := runs.fileWake(ctx, "run-1", launch, wakeAbout("w-1", "the deploy target is staging")); err != nil {
@@ -194,7 +194,7 @@ func TestAWakeItemIsServedToItsJobsHooksOnce(t *testing.T) {
 func TestAWakeIsClaimedOnlyOnceReadAndEveryWakeIsReportedOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmem.NewFleet())
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
 	runs, p := steersOver(t, steerRing, store)
 	ledger := ledgerstore.NewMemoryCompletions()
 	runs.claimingIn(ledger)
@@ -311,7 +311,7 @@ func TestAJoinedWakesDeliveryIsDroppedAsJoined(t *testing.T) {
 		return events.New(types.ExternalNotification{NotificationSource: "slack"}, events.TraceContext{})
 	}
 	joined, worked, fresh := notice(), notice(), notice()
-	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet()))
+	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	runs.claimingIn(ledger)
 	w := wakeAbout("w-1", "use staging")
 	w.Triggers, w.Keys = []string{joined.ID.String()}, []string{workkey.Derive([]string{joined.ID.String()})}
@@ -350,7 +350,7 @@ func TestAJoinedWakesDeliveryIsDroppedAsJoined(t *testing.T) {
 // goes red.
 func TestATurnsEndNamesEveryOtherConversationWhoseWakeItsRunRead(t *testing.T) {
 	t.Parallel()
-	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet()))
+	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	const turn, job = "run-1", "job-1"
 	item := func(read bool, ids ...string) sandbox.RunNote {
 		n := sandbox.RunNote{ID: "wake:" + job + ":" + ids[0], For: job, Wake: &sandbox.WakeItem{}}

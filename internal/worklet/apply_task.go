@@ -596,10 +596,16 @@ func childClearStatement(table string) string {
 // Wholesale per collection, not diffed: a delete-then-insert is a pure
 // function of the document, where a diff depends on what this node held. The
 // key directory is the exception, written only when rekeyed
-// ([Applier.maintainKeys]).
+// ([Applier.maintainKeys]); and an edge keeps the broker instant its row held,
+// a function of the log prefix rather than of this node ([relationStamps]).
 func (a *Applier) explodeTask(ctx context.Context, tx *sql.Tx,
 	task Task, declared map[string]FieldDef, rekeyed bool, c applyContext) (int, error) {
 
+	// THE EDGES' FIRST INSTANTS, read before the clear below drops them.
+	edgeAt, stampsErr := edgeInstants(ctx, tx, task, c)
+	if stampsErr != nil {
+		return 0, stampsErr
+	}
 	written := 0
 	for _, child := range []struct {
 		table string
@@ -655,10 +661,7 @@ func (a *Applier) explodeTask(ctx context.Context, tx *sql.Tx,
 					}
 					return []any{task.ID, r.Other, string(r.Kind),
 						mirrored, r.Other, task.ID,
-						boolInt(r.OneSidedFinal), r.Note,
-						// The authored instant, never re-stamped on
-						// conflict: the repair ages edges on it.
-						store.EncodeTime(r.CreatedAt)}
+						boolInt(r.OneSidedFinal), r.Note, edgeAt(r)}
 				})
 		}},
 		{"tracker_task_dependents", func() (int, error) {

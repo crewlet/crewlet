@@ -402,7 +402,7 @@ func (s *reportSpy) resumed() []string {
 func collectFinished(t *testing.T, host pushReader, run sandbox.PendingRun) []string {
 	t.Helper()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: provider},

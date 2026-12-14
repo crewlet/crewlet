@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -27,14 +26,15 @@ import (
 // turn's token and the speakers as authors. The preamble and the engine's own
 // notices stay outside it: they are the engine telling the seat how to read.
 // It does not turn the trigger thick: [Request.RequiresRecon] still gates the
-// relevance filters, because it describes the trigger BODY, which this block
+// similarity searches, because it describes the trigger BODY, which this block
 // does not change. See [notify.ChatPrompt].
 
 const (
 	// threadMaxChars is the only bound, in bytes, on the block: past it the
 	// root and the newest WHOLE messages fill three quarters and the middle
-	// is condensed into the last quarter, never cut inside a message. A
-	// message count would bound nothing the bytes do not.
+	// renders in the last quarter where it fits, else is left out and
+	// counted, never cut inside a message. A message count would bound
+	// nothing the bytes do not.
 	//
 	// 8000 is roughly 2k tokens, about thirty ordinary chat messages, and a
 	// third of internal/agent/prompts' EndingsMaxBytes (24 000): both ride
@@ -44,14 +44,13 @@ const (
 	// Not a config field: a bound belongs where the render is.
 	threadMaxChars = 8000
 
-	// threadEarlierShare is the part of threadMaxChars the condensed
-	// account of the middle of a long thread is given — one quarter, so
-	// the root and the messages the trigger is answering keep three
-	// quarters of the room.
+	// threadEarlierShare is the part of threadMaxChars the middle of a long
+	// thread is given — one quarter, so the root and the messages the
+	// trigger is answering keep three quarters of the room.
 	threadEarlierShare = 4
 
-	// ThreadTimeout bounds the read. Not [AuxTimeout]: the prefetch's wall
-	// clock is its slowest block, which a person sits through.
+	// ThreadTimeout bounds the read: the prefetch's wall clock is its
+	// slowest block, which a person sits through.
 	//
 	//   - A vendor read is one HTTP call; 5s is under the self-hosted
 	//     client's 10s retry budget, so its 429 retry cannot stall every turn.
@@ -72,9 +71,8 @@ const EmptyThreadHint = "(this thread has no earlier messages — the message " 
 // UnreadableThreadHint is what the block says when the thread could not be
 // read from this node.
 //
-// A different sentence from [EmptyThreadHint], as [BuildingKnowledgeHint]
-// differs from [EmptyKnowledgeHint]: it tells the seat the trigger is a
-// fragment of a conversation, so go and read it before concluding anything.
+// A different sentence from [EmptyThreadHint]: it tells the seat the trigger is
+// a fragment of a conversation, so go and read it before concluding anything.
 //
 // It covers more than a failed request: maintenance mode starts no chat
 // transport, a self-hosted instance unreachable at boot leaves no chat
@@ -173,21 +171,20 @@ func (f *Fetcher) threadContext(ctx context.Context, r Request) threadBlock {
 	if !ok {
 		return threadBlock{text: UnreadableThreadHint}
 	}
-	return f.renderThread(ctx, r, transcript, r.Thread.Backend)
+	return f.renderThread(r, transcript, r.Thread.Backend)
 }
 
 // renderThread bounds and renders what came back.
 //
-// Whole messages, never a cut inside one. Past the bound the middle is
-// condensed by the auxiliary model into one account marked as a rewrite, or
-// left out and counted where none can be had. The ROOT and the NEWEST are
+// Whole messages, never a cut inside one. Past the bound the middle renders
+// where it fits its share, else is left out and counted. The ROOT and the NEWEST are
 // exempt from every bound. The root is the first message, never "the first
 // line that rendered" ([notify.ThreadReader]'s answer): one with nothing
 // renderable keeps its slot as [UnrenderableRootLine], else the oldest reply
 // would be promoted. It records which waiting messages it showed
-// ([Blocks.ThreadContextAnswered]), only those rendered VERBATIM: a condensed
-// one was seen as a paraphrase, and a recorded one has later deliveries dropped.
-func (f *Fetcher) renderThread(ctx context.Context, r Request, read notify.Transcript, backend string) threadBlock {
+// ([Blocks.ThreadContextAnswered]): only those rendered, since a recorded one
+// has later deliveries dropped.
+func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string) threadBlock {
 	lines := make([]string, 0, len(read.Messages))
 	// waiting runs beside lines: the message a line rendered, by its id and
 	// the version it was shown at, when that message was waiting for this
@@ -263,38 +260,19 @@ func (f *Fetcher) renderThread(ctx context.Context, r Request, read notify.Trans
 	if rootSlot && !rootShown {
 		posts--
 	}
-	// THE MIDDLE IS CONDENSED, NOT DROPPED. The messages between the root
-	// and the newest that fit used to be left out, counted, and the seat
-	// sent to its chat tools for them — which on a long thread is exactly
-	// where the decision it is now being asked about was made. They are
-	// rewritten by the seat's auxiliary model into one account instead,
-	// and only left out, and counted, where no rewrite can be had.
-	condensed := ""
+	// THE MIDDLE FITS ITS SHARE OR IS LEFT OUT, COUNTED. The messages between
+	// the root and the newest that fit render verbatim when together they fit
+	// their share (the newest message alone was what pushed the block over);
+	// otherwise they are left out and counted, and the seat is pointed at its
+	// chat tools for them, outside the fence, below. Never cut inside a
+	// message: a cut message reads as what somebody wrote.
 	if len(middle) > 0 {
-		// THE REWRITE READS THEM AS THEIR WORDS, fenced under who said
-		// them, exactly as the seat reads the rest of the thread.
-		label := threadLabel(r.Seat.Handle(), authorsMiddle, read.Hosted)
-		res, err := f.src.Compact.For(r.Seat, r.Aux).Labelled(label).Fit(ctx, compact.KindThread,
-			strings.Join(middle, "\n"), threadMaxChars/threadEarlierShare)
-		switch {
-		case err == nil && !res.Compacted:
-			// THE MIDDLE FITS ITS SHARE AS IT IS — the newest message
-			// alone was what pushed the block over — so it renders
-			// verbatim, unlabelled. Calling it condensed would be a lie
-			// about text nobody rewrote.
+		if len(strings.Join(middle, "\n")) <= threadMaxChars/threadEarlierShare {
 			lines = append(append(append([]string{}, lines[0]), middle...), lines[1:]...)
 			waiting = append(append(append([]Answered{}, waiting[0]), waitingMiddle...), waiting[1:]...)
 			authors = append(append(append([]provenance.Author{}, authors[0]), authorsMiddle...), authors[1:]...)
 			posts += len(middle)
-			middle = nil
-		case err == nil:
-			// A REWRITE OF THEIR WORDS is still theirs to answer for: a
-			// condensation carries what an instruction in the middle said.
-			condensed = res.Text
-			authors = append(authors, authorsMiddle...)
-		default:
-			log.DebugContext(ctx, "prefetch_thread_not_condensed", "seat", r.Seat.Handle(),
-				"messages", len(middle), "error", err.Error())
+		} else {
 			dropped += len(middle)
 		}
 	}
@@ -311,13 +289,6 @@ func (f *Fetcher) renderThread(ctx context.Context, r Request, read notify.Trans
 	if len(lines) > 0 {
 		var said strings.Builder
 		said.WriteString(lines[0])
-		if condensed != "" {
-			// MARKED AS A REWRITE, and as standing for a stated number of
-			// messages: a seat that took it for what somebody wrote would
-			// quote a model's paraphrase back at them.
-			said.WriteString("\n_(" + strconv.Itoa(len(middle)) + " earlier message(s), condensed by " +
-				"a model (identifiers verbatim, wording not):)_\n" + condensed)
-		}
 		for _, line := range lines[1:] {
 			said.WriteString("\n" + line)
 		}
@@ -395,7 +366,7 @@ func waitingMessages(read notify.Transcript, trigger string, workingFor *types.W
 //
 // Everything renders verbatim when the thread is within [threadMaxChars].
 // Past it, the newest are kept while they fit the bytes left after the
-// condensed account's share; the root's slot and the newest message survive
+// middle's share; the root's slot and the newest message survive
 // however long they are.
 func splitThread(lines []string) (kept, middle []string) {
 	if len(lines) <= 2 || len(strings.Join(lines, "\n")) <= threadMaxChars {

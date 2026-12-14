@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/vendor"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
@@ -289,8 +288,10 @@ func (s *Service) holdIn(last time.Duration) fleettime.Deadline {
 }
 
 // holdClock is the fleet's time a hold is minted and judged on, held to
-// [iam.WindowClockErr]: a hold is one of the windows ADR-0203 lists.
-func holdClock(fleet fleettime.Clock) fleettime.Clock { return fleet.WithinAtMost(iam.WindowClockErr) }
+// [fleettime.WindowClockErr]: a hold is one of the windows ADR-0203 lists.
+func holdClock(fleet fleettime.Clock) fleettime.Clock {
+	return fleet.WithinAtMost(fleettime.WindowClockErr)
+}
 
 // MaxReportWarnings bounds the warnings a publish answers: past fifty the
 // author has the patterns (the linter reports ten of a kind a file), and the

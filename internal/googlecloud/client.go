@@ -194,8 +194,9 @@ func (c *Client) AccountPolicy(ctx context.Context, account string) (Policy, err
 
 // EditAccountPolicy applies edit to an account's policy, re-reading where
 // somebody else wrote it in between, and writes only where edit changed it.
-// The version is written back as read, so a condition on it survives.
-func (c *Client) EditAccountPolicy(ctx context.Context, account string, edit func(*Policy) bool) error {
+// The version is written back as read, so a condition on it survives. It
+// reports a write Google may have applied, failed or not ([mayHaveLanded]).
+func (c *Client) EditAccountPolicy(ctx context.Context, account string, edit func(*Policy) bool) (bool, error) {
 	return c.editPolicy(ctx, account, func(ctx context.Context) (Policy, error) {
 		return c.AccountPolicy(ctx, account)
 	}, func(ctx context.Context, pol Policy) error {
@@ -214,11 +215,12 @@ func (c *Client) ProjectPolicy(ctx context.Context, project string) (Policy, err
 
 // EditProjectPolicy applies edit to a project's policy, re-reading where
 // somebody else wrote it in between, and writes only where edit changed it.
+// It reports a write Google may have applied, failed or not ([mayHaveLanded]).
 //
 // ALWAYS VERSION 3 WITH THE ETAG: a write that omits the version may replace a
 // version 3 policy with version 1, dropping every condition, the
 // provisioner's own containment included.
-func (c *Client) EditProjectPolicy(ctx context.Context, project string, edit func(*Policy) bool) error {
+func (c *Client) EditProjectPolicy(ctx context.Context, project string, edit func(*Policy) bool) (bool, error) {
 	return c.editPolicy(ctx, project, func(ctx context.Context) (Policy, error) {
 		return c.ProjectPolicy(ctx, project)
 	}, func(ctx context.Context, pol Policy) error {
@@ -228,26 +230,42 @@ func (c *Client) EditProjectPolicy(ctx context.Context, project string, edit fun
 	}, edit)
 }
 
-// editPolicy is one read-modify-write of a policy, retried on 409.
+// editPolicy is one read-modify-write of a policy, retried on 409, and
+// whether its last write may have landed: a 409 is a write Google refused.
 func (c *Client) editPolicy(
 	ctx context.Context, resource string,
 	read func(context.Context) (Policy, error), write func(context.Context, Policy) error, edit func(*Policy) bool,
-) error {
+) (bool, error) {
 	for range policyWrites {
 		pol, err := read(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !edit(&pol) {
-			return nil
+			return false, nil
 		}
 		err = write(ctx, pol)
 		if googleauth.Status(err) == http.StatusConflict {
 			continue
 		}
-		return err
+		return mayHaveLanded(err), err
 	}
-	return fmt.Errorf("googlecloud: the policy of %s kept changing under %d writes", resource, policyWrites)
+	return false, fmt.Errorf("googlecloud: the policy of %s kept changing under %d writes", resource, policyWrites)
+}
+
+// mayHaveLanded reports a write whose answer does not rule out Google having
+// applied it: a success, no answer at all, a 5xx or an answer it could not
+// read. A 4xx, a request never sent, or a failure to act as the provisioner
+// changed nothing. A write that may have landed settles like one that did.
+func mayHaveLanded(err error) bool {
+	switch {
+	case err == nil:
+		return true
+	case googleauth.IsStage(err), errors.Is(err, googleauth.ErrUnsent):
+		return false
+	}
+	status := googleauth.Status(err)
+	return status == 0 || status >= http.StatusInternalServerError
 }
 
 // TestProjectPermissions is which of perms the provisioner holds on project.

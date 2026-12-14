@@ -706,14 +706,17 @@ func TestACompanyNobodyCanJoinIsAdvisedNotRefused(t *testing.T) {
 
 // THE TWO TIERS TOGETHER SAY WHAT NEITHER CAN ALONE: a company hosting code on
 // the default object store of a fleet, whose every bucket member then holds
-// every pack, and a Gitlet node whose explicit budget cannot hold a repository at
-// its size limit. Each fires on its trigger and on none of its negations, and
+// every pack, a fleet keeping boxes it cannot archive there, and a Gitlet node
+// whose explicit budget cannot hold a repository at its size limit. Each fires on its trigger and on none of its negations, and
 // either document absent is no warning.
 //
 // Mutation: drop any one rule, and its row goes red.
 func TestTierWarningsSayWhatTheTwoTiersDoTogether(t *testing.T) {
 	t.Parallel()
 	const gib = int64(1) << 30
+	boxes := func(c *config.Company) {
+		c.Providers.Sandbox = &config.SandboxProvider{DefaultRunIn: config.PlacementContainer}
+	}
 	fleet := func(b *config.Bootstrap) {
 		b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 		b.Stream.StoreDir = "/var/lib/crewlet/stream"
@@ -725,33 +728,48 @@ func TestTierWarningsSayWhatTheTwoTiersDoTogether(t *testing.T) {
 		boot   func(*config.Bootstrap)
 		gitlet bool
 		path   string // "" is no warning at all
+		boxes  func(*config.Company)
 	}{
-		"a fleet hosting code on the files bucket": {fleet, true, "store.objects.backend"},
+		"a fleet hosting code on the files bucket": {fleet, true, "store.objects.backend", nil},
 		"a client of an external cluster hosting code on it": {func(b *config.Bootstrap) {
 			b.Stream.Type = config.StreamNATS
 			b.Stream.URL = "nats://broker.example.com:4222"
 			b.Stream.Credentials = "/etc/crewlet/engine.creds"
-		}, true, "store.objects.backend"},
+		}, true, "store.objects.backend", nil},
 		"a fleet hosting code on s3": {func(b *config.Bootstrap) {
 			fleet(b)
 			b.Store.Objects.Backend = config.ObjectBackendS3
-		}, true, ""},
-		"a solo member hosting code on the files bucket": {func(*config.Bootstrap) {}, true, ""},
-		"a fleet hosting no code":                        {fleet, false, ""},
+		}, true, "", nil},
+		"a solo member hosting code on the files bucket": {func(*config.Bootstrap) {}, true, "", nil},
+		"a fleet hosting no code":                        {fleet, false, "", nil},
+		"a fleet keeping boxes on the files bucket":      {fleet, false, "store.objects.backend", boxes},
+		"a fleet keeping boxes on s3": {func(b *config.Bootstrap) {
+			fleet(b)
+			b.Store.Objects.Backend = config.ObjectBackendS3
+		}, false, "", boxes},
+		"a solo member keeping boxes on the files bucket": {func(*config.Bootstrap) {}, false, "", boxes},
+		"a fleet keeping no box": {fleet, false, "", func(c *config.Company) {
+			boxes(c)
+			c.Providers.Sandbox.Local = &config.LocalSandbox{KeptBoxesMaxBytes: new(int64(0))}
+		}},
+		"a fleet keeping no session": {fleet, false, "", func(c *config.Company) {
+			boxes(c)
+			c.TurnEngine.ConversationSession.Enabled = org.Off()
+		}},
 
 		"an explicit budget below the repository limit": {func(b *config.Bootstrap) {
 			b.Gitlet.CacheMaxBytes = 8 * gib
-		}, true, "gitlet.cache_max_bytes"},
+		}, true, "gitlet.cache_max_bytes", nil},
 		"an explicit budget at the repository limit": {func(b *config.Bootstrap) {
 			b.Gitlet.CacheMaxBytes = config.DefaultCodeRepoMaxBytes
-		}, true, ""},
+		}, true, "", nil},
 		"a small budget on a node that serves no git": {func(b *config.Bootstrap) {
 			b.Node.Roles = []string{"data", "ingress", "seats", "workers"}
 			b.Gitlet.CacheMaxBytes = 8 * gib
-		}, true, ""},
+		}, true, "", nil},
 		"a small budget where no code is hosted": {func(b *config.Bootstrap) {
 			b.Gitlet.CacheMaxBytes = 8 * gib
-		}, false, ""},
+		}, false, "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -761,6 +779,9 @@ func TestTierWarningsSayWhatTheTwoTiersDoTogether(t *testing.T) {
 			c.Name = "Acme"
 			if tc.gitlet {
 				c.Code.Backend = config.CodeGitlet
+			}
+			if tc.boxes != nil {
+				tc.boxes(&c)
 			}
 			got := config.TierWarnings(&b, &c)
 			switch {

@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -12,10 +11,10 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -49,10 +48,6 @@ type segmentCharge struct {
 	// segment that did not park, or whose turn's earlier segments went
 	// unmeasured ([turnTelemetry.measuredWhole]).
 	soFar *execstate.TurnSoFar
-	// aux is the segment's attribution for the card's rewrite, with no
-	// tally: [Engine.withCards] gives the card its own, since the
-	// segment's was summed already.
-	aux auxspend.Use
 	// ended is the instant the segment ended, taken ONCE: the task's turn
 	// row's wall time and the completion's end and duration are all
 	// measured to it ([Engine.endSegment]).
@@ -138,16 +133,8 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		own.Turns = 1
 	}
 	total := addUncharged(own, t.uncharged)
-	// THE CARD'S ATTRIBUTION, without the turn's tally (summed above;
-	// [Engine.withCards] tallies its own) or its METER: the card is
-	// rewritten after the last round, so the meter has no round to hold and
-	// would only refuse the card of a turn the budget ended, the one a
-	// person most needs. Charged to the seat's counters like any call the
-	// meter does not carry.
-	cardUse := t.aux()
-	cardUse.Tally, cardUse.Budget = nil, nil
 	charge := segmentCharge{item: item, opID: segmentOpID(t.runID, t.launchID, t.segment(), t.rebasedTo),
-		aux: cardUse, ended: ended}
+		ended: ended}
 	if res.Suspended && t.measuredWhole() {
 		// WHAT THE TURN HAS MEASURED OF ITSELF, handed on only by a turn
 		// that knows its whole past: otherwise the segment that ends it
@@ -165,8 +152,8 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		Task: item.ID, Seat: t.handle, TurnID: t.runID, Trigger: t.trigger.Type,
 		Outcome: segmentOutcome(res, err), Phases: spend.Phases, Spend: total,
 		// WHOLE until the write: the writer refuses a text past
-		// [worklet.MaxTurnSummary] rather than cut it, and [Engine.withCards]
-		// rewrites it to fit, never cuts. The completion event's summary,
+		// [worklet.MaxTurnSummary] rather than cut it, and [withCards] fits it,
+		// never cuts. The completion event's summary,
 		// so the task's card and the trace agree.
 		Summary: planSummary(res),
 		Review:  spend.Review,
@@ -308,7 +295,7 @@ func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner
 	// FROZEN AT ITS MEASURED END, which its record states, before the card
 	// rewrite and the flush below delay that record (ADR-0202).
 	e.busy.end(tel, charge.ended)
-	ready := e.cardsFor(ctx, charge)
+	ready := e.cardsFor(charge)
 	e.auxSpend.FlushTurn(ctx, tel.runID)
 	e.publishTurnCompleted(ctx, tel, spend, res, err, charge.ended)
 	e.recordTurnSpend(ctx, ready)
@@ -328,13 +315,13 @@ type cardedCharge struct {
 }
 
 // cardsFor readies a segment's charge: on a Worklet item this node can write
-// to, its card fitted ([Engine.withCards]) and the writer it goes through;
-// otherwise nothing to write, and no rewrite paid for a card nothing shows.
+// to, its card fitted ([withCards]) and the writer it goes through; otherwise
+// nothing to write.
 //
 // The writer is [Engine.trackerHalves]' router, as every tool's write is,
 // never a local writer: a node without `data` has none and asks a data node
 // holding the task, or a stateless seat's every charge would be dropped.
-func (e *Engine) cardsFor(ctx context.Context, charge segmentCharge) cardedCharge {
+func (e *Engine) cardsFor(charge segmentCharge) cardedCharge {
 	if !charge.onWorklet() {
 		return cardedCharge{segmentCharge: charge}
 	}
@@ -345,7 +332,7 @@ func (e *Engine) cardsFor(ctx context.Context, charge segmentCharge) cardedCharg
 		// publishes nothing ([Engine.writers]). Nowhere to charge.
 		return cardedCharge{segmentCharge: charge}
 	}
-	charge = e.withCards(ctx, charge)
+	charge = withCards(charge)
 	return cardedCharge{segmentCharge: charge, write: halves.as(builtin.Actor{
 		Handle: charge.record.Seat, Kind: worklet.AuthorAgent,
 		// THE ENGINE'S OWN BOOKKEEPING, made as the seat for nobody
@@ -369,39 +356,29 @@ func (e *Engine) recordTurnSpend(ctx context.Context, charge cardedCharge) {
 	e.chargeSegment(ctx, charge.write, charge.segmentCharge)
 }
 
-// withCards fits the segment's summary and review to its task's card and adds
-// what rewriting them cost to the charge.
-//
-// A TALLY OF ITS OWN: the card is rewritten after [turnTelemetry.chargeFor]
-// summed the segment's tally, so a rewrite tallied there would reach no charge.
-func (e *Engine) withCards(ctx context.Context, charge segmentCharge) segmentCharge {
-	use := charge.aux
-	use.Tally = auxspend.NewTally()
-	fit := e.seatCompactor(e.Company(), charge.record.Seat, use)
-	charge.record.Summary = turnCard(ctx, fit, charge.record.Summary)
-	charge.record.Review = turnCard(ctx, fit, charge.record.Review)
-	charge.record.Spend = withAux(charge.record.Spend, use.Tally.Total())
+// withCards fits the segment's summary and review to its task's card.
+func withCards(charge segmentCharge) segmentCharge {
+	charge.record.Summary = turnCard(charge.record.Summary)
+	charge.record.Review = turnCard(charge.record.Review)
 	return charge
 }
 
-// condensedCard is the marker a rewritten card line carries, so nobody reads
-// a model's condensation as the turn's own words.
-const condensedCard = "(condensed) "
+// cardWhole is where a card whose middle was left out says the whole is read.
+const cardWhole = "open the turn to read it whole"
 
-// turnCard is a turn's summary or review as its task's card carries it:
-// whole within [worklet.MaxTurnSummary], past it rewritten to fit by the
-// seat's auxiliary model, or else a line saying where to read it whole. Never
-// a cut: a cut card reads as the turn's whole account.
-func turnCard(ctx context.Context, fit compact.Bound, text string) string {
-	if len(text) <= worklet.MaxTurnSummary {
-		return text
-	}
-	res, err := fit.Fit(ctx, compact.KindOutcome, text, worklet.MaxTurnSummary-len(condensedCard))
-	if err == nil {
-		return condensedCard + res.Text
-	}
-	return fmt.Sprintf("(this turn's account is %d bytes and could not be condensed "+
-		"for its card — open the turn to read it whole)", len(text))
+// cardNoteRoom is what a card holds back for the note standing where its
+// middle was ([textcut.Middle]): its brackets, the two separators, the words
+// and [cardWhole], and the size at its widest a turn's account reaches ("9999.9
+// MiB"), so a card never passes [worklet.MaxTurnSummary], which the tracker
+// refuses past.
+const cardNoteRoom = len("\n( left out here: )\n") + len(cardWhole) + len("9999.9 MiB")
+
+// turnCard is a turn's summary or review as its task's card carries it: whole
+// within [worklet.MaxTurnSummary], past it its two ends with a note where its
+// middle was saying to open the turn. Never a cut: a cut card reads as the
+// turn's whole account.
+func turnCard(text string) string {
+	return textcut.Middle(text, worklet.MaxTurnSummary-cardNoteRoom, cardWhole)
 }
 
 // chargeSegment is [Engine.recordTurnSpend] over the write it needs.

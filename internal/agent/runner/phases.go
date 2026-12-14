@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
-	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerfit"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
@@ -23,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -80,12 +78,6 @@ type Config struct {
 	// Judge decides round-cap extensions. Nil means every exhaustion goes
 	// straight to the rescue path.
 	Judge extension.Judge
-
-	// Compact rewrites a payload past its budget with the seat's auxiliary model
-	// (prior rounds' argument values, failed calls' errors and text). The zero
-	// value rewrites nothing: the ledger renders a draft whole and omits a payload
-	// by size, never a cut (internal/agent/ledger/ledgerfit).
-	Compact compact.Bound
 
 	// Subagent is what this turn needs to spawn sub-agents: the company's caps and
 	// a way to read the seat's remaining allowance. Nil leaves spawn_subagent off
@@ -204,6 +196,12 @@ type Config struct {
 	// through (`code_checkout`, ADR-0093), offered beside the ask: it grants a
 	// repository to the running job's row, as no other phase does. Nil offers none.
 	Checkout tools.Callable
+
+	// Browser is the tool a browser seat's executor run waits through for a
+	// person to hand its browser back (`wait_for_browser`, ADR-0191), offered
+	// beside the ask: no other phase's run has a browser a person can take.
+	// Nil offers none, as for every seat without a browser.
+	Browser tools.Callable
 
 	// Hold records a call the executor's run makes to a tool at Needs approval as
 	// the question it parks on (internal/agent/builtin's CallHold, ADR-0077),
@@ -710,6 +708,13 @@ type RunRecord struct {
 	// run ([turn.Work.RefusedReplies], sandbox.PendingRun.RoundRefusals), carried
 	// to the round's reviewer.
 	RefusedReplies []turn.RefusedReply
+
+	// BrowserHolds are the people who held the run's browser in its round, and
+	// BrowserHoldsDropped how many earlier ones its record dropped
+	// ([turn.Work.BrowserHolds], sandbox.PendingRun.BrowserHolds), carried to
+	// the round's reviewer.
+	BrowserHolds        []turn.BrowserHold
+	BrowserHoldsDropped int
 }
 
 // Sandboxed reports whether the record names the run's harness or its box: whether
@@ -819,8 +824,7 @@ func New(cfg Config) (_ *Runner, err error) {
 // servers.go). One phase, not two: a separate planner NAMED tools against a
 // catalogue it was never shown. TWO GATES BEFORE ANYTHING IS BUILT: A REFUSAL
 // ALREADY CERTAIN launches nothing (the run is post-charged at collection, so
-// the meter is asked here and again once the brief is built,
-// [Runner.executeAsAgentRun]); THE SEAT FENCE, because a run outlives its
+// the meter is asked here); THE SEAT FENCE, because a run outlives its
 // segment and is not fenced once running, so the launch is the last moment a
 // moved or stopped seat can be kept from starting one.
 func (r *Runner) Execute(ctx context.Context, round int, notes string, history []ledger.Iteration) (_ turn.Work, _ turn.Surface, err error) {
@@ -876,10 +880,10 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 // offered reads built's names; from the snapshot `## Your workers` was rendered
 // for no seat. No tool is listed (definitions reach the run over the bridge)
 // and NO TOOL SKILL either: they are the harness's own ([Runner.handSkills]).
-func (r *Runner) executorPrompt(ctx context.Context, notes string,
+func (r *Runner) executorPrompt(notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
 ) (system, user prompts.Prompt) {
-	return r.executorSystem(built), r.executorBrief(ctx, notes, history, fresh)
+	return r.executorSystem(built), r.executorBrief(notes, history, fresh)
 }
 
 // executorSystem is the executor's system prompt, over the surface it is
@@ -890,7 +894,6 @@ func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
 
 		ThreadContext:       r.cfg.Context.ThreadContext,
 		PersonalMemory:      r.cfg.Context.PersonalMemory,
-		RelevantKnowledge:   r.cfg.Context.RelevantKnowledge,
 		EpisodeRecall:       r.cfg.Context.EpisodeRecall,
 		CounterpartyProfile: r.cfg.Context.CounterpartyProfile,
 		SynthesizedSkills:   r.cfg.Context.SynthesizedSkills,
@@ -904,11 +907,11 @@ func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
 // executorBrief is the turn's own ask as a run that starts a session of its own
 // reads it — see [Runner.executorPrompt]. It reads no surface, so a launch
 // writes it before its surface is built.
-func (r *Runner) executorBrief(ctx context.Context, notes string, history []ledger.Iteration,
+func (r *Runner) executorBrief(notes string, history []ledger.Iteration,
 	fresh []steer.Note) prompts.Prompt {
 	return prompts.BuildPhaseUserMessage(prompts.UserMessage{
 		TaskDescription: r.taskFor(notes),
-		PriorWork:       r.priorWork(ctx, history),
+		PriorWork:       r.priorWork(history),
 		// HOW THE CONVERSATION'S EARLIER TURNS ENDED, as frozen at dispatch: every
 		// brief tells the same account.
 		Endings: r.cfg.Endings,
@@ -946,15 +949,11 @@ func renderedNotes(notes []steer.Note) []string {
 }
 
 // priorWork renders the turn's earlier rounds, every payload past its budget
-// rewritten by the seat's auxiliary model first.
-//
-// Rewritten at render, not when the round closed: the record keeps payloads
-// whole, so the bound is a property of what this prompt can carry. The
-// compactor caches by content, so the block re-rendered for the reviewer pays
-// once per payload.
-func (r *Runner) priorWork(ctx context.Context, history []ledger.Iteration) string {
-	fitted := ledgerfit.Fit(ctx, r.cfg.Compact, ledger.IterationPieces(history, r.cfg.SkipNames))
-	return ledger.RenderIterations(history, r.cfg.SkipNames, fitted)
+// shown by its size and digest ([ledger.RenderIterations]). Bounded at render,
+// not when the round closed: the record keeps payloads whole, so the bound is a
+// property of what this prompt can carry.
+func (r *Runner) priorWork(history []ledger.Iteration) string {
+	return ledger.RenderIterations(history, r.cfg.SkipNames)
 }
 
 // work is one collected executor run, assembled for reporting.
@@ -1017,7 +1016,11 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// AND WHAT THE RUN WAS NEVER GIVEN, for its reviewer: a reply refused as too
 		// large is in no call.
 		RefusedReplies: w.run.RefusedReplies,
-		Rescued:        !submitted,
+		// AND WHO HELD ITS BROWSER, while its browser tools did nothing there
+		// apart from a call started before the take reached its box.
+		BrowserHolds:        w.run.BrowserHolds,
+		BrowserHoldsDropped: w.run.BrowserHoldsDropped,
+		Rescued:             !submitted,
 	}, describe(w.surface)
 }
 
@@ -1064,9 +1067,10 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		OpenQuestions:     w.OpenQuestions,
 		Produced:          reviewArtifact(w),
 		ToolLog:           reviewLog(w, r.cfg.SkipNames),
+		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
-		EarlierIterations: r.priorWork(ctx, history),
+		EarlierIterations: r.priorWork(history),
 		OffersA2A:         offersA2A,
 		// THE SKILLS AN OPERATOR SCOPED TO REVIEW (`phases: [review]`).
 		Skills: offer.Catalogue(),
@@ -1569,36 +1573,42 @@ func (r *Runner) consider(ctx context.Context, ph phase.Phase, iteration, hostRo
 		attribute.Int("crewlet.granted", granted),
 		attribute.Int("crewlet.total_tokens", decision.Tokens()))
 
-	if err := charge(ctx, r.cfg.Budget, decision.Tokens()); err != nil {
+	day, err := charge(ctx, r.cfg.Budget, decision.Tokens())
+	if err != nil {
 		log.WarnContext(ctx, "extension_judge_over_budget", "phase", ph,
 			"iteration", iteration, "tokens", decision.Tokens(), "error", err.Error())
 		granted = 0
 	}
-	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged)
+	r.emitter().judged(ctx, ph, iteration, hostRound, granted, decision, began, judged, day)
 	return granted, decision
 }
 
 // charge meters a model call the tool loop did not make, once made: the meter
-// records it whether or not it fits.
+// records it whether or not it fits, and the day it counted in is answered
+// either way. A call that charged no tokens names the day the meter would
+// charge now ([toolloop.BudgetMeter.Day]), so its record counts it somewhere.
 //
 // An unreachable counter is NOT a refusal (the loop's own three-valued rule),
 // but here both end the same way: the caller declines to extend and says why.
-func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) error {
-	if meter == nil || tokens <= 0 {
-		return nil
+func charge(ctx context.Context, meter toolloop.BudgetMeter, tokens int) (string, error) {
+	if meter == nil {
+		return "", nil
+	}
+	if tokens <= 0 {
+		return meter.Day(), nil
 	}
 	outcome, err := meter.Spend(ctx, tokens)
 	if err != nil {
-		return fmt.Errorf("charging the extension judge: %w", err)
+		return outcome.Day, fmt.Errorf("charging the extension judge: %w", err)
 	}
 	if outcome.OK {
-		return nil
+		return outcome.Day, nil
 	}
 	scope := outcome.Scope
 	if scope == "" {
 		scope = "org"
 	}
-	return fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
+	return outcome.Day, fmt.Errorf("the %s budget refused %d tokens (%d of %d used)",
 		scope, tokens, outcome.Used, outcome.Limit)
 }
 
@@ -1759,6 +1769,15 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Checkout.Name())
+	}
+	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, for the same reason.
+	if ph == phase.Execute && r.cfg.Browser != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.Browser, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.Browser.Name())
 	}
 
 	// The discovery pair reaches its surface through a closure, a real cycle:
@@ -2038,6 +2057,17 @@ func refusedReplies(replies []turn.RefusedReply) string {
 		out = append(out, prompts.RefusedReply{Messages: r.Messages, Bytes: r.Bytes, MaxBytes: r.MaxBytes})
 	}
 	return prompts.RefusedReplies(out)
+}
+
+// browserHolds is the people who held the round's browser as the review
+// prompt renders them ([prompts.BrowserHolds]).
+func browserHolds(holds []turn.BrowserHold, dropped int) string {
+	out := make([]prompts.BrowserHold, 0, len(holds))
+	for _, h := range holds {
+		out = append(out, prompts.BrowserHold{Seat: h.Seat, From: h.From, To: h.To, EndedBy: h.EndedBy,
+			Result: h.Result})
+	}
+	return prompts.BrowserHolds(out, dropped)
 }
 
 // calls converts a surface's record into ledger calls.

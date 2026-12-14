@@ -2040,6 +2040,22 @@ func (b *Backend) Abandon(ctx context.Context, p objstore.Pending) error {
 	return nil
 }
 
+// Clock implements [objstore.Backend]: the timestamp the bucket stream's
+// leader puts on the info it answers, the clock it stamps every message on,
+// and so every object's Written and every upload's Started. The pattern of
+// internal/queue/jetstream's DomainLog.Clock (ADR-0210).
+func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
+	info, err := b.info(ctx)
+	switch {
+	case err != nil:
+		return time.Time{}, fmt.Errorf("natsobj: read the %s stream's clock: %w", Stream, err)
+	case info == nil || info.TimeStamp.IsZero():
+		return time.Time{}, fmt.Errorf("natsobj: the %s stream's leader answered its info: %w",
+			Stream, objstore.ErrNoClock)
+	}
+	return info.TimeStamp.UTC(), nil
+}
+
 // drop deletes a consumer once its listing or its get is over, rather than
 // leaving it for the broker to reap minutes later — under a context of its
 // own, since either ends as often because its caller's context did.

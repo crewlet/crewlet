@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -147,6 +148,33 @@ func TestALaunchIsAnnouncedAndRoutedToTheSeat(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("published to %v, want %v", got, want)
+	}
+}
+
+// A LAUNCH'S TWO COPIES CARRY ONE INSTANT, sealed as its announcement is
+// made: the store, which both copies reach, keys a row on the instant and the
+// id, and the queue would mint each its own.
+//
+// Mutation: leave the announcement's instant to the queue, and the copies
+// carry two.
+func TestALaunchsTwoCopiesCarryOneInstant(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.mint = tickingMint(rig.now)
+	rig.queue.stamp = queue.Options{Mint: rig.mint}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t1")); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	rig.queue.mu.Lock()
+	defer rig.queue.mu.Unlock()
+	if len(rig.queue.published) != 2 {
+		t.Fatalf("published %d copies, want the announcement and the control copy", len(rig.queue.published))
+	}
+	first := rig.queue.published[0].event.Timestamp
+	for _, p := range rig.queue.published {
+		if p.event.Timestamp.IsZero() || !p.event.Timestamp.Equal(first) {
+			t.Errorf("the copy on %s carries %v, want the one instant %v", p.topic, p.event.Timestamp, first)
+		}
 	}
 }
 
@@ -825,9 +853,8 @@ func launchWithoutBrief() LaunchRequest {
 
 // launchVia launches through a coordinator of its own over the rig's store and
 // queue, leaving the rig's coordinator untouched, with the seat held under
-// [rigLease]. It runs on the rig's clock: a launch reads a kept box's age off
-// the store's date ([KeptBoxMaxAge]), and a wall clock against the rig's fixed
-// instant would find every box months old.
+// [rigLease]. It runs on the rig's clock, as the rig's store and runs bucket
+// do, so what it dates and waits on reads as the rig's other launches do.
 func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest) (LaunchResult, error) {
 	r.t.Helper()
 	c, err := NewCoordinator(CoordinatorOptions{
@@ -837,7 +864,7 @@ func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest
 		Queue: r.queue, Pending: r.pending, Manager: m,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},
 		Lease: leased(rigLease),
-		Now:   func() time.Time { return r.now },
+		Now:   func() time.Time { return r.now }, Mint: r.minted,
 	})
 	if err != nil {
 		r.t.Fatalf("NewCoordinator: %v", err)

@@ -123,7 +123,6 @@ test("a refused action draws its refusal under the header, not among the actions
               retryable: false,
               grants: [],
               reason: "",
-              remedy: null,
             },
             run: vi.fn(async () => null),
             retry: vi.fn(async () => null),

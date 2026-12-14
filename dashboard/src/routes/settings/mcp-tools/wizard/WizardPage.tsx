@@ -11,7 +11,7 @@
 import { Callout, Skeleton } from "@crewlethq/ui";
 import type { McpMemberServerStatus } from "~/contract/mcp.ts";
 import { useRest } from "~/lib/useRest.ts";
-import { getEntity } from "~/protocol/configWrite.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import { readCatalogue } from "../api.ts";
 import { useServerDetail, type McpData } from "../data.ts";
 import { isStep } from "./draft.ts";
@@ -64,7 +64,7 @@ function EditWizard({
 }) {
   const detail = useServerDetail(server.name);
   const entity = useRest(`mcp-entity-edit:${server.name}`, (signal) =>
-    getEntity("mcp-servers", server.name, signal),
+    readEntity("mcp-servers", server.name, signal),
   );
   const catalogue = useRest(server.catalogue ? "mcp-catalogue:" : null, (signal) =>
     readCatalogue("", signal),

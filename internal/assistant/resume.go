@@ -669,5 +669,5 @@ func (s *Service) Render(ctx context.Context, t assistantdomain.Transcript) (wir
 		return wire.Transcript{}, errors.New("assistant: a transcript is rendered for a " +
 			"resolved reader")
 	}
-	return s.render(t, reader), nil
+	return s.render(t, reader, s.logReading(ctx)), nil
 }

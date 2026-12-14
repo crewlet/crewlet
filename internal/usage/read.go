@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -182,7 +183,10 @@ type ScheduleRun struct {
 	Day, Node          string
 	ScopeType, ScopeID string
 	Name               string
-	FiredAt            time.Time
+
+	// FiredAt is when the scheduler claimed the fire, on the fleet's time
+	// (schedule.Run.FiredAt), so its age reads alike on every node.
+	FiredAt fleettime.Started
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
 	// as the dispatch ledger keys it (the schedule's local wall-clock
@@ -278,11 +282,11 @@ func pastAnswer(what string) error {
 //
 // EVERY DATA NODE'S FIRES: a schedule fires on whichever node holds its duty,
 // so the company's account is the union, including a node that has left. The
-// horizon is the applier's (181 days).
+// horizon is the applier's (181 days). THE ONE READ OF A FIRE'S HISTORY: the
+// company feed, the schedules' recent runs and one schedule's history all page
+// it, so a fire reads as the same outcome on every surface ([fireOutcomeSQL]).
 //
-// THE ONE READ OF A FIRE'S HISTORY: the company feed, the schedules' recent
-// runs and one schedule's history all page it, so a fire reads as the same
-// outcome on every surface ([fireOutcomeSQL]).
+//fleettime:decode
 func ScheduleRuns(ctx context.Context, estate Estate, q ScheduleRunsQuery) (
 	[]ScheduleRun, bool, error) {
 
@@ -308,7 +312,7 @@ func ScheduleRuns(ctx context.Context, estate Estate, q ScheduleRunsQuery) (
 				&r.TurnID); err != nil {
 				return err
 			}
-			r.FiredAt, r.ScheduledAt = store.DecodeTime(fired), store.DecodeTime(due)
+			r.FiredAt, r.ScheduledAt = fleettime.StoredStarted(store.DecodeTime(fired)), store.DecodeTime(due)
 			if !held.TakeEncoded(r) {
 				cut = true
 				break

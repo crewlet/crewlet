@@ -32,9 +32,7 @@
 // where the alias does not exist.
 import { ACT_ERRORS } from "../contract/errors.ts";
 import { CAVEAT_ACTIONS } from "../contract/caveats.ts";
-import { RestError } from "./rest.ts";
-import { retryAfterMs } from "./retry.ts";
-import type { Remedy } from "./remedy.ts";
+import { engineWaitMs, RestError } from "./rest.ts";
 
 /** A refusal code this build has a sentence for. */
 export type ActErrorCode = keyof typeof ACT_ERRORS;
@@ -104,7 +102,7 @@ export type WriteFailed =
        * [WORDED_FOR_A_PERSON], ADR-0060), and `""` where it sent none or wrote
        * it for whoever built the request. Where there is one it is also the
        * sentence above ([sentenceOf]); a screen that shows the engine's words
-       * for every refusal reads it here (`answer_knowledge`).
+       * for every refusal reads it here.
        */
       detail: string;
       /** The engine's own remedy, where it sent one. */
@@ -137,8 +135,6 @@ export type WriteFailed =
        * (`retryAfterMs`, bounded); present exactly where [retryable] is.
        */
       retryAfterMs?: number;
-      /** Where the limit that caused it is changed, for a refusal a limit caused (a spent budget, a model at its usage limit). */
-      remedy: Remedy | null;
       /**
        * Whether the screen the press was made from is OUT OF DATE (see
        * [LOOK_AGAIN]), so every question the write would have moved is asked
@@ -237,9 +233,9 @@ export function writeFailed(err: RestError): WriteFailed {
   // THE ENGINE SAYS WHETHER WAITING CHANGES IT: a `503` it wrote carries a
   // `Retry-After` where it does and none where it does not (a full log, a
   // record this node cannot decode), read through the one interpreter of
-  // that hint, so a press offered "Try again" is one the engine said could
-  // land.
-  const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+  // that hint ([engineWaitMs]), so a press offered "Try again" is one the
+  // engine said could land.
+  const wait = engineWaitMs(err);
   const retryable = wait !== null;
   const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
   return {
@@ -257,7 +253,6 @@ export function writeFailed(err: RestError): WriteFailed {
     reason: err.reason,
     retryable,
     ...(wait === null ? {} : { retryAfterMs: wait }),
-    remedy: err.remedy,
     lookAgain: LOOK_AGAIN.has(code),
   };
 }
@@ -293,7 +288,6 @@ const WORDED_FOR_A_PERSON: ReadonlySet<ActErrorCode> = new Set<ActErrorCode>([
   "notes_full",
   "notes_spent",
   "not_running",
-  "budget_exhausted",
   "company_held",
   "unavailable",
   "internal_error",

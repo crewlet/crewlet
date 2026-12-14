@@ -2,11 +2,13 @@ package assistant_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/assistanttest"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -15,7 +17,7 @@ import (
 
 // pastExpiry moves the rig's clock a second past p's expiry.
 func pastExpiry(f *assistanttest.Rig, p assistantdomain.Proposal) {
-	f.Clock.Advance(p.ExpiresAt.Sub(f.Clock.Now()) + time.Second)
+	f.Clock.Advance(p.ExpiresAt.Shown().Sub(f.Clock.Now()) + time.Second)
 }
 
 // expiredOnce asserts turn closed expired, exactly once, and freed its
@@ -120,5 +122,16 @@ func TestAnExpiredProposalsCardReadsExpired(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the transcript holds no card for the proposal")
+	}
+}
+
+// A SERVICE ON NO FLEET CLOCK IS REFUSED, naming Deps.Clock: a proposal's
+// expiry minted or judged on a clock nobody built would drop the fleet's
+// correction. Mutation: drop Clock from New's required fields and it is not
+// named.
+func TestAServiceOnNoFleetClockIsRefused(t *testing.T) {
+	t.Parallel()
+	if _, err := assistant.New(assistant.Deps{}); err == nil || !strings.Contains(err.Error(), "Deps.Clock") {
+		t.Errorf("a service with no fleet clock answered %v, want a refusal naming Deps.Clock", err)
 	}
 }

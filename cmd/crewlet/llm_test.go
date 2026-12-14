@@ -69,7 +69,7 @@ func TestALoginBundleRoundTripsThroughTheCLI(t *testing.T) {
 	target := bundleProvider(t)
 	var out bytes.Buffer
 	if err := importLLM(t.Context(), target, "sub", defaultCompanyPath, nil,
-		strings.NewReader(blob+"\n"), &out); err != nil {
+		strings.NewReader(blob+"\n"), &out, io.Discard); err != nil {
 		t.Fatalf("importLLM: %v", err)
 	}
 	restored, err := os.ReadFile(
@@ -203,7 +203,7 @@ func TestImportingOverAnExistingLoginIsRefusedLoudly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	err := importLLM(t.Context(), target, "sub", defaultCompanyPath, nil, strings.NewReader("anything"), &out)
+	err := importLLM(t.Context(), target, "sub", defaultCompanyPath, nil, strings.NewReader("anything"), &out, io.Discard)
 	if err == nil {
 		t.Fatal("a bundle was restored over a live login")
 	}
@@ -223,7 +223,7 @@ func TestImportingNothingSaysHowToPipeABundle(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
 	err := importLLM(t.Context(), bundleProvider(t), "sub", defaultCompanyPath, nil,
-		strings.NewReader("   \n"), &out)
+		strings.NewReader("   \n"), &out, io.Discard)
 	if err == nil {
 		t.Fatal("an empty stdin imported")
 	}

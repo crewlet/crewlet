@@ -16,7 +16,7 @@ One interface serves all inter-component communication:
 | Where the broker runs | What that is |
 |---|---|
 | **In this process**: `stream.type: embedded`, the default | A NATS JetStream server in the engine's own process. No listener, no port, no service to operate; a solo node binds no socket, so the broker is unreachable from outside the process. `stream.store_dir` makes streams file-backed and restart-surviving, and on a broker member (a solo node included) it is **required**: empty, streams would live in memory, and the engine refuses to boot rather than lose them at the first restart. That holds with or without a company yet, because every data node runs the engine's core from boot (the **identity estate** among the state logs whose records live on that stream), and Worklet, Doclet, Chatlet and Gitlet keep their items, pages, messages and repositories there too (see [Configuration](../getting-started/configuration.md#tier-a)). Only a member keeps streams: a leaf (an embedded node without `data`, joining the members over `stream.leaf.urls`) runs no JetStream and sets no `store_dir` (see [Satellite nodes](../guides/satellite-nodes.md)). |
-| **Somewhere else**: `stream.type: nats` | The same client code against a NATS server or cluster somebody else runs, dialled through `stream.url`. A laptop runs the whole company with no services and a fleet runs the same binary against a cluster. The operator's server must promise three things the embedded one is built with. (1) Messages of 8 MiB, the largest the engine sends: a server holding the connection to a smaller `max_payload` is refused when the node starts. (2) No duplicate-window limit below 15 minutes, the window `CREWLET_DLQ` declares so a second keep of one dead letter stores nothing: a lower `jetstream { limits { duplicate_window } }` refuses that stream and the node's boot fails naming the setting (see [Deployment](../guides/deployment.md#an-external-nats-server)). (3) `write_timeout: retry` for its clients. A server defaults to `close` for a client connection; a node whose link cannot carry a large delivery inside the server's 10 s `write_deadline` is then cut at its first one, and again each time it returns. With `retry`, a batch still crossing is written on and only a dead link is cut. The engine cannot read that setting, so nothing refuses a server without it. The client's own socket writes get the time the largest takes at the engine's slowest link, about eight minutes, before it gives the connection up. |
+| **Somewhere else**: `stream.type: nats` | The same client code against a NATS server or cluster somebody else runs, dialled through `stream.url`. A laptop runs the whole company with no services and a fleet runs the same binary against a cluster. The operator's server must promise three things the embedded one is built with. (1) Messages of 8 MiB, the largest the engine sends: a server holding the connection to a smaller `max_payload` is refused when the node starts. (2) No duplicate-window limit below 15 minutes, the window `CREWLET_DLQ` declares so a second keep of one dead letter stores nothing, and `CREWLET_EVENTS` so a retried publish of one event stores nothing: a lower `jetstream { limits { duplicate_window } }` refuses that stream and the node's boot fails naming the setting (see [Deployment](../guides/deployment.md#an-external-nats-server)). (3) `write_timeout: retry` for its clients. A server defaults to `close` for a client connection; a node whose link cannot carry a large delivery inside the server's 10 s `write_deadline` is then cut at its first one, and again each time it returns. With `retry`, a batch still crossing is written on and only a dead link is cut. The engine cannot read that setting, so nothing refuses a server without it. The client's own socket writes get the time the largest takes at the engine's slowest link, about eight minutes, before it gives the connection up. |
 | **Nowhere**: the in-memory twin (`internal/queue/memory`) | The test twin: a real broker object plus N clients, so a test can stop a node and still inspect what its subscription retained. |
 
 One conformance suite (`internal/queue/queuetest`) certifies both; a backend it has not certified does not exist to the engine, which is why the twin is certified by the same cases as the real broker.
@@ -74,13 +74,15 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
-# A seat's browser, watched (ADR-0182): one subject per node, on which a
-# person's node asks the node holding the seat to watch or read a job's
-# browser, SIGNED, and one per job, on which that node broadcasts the newest
-# frame and state while a watch lives, SEALED. Ephemeral and outside every
-# log's wildcard, as the rooms are; a message the fleet did not sign or seal
-# shows nothing
+# A seat's browser, watched (ADR-0182) and handed back (ADR-0191): two
+# subjects per node, on which a person's node asks the node holding the seat,
+# SIGNED, to watch or read a job's browser, or to carry out their input to it,
+# a hand-back; and one per job, on which that node broadcasts the newest frame
+# and state while a watch lives, SEALED. Ephemeral and outside every log's
+# wildcard, as the rooms are; a message the fleet did not sign or seal shows
+# nothing
 crewlet.browser.view.{node}
+crewlet.browser.input.{node}
 crewlet.browser.live.{launch-id}
 
 # A seat's memory, ONE SUBJECT PER ROW, on a stream that retains one message
@@ -111,7 +113,7 @@ Subjects are grouped into streams by **purpose**, because retention differs by p
 |---|---|---|
 | `CREWLET_AGENT` | `crewlet.agent.>` | **Interest.** A message is kept while a durable consumer that has not acked it exists; a publish to a subject no consumer covers is dropped. That is the promised mailbox semantic, and why every seat's consumer must exist before anything publishes to it |
 | `CREWLET_NOTIFICATIONS` | `crewlet.notifications.>` | Interest: work queues, not a log |
-| `CREWLET_EVENTS` | `crewlet.events.>` | **Limits**, age bound 30 days, or `stream.event_retention_hours`. Consumers are ephemeral dashboards and per-node materializers that must be able to fall behind, disconnect and catch up |
+| `CREWLET_EVENTS` | `crewlet.events.>` | **Limits**, age bound 30 days, or `stream.event_retention_hours`; a 15-minute duplicate window, so an event published again under its id is stored once ([Broadcast Streams](#broadcast-streams-subscribestream)). Consumers are ephemeral dashboards and per-node materializers that must be able to fall behind, disconnect and catch up |
 | `CREWLET_CONFIG` | `crewlet.config.>` | Limits, one hour, so a restarted node does not replay a week of stale activation announcements |
 | `CREWLET_DLQ` | `dlq.>` | Limits, the event stream's age bound. A subscription's dead letters are kept for an operator investigating poison; a wake feed's are replayed by the first node whose feed starts able to read them, discarded by an operator who gives their wakes up, else expire with the bound ([Dead letters](#dead-letters)) |
 
@@ -517,6 +519,13 @@ executor_browser_watched   # a person's watch of a seat's browser, as it
                            # agent_handle, run_turn_id (never turn_id),
                            # launch_id, ended_by and duration_ms; never
                            # anything the box showed. STORED, NOT FED
+executor_browser_controlled # a person took a seat's browser (taken), let
+                           # it go (released), lost it at a renewal, a
+                           # hand-back or a batch (revoked) or handed it
+                           # back (handed_back, with result and noted):
+                           # agent_id, agent_handle, run_turn_id,
+                           # launch_id and the hold's epoch; never
+                           # anything done in the browser, nor the note
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from
@@ -545,7 +554,10 @@ agent_capability_told      # a turn's first launch carried the seat what
 
 # not stored: a seat acquired or released by this node. Live-only, because
 # placement moves seats on every rebalance; they drive the live projection
-agent_spawned, agent_terminated
+agent_spawned              # carries `seat_epoch`, the lease epoch of the
+                           # claim; the projection takes off the seat every
+                           # running turn whose steps named an older one
+agent_terminated
 
 # task: work reaching a seat, including an executor's detached run (the
 #       execution of one) and a schedule firing (which creates one). There is no task
@@ -558,7 +570,8 @@ executor_launched        # names the providers.llm entry the launch picked
                            # browser seat's browser, ready or withheld (browser)
 executor_asked
 executor_finished
-executor_failed         # a run failed, once: published under an id and an
+executor_failed         # a run failed, once, naming the job it ended
+                           # (launch_id): published under an id and an
                            # instant its ending recorded on the run's row, so
                            # the node that finishes an ending another decided
                            # repeats the same event (the store keys on it)
@@ -651,8 +664,7 @@ knowledge_read             # a seat read from the knowledge base: ONE row per
                            # (`pages[{id, container, title, rank}]`, rank on
                            # a ranked answer only), the `backend` their ids
                            # are addresses in, the `phase` it happened in and
-                           # `via` — get_page, search, prefetch (the
-                           # turn-start block, no phase), skill_loaded, or
+                           # `via` — get_page, search, skill_loaded, or
                            # skill_injected (the pages behind a phase's
                            # tool-skill catalogue). A search's `query` is
                            # clipped to 200 bytes. A read that reached no
@@ -675,7 +687,11 @@ agent_turn_started         # a turn, or a resumed segment of one, beginning —
                            # paired with the turn's agent_turn_completed,
                            # unless the turn died in its own frames — then a
                            # turn.guard_breach under its turn_id says so, or
-                           # its process died under it
+                           # its process died under it. Every step of
+                           # the turn (its start, phases, progress frames
+                           # and completion) carries `seat_epoch`, the seat
+                           # lease epoch the publishing node held the seat
+                           # under (absent on a node with no seat host)
 agent_turn_completed       # full LLM reasoning cycle with tokens and tools,
                            # its calls held to a record's one share of its
                            # message and the rest counted: `calls_elided`,
@@ -739,11 +755,14 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # agent's model connection held the browser), and
                            # the box's report where it came (box_report):
                            # model_refused, cut, origins, tabs_opened,
-                           # tabs_closed, tabs_more and hubs. Published by
-                           # the node holding the seat once the report came
-                           # or one poll's hold after the end, at once where
-                           # the run ended under it, under an id derived from
-                           # the turn, launch and epoch
+                           # tabs_closed, tabs_more and hubs; and where the
+                           # node holding the seat ended it as the person
+                           # handed it back, their result (done or couldnt)
+                           # and note, which is on no other record.
+                           # Published by the node holding the seat once the
+                           # report came or one poll's hold after the end, at
+                           # once where the run ended under it, under an id
+                           # derived from the turn, launch and epoch
 agent_turn_joined          # what became of a wake the engine handed this
                            # turn's running executor as a message about its
                            # work: `delivered` where a step of the run read
@@ -790,7 +809,10 @@ agent_phase_completed      # one phase's durable record: prompts, response,
                            # `tool_catalogue_elided`; a call held for a person's
                            # approval carries `held` and the one they
                            # approved `approved`, their `arguments` `{}`
-                           # because both ride the run's record sealed
+                           # because both ride the run's record sealed.
+                           # `spend_days` splits its tokens and calls by
+                           # the company day each charge counted in, which
+                           # the usage domain counts them by
 executor_collected         # one LAUNCH of an executor's run, as its
                            # collection read it off the box — published once
                            # per launch, a person's stop and a lost host's
@@ -810,11 +832,14 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # work of the `execute` round that launched it
                            # (`iteration`, `launch_id`), which every spend
                            # reader files it under — the executor's own
-                           # phase record carries no tokens
+                           # phase record carries no tokens. Its
+                           # `spend_days` names the company day its
+                           # charge counted in
 auxiliary_spend            # what the seat's auxiliary model cost for one key —
                            # stage (turn, reflection, background, operator),
                            # purpose, seat or person, turn, model, provider
-                           # entry, company day — coalesced over one flush of
+                           # entry, the company day it was charged in
+                           # (`spend_days`, one entry) — coalesced over one flush of
                            # the node's ledger: calls, failed_calls, tokens,
                            # first call's start and last call's end. No
                            # prompt, no response, no `failed` key. STORED AND
@@ -1269,6 +1294,12 @@ fields kept verbatim in `Extra`, and re-publishes losslessly.
 
 Changes are additive-only: new fields get defaults, existing fields are never removed, and an unknown event type round-trips losslessly rather than being dropped (a rolling upgrade puts unknown types on the wire both ways). Every backend retains each subscription's undelivered backlog until consumed, so a restart resumes cleanly; durable, replayable event history is the [event store](../guides/deployment.md#the-event-store), not the queue. The queue keeps no ledger of everything published (the mailbox semantic): on the work-queue streams an acked message is gone at once. The one stream that keeps history is `CREWLET_EVENTS`, by **age** (`stream.event_retention_hours`, 30 days by default) rather than until someone reads it.
 
+### An event's instant
+
+**The queue stamps an event's `timestamp` as it publishes it**, when the event names none: the publishing node's reading of the [fleet's time](../guides/deployment.md#every-machines-clock), at its latest edge, held to 10 seconds and never waiting for a measure, so events two nodes publish order within 20 seconds of the fleet's time. A node's measured stamps never step back: a later measure that puts the fleet's time earlier stamps the instant already stamped, at most 20 seconds ahead of the fleet's time. A node that has not measured stamps its own clock, with no order promised against its measured stamps, and counts the event on `crewlet.event_instants.unmeasured`. An event that names an instant keeps it: a relayed event keeps its first publisher's, and a producer that publishes one event more than once (a retry through a broker outage, a copy to two topics) fixes its instant as it builds it, so every copy is the one row the event store keys on its instant and id ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
+
+**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a Slack, Jira, Confluence, Datadog, GitHub or GitLab delivery wakes under the instant the app gave what it announces (Slack's message `ts`, Jira's and Confluence's `timestamp`, Datadog's alert `date`, a GitHub or GitLab comment's, note's or review's creation), held between its receipt less the app's retry window and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two GitHub replies in one second, or GitLab ones before GitLab 19.0, are read in arrival order, their instants being whole seconds. Only events minted on several nodes with no sequencer (a2a, the scheduler, a code host's event that adds to no thread) order within the band.
+
 ---
 
 ## Reading the fleet's history
@@ -1286,7 +1317,7 @@ counts name)) is answered by **every live data node at query time**
 (`internal/eventfan`, ADR-0021). The same scatter seeds the live
 projection when a node starts: the feed and each seat's last turn,
 so a restarted node's screens show the company, and the 24-hour spend window (the `phase_tokens`
-question, cut to the asker's window and floored at the asker's instant, so
+question, cut to the asker's window and floored at the asker's edge, so
 every node answers the same one) behind the
 [`tokens` push](../reference/api-endpoints.md#pushes), which no screen draws:
 Home and Settings › Token spend read the replicated `usage` domain's company
@@ -1330,19 +1361,24 @@ sequenceDiagram
   question carries its asker's version; a node on any other build refuses by version and is
   named in the coverage, whatever it holds. No node answers
   around a field it cannot read (a dropped filter, a count summed as zero, or
-  the asker's instant (below) answered by its own clock), so nothing returned needs re-cutting. A fleet half way through an upgrade answers
+  the asker's edges (below) answered by its own clock), so nothing returned needs re-cutting. A fleet half way through an upgrade answers
   from the nodes on the asker's build, and says so. A question narrowed to one seat (a
   listing, the company's `phases`, a window's phase spend) names
   it by seat id, never by a role name two seats in different units can share.
-- **Every question is asked at one instant.** The asker reads its clock once
-  per question and sends the instant, and every node floors the
-  30-day history at it, not at its own clock (events
-  page and trace siblings, one event, a trace, a turn, phases, axis, a page of turns and the spend window alike), so a turn's count is never
-  floored later than the rows it counts and no late node
-  drops what it held at the edge. The instant is read to the
-  **microsecond**, the store's own resolution: finer, a row at the floor's own
-  microsecond is counted by one read and missing from the
-  listing beside it. A question with no instant is refused.
+- **Every question is asked at one reading of the fleet's time.** The asker
+  reads it once per question and sends both edges: `floor_at`, the earliest
+  the fleet's time may be, which every node floors the 30-day history at, not
+  at its own clock (events page and trace siblings, one event, a trace, a
+  turn, phases, axis, a page of turns and the spend window alike), and `at`,
+  the latest, which caps a window with an open top. So a turn's count is never
+  floored later than the rows it counts, no late node drops what it held at
+  the edge, and no read reaches below a row any node's sweep has taken: the
+  sweep counts its 31 days back from the same earliest edge
+  ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
+  Both are read to the **microsecond**, the store's own resolution: finer, a
+  row at the floor's own microsecond is counted by one read and missing from
+  the listing beside it. A question missing `floor_at`, or `at` where it caps a
+  window, is refused, naming it, and its node named in the coverage.
 - **A stateless node's row can sit on two data nodes for a moment.** A node
   without `data` hands its events to one data node in
   [custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data) batches, and a batch whose claim failed is
@@ -1362,7 +1398,7 @@ sequenceDiagram
   stateless node never asks it.
 - **The merges are exact.** A page is merged on `(timestamp, id)` and stops
   at the newest point any node's page stopped at, so paging with the cursor
-  visits every row once. A histogram's window is cut at the asker's instant
+  visits every row once. A histogram's window is cut at the asker's edges
   by every node alike (a window the 30-day history clips down to the bucket
   the horizon falls in, its first bar counting only what lies above the
   horizon), so every node cuts the same bars before they are summed; only
@@ -1453,9 +1489,15 @@ The **event store writer** uses this to persist events at publish time, inline o
 
 Beyond competing-consumer `Subscribe` and inline `AddPublishListener`, the `EventQueue` exposes **`SubscribeStream(pattern, handler)`** for live-stream consumers (dashboards, real-time log views). Every subscriber receives every matching event, with no consumer-group division.
 
-The JetStream backend implements it as a per-caller **ephemeral consumer** on the stream the pattern resolves to, with three settings. It delivers from *now*, not the beginning: replaying a month of history on every browser refresh would be unusable, and the durable half is a REST query against the event store. It acknowledges nothing, so a dashboard can never hold a message and a slow subscriber misses events rather than keeping them from anyone else. It carries a one-minute inactivity threshold, so the server reaps it shortly after a browser tab goes away even if the caller never unsubscribes. A pattern that would span every namespace is refused. The memory twin implements the same primitive with a topic-filtered publish listener.
+The JetStream backend implements it as a per-caller **ephemeral consumer** on the stream the pattern resolves to, with three settings. It delivers from *now*, not the beginning: replaying a month of history on every browser refresh would be unusable, and the durable half is a REST query against the event store. It acknowledges nothing, so a dashboard can never hold a message and a slow subscriber misses events rather than keeping them from anyone else. It carries a one-minute inactivity threshold, so the server reaps it shortly after its process goes away even if the caller never unsubscribes. A pattern that would span every namespace is refused. The memory twin implements the same primitive under its broker's lock.
 
-The dashboard's `/ws/stream` endpoint uses this primitive: each connected tab is one ephemeral consumer, and the in-process `api/stream` both updates the live-state projection and fans every event out to every connected WebSocket. See [API Endpoints — Live Stream](../reference/api-endpoints.md#live-stream).
+**One order, one call at a time.** Each subscriber is handed the matching events in one order, the broker's, which keeps each publisher's own order, and its handler is never called while an earlier call is still running. A subscriber folding one entity's events from several nodes into state applies them as they arrived and needs no lock against its own feed. The JetStream client pulls on one goroutine per subscription; the twin queues each subscriber's deliveries in history order under its lock, and whichever publisher finds that queue idle drains it, so a lone publisher's handlers still run before its `Publish` returns, and a handler that publishes only queues.
+
+**A lost consumer is replaced where it stopped.** The server reaps a consumer whose client stopped pulling for its threshold (a stalled process, a partition, a leaf link that came back), and a feed that kept pulling from the reaped one would hear nothing more. The backend notices the loss (missed heartbeats, the consumer deleted) and, with backoff, begins a new consumer at the stream sequence after the last event it delivered, so the stream replays what the feed missed, in order and once each. It does the same when a consumer's delivery sequence jumps, which means the server dropped deliveries to a slow client: the delivery in hand is dropped and replayed with the rest. Only when the stream no longer holds that sequence (its age bound or a purge removed it, or the stream was replaced) is the subscriber's gap callback (`queue.OnStreamGap`) called, before any event after it, and the subscriber re-reads whatever state it derives from the stream: the dashboard's projection forgets which of its state the stream set, its turns' ends excepted, and re-runs its boot seeds (history, paused seats, executors in flight), so the seeds decide what the gap hid. The broker decides this as it creates the new consumer: asked for a sequence it no longer holds, it starts at its first instead and says so in the create's answer. A resume point counts in one stream, so the feed binds it to the stream's identity ([ADR-0083](../../adr/0083-a-streams-identity-is-the-instant-its-creator-stamped.md)), read on both sides of each create: a stream deleted and created again (an operator's `stream rm`, or every replica lost and a booting node creating it anew) restarts its sequences, and a feed that found it replaced drops the consumer it made, begins a fresh one at the new stream's end and tells a gap. Each restart logs `jetstream_feed_lost` (or `jetstream_feed_missed`) and `jetstream_feed_resumed` and counts `crewlet.queue.feed.restarts` by cause; each gap logs `jetstream_feed_purged` (or `jetstream_feed_replaced`) and counts `crewlet.queue.feed.gaps` by cause ([Metrics](../reference/metrics.md)).
+
+**A repeated event is stored once.** A producer that retries a publish whose acknowledgement it lost sends the same sealed event, id and instant, again. A publish on the event topics carries the event's id as its `Nats-Msg-Id`, and `CREWLET_EVENTS` declares a duplicate window of 15 minutes, the longest a publish retries, so the broker stores the repeat as nothing; the twin collapses the same repeat for the same window. Only the event topics collapse: a mailbox hands an event back by publishing it again on purpose. The window covers one producer's retries, not a later producer re-deciding the same fact with a fresh event, which its consumers recognise by key. The store's writer is unaffected: it runs on the publishing node once per `Publish` call, whatever the broker kept, and its row is keyed by the event's instant and id, so a retry already stored nothing there ([Publish Listeners](#publish-listeners)). An event's header costs a little of the transport's ceiling, so every backend refuses an event within `queue.EventFraming` (63 bytes, the one header) of 8 MiB as too large.
+
+The dashboard's `/ws/stream` endpoint is fed by one such subscription per node, the projector, and the in-process `api/stream` both updates the live-state projection and fans every event out to every connected WebSocket. See [API Endpoints — Live Stream](../reference/api-endpoints.md#live-stream).
 
 The pattern accepts subject wildcards: `*` matches one segment, `>` matches one-or-more trailing segments. Crewlet's subject grammar **is** NATS grammar, so the wildcards a caller writes are the ones the broker matches, with no translation layer.
 

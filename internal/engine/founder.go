@@ -22,7 +22,10 @@ const founderReason = "the founder seed (api.auth.founder)"
 const founderWithdrawReason = "the founder seed (api.auth.founder) no longer names it"
 
 // founderSkew is how far ahead of this node's clock a seeded invitation's id
-// may be minted: the clocks of two hosts, never a mint planned ahead.
+// may be minted: the clocks of two hosts, never a mint planned ahead. The id's
+// instant is an outside one, minted by whatever runs the engine, so it is
+// judged on one reading of this node's own clock with explicit allowances,
+// this ahead and [statelog.MintHorizon] behind, never on fleet time (ADR-0203).
 const founderSkew = 5 * time.Minute
 
 // seedFounder issues the founder seed's invitation ([config.FounderSeed]) while
@@ -46,7 +49,7 @@ func (e *Engine) seedFounder(ctx context.Context, c *Company, run *followRun) {
 // withdrawing every first-person invitation. Its two writes note a refusal for
 // now in run ([pendingInvitations]); a seam, so a refusal is tested against a
 // real directory. The invitation's expiry is minted and judged on fleet, the
-// engine's FleetTime() held to [iam.WindowClockErr]; now dates only the seed's
+// engine's FleetTime() held to [fleettime.WindowClockErr]; now dates only the seed's
 // id ([Engine.founderIDFresh]).
 func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.FounderSeed,
 	invites invitationWriter, now func() time.Time, fleet fleettime.Clock, run *followRun) {
@@ -54,7 +57,7 @@ func (e *Engine) issueFounderSeed(ctx context.Context, c *Company, seed config.F
 	if c == nil {
 		return
 	}
-	fleet = fleet.WithinAtMost(iam.WindowClockErr)
+	fleet = fleet.WithinAtMost(fleettime.WindowClockErr)
 	writer := pendingInvitations{invites: invites, run: run}
 	e.withdrawFounderSeeds(ctx, writer, fleet, seed.InvitationID)
 	if seed.IsZero() {

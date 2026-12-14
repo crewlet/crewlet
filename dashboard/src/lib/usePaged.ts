@@ -44,6 +44,12 @@
  * (`components/common.tsx`'s `PageFailed`), never in its place: in its place
  * it left the reader nothing to press, and nothing to do but reload.
  *
+ * A PAGE NO PRESS ASKED FOR — a join or a re-read below, or the next page a
+ * screen follows on its own ([Paged.follow]) — that the engine refused naming
+ * a wait is read again once the wait is out (`questionWaitMs`), what is held
+ * staying as it was meanwhile: nobody is there to press again, and the
+ * engine said when. A press's page is said at once, beside the press.
+ *
  * A PAGE REFUSED AS `bad_params` IS A CURSOR REFUSED. A later page is the
  * first page's question and a cursor, and the first page was answered, so the
  * engine no longer resumes that cursor, and asked again it is refused again
@@ -130,7 +136,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { QueryResult } from "~/lib/useQuery.ts";
-import { queryErrorCode, type LogRefusal, type QueryRefusal } from "~/protocol/index.ts";
+import {
+  queryErrorCode,
+  questionWaitMs,
+  readThroughWaits,
+  type LogRefusal,
+  type QueryRefusal,
+} from "~/protocol/index.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 
 /** No page held after the first — one constant, so an unpaged list is not a new array each render. */
@@ -163,8 +175,14 @@ export interface Paged<T, A, E = unknown> {
   refusal: QueryRefusal | LogRefusal | null;
   /** Whether a page after every one loaded exists. */
   more: boolean;
-  /** Ask for it. A no-op when there is none or one is on its way. */
+  /** Ask for it, at a press. A no-op when there is none or one is on its way. */
   next: () => void;
+  /**
+   * Ask for it with no press, as a screen that follows the pages on its own
+   * does: a refusal naming a wait is waited out and the page read again, still
+   * `paging` (the package doc). A no-op where [next] is one.
+   */
+  follow: () => void;
   paging: boolean;
   /**
    * The engine refused the cursor of a page after the first and the caller
@@ -386,6 +404,15 @@ export function usePaged<A, T, E = unknown>(
         : kept.top;
     };
 
+    /** The page after `cursor` of the reading `q`, at the window's `edges`:
+     *  read again after a wait the engine named on a refusal of it, unless a
+     *  press asked for it (the package doc). */
+    const pageOf = (q: string, cursor: string, edges: E | null, pressed = false): Promise<A> => {
+      const signal = giveUp.current(q);
+      const once = (stop: AbortSignal) => ask.current(cursor, edges, stop);
+      return pressed ? once(signal) : readThroughWaits(once, signal, questionWaitMs);
+    };
+
     /** Read the range between `from` and the held page `to`: at most `bound`
      *  pages of it, at the window's `edges`. */
     const bridge = async (
@@ -399,7 +426,7 @@ export function usePaged<A, T, E = unknown>(
       let cursor = reading.current.cursorOf(from);
       try {
         for (let read = 0; cursor && read < bound; read++) {
-          const answer = await ask.current(cursor, edges, giveUp.current(q));
+          const answer = await pageOf(q, cursor, edges);
           gap.push({ cursor, answer });
           if (meets(answer, to, reading.current))
             return { outcome: "met", pages: gap, error: null };
@@ -462,7 +489,7 @@ export function usePaged<A, T, E = unknown>(
       let failure: QueryErrorCode | null = null;
       const fresh = await Promise.all(
         kept.pages.map((held) =>
-          ask.current(held.cursor, edges, giveUp.current(q)).then(
+          pageOf(q, held.cursor, edges).then(
             (read): A | null | typeof REFUSED => read,
             (err: unknown) => {
               const code = errorOf(err);
@@ -516,7 +543,7 @@ export function usePaged<A, T, E = unknown>(
       // are independent, and what they change is not.
       const fresh = await Promise.all(
         chosen.map((held) =>
-          ask.current(held.cursor, kept.edges, giveUp.current(q)).then(
+          pageOf(q, held.cursor, kept.edges).then(
             (answer): A | null | typeof REFUSED => answer,
             // A PAGE THAT COULD NOT BE READ AGAIN keeps what it last said:
             // the next change that reaches it asks again. One whose cursor
@@ -562,15 +589,15 @@ export function usePaged<A, T, E = unknown>(
       if (pages !== kept.pages) commit({ ...kept, pages });
     };
 
-    /** PAGE ON from where what is held ends now. */
-    const onward = async (q: string) => {
+    /** PAGE ON from where what is held ends now, at a press or with none. */
+    const onward = async (q: string, pressed: boolean) => {
       if (asked.current !== q) return;
       const kept = holding(q);
       const tail = kept ? kept.pages[kept.pages.length - 1]!.answer : latest.current.data;
       const edges = kept ? kept.edges : (latest.current.edges ?? null);
       const cursor = tail ? reading.current.cursorOf(tail) : "";
       if (!tail || !cursor) return;
-      const answer = await ask.current(cursor, edges, giveUp.current(q));
+      const answer = await pageOf(q, cursor, edges, pressed);
       if (asked.current !== q || holding(q) !== kept) return;
       commit(
         kept
@@ -609,25 +636,30 @@ export function usePaged<A, T, E = unknown>(
   }, [first.data, kept, era, serially, changes]);
 
   const pagingNow = useRef(false);
-  const next = useCallback(() => {
-    if (!following || pagingNow.current) return;
-    pagingNow.current = true;
-    setPaging(true);
-    setFailed(null);
-    setRestartedIn(null);
-    serially(async () => {
-      try {
-        await changes.onward(era);
-      } catch (err) {
-        const code = errorOf(err);
-        if (code === REFUSED_CURSOR && restarts.current) changes.restart(era);
-        else setFailed({ era, code });
-      } finally {
-        pagingNow.current = false;
-        setPaging(false);
-      }
-    });
-  }, [following, era, serially, changes]);
+  const pageOn = useCallback(
+    (pressed: boolean) => {
+      if (!following || pagingNow.current) return;
+      pagingNow.current = true;
+      setPaging(true);
+      setFailed(null);
+      setRestartedIn(null);
+      serially(async () => {
+        try {
+          await changes.onward(era, pressed);
+        } catch (err) {
+          const code = errorOf(err);
+          if (code === REFUSED_CURSOR && restarts.current) changes.restart(era);
+          else setFailed({ era, code });
+        } finally {
+          pagingNow.current = false;
+          setPaging(false);
+        }
+      });
+    },
+    [following, era, serially, changes],
+  );
+  const next = useCallback(() => pageOn(true), [pageOn]);
+  const follow = useCallback(() => pageOn(false), [pageOn]);
 
   // ONE RE-READ WAITING AT A TIME: a second asked while the first waits for
   // its turn widens it, rather than queueing another read of the same pages.
@@ -683,6 +715,7 @@ export function usePaged<A, T, E = unknown>(
     refusal: first.refusal,
     more: following !== "",
     next,
+    follow,
     paging,
     restarted,
     pageError,

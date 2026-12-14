@@ -68,14 +68,17 @@ var ErrFollowersClosed = errors.New("screen: this node's followers have closed: 
 
 // WatchSpec is one person's stream of a seat's browser: the run's record as
 // the API's decision read it and whether it found one, the launch watched,
-// and the person: their session, their id and the name they are shown under.
+// and the person: their session, their id, the name they are shown under, and
+// whether a take of theirs is admitted, which the API decided on that record,
+// until [Stream.SetTakeAdmitted] says again.
 type WatchSpec struct {
-	Run      sandbox.PendingRun
-	Found    bool
-	LaunchID uuid.UUID
-	Session  uuid.UUID
-	Person   uuid.UUID
-	Name     string
+	Run          sandbox.PendingRun
+	Found        bool
+	LaunchID     uuid.UUID
+	Session      uuid.UUID
+	Person       uuid.UUID
+	Name         string
+	TakeAdmitted bool
 }
 
 // Unwatchable is a launch its record gives nothing to stream, refused before
@@ -135,15 +138,19 @@ type Record struct {
 }
 
 // StreamView is a seat's browser's state as a person watching it is shown it:
-// its [Status], personalised for them, and the page as the box last reported
-// it, its tabs, the dialogs its pages have open and the file chooser one
-// opened while a person holds the browser, and the boot and rev its state was
-// numbered under. Only a stream carries it, a watch being audited.
+// its [Status], as a read tells it ([tell]) and marked for them; the page as
+// the box last reported it, whatever tells the outcome: its tabs, the dialogs
+// its pages have open, and the boot and rev its state was numbered under; and
+// the file chooser a page opened and the popup select one offers while a
+// person holds the browser, told with the hub's account alone, since a box
+// lists either only while a hold lives. Only a stream carries it, a watch
+// being audited.
 type StreamView struct {
 	Status
 	Tabs        []browser.Tab        `json:"tabs"`
 	Dialogs     []browser.Dialog     `json:"dialogs"`
 	FileChooser *browser.FileChooser `json:"file_chooser"`
+	Select      *browser.Select      `json:"select"`
 	Boot        string               `json:"boot"`
 	Rev         int64                `json:"rev"`
 }
@@ -240,7 +247,8 @@ func (f *Followers) Watch(ctx context.Context, a Admission) (*Stream, error) {
 	if f.closed {
 		return nil, ErrFollowersClosed
 	}
-	s := &Stream{person: spec.Person, name: spec.Name, session: spec.Session, ready: make(chan struct{}, 1)}
+	s := &Stream{person: spec.Person, name: spec.Name, session: spec.Session, ready: make(chan struct{}, 1),
+		admitted: spec.TakeAdmitted}
 	if j := f.jobs[spec.LaunchID]; j != nil {
 		s.job = j
 		j.join(ctx, s)
@@ -348,6 +356,9 @@ type Stream struct {
 	name    string
 	session uuid.UUID
 	ready   chan struct{}
+	// admitted is whether a take of the person's is admitted, as the API last
+	// decided it, under the job's lock, which every view is told under.
+	admitted bool
 
 	mu    sync.Mutex
 	view  *StreamView
@@ -379,6 +390,26 @@ func (s *Stream) Take() (Record, bool, error) {
 		return Record{Frame: &meta, JPEG: f.JPEG}, true, nil
 	}
 	return Record{}, false, nil
+}
+
+// SetTakeAdmitted says again whether a take of the stream's person is
+// admitted, as the API decides whenever their hold is decided, and hands the
+// stream the newest view told so where that moves its may_control, which is
+// only beside a browser a take can hold ([Status.Takable]): a value it was
+// told already hands nothing, and an ended stream takes nothing.
+func (s *Stream) SetTakeAdmitted(admitted bool) {
+	j := s.job
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if s.admitted == admitted {
+		return
+	}
+	s.admitted = admitted
+	if shown, ok := j.shownLocked(); ok {
+		if v := j.viewFor(shown, s); v.Takable() {
+			s.hand(v, nil)
+		}
+	}
 }
 
 // Close ends the stream, its reader gone: its job's last stream to close has
@@ -451,13 +482,11 @@ type follower struct {
 	run     sandbox.PendingRun
 	found   bool
 	verdict verdict
-	// said and node are the holder's word as last heard since the record last
-	// left the outcome to it, "" before any, and the node of a silent one;
-	// watching is whether a watch went out since the last unwatch, answered or
-	// not, so the hub may hold the node's lease, and asking whether a watch is
-	// asked and its reply not yet taken.
-	said             ViewOutcome
-	node             string
+	// said is the holder's word as last heard since the record last left the
+	// outcome to it, none before any; watching is whether a watch went out
+	// since the last unwatch, answered or not, so the hub may hold the node's
+	// lease, and asking whether a watch is asked and its reply not yet taken.
+	said             word
 	watching, asking bool
 	// hub is the hub the newest reply named, heard the highest number heard
 	// of it, view and frame the newest of each taken, with their numbers, and
@@ -480,25 +509,25 @@ type waiting struct {
 	duringAsk   bool
 }
 
-// shownState is what a stream's view shows, before it is personalised.
+// shownState is what a stream's view shows, before it is personalised: what
+// the record and the holder tell ([tell]), and the page as the box last
+// reported it, the hub's newest view's, whatever tells the outcome.
 type shownState struct {
-	outcome ViewOutcome
-	node    string
-	status  string
-	browser *Browser
-	view    *View
+	told
+	page *View
 }
 
 // same reports whether a and b show a person the same.
 func (a shownState) same(b shownState) bool {
 	switch {
 	case a.outcome != b.outcome, a.node != b.node, a.status != b.status,
-		(a.browser == nil) != (b.browser == nil), (a.view == nil) != (b.view == nil):
+		(a.browser == nil) != (b.browser == nil), (a.hub == nil) != (b.hub == nil),
+		(a.page == nil) != (b.page == nil):
 		return false
-	case a.browser != nil && *a.browser != *b.browser:
+	case a.browser != nil && *a.browser != *b.browser, a.hub != nil && !sameView(*a.hub, *b.hub):
 		return false
 	}
-	return a.view == nil || sameView(*a.view, *b.view)
+	return a.page == nil || samePage(*a.page, *b.page)
 }
 
 // join adds s to the job, superseding the person's oldest stream past
@@ -535,7 +564,7 @@ func (j *follower) join(ctx context.Context, s *Stream) {
 	}
 	j.streams = append(j.streams, s)
 	if shown, ok := j.shownLocked(); ok {
-		s.hand(j.viewFor(shown, s.person), j.frame)
+		s.hand(j.viewFor(shown, s), j.frame)
 	}
 }
 
@@ -847,7 +876,7 @@ func (j *follower) judged(ctx context.Context) (_ sandbox.PendingRun, _ verdict,
 		// the streams were shown since, so a record leaving the outcome to the
 		// holder again, a claim handed back before its pause, has them keep
 		// what they were shown until the holder is heard again.
-		j.said, j.node = "", ""
+		j.said = word{}
 	}
 	j.verdict = v
 	j.pushLocked()
@@ -889,7 +918,7 @@ func (j *follower) tookLocked(h heard) bool {
 		return true
 	}
 	if !h.Answered || (rep.Answer != answerReady && rep.Answer != answerHelperSilent) {
-		j.said, j.node = h.shown()
+		j.said = h.word()
 		return true
 	}
 	if rep.Hub != j.hub {
@@ -901,7 +930,7 @@ func (j *follower) tookLocked(h heard) bool {
 	// after the reply was made stands, and a copy of an earlier message heard
 	// after it shows nothing.
 	if rep.N >= j.viewN {
-		j.said, j.node = h.shown()
+		j.said = h.word()
 		if rep.View != nil {
 			j.view = rep.View
 		}
@@ -1003,7 +1032,7 @@ func (j *follower) takeLocked(m liveMessage) {
 	switch {
 	case m.Kind == liveView && m.View != nil && m.N > j.viewN:
 		j.view, j.viewN = m.View, m.N
-		j.said, j.node = m.View.Outcome, ""
+		j.said = word{outcome: m.View.Outcome, own: true}
 	case m.Kind == liveFrame && m.Frame != nil && m.N > j.frameN:
 		j.takeFrameLocked(m.Frame, m.N)
 	}
@@ -1019,19 +1048,17 @@ func (j *follower) takeFrameLocked(f *frame, n int64) {
 	j.frame = f
 }
 
-// shownLocked is what the job's streams show now: the record's outcome where
-// it decides one, else the holder's word, else what they were last shown,
-// kept while the holder is unheard since the record left it the outcome
-// ([follower.judged]); false where they were shown nothing; under j.mu.
+// shownLocked is what the job's streams show now: what the record's verdict
+// and the holder's word tell ([tell]), with the page as the box last reported
+// it, else what they were last shown, kept while the holder is unheard since
+// the record left it the outcome ([follower.judged]); false where they were
+// shown nothing; under j.mu.
 func (j *follower) shownLocked() (shownState, bool) {
-	s := shownState{outcome: j.verdict.outcome, status: j.verdict.status, browser: j.verdict.browser, view: j.view}
-	if s.outcome == "" {
-		s.outcome, s.node = j.said, j.node
-	}
-	if s.outcome == "" {
+	t := tell(j.verdict, j.said, j.view)
+	if t.outcome == "" {
 		return j.shown, j.shownSomething
 	}
-	return s, true
+	return shownState{told: t, page: j.view}, true
 }
 
 // pushLocked hands every stream, in one hand, its view where what the job
@@ -1054,27 +1081,30 @@ func (j *follower) pushLocked() {
 	for _, s := range j.streams {
 		var v *StreamView
 		if changed {
-			v = j.viewFor(shown, s.person)
+			v = j.viewFor(shown, s)
 		}
 		s.hand(v, f)
 	}
 }
 
-// viewFor is what shown is to person: the job's status, the watchers marking
-// them, and the page as the box last reported it.
-func (j *follower) viewFor(shown shownState, person uuid.UUID) *StreamView {
-	v := &StreamView{Status: Status{V: StatusVersion, TurnID: j.turnID, LaunchID: j.launch, Outcome: shown.outcome,
-		RecordStatus: shown.status, Node: shown.node, Floor: browser.MinChromiumMajor, Browser: shown.browser,
-		Watchers: []StatusWatcher{}}, Tabs: []browser.Tab{}, Dialogs: []browser.Dialog{}}
-	if shown.view != nil {
-		v.withView(*shown.view, person)
-		if shown.view.Tabs != nil {
-			v.Tabs = shown.view.Tabs
+// viewFor is what shown is to s's person: what it tells, marked for them as a
+// read's answer is ([told.statusFor]), whether they may take the browser
+// among it, the page as the box last reported it, and the file chooser and
+// the select where it tells the hub's account ([StreamView]); under j.mu.
+func (j *follower) viewFor(shown shownState, s *Stream) *StreamView {
+	v := &StreamView{Status: shown.statusFor(j.turnID, j.launch, s.person, s.admitted), Tabs: []browser.Tab{},
+		Dialogs: []browser.Dialog{}}
+	if p := shown.page; p != nil {
+		if p.Tabs != nil {
+			v.Tabs = p.Tabs
 		}
-		if shown.view.Dialogs != nil {
-			v.Dialogs = shown.view.Dialogs
+		if p.Dialogs != nil {
+			v.Dialogs = p.Dialogs
 		}
-		v.FileChooser, v.Boot, v.Rev = shown.view.FileChooser, shown.view.Boot, shown.view.Rev
+		v.Boot, v.Rev = p.Boot, p.Rev
+	}
+	if h := shown.hub; h != nil {
+		v.FileChooser, v.Select = h.FileChooser, h.Select
 	}
 	return v
 }

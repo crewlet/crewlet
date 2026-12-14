@@ -26,12 +26,10 @@ import (
 )
 
 // A turn's own auxiliary spend, held by the turn's own meter: its auxiliary
-// calls (context assembly, every rewrite its ledger and tools ask for) reach
-// the counters by a post-charge that refuses nothing, so a window one of them
-// filled must hold the next round rather than send it to be billed and
-// refused. These cases drive the REAL turn frame, since the property is the
-// order of its steps: the meter exists before the first auxiliary call and
-// charges it.
+// calls (the round-cap judge's) reach the counters by a post-charge that
+// refuses nothing, so a window one of them filled must hold the next call
+// rather than send it to be billed and refused. These cases drive the REAL
+// turn frame, since the property is the order of its steps.
 
 // countedProvider counts its calls and answers each the same way.
 type countedProvider struct {
@@ -63,21 +61,20 @@ func (p *countedProvider) called() int {
 
 // budgetedTurn is an engine over the in-memory fleet, running one seat whose
 // day is capped at dayCeiling, its text phases and auxiliary model on two
-// counted providers, and one memory in its diary — so context assembly asks
-// the auxiliary model once, through the turn's meter, before the executor's
-// first round. Its executor launches on [runnerKey], where a rigged run gets one.
+// counted providers, and one memory in its diary, which context assembly
+// reads without asking a model. Its executor launches on [runnerKey], where a
+// rigged run gets one.
 type budgetedTurn struct {
-	e          *Engine
-	pub        *pub
-	fleet      *coordmem.Fleet
-	seat       *org.Role
-	org        *org.Organization
-	executor   *countedProvider
-	auxiliary  *countedProvider
-	dayCeiling int
+	e         *Engine
+	pub       *pub
+	fleet     *coordmem.Fleet
+	seat      *org.Role
+	org       *org.Organization
+	executor  *countedProvider
+	auxiliary *countedProvider
 }
 
-func newBudgetedTurn(t *testing.T, dayCeiling, auxTokens int) *budgetedTurn {
+func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
 	t.Helper()
 	seat := &org.Role{
 		Name: "SWE", DeclaredHandle: "swe",
@@ -85,15 +82,12 @@ func newBudgetedTurn(t *testing.T, dayCeiling, auxTokens int) *budgetedTurn {
 		TokenBudget: org.TokenCeilings{period.Day: dayCeiling},
 	}
 	r := &budgetedTurn{
-		pub: &pub{}, fleet: coordmem.NewFleet(), seat: seat, dayCeiling: dayCeiling,
+		pub: &pub{}, fleet: coordmem.NewFleet(), seat: seat,
 		org:      &org.Organization{Name: "Acme", Roles: []*org.Role{seat}},
 		executor: &countedProvider{},
-		// The memory filter's answer, which names no memory, costing what
-		// the case says.
-		auxiliary: &countedProvider{answer: &llm.Completion{
-			Model: "cheap", Content: "None of them bears on the task.",
-			InputTokens: auxTokens - 100, OutputTokens: 100,
-		}},
+		// No answer: a turn's start asks the auxiliary model nothing, and a
+		// call here fails as a model no case expects to reach.
+		auxiliary: &countedProvider{},
 	}
 	models := runnable(t, []phase.Entry{
 		{Key: "main", Provider: r.executor}, {Key: "cheap", Provider: r.auxiliary},
@@ -131,67 +125,12 @@ func (r *budgetedTurn) run(t *testing.T) error {
 	return err
 }
 
-// seatDay is what the seat's counter holds for today.
-func (r *budgetedTurn) seatDay(t *testing.T) int {
-	t.Helper()
-	id, ok := r.org.AgentIDFor(r.seat)
-	if !ok {
-		t.Fatal("the seat has no agent id")
-	}
-	u, err := r.fleet.Used(t.Context(), coord.AgentScope(id.String()),
-		coord.WindowsAt(time.Now(), time.UTC))
-	if err != nil {
-		t.Fatalf("Used: %v", err)
-	}
-	return u.In(period.Day).Used
-}
-
-// A TURN WHOSE CONTEXT TAKES ITS SEAT PAST ITS DAY SENDS NO ROUND.
-//
-// The budget park found room, but the memory filter then cost more than the
-// day had left: the counter holds that spend whole and every later round is
-// sure to be refused, so the executor's first round is held, not sent, billed
-// and refused. The turn ends on the budget, naming the window context filled.
-//
-// Mutation: have [recordedProvider.Complete] charge the seat's counter without
-// the turn's meter hearing of it, and the executor's first round is sent into
-// the full day — this goes red on the executor's calls and the refusal.
-func TestATurnWhoseContextSpendsItsDayIsHeldBeforeItsFirstRound(t *testing.T) {
-	t.Parallel()
-	r := newBudgetedTurn(t, 1000, 1600)
-
-	err := r.run(t)
-	if r.auxiliary.called() != 1 {
-		t.Fatalf("the auxiliary model was called %d times, want the memory filter's one "+
-			"call this case is about (err: %v)", r.auxiliary.called(), err)
-	}
-	if got := r.seatDay(t); got != 1600 {
-		t.Errorf("the seat's day holds %d, want the 1600 the memory filter spent", got)
-	}
-	if n := r.executor.called(); n != 0 {
-		t.Errorf("the executor was called %d times on a day the turn's own context had "+
-			"already spent: each call was billed and then refused", n)
-	}
-	var refused *toolloop.BudgetError
-	if !errors.As(err, &refused) {
-		t.Fatalf("runTurn = %v, want the turn ended on the budget", err)
-	}
-	if refused.Scope != "agent" || refused.Period != period.Day || refused.Used != 1600 ||
-		refused.Limit != 1000 {
-		t.Errorf("refusal = %+v, want the seat's day the context took to 1600 of 1000", refused)
-	}
-	got := only[*types.BudgetExhausted](t, r.pub, "budget_exhausted")
-	if got.BudgetType != types.BudgetScopeAgent || got.UsedTokens != 1600 || got.MaxTokens != 1000 {
-		t.Errorf("budget_exhausted = %+v, want the seat's day at 1600 of 1000", got)
-	}
-}
-
 // THE TURN'S JUDGE ASKS THE TURN'S METER, the one its attribution carries, so
 // a window the judge's own evidence rewrite filled stops the judge's call
 // rather than letting it be billed and refused.
 func TestATurnsJudgeAsksTheTurnsMeter(t *testing.T) {
 	t.Parallel()
-	r := newBudgetedTurn(t, 1000, 1600)
+	r := newBudgetedTurn(t, 1000)
 	use := auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1", Budget: &turnBudget{
 		held: &toolloop.BudgetError{Scope: "agent", Used: 1600, Limit: 1000, Period: period.Day},
 	}}
@@ -208,20 +147,21 @@ func TestATurnsJudgeAsksTheTurnsMeter(t *testing.T) {
 	}
 }
 
-// A TURN WHOSE CONTEXT FITS LAUNCHES ITS EXECUTOR, so the case above is about
-// a full window, not any context spend at all.
+// A TURN'S START ASKS THE AUXILIARY MODEL NOTHING: its context is read and
+// ranked in code (the diary's notes included), so the first spend a turn
+// makes is its executor's launch, and a seat's day pays no model before the
+// work begins.
 //
-// Mutation: hold the executor's first round wherever the turn's context made
-// an auxiliary call, whatever room is left, and no run launches here.
-func TestATurnWhoseContextFitsItsDayLaunchesItsExecutor(t *testing.T) {
+// Mutation: have context assembly put the seat's notes to its auxiliary model
+// again, and this goes red on the auxiliary model's calls.
+func TestATurnsStartAsksTheAuxiliaryModelNothing(t *testing.T) {
 	t.Parallel()
-	r := newBudgetedTurn(t, 100_000, 1600)
+	r := newBudgetedTurn(t, 100_000)
 	rig := rigRuns(t, r.e, nil)
 
 	_ = r.run(t)
-	if r.auxiliary.called() != 1 {
-		t.Fatalf("the auxiliary model was called %d times, want the memory filter's one call",
-			r.auxiliary.called())
+	if n := r.auxiliary.called(); n != 0 {
+		t.Errorf("the auxiliary model was called %d times before the executor's launch, want none", n)
 	}
 	if n := len(rig.started()); n != 1 {
 		t.Errorf("the turn launched %d executor runs on a day with room left, want one", n)
@@ -239,28 +179,27 @@ func TestATurnWhoseContextFitsItsDayLaunchesItsExecutor(t *testing.T) {
 // for, and the delivery that waited is refused at its floor.
 func TestADispatchedTurnsLaunchReadsItsOwnDeliverysWait(t *testing.T) {
 	t.Parallel()
-	const ceiling, aux = 100_000, 1600
+	const ceiling = 100_000
 	for name, waited := range map[string]bool{
 		"the delivery its seat's park recorded": true,
 		"another delivery of the seat":          false,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := newBudgetedTurn(t, ceiling, aux)
+			r := newBudgetedTurn(t, ceiling)
 			rig := rigRuns(t, r.e, nil)
-			// HALF THE DAY SPENT, plus aux by the turn's context: the launch
-			// is left half the ceiling less aux, a token above the static
-			// floor, so a launch held at it goes out and one with its brief
-			// beside it is refused.
+			// HALF THE DAY SPENT: the launch is left half the ceiling, a
+			// token above the static floor, so a launch held at it goes out
+			// and one with its brief beside it is refused.
 			id, ok := r.org.AgentIDFor(r.seat)
 			if !ok {
 				t.Fatal("the seat has no agent id")
 			}
 			if _, err := r.fleet.PostCharge(t.Context(), coord.AgentScope(id.String()), ceiling/2,
-				coord.WindowsAt(time.Now(), time.UTC)); err != nil {
+				windowsAt(time.Now(), time.UTC)); err != nil {
 				t.Fatalf("PostCharge: %v", err)
 			}
-			static := ceiling/2 - aux - 1
+			static := ceiling/2 - 1
 			r.e.Company().Config.TurnEngine.ExecutorMinBudgetTokens = &static
 			trigger := events.New(types.TaskAssigned{
 				TaskID: "t-1", RoleName: "SWE", Description: "answer Ana", Schedule: "s",
