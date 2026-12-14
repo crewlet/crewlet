@@ -67,6 +67,12 @@ const sessionToken = "<s>"
 // sessionPlans is every registered runner's plan store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsPlanStore).
 var sessionPlans = map[string]planStore{
+	AntigravityCLIName: {Kind: planInRecord,
+		Why: "1.5.30's update_steps writes the run's steps to conversations/<session>.db and its transcript, " +
+			"which the pack carries; restored into a fresh home and resumed, the next request held the steps. " +
+			"An artifact write_file puts under brain/<session>/ (task.md, implementation_plan.md) is left behind: " +
+			"its content travels in the record's write_file call",
+		Fixture: "testdata/agy/1.5.30/plans"},
 	ClaudeCodeName: {Kind: planFiles, Root: Paths.ClaudeConfigDir,
 		Paths: []planPath{{Pattern: "tasks/" + sessionToken + "/", Format: "JSON, a file a task, beside a lock"}},
 		Why: "2.1.330 under -p with bypassPermissions offers TaskCreate, which writes tasks/<session>/<n>.json; " +
