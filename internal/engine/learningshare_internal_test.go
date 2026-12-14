@@ -47,7 +47,7 @@ func TestASeatsLearningWaitsAtItsShareOfTheDay(t *testing.T) {
 		{"at the share exactly", 150, types.AuxPersistDecider, day, true},
 		{"past the share", 160, types.AuxSkillSynthesizer, day, true},
 		{"the raw cap's compaction past the share", 160, types.AuxEpisodeCompaction, day, false},
-		{"work that is not learning past the share", 160, types.AuxMemoryFilter, day, false},
+		{"work that is not learning past the share", 160, types.AuxWakeTriage, day, false},
 		{"the next company day", 160, types.AuxPersistDecider, day.Add(24 * time.Hour), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

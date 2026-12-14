@@ -245,7 +245,7 @@ type Request struct {
 
 	// Agent marks a call made by a seat at work (a round of one phase of its
 	// turn) rather than a text function the engine runs on its behalf (a
-	// relevance filter, a classifier, a rewrite, a judge).
+	// classifier, a rewrite, a judge).
 	//
 	// A harness backend keeps the harness's own system prompt for an agent call
 	// and adds the engine's after it (the vendor writes it for an agent), and

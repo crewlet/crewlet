@@ -77,10 +77,9 @@ func (s *Searcher) Backend() string { return Backend }
 
 // CanSearch implements [knowledge.Searcher].
 //
-// NO I/O, which is its entire job: the prefetch skips the auxiliary model
-// call that generates a query when the search is a guaranteed no-op, and a
-// gate that had to reach the network to answer would cost more than the call
-// it saves.
+// NO I/O, which is its entire job: search_knowledge tells a seat that could
+// hit nothing so without a round trip, and a gate that had to reach the
+// network to answer would cost what it saves.
 func (s *Searcher) CanSearch(seat *org.Role, o *org.Organization) bool {
 	if s == nil {
 		return false
@@ -92,10 +91,10 @@ func (s *Searcher) CanSearch(seat *org.Role, o *org.Organization) bool {
 // Search implements [knowledge.Searcher].
 //
 // BEST EFFORT: it never reports an error. Every failure path answers no hits
-// and serves no mode, which the turn-start block and search_knowledge both
-// render as "the knowledge base could not be searched" — a turn must not die
-// because a wiki was slow, and a seat must not read a site that never answered
-// as one that has nothing written down.
+// and serves no mode, which search_knowledge renders as "the knowledge base
+// could not be searched" — a turn must not die because a wiki was slow, and a
+// seat must not read a site that never answered as one that has nothing
+// written down.
 //
 // KEYWORD ONLY, AND IT SAYS SO. The site ranks by its own CQL text search and
 // the engine embeds nothing here, so `semantic` answers nothing with

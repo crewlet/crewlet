@@ -53,7 +53,6 @@ func parked() execstate.State {
 		Context: execstate.Frozen{
 			ThreadContext:       "- **Ana (ana)**: the login test flakes on main",
 			PersonalMemory:      "- always run the suite twice",
-			RelevantKnowledge:   "- **Flaky tests runbook**",
 			EpisodeRecall:       "- fixed a timing flake before",
 			CounterpartyProfile: "Subject: Ana",
 			SynthesizedSkills:   "- **deflake**: the checklist",

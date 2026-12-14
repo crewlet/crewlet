@@ -22,7 +22,6 @@ test("a direct read names its turn and task; a search names its words", () => {
   expect(readVia(row({ last_work_item: { ...item, ordinal: 0 } }))).toBe("a turn on ENG-412");
   expect(readVia(row({}))).toBe("opened the page");
   expect(readVia(row({ via: "search", last_query: " DHCP lease " }))).toBe("search: “DHCP lease”");
-  expect(readVia(row({ via: "prefetch", last_query: "rack" }))).toBe("turn-start search: “rack”");
   expect(readVia(row({ via: "skill_loaded" }))).toBe("loaded as a skill");
   // A WAY THIS BUILD HAS NO WORDS FOR is still said, by its own name.
   expect(readVia(row({ via: "from_the_future" }))).toBe("from_the_future");

@@ -71,7 +71,7 @@ func TestEachUnitCountsIntoItsOwnBoundaries(t *testing.T) {
 
 // A PERCENTILE IS READ AGAINST ITS OWN UNIT'S BOUNDARIES, cumulative and
 // windowed alike: a 100 MiB bundle reads as 128 MiB, a five-hour backup as
-// 2·10⁷ ms, and a 300 ms scan as 500 ms, its alarm's budget, so not past it.
+// 2·10⁷ ms, and a 300 ms scan as 500 ms.
 //
 // Mutation: count every histogram into one set, or read a snapshot's quantile
 // against any boundaries but its own, and this fails.
@@ -83,7 +83,7 @@ func TestAPercentileIsReadAgainstItsUnitsBoundaries(t *testing.T) {
 	}
 	r.ObserveValue(CodePushBytes, 100<<20, nil)
 	r.Observe(BackupDuration, 5*time.Hour, nil)
-	r.Observe(TrackerSearchScanDuration, 300*time.Millisecond, Attrs{"path": "prefetch", "rung": "hybrid"})
+	r.Observe(TrackerSearchScanDuration, 300*time.Millisecond, Attrs{"rung": "hybrid"})
 	r.ObserveValue(CodeCommitBatchSize, 64, nil)
 	want := map[string]float64{
 		CodePushBytes:             128 << 20,

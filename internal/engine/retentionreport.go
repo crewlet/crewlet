@@ -669,18 +669,8 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 		case metrics.StatelogBarrierDuration:
 			out.BarrierP95 = max(out.BarrierP95, p95Duration(snapshot))
 		case metrics.TrackerSearchScanDuration:
-			// BY THE PATH THE SCAN RAN FOR, each against its own budget:
-			// a turn start's prefetch and a deliberate search are two
-			// promises, and read as one series the faster one hides the
-			// other — while a prefetch series read as interactive would
-			// fire `search_slow` for a slow turn start. The worst `rung`
-			// of each, as the worst file is for the pool.
-			switch scanPath(snapshot.Attrs["path"]) {
-			case scanPrefetch:
-				out.PrefetchP95 = max(out.PrefetchP95, p95Duration(snapshot))
-			case scanInteractive:
-				out.SearchP95 = max(out.SearchP95, p95Duration(snapshot))
-			}
+			// The worst `rung`, as the worst file is for the pool.
+			out.SearchP95 = max(out.SearchP95, p95Duration(snapshot))
 		case metrics.StatelogRecordsGated:
 			out.RecordsGated += int(snapshot.Total)
 		case metrics.TrackerFeedUnreadable:

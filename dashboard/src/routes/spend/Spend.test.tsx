@@ -891,7 +891,7 @@ test("the auxiliary card names each purpose and its provider calls", async () =>
     tokens: rollup(500, {
       by_worker: [
         { worker: "wake_triage", ...bucket(300, { calls: 7 }) },
-        { worker: "memory_filter", ...bucket(200, { calls: 1 }) },
+        { worker: "persist_decider", ...bucket(200, { calls: 1 }) },
       ],
     }),
     viewer: VIEWER,
@@ -900,7 +900,7 @@ test("the auxiliary card names each purpose and its provider calls", async () =>
   const card = screen.getByText("Auxiliary model").closest(".spend-card") as HTMLElement;
   expect(within(card).getByText("wake triage")).toBeTruthy();
   expect(within(card).getByText("7 calls")).toBeTruthy();
-  expect(within(card).getByText("memory filter")).toBeTruthy();
+  expect(within(card).getByText("persist decider")).toBeTruthy();
   expect(screen.queryByText("Background workers")).toBeNull();
 });
 
@@ -963,7 +963,7 @@ test("every ranked list takes the one label width, so the bars start at one x", 
           seats_total: 1,
         },
       ],
-      by_worker: [{ worker: "memory_filter", ...bucket(200, { calls: 1 }) }],
+      by_worker: [{ worker: "persist_decider", ...bucket(200, { calls: 1 }) }],
     }),
     token_series: (p: Record<string, unknown>) =>
       p.group === "unit"

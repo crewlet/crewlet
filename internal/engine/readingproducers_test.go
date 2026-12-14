@@ -25,7 +25,7 @@ import (
 // composite-literal key. Interface calls, held function values, a field assigned
 // abroad and a helper given `&out.X` are not followed: the loud direction, named
 // on failure. Mutation: drop r.code(&out), the code field from startRetention's
-// literal, or PrefetchP95 from retention.observed.
+// literal, or SearchP95 from retention.observed.
 func TestEveryAlarmReadingFieldHasAProducer(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)

@@ -508,10 +508,9 @@ charged in full when collected.
 
 **One loop where there were two.** The executor decides and acts in one place, so it
 carries the whole picture: identity, policies, the team roster, and the
-**turn-start prefetch**, six blocks rendered concurrently
+**turn-start prefetch**, five blocks rendered concurrently
 *before the turn starts*: the chat thread the turn was woken in, personal
-memory, relevant knowledge, similar prior work, known counterparty and
-synthesized skills. A first turn's onboarding is not one of them; it is a
+memory, similar prior work, known counterparty and synthesized skills. A first turn's onboarding is not one of them; it is a
 separate pass before the executor. The reviewer's question is narrower and its
 prompt smaller: is this round's work right, given the record. A frontier model can do the work while a cheap one
 reviews; see [Turn Engine](turn-engine.md).

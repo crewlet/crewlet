@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -275,7 +274,7 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		WorkKey: "work-1",
 		Events:  []*events.Event{notification("gitlab", "dev", nil, true)},
 	}
-	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1"}, provenance.NewBoundary(), nil, nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, nil, false, nil)
 
 	select {
 	case summary := <-got:
@@ -288,14 +287,12 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		case summary.TurnID != "run-1":
 			t.Errorf("turn = %q, want the run this prefetch was assembled for",
 				summary.TurnID)
-		// No store and no models render nothing: a seat with no memory
+		// No store renders nothing: a seat with no memory
 		// must not look like one whose stores had nothing to say.
 		case summary.PersonalMemoryHit || summary.EpisodeRecallHit ||
 			summary.CounterpartyHit || summary.SynthesizedSkillsHit:
 			t.Errorf("a block reported a hit with no store behind it: %+v", summary)
-		case summary.RelevantKnowledgeSelectionCount != 0:
-			t.Error("pages were reported with no knowledge backend")
-		// A WEBHOOK NAMES NO THREAD, so the seventh block reports nothing:
+		// A WEBHOOK NAMES NO THREAD, so the thread block reports nothing:
 		// not an unread thread, not an empty read. Those tell "handed the
 		// conversation", "told to find it" and "there was none" apart.
 		case summary.ThreadContextHit || summary.ThreadContextBytes != 0 ||
@@ -354,7 +351,7 @@ func TestTheThreadBlockReportsWhatItWasHanded(t *testing.T) {
 			"ts": "1700000002.000100", "thread_ts": "1700000001.000100",
 		}, true)},
 	}
-	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), auxspend.Use{Stage: types.AuxStageTurn}, provenance.NewBoundary(), nil, nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), provenance.NewBoundary(), nil, nil, false, nil)
 
 	select {
 	case summary := <-got:
@@ -471,7 +468,7 @@ func TestPrefetchSummaryIsTimed(t *testing.T) {
 		Handle: "lead", RunID: "run-4", WorkKey: "work-4",
 		Events: []*events.Event{notification("gitlab", "dev", nil, true)},
 	}
-	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-4"}, provenance.NewBoundary(), nil, nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, nil, false, nil)
 	after := time.Now().UTC()
 
 	select {

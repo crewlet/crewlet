@@ -92,7 +92,7 @@ func TestAnAuxiliaryRecordIsNotALineOfTheFeed(t *testing.T) {
 	s := livestate.New()
 	change := s.Apply(auxiliaryEnv(t, types.AuxiliarySpend{
 		Agent: "Lead", RoleName: "Lead", Stage: types.AuxStageTurn,
-		Purpose: types.AuxMemoryFilter, TurnID: "tn-1", Calls: 1, TotalTokens: 100,
+		Purpose: types.AuxWakeTriage, TurnID: "tn-1", Calls: 1, TotalTokens: 100,
 	}, id("aux-1")))
 	if change.Events {
 		t.Error("an auxiliary record was pushed as an `event` frame")

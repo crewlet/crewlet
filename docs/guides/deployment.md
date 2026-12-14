@@ -1866,7 +1866,7 @@ keeps the floor.
 
 The load-bearing tables:
 
-- **`agent_diary`**: each agent's private observation log, each note with the vector of the model it came from (a per-agent scan the database ranks; no vector index). Written by the reflect path, which embeds on write; the node holding the seat fills any note left without a vector of the current model. The `## Personal memory` prefetch reads it via hybrid candidate selection (vector top-50 ∪ recency top-50, deduped by row id) handed to an aux-LLM relevance filter. Shared knowledge is **not** stored here: natively it is rows in the replicated estate beside the vectors derived from them, and a Confluence knowledge base has no local copy; see [knowledge system](../concepts/knowledge-system.md).
+- **`agent_diary`**: each agent's private observation log, each note with the vector of the model it came from (a per-agent scan the database ranks; no vector index). Written by the reflect path, which embeds on write; the node holding the seat fills any note left without a vector of the current model. The `## Personal memory` prefetch reads it via hybrid candidate selection (vector top-50 ∪ recency top-50, deduped by row id), ranked in code. Shared knowledge is **not** stored here: natively it is rows in the replicated estate beside the vectors derived from them, and a Confluence knowledge base has no local copy; see [knowledge system](../concepts/knowledge-system.md).
 - **`episodes`**: one row per completed turn, raw and LLM-compacted shapes in the same table; a raw turn carries the vector of the model it came from and a compacted row none (a per-seat scan the database ranks; no vector index). Drained by the episode-lifecycle duty.
 - **`synthesized_skills`** + **`synthesized_skill_versions`**: auto-drafted skills the agent can load, plus their refinement history.
 - **`counterparty_profiles`**: per-`(observer, subject, platform)` profiles built from observed interactions.
@@ -2895,10 +2895,8 @@ behind a gate that reads the room left *before* it starts:
   pass does not start for a seat or company with no room left, and each
   completion is recorded in full on the seat's counter and the company's, past
   the ceiling included.
-- **A turn's own auxiliary calls**: the memory filter, knowledge query and
-  episode summary the [turn-start prefetch](../concepts/agent-learning.md) asks
-  the seat's auxiliary model for before the first phase, and every rewrite the
-  turn's ledger, judge and tools need. The gate is the turn's own: a delivery to
+- **A turn's own auxiliary calls**: the round-cap judge and the triage of a
+  wake that reaches the seat while its run works. The gate is the turn's own: a delivery to
   a seat whose window has no room is
   [parked](../concepts/agent-runtime.md#the-budget-park) before it runs, so no
   prefetch starts. Each completion the turn does make is recorded on the seat's

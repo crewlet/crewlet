@@ -1768,26 +1768,18 @@ func TestAKnowledgeHitsLabelCrossesTheWire(t *testing.T) {
 }
 
 // A SEARCH KEEPS "NO EXCLUSION" APART FROM "THE DEFAULT EXCLUSION", and is
-// scoped by the serving node's chart. A turn's prefetch arrives as one, or the
-// serving node would not time it against the turn start's budget.
-//
-// Mutation: drop Prefetch from knowledgeArgs or its query, and the prefetch
-// arrives as a deliberate search.
+// scoped by the serving node's chart.
 func TestAKnowledgeSearchKeepsItsExclusionAndTakesTheServersScope(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	searcher := f.client.Knowledge()
 	searcher.Search(t.Context(), knowledge.Query{Text: "deploys", Seat: seat,
-		Org: &org.Organization{}, ExcludeAncestors: []string{}, Prefetch: true})
+		Org: &org.Organization{}, ExcludeAncestors: []string{}})
 	searcher.Search(t.Context(), knowledge.Query{Text: "deploys"})
 	got := f.nodes["data-a"].queries
 	if len(got) != 2 {
 		t.Fatalf("searches = %d", len(got))
-	}
-	if !got[0].Prefetch || got[1].Prefetch {
-		t.Errorf("a prefetch arrived as Prefetch=%t and a deliberate search as Prefetch=%t", got[0].Prefetch,
-			got[1].Prefetch)
 	}
 	if got[0].ExcludeAncestors == nil || len(got[0].ExcludeAncestors) != 0 {
 		t.Errorf("an empty exclusion arrived as %#v", got[0].ExcludeAncestors)

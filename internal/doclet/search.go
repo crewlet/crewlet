@@ -62,10 +62,10 @@ type SearcherOptions struct {
 	Peers  search.Peers
 	Roster func(ctx context.Context) ([]string, error)
 
-	// Report is told what every answer covered and what it cost, beside
-	// the query it answered ([search.FanOut.Report]). Nil counts nothing,
-	// which is what an embedded engine with no recorder gets.
-	Report func(search.FanQuery, search.Answer, time.Duration)
+	// Report is told what every answer covered and what it cost
+	// ([search.FanOut.Report]). Nil counts nothing, which is what an
+	// embedded engine with no recorder gets.
+	Report func(search.Answer, time.Duration)
 
 	// Enter is called when a search begins and its return when it ends,
 	// so scans in flight can be counted. Nil counts nothing.
@@ -131,8 +131,8 @@ func (s *Searcher) Backend() string { return Backend }
 // TRUE WHENEVER THERE IS AN INDEX, because on this backend every seat can
 // read every page: there is no per-seat credential to be missing, which is
 // the condition that makes Confluence's gate answer false. Its only job is
-// letting the prefetch skip the auxiliary model call when the search is a
-// guaranteed no-op, and here that is only "no index at all".
+// telling a search that is a guaranteed no-op so before it runs, and here
+// that is only "no index at all".
 func (s *Searcher) CanSearch(*org.Role, *org.Organization) bool { return s.index != nil }
 
 // Building reports whether the index is still catching up with the projection.
@@ -197,7 +197,6 @@ func (s *Searcher) Answer(ctx context.Context, q knowledge.Query) (knowledge.Res
 		Containers: scope,
 		Sources:    []string{string(search.SourcePage)},
 		Mode:       q.Mode,
-		Prefetch:   q.Prefetch,
 		// NOT THE CALLER'S LIMIT: what is walked below is the candidates,
 		// each method's top FuseN whatever the limit, and the fused cut
 		// the fan-out also makes is not read here.

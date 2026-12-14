@@ -21,9 +21,8 @@ import (
 )
 
 // THE AUXILIARY SEAM: every completion made for a seat or a person outside a
-// turn's phases (the turn-start memory filter, knowledge query and episode
-// summary, compaction rewrites, reflection and learning passes, a person's
-// operator question) resolves its model through [auxiliarySeam.Auxiliary],
+// turn's phases (a busy seat's wake triage, compaction rewrites, reflection
+// and learning passes, a person's operator question) resolves its model through [auxiliarySeam.Auxiliary],
 // which CHARGES it to the fleet's counters after the call (an agent seat's to
 // the seat and the company, anything else to the company alone) and RECORDS it
 // in the auxiliary-spend ledger (internal/auxspend) under the attribution its

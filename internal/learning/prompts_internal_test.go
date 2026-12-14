@@ -43,7 +43,8 @@ func TestEveryPassAsksForExactlyTheKeysItsDecoderReads(t *testing.T) {
 		decline string
 	}{
 		{"persist", PersistSystemPrompt,
-			map[string]bool{"kind": true, "content": true, "target_hint": true, "ttl_days": true, "about": true}, ""},
+			map[string]bool{"kind": true, "content": true, "target_hint": true, "ttl_days": true, "about": true,
+				"person": true}, ""},
 		{"synthesis", SynthesisSystemPrompt, jsonKeys(skillDraft{}), "{}"},
 		{"cluster", ClusterSystemPrompt, jsonKeys(skillDraft{}), "{}"},
 		{"promotion", PromotionSystemPrompt, jsonKeys(skillDraft{}), "{}"},

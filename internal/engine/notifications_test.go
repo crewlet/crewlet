@@ -291,7 +291,7 @@ func TestAnAbsentTrackerRoutesNothing(t *testing.T) {
 }
 
 // THE KNOWLEDGE BASE IS THE ONE INTEGRATION WHOSE ABSENCE IS INVISIBLE: a
-// search gap is an empty "## Relevant knowledge" block in every prompt,
+// search gap is a search_knowledge that finds nothing on every turn,
 // indistinguishable from a company that wrote nothing down, so a configured
 // Confluence has to produce a searcher.
 func TestAConfiguredKnowledgeBaseProducesASearcher(t *testing.T) {

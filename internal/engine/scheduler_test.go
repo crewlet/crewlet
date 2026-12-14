@@ -161,7 +161,7 @@ func TestStoppingTheEngineStopsTheScheduler(t *testing.T) {
 // A SCHEDULED TURN'S DEFAULT CAP OUTLASTS WHAT THE TURN SPENDS BEFORE ITS RUN.
 //
 // [org.DefaultScheduleTimeout] runs from the turn's start, and before the
-// executor's run can act the turn prefetches (an auxiliary call's bound),
+// executor's run can act the turn prefetches (its ask's embedding bound),
 // starts its box (a container start, cold image pull included) and applies
 // setup (one command's default allowance). A cap at or under their sum ends a
 // ritual's run before it does anything.
@@ -173,13 +173,13 @@ func TestStoppingTheEngineStopsTheScheduler(t *testing.T) {
 func TestADefaultScheduleCapOutlastsTheTurnBeforeItsRun(t *testing.T) {
 	t.Parallel()
 	setup := time.Duration(org.DefaultSetupTimeoutSeconds * float64(time.Second))
-	before := prefetch.AuxTimeout + sandbox.ControlTimeout + setup
+	before := prefetch.EmbedBudget + sandbox.ControlTimeout + setup
 	if org.DefaultScheduleTimeout <= before {
 		t.Errorf("a schedule with no timeout_seconds is capped at %v, and its turn can spend %v "+
-			"before its executor's run starts (an auxiliary prefetch call %v, a container's "+
+			"before its executor's run starts (the prefetch's embedding %v, a container's "+
 			"start %v, one setup command's default allowance %v).\nThe cap would end a "+
 			"ritual's run before it had done anything. Raise DefaultScheduleTimeout, or "+
 			"shorten what it outlasts.",
-			org.DefaultScheduleTimeout, before, prefetch.AuxTimeout, sandbox.ControlTimeout, setup)
+			org.DefaultScheduleTimeout, before, prefetch.EmbedBudget, sandbox.ControlTimeout, setup)
 	}
 }

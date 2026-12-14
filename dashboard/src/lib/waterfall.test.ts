@@ -527,7 +527,7 @@ describe("buildWaterfall", () => {
         }),
         event("auxiliary_spend", 900, {
           stage: "turn",
-          purpose: "memory_filter",
+          purpose: "wake_triage",
           model: "haiku",
           calls: 1,
           started_at: iso(500),

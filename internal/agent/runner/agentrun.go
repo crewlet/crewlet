@@ -1570,7 +1570,6 @@ func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 	return execstate.Frozen{
 		ThreadContext:       blocks.ThreadContext,
 		PersonalMemory:      blocks.PersonalMemory,
-		RelevantKnowledge:   blocks.RelevantKnowledge,
 		EpisodeRecall:       blocks.EpisodeRecall,
 		CounterpartyProfile: blocks.CounterpartyProfile,
 		SynthesizedSkills:   blocks.SynthesizedSkills,
@@ -1588,7 +1587,6 @@ func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 	return prefetch.Blocks{
 		ThreadContext:       f.ThreadContext,
 		PersonalMemory:      f.PersonalMemory,
-		RelevantKnowledge:   f.RelevantKnowledge,
 		EpisodeRecall:       f.EpisodeRecall,
 		CounterpartyProfile: f.CounterpartyProfile,
 		SynthesizedSkills:   f.SynthesizedSkills,

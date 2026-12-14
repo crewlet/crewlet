@@ -56,11 +56,10 @@ func NewThreadReader(threads ThreadSource, parties func() notify.Parties) Thread
 // read's byte bound still applies, so long messages answer fewer.
 //
 // THE RENDERER'S BOUND IS NOT THIS READER'S TO APPLY. The turn-start block is
-// bounded by BYTES alone and the messages between the root and the newest are
-// CONDENSED by the seat's auxiliary model, not dropped (prefetch's
-// renderThread). A smaller window would cut the middle the condensation is
-// for, so the read reaches as far back as it can and the block's condensation
-// refuses an input past its ceiling and counts it.
+// bounded by BYTES alone, in whole messages: the messages between the root
+// and the newest render where they fit and are otherwise counted (prefetch's
+// renderThread). A smaller window would decide for the renderer which middle
+// messages it may show, so the read reaches as far back as it can.
 // What the window leaves out is counted EXACTLY ([notify.Transcript.Older]).
 const threadWindow = MaxLimit
 

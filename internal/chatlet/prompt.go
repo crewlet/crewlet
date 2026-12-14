@@ -83,8 +83,8 @@ func (Prompt) Source() string { return Source }
 // the message WHOLE (not the card's [Notify.Excerpt]), author, room, thread
 // and routing reason, copied at write time from the routing's snapshot.
 //
-// The flag ALSO suppresses the turn-start personal-memory filtering and episode
-// recall, which a chat turn needs most (what this colleague asked last week).
+// The flag ALSO suppresses the turn-start similarity searches, which a chat
+// turn needs most (what this colleague asked last week).
 //
 // THE THREAD IS READ, NOT CARRIED: the turn-start prefetch hands it over
 // through [ThreadReader], linearizably so it includes the waking message; a

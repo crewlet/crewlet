@@ -80,8 +80,8 @@ Every round of the report's 1:1 is a normal turn, so the post-turn
 [`PersistDecider`](agent-learning.md#1-persistdecider-post-turn-personal-memory) runs on each, seeing who spoke and what they said (inbound message and sender are in its prompt). Residue lands on its own:
 
 - **Facts** ("my manager wants EOD updates") are written to the report's private `agent_diary` as `LONG` / `SHORT`.
-- **Standing directives** ("always get review before merging") are classified `DOC` and deliberately **not** memorised: the decider writes nothing and logs `persist_decider_doc_observed` with the model's hint for where it belongs; the rule's own words are logged at `debug` alone (`persist_decider_doc_text`), as every line carrying company content is. A standing rule reaches the team when somebody puts it in the **team docs** (Confluence), which every member picks up via the
-  [`## Relevant knowledge`](agent-learning.md#relevant-knowledge-prefetch) prefetch; the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface. Memory holds declarative facts, not instructions (the PersistDecider writing-style rule).
+- **Standing directives** ("always get review before merging") are classified `DOC` and deliberately **not** memorised: the decider writes nothing and logs `persist_decider_doc_observed` with the model's hint for where it belongs; the rule's own words are logged at `debug` alone (`persist_decider_doc_text`), as every line carrying company content is. A standing rule reaches the team when somebody puts it in the **team docs** (Confluence), which every member reaches with
+  [`search_knowledge`](agent-learning.md#relevant-knowledge-prefetch); the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface. Memory holds declarative facts, not instructions (the PersistDecider writing-style rule).
 
 The conversation stays private and ephemeral: the channel is a row saying who spoke to whom and that it is closed, never a browsable transcript. What persists is its *outcomes*: diary facts, Jira action items, Confluence policy.
 
@@ -99,7 +99,7 @@ The conversation stays private and ephemeral: the channel is a row saying who sp
 
 ## The 1:1 playbook
 
-The *behavioral contract* (how the report prepares, how the manager gives feedback, the round budget, what to capture) lives as a **knowledge-base page** ([Confluence](../integrations/confluence.md)), the standard home for shared procedures. It reaches both parties through the `## Relevant knowledge` prefetch and the backend's page-search tools. It is **not** a [Tool Skill](tool-skills.md): tool skills trigger on a tool / MCP-server name and are enforced load-before-use, so a skill keyed on `a2a_ask` would block *every* mechanical A2A call.
+The *behavioral contract* (how the report prepares, how the manager gives feedback, the round budget, what to capture) lives as a **knowledge-base page** ([Confluence](../integrations/confluence.md)), the standard home for shared procedures. Both parties reach it through `search_knowledge` and the backend's page-search tools. It is **not** a [Tool Skill](tool-skills.md): tool skills trigger on a tool / MCP-server name and are enforced load-before-use, so a skill keyed on `a2a_ask` would block *every* mechanical A2A call.
 
 A ready-to-publish playbook ships at
 [`examples/nimbus-docs/LEAD/Manager 1-1.md`](https://github.com/crewlet/crewlet/blob/main/examples/nimbus-docs/LEAD/Manager%201-1.md): its `LEAD/` parent directory routes it to the org-wide `LEAD` space every agent can read, and its `# Manager 1:1` H1 becomes the page title. The example runs Doclet, so publish it through your own assistant on
@@ -128,6 +128,6 @@ A ready-to-publish playbook ships at
 - [Event System](event-system.md#ephemeral-a2a-channels-internala2a): what an
   A2A channel is, and why one exchange is one channel.
 - [Agent Learning](agent-learning.md): the `PersistDecider` tiers and the
-  `## Relevant knowledge` prefetch that surfaces the playbook.
+  `search_knowledge` builtin that finds the playbook.
 - [Humans in the Org Chart](humans-in-the-org.md): why a human manager's
   1:1 runs over Slack, not A2A.

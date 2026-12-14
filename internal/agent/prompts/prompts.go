@@ -4,8 +4,8 @@
 // policies / role profile / unit context / team roster) renders directly into
 // the executor's prompt from the in-memory org chart — no DB seed step, no
 // per-turn knowledge round-trip. Static org config is in the prompt;
-// agent-written diary memory and team knowledge-base docs arrive as the
-// "## Personal memory" / "## Relevant knowledge" prefetch blocks.
+// agent-written diary memory arrives as the "## Personal memory" prefetch
+// block, and the team knowledge base is the executor's to search.
 //
 //   - Executor — identity + role profile + unit context + org mission/vision +
 //     full policies + roster (team-member profiles for leads, for as many
