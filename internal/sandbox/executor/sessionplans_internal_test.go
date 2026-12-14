@@ -471,8 +471,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 // shell's integers, so a shed file of 3 GB and a rest of 6 GB read back whole,
 // as the take reads them ([parseShedMark]).
 //
-// Mutation: count the rest's bytes in the shell, or keep only the last file's,
-// and the rest's bytes read wrong.
+// Mutation: keep only the last file's bytes, and the rest's read wrong.
 func TestAShedWordHoldsSizesPast32Bits(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
