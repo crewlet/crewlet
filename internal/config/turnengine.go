@@ -48,10 +48,8 @@ type TurnEngine struct {
 	// context. 0 turns the floor off for an unknown context. Default
 	// [defaultExecutorMinBudgetTokens]; read it via [TurnEngine.ExecutorFloor].
 	//
-	// A POINTER, because 0 is a setting rather than an absence: a stored
-	// revision is decoded onto the defaults and an encoder drops a zero int,
-	// so an explicit 0 would come back as the default the first time its
-	// revision was read from the store.
+	// A POINTER, because the store decodes a revision onto the defaults and
+	// an encoder drops a zero int: an explicit 0 would come back the default.
 	ExecutorMinBudgetTokens *int `yaml:"executor_min_budget_tokens,omitempty" json:"executor_min_budget_tokens,omitempty" js:"min=0" desc:"Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 65000; 0 = no floor for a launch whose session context is unknown)."`
 
 	// ConversationSession is how a seat's executor sessions are kept and
