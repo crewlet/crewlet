@@ -1024,7 +1024,7 @@ func hydrated(t *testing.T, e *engine.Engine) func() bool {
 func turnRecordCalling(t *testing.T, n *node, tool string) *types.AgentPhaseCompleted {
 	t.Helper()
 	stored := n.engine.Backends().Store.Events()
-	rows, err := stored.List(t.Context(), store.ListQuery{Type: "agent_phase_completed", Limit: 200})
+	rows, err := stored.List(t.Context(), store.ListQuery{FloorAt: time.Now(), Type: "agent_phase_completed", Limit: 200})
 	if err != nil {
 		return nil
 	}
