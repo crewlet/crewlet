@@ -833,8 +833,7 @@ export function builtIns(
       vendor: "Crewlet",
       known: knowledge !== undefined,
       on: knowledge === "doclet",
-      sentence:
-        knowledge === undefined ? NO_COMPANY : "Spaces and pages, agent skills and diaries.",
+      sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
         ? { replacedBy: { keys: ["confluence"], name: "Confluence" } }
         : {}),

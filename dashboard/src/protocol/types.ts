@@ -122,7 +122,6 @@ import type {
   ReconcileFinding,
   ReconcileStatus,
 } from "../contract/integrations.ts";
-import type { AgentEpisode, AgentMemory, MemoryOverview } from "../contract/memory.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
@@ -600,7 +599,7 @@ export interface ProviderLimit {
 /** The newest turn a seat ended (`livestate.LastTurn`). */
 export interface LastTurn {
   turn_id: string;
-  /** The turn's newest event: its completion, or the reflection after it. */
+  /** The turn's newest event: its completion. */
   ended_at: string;
   /** `stopped` when a person ended it with a pause — never a failure. */
   outcome: "completed" | "failed" | "stopped";
@@ -688,10 +687,8 @@ export interface LiveCall {
    * it.
    */
   invocations?: PhaseInvocation[] | null;
-  /** The round cap currently GRANTED, which an extension raises mid-phase. */
+  /** The round cap this phase runs under; absent on a frame that did not state it. */
   max_rounds?: number;
-  /** The most any extension may raise that cap to. */
-  round_ceiling?: number;
   /**
    * When the LATEST round began its provider call: later than every entry in
    * `rounds` while that call is out, equal to the last one's start while the
@@ -792,7 +789,7 @@ export interface BudgetWindow {
   /** When the window last turned a call away, in UTC; absent while it has
    *  not: a charge it refused, or work turned away unsent because the window
    *  was already full (a turn's next call, a parked delivery, a person's
-   *  question, a reflection pass). The gate's own record, kept in the shared
+   *  question). The gate's own record, kept in the shared
    *  counter beside the spend, so every node reports the same one; it clears
    *  on the scope's next admitted charge or when the window turns over. */
   refused_at?: string;
@@ -1628,10 +1625,7 @@ export interface ConfigRole {
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
   llm_subagent?: ProviderKeys;
-  llm_judge?: ProviderKeys;
   llm_triage?: ProviderKeys;
-  /** Unset means the company default, so this is three-valued. */
-  learning_enabled?: boolean | null;
   /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
   contact?: Record<string, string>;
   availability?: string;
@@ -1862,7 +1856,7 @@ export interface WriteResult {
  *
  *      llm: fast                        one provider for every phase
  *      llm: [fast, backup]              a fallback chain for every phase
- *      llm: {default: fast, judge: tiny} a chain per phase
+ *      llm: {default: fast, triage: tiny} a chain per phase
  *
  *  A phase left unset in the mapping form falls back to `default`. */
 export type ProviderKeys = string | string[];
@@ -1872,7 +1866,6 @@ export type PhaseLLM =
       default?: ProviderKeys;
       review?: ProviderKeys;
       subagent?: ProviderKeys;
-      judge?: ProviderKeys;
       triage?: ProviderKeys;
     };
 
@@ -2056,8 +2049,6 @@ export interface DerivedSeat {
   reports: string[] | null;
   /** The subset of `reports` added by lead auto-management. */
   auto_reports: string[] | null;
-  /** The unit names whose change makes this seat onboard again. */
-  onboarding_chain: string[] | null;
 }
 
 export interface DerivedUnit {
@@ -2882,7 +2873,7 @@ export interface FleetAnswer {
 }
 
 // ---------------------------------------------------------------------------
-// Learning, knowledge
+// Knowledge
 // ---------------------------------------------------------------------------
 
 /** One open or closed agent-to-agent channel. */
@@ -6729,8 +6720,7 @@ export interface TurnRow {
   work_key?: string;
   agent_id?: string;
   role?: string;
-  /** The span of the turn's own EVENTS, which is not its duration: the span
-   *  covers the reflection pass that publishes after the turn ends. */
+  /** The span of the turn's own EVENTS, which is not its duration. */
   started_at: string;
   ended_at: string;
   /** The turn's OWN measurement: the sum of every completed segment's, so a
@@ -6772,8 +6762,7 @@ export interface TurnRow {
    *  stored — a BREAKDOWN of the input, never an addition to it. */
   cache_read_tokens?: number;
   cache_write_tokens?: number;
-  /** Every distinct model the turn used, comma-joined — a turn routinely uses
-   *  two, a cheap one for the extension judge and the seat's own. */
+  /** Every distinct model the turn used, comma-joined. */
   models?: string;
   summary?: string;
   trigger?: string;
@@ -8853,9 +8842,6 @@ export interface QueryMap {
   inbox: InboxAnswer;
   agent: AgentAnswer;
   live_call: LiveCallAnswer;
-  agent_memory: AgentMemory;
-  agent_episode: AgentEpisode;
-  memory_overview: MemoryOverview;
   events: EventsPage;
   event_series: EventSeries;
   event: EventRecord & { coverage: Coverage };

@@ -200,7 +200,7 @@ test("a link that names a seat and asks for its editor opens it, and spends the 
   expect(query().get("seat")).toBe("ceo");
 });
 
-// A LINK MAY NAME THE TAB: a seat page's Learning sends its reader to the
+// A LINK MAY NAME THE TAB: a seat page's Edit models sends its reader to the
 // tab that edits it, not to the editor's first tab.
 test("a link that names a seat editor's tab opens the editor on it", async () => {
   mount("#/company/org/table?seat=ceo&editor=advanced");

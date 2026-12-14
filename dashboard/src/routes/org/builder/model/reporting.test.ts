@@ -36,7 +36,6 @@ function seat(handle: string, manager = ""): DerivedSeat {
     managers: manager ? [manager] : null,
     reports: null,
     auto_reports: null,
-    onboarding_chain: null,
   };
 }
 

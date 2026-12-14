@@ -76,9 +76,9 @@ export function CoverageNote({
   what: string;
   /**
    * What a missing node COSTS this answer. A history answer loses what the
-   * node published; an answer each node gives about the seats it HOLDS (the
-   * diaries) loses those seats' counts, and saying "published" there would
-   * send a reader looking for the wrong gap.
+   * node published; an answer about what each node did itself (the backups
+   * it took) loses that, and saying "published" there would send a reader
+   * looking for the wrong gap.
    */
   lost?: LostSentence;
 }) {

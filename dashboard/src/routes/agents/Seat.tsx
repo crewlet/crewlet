@@ -173,7 +173,6 @@ import type { AgentRow } from "~/protocol/index.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { Access } from "./seat/Access.tsx";
 import { HarnessMemory } from "./seat/HarnessMemory.tsx";
-import { Memory } from "./seat/Memory.tsx";
 import { Overview } from "./seat/Overview.tsx";
 import {
   ACTIVITY_JUMPS,
@@ -608,10 +607,7 @@ export function SeatScreen({ handle }: { handle: string }) {
                 <ActivityJumps />
                 <Turns seat={seat} agent={agent} now={now} />
                 <SeatSectionBlock section="memory" title="Memory">
-                  <div className="col gap-4">
-                    <Memory seat={seat} now={now} />
-                    <HarnessMemory seat={seat} now={now} />
-                  </div>
+                  <HarnessMemory seat={seat} now={now} />
                 </SeatSectionBlock>
                 <section id={seatSectionId("sessions")} className="prof-section">
                   <Sessions seat={seat} now={now} />

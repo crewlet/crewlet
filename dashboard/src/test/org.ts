@@ -68,7 +68,6 @@ export function withDerived<T>(fixture: T): T & { derived: Derived } {
       managers: null,
       reports: null,
       auto_reports: null,
-      onboarding_chain: null,
     });
     return raw.handle;
   };

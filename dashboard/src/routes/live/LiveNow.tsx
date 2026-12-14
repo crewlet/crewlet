@@ -23,10 +23,6 @@
  * Admin's: for anybody else they are drawn locked and asked nothing, because
  * a feed the engine never pushes them reads as a quiet company.
  *
- * The spend panels and the onboarding cards that used to sit here went: the
- * spend is Spend's, on the replicated usage domain, and the onboarding cards
- * pointed at screens the sidebar already names.
- *
  * # The two conditions whose home is here
  *
  * `lib/attention.ts` gives Live two subjects — a ROUND that has stopped moving
@@ -154,7 +150,7 @@ const SEAT_EVENTS_POLL_MS = 15_000;
  * of the executor a phase of its own: it is its round's work, filed and
  * filtered as `execute`.
  */
-const PHASES = ["context", "execute", "review", "onboarding", "subagent", "judge"] as const;
+const PHASES = ["context", "execute", "review", "subagent"] as const;
 
 /**
  * The phase picker's options, IN THE WORDS a running turn's steps say them

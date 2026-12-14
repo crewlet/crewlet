@@ -4,8 +4,8 @@
  *
  * What these protect: consequences come from comparing the two derived
  * organizations (so a reorder that changes a primary manager, a lead change
- * that moves unrouted work, or a unit rename that re-onboards a subtree are
- * all reported even though no operation says so), matched by key; what only
+ * that moves unrouted work, or a move that changes a seat's tool credentials
+ * are all reported even though no operation says so), matched by key; what only
  * the log can say (cleared references) is read from it; and a
  * side without a derivation reports no derived consequence rather than a
  * guess.
@@ -149,38 +149,29 @@ describe("structure", () => {
   });
 });
 
-describe("identity and onboarding", () => {
-  test("a company rename re-onboards every agent seat and asks for acknowledgement", () => {
+describe("identity and renames", () => {
+  test("a company rename asks for acknowledgement", () => {
     const changes = changesOf(
       scenario([{ type: "updateCompany", set: [{ path: ["name"], value: "Acme Labs" }] }]),
     );
     expect(changes.companyRename).toEqual({ before: "Acme", after: "Acme Labs" });
-    expect(changes.onboarding.map((g) => [g.cause, g.seats.length])).toEqual([
-      ["company_rename", 6],
-    ]);
     expect(changes.acknowledgements).toEqual(["company_rename"]);
   });
 
-  test("a seat rename keeps its handle but re-onboards that seat", () => {
+  test("a seat rename keeps its handle and asks nothing", () => {
     const changes = changesOf(
       scenario([{ type: "renameSeat", target: "seat:dev", name: "Developer" }]),
     );
     expect(changes.edited).toEqual([]);
     expect(changes.acknowledgements).toEqual([]);
-    expect(changes.onboarding).toEqual([
-      { cause: "seat_rename", seats: [{ key: "seat:dev", kind: "seat", name: "Developer" }] },
-    ]);
   });
 
-  // A unit's schedules are filed under its key, which a rename does not
-  // move: only the onboarding pages, found by names, follow the new name.
-  test("a unit rename re-onboards its subtree and reads onboarding pages under the new name", () => {
+  // A unit's schedules are filed under its key, which a rename does not move.
+  test("a unit rename is a rename of that unit alone", () => {
     const changes = changesOf(
       scenario([{ type: "renameUnit", target: "unit:engineering", name: "Platform Engineering" }]),
     );
-    expect(changes.onboarding).toEqual([{ cause: "unit_rename", seats: expect.any(Array) }]);
-    expect(names(changes.onboarding[0]!.seats)).toEqual(["VP Engineering", "Dev", "SRE"]);
-    expect(changes.unitRenames).toEqual([
+    expect(changes.renamed).toEqual([
       {
         ref: { key: "unit:engineering", kind: "unit", name: "Platform Engineering" },
         before: "Engineering",
@@ -189,13 +180,10 @@ describe("identity and onboarding", () => {
     ]);
   });
 
-  test("a move re-onboards the seat and changes the tool credential servers it inherits", () => {
+  test("a move changes the tool credential servers the seat inherits", () => {
     const changes = changesOf(
       scenario([{ type: "move", target: "seat:dev", to: { parent: "unit:sales", after: null } }]),
     );
-    expect(changes.onboarding).toEqual([
-      { cause: "move", seats: [{ key: "seat:dev", kind: "seat", name: "Dev" }] },
-    ]);
     expect(changes.credentialServers).toEqual([
       { ref: { key: "seat:dev", kind: "seat", name: "Dev" }, gained: [], lost: ["tracker"] },
     ]);
@@ -433,7 +421,6 @@ describe("without a derivation", () => {
     expect(changes.derivedKnown).toBe(false);
     expect(changes.moved).toHaveLength(1);
     expect(changes.companyRename).not.toBeNull();
-    expect(changes.onboarding).toEqual([]);
     expect(changes.credentialServers).toEqual([]);
     expect(changes.reportsTo).toEqual([]);
   });

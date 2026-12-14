@@ -600,7 +600,7 @@ describe("a section, for a reader holding none of its grants", () => {
     );
     // AND THE AUDIT TRAIL'S READS ARE ADMIN'S, wherever they sit.
     expect(everywhere.map((s) => s.key)).toEqual(
-      expect.arrayContaining(["turns", "a2a", "events", "diaries"]),
+      expect.arrayContaining(["turns", "a2a", "events"]),
     );
   });
 
@@ -1221,9 +1221,9 @@ describe("a turn watched to its end", () => {
    * durable `agent_phase_completed` arrives on the same socket a beat earlier.
    *
    * Before this, the tab read only the overlay and a query answered once at
-   * mount — so the turn vanished. On a seat's FIRST turn, the one where
-   * onboarding runs, the mount-time history is empty and the page was left
-   * claiming the seat had never taken a turn at all.
+   * mount — so the turn vanished. On a seat's FIRST turn the mount-time
+   * history is empty, and the page was left claiming the seat had never taken
+   * a turn at all.
    */
   const seat = { name: "Acme", roles: [{ name: "CEO", handle: "ceo", goal: "Set direction" }] };
 
@@ -1243,7 +1243,7 @@ describe("a turn watched to its end", () => {
     payload: {
       turn_id: "t1",
       phase,
-      iteration: phase === "onboarding" ? 0 : 1,
+      iteration: 1,
       role: "CEO",
       // THE SEAT'S OWN ID, which a streamed phase is matched to its seat on —
       // never the role name two seats may share.
@@ -1274,8 +1274,7 @@ describe("a turn watched to its end", () => {
   test("the turn is still there once its review completes", async () => {
     const { store, redraw } = await seatView();
 
-    // Onboarding and execute have landed; the review is live.
-    store.applyEvent(phaseEnvelope("p1", "onboarding", "2026-01-01T00:00:01Z") as never);
+    // Execute has landed; the review is live.
     store.applyEvent(phaseEnvelope("p2", "execute", "2026-01-01T00:00:05Z") as never);
     store.applySeats([
       {
@@ -1319,9 +1318,8 @@ describe("a turn watched to its end", () => {
     ] as never);
     redraw();
 
-    // STILL THERE, all three phases of it, and no longer running.
+    // STILL THERE, both phases of it, and no longer running.
     expect(screen.queryByText("Running now")).toBeNull();
-    expect(screen.getAllByText("onboarding").length).toBeGreaterThan(0);
     expect(screen.getAllByText("execute").length).toBeGreaterThan(0);
     expect(screen.getAllByText("review").length).toBeGreaterThan(0);
     // And the page does not claim the seat has never run.

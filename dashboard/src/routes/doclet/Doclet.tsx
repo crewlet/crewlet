@@ -61,7 +61,6 @@ import {
   ArrowUpRightGlyph,
   BookOpenGlyph,
   BotGlyph,
-  BrainGlyph,
   ClockGlyph,
   ExternalLinkGlyph,
   EyeGlyph,
@@ -111,7 +110,7 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { DOCLET_SEARCH_BACKEND, useSearchQuery } from "~/lib/useSearchQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import { ADMIN, DOCLET, accessNames, needsWords } from "~/lib/access.ts";
+import { DOCLET, needsWords } from "~/lib/access.ts";
 import type {
   KnowledgeAnswer,
   KnowledgeHit,
@@ -932,29 +931,13 @@ function Watching() {
   );
 }
 
-/** The two places a person goes to see what the agents use and keep. */
+/** Where a person goes to see what the agents use. */
 function ForTheAgents() {
-  const now = useNow();
   const skills = useQuery(
     "pages",
     { skills: true, status: "published", limit: 1 },
     { pollMs: LANDING_POLL_MS },
   );
-  // THE AGENTS' DIARIES ARE THEIR TRAIL, and Diaries is an admin's screen:
-  // the overview is asked only of an admin, and the row says what opens it to
-  // anybody else rather than counting the few seats a lead would be answered.
-  const viewer = useViewer();
-  const memory = useQuery("memory_overview", undefined, {
-    pollMs: LANDING_POLL_MS,
-    enabled: viewer.admin,
-  });
-  const seats = memory.data?.seats ?? [];
-  // THE NEWEST THING AN AGENT KEPT: the last reflection any seat wrote.
-  const newest = seats
-    .map((seat) => seat.last_reflection_at)
-    .filter(Boolean)
-    .sort()
-    .pop();
   return (
     <Tile className="knowledge-agents" title="For the agents" icon={<BotGlyph size="sm" />}>
       <TileRows>
@@ -968,22 +951,6 @@ function ForTheAgents() {
           }
         >
           Agent skills
-        </ListItem>
-        <ListItem
-          href={href(["doclet", "diaries"])}
-          leading={<BrainGlyph size="sm" />}
-          trailing={
-            !viewer.loading && !viewer.admin ? (
-              <span className="knowledge-tile-meta">{`Needs ${accessNames([ADMIN])} access`}</span>
-            ) : memory.data ? (
-              <span className="knowledge-tile-meta">
-                {plural(seats.length, "agent")}
-                {newest ? ` · newest ${ago(newest, now)}` : ""}
-              </span>
-            ) : undefined
-          }
-        >
-          Agent diaries
         </ListItem>
       </TileRows>
     </Tile>

@@ -122,8 +122,6 @@ const Pages = lazyScreen("doclet", (m) => m.Pages);
 const PageView = lazyScreen("doclet", (m) => m.PageView);
 const Composer = lazyScreen("doclet", (m) => m.Composer);
 const Skills = lazyScreen("doclet", (m) => m.Skills);
-const Diaries = lazyScreen("doclet", (m) => m.Diaries);
-const Diary = lazyScreen("doclet", (m) => m.Diary);
 const ArtifactGallery = lazyScreen("artifacts", (m) => m.ArtifactGallery);
 const ArtifactPage = lazyScreen("artifacts", (m) => m.ArtifactPage);
 const ArtifactFolders = lazyScreen("artifacts", (m) => m.ArtifactFolders);
@@ -287,10 +285,6 @@ export function screenFor(route: Resolved): ReactNode {
       return <Composer />;
     case "skills":
       return <Skills />;
-    case "diaries":
-      return <Diaries />;
-    case "diary":
-      return <Diary key={route.handle} handle={route.handle} />;
     case "artifacts":
       return <ArtifactGallery key={route.section} section={route.section} />;
     case "artifact-folders":

@@ -123,12 +123,10 @@ export interface SeatForm {
   readonly space: string;
   /**
    * Each per-phase chain beside `llm` (`llm_review`, `llm_subagent`,
-   * `llm_judge`, `llm_triage`), as keys in order; `null` for one written
+   * `llm_triage`), as keys in order; `null` for one written
    * as a per-phase mapping, which the editor shows but does not edit.
    */
   readonly phaseModels: Readonly<Record<PhaseModelField, readonly string[] | null>>;
-  /** `learning_enabled`: "" for the company's default, else "on" or "off". */
-  readonly learning: Learning;
   /** The delegate templates the seat may use (`workers`); empty is every one. */
   readonly workers: readonly string[];
   /** The node the seat is pinned to (`placement.node`); "" for none. */
@@ -145,9 +143,6 @@ export interface SeatForm {
 
 /** One of the per-phase chains a seat may carry beside `llm` ([PHASE_MODEL_FIELDS]). */
 export type PhaseModelField = (typeof PHASE_MODEL_FIELDS)[number];
-
-/** A seat's own learning setting: unset follows the company. */
-export type Learning = "" | "on" | "off";
 
 /** A calendar window a `token_budget:` caps: `day`, `week` or `month`. */
 export type BudgetWindow = keyof TokenBudget;
@@ -260,7 +255,6 @@ export function seatForm(
     phaseModels: Object.fromEntries(
       PHASE_MODEL_FIELDS.map((field) => [field, llmChain(data[field] as PhaseLLM | undefined)]),
     ) as Record<PhaseModelField, string[] | null>,
-    learning: data.learning_enabled === true ? "on" : data.learning_enabled === false ? "off" : "",
     workers: strings(data.workers),
     placementNode: text(getPath(data, ["placement", "node"])),
     placementLabels: labelEntries(getPath(data, ["placement", "labels"])),
@@ -385,10 +379,9 @@ export function editIntent(target: NodeKey, parts: readonly EditPartIntent[]): I
  * model would write (the trimmed value) differs from the name the document
  * has.
  *
- * BOTH HALVES. A rename is not an ordinary field: it moves the onboarding
- * pages a unit's members are found by and makes every agent under it onboard
- * again, so it may only ever come from somebody typing in the box. A stored
- * name that carries surrounding spaces differs from its own trimmed form, so
+ * BOTH HALVES. A rename is not an ordinary field (renaming the company moves
+ * every agent's id), so it may only ever come from somebody typing in the box.
+ * A stored name that carries surrounding spaces differs from its own trimmed form, so
  * asking the trimmed question alone renamed such a node the moment anything
  * ELSE in its form was applied. And the model compares trimmed, so a box that
  * gained nothing but a trailing space is no rename either.
@@ -440,10 +433,6 @@ function llmValue(chain: readonly string[], wasList: boolean): PhaseLLM | undefi
   if (chain.length === 1 && (!wasList || fleetOfRef(chain[0]!) !== null)) return chain[0]!;
   return [...chain];
 }
-
-/** A learning setting as the document writes it: removed for the company's default. */
-const learningValue = (learning: Learning): boolean | undefined =>
-  learning === "" ? undefined : learning === "on";
 
 /** Placement labels as the document writes them: a map, removed when empty. */
 function labelsValue(entries: readonly string[]): Record<string, string> | undefined {
@@ -555,7 +544,6 @@ export function seatParts(
         llmValue(after, Array.isArray(data[field])),
       );
     }),
-    ...changed(["learning_enabled"], learningValue(initial.learning), learningValue(form.learning)),
     ...changed(["workers"], listValue(initial.workers), listValue(form.workers)),
     ...textPart(["placement", "node"], initial.placementNode, form.placementNode, line),
     ...changed(
