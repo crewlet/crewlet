@@ -1,6 +1,5 @@
-// Package knowledge is the backend-neutral seam the turn-start "relevant
-// knowledge" prefetch and the search_knowledge builtin both read the team
-// knowledge base through.
+// Package knowledge is the backend-neutral seam the search_knowledge builtin
+// and a person's knowledge search read the team knowledge base through.
 //
 // Exactly ONE backend per company, chosen by which integration is
 // configured. Two would mean an agent's answer to "what do we already know
@@ -78,7 +77,7 @@ import (
 // moving it out.
 //
 // Searchers drop hits beneath it when the caller lists it in the exclusions —
-// which the prefetch does by default — so no agent follows an unvetted
+// which a seat's search_knowledge does — so no agent follows an unvetted
 // LLM-proposed procedure during the review window.
 const AutoDraftedParent = "Auto-Drafted Skills"
 
@@ -102,20 +101,18 @@ type DraftPage struct {
 // renaming is optional and moving is the gesture that means "reviewed".
 const AutoDraftTitlePrefix = "[Auto-draft] "
 
-// DefaultLimit is how many hits the prefetch asks for.
+// DefaultLimit is how many hits a search that names no limit asks for.
 //
-// Eight, against a block that is re-sent on every round of the executor:
-// the cost is the hit count times the round cap, and past a handful the
-// marginal hit is a page the agent will not read anyway. A knowledge base
-// that cannot put something useful in eight results will not put it in
-// twenty either — it will bury it.
+// Eight: past a handful the marginal hit is a page nobody will read. A
+// knowledge base that cannot put something useful in eight results will not
+// put it in twenty either — it will bury it.
 const DefaultLimit = 8
 
 // SnippetLimit bounds a hit's snippet, in bytes.
 //
-// One sentence's worth. The block exists to tell an agent WHICH page to go
+// One sentence's worth. A hit exists to tell its reader WHICH page to go
 // and read, not to be the page — and a longer snippet buys nothing while
-// multiplying by the hit count and the round cap.
+// multiplying by the hit count.
 const SnippetLimit = 200
 
 // Hit is one ranked page from a knowledge-base search.
@@ -162,11 +159,9 @@ type Hit struct {
 // ReadPages is a ranked answer as a `knowledge_read` records it: each hit in
 // the order it was shown, carrying its 1-based rank.
 //
-// ONE CONVERSION for the two producers of a ranked read — the turn-start
-// prefetch and search_knowledge — so a page's rank means the same position
-// whichever of them surfaced it. The rank is the hit's position in what was
-// SHOWN, which is why a hit with no page id keeps its place in the count while
-// being left out: it was the third bullet whether or not it can be addressed.
+// The rank is the hit's position in what was SHOWN, which is why a hit with
+// no page id keeps its place in the count while being left out: it was the
+// third bullet whether or not it can be addressed.
 func ReadPages(hits []Hit) []types.KnowledgeReadPage {
 	out := make([]types.KnowledgeReadPage, 0, len(hits))
 	for i, hit := range hits {
@@ -208,18 +203,6 @@ type Query struct {
 	// cannot serve it says so in the [Result]'s [Outcome] rather than
 	// quietly ranking another way.
 	Mode Mode
-
-	// Prefetch says the search is a turn's knowledge prefetch, which the
-	// turn waits on before its first token; false — the zero value — is
-	// somebody's deliberate search: a seat's search_knowledge, a person's.
-	//
-	// IT CHANGES NOTHING THE SEARCH DOES, only which budget the scan's
-	// duration is held to: a prefetch's to the turn start's
-	// (statelog.PrefetchScanBudget, `prefetch_slow`), a deliberate one's to
-	// the interactive target (`search_slow`). Recorded as one series, a
-	// slow turn start hid under every quick interactive search, and the
-	// turn-start alarm had no input at all.
-	Prefetch bool
 }
 
 // Excluded is the ancestor exclusion this query asks for, applying the

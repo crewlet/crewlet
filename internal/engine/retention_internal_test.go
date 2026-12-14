@@ -1224,12 +1224,12 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 
 	// Four answers: one over part of the corpus, one without its semantic
 	// half, two complete.
-	e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64}, 10*time.Millisecond)
-	e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64}, 12*time.Millisecond)
-	e.reportSearch(search.FanQuery{}, search.Answer{
+	e.reportSearch(search.Answer{BucketsAnswered: 64}, 10*time.Millisecond)
+	e.reportSearch(search.Answer{BucketsAnswered: 64}, 12*time.Millisecond)
+	e.reportSearch(search.Answer{
 		BucketsAnswered: 32, BucketsMissing: 32, Absent: []string{"node-b"},
 	}, 15*time.Millisecond)
-	e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
+	e.reportSearch(search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
 		11*time.Millisecond)
 
 	r := &retention{metrics: recorder}
@@ -1265,54 +1265,6 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 	}
 }
 
-// A SLOW TURN START AND A SLOW SEARCH ARE TWO ALARMS, EACH ON ITS OWN SCANS: a
-// prefetch is held to statelog.PrefetchScanBudget and a deliberate search to
-// statelog.InteractiveSearchTarget, both in one histogram split by path. Slow
-// prefetches beside quick searches raise `prefetch_slow` alone, and the
-// converse `search_slow` alone.
-//
-// Mutation: read every scan into SearchP95 again, or record the prefetch's as
-// interactive, and the first case is silent.
-func TestASlowTurnStartAndASlowSearchAreTwoAlarms(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name                 string
-		prefetch, deliberate time.Duration
-		fires, silent        statelog.Kind
-	}{
-		{"prefetch scans past their budget", statelog.PrefetchScanBudget + 100*time.Millisecond,
-			10 * time.Millisecond, statelog.KindPrefetchSlow, statelog.KindSearchSlow},
-		{"deliberate searches past their target", 10 * time.Millisecond,
-			statelog.InteractiveSearchTarget + time.Second, statelog.KindSearchSlow, statelog.KindPrefetchSlow},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			recorder, err := metrics.New()
-			if err != nil {
-				t.Fatalf("recorder: %v", err)
-			}
-			e := &Engine{metrics: recorder}
-			answer := search.Answer{BucketsAnswered: 64, Served: knowledge.ModeHybrid}
-			for range 20 {
-				e.reportSearch(search.FanQuery{Prefetch: true}, answer, tc.prefetch)
-				e.reportSearch(search.FanQuery{}, answer, tc.deliberate)
-			}
-			var reading statelog.Reading
-			r := &retention{metrics: recorder}
-			r.observed(&reading, r.measures().window())
-			if reading.PrefetchP95 < tc.prefetch/2 || reading.SearchP95 < tc.deliberate/2 ||
-				reading.PrefetchP95 > 2*tc.prefetch || reading.SearchP95 > 2*tc.deliberate {
-				t.Fatalf("prefetch p95 %v and search p95 %v, want about %v and %v: each read off its "+
-					"own path", reading.PrefetchP95, reading.SearchP95, tc.prefetch, tc.deliberate)
-			}
-			fired := statelog.Evaluate(reading)
-			if !firedKind(fired, tc.fires) || firedKind(fired, tc.silent) {
-				t.Fatalf("the alarms are %v, want %s and not %s", fired, tc.fires, tc.silent)
-			}
-		})
-	}
-}
-
 // A PERCENTILE INSIDE ITS BUDGET FIRES NOTHING, AND ONE PAST IT FIRES. A
 // histogram's quantile is the upper boundary of its bucket, so an alarm whose
 // budget is not a boundary fires just past the boundary below it. Each
@@ -1332,11 +1284,8 @@ func TestAPercentileInsideItsBudgetFiresNothing(t *testing.T) {
 		{statelog.KindBarrierSlow, statelog.ReadBudget / 4, func(_ *Engine, r *metrics.Recorder, d time.Duration) {
 			r.Observe(metrics.StatelogBarrierDuration, d, metrics.Attrs{"domain": "tracker"})
 		}},
-		{statelog.KindPrefetchSlow, statelog.PrefetchScanBudget, func(e *Engine, _ *metrics.Recorder, d time.Duration) {
-			e.reportSearch(search.FanQuery{Prefetch: true}, answer, d)
-		}},
 		{statelog.KindSearchSlow, statelog.InteractiveSearchTarget, func(e *Engine, _ *metrics.Recorder, d time.Duration) {
-			e.reportSearch(search.FanQuery{}, answer, d)
+			e.reportSearch(answer, d)
 		}},
 		{statelog.KindPoolStarved, statelog.PoolWaitAlarm, func(_ *Engine, r *metrics.Recorder, d time.Duration) {
 			r.Observe(metrics.StorePoolWait, d, metrics.Attrs{"file": "node"})
@@ -1366,26 +1315,24 @@ func TestAPercentileInsideItsBudgetFiresNothing(t *testing.T) {
 				r.observed(&reading, window)
 				if fired := firedKind(statelog.Evaluate(reading), tc.kind); fired != arm.fires {
 					t.Errorf("every observation at %v against a %v budget: %s fired = %v, want %v — the "+
-						"percentiles read as barrier %v, prefetch %v, search %v, pool wait %v", arm.took,
-						tc.budget, tc.kind, fired, arm.fires, reading.BarrierP95, reading.PrefetchP95,
-						reading.SearchP95, reading.PoolWaitP95)
+						"percentiles read as barrier %v, search %v, pool wait %v", arm.took,
+						tc.budget, tc.kind, fired, arm.fires, reading.BarrierP95, reading.SearchP95,
+						reading.PoolWaitP95)
 				}
 			})
 		}
 	}
 }
 
-// THE PROSE NAMES THE TWO BUDGETS THE SCANS ARE HELD TO: the metrics catalogue
-// (which cannot import the alarm table) and the search guide state them in
-// words, the guide calling the prefetch's half the interactive target, so a
-// retune of statelog.PrefetchScanBudget or InteractiveSearchTarget fails here
-// rather than leaving an operator reading a budget no alarm uses.
-func TestTheScanBudgetsAreStatedAsTheAlarmsHoldThem(t *testing.T) {
+// THE PROSE NAMES THE TARGET THE SCANS ARE HELD TO: the metrics catalogue
+// (which cannot import the alarm table) and the search guide state it in
+// words, so a retune of statelog.InteractiveSearchTarget fails here rather
+// than leaving an operator reading a target no alarm uses.
+func TestTheScanTargetIsStatedAsTheAlarmHoldsIt(t *testing.T) {
 	t.Parallel()
-	if statelog.PrefetchScanBudget != 500*time.Millisecond ||
-		statelog.InteractiveSearchTarget != time.Second {
-		t.Fatalf("the prose calls the budgets half a second and a second; they are %v and %v: say "+
-			"there what they are, and here", statelog.PrefetchScanBudget, statelog.InteractiveSearchTarget)
+	if statelog.InteractiveSearchTarget != time.Second {
+		t.Fatalf("the prose calls the target a second; it is %v: say there what it is, and here",
+			statelog.InteractiveSearchTarget)
 	}
 	var shows string
 	for _, in := range metrics.Catalogue() {
@@ -1393,8 +1340,7 @@ func TestTheScanBudgetsAreStatedAsTheAlarmsHoldThem(t *testing.T) {
 			shows = in.Shows
 		}
 	}
-	for _, want := range []string{"half a second for a prefetch (`prefetch_slow`)",
-		"a second for an interactive search (`search_slow`)"} {
+	for _, want := range []string{"held to a second at p95 (`search_slow`)"} {
 		if !strings.Contains(shows, want) {
 			t.Errorf("%s's catalogue entry does not say %q: %s", metrics.TrackerSearchScanDuration, want, shows)
 		}
@@ -1405,8 +1351,7 @@ func TestTheScanBudgetsAreStatedAsTheAlarmsHoldThem(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	guide := strings.Join(strings.Fields(string(raw)), " ")
-	for _, want := range []string{"over their one-second p95 target", "over their half-second p95 budget",
-		"held to half of what a person searching on purpose waits"} {
+	for _, want := range []string{"over their one-second p95 target"} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("%s does not say %q", path, want)
 		}
@@ -1424,7 +1369,7 @@ func TestASearchWithNoSemanticHalfAskedForIsNotDegraded(t *testing.T) {
 	}
 	e := &Engine{metrics: recorder}
 	for range 5 {
-		e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64}, time.Millisecond)
+		e.reportSearch(search.Answer{BucketsAnswered: 64}, time.Millisecond)
 	}
 	var reading statelog.Reading
 	r := &retention{metrics: recorder}
@@ -1546,10 +1491,10 @@ func TestAnAlarmClearsOnceItsHourRollsOutOfTheWindow(t *testing.T) {
 	r := &retention{metrics: recorder}
 
 	// One degraded search, and three good ones, all in one hour.
-	e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
+	e.reportSearch(search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
 		11*time.Millisecond)
 	for range 3 {
-		e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64}, 10*time.Millisecond)
+		e.reportSearch(search.Answer{BucketsAnswered: 64}, 10*time.Millisecond)
 	}
 
 	var lit statelog.Reading

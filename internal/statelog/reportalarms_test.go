@@ -448,15 +448,15 @@ func TestTheReportsAlarmsAreInTheTablesOrder(t *testing.T) {
 		RegisterReadable: true,
 		ReplayWindow:     replayWindow,
 		Reading: statelog.Reading{
-			ApplyLag:    5 * time.Minute,
-			PrefetchP95: statelog.PrefetchScanBudget + time.Second,
+			ApplyLag:  5 * time.Minute,
+			SearchP95: statelog.InteractiveSearchTarget + time.Second,
 		},
 		Domains: []statelog.DomainInputs{
 			heldDomain("tracker", noBackup(), heldPastWindowBy(time.Hour)),
 		},
 	})
 	got := kinds(rep.Alarms)
-	want := []statelog.Kind{statelog.KindApplyLag, statelog.KindTrimBlocked, statelog.KindPrefetchSlow}
+	want := []statelog.Kind{statelog.KindApplyLag, statelog.KindTrimBlocked, statelog.KindSearchSlow}
 	if len(got) != len(want) {
 		t.Fatalf("the alarms are %v, want %v", got, want)
 	}
