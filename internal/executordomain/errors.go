@@ -57,9 +57,9 @@ var (
 	ErrUnreadable = errors.New("executordomain: the session's object cannot be read")
 
 	// ErrConflict reports a write that lost its compare-and-set every round:
-	// something kept changing the conversation.
-	ErrConflict = errors.New("executordomain: the conversation kept changing under " +
-		"this write")
+	// something kept changing the conversation, or the harness's files.
+	ErrConflict = errors.New("executordomain: what this write decides from kept " +
+		"changing under it")
 
 	// ErrInvalid reports a write whose input the domain refuses, naming the
 	// field and what to change.

@@ -256,10 +256,10 @@ type Author struct {
 	Seat string        `json:"seat,omitempty"`
 }
 
-// outside reports whether the author is not a company principal: a person who
+// Outside reports whether the author is not a company principal: a person who
 // holds no seat (a chat participant the company does not know), or a writer
 // of no kind and no seat, which nothing can vouch for.
-func (a Author) outside() bool {
+func (a Author) Outside() bool {
 	if a.Seat != "" {
 		return false
 	}
@@ -583,7 +583,7 @@ func authorLabel(b Boundary, authors []Author) string {
 	parts := make([]string, 0, len(authors))
 	for _, a := range authors {
 		var part string
-		if a.outside() {
+		if a.Outside() {
 			// SEATLESS BY DEFINITION, so the kind alone: who they are is
 			// beside the text where the surface names them (a chat line's
 			// speaker), and this says only that nothing vouches for them.
@@ -652,7 +652,7 @@ func TrustFor(self string, authors []Author) Trust {
 	}
 	own := self != ""
 	for _, a := range authors {
-		if a.outside() {
+		if a.Outside() {
 			return TrustExternal
 		}
 		if a.Seat != self {
@@ -718,7 +718,7 @@ func hostedWriters(named []Author) ([]Author, bool) {
 	var known []Author
 	unnamed := false
 	for _, a := range named {
-		if a.outside() {
+		if a.Outside() {
 			unnamed = true
 			continue
 		}

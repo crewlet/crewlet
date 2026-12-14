@@ -23,6 +23,11 @@ var ReproducibleTables = []string{
 	// The newest summary a turn's end named, which goes with its row.
 	"executor_session_summaries",
 
+	// A seat's harness files, the turn that wrote each entry, what each
+	// such turn had read, and what a set's newest apply left out.
+	"executor_harness_files", "executor_harness_entries", "executor_harness_turns",
+	"executor_harness_left_out",
+
 	// The node gate's table and the reanchor's audit row.
 	"executor_evictions", "executor_log_generations",
 }

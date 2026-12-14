@@ -1,0 +1,326 @@
+package executorkeep
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/textcut"
+)
+
+// A SEAT'S HARNESS FILES (package doc, "A seat's harness files"): the memory,
+// skill and instruction files a harness writes for its own seat, kept on the
+// executor log per (seat, harness, path) and restored into whichever box the
+// seat's next turn runs in. The shapes and bounds here are what the sandbox
+// captures and restores by and the log's writer refuses or leaves out by.
+
+// FileKind is what a harness wrote a file as. Valid is false for a kind this
+// build has never heard of.
+type FileKind string
+
+const (
+	// FileMemory is a file the harness keeps what it learned in.
+	FileMemory FileKind = "memory"
+
+	// FileSkill is a skill the harness wrote for its own seat.
+	FileSkill FileKind = "skill"
+
+	// FileInstructions is an instruction file the harness wrote for its own
+	// seat (its CLAUDE.md, AGENTS.md or GEMINI.md).
+	FileInstructions FileKind = "instructions"
+)
+
+// FileKinds are the three.
+var FileKinds = []FileKind{FileMemory, FileSkill, FileInstructions}
+
+// Valid reports whether a kind off the wire is one this build knows.
+func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
+
+// THE BOUNDS ON A SEAT'S HARNESS FILES, declared here because the sandbox
+// captures to them and the log's writer leaves out what is past them (package
+// doc, "A seat's harness files"). P2's measured loaders re-check each figure.
+const (
+	// HarnessPathMaxBytes bounds a file's path, relative to the root its
+	// harness keeps it under (`memory/MEMORY.md`, `skills/deploy/SKILL.md`).
+	// A box's home is the engine's own short path, so its deepest memory
+	// path is under a hundred bytes; 256 leaves a harness's own nesting room.
+	HarnessPathMaxBytes = 256
+
+	// HarnessFileMaxBytes bounds one file's content. ONE MEBIBYTE: the
+	// object store paces an object by the mebibyte begun
+	// (objstore.PaceFor), so one file is one pace unit to upload and to
+	// restore, and it is past any instruction file a loader reads whole.
+	HarnessFileMaxBytes = 1 << 20
+
+	// HarnessSetMaxBytes bounds what a seat keeps of one harness's files,
+	// each counted as it is kept ([KeptBytes]). TWO MEBIBYTES: a restore
+	// reads one harness's set as one read answer (statelog.AnswerBytes, 4
+	// MiB), half of which this leaves to the rows' metadata at their caps; it
+	// is a forty-seventh of the session a launch already restores
+	// ([SessionKeptMaxBytes]), and what about 900 session rows of a seat put
+	// in every data node's estate at two KiB each. Reaching it, an apply
+	// keeps what fits and names the rest ([LeftOut]).
+	HarnessSetMaxBytes = 2 << 20
+
+	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each
+	// a row and a write into the box at restore. Claude Code loads the first
+	// 200 lines of its memory index, so a memory past about 200 files is one
+	// its index no longer shows; 256 leaves room for skills and instructions.
+	HarnessSetMaxFiles = 256
+
+	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in
+	// the formats that have entries ([Format]), each a row naming the turn
+	// that wrote it: twice the files' bound, as an index holds about one
+	// line per file it indexes, and a format of lines holds them in one file.
+	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
+
+	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
+	// (the file an index line points at, a digest of a line): a SHA-256 in
+	// hex fits, and keys are of [ValidEntryKey]'s alphabet, which JSON writes
+	// as it is, so a key costs a record its length.
+	EntryKeyMaxBytes = 64
+
+	// FormatNameMaxBytes bounds a format's name, an identifier the engine
+	// chooses.
+	FormatNameMaxBytes = 32
+
+	// TurnAuthorsMax bounds the authors a turn's provenance names, the rest
+	// counted ([TurnProvenance.MoreAuthors]): a turn reads a thread or a
+	// channel, a handful of writers, and eight keep a set's provenance at its
+	// caps inside one read answer. Outside covers every author, named or not.
+	TurnAuthorsMax = 8
+
+	// LeftOutNamedMax bounds the files an apply names as left out, the rest
+	// counted ([LeftOuts.More]): sixteen paths at their bound, escaped, keep
+	// the naming under a quarter of a record.
+	LeftOutNamedMax = 16
+)
+
+// HarnessSealedMaxBytes is the largest object a harness file is stored as:
+// [HarnessFileMaxBytes] sealed under a keyring key of the longest id a sealed
+// stream can name.
+var HarnessSealedMaxBytes = secrets.SealedStreamSize(HarnessFileMaxBytes,
+	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
+
+// ValidHarness reports whether name is a harness's name as a seat's files are
+// kept under it: lowercase letters, digits and inner dashes (`claude-code`,
+// `opencode`), at most [HarnessMaxBytes], so it is one token of a subject and
+// of a path with no escaping.
+func ValidHarness(name string) bool {
+	if name == "" || len(name) > HarnessMaxBytes || name[0] == '-' || name[len(name)-1] == '-' {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidHarnessPath reports whether p is a file's path as a set keeps it:
+// relative, clean, slash-separated, valid UTF-8 with no control character, at
+// most [HarnessPathMaxBytes]. A path past any of them is one a restore could
+// not write back where the harness reads it, or could write outside its root.
+func ValidHarnessPath(p string) bool {
+	if p == "" || len(p) > HarnessPathMaxBytes || !utf8.ValidString(p) || strings.HasPrefix(p, "/") ||
+		path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") || strings.ContainsRune(p, '\\') {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidEntryKey reports whether k is an entry's key: letters, digits and
+// `. _ - / : ~ +`, at most [EntryKeyMaxBytes]. The empty key is a format's
+// whole file, or what of a file no entry holds.
+func ValidEntryKey(k string) bool {
+	if len(k) > EntryKeyMaxBytes {
+		return false
+	}
+	for i := range len(k) {
+		c := k[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') &&
+			!strings.ContainsRune("._-/:~+", rune(c)) {
+			return false
+		}
+	}
+	return true
+}
+
+// FileDigest is a file's content as a set names it: its SHA-256, lowercase hex.
+func FileDigest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// FileChange is one file of a turn's capture: as the turn's box was given it
+// (Base, nil where the box was given none) and as the turn left it (Captured,
+// nil where the turn removed it). Format names the [Format] its entries are
+// merged by.
+type FileChange struct {
+	Path     string
+	Kind     FileKind
+	Format   string
+	Base     *string
+	Captured *string
+}
+
+// EntryAuthor is one writer a turn read, as provenance.Author names one, kept
+// beside the entries the turn wrote; its seat is declared a name, since a
+// reader hands it to a model.
+type EntryAuthor struct {
+	Kind iam.ActorKind `json:"kind,omitempty"`
+	Seat string        `json:"seat,omitempty" untrusted:"name"`
+}
+
+// Author is the writer as provenance names one.
+func (a EntryAuthor) Author() provenance.Author { return provenance.Author{Kind: a.Kind, Seat: a.Seat} }
+
+// TurnProvenance is what the turn that wrote an entry had read: the authors of
+// every fenced result and inbound message it was served, at most
+// [TurnAuthorsMax] named and the rest counted, whether any of them is outside
+// the company (named or not), and whether it read web content nothing
+// attributes (its harness's own web tools).
+type TurnProvenance struct {
+	Turn        string        `json:"turn"`
+	Authors     []EntryAuthor `json:"authors,omitempty"`
+	MoreAuthors int           `json:"more_authors,omitempty"`
+	Outside     bool          `json:"outside,omitempty"`
+	Web         bool          `json:"web,omitempty"`
+}
+
+// NewTurnProvenance is turn's provenance from every author it read, each once
+// in the order first read, the first [TurnAuthorsMax] named and the rest
+// counted; Outside is decided over all of them.
+func NewTurnProvenance(turn string, authors []provenance.Author, web bool) TurnProvenance {
+	p := TurnProvenance{Turn: turn, Web: web}
+	seen := map[provenance.Author]bool{}
+	for _, a := range authors {
+		if seen[a] {
+			continue
+		}
+		seen[a] = true
+		p.Outside = p.Outside || a.Outside()
+		if len(p.Authors) < TurnAuthorsMax {
+			p.Authors = append(p.Authors, EntryAuthor{Kind: a.Kind, Seat: a.Seat})
+			continue
+		}
+		p.MoreAuthors++
+	}
+	return p
+}
+
+// Validate refuses provenance no reader could trust: no turn or one past
+// [TurnIDMaxBytes], authors past their bound, a kind no build names, a seat
+// no handle spells, and an Outside that a named outside author contradicts.
+func (p TurnProvenance) Validate() error {
+	switch {
+	case p.Turn == "" || len(p.Turn) > TurnIDMaxBytes:
+		return fmt.Errorf("executorkeep: a turn's provenance names turn %q, which is no turn id", p.Turn)
+	case len(p.Authors) > TurnAuthorsMax || p.MoreAuthors < 0:
+		return fmt.Errorf("executorkeep: a turn's provenance names %d authors and %d more, past the %d it "+
+			"names", len(p.Authors), p.MoreAuthors, TurnAuthorsMax)
+	}
+	for _, a := range p.Authors {
+		switch {
+		case a.Kind != "" && !a.Kind.Valid():
+			return fmt.Errorf("executorkeep: author kind %q is not one of %v", a.Kind, iam.ActorKinds)
+		case a.Seat != "" && !iam.ValidSeatHandle(a.Seat):
+			return fmt.Errorf("executorkeep: author seat %q is not a seat's handle", a.Seat)
+		case a.Author().Outside() && !p.Outside:
+			return fmt.Errorf("executorkeep: turn %s names an author outside the company and says none is",
+				p.Turn)
+		}
+	}
+	return nil
+}
+
+// LeftOutReason is why an apply left a file out. A newer build's reason is a
+// value, said as it came.
+type LeftOutReason string
+
+const (
+	// LeftTooLarge is a file past [HarnessFileMaxBytes].
+	LeftTooLarge LeftOutReason = "too_large"
+
+	// LeftNotText is a file that is not valid UTF-8: memory, skill and
+	// instruction files are text, and a reader hands them to a model.
+	LeftNotText LeftOutReason = "not_text"
+
+	// LeftBadPath is a path past [ValidHarnessPath].
+	LeftBadPath LeftOutReason = "bad_path"
+
+	// LeftOverSet is a file the set's bytes ([HarnessSetMaxBytes]), files
+	// ([HarnessSetMaxFiles]) or entries ([HarnessSetMaxEntries]) had no room
+	// left for.
+	LeftOverSet LeftOutReason = "over_set"
+
+	// LeftNoRoom is a change the record had no room for with every file's
+	// content in an object: its entries and paths alone filled it.
+	LeftNoRoom LeftOutReason = "no_room"
+)
+
+// LeftOut is one file an apply did not keep, and why: its stored copy, if
+// any, stands.
+type LeftOut struct {
+	Path string        `json:"path" untrusted:"name"`
+	Why  LeftOutReason `json:"why"`
+}
+
+// LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
+// the order it met them, and how many more.
+type LeftOuts struct {
+	Files []LeftOut `json:"files,omitempty"`
+	More  int       `json:"more,omitempty"`
+}
+
+// Add names one more file left out, or counts it past the bound; a path
+// that is no path is named by as much of it as is one.
+func (l *LeftOuts) Add(p string, why LeftOutReason) {
+	if len(l.Files) >= LeftOutNamedMax {
+		l.More++
+		return
+	}
+	shown := textcut.Bytes(strings.ToValidUTF8(p, "�"), HarnessPathMaxBytes)
+	l.Files = append(l.Files, LeftOut{Path: shown, Why: why})
+}
+
+// Empty reports an apply that left nothing out.
+func (l LeftOuts) Empty() bool { return len(l.Files) == 0 && l.More == 0 }
+
+// Within reports whether what was left out is named within its bounds.
+func (l LeftOuts) Within() bool {
+	if len(l.Files) > LeftOutNamedMax || l.More < 0 || (l.More > 0 && len(l.Files) < LeftOutNamedMax) {
+		return false
+	}
+	for _, f := range l.Files {
+		if len(f.Path) > HarnessPathMaxBytes || !utf8.ValidString(f.Path) || f.Why == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// KeptBytes is what a file costs its set's bound ([HarnessSetMaxBytes]): its
+// content as a record encodes it where kept inline (escaping grows text up to
+// sixfold, and the set's read answer carries it so), its size where an object
+// holds it, which the answer only names.
+func KeptBytes(size int64, encodedInline int, inline bool) int64 {
+	if inline {
+		return int64(encodedInline)
+	}
+	return size
+}
