@@ -8,12 +8,27 @@
  * have would ship missing, and nobody would see it go. So this suite loads
  * every contribution and fails on any refusal, and holds what the tray and the
  * board rely on: unique keys, a real page behind each, the sidebar's order and
- * its locks.
+ * its locks. It also holds what Home fetches: the registry loads every widget
+ * module with Home, so a widget whose code reaches a screen's module brings
+ * that screen's chunk with it.
  */
 
+import { posix } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { HashGlyph } from "@crewlethq/icons/glyphs";
 import { DESTINATIONS, WORKSPACES } from "~/app/nav.ts";
+import {
+  importChain,
+  modules,
+  parse,
+  resolveSource,
+  staticClosure,
+  staticImports,
+  stringValue,
+  walk,
+  type Module,
+  type Node,
+} from "~/test/source.ts";
 import { AREAS, WIDGETS, canUse } from "./registry.tsx";
 import {
   WIDGET_PROBLEMS,
@@ -188,5 +203,68 @@ describe("a contribution that fails its check", () => {
       WIDGET_PROBLEMS.length = before;
       said.mockRestore();
     }
+  });
+});
+
+describe("what Home fetches", () => {
+  /** Where the screens' chunks are named, each by an `import()`. */
+  const LAZY = "app/lazyScreen.ts";
+  /** Home's own chunk, which holds the board: a widget reaching it costs nothing. */
+  const HOME = "routes/home/index.ts";
+  /** A section's widget module, as the registry's glob finds it. */
+  const WIDGET_MODULE = /^routes\/[^/]+\/home\.widgets\.tsx$/;
+
+  /**
+   * Every module a screen's chunk holds as its own, with the chunk's
+   * `import()` target: each module a target re-exports where the target is a
+   * chunk's index, and the target itself where it is a module (an editor, a
+   * wizard, the palette). Home's own chunk is left out.
+   */
+  function screenModules(byPath: ReadonlyMap<string, Module>): Map<string, string> {
+    const lazy = byPath.get(LAZY);
+    if (!lazy) throw new Error(`${LAZY} is not in the tree`);
+    const targets: string[] = [];
+    walk(parse(lazy.text, lazy.lang), (node) => {
+      const source = node.type === "ImportExpression" ? stringValue(node.source as Node) : null;
+      const to = source === null ? null : resolveSource(LAZY, source);
+      if (to !== null) targets.push(to);
+    });
+    if (!targets.includes(HOME)) throw new Error(`${LAZY} no longer loads ${HOME}`);
+    const screens = new Map<string, string>();
+    for (const target of targets.filter((t) => t !== HOME)) {
+      const m = byPath.get(target);
+      if (!m) throw new Error(`${LAZY} loads ${target}, which is not in the tree`);
+      if (posix.basename(target) !== "index.ts") screens.set(target, target);
+      else for (const { to } of staticImports(m).filter((i) => i.reexport)) screens.set(to, target);
+    }
+    return screens;
+  }
+
+  // A WIDGET MODULE IS IN HOME'S CHUNK, so whatever its code imports
+  // statically is fetched with every visit to Home: a helper taken from a
+  // screen's module brings that whole screen. What a widget shares with a
+  // screen lives in a module no chunk index re-exports.
+  // Mutation: write the Settings widgets' two types from `Access.tsx` as
+  // inline `type` specifiers again, and this names that chain.
+  test("a Home widget's code reaches no screen's module", () => {
+    const byPath = new Map(modules().map((m) => [m.path, m]));
+    const screens = screenModules(byPath);
+    const widgets = [...byPath.keys()].filter((path) => WIDGET_MODULE.test(path));
+    // FLOORS: eleven sections offer widgets and the screens' chunks hold some
+    // hundred modules, so a walk that finds far fewer is reading the wrong tree.
+    expect(widgets.length, "the gate read too few widget modules").toBeGreaterThanOrEqual(11);
+    expect(screens.size, "the gate found too few screens' modules").toBeGreaterThan(50);
+    const reached: string[] = [];
+    const unread: string[] = [];
+    for (const widget of widgets) {
+      const from = staticClosure(widget, byPath);
+      const chain = (path: string) => importChain(from, path);
+      for (const path of from.keys()) {
+        if (screens.has(path)) reached.push(`${chain(path)} (${screens.get(path)})`);
+        if (posix.extname(path) === "") unread.push(chain(path));
+      }
+    }
+    expect(unread, "spell the module's extension, so the gate can follow it").toEqual([]);
+    expect(reached, "move what the widget takes into a module no index re-exports").toEqual([]);
   });
 });

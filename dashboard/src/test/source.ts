@@ -346,3 +346,67 @@ export function resolveSource(from: string, source: string): string | null {
   if (!isLocalSource(source)) return null;
   return posix.normalize(posix.join(posix.dirname(from), source));
 }
+
+/** One local module an import or re-export declaration brings in, as `staticImports` reads it. */
+export interface StaticImport {
+  /** What the declaration spells: `./ui.tsx`, `~/lib/words.ts`. */
+  source: string;
+  /** Where it lands, as a path under `src/` ([resolveSource]). */
+  to: string;
+  /** Whether it is a re-export, which hands the module on to the importer's own importers. */
+  reexport: boolean;
+}
+
+/**
+ * Each local module `m` imports or re-exports that the BUNDLE KEEPS: every
+ * declaration but one written `import type` or `export type`, which is erased.
+ * One whose specifiers are all inline `type` is kept, since
+ * `verbatimModuleSyntax` (tsconfig.json) leaves it an import of the module. A
+ * dynamic `import()` is not among them: it is a chunk of its own.
+ *
+ * THE ONE READING OF WHAT A MODULE PULLS IN, for every gate that follows the
+ * static graph (the entry's in `app/lazy.test.tsx`, Home's widgets' in
+ * `routes/home/board/registry.test.ts`), so two gates cannot disagree about it.
+ */
+export function staticImports(m: Module): StaticImport[] {
+  const out: StaticImport[] = [];
+  for (const statement of parse(m.text, m.lang).body as Node[]) {
+    const reexport =
+      statement.type === "ExportNamedDeclaration" || statement.type === "ExportAllDeclaration";
+    if (!reexport && statement.type !== "ImportDeclaration") continue;
+    if (statement.importKind === "type" || statement.exportKind === "type") continue;
+    const source = stringValue(statement.source as Node | undefined);
+    const to = source === null ? null : resolveSource(m.path, source);
+    if (source !== null && to !== null) out.push({ source, to, reexport });
+  }
+  return out;
+}
+
+/**
+ * Every module `start` reaches through [staticImports], each with the module
+ * that first imports it (empty for `start`): what the bundle puts in front of
+ * a reader with `start`, and the chain a failure prints ([importChain]).
+ */
+export function staticClosure(
+  start: string,
+  byPath: ReadonlyMap<string, Module>,
+): Map<string, string> {
+  const from = new Map<string, string>([[start, ""]]);
+  const queue = [start];
+  for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+    const m = byPath.get(path);
+    if (!m) continue;
+    for (const { to } of staticImports(m)) {
+      if (from.has(to)) continue;
+      from.set(to, path);
+      queue.push(to);
+    }
+  }
+  return from;
+}
+
+/** How a [staticClosure] reached `path`: `main.tsx > app/App.tsx > path`. */
+export function importChain(closure: ReadonlyMap<string, string>, path: string): string {
+  const from = closure.get(path);
+  return from ? `${importChain(closure, from)} > ${path}` : path;
+}

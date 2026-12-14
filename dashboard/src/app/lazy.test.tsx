@@ -34,7 +34,17 @@ import { App } from "./App.tsx";
 import { Router } from "./router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import { modules, parse, stringValue, walk, type Module, type Node } from "~/test/source.ts";
+import {
+  importChain,
+  modules,
+  parse,
+  resolveSource,
+  staticClosure,
+  staticImports,
+  stringValue,
+  walk,
+  type Node,
+} from "~/test/source.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
 let undo: (() => void)[] = [];
@@ -823,44 +833,6 @@ describe("a sidebar row", () => {
 });
 
 describe("the split", () => {
-  /** Where a module-relative or `~` import lands, as a path under `src/`. */
-  function target(from: string, source: string): string {
-    if (source.startsWith("~/")) return source.slice(2);
-    const parts = from.split("/").slice(0, -1);
-    for (const seg of source.split("/")) {
-      if (seg === "..") parts.pop();
-      else if (seg !== ".") parts.push(seg);
-    }
-    return parts.join("/");
-  }
-
-  /**
-   * Each module-relative or `~` import `m` makes that is not type-only, as
-   * the source it spells and the path under `src/` it lands on. A type-only
-   * import is erased and pulls in nothing.
-   */
-  function staticImports(m: Module) {
-    const found: { source: string; to: string }[] = [];
-    walk(parse(m.text, m.lang), (node) => {
-      if (
-        node.type !== "ImportDeclaration" &&
-        node.type !== "ExportNamedDeclaration" &&
-        node.type !== "ExportAllDeclaration"
-      )
-        return;
-      const decl = node as unknown as {
-        source?: unknown;
-        importKind?: string;
-        exportKind?: string;
-      };
-      if (decl.importKind === "type" || decl.exportKind === "type") return;
-      const source = stringValue(decl.source as never);
-      if (!source || !(source.startsWith("~/") || source.startsWith("."))) return;
-      found.push({ source, to: target(m.path, source) });
-    });
-    return found;
-  }
-
   // A SCREEN IMPORTED STATICALLY FROM OUTSIDE `routes/` IS BACK IN THE ENTRY.
   // The bundler follows a static import wherever it is, so one line in the
   // frame — a peek, a helper a screen happens to export — pulls that whole
@@ -920,31 +892,13 @@ describe("the split", () => {
     "contract/artifactsworkspace.ts",
   ];
 
-  /**
-   * The entry's static graph, walked from `main.tsx`: every module the first
-   * paint carries, each with the module that first imports it (none for the
-   * entry itself), which is the chain a failure prints.
-   */
-  function entryGraph(byPath: Map<string, Module>): Map<string, string> {
-    const from = new Map<string, string>([["main.tsx", ""]]);
-    const queue = ["main.tsx"];
-    for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-      const m = byPath.get(path);
-      if (!m) continue;
-      for (const { to } of staticImports(m)) {
-        if (from.has(to)) continue;
-        from.set(to, path);
-        queue.push(to);
-      }
-    }
-    return from;
-  }
+  /** The entry, whose static graph is every module the first paint carries. */
+  const ENTRY = "main.tsx";
 
   test("the entry's static graph reaches no module only a screen needs", () => {
     const byPath = new Map(modules().map((m) => [m.path, m]));
-    const from = entryGraph(byPath);
-    const chain = (path: string): string =>
-      from.get(path) ? `${chain(from.get(path)!)} > ${path}` : path;
+    const from = staticClosure(ENTRY, byPath);
+    const chain = (path: string) => importChain(from, path);
     expect(
       SCREEN_ONLY.filter((path) => from.has(path)).map(chain),
       "move what the frame needs out of the screen's module",
@@ -968,7 +922,7 @@ describe("the split", () => {
   test("contract/artifacts.ts declares only what the entry's static graph reads", () => {
     const FRAME_CONTRACT = "contract/artifacts.ts";
     const byPath = new Map(modules().map((m) => [m.path, m]));
-    const entry = entryGraph(byPath);
+    const entry = staticClosure(ENTRY, byPath);
     const contract = byPath.get(FRAME_CONTRACT);
     expect(contract, `${FRAME_CONTRACT} no longer exists`).toBeDefined();
     expect(entry.has(FRAME_CONTRACT), `the entry no longer reaches ${FRAME_CONTRACT}`).toBe(true);
@@ -982,7 +936,7 @@ describe("the split", () => {
         const source = stringValue(decl.source);
         if (decl.importKind === "type" || !source) return;
         if (!(source.startsWith("~/") || source.startsWith("."))) return;
-        if (target(m.path, source) !== FRAME_CONTRACT) return;
+        if (resolveSource(m.path, source) !== FRAME_CONTRACT) return;
         for (const spec of decl.specifiers) {
           if (spec.type !== "ImportSpecifier" || spec.importKind === "type") continue;
           const imported = spec.imported as Node;
