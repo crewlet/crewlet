@@ -10,7 +10,8 @@
  * board rely on: unique keys, a real page behind each, the sidebar's order and
  * its locks. It also holds what Home fetches: the registry loads every widget
  * module with Home, so a widget whose code reaches a screen's module brings
- * that screen's chunk with it.
+ * that screen's chunk with it, and every module Home's chunk fetches brings
+ * every component and hook the app reaches of it, whoever draws them.
  */
 
 import { posix } from "node:path";
@@ -18,14 +19,18 @@ import { describe, expect, test, vi } from "vitest";
 import { HashGlyph } from "@crewlethq/icons/glyphs";
 import { DESTINATIONS, WORKSPACES } from "~/app/nav.ts";
 import {
+  declarations,
   importChain,
   modules,
   parse,
+  reach,
   resolveSource,
   staticClosure,
   staticImports,
   stringValue,
   walk,
+  weight,
+  type Declaration,
   type Module,
   type Node,
 } from "~/test/source.ts";
@@ -266,5 +271,87 @@ describe("what Home fetches", () => {
     }
     expect(unread, "spell the module's extension, so the gate can follow it").toEqual([]);
     expect(reached, "move what the widget takes into a module no index re-exports").toEqual([]);
+  });
+
+  /** Where the app starts: what the first paint loads, and every chunk is fetched from. */
+  const ENTRY = "main.tsx";
+
+  /**
+   * A part of a screen, by React's own naming: a component (`ChangeRows`,
+   * `OAuthCard`, any capitalised name with a lowercase letter, which a
+   * constant's `POLL_MS` has not) or a hook (`useSpaces`), and a module's
+   * unnamed default function or class.
+   */
+  function isPart(name: string, declaration: Declaration): boolean {
+    if (name === "default") return /Function|Class/.test(declaration.nodes[0]?.type ?? "");
+    return /^use[A-Z0-9]/.test(name) || /^[A-Z][\w$]*[a-z]/.test(name);
+  }
+
+  // Mutation: tell a component by `[A-Z][a-z0-9]` again, and `OAuthCard` is none.
+  test("a part is a component or a hook by its name, or an unnamed default, and a constant none", () => {
+    const { declared } = declarations({
+      path: "probe/parts.tsx",
+      lang: "tsx",
+      text: [
+        "export function OAuthCard() { return null; }",
+        "export function useSpaces() { return []; }",
+        "export const POLL_MS = 5_000;",
+        "export const GRANT_LABEL = 'Review';",
+        "export default function () { return null; }",
+      ].join("\n"),
+    });
+    const parts = [...declared].filter(([name, d]) => isPart(name, d)).map(([name]) => name);
+    expect(parts).toEqual(["OAuthCard", "useSpaces", "default"]);
+  });
+
+  // A MODULE HOME'S CHUNK FETCHES is bundled, with everything anyone reaches
+  // of it, into a chunk Home fetches: one Home takes a hook, a poll interval
+  // or a badge from brings every other component and hook the app reaches of
+  // it, and whatever those import. So the parts a module carries for other
+  // screens may not outweigh what Home reaches of it, in characters of code
+  // (`weight`), and past that what Home reaches moves to a module of its own.
+  // A word map carries no part, and a row Home draws whole carries little
+  // beside it, so neither is refused. Mutation: move Inbox's `Badge` back into
+  // `InboxColumn.tsx`, and this names that chain.
+  test("a module Home's chunk fetches carries no more of other screens' parts than Home reaches of it", () => {
+    const byPath = new Map(modules().map((m) => [m.path, m]));
+    const widgets = [...byPath.keys()].filter((path) => WIDGET_MODULE.test(path));
+    const starts = [HOME, ...widgets];
+    const fetched = staticClosure(starts, byPath);
+    const entry = staticClosure(ENTRY, byPath);
+    const home = reach(starts, byPath);
+    // What the bundle keeps of a module: what the app reaches of it from the
+    // entry, through every `import()`, and the widget modules the registry's
+    // glob loads, which no `import` names.
+    const kept = reach([ENTRY, ...widgets], byPath, { lazy: true });
+    const weighed: string[] = [];
+    const carriers: string[] = [];
+    for (const path of fetched.keys()) {
+      const m = byPath.get(path);
+      if (!m || entry.has(path) || starts.includes(path)) continue;
+      weighed.push(path);
+      const { declared } = declarations(m);
+      const mine = home.get(path) ?? new Set<string>();
+      const carried = [...(kept.get(path) ?? [])].filter(
+        (name) => !mine.has(name) && isPart(name, declared.get(name)!),
+      );
+      const takes = weight(m, mine);
+      const rides = weight(m, carried);
+      if (rides > takes) {
+        carriers.push(
+          `${importChain(fetched, path)}: Home reaches ${takes} characters of it, and ` +
+            `${carried.join(", ")} (${rides}) ride along`,
+        );
+      }
+    }
+    // FLOORS: Home fetches some 150 modules beyond the entry, and the app
+    // reaches into some 1,200, so a walk that finds far fewer of either is
+    // reading the wrong tree.
+    expect(weighed.length, "the gate weighed too few modules").toBeGreaterThan(100);
+    expect(kept.size, "the app's reach found too few modules").toBeGreaterThan(1000);
+    expect(
+      carriers,
+      "move what Home reaches into a module of its own, apart from the parts",
+    ).toEqual([]);
   });
 });
