@@ -58,7 +58,7 @@ type KeptBox struct {
 	// the box's date ([PendingRun.BoxSince]), which [KeptBoxMaxAge] holds it
 	// to and the turn taking it keeps ([BoxRef.Since]).
 	Bytes    int64
-	KeptAt   time.Time
+	KeptAt   time.Time //fleettime:local in this node's own file; it orders eviction and forgets a tombstone here
 	BoxSince coord.Stored[coord.InRuns]
 
 	// Removed are the paths the credential scan removed from it, as its lead
