@@ -67,7 +67,6 @@ var factWords = sync.OnceValue(func() map[string]factWord {
 		"agents":            {"Agents", UnitCount},
 		"agents_open":       {"Open items all agents hold", UnitItems},
 		"answers":           {"Answers", UnitCount},
-		"auxiliary":         {"Tokens on learning", UnitTokens},
 		"blocked":           {"Items blocked on nothing anyone holds", UnitItems},
 		"unchanged_hours":   {"Hours the oldest has stood unchanged", UnitHours},
 		"twin_open":         {"Open items the least loaded seat on the job holds", UnitItems},

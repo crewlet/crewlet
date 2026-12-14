@@ -736,31 +736,6 @@ func TestAgentMemoryIsAskedOfTheHolderWithTheSeatWhole(t *testing.T) {
 	}
 }
 
-// THE SKILLS' ORDER IS ASKED OF THE HOLDER, which cuts the page: a screen that
-// sorted the page it was handed answered the most used of the newest. An order
-// the store does not read is refused as bad params, naming the ones it does,
-// rather than answered newest under another name.
-//
-// Mutation: drop the order from the query this handler sends, and the holder
-// is asked for the newest.
-func TestAgentMemoryAsksTheHolderForTheSkillsInTheirOrder(t *testing.T) {
-	t.Parallel()
-	cfg := company(t)
-	memory := &stubMemory{}
-	answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: memory},
-		"agent_memory", map[string]any{"id": "cto", "skills_order": "uses"})
-	if memory.skills != learning.SkillsMostUsed {
-		t.Errorf("the holder was asked for the skills in %q, want %q",
-			memory.skills, learning.SkillsMostUsed)
-	}
-	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: &stubMemory{}})
-	if _, err := r.Answer(everyGrant(t), "agent_memory",
-		map[string]any{"id": "cto", "skills_order": "-uses"}); !errors.Is(err, queries.ErrBadParams) {
-		t.Errorf("an order the store does not read: %v, want bad params", err)
-	}
-}
-
 // --- the fleet's config columns --------------------------------------------
 
 func TestFleetCarriesEachNodesConfigState(t *testing.T) {
@@ -1419,9 +1394,7 @@ func declaredFields(t *testing.T, iface string) map[string]bool {
 // never sent reads as undefined and a sent field gets no name in the client.
 //
 // Every row shape is held both ways over a fixture that fills every half: a
-// diary entry, an episode, a skill, and two counterparties, a seat and an
-// unmapped person on a surface, because a subject's `handle` and `external_id`
-// are each sent only for its own kind.
+// diary entry, an episode and an onboarding marker.
 func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -1439,8 +1412,8 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	ceo := id.String()
 	stores := &memread.Stores{
 		Diary: learning.NewDiary(db), Episodes: learning.NewEpisodes(db),
-		Skills: learning.NewSkills(db), Onboarding: learning.NewOnboarding(db),
-		Fleet: fleettime.New(func() time.Time { return pinned }, nil),
+		Onboarding: learning.NewOnboarding(db),
+		Fleet:      fleettime.New(func() time.Time { return pinned }, nil),
 	}
 	if err := stores.Diary.Write(t.Context(), learning.DiaryEntry{
 		ID: "d-1", AgentID: ceo, Kind: learning.DiaryShort,
@@ -1453,50 +1426,17 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	if _, err := stores.Episodes.Append(t.Context(), learning.Episode{
 		ID: "ep-1", Handle: "ceo", TurnID: "turn-1",
 		TaskSummary: "answered the on-call page", PlanSummary: "read the alert, then paged",
-		ToolSequence: []string{"read_alert", "page"}, SkillsUsed: []string{"triage"},
+		ToolSequence:  []string{"read_alert", "page"},
 		ReviewOutcome: "done", WorkKey: "native:OPS-7", ConversationKey: "slack:C1",
 		StartedAt: pinned, EndedAt: pinned.Add(time.Minute), Duration: time.Minute,
 	}); err != nil {
 		t.Fatalf("episode: %v", err)
-	}
-	// AND A COMPACTED ONE, which carries what it folded in place of a
-	// label and an account — the half a raw row's null leaves unread.
-	if _, err := stores.Episodes.Append(t.Context(), learning.Episode{
-		ID: "ep-folded", Handle: "ceo", WorkKey: "wk-folded", Kind: learning.KindCompacted,
-		Count: 4, SuccessRate: 0.75, CommonTaskPattern: "answering on-call pages",
-		NotablePatterns: "one went to the SRE lead", ReviewOutcome: "done",
-		ToolSequence: []string{"read_alert", "page"},
-		StartedAt:    pinned.Add(-time.Hour), EndedAt: pinned.Add(-time.Minute),
-	}); err != nil {
-		t.Fatalf("compacted episode: %v", err)
-	}
-	if err := stores.Skills.Insert(t.Context(), learning.Skill{
-		ID: "sk-1", AgentHandle: "ceo", Name: "triage",
-		Description: "read the alert before paging", CreatedAt: pinned, UpdatedAt: pinned,
-	}); err != nil {
-		t.Fatalf("skill: %v", err)
 	}
 	if err := stores.Onboarding.Mark(t.Context(), learning.Marker{
 		AgentID: ceo, ChainHash: "chain-1", Handle: "ceo",
 	}, pinned); err != nil {
 		t.Fatalf("onboarding: %v", err)
 	}
-	stores.Profiles = &stubProfiles{profiles: []learning.Profile{
-		{
-			Observer: "ceo", Subject: learning.Subject{Handle: "cto", Name: "Cy"},
-			Traits: map[string]any{"prefers": "async"}, InteractionCount: 3,
-			FirstSeenAt: pinned, LastUpdatedAt: pinned, LastCorroboratedAt: pinned,
-		},
-		{
-			Observer: "ceo",
-			Subject: learning.Subject{
-				ExternalID: "U0FOUNDER", Platform: "slack", Name: "Ada",
-			},
-			InteractionCount: 1,
-			FirstSeenAt:      pinned, LastUpdatedAt: pinned, LastCorroboratedAt: pinned,
-		},
-	}}
-
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
 		Company: companySource(t, cfg),
@@ -1507,13 +1447,6 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	holdShape(t, "DiaryEntry", []map[string]any{asMap(t, body["latest_reflection"])}, false)
 	episodes := rowsOf(t, body["episodes"])
 	holdShape(t, "Episode", episodes, false)
-	var compactions []map[string]any
-	for _, episode := range episodes {
-		if compaction, ok := episode["compaction"].(map[string]any); ok {
-			compactions = append(compactions, compaction)
-		}
-	}
-	holdShape(t, "EpisodeCompaction", compactions, false)
 	// ONE EPISODE WHOLE, which the listing carries the openings of: the
 	// same row shape, inside its own answer.
 	detail := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -1522,15 +1455,6 @@ func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
 	}, "agent_episode", map[string]any{"id": "ceo", "episode": "ep-1"}))
 	holdShape(t, "AgentEpisode", []map[string]any{detail}, false)
 	holdShape(t, "Episode", []map[string]any{asMap(t, detail["episode"])}, false)
-	holdShape(t, "SynthesizedSkill", rowsOf(t, body["skills"]), false)
-	profiles := rowsOf(t, body["counterparties"])
-	holdShape(t, "CounterpartyProfile", profiles, false)
-	var subjects []map[string]any
-	for _, profile := range profiles {
-		subject, _ := profile["subject"].(map[string]any)
-		subjects = append(subjects, subject)
-	}
-	holdShape(t, "CounterpartySubject", subjects, false)
 
 	// THE DIARIES LIST'S ANSWER, over the same memory: one row per agent
 	// seat in the chart, each with its totals and its newest note.
@@ -1583,15 +1507,6 @@ func TestTheMemoryOverviewListsEveryAgentSeat(t *testing.T) {
 		}
 	}
 }
-
-// stubProfiles is what a seat learned about its colleagues, as fixtures.
-type stubProfiles struct{ profiles []learning.Profile }
-
-func (s *stubProfiles) List(_ context.Context, _ string, limit, _ int) ([]learning.Profile, error) {
-	return s.profiles[:min(limit, len(s.profiles))], nil
-}
-
-func (s *stubProfiles) Count(context.Context, string) (int, error) { return len(s.profiles), nil }
 
 // brokenPlane is a config plane that answers nothing, for the case where the
 // fleet view has to survive one of its columns being unreadable.

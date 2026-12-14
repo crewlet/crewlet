@@ -68,7 +68,7 @@ roles:
 	if got := limit(); got != 7 {
 		t.Errorf("cap before the first epoch = %d, want the starting company's 7", got)
 	}
-	setEpoch(e, companyFor(t, `
+	e.epoch.current.Store(companyFor(t, `
 name: Acme
 notification_rate_limit: 9
 roles:

@@ -111,7 +111,6 @@ roles:
     llm: big
     llm_review: big
     llm_subagent: big
-    llm_auxiliary: big
     llm_judge: big
     llm_triage: big
 `))

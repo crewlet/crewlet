@@ -133,18 +133,17 @@ func TestEveryPhaseReadsItsOwnField(t *testing.T) {
 	// A switch that returns the wrong field for one phase is invisible: the
 	// seat still runs, on the wrong model. Each phase gets a uniquely-named
 	// provider so a crossed wire has somewhere to show up.
-	r := reg(t, "default", "r", "s", "a", "j", "t")
+	r := reg(t, "default", "r", "s", "j", "t")
 	role := &org.Role{
 		Name: "CTO", LLM: org.ProviderKeys{"default"},
 		LLMReview: org.ProviderKeys{"r"}, LLMSubagent: org.ProviderKeys{"s"},
-		LLMAuxiliary: org.ProviderKeys{"a"}, LLMJudge: org.ProviderKeys{"j"},
-		LLMTriage: org.ProviderKeys{"t"},
+		LLMJudge: org.ProviderKeys{"j"}, LLMTriage: org.ProviderKeys{"t"},
 	}
 	// The executor has no field of its own: `llm` IS its chain, so it must
 	// resolve to the role default here rather than to any satellite's key.
 	want := map[phase.Phase]string{
 		phase.Execute: "default", phase.Review: "r",
-		phase.Subagent: "s", phase.Auxiliary: "a", phase.Judge: "j", phase.Triage: "t",
+		phase.Subagent: "s", phase.Judge: "j", phase.Triage: "t",
 		// ONBOARDING HAS NO FIELD OF ITS OWN and resolves to the role
 		// default — asserted rather than omitted, so adding an
 		// `llm_onboarding:` without wiring it here fails loudly.
@@ -210,7 +209,7 @@ func TestANilRegistryIsTheCompanyWithNoModels(t *testing.T) {
 		"Chain": func() error { _, err := r.Chain(role, phase.Execute); return err },
 		"Head":  func() error { _, err := r.Head(role, phase.Execute); return err },
 		"Head behind an interface": func() error {
-			_, err := models.Head(role, phase.Auxiliary)
+			_, err := models.Head(role, phase.Triage)
 			return err
 		},
 	} {
@@ -278,8 +277,7 @@ func TestResolveIsTheChainATurnRunsOn(t *testing.T) {
 	t.Parallel()
 	roles := []*org.Role{
 		{Name: "per-phase", LLM: org.ProviderKeys{"alpha"}, LLMReview: org.ProviderKeys{"beta", "alpha"},
-			LLMJudge: org.ProviderKeys{"typo", "beta", "beta"}, LLMAuxiliary: org.ProviderKeys{"typo"},
-			LLMTriage: org.ProviderKeys{"beta"}},
+			LLMJudge: org.ProviderKeys{"typo", "beta", "beta"}, LLMTriage: org.ProviderKeys{"typo"}},
 		{Name: "names nothing"},
 		{Name: "only unknown", LLM: org.ProviderKeys{"typo"}},
 	}

@@ -71,18 +71,14 @@ func launchedSystem(t *testing.T, blocks prefetch.Blocks) string {
 func TestEveryPrefetchedBlockReachesTheExecutorsPrompt(t *testing.T) {
 	t.Parallel()
 	system := launchedSystem(t, prefetch.Blocks{
-		ThreadContext:       "- **Ana Ruiz (ana)**: staging redirects in a loop",
-		PersonalMemory:      "- always use semantic commits",
-		EpisodeRecall:       "- fixed a redirect loop before",
-		CounterpartyProfile: "Subject: Ana Ruiz\nObserved by you:\n  - tone: terse",
-		SynthesizedSkills:   "- **ship-a-fix**: the release checklist",
+		ThreadContext:  "- **Ana Ruiz (ana)**: staging redirects in a loop",
+		PersonalMemory: "- always use semantic commits",
+		EpisodeRecall:  "- fixed a redirect loop before",
 	})
 	for _, want := range []string{
 		"## The thread so far", "staging redirects in a loop",
 		"## Personal memory", "always use semantic commits",
 		"## Similar prior work", "fixed a redirect loop before",
-		"## Known counterparty", "tone: terse",
-		"## Synthesized skills", "ship-a-fix",
 	} {
 		if !strings.Contains(system, want) {
 			t.Fatalf("the executor's prompt is missing %q", want)
@@ -90,7 +86,7 @@ func TestEveryPrefetchedBlockReachesTheExecutorsPrompt(t *testing.T) {
 	}
 }
 
-// THE REVIEWER GETS NONE OF IT: memory, past work and the requester's traits served
+// THE REVIEWER GETS NONE OF IT: memory and past work served
 // the executor doing the work, and in front of a reviewer they compete with the
 // evidence it judges.
 func TestTheReviewerIsNotHandedThePrefetch(t *testing.T) {
@@ -99,16 +95,15 @@ func TestTheReviewerIsNotHandedThePrefetch(t *testing.T) {
 		review: []llmtest.Response{submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)},
 	}
 	r := withContext(t, prov, prefetch.Blocks{
-		PersonalMemory:      "- always use semantic commits",
-		EpisodeRecall:       "- fixed a redirect loop before",
-		CounterpartyProfile: "Subject: Ana Ruiz",
+		PersonalMemory: "- always use semantic commits",
+		EpisodeRecall:  "- fixed a redirect loop before",
 	})
 	if _, err := r.Review(context.Background(), 1, workFor("reply to Ana"), nil); err != nil {
 		t.Fatalf("Review: %v", err)
 	}
 	system := systemOf(t, prov, "review")
 	for _, unwanted := range []string{
-		"always use semantic commits", "fixed a redirect loop before", "Subject: Ana Ruiz",
+		"always use semantic commits", "fixed a redirect loop before",
 	} {
 		if strings.Contains(system, unwanted) {
 			t.Fatalf("the reviewer was handed the executor's context: %q", unwanted)
@@ -124,7 +119,6 @@ func TestAnEmptyBlockRendersNoHeading(t *testing.T) {
 	for _, heading := range []string{
 		"## The thread so far",
 		"## Personal memory", "## Similar prior work",
-		"## Known counterparty", "## Synthesized skills",
 	} {
 		if strings.Contains(system, heading) {
 			t.Fatalf("an empty block rendered %q", heading)

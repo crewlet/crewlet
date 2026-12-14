@@ -1,15 +1,14 @@
-// Package auxspend is what the seats' AUXILIARY model spends, recorded: the
-// attribution every caller of the auxiliary seam states, the per-turn tally a
+// Package auxspend is what the engine's AUXILIARY calls spend, recorded:
+// the attribution every caller of the auxiliary seam states, the per-turn tally a
 // turn's work item is charged from, and the node's LEDGER that coalesces each
 // call into an `auxiliary_spend` record. A [Use]'s tally charges the turn's
 // work item (ADR-0022).
 //
 // # Why the record is separate from the counter
 //
-// Every auxiliary completion — a busy seat's wake triage, the reflection
-// workers, the background learning passes, a person's Dashboard Assistant —
-// is charged to the
-// fleet's token counters, and until this package none reached an event, so
+// Every auxiliary completion — a busy seat's wake triage, the provider park's
+// probe, the Advisor's model pass, a person's Dashboard Assistant — is charged
+// to the fleet's token counters, and until this package none reached an event, so
 // every spend figure folded from events understated the counters by exactly
 // that. The record is made at the same ONE SEAM the charge is, and
 // independently of it: the counter exists only where a coordination store
@@ -46,10 +45,8 @@
 // A [Ledger] holds a bucket per (stage, seat or person, turn, purpose, model,
 // provider entry, company day) and publishes each as one record when it
 // flushes — every [coalesce.FlushInterval]; for one turn's buckets, before the
-// turn's end and before its reflection pass's sentinel are published; and at
-// the node's stop. A compaction of seventy rewrites is one record; an
-// ordinary turn's prefetch is one per call it made, which is what it always
-// was. The DAY IS IN THE KEY, so a bucket closes at midnight on the company's
+// turn's end is published; and at the node's stop. An Advisor pass of seventy
+// calls is one record. The DAY IS IN THE KEY, so a bucket closes at midnight on the company's
 // clock rather than straddling it, and the record is stamped with its last
 // call's instant — the day the counters charged it in — however late its flush
 // ran. The fold, the flush, the backlog and the stop are internal/coalesce's,
@@ -100,7 +97,7 @@ type Use struct {
 	// Purpose is what the call is for — one value per caller.
 	Purpose types.AuxPurpose
 
-	// TurnID is the run the call serves or learns from, and WorkKey the
+	// TurnID is the run the call serves, and WorkKey the
 	// unit of work behind it (ADR-0017). Empty for a call that serves no
 	// turn — a background pass, a person's assistant — and for one whose
 	// caller could not say, which is then filed on the seat's day alone.
@@ -109,19 +106,17 @@ type Use struct {
 
 	// Tally receives the call's spend for the turn's work item (ADR-0022):
 	// set by a turn on its in-turn calls and on nothing else, and refused on
-	// any other stage — reflection is the seat's learning, and charging it
-	// to the item would make a task's cost depend on how much its seat had
-	// to remember.
+	// any other stage: a call that served no turn is no part of what an item
+	// cost.
 	Tally *Tally
 
 	// Budget is the turn's own budget meter ([Budget]), which the seam
 	// charges the call through and asks before making it: set by a seat's
 	// turn on its in-turn calls, beside Tally, and by a person's assistant
 	// turn on the calls it makes beside its rounds (the operator stage), so
-	// the charge and the record read one instant. Refused on any other
-	// stage: reflection and a background pass are the seat's learning,
-	// judged by their own gate before they start, and a turn's meter has no
-	// say over spend made once the turn is over.
+	// the charge and the record read one instant. Refused on the background
+	// stage: a background pass serves no turn, and a turn's meter has no say
+	// over spend no turn made.
 	Budget Budget
 }
 

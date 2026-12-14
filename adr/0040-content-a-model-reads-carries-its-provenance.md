@@ -19,7 +19,6 @@
   - `internal/learning.TestAPastTurnsAskIsFencedAsWhoeverWroteIt`
   - `internal/agent/prefetch.TestAPastTurnsAskIsFencedInTheBlock`
   - `internal/agent/builtin.TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt`
-  - `internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced`
   - `internal/agent/prefetch.TestEveryBlockDefusesWhatItReads`
   - `internal/agent/builtin.TestWhatASeatRemembersReachesItDefused`
   - `internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused`
@@ -122,19 +121,14 @@ every reader after the turn fences the same words the same way rather than
 deciding again from what it can no longer see: a seat recalling a turn a month
 on (the turn-start block of similar prior work, `query_episodes`) reads what that turn was asked fenced under the label it was
 first read with, a stranger's message as a stranger's and never as its own
-memory, and one rendering of a past turn serves both. The models that
-learn from a turn after it ends — the ones that write a fact, a trait, a skill
-or a practice note into the seat's memory — read what the turn was told the
-same way, each message under the label the turn read it under and the ask
-under the turn's record of it, under a token minted for that call and beside
-the standing sentence, because what they write the seat later reads as its
-own — and what they wrote, wherever it is handed back to a seat (a memory, a
-trait, a skill, a past turn's account), is defused under the turn's token,
-since a model that read a fence can echo it. So does every other model call
-that reads somebody else's words on the seat's behalf: the judge that decides
+memory, and one rendering of a past turn serves both. A past turn's account,
+wherever it is handed back to a seat, is defused under the turn's token. Every
+model call that reads somebody else's words on the seat's behalf reads them
+under a token minted for that call and beside the standing sentence: the judge
+that decides
 whether an exhausted onboarding pass gets more rounds, which reads the fences
 of the turn's ask moved onto its own call's token and whose reason reaches the
-seat defused. Every
+seat defused, and the wake triage reading a message that arrived mid-turn. Every
 function in the tree that builds a model's input, a provider request or the
 launch of a coding CLI's run (every seat's executor), names the test that
 holds its fences, or why it reads nobody's words, and a walk refuses one that

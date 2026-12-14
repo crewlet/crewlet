@@ -114,7 +114,7 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 		rec.Phase, rec.HostPhase, rec.Worker = tokens.PhaseExecute, "", ""
 		rec.Calls = tokens.LaunchCalls(num(payload, "harness_turns"))
 	case auxiliarySpendType:
-		// THE AUXILIARY MODEL'S SPEND, filed as the store's writer files
+		// AUXILIARY SPEND, filed as the store's writer files
 		// it: the auxiliary phase, its purpose as the worker, its stage,
 		// the calls it coalesced (none on an earlier day's share of a call
 		// that ended on a later one) — and a PERSON's as the person, under

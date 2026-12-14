@@ -175,7 +175,7 @@ var protocolCases = []testCase{
 
 	{"an_older_duty_lease_does_not_hold_a_newer_claim_back", func(h *harness) {
 		// THE CRASH MID-UPGRADE. The last node of the older build holds
-		// its presence, a seat and a duty — the learning duty's TTL runs
+		// its presence, a seat and a duty — the chat prune's TTL runs
 		// to hours — and dies. Its presence and its seat lapse within a
 		// seat lease TTL; its duty stays live for the rest of its own.
 		// Counted, that duty refused every newer node's seat claim for
@@ -184,7 +184,7 @@ var protocolCases = []testCase{
 		// presence did not already say while it lived. So the gate
 		// counts presence and seats and never a duty — and each of the
 		// two still refuses on its own, a duty beside it or not.
-		duty := h.claim(coord.WorkerResource("learning"), coord.AcquireOptions{
+		duty := h.claim(coord.WorkerResource("chat-prune"), coord.AcquireOptions{
 			Owner: "old:1", TTL: LongTTL, Protocol: 1, Ungated: true,
 		})
 		// Nor any other class a claim takes: a tracker walk's claim
@@ -219,7 +219,7 @@ var protocolCases = []testCase{
 			Owner: "old:1", TTL: ShortTTL, Protocol: 1,
 		})
 		h.lapse()
-		if still := h.mustHold(coord.WorkerResource("learning"), "old:1"); still.Epoch != duty.Epoch {
+		if still := h.mustHold(coord.WorkerResource("chat-prune"), "old:1"); still.Epoch != duty.Epoch {
 			h.t.Fatalf("the older duty moved from epoch %d to %d", duty.Epoch, still.Epoch)
 		}
 		if lease := h.claim("seat:engineer", newer); lease.Protocol != 2 {

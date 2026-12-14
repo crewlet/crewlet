@@ -1,111 +1,96 @@
 package engine
 
 import (
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/learning"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// EACH REVISION GETS ITS OWN PASSES, and a company with no model gets only the
-// one that calls none: the loops run whatever the last apply handed them, so
-// the handover itself is what is asserted.
-func TestEachRevisionHandsTheLoopsItsOwnPasses(t *testing.T) {
-	t.Parallel()
-	e := engineOver(t)
-
-	if got := e.learningPasses(t.Context(), nil); got.Skills != nil || got.Lifecycle != nil ||
-		got.Cluster != nil || got.Promoter != nil {
-		t.Errorf("a node with no company was handed passes: %+v", got)
-	}
-
-	noModels := companyFor(t, `
-name: Acme
-learning:
-  skill_curator:
-    interval_hours: 6
-  skill_synthesis:
-    scheduler_enabled: true
-roles:
-  - name: Engineer
-    handle: eng
-`)
-	got := e.learningPasses(t.Context(), noModels)
-	if got.Skills == nil {
-		t.Error("the curator calls no model, and a company with none was not handed it")
-	}
-	if got.Lifecycle != nil || got.Cluster != nil || got.Promoter != nil {
-		t.Errorf("a company with no model was handed a pass that calls one: %+v", got)
-	}
-	if got.CuratorInterval != 6*time.Hour {
-		t.Errorf("curator interval = %v, want the revision's own 6h", got.CuratorInterval)
-	}
-
-	withModel := learningCompany(t, `
-  skill_synthesis:
-    scheduler_enabled: true
-    scheduler_interval_seconds: 120
-`)
-	got = e.learningPasses(t.Context(), withModel)
-	if got.Cluster == nil {
-		t.Error("a company with a model and clustering on was not handed the clustering pass")
-	}
-	if got.ClusterInterval != 2*time.Minute {
-		t.Errorf("cluster interval = %v, want the revision's own 2m", got.ClusterInterval)
-	}
-
-	off := learningCompany(t, `
-  enabled: false
-`)
-	if got := e.learningPasses(t.Context(), off); got.Skills != nil || got.Cluster != nil {
-		t.Errorf("a company that turned learning off was handed passes: %+v", got)
-	}
-}
-
-// COMPACTION RESOLVES ITS SEAT BY HANDLE, NOT BY DISPLAY NAME: the handle is
-// what the org chart resolves and [learning.CompleteFunc] passes, and a lookup
-// by name resolves nobody, so every compaction fails and memory stays unfolded.
-//
-// The case ends at the seat rather than at a model: a resolved seat with no
-// auxiliary chain gets a different refusal, and telling those apart is the
-// assertion.
-func TestCompactionResolvesItsSeatByHandle(t *testing.T) {
-	t.Parallel()
-	e := engineOver(t)
-	c := companyFor(t, `
+// learningCompany builds an epoch whose learning block is the given YAML.
+func learningCompany(t *testing.T, block string) *Company {
+	t.Helper()
+	return companyFor(t, `
 name: Acme
 providers:
   sandbox: {fake: true}
   llm:
     gateway:
-      model: m
+      model: sonnet
+learning:
+`+block+`
 roles:
-  - name: Senior Developer
-    handle: dev
+  - name: Engineer
+    handle: eng
     llm: gateway
-    llm_auxiliary: gateway
 `)
-	// The fixture must tell the two apart: were handle and name the same, a
-	// lookup by either would work.
-	if c.Org.Role("Senior Developer") != nil {
-		t.Fatal("the fixture's display name resolves a seat, so this case cannot " +
-			"tell a lookup by handle from one by name")
+}
+
+// engineOver is an engine with a real local store, which every learning
+// worker and the retention pass are gated on.
+func engineOver(t *testing.T) *Engine {
+	t.Helper()
+	return &Engine{backends: &Backends{Store: refinementStore(t)}}
+}
+
+func refinementStore(t *testing.T) *store.DB {
+	t.Helper()
+	db := storetest.OpenNode(t, t.TempDir()+"/index.db", store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// EACH REVISION HANDS THE LOOP ITS OWN RETENTION PASS, with the bounds it
+// writes: the loop runs whatever the last apply handed it, so the handover
+// itself is what is asserted. A company with no model gets it too, since the
+// pass calls none.
+func TestEachRevisionHandsTheLoopItsOwnRetentionPass(t *testing.T) {
+	t.Parallel()
+	e := engineOver(t)
+	if got := e.retentionPass(nil); got != nil {
+		t.Errorf("a node with no company was handed a pass: %+v", got)
 	}
 
-	complete := e.auxSummarizer(c)
-	if complete == nil {
-		t.Fatal("no summarizer on a company whose seat has an auxiliary model")
+	noModels := companyFor(t, `
+name: Acme
+learning:
+  episode_lifecycle:
+    max_raw_episodes_per_agent: 40
+    non_terminal_max_age_days: 3
+    tool_free_max_age_days: 30
+roles:
+  - name: Engineer
+    handle: eng
+`)
+	got := e.retentionPass(noModels)
+	if got == nil {
+		t.Fatal("a company with no model was handed no retention pass, though it calls none")
 	}
-	if _, err := complete(t.Context(), "dev", "system", "user"); err != nil &&
-		strings.Contains(err.Error(), "no seat with that handle") {
-
-		t.Errorf("the seat's own handle resolved nobody: %v — every compaction on "+
-			"this company fails and its memory is never folded", err)
+	want := learning.Options{MaxEpisodes: 40, NonTerminalMaxAge: 3 * 24 * time.Hour,
+		ToolFreeMaxAge: 30 * 24 * time.Hour}
+	if got.Options() != want {
+		t.Errorf("pass options = %+v, want the revision's own bounds %+v", got.Options(), want)
 	}
 
-	// The display name is not an address, so the assertion above is the
-	// handle working, not any string resolving.
-	_, err := complete(t.Context(), "Senior Developer", "system", "user")
-	if err == nil || !strings.Contains(err.Error(), "no seat with that handle") {
-		t.Errorf("a display name resolved a seat: %v", err)
+	if got := e.retentionPass(learningCompany(t, "  enabled: false\n")); got != nil {
+		t.Errorf("a company that turned learning off was handed a pass: %+v", got)
+	}
+}
+
+// THE WRITE SIDE IS THE EPISODIST ALONE, and needs no model: the reflection
+// wake writes a turn's episode on the seat's holder, and nothing else runs on
+// it.
+func TestTheReflectionWorkersAreTheEpisodistAlone(t *testing.T) {
+	t.Parallel()
+	e := engineOver(t)
+	noModels := companyFor(t, "name: Acme\nroles:\n  - name: Engineer\n    handle: eng\n")
+	workers := e.buildReflectionWorkers(noModels)
+	if len(workers) != 1 || workers[0].Name() != learning.EpisodistSource {
+		t.Fatalf("workers = %v, want the episodist alone", workers)
+	}
+	if got := e.buildReflectionWorkers(learningCompany(t, "  enabled: false\n")); len(got) != 0 {
+		t.Errorf("a company that turned learning off was handed workers: %v", got)
 	}
 }

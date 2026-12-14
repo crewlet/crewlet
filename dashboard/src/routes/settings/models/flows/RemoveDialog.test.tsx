@@ -298,11 +298,7 @@ test("a seat that runs on the model for more than one job is told apart by the p
     { at: { seat: "pm", job: "review" }, segments: ["roles", 2, "llm_review"], chain: ["sonnet"] },
     { at: { seat: "ds", job: "judge" }, segments: ["roles", 3, "llm_judge"], chain: ["sonnet"] },
     { at: { seat: "ds", job: "executor" }, segments: ["roles", 3, "llm"], chain: ["sonnet"] },
-    {
-      at: { seat: "ops", job: "auxiliary" },
-      segments: ["roles", 4, "llm_auxiliary"],
-      chain: ["sonnet"],
-    },
+    { at: { seat: "ops", job: "triage" }, segments: ["roles", 4, "llm_triage"], chain: ["sonnet"] },
     { at: { seat: "ops", job: "judge" }, segments: ["roles", 4, "llm_judge"], chain: ["sonnet"] },
     REFS[2]!,
     ADVISOR_REF,
@@ -320,7 +316,7 @@ test("a seat that runs on the model for more than one job is told apart by the p
     // NEVER "evaluations" where the page says Routines.
     "Design Systems, routines",
     "Design Systems, coding",
-    "Ops, routines (memory and summaries)",
+    "Ops, routines (sorting messages to a busy seat)",
     "Ops, routines (onboarding checks)",
     "Ask Crewlet",
     "The Advisor",

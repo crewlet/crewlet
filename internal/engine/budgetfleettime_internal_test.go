@@ -47,16 +47,14 @@ func TestEveryChargeAndReadCutsTheWindowTheFleetIsIn(t *testing.T) {
 			return err
 		}},
 		{"an auxiliary call", func(ctx context.Context, e *Engine, c *Company) error {
-			// The epoch's own seam, so its clock is the one under test; only
-			// its heads are stood in for.
+			// The epoch's own seam, so its clock is the one under test.
 			registry, err := phase.NewRegistry([]phase.Entry{{Key: "p", Provider: &answeringProvider{}}})
 			if err != nil {
 				return err
 			}
 			c.Models = registry
 			seam, _ := e.seamFor(c)
-			seam.heads = staticHeads{provider: &answeringProvider{in: 30, out: 12}}
-			member, err := seam.Auxiliary(lead, turnUse)
+			member, err := seamMember(seam, &answeringProvider{in: 30, out: 12}, lead, turnUse)
 			if err != nil {
 				return err
 			}

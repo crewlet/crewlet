@@ -553,8 +553,8 @@ func TestHydrationTakesOnlyTheSeatItAsksFor(t *testing.T) {
 	if _, err := db.SQL().ExecContext(ctx,
 		`INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
 		 ended_at, plan_summary, task_summary, tool_sequence, review_outcome,
-		 duration_ms, kind)
-		 VALUES ('theirs', 'ceo', 'CEO', 't9', 0, 0, 'p', 't', '[]', 'done', 1, 'raw')`,
+		 duration_ms)
+		 VALUES ('theirs', 'ceo', 'CEO', 't9', 0, 0, 'p', 't', '[]', 'done', 1)`,
 	); err != nil {
 		t.Fatalf("seed a peer's episode: %v", err)
 	}

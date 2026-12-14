@@ -2,8 +2,7 @@
 //
 // # Why a read has to be routed
 //
-// A seat's memory — its diary, its episodes, the skills it drafted, what it
-// learned about the people it works with, and whether it onboarded — is
+// A seat's memory — its diary, its episodes, and whether it onboarded — is
 // written to the store of the node RUNNING the seat. memsync carries every row
 // across the fleet on a compacted changelog, and a node hydrates a seat's rows
 // when placement hands it the seat. So every node that ever held a seat keeps

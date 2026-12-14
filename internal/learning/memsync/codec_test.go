@@ -44,24 +44,9 @@ func seedMemory(t *testing.T, db *store.DB) {
 		"d1", seat.AgentID, embedding, at)
 	exec(`INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
 		ended_at, plan_summary, task_summary, tool_sequence, review_outcome,
-		duration_ms, embedding, embedding_model, kind)
+		duration_ms, embedding, embedding_model)
 		VALUES (?, ?, 'Engineer', 't1', ?, ?, 'plan', 'task', '["slack_post"]',
-		'done', 1200, ?, 'fixture-model', 'raw')`, "e1", seat.Handle, at, at, embedding)
-	exec(`INSERT INTO counterparty_profiles (observer_handle, subject_handle,
-		subject_external_id, subject_platform, subject_name, traits,
-		first_seen_at, last_updated_at, last_corroborated_at, interaction_count)
-		VALUES (?, 'pm', 'U123', 'slack', 'Pat', '{"prefers":"digests"}', ?, ?, ?, 4)`,
-		seat.Handle, at, at, at)
-	exec(`INSERT INTO synthesized_skills (id, agent_handle, name, description,
-		content, frontmatter, tool_sequence, source_episode_ids, version,
-		created_at, updated_at, state)
-		VALUES (?, ?, 'ship-it', 'how to ship', 'body', '{}', '[]', '[]', 1, ?, ?, 'active')`,
-		"s1", seat.Handle, at, at)
-	exec(`INSERT INTO synthesized_skill_versions (id, skill_id, agent_handle, name,
-		description, content, frontmatter, tool_sequence, source_episode_ids,
-		version, refinement_kind, archived_at)
-		VALUES (?, ?, ?, 'ship-it', 'how to ship', 'body', '{}', '[]', '[]', 1, 'seed', 0)`,
-		"v1", "s1", seat.Handle)
+		'done', 1200, ?, 'fixture-model')`, "e1", seat.Handle, at, at, embedding)
 	exec(`INSERT INTO agent_onboarding_markers (agent_id, chain_hash, agent_handle,
 		role, summary, created_at, updated_at)
 		VALUES (?, 'hash', ?, 'Engineer', 'read the docs', ?, ?)`,
@@ -274,8 +259,8 @@ func TestOnlyTheNamedSeatsMemoryTravels(t *testing.T) {
 	if _, err := oldOwner.SQL().ExecContext(t.Context(),
 		`INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
 		 ended_at, plan_summary, task_summary, tool_sequence, review_outcome,
-		 duration_ms, kind)
-		 VALUES ('other', 'ceo', 'CEO', 't9', 0, 0, 'p', 't', '[]', 'done', 1, 'raw')`,
+		 duration_ms)
+		 VALUES ('other', 'ceo', 'CEO', 't9', 0, 0, 'p', 't', '[]', 'done', 1)`,
 	); err != nil {
 		t.Fatalf("seed a peer's episode: %v", err)
 	}
@@ -305,23 +290,18 @@ func TestOnlyTheNamedSeatsMemoryTravels(t *testing.T) {
 // and two keys never collide onto one subject.
 func TestASubjectIsSafeForAnyKey(t *testing.T) {
 	t.Parallel()
-	profiles := tables[2]
-	hostile := map[string]any{
-		"observer_handle":     "eng",
-		"subject_handle":      "first.last",
-		"subject_external_id": "*",
-		"subject_platform":    "a b>c.*",
-	}
-	got := profiles.subject("eng", hostile)
-	if !regexp.MustCompile(`^crewlet\.memory\.eng\.counterparty_profiles\.[0-9a-f]{32}$`).MatchString(got) {
+	// A two-column key, so a collision across the columns is reachable: the
+	// registry's own keys are one column each, and the subject must stay safe
+	// for any table a later build registers.
+	twoKeys := table{name: "probe_rows", seatCol: "agent_id", key: []string{"first", "second"}}
+	hostile := map[string]any{"first": "first.last", "second": "a b>c.*"}
+	got := twoKeys.subject("eng", hostile)
+	if !regexp.MustCompile(`^crewlet\.memory\.eng\.probe_rows\.[0-9a-f]{32}$`).MatchString(got) {
 		t.Fatalf("subject %q is not a safe, addressable token", got)
 	}
-	// A collision would overwrite one counterparty's profile with another's.
-	other := map[string]any{
-		"observer_handle": "eng", "subject_handle": "first",
-		"subject_external_id": "last", "subject_platform": "a b>c.*",
-	}
-	if profiles.subject("eng", other) == got {
+	// A collision would overwrite one row with another's.
+	other := map[string]any{"first": "first", "second": "last.a b>c.*"}
+	if twoKeys.subject("eng", other) == got {
 		t.Error("two different keys collided onto one subject")
 	}
 }
@@ -361,7 +341,7 @@ func TestEveryAgentKeyedTableTravels(t *testing.T) {
 		keyed := false
 		for column := range strings.SplitSeq(columns, ",") {
 			switch strings.TrimSpace(column) {
-			case "agent_id", "agent_handle", "observer_handle":
+			case "agent_id", "agent_handle":
 				keyed = true
 			}
 		}
@@ -400,39 +380,11 @@ func TestAReturningNodeTakesThePeersUpdatesOverItsOwnStaleRow(t *testing.T) {
 			t.Fatalf("the peer's learning: %v\n%s", err, statement)
 		}
 	}
-	exec(`UPDATE counterparty_profiles SET interaction_count = 90,
-		traits = '{"prefers":"a call"}' WHERE observer_handle = ?`, seat.Handle)
-	exec(`UPDATE synthesized_skills SET state = 'archived', use_count = 12,
-		load_count = 5, version = 3 WHERE id = 's1'`)
 	exec(`UPDATE agent_onboarding_markers SET summary = 'read the runbook too'
 		WHERE agent_id = ?`, seat.AgentID)
 
 	if carried := carry(t, peer, returning); carried == 0 {
 		t.Fatal("nothing was carried")
-	}
-
-	var count int
-	var traits string
-	if err := returning.SQL().QueryRowContext(ctx,
-		`SELECT interaction_count, traits FROM counterparty_profiles
-		 WHERE observer_handle = ?`, seat.Handle).Scan(&count, &traits); err != nil {
-		t.Fatalf("read the carried profile: %v", err)
-	}
-	if count != 90 || traits != `{"prefers":"a call"}` {
-		t.Errorf("the profile is still the returning node's own: count=%d traits=%s",
-			count, traits)
-	}
-
-	var state string
-	var uses, loads, version int
-	if err := returning.SQL().QueryRowContext(ctx,
-		`SELECT state, use_count, load_count, version FROM synthesized_skills WHERE id = 's1'`,
-	).Scan(&state, &uses, &loads, &version); err != nil {
-		t.Fatalf("read the carried skill: %v", err)
-	}
-	if state != "archived" || uses != 12 || loads != 5 || version != 3 {
-		t.Errorf("the skill did not take the peer's state: state=%q uses=%d loads=%d version=%d",
-			state, uses, loads, version)
 	}
 
 	var summary string
@@ -480,10 +432,9 @@ func TestAnAppendOnlyRowIsNotRewrittenByASecondCarry(t *testing.T) {
 // A carried row colliding on a unique index the import does not target is
 // skipped, not raised: a raise inside hydration refuses the seat everywhere.
 //
-// Built on two nodes, as it arises, since neither index lets one store hold
-// both rows: episodes on (agent_handle, work_key), from a dead node's work a
-// peer re-ran under its own id, and synthesized_skills on (agent_handle, name),
-// from a skill re-synthesized under a new id. A third node is handed both.
+// Built on two nodes, as it arises, since the index does not let one store
+// hold both rows: episodes on (agent_handle, work_key), from a dead node's work
+// a peer re-ran under its own id. A third node is handed both.
 func TestARowCollidingOnAnUntargetedIndexIsSkippedNotRaised(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -491,7 +442,7 @@ func TestARowCollidingOnAnUntargetedIndexIsSkippedNotRaised(t *testing.T) {
 
 	// Each node holds its own version of the same work. The caller opens the
 	// store, so this closure seeds through one context chain.
-	seed := func(db *store.DB, episodeID, skillID, body string) {
+	seed := func(db *store.DB, episodeID string) {
 		t.Helper()
 		exec := func(statement string, args ...any) {
 			t.Helper()
@@ -501,18 +452,13 @@ func TestARowCollidingOnAnUntargetedIndexIsSkippedNotRaised(t *testing.T) {
 		}
 		exec(`INSERT INTO episodes (id, agent_handle, agent_role, turn_id,
 			started_at, ended_at, plan_summary, task_summary, tool_sequence,
-			review_outcome, duration_ms, kind, work_key)
+			review_outcome, duration_ms, work_key)
 			VALUES (?, ?, 'Engineer', 't1', ?, ?, 'p', 't', '[]', 'done', 9,
-			'raw', 'wk1')`, episodeID, seat.Handle, at, at)
-		exec(`INSERT INTO synthesized_skills (id, agent_handle, name, description,
-			content, frontmatter, tool_sequence, source_episode_ids, version,
-			created_at, updated_at, state)
-			VALUES (?, ?, 'ship-it', 'how to ship', ?, '{}', '[]', '[]', 1, ?, ?,
-			'active')`, skillID, seat.Handle, body, at, at)
+			'wk1')`, episodeID, seat.Handle, at, at)
 	}
 	first, second := openStore(t), openStore(t)
-	seed(first, "e1", "s1", "body")
-	seed(second, "e2", "s2", "body-again")
+	seed(first, "e1")
+	seed(second, "e2")
 
 	// carry fails the test on an import error, which is the assertion.
 	target := openStore(t)
@@ -521,9 +467,6 @@ func TestARowCollidingOnAnUntargetedIndexIsSkippedNotRaised(t *testing.T) {
 
 	if got := countRows(t, target, "episodes"); got != 1 {
 		t.Errorf("the target holds %d episodes, want the one the index allows", got)
-	}
-	if got := countRows(t, target, "synthesized_skills"); got != 1 {
-		t.Errorf("the target holds %d skills, want the one the index allows", got)
 	}
 }
 
@@ -545,7 +488,7 @@ func TestCarriedColumnsKeepTheirStorageTypes(t *testing.T) {
 		{"SELECT typeof(content) FROM agent_diary WHERE id = 'd1'", "text"},
 		{"SELECT typeof(started_at) FROM episodes WHERE id = 'e1'", "integer"},
 		{"SELECT typeof(duration_ms) FROM episodes WHERE id = 'e1'", "integer"},
-		{"SELECT typeof(interaction_count) FROM counterparty_profiles", "integer"},
+		{"SELECT typeof(created_at) FROM agent_onboarding_markers", "integer"},
 	} {
 		var got string
 		if err := target.SQL().QueryRowContext(ctx, probe.query).Scan(&got); err != nil {

@@ -185,7 +185,7 @@ func (d *claimedDuties) list() []string {
 }
 
 // releaseDuties gives back every fleet duty this incarnation still holds: a
-// duty's lease outlives several ticks (three hours for the skill curator), and
+// duty's lease outlives several ticks (three hours for the chat prune), and
 // a restarted node's new incarnation cannot re-claim it, so every deploy would
 // leave the duty dark for its whole TTL.
 //

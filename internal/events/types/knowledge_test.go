@@ -60,36 +60,6 @@ func TestAnUnknownReadViaIsAValueNotAPanic(t *testing.T) {
 	}
 }
 
-// A SYNTHESIZED SKILL'S LOAD NAMES NO PAGE, because it lives in the node's own
-// store rather than in the knowledge base — and it decodes and re-encodes
-// without one being invented.
-func TestASynthesizedSkillUsedNamesNoPage(t *testing.T) {
-	t.Parallel()
-	const raw = `{"id":"6f1c3d2e-0000-4000-8000-000000000032","type":"skill_used",` +
-		`"timestamp":"2026-09-24T09:00:00Z","source":"cto","agent_id":"a",` +
-		`"agent_handle":"cto","role":"CTO","turn_id":"run-1","skill_name":"deploys",` +
-		`"skill_id":"sk-1","source_kind":"synthesized"}`
-	var ev events.Event
-	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	used, ok := events.DataAs[*SkillUsed](&ev)
-	if !ok {
-		t.Fatalf("decoded as %T", ev.Data)
-	}
-	if used.SourcePageID != "" || used.SourceContainer != "" || used.SkillName != "deploys" ||
-		used.SourceKind != SkillSourceSynthesized {
-		t.Errorf("decoded %+v", *used)
-	}
-	out, err := json.Marshal(&ev)
-	if err != nil {
-		t.Fatalf("re-encode: %v", err)
-	}
-	if strings.Contains(string(out), "source_page_id") || strings.Contains(string(out), "source_container") {
-		t.Errorf("re-encoding a synthesized load invented a page: %s", out)
-	}
-}
-
 // A feed line names the page for a single-page read and the query for a
 // search, which is what a line about a read is scanned for.
 func TestAReadsSummaryNamesThePageOrTheQuery(t *testing.T) {

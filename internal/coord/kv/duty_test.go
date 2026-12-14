@@ -21,7 +21,7 @@ const productionSeatTTL = 45 * time.Second
 // TestEveryEngineDutyIsHonouredBesideTheProductionSeatTTL pins why the duty
 // bucket exists, at the seat TTL a fleet really runs: in the seat lease bucket
 // at 45 s every one of these duties would be refused, and the fleet would never
-// sweep, retire a mailbox, reconcile an integration or curate a skill. The
+// sweep, retire a mailbox, reconcile an integration or prune a room. The
 // contract suite's duty cases run at coordtest.LongTTL.
 func TestEveryEngineDutyIsHonouredBesideTheProductionSeatTTL(t *testing.T) {
 	t.Parallel()
@@ -36,7 +36,7 @@ func TestEveryEngineDutyIsHonouredBesideTheProductionSeatTTL(t *testing.T) {
 		{"integration-reconcile", 4*time.Minute + 30*time.Second},
 		{"setup-provision-github", 5 * time.Minute},
 		{"maintenance", 45 * time.Minute},
-		{"learning", coord.MaxDutyTTL},
+		{"chat-prune", coord.MaxDutyTTL},
 	} {
 		resource := coord.WorkerResource(duty.name)
 		lease, _, err := s.TryAcquire(ctx, resource, coord.AcquireOptions{

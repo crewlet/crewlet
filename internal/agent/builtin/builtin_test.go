@@ -229,12 +229,10 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		// nobody else. A worker writing one of these writes to its
 		// parent's own memory, which is whose turn it is running.
 		builtin.ReflectAndPersistTool: false,
-		builtin.RefineSkillTool:       false,
 		builtin.MarkOnboardedTool:     false,
 
 		// Pure reads, short-circuited before OpenWorld is consulted.
 		builtin.LookupColleagueTool: false,
-		builtin.UseSkillTool:        false,
 		builtin.QueryEpisodesTool:   false,
 		builtin.RefreshMemoryTool:   false,
 		builtin.LoadToolSkillTool:   false,
@@ -789,125 +787,6 @@ func TestAnEmptyBriefIsRefusedWithTheReason(t *testing.T) {
 
 // --- the memory tools ----------------------------------------------------- //
 
-type skillStore struct {
-	skills []learning.Skill
-	loaded []string
-}
-
-func (s *skillStore) Get(_ context.Context, handle, name string) (learning.Skill, bool, error) {
-	for _, sk := range s.skills {
-		if sk.AgentHandle == handle && sk.Name == name {
-			return sk, true, nil
-		}
-	}
-	return learning.Skill{}, false, nil
-}
-
-func (s *skillStore) List(_ context.Context, handle string, _ learning.ListOptions) ([]learning.Skill, error) {
-	var out []learning.Skill
-	for _, sk := range s.skills {
-		if sk.AgentHandle == handle {
-			out = append(out, sk)
-		}
-	}
-	return out, nil
-}
-
-func (s *skillStore) MarkLoaded(_ context.Context, id string, _ time.Time) learning.Use {
-	s.loaded = append(s.loaded, id)
-	return learning.Use{}
-}
-
-func (s *skillStore) Update(_ context.Context, id string, rev learning.Revision, _ learning.Refinement) (learning.Skill, error) {
-	for i := range s.skills {
-		if s.skills[i].ID == id {
-			s.skills[i].Content = rev.Content
-			s.skills[i].Version++
-			return s.skills[i], nil
-		}
-	}
-	return learning.Skill{}, context.Canceled
-}
-
-func TestASkillLoadsOnlyForItsOwnSeat(t *testing.T) {
-	t.Parallel()
-	// A skill is one seat's distilled experience. Loading another's would
-	// make the per-seat store a shared one, and the whole design — memory
-	// kept per seat — rests on that holding.
-	store := &skillStore{skills: []learning.Skill{
-		{ID: "s1", AgentHandle: "agent-cto", Name: "deploy", Content: "1. push"},
-	}}
-	tool := registered(t, builtin.Deps{Skills: store}, builtin.UseSkillTool)
-
-	if res := callFor(t, tool, turnFor(t, "agent-cto"),
-		map[string]any{"skill_name": "deploy"}); res.Failed {
-		t.Fatalf("the owning seat could not load it: %s", res.Output)
-	}
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"skill_name": "deploy"})
-	if !res.Failed {
-		t.Errorf("another seat loaded it:\n%s", res.Output)
-	}
-}
-
-func TestLoadingASkillCountsALoad(t *testing.T) {
-	t.Parallel()
-	// The telemetry is what answers "do agents actually load the skills the
-	// synthesizer drafts, or is the apparent benefit just extra sampling?"
-	store := &skillStore{skills: []learning.Skill{
-		{ID: "s1", AgentHandle: "agent-ceo", Name: "post", Content: "body"},
-	}}
-	tool := registered(t, builtin.Deps{Skills: store}, builtin.UseSkillTool)
-	callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"skill_name": "post"})
-	if len(store.loaded) != 1 || store.loaded[0] != "s1" {
-		t.Errorf("loaded = %v", store.loaded)
-	}
-}
-
-func TestAnUnknownSkillNamesTheOnesTheSeatHas(t *testing.T) {
-	t.Parallel()
-	store := &skillStore{skills: []learning.Skill{
-		{ID: "s1", AgentHandle: "agent-ceo", Name: "post-weekly"},
-	}}
-	tool := registered(t, builtin.Deps{Skills: store}, builtin.UseSkillTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"skill_name": "post weekly"})
-	if !res.Failed || !strings.Contains(res.Output, "post-weekly") {
-		t.Errorf("a near-miss does not point at the real name:\n%s", res.Output)
-	}
-}
-
-func TestRefiningReplacesTheWholeBody(t *testing.T) {
-	t.Parallel()
-	// A whole-body replacement, not a patch: a model asked for a diff
-	// produces something diff-shaped that does not apply, and a partial
-	// edit that half-applied leaves a procedure that is neither version.
-	store := &skillStore{skills: []learning.Skill{
-		{ID: "s1", AgentHandle: "agent-ceo", Name: "post", Content: "old", Version: 1},
-	}}
-	tool := registered(t, builtin.Deps{Refinable: store}, builtin.RefineSkillTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"skill_name": "post", "content": "new procedure", "reason": "the old one 404'd",
-	})
-	if res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if store.skills[0].Content != "new procedure" || store.skills[0].Version != 2 {
-		t.Errorf("skill = %+v", store.skills[0])
-	}
-}
-
-func TestRefiningWithNoBodyIsRefused(t *testing.T) {
-	t.Parallel()
-	// It replaces the body, so an empty one would delete the skill.
-	store := &skillStore{skills: []learning.Skill{
-		{ID: "s1", AgentHandle: "agent-ceo", Name: "post", Content: "old"},
-	}}
-	tool := registered(t, builtin.Deps{Refinable: store}, builtin.RefineSkillTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"skill_name": "post"})
-	if !res.Failed || store.skills[0].Content != "old" {
-		t.Errorf("res = %+v, skill = %+v", res, store.skills[0])
-	}
-}
-
 type diaryStore struct{ wrote []learning.DiaryEntry }
 
 func (d *diaryStore) Write(_ context.Context, e learning.DiaryEntry) error {
@@ -1128,7 +1007,7 @@ func TestEverySeatScopedToolRefusesWithoutASeat(t *testing.T) {
 	for _, e := range reg.Snapshot().Entries() {
 		res, err := e.Tool.Call(everyGrant(), map[string]any{
 			"query": "x", "target": "agent-cto", "brief": "x",
-			"skill_name": "x", "content": "x",
+			"content": "x",
 		})
 		if err != nil {
 			t.Errorf("%s returned an error rather than a failed result: %v", e.Name(), err)
@@ -1159,10 +1038,8 @@ func (searcher) Search(context.Context, knowledge.Query) knowledge.Result {
 
 func fullDeps(t *testing.T) builtin.Deps {
 	t.Helper()
-	store := &skillStore{}
 	return builtin.Deps{Fleet: fleettime.New(nil, nil),
-		A2A: &asker{}, Skills: store, Refinable: store,
-		Episodes: &episodeStore{}, Diary: &diaryStore{},
+		A2A: &asker{}, Episodes: &episodeStore{}, Diary: &diaryStore{},
 		Onboarding: &onboardingStore{},
 		// AND THE WITHDRAWAL, both its halves.
 		Withdraw: builtin.WithdrawDeps{Clock: fleettime.New(nil, nil), Resolver: (&resolverFake{}).as, Desk: &deskFake{}},

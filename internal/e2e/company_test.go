@@ -793,60 +793,11 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 		reply = toolUse("mark_onboarded", map[string]any{
 			"notes": "Read the team pages; deploys go out on Thursdays.",
 		})
-	case auxiliaryPass(req.System) != "":
-		// AN AUXILIARY PASS, not a phase. The reflection passes reach
-		// this same model with no tools offered, and counting them as
-		// Execute made the phase list report work that never happened —
-		// and made "the first execute call" name a prompt the executor
-		// never saw.
-		pass := auxiliaryPass(req.System)
-		saw("aux:" + pass)
-		reply = textReply(auxiliaryAnswer(pass))
 	default:
 		saw("execute")
 		reply = textReply("Three PRs merged, one incident, zero regressions.")
 	}
 	answer(w, reply)
-}
-
-// auxiliaryPass names which auxiliary pass a request is, or "" for a phase.
-//
-// Keyed on each pass's own system prompt, which is the only thing that
-// distinguishes them: they share a harness, a model and an empty tool list.
-// Matching on a phrase each prompt OPENS with, so a later edit to the
-// guidance below it cannot silently turn every pass back into "execute".
-func auxiliaryPass(system string) string {
-	switch {
-	case strings.Contains(system, "post-turn reflection classifier"):
-		return "persist"
-	case strings.Contains(system, "working profile of one person"):
-		return "profile"
-	case strings.Contains(system, "episode compactor"):
-		return "compact"
-	default:
-		return ""
-	}
-}
-
-// auxiliaryAnswer is what each pass gets back.
-//
-// Real answers rather than empty ones, because an empty answer is the
-// degraded path and a fixture that always takes it proves the degradation
-// works and nothing else.
-func auxiliaryAnswer(pass string) string {
-	switch pass {
-	case "persist":
-		// A REAL classification, so the write side's end-to-end case has
-		// a row to find. The other passes answer with what they would
-		// really answer; a decider that always said NOOP would prove the
-		// gate and nothing about the write.
-		return `{"kind":"LONG","content":"The founder wants the weekly ` +
-			`numbers stated plainly, with no preamble."}`
-	case "profile":
-		return `{"reply_style":"plain numbers, no preamble"}`
-	default:
-		return ""
-	}
 }
 
 // sawRequest records everything ONE model request is known by, in ONE critical
@@ -856,10 +807,9 @@ func auxiliaryAnswer(pass string) string {
 // They cannot be appended separately because every reader PAIRS THEM BY INDEX
 // ([executorPrompt] finds "execute" in calls and reads systems at that
 // position), which holds only if one request appends to all of them without
-// another interleaving. Two requests in flight (two seats, or a seat and a
-// reflection pass) would leave calls[i] and systems[i] as different
-// requests, and the skills case failed intermittently on an auxiliary pass's
-// prompt. It is a pairing bug, not a data race, so -race cannot see it. The
+// another interleaving. Two requests in flight (two seats, or a seat's phase
+// and another's) would leave calls[i] and systems[i] as different requests,
+// and the skills case failed intermittently on another request's prompt. It is a pairing bug, not a data race, so -race cannot see it. The
 // phase is what the record is BUILT WITH: take one snapshot and decide inside it.
 func (m *scriptedModel) sawRequest(phase string, req modelRequest) {
 	tools := strings.Join(slices.Sorted(slices.Values(req.Tools)), "+")
@@ -877,24 +827,18 @@ func (m *scriptedModel) sawRequest(phase string, req modelRequest) {
 
 // misrouted names every request whose system prompt came on the wrong channel:
 // a seat's phase — one offering a tool only the tool loop offers — anywhere but
-// the append channel, which keeps the harness's own prompt, and an auxiliary pass
-// anywhere but the replace channel, which has no use for it.
+// the append channel, which keeps the harness's own prompt.
 func (m *scriptedModel) misrouted() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var bad []string
 	for i, phase := range m.calls {
-		want := ""
-		switch {
-		case strings.HasPrefix(phase, "aux:"):
-			want = channelReplace
-		case slices.ContainsFunc(strings.Split(m.offered[i], "+"), func(tool string) bool {
+		phased := slices.ContainsFunc(strings.Split(m.offered[i], "+"), func(tool string) bool {
 			return tool == "submit_work" || tool == "submit_review" || tool == "mark_onboarded"
-		}):
-			want = channelAppend
-		}
-		if want != "" && m.channels[i] != want {
-			bad = append(bad, fmt.Sprintf("request %d (%s) on %q, want %q", i, phase, m.channels[i], want))
+		})
+		if phased && m.channels[i] != channelAppend {
+			bad = append(bad, fmt.Sprintf("request %d (%s) on %q, want %q", i, phase, m.channels[i],
+				channelAppend))
 		}
 	}
 	return bad

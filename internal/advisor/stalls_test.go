@@ -347,7 +347,7 @@ func TestEveryClassSaysOneThingAboutEverySubject(t *testing.T) {
 	}
 	for _, class := range []advisor.Class{advisor.ClassPersonRequestsWithoutAsk, advisor.ClassNoticeLoad,
 		advisor.ClassReviewIdle,
-		advisor.ClassRedeliveredSeen, advisor.ClassAuxiliaryShare, advisor.ClassSandboxOutOfMemory,
+		advisor.ClassRedeliveredSeen, advisor.ClassSandboxOutOfMemory,
 		advisor.ClassRoundCap, advisor.ClassBudgetStopped, advisor.ClassWorkBottleneck,
 		advisor.ClassWorkHeldByPerson, advisor.ClassMergeNoChecks} {
 		found := byClass[class]

@@ -409,10 +409,10 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 	// silent stream for its last event to run beside.
 	now := time.Now().UTC().UnixMicro()
 	for _, handle := range []string{"ceo", "cto"} {
-		if _, err := back.Store.SQL().ExecContext(ctx, `INSERT INTO counterparty_profiles
-			(observer_handle, subject_handle, first_seen_at, last_updated_at,
-			 last_corroborated_at) VALUES (?, 'founder', ?, ?, ?)`,
-			handle, now, now, now); err != nil {
+		if _, err := back.Store.SQL().ExecContext(ctx, `INSERT INTO episodes
+			(id, agent_handle, agent_role, turn_id, started_at, ended_at, plan_summary,
+			 task_summary, review_outcome, duration_ms) VALUES (?, ?, ?, 'turn-1', ?, ?, '', '', 'done', 0)`,
+			"episode-"+handle, handle, handle, now, now); err != nil {
 			t.Fatalf("give seat %s a memory row: %v", handle, err)
 		}
 	}

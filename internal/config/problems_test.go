@@ -207,7 +207,6 @@ var humanSeatKeys = []humanSeatKey{
 	{"llm", "main", agentOnlyOnHuman},
 	{"llm_review", "main", agentOnlyOnHuman},
 	{"llm_subagent", "main", agentOnlyOnHuman},
-	{"llm_auxiliary", "main", agentOnlyOnHuman},
 	{"llm_judge", "main", agentOnlyOnHuman},
 	{"llm_triage", "main", agentOnlyOnHuman},
 	{"sandbox", "{max_turns: 5}", agentOnlyOnHuman},

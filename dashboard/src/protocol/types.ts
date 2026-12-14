@@ -1319,10 +1319,9 @@ export interface AgentSpendRow extends Bucket {
   role: string;
   handle: string;
   agent_id: string;
-  /** A PERSON's row rather than a seat's: what the auxiliary model spent for
+  /** A PERSON's row rather than a seat's: what auxiliary calls spent for
    *  the human seat `handle` names — a question answered on the operator
-   *  surface, or a background pass of a unit they lead. No `agent_id`, and on
-   *  a named window no `turns`. */
+   *  surface. No `agent_id`, and on a named window no `turns`. */
   person?: boolean;
   by_phase: Record<string, Bucket>;
   /** How many of the seat's turns ENDED in the window, and how many failed —
@@ -1629,7 +1628,6 @@ export interface ConfigRole {
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
   llm_subagent?: ProviderKeys;
-  llm_auxiliary?: ProviderKeys;
   llm_judge?: ProviderKeys;
   llm_triage?: ProviderKeys;
   /** Unset means the company default, so this is three-valued. */
@@ -1874,7 +1872,6 @@ export type PhaseLLM =
       default?: ProviderKeys;
       review?: ProviderKeys;
       subagent?: ProviderKeys;
-      auxiliary?: ProviderKeys;
       judge?: ProviderKeys;
       triage?: ProviderKeys;
     };

@@ -20,9 +20,9 @@ const EpisodistSource = "episodist"
 //
 // # Why this is a worker and not a write at the end of the turn
 //
-// A worker, not a write at the end of the turn, so it is gated like the other
-// learning passes: a gate inside the turn engine can't be turned off or
-// reported on, and an empty recall must show WHICH gate closed.
+// A worker, not a write at the end of the turn, so its gates are the
+// reflector's: a gate inside the turn engine can't be turned off or reported
+// on, and an empty recall must show WHICH gate closed.
 //
 // The vector is of the turn WHOLE (label, [Turn.Ask], plan summary), since the
 // label alone is one line for every message on a surface; it is tagged with its
@@ -52,9 +52,9 @@ type EpisodistOptions struct {
 // DefaultEmbedTimeout bounds one episode's embedding call.
 //
 // The same 15 seconds the provider defaults to, applied again HERE because
-// this caller has its own reason for it: an episode write must not sit on a
-// slow provider while the reflect dispatcher's other workers wait behind it,
-// and a nil vector is a supported outcome. The bound is what makes "no
+// this caller has its own reason for it: an episode write must not hold the
+// seat's reflection wake on a slow provider, and a nil vector is a supported
+// outcome. The bound is what makes "no
 // vector" reachable instead of "no episode".
 const DefaultEmbedTimeout = 15 * time.Second
 
@@ -84,13 +84,10 @@ func (w *Episodist) Name() string { return EpisodistSource }
 
 // Skip implements [Worker].
 //
-// The two gates the persist decider does NOT share are the interesting part.
-// It skips a self-persisted turn because the fact is already in the diary;
-// an episode is a different record of a different thing — what the seat did,
-// not what it concluded — so a turn that wrote its own memory still earns
-// one. It runs on a FAILED turn for the same reason: an episode of work that
-// did not land is exactly what recall should surface next time the seat is
-// asked to do it again.
+// A turn that wrote its own memory still earns an episode: the diary holds
+// what the seat concluded, the episode what it did. A FAILED turn earns one
+// too: work that did not land is exactly what recall should surface next time
+// the seat is asked to do it again.
 func (w *Episodist) Skip(t Turn) string {
 	if !t.Settled() {
 		// A self_iterate round is work the agent itself judged
@@ -144,7 +141,7 @@ func (w *Episodist) Reflect(ctx context.Context, t Turn) ([]events.Payload, erro
 	}}, nil
 }
 
-// episodeOf projects a completed turn onto a raw episode row.
+// episodeOf projects a completed turn onto an episode row.
 func (w *Episodist) episodeOf(t Turn) Episode {
 	ended := t.Event.EndedAt
 	if ended.IsZero() {
@@ -166,8 +163,7 @@ func (w *Episodist) episodeOf(t Turn) Episode {
 		// execution that produced this row, and WorkKey is the unit of
 		// work it did — which is what the unique index collapses, so a
 		// redelivered trigger that runs twice still leaves one episode.
-		// See [Turn.WorkKey] and ADR-0017. (A COMPACTED row has a work
-		// key derived from the episodes it folded and no turn at all.)
+		// See [Turn.WorkKey] and ADR-0017.
 		TurnID:          t.Event.TurnID,
 		WorkKey:         t.WorkKey(),
 		StartedAt:       started.UTC(),
@@ -178,11 +174,8 @@ func (w *Episodist) episodeOf(t Turn) Episode {
 		Ask:             t.Ask(),
 		AskProvenance:   t.AskLabel(),
 		ToolSequence:    t.Event.ToolSequence,
-		SkillsUsed:      t.Event.SkillsUsed,
 		ReviewOutcome:   t.Event.ReviewOutcome,
 		ConversationKey: t.Event.ConversationKey,
-		Kind:            KindRaw,
-		Count:           1,
 	}
 }
 

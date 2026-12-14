@@ -239,11 +239,10 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", err)
 	}
 	applied = append(applied, "tools")
-	// The learning workers are rebuilt (they hold the epoch's org and model
-	// registry); the dispatcher, its subscription and redelivery ring stay.
-	// BUILT here, SWAPPED IN after the bundles below: live workers run the
-	// revision's models at once, so they must follow the bundles and every
-	// stage that can refuse. A failed swap keeps the previous workers (a stale
+	// The learning workers are rebuilt (they hold the epoch's org); the
+	// dispatcher, its subscription and redelivery ring stay. BUILT here,
+	// SWAPPED IN after the bundles below: live workers run the revision at
+	// once, so they must follow the bundles and every stage that can refuse. A failed swap keeps the previous workers (a stale
 	// org is a smaller wrong than no reflection), except on a node's first
 	// company, whose dispatcher is attached here ([Engine.prepareReflection]).
 	// Named in the trail here because the swap cannot fail.
@@ -341,11 +340,11 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		applied = append(applied, "maintenance")
 	}
 
-	// THE BACKGROUND PASSES follow after the swap, as their loops walk the
-	// current epoch's roster; the loops keep running and keep their clocks
-	// ([Engine.reconfigureLearningPasses]).
-	e.reconfigureLearningPasses(ctx, next)
-	applied = append(applied, "learning_passes")
+	// THE RETENTION PASS follows after the swap, with this revision's
+	// bounds; the loop keeps running and keeps its clock
+	// ([Engine.reconfigureRetention]).
+	e.reconfigureRetention(next)
+	applied = append(applied, "episode_retention")
 
 	// EVERYTHING DERIVED FROM THE COMPANY, AFTER the pointer moves, so no
 	// refusal rebuilds the derived state of an epoch that never became

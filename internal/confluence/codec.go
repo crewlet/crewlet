@@ -80,8 +80,8 @@ func leadingCode(storage string) (string, string) {
 
 // EncodeSkillPage renders authored skill text as storage format.
 //
-// The INVERSE of the decode, and it has to be: a skill promoted from a draft
-// is re-written, and a round trip that changed what the page means would
+// The INVERSE of the decode, and it has to be: a published skill is read back
+// by the registry, and a round trip that changed what the page means would
 // change what every seat is told. The frontmatter goes into the macro form,
 // because that is what the editor produces — a page written in the plain
 // form and saved by a person comes back in the macro form anyway.

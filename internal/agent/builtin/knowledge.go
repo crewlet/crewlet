@@ -66,9 +66,7 @@ func (t *searchKnowledge) Description() string {
 		"page titles with a one-line snippet each, so you can decide what " +
 		"to open; read a page in full with your knowledge-base MCP tools. " +
 		"Nothing is searched for you: search before writing a page or a " +
-		"procedure that may already exist. " +
-		"For a procedure you distilled from your own turns, use `" + UseSkillTool + "` " +
-		"instead: those are yours, not the team's."
+		"procedure that may already exist."
 }
 
 func (t *searchKnowledge) Parameters() map[string]any {
@@ -154,10 +152,6 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 	result := t.search.Search(ctx, knowledge.Query{
 		Text: query, Seat: seat, Org: company, Limit: searchHits, Mode: mode,
-		// Auto-drafts hidden: an agent cannot tell an unreviewed synthesis
-		// draft from a ratified runbook, and following one makes a draft
-		// policy nobody agreed to.
-		ExcludeAncestors: []string{knowledge.AutoDraftedParent},
 	})
 	if result.VendorStatus != 0 {
 		return t.vendorRefused(ctx, turn, result), nil

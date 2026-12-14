@@ -21,17 +21,16 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 		"no purpose":         {Stage: types.AuxStageTurn},
 		"an unknown purpose": {Stage: types.AuxStageTurn, Purpose: "a_later_worker"},
 		"no stage":           {Purpose: types.AuxWakeTriage},
-		// A TALLY OFF THE TURN STAGE would charge a reflection — the
-		// seat's learning — to the turn's work item (ADR-0022).
-		"a reflection carrying a tally": {Stage: types.AuxStageReflection,
-			Purpose: types.AuxPersistDecider, Tally: auxspend.NewTally()},
-		// A TURN'S METER OFF THE TURN STAGE would hold a reflection — run
-		// after the turn, behind its own gate — on a turn that is over,
-		// and charge it through a meter nothing asks again.
-		"a reflection carrying a turn's meter": {Stage: types.AuxStageReflection,
-			Purpose: types.AuxPersistDecider, Budget: openBudget{}},
+		// A TALLY OFF THE TURN STAGE would charge spend that served no
+		// turn to a work item (ADR-0022).
+		"a background pass carrying a tally": {Stage: types.AuxStageBackground,
+			Purpose: types.AuxAdvisorModel, Tally: auxspend.NewTally()},
+		"an operator call carrying a tally": {Stage: types.AuxStageOperator,
+			Purpose: types.AuxAssistantTitle, Tally: auxspend.NewTally()},
+		// A TURN'S METER ON THE BACKGROUND STAGE would hold a pass that
+		// serves no turn on a meter nothing asks again.
 		"a background pass carrying a turn's meter": {Stage: types.AuxStageBackground,
-			Purpose: types.AuxEpisodeCompaction, Budget: openBudget{}},
+			Purpose: types.AuxProviderProbe, Budget: openBudget{}},
 	} {
 		if err := use.Validate(); !errors.Is(err, auxspend.ErrUnattributed) {
 			t.Errorf("%s: Validate = %v, want ErrUnattributed", name, err)

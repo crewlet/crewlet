@@ -251,8 +251,8 @@ const (
 	ExecutorBoxArchiveRestore = "crewlet.executor.box_archive.restore"
 )
 
-// THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each
-// optional pass that calls a model (learningbudget.go).
+// THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before the
+// Advisor's model pass (advisormodel.go).
 const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
 )
