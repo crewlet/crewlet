@@ -152,12 +152,13 @@
 // naming [retakeRetry], let go by another ask of the take or ended otherwise,
 // and asked again, the take is answered afresh.
 //
-// OFFERED EXACTLY WHERE A TAKE WOULD REACH THE STORE: `may_control`, on the
-// browser's state and on a stream of it, is whether a take by the reader
-// would be admitted and find a browser it can hold, so it is offered nowhere
-// a take would be refused before the store, a park's `box_paused` among
-// them; who holds the browser now is the store's to answer (`409
-// browser_held`). This surface decides the admission, a take's own
+// OFFERED EXACTLY WHERE A TAKE WOULD BE ADMITTED AND FIND A BROWSER IT CAN
+// HOLD: `may_control`, on the browser's state and on a stream of it, says so
+// of a take by the reader, so it is offered nowhere the take's admission or
+// the holder's view would refuse it, a park's `box_paused` among them. Who
+// holds the browser now is the store's to answer (`409 browser_held`), and
+// whether a node draining for a shutdown takes it the node's ("The drain").
+// This surface decides the admission, a take's own
 // (iam.SignedInPerson, then [Service.admit]: the verb as named, then on the
 // sealed anchor's seat), on the record the read's decision read, never a copy
 // that could drift, and hands it to screen with the question
@@ -287,6 +288,25 @@
 // write is. No batch is audited.
 //
 // # The drain
+//
+// A NODE DRAINING FOR A SHUTDOWN KEEPS SERVING A HOLD TAKEN BEFORE THE DRAIN,
+// AND TAKES NO NEW ONE. Its drain gate serves the control's requests where
+// this surface mounts them ([Service.ControlRequest]), as it serves an
+// executor's bridge: they start no turn, and refused, the hold would lapse. A
+// take is told from a renewal only by its body, which the gate never reads,
+// and from the same take asked again only by the store's record, so it asks
+// the drain first ([Drain]) and, draining, reads that record before anything
+// else. Where the record holds neither a live hold of the caller's own take of
+// the path's run nor that hold's answered end, the take would begin one: the
+// drain's refusal answers it, nothing else read or written. The same take
+// asked again is served as on any node, in a take's order: `409
+// control_not_held` once its answered hold has ended, where a 503 would only
+// send its client elsewhere to learn so, and its live hold, marked or not,
+// kept, by a renewal at its epoch, since the store's take of a hold that ends
+// unanswered meanwhile begins another. A renewal that finds it ended is
+// answered as that take would be: kept where another ask of the take holds the
+// browser again, that hold renewed in turn; over where it was answered; else
+// as a new take, refused.
 //
 // api.port's listener ends every stream `draining` as its shutdown begins
 // ([Service.End]), and one begun after it too: a stream is a request held

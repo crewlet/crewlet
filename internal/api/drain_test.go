@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,14 +15,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
+	"github.com/crewlet/crewlet/internal/browser/control"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A draining node keeps its listener for its probes and its reads, and refuses
@@ -549,6 +559,306 @@ func TestADrainingNodeStillServesItsProbesAndItsReads(t *testing.T) {
 		if rec := send(t, a, req.method, req.path); refusedForDraining(t, rec) {
 			t.Errorf("%s %s was refused for draining, and it starts nothing",
 				req.method, req.path)
+		}
+	}
+}
+
+// drainsOnCue is a node that begins to drain when a case begins it, and
+// whose seats' holders play every batch ([playsEveryBatch]).
+type drainsOnCue struct {
+	fakeRuntime
+	begun atomic.Bool
+}
+
+func (d *drainsOnCue) ShuttingDown() bool { return d.begun.Load() }
+
+// Snapshot answers the same fact ShuttingDown does, as [fakeRuntime]'s does.
+func (d *drainsOnCue) Snapshot(ctx context.Context) api.RuntimeState {
+	s := d.fakeRuntime.Snapshot(ctx)
+	s.ShuttingDown = d.begun.Load()
+	return s
+}
+
+func (d *drainsOnCue) BrowserInputs() browserapi.Inputs { return playsEveryBatch{} }
+
+// playsEveryBatch is a seat's holder that plays every batch whole and is
+// heard carrying out no hand-back, which the node serving the person then
+// ends itself.
+type playsEveryBatch struct{}
+
+func (playsEveryBatch) Ask(_ context.Context, in control.Input) (control.InputHeard, error) {
+	if in.Batch == nil {
+		return control.InputHeard{}, nil
+	}
+	return control.InputHeard{Holder: "node-b:incarnation", Node: "node-b", Answered: true,
+		Result: control.InputApplied, Played: control.Played{Applied: len(in.Batch.Events)}}, nil
+}
+
+// hold is a person's hold on the browser of a run's job, through one app:
+// the node, its store and its audit, and the take and its epoch once taken.
+type hold struct {
+	fx    *assistApp
+	node  *drainsOnCue
+	store *coordmemory.Backend
+	audit *recordedAudit
+	run   sandbox.PendingRun
+	take  uuid.UUID
+	epoch int64
+}
+
+// holdable is an app on a node not yet draining, serving one administrator
+// signed in through their own session and one running job whose browser they
+// may take.
+func holdable(t *testing.T) *hold {
+	t.Helper()
+	h := &hold{node: &drainsOnCue{fakeRuntime: fakeRuntime{state: api.RuntimeState{Posture: "serve"},
+		browsers: takableBrowsers{}}}, store: coordmemory.New(), audit: &recordedAudit{}, take: uuid.New(),
+		run: sandbox.PendingRun{TurnID: uuid.NewString(), LaunchID: uuid.NewString(), AgentHandle: "swe",
+			AgentID: uuid.NewString(), Status: sandbox.StatusRunning}}
+	h.node.controls = anchoredControls{BrowserControls: h.store}
+	h.fx = newAssistAppWith(t, []iam.Grant{iam.GrantAdmin}, func(opts *api.Options) {
+		opts.Runtime, opts.Sources.Sandbox, opts.Audit = h.node, oneExecutor{run: h.run}, h.audit
+	})
+	return h
+}
+
+// held is [holdable] with the person's take of the job's browser, made there.
+func held(t *testing.T) *hold {
+	t.Helper()
+	h := holdable(t)
+	rec := h.send(t, http.MethodPut, "control", map[string]any{"launch_id": h.run.LaunchID, "take": h.take})
+	var taken map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &taken); err != nil || rec.Code != http.StatusAccepted {
+		t.Fatalf("the take answered %d %s, want it taken", rec.Code, rec.Body)
+	}
+	h.epoch = int64(taken["epoch"].(float64))
+	return h
+}
+
+// send is one of the person's requests to the browser of the hold's run, at
+// the browser's route tail names, body sent as JSON where one is given.
+func (h *hold) send(t *testing.T, method, tail string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var raw []byte
+	if body != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h.sendTo(method, "/executors/"+h.run.TurnID+"/browser/"+tail, raw)
+}
+
+// sendTo is a request of the person's to path, from the dashboard's origin.
+func (h *hold) sendTo(method, path string, raw []byte) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	r.AddCookie(h.fx.cookie)
+	r.Header.Set("Origin", h.fx.b.API.ExternalURL)
+	r.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.fx.app.ServeHTTP(rec, r)
+	return rec
+}
+
+// tenure is the hold as the store keeps it.
+func (h *hold) tenure(t *testing.T) (coord.BrowserControlTenure, bool) {
+	t.Helper()
+	c, _, err := h.store.BrowserControl(t.Context(), uuid.MustParse(h.run.LaunchID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Of(h.epoch)
+}
+
+// A DRAINING NODE GOES ON SERVING A HOLD TAKEN BEFORE THE DRAIN. A person's
+// hold on a seat's browser continues work begun before the drain and starts
+// no turn, as an executor's bridge does, and refused it would lapse within
+// its 30 s unrenewed, the Retry-After a refusal names. So its renewal, a
+// batch of its input, its hand-back and its release each reach their handler
+// through the drain, answered as on a node that is not draining, and so does
+// its take asked again, its answer lost, which is how its caller learns the
+// epoch it renews by.
+//
+// Mutations, each red: drop the drain gate's case for the control's requests,
+// and each is refused 503 draining; refuse every take on a draining node, and
+// the take asked again is.
+func TestADrainingNodeGoesOnServingAHoldTakenBeforeTheDrain(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, method string
+		tail         func(*hold) string
+		body         func(*hold) any
+		status       int
+		answer       map[string]any
+		ended        coord.BrowserControlEnd
+	}{
+		{"renewed", http.MethodPut, func(*hold) string { return "control" }, func(h *hold) any {
+			return map[string]any{"launch_id": h.run.LaunchID, "take": h.take, "epoch": h.epoch}
+		}, http.StatusOK, map[string]any{"epoch": float64(1)}, ""},
+		{"taken again", http.MethodPut, func(*hold) string { return "control" }, func(h *hold) any {
+			return map[string]any{"launch_id": h.run.LaunchID, "take": h.take}
+		}, http.StatusAccepted, map[string]any{"epoch": float64(1), "phase": "taking", "ttl_ms": float64(30000),
+			"renew_every_ms": float64(10000), "arm_limit_ms": float64(90000), "idle_limit_ms": float64(300000),
+			"idle_warn_ms": float64(240000)}, ""},
+		{"acted in", http.MethodPost, func(*hold) string { return "input" }, func(h *hold) any {
+			return map[string]any{"launch_id": h.run.LaunchID, "take": h.take, "epoch": h.epoch, "seq": 1,
+				"boot": "00000000000000c1", "events": []map[string]any{{"kind": "copy"}}}
+		}, http.StatusOK, map[string]any{"result": "applied", "applied": float64(1), "copied_cut": false}, ""},
+		{"handed back", http.MethodPost, func(*hold) string { return "control/hand-back" }, func(h *hold) any {
+			return map[string]any{"launch_id": h.run.LaunchID, "take": h.take, "epoch": h.epoch,
+				"result": "done", "note": "Approved."}
+		}, http.StatusOK, map[string]any{"note": "undelivered"}, coord.ControlHandedBack},
+		{"let go", http.MethodDelete, func(h *hold) string {
+			return "control?launch_id=" + h.run.LaunchID + "&epoch=" + strconv.FormatInt(h.epoch, 10) +
+				"&take=" + h.take.String()
+		}, func(*hold) any { return nil }, http.StatusNoContent, nil, coord.ControlReleased},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := held(t)
+			h.node.begun.Store(true)
+			rec := h.send(t, c.method, c.tail(h), c.body(h))
+			var answer map[string]any
+			if rec.Body.Len() > 0 {
+				_ = json.Unmarshal(rec.Body.Bytes(), &answer)
+			}
+			if refusedForDraining(t, rec) || rec.Code != c.status || !maps.Equal(answer, c.answer) {
+				t.Fatalf("answered %d %s during the drain, want %d %v", rec.Code, rec.Body, c.status, c.answer)
+			}
+			if tenure, ok := h.tenure(t); !ok || tenure.EndedBy != c.ended {
+				t.Errorf("the store holds the hold %+v, want it ended %q", tenure, c.ended)
+			}
+		})
+	}
+}
+
+// A DRAINING NODE TAKES NO NEW HOLD. A take is new work, served on the route a
+// hold's renewal shares and told from it only by its body, so its handler
+// refuses it as the drain gate refuses every other write: the gate's own
+// refusal, its status, code, Retry-After, detail and hint, before anything is
+// taken or recorded.
+//
+// Mutation: drop the take's question to the node's drain, and it is taken.
+func TestADrainingNodeTakesNoNewHold(t *testing.T) {
+	t.Parallel()
+	h := holdable(t)
+	h.node.begun.Store(true)
+	take := h.send(t, http.MethodPut, "control", map[string]any{"launch_id": h.run.LaunchID, "take": h.take})
+	gate := h.sendTo(http.MethodPost, "/backup", []byte("{}"))
+	if !refusedForDraining(t, gate) {
+		t.Fatalf("POST /backup answered %d %s during the drain, want the gate's refusal", gate.Code, gate.Body)
+	}
+	if want := strconv.Itoa(int(api.DrainRetryAfter.Seconds())); !refusedForDraining(t, take) ||
+		take.Header().Get("Retry-After") != want || take.Body.String() != gate.Body.String() {
+		t.Fatalf("a take during the drain answered %d %s, Retry-After %q; want the gate's own refusal, %s, "+
+			"Retry-After %q", take.Code, take.Body, take.Header().Get("Retry-After"), gate.Body, want)
+	}
+	if c, found, err := h.store.BrowserControl(t.Context(), uuid.MustParse(h.run.LaunchID)); err != nil || found {
+		t.Errorf("the store holds %+v (%v) for the job a take during the drain named, want nothing", c, err)
+	}
+	if _, recorded := h.audit.take(); len(recorded) != 0 {
+		t.Errorf("a take during the drain recorded %d events, want none", len(recorded))
+	}
+}
+
+// A DRAINING NODE SERVES A HOLD'S FOUR REQUESTS AND NOTHING BESIDE THEM. On a
+// node that serves holds, a request on their paths with another method, or
+// beside them under /executors/, is a write like any other: refused for
+// draining once the drain begins, and before it answered by its route, or by
+// none.
+//
+// Mutations, each red: match the four by their paths alone, and a POST to
+// the take's path is served through the drain; serve every write under
+// /executors/, and a POST to a job's tail is.
+func TestADrainingNodeServesAHoldsRequestsAndNothingBesideThem(t *testing.T) {
+	t.Parallel()
+	h := holdable(t)
+	turn := "/executors/" + h.run.TurnID
+	beside := []struct{ method, path string }{
+		{http.MethodPost, turn + "/browser/control"},
+		{http.MethodPatch, turn + "/browser/control"},
+		{http.MethodPut, turn + "/browser/control/hand-back"},
+		{http.MethodDelete, turn + "/browser/input"},
+		{http.MethodPut, turn + "/browser/control/"},
+		{http.MethodPut, turn + "/browser/frames"},
+		{http.MethodPost, turn + "/browser"},
+		{http.MethodPost, turn + "/tail"},
+	}
+	for _, draining := range []bool{false, true} {
+		h.node.begun.Store(draining)
+		for _, req := range beside {
+			if rec := h.sendTo(req.method, req.path, []byte("{}")); refusedForDraining(t, rec) != draining {
+				t.Errorf("%s %s answered %d %s on a node draining %v, want it refused for draining %v",
+					req.method, req.path, rec.Code, rec.Body, draining, draining)
+			}
+		}
+	}
+}
+
+// A NODE SERVING NO HOLD REFUSES A HOLD'S REQUESTS THROUGH A DRAIN, AS EVERY
+// WRITE. The gate serves the four only where the node mounts them, so on one
+// whose store offers no control class, or whose engine built no followers,
+// each is answered the drain's 503 and its Retry-After once the drain begins,
+// and before it the 404 of a route the node does not serve.
+//
+// Mutations, each red: serve the four whatever the node mounts, and each is
+// 404 during the drain; ask a node with no browser surface, and it panics.
+func TestANodeServingNoHoldRefusesAHoldsRequestsThroughADrain(t *testing.T) {
+	t.Parallel()
+	turn := "/executors/" + uuid.NewString()
+	want := strconv.Itoa(int(api.DrainRetryAfter.Seconds()))
+	for _, shape := range []struct {
+		name        string
+		followsNone bool
+	}{
+		{"a store offering no control class", false},
+		{"an engine that built no followers", true},
+	} {
+		for _, draining := range []bool{true, false} {
+			a := drainingAppOn(t, &fakeRuntime{state: api.RuntimeState{ShuttingDown: draining, Posture: "serve"},
+				followsNone: shape.followsNone})
+			for _, req := range []struct{ method, path string }{
+				{http.MethodPut, turn + "/browser/control"},
+				{http.MethodDelete, turn + "/browser/control"},
+				{http.MethodPost, turn + "/browser/control/hand-back"},
+				{http.MethodPost, turn + "/browser/input"},
+			} {
+				rec := send(t, a, req.method, req.path)
+				switch {
+				case draining && (!refusedForDraining(t, rec) || rec.Header().Get("Retry-After") != want):
+					t.Errorf("%s: %s %s answered %d %s during the drain, want the drain's 503, Retry-After %s",
+						shape.name, req.method, req.path, rec.Code, rec.Body, want)
+				case !draining && rec.Code != http.StatusNotFound:
+					t.Errorf("%s: %s %s answered %d %s before the drain, want 404: the node serves no hold",
+						shape.name, req.method, req.path, rec.Code, rec.Body)
+				}
+			}
+		}
+	}
+}
+
+// A NODE THAT IS NOT DRAINING LETS A REQUEST THROUGH ITS DRAIN GATE ON THAT
+// ANSWER ALONE. The gate asks whether the node drains before it classifies a
+// request, so a node serving holds on its seats' browsers matches no request
+// against their routes, a lookup that allocates, until it drains: its gate
+// allocates nothing for a hold's renewal, a write beside it or a read.
+//
+// NOT PARALLEL: an allocation count is the whole process's.
+//
+// Mutation: classify the request before asking the drain, and the gate
+// allocates on every one.
+func TestANodeThatIsNotDrainingLetsARequestThroughOnThatAnswerAlone(t *testing.T) {
+	h := holdable(t)
+	gate := h.fx.app.ThroughDrainGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	for _, req := range []struct{ method, path string }{
+		{http.MethodPut, "/executors/" + h.run.TurnID + "/browser/control"},
+		{http.MethodPost, "/backup"},
+		{http.MethodGet, "/health"},
+	} {
+		r, w := httptest.NewRequest(req.method, req.path, nil), httptest.NewRecorder()
+		if allocs := testing.AllocsPerRun(1000, func() { gate.ServeHTTP(w, r) }); allocs != 0 {
+			t.Errorf("%s %s allocated %v times a request at the drain gate of a node that is not draining, "+
+				"want none", req.method, req.path, allocs)
 		}
 	}
 }
