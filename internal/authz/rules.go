@@ -532,12 +532,11 @@ const (
 
 	// --- one seat's own trail, read by somebody else ----------------- //
 	//
-	// A SEAT'S MEMORY, SESSIONS AND TURNS, read over the API (diary, what it
-	// learned, each turn's session and ending, prompts and responses). DOTTED:
-	// no tool reads another seat's trail (a seat's own memory tools take no
-	// handle, [ClassSelf]); and ITS OWN VERB rather than [ActionAuditRead]
-	// because the object is ONE seat: a question naming one asks this, the
-	// company-wide trail asks the other.
+	// A SEAT'S SESSIONS AND TURNS, read over the API (each turn's session and
+	// ending, prompts and responses). DOTTED: no tool reads another seat's
+	// trail (a seat's own tools take no handle, [ClassSelf]); and ITS OWN VERB
+	// rather than [ActionAuditRead] because the object is ONE seat: a question
+	// naming one asks this, the company-wide trail asks the other.
 	ActionSeatTrailRead Action = "audit.seat.read"
 	// ActionBrowserWatch is a person's live view of ONE SEAT'S BROWSER, as its
 	// box shows it, and the state it is in (internal/browser/screen). DOTTED:
@@ -1518,8 +1517,8 @@ var rules = map[Action]rule{
 	ActionExecutorAnswer: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 
-	// A SEAT'S TRAIL IS ITS LEAD'S TO READ, and admin's (diary, episodes,
-	// threads, its turns' prompts and responses): a lead steers, pauses and
+	// A SEAT'S TRAIL IS ITS LEAD'S TO READ, and admin's (threads, its turns'
+	// prompts and responses): a lead steers, pauses and
 	// answers for their agents and could not without reading what they did;
 	// somebody who merely shares the company does not read every prompt. The
 	// COMPANY-WIDE trail stays admin's ([ActionAuditRead]).
