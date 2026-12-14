@@ -4868,6 +4868,142 @@ pi:
     - sentinel: "Invalid API key"
     - sentinel: "invalid_api_key"
 
+# Antigravity CLI, Google's static `agy` (the versioned tarball, measured on
+# 1.5.30, linux-x64 SHA-256 716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060).
+# Every process runs with AGY_CLI_DISABLE_AUTO_UPDATE (measured: no updater
+# host contacted). A call's directory is the engine's, its `.git` file ending
+# agy's walk for rules and hooks there (measured). Its local tools are denied
+# twice: --settings `permissions.deny` refuses file and command tools in
+# every mode (measured to beat a home allow and --dangerously-skip-permissions),
+# and the call's own `.agents/hooks.json` refuses the builtins no permission
+# rule reaches (measured, each "denied by pre-tool hook"). search_web stays:
+# the doctor's web probe has not run against agy, so this profile serves no
+# Dashboard Assistant. Sign-in: GEMINI_API_KEY beside `modelProvider: gemini`
+# (the key home's settings), or Application Default Credentials under
+# AGY_ADC_AUTH; an account login lives in the OS keyring, which no box has.
+antigravity-cli:
+  executor:
+    runner: true
+    first_request: box
+    floor: "1.5.30"
+  binary: agy
+  written_for: "Antigravity CLI 1.5.x, measured on 1.5.30 (`agy --version`)"
+  version_args: ["--version"]
+  complete_args:
+    - "--output-format"
+    - "stream-json"
+    - "--dangerously-skip-permissions"
+    - "--disable-slash-commands"
+    - "--settings"
+    - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
+  local_tools: denied
+  web_tools_note: "no web denial: a PreToolUse hook refuses search_web (measured on 1.5.30), but the doctor's web probe has not been run against agy, so this profile cannot serve the assistant"
+  seed_files:
+    - path: .agents/hooks.json
+      in: work
+      content: '{"crewlet":{"PreToolUse":[{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|read_file|run_command|run_workflow|schedule|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":"printf ''%s'' ''{\"decision\":\"deny\",\"reason\":\"Crewlet offers this call no local tool: use the crewlet server''s tools\"}''","timeout":10}]}]}}'
+  key_seed_files:
+    - path: .gemini/antigravity-cli/settings.json
+      content: '{"modelProvider":"gemini"}'
+  env:
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+  subscription_env:
+    AGY_ADC_AUTH: "true"
+  model_args: ["--model", "{model}"]
+  effort:
+    args: ["--effort", "{effort}"]
+    levels: [none, low, medium, high, xhigh, max]
+  # A call's AGENTS.md lands in agy's system instruction, in its rules block
+  # (measured); 1.5.30 cuts a file there past 24,000 bytes.
+  append_system_prompt:
+    file:
+      name: "AGENTS.md"
+      discovered: always
+  # The prompt is the text on stdin, with no -p: `-p ""` is refused and
+  # `-p -` is the literal "-" (measured).
+  prompt_mode: stdin
+  output: jsonl
+  event_type_path: ["event"]
+  text_events: ["result"]
+  text_paths: [["result", "response"]]
+  usage:
+    input: [["result", "usage", "input_tokens"]]
+    output: [["result", "usage", "output_tokens"]]
+    cache_read: [["result", "usage", "cache_read_tokens"]]
+    reasoning: [["result", "usage", "thinking_tokens"]]
+  mcp:
+    seed:
+      - path: .agents/mcp_config.json
+        in: work
+        content: '{"mcpServers":{"crewlet":{"command":{relay_command_json},"args":{relay_args_json},"timeoutSeconds":{tool_timeout_seconds}}}}'
+    tool_timeout_seconds: 600
+    relists: true
+    concurrency: in_turn
+    failure_events:
+      - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]
+        fields: [["result", "error"]]
+  # One agent_response step per model request, with its whole text and its
+  # own usage, BEFORE the calls it asked for (measured); result.usage sums
+  # the whole conversation, so it charges nothing here.
+  requests:
+    source: stdout
+    host_namespace: "crewlet"
+    late_calls: true
+    events:
+      - match: [{path: ["event"], equals: "init"}]
+        tools: ["init", "tools"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "step_type"], equals: "agent_response"}
+          - {path: ["step_update", "state"], equals: "DONE"}
+        opens: true
+        text: ["step_update", "text_delta"]
+        usage:
+          input: [["step_update", "usage", "input_tokens"]]
+          output: [["step_update", "usage", "output_tokens"]]
+          cache_read: [["step_update", "usage", "cache_read_tokens"]]
+          reasoning: [["step_update", "usage", "thinking_tokens"]]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "tool_name"], equals: "call_mcp_tool"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        call:
+          name: ["step_update", "tool_info", "parameters", "ToolName"]
+          args: ["step_update", "tool_info", "parameters", "Arguments"]
+          namespace: ["step_update", "tool_info", "parameters", "ServerName"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "tool_name"], equals: "search_web"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        call:
+          name: ["step_update", "tool_name"]
+          args: ["step_update", "tool_info", "parameters"]
+  credential_paths: [".config/gcloud/application_default_credentials.json"]
+  host_credential_paths: [".config/gcloud/application_default_credentials.json"]
+  identity_keys:
+    application_default_credentials.json: [client_email, refresh_token]
+  volatile_paths:
+    - ".gemini/antigravity-cli/conversations"
+    - ".gemini/antigravity-cli/brain"
+    - ".gemini/antigravity-cli/log"
+    - ".gemini/antigravity-cli/mcp"
+    - ".gemini/config"
+    - ".gemini/AGENTS.md"
+    - ".gemini/GEMINI.md"
+    - ".gemini/skills"
+  api_key_env: "GEMINI_API_KEY"
+  identity_env: ["GOOGLE_CLOUD_PROJECT", "GOOGLE_GEMINI_BASE_URL"]
+  passthrough_env: ["GOOGLE_CLOUD_PROJECT"]
+  login_args: []
+  # A daily quota's QuotaFailure names a quota id per day per project per
+  # model (measured, exit 3 at once); a per-minute 429 agy retries itself and
+  # is no spent plan.
+  limit_markers:
+    - sentinel: "PerDayPerProjectPerModel"
+  auth_markers:
+    - sentinel: "API key not valid"
+    - sentinel: "authentication required"
+
 # `custom` ships NOTHING on purpose. An operator pointing at their own wrapper
 # or a self-hosted gateway declares every field under overrides, and the
 # profile validation then names whichever one they left out — which is a far

@@ -425,18 +425,19 @@ func TestTheDocsListEveryProfileField(t *testing.T) {
 func TestEachProfileNamesTheVariablesItsHarnessReads(t *testing.T) {
 	t.Parallel()
 	want := map[string][2]string{ // agent: {api_key_env, token_env}
-		"claude-code": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
-		"codex":       {"CODEX_API_KEY", ""},
-		"gemini-cli":  {"GEMINI_API_KEY", ""},
-		"qwen-code":   {"OPENAI_API_KEY", ""},
-		"opencode":    {"", ""},
-		"copilot":     {"COPILOT_GITHUB_TOKEN", ""},
-		"grok":        {"XAI_API_KEY", ""},
-		"muse-code":   {"META_API_KEY", ""},
-		"kimi-code":   {"KIMI_MODEL_API_KEY", ""},
-		"hermes":      {"", ""},
-		"pi":          {"", ""},
-		"custom":      {"", ""},
+		"claude-code":     {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
+		"codex":           {"CODEX_API_KEY", ""},
+		"gemini-cli":      {"GEMINI_API_KEY", ""},
+		"qwen-code":       {"OPENAI_API_KEY", ""},
+		"opencode":        {"", ""},
+		"copilot":         {"COPILOT_GITHUB_TOKEN", ""},
+		"grok":            {"XAI_API_KEY", ""},
+		"muse-code":       {"META_API_KEY", ""},
+		"kimi-code":       {"KIMI_MODEL_API_KEY", ""},
+		"hermes":          {"", ""},
+		"pi":              {"", ""},
+		"custom":          {"", ""},
+		"antigravity-cli": {"GEMINI_API_KEY", ""},
 	}
 	for _, name := range BuiltinNames() {
 		p, _ := Builtin(name)
