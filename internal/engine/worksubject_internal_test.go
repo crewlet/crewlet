@@ -588,8 +588,8 @@ func TestAParkCarriesWhatTheTurnAskedAndSpent(t *testing.T) {
 		t.Errorf("the suspension parks the ask's label %+v, want %+v", state.AskProvenance, want)
 	}
 	// AND WHO SAID IT, each body under the label the turn read it with: the
-	// finishing segment re-reads no trigger, yet its completed-turn event feeds
-	// the post-turn workers and its refresh_memory calls read who asked.
+	// finishing segment re-reads no trigger, yet its completed-turn event
+	// carries them and its tools' ceilings are judged over who asked.
 	if want := e.interactionsOf([]*events.Event{chatTrigger("D0ANA")}, "swe"); len(want) == 0 ||
 		!reflect.DeepEqual(state.Interactions, want) {
 		t.Errorf("the suspension parks the interactions %+v, want %+v", state.Interactions, want)
@@ -775,11 +775,11 @@ func TestASettledTurnCarriesTheInteractionsItParkedWith(t *testing.T) {
 	}
 }
 
-// WHO ASKED REACHES THE TURN CONTEXT ON EVERY SEGMENT, which is whom a
-// refresh_memory call shows preference notes about. A dispatch reads them off its
-// interactions; a resumed segment re-reads no trigger, so it reads the ones
-// its turn parked with — or a note about one person could be applied to a
-// turn somebody else started.
+// WHO ASKED REACHES THE TURN CONTEXT ON EVERY SEGMENT, which a tool's ceiling
+// is judged over (a sender the company does not know makes the turn a
+// stranger's). A dispatch reads them off its interactions; a resumed segment
+// re-reads no trigger, so it reads the ones its turn parked with, or a
+// stranger's turn would resume as nobody's.
 func TestTheTurnContextCarriesWhoAskedOnEverySegment(t *testing.T) {
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))

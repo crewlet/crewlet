@@ -24,10 +24,6 @@ import (
 // completes once per segment — the dispatch, then a resume per collected run,
 // often on another node — each under [segmentOpID], so a re-run or redelivered
 // segment counts once, and only the dispatch counts a turn.
-//
-// REFLECTION IS NOT CHARGED: it runs after the turn, on the seat's behalf, and
-// charging it would make a task's cost depend on how much its seat had to
-// remember (ADR-0022's amendment).
 
 // segmentCharge is what one completed segment charges, decided once.
 type segmentCharge struct {

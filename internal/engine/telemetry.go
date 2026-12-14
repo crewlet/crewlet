@@ -69,7 +69,7 @@ type turnTelemetry struct {
 	trigger   types.Trigger
 
 	// convKey is the CONVERSATION IDENTITY: what every event this turn
-	// publishes is tagged with, the episode row is filed under, and a person's
+	// publishes is tagged with, and a person's
 	// answer is matched back to a detached run on. partKey is the inbox
 	// PARTITION the trigger arrived in, carried so a detached executor's row
 	// states its batch, which tells two runs parked on one direct message
@@ -126,8 +126,8 @@ type turnTelemetry struct {
 	title string
 
 	// senders is who spoke to this seat ([sendersSpoken] over the
-	// interactions, on every segment), whom the memory tools show a
-	// preference note to and keep one about ([turnctx.Turn.Senders]).
+	// interactions, on every segment), whom a tool's ceiling is judged over
+	// ([turnctx.Turn.Senders]).
 	senders []types.CanonicalIdentity
 
 	// requester is the seat whose wake started this turn
