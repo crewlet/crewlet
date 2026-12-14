@@ -42,8 +42,8 @@ import (
 //
 //   - agent_turn_completed is the DASHBOARD's summary and ends a seat's live
 //     row: a turn that fails to publish it leaves a working indicator up.
-//   - turn_completed is the LEARNING subsystem's record; one event serving
-//     both would be the union of two schemas.
+//   - turn_completed is the turn's own RECORD, which the stored turn list
+//     reads; one event serving both would be the union of two schemas.
 //
 // Published from the engine, not the loop: only this frame knows what woke the
 // turn, which conversation it served, how long it took, and that it ended.

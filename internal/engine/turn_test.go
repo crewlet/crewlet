@@ -1874,8 +1874,8 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 		t.Error("the ask was laundered by the merge — the seat may now end in silence")
 	}
 	if len(note.Messages) != 2 {
-		t.Errorf("the merged ask carries %d constituents, want both — the learning "+
-			"workers observe each distinct sender", len(note.Messages))
+		t.Errorf("the merged ask carries %d constituents, want both — the turn's "+
+			"record names each distinct sender", len(note.Messages))
 	}
 	// BOTH KEYS ride the merged envelope: from here on it IS the partition,
 	// and a reader handed it must be able to ask either question.
@@ -2013,10 +2013,10 @@ func TestATriggerTheLedgerAlreadyWorkedIsRecordedAsSkipped(t *testing.T) {
 
 // THE MERGED DIGEST IS WHAT THE TURN'S CONTEXT IS BUILT FROM.
 //
-// Its constituent list is the one place a conversation's senders, per-message
-// bodies and recon flags are combined, so the prefetch and the learning
-// workers read it rather than re-deriving them from the partition: two answers
-// to one question are free to disagree.
+// Its constituent list is the one place a conversation's senders and
+// per-message bodies are combined, so the prefetch and the turn's record read
+// it rather than re-deriving them from the partition: two answers to one
+// question are free to disagree.
 func TestTheMergedAskCarriesEverySpeakerInTheOrderTheySpoke(t *testing.T) {
 	t.Parallel()
 	r := &recorder{result: turn.Result{Decision: phase.Done}}
