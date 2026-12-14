@@ -147,8 +147,8 @@ const (
 	// ControlPhaseReleased is a tenure let go by its owner's gesture: their
 	// release, or their take whose answer was lost, let go for them.
 	ControlPhaseReleased ControlPhase = "released"
-	// ControlPhaseRevoked is a tenure a renewal ended because the person may
-	// no longer control the browser.
+	// ControlPhaseRevoked is a tenure a renewal, a hand-back or a batch of
+	// input ended because the person may no longer control the browser.
 	ControlPhaseRevoked ControlPhase = "revoked"
 	// ControlPhaseHandedBack is a tenure its owner handed back to the agent,
 	// saying whether they did what they took it for, whichever node wrote the

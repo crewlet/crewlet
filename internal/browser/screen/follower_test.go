@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -936,43 +937,49 @@ func holderRig(t *testing.T, broker *memory.Broker) *Hub {
 	return h
 }
 
-// askingOf is a state of boot at rev whose two tabs' pages ask what dialogs
-// and chooser say, nil for nothing.
-func askingOf(boot string, rev int64, dialogs []browser.Dialog, chooser *browser.FileChooser) []byte {
+// askingOf is a state of boot at rev whose two tabs' pages ask what dialogs,
+// chooser and offered say, nil for nothing.
+func askingOf(boot string, rev int64, dialogs []browser.Dialog, chooser *browser.FileChooser,
+	offered *browser.Select) []byte {
 	raw, err := json.Marshal(browser.State{V: 1, Boot: boot, Rev: rev, Running: browser.RunStateRunning,
 		Tabs: []browser.Tab{{ID: "t1", Title: "a page", URL: "https://example.com/", Front: true},
-			{ID: "t2", Title: "another", URL: "https://example.com/2"}}, Dialogs: dialogs, FileChooser: chooser})
+			{ID: "t2", Title: "another", URL: "https://example.com/2"}}, Dialogs: dialogs, FileChooser: chooser,
+		Select: offered})
 	if err != nil {
 		panic(err)
 	}
 	return raw
 }
 
-// A WATCHED STREAM IS SHOWN THE BOX'S DIALOGS AND FILE CHOOSER: over a seat's
-// real holder, a stream of its job shows dialogs [] and no file chooser while
-// the box's state names none; the box's next state, new in its rev alone
-// beside two dialogs and a file chooser, reaches the stream with them as the
-// box wrote them, every page word whole; and a read's reply and the query's
-// answer carry none of them, so they cross the fleet only for a watch.
+// A WATCHED STREAM IS SHOWN THE BOX'S DIALOGS, SELECT AND FILE CHOOSER: over a
+// seat's real holder, a stream of its job shows dialogs [], no select and no
+// file chooser while the box's state names none; the box's next state, new in
+// its rev alone beside two dialogs, a select and a file chooser, reaches the
+// stream with them as the box wrote them, every page word whole; and a read's
+// reply and the query's answer carry none of them, so they cross the fleet
+// only for a watch. Neither view offers control, though kim's take is
+// admitted: the hub serves none, so nothing a page lists makes the browser
+// one a take could hold.
 //
-// Mutations, each red: pass them in a read's reply; drop rev from sameView.
-func TestAWatchedStreamIsShownTheBoxsDialogsAndFileChooser(t *testing.T) {
+// Mutations, each red: pass them in a read's reply; drop rev from sameView;
+// offer control wherever the take is admitted.
+func TestAWatchedStreamIsShownTheBoxsDialogsSelectAndFileChooser(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		broker := memory.NewBroker()
 		h := holderRig(t, broker)
 		boot := bootOf(12)
-		if err := h.State(t.Context(), readOf(askingOf(boot, 1, nil, nil))); err != nil {
+		if err := h.State(t.Context(), readOf(askingOf(boot, 1, nil, nil, nil))); err != nil {
 			t.Fatal(err)
 		}
 		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
-		s := v.watch(t, uuid.New(), "kim")
+		s := v.watchTaking(t, uuid.New(), "kim", true)
 		shown, err := v.drain(t, s)
 		quiet := lastView(shown)
 		if err != nil || quiet == nil || quiet.Rev != 1 || quiet.Dialogs == nil || len(quiet.Dialogs) != 0 ||
-			quiet.FileChooser != nil {
-			t.Fatalf("a stream of a page asking nothing shows %+v (%v), want rev 1, dialogs [] and no file chooser",
-				quiet, err)
+			quiet.FileChooser != nil || quiet.Select != nil || quiet.MayControl {
+			t.Fatalf("a stream of a page asking nothing shows %+v (%v), want rev 1, dialogs [], no select, no "+
+				"file chooser and no control offered", quiet, err)
 		}
 		dialogs := []browser.Dialog{
 			{ID: "d1", Tab: "t1", Type: browser.DialogPrompt, Message: "Name <it> & go\non", Cut: true,
@@ -980,14 +987,19 @@ func TestAWatchedStreamIsShownTheBoxsDialogsAndFileChooser(t *testing.T) {
 			{ID: "d2", Tab: "t2", Type: browser.DialogConfirm, Message: "Leave <b>this</b> & that?"},
 		}
 		chooser := browser.FileChooser{Tab: "t1", Multiple: true}
-		if err := h.State(t.Context(), readOf(askingOf(boot, 2, dialogs, &chooser))); err != nil {
+		offered := browser.Select{ID: "s7", Tab: "t2", Cut: true, Options: []browser.Option{
+			{Value: "a <b> & c", Label: "Pick <me> & go", Selected: true},
+			{Value: "", Label: "Never <this>", Disabled: true},
+		}}
+		if err := h.State(t.Context(), readOf(askingOf(boot, 2, dialogs, &chooser, &offered))); err != nil {
 			t.Fatal(err)
 		}
 		shown, err = v.drain(t, s)
 		if asked := lastView(shown); err != nil || asked == nil || asked.Rev != 2 ||
-			!slices.Equal(asked.Dialogs, dialogs) || asked.FileChooser == nil || *asked.FileChooser != chooser {
-			t.Fatalf("the box's next state reached the stream as %+v (%v), want rev 2 with %+v and %+v", asked, err,
-				dialogs, chooser)
+			!slices.Equal(asked.Dialogs, dialogs) || asked.FileChooser == nil || *asked.FileChooser != chooser ||
+			asked.Select == nil || !reflect.DeepEqual(*asked.Select, offered) || asked.MayControl {
+			t.Fatalf("the box's next state reached the stream as %+v (%v), want rev 2 with %+v, %+v and %+v and "+
+				"no control offered", asked, err, dialogs, chooser, offered)
 		}
 
 		kept := &replies{Queue: startedClient(t, broker)}
@@ -1005,7 +1017,8 @@ func TestAWatchedStreamIsShownTheBoxsDialogsAndFileChooser(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, word := range []string{`"dialogs"`, `"file_chooser"`, "Name <it>", "Name \\u003cit", "Leave"} {
+		for _, word := range []string{`"dialogs"`, `"file_chooser"`, `"select"`, "Name <it>", "Name \\u003cit",
+			"Leave", "Pick", "Never"} {
 			if strings.Contains(string(raw), word) {
 				t.Errorf("the query's answer carries %s: %s", word, raw)
 			}
@@ -1013,8 +1026,8 @@ func TestAWatchedStreamIsShownTheBoxsDialogsAndFileChooser(t *testing.T) {
 		kept.mu.Lock()
 		defer kept.mu.Unlock()
 		for _, rep := range kept.got {
-			if rep.View == nil || rep.View.Dialogs != nil || rep.View.FileChooser != nil {
-				t.Errorf("the read was sent a view %+v, want one with no dialog and no file chooser", rep.View)
+			if rep.View == nil || rep.View.Dialogs != nil || rep.View.FileChooser != nil || rep.View.Select != nil {
+				t.Errorf("the read was sent a view %+v, want one with no dialog, select or file chooser", rep.View)
 			}
 		}
 		if len(kept.got) == 0 {
@@ -2293,11 +2306,11 @@ func TestAJobLostWithABoxNothingReadsAgainEndsItsWatchAtItsClaim(t *testing.T) {
 // under a holder silent or serving no screen, even one that follows the hub's
 // own helper_silent; a stream the record ends shows nothing more; the page is
 // the one the box last reported, one the hub broadcasts after a park included,
-// its file chooser, a hold's, shown beside the hub's account alone.
+// its file chooser and select, a hold's, shown beside the hub's account alone.
 //
 // Mutations, each red: tell the hub's view taken before under every outcome;
-// take the chooser from the page; count two views the same that differ only
-// in whether the hub's account is told, or only in their page.
+// take the chooser or the select from the page; count two views the same that
+// differ only in whether the hub's account is told, or only in their page.
 func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 	t.Parallel()
 	kim := uuid.New()
@@ -2309,6 +2322,7 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 			Tabs:        []browser.Tab{{ID: "t1", Title: "The ledger", URL: "https://example.com/ledger", Front: true}},
 			Dialogs:     []browser.Dialog{{ID: "d1", Tab: "t1", Type: browser.DialogAlert, Message: "Saved"}},
 			FileChooser: &browser.FileChooser{Tab: "t1"},
+			Select:      &browser.Select{ID: "s1", Tab: "t1", Options: []browser.Option{{Value: "eur", Label: "Euro"}}},
 			Checkin:     &Checkin{Connected: true, Supervisor: browser.SupervisorAnswering, Since: since},
 			RelaySeen:   since, Watchers: []Watcher{{Person: kim, Name: "kim"}}, ControlServed: true,
 			Control: &control.View{Phase: control.PhaseHeld, Epoch: 2, Owner: kim, Holder: "lead", Since: since}}
@@ -2473,6 +2487,11 @@ func TestAStreamsViewTellsWhatTheStateReadTells(t *testing.T) {
 					(chooser != nil && *chooser != *page.FileChooser) {
 					t.Errorf("the stream shows file chooser %+v, the hub's account told %v: want the box's %+v "+
 						"beside it alone", chooser, c.hubs, *page.FileChooser)
+				}
+				if offered := last.Select; (offered != nil) != c.hubs ||
+					(offered != nil && !reflect.DeepEqual(*offered, *page.Select)) {
+					t.Errorf("the stream shows select %+v, the hub's account told %v: want the box's %+v beside it "+
+						"alone", offered, c.hubs, *page.Select)
 				}
 			})
 		})

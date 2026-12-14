@@ -520,9 +520,9 @@ executor_browser_watched   # a person's watch of a seat's browser, as it
                            # launch_id, ended_by and duration_ms; never
                            # anything the box showed. STORED, NOT FED
 executor_browser_controlled # a person took a seat's browser (taken), let
-                           # it go (released), lost it at a renewal or a
-                           # hand-back (revoked) or handed it back
-                           # (handed_back, with result and noted):
+                           # it go (released), lost it at a renewal, a
+                           # hand-back or a batch (revoked) or handed it
+                           # back (handed_back, with result and noted):
                            # agent_id, agent_handle, run_turn_id,
                            # launch_id and the hold's epoch; never
                            # anything done in the browser, nor the note

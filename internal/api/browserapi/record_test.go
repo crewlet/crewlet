@@ -84,16 +84,16 @@ func TestAStreamIsRecordsEachLengthPrefixedWithItsHead(t *testing.T) {
 // [browser.MaxStateBytes] (stateOf), decoded as the hub decodes it and shown
 // at its widest beside a person's control (widestView), is written under
 // [browserapi.MaxStreamHeadBytes] and read back as sent, but for
-// ControlServed, which no client is told. Two texts fill the state: the
-// widest (widestState); and `<`, one byte as plainjson writes it and six
+// ControlServed, which no client is told. Two fill the state: the widest
+// (widestState); and `<`, one byte as plainjson writes it and six
 // HTML-escaped, beside a file chooser, so one is read back too (ltState).
 //
 // Mutations: write the head with HTML escaping, and the `<` state is past the
 // bound; bound it a byte below the widest view's head, and that is; or write
-// the view without its control, and it reads back short of it.
+// the view without its control or its select, and it reads back short of it.
 func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 	t.Parallel()
-	for name, build := range map[string]func() []byte{"the widest text": widestState, "`<`": ltState} {
+	for name, build := range map[string]func() []byte{"the widest": widestState, "`<`": ltState} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			raw := build()
@@ -121,9 +121,10 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 			want := *view
 			want.ControlServed = false
 			if err := json.Unmarshal(rec.Head, &got); err != nil || !reflect.DeepEqual(got.View, want) {
-				t.Errorf("the view read back (%v) with %d tabs, %d dialogs and control %+v, want the view the "+
-					"hub held, %d tabs, %d dialogs and control %+v", err, len(got.View.Tabs), len(got.View.Dialogs),
-					got.View.Control, len(want.Tabs), len(want.Dialogs), want.Control)
+				t.Errorf("the view read back (%v) with %d tabs, %d dialogs, %d options and control %+v, want "+
+					"the view the hub held, %d tabs, %d dialogs, %d options and control %+v", err,
+					len(got.View.Tabs), len(got.View.Dialogs), optionsOf(got.View.Select), got.View.Control,
+					len(want.Tabs), len(want.Dialogs), optionsOf(want.Select), want.Control)
 			}
 			resp.leave()
 		})
@@ -162,17 +163,19 @@ func widestView(t *testing.T, state browser.State) *screen.StreamView {
 		RelaySeen: &at, Watchers: watchers, WatchersMore: screen.MaxWatchersMore,
 		Control: &screen.StatusControl{Phase: control.PhaseTaking, Epoch: math.MaxInt64, Holder: holder,
 			Since: &at}, ControlServed: true},
-		Tabs: state.Tabs, Dialogs: state.Dialogs, FileChooser: state.FileChooser, Boot: state.Boot, Rev: state.Rev}
+		Tabs: state.Tabs, Dialogs: state.Dialogs, FileChooser: state.FileChooser, Select: state.Select,
+		Boot: state.Boot, Rev: state.Rev}
 }
 
 // stateOf is a state of MaxTabs tabs and MaxDialogs dialogs, each holding its
 // text (the i-th tab's title and url and the i-th dialog's message and
 // default, as text writes them), in the fewest bytes of its own: the shortest
 // ids ParseState takes, each dialog an alert, rev 1, the browser running,
-// every flag left out, so false, and a file chooser only where chooser asks.
-// Each of those bytes is one in the head, where a byte of the room they leave
-// is more as text (widestState).
-func stateOf(chooser bool, text func(field string, i int) string) []byte {
+// every flag left out, so false, a file chooser only where chooser asks, and
+// a select of options options, each `{}`, where there are any. Each of those
+// bytes is one in the head, but an option's, where a byte of the room they
+// leave is more as text (widestState).
+func stateOf(chooser bool, options int, text func(field string, i int) string) []byte {
 	tab := func(i int) string { return "t" + strconv.Itoa(i) }
 	var raw bytes.Buffer
 	raw.WriteString(`{"v":1,"boot":"0123456789abcdef","rev":1,"running":"` + string(browser.RunStateRunning) +
@@ -196,22 +199,28 @@ func stateOf(chooser bool, text func(field string, i int) string) []byte {
 	if chooser {
 		raw.WriteString(`,"file_chooser":{"tab":"` + tab(0) + `"}`)
 	}
+	if options > 0 {
+		raw.WriteString(`,"select":{"id":"s1","tab":"` + tab(0) + `","options":[` +
+			strings.TrimSuffix(strings.Repeat(`{},`, options), ",") + `]}`)
+	}
 	raw.WriteByte('}')
 	return raw.Bytes()
 }
 
-// widestState is stateOf at MaxStateBytes in the text that encodes widest
-// there, with no file chooser, whose bytes the text writes wider than the
-// head writes the chooser: every unit a bound counts (a title's, message's or
-// default's character, an address's three bytes) an invalid byte, which the
-// hub decodes as U+FFFD, three bytes for one; as many of them as the room
-// left holds, the first, U+2028 instead, three bytes encoding/json writes as
-// six; and an odd byte left a DEL, a control no title counts.
+// widestState is stateOf at MaxStateBytes beside a select of
+// MaxSelectOptions options, each `{}`, which the head writes with its four
+// members, fifty-seven bytes for two, in the text that encodes widest there,
+// with no file chooser, whose bytes the text writes wider than the head writes
+// the chooser: every unit a bound counts (a title's, message's or default's
+// character, an address's three bytes) an invalid byte, which the hub decodes
+// as U+FFFD, three bytes for one; as many of them as the room left holds, the
+// first, U+2028 instead, three bytes encoding/json writes as six; and an odd
+// byte left a DEL, a control no title counts.
 func widestState() []byte {
 	units := map[string]int{"title": browser.MaxTitleChars, "url": browser.MaxURLBytes / 3,
 		"message": browser.MaxDialogMessageChars, "default": browser.MaxTitleChars}
 	build := func(wide, odd int) []byte {
-		return stateOf(false, func(field string, i int) string {
+		return stateOf(false, browser.MaxSelectOptions, func(field string, i int) string {
 			var b strings.Builder
 			if field == "title" && i == 0 {
 				b.WriteString(strings.Repeat("\x7f", odd))
@@ -236,7 +245,7 @@ func widestState() []byte {
 // room is left, the first taking what does not share evenly.
 func ltState() []byte {
 	build := func(url, rest int) []byte {
-		return stateOf(true, func(field string, i int) string {
+		return stateOf(true, 0, func(field string, i int) string {
 			switch {
 			case field == "url" && i == 0:
 				return strings.Repeat("<", url+rest)
@@ -250,6 +259,14 @@ func ltState() []byte {
 	}
 	room := browser.MaxStateBytes - len(build(0, 0))
 	return build(room/browser.MaxTabs, room%browser.MaxTabs)
+}
+
+// optionsOf is how many options s offers, none for no select.
+func optionsOf(s *browser.Select) int {
+	if s == nil {
+		return 0
+	}
+	return len(s.Options)
 }
 
 // A HEAD PAST ITS BOUND IS NEVER READ: a length past

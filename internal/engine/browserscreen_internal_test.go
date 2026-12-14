@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -117,7 +118,9 @@ func postScreenState(t *testing.T, client *http.Client, endpoint string) (int, s
 // screenedLaunch is a job launched in a container box whose bridge a listener
 // serves: the endpoint its box was handed, the run's request, its turn, a
 // run's id as a route names it, and its launch, and the engine that launched
-// it.
+// it; the seat and the org its turn ran on, and serve, which puts another
+// node's bridge at the address the box dials, as a fleet routes a box to the
+// seat's next holder.
 type screenedLaunch struct {
 	endpoint string
 	run      sandbox.RunRequest
@@ -125,6 +128,10 @@ type screenedLaunch struct {
 	launch   string
 	client   *http.Client
 	engine   *Engine
+	role     *org.Role
+	org      *org.Organization
+	base     string
+	serve    func(*mcpbridge.Bridge)
 }
 
 // launchScreened launches a seat's job, a browser seat's where browserSeat,
@@ -135,10 +142,19 @@ func launchScreened(t *testing.T, browserSeat bool, ensure string, arm func(*Eng
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
-	mux := http.NewServeMux()
-	mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
-	mux.Handle(mcpbridge.BrowserPattern, bridge.BrowserHandler())
-	server.Config.Handler = mux
+	// THE ADDRESS THE BOX DIALS serves whichever bridge serve last put there,
+	// swapped whole so a request in flight reads one or the other.
+	var serving atomic.Pointer[http.ServeMux]
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.Load().ServeHTTP(w, r)
+	})
+	serve := func(b *mcpbridge.Bridge) {
+		mux := http.NewServeMux()
+		mux.Handle(mcpbridge.PathPrefix+"{token}", b.Handler())
+		mux.Handle(mcpbridge.BrowserPattern, b.BrowserHandler())
+		serving.Store(mux)
+	}
+	serve(bridge)
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-golden",
 		runIn: config.PlacementContainer})
 	if browserSeat {
@@ -175,7 +191,8 @@ func launchScreened(t *testing.T, browserSeat bool, ensure string, arm func(*Eng
 		t.Fatalf("the launch's row: found %v, %v", found, err)
 	}
 	return screenedLaunch{endpoint: started[0].MCPServers[config.ToolServerName].URL, run: started[0],
-		turn: turn, launch: row.LaunchID, client: server.Client(), engine: e}
+		turn: turn, launch: row.LaunchID, client: server.Client(), engine: e, role: seat, org: c.Org,
+		base: server.URL, serve: serve}
 }
 
 // A JOB'S SCREEN IS BUILT WHERE ITS BRIDGE OPENS, AND SERVES ONLY ONCE READY.

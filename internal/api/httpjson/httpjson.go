@@ -698,8 +698,17 @@ const (
 	CodeControlNotHeld Code = "control_not_held"
 	// CodeControlUnavailable is a take of a ready browser that cannot hold
 	// its agent off, 409: its detail's `why` is `holder` for a holder that
-	// serves no control, `box` for a box that plays no hold.
+	// serves no control, `box` for a box that plays no hold; or a person's
+	// input to a box that plays none, `why` `box` with `play` `batch`.
 	CodeControlUnavailable Code = "control_unavailable"
+	// CodeControlArming is a person's input to a browser whose box has not
+	// yet held its agent off, 409: it is played once the box holds.
+	CodeControlArming Code = "control_arming"
+	// CodeOutOfOrder is a person's input whose number the box gave up, 409,
+	// none of it played: it came past a batch the box never got, or after
+	// its number was given up. Its detail's `expected` is the next number
+	// the box takes, past every one it gave up, the next to send.
+	CodeOutOfOrder Code = "out_of_order"
 	// CodeBudgetExhausted is a call that would spend tokens refused because
 	// a window of the company's budget has no room left; nothing was spent.
 	CodeBudgetExhausted Code = "budget_exhausted"
@@ -1116,9 +1125,10 @@ const (
 	// budget, the writer's own on the artifact or the artifact's. 429 with a
 	// Retry-After; never a lockout.
 	CodeRateLimited Code = "rate_limited"
-	// CodeTooFast is a post of a box's browser relay past its job's or its
-	// node's rate (internal/browser/screen). 429 with the refusing limit's own
-	// wait as its Retry-After; never a lockout.
+	// CodeTooFast is a post of a box's browser relay, or a person's input to
+	// the browser, past its job's or its node's rate (internal/browser/screen,
+	// internal/browser/control). 429 with the refusing limit's own wait as
+	// its Retry-After; never a lockout.
 	CodeTooFast Code = "too_fast"
 
 	// --- the Dashboard Assistant ---
@@ -1385,6 +1395,10 @@ var codes = map[Code]string{
 	CodeBrowserHeld:        "Somebody else is controlling this browser.",
 	CodeControlNotHeld:     "You no longer control this browser.",
 	CodeControlUnavailable: "This browser cannot be taken: its box cannot hold the agent off it.",
+	CodeControlArming: "The agent's current browser action has not finished yet. Send it again once you " +
+		"are controlling the browser.",
+	CodeOutOfOrder: "This input reached the browser out of order, so none of it was applied. Carry on " +
+		"from what the browser shows.",
 	CodeBudgetExhausted: "The token budget for this window is spent, so " +
 		"nothing was spent on this. Raise it, or wait for the window to turn " +
 		"over.",
@@ -1811,11 +1825,15 @@ func browserHeldMessage(d Detail) string {
 }
 
 // controlUnavailableMessage is what control_unavailable says of a box that
-// can hold its agent off on a seat whose holder serves no control.
+// can hold its agent off on a seat whose holder serves no control, and of a
+// box that plays no input to a person's input.
 func controlUnavailableMessage(d Detail) string {
-	if d["why"] == "holder" {
+	switch {
+	case d["why"] == "holder":
 		return "This browser cannot be taken while the node holding its agent serves no control: try again " +
 			"once its seat moves to one that does."
+	case d["play"] == "batch":
+		return "This browser cannot take your input: its box cannot play it. Hand it back to the agent."
 	}
 	return ""
 }

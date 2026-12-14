@@ -33,9 +33,10 @@
 // it, reads it into internal/browser's closed values, refuses it whole past
 // any bound, never decodes a frame past its header, and decides nothing from
 // what the box says: a frame, a state or a check-in changes only what the hub
-// would show or report, or hands its job's control, as a hold's report does
-// alone. What it keeps is bounded by the wire's own bounds, one of each, and a
-// refusal it logs names the verb and why, never the box's words.
+// would show or report, or hands its job's control, as a hold's report and a
+// batch's outcome do alone. What it keeps is bounded by the wire's own bounds,
+// one of each, and a refusal it logs names the verb and why, never the box's
+// words.
 //
 // # The newest only
 //
@@ -69,10 +70,11 @@
 // A job's frames are held to twenty a second with a burst of four: twice the
 // fastest a box sends (ten, while a person controls its browser), as a bucket
 // rather than a least gap between frames, since frames bunch in transit and a
-// gap would drop the newer of two. Its states, check-ins and hold reports are
-// held to internal/browser's ReportRate, ten a second, each with a burst of
-// four, so a relay that meets a hub lacking both restates them and retries
-// each, and a box reports each hold once. A
+// gap would drop the newer of two. Its states and check-ins are held to
+// internal/browser's ReportRate, ten a second, each with a burst of four, so
+// a relay that meets a hub lacking both restates them and retries each; its
+// outcomes to twice its batches (internal/browser's BatchRate and
+// BatchBurst), so each batch is answered once and a refused post retried. A
 // node's are two hundred a second with a burst of forty, each verb: ten times
 // a job's frames, which the browser jobs one node's memory holds (a box's
 // browser alone peaks near 600 MiB) never reach watched at two frames a
@@ -150,14 +152,14 @@
 // ([Hub.Watch]); a read takes nothing. The reply carries the hub's id and its
 // count of what it broadcast, with the view and the frame as of that count
 // where the asker lacks them, the frame to a watch alone; a read's view has no
-// tabs, dialogs, file chooser, boot or rev, so the page's words cross the fleet
-// only for a watch. A reply is signed and not encrypted, so the page a watch's
-// reply carries, its tabs, its dialogs and its frame, crosses the fleet network
-// in clear, as the broadcast does. A reply carrying a frame, or a watch's view,
-// holds its weight of the node's answer budget (internal/queue) until it is
-// written, and a watch whose reply the budget does not admit within its share
-// of the asker's wait, counted from the request's arrival (sandbox.ShareLeft),
-// is answered busy, its lease renewed. The server answers from memory and never
+// tabs, dialogs, select, file chooser, boot or rev, so the page's words cross
+// the fleet only for a watch. A reply is signed and not encrypted, so the
+// page a watch's reply carries crosses the fleet network in clear, as the
+// broadcast does. A reply carrying a frame, or a watch's view, holds its
+// weight of the node's answer budget (internal/queue) until it is written,
+// and a watch whose reply the budget does not admit within its share of the
+// asker's wait, counted from the request's arrival (sandbox.ShareLeft), is
+// answered busy, its lease renewed. The server answers from memory and never
 // waits on the box.
 //
 // # What leaves the holder
@@ -274,10 +276,10 @@
 // takes a frame before the view that came with it. Its view tells its person
 // what the query would ([tell]), naming nobody by id, with the page as the box
 // last reported it ([StreamView]): the hub's account of the box, who controls
-// the browser and the file chooser a hold lists among it, comes only beside
-// the hub's own ready or helper_silent, never beside an outcome the record
-// decides, a park's included, which ends a person's hold, nor a holder silent
-// or serving no screen.
+// the browser and the file chooser and select a hold lists among it, comes
+// only beside the hub's own ready or helper_silent, never beside an outcome
+// the record decides, a park's included, which ends a person's hold, nor a
+// holder silent or serving no screen.
 //
 // # The query carries no page words
 //
@@ -291,12 +293,10 @@
 // a question, reads box_paused, not gone; any other status than running is
 // not_running. Only a running record whose browser relays its screen is asked
 // of the seat's holder, in read mode, which takes no lease and carries no
-// frame, and whose view has no tabs, dialogs, file chooser, boot or rev: no
-// word of the page reaches a reader who is not watching. A holder that does not
-// answer within the fleet's read budget, a busy one or one of another build
-// included, is owner_silent, naming its node; one holding the seat and serving
-// no screen for a job the record says runs is helper_silent, its relay not yet
-// heard.
+// frame and no word of the page. A holder that does not answer within the
+// fleet's read budget, a busy one or one of another build included, is
+// owner_silent, naming its node; one holding the seat and serving no screen
+// for a job the record says runs is helper_silent, its relay not yet heard.
 //
 // A node's reads of one launch share one ask, and what it heard for
 // [readReuse], or until a gesture there changes its control ([Reader.Forget]).

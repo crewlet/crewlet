@@ -136,16 +136,16 @@ func (w runBrowserWaits) Wait(ctx context.Context, turn *turnctx.Turn, launch st
 
 // armBrowserScreens builds this node's reader of its seats' browsers' state,
 // its followers of the browsers its people watch and its asker of their
-// hand-backs, whichever node holds the seat, and makes the node the answerer
-// of the browsers of the seats it holds, as the incarnation their leases name:
-// their watches and reads and, where its store offers the control class, who
-// controls them and a person's hand-back. Armed with the node's other
-// answerers, after the boot's registrations and before its host claims a
-// seat, so no seat's browser is asked about before this node answers for it.
-// With no broker it asks and answers nobody; with no coordination store it
-// reads no seat's holder, with no fleet record follows no run, with no bridge
-// holds no hub, and with no control class serves its hubs no control; each
-// hold that ends is traced in its turn (browserHolds).
+// hand-backs and input, whichever node holds the seat, and makes the node the
+// answerer of the browsers of the seats it holds, as the incarnation their
+// leases name: their watches and reads and, where its store offers the
+// control class, who controls them and a person's hand-back and input. Armed
+// with the node's other answerers, after the boot's registrations and before
+// its host claims a seat, so no seat's browser is asked about before this
+// node answers for it. With no broker it asks and answers nobody; with no
+// coordination store it reads no seat's holder, with no fleet record follows
+// no run, with no bridge holds no hub, and with no control class serves its
+// hubs no control; each hold that ends is traced in its turn (browserHolds).
 func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
@@ -194,9 +194,10 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 		return err
 	}
 	e.stopViewServe = stop
-	// ONLY A NODE FOLLOWING CONTROL ANSWERS A HAND-BACK: one that follows none
-	// serves its hubs no control, and the node serving the person, hearing no
-	// answer, ends the tenure itself.
+	// ONLY A NODE FOLLOWING CONTROL ANSWERS A HAND-BACK OR A BATCH: one that
+	// follows none serves its hubs no control, and the node serving the
+	// person, hearing no answer, ends the tenure itself, or answers the
+	// batch's outcome unknown.
 	if e.browserControls == nil {
 		return nil
 	}
@@ -213,8 +214,8 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 // stopBrowserScreens drains this node's followers, every stream ending
 // draining and each job unwatched while the holders still answer, this node's
 // own among them, then withdraws the node as the answerer of its seats'
-// browsers and of a person's hand-back of one, before the seats are released
-// and their hubs close.
+// browsers and of a person's hand-back of and input to one, before the seats
+// are released and their hubs close.
 func (e *Engine) stopBrowserScreens(ctx context.Context) {
 	if e.browserFollowers != nil {
 		e.browserFollowers.Close(context.WithoutCancel(ctx))
@@ -253,8 +254,8 @@ func (e *Engine) BrowserReader() *screen.Reader { return e.browserReader }
 func (e *Engine) BrowserFollowers() *screen.Followers { return e.browserFollowers }
 
 // BrowserInputs asks the node holding a seat to carry out a person's hand-back
-// of its browser, whichever node that is. Nil on a node with no broker or no
-// coordination store.
+// of its browser or a batch of their input to it, whichever node that is. Nil
+// on a node with no broker or no coordination store.
 func (e *Engine) BrowserInputs() *control.Inputs { return e.browserInputs }
 
 // BrowserControlClass is the coordination store's control of its seats'
