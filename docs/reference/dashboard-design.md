@@ -5346,9 +5346,13 @@ through a static `import`, derived from the modules themselves rather than from
 the order the crawl met them in, so a chunk the entry asks for lazily and a
 vendor chunk imports statically counts as the initial load it is. A failure
 lists the files largest first. The values and their reasons live beside the
-test's constants; `vite.config.ts` sets `chunkSizeWarningLimit` to the raw
-equivalent of the chunk budget (439 kB, at the most compressible ratio the build
-writes), so the bundler warns at or before the point the test fails.
+test's constants. The bundler's own chunk-size warning counts raw kB, and
+`vite.config.ts` turns it off (`chunkSizeWarningLimit`), since no raw limit
+tracks a served budget: a chunk this build writes compresses between 2.0x and
+4.0x where it is 10 KiB served or more, and as little as 1.0x where it is
+smaller, so a limit that warns before the least compressible reaches the budget
+(306 kB) would warn about Settings' chunk, 394 kB raw and 114 KiB served, on
+every build, and Vite's default, 500 kB, would still warn on raw size alone.
 
 **The design system's stylesheet is one sheet, above ours.** A uilet component
 imports its own stylesheet as a side effect of its module, which in a
