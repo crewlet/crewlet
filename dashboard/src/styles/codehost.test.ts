@@ -610,7 +610,7 @@ describe("it can tell", () => {
     const config = [
       'import { DiffFiles } from "~/routes/gitlet/commit/DiffFiles.tsx";',
       'import { ChangePeek } from "../gitlet/ChangePeek.tsx";',
-      'import { CODE_LIST_POLL_MS } from "~/routes/gitlet/ChangeList.tsx";',
+      'import { CODE_LIST_POLL_MS } from "~/routes/gitlet/listPoll.ts";',
       'import type { Revisions } from "~/routes/gitlet/repo/refs.tsx";',
     ].join("\n");
     expect(markSites("routes/settings/Config.tsx", config, "tsx")).toEqual([

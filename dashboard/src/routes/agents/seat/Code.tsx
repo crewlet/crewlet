@@ -35,7 +35,8 @@ import { QueryState } from "~/components/common.tsx";
 import { fmtCount } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
-import { ChangeList, CODE_LIST_POLL_MS, ReviewList } from "~/routes/gitlet/ChangeList.tsx";
+import { ChangeList, ReviewList } from "~/routes/gitlet/ChangeList.tsx";
+import { CODE_LIST_POLL_MS } from "~/routes/gitlet/listPoll.ts";
 import { changesHref } from "~/routes/gitlet/paths.ts";
 import { ACTIVITY_DAYS } from "./Overview.tsx";
 

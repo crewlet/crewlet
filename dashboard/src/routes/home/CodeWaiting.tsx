@@ -50,7 +50,7 @@ import { useCodeQuery } from "~/lib/useCodeQuery.ts";
 import { useServicesAsk } from "~/lib/services.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import type { CodeChangeSummary } from "~/protocol/index.ts";
-import { CODE_LIST_POLL_MS } from "~/routes/gitlet/ChangeList.tsx";
+import { CODE_LIST_POLL_MS } from "~/routes/gitlet/listPoll.ts";
 import { ChangeRows } from "~/routes/gitlet/ChangeRow.tsx";
 import { changeObject, changesHref } from "~/routes/gitlet/paths.ts";
 import {

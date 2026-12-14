@@ -41,16 +41,8 @@ import type {
   CodeReviewsAnswer,
 } from "~/protocol/index.ts";
 import { ChangeRows, type ChangeFact } from "./ChangeRow.tsx";
+import { CODE_LIST_POLL_MS } from "./listPoll.ts";
 import { changesHref } from "./paths.ts";
-
-/**
- * How often a listing's first page is read again while it is open and
- * nothing past it is loaded: a MINUTE, the cadence every reader of the code
- * log keeps (Gitlet › Changes, Repositories, Pushes). The code log has no push
- * to the dashboard, so another seat's review reaches the screen by this read
- * or not at all.
- */
-export const CODE_LIST_POLL_MS = 60_000;
 
 const changesOf = (a: CodeChangesAnswer) => a.changes ?? [];
 const changeIdOf = (c: CodeChangeSummary) => c.id;
