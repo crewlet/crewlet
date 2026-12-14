@@ -60,8 +60,11 @@ func (wholeFile) Join(entries []Entry) string {
 func (wholeFile) Refers(string, Entry) (string, bool) { return "", false }
 
 // BuiltinFormats is every format this build keeps a seat's harness files in,
-// by name.
-func BuiltinFormats() Formats { return Formats{WholeFile.Name(): WholeFile} }
+// by name: the whole file, and each runner's own (internal/sandbox/executor's
+// memory table names which file of which runner is in which).
+func BuiltinFormats() Formats {
+	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex}
+}
 
 // MergedEntry is one entry of a merged file: its key, and whether the turn
 // wrote it (added it, or changed it from what it and the kept copy held).
