@@ -1,0 +1,4 @@
+# claude-code 2.1.330, -p --permission-mode bypassPermissions
+offered: Agent Bash Edit ListAgents Read ReportFindings ScheduleWakeup Skill ToolSearch Workflow DeferredToolPlaceholder Write
+# ToolSearch "select:TodoWrite,EnterPlanMode,ExitPlanMode,TaskCreate" returned TaskCreate alone.
+# TaskCreate wrote tasks/<session>/1.json (task-1.json here) beside tasks/<session>/.lock; no plans/ file.

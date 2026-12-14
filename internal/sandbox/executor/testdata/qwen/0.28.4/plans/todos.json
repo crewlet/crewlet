@@ -1,0 +1,16 @@
+{
+  "planId": "03f3278b-886f-4498-a772-25090d5288d9",
+  "todos": [
+    {
+      "id": "1",
+      "content": "PLANTED-TODO-ONE",
+      "status": "in_progress"
+    },
+    {
+      "id": "2",
+      "content": "PLANTED-TODO-TWO",
+      "status": "pending"
+    }
+  ],
+  "sessionId": "d4b65184-b5a4-4b9a-a4e8-8b102964022c"
+}

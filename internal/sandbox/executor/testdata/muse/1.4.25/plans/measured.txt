@@ -1,0 +1,5 @@
+# muse-code 1.4.25: tools offered in the muse namespace; then a resume from what musePack carries (session.jsonl alone)
+offered: workflow read_file search write_file edit_file read_memory add_memory edit_memory work_stop work_list web_fetch web_search bash bash_input monitor cron_create cron_delete cron_list get_goal create_goal update_goal report_progress subagent_spawn subagent_status subagent_send_message subagent_wait subagent_read_result subagent_cancel read_skill work_status snooze_reminder write_todos
+warning: resume reset goal:463780aa-f1fc-4ac4-9833-77fc80942c0d (goal_forfeited_store_absent): recorded Goal goal-01a2741e-0c15-7cb2-91f6-0ae85937d91b (revision goal-01a2741e-0c15-7cb2-91f6-0ae85937d91b) was forfeited: the session goal store is absent; goal control stays enabled and a new Goal can be created
+{"type": "function_call_output", "call_id": "call_82af77c6020a", "output": "{\"goal\":null}"}
+"event":{"items":[{"status":"in_progress","text":"PLANTED-TODO-ONE"},{"status":"pending","text":"PLANTED-TODO-TWO"}],"kind":"todo_snapshot_updated"

@@ -99,6 +99,11 @@ type ArchiveTrim struct {
 	// one its pack kept beside it (internal/sandbox/executor's trimwhole.go):
 	// the pack's word, or the take's own bound.
 	Whole WholeOutcome
+	// Shed is the plan files the pack left out of the archive, largest first,
+	// to keep it within the bound once its record was cut
+	// (internal/sandbox/executor's planShed), as its box named them; nil where
+	// none were. A whole archive read in its place sheds none.
+	Shed *executorkeep.ShedPlans
 }
 
 // WholeOutcome is what came of the whole archive a pack that trimmed at the
@@ -505,6 +510,13 @@ type SessionTake struct {
 	// ([TakenSession.Plain]): asked only where every node applying the
 	// executor log reads a capture stating it ([SessionPolicy.PlainRead]).
 	CountPlain bool
+
+	// ShedRead says the take names the plan files its pack shed to fit the
+	// bound ([ArchiveTrim.Shed]): asked only where every node applying the
+	// executor log reads a capture naming them ([SessionPolicy.ShedRead]).
+	// Where not, the archive is kept naming none, and the take's node logs
+	// them.
+	ShedRead bool
 
 	// KeepPaceMiB is the store's pace units (objstore.PaceFor) the take's keep
 	// uploads its objects in, its budget's ([takeBound]): a take keeping its

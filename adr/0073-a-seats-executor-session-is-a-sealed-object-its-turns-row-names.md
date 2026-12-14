@@ -7168,3 +7168,54 @@ keep inline what its box counted; the cut is Claude Code's alone
   (sizes only), 99.1 % hold text within 6.8 MiB, 96.8 % of those past 1 MiB,
   70.0 % of those past 4 MiB; none held a payload of 1 MiB, so the payload
   half is the tests'.
+
+## Amendment: a session's plans and task lists travel with it
+
+A harness's plan and task list are part of the session a continued turn
+takes up. Each runner declares where it keeps them, measured at the release
+it drives, in one table (`sessionPlans` in `internal/sandbox/executor`): as
+files beside its record, which its pack carries as members and its session
+gate restores; inside the record the pack already carries; or nowhere a pack
+can take. A test holds every registered runner to a row and a committed
+fixture of what was measured, so a runner added or moved to another release
+is measured before it ships.
+
+**Packed whole, shed before refused, read bounded.** A plan file is packed
+as the plain file or directory its session names, never a link, under the
+session's bound (`SessionMaxBytes`): no display limit cuts a list. A pack
+past the bound cuts its record's lines first. One still past it sheds plan
+files, largest first, until it fits, keeping the record and every other
+member, and names each file it shed with its size beside the archive, or
+counts one whose name no word holds safely (a byte outside
+`A-Za-z0-9._/-`, a newline among them, or past 192 bytes); the
+capture keeps them (`Capture.ShedPlans`, record version 18, the
+`shed_plans` column), and Sessions, `read_session` and the dashboard say
+them. A plan is worth less than its conversation: one runaway plan write
+would otherwise make the whole session `too_large`. Only a pack still past
+the bound with every plan file shed is refused whole, as `too_large`. The
+capture names a shed only once every node applying the executor log reads
+version 18 (`SessionPolicy.ShedRead`, from `statelog.Readers`): an older
+applier would retain the capture, and the seat's continuation with it, so
+until then a shed pack is kept all the same as a version 17 capture naming
+no shed, and the node that took it logs the files
+(`executor_session_plans_shed`, `recorded=false`): no version 17 field says
+a shed honestly. Refusing it would lose a session main keeps, over plans
+main never carried. The paths are the harness's, which its model may have named: a shed
+path is somebody's name (`untrusted:"name"`), its note fenced, and the box's
+word on it is held to the pack's shape and the archive's size, never
+trusted past them. A read of a session's plans is held to a transcript
+page's size (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
+transcript's).
+
+**Disjoint from the seat's files.** No plan path lies in or around a run's
+settings, a hook, a login or Claude Code's memory: those are the seat's, and
+an archive restored in another box would carry them across.
+
+**Qwen Code's archive is format 2**: format 1's chat file and `todos/<id>.json`
+beside it. A box of this build refuses format 1, which no tag has shipped.
+
+- **Measured:** each runner at its pin under a stand-in model that planted a
+  list and a goal and asked for them after a carry
+  (`testdata/<runner>/<release>/plans`). Codex's and Muse Code's goals live
+  in a SQLite file no pack carries, and a resume elsewhere answered no goal;
+  Copilot's todos are rows of the `session.db` its pack leaves out.

@@ -1,0 +1,5 @@
+# qwen-code 0.28.4 over ACP
+offered: edit glob grep_search notebook_edit read_file run_shell_command skill tool_call tool_search write_file
+# with settings {"tools":{"todoWrite":{"enabled":true}}}:
+offered: edit glob grep_search notebook_edit read_file run_shell_command skill todo_write tool_call tool_search write_file
+# todo_write wrote ~/.qwen/todos/<session>.json (todos.json here).

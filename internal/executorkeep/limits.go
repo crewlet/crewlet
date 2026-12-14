@@ -127,6 +127,17 @@ const (
 	MediaMaxCount = 32
 )
 
+// SessionPlansMaxBytes bounds the plan and task text one read of a
+// session's plans hands out: what the API node reads, through
+// executorread, of the archive the executor log names, as it reads the
+// transcript (internal/api/queries' executor_session), so it is the
+// transcript's page bound (sandbox/executor's TranscriptMaxBytes, which a
+// test holds it to). The pack carries them whole within [SessionMaxBytes],
+// shedding the largest first only past it ([ShedPlans]);
+// a seat's read of plans pages or cuts to ToolAnswerBytes (64 KiB), as
+// builtin sessions.go does.
+const SessionPlansMaxBytes = 1 << 20
+
 // KeptSealedMaxBytes is the most a capture's objects hold together, and so
 // the most any one of its media objects holds: [SessionKeptMaxBytes] sealed,
 // and the header and last chunk's tag each of [MediaMaxCount] more objects

@@ -723,6 +723,11 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	capture.ArchiveBytes, capture.MediaCount = executorkeep.ArchiveMaxBytes, executorkeep.MediaMaxCount
 	capture.PlainBytes = executorkeep.SessionPlainMaxBytes
+	capture.ShedPlans = &executorkeep.ShedPlans{More: math.MaxInt64, MoreBytes: math.MaxInt64}
+	for i := range executorkeep.ShedPlansMaxNamed {
+		capture.ShedPlans.Files = append(capture.ShedPlans.Files, executorkeep.ShedPlan{
+			Path: fmt.Sprintf("%0*d", executorkeep.ShedPathMaxBytes, i), Bytes: math.MaxInt64})
+	}
 	if err := capture.Bounded(); err != nil {
 		t.Fatalf("the worst capture is past what the row carries: %v", err)
 	}

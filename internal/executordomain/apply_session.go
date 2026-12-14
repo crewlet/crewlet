@@ -203,9 +203,9 @@ const (
 		INSERT INTO executor_sessions (
 			agent_handle, turn_id, conversation_key, work_key, harness, harness_version,
 			entry, session_id, object, object_hash, object_size, content_key, archive_format,
-			launch_seq, capture_seq, home, workspace, context_tokens, interrupted, trimmed,
+			launch_seq, capture_seq, home, workspace, context_tokens, interrupted, trimmed, shed_plans,
 			archive_bytes, plain_bytes, captured_at, read_through, absorbs, last_at, first_seq, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, turn_id) DO NOTHING`
 
 	// updateCaptureStatement is a later capture of a live turn, or its first
@@ -216,7 +216,7 @@ const (
 		UPDATE executor_sessions INDEXED BY ` + sessionKey + ` SET work_key = ?, harness = ?, harness_version = ?,
 			entry = ?, session_id = ?, object = ?, object_hash = ?, object_size = ?,
 			content_key = ?, archive_format = ?, launch_seq = ?, capture_seq = ?,
-			home = ?, workspace = ?, context_tokens = ?, interrupted = ?, trimmed = ?, archive_bytes = ?,
+			home = ?, workspace = ?, context_tokens = ?, interrupted = ?, trimmed = ?, shed_plans = ?, archive_bytes = ?,
 			plain_bytes = ?, captured_at = ?, read_through = ?, absorbs = ?, last_at = ?, version = ?
 		WHERE agent_handle = ? AND turn_id = ? AND end_seq IS NULL AND version < ?`
 
@@ -742,6 +742,23 @@ func archiveSized(media int, archiveBytes int64) bool {
 	return archiveBytes >= 0 && archiveBytes <= executorkeep.ArchiveMaxBytes && (archiveBytes > 0) == (media > 0)
 }
 
+// shedWellFormed reports whether a capture's shed plan files are what a pack
+// names ([executorkeep.ShedPlans.Within]), or none.
+func shedWellFormed(shed *executorkeep.ShedPlans) bool { return shed == nil || shed.Within() }
+
+// shedColumn is the shed_plans column's value of shed: its JSON, "" for none.
+// A well-formed shed always marshals ([shedWellFormed] is checked first).
+func shedColumn(shed *executorkeep.ShedPlans) string {
+	if shed == nil {
+		return ""
+	}
+	b, err := json.Marshal(shed)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // plainSized reports whether a capture states its plaintext as a take does
 // ([Capture.PlainBytes]): 0 to [executorkeep.SessionPlainMaxBytes].
 func plainSized(plain int64) bool { return plain >= 0 && plain <= executorkeep.SessionPlainMaxBytes }
@@ -980,7 +997,7 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 	absorbs, wellFormed := absorbsOf(p.Absorbs, p.Turn, p.ReadThrough)
 	if !present(p.Handle) || !present(p.Turn) || p.ObjectSize <= 0 || p.SeatBudget <= 0 ||
 		p.ContextTokens < 0 || !plainSized(p.PlainBytes) || !nameable(p.Object, p.ObjectHash) || !wellFormed ||
-		!mediaWellFormed(p) {
+		!mediaWellFormed(p) || !shedWellFormed(p.ShedPlans) {
 		return 0, nil
 	}
 	// THE SEAT'S REMOVAL FIRST: a capture decided before a removal it did
@@ -1044,14 +1061,15 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 		res, err = tx.ExecContext(ctx, updateCaptureStatement,
 			work, p.Harness, p.HarnessVersion, p.Entry, p.SessionID, p.Object, p.ObjectHash, p.ObjectSize,
 			p.ContentKey, p.ArchiveFormat, p.LaunchSeq, p.CaptureSeq, p.Home, p.Workspace,
-			p.ContextTokens, flag(p.Interrupted), flag(p.Trimmed), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough,
-			absorbed, c.at(), c.packed, p.Handle, p.Turn, c.packed)
+			p.ContextTokens, flag(p.Interrupted), flag(p.Trimmed), shedColumn(p.ShedPlans), p.ArchiveBytes,
+			p.PlainBytes, c.at(), readThrough, absorbed, c.at(), c.packed, p.Handle, p.Turn, c.packed)
 	} else {
 		res, err = tx.ExecContext(ctx, insertCaptureStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, p.Harness, p.HarnessVersion, p.Entry,
 			p.SessionID, p.Object, p.ObjectHash, p.ObjectSize, p.ContentKey, p.ArchiveFormat,
 			p.LaunchSeq, p.CaptureSeq, p.Home, p.Workspace, p.ContextTokens, flag(p.Interrupted),
-			flag(p.Trimmed), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough, absorbed, c.at(), c.packed, c.packed)
+			flag(p.Trimmed), shedColumn(p.ShedPlans), p.ArchiveBytes, p.PlainBytes, c.at(), readThrough, absorbed,
+			c.at(), c.packed, c.packed)
 	}
 	if err != nil {
 		return written, fmt.Errorf("executordomain: record %s's capture of turn %s at %s: %w",

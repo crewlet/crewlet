@@ -7803,6 +7803,11 @@ page handed out. Also served as the `executor_sessions` query.
   compaction was trimmed to keep it within the bound a kept session is held to:
   its transcript begins there." Absent on any other row, and on one whose
   session is no longer kept.
+- **`shed_note`** is the engine's own sentence, the one a seat's own
+  `list_sessions` and `read_session` carry, naming the plan files the pack of a
+  row's session [shed past the bound](../concepts/code-sandbox.md#a-sessions-plans-and-task-lists),
+  largest first, each with its size, eight at most and a count of the rest.
+  Absent on any other row, and on one whose session is no longer kept.
 - **`base_turn`** is the ended turn whose session this turn's first launch was
   handed to continue: its conversation's head as the dispatch read it (of the
   conversation's ended turns whose rows still name a session, the one that read

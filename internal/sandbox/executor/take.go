@@ -205,6 +205,15 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// bound, the whole archive the pack kept beside it is read in its place
 	// ([Runner.wholeRead]).
 	archive.Trim = r.trimOf(ctx, box, archive)
+	// AND THE PLAN FILES IT SHED to fit (planshed.go), which a whole archive
+	// read in its place holds and so sheds none. The capture names them only
+	// once every node applying the log reads it; until then it is kept naming
+	// none, as record version 17, and this node's log alone says them.
+	shed := r.shedOf(ctx, box, archive)
+	logShed(ctx, r.harness.Name(), archive, shed, take.ShedRead)
+	if take.ShedRead {
+		archive.Trim.Shed = shed
+	}
 	// AND THE TRIMMED ONE, which a scrub that finds the whole one's text past
 	// the bound may fall back to (carryfallback.go).
 	var cut *sandbox.SessionArchive
