@@ -89,8 +89,8 @@ const (
 // agyLimitWords are the words of a spent daily quota in a failed `result`: the
 // API's QuotaFailure, whose quota ids name the day ("…PerDay…"), failed at
 // once with exit 3 (measured on 1.5.30). A per-minute 429 is retried and,
-// still refused after eight attempts, fails "Error 429 … Details: []": a
-// passing limit, which sits nothing out.
+// still refused after nine requests over some 140 s, fails "Error 429 …
+// Details: []" with exit 3 too: a passing limit, which sits nothing out.
 var agyLimitWords = []string{"QuotaFailure", "PerDay"}
 
 // agyEvents decodes an Antigravity CLI run's stream ([Decoder]): its answer,

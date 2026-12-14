@@ -313,8 +313,8 @@ var agyRouting = slices.Concat(routes(roleEndpoint, "GOOGLE_GEMINI_BASE_URL", "G
 func (AntigravityCLI) routing() []routeVar { return agyRouting }
 
 // agyLimitExit is the status 1.5.30 exits with where its API refused the run's
-// request outright, a spent daily quota among them; a per-minute limit it
-// retried in vain exits 0 (measured).
+// request: a spent daily quota at once, a per-minute limit after its own
+// retries (both measured), told apart by the result's words ([agyLimitWords]).
 const agyLimitExit = 3
 
 // limitExit reports whether a run that exited with code ended on its API's

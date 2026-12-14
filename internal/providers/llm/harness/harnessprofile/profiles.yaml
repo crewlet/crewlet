@@ -4930,10 +4930,10 @@ antigravity-cli:
   event_type_path: ["event"]
   text_events: ["result"]
   text_paths: [["result", "response"]]
-  # A per-minute 429 agy gave up on ends its result ERROR and exits 0
-  # (measured), so the run is failed by the result's status; and a refused
-  # builtin's step that ran to DONE, where the hook's refusal ends it ERROR
-  # (measured), fails it too.
+  # A result ERROR fails the run whatever agy exits: a turn its own
+  # --print-timeout ended exits 0 (measured), so the result judges; and a
+  # refused builtin's step that ran to DONE, where the hook's refusal ends it
+  # ERROR (measured), fails it too.
   error_match:
     - match: [{path: ["result", "status"], equals: "ERROR"}]
     - match:

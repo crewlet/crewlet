@@ -174,19 +174,22 @@ func TestAnAntigravityCallThroughItsOwnRouteIsTheHosts(t *testing.T) {
 // A SPENT DAILY QUOTA SITS THE ENTRY OUT; A PER-MINUTE LIMIT DOES NOT. agy
 // ends a run whose project spent its day at once, exit 3, its QuotaFailure
 // naming a quota id per day; a per-minute 429 it retries itself, and one
-// still refused after eight attempts fails the run alone (both measured on
-// 1.5.30).
+// still refused after nine requests fails the run alone, exit 3 as well, or
+// exit 0 where an operator's --print-timeout ended the retries (all measured
+// on 1.5.30).
 //
 // Mutation: drop the profile's limit marker, or widen it to RESOURCE_EXHAUSTED,
-// and one of the two is read the other's way; drop its error_match, and the
-// per-minute run, exit 0, is an empty answer.
+// and one of the two is read the other's way; drop its result error_match, and
+// the run its timeout ended, exit 0, is an empty answer.
 func TestAnAntigravityDailyQuotaSitsTheEntryOut(t *testing.T) {
 	t.Parallel()
 	const daily = "agent executor error: generating and executing: Error 429, Message: Quota exceeded for quota " +
 		"metric 'Generate Content API requests per day', Status: RESOURCE_EXHAUSTED, Details: [map[@type:" +
 		"type.googleapis.com/google.rpc.QuotaFailure violations:[map[quotaId:GenerateRequestsPerDayPerProjectPerModel" +
 		"-FreeTier]]]]"
-	const perMinute = "API error (attempt 8): Error 429, Message: Resource has been exhausted (e.g. check quota)., " +
+	const perMinute = "agent executor error: generating and executing: Error 429, Message: Resource has been " +
+		"exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: []"
+	const timedOut = "API error (attempt 8): Error 429, Message: Resource has been exhausted (e.g. check quota)., " +
 		"Status: RESOURCE_EXHAUSTED, Details: []"
 	for _, tc := range []struct {
 		name, said string
@@ -194,7 +197,8 @@ func TestAnAntigravityDailyQuotaSitsTheEntryOut(t *testing.T) {
 		sitsOut    bool
 	}{
 		{"daily", daily, 3, true},
-		{"per-minute", perMinute, 0, false},
+		{"per-minute", perMinute, 3, false},
+		{"per-minute past a print timeout", timedOut, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -52,7 +52,7 @@ func TestAnAntigravityStreamCollectsAsItEnded(t *testing.T) {
 		{fixture: "capped.stream.jsonl", capped: true, turns: 2, in: 2000, cached: 400,
 			err: "turn cap"},
 		{fixture: "quota.stream.jsonl", err: "Quota exceeded", limit: "RESOURCE_EXHAUSTED"},
-		// A per-minute limit agy retried eight times fails the run alone.
+		// A per-minute limit agy retried in vain fails the run alone.
 		{fixture: "perminute.stream.jsonl", err: "Error 429"},
 		{fixture: "badkey.stream.jsonl", err: "API key not valid"},
 	} {
