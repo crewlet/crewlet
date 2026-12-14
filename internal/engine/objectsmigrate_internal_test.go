@@ -290,6 +290,45 @@ func TestAMigrationIsRefusedWhereTheNodeCouldNotKeepItsFloorsOnTheTarget(t *test
 	}
 }
 
+// A MIGRATION IS JUDGED ON THE PASS AND THE MOVED NODE TOGETHER, each term at
+// the larger of the two: both stores' buffers, which the pass holds at once,
+// and a seal and its restores where either store is a bucket, which a seats
+// node keeps on the bucket before the move or after it. So a node the check
+// passes is never refused as it restarts on the target, after the final pass
+// has sealed the old store; whatever the figures, not because one store's
+// buffers happen to outweigh a seal.
+//
+// Mutations, each red: leave the moved node's seal and restores out (nats to
+// the bucket); leave the source's buffers or the target's out.
+func TestAMigrationIsJudgedOnThePassAndTheMovedNodeTogether(t *testing.T) {
+	t.Parallel()
+	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
+	var bucket config.StoreObjects
+	bucket.Backend = config.ObjectBackendS3
+	bucket.S3 = config.ObjectsS3{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+		AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}
+	onBucket := func(o config.StoreObjects) bool { return o.BackendOrDefault() == config.ObjectBackendS3 }
+	for _, c := range []struct{ from, to config.StoreObjects }{
+		{nats, bucket}, {bucket, nats}, {bucket, bucket}, {nats, nats},
+	} {
+		e := &Engine{}
+		sizedOn(t, e, []string{"data", "seats"}, c.from, 0)
+		judged := e.migrationBudget(c.to)
+		want := e.budgetNode(e.boot).Work
+		want.ObjectBuffers = objectBuffers(c.from) + objectBuffers(c.to)
+		want.Archives = onBucket(c.from) || onBucket(c.to)
+		if judged.Work != want {
+			t.Errorf("from %s to %s the pass is judged on %+v, want %+v: both stores' buffers, and a seal "+
+				"and its restores where either is a bucket", c.from.Identity(), c.to.Identity(), judged.Work, want)
+		}
+		moved := targetAlone(t, e, c.to)
+		if at := nodeFloor(t, judged); at < moved {
+			t.Errorf("from %s to %s the pass's floors, %d bytes, are short of the moved node's, %d",
+				c.from.Identity(), c.to.Identity(), at, moved)
+		}
+	}
+}
+
 // A GITLET NODE IS JUDGED ON THE LANES IT WOULD SIZE THROUGH THE PASS: at the
 // least memory it keeps its floors on copying to nats, copying to the bucket,
 // whose buffers are larger, is refused naming its background work's floor,

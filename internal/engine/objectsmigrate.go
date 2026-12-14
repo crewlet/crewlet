@@ -209,14 +209,21 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 	return nil
 }
 
-// migrationBudget is this node's work while a pass copies its files to
-// objects: its own, its store's buffers included ([Engine.budgetNode]), and
-// the target's buffers beside them ([objectBuffers]), since the pass reads
-// through the one and writes through the other while the node runs. Once
-// moved the node restarts holding the target's alone, which this covers.
+// migrationBudget is this node's work through a pass to objects and once it
+// restarts on them, each term at the larger of the two: its own
+// ([Engine.budgetNode]) with the target's buffers beside its store's
+// ([objectBuffers]), since the pass reads through the one and writes through
+// the other, and a seal and its restores where either store is a bucket
+// ([executor.NodeWork.Archives]), since a node running seats seals there.
+// Neither the pass nor the moved node holds a term this leaves out, whatever
+// the figures: a check passed here is never refused at the restart, after
+// the final pass has sealed the old store.
 func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
 	budget := e.budgetNode(e.boot)
+	moved := *e.boot
+	moved.Store.Objects = objects
 	budget.Work.ObjectBuffers += objectBuffers(objects)
+	budget.Work.Archives = budget.Work.Archives || gitWork(e.profile, &moved).Archives
 	return budget
 }
 
