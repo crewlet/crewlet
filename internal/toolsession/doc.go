@@ -64,7 +64,8 @@
 // decides a call: a model reads nothing it could not call. The schema files the
 // harness writes itself are never read on the engine host.
 //
-// The read is a second surface of the `crewlet` server, answered here and never
+// The template is on every session's server, so every harness sees it. The
+// read is a second surface of the `crewlet` server, answered here and never
 // handed to the dispatcher: it is not a call (ADR-0049), since it hands over
 // nothing the listing has not already offered, so no gate decides it and no
 // spend or record follows it. Every other read of a resource, of any scheme or
