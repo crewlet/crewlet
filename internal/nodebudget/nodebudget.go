@@ -100,6 +100,30 @@
 // (internal/gitlet/cache's KeptPastLanes), elastic shares that give way by
 // themselves, never from a transfer or the floor.
 //
+// # The sealed boxes
+//
+// A node hosting boxes whose company's objects are in a bucket seals its
+// evicted kept boxes to move and restores the sealed ones its launches find
+// (internal/sandbox's boxrestore.go; executor.NodeWork.Archives). Both stream
+// through the engine's heap, so they are terms of the runtime's line, each at
+// the live bytes its test measured (internal/sandbox/executor's pools.go):
+//
+//	term                            at once                     measured by
+//	a seal: SealHeldBytes, its      SealsAtOnce, one, held by   TestASealHoldsAtMostItsFigure
+//	  upload's parts at full width  a semaphore
+//	  and its codec
+//	a restore: RestoreHeldBytes,    Restores: one in the        TestARestoreHoldsAtMostItsFigure
+//	  its read's parts at full      floors, more of what is
+//	  width and its codec           past them, up to
+//	                                RestoresAtMost
+//
+// The seal and the first restore are a floor beside the readings' ([Node.Of]),
+// so the least a node boots at rises by [ArchivesFloorLine]; the restores
+// past the first are concurrency, taking their turn of what is past the
+// floors with the readings and the sets ([keptOrder]), held to
+// [Node.RestoresAtMost], and the node restores no more at once than its lines
+// count (internal/sandbox's CoordinatorOptions.Restores).
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -163,6 +187,13 @@ type Lines struct {
 	// bounded it: "turns", "cores" or "memory".
 	LiveAdvances   int
 	LiveAdvancesBy string
+	// Restores is how many sealed boxes the node restores at once, each a
+	// restore [Lines.Runtime] counts: one in its floors, at most
+	// [Node.RestoresAtMost], the rest what the memory past the floors backs;
+	// zero on a node sealing none (executor.NodeWork.Archives). RestoresBy is
+	// what bounded it: "turns", "cores" or "memory".
+	Restores   int
+	RestoresBy string
 	// PastFloors is what the memory left past the floors, which the readings
 	// and the sets past them took from ([Node.WithSets]).
 	PastFloors int64
@@ -172,7 +203,19 @@ type Lines struct {
 // these lines are of, beside the readings past the floor it keeps: zero where
 // they are backed.
 func (l Lines) MoreForLiveAdvances(n int) int64 {
-	return max(0, int64(n-1)*liveAdvanceLine()+int64(max(0, l.Readings-1))*readingStep()-l.PastFloors)
+	return max(0, int64(n-1)*liveAdvanceLine()+int64(max(0, l.Readings-1))*readingStep()+
+		int64(max(0, l.Restores-1))*restoreLine()-l.PastFloors)
+}
+
+// restoreLine is the most one more restore at once adds to the runtime's line,
+// rounded up as [liveAdvanceLine] is.
+func restoreLine() int64 { return (executor.RestorePoolBytes()*10 + 8) / 9 }
+
+// ArchivesFloorLine is what the floors of a node that seals its boxes add to
+// the runtime's line: one seal and one restore over nine tenths, the term at
+// the smallest node it admits.
+func ArchivesFloorLine() int64 {
+	return (executor.SealPoolBytes() + executor.RestorePoolBytes()) * 10 / 9
 }
 
 // liveAdvanceLine is the most one more set adds to the runtime's line: its
@@ -214,6 +257,12 @@ type Node struct {
 	// memory backs. Work.LiveAdvances is not read: Of and WithSets set it.
 	LiveAdvancesAtMost   int
 	LiveAdvancesAtMostBy string
+	// RestoresAtMost is the most sealed boxes it may restore at once where it
+	// seals them, and RestoresAtMostBy what bounds it
+	// (internal/sandbox's RestoresAtMost); [Node.WithSets] keeps as many as
+	// its memory backs. Work.Restores is not read: Of and WithSets set it.
+	RestoresAtMost   int
+	RestoresAtMostBy string
 }
 
 // BoxFloor is the least n keeps for its boxes' harness runs, and the harness
@@ -268,10 +317,10 @@ func (n Node) boxes(memory, engine int64, readSlots int) int64 {
 func (n Node) Of(memory int64, readSlots int) Lines {
 	if !n.Work.Boxes {
 		n.Work.ReadingBudget = 0
-		return n.at(memory, readSlots, 0)
+		return n.at(memory, readSlots, 0, 0)
 	}
 	n.Work.ReadingBudget = executor.ReadingsFloorBytes()
-	l := n.at(memory, readSlots, 1)
+	l := n.at(memory, readSlots, 1, 1)
 	l.Readings = 1
 	return l
 }
@@ -289,20 +338,27 @@ func (n Node) WithSets(memory int64, readSlots int, lanes int64) Lines {
 	past := n.pastFloors(memory, readSlots, lanes, l)
 	// WHAT IS PAST THE FLOORS IS SPENT HERE, and only here, in pastOrder's
 	// turns. Whatever else grows into it takes its turn in this one place.
-	readings, sets, by := n.spend(past, l.Boxes, keptOrder)
-	n.Work.ReadingBudget = executor.ReadingsFloorBytes() + int64(readings)*executor.ReadingTypicalBytes
-	l = n.at(memory, readSlots, 1+sets)
-	l.Readings, l.ReadingsBy = 1+readings, by
+	took := n.spend(past, l.Boxes, keptOrder)
+	n.Work.ReadingBudget = executor.ReadingsFloorBytes() + int64(took.readings)*executor.ReadingTypicalBytes
+	l = n.at(memory, readSlots, 1+took.sets, 1+took.restores)
+	l.Readings, l.ReadingsBy = 1+took.readings, took.by
 	l.PastFloors, l.LiveAdvancesBy = past, n.LiveAdvancesAtMostBy
 	if l.LiveAdvances < max(1, n.LiveAdvancesAtMost) {
 		l.LiveAdvancesBy = "memory"
 	}
+	if l.Restores > 0 {
+		l.RestoresBy = n.RestoresAtMostBy
+		if l.Restores < max(1, n.RestoresAtMost) {
+			l.RestoresBy = "memory"
+		}
+	}
 	return l
 }
 
-// pastOrder is the turns the readings past the floor and the sets of stage
-// buffers past the first take of what is past the floors, each held to its
-// own count: all of one, then the other; or one of each in turn.
+// pastOrder is the turns the readings past the floor, the sets of stage
+// buffers past the first and the restores past the first take of what is
+// past the floors, each held to its own count: all of the readings, or all of
+// the sets, first and the others after; or one of each in turn.
 type pastOrder int
 
 const (
@@ -314,14 +370,25 @@ const (
 // keptOrder is the order [Node.WithSets] keeps.
 const keptOrder = alternating
 
-// spend is how many readings past the floor and sets past the first past
-// bytes back in order, and what bounded the readings, on a node whose box
+// pastTaken is what [Node.spend] took past the floors: readings past the
+// floor and what bounded them, sets past the first, restores past the first.
+type pastTaken struct {
+	readings, sets, restores int
+	by                       string
+}
+
+// spend is what past bytes back in order past the floors, on a node whose box
 // line at its floors is boxes ([Node.readsMore]).
-func (n Node) spend(past, boxes int64, order pastOrder) (readings, sets int, by string) {
-	reading, set := readingStep(), liveAdvanceLine()
+func (n Node) spend(past, boxes int64, order pastOrder) pastTaken {
+	reading, set, restore := readingStep(), liveAdvanceLine(), restoreLine()
 	most := max(1, n.LiveAdvancesAtMost) - 1
+	mostRestores := 0
+	if n.Work.Archives {
+		mostRestores = max(1, n.RestoresAtMost) - 1
+	}
 	var spent int64
-	by = "memory"
+	var readings, sets, restores int
+	by := "memory"
 	takeReading := func() bool {
 		if spent+reading > past {
 			return false
@@ -342,23 +409,35 @@ func (n Node) spend(past, boxes int64, order pastOrder) (readings, sets int, by 
 		sets++
 		return true
 	}
+	takeRestore := func() bool {
+		if restores >= mostRestores || spent+restore > past {
+			return false
+		}
+		spent += restore
+		restores++
+		return true
+	}
 	switch order {
 	case readingsFirst:
 		for takeReading() {
 		}
 		for takeSet() {
 		}
+		for takeRestore() {
+		}
 	case setsFirst:
 		for takeSet() {
 		}
 		for takeReading() {
 		}
+		for takeRestore() {
+		}
 	default:
-		for r, s := true, true; r || s; {
-			r, s = r && takeReading(), s && takeSet()
+		for r, s, a := true, true, true; r || s || a; {
+			r, s, a = r && takeReading(), s && takeSet(), a && takeRestore()
 		}
 	}
-	return readings, sets, by
+	return pastTaken{readings: readings, sets: sets, restores: restores, by: by}
 }
 
 // readsMore is "" where a node keeping readings typical readings past the
@@ -424,14 +503,18 @@ func (n Node) lightestBase() int64 {
 	return least
 }
 
-// at is n's lines on a node of memory bytes with readSlots read slots and
-// advances sets of stage buffers.
-func (n Node) at(memory int64, readSlots, advances int) Lines {
+// at is n's lines on a node of memory bytes with readSlots read slots,
+// advances sets of stage buffers and, where it seals its boxes, restores
+// restores at once.
+func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 	sizedBy := int64(0)
 	if n.PageCacheSized {
 		sizedBy = memory
 	}
-	n.Work.LiveAdvances = advances
+	if !n.Work.Archives {
+		restores = 0
+	}
+	n.Work.LiveAdvances, n.Work.Restores = advances, restores
 	l := Lines{
 		Runtime:       n.Work.MemoryPools(memory) * 10 / 9,
 		Answers:       AnswersLine,
@@ -439,6 +522,7 @@ func (n Node) at(memory int64, readSlots, advances int) Lines {
 		ReadLane:      int64(readSlots) * gitproc.ReadMemory,
 		ReadingBudget: n.Work.ReadingBudget,
 		LiveAdvances:  advances,
+		Restores:      restores,
 	}
 	if floor, _ := n.BoxFloor(); floor > 0 && readSlots == 0 {
 		l.Serving = cache.ServingMemoryPerCore

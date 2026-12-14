@@ -223,14 +223,14 @@ func TestNoRegistryMeansNoSkillScaffolding(t *testing.T) {
 	empty := &fakeCatalogue{}
 	for name, p := range map[string]string{
 		"executor": BuildExecutor(s, ExecutorInput{AvailableTools: []string{
-			"reflect_and_persist", "refine_skill", "query_knowledge", "refresh_memory",
+			"reflect_and_persist", "query_knowledge", "refresh_memory",
 		}}).Text,
 		"review/empty":   BuildReview(s, ReviewInput{Skills: empty}).Text,
 		"subagent/empty": worker(s, empty, nil, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			excludes(t, p, "## Tool skills",
-				"## Persisting durable facts", "## Skill refinement",
+				"## Persisting durable facts",
 				"## Mentioning teammates", "## GitHub tools")
 		})
 	}

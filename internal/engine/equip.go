@@ -37,30 +37,20 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	}
 	e.tuneBatching(c)
 	// THE COMPANY'S OWN NUMBERS, not the builtins' defaults.
-	refinement := c.Config.Learning.SkillRefinement
 	deps := builtin.Deps{
 		A2A: e.a2aFor(c),
 		// THIS NODE'S CHAIN for the chart's `${VAR}` contacts, as notification
 		// routing reads them — never the process environment, which an engine
 		// handed an environment of its own reads nowhere else.
-		Env:               e.LookupSecret,
-		Knowledge:         knowledgeSearch(e, c),
-		GrantHeld:         e.grantHeld,
-		Events:            e.telemetry(),
-		Recall:            e.prefetcher(c),
-		EpisodeLimit:      c.Config.Learning.Episodic.RetrievalLimit,
-		SkillBodyMax:      refinement.MaxBodyChars,
-		SkillVersionsKept: refinement.MaxVersionsKept,
+		Env:          e.LookupSecret,
+		Knowledge:    knowledgeSearch(e, c),
+		GrantHeld:    e.grantHeld,
+		Events:       e.telemetry(),
+		Recall:       e.prefetcher(c),
+		EpisodeLimit: c.Config.Learning.Episodic.RetrievalLimit,
+		Retention:    lifecycleOptions(c.Config.Learning.EpisodeLifecycle),
 	}
 	if db := e.backends.Store; db != nil {
-		skills := learning.NewSkills(db)
-		deps.Skills = skills
-		if refinement.Refines() {
-			// learning.skill_refinement.enabled gates BOTH the post-turn
-			// refiner and this tool: they write the same rows, so the tool
-			// alone would change skills under a knob set to false.
-			deps.Refinable = skills
-		}
 		deps.Episodes = learning.NewEpisodes(db)
 		// A WRITER, so it embeds each note as it is written — read at call
 		// time, like every other embed seam (see [Engine.embedText]).

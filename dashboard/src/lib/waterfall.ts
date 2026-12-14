@@ -35,9 +35,8 @@
  *  - each LAUNCH of the executor in its box as its own span, keyed by its
  *    `launch_id` — two launches in one turn are two spans — from its
  *    announcement to its published record, or to now while it is still out;
- *  - the REFLECTION pass after the last phase, with what each of its workers
- *    spent — one span per `auxiliary_spend` record of the `reflection` stage,
- *    from its first call to its last;
+ *  - the REFLECTION pass after the last phase, from the turn's completion to
+ *    its sentinel (it calls no model, so nothing is drawn under it);
  *  - "review pending" between an executor that finished and a reviewer that
  *    has not started, while the turn runs.
  *
@@ -63,7 +62,6 @@
 import type { BROWSER_ENSURE_VERDICTS } from "~/contract/browser.ts";
 import { readableVerdict } from "~/protocol/browserAnswer.ts";
 import type { EventRecord } from "~/protocol/index.ts";
-import { auxiliaryRecords, purposeLabel } from "./auxiliary.ts";
 import { tsKey } from "./format.ts";
 import { phaseStart, type Invocation, type PhaseRecord, type ToolCall } from "./phases.ts";
 
@@ -674,12 +672,6 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   // box is collected off it as one, and the phases are everything else.
   const runs = phases.filter((p) => p.launch);
   const own = phases.filter((p) => !p.hostPhase && !p.launch);
-  // THE REFLECTION WORKERS ARE THEIR SPEND RECORDS. No phase record ever
-  // carried a reflection worker — the `auxiliary` phase this lane was drawn
-  // from had no producer, so the lane only ever held its sentinel — and what
-  // the engine records instead is one `auxiliary_spend` per purpose and model
-  // per flush, stamped with its first call's start and its last call's end.
-  const reflection = auxiliaryRecords(events).filter((r) => r.stage === "reflection");
 
   // THE CONTEXT: every prefetch the turn ran, from its own clock.
   for (const ev of events) {
@@ -716,56 +708,24 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   }
   top.push(...runNodes(events, runs, now, parked, untimed));
 
-  // THE REFLECTION PASS, after the last phase: its workers, closed by its
-  // own sentinel where that has landed.
-  if (reflection.length || events.some((e) => e.type === "reflection_completed")) {
-    const children: Node[] = [];
-    for (const w of reflection) {
-      const began = at(w.startedAt);
-      const end = at(w.endedAt);
-      const label = purposeLabel(w.purpose);
-      const sub = `${w.model} · ${w.calls === 1 ? "1 call" : `${w.calls} calls`}`;
-      const id = `aux:${w.id}`;
-      if (began <= 0 || end <= 0) {
-        untimed.push({ id, kind: "worker", label, sub, phaseKey: "" });
-        continue;
-      }
-      children.push({
-        span: span({
-          id,
-          kind: "worker",
-          label,
-          sub,
-          start: began,
-          end: Math.max(began, end),
-          // A RECORD OF CALLS THAT HAVE RETURNED, so never open; one with a
-          // failed call is marked, the rest of its calls still counted.
-          failed: w.failedCalls > 0,
-        }),
-        children: [],
-      });
-    }
-    const closed = events.find((e) => e.type === "reflection_completed");
-    const opened = events.find((e) => e.type === "agent_turn_completed");
-    const starts = [...children.map((c) => c.span.start), at(opened?.timestamp)].filter(
-      (t) => t > 0,
-    );
-    const endsAt = [...children.map((c) => c.span.end), at(closed?.timestamp)].filter((t) => t > 0);
-    if (starts.length && endsAt.length) {
-      const start = Math.min(...starts);
-      top.push({
-        span: span({
-          id: "reflection",
-          kind: "reflection",
-          label: "Reflection",
-          sub: "after the last phase",
-          start,
-          end: Math.max(start, ...endsAt),
-          open: !closed && children.some((c) => c.span.open),
-        }),
-        children,
-      });
-    }
+  // THE REFLECTION, after the last phase: from the turn's completion to the
+  // reflection's own record that it wrote the episode. It calls no model, so
+  // it has no spend records to draw under it.
+  const closed = events.find((e) => e.type === "reflection_completed");
+  const opened = events.find((e) => e.type === "agent_turn_completed");
+  if (closed && at(opened?.timestamp) > 0 && at(closed.timestamp) > 0) {
+    const start = at(opened?.timestamp);
+    top.push({
+      span: span({
+        id: "reflection",
+        kind: "reflection",
+        label: "Reflection",
+        sub: "after the last phase",
+        start,
+        end: Math.max(start, at(closed.timestamp)),
+      }),
+      children: [],
+    });
   }
 
   // REVIEW PENDING: the executor has finished, nothing is in flight, and no

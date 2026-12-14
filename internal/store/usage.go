@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
-// What one node's seats, its schedules and the people its auxiliary model spent
+// What one node's seats, its schedules and the people its auxiliary calls spent
 // for did in one company day, read from this node's own records — the INPUT to
 // the usage domain's publisher.
 //
@@ -101,9 +102,8 @@ type UsageDay struct {
 	// window, ordered by scope and name.
 	Schedules []UsageSchedule
 
-	// People are the PEOPLE the auxiliary model spent for in the window —
-	// a person's questions on the operator surface, a pass on a unit a
-	// person leads — ordered by handle. A person is no seat: no agent id,
+	// People are the PEOPLE auxiliary calls spent for in the window —
+	// a person's questions on the operator surface — ordered by handle. A person is no seat: no agent id,
 	// no turns, no reads, only spend.
 	People []UsagePerson
 
@@ -299,7 +299,9 @@ type UsageSuperseded struct {
 
 // UsageFire is one dispatch the scheduler recorded.
 type UsageFire struct {
-	At time.Time
+	// At is when the scheduler claimed it, on the fleet's time
+	// (schedule.Run.FiredAt).
+	At fleettime.Started
 
 	// ScheduledAt is the instant the fire was due and FireLabel that tick
 	// as the ledger keys it, which on a catch-up is not when it ran.
@@ -1634,12 +1636,12 @@ func usageToolsSQL(w UsageWindow) (string, []any) {
 // THE TURN IS FOUND BY THE TRACE, only where this node ran it (a peer's turn is
 // in the peer's log), and NOT THROUGH THE KEPT-ROWS PREDICATE: `scheduled_runs`
 // is this node's own ledger, which custody never writes, and the turn is a
-// LABEL, not a count (neither fingerprinted nor marked, see above).
+// LABEL, not a count (neither fingerprinted nor marked, see above). A FIRE'S
+// OUTCOME IS THE LEDGER'S; whether the seat ran it is the SEAT'S node's fact, so
+// this node reports the fires ITS seats did not run ([usageSupersededSQL]) on
+// the day it recorded each, joined by trace (usage.ScheduleRuns).
 //
-// A FIRE'S OUTCOME IS THE LEDGER'S. Whether the seat ran it is a fact of the
-// SEAT'S node, so this node reports the fires ITS seats did not run
-// ([usageSupersededSQL]) on the day it recorded each; the history joins the two
-// by trace (usage.ScheduleRuns).
+//fleettime:decode
 func (d *DB) usageSchedules(ctx context.Context, w UsageWindow) ([]UsageSchedule, error) {
 	rows, err := d.sql.QueryContext(ctx, `
 		SELECT r.scope_type, r.scope_id, r.schedule_name, r.target_handle,
@@ -1675,7 +1677,7 @@ func (d *DB) usageSchedules(ctx context.Context, w UsageWindow) ([]UsageSchedule
 			&f.FireLabel, &f.Outcome, &f.TraceID, &f.TurnID); err != nil {
 			return nil, fmt.Errorf("store: scan the usage day's schedule fires: %w", err)
 		}
-		f.At, f.ScheduledAt = DecodeTime(at), DecodeTime(due)
+		f.At, f.ScheduledAt = fleettime.StoredStarted(DecodeTime(at)), DecodeTime(due)
 		s := of(scopeType, scopeID, name)
 		s.Fires = append(s.Fires, f)
 	}

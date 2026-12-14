@@ -1,9 +1,9 @@
 /**
- * "Auxiliary model": what the seats' cheap model (`llm_auxiliary`) spent, by
- * what each call was FOR — the rollup's `by_worker`, which the engine files
- * every `auxiliary_spend` record under by its purpose: a busy seat's wake
- * triage, the reflection workers after a turn, the background passes, and a
- * person's Dashboard Assistant.
+ * "Auxiliary calls": what the model calls outside a phase spent, by what each
+ * call was FOR — the rollup's `by_worker`, which the engine files every
+ * `auxiliary_spend` record under by its purpose: a busy seat's wake triage, a
+ * parked provider's probe, a person's Dashboard Assistant and the Advisor's
+ * model.
  *
  * A BREAKDOWN, NOT AN ADDITION: every one of these calls is already inside
  * the row of the seat — or the person — it was made for, under the Auxiliary
@@ -24,7 +24,7 @@ export function Workers({ rollup, loading }: { rollup: Rollup | null; loading: b
   return (
     <Card className="spend-card spend-list" padding="none">
       <Card.Header>
-        <Card.Title>Auxiliary model</Card.Title>
+        <Card.Title>Auxiliary calls</Card.Title>
       </Card.Header>
       <Card.Body padding="md">
         {loading && !rollup ? (
@@ -35,8 +35,8 @@ export function Workers({ rollup, loading }: { rollup: Rollup | null; loading: b
           // as two kinds of answer to one question.
           <EmptyState
             size="inline"
-            title="The auxiliary model spent no tokens in this window"
-            description="Its calls appear here once it makes them."
+            title="No auxiliary call spent tokens in this window"
+            description="They appear here once one is made."
           />
         ) : (
           <BarList

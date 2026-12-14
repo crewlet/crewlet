@@ -77,30 +77,6 @@ var modelCalls = map[string]modelCall{
 		"internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused",
 		"internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused",
 	}},
-	"internal/learning/persist.go:Decide": {tests: []string{
-		"internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced",
-		"internal/learning.TestEachWorkerCallFencesUnderATokenOfItsOwn",
-	}},
-	"internal/learning/profiler.go:patch": {tests: []string{
-		"internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced",
-	}},
-	"internal/learning/synthesize.go:Reflect": {tests: []string{
-		"internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced",
-	}},
-	"internal/learning/refine.go:Reflect": {tests: []string{
-		"internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced",
-	}},
-	"internal/learning/cluster.go:draftFromCluster": {tests: []string{
-		"internal/learning.TestTheBackgroundPassesDefuseWhatTheyRead",
-	}},
-	"internal/learning/promote.go:promoteUnit": {tests: []string{
-		"internal/learning.TestTheBackgroundPassesDefuseWhatTheyRead",
-	}},
-	"internal/engine/learning.go:auxSummarizer": {tests: []string{
-		// A transport: its system and user prompts are the compaction
-		// pass's, built in internal/learning.
-		"internal/learning.TestTheBackgroundPassesDefuseWhatTheyRead",
-	}},
 	// THE SEAT'S EXECUTOR, its harness's run (ADR-0066): launched with the
 	// seat's system prompt and the turn's brief. Every foreign word in either
 	// arrived fenced under the token of the segment that built it (the trigger,

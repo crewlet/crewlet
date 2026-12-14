@@ -7,8 +7,8 @@
 // # One implementation, for every such record
 //
 // Two records are made at rates no broker should be asked to keep pace with,
-// and a node's usage day counts both: what the seats' auxiliary model spends
-// (internal/auxspend: a compaction of seventy rewrites, a turn's prefetch) and
+// and a node's usage day counts both: what auxiliary calls spend
+// (internal/auxspend: a busy seat's wake triage, an Ask Crewlet answer) and
 // who read a `visibility: unit` repository (internal/gitlet/readaudit: a CI
 // token fetching on every build, a seat reading a file a line range at a
 // time). Each owner says what its records are — the key, how a bucket becomes

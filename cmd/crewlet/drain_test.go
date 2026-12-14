@@ -522,7 +522,9 @@ func (m *heldHarness) letGo() {
 //
 // The paths are quoted twice over: single quotes inside the script, so the
 // shell reads each as one word, and the whole script with %q, a Go-quoted
-// string being a YAML double-quoted scalar.
+// string being a YAML double-quoted scalar. WITH AN `mcp` BLOCK: the onboarding
+// pass is handed the seat's tools, and a profile without one is refused before
+// its harness starts, so the turn would never reach it.
 func (m *heldHarness) entry(key, stateDir string) string {
 	script := fmt.Sprintf("touch '%s'; while [ ! -e '%s' ]; do sleep %g; done; "+
 		"echo 'the drain probe has no model' >&2; exit 1",
@@ -535,7 +537,9 @@ func (m *heldHarness) entry(key, stateDir string) string {
         binary: /bin/sh
         complete_args: ["-c", %q]
         model_args: ["--model", "{model}"]
-        output: text`, key, stateDir, script)
+        output: text
+        mcp: {args: [--mcp-server, '{relay_argv_json}'], concurrency: in_turn, tool_timeout_seconds: 60}`,
+		key, stateDir, script)
 }
 
 // unreachableCoder is the providers.llm entry, under key, that the seat's

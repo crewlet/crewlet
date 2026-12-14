@@ -42,7 +42,7 @@ type Prompt interface {
 
 	// Provenance is what the notification's body is (the surface it was read
 	// from) and who wrote it: what the spine fences it as ([Render]) and what
-	// the turn's ask is fenced as for an auxiliary model.
+	// the turn's ask is fenced as for a model judging for the seat.
 	//
 	// Asked of the source because only it knows its surfaces: a code host's
 	// body is a comment on one event and a description on the next, and who

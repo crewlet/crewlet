@@ -87,7 +87,8 @@ type LaneView struct {
 
 // ViewQuery is what [ViewOf] words beside the answer.
 type ViewQuery struct {
-	// Requests are the store's open requests; the view keeps the seat's own.
+	// Requests are the store's open requests, oldest first
+	// ([CoordRequests.Open]); the view keeps the seat's own, in that order.
 	Requests []GrantRequest
 
 	// Lookup is part of a permission's name to find ("Origin Rules"), or empty.

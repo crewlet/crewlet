@@ -208,12 +208,11 @@ type Spend struct {
 	ToolExecutions []types.ToolExecution
 	ElidedCalls    []types.ElidedCalls
 
-	// ExecuteTools and AllTools are the tool NAMES the learning workers read.
-	// ExecuteTools keeps only the LAST round: earlier rounds were work the
-	// agent judged incomplete, and a skill must not be drafted from calls it
-	// did not stand behind. AllTools accumulates every round, because some
-	// calls are a fact about the whole turn (the reflect dispatcher sees the
-	// agent already wrote its memory).
+	// ExecuteTools and AllTools are tool NAMES. ExecuteTools, the episode's
+	// tool sequence, keeps only the LAST round: earlier rounds were work the
+	// agent judged incomplete, and recall must not offer calls it did not
+	// stand behind. AllTools accumulates every round, because the work item's
+	// tool counts are a fact about the whole turn.
 	ExecuteTools []string
 	AllTools     []string
 
@@ -427,9 +426,9 @@ func refusalTallies(execs []toolloop.Execution) []types.RefusalTally {
 	return types.SumRefusals(out)
 }
 
-// toolNames is the called tools in order, REPEATS KEPT: skill synthesis
-// clusters on the sequence, and "search, read, read, reply" is a different
-// procedure from "search, read, reply".
+// toolNames is the called tools in order, REPEATS KEPT: the episode recalls
+// the sequence, and "search, read, read, reply" is a different procedure from
+// "search, read, reply".
 func toolNames(execs []toolloop.Execution) []string {
 	if len(execs) == 0 {
 		return nil

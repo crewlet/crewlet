@@ -290,7 +290,7 @@ export interface PhaseRecord {
   toolsAvailable: string[];
   toolCatalogue: string[];
   /** The named worker behind this call: a delegate template on a
-      `subagent` phase. (The auxiliary model's purposes are on its own
+      `subagent` phase. (Auxiliary calls' purposes are on their own
       `auxiliary_spend` records, which are no phase.) */
   worker: string;
   /** A delegated task's own id, as the executor wrote it. `subagent` only. */

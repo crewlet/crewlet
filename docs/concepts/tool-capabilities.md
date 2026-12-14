@@ -105,7 +105,7 @@ The third rule above is `ReadOnly` is `No` **and** `OpenWorld` *not explicitly* 
 
 That is deliberate for a third-party server: "nobody said" means "assume the worst", the fail-closed default. The engine reads annotations off the wire because the MCP Go SDK flattens the absent case for `readOnlyHint` and `idempotentHint`, which would make every under-annotated tool look like a public write.
 
-For **first-party** tools it is a trap. Builtins that write only the agent's own memory (`reflect_and_persist`, `refine_skill`, `mark_onboarded`) must declare `open_world: false`, or the guard denies them to workers their parent explicitly granted them. So must the three person tools (`mark_inbox`, `set_pins`, `set_priorities`), each written only on behalf of the person whose it is. All six now say so, except `set_priorities`, which genuinely *is* open-world: a lead may set the queue of somebody in their line, who opens their day on work they did not choose.
+For **first-party** tools it is a trap. Builtins that write only the agent's own memory (`reflect_and_persist`, `mark_onboarded`) must declare `open_world: false`, or the guard denies them to workers their parent explicitly granted them. So must the three person tools (`mark_inbox`, `set_pins`, `set_priorities`), each written only on behalf of the person whose it is. All six now say so, except `set_priorities`, which genuinely *is* open-world: a lead may set the queue of somebody in their line, who opens their day on work they did not choose.
 
 Likewise a `tool_annotations` entry for a server tool that stays inside your network needs the key written out.
 

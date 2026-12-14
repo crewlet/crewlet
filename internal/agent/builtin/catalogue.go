@@ -371,8 +371,6 @@ var filed = []struct {
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReflectAndPersistTool, GroupMemory, GateSelf, reachesNoVendor},
-	{UseSkillTool, GroupMemory, GateSelf, reachesNoVendor},
-	{RefineSkillTool, GroupMemory, GateSelf, reachesNoVendor},
 	{LoadToolSkillTool, GroupMemory, GateSelf, reachesNoVendor},
 	{MarkOnboardedTool, GroupMemory, GateSelf, reachesNoVendor},
 

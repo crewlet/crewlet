@@ -407,8 +407,8 @@ be.
 `"<company name>:<handle>"` (`org.DeriveAgentID`), so renaming a seat's
 `handle`, *or the company `name`*, mints a new id and orphans what the agent
 keeps under it: its diary and onboarding markers. A `handle` rename also
-orphans what is kept under the handle itself (episodes, skills, counterparty
-profiles, conversations' sessions), so the seat starts with no memory at all.
+orphans what is kept under the handle itself (episodes, conversations'
+sessions), so the seat starts with no memory at all.
 Either way the seat keeps working, without what was orphaned.
 
 Settle the company name and each handle before the company runs. See

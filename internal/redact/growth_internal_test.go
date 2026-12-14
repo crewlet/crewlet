@@ -56,7 +56,9 @@ func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 			if !valueCrosses(r, b) {
 				continue
 			}
-			one := short + "x" + b + "x"
+			// In a string, whose breaks a value is written apart at
+			// ([keyLayer]).
+			one := `"` + short + "x" + b + "x"
 			two := one + b + "x"
 			check(r.with+" across "+b, two)
 			piece, in := len(Secrets(two))-len(Secrets(one)), len(b)+1
@@ -171,8 +173,8 @@ func keyAndValueInsideARun(t *testing.T, check func(what, text string)) {
 // A VALUE READ ON ACROSS ITS ESCAPED BREAKS GROWS WITHIN THE BOUND, however
 // many it holds: each piece between them is its own marker
 // ([escapedBreaks], [valuePiece]), so a password's value of one byte after
-// each break, written as a string writes it or as JSON writes that string,
-// approaches the bound and never passes it.
+// each break, in a string or in JSON written in that string, approaches the
+// bound and never passes it.
 //
 // Mutation: leave the pieces out of [GrowthBound] and every spelling goes red.
 func TestTheGrowthBoundHoldsAcrossAValuesEscapedBreaks(t *testing.T) {
@@ -184,14 +186,14 @@ func TestTheGrowthBoundHoldsAcrossAValuesEscapedBreaks(t *testing.T) {
 			continue
 		}
 		short := shortestOfRule(t, r.pattern)
-		for _, b := range []string{`\n`, `\r\n`, `\\n`, `\\r\\n`} {
-			in := short + "a" + strings.Repeat(b+"a", 1000)
+		for _, b := range []struct{ quote, brk string }{{`"`, `\n`}, {`"`, `\r\n`}, {`\"`, `\\n`}, {`\"`, `\\r\\n`}} {
+			in := b.quote + short + "a" + strings.Repeat(b.brk+"a", 1000)
 			got := Secrets(in)
 			if strings.Count(got, r.with) > 1 {
 				read++
 			}
 			if len(got)*den > num*len(in) {
-				t.Errorf("%s across %s: %d bytes become %d, past %d/%d", r.with, b, len(in), len(got), num, den)
+				t.Errorf("%s across %s: %d bytes become %d, past %d/%d", r.with, b.brk, len(in), len(got), num, den)
 			}
 		}
 	}

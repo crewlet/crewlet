@@ -85,6 +85,7 @@ type writeNode struct {
 	db       store.ReplicatedHandle
 	log      *js.DomainLog
 	writer   *executordomain.Writer
+	pub      *statelog.Publisher
 	applier  *executordomain.Applier
 	waiter   *nodeWaiter
 	verifier *recordseal.Verifier
@@ -143,7 +144,7 @@ func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 	if err != nil {
 		t.Fatalf("build the writer: %v", err)
 	}
-	n := &writeNode{t: t, db: db, log: log, writer: writer, waiter: waiter,
+	n := &writeNode{t: t, db: db, log: log, writer: writer, pub: publisher, waiter: waiter,
 		verifier: verifier, applier: executordomain.NewApplier()}
 	waiter.advance = n.drain
 	return n

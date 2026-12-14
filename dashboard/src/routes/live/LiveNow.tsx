@@ -148,7 +148,7 @@ const SEAT_EVENTS_POLL_MS = 15_000;
 /**
  * The phases the engine emits, the turn's own two first.
  *
- * NOT `auxiliary`: no phase record carries it. The auxiliary model's spend is
+ * NOT `auxiliary`: no phase record carries it. Auxiliary spend is
  * an `auxiliary_spend` record, which is no phase and runs nothing live, so a
  * filter offering it matched no row and read as a quiet model. Nor is a launch
  * of the executor a phase of its own: it is its round's work, filed and

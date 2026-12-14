@@ -16,21 +16,17 @@
  * the wire cannot keep, and it fails EMPTY, which is the one way a panel
  * cannot say it is broken.
  *
- * Eight types were named here that way. The three A2A audit records were the
+ * Six types were named here that way. The three A2A audit records were the
  * loudest, because the "What else it did" band advertised "colleagues" on
  * their behalf and an A2A ask had never once appeared under it. The rest
  * carried the same defect quietly: `task_assigned` is the SCHEDULER's cron
- * fire, published before the turn it wakes exists; `turn_trigger_skipped` and
- * `notification_skipped` are both records that NO turn ran; `skill_promoted`
- * is the curator duty promoting a unit's skill across many turns; and
- * `skill_telemetry_write_failed` was a reflection worker that held the turn id
- * and did not stamp it.
+ * fire, published before the turn it wakes exists, and `turn_trigger_skipped`
+ * and `notification_skipped` are both records that NO turn ran.
  *
- * FOUR OF THE EIGHT WERE FIXED IN THE ENGINE rather than written off here, and
- * they are back: `internal/a2a/service.go` now stamps the publishing turn on
- * all three A2A records, and `internal/learning/skilluse.go` stamps the turn
- * whose reflection attempted the counter write. The four still absent are the
- * ones that describe no single turn, which no change to a payload can alter.
+ * THE THREE A2A RECORDS WERE FIXED IN THE ENGINE rather than written off here,
+ * and they are back: `internal/a2a/service.go` now stamps the publishing turn
+ * on all three. The three still absent describe no single turn, which no
+ * change to a payload can alter.
  *
  * `internal/events/types/turnbands_client_test.go` holds these sets against the
  * frozen wire contract, in both directions — so a band entry that can never
@@ -65,9 +61,9 @@ export const ABSORBED: Readonly<Record<string, string>> = {
   // The stat strip, the header and the turn record.
   agent_turn_completed: "the turn's header and record",
   turn_completed: "the turn's header and record",
-  // What the auxiliary model spent: the in-turn records as the Tokens fact's
-  // "+N auxiliary", the reflection's as the Reflection lane's workers.
-  auxiliary_spend: "the Tokens fact and the Reflection lane",
+  // What auxiliary calls spent: the in-turn records as the Tokens fact's
+  // "+N auxiliary".
+  auxiliary_spend: "the Tokens fact",
 };
 
 /**
@@ -80,14 +76,9 @@ export const ABSORBED: Readonly<Record<string, string>> = {
  *
  * These are the rows the old panel's subtitle promised ("fallbacks, guard
  * breaches") and — until the events behind them were given a producer and a
- * turn id — could never actually contain. Seven of the nine that claim carry:
- * every one below publishes `turn_id`, which is what puts it in the answer
- * `lib/turnstory.ts` sorts. `skill_telemetry_write_failed` is the seventh and the most
- * recent, and it is here rather than on the roster because the engine stopped
- * dropping the id rather than because the panel lowered its bar — the counter
- * write that failed happened inside a turn's reflection, so the turn that used
- * the skill is exactly where an operator goes looking for it. The two still
- * absent are on the kept-out roster in
+ * turn id — could never actually contain. Every one below publishes
+ * `turn_id`, which is what puts it in the answer `lib/turnstory.ts` sorts. The
+ * two still absent are on the kept-out roster in
  * `internal/events/types/turnbands_client_test.go`: a skipped trigger and a
  * skipped notification are both records that NO turn ran.
  */
@@ -100,7 +91,6 @@ export const WENT_WRONG: ReadonlySet<string> = new Set([
   "llm_fleet_moved",
   "phase.tool_skill_blocked",
   "executor_failed",
-  "skill_telemetry_write_failed",
   "agent_turn_stopped",
 ]);
 
@@ -144,30 +134,12 @@ export const GIVEN: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What the turn changed about the company, after its last phase.
- *
- * `skill_promoted` is NOT here, although it is the reflection estate's own
- * event and reads like one of these: the curator duty promotes a unit's skill
- * off a cluster of many seats' turns, so it names no turn and there is no
- * single right one to name. That is the same reason `skill_synthesized`
- * carries an agent id and an empty turn id on its clustered path.
- *
- * `skill_revived` IS here, and it has the same two-producer shape as
- * `skill_synthesized` rather than `skill_promoted`'s: the reflection worker
- * revives a skill this turn was offered and stamps the turn, while the curator
- * revives one an operator restored by hand and stamps nothing. Only the first
- * can be in a turn's answer, which is the correct half — a skill coming back
- * into use because this seat used it is something this turn changed about the
- * company.
+ * What the turn left behind, after its last phase: the episode its reflection
+ * wrote, and the reflection's own record that it ran.
  */
 export const LEFT_BEHIND: ReadonlySet<string> = new Set([
   "episode_written",
-  "persist_decider_completed",
-  "counterparty_profile_updated",
   "reflection_completed",
-  "skill_synthesized",
-  "skill_refined",
-  "skill_revived",
 ]);
 
 /**

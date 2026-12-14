@@ -15,9 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// auxTool is a seat-scoped tool that asks the auxiliary model, as
-// refresh_memory's filter does, and adds its cost to the tally of the turn it
-// is called as.
+// auxTool is a seat-scoped tool that makes an auxiliary call and adds its
+// cost to the tally of the turn it is called as.
 type auxTool struct{ cost auxspend.Spent }
 
 func (auxTool) Name() string               { return "recall_notes" }

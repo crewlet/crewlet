@@ -69,8 +69,8 @@ var ErrNotCreatable = errors.New("configapi: this collection is not created by i
 //
 // Refused rather than applied, because an identity here is not a label. A
 // seat's durable id is a UUIDv5 over (company name, handle), so a handle that
-// changes under an operator strands that seat's diary, its onboarding marker
-// and its counterparty profiles behind an id nothing derives any more, and
+// changes under an operator strands that seat's diary and its onboarding
+// marker behind an id nothing derives any more, and
 // its inbox subject with them. A unit's key is referenced by every `manages:`
 // entry and root seat `unit:` that names it, and an MCP server's name by every
 // `mcp_env` block, a seat's or a unit's, keyed on it; a provider's key is what

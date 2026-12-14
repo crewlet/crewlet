@@ -79,8 +79,8 @@ type Fleet struct {
 	// seatAccess is the seat access ledger, by integration then handle.
 	seatAccess map[string]map[string][]byte
 
-	// grantRequests is the agents' grant requests, by id.
-	grantRequests map[string][]byte
+	// grantRequests is the agents' grant requests, by id, each stamped.
+	grantRequests map[string]coord.StoredGrantRequest
 
 	// accessReviews is each seat's pending access review, by handle, and the
 	// counter its revisions are drawn from.
@@ -292,7 +292,7 @@ func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredO
 func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
 	switch bucket {
 	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
-		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock, coord.ApplyStatusClock:
+		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock, coord.ApplyStatusClock, coord.RunsClock:
 		return f.storedNow(), nil
 	}
 	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)
@@ -324,7 +324,7 @@ func NewFleet() *Fleet {
 		atlasCode:         map[string][]byte{},
 		atlasRefresh:      map[string][]byte{},
 		seatAccess:        map[string]map[string][]byte{},
-		grantRequests:     map[string][]byte{},
+		grantRequests:     map[string]coord.StoredGrantRequest{},
 		accessReviews:     map[string]accessReview{},
 		homeBoards:        map[string]homeBoard{},
 		instructions:      map[string]seatInstructions{},

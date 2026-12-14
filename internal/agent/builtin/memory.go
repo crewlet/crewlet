@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
@@ -35,7 +34,6 @@ import (
 
 // The tool wire names.
 const (
-	UseSkillTool          = "use_skill"
 	QueryEpisodesTool     = toolname.QueryEpisodes
 	RefreshMemoryTool     = toolname.RefreshMemory
 	ReflectAndPersistTool = toolname.ReflectAndPersist
@@ -43,16 +41,8 @@ const (
 )
 
 // Memory is what the memory tools need from the learning subsystem: interfaces,
-// so a tool runs without a database and this package does not become a second
-// place that knows how a skill is loaded.
+// so a tool runs without a database.
 type (
-	// SkillStore is the synthesized-skill half.
-	SkillStore interface {
-		Get(ctx context.Context, handle, name string) (learning.Skill, bool, error)
-		List(ctx context.Context, handle string, opts learning.ListOptions) ([]learning.Skill, error)
-		MarkLoaded(ctx context.Context, skillID string, at time.Time) learning.Use
-	}
-
 	// EpisodeStore is the per-turn memory half.
 	EpisodeStore interface {
 		Recent(ctx context.Context, handle string, limit int) ([]learning.Episode, error)
@@ -87,108 +77,9 @@ const noteLimit = 8
 const maxEpisodeLimit = 25
 
 // diaryNoteMax bounds one written note: the store's own rule,
-// [learning.MaxContentChars], which the post-turn PersistDecider writing the
-// same table holds too, so the two writers cannot disagree.
+// [learning.MaxContentChars], which mark_onboarded writing the same table holds
+// too, so the two writers cannot disagree.
 const diaryNoteMax = learning.MaxContentChars
-
-// --- use_skill ------------------------------------------------------------ //
-
-type useSkill struct {
-	skills SkillStore
-	events Telemetry
-}
-
-var _ tools.SeatCallable = (*useSkill)(nil)
-
-func (t *useSkill) Name() string { return UseSkillTool }
-
-func (t *useSkill) Description() string {
-	return "Load one of your own synthesized skills — the ones listed in " +
-		"the `Synthesized skills you've learned` block of your prompt. " +
-		"Returns the skill's full procedure. For a procedure the TEAM " +
-		"published, search the knowledge base instead: those are shared " +
-		"docs, not skills you distilled from your own turns."
-}
-
-func (t *useSkill) Parameters() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"skill_name": map[string]any{
-				"type":        "string",
-				"description": "Exact name of one of your synthesized skills",
-			},
-		},
-		"required": []any{"skill_name"},
-	}
-}
-
-func (t *useSkill) Call(ctx context.Context, args map[string]any) (tools.Result, error) {
-	return t.CallForTurn(ctx, nil, args)
-}
-
-func (t *useSkill) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
-	seat := turn.Handle()
-	if seat == "" {
-		return refused(tools.RefusalForbidden, UseSkillTool+" can only be called during a turn, on behalf of a seat."), nil
-	}
-	if t.skills == nil {
-		return refusedBy(tools.RefusalUnavailable, waitless(), "Skill synthesis is not configured on this deployment."), nil
-	}
-	name := strings.TrimSpace(argString(args, "skill_name"))
-	if name == "" {
-		return failed(UseSkillTool + " needs a `skill_name`."), nil
-	}
-
-	// Keyed on THIS seat, so a model naming another agent's skill gets
-	// "you have no skill called that" rather than that agent's skill.
-	sk, found, err := t.skills.Get(ctx, seat, name)
-	if err != nil {
-		return nodeFailure(ctx, UseSkillTool, err, fmt.Sprintf("Could not load %q", clip(name)), ""), nil
-	}
-	if !found {
-		return refused(tools.RefusalNotFound,
-			provenance.Neutralise(turn.FenceBoundary(), t.suggest(ctx, seat, name))), nil
-	}
-
-	// Recorded BEFORE the content goes out, its failure ignored: it answers
-	// whether agents load the skills the synthesizer drafts, and a failed
-	// write must not cost the agent the skill it asked for.
-	t.skills.MarkLoaded(ctx, sk.ID, time.Now().UTC())
-	// ONE EVENT PER LOAD, the measurement skill induction must pass to be
-	// worth its cost. Not the per-OFFER stamp internal/learning keeps
-	// silent, which fires for every skill the prompt merely listed.
-	note(ctx, t.events, turn, skillUsed(turn, sk.Name, sk.ID,
-		types.SkillSourceSynthesized, types.KnowledgeReadPage{}))
-
-	// NEUTRALISED under the turn's token (ADR-0040): a model wrote the skill
-	// from turns that read other people's words, and the seat follows it as
-	// its own procedure, so nothing in it may open or close a fence.
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", sk.Name)
-	if sk.Description != "" {
-		fmt.Fprintf(&b, "%s\n\n", sk.Description)
-	}
-	b.WriteString(sk.Content)
-	return tools.Result{Output: provenance.Neutralise(turn.FenceBoundary(), b.String())}, nil
-}
-
-// suggest turns "not found" into something the model can act on.
-func (t *useSkill) suggest(ctx context.Context, seat, name string) string {
-	have, err := t.skills.List(ctx, seat, learning.ListOptions{ExcludeStale: true})
-	if err != nil || len(have) == 0 {
-		return fmt.Sprintf("You have no synthesized skill called %q, and none at all yet. "+
-			"Skills are distilled from your own completed turns.", clip(name))
-	}
-	// EVERY skill, uncapped: the model retries with a name from this list,
-	// and the one it wants may sort past any cap.
-	names := make([]string, 0, len(have))
-	for _, s := range have {
-		names = append(names, s.Name)
-	}
-	return fmt.Sprintf("You have no synthesized skill called %q. Yours are: %s.",
-		clip(name), strings.Join(names, ", "))
-}
 
 // --- query_episodes ------------------------------------------------------- //
 
@@ -202,6 +93,11 @@ type queryEpisodes struct {
 	// limit is the company's default hit count, bounded by maxEpisodeLimit
 	// whatever it says: the ceiling is what fits in a prompt.
 	limit int
+
+	// kept is the retention the hourly pass holds the seat's turns to, stated
+	// in the description: a seat told nothing would read a missing old turn
+	// as one it never worked.
+	kept learning.Options
 }
 
 var _ tools.SeatCallable = (*queryEpisodes)(nil)
@@ -215,8 +111,22 @@ func (t *queryEpisodes) Description() string {
 		"recon on a thin trigger, when the block at the top of your prompt " +
 		"said it found nothing. Pass `conversation` to narrow to one thread, " +
 		"issue or pull request instead. With neither, you get your most " +
-		"recent turns. A long turn shows its two ends; its `id` reads it whole."
+		"recent turns. A long turn shows its two ends; its `id` reads it whole. " +
+		retentionNote(t.kept)
 }
+
+// retentionNote states what the retention pass leaves to recall
+// ([learning.Lifecycle]), in the order it deletes.
+func retentionNote(o learning.Options) string {
+	return fmt.Sprintf("You keep at most your newest %d turns; a turn in which you "+
+		"called no tool is forgotten after %d days, and one that looped back on "+
+		"itself after %d. Anything worth keeping longer belongs in "+
+		"`%s`.", o.MaxEpisodes, wholeDays(o.ToolFreeMaxAge), wholeDays(o.NonTerminalMaxAge),
+		ReflectAndPersistTool)
+}
+
+// wholeDays is d in days, rounded down: retention knobs are written in days.
+func wholeDays(d time.Duration) int { return int(d / (24 * time.Hour)) }
 
 func (t *queryEpisodes) Parameters() map[string]any {
 	return map[string]any{

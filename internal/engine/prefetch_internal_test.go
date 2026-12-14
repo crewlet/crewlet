@@ -209,7 +209,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 }
 
 // An engine-authored notification stamps no actor, so the sender field is the
-// counterparty's only identity.
+// sender's only identity.
 func TestASenderWithNoStampedActorStillIdentifies(t *testing.T) {
 	t.Parallel()
 	got := sendersOf(nil, []*events.Event{notification("chat", "U0FOUNDER", nil, false)})
@@ -239,7 +239,7 @@ var _ = learning.Subject{}
 
 // EVERY BLOCK BUT KNOWLEDGE AND CHAT-THREAD DEGRADES SILENTLY BY DESIGN
 // (internal/agent/prefetch), so an unreachable diary, a misconfigured
-// auxiliary model and a seat that never stored a memory all start with none:
+// embeddings provider and a seat that never stored a memory all start with none:
 // the summary published once per turn is the only way to tell them apart.
 func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 	t.Parallel()
@@ -289,8 +289,7 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 				summary.TurnID)
 		// No store renders nothing: a seat with no memory
 		// must not look like one whose stores had nothing to say.
-		case summary.PersonalMemoryHit || summary.EpisodeRecallHit ||
-			summary.CounterpartyHit || summary.SynthesizedSkillsHit:
+		case summary.PersonalMemoryHit || summary.EpisodeRecallHit:
 			t.Errorf("a block reported a hit with no store behind it: %+v", summary)
 		// A WEBHOOK NAMES NO THREAD, so the thread block reports nothing:
 		// not an unread thread, not an empty read. Those tell "handed the

@@ -101,13 +101,13 @@ func started(seat, wake, outcome string, turns int64) usage.TurnLedgerRow {
 		Disposition: "started", Outcome: outcome, Turns: turns}
 }
 
-// spent is a seat's started turns that spent tokens of their own and auxiliary.
 // absorbed is a seat's wakes a completed turn had already read past.
 func absorbed(seat string, wakes int64) usage.TurnLedgerRow {
 	return usage.TurnLedgerRow{AgentID: "id-" + seat, Handle: seat, Wake: "work_item:comment",
 		Disposition: "absorbed", Turns: wakes}
 }
 
+// spent is a seat's started turn that spent tokens of its own and auxiliary.
 func spent(seat string, own, aux int64) usage.TurnLedgerRow {
 	r := started(seat, "chat:message", "moved", 1)
 	r.Input, r.AuxInput = own, aux
@@ -139,10 +139,6 @@ func TestEachLedgerDetectorFiresAtItsThresholdAndNotBelow(t *testing.T) {
 			started("qa", pickup, "moved", 8)}, []advisor.Class{advisor.ClassPickupStillWaiting}},
 		"9 pickups, all words":     {[]usage.TurnLedgerRow{started("app", pickup, "words", 9), held}, nil},
 		"words under another wake": {[]usage.TurnLedgerRow{started("app", "chat:message", "words", 10)}, nil},
-		"more than 15% auxiliary of a million": {[]usage.TurnLedgerRow{spent("sre", 849_999, 150_001)},
-			[]advisor.Class{advisor.ClassAuxiliaryShare}},
-		"15% auxiliary of a million":      {[]usage.TurnLedgerRow{spent("sre", 850_000, 150_000)}, nil},
-		"half auxiliary, under a million": {[]usage.TurnLedgerRow{spent("sre", 499_999, 499_999)}, nil},
 		"10 of 50 wakes already read": {[]usage.TurnLedgerRow{started("qa", "chat:message", "moved", 40),
 			absorbed("qa", 10)}, []advisor.Class{advisor.ClassRedeliveredSeen}},
 		"10 of 51 wakes already read": {[]usage.TurnLedgerRow{started("qa", "chat:message", "moved", 41),

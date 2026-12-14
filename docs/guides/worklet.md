@@ -333,9 +333,8 @@ attributed on its events and adds to no row here.
 round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
 beside them. That includes the engine's spend on the executor while no part of
 the turn runs (its tool-bridge calls and delegated workers, paid by the part of
-the turn that resumes from it). Learning afterwards (reflection, diary, skills) is the seat's, not the
-task's, but is on the seat's day in the [spend
-history](budgets-and-spend.md#auxiliary-spend). `spend_workers` (delegated
+the turn that resumes from it). What the seat keeps afterwards (its episode, its notes) asks no model
+and costs the task nothing. `spend_workers` (delegated
 tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
 *why* a task was expensive.
 

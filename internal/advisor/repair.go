@@ -198,9 +198,6 @@ func fixWords(c *config.Company, f SubmittedFix) string {
 		return fmt.Sprintf("No change could be built: check %s's round cap (sandbox.max_turns) on its page.", seat)
 	case BuildTokenBudget:
 		return fmt.Sprintf("No change could be built: check %s's token budget on its page.", seat)
-	case BuildAuxiliaryModel:
-		return fmt.Sprintf("No change could be built: point %s's learning (llm_auxiliary) at a smaller model "+
-			"in its settings.", seat)
 	case BuildOpenItem:
 		if f.Target != "" {
 			return fmt.Sprintf("Open %s and decide what it needs.", plainSaid(f.Target, 40))

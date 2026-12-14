@@ -72,7 +72,6 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// the one table of configuration rows, is swept.
 		jobs = append(jobs, maintenance.ConfigJobs(db)...)
 		jobs = append(jobs, maintenance.LearningJobs(learning.NewDiary(db), e.FleetTime())...)
-		jobs = append(jobs, maintenance.CounterpartyJobs(learning.NewCounterparties(db))...)
 		jobs = append(jobs, maintenance.ScheduleJobs(sqlledger.New(db.SQL()))...)
 	}
 	// THE FLEET'S MCP LISTINGS, which no age may forget: what a node that

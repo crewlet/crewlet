@@ -141,9 +141,9 @@ func TestALedgersBucketNeverStraddlesTwoDays(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
-	late := call(types.AuxPersistDecider, "t-1", 0, 100, 10)
+	late := call(types.AuxWakeTriage, "t-1", 0, 100, 10)
 	late.Days[0].Day = "2026-09-23"
-	early := call(types.AuxPersistDecider, "t-1", time.Minute, 200, 20)
+	early := call(types.AuxWakeTriage, "t-1", time.Minute, 200, 20)
 	early.Days[0].Day = "2026-09-24"
 	l.Add(late)
 	l.Add(early)
@@ -238,13 +238,13 @@ func TestAStopFlushesWhatTheTimerHasNot(t *testing.T) {
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
 	l.Run(t.Context())
-	l.Add(call(types.AuxEpisodeCompaction, "", 0, 100, 10))
+	l.Add(call(types.AuxAdvisorModel, "", 0, 100, 10))
 	l.Stop(t.Context())
-	if got := pub.records(t); len(got) != 1 || got[0].Purpose != types.AuxEpisodeCompaction {
+	if got := pub.records(t); len(got) != 1 || got[0].Purpose != types.AuxAdvisorModel {
 		t.Fatalf("records = %+v, want the call made before the stop", got)
 	}
 	// And a stopped ledger still records — a stop is not a disconnect.
-	l.Add(call(types.AuxEpisodeCompaction, "", time.Minute, 100, 10))
+	l.Add(call(types.AuxAdvisorModel, "", time.Minute, 100, 10))
 	l.Stop(t.Context())
 	if len(pub.records(t)) != 2 {
 		t.Error("a second stop did not flush what arrived after the first")

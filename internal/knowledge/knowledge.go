@@ -72,35 +72,6 @@ import (
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// AutoDraftedParent is the page every unreviewed auto-drafted skill is
-// posted under, in the unit's own container. A unit lead publishes a draft by
-// moving it out.
-//
-// Searchers drop hits beneath it when the caller lists it in the exclusions —
-// which a seat's search_knowledge does — so no agent follows an unvetted
-// LLM-proposed procedure during the review window.
-const AutoDraftedParent = "Auto-Drafted Skills"
-
-// DraftPage is an auto-drafted page a promotion writer created or found.
-//
-// Declared here rather than in internal/learning because BOTH sides need it
-// (the pass that asks for a draft and the two integration writers that make
-// one), and internal/knowledge is the package neither of them would have to
-// import the other to reach.
-type DraftPage struct {
-	ID    string
-	Title string
-}
-
-// AutoDraftTitlePrefix is stamped on every auto-drafted page's title.
-//
-// The FAIL-CLOSED BACKSTOP, not the primary mechanism: the ancestor
-// exclusion is, and this covers the backends whose parent lookup can fail —
-// an outage then hides drafts rather than leaking them. A lead who moves a
-// draft out of the parent without renaming it still publishes it, because
-// renaming is optional and moving is the gesture that means "reviewed".
-const AutoDraftTitlePrefix = "[Auto-draft] "
-
 // DefaultLimit is how many hits a search that names no limit asks for.
 //
 // Eight: past a handful the marginal hit is a page nobody will read. A
@@ -140,9 +111,9 @@ type Hit struct {
 	// it.
 	Backend string
 
-	// Ancestors are the page's parent chain, outermost first. Empty on a
-	// backend with no such chain, which is why the auto-draft title
-	// prefix exists as a backstop.
+	// Ancestors are the page's parent chain, outermost first: the
+	// breadcrumb a reader places the page by. Empty on a backend with no
+	// such chain.
 	Ancestors []string
 
 	// Provenance is what the hit's title and snippet are and who wrote them,
@@ -192,26 +163,10 @@ type Query struct {
 	// Limit caps the hits; zero takes [DefaultLimit].
 	Limit int
 
-	// ExcludeAncestors drops hits whose parent chain matches any of these
-	// titles. Nil takes the default exclusion ([AutoDraftedParent]); an
-	// EMPTY non-nil slice disables it, which is the distinction that lets
-	// a caller deliberately search drafts and a caller who passed nothing
-	// get the safe behaviour.
-	ExcludeAncestors []string
-
 	// Mode is how to rank. The zero value is [ModeHybrid]. A backend that
 	// cannot serve it says so in the [Result]'s [Outcome] rather than
 	// quietly ranking another way.
 	Mode Mode
-}
-
-// Excluded is the ancestor exclusion this query asks for, applying the
-// default when the caller expressed none.
-func (q Query) Excluded() []string {
-	if q.ExcludeAncestors == nil {
-		return []string{AutoDraftedParent}
-	}
-	return q.ExcludeAncestors
 }
 
 // Hits is the number of results to ask for.
@@ -300,36 +255,6 @@ func Permitted(scope []string, selfAuth bool) (allowed bool, unscoped bool) {
 		return true, false
 	}
 	return selfAuth, selfAuth
-}
-
-// Excludes reports whether a hit sits under any excluded ancestor.
-//
-// Case-insensitive on the title: a miss on capitalisation would leak the
-// drafts the exclusion hides.
-//
-// The TITLE PREFIX is the fail-closed backstop, applied ONLY when the hit has
-// no ancestor chain to judge by (a failed lookup, or a backend with none), so
-// an outage hides drafts rather than leaks them. It does NOT apply to a hit
-// whose chain came back and does not match: that page was MOVED out of the
-// draft parent, the gesture that means reviewed, and renaming is optional.
-// Both halves apply only when the auto-draft parent is actually excluded.
-func Excludes(h Hit, ancestors []string) bool {
-	if len(ancestors) == 0 {
-		return false
-	}
-	var draftsHidden bool
-	for _, want := range ancestors {
-		if strings.EqualFold(strings.TrimSpace(want), AutoDraftedParent) {
-			draftsHidden = true
-		}
-		for _, got := range h.Ancestors {
-			if strings.EqualFold(strings.TrimSpace(got), strings.TrimSpace(want)) {
-				return true
-			}
-		}
-	}
-	return draftsHidden && len(h.Ancestors) == 0 &&
-		strings.HasPrefix(h.Title, AutoDraftTitlePrefix)
 }
 
 // Snippet trims a page's text to `limit` bytes of plain summary.

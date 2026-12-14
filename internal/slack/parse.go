@@ -479,8 +479,8 @@ func metadata(body, event map[string]any, seat Seat, msg notify.ChatMessage,
 		notify.MessageIDField:   ts,
 		notify.ThreadField:      thread,
 		"team":                  str(body, "team_id"),
-		// The RAW user id, never a display name: the learning subsystem
-		// resolves counterparty identity from this key.
+		// The RAW user id, never a display name: a turn's senders are
+		// resolved from this key.
 		notify.UserField:  str(event, "user"),
 		"bot_user_id":     firstOf(botUserID(body), seat.BotUserID),
 		"app_id":          firstOf(str(body, "api_app_id"), seat.AppID),

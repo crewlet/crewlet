@@ -349,9 +349,7 @@ type Turn struct {
 	// such a turn refuses rather than reach it unheld.
 	Holds *Holds
 
-	// AuxSpend is what this turn SEGMENT's auxiliary calls have cost so far
-	// — its turn-start context, every rewrite its ledgers, its judge's
-	// evidence and its tools asked for, a worker's answer condensed for it —
+	// AuxSpend is what this turn SEGMENT's auxiliary calls have cost so far,
 	// which the segment's charge to its work item adds at the end
 	// (ADR-0022). Every call reaches it through [Turn.Aux], the attribution
 	// the auxiliary seam files the call under.

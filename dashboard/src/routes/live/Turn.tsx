@@ -388,10 +388,9 @@ export interface TurnView {
   workerTokens: number;
   workerCount: number;
   /**
-   * What the seat's auxiliary model spent INSIDE the turn, for its work — its
-   * turn-start context, its ledgers' rewrites, its card (`lib/auxiliary.ts`).
-   * Part of the turn's cost, as the turn list counts it, and outside its
-   * phases; the reflection after it is not in it.
+   * What auxiliary calls spent INSIDE the turn, for its work — a wake's
+   * triage while its run worked (`lib/auxiliary.ts`). Part of the turn's
+   * cost, as the turn list counts it, and outside its phases.
    */
   auxTokens: number;
   /** The highest self-iterate round its own phases reached. */
@@ -490,9 +489,9 @@ export function useTurnView(turnId: string): TurnView {
   // it lands, its seat's stage changes, or its reflection pass's sentinel
   // lands. The `turn` query is answered once, and what the phases do not
   // carry — a launch's announcement, a note's `agent_turn_steered`, what
-  // the auxiliary model spent, the reflection pass — arrives only in its
-  // answer. The engine publishes a turn's in-turn spend before its end and a
-  // pass's spend before its sentinel, so those two moments read them whole.
+  // auxiliary calls spent, the reflection pass — arrives only in its
+  // answer. The engine publishes a turn's in-turn spend before its end, so
+  // that moment reads it whole.
   // Each is a MOVE of the question (`moved`): the moves while a read is out
   // are answered by one read after it, never by giving it up, which left a
   // turn whose phases land faster than its read's round trip unread.
@@ -1225,8 +1224,8 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
  * said it did: a ✓/✗ column, four crosses down the left, reading as four
  * things that went wrong on a turn where nothing had. ✗ is a pass/fail
  * vocabulary and this is not a pass/fail question — a seat with no prior
- * episodes on this topic, no synthesized skills yet and a turn that is not its
- * first has four empty blocks and a perfectly healthy prompt.
+ * episodes on this topic and nothing in its diary yet has empty blocks and a
+ * perfectly healthy prompt.
  *
  * So it leads with what the prompt actually GOT, sized, and the rest is one
  * quiet line naming them. Absence is rendered as absence.

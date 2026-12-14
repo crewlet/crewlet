@@ -96,6 +96,10 @@ type core struct {
 	executorReader *executordomain.Reader
 	executorWriter *executordomain.Writer
 
+	// executorClock is the executor log's clock, which a sealed box's age is
+	// judged on ([executorTrash.agedArchives]).
+	executorClock logClock
+
 	// accessReader and accessWriter are the access log's two sides, built on
 	// every data node for the same reason ([core.openAccess]).
 	accessReader *accessdomain.Reader
@@ -183,7 +187,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	if err = c.openAssistant(e, sl); err != nil {
 		return err
 	}
-	if err = c.openExecutor(sl); err != nil {
+	if err = c.openExecutor(e, sl); err != nil {
 		return err
 	}
 	if err = c.openAccess(e, sl); err != nil {

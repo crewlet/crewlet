@@ -1,5 +1,8 @@
-// Package learning is the agent-learning subsystem: what a seat remembers
-// about its own work, who it worked with, and what it has taught itself.
+// Package learning is what a seat remembers about its own work: the episode
+// each finished turn writes, the notes the seat keeps with its own
+// reflect_and_persist, and its onboarding. No model runs here: a seat's
+// executor decides what to remember, and every row is written as it was given
+// or as the turn's record says.
 //
 // Everything here is BEST EFFORT by design. A seat whose memory is
 // unreachable is a seat with less context, never a seat that cannot work —
@@ -8,10 +11,8 @@
 //
 // # A seat's memory is keyed on its handle or its agent id
 //
-// Every table here that names its seat by a handle — episodes.agent_handle,
-// counterparty_profiles.observer_handle and subject_handle, and the two skill
-// tables' agent_handle — holds its [org.Role.Handle], and the diary and the
-// onboarding marker hold the agent id derived from it. A handle is immutable
+// The episodes name their seat by its handle ([org.Role.Handle]), and the
+// diary and the onboarding marker by the agent id derived from it. A handle is immutable
 // (ADR-0013): a document that changes one has created a new seat, with no
 // memory.
 //
@@ -21,12 +22,8 @@
 // screen from the node holding the seat's lease, so a read here that a screen
 // shows RAISES where the turn's reads answer empty: "remembers nothing" and
 // "the store did not answer" are opposite facts there. A silent or still
-// hydrating holder is unavailable, never an empty memory. A skills listing's
-// order ([SkillOrders], wire field `skills_order`, the dashboard's
-// LEARNED_SKILL_ORDERS held to it by a clientsource test) is applied by the
-// holder before it cuts the page, or a page
-// sorted after the cut answers "the most used of the newest fifty". The
-// post-turn reflection wake (`reflection_due`) goes to the SEAT'S OWN subject,
+// hydrating holder is unavailable, never an empty memory. The post-turn
+// reflection wake (`reflection_due`) goes to the SEAT'S OWN subject,
 // attached by the holder after hydration and let go before the last flush: on a
 // fleet-wide group, all but one in N reflections would write memory where
 // nothing carries or reads it.
@@ -39,9 +36,7 @@
 // ask fenced under that label, the rest neutralised. A stranger's message
 // recalled a month on is not the seat's own memory, the voice it trusts most; a
 // label that does not decode is the zero label, fenced and vouched for by
-// nobody, never none. The post-turn workers (persist decider, profiler, skill
-// synthesizer and refiner) read inbound messages the same way, through one
-// rendering ([inboundBody]) and the turn's record of the ask.
+// nobody, never none.
 package learning
 
 import (
@@ -50,7 +45,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
@@ -61,18 +55,7 @@ import (
 
 var log = logging.Get("learning")
 
-// Kind tells the two row shapes in the episode table apart.
-type Kind string
-
-const (
-	// KindRaw is one completed turn.
-	KindRaw Kind = "raw"
-	// KindCompacted is a cluster summary the lifecycle worker folds raw
-	// rows into. Count is how many it replaces.
-	KindCompacted Kind = "compacted"
-)
-
-// Episode is one completed agent turn, or one compacted cluster.
+// Episode is one completed agent turn.
 type Episode struct {
 	ID string
 
@@ -81,8 +64,7 @@ type Episode struct {
 	Role   string
 	// WorkItem is the work item the turn was charged to, as its
 	// backend-qualified ref (`native:<id>`, `jira:<id>`) — the one identity
-	// that is unique across trackers — and empty for a turn on nothing and
-	// for a compacted row, whose cluster spans items by construction.
+	// that is unique across trackers — and empty for a turn on nothing.
 	//
 	// The `work_item` column since node migration 0033, which renamed the
 	// `task_id` it had been declared as: that column never held anything,
@@ -99,21 +81,19 @@ type Episode struct {
 	// Ask is what the turn was asked ([Turn.Ask]), whole — the one part of
 	// the text the episode's vector is of ([episodeText]) that nothing else
 	// on the row holds, stored so the vector can be made again. Empty on a
-	// compacted row, and on a turn that was told nothing, whose vector is
-	// then of its label and what it did.
+	// turn that was told nothing, whose vector is then of its label and what
+	// it did.
 	Ask string
 
 	// AskProvenance is who wrote Ask ([Turn.AskLabel], ADR-0040): the label
 	// the turn read it under, kept with it so every later reader — the
-	// turn-start recall, the episode summary, query_episodes — fences the
+	// turn-start recall, query_episodes — fences the
 	// same words the same way rather than handing a model a stranger's
 	// message as the seat's own memory. Nil for an ask that is the
-	// company's or the seat's own words, for an empty one and on a
-	// compacted row.
+	// company's or the seat's own words, and for an empty one.
 	AskProvenance *provenance.Label
 
 	ToolSequence  []string
-	SkillsUsed    []string
 	ReviewOutcome string
 	Duration      time.Duration
 
@@ -130,9 +110,6 @@ type Episode struct {
 	// with nothing, so one that names no model is never stored.
 	EmbeddingModel string
 
-	Kind  Kind
-	Count int
-
 	// WorkKey is the identity of the work this turn did. Empty when the
 	// turn had no ledgerable trigger — a sub-agent, a sandbox resume. A
 	// scheduled fire has one: it is a task assignment, which the completion
@@ -140,34 +117,8 @@ type Episode struct {
 	WorkKey string
 
 	// ConversationKey is which conversation the turn served. Empty for
-	// triggers with no derivable conversation, and always empty on a
-	// compacted row, whose cluster spans conversations by construction.
+	// triggers with no derivable conversation.
 	ConversationKey string
-
-	// The compacted-row fields. All zero on a raw row.
-	ExemplarTurnIDs   []string
-	ConsolidatedInto  string
-	CommonTaskPattern string
-	CommonOutcome     string
-	SuccessRate       float64
-	SubjectsInvolved  []string
-	NotablePatterns   string
-}
-
-// DoneCount is how many of the turns a compacted row stands for ended done —
-// COUNTED FROM THE MEMBERS when the row was folded, never the model's word:
-// the fold stores the members' own done share as [Episode.SuccessRate] over
-// [Episode.Count] of them, so rounding the product recovers the count. Zero on
-// a raw row, which stands for one turn and says how it ended in its outcome.
-//
-// ONE RULE for every reader of a compacted row — the query_episodes tool and
-// the memory screen — so "9 of 12 done" cannot read 9 in one and 8 in the
-// other.
-func (e Episode) DoneCount() int {
-	if e.Kind != KindCompacted {
-		return 0
-	}
-	return int(math.Round(e.SuccessRate * float64(max(e.Count, 1))))
 }
 
 // Episodes is the durable episode memory.
@@ -179,12 +130,10 @@ func NewEpisodes(db *store.DB) *Episodes { return &Episodes{db: db} }
 const episodeInsertSQL = `
 INSERT INTO episodes (
 	id, agent_handle, agent_role, work_item, turn_id, started_at, ended_at,
-	plan_summary, task_summary, ask, tool_sequence, skills_used, review_outcome,
-	duration_ms, embedding, embedding_model, kind, count, exemplar_turn_ids,
-	consolidated_into_skill_id, common_task_pattern, common_outcome,
-	success_rate, subjects_involved, notable_patterns, work_key, conversation_key,
+	plan_summary, task_summary, ask, tool_sequence, review_outcome,
+	duration_ms, embedding, embedding_model, work_key, conversation_key,
 	ask_provenance
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (agent_handle, work_key) DO NOTHING`
 
 // Append records one episode, at most once per (seat, work key).
@@ -192,7 +141,7 @@ ON CONFLICT (agent_handle, work_key) DO NOTHING`
 // Exactly-once rests on a unique index on the work key, not a read-then-write
 // that two racing writers would both pass. A turn can be worked twice
 // (redelivery, or a re-run after the completion ledger fails open), and a
-// duplicate would weight every later recall and skill synthesis.
+// duplicate would weight every later recall.
 //
 // The index is this node's, like the table: only the node running the seat
 // reads its episodes, so a duplicate on two nodes is never shown to one reader.
@@ -203,17 +152,17 @@ func (e *Episodes) Append(ctx context.Context, ep Episode) (bool, error) {
 	if ep.ID == "" || ep.Handle == "" {
 		return false, fmt.Errorf("learning: an episode needs an id and a seat")
 	}
-	if ep.Kind == "" {
-		ep.Kind = KindRaw
-	}
-	if ep.Count < 1 {
-		ep.Count = 1
-	}
 	blob, model, err := e.encodeEmbedding(ep.Embedding, ep.EmbeddingModel)
 	if err != nil {
 		return false, err
 	}
-	res, err := e.db.SQL().ExecContext(ctx, episodeInsertSQL, episodeInsertArgs(ep, blob, model)...)
+	res, err := e.db.SQL().ExecContext(ctx, episodeInsertSQL,
+		ep.ID, ep.Handle, ep.Role, ep.WorkItem, ep.TurnID,
+		store.EncodeTime(ep.StartedAt), store.EncodeTime(ep.EndedAt),
+		ep.PlanSummary, ep.TaskSummary, ep.Ask, jsonList(ep.ToolSequence),
+		ep.ReviewOutcome, ep.Duration.Milliseconds(), blob, model,
+		store.NullText(ep.WorkKey), store.NullText(ep.ConversationKey),
+		encodeLabel(ep.AskProvenance))
 	if err != nil {
 		return false, fmt.Errorf("learning: append episode %s: %w", ep.ID, err)
 	}
@@ -222,27 +171,6 @@ func (e *Episodes) Append(ctx context.Context, ep Episode) (bool, error) {
 		return false, fmt.Errorf("learning: append episode %s: %w", ep.ID, err)
 	}
 	return n > 0, nil
-}
-
-// episodeInsertArgs binds [episodeInsertSQL] for ep, with the vector columns
-// the caller encoded.
-//
-// ONE BIND LIST for the statement's two callers — a raw turn's
-// [Episodes.Append] and the lifecycle's summary row — because two copies of a
-// twenty-seven-column list are two places a new column has to be added, and a
-// copy that misses it fails every fold at run time rather than at build.
-func episodeInsertArgs(ep Episode, blob, model any) []any {
-	return []any{
-		ep.ID, ep.Handle, ep.Role, ep.WorkItem, ep.TurnID,
-		store.EncodeTime(ep.StartedAt), store.EncodeTime(ep.EndedAt),
-		ep.PlanSummary, ep.TaskSummary, ep.Ask, jsonList(ep.ToolSequence), jsonList(ep.SkillsUsed),
-		ep.ReviewOutcome, ep.Duration.Milliseconds(), blob, model,
-		string(ep.Kind), ep.Count, jsonList(ep.ExemplarTurnIDs),
-		store.NullText(ep.ConsolidatedInto), ep.CommonTaskPattern, ep.CommonOutcome,
-		ep.SuccessRate, jsonList(ep.SubjectsInvolved), ep.NotablePatterns,
-		store.NullText(ep.WorkKey), store.NullText(ep.ConversationKey),
-		encodeLabel(ep.AskProvenance),
-	}
 }
 
 // encodeLabel is an ask's label as its column holds it: the label as JSON, or
@@ -324,29 +252,23 @@ func encodeVectorColumns(db *store.DB, v []float32, model, discarded string) (bl
 
 const episodeColumns = `id, agent_handle, agent_role, work_item, turn_id,
 	started_at, ended_at, plan_summary, task_summary, ask, tool_sequence,
-	skills_used, review_outcome, duration_ms, embedding, embedding_model, kind,
-	count, exemplar_turn_ids, consolidated_into_skill_id, common_task_pattern,
-	common_outcome, success_rate, subjects_involved, notable_patterns,
+	review_outcome, duration_ms, embedding, embedding_model,
 	work_key, conversation_key, ask_provenance`
 
 func scanEpisode(rows interface{ Scan(...any) error }) (Episode, error) {
 	var (
-		ep                                     Episode
-		started, ended, durationMS             int64
-		embedding                              []byte
-		embeddingModel                         sql.NullString
-		kind                                   string
-		toolSeq, skills, exemplars, subjects   string
-		consolidated, workKey, conversationKey sql.NullString
-		askLabel                               string
+		ep                         Episode
+		started, ended, durationMS int64
+		embedding                  []byte
+		embeddingModel             sql.NullString
+		toolSeq                    string
+		workKey, conversationKey   sql.NullString
+		askLabel                   string
 	)
 	if err := rows.Scan(
 		&ep.ID, &ep.Handle, &ep.Role, &ep.WorkItem, &ep.TurnID,
 		&started, &ended, &ep.PlanSummary, &ep.TaskSummary, &ep.Ask, &toolSeq,
-		&skills, &ep.ReviewOutcome, &durationMS, &embedding, &embeddingModel,
-		&kind, &ep.Count,
-		&exemplars, &consolidated, &ep.CommonTaskPattern,
-		&ep.CommonOutcome, &ep.SuccessRate, &subjects, &ep.NotablePatterns,
+		&ep.ReviewOutcome, &durationMS, &embedding, &embeddingModel,
 		&workKey, &conversationKey, &askLabel,
 	); err != nil {
 		return Episode{}, err
@@ -355,12 +277,7 @@ func scanEpisode(rows interface{ Scan(...any) error }) (Episode, error) {
 	ep.StartedAt = store.DecodeTime(started)
 	ep.EndedAt = store.DecodeTime(ended)
 	ep.Duration = time.Duration(durationMS) * time.Millisecond
-	ep.Kind = Kind(kind)
 	ep.ToolSequence = parseList(toolSeq)
-	ep.SkillsUsed = parseList(skills)
-	ep.ExemplarTurnIDs = parseList(exemplars)
-	ep.SubjectsInvolved = parseList(subjects)
-	ep.ConsolidatedInto = store.Text(consolidated)
 	ep.WorkKey = store.Text(workKey)
 	ep.ConversationKey = store.Text(conversationKey)
 	if len(embedding) > 0 {
@@ -407,10 +324,8 @@ func (e *Episodes) Recent(ctx context.Context, handle string, limit int) ([]Epis
 	return collectEpisodes(rows)
 }
 
-// Count is how many episode ROWS a seat has — the set [Episodes.Recent] pages
-// through. A compacted row stands for a cluster of turns and counts once
-// here, as it is listed once; how many turns it stands for is its own
-// `Count`.
+// Count is how many episodes a seat has — the set [Episodes.Recent] pages
+// through.
 func (e *Episodes) Count(ctx context.Context, handle string) (int, error) {
 	var n int
 	err := e.db.SQL().QueryRowContext(ctx,
@@ -447,18 +362,9 @@ func (e *Episodes) ForConversation(ctx context.Context, handle, conversation str
 	return collectEpisodes(rows)
 }
 
-// EPISODES HAVE NO Purge, deliberately, and this note is here so the next
-// reader does not add one.
-//
-// Every other short-horizon table gets a range delete on a single horizon,
-// wired into the maintenance sweep. Episodes cannot: their retention is
-// [Lifecycle.Pass], which applies FOUR different horizons to four different
-// row states — mid-state rows go early, rows a skill absorbed go after an
-// audit grace, exemplars of a compacted cluster stay raw, and the compacted
-// summaries themselves are kept for years or forever. A single
-// `DELETE WHERE ended_at < cutoff` would collapse all four, and the row it
-// would take first is the compacted summary — the only record of a whole era
-// of a seat's work, standing in for hundreds of turns that are already gone.
+// EPISODES HAVE NO Purge in the maintenance sweep: their retention is
+// [Lifecycle.Pass], two horizons for two row states and a per-seat count, which
+// one range delete on a single horizon cannot say.
 
 func collectEpisodes(rows *sql.Rows) ([]Episode, error) {
 	defer rows.Close()

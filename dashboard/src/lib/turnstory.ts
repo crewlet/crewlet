@@ -327,7 +327,7 @@ export interface PrefetchBlock {
 /**
  * The context blocks an executor's prompt is built from.
  *
- * The event's own one-line summary collapses this to "2/7 hits", which is the
+ * The event's own one-line summary collapses this to "2/5 hits", which is the
  * right shape for a feed and the wrong one for the screen about this turn:
  * every block degrades to empty on failure by design, so an unreachable store
  * and a search that found nothing render as the same nothing.
@@ -348,8 +348,6 @@ export function prefetchBlocks(event: EventRecord | undefined): PrefetchBlock[] 
     block("The thread so far", p, "thread_context", "", threadNote(p)),
     block("Personal memory", p, "personal_memory", thin),
     block("Similar prior work", p, "episode_recall", thin),
-    block("Who it was with", p, "counterparty", ""),
-    block("Synthesized skills", p, "synthesized_skills", ""),
   ];
 }
 

@@ -83,6 +83,7 @@ import (
 	"github.com/crewlet/crewlet/internal/cron"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -155,11 +156,15 @@ type Mailboxes interface {
 // node back to racing the ledger claim, the duplicated work the duty removes.
 type DutyFunc func(ctx context.Context) (bool, error)
 
-// Options configures a [Scheduler]. Everything but the first three and
-// ClaimRetention has a working default.
+// Options configures a [Scheduler]. Everything but the first three,
+// ClaimRetention and Fleet has a working default.
 type Options struct {
 	// Publisher is where fires go. Required.
 	Publisher Publisher
+
+	// Fleet is the fleet's time each claim's [Run.FiredAt] is stamped on, so
+	// a fire's age reads alike on every node (ADR-0203). Required.
+	Fleet fleettime.Clock
 
 	// Org reads the LIVE company, called fresh on every tick so hot reload
 	// costs nothing. Required.
@@ -273,6 +278,7 @@ type Options struct {
 // Scheduler dispatches role- and unit-scoped recurring work.
 type Scheduler struct {
 	pub    Publisher
+	fleet  fleettime.Clock
 	org    func() *org.Organization
 	ledger Claimer
 	zone   func() *time.Location
@@ -318,6 +324,9 @@ var (
 	ErrTickTooLong = errors.New("schedule: tick interval is a minute or more")
 
 	ErrNoClaimRetention = errors.New("schedule: no claim retention for the dispatch ledger")
+	// ErrNoFleetTime is a scheduler or a [Manual] built with no fleet time to
+	// stamp its claims on.
+	ErrNoFleetTime = errors.New("schedule: no fleet time to stamp the dispatch ledger's fires on")
 )
 
 // New builds a Scheduler, applying defaults and refusing an unusable wiring.
@@ -335,6 +344,8 @@ func New(opts Options) (*Scheduler, error) {
 	case opts.ClaimRetention <= 0:
 		return nil, fmt.Errorf("%w: got %v; set Options.ClaimRetention to how long the ledger "+
 			"keeps a claim (the engine passes coord.FireRetention)", ErrNoClaimRetention, opts.ClaimRetention)
+	case opts.Fleet.IsZero():
+		return nil, fmt.Errorf("%w: set Options.Fleet (the engine passes its FleetTime)", ErrNoFleetTime)
 	case opts.Tick >= MaxTick:
 		return nil, fmt.Errorf("%w: %v — cron fires at minute granularity, so a tick that "+
 			"long steps over fires rather than delaying them", ErrTickTooLong, opts.Tick)
@@ -342,6 +353,7 @@ func New(opts Options) (*Scheduler, error) {
 
 	s := &Scheduler{
 		pub:        opts.Publisher,
+		fleet:      opts.Fleet,
 		org:        opts.Org,
 		ledger:     opts.Ledger,
 		zone:       opts.Zone,
@@ -705,7 +717,7 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, e Entry
 // dispatcher is the half of a fire the tick and a person's ask share: the
 // claim, and the publish it admits.
 func (s *Scheduler) dispatcher() dispatcher {
-	return dispatcher{pub: s.pub, ledger: s.ledger, trace: s.trace}
+	return dispatcher{pub: s.pub, ledger: s.ledger, fleet: s.fleet, trace: s.trace}
 }
 
 // dispatcher claims one fire and publishes it.
@@ -717,6 +729,7 @@ func (s *Scheduler) dispatcher() dispatcher {
 type dispatcher struct {
 	pub    Publisher
 	ledger Claimer
+	fleet  fleettime.Clock
 	trace  func(context.Context) events.TraceContext
 }
 
@@ -781,6 +794,7 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 			TargetHandle: handle,
 		},
 		ScheduledAt: fireUTC,
+		FiredAt:     d.fleet.Started(),
 		Outcome:     f.outcome,
 		TraceID:     trace.TraceID,
 	})
@@ -929,6 +943,7 @@ func (s *Scheduler) recordSkip(ctx context.Context, e Entry, handle string, fire
 			TargetHandle: handle,
 		},
 		ScheduledAt: fireUTC,
+		FiredAt:     s.fleet.Started(),
 		Outcome:     OutcomeSkippedCatchup,
 	})
 	if err != nil {
@@ -996,6 +1011,7 @@ func (s *Scheduler) recordSkipped(ctx context.Context, e Entry, handle string, f
 			TargetHandle: handle,
 		},
 		ScheduledAt: fireUTC,
+		FiredAt:     s.fleet.Started(),
 		Outcome:     outcome,
 	})
 	if err != nil {
