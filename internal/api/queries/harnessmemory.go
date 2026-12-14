@@ -37,14 +37,24 @@ import (
 // sealed object on this node. Text passes [redact.Secrets] at this read and is
 // held to [SeatHarnessFileViewMaxBytes].
 
+// THE HOPS A FILE'S BYTES TAKE, and the bound on each. The estate router
+// answers `executor.harness_file` and `executor.harness_sets` with the STORED
+// rows, never this view: content inline to a record's cap
+// (executordomain.HarnessInlineMaxBytes), entries at theirs, within one read's
+// answer (statelog.AnswerBytes), which P1's caps keep it in (estate's
+// TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter). Content in an
+// object opens on this node out of the object store and crosses no router.
+// The view is built here, after those hops, so only the reply to the person
+// carries it, and [SeatHarnessFileViewMaxBytes] binds that hop alone.
+
 // SeatHarnessFileViewMaxBytes is the most a read hands out of one harness
 // file's parts, measured as the answer sends them: each part's JSON, its text
 // escaped and its key, turn and read beside it ([harnessParts]). Counted
 // encoded, so the bound holds the answer whatever the text escapes to and
 // however many entries the file holds.
 //
-// SEVEN MEBIBYTES: the 8 MiB reply every transport carries
-// (queue.MaxPayloadBytes) less one for the file's row and the reply's own
+// SEVEN MEBIBYTES: the 8 MiB reply a message carries, the API's to the person
+// (queue.MaxPayloadBytes), less one for the file's row and the reply's own
 // fields, which take a few KiB. The largest file a seat keeps
 // ([executorkeep.HarnessFileMaxBytes]), every byte escaped six times, beside
 // every entry its set may hold at their caps, is sent whole
