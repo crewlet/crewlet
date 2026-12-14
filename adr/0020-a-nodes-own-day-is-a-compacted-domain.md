@@ -36,11 +36,11 @@ that ends it, which states the whole turn — its reviews, its send-backs, every
 segment's duration — because its other records reach the data nodes a custody
 batch at a time, kept by whichever node won each claim, and a resumed turn
 leaves its first segment on another node: summed from what each node held,
-the turn was counted short on one node and nowhere on the rest. So a row
-changes only the day it falls on — but for a turn whose end states no tally —
-one a build before that record ended, or one this build ended after resuming a
-park such a build made — which is read off its records as it always was — and
-a batch settled as kept changes the days its rows fall on, however far back;
+the turn was counted short on one node and nowhere on the rest. A turn whose
+end states no tally (one resumed from a park a build before that record made)
+counts nowhere. So a row changes only the day it falls on (spend, the days its
+charges named; below), and a batch settled as kept changes those days, however
+far back;
 the node derives every such day again, except one older than its event log is
 read back, which keeps the value it was last published at rather than be
 replaced by a derivation of rows partly swept. A day derived again keeps the instants it
@@ -51,7 +51,22 @@ grows, so a smaller derivation proves the node's own log lost rows — a
 restore, an emptied store, a parked turn's earliest records swept — rather
 than that the day shrank, and what goes out is the derivation JOINED with the
 fleet's record, every figure at the larger of the two, which on an ordinary
-day is the derivation itself. `internal/usage`'s publisher says how.
+day is the derivation itself. `internal/usage`'s publisher says how. A row
+falls on the day its record's `event_time` falls on, an instant stamped on the
+clock of the node that emitted the event. Each tick finds today at the fleet's
+time, cut at its latest edge as a budget window is (ADR-0019), so the day a
+node publishes as today has begun by the day the budget counts in.
+
+**Spend counts in the day it was charged.** A spend record (a phase, a
+collected launch, an auxiliary record) names its tokens and calls per company
+day its charges counted in, by the label the budget cut (`spend_days`), and
+each share counts in that day whenever the record was written: a phase charged
+either side of midnight counts in both, as its budget did, and a record that
+names no day counts in none. A record names at most the longest budget
+period's days plus one (`toolloop.MaxSpendDays`, 32 today); a phase charged
+over more folds its oldest days into one entry on the newest of them, counted
+by `crewlet.usage.spend_days.folded`, so only their split is lost. A call a
+record names one day for is charged at the instant that day was cut on.
 
 **The horizon is the applier's.** A record for day D deletes every row older
 than D minus 181 days in the transaction that writes D, which is a pure function

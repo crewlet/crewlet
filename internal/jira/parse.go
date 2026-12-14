@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -124,11 +125,26 @@ func (p *Parser) Source() string { return Backend }
 // colleague they are "watching this issue", which is the one framing that
 // makes a direct ask look like background noise. Jira makes that easy to get
 // wrong: it adds a mentioned user to the watcher list, so both reasons are
-// true for the same person on nearly every comment.
+// true for the same person on nearly every comment. Every copy is sequenced on
+// Jira's clock, the delivery's `timestamp`, the same on each of its retries.
 func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
+	return notify.Sequence(p.route(ctx, w, reg),
+		notify.Sequenced{At: notify.UnixMilli(w.Body["timestamp"]), Late: DeliveryWindow}), nil
+}
+
+// DeliveryWindow is how late a Jira delivery's instant is honoured. Jira Cloud
+// retries five times, 5 to 15 minutes apart, but after 30 minutes of failures
+// tries each webhook once until one succeeds, with no cap, and promises no
+// delivery time for its Secondary flow (developer.atlassian.com, Jira Cloud
+// "Webhooks", "Retry policy"). A day keeps a late copy's true instant; a wider
+// window costs no order, only lets a far-off ts sort before the rest.
+const DeliveryWindow = 24 * time.Hour
+
+// route is the routing rule [Parser.Parse] describes.
+func (p *Parser) route(ctx context.Context, w types.RawWebhook, reg *notify.Registry) []notify.Routed {
 	event := str(w.Body, "webhookEvent")
 	if !issueEvents[event] && !commentEvents[event] {
-		return nil, nil
+		return nil
 	}
 	base, ok := p.base(w.Body, reg)
 	if !ok {
@@ -136,7 +152,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		// — the watcher lookup, the conversation key, the recon pointer
 		// — so a copy without one is a wake with nowhere to look.
 		log.DebugContext(ctx, "jira_event_names_no_issue", "event_type", event)
-		return nil, nil
+		return nil
 	}
 	meta := base.Metadata
 	actor := meta[notify.ActorField]
@@ -153,7 +169,7 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	targets = append(targets, targetsOf(p.watching(ctx, meta["issue_key"]), ViaWatcher)...)
 
 	if copies := p.directed(base, targets, actor, reg); len(copies) > 0 {
-		return copies, nil
+		return copies
 	}
 	// NOBODY HERE WAS REACHED. The lead is woken unless the actor is the
 	// issue's own assignee, the one case where the work is demonstrably
@@ -167,9 +183,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	if meta["assignee_account_id"] != "" && meta["assignee_account_id"] == actor {
 		log.DebugContext(ctx, "jira_actor_owns_the_issue", "issue", meta["issue_key"],
 			"event_type", event)
-		return nil, nil
+		return nil
 	}
-	return p.leadCopy(base, meta["project"], actor, reg), nil
+	return p.leadCopy(base, meta["project"], actor, reg)
 }
 
 // target is one recipient and why.

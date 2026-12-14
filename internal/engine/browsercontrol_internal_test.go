@@ -145,7 +145,7 @@ func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 // the store's error.
 func TestAHoldIsKeptOnItsRunsRecordAsItsTenureStands(t *testing.T) {
 	t.Parallel()
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "turn-9", AgentHandle: "swe"},
 		sandbox.Fence{})
 	if err != nil {
@@ -217,7 +217,7 @@ func TestAHoldIsKeptOnItsRunsRecordAsItsTenureStands(t *testing.T) {
 func TestANodesHoldBookNamesEachTraceByItsRunsRecord(t *testing.T) {
 	t.Parallel()
 	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
-	if _, err := sandbox.NewCoordStore(fleet).BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1",
+	if _, err := sandbox.NewCoordStore(fleet, unmeasuredFleet).BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1",
 		AgentID: "agent-7", AgentHandle: "swe", Role: "Engineer", WorkKey: "issue-4", TraceID: "trace-1",
 		SpanID: "span-1"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)

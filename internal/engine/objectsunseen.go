@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -49,7 +48,7 @@ func (e *Engine) unseen(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("list the live data nodes: %w", err)
 	}
 	var why []string
-	if logs := foreignLogs(rows, e.countedOn(ctx, rows, live, e.now()), registeredNames()); len(logs) > 0 {
+	if logs := foreignLogs(rows, e.countedOn(ctx, rows, live, e.domainLogReading), registeredNames()); len(logs) > 0 {
 		why = append(why, logs...)
 	}
 	if e.backends.Store != nil {
@@ -100,13 +99,14 @@ func foreignLogs(rows []coord.NodePositions, counted map[string]bool, known []st
 // countedOn is every node the fleet counts on at least one log this build
 // registers, from the register's rows and the live data nodes given: each log's
 // [statelog.CountedSet], less the nodes this node's copy of the estate has
-// evicted on that log. ONE READING for [Engine.counted] and [Engine.unseen], so
-// the snapshot loop and the collector never disagree about who the fleet is.
+// evicted on that log, past the window on the log's clock as clockOf reads it.
+// ONE READING for [Engine.counted] and [Engine.unseen], so the snapshot loop
+// and the collector never disagree about who the fleet is.
 //
-// A log whose eviction rows cannot be read subtracts none: counting more holds
-// a deletion back rather than letting one through.
+// A log whose eviction rows or clock cannot be read subtracts none: counting
+// more holds a deletion back rather than letting one through.
 func (e *Engine) countedOn(ctx context.Context, rows []coord.NodePositions,
-	live []statelog.Presence, now time.Time) map[string]bool {
+	live []statelog.Presence, clockOf logReader) map[string]bool {
 
 	var db *store.DB
 	if e.backends != nil {
@@ -115,7 +115,11 @@ func (e *Engine) countedOn(ctx context.Context, rows []coord.NodePositions,
 	counted := map[string]bool{}
 	for _, domain := range registeredDomains() {
 		tombs, _ := logTombstones(ctx, db, domain, 0)
-		for _, n := range statelog.CountedSet(now, reportedPositions(rows, domain.Name()), live, tombs) {
+		var clock coord.LogReading
+		if len(tombs) > 0 {
+			clock = clockOf(ctx, domain.Name())
+		}
+		for _, n := range statelog.CountedSet(clock, reportedPositions(rows, domain.Name()), live, tombs) {
 			counted[n.NodeID] = true
 		}
 	}

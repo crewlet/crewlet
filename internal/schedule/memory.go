@@ -27,7 +27,9 @@ func NewMemoryLedger() *MemoryLedger { return &MemoryLedger{claim: map[FireKey]R
 
 // Claim records a fire, reporting whether this call wrote the row.
 func (m *MemoryLedger) Claim(_ context.Context, run Run) (bool, error) {
-	run = Stamped(run)
+	if err := Unstamped(run); err != nil {
+		return false, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.claim == nil {
@@ -60,7 +62,7 @@ func (m *MemoryLedger) Purge(_ context.Context, before time.Time) (int, error) {
 	defer m.mu.Unlock()
 	dropped := 0
 	for key, run := range m.claim {
-		if run.FiredAt.Before(before) {
+		if run.FiredAt.Shown().Before(before) {
 			// Deleting the map entry drops the record AND the claim in one
 			// move, because here they are the same thing. Two structures
 			// means remembering to sweep both, and the one that gets

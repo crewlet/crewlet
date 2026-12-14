@@ -130,10 +130,9 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			out = append(out, notify.Routed{
 				Inbound: inboundOf(record, payload, recordID, concern),
 				To:      notify.Recipient{Handle: c.Handle},
-				WakeID:  changefeed.WakeID(NoticeID(recordID, concern.Change.ChangeID), c.Handle),
-				// The record's own instant, the same on every copy
-				// ([notify.Routed.WakeAt]).
-				WakeAt: record.CreatedAt,
+				// No WakeAt: the wake takes its delivery's, the log's
+				// broker instant ([notify.Routed.WakeAt]).
+				WakeID: changefeed.WakeID(NoticeID(recordID, concern.Change.ChangeID), c.Handle),
 			})
 		}
 	}

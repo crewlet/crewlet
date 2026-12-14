@@ -37,6 +37,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/auxspend"
 )
 
 // Grant is an assistant grant as the orchestrator holds it: an id it can log
@@ -82,6 +84,11 @@ type Request struct {
 	// read a write's preview diffs against. Never more than that, whatever
 	// a caller asks.
 	ReadLimit int
+	// Spend is what a route that calls a model on the turn's behalf (a web
+	// search) records and charges that call under: the turn's attribution
+	// and its meter, so the charge and the record read one instant. In
+	// process only, never sent; nil for a route that calls none.
+	Spend *auxspend.Use
 }
 
 // Bound is how much of r's answer is kept: a step's bound, or the larger one
@@ -168,10 +175,9 @@ type Response struct {
 const ReadLifetime = 20 * time.Minute
 
 // MaxResponseBytes is the most of one answer a call reads: sixty-four
-// kibibytes, sixteen of answer_knowledge's four-kibibyte sources: what one
-// step reads before the model's own cut (16 KiB per result, which is what
-// keeps a turn's steps inside the model's context) and the cards' (256 KiB per
-// card) apply.
+// kibibytes, four times the 16 KiB the model's own cut keeps of one result
+// (which keeps a turn's steps inside the model's context), read before that
+// cut and the cards' (256 KiB per card) apply.
 const MaxResponseBytes = 64 << 10
 
 // PreviewMaxResponseBytes is the most of one answer a write's PREVIEW reads:

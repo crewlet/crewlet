@@ -55,9 +55,9 @@ type Prompt interface {
 	// RequiresRecon reports that the body only says WHERE to look.
 	//
 	// A webhook saying "PR #42 got a comment" gives a seat no context until it
-	// fetches the thread. When true, the turn-start relevance filters skip
-	// their auxiliary model call: filtering against a bare pointer is worth
-	// nothing and the agent is told to re-query after it has looked.
+	// fetches the thread. When true, the turn-start similarity searches skip
+	// their embedding: ranking against a bare pointer is worth nothing and
+	// the agent is told to re-query after it has looked.
 	RequiresRecon(n Inbound) bool
 
 	// SubjectIsLabel reports that the subject is the SURFACE's name for the

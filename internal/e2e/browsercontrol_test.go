@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	seatbrowser "github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -42,17 +43,17 @@ import (
 )
 
 // A PERSON TAKES A SEAT'S BROWSER FROM ITS AGENT, LOSES IT TO THE RUN'S PARK
-// AND HANDS IT BACK, in a real container box, through REST in her session:
-// the agent's next call, one the case names, is refused in her words; she
-// renews and lets go; the park ends her second hold job_ended, as her stream,
-// her renewal and the run's record tell; the continued job's first call is
-// refused once with both ends, its next not; a third hold handed back with a
-// note reads free and offered to her at once, in her read and stream alike,
-// the job's next call refused once in her words, the note fenced as hers, as
-// the trace keeps; each gesture audited once. Mutations, each red: no hold
-// restated; a park leaving the lease live; a release unaudited; the named
-// call unmade; a paused stream told a hold; an end without its note; the
-// holder never asked; a hand-back unaudited, or told to no view.
+// AND HANDS IT BACK, in a real container box, through REST in her session: the
+// agent's named call is refused in her words; she renews and lets go; the park
+// ends her second hold job_ended, as her stream, renewal and record tell; the
+// continued job's first call is refused once with both ends, its next not; a
+// third hold, handed back with a note, answers the job's wait_for_browser, the
+// note fenced as hers and traced, is free and offered to her in read and
+// stream alike, and refuses no call; a fourth's refuses the next once; each
+// gesture audited once. Mutations, each red: no hold restated; a park leaving
+// the lease live; a release unaudited; the named call unmade; a paused stream
+// told a hold; an end without its note; the holder never asked; a hand-back
+// unaudited or told to no view; the wait unoffered or queuing no told.
 func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("a container runs Linux, and the newest Chromium pin is this host's build")
@@ -178,11 +179,12 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 		t.Errorf("the continued job's second call was refused: %q", calls[2].Text)
 	}
 
-	// THE HAND-BACK, of a third take while the continued job waits, with a
-	// note: delivered by the node holding the seat, her read right after it
-	// shows the browser free and offered to her, her take admitted, as her
-	// stream of the job does, one teller telling both; the box is told before
-	// the job's next call, which is refused once with her words for that end.
+	// THE HAND-BACK, of a third take while the continued job waits for its
+	// browser back, with a note: delivered by the node holding the seat, her
+	// read right after it shows the browser free and offered to her, her take
+	// admitted, as her stream of the job does, one teller telling both; it
+	// answers the wait with her end, the note fenced as hers, and the box,
+	// told so before the job's next call, refuses that call nothing.
 	third := hand.take(t, l2)
 	since3 := hand.held(t, l2, third)
 	watched := watchOf(t, n.node, jane, hand.reader, l2)
@@ -191,6 +193,8 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 		return v != nil && v.Control != nil && v.Control.Phase == control.PhaseHeld &&
 			v.Control.Epoch == third.epoch && v.Control.You
 	})
+	releaseRun(t, home)
+	inFlight(t, n, l2, builtin.WaitForBrowserTool)
 	const note = "Approved the invoice.\nThe export is in Downloads."
 	if status, body := hand.send(t, http.MethodPost, l2, third.handBack(l2, seatbrowser.HandBackDone, note)); status !=
 		http.StatusOK || !bytes.Equal(bytes.TrimSpace(body), []byte(`{"note":"delivered"}`)) {
@@ -214,10 +218,40 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 		t.Errorf("the hand-back's hold was traced as %+v, want handed back, done, with her note and the box's "+
 			"report", trace)
 	}
+	if waited := callsFiled(t, release, 4)[3]; waited.Tool != builtin.WaitForBrowserTool || waited.Error ||
+		!waitAnsweredHandBack(waited.Text, since3, note) {
+		t.Errorf("the continued job's wait for its browser was answered %+v, want her end from %s UTC alone, "+
+			"handed back saying she did what she took it for, her note fenced as hers", waited, clock(since3))
+	}
+	boxLogged(t, home, "the box dropping the end the wait told", "wait_told", func(fields []byte) bool {
+		var told struct {
+			Epoch   int64 `json:"epoch"`
+			Dropped bool  `json:"dropped"`
+		}
+		return json.Unmarshal(fields, &told) == nil && told.Epoch == third.epoch && told.Dropped
+	})
 	releaseRun(t, home)
-	if told := callsFiled(t, release, 4)[3]; !told.Error || !handedBackWith(told.Text, since3, note) {
-		t.Errorf("the continued job's call after her hand-back was answered %+v, want refused with her "+
-			"words for it from %s UTC, her note fenced as hers, then %q", told, clock(since3),
+	if call := callsFiled(t, release, 5)[4]; call.Error {
+		t.Errorf("the continued job's call once its wait told her hand-back was refused: %q", call.Text)
+	}
+
+	// AND ONE NO WAIT TELLS, of a fourth take: the box tells the job's next
+	// call, refused once with her words for that end.
+	fourth := hand.take(t, l2)
+	since4 := hand.held(t, l2, fourth)
+	if status, body := hand.send(t, http.MethodPost, l2, fourth.handBack(l2, seatbrowser.HandBackDone, note)); status !=
+		http.StatusOK || !bytes.Equal(bytes.TrimSpace(body), []byte(`{"note":"delivered"}`)) {
+		t.Errorf("her second hand-back answered %d %s, want 200, the note delivered", status, body)
+	}
+	if trace := heldTraced(t, n.node, l2, fourth.epoch); trace.EndedBy != coord.ControlHandedBack ||
+		trace.Note != note || !trace.BoxReport {
+		t.Errorf("the second hand-back's hold was traced as %+v, want handed back with her note and the box's "+
+			"report", trace)
+	}
+	releaseRun(t, home)
+	if told := callsFiled(t, release, 6)[5]; !told.Error || !handedBackWith(told.Text, since4, note) {
+		t.Errorf("the continued job's call after her second hand-back was answered %+v, want refused with her "+
+			"words for it from %s UTC, her note fenced as hers, then %q", told, clock(since4),
 			seatbrowser.ClosingWords)
 	}
 	releaseRun(t, home)
@@ -225,15 +259,84 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 		t.Errorf("the turn settled %q, want the carried-on run's own delivered", outcome)
 	}
 
-	// THE AUDIT: each take, the release and the hand-back, once, the
+	// THE AUDIT: each take, the release and each hand-back, once, the last
 	// hand-back saying what she said she did and that she left a note.
 	controlsRecorded(t, n.node, l1, []controlGesture{{types.ControlPhaseTaken, first.epoch},
 		{types.ControlPhaseReleased, first.epoch}, {types.ControlPhaseTaken, second.epoch}})
 	handed := controlsRecorded(t, n.node, l2, []controlGesture{{types.ControlPhaseTaken, third.epoch},
-		{types.ControlPhaseHandedBack, third.epoch}})
+		{types.ControlPhaseHandedBack, third.epoch}, {types.ControlPhaseTaken, fourth.epoch},
+		{types.ControlPhaseHandedBack, fourth.epoch}})
 	if r := handed[len(handed)-1]; r.Result != seatbrowser.HandBackDone || !r.Noted {
 		t.Errorf("the hand-back was recorded %+v, want it done, with a note", *r)
 	}
+}
+
+// waitAnsweredHandBack reports whether text is a wait_for_browser answer
+// telling one end alone, her hold since since handed back, saying she did what
+// she took it for, with note fenced as hers under the fence the answer
+// carries.
+func waitAnsweredHandBack(text string, since time.Time, note string) bool {
+	var answer struct {
+		Outcome string `json:"outcome"`
+		Ends    []struct {
+			By      string    `json:"by"`
+			From    time.Time `json:"from"`
+			EndedBy string    `json:"ended_by"`
+			Result  string    `json:"result"`
+			Note    string    `json:"note"`
+		} `json:"ends"`
+	}
+	if json.Unmarshal([]byte(text), &answer) != nil || answer.Outcome != string(control.OutcomeEnded) ||
+		len(answer.Ends) != 1 {
+		return false
+	}
+	end := answer.Ends[0]
+	const marker = "[untrusted:"
+	token := len(provenance.NewBoundary())
+	if !strings.HasPrefix(end.Note, marker) || len(end.Note) < len(marker)+token {
+		return false
+	}
+	fence := provenance.Boundary(end.Note[len(marker) : len(marker)+token])
+	fenced := provenance.LabelForHosted("swe", provenance.SourceBrowserHandBack,
+		[]provenance.Author{{Kind: iam.ActorHuman, Seat: janeSeat}}, true).Fence(fence, note)
+	return end.By == janeSeat && clock(end.From) == clock(since) && end.EndedBy == string(coord.ControlHandedBack) &&
+		end.Result == string(seatbrowser.HandBackDone) && end.Note == fenced
+}
+
+// inFlight waits for the bridged log of run's job to hold a call of tool in
+// flight: one the node took, and has not answered.
+func inFlight(t *testing.T, n *codingNode, run sandbox.PendingRun, tool string) {
+	t.Helper()
+	runs := sandbox.NewCoordStore(n.engine.Backends().Fleet, n.engine.FleetTime)
+	var logged sandbox.BridgeLog
+	waitFor(t, tool+" in flight on the job's log", func() bool {
+		var err error
+		logged, err = runs.BridgeLog(t.Context(), run)
+		return err == nil && slices.ContainsFunc(logged.InFlight, func(c sandbox.BridgeCall) bool {
+			return c.Name == tool
+		})
+	}, func() string { return fmt.Sprintf("%+v", logged.InFlight) })
+}
+
+// boxLogged waits for the supervisor.log of the box whose home is home to hold
+// an entry of kind whose fields match holds for: what the box did that it
+// records nowhere a case reads otherwise.
+func boxLogged(t *testing.T, home, what, kind string, match func(fields []byte) bool) {
+	t.Helper()
+	file := filepath.Join(boxhelper.Folder(home), "supervisor.log")
+	waitFor(t, what, func() bool {
+		raw, err := os.ReadFile(file) //nolint:gosec // the case's own box's log
+		if err != nil {
+			return false
+		}
+		for line := range strings.Lines(string(raw)) {
+			_, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+			if k, fields, ok := strings.Cut(rest, " "); ok && k == kind && match([]byte(fields)) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // handedBackWith reports whether text is the refusal of a job's call once the
@@ -551,7 +654,7 @@ func heldTraced(t *testing.T, n *node, run sandbox.PendingRun, epoch int64) *typ
 func storedEvents(t *testing.T, n *node, kind string) []events.Event {
 	t.Helper()
 	stored := n.engine.Backends().Store.Events()
-	rows, err := stored.List(t.Context(), store.ListQuery{Type: kind, Limit: 50})
+	rows, err := stored.List(t.Context(), store.ListQuery{FloorAt: time.Now(), Type: kind, Limit: 50})
 	if err != nil {
 		return nil
 	}

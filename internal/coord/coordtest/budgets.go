@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -41,7 +42,13 @@ const ContendingNodes = 4
 // windows is the suite's current windows: the day, week and month of the
 // harness's fixed instant, in UTC.
 func (h *fleetHarness) windows() coord.Windows {
-	return coord.WindowsAt(h.now(), time.UTC)
+	return windowsAt(h.now(), time.UTC)
+}
+
+// windowsAt is the windows the fleet's time at cuts, on a clock with no
+// measure, so its edges are at itself (coord.WindowsAt).
+func windowsAt(at time.Time, loc *time.Location) coord.Windows {
+	return coord.WindowsAt(fleettime.New(func() time.Time { return at }, nil), loc)
 }
 
 // day caps the day window alone, which is what every case that is about the
@@ -189,7 +196,7 @@ func windowRollover(h *fleetHarness) {
 		h.t.Fatalf("load America/New_York: %v", err)
 	}
 	at := func(y int, m time.Month, d, hh, mm int) coord.Windows {
-		return coord.WindowsAt(time.Date(y, m, d, hh, mm, 0, 0, ny), ny)
+		return windowsAt(time.Date(y, m, d, hh, mm, 0, 0, ny), ny)
 	}
 	caps := coord.Caps{period.Day: 300, period.Week: 450, period.Month: 800}
 	charge := func(w coord.Windows, tokens int) coord.Spend {
@@ -252,7 +259,7 @@ func windowRollover(h *fleetHarness) {
 
 	// The last second of March: a fresh day and a fresh week (Monday the
 	// 30th began it), and a month with 49 tokens left.
-	lastOfMarch := coord.WindowsAt(time.Date(2026, time.March, 31, 23, 59, 59, 0, ny), ny)
+	lastOfMarch := windowsAt(time.Date(2026, time.March, 31, 23, 59, 59, 0, ny), ny)
 	refused("March is nearly spent", charge(lastOfMarch, 100), period.Month, lastOfMarch)
 	want("the 31st", lastOfMarch, 100, 100, 851)
 
@@ -772,7 +779,7 @@ var budgetCases = []fleetCase{{
 			caps: coord.Caps{period.Day: 100, period.Month: 100},
 			want: period.Month,
 		}} {
-			w := coord.WindowsAt(tc.at, time.UTC)
+			w := windowsAt(tc.at, time.UTC)
 			if got := h.chargeAt(w, testSeat, 100, tc.caps, nil); !got.OK {
 				h.t.Fatalf("%s: the first charge was refused: %+v", tc.what, got)
 			}
@@ -812,7 +819,7 @@ var budgetCases = []fleetCase{{
 		// would hand tomorrow its whole allowance again on every charge a
 		// trailing clock makes.
 		today := h.windows()
-		tomorrow := coord.WindowsAt(today[0].End, time.UTC)
+		tomorrow := windowsAt(today[0].End, time.UTC)
 		if got := h.chargeAt(tomorrow, testSeat, 60, day(100), nil); !got.OK {
 			h.t.Fatalf("the leading node's charge was refused: %+v", got)
 		}
@@ -1043,13 +1050,49 @@ var budgetCases = []fleetCase{{
 		// allowance as far as the store can know: it is told the windows
 		// the spend was collected in and no other instant.
 		today := h.windows()
-		tomorrow := coord.WindowsAt(today[0].End, time.UTC)
+		tomorrow := windowsAt(today[0].End, time.UTC)
 		h.charge(testSeat, 90, day(100), nil)
 		if _, err := h.f.PostCharge(h.ctx, testSeat, 50, tomorrow); err != nil {
 			h.t.Fatalf("PostCharge: %v", err)
 		}
 		if got := h.usedAt(tomorrow, coord.OrgScope).In(period.Day).Used; got != 50 {
 			h.t.Fatalf("tomorrow's day holds %d, want the 50 collected in it", got)
+		}
+	},
+}, {
+	name: "a post-charge into a rolled day leaves today's admission untouched",
+	fn: func(h *fleetHarness) {
+		// Spend recorded after its day turned over (a seat's share retried
+		// past midnight) counts in the windows it names: never in today's
+		// day, which today's rounds are judged against, but in a week or
+		// month that day shares with today.
+		today := h.windows()
+		yesterday := windowsAt(today[0].Start.Add(-time.Hour), time.UTC)
+		h.charge(testSeat, 30, day(100), day(100))
+		if _, err := h.f.PostCharge(h.ctx, testSeat, 50, yesterday); err != nil {
+			h.t.Fatalf("PostCharge: %v", err)
+		}
+		if _, err := h.f.PostChargeSeat(h.ctx, testSeat, 20, yesterday); err != nil {
+			h.t.Fatalf("PostChargeSeat: %v", err)
+		}
+		for _, scope := range []string{coord.OrgScope, testSeat} {
+			late := 50
+			if scope == testSeat {
+				late = 70
+			}
+			got := h.usedAt(today, scope)
+			for i, p := range period.Periods {
+				want := 30
+				if yesterday[i].Label == today[i].Label {
+					want += late
+				}
+				if used := got.In(p).Used; used != want {
+					h.t.Fatalf("%s's %s after yesterday's post-charges = %d, want %d", scope, p, used, want)
+				}
+			}
+		}
+		if next := h.charge(testSeat, 60, day(100), day(100)); !next.OK {
+			h.t.Fatalf("today's round = %+v, want it admitted: yesterday's spend is not today's", next)
 		}
 	},
 }, {
@@ -1299,7 +1342,7 @@ var budgetCases = []fleetCase{{
 		// The window the caller saw full is over, so the one the refusal is
 		// judged in is a fresh window nobody has refused.
 		today := h.windows()
-		tomorrow := coord.WindowsAt(today[0].End, time.UTC)
+		tomorrow := windowsAt(today[0].End, time.UTC)
 		if _, err := h.f.PostCharge(h.ctx, testSeat, 150, today); err != nil {
 			h.t.Fatalf("PostCharge: %v", err)
 		}
@@ -1325,7 +1368,7 @@ var budgetCases = []fleetCase{{
 		// it. The next charge is refused against tomorrow (a slot never
 		// rolls back), so a refusal judged from today is tomorrow's too.
 		today := h.windows()
-		tomorrow := coord.WindowsAt(today[0].End, time.UTC)
+		tomorrow := windowsAt(today[0].End, time.UTC)
 		if got := h.chargeAt(tomorrow, testSeat, 150, nil, nil); !got.OK {
 			h.t.Fatalf("the leading node's uncapped charge was refused: %+v", got)
 		}

@@ -58,7 +58,7 @@ func TestATurnsCostIsItsPhasesAndItsInTurnAuxiliarySpend(t *testing.T) {
 	t.Parallel()
 	got := tokens.Aggregate([]tokens.Record{
 		rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:05Z", 90, 30),
-		auxRec(tokens.StageTurn, "memory_filter", "t1", "2026-06-14T12:00:01Z", 1, 300),
+		auxRec(tokens.StageTurn, "wake_triage", "t1", "2026-06-14T12:00:01Z", 1, 300),
 		auxRec("reflection", "persist_decider", "t1", "2026-06-14T12:00:20Z", 1, 5000),
 	}, tokens.Options{Since: since, Until: until})
 
@@ -90,8 +90,8 @@ func TestTheTurnStageIsTheCataloguesOwn(t *testing.T) {
 	}
 }
 
-// A PERSON IS NOBODY'S SEAT. A person's auxiliary spend — a question answered
-// on the operator surface — names no agent and no agent role of its own, only
+// A PERSON IS NOBODY'S SEAT. A person's auxiliary spend — a call made for their
+// Ask Crewlet conversation — names no agent and no agent role of its own, only
 // the role of the person's seat; keyed as seats are, every person would share
 // one empty id on a named window, and on the live one a person would be folded
 // into whatever seat carried their role. Each person is their own row, marked
@@ -100,7 +100,7 @@ func TestTheTurnStageIsTheCataloguesOwn(t *testing.T) {
 func TestAPersonsSpendIsTheirOwnRowOnBothWindows(t *testing.T) {
 	t.Parallel()
 	person := func(handle string, total int) tokens.Record {
-		r := auxRec("operator", "answer_knowledge", "", "2026-06-14T12:00:09Z", 1, total)
+		r := auxRec("operator", "assistant_title", "", "2026-06-14T12:00:09Z", 1, total)
 		r.AgentID, r.AgentRole, r.Person = "", "Founder", handle
 		r.EventID += handle
 		return r
@@ -123,10 +123,10 @@ func TestAPersonsSpendIsTheirOwnRowOnBothWindows(t *testing.T) {
 	named := tokens.FoldDaily([]tokens.Cell{
 		cell("2026-06-14", "ceo", "execute", "sonnet", 60),
 		{Day: "2026-06-14", Handle: "maya", Role: "Founder", Person: true,
-			Phase: tokens.PhaseAuxiliary, Worker: "answer_knowledge", Model: "haiku",
+			Phase: tokens.PhaseAuxiliary, Worker: "assistant_title", Model: "haiku",
 			Bucket: tokens.Bucket{TotalTokens: 70, Calls: 2}},
 		{Day: "2026-06-14", Handle: "ana", Role: "Founder", Person: true,
-			Phase: tokens.PhaseAuxiliary, Worker: "answer_knowledge", Model: "haiku",
+			Phase: tokens.PhaseAuxiliary, Worker: "assistant_title", Model: "haiku",
 			Bucket: tokens.Bucket{TotalTokens: 20, Calls: 1}},
 	}, nil, tokens.DailyOptions{Range: r})
 	people := 0
@@ -159,7 +159,7 @@ func TestAPersonsSpendIsTheirOwnRowOnBothWindows(t *testing.T) {
 func TestAPersonIsNamedByTheRoleTheirNewestRecordCarries(t *testing.T) {
 	t.Parallel()
 	asked := func(role, at string) tokens.Record {
-		r := auxRec("operator", "answer_knowledge", "", at, 1, 10)
+		r := auxRec("operator", "assistant_title", "", at, 1, 10)
 		r.AgentID, r.AgentRole, r.Person = "", role, "maya"
 		r.EventID += role
 		return r
@@ -199,11 +199,11 @@ func TestEqualPeopleAreOrderedByTheirOwnHandle(t *testing.T) {
 	var records []tokens.Record
 	var cells []tokens.Cell
 	for _, h := range handles {
-		r := auxRec("operator", "answer_knowledge", "", "2026-06-14T12:00:09Z", 1, 40)
+		r := auxRec("operator", "assistant_title", "", "2026-06-14T12:00:09Z", 1, 40)
 		r.AgentID, r.AgentRole, r.Person, r.EventID = "", "Founder", h, "q-"+h
 		records = append(records, r)
 		cells = append(cells, tokens.Cell{Day: "2026-06-14", Handle: h, Role: "Founder",
-			Person: true, Phase: tokens.PhaseAuxiliary, Worker: "answer_knowledge",
+			Person: true, Phase: tokens.PhaseAuxiliary, Worker: "assistant_title",
 			Model: "haiku", Bucket: tokens.Bucket{TotalTokens: 40, Calls: 1}})
 	}
 	r := days(t, "2026-06-14", "2026-06-14", time.UTC)
@@ -239,7 +239,7 @@ func TestEqualPeopleAreOrderedByTheirOwnHandle(t *testing.T) {
 func TestAPersonIsNamedFromTheirHumanSeatInTheChart(t *testing.T) {
 	t.Parallel()
 	seats := tokens.Seats{tokens.PersonKey("maya"): {Handle: "maya", Name: "Chair"}}
-	asked := auxRec("operator", "answer_knowledge", "", "2026-06-14T12:00:09Z", 1, 10)
+	asked := auxRec("operator", "assistant_title", "", "2026-06-14T12:00:09Z", 1, 10)
 	asked.AgentID, asked.AgentRole, asked.Person, asked.ProviderKey = "", "Founder", "maya", "cheap"
 	live := tokens.Aggregate([]tokens.Record{asked}, tokens.Options{Seats: seats, Since: since, Until: until})
 	if len(live.ByAgent) != 1 || live.ByAgent[0].Role != "Chair" || live.ByAgent[0].Handle != "maya" ||

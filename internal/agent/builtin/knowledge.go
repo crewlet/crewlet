@@ -18,9 +18,9 @@ import (
 // SearchKnowledgeTool is the tool's wire name.
 const SearchKnowledgeTool = "search_knowledge"
 
-// searchHits is how many pages one call renders: six, as the turn-start
-// prefetch block does, since a dozen titles and snippets crowd out the task.
-// Not [knowledge.DefaultLimit], the seam's own default for a backend.
+// searchHits is how many pages one call renders: six, since a dozen titles and
+// snippets crowd out the task. Not [knowledge.DefaultLimit], the seam's own
+// default for a backend.
 const searchHits = 6
 
 // KnowledgeSearcher is the two methods of [knowledge.Searcher] this tool
@@ -30,9 +30,9 @@ type KnowledgeSearcher interface {
 	Search(ctx context.Context, q knowledge.Query) knowledge.Result
 }
 
-// searchKnowledge searches the team knowledge base on demand: a trigger that
-// is a bare pointer ("PR #42 got a comment") is unsearchable at turn start,
-// and the agent that has done the recon knows what to ask for.
+// searchKnowledge searches the team knowledge base on demand: the only way a
+// seat reads it, since the agent that has read the task knows what to ask
+// for, and a search on the trigger's words ("PR #42 got a comment") does not.
 //
 // Best effort, like every read of the seam: a slow, unreachable or
 // unconfigured backend yields an empty result and a sentence saying so, never
@@ -65,10 +65,8 @@ func (t *searchKnowledge) Description() string {
 		"and conventions the company has written down. Returns ranked " +
 		"page titles with a one-line snippet each, so you can decide what " +
 		"to open; read a page in full with your knowledge-base MCP tools. " +
-		"Your prompt already carries what a search on the trigger found at " +
-		"turn start, so use this once you know what the task actually " +
-		"needs — above all when the trigger was a bare pointer (a webhook " +
-		"naming an item, a thread reply) and that block came back empty. " +
+		"Nothing is searched for you: search before writing a page or a " +
+		"procedure that may already exist. " +
 		"For a procedure you distilled from your own turns, use `" + UseSkillTool + "` " +
 		"instead: those are yours, not the team's."
 }
@@ -145,8 +143,8 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalUnavailable, waits(),
 			"No organization is in scope, so there is no knowledge base to search."), nil
 	}
-	// The cheap gate first, as the turn-start prefetch does: CanSearch does
-	// no I/O, so a seat that could hit nothing is told so without a round trip.
+	// The cheap gate first: CanSearch does no I/O, so a seat that could hit
+	// nothing is told so without a round trip.
 	if !t.search.CanSearch(seat, company) {
 		return tools.Result{Output: "Your team's knowledge base is not searchable from " +
 			"this seat — either no knowledge backend is configured, or this seat has " +
@@ -156,9 +154,9 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 	result := t.search.Search(ctx, knowledge.Query{
 		Text: query, Seat: seat, Org: company, Limit: searchHits, Mode: mode,
-		// Auto-drafts hidden, as the turn-start prefetch does: an agent
-		// cannot tell an unreviewed synthesis draft from a ratified runbook,
-		// and following one makes a draft policy nobody agreed to.
+		// Auto-drafts hidden: an agent cannot tell an unreviewed synthesis
+		// draft from a ratified runbook, and following one makes a draft
+		// policy nobody agreed to.
 		ExcludeAncestors: []string{knowledge.AutoDraftedParent},
 	})
 	if result.VendorStatus != 0 {
@@ -195,7 +193,7 @@ func (t *searchKnowledge) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		hits[0].Backend, query, knowledge.ReadPages(hits)))
 
 	// Fenced under the turn's token and the backend's label
-	// ([knowledge.Render], ADR-0040), as the turn-start block renders them.
+	// ([knowledge.Render], ADR-0040).
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d team documents match %q:\n", len(hits),
 		provenance.Neutralise(fence, clip(query)))

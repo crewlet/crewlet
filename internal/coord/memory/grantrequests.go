@@ -17,17 +17,17 @@ func (f *Fleet) GrantRequest(_ context.Context, id string) ([]byte, bool, error)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	value, ok := f.grantRequests[id]
-	return bytes.Clone(value), ok, nil
+	held, ok := f.grantRequests[id]
+	return bytes.Clone(held.Value), ok, nil
 }
 
-// GrantRequests returns every request, by id.
-func (f *Fleet) GrantRequests(_ context.Context) (map[string][]byte, error) {
+// GrantRequests returns every request, by id, each with its stamp.
+func (f *Fleet) GrantRequests(_ context.Context) (map[string]coord.StoredGrantRequest, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := make(map[string][]byte, len(f.grantRequests))
-	for id, value := range f.grantRequests {
-		out[id] = bytes.Clone(value)
+	out := make(map[string]coord.StoredGrantRequest, len(f.grantRequests))
+	for id, held := range f.grantRequests {
+		out[id] = coord.StoredGrantRequest{Value: bytes.Clone(held.Value), StoredAt: held.StoredAt}
 	}
 	return out, nil
 }
@@ -42,7 +42,8 @@ func (f *Fleet) PutGrantRequest(_ context.Context, id string, value []byte) erro
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.grantRequests[id] = bytes.Clone(value)
+	f.grantRequests[id] = coord.StoredGrantRequest{Value: bytes.Clone(value),
+		StoredAt: stamp[coord.InPositions](f)}
 	return nil
 }
 

@@ -7,7 +7,7 @@
  * where they are asked, in `Palette.tsx`; what is here is the index of
  * screens, seats, units and tools the frame already has, the ids a person
  * pastes out of a log, the per-browser commands, and the rules that decide
- * which scope a keystroke is in and when a question is worth asking.
+ * which scope a keystroke is in and when a search is worth asking.
  */
 
 import type { GlyphName } from "@crewlethq/icons/glyphs";
@@ -134,30 +134,6 @@ export const CODE_PLACE_HITS = 5;
  */
 export const CODE_SEARCH_MIN = CODE_SEARCH_TRIGRAM_BYTES;
 export const ALL_ROWS = 3;
-
-/**
- * How many task and page hits All shows UNDER AN ANSWER — two of each.
- *
- * THE ACTIONS STAY IN THE FIRST SCREEN. An answer card with a three-line
- * paragraph and its source chips stands about 160px; under it three tasks and
- * three pages put the three actions — the rows a question is typed to reach —
- * below the fold of a 900px window (the kit's frame there is 666px tall). Two
- * of each is what the approved palette draws under its answer, and the answer
- * itself is written from those same top hits, so the third of each is the row
- * the paragraph has already read out. Taken from the moment the term reads
- * as a question, not when the answer lands, so the list does not shrink
- * under the highlight 800 ms after the person stopped typing.
- */
-export const ALL_ROWS_UNDER_ANSWER = 2;
-
-/**
- * How many of an answer's sources are drawn as chips, on ONE line; the rest
- * are "+N", and every source — these four included — is a row under
- * "Sources of the answer", which is how a keyboard reaches any of them. Four
- * chips of a title each fill the 720px card's line; a second line of chips
- * is what pushed the actions off the first screen.
- */
-export const SOURCE_CHIPS = 4;
 
 /**
  * The longest text the engine resolves to a colleague, in UTF-8 bytes:
@@ -537,7 +513,7 @@ export function matchingSeats(index: OrgIndex, query: string, cap: number): Seat
   return ranked(
     index.seats.filter((s) => s.handle !== ""),
     query,
-    (s) => [s.name, s.handle, s.goal],
+    (s) => [s.name, s.title, s.handle, s.goal],
     cap,
   );
 }
@@ -777,37 +753,3 @@ export function routeProject(path: string[]): string {
   }
   return "";
 }
-
-/** A question in the form two askings of it compare equal in. */
-export function normalizeQuestion(term: string): string {
-  return term.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-/**
- * Whether a term reads as a QUESTION worth answering from the company's
- * knowledge — and so worth tokens.
- *
- * THREE WORDS AND TWELVE CHARACTERS. Every answer spends the company's
- * tokens, and a palette is mostly used to jump somewhere: "ENG-42", "spend",
- * "@ana" and "turns" are destinations, and a phrase of three words that is at
- * least twelve characters long is the shortest thing that reads as asking
- * ("why is checkout slow", "who owns billing"). Below it the rows are the
- * answer.
- */
-export function answerable(term: string): boolean {
-  const t = term.trim();
-  return t.length >= ANSWER_MIN_CHARS && t.split(/\s+/).length >= ANSWER_MIN_WORDS;
-}
-
-export const ANSWER_MIN_WORDS = 3;
-export const ANSWER_MIN_CHARS = 12;
-
-/**
- * How long typing must pause before a question is answered, in ms.
- *
- * 800: a typist's gap between keystrokes is 150–250 ms and a thinking pause
- * mid-sentence rarely passes half a second, so 800 is a question finished
- * rather than one being typed — and every trigger spends tokens, so a pause
- * that fired mid-word would pay for questions nobody asked.
- */
-export const ANSWER_IDLE_MS = 800;

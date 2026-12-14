@@ -66,9 +66,7 @@ verb and no other:
 - **The assistant's own decisions:** every `assistant.*` verb, so it can never
   approve, decline or read its own conversations, and the request guard
   refuses a grant `/assistant/` besides.
-- **An effect a grant would falsify or hide:** asking the knowledge base's own
-  model (`answer_knowledge`, a model spend outside the turn's budget meter; the
-  assistant searches the same pages itself), an open frame's render report
+- **An effect a grant would falsify or hide:** an open frame's render report
   (`artifacts.ready`, which a grant that renders nothing would falsify), a
   CI's report of a check (`code_report_check`, a measurement the row records
   as the person's CI's, which a grant that ran no check would falsify), and

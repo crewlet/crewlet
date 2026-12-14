@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -137,7 +138,21 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	}
 
 	targets = append(targets, p.thread(ctx, h, fan)...)
-	return build(h, targets, reg), nil
+	return notify.Sequence(build(h, targets, reg), notify.Sequenced{At: sequencedAt(h), Late: EventHorizon}), nil
+}
+
+// sequencedAt is GitLab's instant for a delivery that adds to a thread: a
+// note's creation (a comment on an issue, a merge request, a commit or a
+// snippet), to the millisecond from GitLab 19.0 and the second before it. An
+// issue's, a merge request's or a pipeline's own event is no message in a
+// thread, so it keeps its receipt. Not the webhook-timestamp header, which is
+// when this copy was SENT. GitLab retries no delivery; a resend, within
+// [EventHorizon], carries the same body.
+func sequencedAt(h hook) time.Time {
+	if h.Kind == "note" {
+		return h.Attrs.CreatedAt.Time
+	}
+	return time.Time{}
 }
 
 // routeIssue handles an issue's own lifecycle.

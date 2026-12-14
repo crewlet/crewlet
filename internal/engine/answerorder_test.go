@@ -417,7 +417,7 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
 
-	store := sandbox.NewCoordStore(coordmemory.NewFleet())
+	store := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
 		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
 		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},

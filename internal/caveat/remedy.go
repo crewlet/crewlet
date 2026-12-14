@@ -1,10 +1,6 @@
 package caveat
 
-import (
-	"slices"
-
-	"github.com/crewlet/crewlet/internal/iam"
-)
+import "slices"
 
 // # Where a person changes the limit that refused them (ADR-0060)
 //
@@ -76,25 +72,8 @@ func CompanyTokenBudget() Remedy { return Remedy{Setting: SettingCompanyTokenBud
 
 // A SEAT AT A MODEL'S LIMIT is the same: it reaches a person as the seat's
 // live `provider_limit`, and the dashboard composes the remedy from it, in
-// this same vocabulary. A REFUSAL a model's limit caused has nothing live
-// beside it, so it names the company's models itself ([ModelProviders]).
-
-// ModelProviders is the remedy of a refusal a model's usage limit caused: the
-// company's models, where the model is given a fallback or its plan changed
-// (ADR-0064).
-func ModelProviders() Remedy { return Remedy{Setting: SettingModelProviders} }
+// this same vocabulary.
 
 // AssistantTokenBudget is the remedy of a refusal a person's own assistant
 // ceilings caused.
 func AssistantTokenBudget() Remedy { return Remedy{Setting: SettingAssistantTokenBudget} }
-
-// valid reports whether r is a remedy this build would write: a known
-// setting, carrying a seat exactly when the setting is a seat's, and that seat
-// a handle the chart could hold ([iam.ValidSeatHandle]), since the dashboard
-// puts it in an address.
-func (r Remedy) valid() bool {
-	if r.Setting == SettingSeatTokenBudget {
-		return iam.ValidSeatHandle(r.Seat)
-	}
-	return r.Setting.Valid() && r.Seat == ""
-}

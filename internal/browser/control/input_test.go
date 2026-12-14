@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -354,18 +355,26 @@ func rawInputOf(t *testing.T, req inputRequest, edit func(body map[string]any)) 
 	return rawInput{id: req.ID, deadline: req.Deadline, body: body}
 }
 
-// AN INPUT NAMING A MEMBER THIS BUILD DOES NOT DECLARE RUNS NOTHING: a
-// hand-back carrying an unknown member, at its top, inside its actor or
-// inside the hand-back, or in a later version, is answered undeclared, naming
-// it; one past a bound (a kind this build does not carry out, no epoch, an
-// actor owning no tenure, a result neither done nor couldnt, a note one
-// character past browser.MaxNoteChars or carrying a control character but the
-// line feed) is answered invalid; neither ends the tenure or queues a word. A
-// note of browser.MaxNoteChars characters, lines and all, is carried out.
+// samplesOf is one latency sample as a newer asker hands it on, with the
+// members of more added.
+func samplesOf(more map[string]any) []any {
+	sample := map[string]any{"seq": 1, "key_to_paint_ms": 143}
+	maps.Copy(sample, more)
+	return []any{sample}
+}
+
+// AN INPUT NAMING A MEMBER THIS BUILD DOES NOT DECLARE RUNS NOTHING: one with
+// an unknown member (a hand-back's top, its actor or hand-back, a batch's
+// event, a latency sample) or of a later version is undeclared, naming it; one
+// past a bound (an unknown kind, a batch or latency in a hand-back or the
+// reverse, an event past its bound, no epoch, an actor owning no tenure, an
+// unknown result, a note past browser.MaxNoteChars or holding a control but
+// the line feed) is invalid; neither ends the tenure or queues a word. A note
+// of browser.MaxNoteChars characters, lines and all, is carried out, and a
+// batch beside a newer asker's latency samples is read whole, reaching the job.
 //
 // Mutations, each red: decode the request leniently, and the unknown members
-// end the tenure; bound the note a character lower, and the longest is
-// refused.
+// end the tenure; bound the note a character lower; declare no latency.
 func TestAnInputNamingAMemberThisBuildDoesNotDeclareRunsNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -390,16 +399,19 @@ func TestAnInputNamingAMemberThisBuildDoesNotDeclareRunsNothing(t *testing.T) {
 			want InputResult
 			why  string
 		}{
-			{"a member at the top", func(b map[string]any) { b["batch"] = map[string]any{} }, InputUndeclared,
-				"/batch"},
+			{"a member at the top", func(b map[string]any) { b["seq"] = 1 }, InputUndeclared, "/seq"},
 			{"a member inside the actor", func(b map[string]any) {
 				b["actor"].(map[string]any)["seat"] = "jane"
 			}, InputUndeclared, "/actor/seat"},
 			{"a member inside the hand-back", func(b map[string]any) { handBack(b)["outcome"] = "done" },
 				InputUndeclared, "/hand_back/outcome"},
 			{"a later version", func(b map[string]any) { b["v"] = 2 }, InputUndeclared, "v is 2"},
-			{"a kind this build does not carry out", func(b map[string]any) { b["kind"] = "batch" }, InputInvalid,
+			{"a kind this build does not carry out", func(b map[string]any) { b["kind"] = "scroll" }, InputInvalid,
 				"kind"},
+			{"a batch inside a hand-back", func(b map[string]any) { b["batch"] = clickOf(1) }, InputInvalid,
+				"no batch"},
+			{"latency inside a hand-back", func(b map[string]any) { b["latency"] = samplesOf(nil) }, InputInvalid,
+				"no batch or latency"},
 			{"no epoch", func(b map[string]any) { b["epoch"] = 0 }, InputInvalid, "epoch"},
 			{"an actor owning no tenure", func(b map[string]any) {
 				b["actor"].(map[string]any)["take"] = uuid.Nil.String()
@@ -413,6 +425,34 @@ func TestAnInputNamingAMemberThisBuildDoesNotDeclareRunsNothing(t *testing.T) {
 		} {
 			req := handBackOf(launch, owner, epoch, HandBack{Result: browser.HandBackDone, Note: handedNote})
 			rep, ok := askInput(t, srv, raw, rawInputOf(t, req, tc.edit))
+			if !ok || rep.Result != tc.want || !strings.Contains(rep.Why, tc.why) {
+				t.Errorf("%s: answered %v %s %q, want %s naming %q", tc.name, ok, rep.Result, rep.Why, tc.want,
+					tc.why)
+			}
+			heldUntouched(t, tc.name, s, j, launch, epoch)
+		}
+		event := func(b map[string]any) map[string]any {
+			return b["batch"].(map[string]any)["events"].([]any)[0].(map[string]any)
+		}
+		for _, tc := range []struct {
+			name string
+			edit func(body map[string]any)
+			want InputResult
+			why  string
+		}{
+			{"a member inside an event", func(b map[string]any) { event(b)["pressure"] = 0.5 }, InputUndeclared,
+				"/batch/events/0/pressure"},
+			{"a member inside a latency sample", func(b map[string]any) {
+				b["latency"] = samplesOf(map[string]any{"box_ms": 9})
+			}, InputUndeclared, "/latency/0/box_ms"},
+			{"the latency a newer asker hands on", func(b map[string]any) { b["latency"] = samplesOf(nil) },
+				InputArming, "holds the epoch"},
+			{"an event past its bound", func(b map[string]any) { event(b)["clicks"] = 4 }, InputInvalid,
+				"bounds"},
+			{"a hand-back inside a batch", func(b map[string]any) { b["hand_back"] = map[string]any{"result": "done"} },
+				InputInvalid, "no hand_back"},
+		} {
+			rep, ok := askInput(t, srv, raw, rawInputOf(t, batchRequestOf(launch, owner, epoch, clickOf(1)), tc.edit))
 			if !ok || rep.Result != tc.want || !strings.Contains(rep.Why, tc.why) {
 				t.Errorf("%s: answered %v %s %q, want %s naming %q", tc.name, ok, rep.Result, rep.Why, tc.want,
 					tc.why)

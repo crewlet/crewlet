@@ -40,10 +40,6 @@ const (
 	// ReadViaSearch is search_knowledge: ranked titles and snippets, the
 	// query the model wrote.
 	ReadViaSearch KnowledgeReadVia = "search"
-	// ReadViaPrefetch is the turn-start knowledge block: ranked titles and
-	// snippets, searched on the auxiliary model's query before the first
-	// phase ran.
-	ReadViaPrefetch KnowledgeReadVia = "prefetch"
 	// ReadViaSkillLoaded is load_tool_skill: a tool skill's whole body.
 	ReadViaSkillLoaded KnowledgeReadVia = "skill_loaded"
 	// ReadViaSkillInjected is a phase's tool-skill catalogue: each offered
@@ -54,8 +50,7 @@ const (
 // Valid reports whether this build knows the value.
 func (v KnowledgeReadVia) Valid() bool {
 	switch v {
-	case ReadViaGetPage, ReadViaSearch, ReadViaPrefetch,
-		ReadViaSkillLoaded, ReadViaSkillInjected:
+	case ReadViaGetPage, ReadViaSearch, ReadViaSkillLoaded, ReadViaSkillInjected:
 		return true
 	}
 	return false
@@ -66,8 +61,7 @@ func (v KnowledgeReadVia) Valid() bool {
 //
 // It used to be clipped to two hundred bytes as "a label a reader recognises a
 // search by" — but every producer already bounds it where it is written
-// (search_knowledge refuses a query past four hundred bytes; the prefetch's is
-// one line of keywords), so the clip changed nothing but the long tail, where
+// (search_knowledge refuses a query past four hundred bytes), so the clip changed nothing but the long tail, where
 // it made two different searches that shared an opening read as one search
 // to anything grouping on the text.
 //
@@ -90,8 +84,8 @@ type KnowledgeReadPage struct {
 	// an address, since a rename does not rewrite history.
 	Title string `json:"title,omitempty"`
 
-	// Rank is the page's 1-based position in a ranked answer (a search or
-	// the prefetch), and absent for a read that was not ranked.
+	// Rank is the page's 1-based position in a search's ranked answer, and
+	// absent for a read that was not ranked.
 	Rank int `json:"rank,omitempty"`
 }
 
@@ -105,8 +99,7 @@ type KnowledgeRead struct {
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey string `json:"work_key,omitempty"`
 
-	// Phase is the phase the read happened in. The prefetch runs before
-	// any phase and names none.
+	// Phase is the phase the read happened in.
 	Phase Phase `json:"phase,omitempty"`
 
 	Via KnowledgeReadVia `json:"via"`
@@ -147,8 +140,6 @@ func (e KnowledgeRead) PhraseFor(actor string) named.Line {
 	switch e.Via {
 	case ReadViaSearch:
 		return leadLine(actor, named.Words("searched knowledge for \""+e.Query+"\" (").Then(what).Words(")"))
-	case ReadViaPrefetch:
-		return leadLine(actor, named.Words("was given ").Then(what).Words(" at turn start"))
 	case ReadViaSkillLoaded:
 		return leadLine(actor, named.Words("loaded tool skill ").Then(what))
 	case ReadViaSkillInjected:

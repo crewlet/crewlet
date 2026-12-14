@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -316,6 +315,10 @@ type buildOpts struct {
 	// checkout is the tool the executor checks a Gitlet repository out with
 	// ([runner.Config.Checkout]). Nil offers none: a company hosting no code.
 	checkout tools.Callable
+	// browser is the tool the executor waits for a person to hand its browser
+	// back with ([runner.Config.Browser]). Nil offers none: a seat with no
+	// browser.
+	browser tools.Callable
 
 	// calls, when set, is the run's call log, on a turn context the
 	// surfaces are bound to.
@@ -329,9 +332,6 @@ type buildOpts struct {
 
 	// budget is the turn's meter, for the cases about what a refusal stops.
 	budget toolloop.BudgetMeter
-
-	// compact is the seat's compactor, for what an assembly's rewrite costs.
-	compact compact.Bound
 
 	// fence is the seat fence, for the cases about what a closed one stops.
 	fence func() error
@@ -446,10 +446,10 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Subagent:          opts.subagent,
 		Ask:               opts.ask,
 		Checkout:          opts.checkout,
+		Browser:           opts.browser,
 		Runs:              opts.runs,
 		Turn:              runTurn,
 		Budget:            opts.budget,
-		Compact:           opts.compact,
 		Sessions:          sessions,
 		Withheld:          opts.withheld,
 		SkipNames:         opts.skip,

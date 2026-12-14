@@ -48,7 +48,8 @@ func TestTheOneSidedPassSaysWhatItMirroredAndWhatItStamped(t *testing.T) {
 	worker, err := maintenance.New(maintenance.Options{
 		Jobs: worklet.Jobs(worklet.DutyDeps{
 			DB: r.db, Writer: r.writer, NodeID: "node-a",
-			Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+			Logger:   slog.New(slog.NewJSONHandler(logs, nil)),
+			LogClock: logClockAt{at: wednesday.AddDate(1, 0, 0)},
 		}),
 		// Past the repair's age, so neither edge reads as still in flight.
 		Now: func() time.Time { return wednesday.AddDate(1, 0, 0) },

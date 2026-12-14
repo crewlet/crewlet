@@ -2924,7 +2924,7 @@ func (e *Engine) snapshotterOf(s *stateLog, dir string, interval time.Duration) 
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
 		Recipients: func(ctx context.Context) (int, error) {
-			return e.recipients(ctx, s, time.Now())
+			return e.recipients(ctx, s)
 		},
 		Interval: interval,
 	})
@@ -3238,7 +3238,7 @@ const snapshotSkipRetry = 30 * time.Second
 // booting node five register reads.
 const snapshotSkipFirstRetry = time.Second
 
-// counted is the nodes the fleet counts on the estate's logs at now, sorted,
+// counted is the nodes the fleet counts on the estate's logs now, sorted,
 // which decides whether there is anybody to donate to: the trim's own counted
 // set ([statelog.CountedSet]), so the loop and the trim's snapshot term ask
 // one question. Rows naming the log, plus every live data node (a joiner has
@@ -3247,8 +3247,8 @@ const snapshotSkipFirstRetry = time.Second
 // ([Engine.watchedHolders]); one that cannot answer is left out, a lower bound
 // that declines a copy for a tick rather than failing a take over a
 // coordination blip. Unreadable eviction rows subtract none, erring toward an
-// unneeded copy.
-func (e *Engine) counted(ctx context.Context, s *stateLog, now time.Time) ([]string, error) {
+// unneeded copy; tombstones are aged on each log's clock as clockOf reads it.
+func (e *Engine) counted(ctx context.Context, s *stateLog, clockOf logReader) ([]string, error) {
 	if s.fleet == nil {
 		return nil, fmt.Errorf("engine: no coordination to count the fleet with")
 	}
@@ -3260,16 +3260,16 @@ func (e *Engine) counted(ctx context.Context, s *stateLog, now time.Time) ([]str
 	if nodes, err := e.watchedHolders().LiveData(ctx); err == nil {
 		live = nodes
 	}
-	return slices.Sorted(maps.Keys(e.countedOn(ctx, rows, live, now))), nil
+	return slices.Sorted(maps.Keys(e.countedOn(ctx, rows, live, clockOf))), nil
 }
 
 // recipients is how many nodes other than this one the fleet counts on the
-// estate's logs at now ([Engine.counted]), who an artefact could be donated to
+// estate's logs now ([Engine.counted]), who an artefact could be donated to
 // ([statelog.SnapshotDeps.Recipients]). Others, since this node need not be
 // counted: an evicted, barred node back with its files may hold the fleet's
 // only copy, and "fewer than two counted" read its one joiner as nobody.
-func (e *Engine) recipients(ctx context.Context, s *stateLog, now time.Time) (int, error) {
-	counted, err := e.counted(ctx, s, now)
+func (e *Engine) recipients(ctx context.Context, s *stateLog) (int, error) {
+	counted, err := e.counted(ctx, s, e.domainLogReading)
 	if err != nil {
 		return 0, err
 	}

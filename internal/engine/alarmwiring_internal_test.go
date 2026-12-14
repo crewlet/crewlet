@@ -26,11 +26,11 @@ import (
 // A LOG WHOSE CEILING CANNOT HOLD ITS REPLAY WINDOW FIRES `log_ceiling_short`
 // — and the evaluation measures every strict log's intake on the way.
 //
-// A real intake waits out a new log's first two days by design, so the clock
-// is put three days ahead (every strict log measured, at nothing, proving the
-// evaluation took the measurement and the report carries it), then one log's
-// intake is set to a busy company's. The ceiling and replay window are the
-// node's own.
+// A real intake waits out a new log's first two days by design, on the log's
+// own clock, so the logs' clocks and the duty's are put three days ahead (every
+// strict log measured, at nothing, proving the evaluation took the measurement
+// and the report carries it), then one log's intake is set to a busy
+// company's. The ceiling and replay window are the node's own.
 func TestTheCeilingAlarmFiresOnARunningNode(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -38,6 +38,7 @@ func TestTheCeilingAlarmFiresOnARunningNode(t *testing.T) {
 	r := quietRetention(t, e)
 
 	r.now = func() time.Time { return time.Now().UTC().Add(72 * time.Hour) }
+	r.logClocks = func(*runningLog) logClock { return logClockAt(time.Now().UTC().Add(72 * time.Hour)) }
 	r.evaluate(ctx)
 	report := r.Report(ctx)
 	strict := 0

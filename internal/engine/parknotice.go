@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A PROVIDER PARK'S NOTICES: ONE PER CHANGE, AND HELD WHILE THE BROKER IS DOWN.
@@ -65,6 +66,11 @@ type parkNotices struct {
 
 	// logger is where an outage is said; nil is the package's own logger.
 	logger *slog.Logger
+
+	// mint seals a held notice's instant when it is noted, so every attempt
+	// through an outage publishes one event the store keeps once: the
+	// engine's event mint, nil the wall clock's (a case's).
+	mint func() fleettime.Started
 
 	mu sync.Mutex
 
@@ -137,7 +143,23 @@ func (n *parkNotices) note(ctx context.Context, handle string, ev *events.Event)
 	case bytes.Equal(n.waiting[handle].key, key):
 		return
 	}
-	n.waiting[handle] = parkNotice{ev: ev, key: key}
+	n.waiting[handle] = parkNotice{ev: n.seal(ev), key: key}
+}
+
+// seal is ev with its instant fixed, a copy when it names none: a notice the
+// queue stamped at each attempt would be a new row per retry (the store keys
+// on the instant and the id).
+func (n *parkNotices) seal(ev *events.Event) *events.Event {
+	if !ev.Timestamp.IsZero() {
+		return ev
+	}
+	sealed := *ev
+	if n.mint == nil {
+		sealed.Timestamp = fleettime.New(nil, nil).Started().Shown()
+	} else {
+		sealed.Timestamp = n.mint().Shown()
+	}
+	return &sealed
 }
 
 // flush publishes every waiting notice before returning, unless another

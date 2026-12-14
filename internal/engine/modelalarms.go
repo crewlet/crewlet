@@ -79,8 +79,9 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 	}
 	if len(c.Config.Providers.LLM) > 0 {
 		// THE BUCKET'S CLOCK, read after the rows it judges, and this node's
-		// own instant right after it, which the conditions are restated on.
+		// own instant right after it (fleettime's package doc):
 		statusNow, err := e.statusClock(ctx)
+		//fleettime:local the conditions are restated on it, never stored or judged elsewhere.
 		heard := e.now()
 		if err != nil {
 			log.WarnContext(ctx, "model_alarms_status_clock_unread", "error", err,
@@ -106,7 +107,7 @@ func (e *Engine) heldRuns(ctx context.Context) []sandbox.PendingRun {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActive(ctx)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActive(ctx)
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if err != nil {
@@ -137,11 +138,12 @@ func (e *Engine) modelsReading(c *Company, statuses map[string]coord.NodeStatusR
 //
 // JUDGED ON THE NODE STATUS BUCKET'S CLOCK, RESTATED ON THIS NODE'S: a window
 // is in force while the bucket's clock leaves it time, the latest is the one
-// with the most left, and the longest wait is the most waited
-// ([coord.ModelStatus.SitOutLeft], [coord.ModelStatus.Waited]). Each is
-// carried onto heard, an instant this node read after the bucket's clock, so
-// the alarm judging them at the reading's earlier instant ends a window late
-// and counts a wait short, never the other way, and no writer's clock enters.
+// with the most left, the longest wait is the most waited, and a refusal
+// stands over the youngest answer by age ([coord.ModelStatus.SitOutLeft],
+// [coord.ModelStatus.Waited], [coord.SignInRefused]). Each is carried onto
+// heard, an instant this node read after the bucket's clock, so the alarm
+// judging them at the reading's earlier instant ends a window late and counts
+// a wait short, never the other way, and no writer's clock enters.
 func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self string,
 	stored map[string]time.Time, named map[string]bool, lifetimes map[string]time.Duration,
 	statusNow coord.StoreNow[coord.InNodeStatus], heard time.Time) []statelog.ModelCondition {
@@ -162,21 +164,21 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 				}
 			}
 		}
-		var answered time.Time
 		var refused *coord.ModelFailure
-		var left, waited time.Duration
-		waits := false
+		var left, waited, answered, refusedAge time.Duration
+		waits, answers := false, false
 		for _, node := range slices.Sorted(maps.Keys(nodes)) {
 			for _, row := range nodes[node] {
 				if row.Key != key {
 					continue
 				}
-				if row.LastAnswer.After(answered) {
-					answered = row.LastAnswer
+				if age, ok := row.AnswerAge(statusNow); ok && (!answers || age < answered) {
+					answered, answers = age, true
 				}
-				if f := row.LastFailure; f != nil && f.Kind == "auth" && (refused == nil || f.At.After(refused.At)) {
-					failure := *f
-					refused = &failure
+				if age, ok := row.FailureAge(statusNow); ok && row.LastFailure.Kind == "auth" &&
+					(refused == nil || age < refusedAge) {
+					failure := *row.LastFailure
+					refused, refusedAge = &failure, age
 				}
 				if l := row.SitOutLeft(statusNow); l > left {
 					latest := *row.SittingOut
@@ -198,7 +200,8 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 		if waits {
 			m.WaitingSince = heard.Add(-waited)
 		}
-		if refused != nil && refused.At.After(answered) {
+		// THE WRITER'S INSTANT, shown in the alarm's words and never judged.
+		if refused != nil && coord.SignInRefused(refusedAge, answered, answers) {
 			m.RefusedAt, m.RefusedSaid = refused.At, refused.Said
 		}
 		out = append(out, m)

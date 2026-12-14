@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -76,6 +77,14 @@ func (m *countingMeter) Spend(_ context.Context, tokens int) (toolloop.SpendOutc
 
 func (m *countingMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return toolloop.SpendOutcome{}, false
+}
+
+// Day is the day no charge names: this fake cuts none.
+func (*countingMeter) Day() string { return "" }
+
+func (m *countingMeter) Record(_ context.Context, tokens int, _ fleettime.Clock) error {
+	m.spent += tokens
+	return nil
 }
 
 // A BRIEF'S CAP REFUSES PAST ITS OWN TOKENS, under its own scope, and every

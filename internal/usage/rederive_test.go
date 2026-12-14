@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -66,11 +67,13 @@ func publisherOn(t *testing.T, own *store.DB, st usage.Store, c *clock, log *loo
 // publisherOptions is what a case changes about node-a's publisher beyond its
 // store, clock and log: the company's clock, which an apply can move, whether
 // its usage applier has caught up with the log, and the organisation that names
-// a seat it holds. Zero is Santiago, caught up, and no organisation.
+// a seat it holds, and the fleet's time where it is not the node's own clock.
+// Zero is Santiago, caught up, no organisation, and the case's clock.
 type publisherOptions struct {
 	zone   func() *time.Location
 	caught func() bool
 	handle func(agentID string) (string, bool)
+	fleet  *clock
 }
 
 // publisherWith is [publisherOn] with the options a case sets.
@@ -87,8 +90,12 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 	if o.caught == nil {
 		o.caught = caught
 	}
+	if o.fleet == nil {
+		o.fleet = c
+	}
 	lines := &refusalLines{}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(o.fleet.now, nil),
 		Store: st, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: o.caught,
 		Generations: unseen,
 		Handle:      o.handle,
@@ -104,14 +111,16 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 }
 
 // custodyPhase is one phase record of a stateless node's seat, as a custody
-// batch carries it.
-func custodyPhase(t *testing.T, id string, at time.Time, agent string, input int) store.EventRecord {
+// batch carries it, charged in the day `at` falls on on zone.
+func custodyPhase(t *testing.T, id string, at time.Time, zone *time.Location, agent string,
+	input int) store.EventRecord {
+
 	t.Helper()
-	body, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(chargedIn(chargeDay(at, zone), map[string]any{
 		"agent_id": agent, "role": "Dev", "turn_id": "t-" + id, "phase": "execute",
 		"model": "m-1", "provider_key": "primary", "input_tokens": input,
 		"output_tokens": 1, "total_tokens": input + 1,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,11 +135,11 @@ func custodyReview(t *testing.T, id string, at time.Time, agent, turn, decision 
 	input int) store.EventRecord {
 
 	t.Helper()
-	body, err := json.Marshal(map[string]any{
+	body, err := json.Marshal(chargedIn(chargeDay(at, santiago), map[string]any{
 		"agent_id": agent, "role": "Dev", "turn_id": turn, "phase": "review",
 		"decision": decision, "model": "m-1", "provider_key": "primary",
 		"input_tokens": input, "output_tokens": 1, "total_tokens": input + 1,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +223,7 @@ func TestASettleMarkRepublishesTheDayItChanged(t *testing.T) {
 			"case could not tell the mark's work from the boot's", got)
 	}
 
-	keep(t.Context(), t, own, "batch-old", custodyPhase(t, "b1", daysBack(noon, 3, 11), "seat-2", 1000))
+	keep(t.Context(), t, own, "batch-old", custodyPhase(t, "b1", daysBack(noon, 3, 11), santiago, "seat-2", 1000))
 	if !marked(t, own) {
 		t.Fatal("the premise: a kept settle left no mark")
 	}
@@ -228,6 +237,39 @@ func TestASettleMarkRepublishesTheDayItChanged(t *testing.T) {
 	}
 	if marked(t, own) {
 		t.Error("the mark outlived the pass that published every day it named")
+	}
+}
+
+// THE FLOOR IS ON THE FLEET'S TIME, NOT THIS NODE'S CLOCK: a node whose clock
+// runs ahead of the fleet's would put the floor above days the log's sweep,
+// counting on the fleet's time, still keeps whole, and a settled row on one of
+// them would never be billed. Here the node's clock is three days ahead, and
+// a day twenty-nine days back on the fleet's time is still derived.
+//
+// Mutation: count the floor back from Now, and the day is past it.
+func TestTheFloorIsCountedOnTheFleetsTimeNotThisNodesClock(t *testing.T) {
+	t.Parallel()
+	own := openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	fleet, ahead := &clock{t: noon}, &clock{t: noon.AddDate(0, 0, 3)}
+	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
+
+	p, lines := publisherWith(t, own, nil, ahead, &loopback{t: t, into: own, node: "node-a"},
+		publisherOptions{fleet: fleet})
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	owed := daysBack(noon, 29, 10)
+	keep(t.Context(), t, own, "batch-owed", custodyPhase(t, "o29", owed, santiago, "seat-2", 2900))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := spendOn(t, own, owed); got["seat-2"] != 2900 {
+		t.Fatalf("twenty-nine days back on the fleet's time holds %v, want the batch's 2900: "+
+			"a day inside the fleet's floor was skipped on this node's clock", got)
+	}
+	if got := lines.said("usage_rederive_past_floor"); got != 0 {
+		t.Errorf("the floor was said %d time(s) for a day inside it", got)
 	}
 }
 
@@ -251,7 +293,7 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 	if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 			FireLabel: tenBack.Format("20060102T1504"), TargetHandle: "dev"},
-		ScheduledAt: tenBack, FiredAt: tenBack, Outcome: schedule.OutcomeFired,
+		ScheduledAt: tenBack, FiredAt: fleettime.StoredStarted(tenBack), Outcome: schedule.OutcomeFired,
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
 	}
@@ -261,8 +303,8 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	keep(t.Context(), t, own, "batch-floor",
-		custodyPhase(t, "f40", daysBack(noon, 40, 10), "seat-2", 4000),
-		custodyPhase(t, "f10", tenBack, "seat-2", 1000))
+		custodyPhase(t, "f40", daysBack(noon, 40, 10), santiago, "seat-2", 4000),
+		custodyPhase(t, "f10", tenBack, santiago, "seat-2", 1000))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +329,7 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 	}
 
 	// THE SAME DAYS NAMED AGAIN are not said again.
-	keep(t.Context(), t, own, "batch-floor-2", custodyPhase(t, "g40", daysBack(noon, 40, 11), "seat-2", 1))
+	keep(t.Context(), t, own, "batch-floor-2", custodyPhase(t, "g40", daysBack(noon, 40, 11), santiago, "seat-2", 1))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -329,13 +371,13 @@ func TestASettleDuringAPassKeepsTheMark(t *testing.T) {
 	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
 	racing := &racingStore{DB: own, t: t,
 		day:   daysBack(noon, 3, 10).Format(time.DateOnly),
-		batch: []store.EventRecord{custodyPhase(t, "r5", daysBack(noon, 5, 10), "seat-3", 500)}}
+		batch: []store.EventRecord{custodyPhase(t, "r5", daysBack(noon, 5, 10), santiago, "seat-3", 500)}}
 	p, _, _ := newClockedPublisher(t, own, racing, c)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +415,7 @@ func TestAnUnresolvedRederiveKeepsTheMark(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 
 	// The older day is derived before the two a tick fingerprints, and both
 	// of those are unchanged: this tick's one publish is the older day's.
@@ -416,11 +458,11 @@ func TestAStartDerivesEveryDayTheNodeStillOwed(t *testing.T) {
 	// first tick: the keeper's first batch, kept, and a catch-up fire.
 	writtenFirst := func(t *testing.T, own *store.DB) {
 		t.Helper()
-		keep(t.Context(), t, own, "boot-batch", custodyPhase(t, "boot", noon.Add(-time.Minute), "seat-9", 9))
+		keep(t.Context(), t, own, "boot-batch", custodyPhase(t, "boot", noon.Add(-time.Minute), santiago, "seat-9", 9))
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 				FireLabel: noon.Format("20060102T1504"), TargetHandle: "dev"},
-			ScheduledAt: noon.Add(-time.Minute), FiredAt: noon.Add(-time.Minute),
+			ScheduledAt: noon.Add(-time.Minute), FiredAt: fleettime.StoredStarted(noon.Add(-time.Minute)),
 			Outcome: schedule.OutcomeFired,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)
@@ -544,7 +586,7 @@ func TestAnOlderDaysPassPublishesOnlyWhatChanged(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-a", custodyPhase(t, "a", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-a", custodyPhase(t, "a", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +594,7 @@ func TestAnOlderDaysPassPublishesOnlyWhatChanged(t *testing.T) {
 		t.Fatalf("the premise: the first pass left three days back at %v", got)
 	}
 	sent := log.sent()
-	keep(t.Context(), t, own, "batch-b", custodyPhase(t, "b", daysBack(noon, 3, 11), "seat-2", 1))
+	keep(t.Context(), t, own, "batch-b", custodyPhase(t, "b", daysBack(noon, 3, 11), santiago, "seat-2", 1))
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -664,9 +706,9 @@ func TestATodaySettleDuringAnOlderPassCostsTheNextTickNothingOlder(t *testing.T)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	keep(t.Context(), t, own, "batch-10", custodyPhase(t, "b10", daysBack(noon, 10, 10), "seat-2", 1))
+	keep(t.Context(), t, own, "batch-10", custodyPhase(t, "b10", daysBack(noon, 10, 10), santiago, "seat-2", 1))
 	counted.during = func(ctx context.Context) {
-		keep(ctx, t, own, "batch-today", custodyPhase(t, "now", noon.Add(-time.Second), "seat-3", 1))
+		keep(ctx, t, own, "batch-today", custodyPhase(t, "now", noon.Add(-time.Second), santiago, "seat-3", 1))
 	}
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
@@ -795,6 +837,7 @@ func TestAnOrderlyStopPublishesTheDaysLastChange(t *testing.T) {
 	marks := &countedMarks{DB: own}
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return noon }, nil),
 		Store: marks, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -845,6 +888,7 @@ func TestTheStopsFlushLeavesAnOlderDayOwed(t *testing.T) {
 	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return noon }, nil),
 		Store: own, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -862,7 +906,7 @@ func TestTheStopsFlushLeavesAnOlderDayOwed(t *testing.T) {
 		p.Run(ctx)
 	}()
 	waitFor(t, "the publisher's first flush", func() bool { return log.sent() >= 1 })
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	(&events{t: t, db: own}).phase(noon.Add(-time.Minute), "seat-1", "t-last", "execute", "", 42, 1)
 	cancel()
 	<-done
@@ -903,7 +947,7 @@ func TestAnOlderDaysFullLogSkipIsSentWhenTheLogHasRoom(t *testing.T) {
 		}
 		return nil
 	}
-	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), "seat-2", 300))
+	keep(t.Context(), t, own, "batch-3", custodyPhase(t, "b3", daysBack(noon, 3, 10), santiago, "seat-2", 300))
 	_ = p.Flush(t.Context())
 	if got := spendOn(t, own, daysBack(noon, 3, 10)); len(got) != 0 {
 		t.Fatalf("the premise: the full log took the older day's new subject (%v)", got)
@@ -928,5 +972,52 @@ func TestAnOlderDaysFullLogSkipIsSentWhenTheLogHasRoom(t *testing.T) {
 	if got := spendOn(t, own, daysBack(noon, 3, 10)); got["seat-2"] != 300 {
 		t.Fatalf("after the log had room again three days back holds %v, want the 300 "+
 			"skipped for the full log", got)
+	}
+}
+
+// A DAY ONLY A CHARGE'S LABEL HOLDS IS DERIVED.
+//
+// A review charged three days back and recorded today counts in the days its
+// charges named: one a tick fingerprints neither as today nor as yesterday, and
+// no row of its own instant falls on. The record marks that day as this node
+// writes it, and the next tick derives it, each day holding its own share.
+//
+// Mutation: derive the older days from the marks' instants alone, or leave a
+// record this node writes unmarked, and three days back never holds its share.
+func TestADayOnlyLabelledRowsHoldIsDerived(t *testing.T) {
+	t.Parallel()
+	own := openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	ev := &events{t: t, db: own}
+	ev.phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
+	p, _, _ := newClockedPublisher(t, own, nil, &clock{t: noon})
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	old := daysBack(noon, 3, 10)
+	ev.add("agent_phase_completed", noon.Add(-time.Minute), "seat-2", "Dev", map[string]any{
+		"agent_id": "seat-2", "role": "Dev", "turn_id": "t-long", "phase": "review",
+		"model": "m-1", "provider_key": "primary",
+		"input_tokens": 90, "output_tokens": 9, "total_tokens": 99,
+		"spend_days": []any{
+			map[string]any{"day": chargeDay(old, santiago), "input_tokens": 60,
+				"output_tokens": 6, "total_tokens": 66},
+			map[string]any{"day": chargeDay(noon, santiago), "input_tokens": 30,
+				"output_tokens": 3, "total_tokens": 33},
+		}})
+	if !marked(t, own) {
+		t.Fatal("the premise: a record charged three days back left no mark")
+	}
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := spendOn(t, own, old); got["seat-2"] != 60 {
+		t.Errorf("three days back holds %v, want the review's 60 charged in it", got)
+	}
+	if got := spendOn(t, own, noon); got["seat-2"] != 30 {
+		t.Errorf("today holds %v, want the review's 30 charged in it", got)
+	}
+	if marked(t, own) {
+		t.Error("the mark outlived the pass that published every day it named")
 	}
 }

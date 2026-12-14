@@ -49,8 +49,8 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	model := coord.ModelStatus{Key: "default", Plan: long, SignIn: long, Resolves: true,
 		SittingOut: &coord.ModelSitOut{Until: widestInstant, ResetsAt: widestInstant, Since: widestInstant,
 			Left: math.MinInt64, Window: long, Said: long},
-		LastAnswer:  widestInstant,
-		LastFailure: &coord.ModelFailure{Kind: long, At: widestInstant, Said: long},
+		LastAnswer: widestInstant, AnsweredAgo: math.MinInt64,
+		LastFailure: &coord.ModelFailure{Kind: long, At: widestInstant, Ago: math.MinInt64, Said: long},
 		ParkedCount: math.MaxInt, ParkedSince: widestInstant, ParkedFor: math.MinInt64,
 		HomesCount: math.MaxInt, RunningCount: math.MaxInt,
 		HostLogin: &coord.HostLogin{State: coord.HostLoginState(long), Method: long, Account: long, Detail: long,
@@ -61,15 +61,17 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	name := func(i int) string { return fmt.Sprintf("%0*d", coord.MaxFleetHomeNameBytes, i) }
 	for i := range widestFleetWork {
 		model.Homes = append(model.Homes, coord.FleetHome{Fleet: name(i), Subject: name(i), Job: name(i),
-			At: widestInstant})
+			At: widestInstant, Ago: math.MinInt64})
 	}
 	for i := range widestFleetWork {
 		model.Running = append(model.Running, coord.FleetRunning{Fleet: name(i), Subject: name(i), Job: name(i),
-			Since: widestInstant})
+			Since: widestInstant, Ago: math.MinInt64})
 	}
+	resetsIn := time.Duration(math.MaxInt64)
 	for range 4 * coord.MaxModelLimits {
 		model.Limits = append(model.Limits, coord.ModelLimit{Window: long, Hours: math.MaxInt, Model: long,
-			State: long, Used: &used, ResetsAt: widestInstant, Seen: widestInstant, Read: true})
+			State: long, Used: &used, ResetsAt: widestInstant, Seen: widestInstant, SeenAgo: math.MinInt64,
+			ResetsIn: &resetsIn, Read: true})
 	}
 	growth := &coord.GrowthSignals{}
 	for range 4 * coord.MaxGrowthSignals {
@@ -257,9 +259,9 @@ func TestEveryModelRowHoldsItsFleetWorkAndCountsWithinItsBound(t *testing.T) {
 				Since: widestInstant})
 			homes = append(homes, coord.FleetHome{Fleet: "opus", Subject: name, Job: "execute", At: widestInstant})
 			wireRunning = append(wireRunning, map[string]any{"fleet": "opus", "subject": name, "job": "execute",
-				"since": since})
+				"since": since, "since_ago": json.Number("0")})
 			wireHomes = append(wireHomes, map[string]any{"fleet": "opus", "subject": name, "job": "execute",
-				"at": since})
+				"at": since, "home_ago": json.Number("0")})
 		}
 		// Strides of five and four meet every homes case at every epoch.
 		h := []struct{ named, count int }{{0, 0}, {3, 0}, {3, 10}, {3, 5000}, {3, math.MaxInt}}[width%5]

@@ -48,8 +48,10 @@ type RecallQuery struct {
 	// task they were fetched for.
 	Limit int
 
-	// Held is what a diary recall holds its notes to: a note it holds back is
-	// never a hit ([DiaryEntry.HeldBack]). Zero holds none back.
+	// Held is what a diary recall holds its notes to: a note it holds back
+	// ([DiaryEntry.HeldBack]), or a preference note about none of its senders
+	// ([DiaryEntry.ShownTo]), is never a hit. Zero holds none back and shows
+	// no preference note.
 	Held Currency
 
 	// MinSimilarity floors what counts as a memory. Cosine similarity over

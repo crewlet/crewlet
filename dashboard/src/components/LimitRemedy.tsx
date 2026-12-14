@@ -2,9 +2,9 @@
  * The way to the ceiling that refused something, or who can raise it.
  *
  * Drawn wherever a refusal or a notice a token budget caused is shown: the
- * assistant's refusal of a question and its turn stopped mid-answer, a
- * knowledge answer the palette could not write, the Inbox's stopped seats
- * and spent company budget, and Structure's model limits. The remedy names
+ * assistant's refusal of a question and its turn stopped mid-answer, the
+ * Inbox's stopped seats and spent company budget, and Structure's model
+ * limits. The remedy names
  * the setting (`protocol/remedy.ts`) and `lib/remedy.ts` resolves it, behind
  * the same gate as the editor it opens.
  *

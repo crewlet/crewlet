@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
@@ -134,6 +135,12 @@ const PushPace = time.Minute
 // fire on every attempt a second past it.
 const AttemptDeadline = gitlet.MirrorInterval
 
+// LogClock is the code log's clock: the stream leader's, which stamped every
+// sync's instant on its row (jetstream.DomainLog.Clock).
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
+}
+
 // Options builds [Mirrors]. Every field but Events, Faults, Metrics, Logger
 // and Now is required, and New refuses a missing one by name.
 type Options struct {
@@ -157,6 +164,10 @@ type Options struct {
 	// Gitlet (ADR-0110), which an administrator may take away after the
 	// mirror was set.
 	People gitlet.People
+	// LogClock is the code log's clock, which ages a pull mirror's last
+	// sync (gitlet.MirrorCandidate.SyncedAt); this node's own attempts are
+	// aged on Now.
+	LogClock LogClock
 	// Events is this node's event stream for code_mirror_pushed and
 	// code_imported; nil publishes none.
 	Events Publisher
@@ -201,7 +212,7 @@ type listed struct {
 // memory is what this node remembers of one repository's attempts: when the
 // last one ended, and how many in a row failed.
 type memory struct {
-	ended    time.Time
+	ended    time.Time //fleettime:local this node's own attempt, aged only by its waiting
 	failures int
 }
 
@@ -282,7 +293,7 @@ func New(o Options) (*Mirrors, error) {
 	for name, absent := range map[string]bool{
 		"Estate": o.Estate == nil, "Cache": o.Cache == nil, "Git": o.Git == nil, "Objects": o.Objects == nil,
 		"Dial": o.Dial == nil, "NodeID": o.NodeID == "", "Limits": o.Limits == nil, "Roster": o.Roster == nil,
-		"People": o.People == nil,
+		"People": o.People == nil, "LogClock": o.LogClock == nil,
 	} {
 		if absent {
 			missing = append(missing, name)
@@ -302,6 +313,20 @@ func New(o Options) (*Mirrors, error) {
 	}
 	m.life, m.cancel = context.WithCancel(context.Background())
 	return m, nil
+}
+
+// readLog is the code log's clock read now, the zero reading when it could
+// not be read, which is logged.
+func (m *Mirrors) readLog(ctx context.Context) coord.LogReading {
+	at, err := m.o.LogClock.Clock(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("code_mirror_log_clock_unread", "error", err, "detail",
+				"no pull mirror already synced is listed until the code log's clock reads")
+		}
+		return coord.LogReading{}
+	}
+	return coord.LogAt(at)
 }
 
 // Name is the worker's name ([Name]).
@@ -363,6 +388,10 @@ func (m *Mirrors) Due(ctx context.Context, floor statelog.Position, cursor strin
 			return nil, "", fmt.Errorf("mirror: list the mirrors: %w", err)
 		}
 		now := m.now()
+		// THE LAST SYNC IS THE CODE LOG'S BROKER INSTANT, aged on that log's
+		// clock read after the page (ADR-0210); unread, every synced mirror
+		// is within its interval, and this listing syncs none.
+		onLog := m.readLog(ctx)
 		var out []string
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -381,7 +410,7 @@ func (m *Mirrors) Due(ctx context.Context, floor statelog.Position, cursor strin
 			if c.From == nil {
 				continue
 			}
-			if !c.SyncedAt.IsZero() && now.Sub(c.SyncedAt) < gitlet.MirrorInterval {
+			if !c.SyncedAt.IsZero() && !onLog.Passed(c.SyncedAt, gitlet.MirrorInterval) {
 				// The first synced within its interval: every one after
 				// it was synced later still.
 				m.prune()

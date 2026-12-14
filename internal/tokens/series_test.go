@@ -433,7 +433,7 @@ func TestAPersonsSpendIsBandedAsTheirHumanSeats(t *testing.T) {
 	t.Parallel()
 	person := func(handle string, total int) tokens.Cell {
 		return tokens.Cell{Day: "2026-06-14", Handle: handle, Role: "Founder", Person: true,
-			Phase: tokens.PhaseAuxiliary, Worker: "answer_knowledge", Model: "haiku",
+			Phase: tokens.PhaseAuxiliary, Worker: "assistant_title", Model: "haiku",
 			Bucket: tokens.Bucket{TotalTokens: total, Calls: 1}}
 	}
 	cells := []tokens.Cell{

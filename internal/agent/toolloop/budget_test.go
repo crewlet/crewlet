@@ -51,6 +51,9 @@ func (m *weekMeter) Refused(context.Context) (toolloop.SpendOutcome, bool) {
 	return m.refusal(), true
 }
 
+// Day is the day no charge names: this fake cuts none.
+func (*weekMeter) Day() string { return "" }
+
 func (m *weekMeter) Spend(_ context.Context, tokens int) (toolloop.SpendOutcome, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -314,7 +317,7 @@ type silent struct{ *llmtest.Script }
 
 type silentHost struct{ llm.ToolHost }
 
-func (silentHost) Spent(llm.Usage) {}
+func (silentHost) Spent(llm.Usage) string { return "" }
 
 func (s silent) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
 	req.Tools = silentHost{req.Tools}

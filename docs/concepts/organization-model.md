@@ -67,6 +67,8 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── Kind RoleKind                      (agent | human; default agent)
 ├── Name string                        (DISPLAY, plus the source of the derived
 │                                       handle: nothing references a seat by it)
+├── Title string                       (what the seat does, beside its name;
+│                                       optional, one line, at most 100 chars)
 ├── Responsibilities, BehavioralGuidelines []string
 ├── Contact *HumanContact              (human seats, optional: slack_user_id,
 │                                       atlassian_account_id, github_login,
@@ -330,6 +332,8 @@ units:
 
 A Role is a unique **seat** with its own backstory, skills, personality and expertise, held by an AI agent (`kind: agent`, the default) or a **human teammate** (`kind: human`). Each agent seat is one agent, identified by an id derived from the company name and its handle. Human seats join the same hierarchy (manages, unit lead, rosters, escalation) but are addressable-only: no runtime, no inbox, no LLM. Every person who signs in holds exactly one human seat, and is invited or created onto it from the seat in Company › Structure, so declare a human seat for each person who is to join. Seats are defined individually, never interchangeable. See [Humans in the Org Chart](humans-in-the-org.md).
 
+A seat's optional **`title`** says what it does ("Software Engineer", "Founder"), so its name can be anything: an agent named "Captain Biscuit" is still introduced as a Software Engineer. Like the name it is prose that nothing references: it stands beside the name wherever a prompt introduces the seat (`You are **Captain Biscuit**, Software Engineer at **Acme**`, a manager's `Reports to:` line, a lead's reports and roster rows) and on the dashboard, and a colleague lookup finds the seat by it. It also says which seats do one job when the [Advisor](../guides/advisor.md) compares their workloads. See the [field reference](../getting-started/configuration.md#role-fields-summary).
+
 ### What a signed-in reader can see about a seat
 
 The org chart is a projection every signed-in reader may read with no permission (the [overview](identity-and-access.md#everybodys-overview) everybody sees: [`GET /org`](../reference/api-endpoints.md#get-org) and the socket's `org` push; never without a credential). Each field is decided one at a time, some by who is reading. Beside the founder's prose and the hierarchy it carries:
@@ -383,7 +387,7 @@ Two identities must each name exactly one thing in the whole company:
 | Seat **handle** | Every seat, agent and human | It names the seat's inbox, derived agent id and external accounts, and is what a unit's `lead` and every `manages` entry resolve. Two seats on one handle share an inbox, or an agent absorbs a person's activity. |
 | Unit **key** (`id`, minted from the name where none is declared) | Every unit in the tree, not only siblings | A `manages` entry naming a unit and a root seat's `unit:` search the whole tree and resolve to the first unit answering to the key. Two units on one key look distinct on every screen while each reference reaches only one. |
 
-**A display name is neither.** Two seats may share a name on two handles, and two units a name on two keys (two "Platform" teams in two departments, two people called "Alex"). A colleague lookup offers every seat an exact name matches, each with its handle, and a roster row carries the handle beside the name. The [org builder](../guides/org-builder.md) suggests "Software Engineer 2" beside an existing "Software Engineer" as a convenience, not a rule.
+**A display name is neither, and nor is a title.** Two seats may share a name on two handles, and two units a name on two keys (two "Platform" teams in two departments, two people called "Alex"); any number of seats may share a title. A colleague lookup offers every seat an exact name or title matches, each with its handle, and a roster row carries the handle beside the name. The [org builder](../guides/org-builder.md) suggests "Software Engineer 2" beside an existing "Software Engineer" as a convenience, not a rule.
 
 A unit key is compared folded (lower-cased, whitespace as a hyphen), so `Product Team` and `product-team` are one key. A unit with no `id` is keyed on one minted from its name, which is how two alike-named units collide when neither declares an id. A seat or unit with no name (or a name deriving no handle) is refused by its own rule and never reported as a duplicate. A refusal names every entity sharing the key, one message per key, where each sits, and for a unit the key as written:
 
@@ -504,7 +508,7 @@ A lead may **narrow the MCP servers** their teams get, with `mcp_limits` on the 
 
 The lead can be a **human seat**: a human manager running an AI team is first-class. Agents escalate to the human with their own Slack/Jira tools (an @-mention), and the human assigns work in the PM tool. See [Humans in the Org Chart](humans-in-the-org.md).
 
-The lead's system prompt includes a **roster** of direct reports. Each member's profile (background, goal, responsibilities, and for a human report its contact identities and availability) renders into the lead's executor prompt from the in-memory `Organization` model.
+The lead's system prompt includes a **roster** of direct reports. Each member's profile (title, background, goal, responsibilities, and for a human report its contact identities and availability) renders into the lead's executor prompt from the in-memory `Organization` model.
 
 #### Lead inheritance
 

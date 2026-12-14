@@ -193,7 +193,6 @@ func everyLandedAnswer(t *testing.T) map[string]tools.Result {
 	asker := &fleetAsker{replies: []steer.Reply{{Version: 1, TurnID: "run-1",
 		AgentHandle: "swe", Status: steer.StatusAccepted}}}
 	out[builtin.SteerTurnTool], _ = steerCall(t, steerTool(t, asker, requestKey()), "run-1", "use staging")
-	out[builtin.AnswerKnowledgeTool], _, _ = ask(t, newAnswerRig().tool(t), "How do we deploy?")
 
 	// THE ARTIFACTS AND THEIR DATASTORES.
 	chart := artifactChart{}
@@ -276,7 +275,7 @@ func TestEveryAnswerAPersonCanBeGivenIsWordedForAPerson(t *testing.T) {
 	t.Parallel()
 	answers := everyLandedAnswer(t)
 	for name, res := range answers {
-		for _, problem := range caveattest.AnswerProblems(name, personAnswer(t, name, res)) {
+		for _, problem := range caveattest.AnswerProblems(personAnswer(t, name, res)) {
 			t.Errorf("%s: %s", name, problem)
 		}
 	}

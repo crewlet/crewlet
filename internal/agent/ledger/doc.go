@@ -20,12 +20,12 @@
 // summariser that drops the one line naming a delivery re-creates exactly
 // that bug in a place where nothing downstream can catch it.
 //
-// What a model MAY rewrite is narrower and is named: a PAYLOAD past its
+// What a line may leave out is narrower and is named: a PAYLOAD past its
 // budget (fit.go) — the body of a message whose call line still says where it
-// went, the error document of a call still marked as failed. The alternative
-// a rewrite replaces is a loss: a cut that keeps a payload's opening and reads
-// as the payload. The rewriting itself is the caller's; this package only says
-// what needs it.
+// went, the error document of a call still marked as failed — shown by its
+// size and a digest, never cut: a cut keeps a payload's opening and reads as
+// the payload, where a digest still tells two identical bodies from two
+// different ones.
 //
 // READS ARE MARKED, NOT MERGED WITH WRITES. Tool *results* are deliberately
 // not carried across rounds, so a read the next round needs must be re-run;
@@ -44,9 +44,10 @@
 // delivery check reads as calls ([Called], the dropped ones alone), and what a
 // reader is told it is not shown ([FormatElided]).
 //
-// The package imports nothing from crewlet but internal/plainjson, a leaf
-// over the standard library that holds the one rule for JSON read as text, so
-// it still drags nothing behind it. The turn loop, the runner and the parked
+// The package imports nothing from crewlet but two leaves over the standard
+// library: internal/plainjson, the one rule for JSON read as text, and
+// internal/textcut, the one rule for a payload shown by its size, so it still
+// drags nothing behind it. The turn loop, the runner and the parked
 // state all hold ledger values, and a ledger that dragged the provider stack
 // behind it would be held by all three; a test holds the import list.
 package ledger

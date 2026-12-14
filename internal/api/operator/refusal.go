@@ -106,7 +106,6 @@ var classAnswers = map[crewletmcp.Refusal]classAnswer{
 	crewletmcp.RefusalNotesFull:          {http.StatusConflict, httpjson.CodeNotesFull},
 	crewletmcp.RefusalNotesSpent:         {http.StatusConflict, httpjson.CodeNotesSpent},
 	crewletmcp.RefusalNotRunning:         {http.StatusConflict, httpjson.CodeNotRunning},
-	crewletmcp.RefusalBudgetExhausted:    {http.StatusConflict, httpjson.CodeBudgetExhausted},
 	crewletmcp.RefusalCompanyHeld:        {http.StatusConflict, httpjson.CodeCompanyHeld},
 	crewletmcp.RefusalStoreFull:          {http.StatusInsufficientStorage, httpjson.CodeStoreFull},
 	crewletmcp.RefusalUnavailable:        {0, httpjson.CodeUnavailable},
@@ -151,12 +150,6 @@ func fail(w http.ResponseWriter, cause error, said caveat.Refusal, key string,
 	maps.Copy(detail, about)
 	if !said.IsZero() {
 		detail["detail"] = said.Person()
-		// WHERE THE LIMIT THAT CAUSED IT IS CHANGED, beside the words, for
-		// a refusal a configurable limit caused (ADR-0060): a value the
-		// dashboard resolves to the screen that edits it.
-		if remedy := said.Remedy(); !remedy.IsZero() {
-			detail["remedy"] = remedy
-		}
 	}
 	// GITLET'S OWN WORD, beside the class: several of its refusals
 	// share one class, and a surface that answers each in its own words

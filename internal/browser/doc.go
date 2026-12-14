@@ -179,7 +179,9 @@
 // [MaxDialogMessageChars] characters, cut by the box to fit and marked so, and
 // a prompt's default within [MaxTitleChars]; and, while a person holds the
 // browser, the file chooser a page opened ([FileChooser]), on which the box
-// sets nothing. Their words are the page's, as a title is.
+// sets nothing, and the popup select it offers ([Select]), its options' values
+// and labels bounded as a choice and a title are. Their words are the page's,
+// as a title is.
 //
 // # A person's hold on the wire
 //
@@ -209,13 +211,17 @@
 // gave it a cursor, since an older hub refuses a parameter it does not
 // declare. The kinds are ended ([CommandKind]), how a person's control
 // ended, in the engine's words for the model, which [ClosingWords] close once
-// after every end the model is told of; and batch, a person's input
-// ([Batch], [Event]), which the box reads whole against this build's lists
-// and bounds, or refuses as undeclared, and answers, never naming its words.
+// after every end the model is told of; told, that a run's wait for the
+// hand-back told the model of the end at its epoch, so the box tells it no
+// more; and batch, a person's input ([Batch], [Event]), which the box reads
+// whole against this build's lists and bounds, or refuses as undeclared, and
+// answers, never naming its words. A box of an older build skips a kind it
+// does not read, and tells the model that end once more itself.
 //
 // A box's check-in names what its helper plays of a person's control
 // ([Play]): hold, where its supervisor keeps the model off the browser while
-// a person holds it; a part a later build plays is dropped, the rest kept. As
+// a person holds it, and batch, where it applies their input under that hold;
+// a part a later build plays is dropped, the rest kept. As
 // a hold ends, the box reports it once through the bridge's outcome verb
 // ([HoldReport]), under an id of its own, so a repeated post is one report:
 // the origins its tabs committed to and the tabs opened and closed, how many
@@ -224,6 +230,32 @@
 // any bound ([MaxOutcomeBytes] and its fellows) and never trimmed, so the box
 // leaves tabs out to fit it, counting them; and the model is told those tabs
 // with the ends, in [TabsWords] and its fellows.
+//
+// # A person's input
+//
+// A person who holds a seat's browser acts in it in batches ([Batch]): what
+// their panel gathered in one window, numbered from 1 in each epoch of their
+// control, each event one struct of every kind's members ([Event]), so a
+// strict read refuses a member no kind declares. [CheckBatch] holds a batch to
+// the lists and bounds the box reads it against, and both ends of the seat's
+// holder's channel run it, the node serving the person before it asks and the
+// holder before it queues. A refusal names the first fault's event by its
+// index and the fault by a closed word ([BatchFault]), never what the event
+// carried: a person's keys, text and choices are never quoted, logged or
+// answered back. A select is answered with one value, as the popup select a
+// box offers takes one. The holder takes [BatchRate] batches a second of a
+// job, [BatchBurst] beside them, a retry paying as a batch. How fast a
+// person's earlier batches showed ([LatencySample]) comes beside a batch only
+// from a newer node serving them, and no node of this build keeps it.
+//
+// The box answers each batch once through the bridge's outcome verb
+// ([Outcome]): applied, refused at one event, those before it applied, or out
+// of order, none of it applied and the seq it expected named; with the text a
+// copy read, at most [MaxTextChars] code points, the person's to see, which
+// only a batch that applied something carries. It is a report, the box's
+// word: a key this build does not declare is ignored, and one past any bound
+// is refused whole ([ParseOutcome]). A box that does not play batch is sent
+// none.
 //
 // # DevTools only through the artifact render's client
 //

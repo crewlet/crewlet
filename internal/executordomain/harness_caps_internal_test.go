@@ -1,0 +1,114 @@
+package executordomain
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// worstHarnessTurn is a turn's provenance at its caps.
+func worstHarnessTurn() executorkeep.TurnProvenance {
+	authors := make([]executorkeep.EntryAuthor, executorkeep.TurnAuthorsMax)
+	for i := range authors {
+		authors[i] = executorkeep.EntryAuthor{Kind: iam.ActorAgent,
+			Seat: fmt.Sprintf("%s%02d", strings.Repeat("a", iam.MaxLogin-2), i)}
+	}
+	return executorkeep.TurnProvenance{Turn: statelog.NewOpID(monday, ""), Authors: authors,
+		MoreAuthors: 1 << 30, Outside: true, Web: true}
+}
+
+// worstLeftOut is what an apply names left out at its caps, every path of `<`.
+func worstLeftOut() executorkeep.LeftOuts {
+	var out executorkeep.LeftOuts
+	for range executorkeep.LeftOutNamedMax + 1 {
+		out.Add(strings.Repeat("<", executorkeep.HarnessPathMaxBytes), executorkeep.LeftOverSet)
+	}
+	return out
+}
+
+// A RECORD CHANGING ONE FILE KEEPS IT INLINE UP TO HarnessInlineMaxBytes: its
+// path, its entries, its turn's provenance and what it left out, each at its
+// caps, fit beside it within MaxRecordBytes, so the room the bound leaves is
+// the room such a record takes. Mutation: shrink harnessRecordRoom to 8 KiB,
+// and the record no longer fits.
+func TestARecordChangingOneFileKeepsItInlineToTheBound(t *testing.T) {
+	t.Parallel()
+	turn := worstHarnessTurn()
+	keys := make([]string, 32)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("%064d", i)
+	}
+	content := strings.Repeat("<", HarnessInlineMaxBytes/6)
+	record := HarnessFiles{V: 1, Handle: strings.Repeat("a", iam.MaxLogin), Harness: strings.Repeat("h",
+		executorkeep.HarnessMaxBytes), Turn: &turn, LeftOut: worstLeftOut(), SeenRemoval: 1 << 62,
+		Put: []HarnessPut{{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes), Kind: executorkeep.FileInstructions,
+			Format: strings.Repeat("f", executorkeep.FormatNameMaxBytes), Digest: executorkeep.FileDigest(content),
+			Size: int64(len(content)), Content: content,
+			Entries: []HarnessEntries{{Turn: turn.Turn, Keys: keys}}}}}
+	if err := harnessWellFormed(OpHarnessApply, record); err != nil {
+		t.Fatalf("the premise: the worst record is refused: %v", err)
+	}
+	by := iam.Actor{Name: strings.Repeat("<", executorkeep.ActorMaxBytes), Kind: iam.ActorHuman}
+	decided, err := decision(statelog.Stamp{Writer: strings.Repeat("n", 128), Gen: 1 << 30}, by,
+		HarnessSubject(record.Handle, record.Harness), OpHarnessApply, harnessScope(record.Handle),
+		statelog.NewOpID(monday, "executor"), record, monday)
+	if err != nil {
+		t.Fatalf("encode the worst record: %v", err)
+	}
+	if len(decided.Payload) > MaxRecordBytes {
+		t.Errorf("a record changing one file at its inline bound is %d bytes, past the log's %d",
+			len(decided.Payload), MaxRecordBytes)
+	}
+}
+
+// ONE HARNESS'S SET AT EVERY CAP IS ONE READ ANSWER: a launch restores a set
+// with one read, which a node holding no data takes through the estate router
+// as one reply of at most statelog.AnswerBytes. Every file's path, entries,
+// writer and provenance and the left-out files at their caps, the contents at
+// the set's kept bound. Mutation: raise HarnessSetMaxBytes to 4 MiB, or
+// TurnAuthorsMax to 64, and the set no longer fits.
+func TestAHarnessSetAtEveryCapIsOneReadAnswer(t *testing.T) {
+	t.Parallel()
+	turn := worstHarnessTurn()
+	files := make([]HarnessFile, executorkeep.HarnessSetMaxFiles)
+	share := executorkeep.HarnessSetMaxBytes / len(files) / 6
+	key := objstore.KeyAt(monday)
+	for i := range files {
+		path := fmt.Sprintf("%s%03d", strings.Repeat("<", executorkeep.HarnessPathMaxBytes-3), i)
+		content := strings.Repeat("<", share)
+		files[i] = HarnessFile{Handle: strings.Repeat("a", iam.MaxLogin), Harness: strings.Repeat("h",
+			executorkeep.HarnessMaxBytes), Path: path, Kind: executorkeep.FileInstructions,
+			Format: strings.Repeat("f", executorkeep.FormatNameMaxBytes), Digest: executorkeep.FileDigest(content),
+			Size: int64(len(content)), KeptBytes: int64(6 * len(content)), Inline: true, Content: content,
+			Object:    objstore.Object{Key: key, Hash: objstore.HashOf([]byte(path)), Size: 1 << 40},
+			WrittenBy: strings.Repeat("<", executorkeep.ActorMaxBytes), WrittenAt: monday.Add(time.Hour),
+			ContentKey: strings.Repeat("<", ContentKeyMaxBytes)}
+	}
+	for i := range executorkeep.HarnessSetMaxEntries {
+		f := &files[i%len(files)]
+		f.Entries = append(f.Entries, HarnessEntry{Key: fmt.Sprintf("%064d", i), Turn: turn.Turn,
+			Provenance: &turn})
+	}
+	set := HarnessSet{Handle: files[0].Handle, Harness: files[0].Harness, Files: files,
+		LeftOut: &HarnessLeftOut{Turn: turn.Turn, At: monday, LeftOuts: worstLeftOut()}}
+	if set.Bytes() > executorkeep.HarnessSetMaxBytes {
+		t.Fatalf("the premise: the worst set keeps %d bytes, past its bound", set.Bytes())
+	}
+	answer, err := json.Marshal(HarnessRead{Set: set, Complete: true,
+		Position: statelog.Position{Stream: strings.Repeat("s", 64), Generation: 1 << 30, Seq: 1 << 62}})
+	if err != nil {
+		t.Fatalf("encode the answer: %v", err)
+	}
+	if len(answer) > statelog.AnswerBytes {
+		t.Errorf("one harness's set at every cap is %d bytes as an answer, past the %d one read carries",
+			len(answer), statelog.AnswerBytes)
+	}
+	t.Logf("the worst set answers in %d of %d bytes", len(answer), statelog.AnswerBytes)
+}

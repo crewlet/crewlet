@@ -257,6 +257,15 @@ type ConversationSession struct {
 	// number a capture carries.
 	MaxBytesPerSeat int64 `yaml:"max_bytes_per_seat,omitempty" json:"max_bytes_per_seat,omitempty" js:"min=51380224;max=68719476736" desc:"Object-store bytes one seat's captured executor sessions may hold; past it the oldest ended turns' sessions are released. It is also the allowance of the seat's saves of running sessions, which the object store keeps for about a day once a newer one replaces them, so a seat holds up to twice it (default 64 MiB, 49 MiB..64 GiB)."`
 
+	// MaxBoxArchiveBytesPerSeat is the most object-store bytes the sealed
+	// boxes one seat's turns left may hold (ADR-0204): past it a new archive
+	// releases the seat's oldest first. [DefaultBoxArchiveBytesPerSeat] by
+	// default, which says why; a value outside
+	// [BoxArchiveBytesPerSeatFloor]..[BoxArchiveBytesPerSeatCeiling] is
+	// refused. Read off the revision the fleet runs; every node applies the
+	// one number an archive's record carries.
+	MaxBoxArchiveBytesPerSeat int64 `yaml:"max_box_archive_bytes_per_seat,omitempty" json:"max_box_archive_bytes_per_seat,omitempty" js:"min=1342177280;max=1099511627776" desc:"Object-store bytes the boxes one seat's turns left, sealed for their conversations' next turns, may hold; past it the seat's oldest is released. Boxes are archived only on store.objects.backend s3 (default 4 GiB, about three Go-build boxes or 22 checkout boxes; 1280 MiB..1024 GiB)."`
+
 	// SaveIntervalSeconds is the shortest time between saves of a running
 	// executor's session: the node driving its box keeps what
 	// the harness has written so far as the turn's newest capture, so a run
@@ -327,11 +336,37 @@ const (
 	MaxSaveInterval = time.Hour
 )
 
+// The per-seat box archive budget's default and bounds.
+const (
+	// DefaultBoxArchiveBytesPerSeat is what an unset
+	// max_box_archive_bytes_per_seat takes: FOUR GIBIBYTES, three sealed Go
+	// build deltas (1,253 MB measured) or about 22 checkout deltas (184 MB).
+	// A seat rarely needs more boxes in flight between nodes than its
+	// concurrent runs (two by default), and an archive is released once
+	// restored, so three covers them with one to spare. A released archive's
+	// bytes linger about a day under the collector's grace, so a busy seat's
+	// share of the bucket reaches about twice it.
+	DefaultBoxArchiveBytesPerSeat int64 = 4 << 30
+
+	// BoxArchiveBytesPerSeatFloor is the least a seat may be given: ONE BOX
+	// AT ITS BOUND (executorkeep.BoxArchiveMaxBytes), so an archive the bound
+	// admits is never one the budget refuses outright. A test in
+	// internal/executordomain holds the two together, since this package
+	// cannot import that one.
+	BoxArchiveBytesPerSeatFloor int64 = 1280 << 20
+
+	// BoxArchiveBytesPerSeatCeiling is a typo guard: 256 times the default,
+	// past any bucket share a seat's boxes could be given. A whole GiB, as the
+	// description states it.
+	BoxArchiveBytesPerSeatCeiling int64 = 1 << 40
+)
+
 // DefaultConversationSession is the block's shipped defaults.
 func DefaultConversationSession() ConversationSession {
 	return ConversationSession{
-		RetentionDays:   30,
-		MaxBytesPerSeat: DefaultSessionBytesPerSeat,
+		RetentionDays:             30,
+		MaxBytesPerSeat:           DefaultSessionBytesPerSeat,
+		MaxBoxArchiveBytesPerSeat: DefaultBoxArchiveBytesPerSeat,
 	}
 }
 
@@ -344,6 +379,16 @@ func (c *ConversationSession) SessionBudget() int64 {
 		return DefaultSessionBytesPerSeat
 	}
 	return c.MaxBytesPerSeat
+}
+
+// BoxArchiveBudget is the per-seat box archive budget. As with
+// [ConversationSession.SessionBudget], the default stands in only for a block
+// built in code with none.
+func (c *ConversationSession) BoxArchiveBudget() int64 {
+	if c.MaxBoxArchiveBytesPerSeat <= 0 {
+		return DefaultBoxArchiveBytesPerSeat
+	}
+	return c.MaxBoxArchiveBytesPerSeat
 }
 
 // SaveInterval is the shortest time between saves of a running executor's
@@ -373,6 +418,11 @@ func (c *ConversationSession) validate(path Path) error {
 		p.add(at(path, "max_bytes_per_seat"), ErrOutOfRange,
 			"must be between %d (one executor session at its bound, sealed) and %d, got %d",
 			SessionBytesPerSeatFloor, SessionBytesPerSeatCeiling, b)
+	}
+	if b := c.MaxBoxArchiveBytesPerSeat; b < BoxArchiveBytesPerSeatFloor || b > BoxArchiveBytesPerSeatCeiling {
+		p.add(at(path, "max_box_archive_bytes_per_seat"), ErrOutOfRange,
+			"must be between %d (one box archive at its bound) and %d, got %d",
+			BoxArchiveBytesPerSeatFloor, BoxArchiveBytesPerSeatCeiling, b)
 	}
 	// REFUSED, NEVER CLAMPED, and compared in seconds so a value too large
 	// for a Duration cannot wrap into the range.

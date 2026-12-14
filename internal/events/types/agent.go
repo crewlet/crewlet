@@ -260,6 +260,12 @@ type AgentTurnStarted struct {
 	RoleName    string `json:"role"`
 	// TurnID names this run — see ADR-0017.
 	TurnID string `json:"turn_id"`
+	// SeatEpoch is the seat lease's fencing epoch (internal/coord's Lease) the
+	// publishing node held the seat under for this segment, zero where the
+	// node holds no lease (a node with no seat host). It rises with every
+	// tenure, so a step stamped below the newest the seat published came
+	// from a holder the seat has since left: internal/api/livestate drops it.
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey].
 	WorkKey string `json:"work_key,omitempty"`
@@ -343,6 +349,9 @@ type AgentTurnCompleted struct {
 
 	// The turn engine's own summary of the loop.
 	TurnID string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey        string `json:"work_key,omitempty"`
@@ -571,11 +580,10 @@ type TurnCompleted struct {
 	// one completion that is not a suspension, and absent from every
 	// segment that parked. See [TurnTally].
 	//
-	// ABSENT ON AN END TOO where the turn cannot state itself: one ended by
-	// a build before the tally, and one resumed from a park such a build
-	// made, whose earlier segments nobody measured. Absent is "not stated",
-	// never zero — the usage reader then sums the turn from its records
-	// (internal/store's usage day).
+	// ABSENT ON AN END TOO where the turn cannot state itself: one resumed
+	// from a park a build before the tally made, whose earlier segments
+	// nobody measured. Absent is "not stated", never zero, and a usage day
+	// counts such a turn nowhere (internal/store's usage day).
 	Turn *TurnTally `json:"turn,omitempty"`
 	// ToldThrough is where on the access log the turn was told through: its
 	// own told record, else what it read at dispatch. Absent where unknown (an
@@ -762,6 +770,9 @@ type AgentPhaseStarted struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
 	TurnID   string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey   string `json:"work_key,omitempty"`
@@ -808,6 +819,9 @@ type AgentPhaseCompleted struct {
 	// dashboard's merge, the store's fold — so it has to be unique per
 	// execution, which is exactly what the work key is not. See ADR-0017.
 	TurnID string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — the set
 	// of trigger events the dispatch derived it from, stable across a
 	// re-run and across nodes, and empty for a trigger with none.
@@ -895,10 +909,15 @@ type AgentPhaseCompleted struct {
 	// BREAKDOWN of InputTokens, never an addition to it: TotalTokens is
 	// still input plus output, and the cache's share of the input is
 	// cache_read_tokens / input_tokens.
-	CacheReadTokens  int  `json:"cache_read_tokens"`
-	CacheWriteTokens int  `json:"cache_write_tokens"`
-	RoundsUsed       int  `json:"rounds_used"`
-	ExhaustedRounds  bool `json:"exhausted_rounds"`
+	CacheReadTokens  int `json:"cache_read_tokens"`
+	CacheWriteTokens int `json:"cache_write_tokens"`
+	// SpendDays is the tokens above per budget day they were charged in
+	// ([SpendDay]), the days a meter cut for each round's charge: what
+	// usage counts in each day. At most the runner's bound, the oldest
+	// days past it folded into one (internal/agent/toolloop.FoldDays).
+	SpendDays       []SpendDay `json:"spend_days,omitempty"`
+	RoundsUsed      int        `json:"rounds_used"`
+	ExhaustedRounds bool       `json:"exhausted_rounds"`
 	// MaxRounds is the round cap the phase ENDED under — its base budget
 	// plus every extension the judge granted — and RoundCeiling the most
 	// it could ever have been granted. RoundsUsed against MaxRounds is
@@ -1146,6 +1165,9 @@ type AgentTurnProgress struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
 	TurnID   string `json:"turn_id"`
+	// SeatEpoch is the seat lease's epoch this segment ran under: see
+	// [AgentTurnStarted.SeatEpoch].
+	SeatEpoch int64 `json:"seat_epoch,omitempty"` //wiregate:absent-is-zero zero is a node holding no seat lease, as livestate reads a missing key
 	// WorkKey is the unit of work this run was dispatched for — see
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey   string `json:"work_key,omitempty"`

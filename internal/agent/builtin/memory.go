@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -37,7 +37,7 @@ import (
 const (
 	UseSkillTool          = "use_skill"
 	QueryEpisodesTool     = toolname.QueryEpisodes
-	RefreshMemoryTool     = "refresh_memory"
+	RefreshMemoryTool     = toolname.RefreshMemory
 	ReflectAndPersistTool = toolname.ReflectAndPersist
 	MarkOnboardedTool     = toolname.MarkOnboarded
 )
@@ -57,12 +57,16 @@ type (
 	EpisodeStore interface {
 		Recent(ctx context.Context, handle string, limit int) ([]learning.Episode, error)
 		ForConversation(ctx context.Context, handle, conversation string, limit int) ([]learning.Episode, error)
+		Get(ctx context.Context, handle, id string) (learning.Episode, bool, error)
 	}
 
-	// DiaryStore is the durable-notes half.
+	// DiaryStore is the durable-notes half: a seat's read of its newest notes
+	// is RecentHeldTo, which keeps from a turn the preference notes about
+	// none of its senders.
 	DiaryStore interface {
 		Write(ctx context.Context, e learning.DiaryEntry) error
-		Recent(ctx context.Context, agentID string, fleet fleettime.Clock, limit int) ([]learning.DiaryEntry, error)
+		RecentHeldTo(ctx context.Context, agentID string, c learning.Currency, fleet fleettime.Clock,
+			limit int) ([]learning.DiaryEntry, error)
 	}
 
 	// OnboardingStore records that a seat has finished its first-run pass.
@@ -73,11 +77,9 @@ type (
 
 // noteLimit caps what refresh_memory shows when the model names no limit.
 //
-// EIGHT, the most the relevance filter itself may pick (the turn-start memory
-// block's maximum), so a default call shows every note the filter judged
-// relevant. A smaller `limit` narrows, and the answer then SAYS how many more
-// there are. Not learning.episodic.retrieval_limit: a diary is not an episode
-// history.
+// EIGHT, the most the turn-start memory block shows, so a default call reads
+// as much as the block did. Not learning.episodic.retrieval_limit: a diary is
+// not an episode history.
 const noteLimit = 8
 
 // maxEpisodeLimit bounds what a model may ask for. A tool that honoured
@@ -197,10 +199,6 @@ type queryEpisodes struct {
 	// demand. Nil leaves the tool on the recency and conversation paths.
 	recall Recaller
 
-	// compact condenses a recalled turn's long ask and account of what it
-	// did; nil names such a text by its size (see [learning.PastTurns]).
-	compact *compact.Compactor
-
 	// limit is the company's default hit count, bounded by maxEpisodeLimit
 	// whatever it says: the ceiling is what fits in a prompt.
 	limit int
@@ -217,7 +215,7 @@ func (t *queryEpisodes) Description() string {
 		"recon on a thin trigger, when the block at the top of your prompt " +
 		"said it found nothing. Pass `conversation` to narrow to one thread, " +
 		"issue or pull request instead. With neither, you get your most " +
-		"recent turns."
+		"recent turns. A long turn shows its two ends; its `id` reads it whole."
 }
 
 func (t *queryEpisodes) Parameters() map[string]any {
@@ -228,6 +226,11 @@ func (t *queryEpisodes) Parameters() map[string]any {
 				"type": "string",
 				"description": "Optional: what this task is about, in your " +
 					"own words. Searches by meaning rather than by recency",
+			},
+			"id": map[string]any{
+				"type": "string",
+				"description": "Optional: a shortened turn's id, to read it " +
+					"whole; overrides the other arguments",
 			},
 			"conversation": map[string]any{
 				"type": "string",
@@ -289,6 +292,9 @@ func (t *queryEpisodes) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	if t.episodes == nil {
 		return refusedBy(tools.RefusalUnavailable, waitless(), "Episode memory is not configured on this deployment."), nil
 	}
+	if id := strings.TrimSpace(argString(args, "id")); id != "" {
+		return t.whole(ctx, turn, id), nil
+	}
 	limit := clampInt(argInt(args, "limit", t.defaultLimit()), 1, maxEpisodeLimit)
 	outcome := strings.TrimSpace(argString(args, "outcome_filter"))
 
@@ -312,7 +318,9 @@ func (t *queryEpisodes) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 		}
 		found, unsearched, err = t.similar(ctx, turn, query, want)
 		if err != nil {
-			return similarityFailure(ctx, err), nil
+			return similarityFailure(ctx, QueryEpisodesTool, "turns", "Pass `conversation` to "+
+				"read one thread's turns, or neither argument for your most recent ones — "+
+				"neither needs it.", err), nil
 		}
 		scope, ranked = fmt.Sprintf(" like %s", clip(query)), "most similar"
 	case argString(args, "conversation") != "":
@@ -348,7 +356,7 @@ func (t *queryEpisodes) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Your %d %s turns%s:\n\n", len(found), ranked, scope)
-	for _, entry := range t.render(ctx, turn, found) {
+	for _, entry := range t.render(turn, found, learning.EpisodeAccountBytes) {
 		b.WriteString(entry)
 	}
 	if unsearched > 0 {
@@ -370,20 +378,16 @@ func unsearchedNote(n int) string {
 		"with `conversation`, or with neither argument for your most recent turns.", n)
 }
 
-// render renders each recalled turn, its long asks and accounts condensed
-// through [learning.PastTurns], the turn-start block's own rendering: at most
-// [compact.Parallel] rewrites at once, ALL held to one
-// [learning.EpisodeRewriteTimeout], a text no rewrite reached named by its
-// size, so the answer waits at most that long however many turns it carries.
+// render renders each recalled turn, its asks and accounts within bytes
+// through [learning.PastTurns], the turn-start block's own rendering: past
+// them, each keeps its two ends with a note naming the turn's id.
 //
 // EACH TURN IS [learning.RenderPastTurn]'S, under the turn's own token: what a
 // past turn was asked is usually somebody else's words, fenced under the label
 // it was asked with as the turn-start block fences it (ADR-0040), and the rest
 // of the line neutralised.
-func (t *queryEpisodes) render(ctx context.Context, turn *turnctx.Turn, found []learning.Episode) []string {
-	// Each rewrite is the turn's own cost, filed under its run.
-	turns := learning.PastTurns(ctx, found, t.compact.For(turn.Seat, turn.Aux()),
-		learning.EpisodeAccountBytes)
+func (t *queryEpisodes) render(turn *turnctx.Turn, found []learning.Episode, bytes int) []string {
+	turns := learning.PastTurns(found, bytes)
 	fence := turn.FenceBoundary()
 	out := make([]string, 0, len(found))
 	for i, ep := range found {
@@ -394,23 +398,31 @@ func (t *queryEpisodes) render(ctx context.Context, turn *turnctx.Turn, found []
 	return out
 }
 
+// whole is one of the seat's own turns read WHOLE by its id: the read a
+// shortened turn's note points at, so no recalled turn's words are out of a
+// model's reach. A seat reads only its own turns: the id is looked up under its
+// handle.
+func (t *queryEpisodes) whole(ctx context.Context, turn *turnctx.Turn, id string) tools.Result {
+	ep, ok, err := t.episodes.Get(ctx, turn.Handle(), id)
+	switch {
+	case err != nil:
+		return nodeFailure(ctx, QueryEpisodesTool, err, "Could not read that turn", "")
+	case !ok:
+		return failed(fmt.Sprintf("You have no turn with the id %q.", clip(id)))
+	}
+	shown := t.render(turn, []learning.Episode{ep}, 0)
+	if len(shown) == 0 {
+		return tools.Result{Output: "That turn recorded nothing it was asked or did."}
+	}
+	return tools.Result{Output: strings.TrimRight(shown[0], "\n")}
+}
+
 // --- refresh_memory ------------------------------------------------------- //
 
 type refreshMemory struct {
 	diary  DiaryStore
 	recall Recaller
 	fleet  fleettime.Clock
-
-	// maxHints is learning.personal_memory.max_refreshes_per_turn: how many
-	// DISTINCT hints one turn may filter on; zero takes
-	// [DefaultRefreshesPerTurn]. Each filter is an auxiliary model call
-	// whose answers converge after the second; a repeated hint is free
-	// ([hintLedger]).
-	maxHints int
-
-	// hints remembers which hints each turn has already filtered on, per
-	// TURN and bounded; [hintLedger] says why it lives on the tool.
-	hints hintLedger
 }
 
 var _ tools.SeatCallable = (*refreshMemory)(nil)
@@ -420,10 +432,10 @@ func (t *refreshMemory) Name() string { return RefreshMemoryTool }
 func (t *refreshMemory) Description() string {
 	return "Re-read your own durable notes — the facts you chose to keep " +
 		"across turns. Pass `context_hint` describing what this task is " +
-		"actually about, and the notes are re-filtered for relevance to it; " +
-		"that is the one to use after recon on a thin trigger, when the " +
-		"block at the top of your prompt said it found nothing. Without a " +
-		"hint you get your most recent notes."
+		"actually about to search them by meaning; that is the one to use " +
+		"after recon, or when the block at the top of your prompt said it " +
+		"showed only some of your notes. Without a hint you get your most " +
+		"recent notes."
 }
 
 func (t *refreshMemory) Parameters() map[string]any {
@@ -433,7 +445,7 @@ func (t *refreshMemory) Parameters() map[string]any {
 			"context_hint": map[string]any{
 				"type": "string",
 				"description": "Optional: what this task is about, in your " +
-					"own words. Re-filters your notes for relevance to it",
+					"own words. Searches your notes by meaning",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
@@ -456,96 +468,73 @@ func (t *refreshMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 		return refusedBy(tools.RefusalUnavailable, waitless(), "Durable memory is not configured on this deployment."), nil
 	}
 	limit := clampInt(argInt(args, "limit", noteLimit), 1, maxEpisodeLimit)
-
+	// WHO WROTE TO THE TURN: a preference note is shown only to a turn its
+	// person speaks in, on both paths.
+	senders := turnSubjects(turn)
 	if hint := strings.TrimSpace(argString(args, "context_hint")); hint != "" {
-		return t.filtered(ctx, turn, agentID, hint, limit)
+		return t.similar(ctx, turn, agentID, hint, senders, limit), nil
 	}
-	entries, err := t.diary.Recent(ctx, agentID, t.fleet, limit)
+	entries, err := t.diary.RecentHeldTo(ctx, agentID, learning.Currency{Senders: senders}, t.fleet, limit)
 	if err != nil {
 		return nodeFailure(ctx, RefreshMemoryTool, err, "Could not read your notes", ""), nil
 	}
+	// AND AGAIN HERE, as the turn-start block does: a row carried in from a
+	// peer is held to the rule whatever the store's query let through.
+	entries = slices.DeleteFunc(entries, func(e learning.DiaryEntry) bool { return !e.ShownTo(senders) })
 	if len(entries) == 0 {
 		return tools.Result{Output: "You have no durable notes yet."}, nil
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Your %d most recent notes:\n\n", len(entries))
-	for _, e := range entries {
-		fmt.Fprintf(&b, "- [%s] %s\n", e.Kind, e.Content)
-	}
-	return tools.Result{Output: noteText(turn, b.String())}, nil
+	return tools.Result{Output: renderNotes(turn,
+		fmt.Sprintf("Your %d most recent notes:", len(entries)), entries)}, nil
 }
 
-// filtered re-runs the personal-memory relevance filter against a hint: THE
-// SAME FILTER the turn-start prefetch ran, never a second implementation, so
-// the block at the top of the prompt and this tool agree on what is relevant.
-func (t *refreshMemory) filtered(ctx context.Context, turn *turnctx.Turn,
-	agentID, hint string, limit int,
-) (tools.Result, error) {
+// similar searches the seat's notes by meaning: the turn-start block's own
+// similarity search, never a second implementation, so the block and this
+// tool agree on what resembles a task. With no embeddings, or no search wired,
+// it is refused with the call that still answers.
+func (t *refreshMemory) similar(ctx context.Context, turn *turnctx.Turn, agentID, hint string,
+	senders []learning.Subject, limit int,
+) tools.Result {
+	const fallback = "Call " + RefreshMemoryTool + " without `context_hint` for your " +
+		"most recent notes — that needs no search by meaning."
 	if t.recall == nil {
-		return refusedBy(tools.RefusalUnavailable, waitless(), "This deployment cannot re-filter your notes by "+
-			"relevance — call "+RefreshMemoryTool+" without `context_hint` for your "+
-			"most recent ones instead."), nil
+		return similarityFailure(ctx, RefreshMemoryTool, "notes", fallback, errNoRecall)
 	}
-	take := t.hints.take(turn.RunID, hint, t.hintBudget())
-	switch {
-	case take.Hit:
-		// ANSWERED FROM THE LEDGER ([hintLedger]), re-rendered rather
-		// than replayed, so a repeat asking for more notes than the first
-		// call printed gets them.
-		return renderHintedNotes(turn, take.Cached, hint, limit), nil
-	case !take.Allowed:
-		// REFUSED with the count, so the model learns the limit rather
-		// than that the tool became unreliable.
-		return failed(fmt.Sprintf(
-			"You have already re-filtered your notes on %d different hints this "+
-				"turn, which is this company's limit. Re-use one of those hints "+
-				"(that is free), or call "+RefreshMemoryTool+" without one.",
-			take.Spent)), nil
-	}
-
-	// WHO IS ASKING, as the turn-start filter was told: without it the
-	// per-subject rule cannot hold, and "Sam prefers short replies" would
-	// surface on a turn where Morgan is asking.
-	senders := make([]learning.Subject, 0, len(turn.Senders))
-	for _, sender := range turn.Senders {
-		senders = append(senders, learning.SubjectOf(sender))
-	}
-	// THE TURN'S OWN SPEND: the re-filter runs mid-turn for its work, so it
-	// is charged to the turn and its work item.
-	entries, err := t.recall.RecallMemories(ctx, turn.Seat, agentID, hint, senders, turn.Aux())
+	entries, err := t.recall.SearchMemories(ctx, turn.Seat, agentID, hint, senders, limit)
 	if err != nil {
-		return nodeFailure(ctx, RefreshMemoryTool, err, "Could not re-filter your notes", ""), nil
+		return similarityFailure(ctx, RefreshMemoryTool, "notes", fallback, err)
 	}
-	// Kept even when empty: "nothing bears on this" is an answer, and a
-	// repeat would otherwise pay another completion to hear it again.
-	t.hints.keep(turn.RunID, hint, entries)
-	return renderHintedNotes(turn, entries, hint, limit), nil
-}
-
-// renderHintedNotes prints a hint's filtered rows, newest-first as the filter
-// ordered them, capped at limit.
-//
-// An empty result is NOT a fallback to recency, which would put a note about
-// one person in front of a turn about another: the failure the filter prevents.
-func renderHintedNotes(turn *turnctx.Turn, entries []learning.DiaryEntry, hint string, limit int) tools.Result {
+	// THE HINT ECHOES THE SEAT'S OWN WORDS, so it is neutralised with the
+	// notes, never fenced.
 	if len(entries) == 0 {
 		return tools.Result{Output: noteText(turn, fmt.Sprintf(
-			"Nothing in your notes bears on %s.", clip(hint)))}
+			"None of your notes resembles %s.", clip(hint)))}
 	}
-	more := 0
-	if len(entries) > limit {
-		entries, more = entries[:limit], len(entries)-limit
-	}
+	return tools.Result{Output: renderNotes(turn,
+		fmt.Sprintf("Your %d notes most like %s:", len(entries), clip(hint)), entries)}
+}
+
+// renderNotes is a heading over the seat's notes, one bullet each, its class
+// and its kind beside it.
+func renderNotes(turn *turnctx.Turn, heading string, entries []learning.DiaryEntry) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Your notes that bear on %s:\n\n", clip(hint))
+	b.WriteString(heading + "\n\n")
 	for _, e := range entries {
 		fmt.Fprintf(&b, "- [%s] %s\n", e.Kind, e.Content)
 	}
-	if more > 0 {
-		// SAID, never silent: a cut list reads as the whole list.
-		fmt.Fprintf(&b, "- (+%d more that bear on this — ask again with a larger `limit`)\n", more)
+	return noteText(turn, b.String())
+}
+
+// turnSubjects is the turn's senders as the diary names a person.
+func turnSubjects(turn *turnctx.Turn) []learning.Subject {
+	if turn == nil {
+		return nil
 	}
-	return tools.Result{Output: noteText(turn, b.String())}
+	out := make([]learning.Subject, 0, len(turn.Senders))
+	for _, sender := range turn.Senders {
+		out = append(out, learning.SubjectOf(sender))
+	}
+	return out
 }
 
 // noteText is an answer of the seat's notes, neutralised under the turn's token
@@ -553,11 +542,6 @@ func renderHintedNotes(turn *turnctx.Turn, entries []learning.DiaryEntry, hint s
 // the seat wrote mid-turn, so nothing in it may open or close a fence.
 func noteText(turn *turnctx.Turn, text string) string {
 	return provenance.Neutralise(turn.FenceBoundary(), strings.TrimRight(text, "\n"))
-}
-
-// hintBudget is the company's max_refreshes_per_turn, or the shipped default.
-func (t *refreshMemory) hintBudget() int {
-	return orDefault(t.maxHints, DefaultRefreshesPerTurn)
 }
 
 // --- reflect_and_persist -------------------------------------------------- //
@@ -607,6 +591,12 @@ func (t *reflectAndPersist) Parameters() map[string]any {
 					"reach or run) or `platform` (how the engine itself works). Defaults to " +
 					"company. A capability or platform fact is held back after your access " +
 					"changes or the engine is upgraded, until you keep it again.",
+			},
+			"person": map[string]any{
+				"type": "string",
+				"description": "Required for a `preference`, refused otherwise: whose it " +
+					"is, one of the people who wrote to you this turn (a colleague's " +
+					"handle, else `platform:id`). It is shown only on their turns.",
 			},
 		},
 		"required": []any{"content"},
@@ -664,8 +654,13 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return failed(fmt.Sprintf("%s takes `about` as one of %s, not %q.",
 			ReflectAndPersistTool, words.Or(learning.Abouts), about)), nil
 	}
+	person, refusal := notePerson(turn, about, strings.TrimSpace(argString(args, "person")))
+	if refusal != "" {
+		return failed(refusal), nil
+	}
 	entry := learning.DiaryEntry{
 		ID: uuid.NewString(), AgentID: agentID, Kind: kind, Content: content, About: about,
+		Person: person,
 		// Attributed to the tool, so an operator can tell what the agent
 		// chose to keep from what the reflection worker decided for it.
 		Source: "tool:" + ReflectAndPersistTool,
@@ -688,6 +683,38 @@ func (t *reflectAndPersist) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return nodeFailure(ctx, ReflectAndPersistTool, err, "Could not keep that note", ""), nil
 	}
 	return tools.Result{Output: kept}, nil
+}
+
+// notePerson is the turn's sender a note's `person` names, or the sentence that
+// refuses it: a preference must name one of the turn's senders, and no other
+// note names anybody. The senders' names are their own words, so a refusal
+// listing them is neutralised under the turn's token.
+func notePerson(turn *turnctx.Turn, about learning.About, named string) (learning.Subject, string) {
+	if about != learning.AboutPreference {
+		if named == "" {
+			return learning.Subject{}, ""
+		}
+		return learning.Subject{}, fmt.Sprintf("%s takes `person` only for a note about %q: drop "+
+			"it, or set `about` to %q if the fact is how that person likes to work.",
+			ReflectAndPersistTool, learning.AboutPreference, learning.AboutPreference)
+	}
+	senders := turnSubjects(turn)
+	if person, ok := learning.PersonAmong(named, senders); ok {
+		return person, ""
+	}
+	shown := learning.PersonsShown(senders)
+	if len(shown) == 0 {
+		return learning.Subject{}, fmt.Sprintf("%s keeps a %q note only about one of the people "+
+			"who wrote to you this turn, named in `person`, and nobody did: keep it on a turn "+
+			"that person writes to you in.", ReflectAndPersistTool, learning.AboutPreference)
+	}
+	why := "needs `person`"
+	if named != "" {
+		why = fmt.Sprintf("cannot tell who `person` %q is", clip(named))
+	}
+	return learning.Subject{}, provenance.Neutralise(turn.FenceBoundary(), fmt.Sprintf(
+		"%s %s: a %q note names one of the people who wrote to you this turn, by id: %s.",
+		ReflectAndPersistTool, why, learning.AboutPreference, words.Or(shown)))
 }
 
 // The kinds a seat names a note by, as the tool's enum: the words its
@@ -810,43 +837,41 @@ const outcomeOverfetch = 4
 // nil): never a company setting, since the engine always wires the prefetch's.
 var errNoRecall = errors.New("no similarity search is wired into this registry")
 
-// similarityFailure is the failed result of a `query` the similarity search
-// could not answer, saying what stopped it, since only one cause is worth
-// asking again. No embeddings, no search wired, or a refused CONFIGURATION
-// ([embeddings.ErrConfiguration], fixed only in providers.embeddings, named so
-// a seat reports the right fix) never answer; a refused QUERY
-// ([embeddings.ErrRefused], so [tools.RefusalInvalid]) needs a different one;
-// a transient failure ([embeddings.ErrTransient]) or deadline may answer if
-// asked again. Anything else is this node's own and goes through [nodeFailure],
-// its error (a driver's message or a database path no reader can act on) in the
-// node's log, never in the sentence. Every arm carries the
-// error beneath its class and NAMES THE PATHS THAT STILL WORK: neither
-// `conversation` nor the recency read needs a search by meaning.
-func similarityFailure(ctx context.Context, err error) tools.Result {
-	const fallback = "Pass `conversation` to read one thread's turns, or neither " +
-		"argument for your most recent ones — neither needs it."
+// similarityFailure is the failed result of a search by meaning (tool's over
+// the seat's own noun, turns or notes) that could not answer, saying what
+// stopped it, since only one cause is worth asking again. No embeddings, no
+// search wired, or a refused CONFIGURATION ([embeddings.ErrConfiguration],
+// fixed only in providers.embeddings, named so a seat reports the right fix)
+// never answer; a refused QUERY ([embeddings.ErrRefused], so
+// [tools.RefusalInvalid]) needs a different one; a transient failure
+// ([embeddings.ErrTransient]) or deadline may answer if asked again. Anything
+// else is this node's own and goes through [nodeFailure], its error (a
+// driver's message or a database path no reader can act on) in the node's log,
+// never in the sentence. Every arm carries the error beneath its class and ends
+// on fallback, the call that still answers without a search by meaning.
+func similarityFailure(ctx context.Context, tool, noun, fallback string, err error) tools.Result {
 	switch {
 	case errors.Is(err, learning.ErrNoEmbeddings):
-		return refusedBy(tools.RefusalUnavailable, err, "This company configures no "+
-			"embeddings, so your turns cannot be searched by meaning. "+fallback)
+		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("This company configures no "+
+			"embeddings, so your %s cannot be searched by meaning. %s", noun, fallback))
 	case errors.Is(err, errNoRecall):
-		return refusedBy(tools.RefusalUnavailable, err,
-			"Searching your turns by meaning is not available here. "+fallback)
+		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf(
+			"Searching your %s by meaning is not available here. %s", noun, fallback))
 	case errors.Is(err, embeddings.ErrConfiguration):
 		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("Searching your "+
-			"turns by meaning is misconfigured on this deployment (%v): no query will "+
+			"%s by meaning is misconfigured on this deployment (%v): no query will "+
 			"answer until an operator fixes providers.embeddings, so do not search by "+
-			"meaning again until then. %s", err, fallback))
+			"meaning again until then. %s", noun, err, fallback))
 	case errors.Is(err, embeddings.ErrRefused):
 		return refusedBy(tools.RefusalInvalid, err, fmt.Sprintf("The embedder refuses "+
 			"this query (%v) and will refuse it again unchanged; a shorter or "+
-			"differently worded `query` may answer. %s", err, fallback))
+			"differently worded one may answer. %s", err, fallback))
 	case errors.Is(err, embeddings.ErrTransient), errors.Is(err, context.DeadlineExceeded):
 		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("Searching your "+
-			"turns by meaning failed this time (%v); calling again may answer. %s",
-			err, fallback))
+			"%s by meaning failed this time (%v); calling again may answer. %s",
+			noun, err, fallback))
 	}
-	return nodeFailure(ctx, QueryEpisodesTool, err, "Could not search your turns by meaning", fallback)
+	return nodeFailure(ctx, tool, err, "Could not search your "+noun+" by meaning", fallback)
 }
 
 // keepOutcome filters recalled turns by how they ended, preserving order.

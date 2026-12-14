@@ -159,7 +159,7 @@ var reviewer = phasedHarness{model: "opus", pick: func(offered []string) llmtest
 // nothing can claim or collect it again.
 func (r *drainRig) settled(t *testing.T, e *Engine, turnID string) bool {
 	t.Helper()
-	_, found, err := sandbox.NewCoordStore(e.backends.Fleet).Get(t.Context(), turnID)
+	_, found, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).Get(t.Context(), turnID)
 	if err != nil {
 		t.Fatalf("Get(%s): %v", turnID, err)
 	}
@@ -224,7 +224,7 @@ func withLaunchModels(t *testing.T, e *Engine, entry *harness.Provider) {
 func (r *drainRig) seedRun(t *testing.T, e *Engine, turnID string) {
 	t.Helper()
 	ctx := t.Context()
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
 	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{
 		TurnID: turnID, AgentID: agentID.String(), AgentHandle: "swe", Role: "SWE",
@@ -251,7 +251,7 @@ func (r *drainRig) seedRun(t *testing.T, e *Engine, turnID string) {
 
 func (r *drainRig) run(t *testing.T, e *Engine, turnID string) sandbox.PendingRun {
 	t.Helper()
-	run, found, err := sandbox.NewCoordStore(e.backends.Fleet).Get(t.Context(), turnID)
+	run, found, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).Get(t.Context(), turnID)
 	if err != nil || !found {
 		t.Fatalf("Get(%s) = (%v, %v), want the run", turnID, found, err)
 	}

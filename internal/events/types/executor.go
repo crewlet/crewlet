@@ -231,6 +231,10 @@ type ExecutorCollected struct {
 	TotalTokens      int `json:"total_tokens"`
 	CacheReadTokens  int `json:"cache_read_tokens"`
 	CacheWriteTokens int `json:"cache_write_tokens"`
+	// SpendDays is the launch's tokens in the one company day its charge
+	// counted in ([SpendDay]), kept with the charge so a record published
+	// a day later, or by another node, names the day the counters did.
+	SpendDays []SpendDay `json:"spend_days,omitempty"`
 	// HarnessTurns is how many model turns the launch's harness says its own loop
 	// took: the launch's provider calls, which the engine neither made nor
 	// timed. Absent where the harness reported none (OpenCode reports none) —
@@ -515,7 +519,12 @@ type ExecutorFailed struct {
 	WorkKey   string `json:"work_key,omitempty"`
 	SandboxID string `json:"sandbox_id"`
 	Harness   string `json:"harness"`
-	Reason    string `json:"reason"`
+	// LaunchID is the job the failure ended — see [ExecutorLaunched.LaunchID]
+	// — so a reader pairs the ending with the start it ends, and a repeat of
+	// it with the ending already seen, rather than with whichever job the
+	// turn ran last.
+	LaunchID string `json:"launch_id,omitempty"`
+	Reason   string `json:"reason"`
 	// Detail is a human sentence naming what to do about it, never a stack
 	// or a raw provider error: it reaches an operator's board.
 	Detail string `json:"detail"`

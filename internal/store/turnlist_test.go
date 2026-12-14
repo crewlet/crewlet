@@ -74,7 +74,7 @@ func TestTurnsFoldOneRowPerTurn(t *testing.T) {
 	seedTurn(t, log, "t-1", base, "PM", nil)
 	seedTurn(t, log, "t-2", base.Add(time.Minute), "Dev", nil)
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestATurnWithNoCompletionSaysSo(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestATurnSumsItsTokensAndNamesEveryModel(t *testing.T) {
 		rec.Payload = payload
 	})
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -230,20 +230,20 @@ func TestTheTurnListNarrowsBySeatModelAndFailure(t *testing.T) {
 		return out
 	}
 
-	if got := ids(store.TurnQuery{AgentID: "id-PM"}); !slices.Equal(got, []string{"t-pm"}) {
+	if got := ids(store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-PM"}); !slices.Equal(got, []string{"t-pm"}) {
 		t.Errorf("PM's turns = %v", got)
 	}
-	if got := ids(store.TurnQuery{Model: "claude-haiku-4-5"}); !slices.Equal(got,
+	if got := ids(store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Model: "claude-haiku-4-5"}); !slices.Equal(got,
 		[]string{"t-dev"}) {
 
 		t.Errorf("the haiku turns = %v — a turn is selected when ANY of its "+
 			"phases used the model", got)
 	}
 	yes, no := true, false
-	if got := ids(store.TurnQuery{Failed: &yes}); !slices.Equal(got, []string{"t-dev"}) {
+	if got := ids(store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Failed: &yes}); !slices.Equal(got, []string{"t-dev"}) {
 		t.Errorf("the failed turns = %v", got)
 	}
-	if got := ids(store.TurnQuery{Failed: &no}); !slices.Equal(got, []string{"t-pm"}) {
+	if got := ids(store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Failed: &no}); !slices.Equal(got, []string{"t-pm"}) {
 		t.Errorf("the clean turns = %v — nil is both, and false is not nil", got)
 	}
 }
@@ -260,7 +260,7 @@ func TestTheTurnCursorPagesWithoutRepeating(t *testing.T) {
 			base.Add(time.Duration(i)*time.Minute), "PM", nil)
 	}
 
-	first, err := log.Turns(t.Context(), store.TurnQuery{Limit: 2})
+	first, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Limit: 2})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -268,6 +268,7 @@ func TestTheTurnCursorPagesWithoutRepeating(t *testing.T) {
 		t.Fatalf("the first page has %d turns", len(first))
 	}
 	second, err := log.Turns(t.Context(), store.TurnQuery{
+		FloorAt: time.Now(), At: time.Now(),
 		Limit: 2, Before: &store.TurnCursor{Start: first[len(first)-1].StartedAt, TurnID: first[len(first)-1].TurnID},
 	})
 	if err != nil {
@@ -309,7 +310,7 @@ func TestTwoTurnsAtOneMicrosecondAreBothOnTheWalk(t *testing.T) {
 	seedTurn(t, log, "t-early", at.Add(-time.Minute), "PM", nil)
 
 	var walked []string
-	q := store.TurnQuery{Limit: 1}
+	q := store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Limit: 1}
 	for range 10 {
 		page, more, err := log.TurnPartials(t.Context(), q)
 		if err != nil {
@@ -330,7 +331,7 @@ func TestTwoTurnsAtOneMicrosecondAreBothOnTheWalk(t *testing.T) {
 	}
 	// A CURSOR WITH NO ID resumes strictly below its start — what an asker
 	// before the id sent, and what it cut its own page by.
-	page, _, err := log.TurnPartials(t.Context(), store.TurnQuery{Before: &store.TurnCursor{Start: at}})
+	page, _, err := log.TurnPartials(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Before: &store.TurnCursor{Start: at}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +372,7 @@ func TestASeatFilterDoesNotMatchASeatlessRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-PM"})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-PM"})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -414,7 +415,7 @@ func TestTwoRunsOfOneWorkKeyAreTwoRowsWithTheirOwnOutcome(t *testing.T) {
 	// Attempt two: the same trigger, redelivered, and this time it worked.
 	seedRun(t, log, "run-2", "wk-1", base.Add(2*time.Minute), "CEO", false, 327_000)
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -457,7 +458,7 @@ func TestTheTurnListAnswersForEveryRunOfOneWorkKey(t *testing.T) {
 	seedRun(t, log, "run-2", "wk-1", base.Add(time.Minute), "CEO", false, 10)
 	seedRun(t, log, "run-3", "wk-2", base.Add(2*time.Minute), "CEO", false, 10)
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{WorkKey: "wk-1"})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), WorkKey: "wk-1"})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -546,7 +547,7 @@ func TestATurnThatDiedOnAFailureTypeReportsFailed(t *testing.T) {
 		}
 	}
 
-	rows, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-CEO"})
+	rows, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-CEO"})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -561,7 +562,7 @@ func TestATurnThatDiedOnAFailureTypeReportsFailed(t *testing.T) {
 	}
 
 	yes, no := true, false
-	selected, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-CEO", Failed: &yes})
+	selected, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-CEO", Failed: &yes})
 	if err != nil {
 		t.Fatalf("Turns(failed=true): %v", err)
 	}
@@ -569,7 +570,7 @@ func TestATurnThatDiedOnAFailureTypeReportsFailed(t *testing.T) {
 		t.Errorf("failed=true selected %d of %d — the filter and the column "+
 			"must answer the same question", len(selected), len(failures))
 	}
-	clean, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-CEO", Failed: &no})
+	clean, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-CEO", Failed: &no})
 	if err != nil {
 		t.Fatalf("Turns(failed=false): %v", err)
 	}
@@ -602,7 +603,7 @@ func TestATurnWithNoItemListsNone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("Turns = %+v, %v", got, err)
 	}
@@ -628,6 +629,7 @@ func TestTheTurnListSelectsAWindowByItsTwoEdges(t *testing.T) {
 
 	for _, sort := range store.TurnSorts {
 		got, err := log.Turns(t.Context(), store.TurnQuery{
+			FloorAt: time.Now(), At: time.Now(),
 			Since: bar, Until: bar.Add(time.Hour), Sort: sort,
 		})
 		if err != nil {
@@ -659,7 +661,7 @@ func TestATurnThatBeganBeforeTheWindowIsNotInIt(t *testing.T) {
 	seedTurn(t, log, "straddles", since.Add(-2*time.Second), "PM", nil)
 	seedTurn(t, log, "inside", since.Add(time.Minute), "PM", nil)
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{Since: since})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -667,7 +669,7 @@ func TestATurnThatBeganBeforeTheWindowIsNotInIt(t *testing.T) {
 		t.Fatalf("the window listed %+v, want only the turn that started in it", got)
 	}
 	// And the wider window lists it whole, from its real start.
-	wide, err := log.Turns(t.Context(), store.TurnQuery{Since: since.Add(-time.Hour)})
+	wide, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since.Add(-time.Hour)})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -703,7 +705,7 @@ func TestAPinnedTurnWindowIsFlooredAtItsOwnInstant(t *testing.T) {
 	horizon := at.Add(-store.EventHistory)
 	seedTurn(t, log, "at-the-horizon", horizon.Add(time.Minute), "PM", nil)
 
-	page, err := log.Turns(t.Context(), store.TurnQuery{SinceDays: store.MaxTurnDays, At: at})
+	page, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: at, SinceDays: store.MaxTurnDays, At: at})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -711,7 +713,8 @@ func TestAPinnedTurnWindowIsFlooredAtItsOwnInstant(t *testing.T) {
 		t.Errorf("the page is %+v, want the whole turn that began above the pinned horizon", page)
 	}
 	share, _, err := log.TurnPartials(t.Context(), store.TurnQuery{
-		At: at, IDs: []string{"at-the-horizon"},
+		FloorAt: at,
+		At:      at, IDs: []string{"at-the-horizon"},
 	})
 	if err != nil {
 		t.Fatalf("TurnPartials: %v", err)
@@ -732,6 +735,7 @@ func TestATurnShareIsNotCutByTheWindow(t *testing.T) {
 	seedTurn(t, log, "straddles", since.Add(-2*time.Second), "PM", nil)
 
 	parts, _, err := log.TurnPartials(t.Context(), store.TurnQuery{
+		FloorAt: time.Now(), At: time.Now(),
 		Since: since, Until: since.Add(time.Minute), IDs: []string{"straddles"},
 	})
 	if err != nil {
@@ -759,14 +763,14 @@ func TestATurnReadIsMeasuredFromTheInstantItIsHanded(t *testing.T) {
 	at := wall.Add(-48 * time.Hour)
 	seedTurn(t, log, "then", wall.Add(-60*time.Hour), "PM", nil)
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{SinceDays: 1, At: at})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: at, SinceDays: 1, At: at})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
 	if len(got) != 1 || got[0].TurnID != "then" {
 		t.Errorf("a day back from %s listed %+v, want the turn inside it", at, got)
 	}
-	parts, _, err := log.TurnPartials(t.Context(), store.TurnQuery{SinceDays: 1, At: at})
+	parts, _, err := log.TurnPartials(t.Context(), store.TurnQuery{FloorAt: at, SinceDays: 1, At: at})
 	if err != nil {
 		t.Fatalf("TurnPartials: %v", err)
 	}
@@ -812,12 +816,12 @@ func TestALogSaysWhichNamedTurnsItsPageLists(t *testing.T) {
 		q    store.TurnQuery
 		want []string
 	}{
-		"the window":          {store.TurnQuery{Since: since}, []string{"t-clean", "t-failed"}},
-		"the failures":        {store.TurnQuery{Since: since, Failed: &yes}, []string{"t-failed"}},
-		"one model":           {store.TurnQuery{Since: since, Model: "m-cheap"}, []string{"t-clean"}},
-		"a cursor below them": {store.TurnQuery{Since: since, Before: &store.TurnCursor{Start: since}}, []string{"t-clean", "t-failed"}},
-		"a page of one":       {store.TurnQuery{Since: since, Limit: 1}, []string{"t-clean", "t-failed"}},
-		"an edge above one":   {store.TurnQuery{Since: since, Until: since.Add(90 * time.Second)}, []string{"t-clean"}},
+		"the window":          {store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since}, []string{"t-clean", "t-failed"}},
+		"the failures":        {store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since, Failed: &yes}, []string{"t-failed"}},
+		"one model":           {store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since, Model: "m-cheap"}, []string{"t-clean"}},
+		"a cursor below them": {store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since, Before: &store.TurnCursor{Start: since}}, []string{"t-clean", "t-failed"}},
+		"a page of one":       {store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since, Limit: 1}, []string{"t-clean", "t-failed"}},
+		"an edge above one":   {store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since, Until: since.Add(90 * time.Second)}, []string{"t-clean"}},
 	} {
 		c.q.IDs = named
 		got, err := log.ListedTurns(t.Context(), c.q)
@@ -829,7 +833,7 @@ func TestALogSaysWhichNamedTurnsItsPageLists(t *testing.T) {
 			t.Errorf("%s: the page lists %v of the named turns, want %v", name, got, c.want)
 		}
 	}
-	if none, err := log.ListedTurns(t.Context(), store.TurnQuery{Since: since}); err != nil || none == nil || len(none) != 0 {
+	if none, err := log.ListedTurns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Since: since}); err != nil || none == nil || len(none) != 0 {
 		t.Errorf("naming nothing answered %v (%v), want an empty list", none, err)
 	}
 }
@@ -887,7 +891,7 @@ func TestAFailedTurnSaysWhyOnItsRow(t *testing.T) {
 			Tags: map[string]string{"turn_id": "clean"}},
 	)
 
-	rows, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-qa"})
+	rows, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-qa"})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -964,7 +968,7 @@ func TestATurnAPersonStoppedIsCompleteStoppedAndNotFailed(t *testing.T) {
 	appendRow("f-a", "agent_turn_completed", at.Add(2*time.Minute), map[string]any{"turn_id": "finished"})
 	appendRow("f-t", "turn_completed", at.Add(2*time.Minute), map[string]any{"turn_id": "finished"})
 
-	rows, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-SWE"})
+	rows, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-SWE"})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -1048,7 +1052,7 @@ func TestANestedRecordsFailureIsNotItsTurns(t *testing.T) {
 		}
 	}
 
-	rows, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-dev"})
+	rows, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-dev"})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -1063,7 +1067,7 @@ func TestANestedRecordsFailureIsNotItsTurns(t *testing.T) {
 		t.Errorf("turn whose own phase failed = failed %v, kind %q, want failed timeout", b.Failed, b.ErrorKind)
 	}
 	yes := true
-	failed, err := log.Turns(t.Context(), store.TurnQuery{AgentID: "id-dev", Failed: &yes})
+	failed, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-dev", Failed: &yes})
 	if err != nil {
 		t.Fatalf("Turns(failed=true): %v", err)
 	}

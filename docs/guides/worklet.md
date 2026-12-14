@@ -330,13 +330,10 @@ nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases, delegated workers, the
-round-cap judge, executor launches, and the **auxiliary** model calls it made
-(turn-start memory filter, knowledge query, episode summary, ledger and tool
-rewrites, card condensing), in input and output with the prompt cache's share
+round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
 beside them. That includes the engine's spend on the executor while no part of
-the turn runs (its tool-bridge calls, and condensing a collected launch's
-report, failure or question, paid by the part of the turn that resumes from
-it). Learning afterwards (reflection, diary, skills) is the seat's, not the
+the turn runs (its tool-bridge calls and delegated workers, paid by the part of
+the turn that resumes from it). Learning afterwards (reflection, diary, skills) is the seat's, not the
 task's, but is on the seat's day in the [spend
 history](budgets-and-spend.md#auxiliary-spend). `spend_workers` (delegated
 tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
@@ -375,10 +372,9 @@ turn none of whose segments on this task counted carries no number.
 reviewer's summary or the executor's artifact), the notes of the newest review
 that sent the work back, and each executor tool call with a count; each account
 at most 600 bytes and at most sixteen tools, bounds the writer refuses to
-exceed. A longer account is **condensed** for the card by the seat's auxiliary
-model and marked `(condensed)`, never cut; where no rewrite can be had the card
-says how long it is and to open the turn, and, for a segment that failed
-because a phase did, which phase. Call arguments and results stay on the turn's
+exceed. A longer account keeps its opening and its end on the card, never cut,
+with a note where its middle was saying how much was left out and to open the
+turn; a segment that failed because a phase did names which phase. Call arguments and results stay on the turn's
 trace, which the card links to.
 
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,
@@ -1059,9 +1055,12 @@ Both ends are written, in order: the blocker's row is read first, so a blocker
 that is gone, tombstoned or already at its 64 dependents refuses the edge before
 anything is published. Then the authored edge lands, then the mirror. The mirror
 is **best effort** (the edge is durable without it), so one that lost its race
-leaves a **one-sided** edge and the `tracker` duty writes the missing commit 30
-seconds later. That repair is the only wake the blocker's side gets: the
-authored commit routes to the *dependent's* watchers.
+leaves a **one-sided** edge and the `tracker` duty writes the missing commit
+once 30 seconds have passed on the tracker log's own clock since the log took
+the edge, whatever the writer's or the duty node's clock says. A pass that
+cannot read that clock repairs nothing and fails, logged as
+`maintenance_tick_failed`, until one can. That repair is the only wake the
+blocker's side gets: the authored commit routes to the *dependent's* watchers.
 
 When the mirror can never be written (blocker gone, removed since, or full), the
 edge is stamped **permanently** one-sided and never retried. Both states are in

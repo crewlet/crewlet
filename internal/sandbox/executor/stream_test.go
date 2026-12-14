@@ -209,7 +209,7 @@ func TestALinePastTheBoundIsSkippedAndSaid(t *testing.T) {
 	}
 }
 
-// THE ERROR STREAM'S END IS SHOWN, at most what a condensation can take, and
+// THE ERROR STREAM'S END IS SHOWN, at most what a run's record carries, and
 // the start it leaves out is said by size: it reaches the reviewer as the
 // failure's detail, and its end names what broke. A run with no parsed
 // transcript carries the same end behind the same note. At
@@ -452,7 +452,7 @@ func TestAFailureWhoseSentencesFillTheBoundSaysItsStreamWasNotShown(t *testing.T
 		t.Fatalf("Collect: %v", err)
 	}
 	if !strings.HasSuffix(res.Error, "(the error stream, 23 bytes, is not shown: the engine's own "+
-		"account of the run fills what one condensation can take)") {
+		"account of the run fills what a run's record carries of its failure)") {
 		t.Errorf("the failure ends …%q; want the error stream said, not shown", tailOf(res.Error, 160))
 	}
 }

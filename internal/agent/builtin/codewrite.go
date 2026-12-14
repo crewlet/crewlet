@@ -1170,7 +1170,7 @@ func writeRefusalError(refusal, detail string) error {
 
 // pushClass is the class a refused push is answered in, by [tools.Refusal]'s
 // rule: what would make the same request land. A rule (grant, protection, the
-// daily push quota) is FORBIDDEN, never budget_exhausted, the token budget's;
+// daily push quota) is FORBIDDEN;
 // a repository state somebody must change (archived, pull-mirrored, deleting
 // the default branch) CONFLICT; a keep limit (code.limits.repo_max_bytes,
 // MaxRefsPerRepo) QUOTA_EXCEEDED, which no retry clears; a ref path another

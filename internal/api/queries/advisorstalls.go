@@ -28,7 +28,7 @@ func (s Sources) weekOf(ctx context.Context, now time.Time, eventType string, fa
 // A read that need not hold the records folds them instead ([Sources.eachOf]).
 func (s Sources) spanOf(ctx context.Context, since, until time.Time, eventType string,
 	failed *bool) ([]store.EventRecord, error) {
-	stream := s.streamOf(since, until, eventType, failed)
+	stream := s.streamOf(s.FleetTime.StartsAgedAt(), since, until, eventType, failed)
 	stream.maxPages = maxFailedRunPages
 	var rows []store.EventRecord
 	for {
@@ -130,6 +130,7 @@ func (s Sources) budgetStopsIn(ctx context.Context, since, until time.Time) ([]a
 		stop.Company = refused.BudgetType == types.BudgetScopeOrg
 		stop.Period, stop.Ceiling = refused.Period, int64(refused.MaxTokens)
 		if resets, perr := time.Parse(time.RFC3339, refused.ResetsAt); perr == nil {
+			//fleettime:local a window's end as the refusal named it, shown on a stall
 			stop.Resets = resets
 		}
 		covered[seat.handle] = stop

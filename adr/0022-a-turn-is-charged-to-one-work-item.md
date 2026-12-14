@@ -51,9 +51,8 @@ keeps in custody for nodes without `data` (ADR-0025).
 
 ## Amendment — a segment pays for its auxiliary calls
 
-A segment's tokens also include the **auxiliary calls made inside it**: its
-turn-start context (the memory filter, the knowledge query, the episode
-summary), every rewrite its ledgers, its judge's evidence, its tools and its
+A segment's tokens also include the **auxiliary calls made inside it**: every
+rewrite its ledgers, its judge's evidence, its tools and its
 delegated workers' answers needed, and its card's own rewrite. They are the
 turn's work, spent on its behalf mid-turn, and the history files them as the
 `turn` stage of `auxiliary_spend` under the turn's run, so a task that left them
@@ -73,21 +72,16 @@ ledger's account of it — is what the seat remembers, not what the work cost, s
 a task's cost does not depend on how much its seat had to remember. It is in
 the seat's day and the company's history.
 
-Two kinds of the turn's own spend happen while **no segment is running**, and
-the segment that resumes from the executor pays them, as it pays the
-executor's own tokens: its calls through the tool bridge, which go on after
-the segment that launched it has suspended and charged — the auxiliary
-rewrites its tools ask for and the workers it delegates to — and the
-condensation of a collected run's report, failure or question, which the
-coordinator makes between two segments on whichever node collects. Each is
-counted on a tally of its own rather than a segment's: the bridge session's
-meter, whose running total rides every bridged call onto the run's row (the
-job's own record, named to the session before its box exists, so a relaunch
-never hands one job's spend to the next), and the condensation's, carried on
-the collected result — or, for a run that parks on a question, written with the
-question for the resume its answer drives. A collection retried after a failed
-resume condenses again, and only the attempt the landing resume ran from
-reaches the item; a bridged call that finishes after its job was claimed for
+The turn's own spend while **no segment is running** is the segment that
+resumes from the executor's to pay, as it pays the executor's own tokens: its
+calls through the tool bridge, which go on after the segment that launched it
+has suspended and charged — the auxiliary calls its tools make and the workers
+it delegates to. It is counted on a tally of its own rather than a segment's:
+the bridge session's meter, whose running total rides every bridged call onto
+the run's row (the job's own record, named to the session before its box
+exists, so a relaunch never hands one job's spend to the next), and is read
+from the run's record by the resume, including the resume a person's answer
+drives for a run that parked on a question. A bridged call that finishes after its job was claimed for
 the resume stays on that job's record unpaid, and one that finishes after the
 next launch is not recorded at all. So the item can fall short of the turn's
 cost and never exceed it.

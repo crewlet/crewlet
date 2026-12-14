@@ -405,7 +405,7 @@ func TestASeatIsAskedByItsHandle(t *testing.T) {
 	}
 	people.Company = companySource(t, cfg)
 	f.person("node-a", "2026-09-25", "ana", usage.Tokens{Phase: "auxiliary",
-		Worker: "answer_knowledge", Model: "haiku", Input: 5, Output: 2, Total: 7, Calls: 1})
+		Worker: "assistant_title", Model: "haiku", Input: 5, Output: 2, Total: 7, Calls: 1})
 	hers := rollupOf(t, registryOver(t, people), map[string]any{"days": 7, "seat": "ana"})
 	if hers.Totals.TotalTokens != 7 || len(hers.ByAgent) != 1 || !hers.ByAgent[0].Person ||
 		hers.AgentID != "" || hers.Seat != "ana" {
@@ -502,7 +502,7 @@ func (f *spendFixture) person(node, day, handle string, cells ...usage.Tokens) {
 
 // A NAMED WINDOW HOLDS WHAT THE COMPANY'S PEOPLE COST, as their own rows.
 //
-// A question answered on the operator surface is charged to the company's
+// A person's Ask Crewlet call on the operator stage is charged to the company's
 // windows, and it named no agent — so it was in no seat's day and no named
 // spend window held it, while the counter it was charged to did. It is the
 // person's row: marked as one, named by their seat's handle, with no turn
@@ -512,7 +512,7 @@ func TestANamedWindowHoldsWhatPeopleCost(t *testing.T) {
 	t.Parallel()
 	f := newSpendFixture(t)
 	f.day("node-a", "2026-09-24", "lead", 1, 0, spent("execute", "sonnet", 100))
-	answer := usage.Tokens{Phase: "auxiliary", Worker: "answer_knowledge", Model: "haiku",
+	answer := usage.Tokens{Phase: "auxiliary", Worker: "assistant_title", Model: "haiku",
 		ProviderKey: "zulu", Input: 40, Total: 42, Output: 2, Calls: 1}
 	f.person("node-a", "2026-09-24", "maya", answer)
 	f.person("node-b", "2026-09-25", "maya", answer)
@@ -534,10 +534,10 @@ func TestANamedWindowHoldsWhatPeopleCost(t *testing.T) {
 	}
 	var answered bool
 	for _, w := range got.ByWorker {
-		answered = answered || (w.Worker == "answer_knowledge" && w.TotalTokens == 84)
+		answered = answered || (w.Worker == "assistant_title" && w.TotalTokens == 84)
 	}
 	if !answered {
-		t.Errorf("by_worker = %+v, want answer_knowledge's 84", got.ByWorker)
+		t.Errorf("by_worker = %+v, want assistant_title's 84", got.ByWorker)
 	}
 	hers := rollupOf(t, r, map[string]any{"days": 7, "seat": "maya"})
 	if hers.Totals.TotalTokens != 84 || len(hers.ByAgent) != 1 {

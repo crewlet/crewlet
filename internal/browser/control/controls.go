@@ -11,7 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/backoff"
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -31,6 +33,20 @@ const (
 	paceCeiling = 5 * time.Second
 	paceJitter  = 0.2
 )
+
+// The node's bucket a person's batches pay into beside their job's
+// (browser.BatchRate, browser.BatchBurst), every job's on the node alike: the
+// rate a node's hubs take each verb at (internal/browser/screen's limits),
+// ten people at the full batch rate. MARKED: how many controlled browsers one
+// node holds at once is production's to say, which may move it.
+const (
+	inputNodeRate  = 200
+	inputNodeBurst = 40
+)
+
+// inputScope is the one scope the input bucket charges: the node's, each
+// job's own keyed by its launch beneath it.
+const inputScope = "node"
 
 // paceAfter is the pause after the failures-th failure in a row.
 func paceAfter(failures int) time.Duration {
@@ -69,6 +85,8 @@ type Controls struct {
 	life    context.Context
 	end     context.CancelFunc
 	watched chan struct{}
+	// inputs is the bucket every job's batches pay, a job's and the node's.
+	inputs *costlimit.Limiter
 
 	mu     sync.Mutex
 	closed bool
@@ -91,6 +109,8 @@ func NewControls(ctx context.Context, class Class, book HoldBook) (*Controls, er
 	}
 	life, end := context.WithCancel(context.WithoutCancel(ctx))
 	c := &Controls{class: class, book: book, life: life, end: end, watched: make(chan struct{}),
+		inputs: costlimit.New(costlimit.Rates{PrincipalRate: browser.BatchRate, PrincipalBurst: browser.BatchBurst,
+			ScopeRate: inputNodeRate, ScopeBurst: inputNodeBurst}, nil),
 		jobs: map[uuid.UUID]map[*Job]struct{}{}}
 	go c.watch() //nolint:contextcheck // the watch runs on the controls' own lifetime (c.life), until Close
 	return c, nil
@@ -165,7 +185,8 @@ func (c *Controls) Open(o JobOptions) (*Job, error) {
 		return nil, err
 	}
 	j := &Job{controls: c, launch: o.Launch, launchID: o.Launch.String(), turn: o.Turn, seat: o.Seat,
-		boundary: o.Boundary, traces: map[int64]*unreported{}}
+		boundary: o.Boundary, traces: map[int64]*unreported{}, batches: map[int64]map[int64]*batchRecord{},
+		waits: make(chan struct{})}
 	j.life, j.end = context.WithCancel(c.life)
 	c.mu.Lock()
 	if c.closed {

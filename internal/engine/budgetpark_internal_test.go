@@ -265,7 +265,7 @@ func (r *parkRig) spendIn(ctx context.Context, t *testing.T, tokens int) {
 	}
 	berlin := c.Config.Location()
 	if _, err := r.fleet.PostCharge(ctx, coord.AgentScope(id.String()), tokens,
-		coord.WindowsAt(r.clock(), berlin)); err != nil {
+		windowsAt(r.clock(), berlin)); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}
 }
@@ -279,7 +279,7 @@ func (r *parkRig) leadDay(t *testing.T) coord.WindowUsage {
 		t.Fatal("the Lead has no agent id")
 	}
 	u, err := r.fleet.Used(t.Context(), coord.AgentScope(id.String()),
-		coord.WindowsAt(r.clock(), c.Config.Location()))
+		windowsAt(r.clock(), c.Config.Location()))
 	if err != nil {
 		t.Fatalf("Used: %v", err)
 	}
@@ -653,7 +653,7 @@ func TestTheParkWaitsOutTheWindowThatEndsLast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	windows := coord.WindowsAt(parkedAt, berlin)
+	windows := windowsAt(parkedAt, berlin)
 	u := func(scope string, used map[period.Period]int) coord.Usage {
 		out := coord.Unspent(scope, windows)
 		for i, p := range period.Periods {
@@ -692,7 +692,7 @@ func TestTheParkWaitsOutTheWindowThatEndsLast(t *testing.T) {
 			m := &meter{
 				budgets: usageReader(tc.used), agentScope: "agent:x",
 				basis: budgetBasis{org: tc.org, seat: tc.seat, zone: berlin},
-				now:   func() time.Time { return parkedAt },
+				clock: fleetOn(func() time.Time { return parkedAt }),
 			}
 			got, refusing, err := m.refusing(t.Context())
 			if err != nil {
@@ -714,7 +714,7 @@ func TestTheParkWaitsOutTheWindowThatEndsLast(t *testing.T) {
 	m := &meter{
 		budgets:    usageReader{coord.OrgScope: stamped},
 		agentScope: "agent:x", basis: budgetBasis{org: coord.Caps{period.Day: 100}, zone: berlin},
-		now: func() time.Time { return parkedAt },
+		clock: fleetOn(func() time.Time { return parkedAt }),
 	}
 	if got, refusing, err := m.refusing(t.Context()); err != nil || refusing {
 		t.Fatalf("a stamped day with room = (%+v, %v, %v), want it not refusing", got, refusing, err)
@@ -737,7 +737,7 @@ func TestARaisedCeilingReleasesASeatParkedOnARefusedRound(t *testing.T) {
 	if m == nil {
 		t.Fatal("the Lead has no meter")
 	}
-	m.now = r.clock
+	m.clock = fleetOn(r.clock)
 	r.mu.Lock()
 	r.turnFn = func() (turn.Result, error) {
 		r.mu.Lock()
@@ -866,5 +866,24 @@ func TestAParkEndsWithItsSeatAndWithTheNode(t *testing.T) {
 	r.e.stopBudgetParks()
 	if n := len(r.alarms.live()); n != 0 {
 		t.Fatalf("a stopping node left %d alarms armed", n)
+	}
+}
+
+// A PARKED SEAT WAKES NO EARLIER THAN ITS WINDOW ENDS ON THE FLEET'S TIME: on a
+// node whose clock runs 10 s ahead, measured within a second, the alarm is
+// armed for the window's end at the fleet's earliest edge, 11 s past the hour
+// its own clock reads, so no peer still cuts the old day when the mail runs.
+// Mutation: the wait measured on the engine's own clock.
+func TestAParkedSeatWakesNoEarlierThanItsWindowEndsOnFleetTime(t *testing.T) {
+	t.Parallel()
+	r := newParkRig(t, "100")
+	r.e.fleetTime = newFleetClock()
+	r.e.fleetTime.reading.Store(&clockReading{fleet: &fleetMeasure{offset: 10 * time.Second, within: time.Second}})
+	r.spend(t, 100)
+	r.deliver(t)
+	want := time.Hour + 11*time.Second // parkedAt is an hour before berlinMidnight
+	if alarms := r.alarms.live(); len(alarms) != 1 || alarms[0].wait != want {
+		t.Fatalf("alarms = %+v, want one set %v out: Berlin's midnight on the fleet's earliest edge",
+			alarms, want)
 	}
 }

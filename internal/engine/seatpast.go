@@ -41,21 +41,25 @@ type seatPast struct{ engine *Engine }
 // fleet's event stores keep: from its floor, which its coverage begins at,
 // whatever span is asked, so a stop begun before the span is read whole. It
 // covers nothing where this node reads no history.
+//
+// ONE READING pins the floor every page is read at and the coverage claimed,
+// so the coverage never begins below what was read; at the earliest edge of
+// the fleet's time, so it never begins later than the history does.
 func (p seatPast) SeatPast(ctx context.Context, seat string, _, to time.Time) (worklet.SeatHistory, error) {
 	fleet := p.engine.History()
 	agent := memoryAgentID(p.engine.Company(), seat)
 	if fleet == nil || agent == "" {
 		return worklet.SeatHistory{}, nil
 	}
-	now := time.Now().UTC()
-	floor := now.Add(-store.EventHistory)
+	floorAt, at := fleet.AskedAt()
+	floor := floorAt.Add(-store.EventHistory)
 	var marks []seatMark
 	for _, kind := range seatPastEvents {
 		var before *store.Cursor
 		for {
 			page, coverage, err := fleet.List(ctx, store.ListQuery{Type: kind.kind,
 				AgentID: agent, Since: floor, Until: to, Limit: seatPastPage,
-				Before: before, At: now})
+				Before: before, FloorAt: floorAt, At: at})
 			if err != nil {
 				return worklet.SeatHistory{}, err
 			}

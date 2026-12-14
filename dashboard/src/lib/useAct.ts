@@ -33,7 +33,6 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@crewlethq/ui";
-import { isAbort } from "~/protocol/rest.ts";
 import {
   act,
   newActOpID,
@@ -43,7 +42,6 @@ import {
   type Caveat,
 } from "~/protocol/act.ts";
 import { useWriteAccess, type WriteAccess } from "./useWriteAccess.ts";
-import type { Remedy } from "~/protocol/remedy.ts";
 
 /** A refusal as a control draws it. */
 export interface Refusal {
@@ -65,8 +63,6 @@ export interface Refusal {
   reason: string;
   /** Sending it again may succeed; the Retry reuses the operation key. */
   retryable: boolean;
-  /** Where the limit that caused it is changed, for a refusal a limit caused (a spent budget). */
-  remedy: Remedy | null;
 }
 
 /** What a press is called, for the sentence that reports it. */
@@ -104,13 +100,6 @@ export interface PressLabel {
 /** How one press is sent. */
 export interface RunOptions {
   /**
-   * Abandons the press: `run` resolves with null and nothing is reported.
-   * For a press that a later one supersedes (the palette's answer, when the
-   * question changes) — never for a change the person made, whose outcome
-   * they are owed.
-   */
-  signal?: AbortSignal;
-  /**
    * The operation key of the press this one REPEATS, for a caller that keeps
    * its own presses past the hook's single refusal: the chat outbox, whose
    * every unanswered message is a row with a Retry of its own. The engine
@@ -135,7 +124,7 @@ export interface Act<T extends ActionTool> {
   refusal: Refusal | null;
   /**
    * Make the change. Resolves with what it came to, or null when nothing was
-   * sent or the press was abandoned through its signal.
+   * sent.
    */
   run: (args: ActionArgs<T>, label: PressLabel, options?: RunOptions) => Promise<ActResult | null>;
   /**
@@ -241,7 +230,7 @@ export function useAct<T extends ActionTool>(tool: T): Act<T> {
   const unsettled = useRef(new Map<string, Set<string>>());
 
   const send = useCallback(
-    async (press: Press<T>, signal?: AbortSignal): Promise<ActResult | null> => {
+    async (press: Press<T>): Promise<ActResult | null> => {
       if (!can.current) return null;
       inFlight.current += 1;
       setBusy(true);
@@ -263,12 +252,9 @@ export function useAct<T extends ActionTool>(tool: T): Act<T> {
       };
       let result: ActResult;
       try {
-        result = await act(tool, press.args, { opId: press.opId, signal, onRecheck });
+        result = await act(tool, press.args, { opId: press.opId, onRecheck });
       } catch (err) {
         if (rechecked) toast.dismiss(checking);
-        // ABANDONED, which is the caller's own doing and not an answer:
-        // nothing to report, and nothing to retry.
-        if (isAbort(err)) return null;
         throw err;
       } finally {
         inFlight.current -= 1;
@@ -345,7 +331,6 @@ export function useAct<T extends ActionTool>(tool: T): Act<T> {
               grants: result.grants,
               reason: result.reason,
               retryable: result.retryable,
-              remedy: result.remedy,
             },
             press,
           });
@@ -361,7 +346,7 @@ export function useAct<T extends ActionTool>(tool: T): Act<T> {
   // through `options.opId` from a caller that keeps its own presses.
   const run = useCallback(
     (args: ActionArgs<T>, label: PressLabel, options?: RunOptions) =>
-      send({ args, opId: options?.opId ?? newActOpID(), label }, options?.signal),
+      send({ args, opId: options?.opId ?? newActOpID(), label }),
     [send],
   );
 

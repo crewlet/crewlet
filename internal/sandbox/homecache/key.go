@@ -18,6 +18,13 @@ const formatVersion = 1
 // Key names one provisioned home: [KeyOf] of what built it.
 type Key string
 
+// Valid reports whether k is a key [KeyOf] makes, the hex of a SHA-256: one
+// read back from a record names a tree's directory, so nothing else may.
+func (k Key) Valid() bool {
+	raw, err := hex.DecodeString(string(k))
+	return err == nil && len(raw) == sha256.Size && hex.EncodeToString(raw) == string(k)
+}
+
 // Step is one setup step as the cache reads it: what keys it, and what
 // decides whether it may be cached ([CachedPrefix]).
 type Step struct {

@@ -39,16 +39,30 @@ func (s *sink) count() int {
 	return len(s.rows)
 }
 
-// ingester records what the projection was pushed.
+// ingester records what the projection was pushed, and how many feed gaps it
+// was told of.
 type ingester struct {
 	mu   sync.Mutex
 	envs []livestate.Envelope
+	gaps int
 }
 
 func (i *ingester) Ingest(env livestate.Envelope) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.envs = append(i.envs, env)
+}
+
+func (i *ingester) FeedGap() {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.gaps++
+}
+
+func (i *ingester) gapsTold() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.gaps
 }
 
 func (i *ingester) types() []string {
@@ -139,7 +153,7 @@ func TestTheProjectionSeesEventsFromAnyNode(t *testing.T) {
 	}
 
 	live := &ingester{}
-	p := observe.NewProjector(local, live)
+	p := observe.NewProjector(local, live, nil)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -175,7 +189,7 @@ func TestALiveOnlyEventReachesTheProjectionAndNotTheStore(t *testing.T) {
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 
 	live := &ingester{}
-	p := observe.NewProjector(q, live)
+	p := observe.NewProjector(q, live, nil)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -209,7 +223,7 @@ func TestStoppingTheProjectorEndsDelivery(t *testing.T) {
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 
 	live := &ingester{}
-	p := observe.NewProjector(q, live)
+	p := observe.NewProjector(q, live, nil)
 	if err := p.Start(t.Context()); err != nil {
 		t.Fatalf("projector start: %v", err)
 	}
@@ -232,7 +246,7 @@ func TestANodeWithNoDashboardBuildsNoProjector(t *testing.T) {
 	t.Parallel()
 	// Nil on both arms, and Start/Stop on a nil projector must be no-ops:
 	// a worker-only node calls them unconditionally.
-	if p := observe.NewProjector(memory.New(), nil); p != nil {
+	if p := observe.NewProjector(memory.New(), nil, nil); p != nil {
 		t.Error("a projector was built with nowhere to project")
 	}
 	var p *observe.Projector

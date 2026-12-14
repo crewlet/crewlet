@@ -81,6 +81,13 @@ func (d *Deadline) UnmarshalJSON(b []byte) error { return unmarshal(b, &d.deadli
 // caller carries the `//fleettime:decode` marker (package doc, "The doors").
 func StoredDeadline(t time.Time) Deadline { return Deadline{deadline: t.UTC()} }
 
+// CalendarDeadline is a calendar window's end as the deadline a holder waits
+// on before the next window: a boundary every node computes alike from the
+// window's label and zone, so no clock's reading, judged at the earliest
+// ([Deadline.Passed]). Its caller carries the `//fleettime:calendar` marker
+// (package doc, "The doors").
+func CalendarDeadline(end time.Time) Deadline { return Deadline{deadline: end.UTC()} }
+
 // Lapse promises its grantor at most the window it was minted for: never
 // honoured late by any node. The zero Lapse has passed.
 type Lapse struct{ lapse time.Time }
@@ -247,6 +254,22 @@ func (p Proved) Lapse(d time.Duration) Lapse {
 	}
 	return Lapse{lapse: p.proved.Add(d)}
 }
+
+// Age is the most time that can have passed since p on c, read at the latest
+// the fleet's time can be, never negative. A DOOR (package doc): a duration
+// leaves here for a refusal's words or an alarm, which must never read a
+// proof younger than its grantor would. Zero for the zero Proved.
+func (p Proved) Age(c Clock) time.Duration {
+	if p.proved.IsZero() {
+		return 0
+	}
+	return max(c.latest().Sub(p.proved), 0)
+}
+
+// After reports whether p is later than other, by the two stamps alone and
+// no clock: the newer of two proofs. Two nodes' proofs order within their
+// measures' error.
+func (p Proved) After(other Proved) bool { return p.proved.After(other.proved) }
 
 // IsZero reports the zero Proved, as its time's IsZero does.
 func (p Proved) IsZero() bool { return p.proved.IsZero() }

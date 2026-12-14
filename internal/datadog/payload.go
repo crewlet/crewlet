@@ -70,6 +70,12 @@ type Alert struct {
 
 	// EventType is Datadog's own event classification, or empty.
 	EventType string
+
+	// Date is when Datadog says this transition happened, its $DATE: epoch
+	// milliseconds as text. Each trigger, recovery and re-trigger is its own
+	// event, so this orders them as the monitor changed state; $LAST_UPDATED
+	// would move when the event is edited afterwards.
+	Date string
 }
 
 // Triggered reports whether this transition is a monitor going off rather
@@ -111,6 +117,7 @@ func decode(w types.RawWebhook) Alert {
 		Link:       str(w.Body, "link"),
 		Scope:      str(w.Body, "scope"),
 		EventType:  str(w.Body, "event_type"),
+		Date:       str(w.Body, "date"),
 	}
 }
 
@@ -203,5 +210,6 @@ const WebhookPayload = `{
   "tags": "$TAGS",
   "link": "$LINK",
   "scope": "$ALERT_SCOPE",
-  "event_type": "$EVENT_TYPE"
+  "event_type": "$EVENT_TYPE",
+  "date": "$DATE"
 }`

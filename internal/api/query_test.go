@@ -98,7 +98,7 @@ func seededApp(t *testing.T, mutate func(*api.Options)) *api.App {
 	opts := api.Options{
 		State: state,
 		Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
-			State: state, Events: eventfan.Solo("node-a", db.Events()),
+			State: state, Events: eventfan.Solo("node-a", db.Events(), fleettime.New(nil, nil)),
 			Usage: usage.Reader{Estate: db.Replicated()}, Company: companySource(t, company),
 			Coord: leases,
 		},

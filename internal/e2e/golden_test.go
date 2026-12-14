@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/period"
@@ -598,17 +599,6 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		have := phasesOf()
 		return have["onboarding"] && have["execute"] && have["review"]
 	})
-	// AND WHAT ITS CONTEXT COST. The turn-start passes are the turn's own
-	// auxiliary records, flushed as the turn ends, so the rollup draws them
-	// under the Auxiliary band — where they reached no spend figure at all
-	// before, while the counter was charged for them.
-	if slices.ContainsFunc(n.model.seen(), func(call string) bool {
-		return call == "aux:memory" || call == "aux:knowledge" || call == "aux:recall"
-	}) {
-		waitFor(t, "the turn's auxiliary spend in the rollup", func() bool {
-			return phasesOf()["auxiliary"]
-		})
-	}
 	cancel()
 
 	// --- what the model was actually asked ---------------------------- //
@@ -628,11 +618,9 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	// it is a phase and not a hint in the executor's prompt, where reading
 	// could starve submit_work.
 	//
-	// THE FIRST PHASE, not the first model call: the turn-start prefetch
-	// (memory filter, knowledge query, episode summary) runs before any phase
-	// by design, so the context a turn reasons over is FROZEN before the
-	// runner exists. Those passes are labelled `aux:` and are not this
-	// invariant's subject.
+	// THE FIRST PHASE, not the first model call: an auxiliary pass (an
+	// earlier turn's reflection) may reach the model between phases. Those
+	// passes are labelled `aux:` and are not this invariant's subject.
 	if first := firstPhase(got); first != "onboarding" {
 		t.Errorf("the first phase was %q, not the onboarding pass; calls = %v", first, got)
 	}
@@ -803,7 +791,7 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	// — a broadcast subscription and a publish listener — so one working
 	// says nothing about the other.
 	rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-		store.ListQuery{Limit: 200})
+		store.ListQuery{FloorAt: time.Now(), Limit: 200})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -1003,8 +991,9 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		t.Errorf("the live rollup counts %v cache-written tokens over the phases, "+
 			"want the records' %v", got, cacheWrite)
 	}
+	now := time.Now()
 	stored, err := n.engine.Backends().Store.Events().PhaseTokens(t.Context(),
-		store.PhaseTokenQuery{SinceDays: 1, At: time.Now()})
+		store.PhaseTokenQuery{FloorAt: now, SinceDays: 1, At: now})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}
@@ -1544,7 +1533,7 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 	cfoID := seatAgentID(t, n, "cfo")
 	waitFor(t, "the seat's own ceiling to refuse a call", func() bool {
 		got, err := budgets.Used(t.Context(), coord.AgentScope(cfoID),
-			coord.WindowsAt(time.Now(), zone))
+			coord.WindowsAt(fleettime.New(nil, nil), zone))
 		return err == nil && !got.In(period.Day).RefusedAt.IsZero()
 	})
 
@@ -1822,13 +1811,12 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// silently un-capping the company (every turn once passed runner.Config.Budget
 	// nil, and a `token_budget:` ceiling was decoration).
 	//
-	// THE CAP leaves room for the turn-start prefetch's knowledge query and ONE
-	// round of the turn's own loop, the onboarding pass's, and not for a second:
-	// the executor's run, charged whole when collected, crosses it and the review
-	// after it is refused. So the cap bites partway through the turn, the case a
-	// pre-flight check would miss.
+	// THE CAP leaves room for ONE round of the turn's own loop, the onboarding
+	// pass's, and not for a second: the executor's run, charged whole when
+	// collected, crosses it and the review after it is refused. So the cap bites
+	// partway through the turn, the case a pre-flight check would miss.
 	aux, round := standintest.TextReplyUsage.Tokens(), standintest.ToolUseUsage.Tokens()
-	limit := aux + round + round/2
+	limit := round + round/2
 	// ALL OF IT IN ONE COMPANY DAY, as the arithmetic assumes: the gate cuts
 	// each round's windows when the round is charged, so a midnight between the
 	// onboarding and execute rounds lands each in a day with room and nothing is
@@ -1859,7 +1847,7 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// Read against the company's day, on the zone the engine cuts it on: the
 	// day the cap is written for.
 	budgets := n.engine.Backends().Fleet
-	today := func() coord.Windows { return coord.WindowsAt(time.Now(), zone) }
+	today := func() coord.Windows { return coord.WindowsAt(fleettime.New(nil, nil), zone) }
 	waitFor(t, "the company cap to refuse a charge", func() bool {
 		rows, err := budgets.Usage(t.Context(), today())
 		if err != nil {
@@ -1951,8 +1939,8 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 
 // AN ONBOARDING PASS THE BUDGET REFUSES ENDS THE TURN THERE.
 //
-// The cap leaves room for the turn-start prefetch's knowledge query and half
-// of the onboarding pass's first round, so that round is billed and refused —
+// The cap leaves room for half of the onboarding pass's first round, the
+// turn's first model call, so that round is billed and refused —
 // and, counted, it leaves the window past its ceiling, so every later call of
 // the turn is certain to be refused. The turn used to log the refusal as an
 // onboarding failure and enter its loop anyway, where the executor's first
@@ -1961,8 +1949,7 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 // executor phase opened and no executor call made.
 func TestAnOnboardingRefusalEndsTheTurnBeforeTheExecutor(t *testing.T) {
 	t.Parallel()
-	aux, round := standintest.TextReplyUsage.Tokens(), standintest.ToolUseUsage.Tokens()
-	limit := aux + round/2
+	limit := standintest.ToolUseUsage.Tokens() / 2
 	// THE FLOOR OFF, for the reason [withoutExecutorFloor] gives: this cap
 	// is below it, which validation refuses, and the onboarding pass this
 	// case is about would never run.
@@ -1976,7 +1963,7 @@ func TestAnOnboardingRefusalEndsTheTurnBeforeTheExecutor(t *testing.T) {
 
 	stored := func(eventType string) []*events.Event {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Type: eventType, Limit: 50})
+			store.ListQuery{FloorAt: time.Now(), Type: eventType, Limit: 50})
 		if err != nil {
 			return nil
 		}
@@ -2048,7 +2035,7 @@ func TestATurnsEventsJoinTheTriggersTrace(t *testing.T) {
 
 	waitFor(t, "the turn to complete", func() bool {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Limit: 200})
+			store.ListQuery{FloorAt: time.Now(), Limit: 200})
 		if err != nil {
 			return false
 		}
@@ -2061,7 +2048,7 @@ func TestATurnsEventsJoinTheTriggersTrace(t *testing.T) {
 	})
 
 	rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-		store.ListQuery{Limit: 200})
+		store.ListQuery{FloorAt: time.Now(), Limit: 200})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}

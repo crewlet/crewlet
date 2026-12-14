@@ -55,8 +55,9 @@ It matters most on the **identity log**, which grows with sign-ins and whose
 ceiling is not derived from the disk.
 
 The rate is **measured from the log itself**: the records at or after now − 24 h
-at the log's average record size. Every node derives the same number; a
-restarted node measures on its first tick.
+at the log's average record size, where now is the log's own clock, the one that
+stamped its records, never the measuring node's. Every node derives the same
+number; a restarted node measures on its first tick.
 
 The rate is absent, and the alarm silent, in three places; absent is not zero:
 
@@ -65,7 +66,9 @@ The rate is absent, and the alarm silent, in three places; absent is not zero:
   replaces rather than adds, so the alarm would page for a log not growing.
 - **A log in its first two days** (a fresh deployment, or one re-anchored under
   a running fleet). The first day is the import day and overstates the settled
-  rate, so the measured day must lie wholly after it.
+  rate, so the measured day must lie wholly after it. The log's creation instant
+  was stamped by the node that created it, so it must read two days **and two
+  hours** old on the log's clock, room for two clocks an hour off each.
 - **A node whose trim has not ticked yet.**
 
 A measured `0` is a log that took in nothing yesterday, which holds any window.
@@ -103,15 +106,25 @@ point **down**: each is a floor, never a horizon.
 | `backup_floor` | what has left the host |
 | `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set |
 | `feed_ack_floor` | how far **that log's own** wake feed has acknowledged |
-| `age_floor` | the newest sequence older than `min_age` |
+| `age_floor` | the newest sequence older than `min_age`, on the log's own clock |
 
 The **counted set** of a log is every node the trim waits for there: each node
 that has reported a position on the log, and each **live data node** even before
 its report lands (it counts at position zero, because it applies the log all the
 same). Live data nodes are listed afresh from the presence leases on every tick,
 not from a watched view, which can be a heartbeat old and miss a node that just
-came up. A node evicted from the log stops being counted about a minute after
-that record lands.
+came up. A node evicted from the log stops being counted a minute after that
+record lands, on the log's own clock: whatever the trimming node's clock reads,
+and never while the log's clock cannot be read.
+
+Every age the trim judges on a log is on that log's clock, read once a tick
+after its state: the records' stored instants and the tombstones are its
+broker's. A log whose clock cannot be read is neither published nor purged that
+tick, as when its state cannot be. A backup is no log's stamp: the node that
+takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
+it there, at the latest the fleet's time can be, so no node whose beat has
+measured its clock trims on a copy older than `backup_max_age`, whichever way
+that clock runs.
 
 A node **at boot** is counted by neither until its first position lands, which
 it publishes as its logs start, before it takes a presence lease; until then the
@@ -1210,7 +1223,7 @@ The **access history** (what each seat was told about its own access, every SSH 
 
 The **atlas's history** (what people recorded about what the company runs on, on `CREWLET_ATLAS_LOG`) is kept for the company's `atlas.retention_days`, **400 days** by default, settable from 90 to 3650, the access history's horizon for its reason: a yearly review finds the whole year it reviews. Only history goes: a value a newer value from the same person replaced, once replaced for that long, and an entry a person retired that nothing has reported since. What the atlas holds now never expires. The trash reaper expires it an hour at a time, by one record each hour that every node applies by the broker instants its rows hold. An administrator's [purge](../concepts/atlas.md#the-atlass-own-log) is the other way something leaves it, at once and history included.
 
-The **Advisor's history** (findings with their history, runs, weekly reports and alarm episodes, on `CREWLET_ADVISOR_LOG`) has fixed horizons: a closed finding and its history **90 days**, a run and a cleared alarm episode **30 days**, a weekly report **26 weeks**. An open finding never expires, and a finding's key outlives its episodes while a dismissal still holds it quiet or a fix that did not take is remembered against it. A day's expiry is one record every node applies by the instants its rows hold, and a day is expired once.
+The **Advisor's history** (findings with their history, runs, weekly reports and alarm episodes, on `CREWLET_ADVISOR_LOG`) has fixed horizons: a closed finding and its history **90 days**, a run and a cleared alarm episode **30 days**, a weekly report **26 weeks**. An open finding never expires, and a finding's key outlives its episodes while a dismissal still holds it quiet or a fix that did not take is remembered against it. A day's expiry is one record every node applies identically: it cuts at that record's own log stamp less each horizon, against the stamp the log gave each row, never an instant a server's clock wrote into a record, so no server's clock removes anything early. A day is expired once.
 
 Two tables are swept **per node** rather than once across the fleet: each data node applies the log into its own copy, so a fleet singleton would tidy one node and let every other grow for ever.
 

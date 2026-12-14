@@ -91,7 +91,7 @@ func TestTheTurnFallbackDoesNotInventSpend(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("append: %v", err)
 	}
-	rows, err := log.Turns(t.Context(), store.TurnQuery{})
+	rows, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestEveryReadCarriesTheWorkKeyColumn(t *testing.T) {
 	// AND THE FILTER AGREES WITH IT, which is the whole point of one
 	// authority: a listing found by the column must say which key it was
 	// found by.
-	found, err := log.List(t.Context(), store.ListQuery{WorkKey: "wk-1"})
+	found, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), WorkKey: "wk-1"})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}

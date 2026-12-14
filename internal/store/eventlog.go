@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/named"
 
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -24,14 +25,15 @@ var ErrNotFound = errors.New("store: not found")
 const (
 	// EventHistory is how far back the event log is read: the hard bottom of
 	// paging, past which every page is empty. Named so the API can ship it to a
-	// dashboard footer. Measured from the instant a read is ASKED AT (see
+	// dashboard footer. Counted back from the FLOOR a read is asked at (see
 	// [EventLog]), never from a fresh clock read in each half of one answer.
 	//
-	// A READ THAT PINS NO INSTANT IS MEASURED FROM THE WALL CLOCK ([now]), so a
-	// row's timestamp, the floor and the sweep agree on "now". A fixture writing
-	// rows at an ABSOLUTE date and reading them unpinned fails for ever once the
-	// window passes that date: anchor a fixture clock to time.Now, or pin the
-	// read. Appending BELOW the floor is legal; its tests do so on purpose.
+	// EVERY READ PINS ITS INSTANTS and the store reads no clock for one
+	// ([asked]): the asker pins the earliest edge of the fleet's time, the
+	// edge the sweep counts back from too ([EventLog.Purge]). A fixture
+	// pinning an ABSOLUTE date reads an absolute window; one appending rows
+	// relative to the wall clock pins the read the same way. Appending BELOW
+	// the floor is legal; its tests do so on purpose.
 	EventHistory = 30 * 24 * time.Hour
 
 	// EventRetention is how long rows are kept — one day past the read
@@ -40,8 +42,9 @@ const (
 	// The direction matters more than the margin. Sweeping SHORTER than the
 	// read floor deletes rows a reader can still ask for, so a page assembled
 	// at the boundary loses rows underneath it. A day of slack is longer than
-	// any paging session and three orders of magnitude longer than the
-	// maintenance tick, so the sweep never races a reader.
+	// any paging session, three orders of magnitude longer than the
+	// maintenance tick, and twelve times two measures' worst error, so the
+	// sweep races no reader on any node (both count from the earliest edge).
 	EventRetention = EventHistory + 24*time.Hour
 
 	// EventPurgeBatch bounds how many rows one purge statement deletes, so
@@ -211,6 +214,24 @@ type Spend struct {
 	// empty on every other row. schema/0040.
 	Calls int    `json:"calls,omitempty"`
 	Stage string `json:"stage,omitempty"`
+
+	// Days is the record's spend per company day its charges counted in, the
+	// oldest first, its calls summing to Calls ([SpendFor]): what a usage day
+	// counts, into crewlet_spend_days (node/0079). None on a record that names
+	// no day, which no day counts.
+	Days []SpendDay `json:"days,omitempty"`
+}
+
+// SpendDay is a spend record's share charged in one company day, by the
+// day's label.
+type SpendDay struct {
+	Day              string `json:"day"`
+	InputTokens      int    `json:"input_tokens"`
+	OutputTokens     int    `json:"output_tokens"`
+	CacheReadTokens  int    `json:"cache_read_tokens"`
+	CacheWriteTokens int    `json:"cache_write_tokens"`
+	TotalTokens      int    `json:"total_tokens"`
+	Calls            int    `json:"calls"`
 }
 
 // Cursor is an exclusive keyset position: the reader holds this row and wants
@@ -345,29 +366,26 @@ type ListQuery struct {
 	// Before is an exclusive cursor. Nil starts at the newest row.
 	Before *Cursor
 
-	// At is the instant the read is asked at: the history floor sits
-	// [EventHistory] before it, and on an axis ([HistogramQuery]) it is also
-	// what an unbounded top edge means and what the window is cut against.
-	// Zero is now. A listing's unbounded top edge stays unbounded.
+	// FloorAt and At are the instants the read is asked at, ONE reading of
+	// the fleet's time ([asked]): the history floor sits [EventHistory] before
+	// FloorAt, and on an axis ([HistogramQuery]) At is what an unbounded top
+	// edge means. A listing reads FloorAt alone, refusing it unset; its
+	// unbounded top edge stays unbounded.
 	//
-	// A FIELD, not each log's own clock: a fleet asks several logs ONE question
+	// FIELDS, not each log's own clock: a fleet asks several logs ONE question
 	// (internal/eventfan) and sums bars index by index, so skewed clocks would
-	// snap to windows one bar apart. It also pins the floor, so a peer reading
-	// a past At drops no row between its floor and the asker's: they are still
-	// on disk ([EventRetention] keeps a day past the floor).
-	At time.Time
+	// snap to windows one bar apart. A peer reading a past FloorAt drops no
+	// row between its floor and the asker's: they are still on disk
+	// ([EventRetention] keeps a day past the floor).
+	FloorAt, At time.Time
 }
-
-// at is the instant the read is asked at — read ONCE per answer, because an
-// unpinned query's is the clock.
-func (q ListQuery) at() time.Time { return askedAt(q.At) }
 
 // EventLog is the audit and observability event store.
 //
 // EVERY LIST READ ANSWERS AN ALLOCATED SLICE, never nil (`null` crashes a
 // client); [EventLog.AgentPhases] is nil for an unnamable seat. EVERY READ IS
-// ASKED AT AN INSTANT (`At`, or the last argument `at`; zero is now), so a
-// fleet floors at the ASKER'S instant. A GROUPED READ SELECTS IN A DERIVED
+// ASKED AT A PINNED PAIR (`FloorAt` and `At`, or the last argument `floorAt`;
+// unset is refused, [ErrUnasked]), so a fleet floors at the ASKER'S reading. A GROUPED READ SELECTS IN A DERIVED
 // TABLE so the planner seeks the filter's index, not the primary key's floor
 // range ([ListQuery.facetSQL], [turnTracesSQL], [TurnQuery.partialsSQL],
 // [OutcomeQuery.countSQL]; the bars, [HistogramQuery.barsSQL], seek as they
@@ -403,18 +421,21 @@ func (l *EventLog) Snapshot(ctx context.Context, fn func(EventSnapshot) error) e
 func (l *EventLog) live() EventSnapshot { return EventSnapshot{q: l.db.sql} }
 
 // Unsettled is the rows of one trace or one turn — `column` is `trace_id` or
-// `turn_id` — inside the history at `at` that this node holds of a custody
+// `turn_id` — inside the history at floorAt that this node holds of a custody
 // batch it has written and not settled: the rows a count of the trace's or the
 // turn's extent leaves to the asker (see unsettled.go). Read at this snapshot,
 // beside the count it is taken out of. Never nil.
-func (s EventSnapshot) Unsettled(ctx context.Context, column, id string, at time.Time) ([]UnsettledRow, error) {
+func (s EventSnapshot) Unsettled(ctx context.Context, column, id string, floorAt time.Time) ([]UnsettledRow, error) {
 	switch column {
 	case "turn_id", "trace_id":
 	default:
 		return nil, fmt.Errorf("store: unsettled rows: %q is not a countable column", column)
 	}
-	rows, err := readUnsettled(ctx, s.q, []string{column + " = ?", "event_time >= ?"},
-		[]any{id, EncodeTime(askedAt(at).Add(-EventHistory))})
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := readUnsettled(ctx, s.q, []string{column + " = ?", "event_time >= ?"}, []any{id, floor})
 	if err != nil {
 		return nil, fmt.Errorf("store: unsettled rows of %s %s: %w", column, id, err)
 	}
@@ -453,7 +474,10 @@ func (l *EventLog) Append(ctx context.Context, rec EventRecord) error {
 		return err
 	}
 	if err := l.db.Tx(ctx, func(tx *sql.Tx) error {
-		return row.insert(ctx, tx)
+		if err := row.insert(ctx, tx); err != nil {
+			return err
+		}
+		return markLateCharge(ctx, tx, row.rec.Time, row.spend.Days)
 	}); err != nil {
 		return fmt.Errorf("store: append event %s: %w", rec.ID, err)
 	}
@@ -633,6 +657,14 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 	}
+	// ITS SPEND PER DAY CHARGED, for the same reason. See node/0079.
+	for _, d := range spend.Days {
+		if _, err := tx.ExecContext(ctx, spendDayInsertSQL, EncodeTime(rec.Time), rec.ID, d.Day,
+			d.InputTokens, d.OutputTokens, d.CacheReadTokens, d.CacheWriteTokens,
+			d.TotalTokens, d.Calls); err != nil {
+			return err
+		}
+	}
 	// WHAT STARTED THE TURN, in the same transaction for the party index's
 	// reason: an index that can miss entries is not one. A record naming no
 	// turn starts nothing a reader could open.
@@ -646,6 +678,14 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// spendDayInsertSQL records a spend record's share of one day. Idempotent for
+// the event insert's reason.
+const spendDayInsertSQL = `
+INSERT INTO crewlet_spend_days (event_time, event_id, charge_day, input_tokens, output_tokens,
+       cache_read_tokens, cache_write_tokens, total_tokens, calls)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (event_time, event_id, charge_day) DO NOTHING`
 
 const originInsertSQL = `
 INSERT INTO crewlet_turn_origins (origin, turn_id, event_time, event_id) VALUES (?, ?, ?, ?)
@@ -764,10 +804,10 @@ func qualifiedListColumns(joined bool) string {
 // a bar counting rows the list would not show is worse than no bar. The cursor
 // is NOT here, or a histogram would change as somebody scrolled. `col`
 // qualifies every column, not just the two the party table shares.
-// `at` is the instant asked at, the HISTORY FLOOR [EventHistory] before it: a
+// floorAt is the pinned floor, the HISTORY FLOOR [EventHistory] before it: a
 // PARAMETER, not a clock read here, so every compilation of one answer floors
 // at the same instant.
-func (q ListQuery) predicate(at time.Time) (from string, where []string, args []any, col func(string) string) {
+func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, args []any, col func(string) string) {
 	// The RelatedAgent filter is a JOIN rather than another WHERE clause,
 	// because "involves this agent" is one fact spread over five places on
 	// the event, and the party table is where it was normalised to. The
@@ -783,7 +823,7 @@ func (q ListQuery) predicate(at time.Time) (from string, where []string, args []
 	}
 
 	where = []string{col("event_time") + " >= ?"}
-	args = []any{EncodeTime(at.Add(-EventHistory))}
+	args = []any{EncodeTime(floorAt.Add(-EventHistory))}
 	addEq := func(name, val string) {
 		if val != "" {
 			where = append(where, col(name)+" = ?")
@@ -874,14 +914,17 @@ func (l *EventLog) List(ctx context.Context, q ListQuery) ([]EventRecord, error)
 	// one set floored once: the siblings read the clock a query later, and a
 	// trace straddling the floor kept its direct matches on the page while
 	// the rows beside them that had just crossed it went missing.
-	at := q.at()
-	query, args := q.listSQL(limit, at)
+	floorAt, err := askedFloor(q.FloorAt)
+	if err != nil {
+		return nil, err
+	}
+	query, args := q.listSQL(limit, floorAt)
 	out, err := l.scanRows(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	if q.RelatedAgent != "" {
-		siblings, err := l.traceSiblings(ctx, out, limit, at)
+		siblings, err := l.traceSiblings(ctx, out, limit, floorAt)
 		if err != nil {
 			return nil, err
 		}
@@ -902,10 +945,10 @@ func (l *EventLog) List(ctx context.Context, q ListQuery) ([]EventRecord, error)
 // listSQL is the statement [EventLog.List] runs for one page, and its
 // arguments — a function of its own so the plan a filter gets can be read
 // back for exactly the statement that runs (see
-// TestEveryPartiallyIndexedFilterSeeksItsIndex). `at` is the instant the
+// TestEveryPartiallyIndexedFilterSeeksItsIndex). floorAt is the floor the
 // page is asked at; see [ListQuery.predicate].
-func (q ListQuery) listSQL(limit int, at time.Time) (string, []any) {
-	from, where, args, col := q.predicate(at)
+func (q ListQuery) listSQL(limit int, floorAt time.Time) (string, []any) {
+	from, where, args, col := q.predicate(floorAt)
 	joined := q.RelatedAgent != ""
 
 	if q.Before != nil {
@@ -940,9 +983,9 @@ func (q ListQuery) listSQL(limit int, at time.Time) (string, []any) {
 // nowhere. Pulling in everything sharing a trace with a direct match puts the
 // cause next to the effect, at one trace-index seek per trace on the page.
 //
-// Floored at `at`, the instant the page itself was read at.
-func (l *EventLog) traceSiblings(ctx context.Context, direct []EventRecord, limit int, at time.Time) ([]EventRecord, error) {
-	return l.TraceRows(ctx, TraceIDsOf(direct), limit, at)
+// Floored at floorAt, the floor the page itself was read at.
+func (l *EventLog) traceSiblings(ctx context.Context, direct []EventRecord, limit int, floorAt time.Time) ([]EventRecord, error) {
+	return l.TraceRows(ctx, TraceIDsOf(direct), limit, floorAt)
 }
 
 // TraceRows is the newest rows of any of these traces, newest first, up to
@@ -952,10 +995,10 @@ func (l *EventLog) traceSiblings(ctx context.Context, direct []EventRecord, limi
 // related-agent page is merged from several logs before anybody knows which
 // traces it holds, and whose siblings sit in logs that held no direct match at
 // all — the inbound webhook row lives on the node the delivery reached, and
-// the agent work it caused on the node that holds the seat. Floored at `at`
+// the agent work it caused on the node that holds the seat. Floored at floorAt
 // (see [EventLog]) — the page's own instant, so the siblings are the same
 // window as the matches they sit beside.
-func (l *EventLog) TraceRows(ctx context.Context, traceIDs []string, limit int, at time.Time) ([]EventRecord, error) {
+func (l *EventLog) TraceRows(ctx context.Context, traceIDs []string, limit int, floorAt time.Time) ([]EventRecord, error) {
 	if len(traceIDs) == 0 {
 		return []EventRecord{}, nil
 	}
@@ -966,7 +1009,11 @@ func (l *EventLog) TraceRows(ctx context.Context, traceIDs []string, limit int, 
 	for _, id := range traceIDs {
 		args = append(args, id)
 	}
-	args = append(args, EncodeTime(askedAt(at).Add(-EventHistory)), limit)
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, floor, limit)
 	query := "SELECT " + listColumns + " FROM crewlet_events WHERE trace_id IN (?" +
 		strings.Repeat(",?", len(traceIDs)-1) +
 		") AND event_time >= ? ORDER BY event_time DESC, event_id DESC LIMIT ?"
@@ -1019,19 +1066,23 @@ func mergeRelated(direct, siblings []EventRecord, limit int) []EventRecord {
 // Trace returns every event in a trace, OLDEST first, because a trace is read
 // as a causal sequence rather than a feed. A caller that gets exactly
 // MaxTraceEvents rows should say the view is truncated — and asks
-// [EventLog.TraceEventCount] at the SAME `at`, or the count is floored
+// [EventLog.TraceEventCount] at the SAME floorAt, or the count is floored
 // elsewhere than the rows it counts.
-func (l *EventLog) Trace(ctx context.Context, traceID string, at time.Time) ([]EventRecord, error) {
-	return l.live().Trace(ctx, traceID, at)
+func (l *EventLog) Trace(ctx context.Context, traceID string, floorAt time.Time) ([]EventRecord, error) {
+	return l.live().Trace(ctx, traceID, floorAt)
 }
 
 // Trace is [EventLog.Trace] read at this snapshot.
-func (s EventSnapshot) Trace(ctx context.Context, traceID string, at time.Time) ([]EventRecord, error) {
+func (s EventSnapshot) Trace(ctx context.Context, traceID string, floorAt time.Time) ([]EventRecord, error) {
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, err
+	}
 	return s.scanRows(ctx,
 		"SELECT "+listColumns+" FROM crewlet_events "+
 			"WHERE trace_id = ? AND event_time >= ? "+
 			"ORDER BY event_time ASC, event_id ASC LIMIT ?",
-		traceID, EncodeTime(askedAt(at).Add(-EventHistory)), MaxTraceEvents)
+		traceID, floor, MaxTraceEvents)
 }
 
 // Turn returns every event of one turn, OLDEST first.
@@ -1043,23 +1094,27 @@ func (s EventSnapshot) Trace(ctx context.Context, traceID string, at time.Time) 
 // would take it past maxBytes ([RecordBytes]; cut says so). A caller that gets
 // either says the view is truncated and reads [EventLog.TurnClosing] beside
 // it: a forwards cut loses the turn's ENDING. Every read of one turn's view
-// takes the SAME `at`, or a row crossing the floor between two reads makes the
+// takes the SAME floorAt, or a row crossing the floor between two reads makes the
 // count come back short of its rows.
-func (l *EventLog) Turn(ctx context.Context, turnID string, maxBytes int, at time.Time) (rows []EventRecord, cut bool,
+func (l *EventLog) Turn(ctx context.Context, turnID string, maxBytes int, floorAt time.Time) (rows []EventRecord, cut bool,
 	err error,
 ) {
-	return l.live().Turn(ctx, turnID, maxBytes, at)
+	return l.live().Turn(ctx, turnID, maxBytes, floorAt)
 }
 
 // Turn is [EventLog.Turn] read at this snapshot.
-func (s EventSnapshot) Turn(ctx context.Context, turnID string, maxBytes int, at time.Time) (rows []EventRecord,
+func (s EventSnapshot) Turn(ctx context.Context, turnID string, maxBytes int, floorAt time.Time) (rows []EventRecord,
 	cut bool, err error,
 ) {
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, false, err
+	}
 	return s.scanPayloadsWithin(ctx, maxBytes,
 		"SELECT "+listColumns+", payload FROM crewlet_events "+
 			"WHERE turn_id = ? AND event_time >= ? "+
 			"ORDER BY event_time ASC, event_id ASC LIMIT ?",
-		turnID, EncodeTime(askedAt(at).Add(-EventHistory)), MaxTurnEvents)
+		turnID, floor, MaxTurnEvents)
 }
 
 // MaxTurnEvents bounds one turn's read.
@@ -1077,13 +1132,13 @@ const MaxTurnEvents = MaxTraceEvents
 // question is asked rather than guessed at, and only on the reads that
 // filled. It is a range scan of the same (turn_id, event_time, event_id)
 // index the read walked.
-func (l *EventLog) TurnEventCount(ctx context.Context, turnID string, at time.Time) (int, error) {
-	return l.live().TurnEventCount(ctx, turnID, at)
+func (l *EventLog) TurnEventCount(ctx context.Context, turnID string, floorAt time.Time) (int, error) {
+	return l.live().TurnEventCount(ctx, turnID, floorAt)
 }
 
 // TurnEventCount is [EventLog.TurnEventCount] read at this snapshot.
-func (s EventSnapshot) TurnEventCount(ctx context.Context, turnID string, at time.Time) (int, error) {
-	return s.countEvents(ctx, "turn_id", turnID, at)
+func (s EventSnapshot) TurnEventCount(ctx context.Context, turnID string, floorAt time.Time) (int, error) {
+	return s.countEvents(ctx, "turn_id", turnID, floorAt)
 }
 
 // TurnTraces is every trace one turn touched, in the order it first touched
@@ -1098,13 +1153,17 @@ func (s EventSnapshot) TurnEventCount(ctx context.Context, turnID string, at tim
 // the same history window, a seek over one turn's range through a derived table
 // (see [EventLog] and [turnTracesSQL]). Ordered by first appearance: the trace
 // the turn started under comes first.
-func (l *EventLog) TurnTraces(ctx context.Context, turnID string, at time.Time) ([]TurnTrace, error) {
-	return l.live().TurnTraces(ctx, turnID, at)
+func (l *EventLog) TurnTraces(ctx context.Context, turnID string, floorAt time.Time) ([]TurnTrace, error) {
+	return l.live().TurnTraces(ctx, turnID, floorAt)
 }
 
 // TurnTraces is [EventLog.TurnTraces] read at this snapshot.
-func (s EventSnapshot) TurnTraces(ctx context.Context, turnID string, at time.Time) ([]TurnTrace, error) {
-	query, args := turnTracesSQL(turnID, at)
+func (s EventSnapshot) TurnTraces(ctx context.Context, turnID string, floorAt time.Time) ([]TurnTrace, error) {
+	floorAt, err := askedFloor(floorAt)
+	if err != nil {
+		return nil, err
+	}
+	query, args := turnTracesSQL(turnID, floorAt)
 	rows, err := s.q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the traces of turn %s: %w", turnID, err)
@@ -1134,12 +1193,12 @@ func (s EventSnapshot) TurnTraces(ctx context.Context, turnID string, at time.Ti
 // the table itself this GROUP BY was planned as a range of the primary key from
 // the history floor up — every row of the thirty-day log, on every turn page,
 // on every node — under a doc comment promising a seek.
-func turnTracesSQL(turnID string, at time.Time) (string, []any) {
+func turnTracesSQL(turnID string, floorAt time.Time) (string, []any) {
 	return "SELECT trace_id, MIN(event_time) AS first_at FROM (" +
 			"SELECT trace_id, event_time FROM crewlet_events " +
 			"WHERE turn_id = ? AND event_time >= ?) " +
 			"WHERE trace_id != '' GROUP BY trace_id ORDER BY first_at ASC, trace_id ASC",
-		[]any{turnID, EncodeTime(askedAt(at).Add(-EventHistory))}
+		[]any{turnID, EncodeTime(floorAt.Add(-EventHistory))}
 }
 
 // TurnNodes is every node that published any of one turn's rows this log
@@ -1151,13 +1210,17 @@ func turnTracesSQL(turnID string, at time.Time) (string, []any) {
 // [EventLog.TurnTraces]' reason. A DISTINCT walk of the turn's index range
 // through a derived table ([turnTracesSQL]); a row with no origin is left out
 // rather than named as a node called "".
-func (l *EventLog) TurnNodes(ctx context.Context, turnID string, at time.Time) ([]string, error) {
-	return l.live().TurnNodes(ctx, turnID, at)
+func (l *EventLog) TurnNodes(ctx context.Context, turnID string, floorAt time.Time) ([]string, error) {
+	return l.live().TurnNodes(ctx, turnID, floorAt)
 }
 
 // TurnNodes is [EventLog.TurnNodes] read at this snapshot.
-func (s EventSnapshot) TurnNodes(ctx context.Context, turnID string, at time.Time) ([]string, error) {
-	query, args := turnNodesSQL(turnID, at)
+func (s EventSnapshot) TurnNodes(ctx context.Context, turnID string, floorAt time.Time) ([]string, error) {
+	floorAt, err := askedFloor(floorAt)
+	if err != nil {
+		return nil, err
+	}
+	query, args := turnNodesSQL(turnID, floorAt)
 	rows, err := s.q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the nodes of turn %s: %w", turnID, err)
@@ -1181,12 +1244,12 @@ func (s EventSnapshot) TurnNodes(ctx context.Context, turnID string, at time.Tim
 // turnNodesSQL is the statement [EventLog.TurnNodes] runs and its arguments,
 // a function of its own so its plan can be read back for exactly the statement
 // that runs (TestEveryGroupedReadSeeksItsFiltersIndex).
-func turnNodesSQL(turnID string, at time.Time) (string, []any) {
+func turnNodesSQL(turnID string, floorAt time.Time) (string, []any) {
 	return "SELECT DISTINCT node FROM (" +
 			"SELECT node FROM crewlet_events " +
 			"WHERE turn_id = ? AND event_time >= ?) " +
 			"WHERE node != '' ORDER BY node ASC",
-		[]any{turnID, EncodeTime(askedAt(at).Add(-EventHistory))}
+		[]any{turnID, EncodeTime(floorAt.Add(-EventHistory))}
 }
 
 // TurnTrace is one trace a turn touched and when it first did.
@@ -1200,13 +1263,13 @@ type TurnTrace struct {
 }
 
 // TraceEventCount is the same question about a trace. See [EventLog.TurnEventCount].
-func (l *EventLog) TraceEventCount(ctx context.Context, traceID string, at time.Time) (int, error) {
-	return l.live().TraceEventCount(ctx, traceID, at)
+func (l *EventLog) TraceEventCount(ctx context.Context, traceID string, floorAt time.Time) (int, error) {
+	return l.live().TraceEventCount(ctx, traceID, floorAt)
 }
 
 // TraceEventCount is [EventLog.TraceEventCount] read at this snapshot.
-func (s EventSnapshot) TraceEventCount(ctx context.Context, traceID string, at time.Time) (int, error) {
-	return s.countEvents(ctx, "trace_id", traceID, at)
+func (s EventSnapshot) TraceEventCount(ctx context.Context, traceID string, floorAt time.Time) (int, error) {
+	return s.countEvents(ctx, "trace_id", traceID, floorAt)
 }
 
 // countEvents counts one id's rows inside the history window.
@@ -1215,16 +1278,20 @@ func (s EventSnapshot) TraceEventCount(ctx context.Context, traceID string, at t
 // parameter a request can reach: it is interpolated into the statement, which
 // is the one place in this package where that would be an injection rather
 // than a convenience.
-func (s EventSnapshot) countEvents(ctx context.Context, column, id string, at time.Time) (int, error) {
+func (s EventSnapshot) countEvents(ctx context.Context, column, id string, floorAt time.Time) (int, error) {
 	switch column {
 	case "turn_id", "trace_id":
 	default:
 		return 0, fmt.Errorf("store: count events: %q is not a countable column", column)
 	}
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return 0, err
+	}
 	var n int
-	err := s.q.QueryRowContext(ctx,
+	err = s.q.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM crewlet_events WHERE "+column+" = ? AND event_time >= ?",
-		id, EncodeTime(askedAt(at).Add(-EventHistory))).Scan(&n)
+		id, floor).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count events: %w", err)
 	}
@@ -1243,14 +1310,14 @@ func (s EventSnapshot) countEvents(ctx context.Context, column, id string, at ti
 // and merges. The rows may OVERLAP the head on a turn that only just reached
 // the cap, so a caller merges on the event id rather than concatenating. Like
 // Turn it stops at maxBytes, the newest row always kept.
-func (l *EventLog) TurnClosing(ctx context.Context, turnID string, limit, maxBytes int, at time.Time) ([]EventRecord,
+func (l *EventLog) TurnClosing(ctx context.Context, turnID string, limit, maxBytes int, floorAt time.Time) ([]EventRecord,
 	error,
 ) {
-	return l.live().TurnClosing(ctx, turnID, limit, maxBytes, at)
+	return l.live().TurnClosing(ctx, turnID, limit, maxBytes, floorAt)
 }
 
 // TurnClosing is [EventLog.TurnClosing] read at this snapshot.
-func (s EventSnapshot) TurnClosing(ctx context.Context, turnID string, limit, maxBytes int, at time.Time) ([]EventRecord,
+func (s EventSnapshot) TurnClosing(ctx context.Context, turnID string, limit, maxBytes int, floorAt time.Time) ([]EventRecord,
 	error,
 ) {
 	if limit <= 0 {
@@ -1260,11 +1327,15 @@ func (s EventSnapshot) TurnClosing(ctx context.Context, turnID string, limit, ma
 		// a computed limit; today's one caller passes a constant.
 		return []EventRecord{}, nil
 	}
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, err
+	}
 	out, _, err := s.scanPayloadsWithin(ctx, maxBytes,
 		"SELECT "+listColumns+", payload FROM crewlet_events "+
 			"WHERE turn_id = ? AND event_time >= ? "+
 			"ORDER BY event_time DESC, event_id DESC LIMIT ?",
-		turnID, EncodeTime(askedAt(at).Add(-EventHistory)), limit)
+		turnID, floor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1279,13 +1350,17 @@ func (s EventSnapshot) TurnClosing(ctx context.Context, turnID string, limit, ma
 // although it wants one row, so `listColumns` and the destination list agree in
 // one place ([EventLog.scanPayloads]).
 //
-// FLOORED LIKE EVERY OTHER READ, at `at` (see [EventLog]). Rows below
+// FLOORED LIKE EVERY OTHER READ, at floorAt (see [EventLog]). Rows below
 // [EventHistory] are the sweep's slack ([EventRetention] keeps a day, a lapsed
 // singleton any age). Unfloored, a link past the horizon resolves on a node
 // that has not swept and not on one that has, onto an event whose floored trace
 // and turn read empty.
-func (l *EventLog) ByID(ctx context.Context, id string, at time.Time) (EventRecord, error) {
-	query, args := byIDSQL(id, at)
+func (l *EventLog) ByID(ctx context.Context, id string, floorAt time.Time) (EventRecord, error) {
+	floorAt, err := askedFloor(floorAt)
+	if err != nil {
+		return EventRecord{}, err
+	}
+	query, args := byIDSQL(id, floorAt)
 	recs, err := l.scanPayloads(ctx, query, args...)
 	if err != nil {
 		return EventRecord{}, fmt.Errorf("store: read event %s: %w", id, err)
@@ -1306,25 +1381,26 @@ func (l *EventLog) ByID(ctx context.Context, id string, at time.Time) (EventReco
 // floor as a RANGE intersected with the id index (`MULTI-INDEX AND`), linear in
 // the window (4 ms a lookup against 0.2 ms on 60,000 rows). The floor still
 // applies, to the rows the seek returns.
-func byIDSQL(id string, at time.Time) (string, []any) {
+func byIDSQL(id string, floorAt time.Time) (string, []any) {
 	return "SELECT " + listColumns + ", payload FROM crewlet_events " +
 			"WHERE event_id = ? AND +event_time >= ? ORDER BY +event_time DESC LIMIT 1",
-		[]any{id, EncodeTime(askedAt(at).Add(-EventHistory))}
+		[]any{id, EncodeTime(floorAt.Add(-EventHistory))}
 }
 
 // Purge deletes events past EventRetention and reports how many went.
 //
-// It takes no window, deliberately: the retention is derived from the read
-// floor, a shorter one deletes rows the log still serves and a longer one keeps
-// rows nothing can reach.
+// It takes no window: the retention is derived from the read floor. It takes
+// the fleet's time, and a row goes only once surely older than the retention
+// on it ([fleettime.Clock.StartsAgedAt]), the edge every read floor counts
+// back from, so the day of slack between them holds on any node (ADR-0203).
 //
 // It deletes in batches, each its own autocommit statement: one DELETE over a
 // multi-day overhang holds the single writer throughout, and the event Append
 // runs INLINE in the publishing goroutine, which drops the event with a warning
 // once busy_timeout runs out. Batching lets live appends interleave. In steady
 // state the overhang is one batch.
-func (l *EventLog) Purge(ctx context.Context) (int64, error) {
-	cutoff := EncodeTime(now().Add(-EventRetention))
+func (l *EventLog) Purge(ctx context.Context, fleet fleettime.Clock) (int64, error) {
+	cutoff := EncodeTime(fleet.StartsAgedAt().Add(-EventRetention))
 	// THE PARTY INDEX GOES FIRST, and on its own horizon rather than per
 	// batch: it indexes this table, so a row of it that outlives its event
 	// is a primary-key seek that finds nothing — and left unswept it would
@@ -1338,6 +1414,13 @@ func (l *EventLog) Purge(ctx context.Context) (int64, error) {
 	); err != nil {
 		return 0, fmt.Errorf("store: purge event parties: %w", err)
 	}
+	// AND THE SPEND BY DAY, on the same horizon: it indexes this table's
+	// spend records. See node/0079.
+	if _, err := l.db.sql.ExecContext(ctx,
+		"DELETE FROM crewlet_spend_days WHERE event_time < ?", cutoff,
+	); err != nil {
+		return 0, fmt.Errorf("store: purge spend days: %w", err)
+	}
 	// AND THE ORIGIN INDEX, on the same horizon for the same reason: it
 	// indexes this table's turn-start records. See node/0059.
 	if _, err := l.db.sql.ExecContext(ctx,
@@ -1345,13 +1428,15 @@ func (l *EventLog) Purge(ctx context.Context) (int64, error) {
 	); err != nil {
 		return 0, fmt.Errorf("store: purge turn origins: %w", err)
 	}
-	// AND THE CUSTODY BATCHES THIS NODE SETTLED, on the same horizon,
-	// counted from the settle: a record exists to turn away a redelivery
-	// of its batch (see [EventLog.WriteCustody]), which a group makes when
-	// an acknowledgement was lost — within the delivery's own retries,
-	// minutes after the settle, and never a retention window later.
+	// AND THE CUSTODY BATCHES THIS NODE SETTLED, on the same horizon
+	// counted from the settle ON THIS NODE'S OWN CLOCK, which stamped it
+	// ([now]): a record exists to turn away a redelivery of its batch (see
+	// [EventLog.WriteCustody]), which a group makes when an acknowledgement
+	// was lost — within the delivery's own retries, minutes after the
+	// settle, and never a retention window later.
+	settled := EncodeTime(now().Add(-EventRetention)) //fleettime:local this node stamped settled_at
 	if _, err := l.db.sql.ExecContext(ctx,
-		"DELETE FROM custody_settled WHERE settled_at < ?", cutoff,
+		"DELETE FROM custody_settled WHERE settled_at < ?", settled,
 	); err != nil {
 		return 0, fmt.Errorf("store: purge settled custody batches: %w", err)
 	}
@@ -1579,16 +1664,17 @@ type PhaseTokenQuery struct {
 	// seed's time budget, only to be cut down to that cap on arrival.
 	Limit int
 
-	// At is the instant the window is cut against — what SinceDays counts
-	// back from, what an unbounded top edge means, and where the
-	// [MaxPhaseTokenDays] floor sits. Zero is now.
+	// FloorAt and At are the instants the window is cut against, ONE reading
+	// of the fleet's time ([asked]), both required: SinceDays, the
+	// [MaxPhaseTokenDays] floor and the history's count back from FloorAt;
+	// an unbounded top edge means At.
 	//
-	// A FIELD for [ListQuery.At]'s reason: a fleet pins the window on
-	// the asker's clock and every node must floor it at the asker's instant
-	// rather than its own. The asker's Since is already floored at ITS
-	// clock; floored again at a peer's later one, every record between the
-	// two floors was dropped from a window the answer said it covered.
-	At time.Time
+	// FIELDS for [ListQuery.At]'s reason: a fleet pins the window on the
+	// asker's reading and every node must floor it there rather than at its
+	// own clock. The asker's Since is already floored at ITS reading; floored
+	// again at a peer's later one, every record between the two floors was
+	// dropped from a window the answer said it covered.
+	FloorAt, At time.Time
 
 	// Before resumes a read below a record already held: only records
 	// strictly older than it in the read's own (event_time, event_id)
@@ -1601,37 +1687,34 @@ type PhaseTokenQuery struct {
 	Before *Cursor
 }
 
-// at is the instant the window is cut against, read ONCE per answer.
-func (q PhaseTokenQuery) at() time.Time { return askedAt(q.At) }
-
-// Window reports the instants this query actually covers, after the floor,
-// against `now` — the query's own [PhaseTokenQuery.At] when the caller is
-// answering a pinned question.
+// Window reports the instants this query actually covers, after the floor:
+// counted back from floorAt and capped at `at`, the query's own pinned pair
+// ([PhaseTokenQuery.At]) when the caller is answering a pinned question.
 //
 // Exported because the CALLER labels the answer: a heading with the window
 // asked for over rows from the window served is a lie, so the clamp lives
-// where the floor is defined. The caller sets [PhaseTokenQuery.At] to the same
-// now it passes here, making heading and rows one evaluation.
+// where the floor is defined. The caller pins the query to the same pair it
+// passes here, making heading and rows one evaluation.
 //
-// TOTAL IN BOTH EDGES: an unbounded top edge reports now, not the zero time:
+// TOTAL IN BOTH EDGES: an unbounded top edge reports `at`, not the zero time:
 // an axis runs to now rather than to the newest record (a quiet company has
 // empty buckets), and a rollup must say which instant it counted through.
-func (q PhaseTokenQuery) Window(now time.Time) (since, until time.Time) {
-	floor := now.Add(-time.Duration(MaxPhaseTokenDays) * 24 * time.Hour)
+func (q PhaseTokenQuery) Window(floorAt, at time.Time) (since, until time.Time) {
+	floor := floorAt.Add(-time.Duration(MaxPhaseTokenDays) * 24 * time.Hour)
 	since = q.Since
 	if since.IsZero() {
 		days := q.SinceDays
 		if days <= 0 {
 			days = DefaultPhaseTokenDays
 		}
-		since = now.Add(-time.Duration(days) * 24 * time.Hour)
+		since = floorAt.Add(-time.Duration(days) * 24 * time.Hour)
 	}
 	if since.Before(floor) {
 		since = floor
 	}
 	until = q.Until
 	if until.IsZero() {
-		until = now
+		until = at
 	}
 	// An inverted window is a caller error that must not read as a quiet
 	// company: it collapses to an empty one at the later edge, so the
@@ -1742,7 +1825,7 @@ const phaseListOrderSQL = ` ORDER BY event_time DESC, event_id DESC LIMIT ?`
 // stream-only, so history is exactly the calls that finished.
 //
 // more reports phases past this page ([pastPage]; maxBytes: [EventLog.phaseList]).
-func (l *EventLog) AgentPhases(ctx context.Context, agentID string, maxBytes int, before *Cursor, at time.Time) (
+func (l *EventLog) AgentPhases(ctx context.Context, agentID string, maxBytes int, before *Cursor, floorAt time.Time) (
 	rows []EventRecord, more bool, err error,
 ) {
 	// An EMPTY id names no seat, and bound as one it would match every row
@@ -1750,7 +1833,7 @@ func (l *EventLog) AgentPhases(ctx context.Context, agentID string, maxBytes int
 	if agentID == "" {
 		return nil, false, nil
 	}
-	return l.phaseList(ctx, agentID, AgentPhaseLimit, maxBytes, before, at)
+	return l.phaseList(ctx, agentID, AgentPhaseLimit, maxBytes, before, floorAt)
 }
 
 // Phases returns the COMPANY's durable per-phase records, newest first,
@@ -1765,18 +1848,18 @@ func (l *EventLog) AgentPhases(ctx context.Context, agentID string, maxBytes int
 // rename changes it while the history keeps the old one. more reports that
 // records exist past this page — see [pastPage]. A page stops at maxBytes
 // too, as [EventLog.phaseList] says.
-func (l *EventLog) Phases(ctx context.Context, agentID string, limit, maxBytes int, before *Cursor, at time.Time) (
+func (l *EventLog) Phases(ctx context.Context, agentID string, limit, maxBytes int, before *Cursor, floorAt time.Time) (
 	rows []EventRecord, more bool, err error,
 ) {
 	if limit <= 0 || limit > MaxPhasePage {
 		limit = MaxPhasePage
 	}
-	return l.phaseList(ctx, agentID, limit, maxBytes, before, at)
+	return l.phaseList(ctx, agentID, limit, maxBytes, before, floorAt)
 }
 
 // phaseList is a page of `limit` phase records ([phaseRecordTypes]), newest
 // first, payload included: one seat's where agentID names it and the
-// company's where it is empty, below `before`, over the history at `at`.
+// company's where it is empty, below `before`, over the history at floorAt.
 //
 // ONE STATEMENT PER RECORD TYPE, in ONE SNAPSHOT, merged here. Each is the
 // single-type read the type's index answers in order, stopped one row past the
@@ -1786,9 +1869,12 @@ func (l *EventLog) Phases(ctx context.Context, agentID string, limit, maxBytes i
 // row one reading of the log. Each statement and the page stop at maxBytes
 // ([RecordBytes]), the first row always kept; [phasesWithin] says how.
 func (l *EventLog) phaseList(ctx context.Context, agentID string, limit, maxBytes int, before *Cursor,
-	at time.Time,
+	floorAt time.Time,
 ) ([]EventRecord, bool, error) {
-	floor := EncodeTime(askedAt(at).Add(-EventHistory))
+	floor, unasked := historyFloor(floorAt)
+	if unasked != nil {
+		return nil, false, unasked
+	}
 	var rows []EventRecord
 	var cutAt []EventRecord
 	err := l.Snapshot(ctx, func(s EventSnapshot) error {
@@ -1892,12 +1978,16 @@ const MaxPhasePage = 60
 // without reading a payload; a count left in the payload reads as zero. The
 // price stays there for the reason given at phaseTokenSQL.
 //
-// The window is measured from q.At, the CALLER's instant: a caller labelling
-// its answer with [PhaseTokenQuery.Window] sets At to the label's instant, so
-// label and rows are ONE evaluation, not two clock readings. A zero At is now,
-// read ONCE.
+// The window is measured from q's pinned pair, the CALLER's: a caller labelling
+// its answer with [PhaseTokenQuery.Window] pins the query to the label's pair,
+// so label and rows are ONE evaluation, not two clock readings. Either unset is
+// refused ([asked]).
 func (l *EventLog) PhaseTokens(ctx context.Context, q PhaseTokenQuery) ([]tokens.Record, error) {
-	since, until := q.Window(q.at())
+	floorAt, at, unasked := asked(q.FloorAt, q.At)
+	if unasked != nil {
+		return nil, unasked
+	}
+	since, until := q.Window(floorAt, at)
 
 	// BOTH EDGES, ALWAYS, and the top one EXCLUSIVE — matching the
 	// half-open window the bucketing folds over, so a record on the

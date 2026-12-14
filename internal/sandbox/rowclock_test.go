@@ -2,9 +2,11 @@ package sandbox
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -199,34 +201,35 @@ func TestAHeldCallsDeadlineIsTimedOnOneClock(t *testing.T) {
 	}
 }
 
-// A READER IS TOLD A KEPT BOX'S AGE AS ITS HOST READS IT: the box is dated on
-// its host's clock and continued only there, so the reader judges it on the
-// clock the node holding the seat (the host, where the box is continued at all)
-// said with its target, never its own. A target that said no clock leaves it
-// undecided.
+// A READER IS TOLD A KEPT BOX'S AGE ON THE RUNS BUCKET'S CLOCK: the box is
+// dated by that bucket's stamp ([PendingRun.BoxSince]), so a reader on any node
+// judges it as the launch on the box's host does, and a clock it could not
+// read leaves it undecided.
 //
-// Mutation: read the age on the reader's clock, and a reader two hours ahead
-// is told a box its host still continues in is too old; drop the zero check,
-// and a target with no clock reads every box as new.
-func TestAReaderReadsAKeptBoxsAgeOnItsHostsClock(t *testing.T) {
+// Mutation: drop the age check, and a box at the bound is refused without its
+// age said; drop the unread check, and an unread clock reads every box as new.
+func TestAReaderReadsAKeptBoxsAgeOnTheRunsBucketsClock(t *testing.T) {
 	t.Parallel()
 	attached := stampedAt
 	run := PendingRun{TurnID: "t1", Status: StatusAwaiting, LaunchSeq: 1, SessionID: "s-1", SandboxID: "box-1",
-		Placement: string(Direct), Harness: "claude-code", LaunchNode: "node-a", BoxSince: attached}
+		Placement: string(Direct), Harness: "claude-code", LaunchNode: "node-a",
+		BoxSince: coord.StoredOn[coord.InRuns](attached)}
 	row := executorkeep.TurnRow{Harness: "claude-code", SessionID: "s-1", LaunchSeq: 1}
+	target := RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a",
+		Restorer: fakeRestorer{}}
 	for _, c := range []struct {
 		name string
-		at   time.Time
+		now  coord.StoreNow[coord.InRuns]
 		want boxCarry
+		why  string
 	}{
-		{"an hour short of the bound on the host's clock", attached.Add(KeptBoxMaxAge - time.Hour), boxContinues},
-		{"at the bound on the host's clock", attached.Add(KeptBoxMaxAge), boxNot},
-		{"no clock said", time.Time{}, boxUndecided},
+		{"an hour short of the bound", coord.StoreNowOn[coord.InRuns](attached.Add(KeptBoxMaxAge - time.Hour)),
+			boxContinues, ""},
+		{"at the bound", coord.StoreNowOn[coord.InRuns](attached.Add(KeptBoxMaxAge)), boxNot, "younger than"},
+		{"an unread clock", coord.StoreNow[coord.InRuns]{}, boxUndecided, "was not read"},
 	} {
-		target := RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a",
-			At: c.at, Restorer: fakeRestorer{}}
-		if got, why := inParkedBox(run, row, target); got != c.want {
-			t.Errorf("%s: the box is answered %v (%q), want %v", c.name, got, why, c.want)
+		if got, why := inParkedBox(run, row, c.now, target); got != c.want || !strings.Contains(why, c.why) {
+			t.Errorf("%s: the box is answered %v (%q), want %v saying %q", c.name, got, why, c.want, c.why)
 		}
 	}
 }

@@ -10,9 +10,9 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 
 | Tool | Description |
 |------|-------------|
-| `lookup_colleague` | Resolve a colleague identifier (handle, role name, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
-| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`, which lasts `ttl_days`, 1 to 180 and 30 when not given, and `ttl_days` without `short` is refused; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused) |
-| `refresh_memory` | Re-run the personal-memory filter mid-turn with richer context |
+| `lookup_colleague` | Resolve a colleague identifier (handle, name, title, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
+| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`, which lasts `ttl_days`, 1 to 180 and 30 when not given, and `ttl_days` without `short` is refused; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused; `person`: whose preference it is, one of the people who wrote to the turn, required for a `preference` and refused on any other) |
+| `refresh_memory` | Read the agent's own notes mid-turn: the newest, or with `context_hint` the ones most like it, which needs embeddings. A preference note is shown only on a turn its person writes in |
 | `query_episodes` | Recall the agent's own past turns: by meaning, by conversation, or most recent first |
 | `list_sessions` | List the agent's own [executor sessions](../concepts/code-sandbox.md#a-seat-reads-its-own), latest begun first, or search them by the words of what each turn was asked, its conversation and how it ended. Registered where the company keeps executor sessions, on a node with an object store |
 | `read_session` | Read a page of one of the agent's own session transcripts, narrowed to some entry kinds or to entries holding every word of `match`. Registered beside `list_sessions` |
@@ -20,7 +20,7 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `refine_skill` | Replace a synthesized skill's body with a corrected procedure; the previous version is kept |
 | `mark_onboarded` | Stamp the onboarding marker after reading the onboarding pages (offered to the onboarding pass) |
 | `a2a_ask` | Ask one AI colleague one question over the private A2A channel (see [Turn Engine § Colleague-surface tools](../concepts/turn-engine.md#colleague-surface-tools)) |
-| `search_knowledge` | Re-run the shared-knowledge search mid-turn. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
+| `search_knowledge` | Search the company knowledge base on a query the agent writes; no turn starts with pages searched for it. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
 
 `delegate`, the tool that hands work to short-lived [workers](../concepts/turn-engine.md#workers), is not registered here: it is built per turn for the executor, because it carries that turn's grant.
@@ -138,7 +138,7 @@ a person writes **as the seat they hold** — every person holds one — and so
 does a token the identity directory binds to a seat, with kind `human`, while a
 credential nobody is bound through writes under its own login (`token:<id>`),
 with kind `operator` — the credential
-itself is recorded beside either as the write's `operator_id`. Ten more are a
+itself is recorded beside either as the write's `operator_id`. Nine more are a
 person's decisions about the company rather than its work, and are served only
 there too: `pause_seat` and `resume_seat`; `run_schedule`, which runs one
 schedule now, off its cron, decided on every seat it wakes
@@ -148,11 +148,7 @@ running turn, decided on the seat its executor's record names once the executor
 is out in its box, and before that once a probe of the fleet names the turn's seat — a
 probe nobody answers is `unavailable`), each for the seat's holder, its lead
 or an administrator; `answer_executor`, for the person who asked for the work a parked
-executor asks about, or a lead of its seat; and `answer_knowledge`, which
-asks the company's knowledge a question on the auxiliary model of the asker's
-seat, so it needs either app (it searches the pages only for a `doclet`
-holder and the board only for a `worklet` holder) **and** a credential bound
-to a seat; and, where the company hosts its code, `code_repo_readers`, who
+executor asks about, or a lead of its seat; and, where the company hosts its code, `code_repo_readers`, who
 read a `visibility: unit` repository, an administrator's audit, and
 `code_mark_inbox`, a person's marks over their own code notices, served beside
 the code writes (a seat is woken, never shown an inbox), and `code_mark_viewed`,
@@ -363,8 +359,8 @@ run is logged as `tool_policy_refusal_loop` and counted once in
 ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md));
 the call itself still runs, so a version that is finally right still publishes.
 File text another principal wrote is
-[fenced](../concepts/agent-runtime.md#text-somebody-else-wrote), and a long one
-is condensed by the seat's auxiliary model unless the call passes `offset`.
+[fenced](../concepts/agent-runtime.md#text-somebody-else-wrote), and a long file
+is read a page at a time from `offset`.
 **Publishing delivers nowhere**: no artifact tool counts as a delivery, so a
 seat asked in a chat thread posts the `url` every answer carries with its chat
 tools. The bundled `skill:artifacts` [Tool Skill](../concepts/tool-skills.md)
@@ -550,6 +546,24 @@ the same requester its `conversation` kind, `this_conversation`, `branch`,
 `text` (at most 1,000 characters, never cut). `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
+
+**Nor is `wait_for_browser`,** offered on a browser seat's executor run's
+surface beside `ask_and_wait`, for the run to wait while a person has taken its
+browser ([Taking control of a seat's
+browser](../concepts/code-sandbox.md#taking-control-of-a-seats-browser)). It
+takes nothing and answers `outcome` (`ended`, `still_held`, `not_taken` or
+`unavailable`), `ends` and `next`, what to do now. Each end is one the node
+holding the seat saw since it last launched or picked up the run's job, and has
+not told the run of, up to the four most recent, oldest first: `by` (the
+person's seat handle), `from`, `to`, `ended_by`, a hand-back's `result` and
+`note`, the note fenced as the person's words, and `tabs`, the tabs `opened` and
+`closed` while they held it with `more` past those listed, each title and origin
+fenced as a page's, `null` where no report of the box's came in time. An earlier
+end, as before a park, a seat move or a restart of that node, is told at the
+run's next browser call, where its box kept it. It answers at once where there
+are ends to tell, once the box has reported each or 10 seconds after it, and
+where that node knows nobody can take the browser at all, and otherwise waits
+up to four minutes for the hold it finds, or one taken meanwhile, to end.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a
@@ -2050,8 +2064,7 @@ The engine's **own** tools therefore also give the *kind* of refusal, a machine-
 | `notes_full` | The running turn a note is for already holds as many notes as may wait unread | Send it again once the turn has read them, at its next step |
 | `notes_spent` | The running turn has taken as many notes as a turn takes | Do not send it again; put the rest on the work item |
 | `not_running` | The run or turn the call addresses is not running, or not waiting for this | Nothing to act on |
-| `budget_exhausted` | The company's token budget has no room left in one of its windows, so a call that would spend tokens was not made; nothing was spent. A person's answer carries a `remedy` naming the ceiling | Wait for the window the sentence names to turn over, or raise its ceiling |
-| `company_held` | Whatever runs the engine [holds the company](operate.md#holding-the-company), so a call that would start new work (a schedule run now, an answer from the company's knowledge) was not made; nothing was spent | Ask again once the hold is lifted; nobody in the company can lift it |
+| `company_held` | Whatever runs the engine [holds the company](operate.md#holding-the-company), so a call that would start new work (a schedule run now) was not made; nothing was spent | Ask again once the hold is lifted; nobody in the company can lift it |
 | `store_full` | The object store has no room for the content the call would store (the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3)), so nothing was stored or recorded. Waiting alone does not clear it | Tell an operator, who makes the room the sentence names. On NATS: move the files to a bucket, raise the bucket's reservation on an external broker, or let the collector remove what nothing names. On S3: free space or raise the quota at the provider, or let the collector remove what nothing names. The same call is refused until then |
 | `vendor_forbidden` | The vendor a built-in reaches refused the agent's own credential with a 403, and the engine's grant of the permission the tool declares it needs is not in place, as the seat access ledger last observed it at the vendor. Every built-in declares that need (`search_knowledge` on a Confluence knowledge base needs read access to the spaces it searches; every other built-in reaches no vendor). The refusal names it from the declaration, never from the vendor's words: the permission is not in the agent's Crewlet grant, the fix is in Crewlet rather than at the vendor, and an administrator adds it under Settings, Integrations, the integration's card, Agents. A refusal of the company's connection (a seat with no credential of its own searches as the company) is the company's, said as such; a 403 the grant does cover, or one whose grant cannot be read, stays a plain failure; a 401 is the credential itself, expired or revoked, never a missing permission. |
 | `unavailable` | This node cannot serve the call right now, or the company does not run what it needs: the node is behind its log, the log refused the read or the append (a maintenance or sealed fleet included), the coordination store did not answer, the event broker did not answer or this node's connection to it is reconnecting, this node's store was busy with other writes, the backend is not configured. A **condition**, which waiting clears. **Never** "it does not exist" | Retry, or use the backend the company does run |
@@ -2586,10 +2599,10 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 
 | Shape | Where | Why |
 |---|---|---|
-| **Condense** | the prior-work ledger's payloads past their budget (an argument value, a failed call's error, a round's produced text) and a conversation's older turns; a long chat thread's middle at turn start; the round-cap judge's view of the task and the last text; a delegated worker's answer past its share of the next task; a source document `answer_knowledge` reads; a turn card's one-line account; a recalled turn's ask and its account of what it did, each past 600 bytes (`## Similar prior work` when its bullets are shown rather than summarised, and `query_episodes`) or past about 11 KB (a sixth of one auxiliary call's input, so three turns' asks and accounts fit one call) before the episode summary reads them (`learning.summarize_episodes` on), every rewrite of one answer held to one thirty-second deadline; an episode's long task or outcome before the monthly compaction; an executor's report or failure past what its record carries | The text has to fit and still say what it **said**. The seat's own auxiliary model (`llm_auxiliary`, falling back to `llm`) rewrites it through `internal/compact`, charged to the seat as an auxiliary call, labelled condensed wherever shown, cached per text. Where no model can condense it, the fallback is never a cut: whole entries are left out and counted, a size and a digest stand in, or it is carried whole |
-| **Refuse** | `reflect_and_persist` and `mark_onboarded` notes, `refine_skill` bodies and reasons, a `secrets` value, a Slack app manifest name, a counterparty trait, a search or `answer_knowledge` query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
+| **Keep both ends** | a recalled turn's ask and its account of what it did, each past 600 bytes (`## Similar prior work` and `query_episodes`, which then names the turn's `id` to read it whole); the round-cap judge's view of the task (past 8 KiB) and the last text (past 4 KiB); a delegated worker's answer past its share of the next task; a turn card's one-line account; an episode's long task or outcome before the monthly compaction | The reader acts on what the text set out to say and how it ended, and cannot page it. The opening and the end are kept in whole lines or words, with a note where the middle was saying how much was left out and where to read it whole (`textcut.Middle`); a cut at one end reads as the whole |
+| **Refuse** | `reflect_and_persist` and `mark_onboarded` notes, `refine_skill` bodies and reasons, a `secrets` value, a Slack app manifest name, a counterparty trait, a search query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
 | **Describe, don't quote** | a task's description and a long custom-field value on a history row (`N bytes`), free text past 600 bytes on a row, a set on a row (what joined and left rather than both sides), a vendor's refusal body (an HTML page's title rather than its markup) | A history row is a log line kept forever on every data node; it says what moved and by how much, and the change record beside it holds the text |
-| **Say it, in whole units** | a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream's redaction (2 MiB, the start it leaves out said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |
+| **Say it, in whole units** | a prior-work ledger payload past its budget (an argument value or a failed call's error, shown by its size and digest); a long chat thread's middle at turn start (left out, counted); an executor's report or failure past what its record carries (whole lines, the rest counted); a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream's redaction (2 MiB, the start it leaves out said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |
 
 The embeddings input is the one bound on what a machine is given rather than what a reader sees. It is the embedding *model's* own limit, carried per model ([Configuration § Providers](../getting-started/configuration.md#providers)); the provider refuses an input past it before sending. What a longer text becomes is each caller's choice: the knowledge corpus embeds a document's opening, because that is what a search for the document is about, while a turn's ask, an episode and a diary note are split between words into pieces whose vectors are pooled into one. Only the vector's input is bounded; stored and displayed text stays complete.
 

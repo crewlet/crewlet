@@ -594,6 +594,18 @@ test("the head's reports-to link is underlined as a link in a sentence", async (
   expect(link.classList.contains("prose-link")).toBe(true);
 });
 
+// THE TITLE LEADS THE HEAD'S LINE, before the kind: a seat whose name says
+// nothing about its job ("Captain Biscuit") says it there. Mutation: drop
+// `seat.title` from the line.
+test("the head's line says what a titled seat does, before its kind", async () => {
+  const org = structuredClone(ORG);
+  org.roles!.find((r) => r.handle === "cto")!.title = "Chief Technology Officer";
+  mount("#/company/org/seats/cto", { answers: { viewer: OPERATOR, config: DOCUMENT }, org });
+  await settle();
+  const line = document.querySelector(".prof-line")?.textContent ?? "";
+  expect(line.startsWith("Chief Technology Officer · Agent · ")).toBe(true);
+});
+
 // FOUR TABS, EACH A GROUP OF SECTIONS: Work holds Code, Activity its Turns
 // then Memory, Settings its setup then Schedules and Access.
 test("an agent's profile has four tabs, and Work counts the engine's total rather than a page", async () => {

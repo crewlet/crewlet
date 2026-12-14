@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -60,7 +59,7 @@ type Company struct {
 	Helpers map[string]llm.Provider
 	// Searchers are Ask Crewlet's search runs of the entries its model runs
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
-	Searchers map[string]*harness.Provider
+	Searchers map[string]searchRun
 
 	// contacts resolves the `${VAR}` contact ids in the prompts' roster
 	// through the chain this epoch was built with (the secret store, then the
@@ -93,6 +92,13 @@ type Company struct {
 	// running job's row. Built with the builtins where the epoch's code tools
 	// serve ([Engine.equip]); nil on an epoch whose company hosts no code.
 	CheckoutTool tools.Callable
+
+	// BrowserWaitTool is `wait_for_browser`, an executor's run's wait for a
+	// person to hand its browser back (ADR-0191), on that run's surface alone
+	// ([runner.Config.Browser]) and only a browser seat's ([Company.RunnerFor]):
+	// no other run has a browser a person can take. Built with the builtins
+	// ([Engine.equip]); nil on an epoch built without an engine.
+	BrowserWaitTool tools.Callable
 
 	// RunsAround is what an executor's run sees the runs in flight around it
 	// with (ADR-0176): the read its launch's brief lists, and `list_runs`,
@@ -312,6 +318,12 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	}
 	te := c.Config.TurnEngine
 	del := te.Delegation
+	// A BROWSER SEAT'S RUN ALONE WAITS FOR ITS BROWSER: no other seat's box
+	// has one a person can take.
+	var browserWait tools.Callable
+	if role.Sandbox != nil && role.Sandbox.Browser {
+		browserWait = c.BrowserWaitTool
+	}
 	return runner.New(runner.Config{
 		// The turn's own reading of who may be reached, so the prompt's
 		// roster leaves out exactly whom its tools do, and the chain its
@@ -339,9 +351,6 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		},
 		Budget: in.Budget,
 		Judge:  in.Judge,
-		// Bound to the turn's attribution, so every rewrite the runner, its
-		// ledgers and its workers ask for is this turn's cost.
-		Compact: in.Compact.For(role, in.Turn.Context.Aux()),
 		// From the caller, for reg's reason: a fact about this node's leases.
 		Fence: in.Fence,
 		// Delegation caps and worker templates from the same pinned epoch,
@@ -388,6 +397,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		// against the tracker and knowledge base a work item's decision is.
 		Ask:      c.AskTool,
 		Checkout: c.CheckoutTool,
+		Browser:  browserWait,
 		Hold:     c.HoldTool,
 		Runs:     c.RunsAround,
 		// Opened by the caller, which files it where a person's note finds it.
@@ -414,11 +424,6 @@ type RunnerInput struct {
 	// [metrics.ToolPolicyRefusalLoops] and [metrics.ToolArgsOutsideSchema].
 	// Nil counts nothing.
 	Metrics *metrics.Recorder
-
-	// Compact is the epoch's compactor; the runner binds it to the seat.
-	// Nil rewrites nothing, and its readers carry a payload whole or name it
-	// by size — never a cut.
-	Compact *compact.Compactor
 
 	// Skills is the company's tool-skill registry: it outlives an epoch, but
 	// which one a turn runs against is the node's answer at turn start.

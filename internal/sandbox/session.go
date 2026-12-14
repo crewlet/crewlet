@@ -289,6 +289,12 @@ type SessionPolicy struct {
 	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
 	// only a rolling upgrade.
 	KeptOnRead bool
+
+	// BoxArchiveRead says every node applying the executor log reads a sealed
+	// box's records (executordomain.BoxArchiveVersion), read in the same pass:
+	// until then no box is sealed ([executorkeep.BoxArchiveOff]), since a
+	// node below would defer the record naming it and could not restore it.
+	BoxArchiveRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -65,7 +66,7 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 func (e *Engine) maintenanceJobs() []maintenance.Job {
 	var jobs []maintenance.Job
 	if db := e.backends.Store; db != nil {
-		jobs = append(jobs, maintenance.StoreJobs(db)...)
+		jobs = append(jobs, maintenance.StoreJobs(db, e.FleetTime())...)
 		// THE CONTROL PLANE'S OWN TABLE, named apart from the store sweep
 		// so an operator reading the job list sees that company_config,
 		// the one table of configuration rows, is swept.
@@ -90,7 +91,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// waiting in a seat's held inbox, from being closed under it.
 		if queue := e.backends.Queue; queue != nil {
 			sweeper, err := a2a.NewSweeper(a2a.NewCoordStore(fleet), queue,
-				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet)}, nil)
+				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet, e.FleetTime)}, e.mint)
 			if err != nil {
 				// Logged rather than fatal, as a2aService is: unswept
 				// channels degrade a company, not down it.
@@ -140,15 +141,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 			// walk, an abandoned merge or cross-project move, a one-sided
 			// dependency) and tell the tasks a close unblocked. Each is
 			// GATED, so an idle tick costs one indexed read.
-			jobs = append(jobs, worklet.Jobs(worklet.DutyDeps{
-				DB: trackerEstate, Writer: n.writer,
-				NodeID: core.nodeID,
-				// AND THE LEAD MAP, for the one repair whose commit
-				// carries a wake: read per call, because the duty
-				// outlives a revision and a captured map would route by
-				// a stale org chart.
-				Leads: liveLeads{engine: e},
-			})...)
+			jobs = append(jobs, worklet.Jobs(e.trackerDuty(n, trackerEstate, core.nodeID))...)
 			// AND THE POLL OF THE CHANGES TASKS WAIT ON, for what no
 			// webhook delivered (ADR-0121).
 			jobs = append(jobs, maintenance.Job{Name: "tracker_linked_changes", Scope: maintenance.Fleet,
@@ -192,6 +185,20 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		jobs = append(jobs, e.mailboxes.Jobs()...)
 	}
 	return jobs
+}
+
+// trackerDuty is what the tracker's duty runs on this node: its estate, n's
+// write side, and the tracker log's clock its one-sided repair ages an edge on
+// (ADR-0210).
+func (e *Engine) trackerDuty(n *native, estate store.ReplicatedHandle, nodeID string) worklet.DutyDeps {
+	return worklet.DutyDeps{
+		DB: estate, Writer: n.writer, NodeID: nodeID,
+		LogClock: n.trackerLog,
+		// AND THE LEAD MAP, for the one repair whose commit carries a wake:
+		// read per call, because the duty outlives a revision and a captured
+		// map would route by a stale org chart.
+		Leads: liveLeads{engine: e},
+	}
 }
 
 // rebuildMaintenance replaces the sweep with one built against what the node
@@ -264,7 +271,7 @@ func (e *Engine) retireSeatRuns(ctx context.Context, seat uuid.UUID, handle, own
 		return maintenance.SeatRunsWaiting{}, fmt.Errorf("engine: this node has no fleet store, so it "+
 			"cannot tell whether retired seat %s left its executor in a box", seat)
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActiveForSeatID(ctx, seat)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActiveForSeatID(ctx, seat)
 	if err != nil {
 		return maintenance.SeatRunsWaiting{}, fmt.Errorf("engine: reading the executor records of "+
 			"retired seat %s: %w", seat, err)
@@ -308,7 +315,7 @@ func (e *Engine) rehomeSeatWork(ctx context.Context, seat uuid.UUID, handle stri
 		return fmt.Errorf("engine: this node has no fleet store, so it cannot tell which items "+
 			"retired seat %s's runs are on", seat)
 	}
-	runs, err := sandbox.NewCoordStore(e.backends.Fleet).ListActiveForSeatID(ctx, seat)
+	runs, err := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime).ListActiveForSeatID(ctx, seat)
 	if err != nil {
 		return fmt.Errorf("engine: reading the runs of retired seat %s: %w", seat, err)
 	}

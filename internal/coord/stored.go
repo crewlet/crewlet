@@ -24,13 +24,15 @@ type BucketClock string
 // The buckets a stamp is judged in. Claims and spends are judged inside a
 // backend alone; the rest by callers, through [ReadStoreNow].
 const (
-	PositionsClock  BucketClock = "positions"
-	MailboxesClock  BucketClock = "mailboxes"
-	DeliveriesClock BucketClock = "deliveries"
-	ClaimsClock     BucketClock = "claims"
-	SpendsClock     BucketClock = "spends"
-	ChatReadsClock  BucketClock = "chat_reads"
-	NodeStatusClock BucketClock = "node_status"
+	PositionsClock   BucketClock = "positions"
+	MailboxesClock   BucketClock = "mailboxes"
+	DeliveriesClock  BucketClock = "deliveries"
+	ClaimsClock      BucketClock = "claims"
+	SpendsClock      BucketClock = "spends"
+	ChatReadsClock   BucketClock = "chat_reads"
+	NodeStatusClock  BucketClock = "node_status"
+	ApplyStatusClock BucketClock = "apply_status"
+	RunsClock        BucketClock = "runs"
 )
 
 type (
@@ -50,15 +52,23 @@ type (
 	// InNodeStatus is the node status bucket's clock: every node's status
 	// rows ([NodeStatusRecords]).
 	InNodeStatus struct{}
+	// InApplyStatus is the apply status bucket's clock: every node's last
+	// [NodeApply] ([Plane.Fleet]).
+	InApplyStatus struct{}
+	// InRuns is the sandbox runs bucket's clock: every run's record and
+	// parts ([SandboxRuns]).
+	InRuns struct{}
 )
 
-func (InPositions) storeClock() BucketClock  { return PositionsClock }
-func (InMailboxes) storeClock() BucketClock  { return MailboxesClock }
-func (InDeliveries) storeClock() BucketClock { return DeliveriesClock }
-func (InClaims) storeClock() BucketClock     { return ClaimsClock }
-func (InSpends) storeClock() BucketClock     { return SpendsClock }
-func (InChatReads) storeClock() BucketClock  { return ChatReadsClock }
-func (InNodeStatus) storeClock() BucketClock { return NodeStatusClock }
+func (InPositions) storeClock() BucketClock   { return PositionsClock }
+func (InMailboxes) storeClock() BucketClock   { return MailboxesClock }
+func (InDeliveries) storeClock() BucketClock  { return DeliveriesClock }
+func (InClaims) storeClock() BucketClock      { return ClaimsClock }
+func (InSpends) storeClock() BucketClock      { return SpendsClock }
+func (InChatReads) storeClock() BucketClock   { return ChatReadsClock }
+func (InNodeStatus) storeClock() BucketClock  { return NodeStatusClock }
+func (InApplyStatus) storeClock() BucketClock { return ApplyStatusClock }
+func (InRuns) storeClock() BucketClock        { return RunsClock }
 
 // StoreClocks reads a bucket's clock now: its stream leader's, on coord/kv.
 // Callers read it through [ReadStoreNow], which keeps the reading typed.

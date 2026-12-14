@@ -8,13 +8,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -30,12 +28,13 @@ import (
 // runner, and that placement IS the freeze: a runner handed strings cannot
 // re-fetch, so a self_iterate loop cannot move the system prompt under the
 // executor or cost a provider's prompt cache each pass. A turn wanting more
-// calls search_knowledge, an ordinary entry in its own log.
+// calls its own tools (search_knowledge, refresh_memory, query_episodes), each
+// an ordinary entry in its own log.
 
 // prefetcher builds the fetcher for the current node, per call rather than
-// held: its sources move (the knowledge searcher with each tracker reconcile,
-// the party registry with each apply, the chat readers with the running
-// transports), and building it is cheaper than the mutex a cached one needs.
+// held: its sources move (the party registry with each apply, the chat readers
+// with the running transports), and building it is cheaper than the mutex a
+// cached one needs.
 func (e *Engine) prefetcher(company *Company) *prefetch.Fetcher {
 	return prefetch.New(e.prefetchSources(company))
 }
@@ -43,22 +42,10 @@ func (e *Engine) prefetcher(company *Company) *prefetch.Fetcher {
 // prefetchSources assembles what [Engine.prefetcher] builds its fetcher from.
 func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	src := prefetch.Sources{
-		Knowledge: e.Knowledge(),
-		// THROUGH THE AUXILIARY SEAM (auxiliary.go), like every completion
-		// made on a seat's behalf: the memory filter, knowledge query and
-		// episode summary each prompt on EVERY turn, and that spend must
-		// reach the seat's counter, ceiling and record.
-		Models: e.auxiliaryFor(company),
-		// The same seam, as a compactor: the middle of a long chat thread
-		// is condensed rather than dropped, on the seat's own aux chain.
-		Compact: e.compactorFor(company),
 		// The chat surfaces' READ half, how a seat woken in a thread is
 		// handed it. Empty on a node with no chat transport, which renders
 		// prefetch.UnreadableThreadHint rather than silently nothing.
 		Threads: e.ChatThreads(),
-		// Gates ONLY the episode summary: a nil provider pool would disable
-		// the memory and knowledge filters too.
-		SummarizeEpisodes: company.Config.Learning.Reflect.SummarizeEpisodes.Or(true),
 	}
 	// THE FLEET'S TIME, which a short note's lapse and an ask are judged at.
 	src.Fleet = e.FleetTime()
@@ -146,7 +133,7 @@ func linkedEntriesOf(ctx context.Context, work taskReads, seat string, item *typ
 // off the pinned epoch: a prefetch resolved against a revision the turn is not
 // running would surface another company's memory.
 func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
-	task string, ask prefetch.Ask, aux auxspend.Use, boundary provenance.Boundary,
+	task string, ask prefetch.Ask, boundary provenance.Boundary,
 	told *toldTurn, workingFor *types.WorkingFor, readsAtlas bool, item *types.WorkItem,
 ) prefetch.Blocks {
 	seat := company.Org.AgentSeatByHandle(req.Handle)
@@ -159,15 +146,11 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	}
 	agentID, _ := company.Org.AgentIDFor(seat)
 	r := prefetch.Request{
-		Seat: seat, AgentID: agentID.String(), Org: company.Org,
-		// Attributed to the RUN, not the work key: every phase record is
-		// filed under the run, so an aux record under the work key would be
-		// invisible to the turn view and `GET /events?turn_id=` (ADR-0017).
-		Task: task, Aux: aux,
+		Seat: seat, AgentID: agentID.String(), Org: company.Org, Task: task,
 		// WHAT IT WAS ASKED, which every relevance judgement is made against
 		// ([prefetch.Request.Ask], [turnAskFor]), others' words labelled as
 		// the trigger labelled them. The telemetry's own, read once, so the
-		// judgements and the turn's record agree on who wrote it.
+		// searches and the turn's record agree on what it was.
 		Ask: ask,
 		// THE ACCESS CHANGES THE SEAT WAS TOLD, which mark its notes told
 		// through a position before them, and where its access last changed,
@@ -176,10 +159,11 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// OFF THE ASK, for a coalesced conversation the merged digest: the
 		// merge decides its senders and recon flag, and re-deriving them
 		// from the constituents would be a second answer free to disagree.
+		// Whom a preference note may be shown to.
 		Senders: sendersOf(e.Registry(), req.Ask()),
-		// A POINTER TRIGGER gates the three searches judged against the
-		// trigger text. Read off the events: only their parser knows whether
-		// a body is the context or a reference to it.
+		// A POINTER TRIGGER gates the two similarity searches. Read off the
+		// events: only their parser knows whether a body is the context or a
+		// reference to it.
 		RequiresRecon: requiresRecon(req.Ask()),
 		// THE TRIGGER'S OWN THREAD, as the notification layer stamped it:
 		// the working indicator, the reply target and this block must never
@@ -211,7 +195,6 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	e.countPrefetch(blocks)
 	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, r, blocks,
 		began.UTC(), took)
-	e.publishPrefetchRead(ctx, seat, agentID.String(), req.RunID, req.WorkKey, blocks)
 	return blocks
 }
 
@@ -223,42 +206,10 @@ func (e *Engine) countPrefetch(b prefetch.Blocks) {
 	}
 }
 
-// publishPrefetchRead records the pages the turn-start knowledge block put in
-// front of the seat, as a `knowledge_read` with `via: prefetch`.
-//
-// A second event rather than a list on prefetch_summary: the summary is one row
-// per turn about the PIPELINE, this one row per read about the PAGES, as every
-// other way a seat reads the knowledge base records, so page reads are one
-// event type to count. Names no phase (the prefetch runs before the first);
-// publishes nothing when no page surfaced, a hint included; best effort.
-func (e *Engine) publishPrefetchRead(ctx context.Context, seat *org.Role,
-	agentID, runID, workKey string, b prefetch.Blocks,
-) {
-	if e.backends == nil || e.backends.Queue == nil || len(b.RelevantKnowledgePages) == 0 {
-		return
-	}
-	read := knowledge.ReadPages(b.RelevantKnowledgePages)
-	if len(read) == 0 {
-		return
-	}
-	ev := events.NewFrom(types.KnowledgeRead{
-		Agent: agentID, AgentHandle: seat.Handle(), RoleName: seat.Name,
-		TurnID: runID, WorkKey: workKey,
-		Via:     types.ReadViaPrefetch,
-		Backend: b.RelevantKnowledgePages[0].Backend,
-		Query:   types.KnowledgeReadQuery(b.RelevantKnowledgeQuery),
-		Pages:   read,
-	}, tracing.TraceOf(ctx))
-	if ev == nil {
-		return
-	}
-	e.publishEvent(ctx, ev, seat.Name)
-}
-
 // publishPrefetchSummary reports what each block actually surfaced: the only
-// signal this pipeline has. Every block but knowledge and chat-thread degrades
-// silently (internal/agent/prefetch), so an unreachable diary, a misconfigured
-// auxiliary model and a seat that never stored a memory all start turns with
+// signal this pipeline has. Every block but the chat thread and the systems
+// degrades silently (internal/agent/prefetch), so an unreachable diary, a
+// failing embedder and a seat that never stored a memory all start turns with
 // none; per-block hit and size, once per turn, tell them apart.
 //
 // Best effort: a turn must not fail because its telemetry could not publish.
@@ -288,15 +239,9 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 		EpisodeRecallBytes:     len(b.EpisodeRecall),
 		PersonalMemoryHit:      b.PersonalMemory != "",
 		PersonalMemoryBytes:    len(b.PersonalMemory),
-		RelevantKnowledgeHit:   b.RelevantKnowledge != "",
-		RelevantKnowledgeBytes: len(b.RelevantKnowledge),
-		// The count the block cannot carry: an empty search still
-		// renders the hint, so hit=true with count=0 is "it ran and
-		// found nothing" rather than "it surfaced pages".
-		RelevantKnowledgeSelectionCount: len(b.RelevantKnowledgePages),
-		ThreadContextHit:                b.ThreadContext != "",
-		ThreadContextBytes:              len(b.ThreadContext),
-		ThreadContextPosts:              b.ThreadContextPosts,
+		ThreadContextHit:       b.ThreadContext != "",
+		ThreadContextBytes:     len(b.ThreadContext),
+		ThreadContextPosts:     b.ThreadContextPosts,
 		// THE TWO FACTS THE PROSE CANNOT CARRY: both zero-message paths
 		// render a non-empty hint, so hit, bytes and count cannot say whether
 		// a backend answered, and a thread read to a bound stops short of the
@@ -320,7 +265,7 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 // the integration's prompt, identical every turn). Per event, in order:
 //   - a notification: its subject unless it only names the surface
 //     ([types.ExternalNotification.SubjectIsLabel], as chat's does, pulling
-//     every chat turn's judgements together), then its salient body, a burst's
+//     every chat turn's vectors together), then its salient body, a burst's
 //     per sender without re-sent copies (notify's mergedSalient);
 //   - anything else stating an ask (a schedule's task, a colleague's question
 //     or answer): its brief, the ask itself, naming the colleague who asked.
@@ -331,13 +276,12 @@ func turnAsk(evs []*events.Event) string {
 	return turnAskFor(notify.Prompts{}, nil, "", evs).Text()
 }
 
-// turnAskFor is [turnAsk] part by part, each part able to put the words somebody
-// else wrote inside a fence for the auxiliary model that reads it
+// turnAskFor is [turnAsk] part by part, each part labelled with who wrote it
 // ([prefetch.Ask]): a notification's salient body labelled exactly as its
-// source labelled the body the trigger fenced ([notify.SalientLabel]) at
-// the trust its writers earn from self, and a colleague's ask or answer as its
+// source labelled the body the trigger fenced ([notify.SalientLabel]) at the
+// trust its writers earn from self, and a colleague's ask or answer as its
 // fenced brief. A subject line and a schedule's task hold nobody's words but
-// the company's and are only neutralised.
+// the company's and carry no label.
 func turnAskFor(prompts notify.Prompts, parties notify.Parties, self string,
 	evs []*events.Event) prefetch.Ask {
 

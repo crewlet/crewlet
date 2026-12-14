@@ -219,7 +219,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	media := k.engine.executorMediaRead(ctx)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
-	policy.PlainRead, policy.KeptOnRead = media.plain, media.keptOn
+	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
 	return policy, nil
 }
 
@@ -253,9 +253,10 @@ type mediaAnswer struct {
 
 	// plain says every log reader reads a capture stating its plaintext
 	// (executordomain.PlainCaptureVersion), and keptOn an end naming the node
-	// that kept its box (executordomain.KeptOnEndVersion), whatever the rest
-	// answer.
-	plain, keptOn bool
+	// that kept its box (executordomain.KeptOnEndVersion), and boxArchive a
+	// sealed box's records (executordomain.BoxArchiveVersion), whatever the
+	// rest answer.
+	plain, keptOn, boxArchive bool
 }
 
 // executorMediaRead says whether a take keeps its media apart: every node
@@ -314,7 +315,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	if err != nil {
 		return mediaAnswer{unread: mediaReadersUnread(ctx, room, what, err)}
 	}
-	readers := statelog.Readers(statelog.CountedSet(e.now(), reportedPositions(read.rows,
+	readers := statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
 		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
 	if len(readers) == 0 {
 		return mediaAnswer{unread: "no node the executor log counts has said which record version it reads"}
@@ -322,8 +323,9 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	stamps, unsaid := stampReaders(e.selfNode(), read)
 	_, _, plainBelow := firstBelow(readers, 0, executordomain.PlainCaptureVersion)
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
+	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
 	answer := func(a mediaAnswer) mediaAnswer {
-		a.plain, a.keptOn = !plainBelow, !keptOnBelow
+		a.plain, a.keptOn, a.boxArchive = !plainBelow, !keptOnBelow, !boxArchiveBelow
 		return a
 	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
@@ -356,6 +358,7 @@ type mediaReads struct {
 	held    []coord.Lease
 	rows    []coord.NodePositions
 	tombs   []statelog.Tombstone
+	clock   coord.LogReading
 	stamps  []coord.CaptureStampRecord
 	retired []coord.NodeRetirement
 }
@@ -371,6 +374,11 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 		return read, "the position register could not be read", err
 	}
 	read.tombs, _ = logTombstones(room, e.backends.Store, executordomain.Domain{}, 0)
+	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
+	// nobody, the side that holds a writer back.
+	if len(read.tombs) > 0 {
+		read.clock = e.domainLogReading(room, executordomain.Domain{}.Name())
+	}
 	if err = room.Err(); err != nil {
 		return read, "the executor log's evictions could not be read", err
 	}

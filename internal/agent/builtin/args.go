@@ -229,23 +229,6 @@ type conditionSaid struct {
 	after time.Duration
 }
 
-// waitsUntil is the cause of an unavailable refusal a wait clears at a known
-// instant and no condition names: a model at a usage limit its harness reported,
-// which its backend sits out until at (ADR-0064). [RetryAfter] answers the
-// wait left until then, never less than a second, where this node's undecided
-// hint told a person to come back in two seconds to a limit lifting in an
-// hour; a zero instant, a limit nothing said the end of, takes the hint as any
-// cause [RetryAfter] doesn't know.
-func waitsUntil(at time.Time) error { return &waitUntil{at: at} }
-
-// waitUntil is [waitsUntil]'s mark: the instant, and nothing of what was met,
-// for [waitless]'s reason.
-type waitUntil struct{ at time.Time }
-
-func (w *waitUntil) Error() string {
-	return "builtin: waiting clears this at " + w.at.UTC().Format(time.RFC3339)
-}
-
 // errWaitless is the mark beneath an unavailable refusal that no wait clears
 // and no condition names ([waitless]).
 var errWaitless = errors.New("builtin: no wait clears this")
@@ -269,16 +252,15 @@ var errWaits = errors.New("builtin: waiting can clear this")
 // waits is the cause of an unavailable refusal a wait can clear and no
 // condition names: a read that didn't answer, an index still being built.
 // [RetryAfter] answers it with the hint. It is a mark rather than nothing so
-// every unavailable refusal says which it is, waits, [waitsUntil] or
-// [waitless], never guessed from wording
+// every unavailable refusal says which it is, [waits] or [waitless], never
+// guessed from wording
 // (TestEveryUnavailableRefusalSaysWhetherAWaitClearsIt).
 func waits() error { return errWaits }
 
 // RetryAfter is how long somebody told about err should wait before asking
 // again: NONE for a condition no wait clears ([condition]'s stuck — a log at
 // its ceiling, a company whose file storage is full) and for a refusal a tool
-// marked as one ([waitless]), the wait until the instant a tool marked
-// ([waitsUntil]), the condition's own soonest where it knows one, and
+// marked as one ([waitless]), the condition's own soonest where it knows one, and
 // otherwise [statelog.RetryAfter]'s reading of err, with otherwise as this
 // node's hint where nothing derived one.
 //
@@ -289,10 +271,6 @@ func waits() error { return errWaits }
 func RetryAfter(err error, otherwise time.Duration) time.Duration {
 	if errors.Is(err, errWaitless) {
 		return 0
-	}
-	var until *waitUntil
-	if errors.As(err, &until) && !until.at.IsZero() {
-		return max(time.Until(until.at), time.Second)
 	}
 	if said, ok := condition(err); ok {
 		switch {

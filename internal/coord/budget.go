@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -50,14 +51,36 @@ func PersonScope(person uuid.UUID) string { return "person:" + person.String() }
 // agree on "now" exactly when handed the same Windows.
 type Windows [len(period.Periods)]period.Window
 
-// WindowsAt is the day, the week and the month t falls in on the clock loc.
-func WindowsAt(t time.Time, loc *time.Location) Windows {
+// CutAt is the instant a calendar window is cut at: the fleet's time c reads,
+// at its latest edge (internal/fleettime, "The doors"), held to
+// fleettime.WindowClockErr, so a window rolls on no node later than the
+// fleet's time reaches its end and at most twice that error before; a looser
+// measure cuts on this node's own clock (ADR-0019). The one cut every window
+// and the usage tick's day are taken from, so a meter's day and a published
+// day never disagree on which instant they were cut at.
+//
+//fleettime:calendar
+func CutAt(c fleettime.Clock) time.Time {
+	return c.WithinAtMost(fleettime.WindowClockErr).CalendarAt()
+}
+
+// WindowsAt is the day, the week and the month [CutAt] finds the fleet's time
+// c in, on the clock loc.
+func WindowsAt(c fleettime.Clock, loc *time.Location) Windows {
+	at := CutAt(c)
 	var w Windows
 	for i, p := range period.Periods {
-		w[i] = period.At(p, t, loc)
+		w[i] = period.At(p, at, loc)
 	}
 	return w
 }
+
+// WindowEnd is w's end as the deadline a holder of w waits on: judged at the
+// fleet's earliest, it never passes before every node's [WindowsAt] has rolled
+// past w, and at most the judge's error both ways after (ADR-0019).
+//
+//fleettime:calendar
+func WindowEnd(w period.Window) fleettime.Deadline { return fleettime.CalendarDeadline(w.End) }
 
 // Validate refuses a Windows that does not name one window of each period in
 // order. Backends MUST call it: a zero Window has no label, and a slot rolled to
@@ -231,7 +254,7 @@ type WindowUsage struct {
 	// nothing weaker; a charge refused overall leaves other scopes' stamps
 	// alone, so the answer never depends on which scope a backend tests first.
 	// Post-charges neither stamp nor clear: they decide nothing about room.
-	RefusedAt time.Time
+	RefusedAt time.Time //fleettime:local the charging node's reading, shown and never judged
 }
 
 // Usage is one scope's counter, read against a set of windows.
@@ -241,7 +264,7 @@ type Usage struct {
 	// UpdatedAt is when the counter last moved: a charge, admitted or
 	// refused, or a post-charge; never a bare [Budgets.Refuse], which spends
 	// nothing. Zero only for a scope nothing has charged.
-	UpdatedAt time.Time
+	UpdatedAt time.Time //fleettime:local the charging node's reading, shown and never judged
 
 	// Windows is one slot per period, in [period.Periods] order, each
 	// exactly as a charge against the same windows would find it
@@ -327,7 +350,7 @@ type Budgets interface {
 	// PostCharge adds spend that has ALREADY HAPPENED to the org's counter and
 	// the seat's, and never refuses: spend with no verdict waiting on it (a
 	// detached executor launch, collected later, maybe on another node), in the
-	// windows it is collected in. It answers OK with both counters, for the caller
+	// windows it names alone ([Tally.PostCount]). It answers OK with both counters, for the caller
 	// to compare with its caps; a charge of nothing writes and reads nothing.
 	//
 	// It neither stamps nor clears refusals ([WindowUsage.RefusedAt]). Two writes,
@@ -347,10 +370,9 @@ type Budgets interface {
 
 	// PostChargeOrg adds spend that has ALREADY HAPPENED to the COMPANY's counter
 	// alone and never refuses, answering it (an empty [Usage] for a charge of
-	// nothing). It is for spend no seat's TURN made: a person's dashboard question
-	// to the company's knowledge (`answer_knowledge`) runs on the auxiliary model of
-	// the seat they are bound to, but a seat's ceiling is set for its turns, so
-	// there is no seat half. The caller gates BEFORE the call on [Budgets.Used];
+	// nothing). It is for spend no seat's TURN made: a person's Ask Crewlet
+	// conversation runs on the auxiliary model of the seat they are bound to, but
+	// a seat's ceiling is set for its turns, so there is no seat half. The caller gates BEFORE the call on [Budgets.Used];
 	// this records what it cost, past a ceiling included, leaving refusal stamps
 	// alone.
 	PostChargeOrg(ctx context.Context, tokens int, windows Windows) (Usage, error)
@@ -413,10 +435,12 @@ func slotOf(p period.Period) int {
 
 // Roll moves every slot on an earlier window than w's onto w's window, unspent
 // and not refusing. A slot on w's or a LATER window is kept, NEVER ROLLED BACK:
-// labels sort in calendar order, so a node whose clock trails a peer's across a
-// boundary counts on the next window. That fails closed: a round charged a
-// second early to tomorrow costs tomorrow a round, where a roll back would hand
-// tomorrow its whole allowance again on every such charge.
+// labels sort in calendar order, so a JUDGED round ([Tally.Count]) on a node
+// whose clock trails a peer's across a boundary counts on the next window. That
+// fails closed: a round charged a second early to tomorrow costs tomorrow a
+// round, where a roll back would hand tomorrow its whole allowance again. A
+// post-charge names the windows it was spent in, and counts in those alone
+// ([Tally.PostCount]).
 func (t Tally) Roll(w Windows) Tally {
 	for i := range t.Slots {
 		if t.Slots[i].Label < w[i].Label {
@@ -450,6 +474,24 @@ func (t Tally) Add(tokens int, at time.Time) Tally {
 	}
 	t.At = at
 	return t
+}
+
+// PostCount is one scope's share of a post-charge: spend that already happened
+// in the windows w names, counted only in a slot still on w's label once
+// rolled. A slot already on a LATER window takes none of it: that spend was
+// in a window the counter has left, which usage's history alone still keeps
+// (ADR-0020), and charging it to the window that replaced it would cost
+// today's admission what yesterday spent. A week or month still shared counts
+// it. No verdict, and the stamps are left alone.
+func (t Tally) PostCount(tokens int, w Windows, at time.Time) Tally {
+	rolled := t.Roll(w)
+	for i := range rolled.Slots {
+		if rolled.Slots[i].Label == w[i].Label {
+			rolled.Slots[i].Used += tokens
+		}
+	}
+	rolled.At = at
+	return rolled
 }
 
 // Count is one scope's share of a charge: the tally rolled to w, tokens counted

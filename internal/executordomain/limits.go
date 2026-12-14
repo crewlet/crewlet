@@ -1,6 +1,12 @@
 package executordomain
 
-import "time"
+import (
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/secrets"
+)
 
 // The bounds on what is stored, stated once here because the writer refuses
 // (or, for prose, cuts) a value before publishing it: a bound written twice is
@@ -65,6 +71,36 @@ const (
 	// while a page of hits stays skimmable; the hit's row has the whole field.
 	SearchSnippetBytes = 300
 )
+
+// HarnessInlineMaxBytes is the most of one harness file's content a record
+// carries inline, as JSON encodes it (escaping grows text up to sixfold);
+// past it the content is one sealed object the row names (ADR-0026).
+// [MaxRecordBytes] less [harnessRecordRoom], so a record changing one file
+// keeps it inline up to here; a record changing several moves the largest
+// into objects until it encodes within [MaxRecordBytes] ([Writer.ApplyHarnessTurn]).
+const HarnessInlineMaxBytes = MaxRecordBytes - harnessRecordRoom
+
+// harnessRecordRoom is what a harness record holds beside one file's content:
+// its envelope and actor (under 1 KiB), the file's path, digest, sizes, kind
+// and format (under 2 KiB with the path escaped), its turn's provenance at
+// its caps (about 1 KiB), the left-out files at theirs (sixteen paths escaped,
+// 24 KiB), and room for a few dozen entries' keys. 32 KiB.
+const harnessRecordRoom = 32 << 10
+
+// HarnessWriteMaxObjects and HarnessWriteSealedMaxBytes bound what one write
+// of a seat's harness files uploads before its record names it, as the
+// collector's grace is pinned against (internal/objstore/references): every
+// plan it makes ([harnessRounds]) puts at most a set's files, whose contents
+// the set's bound holds to [executorkeep.HarnessSetMaxBytes] together, each
+// object past the first costing one more header and chunk tag.
+const HarnessWriteMaxObjects = harnessRounds * executorkeep.HarnessSetMaxFiles
+
+// HarnessWriteSealedMaxBytes is [HarnessWriteMaxObjects]' sealed bytes.
+var HarnessWriteSealedMaxBytes = harnessRounds * (secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
+	longestKeyID) + (executorkeep.HarnessSetMaxFiles-1)*secrets.SealedStreamSize(0, longestKeyID))
+
+// longestKeyID is a keyring key id of the longest a sealed stream names.
+var longestKeyID = strings.Repeat("k", secrets.MaxStreamKeyIDBytes)
 
 // LostAfter is how long after its last record (newest capture, else begin) a
 // turn that never ended, with no live run in the fleet (one parked on a

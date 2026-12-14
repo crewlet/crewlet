@@ -609,9 +609,28 @@ type NodeApply struct {
 	// engine's layers meet, and giving it a dependency on the posture
 	// package would make every backend import the config plane to store a
 	// word.
-	Status    string
-	Error     string
+	Status string
+	Error  string
+	// UpdatedAt is when the node wrote the record, on ITS OWN wall clock: shown,
+	// never judged, since a peer's clock is off this one's by their skew.
 	UpdatedAt time.Time
+	// StoredAt is when the apply status bucket took the record, set by the
+	// backend on read and ignored on write. Freshness and the fleet view's
+	// order are judged on it (ADR-0210), so no node's clock enters either.
+	StoredAt Stored[InApplyStatus]
+}
+
+// FreshestFirst orders the fleet view: the record the store took last first,
+// the node id breaking a tie ascending so one instant's records keep one
+// order between reads. Both backends sort with it.
+func FreshestFirst(a, b NodeApply) int {
+	switch {
+	case b.StoredAt.Before(a.StoredAt):
+		return -1
+	case a.StoredAt.Before(b.StoredAt):
+		return 1
+	}
+	return strings.Compare(a.NodeID, b.NodeID)
 }
 
 // ActivationRequest is one activation, and what the caller believed it was
@@ -883,7 +902,8 @@ type Plane interface {
 	// view rather than lingering as a healthy row nobody is writing.
 	RecordApply(ctx context.Context, status NodeApply) error
 
-	// Fleet returns every node's last status, freshest first.
+	// Fleet returns every node's last status, each with the instant the
+	// store took it ([NodeApply.StoredAt]), in [FreshestFirst] order.
 	Fleet(ctx context.Context) ([]NodeApply, error)
 }
 
@@ -1089,10 +1109,14 @@ type Rebases interface {
 // transaction — a write lands only where the record still stands at the
 // version its decision read — and [SandboxRuns.MutateSandboxRun] is where that
 // comparison is made, inside the store, rather than at every caller.
+//
+// StoredAt is the instant the runs bucket's leader stamped this revision, on
+// its clock ([ReadStoreNow]); zero on a write's answer.
 type Record struct {
-	Key     string
-	Value   []byte
-	Version uint64
+	Key      string
+	Value    []byte
+	Version  uint64
+	StoredAt Stored[InRuns]
 }
 
 // SandboxRunChange is what a decision handed to [SandboxRuns.MutateSandboxRun]
@@ -1190,6 +1214,10 @@ type SandboxRunUpdate struct {
 // or one part's, so a log waiter hears the log's writes alone. What a job can
 // make large is a [RunPart] beside the record, never on it.
 type SandboxRuns interface {
+	// StoreClocks reads the runs bucket's clock ([RunsClock]), which a run's
+	// stamps ([Record.StoredAt]) are judged on.
+	StoreClocks
+
 	// SandboxRun reads one run's record.
 	SandboxRun(ctx context.Context, turnID string) (Record, bool, error)
 

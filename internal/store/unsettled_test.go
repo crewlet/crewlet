@@ -70,13 +70,13 @@ func TestTheAxisNamesWhatItHoldsUnsettled(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Hour).Add(30 * time.Minute)
 	for name, q := range map[string]store.HistogramQuery{
 		"the whole window": {Bucket: store.BucketHour,
-			ListQuery: store.ListQuery{Since: at.Add(-2 * time.Hour), At: at}},
+			ListQuery: store.ListQuery{FloorAt: at, Since: at.Add(-2 * time.Hour), At: at}},
 		"a bottom edge inside the bucket": {Bucket: store.BucketHour,
-			ListQuery: store.ListQuery{Since: at.Add(-150 * time.Second), At: at}},
+			ListQuery: store.ListQuery{FloorAt: at, Since: at.Add(-150 * time.Second), At: at}},
 		"one category": {Bucket: store.BucketMinute,
-			ListQuery: store.ListQuery{Since: at.Add(-time.Hour), Until: at, Category: "task", At: at}},
+			ListQuery: store.ListQuery{FloorAt: at, Since: at.Add(-time.Hour), Until: at, Category: "task", At: at}},
 		"failures only": {Bucket: store.BucketHour,
-			ListQuery: store.ListQuery{Failed: new(true), At: at}},
+			ListQuery: store.ListQuery{FloorAt: at, Failed: new(true), At: at}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -140,7 +140,7 @@ func TestATurnsShareNamesWhatItHoldsUnsettled(t *testing.T) {
 	t.Parallel()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	log := heldAndNamed(t, at)
-	q := store.TurnQuery{IDs: []string{"t-x"}, SinceDays: 1, At: at}
+	q := store.TurnQuery{FloorAt: at, IDs: []string{"t-x"}, SinceDays: 1, At: at}
 	kept, err := log.TurnShares(t.Context(), q)
 	if err != nil {
 		t.Fatal(err)

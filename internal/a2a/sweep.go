@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -26,24 +27,29 @@ type keeper struct {
 	channels Store
 	queue    queue.Publisher
 
-	// now is injectable so the suite can pin the clock. See [Options.Now].
-	now func() time.Time
+	// mint is every instant a channel records and a wake carries. See
+	// [Options.Mint].
+	mint func() fleettime.Started
 }
 
-// newKeeper refuses what neither half can work without. A nil now takes
-// [time.Now] in UTC, so the zero-value path is the real one.
-func newKeeper(channels Store, pub queue.Publisher, now func() time.Time) (keeper, error) {
+// newKeeper refuses what neither half can work without. A nil mint takes the
+// wall clock, so the zero-value path is a real one.
+func newKeeper(channels Store, pub queue.Publisher, mint func() fleettime.Started) (keeper, error) {
 	if channels == nil {
 		return keeper{}, fmt.Errorf("a2a: no channel store")
 	}
 	if pub == nil {
 		return keeper{}, fmt.Errorf("a2a: no publisher")
 	}
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
+	if mint == nil {
+		mint = fleettime.New(nil, nil).Started
 	}
-	return keeper{channels: channels, queue: pub, now: now}, nil
+	return keeper{channels: channels, queue: pub, mint: mint}, nil
 }
+
+// now is one reading of the mint, for a channel's row and the wake it sends
+// alike, so the two never disagree.
+func (k keeper) now() time.Time { return k.mint().Shown() }
 
 // Owed is what the sweep asks before it closes an idle channel: whether the
 // seat it asked ([Channel.Target]) still holds the ask somewhere it will take
@@ -84,10 +90,10 @@ type Sweeper struct {
 //
 // An [Owed] is required: a sweep that cannot ask closes every idle channel,
 // including an ask an executor is still working on, and the later answer is
-// dropped with nothing reporting more than an ordinary close. A nil now takes
-// [time.Now] in UTC, so the zero-value path is the real one.
-func NewSweeper(channels Store, pub queue.Publisher, owed Owed, now func() time.Time) (*Sweeper, error) {
-	k, err := newKeeper(channels, pub, now)
+// dropped with nothing reporting more than an ordinary close. mint is the
+// instant a close records ([Options.Mint]); nil is the wall clock.
+func NewSweeper(channels Store, pub queue.Publisher, owed Owed, mint func() fleettime.Started) (*Sweeper, error) {
+	k, err := newKeeper(channels, pub, mint)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -35,6 +37,7 @@ func newPublisher(t *testing.T, node string, own, into *store.DB, now time.Time)
 	t.Helper()
 	log := &loopback{t: t, into: into, node: node}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: log, Estate: into.Replicated(), NodeID: node, Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -85,7 +88,7 @@ func TestANodesDayIsDerivedFromItsOwnRecords(t *testing.T) {
 	if _, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev",
 			ScheduleName: "standup", FireLabel: "20260923T0800", TargetHandle: "dev"},
-		ScheduledAt: local(8, 0), FiredAt: local(8, 0),
+		ScheduledAt: local(8, 0), FiredAt: fleettime.StoredStarted(local(8, 0)),
 		Outcome: schedule.OutcomeFired, TraceID: "trace-standup",
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
@@ -244,7 +247,7 @@ func TestARepublishedDayWritesByteIdenticalRows(t *testing.T) {
 	ev.phase(at.Add(-2*time.Hour), "seat-1", "t1", "execute", "", 400, 40)
 	ev.phase(at.Add(-2*time.Hour+time.Minute), "seat-1", "t1", "review", "done", 100, 10)
 	ev.turn(at.Add(-2*time.Hour+2*time.Minute), "seat-1", "dev", "t1", false, 3*time.Minute, "done")
-	ev.read(at.Add(-time.Hour), "seat-1", "t1", "prefetch", "q", "p-1", "p-2")
+	ev.read(at.Add(-time.Hour), "seat-1", "t1", "search", "q", "p-1", "p-2")
 
 	first, log := newPublisher(t, "node-a", own, peer, at)
 	if err := first.Flush(t.Context()); err != nil {
@@ -424,6 +427,7 @@ func newLoggedPublisher(t *testing.T, node string, own, into *store.DB, now time
 	lines := &refusalLines{}
 	log := &loopback{t: t, into: into, node: node}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: log, Estate: into.Replicated(), NodeID: node, Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
@@ -554,5 +558,65 @@ func TestAFullLogsSkipsReopenOnlyWhenANewSubjectLands(t *testing.T) {
 	if !seats["seat-2"] {
 		t.Fatalf("after the log had room again the day holds %v — the seat skipped "+
 			"for the full log, whose content never changed, never reached the fleet", rows)
+	}
+}
+
+// THE TICK'S TODAY IS THE BUDGET'S DAY: the tick finds today at the instant
+// coord.WindowsAt cuts a budget day from, on the same clock, so a node never
+// publishes as today a day its meter is not charging. A node whose own clock
+// still reads 23:59:55 when the fleet's is past midnight publishes the new
+// day; one 10 s ahead does not yet; and one whose measure is looser than
+// fleettime.WindowClockErr cuts both on its own clock.
+func TestTheTicksTodayIsTheBudgetsDay(t *testing.T) {
+	t.Parallel()
+	before := time.Date(2026, 9, 23, 23, 59, 55, 0, santiago)
+	measured := func(raw time.Time, offset, err time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return raw },
+			func() (time.Duration, time.Duration, bool) { return offset, err, true })
+	}
+	for _, tc := range []struct {
+		name  string
+		raw   time.Time
+		fleet fleettime.Clock
+		want  string
+	}{
+		{"own clock 10 s behind the fleet's past midnight", before,
+			measured(before, -10*time.Second, time.Second), "2026-09-24"},
+		{"own clock 10 s ahead of the fleet's before midnight", before.Add(10 * time.Second),
+			measured(before.Add(10*time.Second), 10*time.Second, time.Second), "2026-09-23"},
+		{"a measure looser than the window's error", before,
+			measured(before, -10*time.Second, 30*time.Second), "2026-09-23"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := coord.WindowsAt(tc.fleet, santiago)[0].Label; got != tc.want {
+				t.Fatalf("the budget's day is %s, want %s", got, tc.want)
+			}
+			db := openStore(t)
+			(&events{t: t, db: db}).launch(before.Add(15*time.Second), "seat-1", "t1", 7, 3)
+			p, err := usage.NewPublisher(usage.PublisherDeps{
+				Fleet: tc.fleet,
+				Store: db, Log: &loopback{t: t, into: db, node: "node-a"}, Estate: db.Replicated(),
+				NodeID: "node-a", Caught: caught, Generations: unseen,
+				Zone:        func() *time.Location { return santiago },
+				Now:         func() time.Time { return tc.raw },
+				FireHistory: fireHistory,
+			})
+			if err != nil {
+				t.Fatalf("build the publisher: %v", err)
+			}
+			if err := p.Flush(t.Context()); err != nil {
+				t.Fatalf("flush: %v", err)
+			}
+			rows, err := usage.Spend(t.Context(), db.Replicated(),
+				usage.SpendQuery{From: "2026-09-24", To: "2026-09-24"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if published := len(rows) > 0; published != (tc.want == "2026-09-24") {
+				t.Errorf("the tick published 24 September: %v, while the budget's day is %s: "+
+					"the tick cut today at another instant than coord.WindowsAt", published, tc.want)
+			}
+		})
 	}
 }

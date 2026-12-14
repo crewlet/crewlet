@@ -112,16 +112,20 @@ type unreported struct {
 // Checkin takes the box's check-in (internal/browser's Checkin): every part of
 // a person's control it names, kept for the job's life, since a launch's
 // helper never changes and the relay's own check-in, its supervisor absent,
-// names none; and whether the job's model connection holds the browser, which
-// the live tenure's tally counts, the job's first check-in starting the tally
-// of a tenure it read live before any came. It never wakes the hub, whose
-// call it is.
+// names none, so what the box plays is known once its helper's has come;
+// whether the box's supervisor answers, which with no hold among those parts
+// leaves nobody able to take the browser, so a wait looks again where that
+// changes (wait.go); and whether the job's model connection holds the
+// browser, which the live tenure's tally counts, the job's first check-in
+// starting the tally of a tenure it read live before any came. It never wakes
+// the hub, whose call it is.
 func (j *Job) Checkin(c browser.Checkin) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
 		return
 	}
+	untakable := j.untakableLocked()
 	for _, p := range c.Plays {
 		if !slices.Contains(j.plays, p) {
 			j.plays = append(j.plays, p)
@@ -133,6 +137,11 @@ func (j *Job) Checkin(c browser.Checkin) {
 		j.heldOff = c.Connected
 	}
 	j.checkedIn, j.connected = true, c.Connected
+	j.answering = c.Supervisor == browser.SupervisorAnswering
+	j.helperIn = j.helperIn || j.answering
+	if j.untakableLocked() != untakable {
+		j.movedWaitsLocked()
+	}
 }
 
 // Report takes a hold report the box posted, once by its id: the trace of
@@ -154,7 +163,7 @@ func (j *Job) Report(r browser.HoldReport) {
 		u.timer.Stop()
 		delete(j.traces, r.Epoch)
 		u.held.Report = u.got.final()
-		j.controls.trace(u.held)
+		j.tracedLocked(u.held)
 		return
 	}
 	if j.live == nil || j.live.Epoch != r.Epoch {
@@ -207,7 +216,7 @@ func (j *Job) traceLocked(t coord.BrowserControlTenure) {
 	}
 	if len(got.ids) > 0 && j.boxKeeps != t.Epoch {
 		h.Report = got.final()
-		j.controls.trace(h)
+		j.tracedLocked(h)
 		return
 	}
 	epoch := t.Epoch
@@ -223,7 +232,7 @@ func (j *Job) unreported(epoch int64) {
 	if u := j.traces[epoch]; u != nil && !j.closed {
 		delete(j.traces, epoch)
 		u.held.Report = u.got.final()
-		j.controls.trace(u.held)
+		j.tracedLocked(u.held)
 	}
 }
 
@@ -235,9 +244,18 @@ func (j *Job) closeTracesLocked() {
 		u.timer.Stop()
 		delete(j.traces, epoch)
 		u.held.Report = u.got.final()
-		j.controls.trace(u.held)
+		j.tracedLocked(u.held)
 	}
 	j.early = nil
+}
+
+// tracedLocked publishes h, a tenure's trace with what the job took of its
+// box's reports, lets go of its epoch's batches, each still waiting answered
+// pending, and readies its untold end for a wait with them. Under mu.
+func (j *Job) tracedLocked(h Held) {
+	j.dropBatchesLocked(h.Tenure.Epoch)
+	j.controls.trace(h)
+	j.reportedLocked(h)
 }
 
 // merged is a and b, two reports of one tenure's holds, the box having

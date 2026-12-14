@@ -184,13 +184,26 @@ func (h *recordHarness) rowsOf(r coord.NodeStatusRecord) map[coord.NodeStatusCla
 	return out
 }
 
-// everyPart is a record of node at epoch with one row of every class.
+// everyUsed and everyResetsIn are [everyPart]'s window's use and time left.
+var everyUsed, everyResetsIn = 0.85, time.Hour - time.Millisecond
+
+// everyPart is a record of node at epoch with one row of every class, its
+// model row carrying each span a reader judges from the row's stamp.
 func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 	return coord.NodeStatusRecord{
 		Node: node, Epoch: epoch, At: at,
 		MCP: []coord.MCPServerStatus{{Server: "github", Shared: true, Started: 1, Tools: 12}},
 		Models: []coord.ModelStatus{{Key: "default", SignIn: "token", Resolves: true,
-			SittingOut: &coord.ModelSitOut{Until: at.Add(time.Hour), Since: at, Window: "session", Said: "limit"}}},
+			SittingOut:  &coord.ModelSitOut{Until: at.Add(time.Hour), Since: at, Window: "session", Said: "limit"},
+			LastAnswer:  at.Add(-time.Minute),
+			AnsweredAgo: time.Minute,
+			LastFailure: &coord.ModelFailure{Kind: "auth", At: at.Add(-time.Second), Ago: time.Second, Said: "refused"},
+			Limits: []coord.ModelLimit{{Window: "session", Hours: 5, State: "warning", Used: &everyUsed,
+				ResetsAt: at.Add(time.Hour), Seen: at, SeenAgo: time.Millisecond, ResetsIn: &everyResetsIn}},
+			Homes: []coord.FleetHome{{Fleet: "opus", Subject: "engineer", Job: "execute", At: at,
+				Ago: 2 * time.Millisecond}},
+			Running: []coord.FleetRunning{{Fleet: "opus", Subject: "sre", Job: "review", Since: at,
+				Ago: 3 * time.Millisecond}}}},
 		Runners: &coord.RunnerStatus{Direct: coord.RunnerCell{State: coord.RunnerReady, CheckedAt: at}},
 		Infra:   coord.NodeInfra{Address: "10.0.0.4", ObjectsBackend: "nats"},
 		Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple", Vendor: "Apple",

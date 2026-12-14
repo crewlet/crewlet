@@ -120,7 +120,7 @@ func loggingReviewCase(t *testing.T, model *reviewWatch,
 	steerable(t, e)
 	spy := &executorLogSpy{}
 	e.executorLog = spy
-	var pending sandbox.PendingStore = sandbox.NewCoordStore(e.backends.Fleet)
+	var pending sandbox.PendingStore = sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	if store != nil {
 		pending = store(pending)
 	}
@@ -219,7 +219,7 @@ func TestAStoppedParkedTurnEndsAsStoppedOnTheExecutorLog(t *testing.T) {
 func TestALaunchStoppedBeforeItsParkEndsOnTheExecutorLogOnce(t *testing.T) {
 	t.Parallel()
 	e, spy := loggingEngine(t)
-	store := &parkStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet)}
+	store := &parkStopsFirst{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
 	rigRunsOn(t, e, store, halfwayPlay)
 	store.before = func() {
 		pause := janeStops()
@@ -407,7 +407,7 @@ func TestTheCallAPersonApprovedIsADeliveryOfItsTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	seal := sandbox.NewCallSeal(cipher)
-	store := sandbox.NewCoordStore(e.backends.Fleet)
+	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	ctx := t.Context()
 	row := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", AgentID: "a-1", Role: "SWE",
 		Harness: "claude-code", Reply: reply}

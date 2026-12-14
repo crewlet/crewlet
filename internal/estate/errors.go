@@ -283,12 +283,16 @@ var sentinels = []sentinel{
 
 	// The executor log's ([ExecutorReads], [ExecutorWrites]): an ended turn, a
 	// stale ordinal, a carry no longer named, the seat's budget, a delete no
-	// longer due and a listing not answerable whole each mean a different next
-	// step for the engine, so each crosses as itself.
+	// longer due, a listing not answerable whole, a sealed box another turn
+	// took and one named already each mean a different next step for the
+	// engine, so each crosses as itself.
+	{"executordomain.ErrBoxArchiveNamed", executordomain.ErrBoxArchiveNamed},
+	{"executordomain.ErrBoxArchiveTaken", executordomain.ErrBoxArchiveTaken},
 	{"executordomain.ErrCarryGone", executordomain.ErrCarryGone},
 	{"executordomain.ErrConflict", executordomain.ErrConflict},
 	{"executordomain.ErrIncomplete", executordomain.ErrIncomplete},
 	{"executordomain.ErrInvalid", executordomain.ErrInvalid},
+	{"executordomain.ErrNoObjects", executordomain.ErrNoObjects},
 	{"executordomain.ErrNotDue", executordomain.ErrNotDue},
 	{"executordomain.ErrNotFound", executordomain.ErrNotFound},
 	{"executordomain.ErrOverBudget", executordomain.ErrOverBudget},
@@ -321,9 +325,12 @@ var sentinels = []sentinel{
 	{"advisordomain.ErrNotFound", advisordomain.ErrNotFound},
 	{"advisordomain.ErrStaleVersion", advisordomain.ErrStaleVersion},
 	// The session bounds the executor log refuses a capture past live in
-	// executorkeep, since the sandbox that takes a session stops at them too.
+	// executorkeep, since the sandbox that takes a session stops at them too;
+	// so does a harness file's format refusing to split a copy, which the
+	// writer itself merges whole.
 	{"executorkeep.ErrSessionTooLarge", executorkeep.ErrSessionTooLarge},
 	{"executorkeep.ErrSessionPlainTooLarge", executorkeep.ErrSessionPlainTooLarge},
+	{"executorkeep.ErrUnsplit", executorkeep.ErrUnsplit},
 
 	{"estate.ErrOutcomeUnknown", ErrOutcomeUnknown},
 	{"estate.ErrNoGitletNode", ErrNoGitletNode},
@@ -627,7 +634,7 @@ func decodeTyped(t typedError) (reflect.Value, bool) {
 }
 
 // saidFromPeer rebuilds a refusal's person phrasing a peer carried as
-// `{"Words": {"person": "<sentence>", "remedy": {...}}}`, or reports false for
+// `{"Words": {"person": "<sentence>"}}`, or reports false for
 // missing or unreadable words, which leave the refusal its code's own sentence.
 func saidFromPeer(t typedError) (reflect.Value, bool) {
 	raw, ok := t.Fields["Words"]

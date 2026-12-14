@@ -7,8 +7,9 @@
 // [SessionIDMaxBytes], [PathMaxBytes]) — and of the turn it was taken in
 // ([TurnIDMaxBytes]), the shapes it is sealed and uploaded as ([SealedSpool],
 // [SealedObject], [MediaSpool], [MediaObject]), and the frames that keep its
-// media apart ([FrameText], [FrameMedia]); and a session's newest summary,
-// kept apart, as an end names it ([Summary], [SummaryMaxBytes]).
+// media apart ([FrameText], [FrameMedia]); a session's newest summary,
+// kept apart, as an end names it ([Summary], [SummaryMaxBytes]); and a seat's
+// harness files, their bounds and the one merge they are kept by ([Merge]).
 //
 // # Why it is not internal/executordomain's
 //
@@ -65,4 +66,44 @@
 // run's row, so refusing what it does not name would lose that turn's end. Only
 // where this build originates a loss is it held to [Losses], by
 // internal/sandbox's gate that every loss it says is a constant named here.
+//
+// # A seat's harness files
+//
+// A harness keeps what a seat learns in its own files — Claude Code's memory
+// directory and index, skills, instruction files ([FileKind]) — and a box is
+// gone when its run is. So the files a turn changed are kept on the executor
+// log (internal/executordomain), the whole fleet's, identically, and the next
+// launch on any node restores them: rows per (seat, harness, path), each
+// file's content on its row up to the record's room and one sealed object
+// past it, which the object store's collector keeps (ADR-0026).
+//
+// ONE MERGE, [Merge], by entry where the file's [Format] has entries (an
+// index's lines) and whole otherwise ([WholeFile]): the turn's diff from what
+// its box was given to what it left is applied onto what is kept NOW. An
+// entry the turn added or changed is written, one it removed goes, one it did
+// not touch stays as kept — so a person's delete during the turn sticks unless
+// the turn rewrote that entry, and two runs of one seat each land their own
+// change onto the other's. A copy its format cannot key ([ErrUnsplit]) merges
+// whole rather than lose an entry. An index loses every entry naming a file
+// the change removed or left out ([Format]'s Refers, [Unlink]), so no line
+// names a file the seat does not keep.
+//
+// ONE SUBJECT PER (SEAT, HARNESS), NOT PER FILE: a turn's diff spans files,
+// the index rule edits a second file in the same change, and the set's bounds
+// count every file, so all are decided from one snapshot; a seat runs at most
+// a few runs at once, so serializing its harness writes costs nothing. The
+// WRITER decides — merge, index rule, bounds, which contents go to objects —
+// because it reads stored contents out of objects, which an applier, a pure
+// function of the log, may not; its decide holds the snapshot to every file's
+// version and the seat's removal and plans again where either moved. The scope
+// is the seat, the term every build reads, so an older build defers one seat.
+//
+// PAST A BOUND AN APPLY KEEPS WHAT FITS AND NAMES THE REST ([LeftOuts]): a
+// file past [HarnessFileMaxBytes], not text (a reader hands it to a model), at
+// no valid path, or, in path order, past the set's bytes, files or entries
+// ([HarnessSetMaxBytes] and its siblings, each with its reason); the newest
+// apply's naming is kept beside the set. Each entry names the turn that wrote
+// it ("" for a person's edit) and each turn what it read ([TurnProvenance]),
+// so a reader tells a memory written from an outsider's words apart. Nothing
+// ages the files out: a person deletes them, or they go with the seat.
 package executorkeep

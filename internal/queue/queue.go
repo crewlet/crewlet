@@ -98,6 +98,15 @@
 //     nothing, and nothing that knew of the hold was left to lift it.
 //     queuetest's a_hold_taken_for_a_detached_attachment_does_not_pause_the_next
 //     holds both backends to it.
+//   - A PUBLISH NAMES WHAT AN EVENT LEAVES WITHOUT, through one stamp both
+//     backends call first (Options.Stamp): the client's node as an event's
+//     origin, and its mint's instant (WithMint) as the timestamp of one that
+//     names none, the engine's fleet-time mint (ADR-0203, "An event's
+//     instant"). Never what an event already names: a relay keeps its origin
+//     and its instant, and a producer that sealed one to publish again
+//     publishes one row. queuetest holds both backends to it:
+//     publish_mints_a_zero_timestamp_from_the_contracts_mint and
+//     a_set_timestamp_is_kept.
 //   - A failed verb is MARKED with one of four sentinels when the failure is
 //     one a caller acts on, and nothing else about it may be branched on:
 //     ErrTooLarge (the event can never fit — permanent), ErrNotLive (this
@@ -271,6 +280,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -594,7 +605,49 @@ type Attachment uint64
 
 // StreamHandler receives broadcast events. Stream delivery is best-effort:
 // there is no ack, and a handler's failure is logged, never redelivered.
+//
+// ONE ORDER, ONE CALL AT A TIME: a subscription is handed its events in the
+// order the broker stored them, and its handler (with its Gap,
+// [OnStreamGap]) is never called while a call of it is still running. So a
+// subscriber reading one entity's events from several publishers applies
+// them in arrival order and needs no clock to decide which came later.
 type StreamHandler func(ctx context.Context, topic string, ev *events.Event)
+
+// StreamOption is a setting of one stream subscription
+// ([EventQueue.SubscribeStream]).
+type StreamOption func(*StreamOptions)
+
+// StreamOptions is what a backend resolves a subscription's [StreamOption]s
+// into, once, when the subscription is made.
+type StreamOptions struct {
+	// Gap is told that the subscription missed events: its backend lost
+	// what it was reading through, began again where it stopped, and found
+	// the broker no longer holds what it missed (aged out or purged, or the
+	// stream deleted and created again). A loss the broker still holds the
+	// events of is replayed, in order and once each, and tells nothing.
+	// Called in the handler's order, before any event delivered after the
+	// loss. Nil hears nothing.
+	Gap func(ctx context.Context)
+}
+
+// OnStreamGap has a stream subscription tell gap when it missed events
+// ([StreamOptions.Gap]). A subscriber that holds state built from the
+// stream reads its source again there; a backend that cannot lose events
+// never calls it.
+func OnStreamGap(gap func(ctx context.Context)) StreamOption {
+	return func(o *StreamOptions) { o.Gap = gap }
+}
+
+// ResolveStream applies opts in order, the last one to set a field winning.
+func ResolveStream(opts ...StreamOption) StreamOptions {
+	var o StreamOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	return o
+}
 
 // AnswerFunc answers one scattered request.
 //
@@ -800,6 +853,43 @@ func RetiredTo(topic, group string, failed bool) string {
 // duplicate window), so Tier A refuses `stream.event_retention_hours` below it.
 const DeadLetterWindow = 15 * time.Minute
 
+// EventRepeatWindow is how long a backend collapses a repeat of one event id on
+// the event topics ([EventQueue.Publish]). A CONTRACT NUMBER: the JetStream
+// backend makes it `CREWLET_EVENTS`' duplicate window, the event id the
+// message's id.
+//
+// [DeadLetterWindow]'S DERIVATION, the stream rule that a window outlasts its
+// publisher's retry budget: a publish is sent as a keep is, up to three sends
+// each waiting for its bytes to cross, so its repeats land within the same
+// fifteen minutes. Tied to it, so the retention floor Tier A holds to the one
+// holds to both.
+const EventRepeatWindow = DeadLetterWindow
+
+// EventFraming is what a backend spends carrying one event beside its
+// encoding, counted against the transport's ceiling: the header block naming
+// the event's id as the message's, its status line, its one header line (the
+// key, its separator, a 36-character id and the line's end) and the blank line
+// closing it. A CONTRACT NUMBER, so the twin refuses exactly what the broker
+// does; the JetStream backend's test pins it to the block it sends.
+const EventFraming = len("NATS/1.0\r\n") +
+	len("Nats-Msg-Id: ") + len("00000000-0000-0000-0000-000000000000") + len("\r\n") +
+	len("\r\n")
+
+// EventFits reports whether an event encoded as wire can be published: within
+// [EventFraming] of [MaxPayloadBytes]. Every backend's Publish refuses one past
+// it with [ErrTooLarge].
+func EventFits(wire []byte) bool {
+	return len(wire)+EventFraming <= MaxPayloadBytes
+}
+
+// RepeatsCollapse reports whether a publish of ev on topic is one a backend
+// collapses by its id within [EventRepeatWindow]: an event topic's, never a
+// mailbox's (a hand-back republishes its event on purpose), and only for an
+// event that names an id, since a zero one would make every such event one.
+func RepeatsCollapse(topic string, ev *events.Event) bool {
+	return ev != nil && ev.ID != uuid.Nil && strings.HasPrefix(topic, topics.EventsPrefix)
+}
+
 // LetterIdentity reports why id cannot name a dead letter's keep, or nil when
 // it can: any identity but the empty one.
 //
@@ -859,15 +949,16 @@ type Publisher interface {
 type EventQueue interface {
 	// Publish sends an event to a topic. It must not return until the
 	// event is persisted: callers rely on "published means durable".
-	//
 	// An event marked [Prioritize] on a laned topic goes to its priority lane
 	// ([SubjectFor]), taken ahead of the topic's other mail; elsewhere the mark
-	// changes nothing. An event whose Node is empty is stamped with this client's
-	// ([WithNode]) before any listener or consumer sees it; one naming a node
-	// keeps it. The caller's event is never written to ([Options.Stamp]). A nil
-	// event is REFUSED, reaching no listener or consumer: its encoding is an
-	// event with no id or type, which a backend once delivered where the twin
-	// refused.
+	// changes nothing. An event whose Node is empty is stamped with this
+	// client's ([WithNode]), and one whose Timestamp is zero with its mint's
+	// instant ([WithMint]), before any listener or consumer sees it; one naming
+	// either keeps it. The caller's event is never written to ([Options.Stamp]).
+	// A nil event is REFUSED, reaching no listener or consumer (its encoding has
+	// no id or type), and one past [EventFits] is refused with [ErrTooLarge].
+	// An event-topic repeat of an id published within [EventRepeatWindow] is
+	// stored and delivered once ([RepeatsCollapse]); listeners hear each publish.
 	Publish(ctx context.Context, topic string, ev *events.Event) error
 
 	// Subscribe attaches a competing-consumer handler to topic/group.
@@ -984,8 +1075,13 @@ type EventQueue interface {
 	// SubscribeStream creates an ephemeral per-caller broadcast
 	// subscription — every subscriber receives every matching event.
 	// topicPattern supports `*` (one segment) and `>` (trailing
-	// segments).
-	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler) (Unsubscribe, error)
+	// segments). Each subscriber is handed one order, one call at a time
+	// ([StreamHandler]). A subscription the broker stops serving is begun
+	// again where it stopped, the broker replaying what it missed, and the
+	// subscriber is told of a gap ([OnStreamGap]) only when the broker no
+	// longer holds that, purged or in a stream since replaced; it never goes
+	// silent while the client runs.
+	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler, opts ...StreamOption) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every
 	// publish.
@@ -1349,16 +1445,17 @@ func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf fu
 }
 
 // OrderForDispatch is the one place BOTH levels of a drained batch's ordering
-// are decided. Between partitions: one holding a priority event
-// ([Prioritized]) first, so a person waiting on a seat is answered before
-// background work, then oldest event first (receive order alone starves a quiet
-// partition, whose requeued copies re-enter AFTER the hot one's). Within one:
-// event timestamp, not delivery order, so returned messages read correctly
-// beside newer ones. IT ORDERS ONE HANDLER CALL, NOTHING ACROSS TWO: a failed
-// delivery in its backoff misses the drain carrying newer events, and the
-// contract deliberately does not hold them back (a stall, a partition's one
-// outcome charging poison to healthy mail, no guarantee). Stable sorts that
-// fall back to arrival order: ordering must never block delivery.
+// are decided. Between partitions: one holding a priority event ([Prioritized])
+// first, so a person waiting is answered before background work, then oldest
+// first (receive order starves a quiet partition, its requeues behind the hot).
+// Within one: the event's instant, never the stream's order, as an inbox has
+// re-entry by design (a parked partition republished, a redelivery beside newer
+// mail). A wake's instant is its sequencer's, a vendor's or a domain log's, so a
+// thread orders as it did; only events minted on several nodes order within the
+// band ADR-0203 states ("An event's instant"). IT ORDERS ONE HANDLER CALL: a
+// failed delivery in backoff misses the drain carrying newer events, which
+// nothing holds back (a stall, poison charged to healthy mail). Stable sorts
+// that fall back to arrival order: ordering must never block delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
 	out := slices.Clone(parts)
 	oldest := make(map[string]time.Time, len(out))

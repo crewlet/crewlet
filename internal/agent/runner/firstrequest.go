@@ -293,8 +293,7 @@ func (r *Runner) judged(ctx context.Context, f firstRequest, path, brief string,
 // is the brief's ([Runner.heldReading]): as the held telling, as calls it may
 // already show, minus the calls the reading finds held, with an unreported
 // subagent's calls under its name. Nil where none was asked or the reading reads
-// or moves no call. Its rewrites are spent before the budget's last ask, a piece
-// the held telling fitted answered from the compactor's cache.
+// or moves no call.
 type keptTellings struct {
 	f            firstRequest
 	holds        sessionHolds
@@ -326,17 +325,17 @@ func (r *Runner) keptTellings(ctx context.Context, basis SessionBasis, round rou
 	}
 	verdict := t.f.settled()
 	if verdict != compactsWhatever {
-		t.held = r.keptSession(ctx, basis, round, current, leadHeld, history, surface, fresh, branch, t.holds, nil)
+		t.held = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, t.holds, nil)
 	}
 	if verdict != heldWhatever {
 		summarized := t.holds
 		summarized.compacts = true
-		t.summed = r.keptSession(ctx, basis, round, current, leadHeld, history, surface, fresh, branch, summarized,
+		t.summed = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, summarized,
 			nil)
 	}
 	if (verdict == byBrief || verdict == byBox) && basis.MayLackBrief() {
 		if read := r.heldReading(ctx, basis, round, t.holds); read != nil {
-			t.exact = r.keptSession(ctx, basis, round, current, leadHeld, history, surface, fresh, branch, t.holds,
+			t.exact = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, t.holds,
 				read)
 		}
 	}
@@ -448,7 +447,7 @@ type inPlaceTellings struct {
 
 // inPlaceTellings builds the in-place path's tellings of the copy carry
 // continues in its job's box.
-func (r *Runner) inPlaceTellings(ctx context.Context, carry carried, basis SessionBasis, round roundCalls,
+func (r *Runner) inPlaceTellings(carry carried, basis SessionBasis, round roundCalls,
 	current int, history []ledger.Iteration, surface *tools.Surface, fresh []steer.Note) inPlaceTellings {
 
 	t := inPlaceTellings{holds: sessionHolds{cutOff: r.copyMayLackBrief()}}
@@ -459,7 +458,7 @@ func (r *Runner) inPlaceTellings(ctx context.Context, carry carried, basis Sessi
 		t.holds.restarted = t.f.judges() && restartedAnywhere(r.cfg.Resume.Count)
 	}
 	build := func(holds sessionHolds) *inPlaceTelling {
-		after, omitted, told := r.inPlaceAfter(ctx, carry, round, current, history, surface, holds)
+		after, omitted, told := r.inPlaceAfter(carry, round, current, history, surface, holds)
 		return &inPlaceTelling{after: after, omitted: omitted, told: told,
 			notes: r.inPlaceNotes(carry, fresh, holds)}
 	}

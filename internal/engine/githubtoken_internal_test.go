@@ -649,7 +649,7 @@ func TestTheWaiterKeepsARunsTokenFileCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	rt, err := e.sandboxRuntimeOn(pending, manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)
@@ -786,7 +786,7 @@ func TestAJobCarriedOnInItsKeptBoxStartsOnACurrentTokenFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
 	rt, err := e.sandboxRuntimeOn(pending, manager)
 	if err != nil {
 		t.Fatalf("sandboxRuntimeOn: %v", err)

@@ -12,112 +12,31 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
-	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 )
 
 // ── the fakes ──
 
-// aux answers the auxiliary calls, recording what it was asked.
-type aux struct {
-	mu      sync.Mutex
-	answers []string
-	asked   []llm.Request
-	err     error
-}
-
-func (a *aux) Complete(_ context.Context, r llm.Request) (*llm.Completion, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.asked = append(a.asked, r)
-	if a.err != nil {
-		return nil, a.err
-	}
-	if len(a.answers) == 0 {
-		return &llm.Completion{}, nil
-	}
-	answer := a.answers[0]
-	if len(a.answers) > 1 {
-		a.answers = a.answers[1:]
-	}
-	return &llm.Completion{Content: answer}, nil
-}
-
-func (a *aux) Model() string { return "aux-model" }
-
-func (a *aux) prompts() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	out := make([]string, 0, len(a.asked))
-	for _, r := range a.asked {
-		var b strings.Builder
-		for _, m := range r.Messages {
-			b.WriteString(m.Content + "\n")
-		}
-		out = append(out, b.String())
-	}
-	return out
-}
-
-func (a *aux) calls() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return len(a.asked)
-}
-
-// models is the auxiliary seam, recording the attribution each call states
-// when uses is set.
-type models struct {
-	provider llm.Provider
-	uses     *useLog
-}
-
-func (m models) Auxiliary(_ *org.Role, use auxspend.Use) (chain.Member, error) {
-	m.uses.add(use)
-	if m.provider == nil {
-		return chain.Member{}, errors.New("no auxiliary model")
-	}
-	return chain.Member{Key: "aux", Provider: m.provider}, nil
-}
-
-// useLog is every attribution the seam was handed. A POINTER, because the
-// fake is a value in struct literals throughout.
-type useLog struct {
-	mu   sync.Mutex
-	uses []auxspend.Use
-}
-
-func (l *useLog) add(u auxspend.Use) {
-	if l == nil {
-		return
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.uses = append(l.uses, u)
-}
-
-func (l *useLog) all() []auxspend.Use {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return slices.Clone(l.uses)
-}
-
+// diary is the seat's notes, holding back what the real store's query does
+// (an upgrade's, an access change's, a preference about none of the turn's
+// senders) unless unfiltered, a store that hands back every row it holds.
 type diary struct {
-	hits   []learning.DiaryHit
-	recent []learning.DiaryEntry
-	err    error
+	hits       []learning.DiaryHit
+	recent     []learning.DiaryEntry
+	err        error
+	unfiltered bool
 
 	// marked collects the ids handed to MarkRetrieved. A POINTER because
 	// the fake is used as a value in struct literals throughout, so a
 	// plain slice field would record into a copy the test cannot see.
 	marked *retrievalLog
+}
+
+// offered is whether the store's query would hand e to a turn held to c.
+func (d diary) offered(e learning.DiaryEntry, c learning.Currency) bool {
+	return d.unfiltered || (!e.HeldBack(c) && e.ShownTo(c.Senders))
 }
 
 // Recall refuses what the real one refuses: a query with no vector, or one
@@ -129,7 +48,7 @@ func (d diary) Recall(_ context.Context, _ string, q learning.RecallQuery,
 	}
 	var hits []learning.DiaryHit
 	for _, h := range d.hits {
-		if !h.Entry.HeldBack(q.Held) {
+		if d.offered(h.Entry, q.Held) {
 			hits = append(hits, h)
 		}
 	}
@@ -141,11 +60,18 @@ func (d diary) RecentHeldTo(_ context.Context, _ string, c learning.Currency, _ 
 	_ int) ([]learning.DiaryEntry, error) {
 	var out []learning.DiaryEntry
 	for _, e := range d.recent {
-		if !e.HeldBack(c) {
+		if d.offered(e, c) {
 			out = append(out, e)
 		}
 	}
 	return out, d.err
+}
+
+// CountHeldTo counts what RecentHeldTo would offer with no limit.
+func (d diary) CountHeldTo(ctx context.Context, agentID string, c learning.Currency,
+	fleet fleettime.Clock) (int, error) {
+	offered, err := d.RecentHeldTo(ctx, agentID, c, fleet, 0)
+	return len(offered), err
 }
 
 // Hold counts what c holds back among the recent notes.
@@ -253,52 +179,6 @@ func (s skills) List(context.Context, string, learning.ListOptions) ([]learning.
 	return s.rows, s.err
 }
 
-// searcher is a knowledge backend that records the query it was given.
-type searcher struct {
-	mu      sync.Mutex
-	hits    []knowledge.Hit
-	queries []knowledge.Query
-	cannot  bool
-
-	// unsearched is a search that did not run: no hits and no mode
-	// served, which every reader of the outcome renders as "could not be
-	// searched".
-	unsearched bool
-
-	// building reports the backend's index as still catching up. A real
-	// one that keeps no index does not implement this at all, which is
-	// why the fetcher reaches it through an optional interface — the
-	// method is here unconditionally because a fake cannot be two types.
-	building bool
-}
-
-func (s *searcher) Backend() string { return "fake" }
-
-func (s *searcher) CanSearch(*org.Role, *org.Organization) bool { return !s.cannot }
-
-func (s *searcher) Building(context.Context) bool { return s.building }
-
-func (s *searcher) Search(_ context.Context, q knowledge.Query) knowledge.Result {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.queries = append(s.queries, q)
-	if s.unsearched {
-		return knowledge.Result{Outcome: knowledge.Outcome{
-			Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}},
-		}}
-	}
-	return knowledge.Result{Hits: s.hits, Outcome: knowledge.Outcome{
-		ServedMode: knowledge.ModeKeyword,
-		Coverage:   knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}, Complete: true},
-	}}
-}
-
-func (s *searcher) asked() []knowledge.Query {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]knowledge.Query(nil), s.queries...)
-}
-
 // ── the fixture ──
 
 func company(t *testing.T) (*org.Organization, *org.Role) {
@@ -319,11 +199,6 @@ const triageScaffold = "## Triage — decide BEFORE replying\n\"@PM open a ticke
 // theAsk is what the fixture turn was asked.
 const theAsk = "fix the login redirect loop on staging"
 
-// turnAux is the fixture turn's attribution: the turn stage, its run, its
-// unit of work and its tally.
-var turnAux = auxspend.Use{Stage: types.AuxStageTurn, TurnID: "turn-1", WorkKey: "wk-1",
-	Tally: auxspend.NewTally()}
-
 func request(t *testing.T) prefetch.Request {
 	t.Helper()
 	o, seat := company(t)
@@ -331,7 +206,6 @@ func request(t *testing.T) prefetch.Request {
 		Seat: seat, AgentID: "agent-1", Org: o,
 		Task: triageScaffold + "\n\n**Message:** " + theAsk,
 		Ask:  prefetch.PlainAsk(theAsk),
-		Aux:  turnAux,
 		Senders: []learning.Subject{
 			{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"},
 		},
@@ -343,6 +217,13 @@ func memory(id, content string) learning.DiaryEntry {
 		ID: id, AgentID: "agent-1", Kind: learning.DiaryLong, Content: content,
 		CreatedAt: startedAt(time.Now().Add(-time.Hour)),
 	}
+}
+
+// preference is a note about how person likes to work.
+func preference(id, content string, person learning.Subject) learning.DiaryEntry {
+	e := memory(id, content)
+	e.About, e.Person = learning.AboutPreference, person
+	return e
 }
 
 func embeds(context.Context, string) (learning.Vector, error) {
@@ -391,7 +272,6 @@ func TestEveryStoreFailureCostsOnlyItsOwnBlock(t *testing.T) {
 		// could not be read goes looking for a thread that never
 		// existed.
 		Threads: &threads{refuse: true},
-		Models:  models{provider: &aux{answers: []string{"[0]"}}},
 		Embed:   embeds,
 	}, request(t))
 	if !blocks.Empty() {
@@ -399,13 +279,13 @@ func TestEveryStoreFailureCostsOnlyItsOwnBlock(t *testing.T) {
 	}
 }
 
-// The SIX blocks run CONCURRENTLY, so a panic in any one of them would take
-// the process down rather than the turn — and these renderers decode model
-// output and index with numbers an LLM produced.
+// The blocks run CONCURRENTLY, so a panic in any one of them would take the
+// process down rather than the turn — and these renderers decode what other
+// nodes wrote and index into slices whose length came from them.
 //
 // EVERY SOURCE, because the guard is per BLOCK: one goroutine each with its own
-// deferred recover, so a case covering one source says nothing about the other
-// five. The sixth is the chat thread, in
+// deferred recover, so a case covering one source says nothing about the
+// others. The chat thread is in
 // TestAPanickingThreadReaderCostsOnlyItsOwnBlock next door, where it sits with
 // the three extra facts its block carries and that its recover has to clear
 // alongside the prose.
@@ -421,8 +301,7 @@ func TestAPanickingSourceCostsOnlyItsOwnBlock(t *testing.T) {
 				"U1": {Subject: learning.Subject{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"},
 					InteractionCount: 3, Traits: map[string]any{"tone": "terse"}},
 			}},
-			Models: models{provider: &aux{answers: []string{"[0]"}}},
-			Embed:  embeds,
+			Embed: embeds,
 		}
 	}
 	cases := []struct {
@@ -436,10 +315,6 @@ func TestAPanickingSourceCostsOnlyItsOwnBlock(t *testing.T) {
 		name:    "diary",
 		install: func(s *prefetch.Sources, r *reached) { s.Diary, s.Fleet = panickingDiary{r}, fleettime.New(nil, nil) },
 		block:   func(b prefetch.Blocks) string { return b.PersonalMemory },
-	}, {
-		name:    "knowledge",
-		install: func(s *prefetch.Sources, r *reached) { s.Knowledge = panickingSearcher{r} },
-		block:   func(b prefetch.Blocks) string { return b.RelevantKnowledge },
 	}, {
 		name:    "episodes",
 		install: func(s *prefetch.Sources, r *reached) { s.Episodes = panickingEpisodes{r} },
@@ -465,7 +340,7 @@ func TestAPanickingSourceCostsOnlyItsOwnBlock(t *testing.T) {
 			// source nobody asked renders too, so without this a case
 			// passes by never exercising the guard it is named for — a
 			// gate moving in front of one of these sources would leave
-			// six green tests covering nothing.
+			// green tests covering nothing.
 			if !asked.hit.Load() {
 				t.Fatalf("the %s source was never asked, so no panic was recovered",
 					tc.name)
@@ -529,24 +404,17 @@ func (p panickingDiary) RecentHeldTo(context.Context, string, learning.Currency,
 	panic(p.mark("a malformed diary row"))
 }
 
+func (p panickingDiary) CountHeldTo(context.Context, string, learning.Currency,
+	fleettime.Clock) (int, error) {
+	panic(p.mark("a malformed diary count"))
+}
+
 func (p panickingDiary) Hold(context.Context, string, learning.Currency, fleettime.Clock,
 	time.Time) (int, error) {
 	panic(p.mark("a malformed diary row"))
 }
 
 func (panickingDiary) MarkRetrieved(context.Context, []string, fleettime.Started) {}
-
-// panickingSearcher fails where a knowledge backend actually can: the search
-// itself, past the two gates that decide whether to make one.
-type panickingSearcher struct{ *reached }
-
-func (panickingSearcher) Backend() string { return "fake" }
-
-func (panickingSearcher) CanSearch(*org.Role, *org.Organization) bool { return true }
-
-func (p panickingSearcher) Search(context.Context, knowledge.Query) knowledge.Result {
-	panic(p.mark("a malformed hit"))
-}
 
 type panickingEpisodes struct{ *reached }
 
@@ -566,156 +434,135 @@ func (p panickingSkills) List(context.Context, string, learning.ListOptions) ([]
 
 // ── personal memory ──
 
-func TestTheFilterDecidesWhichMemoriesReachThePrompt(t *testing.T) {
+// THE BLOCK IS RANKED IN CODE: the notes most like what the turn was asked
+// first, by score, then the newest, each note once. A note both searches find
+// is the similarity hit it is, not a second bullet further down.
+//
+// Mutation: put the recency half first, or append a note both halves found
+// twice, and the order below breaks.
+func TestTheBlockRanksSimilarityHitsFirstThenTheNewest(t *testing.T) {
 	t.Parallel()
-	model := &aux{answers: []string{"[1]"}}
-	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary: diary{recent: []learning.DiaryEntry{
-			memory("m1", "Sam prefers very short replies"),
-			memory("m2", "always use semantic commit messages"),
-		}},
-		Models: models{provider: model},
-	}, request(t))
-
-	if !strings.Contains(blocks.PersonalMemory, "semantic commit") {
-		t.Fatalf("the selected memory is missing:\n%s", blocks.PersonalMemory)
-	}
-	if strings.Contains(blocks.PersonalMemory, "Sam prefers") {
-		t.Fatalf("an unselected memory reached the prompt:\n%s", blocks.PersonalMemory)
-	}
-	// Every auxiliary pass here is a filter, a rewrite or a summary, and it
-	// wants text back: a tool on the surface invites a model to call it and
-	// answer nothing, which renders as an empty block with no error.
-	model.mu.Lock()
-	defer model.mu.Unlock()
-	if len(model.asked) != 1 || model.asked[0].Tools != nil {
-		t.Errorf("asked %+v, want one call offering no tools", model.asked)
-	}
-}
-
-// THE SENDER IS NAMED IN THE FILTER PROMPT. Without it the filter has only
-// whatever platform ids appear in the task body, and rule 3 — the one hard
-// subject filter — becomes unenforceable.
-func TestTheFilterIsToldWhoTriggeredTheTurn(t *testing.T) {
-	t.Parallel()
-	model := &aux{answers: []string{"[]"}}
-	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Models: models{provider: model},
-	}, request(t))
-
-	prompts := model.prompts()
-	if len(prompts) == 0 {
-		t.Fatal("the filter was never asked")
-	}
-	// WITH THE IDENTITY, not the name alone: the post-turn classifier
-	// writes a fact as "Ana Ruiz (chat:U1) prefers …", and rule 3 matches
-	// this line against that form.
-	if !strings.Contains(prompts[0], "Current sender: Ana Ruiz (chat:U1)\n") {
-		t.Fatalf("the filter was not told the sender in the form a memory names them:\n%s", prompts[0])
-	}
-	// And its instructions point rule 3 at that line BY ITS LABEL: a line
-	// the system prompt calls something else is a sender the model has no
-	// reason to connect to the rule that needs one.
-	if system := model.asked[0].Messages[0].Content; !strings.Contains(system, `"Current sender:"`) {
-		t.Errorf("the filter's instructions never name the sender line:\n%s", system)
-	}
-}
-
-// THE FILTER NAMES A SENDER AS THE DECIDER ATTRIBUTED THEM. The persist
-// decider files a fact under its requester as [learning.Subject.Label] names
-// them, and the filter's subject rule rejects a memory about somebody not party
-// to the task, so the sender line must name each person the same way, and two
-// people of one name on two surfaces must read as two people: a line that read
-// "Sam" for both, beside memories filed under "Sam (slack:U1)" and "Sam
-// (github:sam)", would apply a preference about one to the other.
-func TestTheFilterNamesASenderAsTheDeciderAttributesThem(t *testing.T) {
-	t.Parallel()
-	senders := []learning.Subject{
-		learning.SubjectOf(types.CanonicalIdentity{DisplayName: "Sam", ExternalID: "U1", Platform: "slack"}),
-		learning.SubjectOf(types.CanonicalIdentity{DisplayName: "Sam", ExternalID: "sam", Platform: "github"}),
-	}
-	r := request(t)
-	r.Senders = senders
-	model := &aux{answers: []string{"[]"}}
-	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Models: models{provider: model},
-	}, r)
-	prompts := model.prompts()
-	if len(prompts) == 0 {
-		t.Fatal("the filter was never asked")
-	}
-	want := "Current sender: " + senders[0].Label() + ", " + senders[1].Label() + "\n"
-	if !strings.Contains(prompts[0], want) || senders[0].Label() == senders[1].Label() {
-		t.Fatalf("the filter does not name each sender as the decider does (%q):\n%s", want, prompts[0])
-	}
-}
-
-// NO UNFILTERED FALLBACK. Falling back to "the most recent eight" would leak
-// a memory about one person into a turn triggered by another — the exact
-// failure the filter exists to prevent, reappearing on the transient
-// outages nobody watches for.
-func TestAnUnavailableFilterSurfacesNoMemoryAtAll(t *testing.T) {
-	t.Parallel()
-	stored := diary{recent: []learning.DiaryEntry{
-		memory("m1", "Sam prefers very short replies")}}
-
-	for _, tc := range []struct {
-		name string
-		src  prefetch.Sources
-	}{
-		{"no model configured", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored}},
-		{"the model refused", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored,
-			Models: models{provider: &aux{err: errors.New("503")}}}},
-		{"the model answered nothing", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored,
-			Models: models{provider: &aux{answers: []string{""}}}}},
-		{"the model answered nonsense", prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: stored,
-			Models: models{provider: &aux{answers: []string{"I think memory 1"}}}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := fetch(t, tc.src, request(t)).PersonalMemory
-			if strings.Contains(got, "Sam prefers") {
-				t.Fatalf("an unfiltered memory reached the prompt:\n%s", got)
-			}
-		})
-	}
-}
-
-// A seat with memories and nothing selected gets the HINT; a seat with no
-// memories gets nothing, because there is no filter to re-run.
-func TestTheEmptyHintSeparatesNothingSelectedFromNothingStored(t *testing.T) {
-	t.Parallel()
-	selected := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Models: models{provider: &aux{answers: []string{"[]"}}},
-	}, request(t)).PersonalMemory
-	if selected != prefetch.EmptyMemoryHint {
-		t.Fatalf("a seat with memories and none selected got %q", selected)
-	}
-
-	fresh := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{},
-		Models: models{provider: &aux{answers: []string{"[]"}}},
-	}, request(t)).PersonalMemory
-	if fresh != "" {
-		t.Fatalf("a seat with no memories got %q", fresh)
-	}
-}
-
-// AN INDEX OUTSIDE THE POOL IS NOT AN ANSWER. Acting on it would surface an
-// unrelated memory or panic, both worse than an empty block.
-func TestAnOutOfRangeSelectionIsRefused(t *testing.T) {
-	t.Parallel()
+	closest := memory("h1", "the staging redirect is behind the new proxy")
+	next := memory("h2", "the old redirect rule was retired in March")
+	newest := memory("r1", "always use semantic commit messages")
+	older := memory("r2", "the release train leaves on Thursdays")
 	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary: diary{recent: []learning.DiaryEntry{
-			memory("m1", "the only memory")}},
-		Models: models{provider: &aux{answers: []string{"[0, 7, -1, 0]"}}},
+		Diary: diary{
+			hits:   []learning.DiaryHit{{Entry: closest}, {Entry: next}},
+			recent: []learning.DiaryEntry{newest, closest, older},
+		},
+		Embed: embeds,
 	}, request(t)).PersonalMemory
+	want := "- the staging redirect is behind the new proxy\n" +
+		"- the old redirect rule was retired in March\n" +
+		"- always use semantic commit messages\n" +
+		"- the release train leaves on Thursdays"
+	if got != want {
+		t.Fatalf("memory =\n%s\nwant\n%s", got, want)
+	}
+}
 
-	if strings.Count(got, "the only memory") != 1 {
-		t.Fatalf("a duplicate or phantom selection rendered:\n%s", got)
+// THE BLOCK SHOWS EIGHT NOTES AND COUNTS THE REST. Eight is a paragraph of
+// standing instructions in front of the task; a note past the cut is one
+// refresh_memory call away, and the line saying so is the seat's only word that
+// it exists. The line is the engine's, never inside a note's bullet, and a seat
+// with exactly eight notes is told of no more.
+//
+// Mutation: show nine, drop the line, or count the shown notes as more, and
+// this goes red.
+func TestTheBlockShowsAtMostEightNotesAndSaysHowManyMore(t *testing.T) {
+	t.Parallel()
+	notes := func(n int) []learning.DiaryEntry {
+		var out []learning.DiaryEntry
+		for i := range n {
+			out = append(out, memory("m"+strconv.Itoa(i), "standing rule number "+strconv.Itoa(i)))
+		}
+		return out
+	}
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
+		Diary: diary{recent: notes(12)}}, request(t)).PersonalMemory
+	lines := strings.Split(got, "\n")
+	if len(lines) != 9 {
+		t.Fatalf("memory has %d lines, want eight notes and the line counting the rest:\n%s", len(lines), got)
+	}
+	for i, line := range lines[:8] {
+		if line != "- standing rule number "+strconv.Itoa(i) {
+			t.Fatalf("line %d = %q, want note %d", i, line, i)
+		}
+	}
+	more := lines[8]
+	if !strings.HasPrefix(more, "(4 more notes not shown here. ") ||
+		!strings.Contains(more, "refresh_memory reads them") || strings.HasPrefix(more, "- ") {
+		t.Fatalf("the last line = %q, want the engine's line counting the four more", more)
+	}
+
+	exact := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
+		Diary: diary{recent: notes(8)}}, request(t)).PersonalMemory
+	if strings.Count(exact, "\n") != 7 || strings.Contains(exact, "more note") {
+		t.Fatalf("a seat with exactly eight notes was told of more:\n%s", exact)
+	}
+}
+
+// A PREFERENCE NOTE IS SHOWN ONLY ON A TURN ITS PERSON SPEAKS IN. A note about
+// how one person likes to work, read on a turn another person started, is
+// applied to the wrong person; a company note applies to every turn.
+//
+// Mutation: drop the person filter from the block's own pass and the fake
+// store's, and Morgan's preference reaches Ana's turn.
+func TestAPreferenceNoteIsShownOnlyToATurnItsPersonSpeaksIn(t *testing.T) {
+	t.Parallel()
+	ana := learning.Subject{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"}
+	morgan := learning.Subject{ExternalID: "U2", Platform: "chat", Name: "Morgan Okafor"}
+	src := prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: diary{recent: []learning.DiaryEntry{
+		memory("c1", "always use semantic commit messages"),
+		preference("p1", "Ana prefers very short replies", ana),
+		preference("p2", "Morgan wants a summary table first", morgan),
+	}}}
+
+	r := request(t)
+	r.Senders = []learning.Subject{ana}
+	got := fetch(t, src, r).PersonalMemory
+	if !strings.Contains(got, "semantic commit") || !strings.Contains(got, "Ana prefers") {
+		t.Fatalf("Ana's turn lost a note it may read:\n%s", got)
+	}
+	if strings.Contains(got, "Morgan wants") {
+		t.Fatalf("Morgan's preference reached a turn only Ana spoke in:\n%s", got)
+	}
+
+	r.Senders = []learning.Subject{morgan, ana}
+	if got := fetch(t, src, r).PersonalMemory; !strings.Contains(got, "Ana prefers") ||
+		!strings.Contains(got, "Morgan wants") {
+		t.Fatalf("a turn both spoke in lost one's preference:\n%s", got)
+	}
+
+	r.Senders = nil
+	if got := fetch(t, src, r).PersonalMemory; strings.Contains(got, "prefers") || strings.Contains(got, "wants") {
+		t.Fatalf("a turn nobody spoke in was shown a preference:\n%s", got)
+	}
+}
+
+// A PREFERENCE NOTE THAT NAMES NOBODY IS NEVER SHOWN, whatever the store hands
+// back: a row carried in from a peer, or one an older build wrote, may name no
+// person, and the block's own pass holds it back where the store's query did
+// not. Neither half of the pool lets it through, nor does a turn with senders.
+//
+// Mutation: drop the block's ShownTo check, and the leaky store's note shows.
+func TestAPersonlessPreferenceNoteIsNeverShown(t *testing.T) {
+	t.Parallel()
+	nobody := preference("p0", "prefers replies in French", learning.Subject{})
+	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
+		Diary: diary{
+			unfiltered: true,
+			hits:       []learning.DiaryHit{{Entry: nobody}},
+			recent:     []learning.DiaryEntry{nobody, memory("c1", "always use semantic commit messages")},
+		},
+		Embed: embeds,
+	}, request(t)).PersonalMemory
+	if !strings.Contains(got, "semantic commit") {
+		t.Fatalf("the company note is missing, so this case proves nothing:\n%s", got)
+	}
+	if strings.Contains(got, "French") {
+		t.Fatalf("a preference naming nobody was shown:\n%s", got)
 	}
 }
 
@@ -729,17 +576,12 @@ func TestAShortLivedMemoryRendersItsExpiry(t *testing.T) {
 		Content: "we are in a deploy freeze", CreatedAt: startedAt(time.Now()),
 		TTLUntil: lapseAt(time.Now().Add(72 * time.Hour)),
 	}
-	model := &aux{answers: []string{"[0]"}}
 	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{expiring}},
-		Models: models{provider: model},
+		Diary: diary{recent: []learning.DiaryEntry{expiring}},
 	}, request(t)).PersonalMemory
 
 	if !strings.Contains(got, "short-lived") || !strings.Contains(got, "expires") {
 		t.Fatalf("a short memory rendered without its expiry:\n%s", got)
-	}
-	if !strings.Contains(model.prompts()[0], "[short-lived]") {
-		t.Fatalf("the filter was not told the memory expires:\n%s", model.prompts()[0])
 	}
 }
 
@@ -752,17 +594,12 @@ func TestAnExpiredMemoryIsNeverACandidate(t *testing.T) {
 		Content: "last quarter's freeze", CreatedAt: startedAt(time.Now().Add(-90 * 24 * time.Hour)),
 		TTLUntil: lapseAt(time.Now().Add(-24 * time.Hour)),
 	}
-	model := &aux{answers: []string{"[0]"}}
 	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{expired}},
-		Models: models{provider: model},
+		Diary: diary{recent: []learning.DiaryEntry{expired}},
 	}, request(t)).PersonalMemory
 
 	if strings.Contains(got, "last quarter") {
 		t.Fatalf("an expired memory reached the prompt:\n%s", got)
-	}
-	if model.calls() != 0 {
-		t.Fatal("the filter was asked about a pool with nothing in it")
 	}
 }
 
@@ -778,14 +615,12 @@ func TestTheCandidatePoolUnionsSimilarityWithRecency(t *testing.T) {
 	vectorOnly := memory("m3", "the old redirect rule was retired in March")
 	recentOnly := memory("m2", "always use semantic commit messages")
 
-	model := &aux{answers: []string{"[0, 1, 2]"}}
 	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary: diary{
 			hits:   []learning.DiaryHit{{Entry: both}, {Entry: vectorOnly}},
 			recent: []learning.DiaryEntry{both, recentOnly},
 		},
-		Models: models{provider: model},
-		Embed:  embeds,
+		Embed: embeds,
 	}, request(t)).PersonalMemory
 
 	for _, want := range []string{"new proxy", "retired in March", "semantic commit"} {
@@ -798,240 +633,37 @@ func TestTheCandidatePoolUnionsSimilarityWithRecency(t *testing.T) {
 	if strings.Count(got, "new proxy") != 1 {
 		t.Fatalf("a memory found both ways rendered twice:\n%s", got)
 	}
-	// And the filter was shown three candidates, not four: the memory
-	// found both ways appears once in the pool it judges.
-	if got := strings.Count(model.prompts()[0], "new proxy"); got != 1 {
-		t.Fatalf("the filter saw the same memory %d times:\n%s",
-			got, model.prompts()[0])
-	}
 }
 
 // ── the thin-trigger gate ──
 
-// A POINTER IS NOT A TASK. Judging relevance against "PR #42 got a comment"
-// spends a call to filter against a sentence with no content, so the three
-// searches skip and say re-searching later is worth it — which is true
-// precisely because recon makes the trigger real.
+// A POINTER IS NOT A TASK. Searching by "PR #42 got a comment" ranks against a
+// sentence with no content, so both similarity searches skip: the memory block
+// keeps its newest notes, which match no particular task anyway, and the
+// recall block says re-searching later is worth it — which is true precisely
+// because recon makes the trigger real.
 func TestAThinTriggerSkipsTheSearchesAndSaysWhy(t *testing.T) {
 	t.Parallel()
-	model := &aux{answers: []string{"[0]", "redirect staging"}}
-	pages := &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}}
-
+	embedder := &countingEmbed{}
 	r := request(t)
 	r.RequiresRecon = true
 	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Knowledge: pages,
-		Episodes:  episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
-		Models:    models{provider: model},
-		Embed:     embeds,
+		Diary: diary{
+			hits:   []learning.DiaryHit{{Entry: memory("h1", "a note only a search finds")}},
+			recent: []learning.DiaryEntry{memory("m1", "a standing rule")},
+		},
+		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
+		Embed:    embedder.embed,
 	}, r)
 
-	if blocks.PersonalMemory != prefetch.EmptyMemoryHint {
-		t.Fatalf("memory = %q", blocks.PersonalMemory)
-	}
-	if blocks.RelevantKnowledge != prefetch.EmptyKnowledgeHint {
-		t.Fatalf("knowledge = %q", blocks.RelevantKnowledge)
+	if blocks.PersonalMemory != "- a standing rule" {
+		t.Fatalf("memory = %q, want the newest note alone", blocks.PersonalMemory)
 	}
 	if blocks.EpisodeRecall != prefetch.EmptyRecallHint {
 		t.Fatalf("recall = %q", blocks.EpisodeRecall)
 	}
-	if model.calls() != 0 {
-		t.Fatalf("a thin trigger spent %d auxiliary calls", model.calls())
-	}
-	if len(pages.asked()) != 0 {
-		t.Fatal("a thin trigger searched the knowledge base")
-	}
-}
-
-// ── relevant knowledge ──
-
-func TestTheModelWritesTheSearchQuery(t *testing.T) {
-	t.Parallel()
-	model := &aux{answers: []string{"login redirect loop staging proxy"}}
-	pages := &searcher{hits: []knowledge.Hit{
-		{Title: "Staging runbook", Snippet: "how the proxy is wired"}}}
-
-	got := fetch(t, prefetch.Sources{
-		Knowledge: pages, Models: models{provider: model},
-	}, request(t)).RelevantKnowledge
-
-	asked := pages.asked()
-	if len(asked) != 1 || asked[0].Text != "login redirect loop staging proxy" {
-		t.Fatalf("the search ran as %+v", asked)
-	}
-	if !strings.Contains(got, "Staging runbook") ||
-		!strings.Contains(got, "how the proxy is wired") {
-		t.Fatalf("the hit did not render:\n%s", got)
-	}
-	// THE POINTER IS THE POINT: a seat acting on a snippet would be acting
-	// on the first two hundred characters of a runbook.
-	if !strings.Contains(got, "look it up by title") {
-		t.Fatalf("the block does not say to open the page:\n%s", got)
-	}
-}
-
-// A SEARCH THAT NEVER RAN IS SAID, never shown as an empty block: no copy of
-// the knowledge base answered it, and "no team documents surfaced" — which a
-// seat reads as the company having written nothing about the task — is a claim
-// a search that ran nothing cannot make. A search that ran and matched nothing
-// still says that.
-func TestAKnowledgeSearchThatNeverRanSaysItCouldNotSearch(t *testing.T) {
-	t.Parallel()
-	got := fetch(t, prefetch.Sources{
-		Knowledge: &searcher{unsearched: true},
-		Models:    models{provider: &aux{answers: []string{"staging proxy"}}},
-	}, request(t)).RelevantKnowledge
-	if got != prefetch.UnsearchedKnowledgeHint {
-		t.Fatalf("a search that never ran rendered %q, want %q rather than "+
-			"\"nothing surfaced\"", got, prefetch.UnsearchedKnowledgeHint)
-	}
-
-	got = fetch(t, prefetch.Sources{
-		Knowledge: &searcher{},
-		Models:    models{provider: &aux{answers: []string{"staging proxy"}}},
-	}, request(t)).RelevantKnowledge
-	if got != prefetch.EmptyKnowledgeHint {
-		t.Fatalf("a search that ran and matched nothing rendered %q, want %q",
-			got, prefetch.EmptyKnowledgeHint)
-	}
-}
-
-// A QUERY THE MODEL WROTE PAST THE SEARCH'S BOUND IS NOT SEARCHED, and the
-// block says the search did not run. Every surface holds a query to that
-// bound, so the model that ignored "2-8 keywords" is not the one caller that
-// slips a paragraph past it — and a query cut to fit would search on wherever
-// the cut fell.
-func TestAQueryPastTheBoundIsNotSearched(t *testing.T) {
-	t.Parallel()
-	pages := &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}}
-	got := fetch(t, prefetch.Sources{
-		Knowledge: pages,
-		Models: models{provider: &aux{answers: []string{
-			strings.Repeat("staging ", knowledge.MaxQueryBytes/8+1)}}},
-	}, request(t)).RelevantKnowledge
-	if got != prefetch.UnsearchedKnowledgeHint {
-		t.Fatalf("an over-long query rendered %q, want %q", got, prefetch.UnsearchedKnowledgeHint)
-	}
-	if asked := pages.asked(); len(asked) != 0 {
-		t.Fatalf("an over-long query was searched: %+v", asked)
-	}
-}
-
-// A chatty model prefixes an explanation or wraps the query in quotes, and
-// both would be searched verbatim — a quoted query matches nothing.
-func TestAChattyQueryIsReducedToItsFirstRealLine(t *testing.T) {
-	t.Parallel()
-	for _, answer := range []string{
-		"\n\n\"login redirect staging\"\n",
-		"login redirect staging\nThat should find the runbook.",
-		"'login redirect staging'",
-	} {
-		pages := &searcher{}
-		fetch(t, prefetch.Sources{
-			Knowledge: pages,
-			Models:    models{provider: &aux{answers: []string{answer}}},
-		}, request(t))
-		asked := pages.asked()
-		if len(asked) != 1 || asked[0].Text != "login redirect staging" {
-			t.Fatalf("%q searched as %+v", answer, asked)
-		}
-	}
-}
-
-// THE CHEAP GATE FIRST: CanSearch does no I/O, and its whole job is to let
-// the query call be skipped when the search is a guaranteed no-op.
-func TestAGuaranteedEmptySearchSpendsNoModelCall(t *testing.T) {
-	t.Parallel()
-	model := &aux{answers: []string{"a query"}}
-	got := fetch(t, prefetch.Sources{
-		Knowledge: &searcher{cannot: true}, Models: models{provider: model},
-	}, request(t)).RelevantKnowledge
-
-	if got != "" {
-		t.Fatalf("knowledge = %q", got)
-	}
-	if model.calls() != 0 {
-		t.Fatalf("a gated search spent %d model calls", model.calls())
-	}
-}
-
-// AUTO-DRAFTS ARE HIDDEN. Those pages are unreviewed proposals a synthesis
-// pass wrote; an executor cannot tell one from a ratified runbook, and
-// following one is how a draft becomes policy without anyone agreeing to it.
-func TestTheSearchHidesUnreviewedDrafts(t *testing.T) {
-	t.Parallel()
-	pages := &searcher{}
-	fetch(t, prefetch.Sources{
-		Knowledge: pages, Models: models{provider: &aux{answers: []string{"q"}}},
-	}, request(t))
-
-	asked := pages.asked()
-	if len(asked) != 1 ||
-		!strings.Contains(strings.Join(asked[0].ExcludeAncestors, ","),
-			knowledge.AutoDraftedParent) {
-		t.Fatalf("the search did not exclude drafts: %+v", asked)
-	}
-}
-
-// THE TURN START'S SEARCH SAYS IT IS ONE. Its scan is held to the turn
-// start's budget (statelog.PrefetchScanBudget, `prefetch_slow`) and a
-// deliberate search's to the interactive target, and the query is the one
-// thing the node timing the scan is handed: unmarked, every prefetch scan was
-// counted as somebody's deliberate search, and the turn-start alarm had no
-// input at all.
-//
-// Mutation: drop Prefetch from the prefetch's query, and this fails.
-func TestTheTurnStartsKnowledgeSearchIsMarkedAsAPrefetch(t *testing.T) {
-	t.Parallel()
-	pages := &searcher{}
-	fetch(t, prefetch.Sources{
-		Knowledge: pages, Models: models{provider: &aux{answers: []string{"q"}}},
-	}, request(t))
-
-	if asked := pages.asked(); len(asked) != 1 || !asked[0].Prefetch {
-		t.Fatalf("the turn start searched %+v, want one search marked as the prefetch's", asked)
-	}
-}
-
-func TestASearchThatFindsNothingSaysToLookAgain(t *testing.T) {
-	t.Parallel()
-	got := fetch(t, prefetch.Sources{
-		Knowledge: &searcher{}, Models: models{provider: &aux{answers: []string{"q"}}},
-	}, request(t)).RelevantKnowledge
-	if got != prefetch.EmptyKnowledgeHint {
-		t.Fatalf("knowledge = %q", got)
-	}
-}
-
-// THE COUNT IS NOT DERIVABLE FROM THE BLOCK, which is the whole reason it is
-// carried out separately: a search that ran and matched nothing renders the
-// hint, which is non-empty prose. Told only "the block has bytes in it", the
-// prefetch telemetry cannot tell a wired-up knowledge base with nothing to
-// say from one surfacing six runbooks — so an operator watching hit rate for
-// a misconfiguration sees the same number either way.
-func TestTheKnowledgeCountSeparatesPagesFromTheEmptyHint(t *testing.T) {
-	t.Parallel()
-	found := fetch(t, prefetch.Sources{
-		Knowledge: &searcher{hits: []knowledge.Hit{
-			{Title: "Staging runbook", Snippet: "how the proxy is wired"},
-			{Title: "Rollback drill", Snippet: "who to page"},
-		}},
-		Models: models{provider: &aux{answers: []string{"q"}}},
-	}, request(t))
-	if len(found.RelevantKnowledgePages) != 2 {
-		t.Errorf("two pages rendered as %d hits", len(found.RelevantKnowledgePages))
-	}
-
-	empty := fetch(t, prefetch.Sources{
-		Knowledge: &searcher{}, Models: models{provider: &aux{answers: []string{"q"}}},
-	}, request(t))
-	if empty.RelevantKnowledge == "" {
-		t.Fatal("the empty search rendered no hint, so this case proves nothing")
-	}
-	if len(empty.RelevantKnowledgePages) != 0 || empty.RelevantKnowledgeQuery != "" {
-		t.Errorf("the empty hint reported a read of %d pages for %q",
-			len(empty.RelevantKnowledgePages), empty.RelevantKnowledgeQuery)
+	if asked := embedder.asked(); len(asked) != 0 {
+		t.Fatalf("a thin trigger embedded %q", asked)
 	}
 }
 
@@ -1080,49 +712,30 @@ func TestRecallShowsWhatAPastTurnWasAskedAndDidBesideItsLabel(t *testing.T) {
 	}
 }
 
-// A LONG ACCOUNT IS CONDENSED, NEVER CUT. A turn's account of what it did is
-// its final answer when no review wrote one, and an answer can be pages; the
-// block is in the system prompt and re-sent every round, so past its bound the
-// seat's auxiliary model rewrites it — marked as a rewrite — and the opening
-// of it is never passed off as the whole.
-func TestALongAccountIsCondensedNotCut(t *testing.T) {
+// A LONG ACCOUNT KEEPS BOTH ENDS, NEVER CUT. A turn's account of what it did
+// is its final answer when no review wrote one, and an answer can be pages; the
+// block is in the system prompt and re-sent every round, so past its bound it
+// keeps its opening and its conclusion with a note where the rest was, and the
+// turn's id for the read that shows it whole.
+//
+// Mutation: keep only the opening, and the conclusion is gone.
+func TestALongAccountKeepsBothEndsAndNamesItsTurn(t *testing.T) {
 	t.Parallel()
 	long := "OPENING-" + strings.Repeat("the deploy log said ", 200) + "and the fix was the cache key."
-	model := &aux{answers: []string{"fixed the cache key that broke the staging deploy"}}
 	got := fetch(t, prefetch.Sources{
-		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
-			TaskSummary: "Message from Ana: Slack message", PlanSummary: long,
-		}}}},
-		Embed:   embeds,
-		Compact: compact.New(models{provider: model}, compact.NewCache()),
-	}, request(t)).EpisodeRecall
-	for _, want := range []string{"fixed the cache key that broke the staging deploy", "condensed by a model"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("recall is missing %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "OPENING-") {
-		t.Fatalf("the account's opening was carried alongside its rewrite:\n%s", got)
-	}
-	if model.calls() != 1 || !strings.Contains(model.prompts()[0], "and the fix was the cache key.") {
-		t.Fatalf("the rewrite was not shown the whole account (%d calls)", model.calls())
-	}
-}
-
-// AND ONE NO MODEL CAN CONDENSE IS NAMED BY ITS SIZE, never shown in part: a
-// fragment reads as the whole account.
-func TestAnAccountNoModelCanCondenseIsNamedNotCut(t *testing.T) {
-	t.Parallel()
-	long := "OPENING-" + strings.Repeat("the deploy log said ", 200)
-	got := fetch(t, prefetch.Sources{
-		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
+		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{ID: "ep-3",
 			TaskSummary: "Message from Ana: Slack message", PlanSummary: long,
 		}}}},
 		Embed: embeds,
 	}, request(t)).EpisodeRecall
-	if strings.Contains(got, "OPENING-") || !strings.Contains(got, "what it did: (") ||
-		!strings.Contains(got, "not shown") {
-		t.Fatalf("recall = %q, want the account named by its size", got)
+	for _, want := range []string{"what it did: OPENING-", "and the fix was the cache key.",
+		learning.EpisodeReadWhole, "id: ep-3"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("recall is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "the deploy log said") == 200 {
+		t.Fatalf("the account was carried whole:\n%s", got)
 	}
 }
 
@@ -1137,196 +750,6 @@ func TestRecallWithNoEmbeddingSurfacesNothing(t *testing.T) {
 	}, request(t)).EpisodeRecall
 	if got != "" {
 		t.Fatalf("recall = %q, want nothing without a similarity search", got)
-	}
-}
-
-// The summary is OPTIONAL and its failure is free: the raw bullets are
-// already usable, so a slow model costs verbosity rather than the block.
-func TestTheEpisodeSummaryIsOptionalAndFailsSoft(t *testing.T) {
-	t.Parallel()
-	hits := episodes{hits: []learning.Hit{{Episode: learning.Episode{
-		TaskSummary: "fixed a redirect loop on staging"}}}}
-
-	off := fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds,
-		Models: models{provider: &aux{answers: []string{"a summary"}}},
-	}, request(t)).EpisodeRecall
-	if !strings.Contains(off, "redirect loop") {
-		t.Fatalf("with summarising off, recall = %q", off)
-	}
-
-	on := fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds,
-		SummarizeEpisodes: true,
-		Models:            models{provider: &aux{answers: []string{"- fixed staging redirects before"}}},
-	}, request(t)).EpisodeRecall
-	if !strings.Contains(on, "fixed staging redirects before") {
-		t.Fatalf("with summarising on, recall = %q", on)
-	}
-
-	failed := fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds,
-		SummarizeEpisodes: true,
-		Models:            models{provider: &aux{err: errors.New("503")}},
-	}, request(t)).EpisodeRecall
-	if !strings.Contains(failed, "redirect loop") {
-		t.Fatalf("a failed summary lost the block: %q", failed)
-	}
-}
-
-// THE SUMMARY READS THE ACCOUNTS WHOLE, AND NOTHING CONDENSES THEM FIRST. With
-// the summary on, its briefing replaces the bullets, so condensing each long
-// account to the reader's 600 bytes before it was up to three rewrites spent
-// on text the summary threw away — and a summary written from rewrites. The
-// accounts are condensed only where the bullets are what the seat is shown: a
-// summary that did not answer.
-func TestTheEpisodeSummaryReadsTheAccountsWholeAndPaysNoRewrite(t *testing.T) {
-	t.Parallel()
-	long := "OPENING-" + strings.Repeat("the deploy log said ", 200) + "and the fix was the cache key."
-	hits := episodes{hits: []learning.Hit{{Episode: learning.Episode{
-		TaskSummary: "Message from Ana: Slack message", PlanSummary: long}}}}
-
-	model := &aux{answers: []string{"- fixed the cache key that broke staging"}}
-	seam := models{provider: model}
-	got := fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds, SummarizeEpisodes: true,
-		Models: seam, Compact: compact.New(seam, compact.NewCache()),
-	}, request(t)).EpisodeRecall
-	if got != "- fixed the cache key that broke staging" {
-		t.Fatalf("recall = %q, want the summary", got)
-	}
-	prompts := model.prompts()
-	if len(prompts) != 1 {
-		t.Fatalf("the summary path made %d auxiliary calls, want the summary alone", len(prompts))
-	}
-	if !strings.Contains(prompts[0], "OPENING-") || !strings.Contains(prompts[0], "and the fix was the cache key.") {
-		t.Fatalf("the summary was not shown the account whole:\n%s", prompts[0])
-	}
-
-	// A summary that does not answer leaves the bullets, and THOSE are
-	// condensed: they are what the seat reads.
-	failing := &aux{err: errors.New("503")}
-	rewriter := &aux{answers: []string{"fixed the cache key"}}
-	got = fetch(t, prefetch.Sources{Episodes: hits, Embed: embeds, SummarizeEpisodes: true,
-		Models:  models{provider: failing},
-		Compact: compact.New(models{provider: rewriter}, compact.NewCache()),
-	}, request(t)).EpisodeRecall
-	if !strings.Contains(got, "what it did: fixed the cache key") || strings.Contains(got, "OPENING-") {
-		t.Fatalf("after a failed summary, recall = %q, want the condensed bullet", got)
-	}
-}
-
-// timedAux records the deadline every auxiliary call is handed, and answers
-// it — or fails it, after a pause, with err.
-type timedAux struct {
-	mu        sync.Mutex
-	pause     time.Duration
-	err       error
-	answer    string
-	deadlines []time.Time
-}
-
-func (a *timedAux) Model() string { return "aux-model" }
-
-func (a *timedAux) Complete(ctx context.Context, _ llm.Request) (*llm.Completion, error) {
-	deadline, _ := ctx.Deadline()
-	a.mu.Lock()
-	a.deadlines = append(a.deadlines, deadline)
-	a.mu.Unlock()
-	select {
-	case <-time.After(a.pause):
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if a.err != nil {
-		return nil, a.err
-	}
-	return &llm.Completion{Content: a.answer}, nil
-}
-
-func (a *timedAux) seen() []time.Time {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return slices.Clone(a.deadlines)
-}
-
-// THE EPISODE BLOCK WAITS ONE AUXILIARY DEADLINE FOR EVERYTHING IT ASKS A MODEL
-// — its summary and the rewrites of the bullets a failed summary falls back to
-// share it — so it is never the block every turn's start waits on. The bullets
-// after a summary that did not answer were handed thirty seconds of their own,
-// from the same seat's auxiliary chain that had just not answered, which put
-// the block at a minute past the summary's thirty seconds.
-func TestTheEpisodeBlockHoldsItsSummaryAndItsRewritesToOneDeadline(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("the deploy log said ", 200)
-	hits := make([]learning.Hit, 3)
-	for i := range hits {
-		hits[i] = learning.Hit{Episode: learning.Episode{TaskSummary: "Message from Ana",
-			Ask: strconv.Itoa(i) + " asked " + long, PlanSummary: strconv.Itoa(i) + " did " + long}}
-	}
-	summary := &timedAux{pause: 80 * time.Millisecond, err: errors.New("503")}
-	rewrites := &timedAux{answer: "condensed"}
-	got := fetch(t, prefetch.Sources{Episodes: episodes{hits: hits}, Embed: embeds,
-		SummarizeEpisodes: true, Models: models{provider: summary},
-		Compact: compact.New(models{provider: rewrites}, compact.NewCache()),
-	}, request(t)).EpisodeRecall
-	if !strings.Contains(got, "what it did: condensed") {
-		t.Fatalf("after a failed summary, recall = %q, want the condensed bullets", got)
-	}
-	asked, rewritten := summary.seen(), rewrites.seen()
-	if len(asked) != 1 || len(rewritten) != 2*len(hits) {
-		t.Fatalf("%d summary calls and %d rewrites, want one and %d", len(asked),
-			len(rewritten), 2*len(hits))
-	}
-	for i, deadline := range rewritten {
-		if deadline.IsZero() || deadline.After(asked[0].Add(time.Millisecond)) {
-			t.Fatalf("rewrite %d was handed a deadline %v past the summary's: the bullets "+
-				"waited a deadline of their own after the summary had spent one",
-				i, deadline.Sub(asked[0]))
-		}
-	}
-}
-
-// EVERY TURN-START CALL IS THE TURN'S OWN, under its own purpose: the seam
-// files each call's spend under the attribution it is handed, so a call
-// handed the turn's identity without its purpose — or one handed none — is
-// spend that every breakdown shows against the wrong line or refuses
-// outright. The memory filter, the knowledge query, the episode summary and
-// the rewrite of a long account each name themselves and carry the run, its
-// work key and its tally.
-func TestEveryTurnStartCallIsFiledUnderTheTurnAndItsPurpose(t *testing.T) {
-	t.Parallel()
-	uses := &useLog{}
-	// PAST THE SUMMARY'S OWN INPUT BOUND, so even with the summary on the
-	// account is rewritten before the summary reads it.
-	long := strings.Repeat("the deploy log said ", 1200)
-	model := &aux{answers: []string{"[0]"}}
-	seam := models{provider: model, uses: uses}
-	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "always use semantic commits")}},
-		Knowledge: &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}},
-		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
-			TaskSummary: "fixed a redirect loop on staging", PlanSummary: long}}}},
-		Embed:             embeds,
-		SummarizeEpisodes: true,
-		Models:            seam,
-		Compact:           compact.New(seam, compact.NewCache()),
-	}, request(t))
-
-	seen := map[types.AuxPurpose]bool{}
-	for _, use := range uses.all() {
-		if err := use.Validate(); err != nil {
-			t.Errorf("a turn-start call states an attribution the seam refuses: %v", err)
-		}
-		if use.Stage != types.AuxStageTurn || use.TurnID != "turn-1" || use.WorkKey != "wk-1" ||
-			use.Tally != turnAux.Tally {
-			t.Errorf("%s was filed as %+v, want the turn's own attribution", use.Purpose, use)
-		}
-		seen[use.Purpose] = true
-	}
-	for _, want := range []types.AuxPurpose{
-		types.AuxMemoryFilter, types.AuxKnowledgeQuery, types.AuxEpisodeSummary,
-		types.AuxCondense(string(compact.KindOutcome)),
-	} {
-		if !seen[want] {
-			t.Errorf("no call was filed under %s (saw %v)", want, seen)
-		}
 	}
 }
 
@@ -1492,61 +915,38 @@ func TestEverySynthesizedSkillReachesTheMenu(t *testing.T) {
 	}
 }
 
-// A provider answering (nil, nil) violates its contract, and the recover is
-// for what nobody foresaw — reaching it here would report a panic where the
-// honest answer is "this backend returned nothing".
-func TestAProviderThatAnswersNothingAtAllIsHandled(t *testing.T) {
-	t.Parallel()
-	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Models: models{provider: nilProvider{}},
-	}, request(t)).PersonalMemory
-	if got != prefetch.EmptyMemoryHint {
-		t.Fatalf("memory = %q", got)
-	}
-}
-
-type nilProvider struct{}
-
-func (nilProvider) Complete(context.Context, llm.Request) (*llm.Completion, error) {
-	return nil, nil
-}
-
-func (nilProvider) Model() string { return "nil-provider" }
-
-// WHAT THE FILTER PICKED IS A USE, and it is recorded.
+// A SIMILARITY HIT SHOWN IS A USE, and it is recorded.
 //
 // The trim that bounds a seat's durable memory orders by retrieval count
 // first, so an unmarked recall makes it evict the OLDEST entries — exactly
-// what a cap on worth rather than age exists to avoid. Nothing marked a
-// retrieval before this, so retrieval_count was permanently zero in every
-// deployment and the ordering was decorative.
-func TestTheMemoriesTheFilterPickedAreMarkedRetrieved(t *testing.T) {
+// what a cap on worth rather than age exists to avoid.
+func TestTheSimilarityHitsShownAreMarkedRetrieved(t *testing.T) {
 	t.Parallel()
 	log := &retrievalLog{}
-	picked := memory("m1", "the release train is Thursdays")
-	passedOver := memory("m2", "the old redirect rule was retired in March")
+	found := memory("m1", "the release train is Thursdays")
+	newest := memory("m2", "the old redirect rule was retired in March")
 
 	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{picked, passedOver}, marked: log},
-		Models: models{provider: &aux{answers: []string{"[0]"}}},
+		Diary: diary{hits: []learning.DiaryHit{{Entry: found}},
+			recent: []learning.DiaryEntry{newest}, marked: log},
+		Embed: embeds,
 	}, request(t)).PersonalMemory
 
-	if !strings.Contains(got, "release train") {
-		t.Fatalf("the filter's pick never reached the block:\n%s", got)
+	if !strings.Contains(got, "release train") || !strings.Contains(got, "redirect rule") {
+		t.Fatalf("a note never reached the block:\n%s", got)
 	}
 	ids, calls := log.seen()
 	if calls == 0 {
 		t.Fatal("the recall marked nothing: the trim will evict by age instead of by use")
 	}
 	if !slices.Contains(ids, "m1") {
-		t.Errorf("marked %v, want the entry the filter picked", ids)
+		t.Errorf("marked %v, want the similarity hit", ids)
 	}
-	// A CANDIDATE IS NOT A USE. The pool is similarity union recency, so
-	// counting candidates would move the counter for every entry a seat
-	// owns on every turn and make the ordering meaningless the other way.
+	// THE RECENCY FILL IS NOT A USE: counting it would move the newest
+	// notes' counters on every turn whatever they are about, and make the
+	// ordering meaningless the other way.
 	if slices.Contains(ids, "m2") {
-		t.Errorf("marked %v, which includes a candidate the filter passed over", ids)
+		t.Errorf("marked %v, which includes a note only recency found", ids)
 	}
 }
 
@@ -1561,8 +961,8 @@ func TestARecallIsMarkedEvenWhenTheTurnsContextIsDone(t *testing.T) {
 	log := &retrievalLog{}
 	ctx, cancel := context.WithCancel(t.Context())
 	src := prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}, marked: log},
-		Models: models{provider: &aux{answers: []string{"[0]"}}},
+		Diary: diary{hits: []learning.DiaryHit{{Entry: memory("m1", "a memory")}}, marked: log},
+		Embed: embeds,
 	}
 	// Cancelled between the fetch's reads and the mark is not something a
 	// test can time; cancelling before proves the stronger property, since
@@ -1576,40 +976,7 @@ func TestARecallIsMarkedEvenWhenTheTurnsContextIsDone(t *testing.T) {
 			"turn that is already finishing never moves the counter")
 	}
 	if !slices.Contains(ids, "m1") {
-		t.Errorf("marked %v, want the entry the filter picked", ids)
-	}
-}
-
-// A NODE STILL INDEXING SAYS SO, and says something different from "nothing
-// surfaced".
-//
-// The two sentences send a seat to opposite places: "nothing surfaced"
-// invites a focused re-search, which on a building index will also find
-// nothing; this one says the search cannot answer yet, so ask a colleague.
-// A seat on a freshly joined node reads the wrong one for the whole first
-// index build — and then acts on it, by writing a page that already exists.
-func TestABuildingIndexIsNotAnEmptyCompany(t *testing.T) {
-	t.Parallel()
-	model := &aux{answers: []string{"a query"}}
-	pages := &searcher{building: true, hits: []knowledge.Hit{{Title: "a real page"}}}
-	got := fetch(t, prefetch.Sources{
-		Knowledge: pages, Models: models{provider: model},
-	}, request(t)).RelevantKnowledge
-
-	if got != prefetch.BuildingKnowledgeHint {
-		t.Errorf("a building index rendered %q", got)
-	}
-	if got == prefetch.EmptyKnowledgeHint {
-		t.Error("a building index is indistinguishable from an empty company")
-	}
-	// AND THE QUERY CALL IS NOT SPENT. The auxiliary round trip would
-	// produce a query nothing can match, which is the same waste
-	// CanSearch's gate exists to avoid.
-	if model.calls() != 0 {
-		t.Errorf("a search against a building index spent %d model calls", model.calls())
-	}
-	if len(pages.asked()) != 0 {
-		t.Error("a building index was searched anyway")
+		t.Errorf("marked %v, want the similarity hit", ids)
 	}
 }
 
@@ -1625,9 +992,9 @@ func TestARecallIsStampedOnTheFleetsTime(t *testing.T) {
 	fleet := fleettime.New(func() time.Time { return fleetNow },
 		func() (time.Duration, time.Duration, bool) { return 0, time.Minute, true })
 	fetch(t, prefetch.Sources{
-		Fleet:  fleet,
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}, marked: log},
-		Models: models{provider: &aux{answers: []string{"[0]"}}},
+		Fleet: fleet,
+		Diary: diary{hits: []learning.DiaryHit{{Entry: memory("m1", "a memory")}}, marked: log},
+		Embed: embeds,
 	}, request(t))
 	if ids, _ := log.seen(); len(ids) != 1 {
 		t.Fatalf("marked %v, want the one recalled note", ids)

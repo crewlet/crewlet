@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/auxspend"
@@ -46,7 +45,7 @@ func summaryOf(t assistantdomain.Transcript, reader iam.Principal) *historySumma
 // summarize folds the conversation's messages past the history window into its
 // summary in the background, best effort as a title is, once SummaryBatch of
 // them have gathered.
-func (s *Service) summarize(ctx context.Context, t *turn, meter toolloop.BudgetMeter) {
+func (s *Service) summarize(ctx context.Context, t *turn, meter Meter) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -69,7 +68,7 @@ func (s *Service) summarize(ctx context.Context, t *turn, meter toolloop.BudgetM
 // enough exchanges have gathered before the window; nil when none is due. A
 // plan step's run is never folded in ([summarizable]).
 func (s *Service) summarizeConversation(ctx context.Context, t *turn,
-	meter toolloop.BudgetMeter) error {
+	meter Meter) error {
 
 	transcript, err := s.transcripts.Transcript(ctx, t.person.ID, t.conversation)
 	if err != nil {
@@ -85,26 +84,19 @@ func (s *Service) summarizeConversation(ctx context.Context, t *turn,
 	if len(folded) < SummaryBatch {
 		return nil
 	}
-	if err = toolloop.Refusal(ctx, meter); err != nil {
-		return err
-	}
 	for _, e := range folded {
 		apps = append(apps, e.Apps...)
 	}
 	fence := provenance.NewBoundary()
+	// THE SEAM ASKS AND CHARGES THE TURN'S METER, at the instant its record
+	// names, so the charge and the record count in one day ([seamBudget]).
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantSummary,
-		TurnID: t.id.String()}
+		TurnID: t.id.String(), Budget: seamBudget(meter)}
 	provider, _, err := s.models.Model(ctx, t.person, use)
 	if err != nil {
 		return err
 	}
 	completion, err := provider.Complete(ctx, summaryRequest(fence, prior, folded))
-	if completion != nil && meter != nil {
-		if _, spendErr := meter.Spend(context.WithoutCancel(ctx),
-			completion.InputTokens+completion.OutputTokens); spendErr != nil {
-			s.log.WarnContext(ctx, "assistant_summary_uncounted", "error", spendErr)
-		}
-	}
 	if err != nil {
 		return err
 	}

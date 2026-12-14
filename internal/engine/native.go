@@ -91,6 +91,10 @@ type native struct {
 	pages  *doclet.Store
 	chat   *chatlet.Store
 
+	// trackerLog is the tracker log's clock beside writer, which the duty's
+	// one-sided repair ages an edge's broker instant on (ADR-0210).
+	trackerLog worklet.LogClock
+
 	// trackerReader, pageReader and chatReader are the tool surfaces' read
 	// paths, each nil where the company keeps that half elsewhere, which every
 	// question about the TOOLS reads ([Engine.nativeHalves]).
@@ -319,6 +323,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		if err != nil {
 			return fmt.Errorf("engine: Worklet writer: %w", err)
 		}
+		n.trackerLog = running.log
 		// THROUGH THE DOMAIN'S OWN READ AUTHORITY, so a level asked for is a
 		// level served; the same reader the file rows use.
 		n.trackerReader = n.trackerFiles
@@ -2408,48 +2413,21 @@ func (e *Engine) LiveNodes(ctx context.Context) (int, error) {
 	return len(nodes), nil
 }
 
-// reportSearch counts what one answer covered, and what its scan cost on the
-// path it was run for. Without it `search_slow`, `prefetch_slow`,
-// `search_degraded` and `search_scoped` would be permanently silent, which
-// looks like nothing wrong.
-//
-// THE PATH IS THE QUERY'S OWN ([search.FanQuery.Prefetch]), so a turn's
-// prefetch and a deliberate search are two series held to two budgets.
-func (e *Engine) reportSearch(q search.FanQuery, answer search.Answer, took time.Duration) {
+// reportSearch counts what one answer covered, and what its scan cost. Without
+// it `search_slow`, `search_degraded` and `search_scoped` would be permanently
+// silent, which looks like nothing wrong.
+func (e *Engine) reportSearch(answer search.Answer, took time.Duration) {
 	if e.metrics == nil {
 		return
 	}
 	e.metrics.Observe(metrics.TrackerSearchScanDuration, took,
-		metrics.Attrs{"path": string(scanPathOf(q)), "rung": searchRung(answer)})
+		metrics.Attrs{"rung": searchRung(answer)})
 	coverage := "complete"
 	if answer.Partial() {
 		coverage = "scoped"
 	}
 	e.metrics.Add(metrics.TrackerSearchAnswers, 1,
 		metrics.Attrs{"coverage": coverage, "semantic": semanticState(answer)})
-}
-
-// scanPath is what a search was run for, as the scan-duration histogram's
-// `path` attribute names it and the alarm reading splits it by
-// ([retention.observed]), so label and budget are one value.
-type scanPath string
-
-const (
-	// scanInteractive is somebody's deliberate search, held to
-	// statelog.InteractiveSearchTarget (`search_slow`).
-	scanInteractive scanPath = "interactive"
-	// scanPrefetch is a turn's knowledge prefetch, which the turn waits on
-	// before its first token, held to statelog.PrefetchScanBudget
-	// (`prefetch_slow`).
-	scanPrefetch scanPath = "prefetch"
-)
-
-// scanPathOf is the path q was run for.
-func scanPathOf(q search.FanQuery) scanPath {
-	if q.Prefetch {
-		return scanPrefetch
-	}
-	return scanInteractive
 }
 
 // searchRung is the ranking a scan actually ran, for the duration histogram.

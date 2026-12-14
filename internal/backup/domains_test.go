@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -119,7 +120,7 @@ func TestABackupRegisterNamesEachLogOnce(t *testing.T) {
 	fleet := memory.NewFleet()
 	opts := func(holding backup.EstateHolding, logs []string) backup.Options {
 		return backup.Options{Store: openStore(t), Estate: holding, NodeID: "node-0",
-			Holds: fleet, Backups: fleet, Keyring: suiteRing, Logs: logs}
+			Holds: fleet, Backups: fleet, Keyring: suiteRing, Logs: logs, Clock: fleettime.New(nil, nil)}
 	}
 	for name, logs := range map[string][]string{
 		"blank":    {trackerLogStream, " "},

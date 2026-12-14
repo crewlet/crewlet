@@ -245,7 +245,8 @@ func delivery(source string) *events.Event {
 	ev := events.New(types.RawWebhook{
 		Body: map[string]any{"issue": "ENG-42"}, Headers: map[string]string{},
 	}, events.NewTrace())
-	ev.Source = source
+	// Delivered, so carrying the instant the queue stamped at its publish.
+	ev.Source, ev.Timestamp = source, time.Now().UTC()
 	return ev
 }
 
@@ -282,8 +283,8 @@ func TestADeliveryWakesTheSeatItNames(t *testing.T) {
 		t.Fatalf("the rendered trigger is %q", n.Body)
 	}
 	// A webhook naming a thing-that-changed is a POINTER: the turn-start
-	// relevance filters skip their auxiliary model call, because filtering
-	// against a bare pointer is near-guaranteed to be worth nothing.
+	// similarity searches skip their embedding, because ranking against a
+	// bare pointer is near-guaranteed to be worth nothing.
 	if !n.ContextRequiresRecon {
 		t.Fatal("a pointer trigger did not ask for recon")
 	}
@@ -721,7 +722,8 @@ func firstPartyDelivery(source string) *events.Event {
 	ev := events.New(types.RawWebhook{
 		Body: map[string]any{"record": "r-1"}, Headers: map[string]string{}, FirstParty: true,
 	}, events.NewTrace())
-	ev.Source = source
+	// Delivered, so carrying the instant the queue stamped at its publish.
+	ev.Source, ev.Timestamp = source, time.Now().UTC()
 	return ev
 }
 

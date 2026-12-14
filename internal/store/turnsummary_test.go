@@ -69,7 +69,7 @@ func TestATurnsSummaryIsItsNewestCompletions(t *testing.T) {
 			t.Parallel()
 			log := open(t).Events()
 			seedSegments(t, log, "t-1", time.Now().UTC().Add(-time.Hour), segs)
-			got, err := log.Turns(t.Context(), store.TurnQuery{})
+			got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 			if err != nil || len(got) != 1 {
 				t.Fatalf("Turns: %d rows, %v", len(got), err)
 			}
@@ -106,7 +106,7 @@ func TestAFleetsTurnSummaryIsItsNewestCompletionAcrossLogs(t *testing.T) {
 	seedSegments(t, second, "t-1", at.Add(2*time.Minute), segs[2:])
 	var parts []store.TurnPartial
 	for _, log := range []*store.EventLog{second, first} {
-		p, _, err := log.TurnPartials(t.Context(), store.TurnQuery{})
+		p, _, err := log.TurnPartials(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 		if err != nil || len(p) != 1 {
 			t.Fatalf("TurnPartials: %d, %v", len(p), err)
 		}

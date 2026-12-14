@@ -74,6 +74,12 @@ func announcedOnce(t *testing.T, rig *coordRig, reason string) []announcement {
 		if a.failed.Reason != reason {
 			t.Fatalf("announced %q, want %q: the reason the ending was decided for", a.failed.Reason, reason)
 		}
+		// THE LAUNCH IT ENDED, on every copy: the live projection keys a
+		// repeat by it, and a run's next launch is no repeat.
+		if a.failed.LaunchID == "" || a.failed.LaunchID != got[0].failed.LaunchID {
+			t.Fatalf("announced for launch %q (first copy %q), want every copy naming the one launch it ended",
+				a.failed.LaunchID, got[0].failed.LaunchID)
+		}
 	}
 	return got
 }

@@ -132,7 +132,6 @@
 
 **Inside a turn somebody woke, a seat uses only the apps that somebody uses.**
 - Every verb whose authority row names an app, taken by a seat in a turn a principal woke, is admitted only when the requester holds that app.
-- For a `ClassAnyApp` row, any one of its set admits them.
 - For a row that admits without the app (`ClassAppOrAsked`: an open ask names the requester), the same terms admit them that admit them asking for themselves.
 - It holds for Worklet, Doclet, Chatlet and the artifacts app, and for every app `iam.Apps` gains.
 - A refusal is `ReasonCeiling`. It names the app the requester lacks in `Decision.RequesterGrants`, never in `Grants`: the agent holds the app, and what changes the answer is an administrator giving it to the requester. The agent is told so, with the app named.
@@ -150,7 +149,7 @@
 - **A turn nobody woke** is bounded by nothing beyond the seat's own authority.
 
 **The app is decided before anything else is decided for the requester.**
-- `authz.DecideWithinApps` reads the same row `Decide` reads (`rule.app`, `rule.anyOf`), never a table of its own.
+- `authz.DecideWithinApps` reads the same row `Decide` reads (`rule.app`), never a table of its own.
 - `authz.DecideWithin` asks it before its steerable-and-owned spare. So the spare, which lets anybody steer an agent's own work, decides relations among the app's users, never whether somebody uses the app.
 - No other relation of a row is decided for the requester here. Their own record, their lead and the container stay the seat's own. The families that hold a requester's relation (artifacts, the datastore, code) go on holding it as their records say.
 

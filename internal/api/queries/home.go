@@ -574,7 +574,7 @@ func (s Sources) feedSchedules(ctx context.Context, names scopeNames, actor,
 		return src, err
 	}
 	for _, run := range runs {
-		src.entries = append(src.entries, FeedEntry{Kind: FeedSchedule, At: run.FiredAt,
+		src.entries = append(src.entries, FeedEntry{Kind: FeedSchedule, At: run.FiredAt.Shown(),
 			Schedule: &FeedScheduleRun{
 				ScopeType: run.ScopeType, ScopeID: run.ScopeID,
 				ScopeName: names.of(types.ScheduleScope(run.ScopeType), run.ScopeID),
@@ -582,7 +582,7 @@ func (s Sources) feedSchedules(ctx context.Context, names scopeNames, actor,
 				Outcome: run.Outcome, TraceID: run.TraceID, TurnID: run.TurnID, Runs: 1,
 			}})
 		src.positions = append(src.positions,
-			run.FiredAt.UTC().Format(time.RFC3339Nano)+"|"+run.Key())
+			run.FiredAt.Shown().UTC().Format(time.RFC3339Nano)+"|"+run.Key())
 	}
 	src.more = more
 	return src, nil

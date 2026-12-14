@@ -392,7 +392,7 @@ func TestATurnsFirstLaunchContinuesItsConversationsHead(t *testing.T) {
 func TestTheFreezeIsWrittenAtTheFirstLaunchOnly(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store := NewCoordStore(memory.NewFleet())
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 	future := json.RawMessage(`{"a":"later build"}`)
 	first := &ConversationBase{ReadThrough: 7, Absorbs: []string{"b1", "s1"},
 		Siblings: []BaseSibling{{Turn: "s1", Object: objstore.KeyAt(time.Now()).String(),

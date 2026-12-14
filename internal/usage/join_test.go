@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
@@ -185,15 +186,15 @@ func TestAJoinRaisesEveryFigureTheFleetHoldsMoreOf(t *testing.T) {
 	t.Run("a schedule", func(t *testing.T) {
 		t.Parallel()
 		derived := record(usage.KindSchedule)
-		derived.Fires = []usage.Fire{{At: at(8), Target: "dev", Outcome: "fired", TraceID: "tr-8"}}
+		derived.Fires = []usage.Fire{{At: fleettime.StoredStarted(at(8)), Target: "dev", Outcome: "fired", TraceID: "tr-8"}}
 		held := record(usage.KindSchedule)
 		held.Fires = []usage.Fire{
-			{At: at(9), Target: "dev", Outcome: "fired", TraceID: "tr-9"},
-			{At: at(8), Target: "dev", Outcome: "fired", TraceID: "tr-8", TurnID: "t-gone"},
+			{At: fleettime.StoredStarted(at(9)), Target: "dev", Outcome: "fired", TraceID: "tr-9"},
+			{At: fleettime.StoredStarted(at(8)), Target: "dev", Outcome: "fired", TraceID: "tr-8", TurnID: "t-gone"},
 		}
 		got := usage.Join(derived, held)
-		if len(got.Fires) != 2 || !got.Fires[0].At.Equal(at(8)) || got.Fires[0].TurnID != "" ||
-			!got.Fires[1].At.Equal(at(9)) {
+		if len(got.Fires) != 2 || !got.Fires[0].At.Equal(fleettime.StoredStarted(at(8))) || got.Fires[0].TurnID != "" ||
+			!got.Fires[1].At.Equal(fleettime.StoredStarted(at(9))) {
 			t.Errorf("the joined fires are %+v, want the 08:00 fire under the derivation's "+
 				"label — a not-kept settle can clear it — and the 09:00 fire the fleet holds", got.Fires)
 		}
@@ -205,8 +206,8 @@ func TestAJoinRaisesEveryFigureTheFleetHoldsMoreOf(t *testing.T) {
 // On the ordinary day (nothing lost) the join must change nothing, or every
 // node would publish a day nobody derived. The earlier derivation goes through
 // the real publish, apply and read-back ([usage.Applied]), and the day grows
-// every way a day grows: spend, a tallied turn, an untallied turn moving UP a bin and OUT of
-// first-pass, reads past the cap, a kept entry read again, a fire, a person's
+// every way a day grows: spend, a tallied turn, a turn's end recorded again moving UP a bin
+// and OUT of first-pass, reads past the cap, a kept entry read again, a fire, a person's
 // spend, and elided unit-repository readers outranking kept ones.
 //
 // Mutation: join first-pass by its own larger, a histogram bin by bin, count
@@ -222,7 +223,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 				FireLabel: at.Format("20060102T1504"), TargetHandle: "dev"},
-			ScheduledAt: at, FiredAt: at, Outcome: schedule.OutcomeFired, TraceID: trace,
+			ScheduledAt: at, FiredAt: fleettime.StoredStarted(at), Outcome: schedule.OutcomeFired, TraceID: trace,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)
 		}
@@ -239,10 +240,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 	ev.phase(noon.Add(-5*time.Hour), "seat-1", "t-a", "execute", "", 100, 1)
 	ev.turn(noon.Add(-4*time.Hour), "seat-1", "dev", "t-a", false, time.Minute, "done")
 	ev.phase(noon.Add(-3*time.Hour), "seat-1", "t-old", "review", "done", 5, 1)
-	ev.add("turn_completed", noon.Add(-2*time.Hour), "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-old",
-		"duration_ms": time.Minute.Milliseconds(),
-	})
+	ev.turn(noon.Add(-2*time.Hour), "seat-1", "dev", "t-old", false, time.Minute, "done")
 	ev.read(noon.Add(-5*time.Hour), "seat-1", "t-a", "search", "first", pages("p", usage.ReadsPerSeatDay+40)...)
 	fire(noon.Add(-6*time.Hour), "trace-6")
 	ev.personAsked(noon.Add(-time.Hour), "maya", "Founder", 400, 20)
@@ -260,10 +258,10 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 	// THE DAY GROWS.
 	ev.phase(noon.Add(-30*time.Minute), "seat-1", "t-b", "execute", "", 70, 1)
 	ev.turn(noon.Add(-20*time.Minute), "seat-1", "dev", "t-b", true, 3*time.Minute, "self_iterate", "done")
-	ev.add("turn_completed", noon.Add(-150*time.Minute), "seat-1", "Dev", map[string]any{
-		"agent_id": "seat-1", "agent_handle": "dev", "role": "Dev", "turn_id": "t-old",
-		"duration_ms": (2 * time.Hour).Milliseconds(), "suspended": true,
-	})
+	// T-OLD'S END RECORDED AGAIN by a re-run, stating more of the turn: two
+	// hours, and a review that sent it back.
+	ev.turn(noon.Add(-2*time.Hour+time.Second), "seat-1", "dev", "t-old", false, 2*time.Hour,
+		"self_iterate", "done")
 	ev.phase(noon.Add(-170*time.Minute), "seat-1", "t-old", "review", "self_iterate", 5, 1)
 	// Entries the cap elided read twice now, so they outrank entries it kept.
 	ev.read(noon.Add(-10*time.Minute), "seat-1", "t-b", "search", "second",
@@ -288,7 +286,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 
 	window := period.At(period.Day, noon, santiago)
 	derived, err := own.UsageForDay(t.Context(), store.UsageWindow{Start: window.Start, End: window.End,
-		Accepted: "done", SentBack: "self_iterate"})
+		Label: window.Label})
 	if err != nil {
 		t.Fatal(err)
 	}

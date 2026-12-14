@@ -1861,10 +1861,10 @@ func (i *runInbox) Bind(ctx context.Context, launch string, boundary provenance.
 // message is o as the inbox hands it over, one message an item: a person's
 // note in their words, a late call in the engine's ([lateItemMessage]), and a
 // wake item's messages each in their writer's fence ([wakeItemMessage]).
-func (i *runInbox) message(ctx context.Context, o openedNote) string {
+func (i *runInbox) message(o openedNote) string {
 	switch {
 	case o.call != nil:
-		return lateItemMessage(ctx, *o.call, i.fence())
+		return lateItemMessage(*o.call, i.fence())
 	case o.wakes != nil:
 		return wakeItemMessage(o.wakes, i.fence(), i.ident.conversation)
 	}
@@ -1931,7 +1931,7 @@ func (i *runInbox) Take(ctx context.Context, event string, call *sandbox.NoteCal
 	messages := make([]string, 0, len(candidates))
 	for _, c := range candidates {
 		if c.call != nil || c.wakes != nil {
-			messages = append(messages, i.message(ctx, c))
+			messages = append(messages, i.message(c))
 			continue
 		}
 		messages = append(messages, hookMessage(c, notes, launch, unanswered, candidates))
@@ -2256,7 +2256,7 @@ func (i *runInbox) Wait(ctx context.Context, after int) ([]mcpbridge.SteerNote, 
 			continue
 		}
 		due = append(due, o)
-		messages = append(messages, i.message(ctx, o))
+		messages = append(messages, i.message(o))
 		if o.held.Served != launch {
 			unserved = append(unserved, o.held.ID)
 		}

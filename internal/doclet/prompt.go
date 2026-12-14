@@ -23,8 +23,8 @@ func (Prompt) Source() string { return Source }
 //
 // A COMMENT CARRIES ITS TEXT and needs no recon; every other change is a
 // pointer at a page whose body the seat has to read. The distinction matters
-// because the flag also suppresses personal-memory filtering and episode
-// recall, so setting it on a wake that already carries what it means costs
+// because the flag also suppresses the similarity searches of personal memory
+// and episodes, so setting it on a wake that already carries what it means costs
 // the seat its own context for nothing.
 func (Prompt) RequiresRecon(n notify.Inbound) bool {
 	if n.Metadata[MetaPageID] == "" {

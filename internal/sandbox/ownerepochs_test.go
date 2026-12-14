@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,7 +15,7 @@ import (
 // stamped by no lease.
 func TestOwnerEpochsIsTheHighestEachSeatsRunsCarry(t *testing.T) {
 	t.Parallel()
-	store := NewCoordStore(memory.NewFleet())
+	store := NewCoordStore(memory.NewFleet(), fleetOf(time.Now))
 	swe, qa := uuid.New(), uuid.New()
 	for _, row := range []struct {
 		turn, agent string
@@ -45,7 +46,7 @@ func TestOwnerEpochsIsTheHighestEachSeatsRunsCarry(t *testing.T) {
 func TestOwnerEpochsSkipsARecordItCannotDecode(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
-	store := NewCoordStore(fleet)
+	store := NewCoordStore(fleet, fleetOf(time.Now))
 	swe := uuid.New()
 	if _, err := store.BeginLaunch(t.Context(), PendingRun{TurnID: "t1", AgentID: swe.String(),
 		AgentHandle: "h", Harness: "claude-code"}, Fence{Owner: "n1", Epoch: 4}); err != nil {
@@ -71,7 +72,7 @@ func TestEveryWriteOfARunStatesItsStanding(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	fleet := memory.NewFleet()
-	store := NewCoordStore(fleet)
+	store := NewCoordStore(fleet, fleetOf(time.Now))
 	seat := uuid.New()
 	stands := func(want coord.RunStanding, after string) {
 		t.Helper()

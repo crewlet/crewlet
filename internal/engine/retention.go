@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objectives"
@@ -263,6 +264,16 @@ type retention struct {
 	// window, behind it.
 	now func() time.Time
 
+	// logClocks is the clock each log's broker stamps are aged on
+	// ([retention.logClockOf]): nil reads the log's own, a case's puts a log's
+	// first days or an eviction's fence window behind it.
+	logClocks func(running *runningLog) logClock
+
+	// fleetTime is the fleet's time a backup point is judged on: its taker
+	// stamped it there ([coord.BackupPoint.At]). Never zero: a zero Clock
+	// panics on its first read rather than judge on this node's own clock.
+	fleetTime fleettime.Clock
+
 	// watch is what the trim has watched of each hold, judged on its own
 	// monotonic clock and never on now ([statelog.HoldWatch]). Only read(),
 	// on the run goroutine, uses it. Kept across a lost tenure: a sighting
@@ -314,6 +325,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		giveBack:    e.workerGiveBack(retentionDutyName),
 		copies:      e.copyOutOfService,
 		judge:       e.judgeWindow,
+		fleetTime:   e.FleetTime(),
 		nodeID:      s.nodeID,
 		coverage:    e.vectorCoverage,
 		index:       e.indexReading,
@@ -413,6 +425,15 @@ func (r *retention) clock() time.Time {
 		return r.now()
 	}
 	return time.Now().UTC()
+}
+
+// logClockOf is the clock running's broker stamps are aged on: the log's own
+// (ADR-0210), or [retention.logClocks]'.
+func (r *retention) logClockOf(running *runningLog) logClock {
+	if r.logClocks != nil {
+		return r.logClocks(running)
+	}
+	return running.log
 }
 
 // RetentionReport answers "is the log being trimmed, and what is stopping it"
@@ -547,9 +568,9 @@ func (r *retention) tick(ctx context.Context) {
 // trim a log against a backup nobody can restore from. Forgetting is safe: a
 // log no surviving copy covers blocks and raises `backup_age`, and a readmitted
 // node records its next backup afresh. Only when EVERY IDENTITY-CLAIMING LOG
-// has evicted it, PAST [statelog.EvictionFenceWindow]; a log whose evictions
-// could not be read forgets nobody. Operator acknowledgements are never
-// forgotten. A failed forget is retried next tick.
+// has evicted it, PAST [statelog.EvictionFenceWindow] on that log's own clock;
+// a log whose evictions or clock could not be read forgets nobody. Operator
+// acknowledgements are never forgotten. A failed forget is retried next tick.
 func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
 	var logs []logEvictions
 	for _, running := range r.state.running() {
@@ -557,32 +578,40 @@ func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
 			continue
 		}
 		tombs, read := r.tombstones(ctx, running, running.runner.Committed().Generation)
-		logs = append(logs, logEvictions{tombs: tombs, read: read})
+		clock, err := readLog(ctx, r.logClockOf(running))
+		if err != nil && ctx.Err() == nil {
+			log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(),
+				"err", err, "detail", "no backup point is forgotten until it reads")
+		}
+		logs = append(logs, logEvictions{tombs: tombs, read: read, clock: clock})
 	}
-	for _, point := range evictedPoints(shared.at, logs, shared.backups) {
+	for _, point := range evictedPoints(logs, shared.backups) {
 		if err := r.fleet.ForgetBackupPoint(ctx, point.Owner); err != nil {
 			log.WarnContext(ctx, "retention_backup_point_unforgotten",
 				"node", point.Owner, "err", err)
 			continue
 		}
 		log.InfoContext(ctx, "retention_backup_point_forgotten",
-			"node", point.Owner, "taken_at", point.At, "dir", point.Dir)
+			"node", point.Owner, "taken_at", point.At.Shown(), "dir", point.Dir)
 	}
 }
 
 // logEvictions is one identity-claiming log's evictions as this node applied
-// them, and whether they could be read at all.
+// them, whether they could be read at all, and the log's clock, which ages
+// them.
 type logEvictions struct {
 	tombs []statelog.Tombstone
 	read  bool
+	clock coord.LogReading
 }
 
 // evictedPoints is the backup points [retention.forgetEvicted] forgets: every
-// node's whose owner a tombstone older than [statelog.EvictionFenceWindow]
-// uncounts on EVERY log in logs — one entry per log that counts nodes — and
-// none at all when a log's evictions were not read or no log counts nodes. An
+// node's whose owner a tombstone older than [statelog.EvictionFenceWindow], on
+// its log's clock, uncounts on EVERY log in logs — one entry per log that
+// counts nodes — and none at all when a log's evictions were not read or no
+// log counts nodes. A log whose clock was not read uncounts nobody. An
 // operator acknowledgement is never a node's, whatever a node is called.
-func evictedPoints(now time.Time, logs []logEvictions, points []coord.BackupPoint) []coord.BackupPoint {
+func evictedPoints(logs []logEvictions, points []coord.BackupPoint) []coord.BackupPoint {
 	if len(logs) == 0 {
 		return nil
 	}
@@ -593,7 +622,7 @@ func evictedPoints(now time.Time, logs []logEvictions, points []coord.BackupPoin
 		}
 		seen := map[string]bool{}
 		for _, tomb := range l.tombs {
-			if now.Sub(tomb.At) > statelog.EvictionFenceWindow && !seen[tomb.NodeID] {
+			if l.clock.Passed(tomb.At, statelog.EvictionFenceWindow) && !seen[tomb.NodeID] {
 				seen[tomb.NodeID] = true
 				uncounted[tomb.NodeID]++
 			}
@@ -642,7 +671,7 @@ func (r *retention) evaluate(ctx context.Context) {
 	r.capacity(ctx)
 	r.measureCoverage(ctx)
 	r.measureRefs(ctx)
-	r.measureRates(ctx, r.clock())
+	r.measureRates(ctx)
 	r.beat(ctx)
 }
 
@@ -793,9 +822,10 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 
 // counted is who the trim counts on one log: the positions register's rows
 // naming it, every live data node, less the log's own tombstones past their
-// window ([statelog.CountedSet]).
-func (shared fleetInputs) counted(running *runningLog, tombs []statelog.Tombstone) []statelog.NodePosition {
-	return statelog.CountedSet(shared.at, reportedPositions(shared.positions, running.domain.Name()),
+// window on its clock ([statelog.CountedSet]).
+func (shared fleetInputs) counted(running *runningLog, clock coord.LogReading,
+	tombs []statelog.Tombstone) []statelog.NodePosition {
+	return statelog.CountedSet(clock, reportedPositions(shared.positions, running.domain.Name()),
 		shared.holders, tombs)
 }
 
@@ -825,11 +855,20 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		// `at`.
 		return statelog.Position{}, fmt.Errorf("read the stream's state: %w", err)
 	}
+	// THE LOG'S OWN CLOCK AGES WHAT ITS BROKER STAMPED, a tombstone and a
+	// record alike (ADR-0210); unread, this tick neither publishes nor purges
+	// the log, as with its state, rather than age them on this node's clock.
+	clock, err := readLog(ctx, r.logClockOf(running))
+	if err != nil {
+		return statelog.Position{}, fmt.Errorf("read the log's clock: %w", err)
+	}
 	generation := running.runner.Committed().Generation
 
 	in := statelog.TrimInputs{
-		Generation:      generation,
-		Now:             shared.at,
+		Generation: generation,
+		// ONE READING of the fleet's time, the one its taker stamped the
+		// backup point on, so the term's judgement and its words agree.
+		FleetTime:       r.fleetTime.Pinned(),
 		CountedReadable: shared.readable && shared.holdersUnknown == "",
 		CountedUnknown:  shared.holdersUnknown,
 		HoldsReadable:   true,
@@ -840,12 +879,12 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	// direction for the trim: a node it could not establish was gone stays
 	// counted. The report is the one reader that has to say so as well.
 	tombs, _ := r.tombstones(ctx, running, generation)
-	in.Counted = shared.counted(running, tombs)
+	in.Counted = shared.counted(running, clock, tombs)
 	in.Holds = holdsFor(shared.holds, shared.silent, running.spec.Name)
 	in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
 		r.backupTerm(shared.backups, running.spec.Name)
 	in.FeedAckFloor, in.HasFeed, in.FeedReadable = r.feedTerm(ctx, running)
-	in.AgeFloor, err = r.ageFloor(ctx, running.log, stats, r.cfg.MinAge(), shared.at)
+	in.AgeFloor, err = r.ageFloor(ctx, running.log, stats, r.cfg.MinAge(), clock)
 	if err != nil {
 		return statelog.Position{}, fmt.Errorf("find the age floor: %w", err)
 	}
@@ -1229,7 +1268,7 @@ func holdsFor(holds []coord.TrimHold, silent map[string]time.Duration, stream st
 // follows the acknowledgement a person gave once the copy left the host — a
 // fact the engine cannot see for itself.
 func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
-	seq uint64, at time.Time, generation uint32, have bool) {
+	seq uint64, at fleettime.Proved, generation uint32, have bool) {
 
 	newest, ok := r.newestCounted(points, stream)
 	if !ok {
@@ -1237,7 +1276,7 @@ func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
 		// sequence zero — it is no backup of this domain at all, which
 		// blocks. The distinction is the whole reason the term is
 		// three-valued.
-		return 0, time.Time{}, 0, false
+		return 0, fleettime.Proved{}, 0, false
 	}
 	reach := newest.Streams[stream]
 	return reach.Seq, newest.At, reach.Generation, true
@@ -1427,11 +1466,14 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain,
 // every purge. It answers the FIRST sequence to KEEP, exclusive-style like every
 // term: last+1 when the newest record is already older than the floor
 // (everything may go), first when the oldest is younger (nothing may go).
+//
+// THE CUTOFF IS ON THE LOG'S CLOCK, which stamped every record (ADR-0210): on
+// this node's, a node ahead would trim records younger than min_age.
 func (r *retention) ageFloor(ctx context.Context, log *jetstream.DomainLog,
-	stats jetstream.LogStats, minAge time.Duration, now time.Time) (uint64, error) {
+	stats jetstream.LogStats, minAge time.Duration, clock coord.LogReading) (uint64, error) {
 
 	return ageFloorOf(stats.FirstSeq, stats.LastSeq, stats.Messages,
-		now.Add(-minAge), func(seq uint64) (time.Time, bool, error) {
+		clock.At().Add(-minAge), func(seq uint64) (time.Time, bool, error) {
 			_, _, storedAt, ok, err := log.At(ctx, seq)
 			return storedAt, ok, err
 		})

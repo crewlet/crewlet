@@ -291,11 +291,10 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		authz.ActionAssistantConverse, authz.ActionAssistantConversationRead,
 		authz.ActionAssistantApprove, authz.ActionAssistantDecline,
 		authz.ActionAssistantAuditRead,
-		// an effect a grant would falsify or hide: a model spend outside the
-		// turn's meter, a render only an open frame reports, a check result
-		// only the CI that ran the check reports, and a hold of an agent's
-		// browser in a person's own hands
-		authz.ActionKnowledgeAnswer, authz.ActionArtifactReady, authz.ActionCodeReportCheck,
+		// an effect a grant would falsify or hide: a render only an open frame
+		// reports, a check result only the CI that ran the check reports, and
+		// a hold of an agent's browser in a person's own hands
+		authz.ActionArtifactReady, authz.ActionCodeReportCheck,
 		authz.ActionBrowserControl,
 		// an agent seat's own
 		authz.ActionColleagueAsk, authz.ActionSessionsList, authz.ActionSessionRead,

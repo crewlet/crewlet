@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/period"
@@ -25,14 +26,15 @@ import (
 // Every seat is counted, uncapped ones included ([Engine.meterFor]), so a
 // ceiling set mid-window judges the spend already in it; a seat whose capped
 // window refuses is parked until it turns over (budgetpark.go). Every site
-// that cuts a window reads its instant from one clock, [Engine.now], so a
-// charge and the read that checks it fall in one window.
+// that cuts a window or waits on its end reads one clock, [Engine.budgetClock],
+// so a charge and the read that checks it fall in one window.
 
-// now is the instant the engine cuts its budget windows at: [Engine.clock], or
-// the wall clock where none is set.
+// now is this engine's clock: [Engine.clock], or the wall clock where none is
+// set. Its fleet time ([Engine.FleetTime]) reads it, so a budget window is cut
+// on it.
 //
-// NOT AN [Options] FIELD: the API and the coordination store in this process
-// judge and stamp the same windows on the wall clock, so an engine on another
+// NOT AN [Options] FIELD: the API in this process cuts the same windows on the
+// fleet time it is handed, over the wall clock, so an engine on another
 // instant would cut the gate's day on a second calendar. The seam is for this
 // package's cases; a case that runs a whole node moves the company's
 // `timezone` instead.
@@ -41,6 +43,14 @@ func (e *Engine) now() time.Time {
 		return e.clock()
 	}
 	return time.Now()
+}
+
+// budgetClock is the fleet's time a budget window is cut on (coord.WindowsAt)
+// and its end judged on (coord.WindowEnd), held to fleettime.WindowClockErr
+// as every window ADR-0203 lists: a window rolls at most twice that early and
+// never late, and a hold on its end lifts never early (ADR-0019).
+func (e *Engine) budgetClock() fleettime.Clock {
+	return e.FleetTime().WithinAtMost(fleettime.WindowClockErr)
 }
 
 // budgetCounter is the slice of the fleet's counters a meter calls.
@@ -168,14 +178,16 @@ type meter struct {
 	budgets    budgetCounter
 	agentScope string
 	basis      budgetBasis
-	now        func() time.Time
+	// clock is the fleet's time the meter cuts and judges its windows on,
+	// [Engine.budgetClock].
+	clock func() fleettime.Clock
 
 	// mu guards full, recorded and charged.
 	mu sync.Mutex
 	// full is every capped window this meter has seen with no room left
 	// for a single token, at most one per scope and period, each as the
 	// refusal it makes certain. See [meter.Refused].
-	full []toolloop.SpendOutcome
+	full []fullWindow
 	// recorded is every window whose refusal this meter has handed the
 	// counter, or is handing it now: a refusal is one event, written once
 	// per window per METER, so a resumed segment's own meter records its
@@ -186,6 +198,13 @@ type meter struct {
 	// records both), and every auxiliary call [meter.Record] posted. Per
 	// meter, as recorded is. See [meter.chargedIn].
 	charged map[chargedWindow]int
+}
+
+// fullWindow is one window a meter has seen full: the refusal it makes
+// certain, and the end that refusal stands until, judged on the fleet's time.
+type fullWindow struct {
+	outcome toolloop.SpendOutcome
+	ends    fleettime.Deadline
 }
 
 // heldWindow names one window a meter holds: the scope as a refusal names it
@@ -210,11 +229,15 @@ var (
 	_ auxspend.Budget      = (*meter)(nil)
 )
 
-// windows is the day, week and month this instant falls in on the pinned
+// windows is the day, week and month the fleet's time is in on the company's
 // clock.
 func (m *meter) windows() coord.Windows {
-	return coord.WindowsAt(m.now(), m.basis.zone)
+	return coord.WindowsAt(m.clock(), m.basis.zone)
 }
+
+// Day is the label of the day a charge made now counts in, by the cut
+// [meter.Spend] makes. See [toolloop.BudgetMeter.Day].
+func (m *meter) Day() string { return m.windows()[0].Label }
 
 // Spend records a round that has already been spent and judges whether it
 // fitted, in ONE operation. See coord.Budgets.Charge, which counts a round it
@@ -229,14 +252,16 @@ func (m *meter) windows() coord.Windows {
 func (m *meter) Spend(ctx context.Context, tokens int) (_ toolloop.SpendOutcome, err error) {
 	defer origin.Stamp(&err)
 	windows := m.windows()
+	day := windows[0].Label
 	got, err := m.budgets.Charge(context.WithoutCancel(ctx), coord.ChargeRequest{
 		Seat: m.agentScope, Tokens: tokens, Windows: windows,
 		OrgCaps: m.basis.org, SeatCaps: m.basis.seat,
 	})
 	if err != nil {
 		// NOT a refusal: "out of tokens" is a budget event an operator
-		// acts on, "the counter is unreachable" an outage.
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: %w", err)
+		// acts on, "the counter is unreachable" an outage. The day is
+		// named still: the round was spent, in it.
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: %w", err)
 	}
 	// Tallied refused or not: the counter counts both.
 	m.tally(windows, tokens)
@@ -245,25 +270,26 @@ func (m *meter) Spend(ctx context.Context, tokens int) (_ toolloop.SpendOutcome,
 	// else's. Kept too is every other capped window the round left full,
 	// of either scope: a round the seat refuses can leave the company's day
 	// at its ceiling, and the company, judged first, refuses the next one.
-	outcome := toolloop.SpendOutcome{OK: true}
+	outcome := toolloop.SpendOutcome{OK: true, Day: day}
 	if !got.OK {
+		ends := coord.WindowEnd(got.RefusedWindow)
 		outcome = toolloop.SpendOutcome{
 			Scope: got.RefusedScope, Used: got.RefusedUsed, Limit: got.RefusedLimit,
 			Period: got.RefusedPeriod, Window: got.RefusedWindow.Label,
-			ResetsAt: got.RefusedWindow.End,
+			ResetsAt: ends.Shown(), Day: day,
 		}
-		m.keepFull(outcome)
+		m.keepFull(outcome, ends)
 	}
 	m.keepFilled(got)
 	if cause := context.Cause(ctx); cause != nil {
-		return toolloop.SpendOutcome{}, fmt.Errorf("engine: budget: the round is "+
+		return toolloop.SpendOutcome{Day: day}, fmt.Errorf("engine: budget: the round is "+
 			"recorded and the turn has ended: %w", cause)
 	}
 	return outcome, nil
 }
 
 // Record post-charges an AUXILIARY call of the turn — tokens already spent, in
-// the windows current when it returned, on the turn's pinned clock — refusing
+// the windows at, the fleet's time pinned when it returned, cuts — refusing
 // nothing, and keeps every capped window the answer shows full, as a round's
 // answer is kept. See [auxspend.Budget.Record].
 //
@@ -273,7 +299,7 @@ func (m *meter) Spend(ctx context.Context, tokens int) (_ toolloop.SpendOutcome,
 // partial write ([coord.SeatUncountedError]) is neither kept, so the next
 // charge is the gate, nor tallied ([meter.chargedIn]), so a launch may reckon
 // more room than there is and wait a window longer: the side a floor errs on.
-func (m *meter) Record(ctx context.Context, tokens int, at time.Time) error {
+func (m *meter) Record(ctx context.Context, tokens int, at fleettime.Clock) error {
 	windows := coord.WindowsAt(at, m.basis.zone)
 	got, err := m.budgets.PostCharge(ctx, m.agentScope, tokens, windows)
 	if err != nil {
@@ -324,9 +350,9 @@ func (m *meter) Held(ctx context.Context) error { return toolloop.Refusal(ctx, m
 // meet, if this meter has seen one. See [toolloop.BudgetMeter.Refused].
 //
 // From answers the counter already gave, never a read ([meter.standing]):
-// each full window is final until it turns over on the turn's pinned clock,
-// because the ceilings are pinned and a counter only grows (package doc,
-// "Budget holds on the pinned clock", for the one edge). Every caller asks
+// each full window is final until its end passes on the fleet's time, because
+// the ceilings are pinned and a counter only grows (package doc, "Budget holds
+// on the fleet's time"). Every caller asks
 // immediately before a call and makes none on true, so a true answer is the
 // gate turning that call away, and the first per window is stamped as a
 // refusal ([meter.record]). The answer is then named again from the stamp's
@@ -342,24 +368,25 @@ func (m *meter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) {
 
 // standing is the refusal this meter holds, asking the counter nothing and
 // recording nothing: of the capped windows an answer showed with no room for a
-// single token ([windowRefuses]) still current on its clock, the one the
+// single token ([windowRefuses]) whose end has not passed, the one the
 // counter's own rule names ([namesBefore]). A window with some room but less
 // than the next call needs refuses it too, but the meter does not know the
 // call's size, so it names the full one: certain, if not always the counter's
 // choice. See [meter.Refused].
 func (m *meter) standing() (toolloop.SpendOutcome, bool) {
-	now := m.now()
+	c := m.clock().Pinned()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var named toolloop.SpendOutcome
 	found := false
 	for _, full := range m.full {
-		if !now.Before(full.ResetsAt) {
-			// Turned over: the next charge meets a fresh window.
+		if full.ends.Passed(c) {
+			// Turned over on every node: the next charge meets a fresh
+			// window.
 			continue
 		}
-		if !found || namesBefore(full, named) {
-			named, found = full, true
+		if !found || namesBefore(full.outcome, named) {
+			named, found = full.outcome, true
 		}
 	}
 	return named, found
@@ -470,16 +497,17 @@ func namesBefore(a, b toolloop.SpendOutcome) bool {
 // keepFull records a window this meter has seen full, replacing what it held
 // for the same scope and period: a window that turned over and filled again is
 // one record, not two.
-func (m *meter) keepFull(full toolloop.SpendOutcome) {
+func (m *meter) keepFull(full toolloop.SpendOutcome, ends fleettime.Deadline) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	kept := fullWindow{outcome: full, ends: ends}
 	for i, held := range m.full {
-		if held.Scope == full.Scope && held.Period == full.Period {
-			m.full[i] = full
+		if held.outcome.Scope == full.Scope && held.outcome.Period == full.Period {
+			m.full[i] = kept
 			return
 		}
 	}
-	m.full = append(m.full, full)
+	m.full = append(m.full, kept)
 }
 
 // keepFilled records every capped window a charge left with no room, in the
@@ -500,10 +528,11 @@ func (m *meter) keepFullIn(name string, usage coord.Usage, caps coord.Caps) {
 		if !windowRefuses(slot, ceiling) {
 			continue
 		}
+		ends := coord.WindowEnd(slot.Window)
 		m.keepFull(toolloop.SpendOutcome{
 			Scope: name, Used: slot.Used, Limit: ceiling,
-			Period: p, Window: slot.Window.Label, ResetsAt: slot.Window.End,
-		})
+			Period: p, Window: slot.Window.Label, ResetsAt: ends.Shown(),
+		}, ends)
 	}
 }
 
@@ -584,8 +613,9 @@ type refusal struct {
 	// own: the window the seat waits on. See By for the one that refuses.
 	Scope string
 
-	// Window is the refusing window, cut on the pinned clock. Its End is
-	// when the scope next has room without a ceiling being raised.
+	// Window is the refusing window, cut on the fleet's time. Its end
+	// ([refusal.ends]) is when the scope next has room without a ceiling
+	// being raised.
 	Window period.Window
 	Used   int
 	Limit  int
@@ -598,6 +628,9 @@ type refusal struct {
 	// company still refuses the next charge.
 	By string
 }
+
+// ends is the end of r's window as the deadline a seat waiting on it holds.
+func (r refusal) ends() fleettime.Deadline { return coord.WindowEnd(r.Window) }
 
 // refusing reports the capped window of either scope that turns the seat's
 // next charge away, if any.
@@ -743,8 +776,8 @@ func (m *meter) auxiliary() auxspend.Budget {
 // judge the spend already in it, and every counter reader (`crewlet budgets`,
 // the live meter) show a true figure; the round trip is the price.
 //
-// The basis is the epoch c, the one the turn was PINNED to; the instant is
-// [Engine.now], which every reader built from the meter inherits. Concrete so
+// The basis is the epoch c, the one the turn was PINNED to; the clock is
+// [Engine.budgetClock], which every reader built from the meter inherits. Concrete so
 // callers reach its headroom and windows; [meter.budget] and [meter.auxiliary]
 // make it an interface, nil where it is nil.
 func (e *Engine) meterFor(c *Company, handle string) *meter {
@@ -761,7 +794,7 @@ func (e *Engine) meterFor(c *Company, handle string) *meter {
 	}
 	return &meter{
 		budgets: e.budgets(), agentScope: coord.AgentScope(agentID.String()),
-		basis: basisOf(c, seat), now: e.now,
+		basis: basisOf(c, seat), clock: e.budgetClock,
 	}
 }
 

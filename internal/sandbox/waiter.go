@@ -145,10 +145,14 @@ type WaiterOptions struct {
 	// waiting half an hour.
 	Now func() time.Time
 
-	// Fleet is the fleet's time a run's turn cap is judged on
-	// ([PendingRun.Deadline]), read at each judgement: the engine's
-	// FleetTime. Required.
+	// Fleet is the fleet's time a run's turn cap ([PendingRun.Deadline]) and
+	// its row's hold ([PendingRun.Held]) are judged on, read at each
+	// judgement: the engine's FleetTime. Required.
 	Fleet func() fleettime.Clock
+
+	// Mint is a completion announcement's instant ([announcementOf]): the
+	// engine's event mint. Nil is the wall clock.
+	Mint func() fleettime.Started
 
 	// Refresh is handed every running box this poll reaches, after its
 	// keepalive, to bring up to date what the box holds that expires while
@@ -263,6 +267,7 @@ type Waiter struct {
 	dutyTTL   time.Duration
 	now       func() time.Time
 	fleet     func() fleettime.Clock
+	mint      func() fleettime.Started
 	refresh   RefreshFunc
 
 	record   func(ctx context.Context, run PendingRun, value string, expires time.Time) error
@@ -372,6 +377,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		dutyTTL:   opts.DutyTTL,
 		now:       opts.Now,
 		fleet:     opts.Fleet,
+		mint:      opts.Mint,
 		refresh:   opts.Refresh,
 		record:    opts.Record,
 		save:      opts.Save,
@@ -692,7 +698,7 @@ func (w *Waiter) order(runs []PendingRun, listed time.Time) []task {
 			// refused its claim, a keepalive would keep alive the very box
 			// the ending is reclaiming, and a reap would race the ending's
 			// own reclaim.
-		case run.Status == StatusRunning && run.SandboxID != "" && !run.Held(now):
+		case run.Status == StatusRunning && run.SandboxID != "" && !run.Held(w.fleet()):
 			work = append(work, task{run: run, listed: listed})
 		case pauseExpired(run, now):
 			work = append(work, task{run: run, reap: true})
@@ -1255,8 +1261,10 @@ func (w *Waiter) reapOne(ctx context.Context, manager *Manager, run PendingRun) 
 // it, as the waiter that drives the job's box makes one: what a node that owes
 // the job's completion a re-fire with no delivery in hand offers its
 // coordinator ([Coordinator.RecoverSeat]), so the two never say the job
-// differently.
-func announcementOf(run PendingRun) (types.ExecutorFinished, *events.Event) {
+// differently. at is the announcement's instant, one reading of the mint
+// ([instant]): a waiter publishes it twice and a coordinator hands it to a
+// resume as its trigger, so the queue never stamps it.
+func announcementOf(run PendingRun, at time.Time) (types.ExecutorFinished, *events.Event) {
 	completion := types.ExecutorFinished{
 		Agent:       run.AgentID,
 		AgentHandle: run.AgentHandle,
@@ -1274,8 +1282,19 @@ func announcementOf(run PendingRun) (types.ExecutorFinished, *events.Event) {
 	announcement := events.New(completion, events.TraceContext{
 		TraceID: run.TraceID, ParentSpanID: run.SpanID,
 	})
-	announcement.Source = run.Role
+	announcement.Source, announcement.Timestamp = run.Role, at
 	return completion, announcement
+}
+
+// instant is one reading of mint, or of the wall clock where it is nil: the
+// instant of an event published more than once, or handed on unpublished,
+// which the queue would otherwise stamp anew at each publish (ADR-0203, "An
+// event's instant").
+func instant(mint func() fleettime.Started) time.Time {
+	if mint == nil {
+		return fleettime.New(nil, nil).Started().Shown()
+	}
+	return mint().Shown()
 }
 
 // publishCompletion announces the completion and routes the resume to the
@@ -1286,7 +1305,7 @@ func announcementOf(run PendingRun) (types.ExecutorFinished, *events.Event) {
 // per-seat control copy is a command to the one node holding the seat, which a
 // fleet-wide group would hand to a non-owner (N-1)/N of the time.
 func (w *Waiter) publishCompletion(ctx context.Context, run PendingRun, public bool, read time.Time) error {
-	completion, announcement := announcementOf(run)
+	completion, announcement := announcementOf(run, instant(w.mint))
 	askedRow(announcement, read)
 
 	// THE EVENTS COPY ONCE PER JOB: it is the record that the job finished,

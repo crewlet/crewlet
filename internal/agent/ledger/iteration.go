@@ -96,7 +96,7 @@ type Call struct {
 // FormatOptions controls how a run of calls renders.
 //
 // The zero value is the VERBATIM contract Review's single-iteration evidence
-// log depends on: nothing fitted, no read cap, nothing dropped. The
+// log depends on: nothing omitted, no read cap, nothing dropped. The
 // cross-round ledger opts into the budgets explicitly.
 type FormatOptions struct {
 	// Skip names never render. Meta-tools (activate_tool, list_..._tools)
@@ -108,8 +108,9 @@ type FormatOptions struct {
 	// gate resolved them. Positively is the operative word — see phase.Delivery.
 	Reads []string
 
-	// ValueLimit is the budget past which an argument value or a failed
-	// call's error is a [Piece] the caller fits; 0 renders every one whole.
+	// ValueLimit is the budget past which an argument value, a failed call's
+	// error or a write's answer is shown by its size and digest; 0 renders
+	// every one whole.
 	ValueLimit int
 
 	// MaxReadCalls caps the READ lines one render shows: [FormatCalls]'s
@@ -117,12 +118,8 @@ type FormatOptions struct {
 	// one.
 	MaxReadCalls int
 
-	// Fitted is the caller's rewrite of each piece [CallPieces] named.
-	// A piece missing from it renders whole.
-	Fitted Fitted
-
-	// Answers ends a successful write's line with what it returned, fitted
-	// past ValueLimit as an error is ([PieceAnswer]): the lists a run that
+	// Answers ends a successful write's line with what it returned, omitted
+	// past ValueLimit as an error is: the lists a run that
 	// starts a session of its own is told its round made, which it remembers
 	// none of. A read's answer is never shown, since a read can be run again.
 	Answers bool
@@ -136,7 +133,7 @@ type FormatOptions struct {
 	// Notes is words a call's line ends with, per group of a
 	// [FormatCallGroups] render and per call BY ITS PLACE IN THE GROUP: ""
 	// or a place past the end for none, so nil renders every line as it was.
-	// Rendered as given: never a piece, fitted or counted against a budget.
+	// Rendered as given: never omitted or counted against a budget.
 	// A call the render leaves out prints no note.
 	//
 	// BY PLACE, NEVER BY SHOWN POSITION: skipped names and reads past the cap
@@ -156,18 +153,11 @@ type FormatOptions struct {
 // listing them; and the calls the session holds that a told call could be
 // taken for, listed again, rendered together under one read cap
 // ([FormatCallGroups]).
-// The caller fits the pieces it names and sets [FormatOptions.Fitted].
 func Format(skip, reads []string) FormatOptions {
 	return FormatOptions{
 		Skip: skip, Reads: reads,
 		ValueLimit: ValueLimit, MaxReadCalls: MaxReadCalls, OneLine: true,
 	}
-}
-
-// visible is the calls a render of one list shows: everything but the skipped
-// names, and the reads past MaxReadCalls.
-func visible(calls []Call, opts FormatOptions) []Call {
-	return ShownCallGroups([][]Call{calls}, opts)[0]
 }
 
 // ShownIndices is the places in each group of the calls a [FormatCallGroups]
@@ -251,8 +241,7 @@ func FormatCalls(calls []Call, opts FormatOptions) string {
 // call's line ends with the [FormatOptions.Notes] for its place in its group.
 //
 // ONE CAP, NEVER ONE PER GROUP: N lists capped apart would tell N times the
-// reads the cap allows. Fit them with [CallPieces] over the groups'
-// concatenation, which names exactly what this shows.
+// reads the cap allows.
 func FormatCallGroups(groups [][]Call, opts FormatOptions) []string {
 	at := ShownIndices(groups, opts)
 	out := make([]string, len(groups))
@@ -301,7 +290,7 @@ func renderCalls(calls []Call, at []int, notes []string, opts FormatOptions) str
 
 // CallLine is the two halves of call's line as [FormatCalls] draws it under
 // opts: what was called, `name(args)`, and its outcome, `success` or `error: `
-// and the error, fitted as the render fits it. A line joins them with ` → `,
+// and the error, omitted past the render's limit. A line joins them with ` → `,
 // and a render adds its read marker and note after.
 //
 // ONE LINE EACH under [FormatOptions.OneLine]: every line break in the tool's
@@ -312,27 +301,19 @@ func renderCalls(calls []Call, at []int, notes []string, opts FormatOptions) str
 func CallLine(call Call, opts FormatOptions) (called, outcome string) {
 	outcome = "success"
 	if answers(call, opts) {
-		// FITTED as an error is: the first ValueLimit characters, a rewrite
-		// past them, so the identifier a write returned (a created item's
-		// key, a message's id) reaches a run that remembers none of it.
-		text := call.Result
-		if over(text, opts.ValueLimit) {
-			text = opts.Fitted.text(Piece{Kind: PieceAnswer, Text: text, Limit: opts.ValueLimit})
-		}
-		outcome = "success: " + oneLine(text, opts)
+		// SHOWN as an error is: whole within ValueLimit, so the identifier
+		// a write returned (a created item's key, a message's id) reaches a
+		// run that remembers none of it; past it, by size and digest.
+		outcome = "success: " + oneLine(shownPayload(call.Result, opts.ValueLimit), opts)
 	}
 	if call.Failed {
-		// FITTED, like the arguments beside it. Call.Result is the
+		// BOUNDED, like the arguments beside it. Call.Result is the
 		// tool's own output, which is a PAYLOAD by this package's
 		// definition — authored outside the engine and unbounded, so a
 		// failed HTTP call can put a whole error document on one
 		// ledger line, re-sent on every round of every later phase.
 		// The full text is on the phase event this line summarises.
-		text := call.Result
-		if over(text, opts.ValueLimit) {
-			text = opts.Fitted.text(Piece{Kind: PieceError, Text: text, Limit: opts.ValueLimit})
-		}
-		outcome = "error: " + oneLine(text, opts)
+		outcome = "error: " + oneLine(shownPayload(call.Result, opts.ValueLimit), opts)
 	}
 	args := renderArgs(call.Args, opts)
 	switch {
@@ -501,10 +482,7 @@ type Iteration struct {
 // done, do not repeat" while the reviewer frames it as duplicate-delivery
 // evidence, so engine prose stays in the prompt package and this stays a
 // renderer.
-//
-// fitted is the caller's rewrite of the pieces [IterationPieces] named; nil
-// renders every payload whole.
-func RenderIterations(records []Iteration, skip []string, fitted Fitted) string {
+func RenderIterations(records []Iteration, skip []string) string {
 	if len(records) == 0 {
 		return ""
 	}
@@ -519,7 +497,6 @@ func RenderIterations(records []Iteration, skip []string, fitted Fitted) string 
 			lines = append(lines, "Set out to: "+rec.Intent)
 		}
 		opts := Format(skip, rec.Reads)
-		opts.Fitted = fitted
 		lines = append(lines, "Called:")
 		// "(none)" ONLY FOR A ROUND THAT CALLED NOTHING: one whose record
 		// keeps its calls as a tally alone — a parked turn's closed round
@@ -531,16 +508,11 @@ func RenderIterations(records []Iteration, skip []string, fitted Fitted) string 
 			lines = append(lines, elided)
 		}
 		if rec.Text != "" {
-			// FITTED at render, whole in the record. See
-			// RenderedArtifactLimit: this text is a whole tool loop's
-			// assistant output, one per iteration, re-sent on every round
-			// of every later phase — so past the limit it is rewritten
-			// to fit, deliverable first, rather than cut from either end.
-			text := rec.Text
-			if over(text, RenderedArtifactLimit) {
-				text = fitted.text(Piece{Kind: PieceProduced, Text: text, Limit: RenderedArtifactLimit})
-			}
-			lines = append(lines, "Produced: "+text)
+			// WHOLE: the round's own draft, the thing the next round
+			// exists to revise. Prompt weight is a smaller cost than a
+			// round that cannot see what it is correcting, and a cut
+			// draft reads as the whole draft.
+			lines = append(lines, "Produced: "+rec.Text)
 		}
 		if rec.CompletedWork != "" {
 			lines = append(lines, "Reviewer, on what already landed: "+rec.CompletedWork)

@@ -117,6 +117,12 @@ type Publisher interface {
 // repository's detail still names its latest expunge.
 const eventBudget = 5 * time.Second
 
+// LogClock is the code log's clock: the stream leader's, which stamped every
+// push's and publication's instant on its rows (jetstream.DomainLog.Clock).
+type LogClock interface {
+	Clock(ctx context.Context) (time.Time, error)
+}
+
 // Options builds a [Compactor]. Every field but Events, Faults, Metrics, Logger
 // and Now is required, and New refuses a missing one by name.
 type Options struct {
@@ -131,6 +137,9 @@ type Options struct {
 	// function, because an activation moves them under a running compactor
 	// (a build's window charge and pack.windowMemory read max_blob_bytes).
 	Limits func() gitlet.Limits
+	// LogClock is the code log's clock, which ages the instants its rows
+	// carry ([Due]); this node's own marks are aged on Now.
+	LogClock LogClock
 	// Events is this node's event stream, which every expunge commit this
 	// node proposes and hears applied is announced on (code_expunged); nil
 	// announces none.
@@ -303,6 +312,7 @@ type Compactor struct {
 	// tails is when this node's publication loop first listed each
 	// repository's current tail: what [Due]'s ceiling runs from
 	// ([Compactor.sightTails]).
+	//fleettime:local this node's own sighting, aged only by this node's loop
 	tails map[string]time.Time
 	// caps is every repository whose build wrote more outputs than one
 	// compaction records, or an output past the bundle rule twice: the pack
@@ -384,6 +394,7 @@ func New(o Options) (*Compactor, error) {
 	need(o.Maintainers == nil, "Maintainers")
 	need(strings.TrimSpace(o.NodeID) == "", "NodeID")
 	need(o.Limits == nil, "Limits")
+	need(o.LogClock == nil, "LogClock")
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("%w: %s missing", ErrOptions, strings.Join(missing, ", "))
 	}

@@ -135,17 +135,6 @@ var valueFields = []string{"tool", "outcome", "position", "op_id", "id", "item",
 	// A HOME BOARD SAVED: the seat it is kept under, by its handle.
 	"seat"}
 
-// writtenForThePerson are the answers whose text at one path is a model's
-// answer written FOR the person who asked, by tool and path: the product
-// itself, read as the person's own answer and never a tool's sentence to a
-// model. Scoped to the tool and the path, never the key: the same key on
-// another tool, or deeper in this one, is walked like any other.
-var writtenForThePerson = map[string][]string{
-	// answer_knowledge's answer, in markdown, as the tool answers it and
-	// as the act route nests it under `receipt`.
-	builtin.AnswerKnowledgeTool: {".answer_md", ".receipt.answer_md"},
-}
-
 // modelFraming is each mark a model's framing of somebody's words leaves on a
 // string (internal/provenance): a fence's opening or closing line, the escape
 // a marker-shaped run is defused with, and the stand-in for a turn's token.
@@ -162,17 +151,14 @@ var modelFraming = []struct {
 	{regexp.MustCompile(regexp.QuoteMeta(provenance.TokenRemoved)), "the stand-in for a fence's token"},
 }
 
-// AnswerProblems is every sentence the decoded answer of tool carries that is
+// AnswerProblems is every sentence the decoded answer carries that is
 // not worded for a person, each named by its path: every string at any depth
 // outside the value fields, so a receipt field a tool fills with a model's
 // sentence is found whatever it is called; and a model's framing anywhere,
 // the value fields included ([framed]).
-func AnswerProblems(tool string, answer any) []string {
+func AnswerProblems(answer any) []string {
 	var out []string
 	sentences("", answer, func(path, text string) {
-		if slices.Contains(writtenForThePerson[tool], path) {
-			return
-		}
 		for _, problem := range Problems(text) {
 			out = append(out, fmt.Sprintf("%s is not worded for a person: %s: %q",
 				path, problem, text))

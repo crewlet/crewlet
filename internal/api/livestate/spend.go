@@ -47,7 +47,7 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 	now := s.clock()
 	moved := s.expireSpend(now)
 	if env.ID != "" {
-		if _, counted := s.spendIDs[env.ID]; counted {
+		if _, counted := s.spendIDs[env.ID]; counted || s.spendRetired.has(env.ID, now) {
 			return moved
 		}
 	}
@@ -116,12 +116,13 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 	case auxiliarySpendType:
 		// THE AUXILIARY MODEL'S SPEND, filed as the store's writer files
 		// it: the auxiliary phase, its purpose as the worker, its stage,
-		// the calls it coalesced — and a PERSON's as the person, under
+		// the calls it coalesced (none on an earlier day's share of a call
+		// that ended on a later one) — and a PERSON's as the person, under
 		// their seat's role, since a person is no agent role.
 		rec.Phase, rec.HostPhase, rec.Iteration = tokens.PhaseAuxiliary, "", 0
 		rec.Worker = str(payload, "purpose")
 		rec.Stage = str(payload, "stage")
-		rec.Calls = max(num(payload, "calls"), 1)
+		rec.Calls = num(payload, "calls")
 		if rec.AgentID == "" {
 			rec.Person = str(payload, "actor_seat")
 		}
@@ -193,6 +194,7 @@ func (s *LiveState) holdSpend(e spendEntry) {
 // whether any left. Its work is the records it drops: they are the front of the
 // dated records, and it stops at the first that is still inside the window.
 func (s *LiveState) expireSpend(now time.Time) bool {
+	s.spendRetired.evict(now)
 	aged := s.agedSpend(now)
 	s.spend = s.dropSpend(s.spend, aged)
 	return aged > 0
@@ -250,8 +252,30 @@ func (s *LiveState) dropSpend(list []spendEntry, n int) []spendEntry {
 // an id left behind by a dropped record would make the map the one structure
 // here that grows for the life of the process.
 func (s *LiveState) forgetSpend(leaving []spendEntry) {
+	now := s.clock()
 	for i := range leaving {
 		delete(s.spendIDs, leaving[i].EventID)
+		s.retireSpend(leaving[i], now)
+	}
+}
+
+// retireSpend keeps a leaving record's id while a repeat of it would still be
+// counted: until its stamp is a window old, when [LiveState.foldSpend] refuses
+// the repeat as aged. A record the window aged by its own stamp needs nothing;
+// one the count cap took, or one stamped ahead (aged from its arrival), does.
+// An undated record's repeat is never refused by age, so its id is kept a
+// window from its leaving, the longest the window would have held it.
+func (s *LiveState) retireSpend(entry spendEntry, now time.Time) {
+	if entry.EventID == "" {
+		return
+	}
+	stamped := newStamp(entry.Timestamp)
+	until := now.Add(LiveSpendWindow)
+	if stamped.valid {
+		until = stamped.t.Add(LiveSpendWindow)
+	}
+	if until.After(now) {
+		s.spendRetired.put(entry.EventID, until)
 	}
 }
 

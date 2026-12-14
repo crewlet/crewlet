@@ -775,8 +775,8 @@ func TestASettledTurnCarriesTheInteractionsItParkedWith(t *testing.T) {
 	}
 }
 
-// WHO ASKED REACHES THE TURN CONTEXT ON EVERY SEGMENT, which is what a
-// refresh_memory call tells the memory filter. A dispatch reads them off its
+// WHO ASKED REACHES THE TURN CONTEXT ON EVERY SEGMENT, which is whom a
+// refresh_memory call shows preference notes about. A dispatch reads them off its
 // interactions; a resumed segment re-reads no trigger, so it reads the ones
 // its turn parked with — or a note about one person could be applied to a
 // turn somebody else started.

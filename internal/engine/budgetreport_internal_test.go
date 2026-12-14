@@ -18,7 +18,7 @@ import (
 func meteringReporter(t *testing.T, now time.Time) (*budgetReporter, *coordmem.Fleet) {
 	t.Helper()
 	fleet := coordmem.NewFleet()
-	windows := coord.WindowsAt(now, time.UTC)
+	windows := windowsAt(now, time.UTC)
 	if _, err := fleet.PostCharge(t.Context(), coord.AgentScope("x"), 250, windows); err != nil {
 		t.Fatalf("PostCharge: %v", err)
 	}

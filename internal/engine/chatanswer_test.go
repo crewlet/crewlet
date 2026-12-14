@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -107,7 +108,7 @@ func newChatAnswerRig(t *testing.T) *chatAnswerRig {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
-	rig := &chatAnswerRig{org: o, queue: q, store: sandbox.NewCoordStore(coordmemory.NewFleet())}
+	rig := &chatAnswerRig{org: o, queue: q, store: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)}
 	if err := q.Subscribe(ctx, topics.Event(types.ExecutorAnswered{}.EventType()), "answered",
 		func(_ context.Context, ev *events.Event) queue.Result {
 			rig.mu.Lock()
@@ -347,3 +348,7 @@ func wakeBody(t *testing.T, ev *events.Event) string {
 	}
 	return n.Body
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

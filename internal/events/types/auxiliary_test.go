@@ -10,7 +10,7 @@ import (
 // The store promotes a top-level `failed: true` into the tag the turn list
 // marks a whole turn failed by, and the live projection derives a turn's
 // failure from the same key — so a record of spend that carried one would
-// paint a turn red because its memory filter timed out. Failure travels as a
+// paint a turn red because its wake triage timed out. Failure travels as a
 // COUNT, which no reader takes for the turn's outcome.
 func TestAnAuxiliaryRecordCarriesNoFailureMark(t *testing.T) {
 	t.Parallel()
@@ -45,7 +45,7 @@ func TestAuxiliaryPurposesAndStagesAreClosedSets(t *testing.T) {
 			t.Errorf("stage %q is published and not valid", s)
 		}
 	}
-	for _, unknown := range []AuxPurpose{"", "condense_", "condense_novel", "a_later_worker"} {
+	for _, unknown := range []AuxPurpose{"", "condense_thread", "a_later_worker"} {
 		if unknown.Valid() {
 			t.Errorf("purpose %q reads as valid", unknown)
 		}
@@ -54,9 +54,6 @@ func TestAuxiliaryPurposesAndStagesAreClosedSets(t *testing.T) {
 		if unknown.Valid() {
 			t.Errorf("stage %q reads as valid", unknown)
 		}
-	}
-	if got := AuxCondense("thread"); got != "condense_thread" || !got.Valid() {
-		t.Errorf("AuxCondense(thread) = %q, valid %v", got, got.Valid())
 	}
 }
 
@@ -70,14 +67,14 @@ func TestAnAuxiliarySummaryNamesTheSpendAndWhoItWasFor(t *testing.T) {
 		want string
 	}{{
 		name: "a seat's",
-		rec: AuxiliarySpend{RoleName: "Dev", Purpose: AuxMemoryFilter, Calls: 1,
+		rec: AuxiliarySpend{RoleName: "Dev", Purpose: AuxWakeTriage, Calls: 1,
 			TotalTokens: 420, Model: "claude-haiku-4-5"},
-		want: "Dev spent 420 tokens on memory filter (1 call, claude-haiku-4-5)",
+		want: "Dev spent 420 tokens on wake triage (1 call, claude-haiku-4-5)",
 	}, {
 		name: "a person's, with a failed call",
-		rec: AuxiliarySpend{ActorSeat: "alice", Purpose: AuxCondense("source"), Calls: 3,
+		rec: AuxiliarySpend{ActorSeat: "alice", Purpose: AuxAssistantTitle, Calls: 3,
 			FailedCalls: 1, TotalTokens: 9000, ProviderKey: "cheap"},
-		want: "alice spent 9000 tokens on condense source (3 calls, 1 failed, cheap)",
+		want: "alice spent 9000 tokens on assistant title (3 calls, 1 failed, cheap)",
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -26,9 +26,9 @@ type keyState struct {
 	episodes int
 	current  string
 
-	// hold is when the key's hold lapses (zero for good), valid while one
-	// is set; holdSeverity and holdEpisode its severity and the episode
-	// whose dismissal set it.
+	// hold is when the key's hold lapses on the advisor log's clock (zero
+	// for good), valid while one is set; holdSeverity and holdEpisode its
+	// severity and the episode whose dismissal set it.
 	hold         sql.NullInt64
 	holdSeverity Severity
 	holdEpisode  string
@@ -63,13 +63,22 @@ func loadKey(ctx context.Context, tx *sql.Tx, keyID string) (keyState, error) {
 }
 
 // holds reports whether the key's hold keeps an episode of severity quiet at
-// the instant at: a hold not yet lapsed, with no graver severity.
-func (k keyState) holds(severity Severity, at time.Time) bool {
-	if !k.hold.Valid {
+// logNow, the advisor log's clock: a hold not yet lapsed on it, with no graver
+// severity. A zero logNow (not read) lapses no hold. Lapsed only strictly past
+// the stored lapse's microsecond, since the raw broker instant it was counted
+// from may lie up to a microsecond after the stored one (ADR-0210).
+func (k keyState) holds(severity Severity, logNow time.Time) bool {
+	if !k.hold.Valid || severity.Rank() > k.holdSeverity.Rank() {
 		return false
 	}
-	lapsed := k.hold.Int64 != 0 && k.hold.Int64 <= store.EncodeTime(at)
-	return !lapsed && severity.Rank() <= k.holdSeverity.Rank()
+	lapsed := k.hold.Int64 != 0 && !logNow.IsZero() && k.hold.Int64 < store.EncodeTime(logNow)
+	return !lapsed
+}
+
+// datedHold reports whether an opening at severity is judged on the log's
+// clock: the key holds a hold that lapses, and severity does not outrank it.
+func (k keyState) datedHold(severity Severity) bool {
+	return k.hold.Valid && k.hold.Int64 != 0 && severity.Rank() <= k.holdSeverity.Rank()
 }
 
 // withIneffective is the key's ineffective list with digest added once, as a

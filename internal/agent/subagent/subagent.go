@@ -82,7 +82,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -306,12 +305,6 @@ type Config struct {
 	// here would reach the surface unannotated, read by every classifier as a
 	// tool nobody can prove read-only.
 	Discovery func(surface func() *tools.Surface) []tools.Entry
-
-	// Compact is the PARENT seat's compactor, which rewrites a dependency's
-	// answer that will not fit its share of a dependent task's prompt — see
-	// [dependencyBudget]. The zero value rewrites nothing, and every answer
-	// is then carried whole.
-	Compact compact.Bound
 
 	// Workers are the templates this seat may delegate to, already
 	// narrowed to what its role can see. A task naming one that is not
@@ -783,7 +776,7 @@ func run(ctx context.Context, began time.Time, cfg Config, provider llm.Provider
 		MaxTurns:       task.maxTurns,
 		Skills:         cfg.Skills,
 	})
-	res.UserPrompt = withDependencies(ctx, cfg.Compact, task.Prompt, deps)
+	res.UserPrompt = withDependencies(task.Prompt, deps)
 
 	progress := &toolloop.Progress{}
 	loop, err := toolloop.Run(ctx, toolloop.Config{
@@ -818,6 +811,7 @@ func run(ctx context.Context, began time.Time, cfg Config, provider llm.Provider
 		res.Rounds = loop.RoundsUsed
 		res.InputTokens, res.OutputTokens = loop.InputTokens, loop.OutputTokens
 		res.CacheRead, res.CacheWrite = loop.CacheRead, loop.CacheWrite
+		res.Days = loop.Days
 		res.RoundRecords = loop.Rounds
 		res.Exhausted = loop.ExhaustedRounds
 		res.Model = loop.Model
@@ -841,6 +835,7 @@ func run(ctx context.Context, began time.Time, cfg Config, provider llm.Provider
 	res.Rounds = partial.RoundsUsed
 	res.InputTokens, res.OutputTokens = partial.InputTokens, partial.OutputTokens
 	res.CacheRead, res.CacheWrite = partial.CacheRead, partial.CacheWrite
+	res.Days = partial.Days
 	res.RoundRecords = partial.Rounds
 	res.Model = partial.Model
 	res.ProviderKey = partial.ProviderKey
@@ -994,10 +989,14 @@ func (m *sliceMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutco
 		return outcome, nil
 	}
 	if !fits {
-		return toolloop.SpendOutcome{OK: false, Scope: ScopeSubagent, Used: used, Limit: m.cap}, nil
+		return toolloop.SpendOutcome{OK: false, Scope: ScopeSubagent, Used: used, Limit: m.cap,
+			Day: outcome.Day}, nil
 	}
 	return outcome, nil
 }
+
+// Day is the parent meter's: a slice cuts no day of its own.
+func (m *sliceMeter) Day() string { return m.inner.Day() }
 
 // Refused reports a refusal every further charge of the call is certain to
 // meet: the parent's, where its meter holds one, and otherwise the slice's own

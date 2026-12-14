@@ -157,63 +157,47 @@ func TestAStaleRoundOfTheSameCallIsIgnored(t *testing.T) {
 	}
 }
 
+// A STRAGGLER DOES NOT RESURRECT A FINISHED PHASE, WHATEVER ITS STAMP: a round
+// arriving after its own completion would find no live call and seed a fresh
+// one, an in-flight row on a finished phase that nothing would ever clear. Its
+// publisher's clock says nothing either way, so one stamped after the
+// completion is dropped too.
+//
+// Mutation: read no finish mark in applyProgress, and the round seeds a call.
 func TestAStragglerDoesNotResurrectAFinishedPhase(t *testing.T) {
 	t.Parallel()
-	// A phase publishes its last round and its completion back to back on
-	// DIFFERENT topics, and the API reads them through one wildcard
-	// subscription where cross-topic order is not guaranteed. A round
-	// arriving after its own completion would find no live call and seed a
-	// fresh one — an in-flight row on a finished phase that nothing would
-	// ever clear.
 	s := livestate.New()
 	s.Apply(env("agent_phase_started", planCall()))
 	s.Apply(env("agent_phase_completed", planCall(), at("2026-06-14T12:00:05+00:00")))
 	s.Apply(env("agent_turn_progress",
 		with(planCall(), map[string]any{"round_num": 3, "response": "late"}),
-		streamOnly, at("2026-06-14T12:00:04+00:00")))
+		streamOnly, at("2026-06-14T12:00:09+00:00")))
 
 	if call := liveCallOf(t, s, "Lead"); call != nil {
 		t.Errorf("live call = %+v: a straggler resurrected a finished phase", call)
 	}
 }
 
-func TestTheStragglerGuardComparesInstantsNotEncodings(t *testing.T) {
-	t.Parallel()
-	// The same moment, spelled two ways. "Z" sorts AFTER "+" as a raw
-	// string, so a straggler encoded one way reads as newer than the
-	// completion encoded the other.
-	s := livestate.New()
-	s.Apply(env("agent_phase_started", planCall()))
-	s.Apply(env("agent_phase_completed", planCall(), at("2026-06-14T12:00:05+00:00")))
-	s.Apply(env("agent_turn_progress",
-		with(planCall(), map[string]any{"round_num": 3, "response": "late"}),
-		streamOnly, at("2026-06-14T12:00:05Z")))
-
-	if call := liveCallOf(t, s, "Lead"); call != nil {
-		t.Errorf("live call = %+v: a straggler won on its encoding", call)
-	}
-}
-
+// A PHASE RUN AGAIN UNDER ITS KEY COMES BACK ON SCREEN. The counterfactual to
+// the straggler guard: a parked turn's resume that runs again — held until its
+// seat's budget has room, or retried, perhaps on the seat's next holder —
+// opens its review again under the coordinates the attempt before it COMPLETED
+// under. Its start clears the finish mark, the one event that may, and its
+// rounds come back whatever their publisher's clock says: here an hour behind
+// the completion's.
+//
+// Mutation: leave the finish mark at the phase's start, and the review run
+// again stays invisible.
 func TestAPhaseRunAgainUnderItsKeyComesBackOnScreen(t *testing.T) {
 	t.Parallel()
-	// The counterfactual to the straggler guard, and the reason it is a
-	// timestamp rather than a flag: a parked turn's resume that runs again —
-	// held until its seat's budget has room, or retried — opens its review
-	// again under the coordinates the attempt before it COMPLETED under, and
-	// streams that review's rounds under them. Those rounds are strictly
-	// newer than the completion, and swallowing them would leave the review
-	// invisible for the rest of its run.
-	//
-	// The later round is spelled naive and the completion aware, which is the
-	// mixed encoding that made this break: compared raw, nine minutes later
-	// sorts BEFORE the completion.
 	base := with(planCall(), map[string]any{"phase": "review"})
 	s := livestate.New()
 	s.Apply(env("agent_phase_started", base))
 	s.Apply(env("agent_phase_completed", base, at("2026-06-14T12:00:05+00:00")))
+	s.Apply(env("agent_phase_started", base, at("2026-06-14T11:09:00+00:00")))
 	s.Apply(env("agent_turn_progress",
 		with(base, map[string]any{"round_num": 1, "response": "judged again"}),
-		streamOnly, at("2026-06-14T12:09:00")))
+		streamOnly, at("2026-06-14T11:09:01+00:00")))
 
 	call := liveCallOf(t, s, "Lead")
 	if call == nil {
@@ -233,9 +217,9 @@ func TestAPhaseRunAgainUnderItsKeyComesBackOnScreen(t *testing.T) {
 // review ran again, until the new run passed the old one's round — which a
 // review of four rounds may never do.
 //
-// Mutation: read a frozen call as the one a start or a round names, and the
-// failed call stays on the seat; carry its prompt or its clock into the run
-// again, and the new run is drawn with the failed attempt's.
+// Mutation: read a frozen call as the one a start names, and the failed call
+// stays on the seat; carry its round into the run again, and the new run's
+// first round is dropped.
 func TestAPhaseThatRunsAgainAfterItFailedIsDrawnAsTheNewRun(t *testing.T) {
 	t.Parallel()
 	review := with(planCall(), map[string]any{"phase": "review"})
@@ -264,10 +248,13 @@ func TestAPhaseThatRunsAgainAfterItFailedIsDrawnAsTheNewRun(t *testing.T) {
 		t.Parallel()
 		s := failedAttempt(t)
 		was := byName(liveCallOf(t, s, "Lead").Versions)
-		// A straggler start of the failed attempt's own moves nothing.
-		s.Apply(env("agent_phase_started", review, at("2026-06-14T12:00:00Z")))
+		// A round of the run again before its start is a straggler of the
+		// failed attempt as far as anything can tell, and moves nothing.
+		s.Apply(env("agent_turn_progress", with(review, map[string]any{
+			"round_num": 0, "response": "too early",
+		}), streamOnly, at("2026-06-14T13:00:00Z")))
 		if call := liveCallOf(t, s, "Lead"); call == nil || !call.Failed {
-			t.Fatalf("live call = %+v, want the failure kept against its own straggler", call)
+			t.Fatalf("live call = %+v, want the failure kept until the phase starts again", call)
 		}
 
 		s.Apply(env("agent_phase_started", review, at("2026-06-14T13:00:01Z")))
@@ -287,29 +274,6 @@ func TestAPhaseThatRunsAgainAfterItFailedIsDrawnAsTheNewRun(t *testing.T) {
 				t.Errorf("the run again's %s is at %d, the failed attempt's was %d; want it newer",
 					field, v, was[field])
 			}
-		}
-	})
-
-	t.Run("its first round first", func(t *testing.T) {
-		t.Parallel()
-		s := failedAttempt(t)
-		s.Apply(env("agent_turn_progress", with(review, map[string]any{
-			"round_num": 0, "response": "the run again",
-		}), streamOnly, at("2026-06-14T13:00:03Z")))
-		call := liveCallOf(t, s, "Lead")
-		if call == nil || call.Failed || !call.InProgress || call.Response != "the run again" {
-			t.Fatalf("live call = %+v, want the run again's first round", call)
-		}
-		if call.StartedAt != "2026-06-14T13:00:03Z" {
-			t.Errorf("started at %q, want the run again's own first instant", call.StartedAt)
-		}
-		// Its own opening frame, overtaken by that round, still names its
-		// prompt: nothing of the failed attempt's is in the way.
-		s.Apply(env("agent_turn_progress", with(review, map[string]any{
-			"round_num": -1, "prompt": "judge it again",
-		}), streamOnly, at("2026-06-14T13:00:02Z")))
-		if call := liveCallOf(t, s, "Lead"); call == nil || call.Prompt != "judge it again" {
-			t.Errorf("live call = %+v, want the run again's own prompt", call)
 		}
 	})
 }
@@ -442,21 +406,26 @@ func TestARunningCallSaysWhatItsFrameLeftOut(t *testing.T) {
 	}
 }
 
-func TestAProgressRoundForAnotherCallLosesToANewerOne(t *testing.T) {
+// A LATER CALL OF THE TURN REPLACES THE HELD ONE, WHATEVER ITS STAMP. The turn
+// moved on to its next phase, published by the seat's next holder on a clock
+// an hour behind the round held: compared by stamp, the newer call was dropped
+// and the seat drew the phase that had ended.
+//
+// Mutation: drop a round of another call stamped before the held call's last
+// update, and the review stays hidden behind the execute round.
+func TestALaterCallOfTheTurnReplacesTheHeldOneWhateverItsStamp(t *testing.T) {
 	t.Parallel()
-	// Not the same call, and the one held is newer: a delivery that
-	// crossed with a phase transition must not roll the row back.
 	s := livestate.New()
 	s.Apply(env("agent_turn_progress",
-		with(planCall(), map[string]any{"phase": "execute", "round_num": 0, "response": "current"}),
+		with(planCall(), map[string]any{"phase": "execute", "round_num": 5, "response": "executing"}),
 		streamOnly, at("2026-06-14T12:00:10+00:00")))
 	s.Apply(env("agent_turn_progress",
-		with(planCall(), map[string]any{"round_num": 5, "response": "older phase"}),
-		streamOnly, at("2026-06-14T12:00:02+00:00")))
+		with(planCall(), map[string]any{"phase": "review", "round_num": 0, "response": "reviewing"}),
+		streamOnly, at("2026-06-14T11:00:12+00:00")))
 
 	call := liveCallOf(t, s, "Lead")
-	if call.Response != "current" {
-		t.Errorf("response = %q: an older call replaced a newer one", call.Response)
+	if call == nil || call.Phase != "review" || call.Response != "reviewing" {
+		t.Errorf("live call = %+v: the turn's later call was refused on its stamp", call)
 	}
 }
 
@@ -589,12 +558,10 @@ func TestADiscardedStragglerDoesNotLeaveTheSeatLookingBusy(t *testing.T) {
 
 func TestAnOpeningRoundThatBeatsItsPhaseStartIsNotBlanked(t *testing.T) {
 	t.Parallel()
-	// agent_phase_started and agent_turn_progress travel on DIFFERENT
-	// subjects and reach the API through one wildcard subscription, so the
-	// first round can land first. The seed used to be unconditional: it
-	// replaced a call that already had a model, a response and tool calls
-	// with an empty placeholder, and the reorder guard could not catch it
-	// because applyProgress never advances the state clock.
+	// The first round can land before its phase's start (the API came up
+	// between them, or a publisher's frames crossed). The seed used to be
+	// unconditional: it replaced a call that already had a model, a response
+	// and tool calls with an empty placeholder.
 	s := livestate.New()
 	s.Apply(env("agent_turn_progress",
 		with(planCall(), map[string]any{
@@ -663,9 +630,8 @@ func TestALiveCallRemembersWhenItStarted(t *testing.T) {
 
 func TestAnOpeningRoundThatBeatsItsPhaseStartOpensTheClock(t *testing.T) {
 	t.Parallel()
-	// The round and the start travel on different subjects. When the round
-	// lands first there is no start to carry forward, so it opens one rather
-	// than leaving the elapsed time unmeasurable.
+	// When the round lands first there is no start to carry forward, so it
+	// opens one rather than leaving the elapsed time unmeasurable.
 	s := livestate.New()
 	s.Apply(env("agent_turn_progress", with(planCall(), map[string]any{"round_num": 0}),
 		streamOnly, at("2026-06-14T12:00:05+00:00")))
@@ -717,9 +683,8 @@ func TestThePromptSurvivesRoundsThatDoNotCarryIt(t *testing.T) {
 	}
 }
 
-// AND IT STILL LANDS WHEN IT LOSES THE RACE. The opening frame travels on a
-// different subject from the rounds, so it can arrive after one — and the
-// stale-round guard would drop it, leaving the call with no prompt for its
+// AND IT STILL LANDS WHEN IT LOSES THE RACE. The opening frame can arrive after
+// a round — and the stale-round guard would drop it, leaving the call with no prompt for its
 // whole life. It fills in what it alone carries and moves nothing else.
 func TestAnOpeningFrameThatArrivesLateStillDeliversThePrompt(t *testing.T) {
 	t.Parallel()

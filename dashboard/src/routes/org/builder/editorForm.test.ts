@@ -200,6 +200,28 @@ describe("a seat", () => {
     ]);
   });
 
+  // ONE LINE, AS TYPED: a title is trimmed like a name, and emptying its box
+  // removes the key, so a seat with no title has none in the document.
+  test("a title is written trimmed, and an emptied title is removed", () => {
+    const initial = seatForm(dev(), "", undefined);
+    expect(initial.title).toBe("");
+    const titled = { ...initial, title: "  Software Engineer " };
+    expect(seatParts("seat:dev", dev(), initial, titled, { editableHandle: false })).toEqual([
+      {
+        type: "updateSeat",
+        target: "seat:dev",
+        set: [{ path: ["title"], value: "Software Engineer" }],
+      },
+    ]);
+    const data: ConfigRole = { ...dev(), title: "Software Engineer" };
+    const stored = seatForm(data, "", undefined);
+    expect(stored.title).toBe("Software Engineer");
+    const cleared = { ...stored, title: "" };
+    expect(seatParts("seat:dev", data, stored, cleared, { editableHandle: false })).toEqual([
+      { type: "updateSeat", target: "seat:dev", set: [{ path: ["title"] }] },
+    ]);
+  });
+
   test("an existing seat's handle is never written, however the form holds it", () => {
     const initial = seatForm(dev(), "", undefined);
     const form = { ...initial, handle: "renamed" };

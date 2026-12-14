@@ -1,11 +1,9 @@
 package sandbox
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -20,14 +18,14 @@ import (
 // transcript (one bound, so they agree on how much of a run survives), in
 // bytes: all ride the `executor_collected` event, refused whole past
 // [github.com/crewlet/crewlet/internal/queue.MaxPayloadBytes] with the run's
-// only spend record. Worst case, measured redacted ([Coordinator.fitText],
+// only spend record. Worst case, measured redacted ([fitText],
 // [boundTranscript]): (3 × 256 KiB + 16 of refs [MaxDeliveredRefBytes] + 1 of
 // question [decision.MaxQuestion] + 64 of diagnostic [events.MaxDiagnosticBytes] +
 // 2 of reasons [MaxFellBackBytes], [boundReason]) × 6 for JSON ≈ 5 MiB, plus
 // a few KiB of identifiers; a new field of box-written text needs a term here.
-// Past it the report and failure are condensed ([Condenser]), since a cut head
-// reads as the whole; the transcript, read only by a person, keeps whole lines
-// from both ends and the note between them, all within it ([transcriptHeadBytes]).
+// Past it the report keeps whole lines from its start, the failure both ends,
+// each with a note where the rest was ([wholeLines]); the transcript whole
+// lines from both ends, its note within the bound ([transcriptHeadBytes]).
 const MaxRunTextBytes = 256 << 10
 
 // MaxFileBytes is the most one [Sandbox.ReadFile] reads out of a box, bounding
@@ -160,8 +158,8 @@ func readCapped(r io.Reader, path string, limit int) ([]byte, error) {
 	return raw, nil
 }
 
-// RunPart names which piece of a collected run's account a [Condenser] is
-// asked to rewrite, because what a rewrite must keep differs between them.
+// RunPart names a piece of a collected run's account, because what a cut must
+// keep differs between them ([keepLines]).
 type RunPart string
 
 const (
@@ -171,14 +169,6 @@ const (
 	// status, its harness's own error, and what it printed to stderr.
 	PartFailure RunPart = "failure"
 )
-
-// RunParts is every part a [Condenser] can be asked about. A run's question
-// is none of them: it is asked through a tool that holds it to its bounds
-// before it is recorded ([Ask.Validate]), so there is nothing to condense.
-var RunParts = []RunPart{PartReport, PartFailure}
-
-// Valid reports whether the part is one this package names.
-func (p RunPart) Valid() bool { return slices.Contains(RunParts, p) }
 
 // MaxDeliveredRefBytes bounds the branches and pull requests a run's record
 // lists as delivered. They are read from the whole report with no count (every
@@ -219,15 +209,8 @@ func boundReason(why string, bound int) string {
 	return textcut.Within(opening, bound)
 }
 
-// MaxCondenseBytes is the most text one [Condenser] call reads: the engine
-// compactor's compact.MaxChunks pieces of compact.ChunkBytes, 2 MiB; past it
-// the compactor refuses before asking a model. Declared here because this
-// package cannot import the compactor (it sits on the model providers), and
-// pinned to those constants by the engine's test.
-const MaxCondenseBytes = 2 << 20
-
 // failureReserve is held back from a runner's failure detail for what the
-// coordinator may put in front of it before condensing: the wall-clock-cap
+// coordinator may put in front of it: the wall-clock-cap
 // sentence and its separator ([endedAtDeadline]). A KiB is several times that
 // (a test holds the sentence to half), leaving room to reword it. A runner
 // holds its own failure to [MaxFailureBytes] exactly, measured redacted whole
@@ -236,26 +219,15 @@ const MaxCondenseBytes = 2 << 20
 const failureReserve = 1 << 10
 
 // MaxFailureBytes is the most a runner's failure detail ([Result.Error]) may
-// be: [MaxCondenseBytes] less [failureReserve], so a failure built around a
-// long stderr can still be shown to a model whole. A runner composes its own
-// sentences and gives the error stream only what is left.
-const MaxFailureBytes = MaxCondenseBytes - failureReserve
-
-// Condenser rewrites a piece of a collected run's account past
-// [MaxRunTextBytes] into at most budget bytes on the seat's auxiliary model:
-// the engine's compactor, whose chain and budget are the engine's. It is handed
-// the run because the call is filed under the run's turn, and reads at most
-// [MaxCondenseBytes] per call. The answer carries its own condensed label; an
-// error means the caller's fallback stands. The spend is answered whatever the
-// error (a too-long rewrite was still paid for), and rides [Result.Condensed]
-// to the segment that resumes from it, since no segment runs during collection.
-type Condenser interface {
-	Condense(ctx context.Context, run PendingRun, part RunPart, text string,
-		budget int) (string, AuxTokens, error)
-}
+// be: [MaxRunTextBytes] less [failureReserve], so the record carries a
+// runner's failure whole beside the coordinator's sentence, and the runner,
+// which knows what its harness's error stream holds, chooses what is kept. A
+// runner composes its own sentences and gives the error stream only what is
+// left.
+const MaxFailureBytes = MaxRunTextBytes - failureReserve
 
 // fitResult holds a collected run's account to its record: the report and the
-// failure to [MaxRunTextBytes], condensed past it, plus the transcript and the
+// failure to [MaxRunTextBytes] by whole lines, plus the transcript and the
 // refs (the run's own and its push record's, one budget, [boundPushed]).
 // Applied ONCE, where every collected result enters the coordinator, before
 // anything is published or resumed, so the record, its retries and the
@@ -263,13 +235,11 @@ type Condenser interface {
 // because the coordinator trusts no runner ([collectedRecord]) and an
 // unbounded record is refused with the run's only spend. Two halves, because a
 // box and its seat may be on different nodes ([BoxReader]): [boundBox], no
-// model, where the box is read; [Coordinator.fitText], where the result is
-// used, under the turn that pays, and where the push record is read.
-func (c *Coordinator) fitResult(ctx context.Context, run PendingRun, result Result) Result {
-	return c.fitText(ctx, run, boundBox(result))
-}
+// model, where the box is read; [fitText], where the result is used and where
+// the push record is read.
+func fitResult(result Result) Result { return fitText(boundBox(result)) }
 
-// boundBox is the half of [Coordinator.fitResult] that reads no model: the
+// boundBox is the half of [fitResult] that reads no model: the
 // transcript and the delivered refs held to their bounds, what was left out
 // counted. Applied ONCE, where the box is read: a second pass counts nothing.
 // The transcript's counts are ADDED to a runner's, which counted what it left
@@ -301,12 +271,14 @@ const MaxRunEventBytes = 16 << 10
 
 // BoxReadCarries are the bounds, tried in turn, a box's host holds each piece
 // of a result's text to before replying to the asking node ([CarriedResult]):
-// the first whose sealed reply fits the broker's ceiling. [MaxCondenseBytes]
-// first, so the asker condenses exactly as it would a text it read itself;
-// that fits [queue.MaxPayloadBytes] unless the text is written to grow
-// several-fold under JSON, and then [MaxRunTextBytes], whose arithmetic fits
-// whatever the text.
-var BoxReadCarries = []int{MaxCondenseBytes, MaxRunTextBytes}
+// the first whose sealed reply fits the broker's ceiling. Eight times
+// [MaxRunTextBytes] first: the asker measures each piece redacted, and a
+// redaction lengthens text at most sevenfold ([fitText]), so it
+// holds the piece to its bound exactly as it would a text it read itself; that
+// fits [queue.MaxPayloadBytes] unless the text is written to grow several-fold
+// under JSON, and then [MaxRunTextBytes], whose arithmetic fits whatever the
+// text.
+var BoxReadCarries = []int{8 * MaxRunTextBytes, MaxRunTextBytes}
 
 // BoxReadHeldBytes is the weight a box read's answer holds: the most one
 // collection holds at once on the box's host ([Runner.Collect]: the result file
@@ -332,8 +304,9 @@ func CarriedResult(result Result, budget int) Result {
 	return result
 }
 
-// carriedPart is one piece held to budget, note included — the room
-// [condensable] leaves for its note, for the same reason.
+// carriedPart is one piece held to budget, note included: the note's width at
+// its widest, every line and every byte counted, so the note it gets cannot be
+// longer than the room.
 func carriedPart(part RunPart, text string, budget int, why string) string {
 	if len(text) <= budget {
 		return text
@@ -342,24 +315,19 @@ func carriedPart(part RunPart, text string, budget int, why string) string {
 	return keepLines(part, text, budget-room, why)
 }
 
-// fitText is the half of [Coordinator.fitResult] a model may write: the report
-// and the failure, each held to its bound and condensed past it.
+// fitText is the half of [fitResult] a model may write: the report
+// and the failure, each held to its bound by whole lines ([wholeLines]).
 //
-// Each is measured REDACTED, as the record carries it, and a model's rewrite is
-// redacted before it is measured ([Coordinator.condensed]): a redaction can
-// lengthen text sevenfold (a password's value written in a string, in pieces
-// between escaped breaks, becomes a marker a piece) and the publish redacts
-// again, so a piece measured unredacted could ride the record at seven times
-// its bound. Over redacted text the publish's pass changes nothing, save the
-// one shape internal/redact's package doc names, so [MaxRunTextBytes]'s
+// Each is measured REDACTED, as the record carries it: a redaction can
+// lengthen text sevenfold (a password written in a string, in pieces between
+// escaped breaks, becomes a marker per piece) and the publish redacts again,
+// so a piece measured unredacted could ride the record at seven times its
+// bound. Over redacted text the publish's pass changes nothing, save the one
+// shape internal/redact's package doc names, so [MaxRunTextBytes]'s
 // arithmetic holds whatever the runner did.
-func (c *Coordinator) fitText(ctx context.Context, run PendingRun, result Result) Result {
-	// THIS COLLECTION'S OWN, counted from nothing: a runner that set it would
-	// charge the turn for a rewrite nobody made.
-	result.Condensed = AuxTokens{}
-	result.Text = c.fitPart(ctx, run, PartReport, redact.Secrets(result.Text), MaxRunTextBytes, &result.Condensed)
-	result.Error = c.fitPart(ctx, run, PartFailure, redact.Secrets(result.Error), MaxRunTextBytes,
-		&result.Condensed)
+func fitText(result Result) Result {
+	result.Text = fitPart(PartReport, redact.Secrets(result.Text), MaxRunTextBytes)
+	result.Error = fitPart(PartFailure, redact.Secrets(result.Error), MaxRunTextBytes)
 	// ONE BUDGET FOR THE RUN'S REFS: the push record's get what the run's own,
 	// bounded in [boundBox], leave ([boundPushed]).
 	left := MaxDeliveredRefBytes
@@ -488,78 +456,17 @@ const KeepEndMark = "…"
 // kib is a size as a reader says it, in KiB rounded up.
 func kib(n int) string { return fmt.Sprintf("%d KiB", (n+1023)/1024) }
 
-// fitPart holds one piece of a run's account to budget: condensed past it, and
-// in whole lines where no model can condense it ([wholeLines]).
-//
-// A failure past [MaxCondenseBytes] is first brought inside it, since nothing
-// outside this package keeps [MaxFailureBytes] and the compactor would refuse
-// it unasked: whole lines from both ends (the engine's start, the failure's
-// end) with a note inside the bound, and that is condensed. The fallback is
-// taken from the whole failure, so it carries one note, not two.
-func (c *Coordinator) fitPart(ctx context.Context, run PendingRun, part RunPart, text string,
-	budget int, spent *AuxTokens,
-) string {
+// fitPart holds one piece of a run's account to budget, by whole lines past
+// it ([wholeLines]).
+func fitPart(part RunPart, text string, budget int) string {
 	if len(text) <= budget {
 		return text
-	}
-	input := text
-	if part == PartFailure && len(input) > MaxCondenseBytes {
-		input = condensable(input)
-		if len(input) <= budget {
-			// What is left after the middle went fits whole: nothing for a model to
-			// do, and a condensed label would say what did not happen.
-			return input
-		}
-	}
-	if rewritten, ok := c.condensed(ctx, run, part, input, budget, spent); ok {
-		return rewritten
 	}
 	return wholeLines(part, text, budget)
 }
 
-// condensable is a failure past [MaxCondenseBytes] held to it — note
-// included — by the failure's own whole-lines rule.
-func condensable(text string) string {
-	why := fmt.Sprintf("past the %d KiB one condensation reads", MaxCondenseBytes>>10)
-	// The note's width at its widest — every line and every byte of the
-	// text counted — so the note it gets cannot be longer than the room.
-	room := len(omittedNote(len(text)+1, "intervening", len(text), why)) + 1
-	return keepLines(PartFailure, text, MaxCondenseBytes-room, why)
-}
-
-// condensed is the seat's auxiliary model's rewrite of a piece past its
-// budget, or false, logged, where none could be had; the attempt's cost is
-// added to spent either way. The rewrite is REDACTED BEFORE IT IS MEASURED, and
-// one the redaction puts past budget is refused like one too long, so the
-// redacted whole-lines fallback stands: no runner redacted the model's text,
-// and the publish's redaction could lengthen it past its bound ([boundReason]).
-func (c *Coordinator) condensed(ctx context.Context, run PendingRun, part RunPart, text string,
-	budget int, spent *AuxTokens,
-) (string, bool) {
-	if c.condense == nil {
-		return "", false
-	}
-	rewritten, cost, err := c.condense.Condense(ctx, run, part, text, budget)
-	*spent = spent.Plus(cost)
-	var detail string
-	if err == nil {
-		// The whole redaction's size decides, and one within budget is all
-		// of its opening ([redact.Prefix]).
-		redacted, whole := redact.Prefix(rewritten, budget)
-		if whole <= budget {
-			return redacted, true
-		}
-		detail = fmt.Sprintf("the rewrite, redacted, came back at %d bytes, past the %d-byte bound", whole, budget)
-	} else {
-		detail = err.Error()
-	}
-	log.WarnContext(ctx, "sandbox_run_text_not_condensed", "turn_id", run.TurnID,
-		"launch_id", run.LaunchID, "part", string(part), "bytes", len(text), "error", detail)
-	return "", false
-}
-
-// wholeLines is a piece that could not be condensed, held to budget by leaving
-// WHOLE LINES out and saying how many, never by cutting one. A report (or a
+// wholeLines is a piece past its bound, held to it by leaving WHOLE LINES out
+// and saying how many, never by cutting one. A report (or a
 // question) keeps its START, where its point is. A failure keeps BOTH ENDS: its
 // end for most of the budget, where a process names what broke, and its start
 // up to [failureHeadShare], where the engine speaks (an unread piece, the exit
@@ -569,7 +476,7 @@ func (c *Coordinator) condensed(ctx context.Context, run PendingRun, part RunPar
 // the whole budget leaves nothing, and the note says so.
 func wholeLines(part RunPart, text string, budget int) string {
 	return keepLines(part, text, budget, fmt.Sprintf(
-		"past the %d KiB a run's record carries for it, and no model could condense them", budget>>10))
+		"past the %d KiB a run's record carries for it", budget>>10))
 }
 
 // keepLines is [wholeLines] with the note's reason given: why the lines it
@@ -601,8 +508,8 @@ func keepLines(part RunPart, text string, budget int, why string) string {
 		strings.Join(lines[tail:], "")
 }
 
-// failureHeadShare is the share of a failure's budget its START keeps when no
-// model could condense it: an eighth, 32 KiB of [MaxRunTextBytes], holding the
+// failureHeadShare is the share of a failure's budget its START keeps when it
+// is held by whole lines: an eighth, 32 KiB of [MaxRunTextBytes], holding the
 // engine's sentences (a few hundred bytes each) and the opening of a long
 // harness error; the rest is the end, where a process names what broke.
 const failureHeadShare = 8

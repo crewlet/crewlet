@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -96,8 +97,8 @@ func TestASeatParkedThousandsOfTimesIsStillMeasured(t *testing.T) {
 	seat := uuid.New()
 	// 3,000 parks of a minute each, one every three minutes, from the window's start.
 	log := newPagedLog(parkedEvery(seat, from, 3_000, 3*time.Minute, time.Minute))
-	s := Sources{FleetTime: fleettime.New(nil, nil), Events: log}
-	stops, err := s.seatStops(t.Context(), from, to, now)
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: log}
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatalf("6,000 stop records: %v", err)
 	}
@@ -122,7 +123,8 @@ func TestReadingTheStopsHoldsAPageAndTheStretchesNotTheRecords(t *testing.T) {
 	rows[released] = append(rows[released], store.EventRecord{ID: "in", AgentID: seat.String(),
 		Time: from.Add(3 * time.Hour)})
 	log := newPagedLog(rows)
-	stops, err := Sources{FleetTime: fleettime.New(nil, nil), Events: log}.seatStops(t.Context(), from, to, now)
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: log}
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +205,8 @@ func TestTheStopsReadNewestFirstAreTheStopsReadOldestFirst(t *testing.T) {
 		// AS THE OLDEST-FIRST READ TOOK THEM: by type in [stopEvents]' order.
 		slices.SortStableFunc(marks, func(a, b stopMark) int { return cmp.Compare(a.kind, b.kind) })
 		want, _ := stoppedIn(oldestFirst(marks, floor, to), from, to)
-		stops, err := Sources{FleetTime: fleettime.New(nil, nil), Events: newPagedLog(rows)}.seatStops(t.Context(), from, to, now)
+		s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: newPagedLog(rows)}
+		stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,8 +255,8 @@ func TestAWindowsRefusalsReadItsPayloadOnce(t *testing.T) {
 		log.payloads[r.ID] = payload
 	}
 	counting := countingLog{pagedLog: log, reads: &reads}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Events: counting, Company: func() (*config.Company, *org.Organization) { return cfg, roster }}
-	stops, err := s.seatStops(t.Context(), from, to, now)
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: counting, Company: func() (*config.Company, *org.Organization) { return cfg, roster }}
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +274,7 @@ func TestAWindowsRefusalsReadItsPayloadOnce(t *testing.T) {
 	for _, r := range refusals {
 		log.payloads[r.ID] = unknown
 	}
-	stops, err = s.seatStops(t.Context(), from, to, now)
+	stops, err = s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,4 +292,30 @@ type countingLog struct {
 func (l countingLog) ByID(ctx context.Context, id string) (store.EventRecord, eventfan.Coverage, error) {
 	*l.reads++
 	return l.pagedLog.ByID(ctx, id)
+}
+
+// A LIVE PAUSE WHOSE RECORD AND EVENT STRADDLE THE FLOOR STILL STOPS THE SEAT.
+// The record and its event are stamped apart, so the record can stand just
+// above the history's floor while the event fell just under it: read by
+// neither half if the record counted only below the floor. Here the record is
+// a second above it and no event is left.
+//
+// Mutation: take a pause's record only where it is older than the floor, and
+// the seat reads as free all week.
+func TestALivePauseStraddlingTheFloorStillStopsTheSeat(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 14, 9, 0, 0, 0, time.UTC)
+	to := time.Date(2030, 1, 14, 0, 0, 0, 0, time.UTC)
+	from := to.AddDate(0, 0, -7)
+	seat := uuid.New()
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
+		Events: newPagedLog(map[string][]store.EventRecord{}),
+		Pauses: pauseList{pauses: []coord.SeatPause{{Seat: seat, At: now.Add(-store.EventHistory + time.Second)}}}}
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, whole := stoppedIn(stops[seat.String()], from, to); got != 7*24*time.Hour || !whole {
+		t.Errorf("stopped %s (whole %v), want the whole week the pause stands", got, whole)
+	}
 }

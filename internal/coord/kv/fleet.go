@@ -1222,11 +1222,11 @@ func (f *FleetStore) PostCharge(ctx context.Context, seat string, tokens int, wi
 	if err := windows.Validate(); err != nil {
 		return coord.Spend{}, fmt.Errorf("coord/kv: %w", err)
 	}
-	org, _, err := f.count(ctx, coord.OrgScope, tokens, windows, nil, false)
+	org, err := f.postCount(ctx, coord.OrgScope, tokens, windows)
 	if err != nil {
 		return coord.Spend{}, err
 	}
-	agent, _, err := f.count(context.WithoutCancel(ctx), seat, tokens, windows, nil, false)
+	agent, err := f.postCount(context.WithoutCancel(ctx), seat, tokens, windows)
 	if err != nil {
 		// THE COMPANY KEEPS IT, for Charge's reason; a caller that retries
 		// finishes the seat's half alone (PostChargeSeat).
@@ -1256,7 +1256,7 @@ func (f *FleetStore) PostChargeSeat(ctx context.Context, seat string, tokens int
 	if err := windows.Validate(); err != nil {
 		return coord.Usage{}, fmt.Errorf("coord/kv: %w", err)
 	}
-	agent, _, err := f.count(ctx, seat, tokens, windows, nil, false)
+	agent, err := f.postCount(ctx, seat, tokens, windows)
 	if err != nil {
 		return coord.Usage{}, err
 	}
@@ -1275,7 +1275,7 @@ func (f *FleetStore) PostChargeOrg(ctx context.Context, tokens int, windows coor
 	if err := windows.Validate(); err != nil {
 		return coord.Usage{}, fmt.Errorf("coord/kv: %w", err)
 	}
-	org, _, err := f.count(ctx, coord.OrgScope, tokens, windows, nil, false)
+	org, err := f.postCount(ctx, coord.OrgScope, tokens, windows)
 	if err != nil {
 		return coord.Usage{}, err
 	}
@@ -1358,6 +1358,18 @@ func (f *FleetStore) count(ctx context.Context, scope string, tokens int, window
 		return coord.Tally{}, nil, err
 	}
 	return tally, refusing, nil
+}
+
+// postCount adds spend that already happened in windows to one scope's
+// counter, in the windows it names alone ([coord.Tally.PostCount]), as one
+// compare-and-swap that judges nothing and leaves the stamps alone.
+func (f *FleetStore) postCount(ctx context.Context, scope string, tokens int,
+	windows coord.Windows) (coord.Tally, error) {
+
+	return f.casTally(ctx, scope, "charge the token counter",
+		func(stored coord.Tally, _ bool) (coord.Tally, bool) {
+			return stored.PostCount(tokens, windows, time.Now().UTC()), true
+		})
 }
 
 // casTally is one read-modify-write of a scope's counter under a
@@ -1798,7 +1810,8 @@ func (f *FleetStore) RecordApply(ctx context.Context, status coord.NodeApply) er
 	return nil
 }
 
-// Fleet returns every node's last status, freshest first.
+// Fleet returns every node's last status, each with its entry's stamp, in
+// [coord.FreshestFirst] order.
 func (f *FleetStore) Fleet(ctx context.Context) ([]coord.NodeApply, error) {
 	var out []coord.NodeApply
 	err := f.each(ctx, f.status, func(kve jetstream.KeyValueEntry) error {
@@ -1817,17 +1830,14 @@ func (f *FleetStore) Fleet(ctx context.Context) ([]coord.NodeApply, error) {
 			NodeID: node, Epoch: record.Epoch, RevisionID: record.RevisionID,
 			Applied: record.Applied, Serving: record.Serving, Boots: record.Boots,
 			Status: record.Status, Error: record.Error, UpdatedAt: record.UpdatedAt,
+			StoredAt: stampOf[coord.InApplyStatus](kve),
 		})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(out, func(a, b coord.NodeApply) int {
-		// NEWEST FIRST, so the negated compare; the node id breaks a tie
-		// ascending so one instant's statuses have a stable order.
-		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.NodeID, b.NodeID))
-	})
+	slices.SortFunc(out, coord.FreshestFirst)
 	return out, nil
 }
 

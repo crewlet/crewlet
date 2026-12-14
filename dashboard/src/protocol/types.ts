@@ -1610,6 +1610,8 @@ export type TokenBudget = {
 /** One seat in the company document, as `config.Role` writes it. */
 export interface ConfigRole {
   name: string;
+  /** What the seat does ("Software Engineer"), so the name can be anything. */
+  title?: string;
   kind?: string;
   handle?: string;
   email?: string;
@@ -1901,6 +1903,8 @@ export type PhaseLLM =
  */
 export interface OrgSeat {
   name: string;
+  /** What the seat does, drawn beside its name; absent when the seat has none. */
+  title?: string;
   kind?: string;
   handle?: string;
   goal?: string;

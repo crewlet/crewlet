@@ -67,9 +67,24 @@ func (c Clock) LapseIn(d time.Duration) Lapse { return Lapse{lapse: c.earliest()
 // latest: another node never ages it early.
 func (c Clock) Started() Started { return Started{started: c.latest()} }
 
+// StartedMeasured is [Clock.Started] from ONE reading, and whether a measure
+// within the cap bounded it: false is this node's own clock, before its first
+// measure, with none at all, or past the cap. The report only, for a caller
+// that counts the instants it mints unmeasured; one reading, so the stamp and
+// the report never disagree at the cap's edge.
+func (c Clock) StartedMeasured() (Started, bool) {
+	t, within, measured := c.read()
+	return Started{started: t.Add(within)}, measured
+}
+
 // Proved is now as the start of an age counted for its grantor, at the
 // earliest: another node never counts it fresh late.
 func (c Clock) Proved() Proved { return Proved{proved: c.earliest()} }
+
+// ProvedAgo is a proof d before now, stamped at the earliest the fleet's time
+// can be: an act from outside the engine that its sender dates d ago,
+// converted at receipt (package doc) and never counted fresh late.
+func (c Clock) ProvedAgo(d time.Duration) Proved { return Proved{proved: c.earliest().Add(-d)} }
 
 // DeadlinesPassedBy is the instant every [Deadline] at or before which has
 // passed on c, the earliest the fleet's time can be: a DOOR (package doc) for
@@ -81,6 +96,32 @@ func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
 // c, the latest the fleet's time can be: [Clock.DeadlinesPassedBy]'s door for
 // a column of lapses.
 func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
+
+// StartsAgedAt is the instant every [Started] is aged to on c, the earliest
+// the fleet's time can be: a DOOR (package doc) for a query whose column holds
+// starts, `start < StartsAgedAt().Add(-d)` selecting exactly those
+// [Started.Older] by d would, so a sweep or a horizon drops none early.
+func (c Clock) StartsAgedAt() time.Time { return c.earliest() }
+
+// AskedAt is ONE reading's two edges, for a read that pins the instant it is
+// asked at: floor, the earliest, is what a history's horizon is counted back
+// from, as [Clock.StartsAgedAt]; ceiling, the latest, caps its newest rows, so
+// no row stamped at or before the fleet's time is hidden. A row stamped past
+// the ceiling is not lost: it lands on a later read. An event's instant leads
+// the fleet's time by at most 2·[WindowClockErr] when measured, or by its
+// node's skew, at most [objstore.AssumedClockSkew], when not (ADR-0203, "An
+// event's instant"). A DOOR.
+func (c Clock) AskedAt() (floor, ceiling time.Time) {
+	t, within, _ := c.read()
+	return t.Add(-within), t.Add(within)
+}
+
+// CalendarAt is the instant a calendar window (a token budget's day, week or
+// month) is cut at, the latest the fleet's time can be: a window rolls on no
+// node later than the fleet's time does. A DOOR (package doc) only a function
+// carrying the `//fleettime:calendar` marker reads; the window's end waits as
+// a [CalendarDeadline].
+func (c Clock) CalendarAt() time.Time { return c.latest() }
 
 // Pinned is c fixed at ONE reading: this node's clock and its measure, read
 // once, here, so every later stamp and judgement of the result is made at that
@@ -153,23 +194,23 @@ func (c Clock) Happened(ctx context.Context) (Happened, error) {
 
 // latest is the latest the fleet's time can be now.
 func (c Clock) latest() time.Time {
-	t, within := c.read()
+	t, within, _ := c.read()
 	return t.Add(within)
 }
 
 // earliest is the earliest the fleet's time can be now.
 func (c Clock) earliest() time.Time {
-	t, within := c.read()
+	t, within, _ := c.read()
 	return t.Add(-within)
 }
 
-// read is the fleet's time and its error, or this node's clock and none
-// while there is no measure to correct it by.
-func (c Clock) read() (time.Time, time.Duration) {
+// read is the fleet's time, its error and true, or this node's clock, none
+// and false while there is no measure to correct it by.
+func (c Clock) read() (time.Time, time.Duration, bool) {
 	c.mustBeMade()
 	now := c.now().UTC()
 	if c.offset == nil {
-		return now, 0
+		return now, 0, false
 	}
 	d, within, ok := c.offset()
 	most := objstore.AssumedClockSkew
@@ -177,9 +218,9 @@ func (c Clock) read() (time.Time, time.Duration) {
 		most = min(most, c.most)
 	}
 	if !ok || within < 0 || within > most {
-		return now, 0
+		return now, 0, false
 	}
-	return now.Add(-d), within
+	return now.Add(-d), within, true
 }
 
 // mustBeMade panics on a Clock [New] did not make (package doc, "Zero values

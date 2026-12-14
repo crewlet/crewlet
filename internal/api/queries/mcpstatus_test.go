@@ -57,8 +57,58 @@ mcp_servers:
 // presentNode puts one node on the lease table and, where record is given,
 // writes its status record at the epoch of the presence it claimed; with no
 // record the node is live and says nothing, as one is before its writer's first
-// write at its epoch.
+// write at its epoch. Its model rows are built at pinned ([builtAt]).
 func presentNode(t *testing.T, backend coord.Backend, id string, record *coord.NodeStatusRecord) {
+	t.Helper()
+	if record != nil {
+		built := *record
+		built.Models = builtAt(pinned, record.Models)
+		record = &built
+	}
+	presentNodeAsWritten(t, backend, id, record)
+}
+
+// builtAt is models as a writer whose clock read now builds them: each span a
+// reader judges measured from the row's own instants, as the engine's
+// modelStatus does, so a case states one instant and its row carries both.
+func builtAt(now time.Time, models []coord.ModelStatus) []coord.ModelStatus {
+	//fixedwait:stated a case's instants against the writer's stated now
+	ago := func(t time.Time) time.Duration { return max(now.Sub(t), 0) }
+	out := slices.Clone(models)
+	for i := range out {
+		m := &out[i]
+		if !m.LastAnswer.IsZero() {
+			m.AnsweredAgo = ago(m.LastAnswer)
+		}
+		if f := m.LastFailure; f != nil {
+			failure := *f
+			failure.Ago = ago(f.At)
+			m.LastFailure = &failure
+		}
+		m.Limits = slices.Clone(m.Limits)
+		for j := range m.Limits {
+			l := &m.Limits[j]
+			l.SeenAgo = ago(l.Seen)
+			if !l.ResetsAt.IsZero() {
+				in := l.ResetsAt.Sub(now) //fixedwait:stated a case's reset against the writer's stated now
+				l.ResetsIn = &in
+			}
+		}
+		m.Homes = slices.Clone(m.Homes)
+		for j := range m.Homes {
+			m.Homes[j].Ago = ago(m.Homes[j].At)
+		}
+		m.Running = slices.Clone(m.Running)
+		for j := range m.Running {
+			m.Running[j].Ago = ago(m.Running[j].Since)
+		}
+	}
+	return out
+}
+
+// presentNodeAsWritten is [presentNode] with record's model rows as the case
+// wrote them, spans included.
+func presentNodeAsWritten(t *testing.T, backend coord.Backend, id string, record *coord.NodeStatusRecord) {
 	t.Helper()
 	presence, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
 		Owner: id + ":1", TTL: time.Minute, Meta: map[string]any{"roles": []string{"seats"}},

@@ -50,7 +50,9 @@ func encode(ev *events.Event) []byte {
 }
 
 // Record renders an event as a store row, reporting false for a type that is
-// not persisted — see [categories].
+// not persisted — see [categories]. Its time is the event's instant, which
+// every published event carries: the queue mints one an event names none of
+// before any listener sees it ([queue.Options.Stamp]).
 func Record(ev *events.Event) (store.EventRecord, bool) {
 	if ev == nil {
 		return store.EventRecord{}, false
@@ -67,14 +69,6 @@ func Record(ev *events.Event) (store.EventRecord, bool) {
 	if raw == nil {
 		return store.EventRecord{}, false
 	}
-	at := ev.Timestamp
-	if at.IsZero() {
-		// A zero time lands in year 1, permanently below every read
-		// floor: the row exists and no query returns it. The store
-		// refuses it outright, which would drop the event; stamping it
-		// now keeps it, one write late rather than lost.
-		at = time.Now().UTC()
-	}
 	filed, payload := ev.Type, raw
 	if d, ok := delivery(ev); ok {
 		filed, payload = d.filed, d.bytes
@@ -89,7 +83,7 @@ func Record(ev *events.Event) (store.EventRecord, bool) {
 		ID:           ev.ID.String(),
 		Type:         filed,
 		Source:       ev.Source,
-		Time:         at,
+		Time:         ev.Timestamp,
 		Category:     category,
 		Summary:      ev.Summary(),
 		Refs:         ev.References(),
@@ -122,10 +116,6 @@ func Envelope(ev *events.Event) (livestate.Envelope, bool) {
 	if category == "" && !LiveOnly(ev.Type) {
 		return livestate.Envelope{}, false
 	}
-	at := ev.Timestamp
-	if at.IsZero() {
-		at = time.Now().UTC()
-	}
 	// ENCODED ONCE, and the seat and the channel read off those bytes by
 	// the store's own rule ([store.ExtractTags]) rather than a second
 	// reading of the payload.
@@ -145,7 +135,7 @@ func Envelope(ev *events.Event) (livestate.Envelope, bool) {
 		// serializes to. A different spelling still orders — the parser
 		// degrades to lexicographic — but it orders WRONGLY against the
 		// ones that parsed.
-		Timestamp:    at.Format(time.RFC3339Nano),
+		Timestamp:    ev.Timestamp.Format(time.RFC3339Nano),
 		Source:       ev.Source,
 		Actor:        ev.Actor(),
 		Summary:      ev.Summary(),

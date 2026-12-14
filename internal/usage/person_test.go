@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
@@ -20,7 +21,7 @@ func personRecord(node, day, person string, models ...string) usage.Record {
 	}
 	for i, m := range models {
 		r.Tokens = append(r.Tokens, usage.Tokens{Phase: "auxiliary",
-			Worker: string(types.AuxAnswerKnowledge), Model: m,
+			Worker: string(types.AuxAssistantTitle), Model: m,
 			Input: int64(400 * (i + 1)), Output: 20, Total: int64(400*(i+1)) + 20, Calls: 1})
 	}
 	return r
@@ -32,9 +33,11 @@ func (e *events) personAsked(at time.Time, handle, role string, input, output in
 	e.t.Helper()
 	e.seq++
 	rec := types.AuxiliarySpend{ActorSeat: handle, ActorRole: role,
-		Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge,
+		Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 		Model: "haiku", ProviderKey: "cheap", Calls: 1,
-		InputTokens: input, OutputTokens: output, TotalTokens: input + output}
+		InputTokens: input, OutputTokens: output, TotalTokens: input + output,
+		SpendDays: []types.SpendDay{{Day: e.day(at), InputTokens: input, OutputTokens: output,
+			TotalTokens: input + output}}}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		e.t.Fatalf("encode a person's record: %v", err)
@@ -167,6 +170,7 @@ func TestAPersonsDayIsPublishedWithItsDay(t *testing.T) {
 
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
+		Fleet: fleettime.New(func() time.Time { return at }, nil),
 		Store: own, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,
 		Generations: unseen,
 		Zone:        func() *time.Location { return santiago },

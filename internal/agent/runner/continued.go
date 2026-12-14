@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
-	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerfit"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
@@ -111,14 +110,10 @@ func (r *Runner) sessionBasis(ctx context.Context) SessionBasis {
 // a restart, and whether the harness may compact the session. A reading
 // ([heldReading]) only thins the calls.
 
-// BUILT BEFORE ITS LEAD, so before the relaunch asks the seat's budget for the
-// last time: telling calls rewrites an over-budget payload with the seat's
-// auxiliary model, charged to the same counters, and can fill the window; the
-// lead of a round a person's answer carries on says what the approved call
-// returned, made only once every check that could refuse the relaunch has
-// passed ([Runner.continueAgentRun]). Led after the check, the brief costs
-// nothing the check did not count.
-func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roundCalls, current int,
+// BUILT BEFORE ITS LEAD: the lead of a round a person's answer carries on says
+// what the approved call returned, made only once every check that could refuse
+// the relaunch has passed ([Runner.continueAgentRun]).
+func (r *Runner) keptSession(basis SessionBasis, round roundCalls, current int,
 	leadHeld []toldHeld, history []ledger.Iteration, surface *tools.Surface, fresh []steer.Note,
 	branch string, holds sessionHolds, read *heldReading) *keptBrief {
 
@@ -145,7 +140,7 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 	// dropped every lead.
 	var again toldAgain
 	if holds.lacks() {
-		again = r.leadsAgain(ctx, history, current, b, holds.summarized())
+		again = r.leadsAgain(history, current, b, holds.summarized())
 		if again.section != "" {
 			after = append(after, again.section)
 		}
@@ -171,12 +166,12 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 	if !holds.lacks() {
 		as.point, as.lateOwed = &basis.NoteCursor, basis.LateOwed
 	}
-	called, omitted, readHeld := r.calledAfter(ctx, round, from, owed, history, as, surface, b)
+	called, omitted, readHeld := r.calledAfter(round, from, owed, history, as, surface, b)
 	calls := prompts.CalledAfter(called)
 	unheldCalls, unheldOmitted := calls, omitted
 	if as.point != nil && slices.ContainsFunc(r.tellings(), func(t Telling) bool { return t.Hook }) {
 		as.unheld = true
-		told, left, _ := r.calledAfter(ctx, round, from, owed, history, as, surface, b)
+		told, left, _ := r.calledAfter(round, from, owed, history, as, surface, b)
 		unheldCalls, unheldOmitted = prompts.CalledAfter(told), left
 	}
 	before := slices.Clone(after)
@@ -248,24 +243,23 @@ func (r *Runner) keptSession(ctx context.Context, basis SessionBasis, round roun
 // with every lead its record keeps.
 
 // Nil where nothing is left to tell or carry continues no copy in that box (a
-// lost job's, a round lost twice, or a gone box, [carried.boxKept]), so its calls
-// are not rewritten or charged for a brief nothing sends.
+// lost job's, a round lost twice, or a gone box, [carried.boxKept]), so no brief
+// is built that nothing sends.
 //
 // Where the copy may lack the job's brief ([Runner.copyMayLackBrief]) it lacks
 // the leads too, so it is told them again ([Runner.leadsAgain]) after the
 // cut-off section and before the calls, as in [Runner.keptSession]; told is
 // which, for the job's record to mark.
 
-// BUILT BEFORE ITS LEAD, as [Runner.keptSession] is: call rewrites by the
-// seat's auxiliary model are charged to counters the relaunch checks once every
-// brief's rewrites are spent. A launch continuing the copy sends all of it, so
+// BUILT BEFORE ITS LEAD, as [Runner.keptSession] is, for its reason. A launch
+// continuing the copy sends all of it, so
 // its floor grows with it: beside the copy's context where its newest capture or
 // record measured it ([Continuation.ContextTokens]), else the static floor
 // (internal/engine's continuedFloor).
 //
 // omitted is the reads the brief counts without listing ([Runner.calledAfter]),
 // recorded on the job it opens for the next brief to that copy.
-func (r *Runner) inPlaceAfter(ctx context.Context, carry carried, round roundCalls, current int,
+func (r *Runner) inPlaceAfter(carry carried, round roundCalls, current int,
 	history []ledger.Iteration, surface *tools.Surface, holds sessionHolds) (after []string, omitted omittedReads,
 	told toldAgain) {
 
@@ -277,7 +271,7 @@ func (r *Runner) inPlaceAfter(ctx context.Context, carry carried, round roundCal
 	var called prompts.AfterSave
 	if !holds.lacks() {
 		// And every telling on the row, which the copy holds ([heldByTelling]).
-		called, omitted, _ = r.calledAfter(ctx, round, nil, r.cfg.Resume.Owed, history, toldAs{leads: leadHeld,
+		called, omitted, _ = r.calledAfter(round, nil, r.cfg.Resume.Owed, history, toldAs{leads: leadHeld,
 			summed: holds.closedSummarized(), point: new(math.MaxInt), lateOwed: r.cfg.Resume.LateOwed}, surface, b)
 		if calls := prompts.CalledAfter(called); calls != "" {
 			after = []string{calls}
@@ -293,11 +287,11 @@ func (r *Runner) inPlaceAfter(ctx context.Context, carry carried, round roundCal
 		// Harness ended its run; the copy may be a summary: told why.
 		after = []string{prompts.MayCompactSession}
 	}
-	again := r.leadsAgain(ctx, history, current, b, holds.summarized())
+	again := r.leadsAgain(history, current, b, holds.summarized())
 	if again.section != "" {
 		after = append(after, again.section)
 	}
-	called, omitted = r.calledInPlace(ctx, round, leadHeld, history, again, holds, surface, b)
+	called, omitted = r.calledInPlace(round, leadHeld, history, again, holds, surface, b)
 	if calls := prompts.CalledAfter(called); calls != "" {
 		after = append(after, calls)
 	}
@@ -603,7 +597,9 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // brief or reseed, whole ([prompts.CalledBefore]); and told, what that brief
 // left out, with the leads it opens with of its own (leads.go). Brief and
 // Recreated are for the box that turn left, written only where this node keeps
-// it ([BaseBasis.Box]); Taken, Gone and Elsewhere for a new box ([BaseBasis.KeptOn]);
+// it ([BaseBasis.Box]); Restored for its home restored into a new box, only
+// where the log names it sealed ([BaseBasis.Sealed]); Taken, Gone and Elsewhere
+// for a new box ([BaseBasis.KeptOn]);
 // Replaced for any other. The base's turn, home and removed paths are the
 // engine's record, defused under the launching segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
@@ -640,6 +636,25 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
+	}
+	if sealed := base.Sealed; sealed != nil {
+		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
+		// with the paths its scan removed as the box's own code named them;
+		// and the ones for a new box where another turn takes it first or its
+		// home cannot be read back.
+		restored := next
+		restored.Box = prompts.NextBoxRestored
+		for _, path := range sealed.LeftOut {
+			restored.Removed = append(restored.Removed, provenance.Neutralise(b, path))
+		}
+		restored.RemovedMore = sealed.LeftOutMore
+		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
+		taken, unsealed, unrestored := next, next, next
+		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
+		unrestored.Box = prompts.NextBoxUnrestored
+		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
+		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
+		out.Unrestored = prompts.BuildNextTurn(unrestored) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
@@ -900,9 +915,9 @@ func (r *Runner) checkoutName() string {
 // beside the lead's account of what it returned.
 
 // THE LISTS ARE RENDERED AS THE PRIOR-WORK LEDGER RENDERS A ROUND, HELD TO ITS
-// BUDGETS ([ledger.Format]), fitted together: skipped meta-tools left out, an
-// over-budget argument value or failed call's error rewritten first by the
-// seat's auxiliary model ([Runner.priorWork]), reads past the cap counted, not
+// BUDGETS ([ledger.Format]): skipped meta-tools left out, an over-budget
+// argument value or failed call's error shown by its size and digest, reads past
+// the cap counted, not
 // listed (the surface's positively read-only tools, the delivery gate's
 // reading). Verbatim, a session saved early in a long round was handed every
 // later call whole, up to the 16 KiB each record keeps. Defused under b:
@@ -996,7 +1011,7 @@ func (r *Runner) checkoutName() string {
 // late section prints or the calls after the point are told as ones the session
 // may show, never on a run of its own: no other words say a call may be shown
 // twice, and it has no session above.
-func (r *Runner) calledAfter(ctx context.Context, round roundCalls, through *int, owed []int,
+func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	history []ledger.Iteration, as toldAs, surface *tools.Surface, b provenance.Boundary) (prompts.AfterSave,
 	omittedReads, []BridgedCall) {
 
@@ -1113,8 +1128,7 @@ func (r *Runner) calledAfter(ctx context.Context, round roundCalls, through *int
 			groups = append(groups, bridgedLedger(group))
 		}
 		groups = append(groups, bridgedLedger(owe), again)
-		opts.Fitted = ledgerfit.Fit(ctx, r.cfg.Compact, ledger.CallPieces(slices.Concat(groups...), opts))
-		// Notes come after the fit and walk, before the render, by the places
+		// Notes come after the walk, before the render, by the places
 		// shown ([ledger.ShownIndices]): a note lands on its call's line, and no
 		// call the cap leaves out is marked or marks another.
 		at := ledger.ShownIndices(groups, opts)
@@ -1677,11 +1691,11 @@ func owedGone(round roundCalls, owed []int) int {
 // IT TELLS THE ROUND FROM ITS START, so the account of what its brief left out
 // starts afresh: it owes no earlier-counted read, tells every read itself, and
 // answers the reads it leaves out ([Runner.calledAfter]).
-func (r *Runner) calledInPlace(ctx context.Context, round roundCalls, leadHeld []toldHeld,
+func (r *Runner) calledInPlace(round roundCalls, leadHeld []toldHeld,
 	history []ledger.Iteration, again toldAgain, holds sessionHolds, surface *tools.Surface,
 	b provenance.Boundary) (prompts.AfterSave, omittedReads) {
 
-	called, omitted, _ := r.calledAfter(ctx, round, new(0), nil, history, toldAs{mayShow: true,
+	called, omitted, _ := r.calledAfter(round, new(0), nil, history, toldAs{mayShow: true,
 		leads: withHeld(leadHeld, again), rendered: history[:again.rendered], summed: holds.closedSummarized()},
 		surface, b)
 	return called, omitted
@@ -2056,6 +2070,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 		case d.Continues && d.Base && b.kept != nil:
 			handed = prompts.Prompt{Text: b.kept.Replaced}
 			switch {
+			case d.InPlace && d.Restored:
+				handed = prompts.Prompt{Text: b.kept.Restored}
 			case d.InPlace && d.Recreated:
 				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
@@ -2066,6 +2082,10 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Elsewhere}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
+			case d.Moved == executorkeep.BoxArchiveMissing:
+				handed = prompts.Prompt{Text: b.kept.Unsealed}
+			case d.Moved == executorkeep.BoxRestoreBusy:
+				handed = prompts.Prompt{Text: b.kept.Unrestored}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

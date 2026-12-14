@@ -95,7 +95,7 @@ const (
 // approximate name is one the chart does not have, so the question falls back.
 var exactTiers = []colleague.Method{
 	colleague.MethodExactHandle, colleague.MethodExternalID,
-	colleague.MethodExactRole, colleague.MethodCaseInsensitive,
+	colleague.MethodExactName, colleague.MethodExactTitle, colleague.MethodCaseInsensitive,
 }
 
 // resolveAudience is the rule itself, over a chart value so it is exercised

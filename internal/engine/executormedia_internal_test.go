@@ -3,14 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -18,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A TAKE KEEPS ITS MEDIA APART ONLY ONCE EVERY READER READS IT: every node the
@@ -189,6 +193,96 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
 			if got := mediaPolicy(t, e); got.KeptOnRead != tc.want {
 				t.Errorf("an end names its keeping node: %v, want %v (%+v)", got.KeptOnRead, tc.want, got)
+			}
+		})
+	}
+}
+
+// A BOX IS SEALED TO MOVE ONLY ONCE EVERY LOG READER READS ITS RECORDS: every
+// node the executor log counts at executordomain.BoxArchiveVersion, read in the
+// media gate's pass; a reader below it (one reading an end naming its keeping
+// node, the version before) or one that has not said seals no box, so no
+// older applier defers the record naming one and leaves it unrestorable.
+//
+// Mutation: tie the answer to the keeping node's version, or read a reader at
+// zero as reading it, and a case goes red.
+func TestABoxIsSealedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	sealed, stamp := executordomain.BoxArchiveVersion, sandbox.MediaStampVersion
+	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows []coord.NodePositions
+		want bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
+			mediaRow("data-b", sealed+1)}, want: true},
+		"a log reader at the keeping node's": {rows: []coord.NodePositions{mediaRow("data-a", sealed),
+			mediaRow("data-b", executordomain.KeptOnEndVersion)}},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", sealed)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, stamp)
+			sayStamp(t, leases, "data-b", data, stamp)
+			sayStamp(t, leases, "seats-c", seats, stamp)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			if got := mediaPolicy(t, e); got.BoxArchiveRead != tc.want {
+				t.Errorf("a box is sealed: %v, want %v (%+v)", got.BoxArchiveRead, tc.want, got)
+			}
+		})
+	}
+}
+
+// A BOX IS SEALED ONLY INTO A BUCKET, AND ONLY ONCE EVERY LOG READER READS ITS
+// RECORD: a company whose objects live on the broker seals none (a sealed
+// box's gigabyte would be replicated by every node of the stream), nor a node
+// with no object store, nor any while a log reader reads no sealed box; else
+// the seat budget is the revision's, its default where the revision sets none.
+//
+// Mutation: seal on the nats backend, or past the reader gate, and this goes
+// red.
+func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
+	t.Parallel()
+	sealed, stamp := executordomain.BoxArchiveVersion, sandbox.MediaStampVersion
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		stream  string
+		noStore bool
+		reader  int
+		sealed  bool
+	}{
+		"in a bucket, every reader at the version": {reader: sealed, sealed: true},
+		"on the broker":              {stream: "crewlet-objects", reader: sealed},
+		"with no object store":       {noStore: true, reader: sealed},
+		"a reader below the version": {reader: executordomain.KeptOnEndVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			if err := fleet.PutPositions(t.Context(), mediaRow("data-a", tc.reader)); err != nil {
+				t.Fatal(err)
+			}
+			sayStamp(t, leases, "data-a", data, stamp)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			e.backends.objectsStream = tc.stream
+			e.router = &estate.Router{}
+			if tc.noStore {
+				e.objects = nil
+			}
+			budget, off := boxArchives{engine: e}.Sealing(t.Context())
+			if got := off == ""; got != tc.sealed {
+				t.Fatalf("a box is sealed: %v (%q), want %v", got, off, tc.sealed)
+			}
+			if tc.sealed && budget != config.DefaultBoxArchiveBytesPerSeat {
+				t.Errorf("the seat budget is %d, want the default %d", budget, config.DefaultBoxArchiveBytesPerSeat)
 			}
 		})
 	}
@@ -616,5 +710,54 @@ func TestANodeBelowTheKeptBoundIsLoggedOnceNamingIt(t *testing.T) {
 	}
 	if why, _ := lines[0]["why"].(string); !strings.Contains(why, "seats-c") {
 		t.Errorf("the line says %q, want it to name seats-c", why)
+	}
+}
+
+// AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
+// hour ahead of the log still counts a reader the gate evicted moments ago on
+// it, so the reader's version below the media one keeps media inline until
+// the fence window has passed on the log; and a node that runs no executor log
+// reads its clock unread, which uncounts nobody, however old the eviction.
+//
+// Mutation: age the tombstones on the node's clock, and this is red.
+func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	const away = "node-away"
+	exec := executordomain.Domain{}.Name()
+	row := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
+		Domains: map[string]coord.DomainPosition{}}
+	for _, running := range identityLogs(t, s) {
+		at := running.runner.Committed()
+		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
+			Seq: at.Seq, AppliedThrough: at.Seq}
+	}
+	below := row.Domains[exec]
+	below.RecordVersion = executordomain.MediaCaptureVersion - 1
+	row.Domains[exec] = below
+	if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatalf("publish %s's row: %v", away, err)
+	}
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{
+		Node: away, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evict %s: %v (%+v)", away, err, res)
+	}
+	waitUntil(t, 20*time.Second, "the executor log to hold the tombstone", func() bool {
+		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, 0)
+		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
+	})
+
+	ahead := func() time.Time { return time.Now().Add(time.Hour) }
+	onLog := &Engine{testNode: e.selfNode(), backends: e.backends, clock: ahead}
+	onLog.core.Store(e.core.Load())
+	blind := &Engine{testNode: e.selfNode(), backends: e.backends, clock: ahead}
+	for name, node := range map[string]*Engine{
+		"a node an hour ahead of the log": onLog, "a node running no executor log": blind} {
+		if got := node.executorMediaReaders(t.Context()); !strings.HasPrefix(got.below, "node "+away+" ") {
+			t.Errorf("%s: the media gate answers %+v, want the evicted reader still counted below "+
+				"inside the window on the executor log", name, got)
+		}
 	}
 }

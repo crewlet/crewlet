@@ -92,7 +92,6 @@ func (r *Runner) spawnEntry(ctx context.Context, m meter, ph phase.Phase, round 
 			return s.Active()
 		},
 		Discovery: DiscoveryTools,
-		Compact:   m.compact,
 		Skills:    offer.Catalogue(),
 		Budget:    r.cfg.Budget,
 		// The parent's OWN fence: a worker has no grant, and a fresh check

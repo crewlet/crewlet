@@ -45,7 +45,7 @@
 // off the receipt, so a person never reads the model's phrasing. A refusal's
 // person half rides `mcp.Result.PersonRefusal` (`builtin.refusedBy` lifts it
 // from an error a writer wrapped with [Saying]), and `operator.Fail` takes that
-// typed value and nothing else; its remedy is answered as `remedy`. Both have
+// typed value and nothing else. Both have
 // their own files here. `caveattest` holds the one check every walk over a
 // person's sentence shares, and finds a model's framing (a fence's line, a
 // defused marker, a model-only key) in any field of a person's answer, a

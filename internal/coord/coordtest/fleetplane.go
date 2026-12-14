@@ -658,33 +658,22 @@ var planeCases = []fleetCase{{
 		}
 	},
 }, {
-	// THE TIE-BREAK IS PART OF THE CONTRACT, and it was implemented twice
-	// with nothing holding either to it. A rolling apply lands every node's
-	// report inside the same second, so a fleet view ordered by timestamp
-	// alone reshuffles between reads — and an operator watching a deploy
-	// converge would see the list jump with no node having changed.
-	//
-	// Newest first, the node id breaking the tie ASCENDING.
-	name: "one instant's reports are ordered by node id",
+	// THE FLEET VIEW IS ORDERED BY WHEN THE STORE TOOK EACH REPORT, never by
+	// the instant its node wrote in it, which is that node's clock: a node an
+	// hour ahead would sit on top of the view long after it stopped. Written
+	// so the store's order is the reverse of the reporters' instants. A tie
+	// is the node id's (coord.FreshestFirst, which its own test holds).
+	name: "the fleet view is ordered by when the store took each report",
 	fn: func(h *fleetHarness) {
 		at := h.now()
-		// Recorded out of order, so a backend that answered in write
-		// order rather than sorting would pass a same-order assertion.
-		for _, node := range []string{"node-c", "node-a", "node-b"} {
+		for i, node := range []string{"node-c", "node-b", "node-a"} {
 			if err := h.f.RecordApply(h.ctx, coord.NodeApply{
-				NodeID: node, Epoch: 7, Status: "ok", UpdatedAt: at,
+				NodeID: node, Epoch: 7, Status: "ok",
+				UpdatedAt: at.Add(time.Duration(1-i) * time.Hour),
 			}); err != nil {
 				h.t.Fatalf("RecordApply(%s): %v", node, err)
 			}
 		}
-		// One node reporting LATER must still sort ahead of all three,
-		// so the tie-break never outranks the timestamp.
-		if err := h.f.RecordApply(h.ctx, coord.NodeApply{
-			NodeID: "node-z", Epoch: 7, Status: "ok", UpdatedAt: at.Add(time.Second),
-		}); err != nil {
-			h.t.Fatalf("RecordApply(node-z): %v", err)
-		}
-
 		got, err := h.f.Fleet(h.ctx)
 		if err != nil {
 			h.t.Fatalf("Fleet: %v", err)
@@ -693,9 +682,41 @@ var planeCases = []fleetCase{{
 		for i, row := range got {
 			ids[i] = row.NodeID
 		}
-		want := []string{"node-z", "node-a", "node-b", "node-c"}
+		want := []string{"node-a", "node-b", "node-c"}
 		if !slices.Equal(ids, want) {
-			h.t.Fatalf("fleet order = %v, want %v — freshest first, then by node id", ids, want)
+			h.t.Fatalf("fleet order = %v, want %v: the report the store took last first, "+
+				"whatever instant each node wrote", ids, want)
+		}
+	},
+}, {
+	// A PEER'S FRESHNESS IS JUDGED ON THE STAMP (ADR-0210): the store hands
+	// each report back with the instant the apply status bucket took it,
+	// never the writer's UpdatedAt, and that bucket's clock read after a jump
+	// finds it exactly that much older. A backend leaving it zero would have
+	// every report count as fresh for ever, a scaled-in node's ghost included.
+	name: "an apply status carries the instant the status bucket took it",
+	fn: func(h *fleetHarness) {
+		if err := h.f.RecordApply(h.ctx, coord.NodeApply{
+			NodeID: "node-a", Epoch: 7, Status: "ok", UpdatedAt: h.now().Add(-24 * time.Hour),
+		}); err != nil {
+			h.t.Fatalf("RecordApply: %v", err)
+		}
+		h.jump(time.Hour)
+		got, err := h.f.Fleet(h.ctx)
+		if err != nil {
+			h.t.Fatalf("Fleet: %v", err)
+		}
+		now, err := coord.ReadStoreNow[coord.InApplyStatus](h.ctx, h.f)
+		if err != nil {
+			h.t.Fatalf("read the apply status bucket's clock: %v", err)
+		}
+		if len(got) != 1 {
+			h.t.Fatalf("fleet = %+v, want node-a's one report", got)
+		}
+		stored := got[0].StoredAt
+		if stored.IsZero() || !stored.StoodFor(now, time.Hour) || stored.StoodFor(now, 2*time.Hour) {
+			h.t.Errorf("node-a's stamp %v stood %v by the bucket's clock, want the hour it was jumped",
+				stored, stored.Age(now))
 		}
 	},
 }, {

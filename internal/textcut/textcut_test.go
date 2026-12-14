@@ -1,6 +1,8 @@
 package textcut_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -233,5 +235,70 @@ func TestACutReadsAtMostOneBytePastItsBound(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// AN OMITTED TEXT SHOWS NO FRAGMENT OF ITSELF, and two different texts are
+// still told apart: the property the round-cap judge's repetition question
+// rests on.
+func TestOmittedNamesSizeAndIdentityNeverContent(t *testing.T) {
+	t.Parallel()
+	a := strings.Repeat("secret body one ", 300)
+	b := strings.Repeat("secret body two ", 300)
+	if strings.Contains(textcut.Omitted(a), "secret") {
+		t.Fatalf("an omission quoted the text: %q", textcut.Omitted(a))
+	}
+	if textcut.Omitted(a) == textcut.Omitted(b) {
+		t.Fatal("two different texts rendered the same omission")
+	}
+	if again := strings.Clone(a); textcut.Omitted(again) != textcut.Omitted(a) {
+		t.Fatal("one text rendered two different omissions")
+	}
+	if !strings.Contains(textcut.Omitted(a), "KiB") {
+		t.Fatalf("an omission must say how much is missing: %q", textcut.Omitted(a))
+	}
+}
+
+// A MIDDLE LEFT OUT IS SAID, AND NOTHING KEPT IS A FRAGMENT OF A LINE. Middle
+// keeps whole lines from both ends within the budget, puts a note in the
+// middle's place naming how much is missing and where the whole is read, and
+// leaves text within its budget as it is.
+//
+// Mutations: keep only the start (the conclusion is lost), drop the note (the
+// remainder reads as the whole), or cut inside a line (a kept line is not one
+// of the text's), and a case goes red.
+func TestAMiddleLeftOutIsSaidAndNoKeptLineIsAFragment(t *testing.T) {
+	t.Parallel()
+	var lines []string
+	for i := range 200 {
+		lines = append(lines, fmt.Sprintf("line %03d of the account", i))
+	}
+	text := strings.Join(lines, "\n")
+	got := textcut.Middle(text, 1000, "open the turn")
+	if !strings.HasPrefix(got, "line 000 ") || !strings.HasSuffix(got, "line 199 of the account") {
+		t.Errorf("both ends are not kept:\n%s", got)
+	}
+	note := ""
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "(") {
+			note = line
+			continue
+		}
+		if !slices.Contains(lines, line) {
+			t.Errorf("kept line %q is not a whole line of the text", line)
+		}
+	}
+	if !strings.Contains(note, "left out here: open the turn") {
+		t.Errorf("the note %q does not say what is missing and where to read it", note)
+	}
+	if kept := len(got) - len(note) - 1; kept > 1000 {
+		t.Errorf("%d bytes of content kept, past the 1000-byte budget", kept)
+	}
+	if short := "a short account"; textcut.Middle(short, 1000, "") != short {
+		t.Error("text within its budget was altered")
+	}
+	words := strings.Repeat("word ", 400)
+	if got := textcut.Middle(words, 200, ""); strings.Contains(got, "wor ") || strings.Contains(got, " ord") {
+		t.Errorf("a line was cut inside a word: %q", got)
 	}
 }

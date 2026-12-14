@@ -37,7 +37,7 @@ func TestARowKeepsWhatItsSummaryNames(t *testing.T) {
 		}
 	}
 
-	rows, err := log.List(t.Context(), store.ListQuery{At: at})
+	rows, err := log.List(t.Context(), store.ListQuery{FloorAt: at, At: at})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

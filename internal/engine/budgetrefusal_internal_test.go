@@ -63,7 +63,7 @@ func TestAWindowsFirstRefusalWakesTheMetersAndOnlyItsFirst(t *testing.T) {
 	// AND A WINDOW THAT IS NO LONGER CURRENT IS FORGOTTEN.
 	l.refused(coord.OrgScope, period.Month, "2026-09")
 	woke(l)
-	l.keep(coord.WindowsAt(time.Date(2026, time.October, 2, 12, 0, 0, 0, time.UTC), time.UTC))
+	l.keep(windowsAt(time.Date(2026, time.October, 2, 12, 0, 0, 0, time.UTC), time.UTC))
 	l.mu.Lock()
 	held := len(l.seen)
 	l.mu.Unlock()
@@ -80,7 +80,7 @@ func TestAWindowsFirstRefusalWakesTheMetersAndOnlyItsFirst(t *testing.T) {
 func TestEveryRefusalTheCounterAnswersReachesTheLatch(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.September, 23, 12, 0, 0, 0, time.UTC)
-	windows := coord.WindowsAt(now, time.UTC)
+	windows := windowsAt(now, time.UTC)
 	seat := coord.AgentScope("x")
 	caps := coord.Caps{period.Day: 100}
 	l := newRefusalLatch()
@@ -151,10 +151,8 @@ func TestEveryRefusalTheCounterAnswersReachesTheLatch(t *testing.T) {
 	}
 }
 
-// A TURN'S METER AND A PERSON'S ANSWER CHARGE THROUGH THE COUNTER THAT TELLS.
-//
-// Both places a gate is built (a turn's meter, the answer budget) take this
-// node's counter; one built over the bare fleet store refuses unseen.
+// A TURN'S METER CHARGES THROUGH THE COUNTER THAT TELLS: it takes this node's
+// counter, and one built over the bare fleet store refuses unseen.
 func TestTheGatesChargeThroughTheCounterThatTellsTheMeters(t *testing.T) {
 	t.Parallel()
 	lead := &org.Role{Name: "Lead"}
@@ -168,13 +166,6 @@ func TestTheGatesChargeThroughTheCounterThatTellsTheMeters(t *testing.T) {
 	}
 	if !woke(e.refusals) {
 		t.Fatal("a turn's refused round did not reach the live meters")
-	}
-	e.refusals.admitted(coord.OrgScope)
-	if _, refused, err := AnswerBudget(e).Refusing(t.Context()); err != nil || !refused {
-		t.Fatalf("Refusing = (%v, %v), want the full day to refuse the question", refused, err)
-	}
-	if !woke(e.refusals) {
-		t.Error("a person's refused question did not reach the live meters")
 	}
 }
 

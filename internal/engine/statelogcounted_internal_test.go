@@ -29,10 +29,11 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 	s := e.core.Load().log
 	ctx := t.Context()
 	now := time.Now()
-	// others is every node counted at the instant other than this one.
+	// others is every node counted with every log's clock reading at,
+	// other than this one.
 	others := func(at time.Time) []string {
 		t.Helper()
-		n, err := e.counted(ctx, s, at)
+		n, err := e.counted(ctx, s, func(context.Context, string) coord.LogReading { return coord.LogAt(at) })
 		if err != nil {
 			t.Fatalf("counted: %v", err)
 		}
@@ -86,6 +87,41 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 	}
 }
 
+// A DOMAIN'S LOG CLOCK IS READ ONLY WHERE THIS NODE RUNS ITS LOG: the clock
+// that stamped the tombstones this node's copy holds. A domain it runs no log
+// of, or an engine with no state log, reads unread, which ages no tombstone
+// and so uncounts nobody (ADR-0210).
+//
+// Mutation: read another clock where no log runs, and the unread arms read.
+func TestADomainsLogClockIsReadOnlyWhereThisNodeRunsItsLog(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	if got := e.domainLogReading(t.Context(), worklet.Domain{}.Name()); !got.Read() {
+		t.Errorf("the tracker log's clock went unread on the node that runs it")
+	}
+	if got := e.domainLogReading(t.Context(), "no-such-domain"); got.Read() {
+		t.Errorf("a domain this node runs no log of read the clock %v", got.At())
+	}
+	if got := (&Engine{}).domainLogReading(t.Context(), worklet.Domain{}.Name()); got.Read() {
+		t.Errorf("an engine with no state log read the clock %v", got.At())
+	}
+}
+
+// THE ATLAS TOOLS AGE AN AGENT'S CLAIM ON THE ATLAS LOG'S CLOCK, as the node
+// running that log reads it (ADR-0210); an engine running none reads it unread.
+//
+// Mutation: hand the tools no Clock and every claim is aged on nothing.
+func TestTheAtlasToolsReadTheAtlasLogsClockWhereThisNodeRunsIt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	if clock := AtlasToolDeps(e).Clock; clock == nil || !clock(t.Context()).Read() {
+		t.Error("the atlas tools read no atlas log clock on the node that runs the log")
+	}
+	if got := AtlasToolDeps(&Engine{}).Clock(t.Context()); got.Read() {
+		t.Errorf("an engine with no state log read the atlas log's clock %v", got.At())
+	}
+}
+
 // A PRESENCE VIEW THAT CANNOT ANSWER COUNTS THE REGISTER'S HALF, and fails
 // nothing: the count decides whether a copy is worth taking, and a
 // coordination blip that says nothing about this node's disk must not stamp a
@@ -108,7 +144,7 @@ func TestAnUnansweredPresenceViewCountsTheRegisterAlone(t *testing.T) {
 	fleet := newCountedFleet(t, "node-a", "node-b")
 	e := &Engine{dataView: view}
 	s := &stateLog{fleet: fleet}
-	n, err := e.counted(t.Context(), s, time.Now())
+	n, err := e.counted(t.Context(), s, e.domainLogReading)
 	if err != nil {
 		t.Fatalf("an unanswered presence view failed the count: %v", err)
 	}

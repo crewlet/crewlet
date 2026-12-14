@@ -182,8 +182,7 @@ export const COLLEAGUE_QUERY_MAX = 200;
 
 /**
  * The longest phrase the engine's ranked searches take — `work_search`,
- * `knowledge`, `chat_search` and the `answer_knowledge` question — in UTF-8
- * bytes.
+ * `knowledge` and `chat_search` — in UTF-8 bytes.
  *
  * EXACTLY THE ENGINE'S OWN (`knowledge.MaxQueryBytes`), held there by
  * `internal/api/queries`'s search gate: the engine refuses a longer phrase as

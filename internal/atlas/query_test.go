@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // chain is a small company in the shape a request travels: a host name in a
@@ -17,7 +18,7 @@ import (
 // that runs on it too, and the zone belongs to a DNS account.
 func chain(t *testing.T) atlas.View {
 	t.Helper()
-	return atlas.Fold(chainClaims(t), now)
+	return atlas.Fold(chainClaims(t), coord.LogAt(now))
 }
 
 // chainClaims is the claims chain folds.
@@ -194,7 +195,7 @@ func TestAnUnconfirmedEntryStaysOutUntilAskedFor(t *testing.T) {
 	zone := atlas.MustRef(atlas.KindDomain, "acme.example")
 	guess := atlas.MustRef(atlas.KindService, "billing-api")
 	unbacked := atlas.AgentSource("sre", "turn-2", atlas.EvidenceNone)
-	v := atlas.Fold([]atlas.Claim{m(atlas.Exists(zone, settings, now)), m(atlas.Exists(guess, unbacked, now))}, now)
+	v := atlas.Fold([]atlas.Claim{m(atlas.Exists(zone, settings, now)), m(atlas.Exists(guess, unbacked, now))}, coord.LogAt(now))
 	names := func(q atlas.Query) []string {
 		var out []string
 		for _, e := range v.Select(q) {
@@ -233,7 +234,7 @@ func TestAMapClosesGroupsPastItsBound(t *testing.T) {
 		claims = append(claims, m(atlas.Exists(r, ada, now)),
 			m(atlas.Relates(r, atlas.RelationRunsOn, atlas.MustRef(atlas.KindHost, "ssh/srv-0000"), ada, now)))
 	}
-	mp := atlas.Fold(claims, now).Map(atlas.Query{}, nil, false)
+	mp := atlas.Fold(claims, coord.LogAt(now)).Map(atlas.Query{}, nil, false)
 	if len(mp.Lanes) != len(atlas.Lanes) {
 		t.Errorf("%d lanes drawn, want every lane", len(mp.Lanes))
 	}
@@ -265,7 +266,7 @@ func TestAReaderSeesOnlyTheSignalsTheyMayRead(t *testing.T) {
 	t.Parallel()
 	m := must(t)
 	cf := atlas.MustRef(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")
-	v := atlas.Join(atlas.Fold([]atlas.Claim{m(atlas.Exists(cf, settings, now))}, now), atlas.Joined{
+	v := atlas.Join(atlas.Fold([]atlas.Claim{m(atlas.Exists(cf, settings, now))}, coord.LogAt(now)), atlas.Joined{
 		Signals: map[atlas.Ref][]atlas.Signal{cf: {{Kind: atlas.SignalIntegrationFailing, Severity: atlas.SeverityDanger,
 			Audience: atlas.AudienceAdmins, Since: now}}},
 	}, now)
@@ -309,7 +310,7 @@ func TestANodesAddressIsShownToAnAdministratorAlone(t *testing.T) {
 		// A PERSON'S ADDRESS for the second node outranks the fleet's, which
 		// then stands beside it.
 		must(atlas.Says(other, atlas.FactAddress, "node-b.acme.example", atlas.PersonSource("ada"), at)),
-	}, at)
+	}, coord.LogAt(at))
 	raw := func(v atlas.View) string {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -351,7 +352,7 @@ func TestAFleetAddressNotMarkedPrivateIsRefused(t *testing.T) {
 	}
 	unmarked := marked
 	unmarked.Value.Private = false
-	v := atlas.Fold([]atlas.Claim{exists, unmarked}, at)
+	v := atlas.Fold([]atlas.Claim{exists, unmarked}, coord.LogAt(at))
 	if len(v.Skipped) != 1 || len(entry(t, v, node).Facts) != 0 {
 		t.Errorf("an unmarked fleet address folded: skipped %+v, facts %+v", v.Skipped, entry(t, v, node).Facts)
 	}

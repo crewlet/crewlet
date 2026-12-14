@@ -4,8 +4,8 @@
 // policies / role profile / unit context / team roster) renders directly into
 // the executor's prompt from the in-memory org chart — no DB seed step, no
 // per-turn knowledge round-trip. Static org config is in the prompt;
-// agent-written diary memory and team knowledge-base docs arrive as the
-// "## Personal memory" / "## Relevant knowledge" prefetch blocks.
+// agent-written diary memory arrives as the "## Personal memory" prefetch
+// block, and the team knowledge base is the executor's to search.
 //
 //   - Executor — identity + role profile + unit context + org mission/vision +
 //     full policies + roster (team-member profiles for leads, for as many
@@ -57,10 +57,6 @@
 // answering questions. A server-keyed tool skill fires on the servers the
 // registry holds a tool of, never on the keys of mcp_env, which name
 // credentials.
-//
-// [KnowledgeAnswerSystem] ends on [provenance.StandingInstruction] inside the
-// constant, so its prefix stays byte-stable, and every source is fenced under
-// the label its backend gave it (ADR-0040).
 //
 // # Prompt text is behaviour
 //

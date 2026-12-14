@@ -32,6 +32,7 @@ function seat(over: Partial<SeatView> = {}): SeatView {
     type: "seat",
     key: "seat:dev" as NodeKey,
     name: "Dev",
+    title: "",
     kind: "agent",
     avatar: null,
     handle: "dev",

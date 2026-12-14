@@ -52,8 +52,7 @@ func executorRecord(turnID, seat string, status livestate.ExecutorStatus, starte
 			TurnID: turnID, AgentID: seat, Role: "Engineer", AgentHandle: "coder", Status: status,
 			StartedAt: started.Format(time.RFC3339Nano),
 		},
-		LaunchID:  "l-" + turnID,
-		WrittenAt: started,
+		LaunchID: "l-" + turnID,
 	}
 }
 

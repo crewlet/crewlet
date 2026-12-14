@@ -82,8 +82,11 @@ func (e *Engine) keepReadings(ctx context.Context, c *Company) {
 }
 
 // recallReadings reads back what this node kept of c's sign-ins' windows into
-// their plans: a window's kept reading replaces none newer
-// ([harness.Plan.Observe]), so recalling at every apply is safe.
+// their plans, each as heard ([harness.Limit.Heard]): the file does not say
+// which node made a reading, so a restarted node publishes none as its own
+// until it reads the sign-in or a call reports again. A kept reading replaces
+// none as new or newer ([harness.Plan.Heard]), so the recall at every apply
+// never turns a reading this node made heard.
 func (e *Engine) recallReadings(ctx context.Context, c *Company) {
 	if e.backends == nil || e.backends.Store == nil || c == nil || c.Models == nil {
 		return
@@ -128,7 +131,7 @@ func (e *Engine) recallReadings(ctx context.Context, c *Company) {
 			if resets.Valid {
 				r.ResetsAt = store.DecodeTime(resets.Int64)
 			}
-			plan.Observe([]llm.LimitReading{r}, store.DecodeTime(seen))
+			plan.Heard([]harness.Limit{{LimitReading: r, Seen: store.DecodeTime(seen)}})
 		}
 		return rows.Err()
 	})

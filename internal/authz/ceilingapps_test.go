@@ -9,13 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// appsOf is the apps a's row names: its app, or a ClassAnyApp row's set.
+// appsOf is the app a's row names, as a set: empty where it names none.
 func appsOf(a authz.Action) []iam.Grant {
 	if app, _ := authz.AppOf(a); app != "" {
 		return []iam.Grant{app}
 	}
-	apps, _ := authz.AnyOf(a)
-	return apps
+	return nil
 }
 
 // objectFor is an object of the kind a's row belongs to on which the agent seat
@@ -41,9 +40,8 @@ func objectFor(apps []iam.Grant) authz.Object {
 // turn a person woke who does not hold the app, is refused [authz.ReasonCeiling]
 // naming the app in [authz.Decision.RequesterGrants] — never in Grants, which
 // names what the agent lacks, and the agent lacks nothing. Given the app, the
-// same requester is no bound at all; and a ClassAnyApp row admits them on any
-// one of its set. The walk covers the whole table, so an app's new verb is
-// held the day its row is written.
+// same requester is no bound at all. The walk covers the whole table, so an
+// app's new verb is held the day its row is written.
 //
 // Mutation: compose the ceiling's person with every app (the requester ceiling
 // before ADR-0109), or skip the app half — every row goes red.

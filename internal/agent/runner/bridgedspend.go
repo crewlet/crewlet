@@ -5,28 +5,25 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
 )
 
 // meter is where what a surface's own calls cost is counted: the turn its
-// tools act as, whose auxiliary tally a rewrite one of them asks for adds to;
-// the compactor its workers condense a dependency's answer through, on the
-// same tally; and the spend its delegated workers report into, under mu.
+// tools act as, whose auxiliary tally an auxiliary call one of them makes adds
+// to; and the spend its delegated workers report into, under mu.
 //
 // Every surface the runner builds names one, because which segment pays for a
 // tool call is decided where the surface is built and nowhere later. All but
 // the executor's use [Runner.ownMeter], charged when this segment ends; the
 // executor's uses [BridgedSpend].
 type meter struct {
-	turn    *turnctx.Turn
-	compact compact.Bound
-	spend   *Spend
-	mu      *sync.Mutex
+	turn  *turnctx.Turn
+	spend *Spend
+	mu    *sync.Mutex
 }
 
-// ownMeter is this segment's meter: its turn, its compactor, its tally.
+// ownMeter is this segment's meter: its turn, its tally.
 func (r *Runner) ownMeter() meter {
-	return meter{turn: r.cfg.Turn.Context, compact: r.cfg.Compact, spend: &r.spend, mu: &r.mu}
+	return meter{turn: r.cfg.Turn.Context, spend: &r.spend, mu: &r.mu}
 }
 
 // BridgedSpend is what an executor run's BRIDGED calls cost the engine: the
@@ -87,12 +84,8 @@ func (b *BridgedSpend) Total() Bridged {
 	return Bridged{Aux: b.aux.Total(), Workers: workers, WorkerInput: in, WorkerOutput: out}
 }
 
-// meterFor is the meter a bridged surface is built on: the turn and the
-// compactor this runner has, tallied on b instead of on this segment.
+// meterFor is the meter a bridged surface is built on: the turn this runner
+// has, tallied on b instead of on this segment.
 func (r *Runner) meterFor(b *BridgedSpend) meter {
-	return meter{
-		turn:    r.cfg.Turn.Context.WithAuxSpend(b.aux),
-		compact: r.cfg.Compact.Tallied(b.aux),
-		spend:   &b.spend, mu: &b.mu,
-	}
+	return meter{turn: r.cfg.Turn.Context.WithAuxSpend(b.aux), spend: &b.spend, mu: &b.mu}
 }

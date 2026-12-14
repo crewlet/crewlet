@@ -102,30 +102,36 @@ type Job struct {
 	unreadable bool
 	overdue    *time.Timer
 	// plays is every part of a person's control the box named in a
-	// check-in, kept for the job's life (view.go), and boxHeld the epoch the
-	// newest state says the box holds, 0 for none.
-	plays   []browser.Play
-	boxHeld int64
+	// check-in, kept for the job's life (view.go), helperIn whether one of
+	// its helper's has come, its supervisor answering, before which what it
+	// plays is unknown, and boxHeld the epoch the newest state says the box
+	// holds, 0 for none.
+	plays    []browser.Play
+	helperIn bool
+	boxHeld  int64
 	// heldEpoch is the epoch the box last said it holds, heldSince when it
-	// first said so by this node's clock, and idleEpoch the one idle counts
-	// for, ended at idle.
+	// first said so by this node's clock, idleFrom when idle counts from,
+	// then or the newest batch queued since, and idleEpoch the one idle
+	// counts for, ended at idle.
 	heldEpoch int64
 	heldSince time.Time
+	idleFrom  time.Time
 	idleEpoch int64
 	idleFails int
 	idle      *time.Timer
 	// commands is what the job queued for its box (commands.go).
 	commands commandQueue
 	// checkedIn is whether the job has taken a check-in, connected whether
-	// the newest says the job's model connection holds the browser, and
-	// heldOff whether every check-in it took said so throughout the tenure
-	// tallied since the job first read it live; traces is each ended
-	// tenure's trace waiting for its box's report, early the reports of the
-	// live tenure taken before its end was read, and boxKeeps the epoch the
-	// newest state says the box keeps a hold of, arming or held, 0 for none
-	// (report.go).
+	// the newest says the job's model connection holds the browser,
+	// answering whether it says the box's supervisor answers, and heldOff
+	// whether every check-in it took said so throughout the tenure tallied
+	// since the job first read it live; traces is each ended tenure's trace
+	// waiting for its box's report, early the reports of the live tenure
+	// taken before its end was read, and boxKeeps the epoch the newest state
+	// says the box keeps a hold of, arming or held, 0 for none (report.go).
 	checkedIn bool
 	connected bool
+	answering bool
 	heldOff   bool
 	tallied   int64
 	traces    map[int64]*unreported
@@ -140,6 +146,18 @@ type Job struct {
 	newest  int64
 	handing int64
 	handed  handedBack
+	// untold is each end the job queued words for that no wait has answered,
+	// the newest coord.MaxBrowserControlEnds, a hand-back's note kept with it
+	// until one does, and waits closed and replaced at each move of them or
+	// the job's close, which every wait watches (wait.go).
+	untold []untoldEnd
+	waits  chan struct{}
+	// batches is every batch of a person's the job queued, by epoch and seq,
+	// until its epoch's end is traced, or read untraced, or the job closes, and
+	// next the read the batches waiting for a fresh word on their tenure wait
+	// for, nil for none (batch.go).
+	batches map[int64]map[int64]*batchRecord
+	next    *landing
 }
 
 // said is what a job's poll answer says, compared before and after a change:
@@ -241,18 +259,20 @@ func (j *Job) Box(hold *browser.StateHold) {
 	j.boxHeld = hold.Epoch
 	if hold.Epoch != j.heldEpoch {
 		j.heldEpoch, j.heldSince = hold.Epoch, time.Now()
+		j.idleFrom = j.heldSince
 	}
 	j.idleLocked()
 }
 
 // Close ends the job's control with its hub, never waiting on the store: its
-// read in flight and its idle end are cancelled, its timers stopped, and each
-// trace waiting for its box's report published without it. Where runOver,
-// the run under it over, the tenure its last read found live is handed to the
-// node to end as job_ended, then complete on the run's record and trace at
-// once, which outlives the job; otherwise, its seat gone to another node or
-// opened again here, the lease, its record and its trace are left to the job
-// that serves it next. Safe to call more than once.
+// read in flight and its idle end are cancelled, its timers stopped, each
+// trace waiting for its box's report published without it, and every wait
+// answered, a batch's pending. Where runOver, the run under it over, the
+// tenure its last read found live is handed to the node to end as job_ended,
+// then complete on the run's record and trace at once, which outlives the
+// job; otherwise, its seat gone to another node or opened again here, the
+// lease, its record and its trace are left to the job that serves it next.
+// Safe to call more than once.
 func (j *Job) Close(runOver bool) {
 	j.mu.Lock()
 	if j.closed {
@@ -265,6 +285,11 @@ func (j *Job) Close(runOver bool) {
 	stopTimer(&j.overdue)
 	stopTimer(&j.idle)
 	j.closeTracesLocked()
+	for epoch := range j.batches {
+		j.dropBatchesLocked(epoch)
+	}
+	j.settleLocked(false)
+	j.movedWaitsLocked()
 	live := j.live
 	var held Held
 	if live != nil {
@@ -350,6 +375,7 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 	// one the hand-back asks once its write answers, so the end of its epoch
 	// is told once, with the person's note or without it.
 	if j.closed || j.handing != 0 {
+		j.settleLocked(false)
 		j.mu.Unlock()
 		return
 	}
@@ -392,6 +418,7 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 			j.askLocked(now)
 		}
 	}
+	j.settleLocked(err != nil)
 	wake := j.movedLocked(before)
 	j.mu.Unlock()
 	if wake != nil {
@@ -403,12 +430,14 @@ func (j *Job) landed(asked time.Time, control coord.BrowserControl, found bool, 
 // tenure the job read live and a read, or its own hand-back, now finds no
 // longer live: in the move that drops its hold, unless the lease turned unread
 // first, which dropped it with no words (the package doc's "The commands");
-// and traces it. Once an epoch, since no later read finds it live again. A
+// keeps the end untold until a wait answers it; and traces it, which readies
+// it for a wait. Once an epoch, since no later read finds it live again. A
 // lease record that no longer carries the epoch says nothing of its end, which
 // goes untold and untraced; a run's end has no words. Under mu.
 func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool) {
 	t, ok := control.Of(epoch)
 	if !found || !ok || !t.Ended() {
+		j.dropBatchesLocked(epoch)
 		return
 	}
 	words := endWords(j.boundary, t)
@@ -417,6 +446,7 @@ func (j *Job) endedLocked(epoch int64, control coord.BrowserControl, found bool)
 	}
 	if words != "" {
 		j.commands.ended(epoch, words)
+		j.untoldLocked(j.heldLocked(t))
 	}
 	j.traceLocked(t)
 }
@@ -507,9 +537,9 @@ func (j *Job) overdueEnded() {
 }
 
 // idleLocked counts idle for the tenure read live, where the box says it
-// holds that epoch, from the first time it said so; a tenure no longer read
-// live stops the count. Unread, a count begun goes on, its end a
-// compare-and-set the store judges. Under mu.
+// holds that epoch, from idleFrom, the first time it said so or the newest
+// batch queued since; a tenure no longer read live stops the count. Unread, a
+// count begun goes on, its end a compare-and-set the store judges. Under mu.
 func (j *Job) idleLocked() {
 	t := j.live
 	if t == nil || t.Epoch != j.idleEpoch {
@@ -521,7 +551,7 @@ func (j *Job) idleLocked() {
 	}
 	j.idleEpoch = t.Epoch
 	owner, epoch := t.Owner, t.Epoch
-	j.idle = time.AfterFunc(time.Until(j.heldSince.Add(browser.IdleLimit)), func() { j.idled(owner, epoch) })
+	j.idle = time.AfterFunc(time.Until(j.idleFrom.Add(browser.IdleLimit)), func() { j.idled(owner, epoch) })
 }
 
 // idled ends owner's tenure at epoch as idle, then reads the lease as the

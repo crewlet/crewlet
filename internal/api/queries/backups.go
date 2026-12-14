@@ -179,7 +179,7 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 	for _, p := range points {
 		key := coord.BackupPointKey(p)
 		row := BackupPointRow{
-			Owner: p.Owner, Kind: BackupOwnerNode, TakenAt: p.At.UTC(), Dir: p.Dir,
+			Owner: p.Owner, Kind: BackupOwnerNode, TakenAt: p.At.Shown(), Dir: p.Dir,
 			Verified: p.Verified, Bytes: p.Bytes, Covers: []BackupCover{},
 			Counted: counted[key] && p.Verified,
 			Newest:  read[key],
@@ -207,14 +207,12 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 			cmp.Compare(firstStream(a), firstStream(b)))
 	})
 
-	// AT THE ANSWER'S OWN INSTANT ([Sources.Now]), as the register is read:
-	// the history's retention floor is counted from it, so the two halves of
-	// one answer stand at one time, whatever clock the answer was asked on.
+	// UNPINNED: the fleet floors the history on its fleet time, the edge the
+	// retention sweep counts back from ([eventfan.Fleet.List]).
 	listing, coverage, err := s.Events.List(ctx, store.ListQuery{
 		Type:   types.BackupRequested{}.EventType(),
 		Source: types.OperatorSource,
 		Limit:  BackupHistoryPage,
-		At:     s.clock(),
 	})
 	if err != nil {
 		return nil, err

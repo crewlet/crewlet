@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -46,11 +47,11 @@ func closing(episode string) advisordomain.Move {
 }
 
 // dismissal is a person's dismissal of episode, holding its key at severity
-// until until (zero: for good).
-func dismissal(episode string, severity advisordomain.Severity, until time.Time) advisordomain.Move {
+// for span from the dismissal's stamp (zero: for good).
+func dismissal(episode string, severity advisordomain.Severity, span time.Duration) advisordomain.Move {
 	return advisordomain.Move{Episode: episode, Event: advisordomain.EventClosed,
 		State: advisordomain.StateDismissed, Reason: advisordomain.ReasonDismissedWontFix,
-		Hold: &advisordomain.Hold{Until: until, Reason: "wont_fix", Severity: severity}}
+		Hold: &advisordomain.Hold{For: span, ForGood: span == 0, Reason: "wont_fix", Severity: severity}}
 }
 
 // A FINDING APPLIES ONCE ON EVERY NODE: two data nodes on one log hold
@@ -66,7 +67,7 @@ func TestAFindingAppliesOnceOnEveryNode(t *testing.T) {
 		Event: advisordomain.EventSnoozed, State: advisordomain.StateOpen, SnoozedUntil: writerClock.Add(7 * 24 * time.Hour)})
 	if _, err := a.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{
 		Run: "0b6e3c52-7d1a-4f8e-9c2b-5a4d3e2f1a0b", Trigger: advisordomain.TriggerSchedule,
-		StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute), Status: advisordomain.RunDone,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)), Status: advisordomain.RunDone,
 		Classes: json.RawMessage(`[{"class":"seats.idle_with_queue","status":"done","observed":1}]`),
 	}); err != nil {
 		t.Fatalf("record a run: %v", err)
@@ -156,7 +157,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	first := opening(idleKey, advisordomain.SeverityCosts, writerClock)
 	n.open(first)
-	n.move(personCall("ada"), idleKey, dismissal(first.Episode, advisordomain.SeverityCosts, writerClock.Add(time.Hour)))
+	n.move(personCall("ada"), idleKey, dismissal(first.Episode, advisordomain.SeverityCosts, time.Hour))
 	for _, severity := range []advisordomain.Severity{advisordomain.SeverityNote, advisordomain.SeverityCosts} {
 		o := opening(idleKey, severity, writerClock.Add(time.Minute))
 		if _, err := n.writer.Open(t.Context(), engineCall(), o, advisordomain.NoIfMatch); !errors.Is(err, advisordomain.ErrHeld) {
@@ -166,7 +167,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	graver := opening(idleKey, advisordomain.SeverityBlocks, writerClock.Add(time.Minute))
 	n.open(graver)
 	n.move(engineCall(), idleKey, closing(graver.Episode))
-	n.advance(2 * time.Hour)
+	n.logClock.set(n.key(idleKey).HoldUntil.Add(time.Microsecond))
 	n.open(opening(idleKey, advisordomain.SeverityCosts, writerClock.Add(2*time.Hour)))
 
 	other := opening(starvedKey, advisordomain.SeverityCosts, writerClock)
@@ -174,7 +175,7 @@ func TestADismissalHoldsItsKeyUntilItLapsesOrSeverityRises(t *testing.T) {
 	if _, err := n.writer.Release(t.Context(), personCall("ada"), starvedKey, advisordomain.NoIfMatch); !errors.Is(err, advisordomain.ErrIllegalMove) {
 		t.Errorf("a release of a key with no hold: %v, want ErrIllegalMove", err)
 	}
-	n.move(personCall("ada"), starvedKey, dismissal(other.Episode, advisordomain.SeverityCosts, time.Time{}))
+	n.move(personCall("ada"), starvedKey, dismissal(other.Episode, advisordomain.SeverityCosts, 0))
 	if k := n.key(starvedKey); !k.HoldForGood || k.HoldEpisode != other.Episode {
 		t.Fatalf("the key reads %+v, want a hold for good set by the dismissal", k)
 	}
@@ -198,7 +199,7 @@ func TestOnlyTheLegalMovesLand(t *testing.T) {
 	n.open(o)
 	fix := sha("fix 1")
 	applied := advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventApplied,
-		State: advisordomain.StateApplied, FixDigest: fix, EffectDueAt: writerClock.Add(72 * time.Hour)}
+		State: advisordomain.StateApplied, FixDigest: fix, EffectDueAt: fleettime.StoredDeadline(writerClock.Add(72 * time.Hour))}
 	ineffective := advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventIneffective,
 		State: advisordomain.StateOpen, FixDigest: fix}
 	snooze := advisordomain.Move{Episode: o.Episode, Event: advisordomain.EventSnoozed,
@@ -315,7 +316,7 @@ func TestARunIsRequestedAndRecordedOnce(t *testing.T) {
 		t.Fatalf("the pending requests are %+v (%v), want ada's", pending, err)
 	}
 	record := advisordomain.RunRecord{Run: run, Trigger: advisordomain.TriggerPerson, By: "ada",
-		StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute), Status: advisordomain.RunDone,
+		StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)), Status: advisordomain.RunDone,
 		Classes: json.RawMessage(`[{"class":"seats.idle_with_queue","status":"done"},` +
 			`{"class":"capacity.add_seat","status":"unread"}]`)}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), record); err != nil {
@@ -334,7 +335,7 @@ func TestARunIsRequestedAndRecordedOnce(t *testing.T) {
 		t.Errorf("the latest run is %+v (%v, %v), want the requested run, done", latest, found, err)
 	}
 	last, err := r.LastRunOfClasses(t.Context(), stale)
-	if err != nil || len(last) != 1 || !last["seats.idle_with_queue"].Equal(record.EndedAt) {
+	if err != nil || len(last) != 1 || !last["seats.idle_with_queue"].Equal(record.EndedAt.Shown()) {
 		t.Errorf("the classes' last runs are %v (%v), want only the class that ran to done", last, err)
 	}
 }
@@ -381,8 +382,8 @@ func TestAWeeksTallyCountsWhatHappenedInIt(t *testing.T) {
 		ids = append(ids, o.Episode)
 	}
 	n.move(personCall("ada"), idleKey, advisordomain.Move{Episode: ids[0], Event: advisordomain.EventApplied,
-		State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: writerClock.Add(time.Hour)})
-	n.move(personCall("ada"), starvedKey, dismissal(ids[1], advisordomain.SeverityCosts, time.Time{}))
+		State: advisordomain.StateApplied, FixDigest: sha("fix 1"), EffectDueAt: fleettime.StoredDeadline(writerClock.Add(time.Hour))})
+	n.move(personCall("ada"), starvedKey, dismissal(ids[1], advisordomain.SeverityCosts, 0))
 	n.move(engineCall(), poolKey, closing(ids[2]))
 	to := time.Now().Add(time.Minute)
 	r := n.reader()
@@ -404,7 +405,7 @@ func TestAnAlarmSeriesHoldsOneOpenEpisode(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAdvisorLog(t), "data-1")
 	raise := advisordomain.AlarmRaise{Node: "data-1", Kind: "pool_starved", Instance: "replicated", RaisedAt: writerClock}
-	clearAt := advisordomain.AlarmClear{ClearedAt: writerClock.Add(5 * time.Minute)}
+	clearAt := advisordomain.AlarmClear{ClearedAt: writerClock.Add(5 * time.Minute), StoodFor: 5 * time.Minute}
 	step := func(label string, write func() error, records uint64) {
 		t.Helper()
 		before, _ := n.log.End(t.Context())
@@ -425,9 +426,13 @@ func TestAnAlarmSeriesHoldsOneOpenEpisode(t *testing.T) {
 	step("the clear", clearIt, 1)
 	step("a clear while none is open", clearIt, 0)
 	step("the next raise", raiseIt, 1)
-	episodes, err := n.reader().AlarmEpisodes(t.Context(), writerClock, stale)
-	if err != nil || len(episodes) != 2 || episodes[0].ClearedAt.IsZero() || !episodes[1].ClearedAt.IsZero() {
-		t.Errorf("the episodes are %+v (%v), want one cleared and one open", episodes, err)
+	// The log stamps the episodes on the broker's clock, which the writer's
+	// does not set: the read since the epoch's start takes every one.
+	episodes, err := n.reader().AlarmEpisodes(t.Context(), time.Unix(0, 0), stale)
+	if err != nil || len(episodes) != 2 || episodes[0].ClearedLogged.IsZero() || !episodes[1].ClearedLogged.IsZero() ||
+		episodes[0].RaisedLogged.IsZero() || episodes[1].RaisedLogged.IsZero() || episodes[0].StoodFor != 5*time.Minute {
+		t.Errorf("the episodes are %+v (%v), want one cleared, stood five minutes, and one open, both stamped",
+			episodes, err)
 	}
 }
 
@@ -495,9 +500,13 @@ func TestTheWriterRefusesWhatTheLogCannotKeep(t *testing.T) {
 		}
 	}
 	day, expiry := advisordomain.ExpiryFor(writerClock)
-	expiry.ClosedBefore = writerClock.Add(-time.Hour)
+	expiry.ClosedFor = advisordomain.ClosedRetention - time.Hour
 	if _, err := n.writer.Expire(t.Context(), engineCall(), day, expiry); !errors.Is(err, advisordomain.ErrInvalid) {
 		t.Errorf("an expiry reaching inside the retention: %v, want ErrInvalid", err)
+	}
+	if _, err := n.writer.ClearAlarm(t.Context(), engineCall(), "data-1", "pool_starved", "",
+		advisordomain.AlarmClear{ClearedAt: writerClock, StoodFor: -time.Second}); !errors.Is(err, advisordomain.ErrInvalid) {
+		t.Errorf("a clear that stood a negative span: %v, want ErrInvalid", err)
 	}
 	if _, err := n.writer.WriteReport(t.Context(), engineCall(), advisordomain.Report{Week: "2031-W54",
 		From: writerClock, To: writerClock.Add(time.Hour), Body: json.RawMessage(`{}`)}); !errors.Is(err, advisordomain.ErrInvalid) {
@@ -581,7 +590,7 @@ func TestARunSaysWhatItDoes(t *testing.T) {
 		t.Errorf("kinds = %v, want the deep press deep and the other the rules", kinds)
 	}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{Run: deep,
-		Trigger: advisordomain.TriggerPerson, By: "ada", StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute),
+		Trigger: advisordomain.TriggerPerson, By: "ada", StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)),
 		Status: advisordomain.RunDone, Classes: json.RawMessage(`[]`)}); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -610,12 +619,34 @@ func TestADeepRunsProgressIsReadWhileItRuns(t *testing.T) {
 		t.Fatalf("live = %s %+v (%v, %v), want the run's two lines", live, lines, found, err)
 	}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{Run: run,
-		Trigger: advisordomain.TriggerSchedule, StartedAt: writerClock, EndedAt: writerClock.Add(time.Hour),
+		Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Hour)),
 		Status: advisordomain.RunDone, Classes: json.RawMessage(`[]`), RunKind: advisordomain.RunKindDeep}); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if _, _, found, err := n.reader().LiveProgress(t.Context(), stale); err != nil || found {
 		t.Errorf("after its record the run is still live (%v, %v)", found, err)
+	}
+}
+
+// UNOWNED RUNS COME FIRST HEARD FIRST ON THE LOG'S STAMPS, never on the
+// instants their writers' clocks said: what the closer reaches first within
+// [advisordomain.MaxPending] is what the log took first. Mutation: order by the
+// lines' own instants, and a run whose writer's clock ran behind jumps ahead.
+func TestUnownedRunsComeFirstHeardFirstOnTheLogsStamps(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAdvisorLog(t), "data-1")
+	const first, second = "1b3a2f1e-0d9c-4b8a-9f7e-6d5c4b3a2f1e", "2c4b3a2f-1e0d-4c9b-8a7f-6e5d4c3b2a1f"
+	for _, line := range []advisordomain.RunProgress{
+		{Run: first, At: writerClock, Step: advisordomain.ProgressNote, Text: "reading capacity"},
+		{Run: second, At: writerClock.Add(-time.Hour), Step: advisordomain.ProgressNote, Text: "reading capacity"},
+	} {
+		if _, err := n.writer.Progress(t.Context(), engineCall(), line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unowned, err := n.reader().Unowned(t.Context(), stale)
+	if err != nil || len(unowned) != 2 || unowned[0].Run != first || unowned[1].Run != second {
+		t.Errorf("unowned = %+v (%v), want %s then %s, as the log took them", unowned, err, first, second)
 	}
 }
 
@@ -640,16 +671,20 @@ func TestARunWhoseHolderStoppedIsUnownedUntilARecordClosesIt(t *testing.T) {
 		}
 	}
 	unowned, err := n.reader().Unowned(t.Context(), stale)
-	if err != nil || len(unowned) != 1 || unowned[0].Run != orphan || !unowned[0].First.Equal(writerClock) ||
-		!unowned[0].Last.Equal(writerClock.Add(time.Minute)) {
-		t.Fatalf("unowned = %+v (%v), want the orphan alone, heard from over its two lines", unowned, err)
+	// First and Last are the log's stamps of its lines, never the instants
+	// their writer's clock said.
+	if err != nil || len(unowned) != 1 || unowned[0].Run != orphan || unowned[0].First.IsZero() ||
+		unowned[0].Last.IsZero() || unowned[0].First.Equal(writerClock) ||
+		unowned[0].Last.Equal(writerClock.Add(time.Minute)) {
+		t.Fatalf("unowned = %+v (%v), want the orphan alone, heard from over its two lines on the log's stamps",
+			unowned, err)
 	}
 	before, err := n.reader().LastRunOfClasses(t.Context(), stale)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.writer.RecordRun(t.Context(), engineCall(), advisordomain.RunRecord{Run: orphan,
-		Trigger: advisordomain.TriggerSchedule, StartedAt: writerClock, EndedAt: writerClock.Add(time.Minute),
+		Trigger: advisordomain.TriggerSchedule, StartedAt: fleettime.StoredStarted(writerClock), EndedAt: fleettime.StoredStarted(writerClock.Add(time.Minute)),
 		Status: advisordomain.RunInterrupted, Classes: json.RawMessage(`[]`), RunKind: advisordomain.RunKindDeep}); err != nil {
 		t.Fatalf("record it interrupted: %v", err)
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -252,9 +251,8 @@ type ArtifactDeps struct {
 	// ([operations]) by [OperatorTools] alone. work carries the surface's
 	// authority decision ([WorkDeps.Authorize], set before work is copied
 	// here), which a copy of a project's file asks ([WorkDeps.copyFrom]).
-	work    WorkDeps
-	compact *compact.Compactor
-	ops     operations
+	work WorkDeps
+	ops  operations
 }
 
 // serves reports whether every half the tools act through is wired. They are
@@ -306,7 +304,7 @@ func (d ArtifactDeps) orgFor(turn *turnctx.Turn) *org.Organization {
 // artifactCandidates are the artifacts tools a seat's registry may offer.
 func artifactCandidates(deps Deps) []candidate {
 	a := deps.Artifacts
-	a.work, a.compact = deps.Work, deps.Compact
+	a.work = deps.Work
 	return artifactToolSet(a)
 }
 

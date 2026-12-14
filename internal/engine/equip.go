@@ -48,9 +48,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		GrantHeld:         e.grantHeld,
 		Events:            e.telemetry(),
 		Recall:            e.prefetcher(c),
-		Compact:           e.compactorFor(c),
 		EpisodeLimit:      c.Config.Learning.Episodic.RetrievalLimit,
-		RefreshesPerTurn:  c.Config.Learning.PersonalMemory.MaxRefreshesPerTurn,
 		SkillBodyMax:      refinement.MaxBodyChars,
 		SkillVersionsKept: refinement.MaxVersionsKept,
 	}
@@ -168,6 +166,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 			c.CheckoutTool = tool
 		}
 	}
+	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, on the job's control
+	// in this node's bridge when it is called; a browser seat's run's alone
+	// ([Company.RunnerFor]).
+	if tool := builtin.NewWaitForBrowser(runBrowserWaits{engine: e}); tool != nil {
+		c.BrowserWaitTool = tool
+	}
 	// THE SHARED MCP SERVERS, straight after the builtins, since every
 	// seat's surface is cloned from this one. Per-role children belong to a
 	// seat's lease and this node holds only some seats, so they are
@@ -254,7 +258,7 @@ func (e *Engine) a2aService(c *Company) *a2a.Service {
 		return nil
 	}
 	svc, err := a2a.New(a2a.NewCoordStore(e.backends.Fleet), e.wakes(),
-		a2a.Options{Directory: agentSeats{org: c.Org}, Mailboxes: e.mailboxConfirmer()})
+		a2a.Options{Directory: agentSeats{org: c.Org}, Mailboxes: e.mailboxConfirmer(), Mint: e.mint})
 	if err != nil {
 		// Logged rather than returned: agent-to-agent messaging is
 		// optional, and refusing to boot over it takes the node down.

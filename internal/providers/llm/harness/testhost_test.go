@@ -120,11 +120,12 @@ func (h *testHost) Observe(t llm.Turn) {
 	h.wakeLocked()
 }
 
-func (h *testHost) Spent(u llm.Usage) {
+func (h *testHost) Spent(u llm.Usage) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.spent = append(h.spent, u)
 	h.wakeLocked()
+	return ""
 }
 
 // wakeLocked wakes every wait on what the backend reports (waitReported).

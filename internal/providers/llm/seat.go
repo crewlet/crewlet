@@ -26,7 +26,7 @@ func WithSeat(ctx context.Context, handle string) context.Context {
 // A NAMED fallback rather than an empty string, because the value becomes a
 // directory: an unbound call still needs somewhere isolated to run, and every
 // unbound call sharing one home is the honest reading of "nobody said whose
-// this is". Auxiliary work — summarisation, the relevance filter — legitimately
+// this is". Auxiliary work — compaction, a learning pass — legitimately
 // arrives this way.
 func SeatOf(ctx context.Context) string {
 	if ctx == nil {

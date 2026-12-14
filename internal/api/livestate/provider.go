@@ -72,20 +72,12 @@ func samePtr(a, b *string) bool {
 	return *a == *b
 }
 
-// applyProviderLimit moves a seat's limit for one event, reporting whether it
-// did. Ordered by the event's own instant against the last one that moved it,
-// as a pause is, because the events that move it travel on different subjects.
+// applyProviderLimit moves a seat's limit for one event, in arrival order (the
+// package doc's ORDERING), reporting whether it did.
 func (s *LiveState) applyProviderLimit(agent *agentLive, env Envelope, payload map[string]any) bool {
 	next, applies := s.nextLimit(agent.providerLimit, env, payload)
 	if !applies {
 		return false
-	}
-	at := newStamp(env.Timestamp)
-	if !at.empty() && !agent.providerLimitAt.empty() && at.before(agent.providerLimitAt) {
-		return false
-	}
-	if !at.empty() {
-		agent.providerLimitAt = at
 	}
 	before := agent.providerLimit
 	agent.providerLimit = next

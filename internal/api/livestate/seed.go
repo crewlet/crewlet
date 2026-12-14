@@ -55,7 +55,7 @@ func (s *LiveState) Seed(h History) Change {
 	var change Change
 	change.Events = s.seedFeed(h.Events)
 	change.Tokens = s.seedSpend(h.Spend)
-	for _, id := range s.seedTurns(h.Turns) {
+	for _, id := range s.seedTurns(h.Turns, false) {
 		change.agentMoved(id)
 	}
 	coverage := h.Coverage
@@ -79,16 +79,17 @@ func (s *LiveState) SeededFrom() (eventfan.Coverage, bool) {
 }
 
 // seedTurns sets each seat's last turn and parked turn from its stored turns,
-// returning the agent ids of the seats it moved.
+// returning the agent ids of the seats it moved. BY THE TURN'S AGENT ID, the
+// row's only seat identity: two seats may share the role name it ran under.
 //
-// BY THE TURN'S AGENT ID, the row's only seat identity: its role is the name
-// the seat had when the turn ran, which two seats may share, and grouped by it
-// one seat's newest turn would be filed as its namesake's last turn as well.
+// A SEED FILLS ONLY WHAT NO LIVE EVENT SET since the last feed gap (package
+// doc's ORDERING): a parked turn the stream has not moved or seen end; the
+// removal of a turn the store says ended; a last turn, from a turn whose end
+// the stream never showed, read before any it did (the list may lag).
 //
-// Through the same guards the stream moves them under: a last turn replaces
-// only an older one, and a parked turn lands only where the stream has not
-// already put that turn on the seat, and never for a turn it has seen end.
-func (s *LiveState) seedTurns(turns []store.Turn) []string {
+// endsFinal is a reconcile's ([LiveState.ReconcileTurns]): an end the list
+// reads takes its turn off the seat even where a live event moved it.
+func (s *LiveState) seedTurns(turns []store.Turn, endsFinal bool) []string {
 	bySeat := map[string][]store.Turn{}
 	for _, t := range turns {
 		if t.AgentID != "" && t.TurnID != "" {
@@ -104,6 +105,9 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 		agent := s.ensureAgent(id)
 		before := agent.overlay()
 		for _, t := range list {
+			if s.endedTurns.has(t.TurnID) || agent.lastTurn != nil && t.TurnID == agent.lastTurn.TurnID {
+				break
+			}
 			if !t.Complete {
 				continue
 			}
@@ -114,9 +118,10 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 			case t.Failed:
 				outcome = OutcomeFailed
 			}
-			ended := t.EndedAt.UTC().Format(time.RFC3339Nano)
-			s.setLastTurn(agent, LastTurn{TurnID: t.TurnID, EndedAt: ended, Outcome: outcome},
-				newStamp(ended))
+			if !agent.lastTurnLive {
+				agent.lastTurn = &LastTurn{TurnID: t.TurnID,
+					EndedAt: t.EndedAt.UTC().Format(time.RFC3339Nano), Outcome: outcome}
+			}
 			break
 		}
 		// EVERY TURN IT LEFT PARKED, since a seat may hold several at once
@@ -124,10 +129,20 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 		// is running or died mid-flight, and from the store those look
 		// identical — so it is not claimed as either.
 		for _, t := range list {
-			if !t.Parked || agent.turns[t.TurnID] != nil {
+			held := agent.turns[t.TurnID]
+			switch {
+			case endsFinal && t.Complete && held != nil:
+				s.endedTurns.put(t.TurnID)
+				s.endHeldTurn(agent, t.TurnID)
 				continue
-			}
-			if _, ended := s.endedTurns.get(t.TurnID); ended {
+			case held != nil && held.live, s.endedTurns.has(t.TurnID):
+				continue
+			case t.Complete:
+				if held != nil {
+					s.endHeldTurn(agent, t.TurnID)
+				}
+				continue
+			case !t.Parked:
 				continue
 			}
 			if agent.turns == nil {
@@ -139,13 +154,35 @@ func (s *LiveState) seedTurns(turns []store.Turn) []string {
 				StartedAt: t.StartedAt.UTC().Format(time.RFC3339Nano),
 				Stage:     StageParked,
 				failed:    t.Failed,
-			}, at: newStamp(t.EndedAt.UTC().Format(time.RFC3339Nano))}
+			}}
 		}
 		if !sameTurnOverlay(before, agent.overlay()) {
 			moved = append(moved, id)
 		}
 	}
 	return moved
+}
+
+// endHeldTurn takes a turn the store says ended off its seat, with its call and
+// the phase it set, as the stream's end would ([LiveState.endTurn]).
+func (s *LiveState) endHeldTurn(agent *agentLive, turnID string) {
+	delete(agent.turns, turnID)
+	s.endTurn(agent, turnID)
+}
+
+// ReconcileTurns lands a read of the turn record on the projection, every
+// [ReconcileInterval] (internal/observe's TurnReconciler), by the seed's rules
+// with one more: AN END IS FINAL. Nothing of a turn follows its end, so an end
+// the record holds takes the turn off its seat whatever the stream last said,
+// and the turn is remembered as ended. Nothing a read holds puts a turn back on
+// a seat, lifts an end, or replaces a last turn the stream set since the gap.
+func (s *LiveState) ReconcileTurns(turns []store.Turn) (change Change) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range s.seedTurns(turns, true) {
+		change.agentMoved(id)
+	}
+	return change
 }
 
 // seedFeed merges stored rows into the feed ring, reporting whether any landed.
@@ -216,7 +253,7 @@ func (s *LiveState) seedSpend(records []tokens.Record) bool {
 		if entry.at.valid && entry.at.t.Before(cutoff) {
 			continue
 		}
-		if _, held := s.spendIDs[entry.EventID]; held {
+		if _, held := s.spendIDs[entry.EventID]; held || s.spendRetired.has(entry.EventID, now) {
 			continue
 		}
 		s.spendIDs[entry.EventID] = struct{}{}

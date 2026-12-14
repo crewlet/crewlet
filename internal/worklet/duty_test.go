@@ -400,7 +400,7 @@ func TestOneMergeTheDutyCannotFinishDoesNotHoldUpTheRest(t *testing.T) {
 	lossy, log := r.lossyWriter(t)
 	log.refuse("a-dup")
 	worker, err := maintenance.New(maintenance.Options{
-		Jobs: worklet.Jobs(worklet.DutyDeps{DB: r.db, Writer: lossy, NodeID: "node-a"}),
+		Jobs: worklet.Jobs(worklet.DutyDeps{DB: r.db, Writer: lossy, NodeID: "node-a", LogClock: r.log}),
 		Now:  func() time.Time { return wednesday },
 	})
 	if err != nil {
@@ -427,7 +427,7 @@ func TestOneMergeTheDutyCannotFinishDoesNotHoldUpTheRest(t *testing.T) {
 func trackerGate(t *testing.T, r *roundTrip, name string) bool {
 	t.Helper()
 	for _, job := range worklet.Jobs(worklet.DutyDeps{
-		DB: r.db, Writer: r.writer, NodeID: "node-a",
+		DB: r.db, Writer: r.writer, NodeID: "node-a", LogClock: r.log,
 	}) {
 		if job.Name != name {
 			continue
@@ -464,7 +464,7 @@ func trackerWorker(t *testing.T, r *roundTrip) *maintenance.Worker {
 	t.Helper()
 	w, err := maintenance.New(maintenance.Options{
 		Jobs: worklet.Jobs(worklet.DutyDeps{
-			DB: r.db, Writer: r.writer, NodeID: "node-a",
+			DB: r.db, Writer: r.writer, NodeID: "node-a", LogClock: r.log,
 		}),
 		Now: func() time.Time { return wednesday },
 	})

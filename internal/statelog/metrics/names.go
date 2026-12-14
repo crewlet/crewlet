@@ -246,12 +246,21 @@ const (
 
 	ExecutorNextTurnBox    = "crewlet.executor.next_turn.box"
 	ExecutorKeptBoxesBytes = "crewlet.executor.kept_boxes.bytes"
+
+	ExecutorBoxArchiveBytes   = "crewlet.executor.box_archive.bytes"
+	ExecutorBoxArchiveRestore = "crewlet.executor.box_archive.restore"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each
 // optional pass that calls a model (learningbudget.go).
 const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
+)
+
+// A SPEND RECORD'S DAYS, which internal/agent/runner bounds when it records a
+// phase (internal/agent/toolloop.FoldDays).
+const (
+	UsageSpendDaysFolded = "crewlet.usage.spend_days.folded"
 )
 
 // THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
@@ -273,6 +282,20 @@ const (
 	QueueAnswerHeldBytes = "crewlet.queue.answers.held_bytes"
 	QueueAnswerWait      = "crewlet.queue.answers.wait"
 )
+
+// QueueFeedGaps and QueueFeedRestarts count the live feeds' gaps and restarts,
+// which internal/queue/jetstream reports and internal/engine records
+// ([jetstream.Queue.OnFeedGap], [jetstream.Queue.OnFeedRestart]).
+const (
+	QueueFeedGaps     = "crewlet.queue.feed.gaps"
+	QueueFeedRestarts = "crewlet.queue.feed.restarts"
+)
+
+// EventInstantsUnmeasured counts the event instants internal/engine's one mint
+// stamped on this node's own clock: every event the queue stamps and every
+// instant a producer seals before it publishes (ADR-0203, "An event's
+// instant").
+const EventInstantsUnmeasured = "crewlet.event_instants.unmeasured"
 
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
 // router, internal/engine's fleet broker and internal/assistant/live's stop

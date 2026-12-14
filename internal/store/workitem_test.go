@@ -73,7 +73,7 @@ func TestTheWorkItemIsPromotedFromTheNestedPayload(t *testing.T) {
 		map[string]any{"turn_id": "run-1", "work_item": workletItem})
 	appendAsWritten(t, log, "off", "agent_turn_started", at.Add(time.Second),
 		map[string]any{"turn_id": "run-2"})
-	got, err := log.List(t.Context(), store.ListQuery{WorkItem: "native:task-7"})
+	got, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), WorkItem: "native:task-7"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestTheWorkItemIsPromotedFromTheNestedPayload(t *testing.T) {
 		t.Errorf("events on native:task-7 = %+v, want only the one naming it", got)
 	}
 	// The KEY is a label, not the identity, and matches nothing.
-	if got, _ := log.List(t.Context(), store.ListQuery{WorkItem: "native:ENG-7"}); len(got) != 0 {
+	if got, _ := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), WorkItem: "native:ENG-7"}); len(got) != 0 {
 		t.Errorf("a filter on the key matched %d events", len(got))
 	}
 }
@@ -107,7 +107,7 @@ func TestTheTurnListNarrowsToOneItemWithTheWholeTurn(t *testing.T) {
 	appendAsWritten(t, log, "x", "turn_completed", at.Add(3*time.Minute), map[string]any{
 		"turn_id": "run-other", "duration_ms": 1})
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{WorkItem: "native:task-7"})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), WorkItem: "native:task-7"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func completion(t *testing.T, log *store.EventLog, id, turn string, at time.Time
 
 func onlyTurn(t *testing.T, log *store.EventLog) store.Turn {
 	t.Helper()
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

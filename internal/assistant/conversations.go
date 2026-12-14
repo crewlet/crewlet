@@ -10,12 +10,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/auxspend"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -132,7 +132,7 @@ func (s *Service) Transcript(ctx context.Context, p iam.Principal, id uuid.UUID)
 // The owner's reload and an administrator's compliance read are rendered by
 // this one rule.
 func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal,
-	onLog proposal.LogReading) wire.Transcript {
+	onLog coord.LogReading) wire.Transcript {
 
 	id := t.Conversation.ID
 	out := wire.Transcript{Conversation: t.Conversation.Summary(), Messages: []wire.Message{},
@@ -185,7 +185,7 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal,
 // recorded.
 func shown(c assistantdomain.Card, reader iam.Principal,
 	proposals map[uuid.UUID]assistantdomain.Proposal, fleet fleettime.Clock,
-	onLog proposal.LogReading) wire.CardEvent {
+	onLog coord.LogReading) wire.CardEvent {
 
 	ev := c.Event()
 	visible, ok := cards.Visible(c.Apps, ev.Card, reader)
@@ -260,7 +260,7 @@ func (s *Service) Clear(ctx context.Context, p iam.Principal, id uuid.UUID, key 
 // first question, which its first turn recorded ([Service.Start]). ctx is the turn's, detached
 // so the title outlives the segment that asked for it and keeps its trace.
 func (s *Service) title(ctx context.Context, t *turn, question, answer string,
-	meter toolloop.BudgetMeter) {
+	meter Meter) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -281,13 +281,12 @@ func (s *Service) title(ctx context.Context, t *turn, question, answer string,
 
 // nameConversation makes the title call and records the title.
 func (s *Service) nameConversation(ctx context.Context, t *turn, question, answer string,
-	meter toolloop.BudgetMeter) error {
+	meter Meter) error {
 
-	if err := toolloop.Refusal(ctx, meter); err != nil {
-		return err
-	}
+	// THE SEAM ASKS AND CHARGES THE TURN'S METER, at the instant its record
+	// names, so the charge and the record count in one day ([seamBudget]).
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
-		TurnID: t.id.String()}
+		TurnID: t.id.String(), Budget: seamBudget(meter)}
 	provider, _, err := s.models.Model(ctx, t.person, use)
 	if err != nil {
 		return err
@@ -297,12 +296,6 @@ func (s *Service) nameConversation(ctx context.Context, t *turn, question, answe
 		{Role: llm.RoleUser, Content: "Question: " + textcut.Within(question, 2000) +
 			"\n\nAnswer: " + textcut.Within(answer, 2000)},
 	}})
-	if completion != nil && meter != nil {
-		if _, spendErr := meter.Spend(context.WithoutCancel(ctx),
-			completion.InputTokens+completion.OutputTokens); spendErr != nil {
-			s.log.WarnContext(ctx, "assistant_title_uncounted", "error", spendErr)
-		}
-	}
 	if err != nil {
 		return err
 	}

@@ -604,14 +604,14 @@ test("offline, the press sends nothing and says why", async () => {
   expect(document.body.textContent).toContain("Offline");
 });
 
-/** A press whose outcome the caller draws itself, abandonable through a signal. */
-function Quiet({ signal, onResult }: { signal?: AbortSignal; onResult: (r: unknown) => void }) {
+/** A press whose outcome the caller draws itself. */
+function Quiet({ onResult }: { onResult: (r: unknown) => void }) {
   const pin = useAct("set_pins");
   return (
     <button
       onClick={() =>
         void pin
-          .run({ views: { add: ["v1"] } }, { done: "Pinned Triage", quiet: true }, { signal })
+          .run({ views: { add: ["v1"] } }, { done: "Pinned Triage", quiet: true })
           .then(onResult)
       }
     >
@@ -620,8 +620,8 @@ function Quiet({ signal, onResult }: { signal?: AbortSignal; onResult: (r: unkno
   );
 }
 
-// A QUIET PRESS IS DRAWN BY ITS CALLER — the palette's answer, over which a
-// toast saying "Answered" would be the same fact twice — and resolves with the
+// A QUIET PRESS IS DRAWN BY ITS CALLER — a room's read cursor, over which a
+// toast saying "Read" would be the same fact twice — and resolves with the
 // outcome for it to draw.
 test("a quiet press raises no toast, and hands its caller the outcome", async () => {
   engine(() =>
@@ -637,33 +637,6 @@ test("a quiet press raises no toast, and hands its caller the outcome", async ()
   await waitFor(() => expect(got).toHaveBeenCalled());
   expect(got.mock.calls[0]![0]).toMatchObject({ kind: "applied" });
   expect(screen.queryByText("Pinned Triage")).toBeNull();
-});
-
-// AN ABANDONED PRESS IS NOT AN ANSWER: a later question superseded it, so it
-// reports nothing and resolves with null rather than rejecting.
-test("an abandoned press resolves with null and reports nothing", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      (_url: string, init: RequestInit) =>
-        new Promise((_, reject) => {
-          init.signal?.addEventListener("abort", () =>
-            reject(new DOMException("aborted", "AbortError")),
-          );
-        }),
-    ),
-  );
-  const controller = new AbortController();
-  const got = vi.fn();
-  render(
-    <ToastProvider>
-      <Quiet signal={controller.signal} onResult={got} />
-    </ToastProvider>,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Quiet" }));
-  controller.abort();
-  await waitFor(() => expect(got).toHaveBeenCalledWith(null));
-  expect(screen.queryByText(/Could not confirm/)).toBeNull();
 });
 
 /** Two presses through `run`, the second naming the first's operation key. */

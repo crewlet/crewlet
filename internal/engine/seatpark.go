@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -58,10 +59,10 @@ type seatParks[B any] struct {
 
 	// after is the alarm, injectable for tests; nil is time.AfterFunc.
 	//
-	// THE ALARM AND NOT THE CLOCK. What it waits for is measured against
-	// the engine's clock ([Engine.now]), the one the condition was decided
-	// on: a park with a clock of its own could arm its alarm for an instant
-	// the decision beside it was not made in.
+	// THE ALARM AND NOT THE CLOCK. What it waits for is measured on the
+	// fleet's time the condition was decided on ([Engine.budgetClock]): a
+	// park with a clock of its own could arm its alarm for an instant the
+	// decision beside it was not made in.
 	after func(d time.Duration, f func()) alarm
 }
 
@@ -72,7 +73,7 @@ type seatParks[B any] struct {
 type seatParking[B any] struct {
 	handle string
 	basis  B
-	until  time.Time
+	until  fleettime.Deadline
 	inbox  queue.Attachment
 	alarm  alarm
 }
@@ -84,8 +85,8 @@ func (p *seatParks[B]) arm(d time.Duration, f func()) alarm {
 	return time.AfterFunc(d, f)
 }
 
-// take holds seat's inbox under spec and records the park until the instant
-// given, when its alarm releases it for why. A zero instant arms nothing: the
+// take holds seat's inbox under spec and records the park until the deadline
+// given, when its alarm releases it for why. A zero deadline arms nothing: the
 // park is released by whoever learns its condition ended.
 //
 // THE HOLD IS TAKEN AND RECORDED UNDER THE LOCK, which is what closes the race
@@ -95,7 +96,7 @@ func (p *seatParks[B]) arm(d time.Duration, f func()) alarm {
 // queue call does not drain, so holding the lock across it cannot call back
 // into here.
 func (p *seatParks[B]) take(ctx context.Context, e *Engine, spec parkSpec, seat uuid.UUID,
-	handle string, basis B, until time.Time, why string) error {
+	handle string, basis B, until fleettime.Deadline, why string) error {
 
 	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
 	// FOR THE ATTACHMENT THE SEAT HOLDS NOW: one its release has ended is
@@ -143,11 +144,11 @@ func (p *seatParks[B]) armLocked(ctx context.Context, e *Engine, spec parkSpec,
 	if p.stopped || parking.until.IsZero() {
 		return
 	}
-	// Never a negative wait: the instant was decided on the engine's
-	// clock, but the alarm is measured on the monotonic one, and a wall
-	// clock stepped forward between the two reads must not arm an alarm
-	// that has already passed as though it had not.
-	wait := max(parking.until.Sub(e.now()), 0)
+	// The least time left on the fleet's time, never negative: the alarm
+	// is measured on the monotonic clock, so it fires no earlier than the
+	// deadline passes here, and a wall clock stepped forward between the
+	// two reads arms an alarm that has already passed at once.
+	wait := parking.until.Until(e.budgetClock())
 	released := context.WithoutCancel(ctx)
 	parking.alarm = p.arm(wait, func() {
 		p.releaseParking(released, e, spec, seat, parking, why, nil)

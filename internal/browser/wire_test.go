@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -355,21 +356,23 @@ func equalStates(a, b browser.State) bool {
 	return a.V == b.V && a.Boot == b.Boot && a.Rev == b.Rev && a.Running == b.Running &&
 		slices.Equal(a.Tabs, b.Tabs) && slices.Equal(a.Dialogs, b.Dialogs) &&
 		(a.FileChooser == nil) == (b.FileChooser == nil) && (a.FileChooser == nil || *a.FileChooser == *b.FileChooser) &&
+		(a.Select == nil) == (b.Select == nil) && (a.Select == nil || a.Select.ID == b.Select.ID &&
+		a.Select.Tab == b.Select.Tab && a.Select.Cut == b.Select.Cut && slices.Equal(a.Select.Options, b.Select.Options)) &&
 		(a.Hold == nil) == (b.Hold == nil) && (a.Hold == nil || *a.Hold == *b.Hold)
 }
 
-// A STATE'S DIALOGS AND FILE CHOOSER ARE HELD TO THEIR BOUNDS: what a page
-// asks a person is taken as sent within them, a dialog of each type, four at
-// once, a message of 1,000 characters whatever its bytes, its other controls
-// aside, a default of 200, and a file chooser on a tab the state lists; and
-// the whole state is refused for a fifth dialog, an id named twice or of
-// another form, a tab the state does not list, a type no page opens, a message
-// of 1,001 characters or of 1,000 and a line feed, a default of 201, or a file
-// chooser on a tab the state does not list. Nothing names none alike, null or
-// left out.
+// A STATE'S DIALOGS, SELECT AND FILE CHOOSER ARE HELD TO THEIR BOUNDS: taken
+// as sent within them are a dialog of each type, four at once, a message of
+// 1,000 characters whatever its bytes, a default of 200, a file chooser, and
+// a select of 500 options, values of 256 bytes and labels of 200 characters,
+// its id of nine digits, or of no option; refused whole are a fifth dialog,
+// an id named twice or of another form, a tab the state does not list, a type
+// no page opens, each length one past its bound, and a message of 1,000
+// characters and a line feed. Nothing names none alike, null or left out.
 //
-// Mutations, each red: drop the tab check; count the message's bytes.
-func TestAStatesDialogsAndFileChooserAreHeldToTheirBounds(t *testing.T) {
+// Mutations, each red: drop the tab check; count the message's bytes; count a
+// value's characters; count a label's bytes.
+func TestAStatesDialogsSelectAndFileChooserAreHeldToTheirBounds(t *testing.T) {
 	t.Parallel()
 	dialog := func(id, tab string, kind browser.DialogType) browser.Dialog {
 		return browser.Dialog{ID: id, Tab: tab, Type: kind, Message: "Leave this page?"}
@@ -382,6 +385,19 @@ func TestAStatesDialogsAndFileChooserAreHeldToTheirBounds(t *testing.T) {
 	with := func(d browser.Dialog, change func(*browser.Dialog)) []browser.Dialog {
 		change(&d)
 		return []browser.Dialog{d}
+	}
+	offering := func(change func(*browser.Select)) browser.State {
+		options := make([]browser.Option, browser.MaxSelectOptions)
+		for i := range options {
+			options[i] = browser.Option{Value: strconv.Itoa(i), Label: "Option", Selected: i == 1, Disabled: i == 2}
+		}
+		options[7].Value = strings.Repeat("é", browser.MaxOptionValueBytes/2)
+		options[499].Label = strings.Repeat("ü", browser.MaxTitleChars)
+		s := browser.Select{ID: "s1", Tab: "t5", Cut: true, Options: options}
+		change(&s)
+		state := asking(nil, nil)
+		state.Select = &s
+		return state
 	}
 	four := []browser.Dialog{dialog("d1", "t1", browser.DialogAlert), dialog("d2", "t2", browser.DialogConfirm),
 		dialog("d3", "t3", browser.DialogPrompt), dialog("d4", "t4", browser.DialogBeforeUnload)}
@@ -427,6 +443,24 @@ func TestAStatesDialogsAndFileChooserAreHeldToTheirBounds(t *testing.T) {
 		}), nil), browser.WhyState},
 		{"a file chooser on a tab the state does not list", asking(nil, &browser.FileChooser{Tab: "t6"}),
 			browser.WhyState},
+		{"a select of 500 options at their bounds", offering(func(s *browser.Select) {}), ""},
+		{"a select of no option, its id of nine digits", offering(func(s *browser.Select) {
+			s.ID, s.Options = "s123456789", nil
+		}), ""},
+		{"a select on a tab the state does not list", offering(func(s *browser.Select) { s.Tab = "t6" }),
+			browser.WhyState},
+		{"a select's id of another form", offering(func(s *browser.Select) { s.ID = "d1" }), browser.WhyState},
+		{"a select's id of ten digits", offering(func(s *browser.Select) { s.ID = "s1234567890" }),
+			browser.WhyState},
+		{"a 501st option", offering(func(s *browser.Select) {
+			s.Options = append(s.Options, browser.Option{Value: "x", Label: "x"})
+		}), browser.WhyState},
+		{"a value of 257 bytes in 129 characters", offering(func(s *browser.Select) {
+			s.Options[7].Value += "v"
+		}), browser.WhyState},
+		{"a label of 201 characters", offering(func(s *browser.Select) {
+			s.Options[499].Label = strings.Repeat("l", browser.MaxTitleChars+1)
+		}), browser.WhyState},
 	} {
 		got, err := parsed(t, tc.s)
 		refusedAs(t, tc.name, err, tc.want)
@@ -438,11 +472,17 @@ func TestAStatesDialogsAndFileChooserAreHeldToTheirBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsaid := strings.Replace(strings.Replace(string(body), `"dialogs":null,`, "", 1), `"file_chooser":null,`, "", 1)
+	unsaid := string(body)
+	for _, null := range []string{`"dialogs":null,`, `"file_chooser":null,`, `"select":null,`} {
+		if !strings.Contains(unsaid, null) {
+			t.Fatalf("a state of none says %s, want %s", unsaid, null)
+		}
+		unsaid = strings.Replace(unsaid, null, "", 1)
+	}
 	got, err := browser.ParseState([]byte(unsaid))
-	if err != nil || got.Dialogs != nil || got.FileChooser != nil || len(unsaid) == len(body) {
-		t.Errorf("a state saying nothing of dialogs or a file chooser was read as %+v %+v (%v), want neither",
-			got.Dialogs, got.FileChooser, err)
+	if err != nil || got.Dialogs != nil || got.FileChooser != nil || got.Select != nil {
+		t.Errorf("a state saying nothing of dialogs, a select or a file chooser was read as %+v %+v %+v (%v), "+
+			"want none", got.Dialogs, got.FileChooser, got.Select, err)
 	}
 	for _, kind := range browser.DialogTypes() {
 		if !kind.Valid() {
@@ -601,8 +641,10 @@ func TestACheckinNamesWhatItsBoxPlays(t *testing.T) {
 		want  []browser.Play
 	}{
 		{`,"plays":["hold"]`, []browser.Play{browser.PlayHold}},
-		{`,"plays":["batch","hold","hold"]`, []browser.Play{browser.PlayHold}},
-		{`,"plays":["batch"]`, nil},
+		{`,"plays":["hold","batch"]`, []browser.Play{browser.PlayHold, browser.PlayBatch}},
+		{`,"plays":["batch","told","hold","hold","batch"]`, []browser.Play{browser.PlayBatch, browser.PlayHold}},
+		{`,"plays":["batch"]`, []browser.Play{browser.PlayBatch}},
+		{`,"plays":["told"]`, nil},
 		{`,"plays":[]`, nil},
 		{``, nil},
 	} {
@@ -836,23 +878,29 @@ func TestTheClosingWordsAreTheSnapshotAndNotRunSentences(t *testing.T) {
 	}
 }
 
-// AN END AND A BATCH ARE THE KINDS OF COMMAND THIS BUILD CARRIES:
-// CommandKinds names ended and batch, and only they are valid, so a kind a
-// later build adds, told among them, and none at all, read off the wire, are
-// values this build knows it does not carry.
+// AN END, A TOLD AND A BATCH ARE THE KINDS OF COMMAND THIS BUILD CARRIES:
+// CommandKinds names ended, told and batch, and only they are valid, so a
+// kind a later build adds and none at all, read off the wire, are values this
+// build knows it does not carry. A told goes with no words, as the box reads
+// it: every member of a command but the batch's is always sent.
 //
-// Mutations, each red: list told among the kinds; take any kind as valid.
-func TestAnEndAndABatchAreTheKindsOfCommandThisBuildCarries(t *testing.T) {
+// Mutations, each red: leave told out of the kinds; take any kind as valid;
+// leave a told's words out of its encoding.
+func TestAnEndATellingAndABatchAreTheKindsOfCommandThisBuildCarries(t *testing.T) {
 	t.Parallel()
-	want := []browser.CommandKind{browser.CommandEnded, browser.CommandBatch}
+	want := []browser.CommandKind{browser.CommandEnded, browser.CommandTold, browser.CommandBatch}
 	if got := browser.CommandKinds(); !slices.Equal(got, want) {
 		t.Errorf("the kinds of command this build carries are %q, want %q", got, want)
 	}
-	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, browser.CommandBatch: true,
-		"told": false, "": false} {
+	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, browser.CommandTold: true,
+		browser.CommandBatch: true, "later": false, "": false} {
 		if kind.Valid() != valid {
 			t.Errorf("the kind %q is valid %v, want %v", kind, kind.Valid(), valid)
 		}
+	}
+	raw, err := json.Marshal(browser.Command{Seq: 3, Kind: browser.CommandTold, Epoch: 2})
+	if want := `{"seq":3,"kind":"told","epoch":2,"words":""}`; err != nil || string(raw) != want {
+		t.Errorf("a told is encoded %s (%v), want %s", raw, err, want)
 	}
 }
 

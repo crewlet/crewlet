@@ -357,8 +357,11 @@ type ModelStatus struct {
 	SittingOut *ModelSitOut
 
 	// LastAnswer is when the entry's sign-in last answered a call on this
-	// node, zero when it has not since this process started.
-	LastAnswer time.Time
+	// node, zero when it has not since this process started: the writer's
+	// clock, shown only, never judged. AnsweredAgo is how long before the
+	// row was built that was, which a reader judges ([ModelStatus.AnswerAge]).
+	LastAnswer  time.Time
+	AnsweredAgo time.Duration
 
 	// LastFailure is the latest failure of the entry's sign-in on this
 	// node, nil when there is none.
@@ -428,19 +431,84 @@ func (m ModelStatus) Waited(now StoreNow[InNodeStatus]) (time.Duration, bool) {
 	return m.ParkedFor + m.StoredAt.Age(now), true
 }
 
+// AnswerAge is how long before now the row's last answer was, false where it
+// has none: [ModelStatus.AnsweredAgo] plus the row's age on the node status
+// bucket's clock (ADR-0210), short by at most the write, so an answer reads
+// younger than it was, never older. A row this node built, unstamped, keeps
+// the span it was built with.
+func (m ModelStatus) AnswerAge(now StoreNow[InNodeStatus]) (time.Duration, bool) {
+	if m.LastAnswer.IsZero() {
+		return 0, false
+	}
+	return m.AnsweredAgo + m.StoredAt.Age(now), true
+}
+
+// FailureAge is how long before now the row's last failure was, false where
+// it has none, judged as [ModelStatus.AnswerAge] is.
+func (m ModelStatus) FailureAge(now StoreNow[InNodeStatus]) (time.Duration, bool) {
+	if m.LastFailure == nil {
+		return 0, false
+	}
+	return m.LastFailure.Ago + m.StoredAt.Age(now), true
+}
+
+// LimitAge is how long before now the row's reading l was heard, judged as
+// [ModelStatus.AnswerAge] is: a reading goes stale late, never early.
+func (m ModelStatus) LimitAge(l ModelLimit, now StoreNow[InNodeStatus]) time.Duration {
+	return l.SeenAgo + m.StoredAt.Age(now)
+}
+
+// LimitLeft is what is left of the row's window l by now, false where nobody
+// said when it turns over: [ModelLimit.ResetsIn] less the row's age on the
+// node status bucket's clock, long by at most the write, so a window turns
+// over late, never early.
+func (m ModelStatus) LimitLeft(l ModelLimit, now StoreNow[InNodeStatus]) (time.Duration, bool) {
+	if l.ResetsIn == nil {
+		return 0, false
+	}
+	return max(m.StoredAt.Until(now, *l.ResetsIn), 0), true
+}
+
+// HomeAge is how long before now the row's home h was taken, judged as
+// [ModelStatus.AnswerAge] is.
+func (m ModelStatus) HomeAge(h FleetHome, now StoreNow[InNodeStatus]) time.Duration {
+	return h.Ago + m.StoredAt.Age(now)
+}
+
+// RunningAge is how long before now the row's work in flight r started,
+// judged as [ModelStatus.AnswerAge] is.
+func (m ModelStatus) RunningAge(r FleetRunning, now StoreNow[InNodeStatus]) time.Duration {
+	return r.Ago + m.StoredAt.Age(now)
+}
+
+// SignInRefused reports whether a refusal failed long ago stands over the
+// newest answer, answered long ago (answers false for none): the one order
+// the Models page, the Fleets view and the model alarms read, on spans no
+// node's clock enters. A TIE READS REFUSED: each age is short by at most its
+// row's write and a millisecond of rounding, so the order can flip only for
+// events closer than that, and a sign-in that may be refused is shown so.
+func SignInRefused(failed, answered time.Duration, answers bool) bool {
+	return !answers || failed <= answered
+}
+
 // FleetRunning is one job's work in flight on an entry: the fleet that gave
 // it the work (none when pinned), the seat's handle or the helper, the job,
-// and since when.
+// and since when. Since is the writer's clock, shown only, never judged; Ago
+// is how long before the row was built that was ([ModelStatus.RunningAge]).
 type FleetRunning struct {
 	Fleet, Subject, Job string
 	Since               time.Time
+	Ago                 time.Duration
 }
 
 // FleetHome is one seat job's home on an LLM fleet: the fleet, the seat's
 // handle (or a helper's name), the job, and when the entry took its work.
+// At is the writer's clock, shown only, never judged; Ago is how long before
+// the row was built that was, which a reader judges ([ModelStatus.HomeAge]).
 type FleetHome struct {
 	Fleet, Subject, Job string
 	At                  time.Time
+	Ago                 time.Duration
 }
 
 // MaxFleetHomeNameBytes bounds a home's fleet, subject and job on the wire:
@@ -450,12 +518,20 @@ const MaxFleetHomeNameBytes = 64
 // ModelLimit is one of a sign-in's limit windows on the wire, in harness's
 // words (llm.LimitReading), with when a call last heard it.
 type ModelLimit struct {
-	Window         string
-	Hours          int
-	Model          string
-	State          string
-	Used           *float64
+	Window string
+	Hours  int
+	Model  string
+	State  string
+	Used   *float64
+	// ResetsAt is the vendor's reset as the writer heard it and Seen when a
+	// call heard it on the writer's clock: shown only, never judged.
 	ResetsAt, Seen time.Time
+	// SeenAgo is how long before the row was built the reading was heard,
+	// and ResetsIn what was left of the window then, nil where the vendor
+	// named no reset: what a reader judges ([ModelStatus.LimitAge],
+	// [ModelStatus.LimitLeft]).
+	SeenAgo  time.Duration
+	ResetsIn *time.Duration
 	// Read is a reading from the plan's own read, dated when it was made:
 	// the only kind that may end a sit-out.
 	Read bool
@@ -491,10 +567,12 @@ type ModelSitOut struct {
 
 // ModelFailure is a failure on the wire: its llm kind (auth, rate_limit,
 // timeout, server, fatal), when, and the head of what the harness said, bounded to
-// [MaxModelSaidBytes].
+// [MaxModelSaidBytes]. At is the writer's clock, shown only, never judged;
+// Ago is how long before the row was built it failed ([ModelStatus.FailureAge]).
 type ModelFailure struct {
 	Kind string
 	At   time.Time
+	Ago  time.Duration
 	Said string
 }
 
@@ -882,11 +960,12 @@ func (m ModelStatus) meta() map[string]any {
 	}
 	if !m.LastAnswer.IsZero() {
 		row["last_answer"] = stamp(m.LastAnswer)
+		row["answered_ago"] = millisDown(m.AnsweredAgo)
 	}
 	if f := m.LastFailure; f != nil {
 		row["last_failure"] = map[string]any{
 			"kind": fitWithin(f.Kind, MaxModelWordBytes), "at": stamp(f.At),
-			"said": fitWithin(f.Said, MaxModelSaidBytes),
+			"failed_ago": millisDown(f.Ago), "said": fitWithin(f.Said, MaxModelSaidBytes),
 		}
 	}
 	if len(m.Parked) > 0 {
@@ -909,7 +988,7 @@ func (m ModelStatus) meta() map[string]any {
 		row["parked"] = parked
 		row["parked_count"] = count
 		row["parked_since"] = stamp(since)
-		row["parked_for"] = int64(m.ParkedFor / time.Millisecond)
+		row["parked_for"] = millisDown(m.ParkedFor)
 	}
 	if h := m.HostLogin; h != nil {
 		login := map[string]any{"state": fitWithin(string(h.State), MaxModelWordBytes),
@@ -935,20 +1014,22 @@ func (m ModelStatus) meta() map[string]any {
 	var running, homes []map[string]any
 	for _, r := range m.Running {
 		running = append(running, map[string]any{
-			"fleet":   textcut.Bytes(r.Fleet, MaxFleetHomeNameBytes),
-			"subject": textcut.Bytes(r.Subject, MaxFleetHomeNameBytes),
-			"job":     textcut.Bytes(r.Job, MaxFleetHomeNameBytes),
-			"since":   stamp(r.Since),
+			"fleet":     textcut.Bytes(r.Fleet, MaxFleetHomeNameBytes),
+			"subject":   textcut.Bytes(r.Subject, MaxFleetHomeNameBytes),
+			"job":       textcut.Bytes(r.Job, MaxFleetHomeNameBytes),
+			"since":     stamp(r.Since),
+			"since_ago": millisDown(r.Ago),
 		})
 	}
 	named := slices.Clone(m.Homes)
 	slices.SortStableFunc(named, func(a, b FleetHome) int { return b.At.Compare(a.At) })
 	for _, h := range named {
 		homes = append(homes, map[string]any{
-			"fleet":   textcut.Bytes(h.Fleet, MaxFleetHomeNameBytes),
-			"subject": textcut.Bytes(h.Subject, MaxFleetHomeNameBytes),
-			"job":     textcut.Bytes(h.Job, MaxFleetHomeNameBytes),
-			"at":      stamp(h.At),
+			"fleet":    textcut.Bytes(h.Fleet, MaxFleetHomeNameBytes),
+			"subject":  textcut.Bytes(h.Subject, MaxFleetHomeNameBytes),
+			"job":      textcut.Bytes(h.Job, MaxFleetHomeNameBytes),
+			"at":       stamp(h.At),
+			"home_ago": millisDown(h.Ago),
 		})
 	}
 	fitFleetWork(row, fleetList{"running", running, max(m.RunningCount, len(m.Running))},
@@ -1014,7 +1095,8 @@ func fitted(size int, items []map[string]any) int {
 // meta is one limit window on the wire, its unsaid parts omitted.
 func (l ModelLimit) meta() map[string]any {
 	out := map[string]any{"window": fitWithin(l.Window, MaxModelWordBytes),
-		"state": fitWithin(l.State, MaxModelWordBytes), "seen": stamp(l.Seen)}
+		"state": fitWithin(l.State, MaxModelWordBytes), "seen": stamp(l.Seen),
+		"seen_ago": millisDown(l.SeenAgo)}
 	if l.Hours > 0 {
 		out["hours"] = l.Hours
 	}
@@ -1026,6 +1108,9 @@ func (l ModelLimit) meta() map[string]any {
 	}
 	if !l.ResetsAt.IsZero() {
 		out["resets_at"] = stamp(l.ResetsAt)
+		if l.ResetsIn != nil {
+			out["resets_in"] = millisUp(max(*l.ResetsIn, 0))
+		}
 	}
 	if l.Read {
 		out["read"] = true
@@ -1052,6 +1137,16 @@ func millisUp(d time.Duration) int64 {
 	ms := int64(d / time.Millisecond)
 	if d%time.Millisecond > 0 {
 		ms++
+	}
+	return ms
+}
+
+// millisDown is d on the wire in whole milliseconds, rounded down: an age
+// read back is never longer than its writer's, so it ages late, never early.
+func millisDown(d time.Duration) int64 {
+	ms := int64(d / time.Millisecond)
+	if d%time.Millisecond < 0 {
+		ms--
 	}
 	return ms
 }
@@ -1122,10 +1217,11 @@ func mcpFromMeta(server string, row map[string]any) MCPServerStatus {
 // modelFromMeta reads one model row filed under key.
 func modelFromMeta(key string, row map[string]any) ModelStatus {
 	m := ModelStatus{
-		Key:        key,
-		Plan:       stringFromMeta(row["plan"]),
-		SignIn:     stringFromMeta(row["sign_in"]),
-		LastAnswer: instant(row["last_answer"]),
+		Key:         key,
+		Plan:        stringFromMeta(row["plan"]),
+		SignIn:      stringFromMeta(row["sign_in"]),
+		LastAnswer:  instant(row["last_answer"]),
+		AnsweredAgo: millis(row["answered_ago"]),
 	}
 	m.Resolves, _ = row["resolves"].(bool)
 	if sit, ok := row["sitting_out"].(map[string]any); ok {
@@ -1142,6 +1238,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 		m.LastFailure = &ModelFailure{
 			Kind: stringFromMeta(f["kind"]),
 			At:   instant(f["at"]),
+			Ago:  millis(f["failed_ago"]),
 			Said: stringFromMeta(f["said"]),
 		}
 	}
@@ -1181,7 +1278,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 		}
 		// A home naming no fleet or subject steers no pick, and is dropped.
 		home := FleetHome{Fleet: stringFromMeta(h["fleet"]), Subject: stringFromMeta(h["subject"]),
-			Job: stringFromMeta(h["job"]), At: instant(h["at"])}
+			Job: stringFromMeta(h["job"]), At: instant(h["at"]), Ago: millis(h["home_ago"])}
 		if home.Fleet != "" && home.Subject != "" {
 			m.Homes = append(m.Homes, home)
 		}
@@ -1193,7 +1290,7 @@ func modelFromMeta(key string, row map[string]any) ModelStatus {
 		}
 		// Work naming no subject serves nobody, and is dropped.
 		running := FleetRunning{Fleet: stringFromMeta(r["fleet"]), Subject: stringFromMeta(r["subject"]),
-			Job: stringFromMeta(r["job"]), Since: instant(r["since"])}
+			Job: stringFromMeta(r["job"]), Since: instant(r["since"]), Ago: millis(r["since_ago"])}
 		if running.Subject != "" {
 			m.Running = append(m.Running, running)
 		}
@@ -1210,8 +1307,12 @@ func limitFromMeta(v any) (ModelLimit, bool) {
 	}
 	l := ModelLimit{Window: stringFromMeta(row["window"]), Hours: intFromMeta(row["hours"]),
 		Model: stringFromMeta(row["model"]), State: stringFromMeta(row["state"]),
-		ResetsAt: instant(row["resets_at"]), Seen: instant(row["seen"])}
+		ResetsAt: instant(row["resets_at"]), Seen: instant(row["seen"]), SeenAgo: millis(row["seen_ago"])}
 	l.Read, _ = row["read"].(bool)
+	if _, said := row["resets_in"]; said && !l.ResetsAt.IsZero() {
+		in := millis(row["resets_in"])
+		l.ResetsIn = &in
+	}
 	if l.Window == "" || l.State == "" {
 		return ModelLimit{}, false
 	}

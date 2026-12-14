@@ -716,7 +716,7 @@ type Result struct {
 	// observability surface for an agent that emits no telemetry of its
 	// own. A runner returns it redacted, whole up to the most the engine
 	// reads one text whole and past it as the record keeps it; the
-	// coordinator holds it to the record's bound ([Coordinator.fitResult])
+	// coordinator holds it to the record's bound ([fitResult])
 	// and redacts it again at publish.
 	Transcript string
 
@@ -727,13 +727,6 @@ type Result struct {
 	// coordinator ([boundBox]).
 	TranscriptElidedLines int
 	TranscriptElidedBytes int
-
-	// Condensed is what condensing this result's report, failure or
-	// question to the record's bounds cost the seat's auxiliary model
-	// ([Coordinator.fitResult]) — a failed rewrite included, since it was
-	// still paid for. Set by the coordinator, never by a runner; the segment
-	// that resumes from this collection pays it ([ResumeRequest.Engine]).
-	Condensed AuxTokens
 
 	// Withheld is every piece the collection refused or did not show, for
 	// the node that read the box to count ([CoordinatorOptions.Collects]);

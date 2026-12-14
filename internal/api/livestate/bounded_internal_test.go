@@ -11,9 +11,9 @@ import (
 
 func TestABoundedSetEvictsOldestFirst(t *testing.T) {
 	t.Parallel()
-	b := newBoundedSet[int](3)
+	b := newBoundedSet(3)
 	for i := range 5 {
-		b.put(fmt.Sprint(i), i)
+		b.put(fmt.Sprint(i))
 	}
 	if b.len() != 3 {
 		t.Fatalf("len = %d, want the cap of 3", b.len())
@@ -35,12 +35,12 @@ func TestRePuttingAKeyDoesNotPromoteIt(t *testing.T) {
 	// The order is an EVICTION order, not a recency ranking. Promoting on
 	// every write would let a hot key hold the map open while the cap
 	// silently stopped bounding anything.
-	b := newBoundedSet[int](3)
-	b.put("a", 1)
-	b.put("b", 2)
-	b.put("a", 9) // re-put, and still the oldest
-	b.put("c", 3)
-	b.put("d", 4)
+	b := newBoundedSet(3)
+	b.put("a")
+	b.put("b")
+	b.put("a") // re-put, and still the oldest
+	b.put("c")
+	b.put("d")
 
 	if b.has("a") {
 		t.Error("a re-put key was promoted past its eviction slot")
@@ -50,16 +50,23 @@ func TestRePuttingAKeyDoesNotPromoteIt(t *testing.T) {
 	}
 }
 
-func TestARePutReplacesTheValue(t *testing.T) {
+// A removed key is out of the eviction order too: put again, it is evicted in
+// its new place rather than early, in the slot it held before.
+func TestARemovedKeyPutAgainIsEvictedInItsNewPlace(t *testing.T) {
 	t.Parallel()
-	b := newBoundedSet[int](3)
-	b.put("a", 1)
-	b.put("a", 2)
-	if got, _ := b.get("a"); got != 2 {
-		t.Errorf("value = %d, want the replacement", got)
+	b := newBoundedSet(3)
+	b.put("a")
+	b.put("b")
+	b.remove("a")
+	if b.has("a") || b.len() != 1 {
+		t.Fatalf("after remove: has(a) = %v, len = %d, want false and 1", b.has("a"), b.len())
 	}
-	if b.len() != 1 {
-		t.Errorf("len = %d: a re-put added a second entry", b.len())
+	b.put("a") // now the newest
+	b.put("c")
+	b.put("d") // evicts b, the oldest
+	if !b.has("a") || b.has("b") {
+		t.Errorf("has(a) = %v, has(b) = %v: the re-put key was evicted in its old slot",
+			b.has("a"), b.has("b"))
 	}
 }
 
@@ -73,9 +80,9 @@ func TestARePutReplacesTheValue(t *testing.T) {
 // growing array rather than as memory nobody measures.
 func TestTheBackingArrayStaysBoundedAcrossManyEvictions(t *testing.T) {
 	t.Parallel()
-	b := newBoundedSet[struct{}](4)
+	b := newBoundedSet(4)
 	for i := range 10_000 {
-		b.put(fmt.Sprint(i), struct{}{})
+		b.put(fmt.Sprint(i))
 	}
 	if got := cap(b.order); got > 8*b.limit {
 		t.Errorf("eviction order capacity = %d after 10k puts, want it bounded "+

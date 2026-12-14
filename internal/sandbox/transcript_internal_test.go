@@ -152,8 +152,7 @@ func TestAKeyAcrossEitherCutIsRedactedFirst(t *testing.T) {
 // one place the bound is applied.
 func TestTheRecordCarriesWhatTheBoundLeftOut(t *testing.T) {
 	t.Parallel()
-	c := &Coordinator{}
-	got := c.fitResult(t.Context(), PendingRun{}, Result{Transcript: strings.Join(toolLines(longRun), "")})
+	got := fitResult(Result{Transcript: strings.Join(toolLines(longRun), "")})
 	if got.TranscriptElidedLines <= 0 || got.TranscriptElidedBytes <= 0 || len(got.Transcript) > MaxRunTextBytes+1024 {
 		t.Errorf("fitResult left %d lines / %d bytes out and kept %d bytes",
 			got.TranscriptElidedLines, got.TranscriptElidedBytes, len(got.Transcript))

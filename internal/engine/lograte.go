@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -34,6 +35,14 @@ const logRateWindow = 24 * time.Hour
 // day and page for a log that settles an order of magnitude lower.
 const logRateSettled = 2 * logRateWindow
 
+// logRateCreatedAllowance is how much older than [logRateSettled] a log's
+// creation instant must read on the log's clock before its day is measured:
+// that instant is the creating node's clock (a stream provisioned here) or the
+// leader's at creation (one adopted), and any two of those disagree by up to
+// twice [objstore.AssumedClockSkew]. With it, a node an hour behind never
+// measures a log's import day; the cost is two hours more of nothing measured.
+const logRateCreatedAllowance = 2 * objstore.AssumedClockSkew
+
 // rateLog is what measuring a log's intake reads, as narrowly as it reads it.
 type rateLog interface {
 	Stats(ctx context.Context) (jetstream.LogStats, error)
@@ -50,8 +59,11 @@ type rateLog interface {
 // republishing every subject (a model change re-embedding the corpus) replaces
 // what it held, and holding it to `min_age` of that burst would page for a log
 // that is not growing.
-func measureRate(ctx context.Context, log rateLog, replay statelog.ReplayProtocol,
-	now time.Time) (*uint64, error) {
+//
+// THE DAY IS THE LOG'S OWN, ending at its clock read after its state (ADR-0210):
+// on this node's clock a node ahead would count the day short.
+func measureRate(ctx context.Context, log rateLog, clock logClock,
+	replay statelog.ReplayProtocol) (*uint64, error) {
 
 	if replay != statelog.ReplayStrict {
 		return nil, nil
@@ -60,7 +72,11 @@ func measureRate(ctx context.Context, log rateLog, replay statelog.ReplayProtoco
 	if err != nil {
 		return nil, fmt.Errorf("read the stream's state: %w", err)
 	}
-	return bytesPerDayOf(stats, now, func(seq uint64) (time.Time, bool, error) {
+	onLog, err := readLog(ctx, clock)
+	if err != nil {
+		return nil, fmt.Errorf("read the log's clock: %w", err)
+	}
+	return bytesPerDayOf(stats, onLog.At(), func(seq uint64) (time.Time, bool, error) {
 		_, _, storedAt, ok, err := log.At(ctx, seq)
 		return storedAt, ok, err
 	})
@@ -68,11 +84,13 @@ func measureRate(ctx context.Context, log rateLog, replay statelog.ReplayProtoco
 
 // bytesPerDayOf is the arithmetic over anything probed by sequence, apart
 // from the broker for [ageFloorOf]'s reason: every case is a table test.
-func bytesPerDayOf(stats jetstream.LogStats, now time.Time,
+// logNow is the log's clock.
+func bytesPerDayOf(stats jetstream.LogStats, logNow time.Time,
 	at func(seq uint64) (time.Time, bool, error)) (*uint64, error) {
 
-	cutoff := now.Add(-logRateWindow)
-	if stats.CreatedAt.IsZero() || stats.CreatedAt.After(now.Add(-logRateSettled)) {
+	cutoff := logNow.Add(-logRateWindow)
+	if stats.CreatedAt.IsZero() ||
+		stats.CreatedAt.After(logNow.Add(-logRateSettled-logRateCreatedAllowance)) {
 		// THE STREAM IS IN ITS FIRST TWO DAYS (a fresh deployment, or a log
 		// re-anchored under a running fleet): the day measured would be, or
 		// contain, its first.
@@ -109,7 +127,7 @@ func bytesPerDayOf(stats jetstream.LogStats, now time.Time,
 // MEASURES NOTHING reads as absent everywhere, its gauge withdrawn rather than
 // left holding the last stream's rate, which the report would show as not
 // measured.
-func (r *retention) measureRates(ctx context.Context, now time.Time) {
+func (r *retention) measureRates(ctx context.Context) {
 	if r.state == nil {
 		return
 	}
@@ -120,28 +138,30 @@ func (r *retention) measureRates(ctx context.Context, now time.Time) {
 			continue
 		}
 		logs = append(logs, measuredLog{
-			domain: running.domain.Name(), log: running.log, replay: running.spec.Replay,
+			domain: running.domain.Name(), log: running.log, clock: r.logClockOf(running),
+			replay: running.spec.Replay,
 		})
 	}
-	r.recordRates(ctx, now, logs)
+	r.recordRates(ctx, logs)
 }
 
 // measuredLog is one log a tick measures, named by its domain.
 type measuredLog struct {
 	domain string
 	log    rateLog
+	clock  logClock
 	replay statelog.ReplayProtocol
 }
 
 // recordRates measures each log and replaces the tick's cache with what it
 // found.
-func (r *retention) recordRates(ctx context.Context, now time.Time, logs []measuredLog) {
+func (r *retention) recordRates(ctx context.Context, logs []measuredLog) {
 	r.mu.Lock()
 	previous := r.rates
 	r.mu.Unlock()
 	rates := make(map[string]*uint64, len(logs))
 	for _, l := range logs {
-		rate, err := measureRate(ctx, l.log, l.replay, now)
+		rate, err := measureRate(ctx, l.log, l.clock, l.replay)
 		if err != nil {
 			rates[l.domain] = previous[l.domain]
 			if ctx.Err() == nil {

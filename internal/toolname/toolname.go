@@ -114,6 +114,14 @@ const (
 	WaitForRun = "wait_for_run"
 )
 
+// WaitForBrowser waits, within one call, for a person who took a browser
+// seat's browser to hand it back (internal/browser/control's Wait): offered on
+// the executor run's surface of a browser seat alone, beside [AskAndWait], and
+// named by no authority row. The builtins implement it, the engine hands it to
+// the runner, and the words a person's hold refuses a browser call with name
+// it.
+const WaitForBrowser = "wait_for_browser"
+
 // The onboarding pass's two tools, which the builtins implement. The runner
 // offers them without discovery, the skill guard exempts the terminator, and
 // the prompts, the learning store's brief and the round-cap extension name
@@ -244,10 +252,12 @@ const (
 const LookupColleague = "lookup_colleague"
 
 // QueryEpisodes recalls a seat's own past turns. The builtins implement it,
-// and internal/config's schema describes the reflection setting that leaves
-// its answer unsummarised — a description a struct tag cannot build, so the
-// config type derives it from this constant.
+// and a shortened past turn names it as the read that shows the turn whole.
 const QueryEpisodes = "query_episodes"
+
+// RefreshMemory reads a seat's own notes again mid-turn. The builtins implement
+// it, and the turn-start memory block names it for the notes it did not show.
+const RefreshMemory = "refresh_memory"
 
 // SubmitResult is how a delegated worker answers. The worker package owns it
 // and imports the prompts, whose worker preamble tells a model to call it.

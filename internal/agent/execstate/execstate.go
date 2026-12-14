@@ -62,7 +62,8 @@
 // conversation's earlier turns ended ([Frozen.Endings]): a build that resumes
 // a row the other parked reads none of the block it does not know, and its
 // turn's prompts carry no account of the conversation's earlier turns rather
-// than a wrong one.
+// than a wrong one. The knowledge-base block went the same way, its pages left
+// to the seat's own search.
 //
 // A SPAN OF DROPPED ROUNDS IS NO BUMP EITHER ([ledger.Iteration.Through]). A
 // park past its share folds whole closed rounds into one entry, and a build
@@ -306,7 +307,6 @@ type State struct {
 type Frozen struct {
 	ThreadContext       string `json:"thread_context,omitempty"`
 	PersonalMemory      string `json:"personal_memory,omitempty"`
-	RelevantKnowledge   string `json:"relevant_knowledge,omitempty"`
 	EpisodeRecall       string `json:"episode_recall,omitempty"`
 	CounterpartyProfile string `json:"counterparty_profile,omitempty"`
 	SynthesizedSkills   string `json:"synthesized_skills,omitempty"`

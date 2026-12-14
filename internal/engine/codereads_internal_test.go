@@ -82,7 +82,7 @@ func answered(t *testing.T, e *Engine, b *heldBroker) bool {
 func TestAUnitRepositorysReadIsAnsweredWhileTheBrokerHoldsItsRecord(t *testing.T) {
 	t.Parallel()
 	b := &heldBroker{entered: make(chan struct{}, 4), hold: make(chan struct{})}
-	e := &Engine{codeReads: readaudit.New(b)}
+	e := &Engine{codeReads: readaudit.New(b, nil)}
 	if !answered(t, e, b) {
 		t.Fatal("a read waited for a broker that had not answered its record")
 	}
@@ -116,7 +116,7 @@ func TestTheLedgersLastFlushCarriesTheReads(t *testing.T) {
 	t.Parallel()
 	b := &heldBroker{entered: make(chan struct{}, 4), hold: make(chan struct{})}
 	close(b.hold)
-	e := &Engine{auxSpend: auxspend.NewLedger(b), codeReads: readaudit.New(b)}
+	e := &Engine{auxSpend: auxspend.NewLedger(b, nil), codeReads: readaudit.New(b, nil)}
 	e.recordCodeRead(t.Context(), unitRead)
 	e.recordCodeRead(t.Context(), unitRead)
 	e.stopLedgers(t.Context())

@@ -78,8 +78,7 @@ budget, so a slow provider costs a search its meaning half rather than holding
 the asker.
 
 **A query is at most 400 bytes**, on every surface: a seat's `search_knowledge`,
-`search_work_items`, `search_messages` and `answer_knowledge`, the operator's
-tools, the API's `knowledge`, `work_search` and `GET /chatlet/search`
+`search_work_items` and `search_messages`, the operator's tools, the API's `knowledge`, `work_search` and `GET /chatlet/search`
 (`bad_params`, naming the size and the limit), and the dashboard, which sends
 nothing past it and says why. Chat search shares this bound and nothing else on
 this page. A longer query is **refused, never cut**: a search on its first part
@@ -277,22 +276,17 @@ because a seat reading five results of what should be eight would conclude the
 other three do not exist. The `search_scoped` alarm reports the fraction of
 searches answered that way; see [Alarms](../reference/alarms.md).
 
-The four search alarms are kept apart because they cost different things:
+The three search alarms are kept apart because they cost different things:
 
 | Alarm | What happened | What the answer lost |
 |---|---|---|
 | `search_scoped` | A node did not cover its assignment: silent, its lexical index not past its first lap, or its copy of what the search reads out of service. | A range of the corpus went unscanned. |
 | `search_degraded` | A semantic ranking was asked for and did not run: a node's vector scan failed or its vectors copy is out of service, or the provider could not compute the query's vector. | Over the range it *did* scan, only what shares words with the query was found. |
-| `search_slow` | The deliberate searches this node coordinated (a seat's `search_knowledge` or `search_work_items`, a person's) are over their one-second p95 target. | Nothing yet. The corpus has outgrown what one node's share can scan in the budget. |
-| `prefetch_slow` | The knowledge scans this node coordinated for turns' prefetches are over their half-second p95 budget. | Nothing yet. Every turn whose prefetch it scans waits that long before its first token. |
+| `search_slow` | The searches this node coordinated (a seat's `search_knowledge` or `search_work_items`, a person's) are over their one-second p95 target. | Nothing yet. The corpus has outgrown what one node's share can scan in the budget. |
 
-A turn's prefetch and a deliberate search are timed apart, in
-`crewlet.tracker.search.scan.duration`'s `path` (`prefetch` and `interactive`),
-because they have different budgets: a turn waits for its prefetch before doing
-anything, so that scan is held to half of what a person searching on purpose waits.
-Each is timed by the node that coordinated the scan, whichever node's turn or
-request asked. A Confluence knowledge base is searched by the wiki and timed by
-neither.
+Each search is timed in `crewlet.tracker.search.scan.duration` by the node
+that coordinated the scan, whichever node's request asked. A Confluence
+knowledge base is searched by the wiki and not timed.
 
 **A company with no embeddings provider is not degraded** for the alarm:
 `search_degraded` counts semantic rankings asked for and failed, never a keyword

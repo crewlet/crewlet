@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -80,7 +81,7 @@ func (a *Approver) DeclineTurn(ctx context.Context, s Stop) error {
 		return err
 	}
 	var errs []error
-	fleet, onLog := a.d.Clock.Pinned(), proposal.LogReading{}
+	fleet, onLog := a.d.Clock.Pinned(), coord.LogReading{}
 	if len(proposals) > 0 {
 		onLog = a.requestLog(ctx, "turn", s.Turn)
 	}

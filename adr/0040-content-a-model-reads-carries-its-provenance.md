@@ -14,17 +14,14 @@
   - `internal/engine.TestEveryPromptBuilderIsAWakeSurface`
   - `internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords`
   - `internal/engine.TestTheTurnsAskIsFencedAsItsTriggerIs`
-  - `internal/agent/prefetch.TestTheTurnStartJudgementsReadSomebodyElsesWordsFenced`
   - `internal/knowledge.TestRenderFencesEveryHitUnderItsBackendsLabel`
   - `internal/estate.TestAKnowledgeHitsLabelCrossesTheWire`
-  - `internal/compact.TestARewriteReadsItsTextFencedUnderATokenOfItsOwn`
   - `internal/learning.TestAPastTurnsAskIsFencedAsWhoeverWroteIt`
-  - `internal/agent/prefetch.TestAPastTurnsAskIsFencedWhereverItIsRead`
+  - `internal/agent/prefetch.TestAPastTurnsAskIsFencedInTheBlock`
   - `internal/agent/builtin.TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt`
   - `internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced`
   - `internal/agent/prefetch.TestEveryBlockDefusesWhatItReads`
   - `internal/agent/builtin.TestWhatASeatRemembersReachesItDefused`
-  - `internal/agent/builtin.TestAnAnswerReadsItsSourcesAsTheirWritersWords`
   - `internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused`
   - `internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused`
   - `internal/provenance.TestEveryModelCallIsAccountedFor`
@@ -81,7 +78,7 @@ It applies to every read that hands a model somebody else's words: page bodies,
 work item comments, a work search's snippets, the tracker's listings, its
 activity feed and a person's inbox and queue (a change's text under whoever
 made the change, every title and name neutralised with its writers on the
-envelope), project files, a knowledge answer's sources, a parked executor's
+envelope), project files, a parked executor's
 question, the chat thread block a turn is given, the
 body every wake hands a seat on every surface (a message, a comment, a
 description, a change's note, an alert, an unprompted integration's text), a
@@ -117,23 +114,15 @@ on reads it fenced as the trigger labels the same body, under its own turn's
 token: a fence is a model's, and what a person reads back as their reply
 carries none. Told again to a later session of the work that may lack the brief
 it first reached (ADR-0073's amendment on a session's leads), it is fenced as it
-was, under the token of the segment that tells it again. The same words reach
-the models that
-judge for a turn before it starts — the memory filter, the knowledge-query
-writer and the episode summary, each handed what the turn was asked — fenced as
-the trigger labels them, under a token minted for that call rather than the
-turn's, beside the standing sentence; what those calls answer decides what the
-seat is shown, and the briefing the summary writes is defused before it reaches
-the seat's prompt. The label each of those words was read under is a value
+was, under the token of the segment that tells it again. The label each of those words was read under is a value
 (`provenance.Label`) decided once, where the delivery is in hand, and carried
 on the turn's record of what it was asked — each inbound body's, and the ask's
 merged — across a suspension too, and onto the episode the turn writes, so
 every reader after the turn fences the same words the same way rather than
 deciding again from what it can no longer see: a seat recalling a turn a month
-on (the turn-start block of similar prior work, the summary that briefs it,
-`query_episodes`) reads what that turn was asked fenced under the label it was
+on (the turn-start block of similar prior work, `query_episodes`) reads what that turn was asked fenced under the label it was
 first read with, a stranger's message as a stranger's and never as its own
-memory, and one rendering of a past turn serves all three. The models that
+memory, and one rendering of a past turn serves both. The models that
 learn from a turn after it ends — the ones that write a fact, a trait, a skill
 or a practice note into the seat's memory — read what the turn was told the
 same way, each message under the label the turn read it under and the ask
@@ -142,11 +131,10 @@ the standing sentence, because what they write the seat later reads as its
 own — and what they wrote, wherever it is handed back to a seat (a memory, a
 trait, a skill, a past turn's account), is defused under the turn's token,
 since a model that read a fence can echo it. So does every other model call
-that reads somebody else's words on the seat's or a person's behalf: an
-answer written from the company's pages, and the judge that decides whether
-an exhausted onboarding pass gets more rounds, which reads the fences of the
-turn's ask moved onto its own call's token and whose reason reaches the seat
-defused. Every
+that reads somebody else's words on the seat's behalf: the judge that decides
+whether an exhausted onboarding pass gets more rounds, which reads the fences
+of the turn's ask moved onto its own call's token and whose reason reaches the
+seat defused. Every
 function in the tree that builds a model's input, a provider request or the
 launch of a coding CLI's run (every seat's executor), names the test that
 holds its fences, or why it reads nobody's words, and a walk refuses one that
@@ -192,8 +180,8 @@ labelling it is refused, and a sweep calls every tool a seat or the operator
 catalogue registers against stores whose every declared field and every stored
 body spells a forged closer, so a tool whose answer carries those words
 unfenced, unlabelled or with no case holding its labels fails the build — the
-tracker's listings, a person's inbox, the activity feed, a knowledge answer's
-sources and a parked executor's question were each handed over bare before
+tracker's listings, a person's inbox, the activity feed and a parked
+executor's question were each handed over bare before
 it. So does a wake surface or a kind of
 wake whose foreign text does not reach the turn fenced, and a type anywhere in
 the tree that builds a wake's trigger without being one of those surfaces. A schedule's task is

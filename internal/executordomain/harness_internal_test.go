@@ -81,14 +81,19 @@ func (e *estate) encode(subject Subject, op OpKind, scope ScopeSet, payload any)
 // that position and how many rows it wrote.
 func (e *estate) applyEncoded(op OpKind, encoded []byte) (statelog.Position, int) {
 	e.t.Helper()
+	return e.applyStamped(op, encoded, stamped(e.seq+1))
+}
+
+// applyStamped is [estate.applyEncoded] with the broker instant at.
+func (e *estate) applyStamped(op OpKind, encoded []byte, at time.Time) (statelog.Position, int) {
+	e.t.Helper()
 	e.seq++
 	env, err := Domain{}.Envelope(encoded)
 	if err != nil {
 		e.t.Fatalf("envelope the %s record: %v", op, err)
 	}
 	position := statelog.Position{Stream: Domain{}.Stream().Name, Generation: 1, Seq: e.seq}
-	record := statelog.Record{Envelope: env, Position: position, Payload: encoded,
-		StoredAt: stamped(e.seq)}
+	record := statelog.Record{Envelope: env, Position: position, Payload: encoded, StoredAt: at}
 	var written int
 	if err := e.db.Tx(e.t.Context(), func(tx *sql.Tx) error {
 		if _, gated, err := e.applier.Gated(e.t.Context(), tx, record); err != nil || gated {

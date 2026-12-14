@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -17,12 +18,10 @@ import (
 
 // Why a join: inside the event log's read floor every figure of a node's day
 // only GROWS (a kept settle adds rows, a settle as not kept deletes rows no
-// count held, a settled batch never goes back in flight, a turn whose end
-// states no tally gains segments). So the TRUE value is monotone and both
+// count held, a settled batch never goes back in flight). So the TRUE value is monotone and both
 // values a publisher sees are LOWER BOUNDS of it: its own derivation (its log
-// can have lost rows: a store restored beside a usage log copied later, one
-// started empty, an untallied turn whose earliest records the sweep removed)
-// and the fleet's record (derived earlier). The tightest value is the larger,
+// can have lost rows: a store restored beside a usage log copied later, or one
+// started empty) and the fleet's record (derived earlier). The tightest value is the larger,
 // figure by figure; in the ordinary case the fleet's record is an EARLIER
 // derivation of the same rows, so the join IS the derivation, byte for byte.
 // Holding a short derivation back WHOLE would freeze every other figure with it.
@@ -377,6 +376,8 @@ func appliedRefusals(ctx context.Context, tx *sql.Tx, s Subject) ([]RefusalRow, 
 }
 
 // appliedFires reads a schedule-day's fires, in fire order.
+//
+//fleettime:decode
 func appliedFires(ctx context.Context, tx *sql.Tx, s Subject) ([]Fire, error) {
 	rows, err := tx.QueryContext(ctx, appliedScheduleSQL, s.Day, s.Node, s.ScopeType,
 		s.ScopeID, s.Schedule)
@@ -394,7 +395,7 @@ func appliedFires(ctx context.Context, tx *sql.Tx, s Subject) ([]Fire, error) {
 			&f.TraceID, &f.TurnID); err != nil {
 			return nil, err
 		}
-		f.At, f.ScheduledAt = store.DecodeTime(fired), store.DecodeTime(due)
+		f.At, f.ScheduledAt = fleettime.StoredStarted(store.DecodeTime(fired)), store.DecodeTime(due)
 		out = append(out, f)
 	}
 	slices.SortFunc(out, compareFire)
@@ -754,12 +755,12 @@ type fireKey struct {
 	target string
 }
 
-func keyOfFire(f Fire) fireKey { return fireKey{store.EncodeTime(f.At), f.Target} }
+func keyOfFire(f Fire) fireKey { return fireKey{store.EncodeTime(f.At.Shown()), f.Target} }
 
 // compareFire is a record's fire order: when it fired, then its target, as the
 // store derives them.
 func compareFire(a, b Fire) int {
-	return cmp.Or(compareInstant(a.At, b.At), cmp.Compare(a.Target, b.Target))
+	return cmp.Or(compareInstant(a.At.Shown(), b.At.Shown()), cmp.Compare(a.Target, b.Target))
 }
 
 func compareInstant(a, b time.Time) int {

@@ -33,6 +33,11 @@ var (
 	// failing during boot.
 	ErrInvalidHandle = errors.New("handle must match [a-z0-9][a-z0-9-]*")
 
+	// ErrInvalidTitle reports a seat title that is not one short line: it
+	// renders inline wherever the seat is named (a roster row, the
+	// "Reports to:" line), so a line break would end that line mid-sentence.
+	ErrInvalidTitle = errors.New("title must be one line of text")
+
 	// ErrReservedHandle reports a seat whose handle is a name the engine
 	// writes its own lines under ([iam.EngineNames]): a seat of that name
 	// would read as the engine wherever a line is told apart by its name.

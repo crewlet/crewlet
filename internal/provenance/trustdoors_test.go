@@ -77,9 +77,8 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/fence.go:label": {hosted, []string{
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
 		"internal/agent/builtin.TestAReadNamingNoWriterIsAColleagues",
-	}},
-	"internal/agent/builtin/answerknowledge.go:workDescription": {hosted, []string{
-		"internal/agent/builtin.TestAnAnswerReadsItsSourcesAsTheirWritersWords",
+		// A hand-back's note, as wait_for_browser tells it.
+		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
 	"internal/events/types/a2a.go:colleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
@@ -282,6 +281,11 @@ var trustDoors = map[string]trustDoor{
 	// A person's note handing a seat's browser back to its agent.
 	"internal/browser/control/words.go:noteLabel": {hosted, []string{
 		"internal/browser/control.TestTheWordsNeutraliseTheHolderAndFenceTheNoteAsAColleaguesWords",
+	}},
+	// The tabs a seat's browser reported a person's hold opened and closed,
+	// each a page's title and origin, as wait_for_browser tells them.
+	"internal/agent/builtin/waitbrowser.go:waitAnswer": {vendor, []string{
+		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
 	// The line a plan recorded for a browser run, written after the page.
 	"internal/assistant/recall.go:runRecalled": {vendor, []string{

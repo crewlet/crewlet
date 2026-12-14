@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/research"
@@ -137,7 +138,7 @@ func everySeam(t *testing.T) queries.Sources {
 	cfg := company(t)
 	return queries.Sources{
 		State:    &livestate.LiveState{},
-		Events:   eventfan.Solo("node-a", &store.EventLog{}),
+		Events:   eventfan.Solo("node-a", &store.EventLog{}, fleettime.New(nil, nil)),
 		Usage:    usage.Reader{Estate: &store.DB{}},
 		Company:  companySource(t, cfg),
 		Coord:    coordmemory.New(),
@@ -152,7 +153,7 @@ func everySeam(t *testing.T) queries.Sources {
 		NodeStatuses: coordmemory.NewFleet(),
 		// A RUNNING RUN'S LIVE OUTPUT: the real reader over an empty
 		// fleet record, which answers every run `not_running`.
-		ExecutorTail: &sandbox.TailReader{Pending: sandbox.NewCoordStore(coordmemory.NewFleet()),
+		ExecutorTail: &sandbox.TailReader{Pending: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet),
 			Condition: func(err error) bool { _, ok := builtin.Condition(err); return ok }},
 		// A SEAT'S BROWSER'S STATE: a reader the sweep asks nothing of, since
 		// it is about which names exist, beside Sandbox's run records.
@@ -820,3 +821,7 @@ func (noResearch) Read(context.Context, string, int) (research.Page, error) {
 func (noResearch) ResearchSearch(context.Context, string) (research.Results, error) {
 	return research.Results{}, nil
 }
+
+// unmeasuredFleet is the fleet's time no beat has measured: this node's own
+// clock, which a run store built here judges a row's hold on.
+func unmeasuredFleet() fleettime.Clock { return fleettime.New(time.Now, nil) }

@@ -28,7 +28,7 @@ func TestEveryModelCallRecordsOneAlignedEntry(t *testing.T) {
 
 	// Two shapes that take DIFFERENT branches of serve's switch and are
 	// each identifiable from their own system prompt: an auxiliary
-	// memory-filter pass, and the default text round.
+	// reflection pass, and the default text round.
 	const calls = 60
 	var wg sync.WaitGroup
 	for i := range calls {
@@ -37,7 +37,7 @@ func TestEveryModelCallRecordsOneAlignedEntry(t *testing.T) {
 			defer wg.Done()
 			var system string
 			if i%2 == 0 {
-				system = fmt.Sprintf("you are a memory-relevance filter #%d", i)
+				system = fmt.Sprintf("you are a post-turn reflection classifier #%d", i)
 			} else {
 				system = fmt.Sprintf("ordinary round #%d", i)
 			}
@@ -60,8 +60,8 @@ func TestEveryModelCallRecordsOneAlignedEntry(t *testing.T) {
 		}
 	}
 	for i, phase := range phases {
-		aux := strings.Contains(systems[i], "memory-relevance filter")
-		if want := "aux:memory"; aux != (phase == want) {
+		aux := strings.Contains(systems[i], "post-turn reflection classifier")
+		if want := "aux:persist"; aux != (phase == want) {
 			t.Fatalf("entry %d says phase %q and carries the prompt %q — the "+
 				"phase and the prompt at one index describe different calls",
 				i, phase, tail(systems[i]))

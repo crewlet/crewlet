@@ -39,7 +39,7 @@ func holds(t *testing.T, log *store.EventLog, id string) bool {
 
 func related(t *testing.T, log *store.EventLog) int {
 	t.Helper()
-	rows, err := log.List(t.Context(), store.ListQuery{RelatedAgent: "id-swe-on-stateless", Limit: 10})
+	rows, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "id-swe-on-stateless", Limit: 10})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

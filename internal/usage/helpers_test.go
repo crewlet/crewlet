@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -238,16 +239,56 @@ func dump(t *testing.T, db *store.DB) map[string][]string {
 }
 
 // events writes a node's own records the way the observe writer does: the
-// promoted columns come from the tags and the spend from the payload.
+// promoted columns come from the tags and the spend from the payload. A spend
+// record is charged whole in the day its instant falls on, on zone: the
+// company clock the test's publisher keeps, [santiago] where it names none.
 type events struct {
-	t   *testing.T
-	db  *store.DB
-	seq int
+	t    *testing.T
+	db   *store.DB
+	seq  int
+	zone *time.Location
+}
+
+// day is the label of the company day at falls in on e's clock.
+func (e *events) day(at time.Time) string {
+	zone := e.zone
+	if zone == nil {
+		zone = santiago
+	}
+	return chargeDay(at, zone)
+}
+
+// chargeDay is the label of the day a charge at `at` counts in on zone.
+func chargeDay(at time.Time, zone *time.Location) string {
+	return period.At(period.Day, at, zone).Label
+}
+
+// chargedIn is a spend record's payload with its whole spend charged in day,
+// as the record's one `spend_days` entry.
+func chargedIn(day string, payload map[string]any) map[string]any {
+	entry := map[string]any{"day": day}
+	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_tokens",
+		"cache_write_tokens", "total_tokens"} {
+		if v, ok := payload[k]; ok {
+			entry[k] = v
+		}
+	}
+	out := make(map[string]any, len(payload)+1)
+	for k, v := range payload {
+		out[k] = v
+	}
+	out["spend_days"] = []any{entry}
+	return out
 }
 
 func (e *events) add(typ string, at time.Time, agent, role string, payload map[string]any) {
 	e.t.Helper()
 	e.seq++
+	if typ == "agent_phase_completed" || typ == "executor_collected" || typ == "auxiliary_spend" {
+		if _, named := payload["spend_days"]; !named {
+			payload = chargedIn(e.day(at), payload)
+		}
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		e.t.Fatalf("encode a payload: %v", err)

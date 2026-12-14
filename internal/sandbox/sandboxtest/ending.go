@@ -370,7 +370,7 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 	}
 	collection := sandbox.StopCollection{
 		Ending: decided.Ending.ID, InputTokens: 9000, OutputTokens: 1000,
-		CacheReadTokens: 4000, CacheWriteTokens: 500, Condensed: sandbox.AuxTokens{Input: 30, Output: 7},
+		CacheReadTokens: 4000, CacheWriteTokens: 500,
 		Charged: true, CompanyCharged: true, Published: true,
 	}
 	if _, won, err := s.CollectStop(ctx, "t1", sandbox.StopCollection{Ending: "another-ending"}); err != nil || won {
@@ -382,8 +382,7 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 	}
 	got := mustGet(t, s, "t1")
 	if got.Stop == nil || !got.Stop.Collected || got.Stop.InputTokens != 9000 || got.Stop.OutputTokens != 1000 ||
-		got.Stop.CacheReadTokens != 4000 || got.Stop.CacheWriteTokens != 500 ||
-		got.Stop.Condensed != collection.Condensed || got.Stop.By != "founder" {
+		got.Stop.CacheReadTokens != 4000 || got.Stop.CacheWriteTokens != 500 || got.Stop.By != "founder" {
 		t.Fatalf("the stop reads %+v, want the collection recorded beside who made it", got.Stop)
 	}
 	if !got.Charged || !got.CompanyCharged || !got.Launch.Published {
@@ -495,7 +494,7 @@ func testAReleaseCountsAFailedResumeOntoTheJob(t *testing.T, s sandbox.PendingSt
 			got.Launch.ResumeFailures, got.Launch.ResumeFailingSince, base)
 	}
 	held := releaseOf(mustClaim(t, s, "t1"))
-	held.Collected, held.Hold = true, &sandbox.Refusal{Condition: "provider", Until: base.Add(time.Hour)}
+	held.Collected, held.Hold = true, &sandbox.Refusal{Condition: "provider", Until: fleetAt(base).DeadlineIn(time.Hour)}
 	if released, err := s.ReleaseClaim(ctx, "t1", held); err != nil || !released {
 		t.Fatalf("release t1 held = %v, %v", released, err)
 	}
@@ -526,7 +525,7 @@ func testARefusedRelaunchsWindowStaysOnItsJobUntilTheNextLaunch(t *testing.T, s 
 	held := releaseOf(mustClaim(t, s, "t1"))
 	// PAST ITS INSTANT, so the next claim takes the run: a hold that still
 	// stands refuses every claim (testAHeldRunIsClaimedByNoAnnouncementUntilItsHoldLifts).
-	held.Hold = &sandbox.Refusal{Condition: "budget", Until: time.Now().UTC().Add(-time.Minute), Window: day}
+	held.Hold = &sandbox.Refusal{Condition: "budget", Until: holdIn(-time.Minute), Window: day}
 	held.RelaunchRefusedIn = day
 	if released, err := s.ReleaseClaim(ctx, "t1", held); err != nil || !released {
 		t.Fatalf("release t1 held = %v, %v", released, err)

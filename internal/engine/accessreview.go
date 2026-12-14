@@ -811,7 +811,7 @@ func (e *Engine) withdrawDeps() builtin.WithdrawDeps {
 		out.Resolver = func(actor builtin.Actor) builtin.AskResolver { return halves.as(actor) }
 	}
 	if e.backends != nil && e.backends.Fleet != nil && e.backends.Queue != nil {
-		out.Desk = sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(e.backends.Fleet),
+		out.Desk = sandbox.AnswerDesk{Pending: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
 			Queue: e.backends.Queue, Seal: e.AnswerSeal()}
 	}
 	return out

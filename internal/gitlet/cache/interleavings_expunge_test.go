@@ -611,7 +611,8 @@ func (x *expungeRun) cycle(cand gitlet.ExpungeCandidate, faults *gitletfault.Scr
 
 	x.in.clk.Add(time.Second)
 	o := compact.Options{Cache: x.in.c, Objects: x.in.w.store, Estate: expungeCommitter{x}, Maintainers: maintainsAll{},
-		NodeID: "git-1", Limits: gitlet.DefaultLimits, Logger: x.in.w.logs.logger(), Now: x.in.clk.Now}
+		NodeID: "git-1", Limits: gitlet.DefaultLimits, LogClock: caseLogClock(x.in.clk.Now), Logger: x.in.w.logs.logger(),
+		Now: x.in.clk.Now}
 	if faults != nil {
 		o.Faults = faults
 	}

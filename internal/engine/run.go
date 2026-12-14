@@ -35,13 +35,13 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/codesearch"
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -377,8 +377,9 @@ type Engine struct {
 	// per change, retried while the broker refuses. See parknotice.go.
 	parkNotices parkNotices
 
-	// clock is the instant every token-budget window is read at; nil is the
-	// wall clock, which every engine [New] builds runs on. See [Engine.now].
+	// clock is this engine's clock, every token-budget window cut on its
+	// fleet time; nil is the wall clock, which every engine [New] builds runs
+	// on. See [Engine.now].
 	clock func() time.Time
 
 	// pauses is this node's watched copy of every seat a person paused, and
@@ -1054,6 +1055,11 @@ type Engine struct {
 	// whatever its roles, written by the beat the node runs (fleetclock.go).
 	fleetTime *fleetClock
 
+	// mint is the one mint of every event instant this node makes, on
+	// fleetTime ([newEventMint]): the queue's, and each producer's that seals
+	// one to publish again.
+	mint func() fleettime.Started
+
 	// accessReviews is this node's debounce of its seats' access reviews
 	// (accessreview.go). Atomic: armed by Start while an apply may already
 	// kick it, stopped by the drain.
@@ -1141,6 +1147,13 @@ type Engine struct {
 	// with its memory lines and as many as they count
 	// ([Engine.keepLiveAdvances]); nil until then.
 	stageSets atomic.Pointer[stageSets]
+	// restoresAtMost is sandbox.RestoresAtMost of turns, read once at boot,
+	// and restoresBy what bounds it; boxRestores is how many sealed boxes the
+	// node restores at once, its memory lines' figure, zero until they are
+	// sized ([Engine.keepRestores]).
+	restoresAtMost int
+	restoresBy     string
+	boxRestores    atomic.Int64
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1293,13 +1306,6 @@ type Engine struct {
 	// replaced by an apply would re-run a pass for agents already marked.
 	// Keyed by chain hash, so a live restructure still re-onboards.
 	onboarded *runner.Latch
-
-	// rewrites is the cache every compaction this process makes is kept in
-	// ([Engine.compactorFor]). On the engine for the latch's reason: a rewrite
-	// is a function of its source text, so it stays right across an apply
-	// that did not touch it, and a turn spanning that apply re-renders its
-	// ledger against the same payloads.
-	rewrites *compact.Cache
 
 	// auxSpend is this node's auxiliary-spend ledger: every auxiliary
 	// completion the seam sees, coalesced and published as `auxiliary_spend`
@@ -1666,6 +1672,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// before the engine is built: its offset is the clock's the beat measures.
 	fleetTime := newFleetClock()
 	onFleetTime := fleetTime.clock(time.Now)
+	mint := newEventMint(fleetTime, opts.Metrics, time.Now)
 	bridge := opts.Bridge
 	if bridge == nil {
 		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
@@ -1749,7 +1756,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	} else {
 		// Assigned, not `opened, err :=`, which would shadow the err above, the
 		// one shape govet cannot tell from the bug its check is on for.
-		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Company, opts.Metrics)
+		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Company, opts.Metrics, queue.WithMint(mint))
 		if err != nil {
 			return nil, err
 		}
@@ -1775,6 +1782,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 
 	e := &Engine{
 		fleetTime: fleetTime,
+		mint:      mint,
 		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
@@ -1786,28 +1794,22 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// fleet view reads a peer's presence row back through.
 		profile:  opts.Bootstrap.Profile(nodeID),
 		backends: backends, ownsBackends: ownsBackends, cipher: cipher,
-		envelopes: envelopes, brokerWire: wire,
+		// A held park notice seals its instant on the mint ([parkNotices.seal]).
+		envelopes: envelopes, brokerWire: wire, parkNotices: parkNotices{mint: mint},
 		onboarded: runner.NewLatch(), skills: skills.NewRegistry(),
-		rewrites: compact.NewCache(),
 		// On the node's own queue, which without `data` is the publish its
 		// custody hands to a data node, so a stateless node's auxiliary spend
 		// reaches the history like its phases do.
-		auxSpend: auxspend.NewLedger(backends.Queue),
+		auxSpend: auxspend.NewLedger(backends.Queue, mint),
 		// Unit-repository reads, on the same queue: every Gitlet node holds data,
 		// so its own event store writes them.
-		codeReads: readaudit.New(backends.Queue),
-		steers:    steers,
-		// Over the fleet's run records, built here, not with the sandbox runtime:
-		// an ingress-only node with no runtime still files a person's note on a
-		// run another node launched.
-		connectMarks:    newConnectMarks(),
-		screenLimits:    screen.NewLimits(nil),
-		screenWires:     screenWires,
-		screenPublisher: screenPublisher,
-		inputWires:      inputWires,
-		runSteers: newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet), backends.Queue).
-			claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
-			seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet)),
+		codeReads:           readaudit.New(backends.Queue, mint),
+		steers:              steers,
+		connectMarks:        newConnectMarks(),
+		screenLimits:        screen.NewLimits(nil),
+		screenWires:         screenWires,
+		screenPublisher:     screenPublisher,
+		inputWires:          inputWires,
 		codeSearchWire:      codeSearchWire,
 		presenceWire:        presenceWire,
 		relayWire:           relayWire,
@@ -1860,6 +1862,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
+	e.restoresAtMost, e.restoresBy = sandbox.RestoresAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
@@ -1867,6 +1870,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The claim gate's watch: every log whose health gates admission tells it
 	// from its apply loop from boot, and the seat host is built over its gate.
 	e.claims = newGateWatch(e.seatsAdmitted)
+	// Over the fleet's run records, built here, not with the sandbox runtime:
+	// an ingress-only node with no runtime still files a person's note on a
+	// run another node launched. Its claims judge a row's hold on the fleet's
+	// time, so it is built once the engine reads it.
+	e.runSteers = newRunSteers(steerSeals, sandbox.NewCoordStore(backends.Fleet, e.FleetTime), backends.Queue).
+		claimingIn(ledgerstore.NewFleetCompletions(backends.Fleet)).
+		seeingThrough(ledgerstore.NewSeenThrough(backends.Fleet))
 	// The desk files on the same records: a turn's box, handed over in the
 	// write its launch makes to create the run's record (before any box or
 	// harness exists), and every late offer after it (steer.go).
@@ -2974,7 +2984,7 @@ func (e *Engine) Stop(ctx context.Context) {
 func (e *Engine) stopping() *seat.StopBudget {
 	e.stopBudgetOnce.Do(func() {
 		e.stopBudget = seat.NewStopBudget(
-			seat.StopAllowance(e.stopTTL()) - e.admissionShare())
+			seat.StopAllowance(e.LeaseTTL()) - e.admissionShare())
 	})
 	return e.stopBudget
 }
@@ -3126,10 +3136,11 @@ func (g *tornDownGiveBack) arm(ctx context.Context, b *seat.StopBudget) {
 	g.stop = context.AfterFunc(step, func() { g.cancel(&stopAllowanceSpent{deadline: deadline}) })
 }
 
-// stopTTL is the lease TTL a stop's bounds are fractions of: this node's own,
-// or — for a boot that failed before it was resolved — the shipped one, which
-// is what a lease it took would carry.
-func (e *Engine) stopTTL() time.Duration {
+// LeaseTTL is the seat lease TTL in force on this node (a stop's bounds are
+// fractions of it, and the live projection holds a run's ending for it): the
+// one resolved at boot, or — for a boot that failed before it was resolved —
+// the shipped one, which is what a lease it took would carry.
+func (e *Engine) LeaseTTL() time.Duration {
 	if e.leaseTTL > 0 {
 		return e.leaseTTL
 	}
@@ -3704,32 +3715,30 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		return turn.Result{}, err
 	}
 	// The turn is on the record before anything slow, the prefetch being the
-	// first: it reads a chat thread and searches the knowledge base over the
-	// network, and until a phase opened nothing said this run existed. Every
+	// first: it reads a chat thread and embeds the ask over the network, and
+	// until a phase opened nothing said this run existed. Every
 	// returning path closes it ([Engine.publishTurnStarted]).
 	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
 	defer abandon()
-	// The turn's meter, before its first model call: the prefetch makes several
-	// on the seat's auxiliary chain, each charged through it
-	// ([turnTelemetry.aux]), so a window they fill is held before the executor's
-	// first round rather than learned from its refusal once the vendor has
-	// billed it. Off the pinned epoch, so a ceiling raised mid-turn cannot move
-	// the limit a round is judged against.
+	// The turn's meter, before its first model call, so a window already full
+	// is held before the executor's first round rather than learned from its
+	// refusal once the vendor has billed it. Off the pinned epoch, so a
+	// ceiling raised mid-turn cannot move the limit a round is judged against.
 	tel.budget = e.meterFor(company, req.Handle)
 	// The ask, not the partition: a coalesced conversation reaches the model as
 	// one merged digest ([Request.Trigger], coalesce.go).
 	task := tel.task
 	// Rendered before the runner, which freezes it: the runner receives strings
 	// with nowhere to re-fetch from, so a self_iterate loop cannot move the
-	// system prompt under the executor. A thin trigger whose turn-start search
-	// was skipped is served by the executor calling search_knowledge, on a query
-	// it writes once it knows what the task needs. The seat's access and what
+	// system prompt under the executor. The knowledge base is the executor's to
+	// search (search_knowledge), on a query it writes once it knows what the
+	// task needs. The seat's access and what
 	// changed in it since last told, read once and frozen on the turn like the
 	// endings below; its notes written before a told change are marked
 	// (capability.go).
 	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince)
 	tel.told = told.told
-	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.aux(), tel.boundary, told,
+	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary, told,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 	// The skills offered to this turn, carried onto its completion so the curator
 	// ages a skill on when it was last put before a model, not archiving ones a
@@ -3759,7 +3768,6 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,
-		Compact: e.compactorFor(company),
 		Context: blocks,
 		Skills:  e.skills,
 		Fleet:   e.FleetTime(),
@@ -3827,8 +3835,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// turn: the seat stays un-onboarded, since refusing to work would let a
 	// briefly unreachable knowledge base stop the company. Except a budget
 	// refusal, which ends the turn: its refused round is counted, so the window
-	// reads past its ceiling and every later call is certain to be refused on the
-	// pinned clock ([toolloop.BudgetMeter.Refused]), and entering the loop would
+	// reads past its ceiling and every later call is certain to be refused until
+	// its end ([toolloop.BudgetMeter.Refused]), and entering the loop would
 	// pay for nothing and record an executor phase that ran no round. The turn
 	// publishes as budget_exhausted and the dispatch parks the seat until the
 	// window turns.
