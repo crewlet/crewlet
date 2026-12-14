@@ -1261,8 +1261,8 @@ bounded them (`runs`, `turns` or `memory`).
 Where its objects are in a bucket (`store.objects.backend: s3`), a node
 running seats [seals its evicted kept boxes and restores
 them](../concepts/code-sandbox.md#a-box-sealed-to-move) through its heap, so
-its floors keep one seal and one restore too, 117 MiB of the runtime's line,
-and past them it keeps more restores at once, 58 MiB each, up to its turns and
+its floors keep one seal and one restore too, 10 MiB of the runtime's line,
+and past them it keeps more restores at once, 5 MiB each, up to its turns and
 its cores, in turn with the readings and the sets. `engine_box_restores` logs
 how many and what bounded them (`turns`, `cores` or `memory`).
 
@@ -1381,7 +1381,7 @@ cores or fewer such a node needs 2 730 MiB with `data`, `ingress` and `seats`
 at the default `node.max_concurrent`, and 2 433 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
 (`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 3 103 MiB and 2 806 MiB. Its error names its memory and what bound it (the
+are 2 989 MiB and 2 692 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and

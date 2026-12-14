@@ -107,15 +107,17 @@
 // evicted kept boxes to move and restores the sealed ones its launches find
 // (internal/sandbox's boxrestore.go; executor.NodeWork.Archives). Both stream
 // through the engine's heap, so they are terms of the runtime's line, each at
-// the live bytes its test measured (internal/sandbox/executor's pools.go):
+// the live bytes its test measured (internal/sandbox/executor's pools.go). A
+// term is the codec alone: the transfer's part buffers are the object
+// store's, counted once in its backend's buffers (executor.NodeWork's
+// ObjectBuffers).
 //
 //	term                            at once                     measured by
 //	a seal: SealHeldBytes, its      SealsAtOnce, one, held by   TestASealHoldsAtMostItsFigure
-//	  upload's parts at full width  a semaphore
-//	  and its codec
+//	  codec                         a semaphore
 //	a restore: RestoreHeldBytes,    Restores: one in the        TestARestoreHoldsAtMostItsFigure
-//	  its read's parts at full      floors, more of what is
-//	  width and its codec           past them, up to
+//	  its codec                     floors, more of what is
+//	                                past them, up to
 //	                                RestoresAtMost
 //
 // The seal and the first restore are a floor beside the readings' ([Node.Of]),

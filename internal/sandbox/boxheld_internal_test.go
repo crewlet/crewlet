@@ -26,10 +26,12 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// A SEAL HOLDS AT MOST ITS FIGURE of the engine's heap, executor.SealHeldBytes, the
-// one the node's memory lines count for it, its upload at full width: tar,
-// gzip and the stream sealer streaming a home into the session store's
-// object through the s3 backend, as the engine's seal does.
+// A SEAL HOLDS AT MOST ITS FIGURE of the engine's heap past its upload's part
+// buffers at full width, executor.SealHeldBytes, the one the node's memory
+// lines count for it (the parts are the object store's, counted in its
+// backend's buffers): tar, gzip and the stream sealer streaming a home into
+// the session store's object through the s3 backend, as the engine's seal
+// does.
 //
 // Mutation: let an upload hold more parts than partsInFlight, or shrink the
 // figure's codec past what it measured, and this goes red.
@@ -37,10 +39,10 @@ func TestASealHoldsAtMostItsFigure(t *testing.T) {
 	holdsAtMost(t, "seal", s3obj.TransferBufferBytes+SealCodecBytes)
 }
 
-// A RESTORE HOLDS AT MOST ITS FIGURE, executor.RestoreHeldBytes: the session store
-// opening a sealed box's object through the s3 backend, its read at full
-// width, and the untar writing it into a staging directory, as the engine's
-// restore does.
+// A RESTORE HOLDS AT MOST ITS FIGURE past its read's part buffers at full
+// width, executor.RestoreHeldBytes: the session store opening a sealed box's
+// object through the s3 backend and the untar writing it into a staging
+// directory, as the engine's restore does.
 //
 // Mutation: let a read take more buffers than partsInFlight, or shrink the
 // figure's codec past what it measured, and this goes red.

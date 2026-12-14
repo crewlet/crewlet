@@ -3,7 +3,6 @@ package executor
 import (
 	"runtime"
 
-	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -81,16 +80,18 @@ func SealPoolBytes() int64 {
 // [NodeWork.MemoryPools], with the heap's room under the limit.
 func RestorePoolBytes() int64 { return RestoreHeldBytes * limitHeadroomHalves / 2 }
 
-// SealHeldBytes is the most one seal holds of the engine's heap: its upload's
-// part buffers at full width (s3obj.TransferBufferBytes), since a box is
-// sealed only to a bucket, and its codec beside them ([sandbox.SealCodecBytes]),
-// held to it by sandbox's TestASealHoldsAtMostItsFigure.
-const SealHeldBytes = s3obj.TransferBufferBytes + sandbox.SealCodecBytes
+// SealHeldBytes is what one seal adds to the engine's heap: its codec
+// ([sandbox.SealCodecBytes]), held to it by sandbox's
+// TestASealHoldsAtMostItsFigure. Its upload's part buffers are the object
+// store's, lent from the budget its backend holds them to, which
+// [NodeWork.ObjectBuffers] counts whole: counted here too, they would be
+// counted twice.
+const SealHeldBytes = sandbox.SealCodecBytes
 
-// RestoreHeldBytes is the most one restore holds of the engine's heap: its
-// read's part buffers at full width and its codec beside them
-// ([sandbox.RestoreCodecBytes]), held by TestARestoreHoldsAtMostItsFigure.
-const RestoreHeldBytes = s3obj.TransferBufferBytes + sandbox.RestoreCodecBytes
+// RestoreHeldBytes is what one restore adds to the engine's heap: its codec
+// ([sandbox.RestoreCodecBytes]), held by TestARestoreHoldsAtMostItsFigure. Its
+// read's part buffers are the object store's, as a seal's are.
+const RestoreHeldBytes = sandbox.RestoreCodecBytes
 
 // ReadingBudgetCeiling is the most a node running turns turns at once lets
 // its readings hold where no box line counts its runs, or its memory is

@@ -421,8 +421,10 @@ const maxParts = 10_000
 const partsInFlight = 4
 
 // TransferBufferBytes is the most part buffers one upload or one read holds
-// at once: [partsInFlight] of [PartBytes], 32 MiB. A caller budgeting the
-// memory of the transfers it runs at once counts each at this.
+// at once: [partsInFlight] of [PartBytes], 32 MiB, every one of them taken
+// from the node's ([BufferBytes]). A caller counts them there, never again
+// for a transfer of its own; a measure of the heap one transfer holds finds
+// them beside the caller's own bytes.
 const TransferBufferBytes = partsInFlight * PartBytes
 
 // spareParts is the most part buffers the node's uploads hold BEYOND each
