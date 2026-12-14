@@ -478,12 +478,12 @@ func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, er
 		Matcher string    `json:"matcher"`
 		Hooks   []command `json:"hooks"`
 	}
-	deny, err := json.Marshal(map[string]string{"decision": "deny", "reason": agyDeniedWhy})
+	deny, err := shellword.PrintJSON(harnessprofile.Refusal{Decision: "deny", Reason: agyDeniedWhy})
 	if err != nil {
 		return nil, err
 	}
 	events := map[string]any{"PreToolUse": []group{{Matcher: "^(" + strings.Join(agyDenied, "|") + ")$",
-		Hooks: []command{{Type: "command", Command: "printf '%s' " + q(string(deny)), Timeout: agyHookTimeout}}}}}
+		Hooks: []command{{Type: "command", Command: deny, Timeout: agyHookTimeout}}}}}
 	if !helper {
 		return json.Marshal(map[string]any{name: events})
 	}

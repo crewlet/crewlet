@@ -284,6 +284,36 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 	}
 }
 
+// THE BOX'S REFUSAL IS PRINTED WHOLE: its deny hook, run as Antigravity CLI
+// runs one (`sh -c`, measured on 1.5.30), prints the refusal and its reason.
+//
+// Mutation: write the hook's printf by hand with a quote in its reason.
+func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
+	t.Parallel()
+	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", 0, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooks map[string]struct {
+		PreToolUse []struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		}
+	}
+	if err = json.Unmarshal(raw, &hooks); err != nil || len(hooks["crewlet_ab12"].PreToolUse) != 1 {
+		t.Fatalf("%s (%v)", raw, err)
+	}
+	for _, h := range hooks["crewlet_ab12"].PreToolUse[0].Hooks {
+		out, err := exec.CommandContext(t.Context(), "sh", "-c", h.Command).Output() //nolint:gosec // the run's own hook
+		var got harnessprofile.Refusal
+		if err != nil || json.Unmarshal(out, &got) != nil ||
+			got != (harnessprofile.Refusal{Decision: "deny", Reason: agyDeniedWhy}) {
+			t.Errorf("the hook %q printed %q (%v)", h.Command, out, err)
+		}
+	}
+}
+
 // THE GUARD REFUSES A RUN WHOSE HOME OR ANY ROOT NAMES ONE OF ITS OWN NAMES in
 // hooks.json or mcp_config.json, which would switch its hooks off or shadow
 // its bridge (measured), naming the file; any other name passes.
