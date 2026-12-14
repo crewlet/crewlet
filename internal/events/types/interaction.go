@@ -3,9 +3,8 @@ package types
 import "github.com/crewlet/crewlet/internal/provenance"
 
 // The canonical, platform-agnostic boundary type for inbound messages. It
-// rides on TurnCompleted, which is why it lives here rather than in the
-// learning package that reads it: an event's wire shape cannot be described
-// without the types its fields hold.
+// rides on TurnCompleted, which is why it lives here: an event's wire shape
+// cannot be described without the types its fields hold.
 //
 // Only the DATA is here. Assembling one is platform-aware — it is where a
 // trigger's Slack/Jira/GitHub metadata keys get read — so it sits with the
@@ -64,10 +63,10 @@ type InboundInteraction struct {
 	// Provenance is who wrote Body and how far the woken seat may rely on
 	// it ([provenance.Label], ADR-0040) — the label the turn read it under,
 	// decided where the delivery was in hand by the source's own prompt
-	// (notify.SalientLabels), and carried here because a learning worker
-	// reads the body after the turn, on whichever node holds the seat, with
-	// no notification left to ask. Every worker that hands the body to a
-	// model fences it under this label.
+	// (notify.SalientLabels), and carried here because a reader of the
+	// turn's record reads the body after the turn, on whichever node it is
+	// on, with no notification left to ask. Every reader that hands the body
+	// to a model fences it under this label.
 	Provenance provenance.Label `json:"provenance"`
 	// ChannelKind is descriptive context, never a behaviour switch.
 	ChannelKind ChannelKind `json:"channel_kind"`

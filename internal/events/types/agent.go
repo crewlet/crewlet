@@ -489,8 +489,8 @@ type TurnCompleted struct {
 	// Suspended marks a segment that parked rather than a turn that ended —
 	// see [AgentTurnCompleted.Suspended].
 	Suspended bool `json:"suspended,omitempty"`
-	// StartedAt / EndedAt bound the turn; DurationMS is the span the learning
-	// workers actually reason about.
+	// StartedAt / EndedAt bound the turn; DurationMS is the span the turn
+	// list reports.
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
 	DurationMS int       `json:"duration_ms"`
@@ -692,8 +692,7 @@ func SumToolTallies(lists ...[]ToolTally) []ToolTally {
 	return out
 }
 
-// EventType is the "turn_completed" wire type, the learning subsystem's
-// record of one turn.
+// EventType is the "turn_completed" wire type, the record of one turn.
 func (TurnCompleted) EventType() string { return "turn_completed" }
 
 // Role is the seat whose turn this was.
@@ -723,7 +722,7 @@ func (e TurnCompleted) SummaryFor(actor string) string {
 	}
 }
 
-// AgentPhaseStarted opens each onboarding / execute / review phase.
+// AgentPhaseStarted opens each execute / review phase.
 //
 // A lightweight live signal: the matching AgentPhaseCompleted carries the full
 // picture, but until it fires nothing tells a dashboard WHICH phase a working
