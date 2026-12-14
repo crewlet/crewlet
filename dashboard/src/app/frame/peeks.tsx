@@ -52,7 +52,7 @@ const RunPeek = lazyScreen("live", (m) => m.RunPeek);
 const ChannelPeek = lazyScreen("live", (m) => m.ChannelPeek);
 const EventPeek = lazyScreen("live", (m) => m.EventPeek);
 const NodePeek = lazyScreen("settings", (m) => m.NodePeek);
-const ToolPeek = lazyScreen("settings", (m) => m.ToolPeek);
+const ToolPeek = lazyScreen("mcp-tools", (m) => m.ToolPeek);
 const IntegrationPeek = lazyScreen("settings", (m) => m.IntegrationPeek);
 const CredentialPeek = lazyScreen("settings", (m) => m.CredentialPeek);
 const RevisionPeek = lazyScreen("settings", (m) => m.RevisionPeek);

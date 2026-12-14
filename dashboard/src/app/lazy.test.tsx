@@ -99,6 +99,7 @@ describe("which chunk draws a screen", () => {
         "access",
         "fleet-wizard",
         "live",
+        "mcp-tools",
         "me",
         "model-wizard",
         "org",
@@ -229,6 +230,30 @@ describe("which chunk draws a screen", () => {
       expect(name in access, name).toBe(true);
       expect(name in settings, name).toBe(false);
     }
+  });
+
+  // MCP & TOOLS IS A CHUNK BESIDE SETTINGS', its pages and the tool peek they
+  // hold, so a tool link fetches none of Settings (lazyScreen.ts says why), and
+  // a failed load names the page as the sidebar does.
+  // Mutation: draw McpTools from Settings' chunk, or export the peek from its index.
+  test("MCP & tools and the tool peek are a chunk of their own", async () => {
+    const at = (...path: string[]) => {
+      const where = resolve(path);
+      return where.resolved ? chunkOf(where) : null;
+    };
+    expect(at("settings", "mcp-tools")).toBe("mcp-tools");
+    expect(at("settings", "mcp-tools", "search_code")).toBe("mcp-tools");
+    expect(at("settings", "mcp-tools", "servers", "github")).toBe("mcp-tools");
+    const drawn = ["McpTools", "ToolPeek"];
+    const tools = await loadChunk("mcp-tools");
+    const settings = await loadChunk("settings");
+    for (const name of drawn) {
+      expect(name in tools, name).toBe(true);
+      expect(name in settings, name).toBe(false);
+    }
+    expect(new ChunkLoadError("mcp-tools", null).title).toBe(
+      "The MCP & tools screens could not be loaded",
+    );
   });
 
   test("each kind's create page is a chunk of its own, and none is prefetched", () => {

@@ -1,7 +1,8 @@
 /**
- * The chunk of the Company and Settings screens and their peeks, all but
- * `Access.tsx`'s (People, Service accounts and API tokens, with the person
- * peek), which is a chunk of its own. See `app/lazyScreen.ts`.
+ * The chunk of the Company and Settings screens and their peeks, all but two
+ * sections', each a chunk of its own: `Access.tsx`'s (People, Service accounts
+ * and API tokens, with the person peek) and `mcp-tools/`'s (MCP & tools, with
+ * the tool peek). See `app/lazyScreen.ts`.
  */
 
 export { AskCrewletSettings } from "./AskCrewlet.tsx";
@@ -21,5 +22,3 @@ export { Limits } from "./Limits.tsx";
 export { Models } from "./models/Models.tsx";
 export { CredentialPeek, Secrets } from "./Secrets.tsx";
 export { SignInPolicy } from "./SignInPolicy.tsx";
-export { McpTools } from "./mcp-tools/McpTools.tsx";
-export { ToolPeek } from "./mcp-tools/builtin/ToolPeek.tsx";
