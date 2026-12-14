@@ -7180,14 +7180,20 @@ can take. A test holds every registered runner to a row and a committed
 fixture of what was measured, so a runner added or moved to another release
 is measured before it ships.
 
-**Packed whole, read bounded.** A plan file is packed as the plain file or
-directory its session names, never a link, under the session's bound
-(`SessionMaxBytes`). Leaving part of a list out would hand the next box a
-session whose list is gone, for the sake of a display limit. The trim cuts
-a record's lines, never a plan member, and a pack still past the bound is
-refused whole, named as a loss, never kept without its plans. A read of a
-session's plans is held instead, to a transcript page's size
-(`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
+**Packed whole, shed before refused, read bounded.** A plan file is packed
+as the plain file or directory its session names, never a link, under the
+session's bound (`SessionMaxBytes`): no display limit cuts a list. A pack
+past the bound cuts its record's lines first. One still past it sheds plan
+files, largest first, until it fits, keeping the record and every other
+member, and names each file it shed with its size beside the archive; the
+capture keeps them (`Capture.ShedPlans`, record version 18, the
+`shed_plans` column), and Sessions, `read_session` and the dashboard say
+them. A plan is worth less than its conversation: one runaway plan write
+would otherwise make the whole session `too_large`. Only a pack still past
+the bound with every plan file shed is refused whole, as `too_large`. An
+older applier retains a capture naming a shed until it is upgraded, as it
+does a trimmed one. A read of a session's plans is held to a transcript
+page's size (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
 transcript's).
 
 **Disjoint from the seat's files.** No plan path lies in or around a run's
