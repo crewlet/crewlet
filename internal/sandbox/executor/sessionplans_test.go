@@ -281,3 +281,44 @@ func TestTheResetRefusesARunnerWithoutPlanFiles(t *testing.T) {
 		}
 	}
 }
+
+// A RESET SESSION'S TASK LIST IS DROPPED BEFORE ITS HARNESS STARTS. A run
+// continuing a session a person reset the plans of (RunRequest.PlansReset)
+// finds no task list, the carried one and its box's own copy alike, while its
+// chat file is continued; a run not reset finds the carried list.
+//
+// Mutation: leave PlansReset off the runner's session, and the reset run finds
+// the list.
+func TestAResetSessionsTaskListIsDroppedBeforeItsHarnessStarts(t *testing.T) {
+	t.Parallel()
+	first, a := qwenBox(t, qwenPlansStandIn(t, true))
+	_, ran := runToEnd(t, first, a, sandbox.RunRequest{Brief: "begin"})
+	described, body, err := first.OpenCapture(t.Context(), a)
+	if err != nil || body == nil {
+		t.Fatalf("OpenCapture = %v, %v\n%s", body, err, boxFile(t, a, paths(a).Err()))
+	}
+	raw, err := io.ReadAll(body)
+	_ = body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reset := range []bool{false, true} {
+		second, b := qwenBox(t, qwenPlansStandIn(t, false))
+		own := paths(b).QwenDir() + "/todos/" + ran.SessionID + ".json"
+		if err := os.MkdirAll(filepath.Dir(own), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(own, []byte("the box's own copy\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, res := runToEnd(t, second, b, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
+			PlansReset: reset, Carried: &sandbox.CarriedSession{Archive: described, Body: bytes.NewReader(raw)}})
+		if !res.Continued {
+			t.Fatalf("the carried session was not continued (%q)\n%s", res.FellBack, boxFile(t, b, paths(b).Err()))
+		}
+		seen := boxFile(t, b, b.Home()+"/plans-seen")
+		if dropped := seen == "none\n"; dropped != reset {
+			t.Errorf("a run continuing a session reset %v found the task list %q", reset, seen)
+		}
+	}
+}
