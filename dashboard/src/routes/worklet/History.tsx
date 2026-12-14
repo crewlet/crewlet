@@ -85,7 +85,8 @@ import { useViewer } from "~/lib/viewer.ts";
 import { indexOrg, kindOfAuthor, seatLookup, useOrgIndex } from "~/lib/seats.ts";
 import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
-import { barsOver, useTimeRange, windowParam, type Offer } from "~/lib/range.ts";
+import { useTimeRange } from "~/lib/useTimeRange.ts";
+import { barsOver, windowParam, type Offer } from "~/lib/range.ts";
 import { useCompanyZone } from "~/lib/companyDay.ts";
 import {
   changeActor,

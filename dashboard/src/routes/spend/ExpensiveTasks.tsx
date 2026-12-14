@@ -32,7 +32,7 @@ import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { fmtCount, fmtExact } from "~/lib/format.ts";
-import { useTimeRange } from "~/lib/range.ts";
+import { useTimeRange } from "~/lib/useTimeRange.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
