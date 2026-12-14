@@ -7168,3 +7168,35 @@ keep inline what its box counted; the cut is Claude Code's alone
   (sizes only), 99.1 % hold text within 6.8 MiB, 96.8 % of those past 1 MiB,
   70.0 % of those past 4 MiB; none held a payload of 1 MiB, so the payload
   half is the tests'.
+
+## Amendment: a session's plans and task lists travel with it
+
+A harness's plan and task list are part of the session a continued turn
+takes up. Each runner declares where it keeps them, measured at the release
+it drives, in one table (`sessionPlans` in `internal/sandbox/executor`): as
+files beside its record, which its pack carries as members and its session
+gate restores; inside the record the pack already carries; or nowhere a pack
+can take. A test holds every registered runner to a row and a committed
+fixture of what was measured, so a runner added or moved to another release
+is measured before it ships.
+
+**Packed whole, read bounded.** A plan file is packed as the plain file or
+directory its session names, never a link, under the session's bound
+(`SessionMaxBytes`). Leaving part of a list out would hand the next box a
+session whose list is gone, for the sake of a display limit. A read of a
+session's plans is held instead, to a transcript page's size
+(`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
+transcript's).
+
+**Disjoint from the seat's files.** No plan path lies in or around a run's
+settings, a hook, a login or Claude Code's memory: those are the seat's, and
+an archive restored in another box would carry them across.
+
+**Qwen Code's archive is format 2**: format 1's chat file and `todos/<id>.json`
+beside it. A box of this build refuses format 1, which no tag has shipped.
+
+- **Measured:** each runner at its pin under a stand-in model that planted a
+  list and a goal and asked for them after a carry
+  (`testdata/<runner>/<release>/plans`). Codex's and Muse Code's goals live
+  in a SQLite file no pack carries, and a resume elsewhere answered no goal;
+  Copilot's todos are rows of the `session.db` its pack leaves out.
