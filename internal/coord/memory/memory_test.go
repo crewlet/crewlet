@@ -91,11 +91,10 @@ func TestDeadContextIsUnknownNotRefusal(t *testing.T) {
 	take := controlTake(uuid.New(), "ada")
 
 	// EVERY verb, because a dead context is a point in this store's life and
-	// the suite's job is to send each verb at each such point. Three of the
-	// eight used to be sent here, and a mutation dropping the guard from any
-	// of the other five passed the whole package — the contract suite could
-	// not cover it either, since its fault injector short-circuits ABOVE the
-	// backend and so exercises the wrapper rather than this code.
+	// the suite's job is to send each verb at each such point. A verb left out
+	// keeps its guard tested only by chance: the contract suite's fault
+	// injector short-circuits ABOVE the backend and so exercises the wrapper
+	// rather than this code.
 	//
 	// What each of them must not do is answer definitely: nil, false or an
 	// empty slice with no error all read as facts about ownership, and a call
@@ -130,6 +129,7 @@ func TestDeadContextIsUnknownNotRefusal(t *testing.T) {
 		{"Get", func() error { _, err := b.Get(ctx, "seat:ceo"); return err }},
 		{"ListOwned", func() error { _, err := b.ListOwned(ctx, "node-a:1"); return err }},
 		{"ListLive", func() error { _, err := b.ListLive(ctx, coord.ClassNode); return err }},
+		{"WatchLive", func() error { _, err := b.WatchLive(ctx, coord.ClassNode); return err }},
 		{"Now", func() error { _, err := b.Now(ctx, coord.ClassNode); return err }},
 		{"PreferredResources", func() error {
 			_, err := b.PreferredResources(ctx, coord.ClassSeat, "node-a")
