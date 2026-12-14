@@ -196,3 +196,68 @@ func TestTheDashboardMapsAPointWithinTheEnginesBound(t *testing.T) {
 			"change it to the engine's", client, browser.MaxDeviceSize)
 	}
 }
+
+// THE DASHBOARD BATCHES A PERSON'S INPUT WITHIN THE ENGINE'S BOUNDS AND PACE:
+// a batch past a bound is refused whole, the person's events with it, and
+// one past the job's bucket is refused too_fast, so the outbox builds and
+// paces every batch at its copies. A copy above the engine's sends batches
+// that sink; one below splits or slows input the engine would take.
+//
+// Mutation: put 25 in contract/browser.ts's BROWSER_BATCH_RATE, or 32_768 in
+// BROWSER_BATCH_MAX_BYTES, and this names it.
+func TestTheDashboardBatchesInputWithinTheEnginesBounds(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		engine int64
+	}{
+		{"BROWSER_BATCH_RATE", browser.BatchRate},
+		{"BROWSER_BATCH_BURST", browser.BatchBurst},
+		{"BROWSER_BATCH_MAX_EVENTS", browser.MaxBatchEvents},
+		{"BROWSER_BATCH_MAX_BYTES", browser.MaxBatchBytes},
+		{"BROWSER_TEXT_MAX_CHARS", browser.MaxTextChars},
+		{"BROWSER_WHEEL_MAX", browser.MaxWheelDelta},
+	} {
+		if client := clientNumber(t, c.name); client != c.engine {
+			t.Errorf("contract/browser.ts's %s is %d and the engine's %d: change it to the engine's", c.name,
+				client, c.engine)
+		}
+	}
+}
+
+// THE DASHBOARD READS EVERY ANSWER A BOX GIVES A BATCH, both ways: the
+// outbox reads a refusal's reason, what it asks the person's word about, by
+// the letter of its id, and a batch's result off its copies, so a reason it
+// does not know is said as one it cannot tell, an id of a letter it does not
+// know is never asked about, and one it names that no box sends is words
+// nothing reaches.
+//
+// Mutation: drop `keys_only` from contract/browser.ts's
+// BROWSER_INPUT_REFUSALS or `p` from its BROWSER_ASK_LETTERS, or add a result
+// to browser.BatchResults, and this names it.
+func TestTheDashboardReadsEveryAnswerToABatch(t *testing.T) {
+	t.Parallel()
+	client, engine := clientList(t, "BROWSER_INPUT_REFUSALS"), sortedStrings(browser.RefusalReasons())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard knows the refusals %v and a box gives %v: change contract/browser.ts's "+
+			"BROWSER_INPUT_REFUSALS to the engine's set", client, engine)
+	}
+	// The engine lists no letters: they are those an id a confirm_field takes
+	// begins with.
+	engine = nil
+	for letter := 'a'; letter <= 'z'; letter++ {
+		word := browser.Event{Kind: browser.EventConfirmField, Field: string(letter) + "1"}
+		if browser.CheckBatch(batchOf(word), nil) == nil {
+			engine = append(engine, string(letter))
+		}
+	}
+	if client = clientList(t, "BROWSER_ASK_LETTERS"); !slices.Equal(client, engine) {
+		t.Errorf("the dashboard asks the person's word on ids of the letters %v and a confirm_field takes %v: "+
+			"change contract/browser.ts's BROWSER_ASK_LETTERS to the engine's", client, engine)
+	}
+	client, engine = clientList(t, "BROWSER_BATCH_RESULTS"), sortedStrings(browser.BatchResults())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard knows the results %v and a box gives %v: change contract/browser.ts's "+
+			"BROWSER_BATCH_RESULTS to the engine's set", client, engine)
+	}
+}

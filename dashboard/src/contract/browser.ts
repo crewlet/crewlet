@@ -279,3 +279,73 @@ export const BROWSER_FRAME_MAX_HEIGHT = 800;
  * `internal/browser.TestTheDashboardMapsAPointWithinTheEnginesBound`.
  */
 export const BROWSER_MAX_DEVICE_SIZE = 8_192;
+
+/**
+ * How many batches of a person's input one job's browser takes a second, and
+ * how many beside them at once — `browser.BatchRate`, `browser.BatchBurst`:
+ * the outbox paces every try of a batch to them, so the job's bucket never
+ * refuses it `too_fast`. HELD BY
+ * `internal/browser.TestTheDashboardBatchesInputWithinTheEnginesBounds`, as
+ * are the bounds below.
+ */
+export const BROWSER_BATCH_RATE = 20;
+export const BROWSER_BATCH_BURST = 4;
+
+/** The most events one batch holds — `browser.MaxBatchEvents`. */
+export const BROWSER_BATCH_MAX_EVENTS = 64;
+
+/** The most a batch's body holds, in bytes of its UTF-8 — `browser.MaxBatchBytes`. */
+export const BROWSER_BATCH_MAX_BYTES = 16_384;
+
+/**
+ * The most one text event holds, in characters counted as code points —
+ * `browser.MaxTextChars`: the most a person pastes at once.
+ */
+export const BROWSER_TEXT_MAX_CHARS = 2_000;
+
+/** The most a wheel event scrolls each way, in CSS pixels — `browser.MaxWheelDelta`. */
+export const BROWSER_WHEEL_MAX = 10_000;
+
+/**
+ * Why a box refuses one event of a batch, as its `200` names it —
+ * `browser.RefusalReasons()`. HELD BY
+ * `internal/browser.TestTheDashboardReadsEveryAnswerToABatch`, as are the
+ * letters and the results below.
+ */
+export const BROWSER_INPUT_REFUSALS = [
+  "dialog_open",
+  "tab_changed",
+  "frame_unknown",
+  "out_of_view",
+  "sensitive_field",
+  "unknown_field",
+  "keys_only",
+  "no_selection",
+  "picker_hidden",
+  "no_dialog",
+  "no_select",
+  "option_unknown",
+  "no_tab",
+  "nav_failed",
+  "page_crashed",
+  "boot_changed",
+  "not_held",
+  "page_unresponsive",
+  "undeclared",
+] as const;
+
+/**
+ * The letters an `unknown_field` refusal's id begins with, digits after it, by
+ * what the person's word on it lets their text into: `f`, a field the box could
+ * not read; `p`, a document, whose own key listeners get it as keys; `d`, a
+ * prompt, as its answer — the ids `browser.CheckBatch` takes of a
+ * `confirm_field`.
+ */
+export const BROWSER_ASK_LETTERS = ["f", "p", "d"] as const;
+
+/**
+ * What became of a batch the box read — `browser.BatchResults()`: applied
+ * whole, or refused at one event, which a `200` says; or given up, which is
+ * answered `409 out_of_order`.
+ */
+export const BROWSER_BATCH_RESULTS = ["applied", "refused", "out_of_order"] as const;

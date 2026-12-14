@@ -57,12 +57,14 @@ import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
+  BROWSER_BATCH_RESULTS,
   BROWSER_CHROMIUM_BUILDS,
   BROWSER_CHROMIUM_SANDBOXES,
   BROWSER_CONTROL_PHASES,
   BROWSER_DIALOG_TYPES,
   BROWSER_ENSURE_VERDICTS,
   BROWSER_HAND_BACK_RESULTS,
+  BROWSER_INPUT_REFUSALS,
   BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
   BROWSER_STREAM_ENDS,
@@ -5870,6 +5872,81 @@ export interface BrowserHandBack {
 /** A hand-back's `200`: what became of its note. */
 export interface BrowserHandedBack {
   note: (typeof BROWSER_NOTE_DELIVERIES)[number];
+}
+
+/**
+ * A batch of a person's input (`POST /executors/{turn_id}/browser/input`):
+ * the hold as a renewal names it, the batch's number in the hold, the boot its
+ * points and ids were read from, and its events, played in order.
+ */
+export interface BrowserInputBody {
+  launch_id: string;
+  take: string;
+  epoch: number;
+  seq: number;
+  boot: string;
+  events: BrowserInputEvent[];
+}
+
+/** The frame a point was read from (`browser.FrameRef`): its boot and number. */
+export interface BrowserFrameRef {
+  boot: string;
+  seq: number;
+}
+
+/**
+ * One event of a batch (`browser.Event`), each kind with its own members, as
+ * the route's reference lists them: a member left out is one the kind does
+ * not take, or whose absence the reference names (a prompt's own default, an
+ * option's empty value). A text is the person's words.
+ */
+export type BrowserInputEvent =
+  | {
+      kind: "mouse";
+      action: string;
+      x: number;
+      y: number;
+      button?: string;
+      clicks?: number;
+      modifiers?: string[];
+      frame: BrowserFrameRef;
+    }
+  | {
+      kind: "wheel";
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      modifiers?: string[];
+      frame: BrowserFrameRef;
+    }
+  | { kind: "key"; action: string; key?: string; code?: string; modifiers?: string[] }
+  | { kind: "text"; text: string; source: string }
+  | { kind: "tab"; tab: string }
+  | { kind: "nav"; action: string }
+  | { kind: "dialog"; dialog: string; action: string; text?: string }
+  | { kind: "select"; select: string; value?: string }
+  | { kind: "confirm_field"; field: string }
+  | { kind: "copy" }
+  | { kind: "release" };
+
+/**
+ * A batch's `200` (`browserapi.played`): whether the box applied it whole or
+ * refused one event, how many it applied, where it stopped and why, the id of
+ * what it asks the person's word on (`field`), how many characters of the text
+ * refused went first (`typed`, in code points, left out at none), and the text
+ * a copy read, `copied_cut` where the box cut it to fit. The copy is the page's
+ * words.
+ */
+export interface BrowserInputPlayed {
+  result: (typeof BROWSER_BATCH_RESULTS)[number];
+  applied: number;
+  index?: number;
+  reason?: (typeof BROWSER_INPUT_REFUSALS)[number];
+  field?: string;
+  typed?: number;
+  copied?: string;
+  copied_cut: boolean;
 }
 
 /** How a seat's browser's stream says it ended. */
