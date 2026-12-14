@@ -1,0 +1,505 @@
+package queries_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executordomain/executordomaintest"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// ---- a seat's harness memory -------------------------------------------- //
+
+// harnessLog is a seat's harness files as the executor log keeps them: the
+// shipped applier and reader over one data node's estate
+// (executordomaintest), a file kept in an object opened out of a real session
+// store. It records which seat was read, so a refusal can be shown to have
+// read nothing.
+type harnessLog struct {
+	log   *executordomaintest.Log
+	store *executordomain.SessionStore
+
+	asked  bool
+	handle string
+}
+
+func (h *harnessLog) HarnessSets(ctx context.Context, handle, after string,
+	_ statelog.Freshness) (executordomain.HarnessPage, error) {
+	h.asked, h.handle = true, handle
+	return h.log.HarnessSets(ctx, handle, after)
+}
+
+func (h *harnessLog) HarnessFile(ctx context.Context, handle, harness, path string,
+	_ statelog.Freshness) (executordomain.HarnessFile, error) {
+	h.asked, h.handle = true, handle
+	return h.log.HarnessFile(ctx, handle, harness, path)
+}
+
+func (h *harnessLog) OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error) {
+	return h.store.OpenHarnessFile(ctx, f)
+}
+
+// emptyHarness is a node whose seats keep no harness file.
+type emptyHarness struct{}
+
+func (emptyHarness) HarnessSets(context.Context, string, string,
+	statelog.Freshness) (executordomain.HarnessPage, error) {
+	return executordomain.HarnessPage{}, nil
+}
+
+func (emptyHarness) HarnessFile(_ context.Context, handle, harness, path string,
+	_ statelog.Freshness) (executordomain.HarnessFile, error) {
+	return executordomain.HarnessFile{}, fmt.Errorf("%w: %s's %s file %q", executordomain.ErrNotFound, handle,
+		harness, path)
+}
+
+func (emptyHarness) OpenHarnessFile(context.Context, executordomain.HarnessFile) (string, error) {
+	return "", nil
+}
+
+// newHarnessLog is an empty log and the store its objects are sealed in.
+func newHarnessLog(t *testing.T) *harnessLog {
+	t.Helper()
+	store, _ := sessionObjectStore(t)
+	return &harnessLog{log: executordomaintest.Open(t), store: store}
+}
+
+// write applies one record of a seat's harness files, failing the test if the
+// log refuses it.
+func (h *harnessLog) write(t *testing.T, op executordomain.OpKind, files executordomain.HarnessFiles) {
+	t.Helper()
+	files.V = 1
+	if err := h.log.Harness(t.Context(), op, files); err != nil {
+		t.Fatalf("apply %s's %s files: %v", files.Handle, files.Harness, err)
+	}
+}
+
+// inline is a file a record carries inline, its entries those given.
+func inline(path, format, content string, entries ...executordomain.HarnessEntries) executordomain.HarnessPut {
+	return executordomain.HarnessPut{Path: path, Kind: executorkeep.FileMemory, Format: format,
+		Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Content: content, Entries: entries}
+}
+
+// sealed is a file a record names in an object, sealed in h's store as the
+// writer seals one past a record's room.
+func (h *harnessLog) sealed(t *testing.T, handle, harness, path, content string,
+	entries ...executordomain.HarnessEntries) executordomain.HarnessPut {
+	t.Helper()
+	object, err := h.store.PutHarnessFile(t.Context(), handle, harness, path, content)
+	if err != nil {
+		t.Fatalf("seal %s: %v", path, err)
+	}
+	put := inline(path, executorkeep.WholeFile.Name(), content, entries...)
+	put.Content, put.Object, put.ObjectHash = "", object.Object.Key.String(), string(object.Object.Hash)
+	put.ObjectSize, put.ContentKey = object.Object.Size, object.ContentKey
+	return put
+}
+
+// wholeBy is a whole file's one entry, written by turn ("" for the record's
+// actor).
+func wholeBy(turn string) executordomain.HarnessEntries {
+	return executordomain.HarnessEntries{Turn: turn, Keys: []string{""}}
+}
+
+// harnessSources answers the harness memory questions over trailCompany's
+// three agent seats, with no lead relation among them.
+func harnessSources(t *testing.T, h queries.SeatHarnessMemory) queries.Sources {
+	t.Helper()
+	cfg, err := config.ParseCompany([]byte(trailCompany))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Chart: flatChart{},
+		HarnessMemory: h}
+}
+
+// harnessFile asks for one of ana's files as ana, with any more parameters
+// given in pairs.
+func harnessFile(t *testing.T, h *harnessLog, harness, path string, more ...any) queries.HarnessFileAnswer {
+	t.Helper()
+	params := map[string]any{"harness": harness, "path": path}
+	for i := 0; i+1 < len(more); i += 2 {
+		params[more[i].(string)] = more[i+1]
+	}
+	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_file", params)
+	if err != nil {
+		t.Fatalf("read ana's %s file %s: %v", harness, path, err)
+	}
+	return got.(queries.HarnessFileAnswer)
+}
+
+// A PERSON SEES EVERY FILE A SEAT'S HARNESSES KEEP, AND EACH FILE'S ENTRIES:
+// every harness in name order, each file in path order with its kind, format,
+// size and last writer, each entry with the turn that wrote it (none for a
+// file a record's actor wrote whole), no contents in the listing, and each
+// file's text through its own question. Another seat's files are not ana's.
+//
+// Mutation: list another seat's sets, drop a harness or a file, leave an
+// entry's turn or read out, or answer a file's text other than as kept, and a
+// check goes red.
+func TestAPersonSeesEverySeatHarnessFileAndItsEntries(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	turn := uuid.NewString()
+	whole := executorkeep.WholeFile.Name()
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Turn: &executorkeep.TurnProvenance{Turn: turn},
+		Put: []executordomain.HarnessPut{
+			inline("memory/release.md", whole, "the release window moved to Thursday", wholeBy(turn)),
+			inline("CLAUDE.md", whole, "answer in English", wholeBy(turn)),
+		}})
+	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "codex",
+		Put: []executordomain.HarnessPut{inline("AGENTS.md", whole, "run the tests first", wholeBy(""))}})
+	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "bo", Harness: "claude-code",
+		Put: []executordomain.HarnessPut{inline("CLAUDE.md", whole, "bo's own", wholeBy(""))}})
+
+	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list ana's harness memory: %v", err)
+	}
+	page := got.(queries.HarnessMemoryAnswer)
+	var listed []string
+	for _, set := range page.Harnesses {
+		for _, f := range set.Files {
+			listed = append(listed, set.Harness+":"+f.Path)
+			if f.Kind != executorkeep.FileMemory || f.Format != whole || f.WrittenBy == "" ||
+				f.WrittenAt.IsZero() || f.Size == 0 {
+				t.Errorf("%s:%s is listed as %+v, want its row's kind, format, size and writer", set.Harness,
+					f.Path, f)
+			}
+			if len(f.Entries) != 1 || f.Entries[0].Key != "" {
+				t.Errorf("%s:%s lists entries %+v, want its one whole entry", set.Harness, f.Path, f.Entries)
+				continue
+			}
+			e := f.Entries[0]
+			switch set.Harness {
+			case "claude-code":
+				if e.Turn != turn || e.Read == nil {
+					t.Errorf("%s's entry names turn %q and read %+v, want turn %s and what it read", f.Path,
+						e.Turn, e.Read, turn)
+				}
+			default:
+				if e.Turn != "" || e.Read != nil {
+					t.Errorf("%s's entry names turn %q and read %+v, want none: a record's actor wrote it",
+						f.Path, e.Turn, e.Read)
+				}
+			}
+		}
+	}
+	want := []string{"claude-code:CLAUDE.md", "claude-code:memory/release.md", "codex:AGENTS.md"}
+	if page.Handle != "ana" || !slices.Equal(listed, want) || page.Next != "" {
+		t.Fatalf("ana's harness memory lists %v for %q (next %q), want %v whole", listed, page.Handle,
+			page.Next, want)
+	}
+
+	for path, text := range map[string]string{
+		"memory/release.md": "the release window moved to Thursday", "CLAUDE.md": "answer in English",
+	} {
+		file := harnessFile(t, h, "claude-code", path)
+		if len(file.Parts) != 1 || file.Parts[0].Text != text || file.Parts[0].Turn != turn ||
+			file.Parts[0].Read == nil || file.Cut || file.Whole != "" || file.Unreadable != "" {
+			t.Errorf("%s reads %+v, want its text %q whole, by turn %s", path, file, text, turn)
+		}
+		if file.File.Path != path || file.File.Size != int64(len(text)) {
+			t.Errorf("%s's answer names its file as %+v", path, file.File)
+		}
+	}
+}
+
+// AN ENTRY SHOWS THE TURN THAT WROTE IT AND THE AUTHORS THAT TURN READ: the
+// first executorkeep.TurnAuthorsMax named with their kind and seat, the rest
+// counted, a person outside the company marked, and web content nothing
+// attributes marked; in the listing and beside the file's text alike.
+//
+// Mutation: drop an author, the count, the outside mark or the web mark, or
+// show the listing's read and not the text's, and a check goes red.
+func TestAnEntryShowsTheTurnAndTheAuthorsItRead(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	turn := uuid.NewString()
+	var authors []provenance.Author
+	for i := range executorkeep.TurnAuthorsMax + 2 {
+		authors = append(authors, provenance.Author{Kind: iam.ActorAgent, Seat: "seat-" + string(rune('a'+i))})
+	}
+	// A PERSON NO SEAT HOLDS, past the named ones: counted, and still marked.
+	authors = append(authors, provenance.Author{Kind: iam.ActorHuman})
+	read := executorkeep.NewTurnProvenance(turn, authors, true)
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Turn: &read, Put: []executordomain.HarnessPut{
+			inline("memory/a.md", executorkeep.WholeFile.Name(), "kept", wholeBy(turn))}})
+
+	want := queries.HarnessTurnRead{MoreAuthors: 3, Outside: true, Web: true}
+	for _, a := range authors[:executorkeep.TurnAuthorsMax] {
+		want.Authors = append(want.Authors, queries.HarnessAuthor{Kind: a.Kind, Seat: a.Seat})
+	}
+	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	listed := got.(queries.HarnessMemoryAnswer).Harnesses[0].Files[0].Entries[0]
+	if listed.Turn != turn || listed.Read == nil || !reflect.DeepEqual(*listed.Read, want) {
+		t.Errorf("the listing's entry is by %q having read %+v, want %s having read %+v", listed.Turn,
+			listed.Read, turn, want)
+	}
+	part := harnessFile(t, h, "claude-code", "memory/a.md").Parts[0]
+	if part.Turn != turn || part.Read == nil || !reflect.DeepEqual(*part.Read, want) {
+		t.Errorf("the file's text is by %q having read %+v, want %s having read %+v", part.Turn, part.Read,
+			turn, want)
+	}
+}
+
+// A FILE OF A FORMAT THIS BUILD DOES NOT KNOW IS SHOWN WHOLE, SAYING SO: a
+// newer build's format, written while a rolling upgrade mixes builds, is
+// still read, never refused, and the reason names the format.
+//
+// Mutation: refuse the read, or show it whole without saying why, and the
+// check goes red.
+func TestAFileOfAFormatThisBuildDoesNotKnowIsShownWhole(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	content := "- memory/a.md the release\n- memory/b.md the rota\n"
+	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Put: []executordomain.HarnessPut{inline("MEMORY.md", "memory_index", content,
+			executordomain.HarnessEntries{Keys: []string{"memory/a.md", "memory/b.md"}})}})
+
+	file := harnessFile(t, h, "claude-code", "MEMORY.md")
+	if len(file.Parts) != 1 || file.Parts[0].Text != content || file.Parts[0].Key != "" ||
+		!strings.Contains(file.Whole, `"memory_index"`) {
+		t.Errorf("a file of an unknown format reads %+v, want it whole, saying its format is unknown", file)
+	}
+	if keys := len(file.File.Entries); keys != 2 {
+		t.Errorf("its row lists %d entries, want both its keys", keys)
+	}
+}
+
+// A FILE KEPT IN AN OBJECT OPENS FROM THE STORE: past a record's room the
+// content is sealed in the fleet's object store, and the read opens it under
+// its own associated data, redacted. An object that no longer opens is an
+// answer saying so, never a failure, the row still named.
+//
+// Mutation: answer the row's empty inline content, skip the redaction, or fail
+// the read of a gone object, and a check goes red.
+func TestAnObjectBackedFileOpensFromTheStore(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	content := strings.Repeat("a line the harness kept\n", executordomain.HarnessInlineMaxBytes/20) +
+		"token sk-ant-api03-" + strings.Repeat("x", 40) + "\n"
+	put := h.sealed(t, "ana", "claude-code", "memory/long.md", content, wholeBy(""))
+	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Put: []executordomain.HarnessPut{put}})
+
+	file := harnessFile(t, h, "claude-code", "memory/long.md")
+	if len(file.Parts) != 1 || file.Parts[0].Text != redact.Secrets(content) || file.Cut || file.Unreadable != "" {
+		t.Fatalf("the object-backed file reads %d parts (cut %v, unreadable %q), want its content whole",
+			len(file.Parts), file.Cut, file.Unreadable)
+	}
+	if strings.Contains(file.Parts[0].Text, strings.Repeat("x", 40)) {
+		t.Error("the file's text hands out a key: it is not redacted at this read")
+	}
+
+	// AN OBJECT THE STORE NO LONGER HOLDS: one over another backend.
+	h.store, _ = sessionObjectStore(t)
+	gone := harnessFile(t, h, "claude-code", "memory/long.md")
+	if len(gone.Parts) != 0 || gone.Unreadable == "" || gone.File.Path != "memory/long.md" {
+		t.Errorf("a file whose object does not open reads %+v, want the row and why it cannot be read", gone)
+	}
+}
+
+// A FILE PAST THE VIEW'S BOUND IS CUT, AND SAYS SO: a file at P1's bound
+// whose redaction lengthens it past [queries.SeatHarnessFileViewMaxBytes] is
+// shown to the bound, marked cut, its whole size named; a file exactly at the
+// bound is shown whole, not marked. A read asking for less (`text_bytes`) is
+// cut there; one asking for more is held to the bound.
+//
+// Mutation: cut at `>=` rather than `>`, cut before redacting, leave the mark
+// off, or ignore or stop clamping `text_bytes`, and a check goes red.
+func TestAFilePastTheViewBoundIsCut(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	long := strings.Repeat("pwd=x\n", executorkeep.HarnessFileMaxBytes/6)
+	exact := strings.Repeat("a", queries.SeatHarnessFileViewMaxBytes)
+	if len(exact) > executorkeep.HarnessFileMaxBytes {
+		t.Fatalf("the view's bound %d is past a file's %d: no file reaches it", len(exact),
+			executorkeep.HarnessFileMaxBytes)
+	}
+	redacted := redact.Secrets(long)
+	if len(redacted) <= queries.SeatHarnessFileViewMaxBytes {
+		t.Fatalf("the fixture redacts to %d bytes, inside the bound: it proves nothing", len(redacted))
+	}
+	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Put: []executordomain.HarnessPut{
+			h.sealed(t, "ana", "claude-code", "memory/long.md", long, wholeBy("")),
+			h.sealed(t, "ana", "claude-code", "memory/exact.md", exact, wholeBy("")),
+		}})
+
+	cut := harnessFile(t, h, "claude-code", "memory/long.md")
+	if !cut.Cut || len(cut.Parts) != 1 || cut.Parts[0].Text != redacted[:queries.SeatHarnessFileViewMaxBytes] ||
+		cut.File.Size != int64(len(long)) {
+		t.Errorf("a file redacted past the bound reads cut=%v, %d parts, size %d; want the bound's prefix of "+
+			"its redaction, marked, and its whole size %d", cut.Cut, len(cut.Parts), cut.File.Size, len(long))
+	}
+	whole := harnessFile(t, h, "claude-code", "memory/exact.md")
+	if whole.Cut || len(whole.Parts) != 1 || whole.Parts[0].Text != exact {
+		t.Errorf("a file at the bound reads cut=%v with %d parts, want it whole", whole.Cut, len(whole.Parts))
+	}
+
+	// A READER OF ONE STEP ASKS FOR LESS, and none is handed more than the
+	// bound however much it asks for.
+	opening := harnessFile(t, h, "claude-code", "memory/exact.md", "text_bytes", 8<<10)
+	if !opening.Cut || len(opening.Parts) != 1 || opening.Parts[0].Text != exact[:8<<10] {
+		t.Errorf("a read asking for 8 KiB reads cut=%v with %d parts, want the file's opening, marked",
+			opening.Cut, len(opening.Parts))
+	}
+	greedy := harnessFile(t, h, "claude-code", "memory/long.md", "text_bytes", 8<<20)
+	if !greedy.Cut || len(greedy.Parts) != 1 || len(greedy.Parts[0].Text) != queries.SeatHarnessFileViewMaxBytes {
+		t.Errorf("a read asking for 8 MiB reads cut=%v with %d parts, want it held to the bound", greedy.Cut,
+			len(greedy.Parts))
+	}
+}
+
+// ONLY THE SEAT, ITS LEAD OR AN ADMIN READS ITS HARNESS MEMORY: the trail's
+// one verb (authz.ActionSeatTrailRead), decided before anything is read. A
+// lead of another seat and a caller holding every app are refused, the
+// refusal naming admin, and the reader is never asked.
+//
+// Mutation: register either question on another verb or none, or read before
+// deciding, and a check goes red.
+func TestOnlyTheSeatsOwnerOrLeadReadsItsHarnessMemory(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"seat_harness_memory", "seat_harness_file"} {
+		params := func(id string) map[string]any {
+			return map[string]any{"id": id, "harness": "claude-code", "path": "CLAUDE.md"}
+		}
+		seeded := func(t *testing.T) *harnessLog {
+			h := newHarnessLog(t)
+			for _, handle := range []string{"ana", "bo", "cy"} {
+				h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: handle,
+					Harness: "claude-code", Put: []executordomain.HarnessPut{
+						inline("CLAUDE.md", executorkeep.WholeFile.Name(), handle+"'s", wholeBy(""))}})
+			}
+			return h
+		}
+		own := seeded(t)
+		if _, err := askHolding(t, harnessSources(t, own), "ana", what, params("")); err != nil ||
+			own.handle != "ana" {
+			t.Errorf("%s: the seat's own: %v (read %q)", what, err, own.handle)
+		}
+		admin := seeded(t)
+		if _, err := askHolding(t, harnessSources(t, admin), "pat", what, params("bo"),
+			iam.GrantAdmin); err != nil || admin.handle != "bo" {
+			t.Errorf("%s: an admin reading bo's: %v (read %q)", what, err, admin.handle)
+		}
+		led := seeded(t)
+		s := harnessSources(t, led)
+		s.Chart = leadsChart{lead: "ana", report: "bo"}
+		if _, err := askHolding(t, s, "ana", what, params("bo")); err != nil || led.handle != "bo" {
+			t.Errorf("%s: bo's lead reading bo's: %v (read %q)", what, err, led.handle)
+		}
+		for _, c := range []struct {
+			name   string
+			chart  authz.Chart
+			asked  string
+			grants []iam.Grant
+		}{
+			{"a lead asking for a seat they do not lead", leadsChart{lead: "ana", report: "bo"}, "cy", nil},
+			{"a caller holding every app and leading nobody", flatChart{}, "bo", slices.Clone(iam.Apps)},
+		} {
+			refused := seeded(t)
+			s := harnessSources(t, refused)
+			s.Chart = c.chart
+			_, err := askHolding(t, s, "ana", what, params(c.asked), c.grants...)
+			var refusal *queries.Refusal
+			if !errors.As(err, &refusal) || !slices.Equal(refusal.Grants, []iam.Grant{iam.GrantAdmin}) {
+				t.Errorf("%s: %s read %s's: %v", what, c.name, c.asked, err)
+			}
+			if refused.asked {
+				t.Errorf("%s: %s: the reader was asked about %q anyway", what, c.name, refused.handle)
+			}
+		}
+	}
+}
+
+// A FILE THE SEAT DOES NOT KEEP IS NOT FOUND, and a read naming no harness or
+// no path is the caller's to change.
+//
+// Mutation: answer an empty file for one not kept, or read with an empty
+// path, and a check goes red.
+func TestAHarnessFileTheSeatDoesNotKeepIsNotFound(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	s := harnessSources(t, h)
+	if _, err := askHolding(t, s, "ana", "seat_harness_file",
+		map[string]any{"harness": "claude-code", "path": "CLAUDE.md"}); !errors.Is(err, queries.ErrNotFound) {
+		t.Errorf("a file ana does not keep: %v, want not found", err)
+	}
+	for _, params := range []map[string]any{{"path": "CLAUDE.md"}, {"harness": "claude-code"}} {
+		if _, err := askHolding(t, s, "ana", "seat_harness_file", params); !errors.Is(err, queries.ErrBadParams) {
+			t.Errorf("a read naming %v: %v, want it refused as the caller's to change", params, err)
+		}
+	}
+}
+
+// THE HARNESS MEMORY VIEW DECLARES EVERY FIELD A HARNESS WROTE (ADR-0040):
+// a path, an entry's key and an author's seat are names; an entry's text and
+// the engine's sentences that can quote the file are fenced. Every other text
+// field of the answers is the engine's own. A read tool handing these answers
+// to a model fences or names them by these declarations alone.
+//
+// Mutation: drop or change any declaration, or add an undeclared text field,
+// and the check goes red.
+func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{
+		"HarnessMemoryFile.Path": provenance.FieldName, "HarnessMemoryFile.WrittenBy": provenance.FieldName,
+		"HarnessMemoryEntry.Key": provenance.FieldName, "HarnessAuthor.Seat": provenance.FieldName,
+		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
+		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
+	}
+	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
+	// format it registered, the turn id it minted.
+	engines := map[string]bool{
+		"HarnessMemoryAnswer.Handle": true, "HarnessMemorySet.Harness": true, "HarnessMemoryFile.Format": true,
+		"HarnessMemoryEntry.Turn": true, "HarnessFileAnswer.Handle": true, "HarnessFileAnswer.Harness": true,
+		"HarnessFilePart.Turn": true, "HarnessMemoryAnswer.Next": true, "HarnessMemoryFile.Kind": true,
+		"HarnessAuthor.Kind": true, "HarnessMemoryAnswer.ReadLevel": true, "HarnessFileAnswer.ReadLevel": true,
+	}
+	got := map[string]string{}
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[queries.HarnessMemoryAnswer](), reflect.TypeFor[queries.HarnessMemorySet](),
+		reflect.TypeFor[queries.HarnessMemoryFile](), reflect.TypeFor[queries.HarnessMemoryEntry](),
+		reflect.TypeFor[queries.HarnessTurnRead](), reflect.TypeFor[queries.HarnessAuthor](),
+		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
+	} {
+		for i := range typ.NumField() {
+			field := typ.Field(i)
+			name := typ.Name() + "." + field.Name
+			kind, declared := field.Tag.Lookup(provenance.FieldTag)
+			switch {
+			case declared:
+				got[name] = kind
+			case field.Type.Kind() == reflect.String && !engines[name]:
+				t.Errorf("%s is text no declaration names: declare it somebody's words, or the engine's "+
+					"own here", name)
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the view declares %v, want %v", got, want)
+	}
+}

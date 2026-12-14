@@ -409,6 +409,12 @@ type Sources struct {
 	// Nil leaves `executor_sessions` and `executor_session` unregistered.
 	ExecutorSessions ExecutorSessions
 
+	// HarnessMemory is the files each seat's harness keeps between turns,
+	// read through the estate router and opened out of their sealed objects
+	// on this node (harnessmemory.go). Nil leaves `seat_harness_memory` and
+	// `seat_harness_file` unregistered.
+	HarnessMemory SeatHarnessMemory
+
 	// SessionObjects opens a session's sealed object in the fleet's one
 	// object store, which every node reaches. Nil — a node with no object
 	// store — leaves `executor_session` unregistered: the rows are still
@@ -1233,6 +1239,14 @@ func Register(r *Registry, s Sources) {
 		// Decided per seat too, so the list holds the seats the caller's
 		// trail reaches and no others.
 		r.Register("memory_overview", DecidedBy(authz.ActionSeatTrailRead), s.memoryOverview)
+	}
+	if s.HarnessMemory != nil {
+		// WHAT A SEAT'S HARNESS KEEPS BETWEEN TURNS, half of what it
+		// remembers, so decided per seat by the verb the rest of its trail
+		// is: the seat, its lead, or an admin. Its listing names files and
+		// entries, never their text; one file's text is its own question.
+		r.Register("seat_harness_memory", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessMemory)
+		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
 	if s.Channels != nil {
 		// EVERY SEAT'S ASKS OF EVERY OTHER: the company-wide trail, so

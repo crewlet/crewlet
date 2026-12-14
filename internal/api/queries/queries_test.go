@@ -332,6 +332,10 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		// its run's live output is.
 		"executor_sessions": "decided_by:" + string(authz.ActionSeatTrailRead),
 		"executor_session":  "decided_by:" + string(authz.ActionSeatTrailRead),
+		// WHAT A SEAT'S HARNESS KEEPS BETWEEN TURNS, and one file's text:
+		// half of what it remembers.
+		"seat_harness_memory": "decided_by:" + string(authz.ActionSeatTrailRead),
+		"seat_harness_file":   "decided_by:" + string(authz.ActionSeatTrailRead),
 		// A SEAT'S BROWSER'S STATE, decided as a watch of it is.
 		"executor_browser": "decided_by:" + string(authz.ActionBrowserWatch),
 
