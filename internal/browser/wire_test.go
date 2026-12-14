@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"net/url"
 	"reflect"
 	"slices"
@@ -250,7 +251,7 @@ func TestFrameMetadataOutsideItsBoundsIsRefusedNeverClamped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withKey := strings.Replace(string(header), "{", `{"batch":{"epoch":4,"seq":2,"box_ms":31},`, 1)
+	withKey := strings.Replace(string(header), "{", `{"later":{"epoch":4,"seq":2},`, 1)
 	if got, err := browser.ParseFrameMeta(withKey, n); err != nil || got != sent {
 		t.Errorf("metadata with a key this build does not declare was read as %+v (%v), want %+v", got, err, sent)
 	}
@@ -259,6 +260,97 @@ func TestFrameMetadataOutsideItsBoundsIsRefusedNeverClamped(t *testing.T) {
 	refusedAs(t, "metadata past its bound", err, browser.WhyMetadata)
 	_, err = browser.ParseFrameMeta("[1]", n)
 	refusedAs(t, "metadata that is no object", err, browser.WhyMetadata)
+}
+
+// A FRAME'S BATCH TAG IS HELD TO ITS BOUNDS: a tag naming an epoch from 1 and
+// a seq from 1 to browser.MaxBatchSeq, with box_ms from 0 to
+// browser.MaxLatencyMS, is read as sent, and one past any of them refuses the
+// frame, why metadata, never taken untagged; an untagged frame, or one tagged
+// null, is taken; a tagged header read as an older build reads one, its struct
+// naming no batch, reads every other field the same, so a tag reaching an older
+// hub is ignored; and the widest tagged header a box writes, its page scale in
+// 17 significant digits, stays under the 400 bytes MaxFrameMetaBytes' comment
+// counts. Mutations, each red: accept a box_ms of 60,001, or a seq past
+// MaxBatchSeq.
+func TestAFramesBatchTagIsHeldToItsBounds(t *testing.T) {
+	t.Parallel()
+	const n = 4096
+	for _, tc := range []struct {
+		name string
+		tag  *browser.BatchTag
+		want browser.Why
+	}{
+		{"untagged", nil, ""},
+		{"a tag at its least", &browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: 0}, ""},
+		{"a tag at its most", &browser.BatchTag{Epoch: math.MaxInt64, Seq: browser.MaxBatchSeq,
+			BoxMS: browser.MaxLatencyMS}, ""},
+		{"an epoch of 0", &browser.BatchTag{Epoch: 0, Seq: 1, BoxMS: 10}, browser.WhyMetadata},
+		{"a seq of 0", &browser.BatchTag{Epoch: 1, Seq: 0, BoxMS: 10}, browser.WhyMetadata},
+		{"a seq past MaxBatchSeq", &browser.BatchTag{Epoch: 1, Seq: browser.MaxBatchSeq + 1, BoxMS: 10},
+			browser.WhyMetadata},
+		{"a box_ms below 0", &browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: -1}, browser.WhyMetadata},
+		{"a box_ms of 60,001", &browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: browser.MaxLatencyMS + 1},
+			browser.WhyMetadata},
+	} {
+		sent := meta(320, 200, n)
+		sent.Batch = tc.tag
+		header, err := json.Marshal(sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := browser.ParseFrameMeta(string(header), n)
+		refusedAs(t, tc.name, err, tc.want)
+		if err == nil && !reflect.DeepEqual(got, sent) {
+			t.Errorf("%s was read as %+v with tag %+v, want it as sent", tc.name, got, got.Batch)
+		}
+	}
+	tagged := meta(320, 200, n)
+	tagged.Batch = &browser.BatchTag{Epoch: 4, Seq: 9, BoxMS: 87}
+	header, err := json.Marshal(tagged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	null := strings.Replace(string(header), `"batch":{"epoch":4,"seq":9,"box_ms":87}`, `"batch":null`, 1)
+	if got, err := browser.ParseFrameMeta(null, n); err != nil || got.Batch != nil {
+		t.Errorf("a frame tagged null was read as tagged %+v (%v), want it taken untagged", got.Batch, err)
+	}
+	type older struct {
+		V            int     `json:"v"`
+		Boot         string  `json:"boot"`
+		Seq          int64   `json:"seq"`
+		Tab          string  `json:"tab"`
+		Capture      string  `json:"capture"`
+		AtMS         int64   `json:"at_ms"`
+		Width        int     `json:"width"`
+		Height       int     `json:"height"`
+		DeviceWidth  int     `json:"device_width"`
+		DeviceHeight int     `json:"device_height"`
+		OffsetTop    int     `json:"offset_top"`
+		PageScale    float64 `json:"page_scale"`
+		Bytes        int     `json:"bytes"`
+	}
+	var old older
+	untagged := tagged
+	untagged.Batch = nil
+	want, err := json.Marshal(untagged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain older
+	if err := errors.Join(json.Unmarshal(header, &old), json.Unmarshal(want, &plain)); err != nil || old != plain {
+		t.Errorf("an older reader read the tagged header as %+v (%v), want it as the untagged %+v", old, err, plain)
+	}
+	// A page scale as Chromium hands it over: the float just above 0.3, which
+	// JSON writes as 0.30000000000000004, the most characters one from 0.1 to
+	// 10 takes; a constant 0.1 + 0.2 would fold to 0.3.
+	widest := browser.FrameMeta{V: 1, Boot: "0123456789abcdef", Seq: 1<<53 - 1, Tab: "t999999999",
+		Capture: browser.CaptureScreenshot, AtMS: 1<<53 - 1, Width: browser.MaxFrameWidth,
+		Height: browser.MaxFrameHeight, DeviceWidth: browser.MaxDeviceSize, DeviceHeight: browser.MaxDeviceSize,
+		OffsetTop: browser.MaxDeviceSize, PageScale: math.Nextafter(0.3, 1), Bytes: browser.MaxFrameBytes,
+		Batch: &browser.BatchTag{Epoch: 1<<53 - 1, Seq: browser.MaxBatchSeq, BoxMS: browser.MaxLatencyMS}}
+	if raw, err := json.Marshal(widest); err != nil || len(raw) >= 400 || len(raw) > browser.MaxFrameMetaBytes {
+		t.Errorf("the widest tagged header a box writes takes %d bytes (%v), want under 400", len(raw), err)
+	}
 }
 
 // state is a state within every bound, of tabs.
@@ -652,6 +744,35 @@ func TestACheckinNamesWhatItsBoxPlays(t *testing.T) {
 		got, err := browser.ParseCheckin([]byte(body), job)
 		if err != nil || !slices.Equal(got.Plays, tc.want) {
 			t.Errorf("a check-in naming %q was read as playing %q (%v), want %q", tc.plays, got.Plays, err, tc.want)
+		}
+	}
+}
+
+// A CHECK-IN NAMES THE RATES ITS RELAY TAKES: rates is read as this build
+// asks them, browser.WatchFPS and browser.ControlFPS, each once, any other
+// dropped, and a check-in naming none, as a relay that takes the watch rate
+// alone posts, reads as none named, never refused: a hub asks the control rate
+// only of a box whose relay named it.
+//
+// Mutations, each red: keep every rate named; read no rate.
+func TestACheckinNamesTheRatesItsRelayTakes(t *testing.T) {
+	t.Parallel()
+	const job = "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
+	for _, tc := range []struct {
+		rates string
+		want  []int
+	}{
+		{`,"rates":[2,10]`, []int{browser.WatchFPS, browser.ControlFPS}},
+		{`,"rates":[10,8,2,2,10]`, []int{browser.ControlFPS, browser.WatchFPS}},
+		{`,"rates":[2]`, []int{browser.WatchFPS}},
+		{`,"rates":[8]`, nil},
+		{`,"rates":[]`, nil},
+		{``, nil},
+	} {
+		body := `{"v":1,"job":"` + job + `","connected":true,"since_ms":12,"supervisor":"answering"` + tc.rates + `}`
+		got, err := browser.ParseCheckin([]byte(body), job)
+		if err != nil || !slices.Equal(got.Rates, tc.want) {
+			t.Errorf("a check-in naming %q was read as taking %v (%v), want %v", tc.rates, got.Rates, err, tc.want)
 		}
 	}
 }

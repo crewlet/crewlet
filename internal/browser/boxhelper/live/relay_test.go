@@ -187,7 +187,7 @@ func TestTheRelayAnswersEveryStatusAsItsContractSays(t *testing.T) {
 		r.bridge.Await("the poll the bridge holds", 0, func(q boxhelpertest.Request) bool {
 			return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=0&after=0"
 		})
-		r.bridge.Watch(true, 10)
+		r.bridge.Watch(true, browser.WatchFPS+1)
 		r.bridge.Await("the poll naming the hub and level of an unknown rate's answer", 0,
 			func(q boxhelpertest.Request) bool {
 				return q.Verb == "poll" && q.Query == "hub="+r.bridge.Hub()+"&level=1&after=0"
@@ -228,6 +228,51 @@ func TestTheRelayAnswersEveryStatusAsItsContractSays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// THE RELAY TAKES THE CONTROL RATE: a hub's watch at browser.ControlFPS, the
+// rate it asks while a person holds the browser and the box plays their
+// input, reaches the supervisor, whose relay.sock takes it, its screen
+// sending a changing page a capture each tenth of a second. On each Node, on
+// a fake bridge and a stand-in supervisor, then on the probe's live view.
+//
+// Mutation: keep the rates to watch_fps, in the relay or in relay.sock.
+func TestTheRelayTakesTheControlRate(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		r := relayOn(t, env, boxhelpertest.Options{})
+		r.bridge.Await("the poll the bridge holds", 0, boxhelpertest.Verb("poll"))
+		r.bridge.Watch(true, browser.ControlFPS)
+		var w struct {
+			On  bool `json:"on"`
+			FPS int  `json:"fps"`
+		}
+		r.conn.Next("watch", "the relay's watch on", func(rec boxhelpertest.Record) bool {
+			rec.Decode(t, &w)
+			return w.On
+		})
+		if w.FPS != browser.ControlFPS {
+			t.Errorf("the supervisor was told to watch at %d frames a second, want the control rate, %d", w.FPS,
+				browser.ControlFPS)
+		}
+		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})
+		p := &screenProbe{t: t, probe: box.Probe(t)}
+		changing := pictures(t, 4)
+		p.do(map[string]any{"op": "live", "job": jobA, "shot_b64": changing[0]})
+		p.shots(changing...)
+		relay := box.DialRelay(t)
+		if got := relay.Hello(helperOf(t, box), jobA); got.T != "hello" {
+			t.Fatalf("the relay's hello was answered %s", got.Header)
+		}
+		relay.Watch(true, browser.ControlFPS)
+		f := frameOf(t, relay.Next("frame", "the opening capture", func(boxhelpertest.Record) bool { return true }))
+		relay.Ack(f.Boot, f.Seq)
+		p.advance(1000 / browser.ControlFPS)
+		next := frameOf(t, relay.Next("frame", "the capture a slot on", func(boxhelpertest.Record) bool { return true }))
+		if next.Seq != f.Seq+1 || next.AtMS-f.AtMS != 1000/browser.ControlFPS {
+			t.Errorf("at the control rate the changing page's next frame was %d, taken %d ms after frame %d, want "+
+				"frame %d a tenth of a second on", next.Seq, next.AtMS-f.AtMS, f.Seq, f.Seq+1)
+		}
+	})
 }
 
 // THE RELAY CARRIES ITS TOKEN ON NO COMMAND LINE AND IN NO LOG: the token is

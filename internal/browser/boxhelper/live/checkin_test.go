@@ -68,19 +68,17 @@ func TestACheckinSaysWhetherThisJobsShimHoldsTheBrowser(t *testing.T) {
 	}
 }
 
-// THE CHECK-IN NAMES WHAT THE BOX PLAYS: a supervisor whose live view has a
-// person's control beside it, as the engine's helper composes one, checks in
-// playing hold and batch, a play browser.ParseCheckin drops until a hub
-// queues batches; the relay posts a supervisor's check-in to its hub naming
-// what it plays as it came; and the relay's own check-in, no supervisor
-// answering it, names no play, since it cannot say what an absent supervisor
-// plays. Newest alone: the check-in is the live view's and the relay's, which
-// no pin moves.
-//
-// Mutations, each red: check in no plays from the control; check in hold
-// alone; post the supervisor's check-in without its plays; have the relay
-// name hold on its own check-in.
-func TestTheCheckinNamesWhatTheBoxPlays(t *testing.T) {
+// THE CHECK-IN NAMES WHAT THE BOX PLAYS AND THE RATES ITS RELAY TAKES: a
+// supervisor whose live view has a person's control beside it, as the
+// engine's helper composes one, checks in playing hold and batch, which the
+// relay posts to its hub as it came; its own check-in, no supervisor
+// answering, names no play, as it cannot say what an absent one plays; and
+// every check-in it posts names the watch and control rates, which it takes.
+// Newest alone: the check-in is the live view's and the relay's, which no pin
+// moves. Mutations, each red: check in no plays from the control; check in
+// hold alone; post the supervisor's check-in without its plays; have the
+// relay name hold on its own check-in; name no rates on either check-in.
+func TestTheCheckinNamesWhatTheBoxPlaysAndTheRatesItsRelayTakes(t *testing.T) {
 	plays := []browser.Play{browser.PlayHold, "batch"}
 	box := readyBox(t, boxhelpertest.Newest(t))
 	relay := box.DialRelay(t)
@@ -104,6 +102,11 @@ func TestTheCheckinNamesWhatTheBoxPlays(t *testing.T) {
 	if !slices.Equal(relayed.Plays, plays) {
 		t.Errorf("the relay posted the supervisor's check-in as %s, want it naming the %q it plays", posted.Body, plays)
 	}
+	rates := []int{browser.WatchFPS, browser.ControlFPS}
+	if !slices.Equal(relayed.Rates, rates) {
+		t.Errorf("the relay posted the supervisor's check-in as %s, want it naming the rates it takes, %v", posted.Body,
+			rates)
+	}
 	r.conn.Close()
 	var own browser.Checkin
 	absent := r.bridge.Await("the relay's own check-in", posted.N, func(q boxhelpertest.Request) bool {
@@ -112,5 +115,8 @@ func TestTheCheckinNamesWhatTheBoxPlays(t *testing.T) {
 	})
 	if len(own.Plays) != 0 {
 		t.Errorf("the relay's own check-in, no supervisor answering, was %s, naming plays", absent.Body)
+	}
+	if !slices.Equal(own.Rates, rates) {
+		t.Errorf("the relay's own check-in was %s, want it naming the rates it takes, %v", absent.Body, rates)
 	}
 }

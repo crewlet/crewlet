@@ -85,7 +85,7 @@ func TestARelayThatBreaksRelaySocksRulesIsClosed(t *testing.T) {
 		},
 		"a watch at a rate the settings do not name": func(c *boxhelpertest.RelaySock) {
 			c.Hello(helper, jobA)
-			c.Watch(true, 10)
+			c.Watch(true, browser.WatchFPS+1)
 		},
 		"an acknowledgement of no frame": func(c *boxhelpertest.RelaySock) {
 			c.Hello(helper, jobA)

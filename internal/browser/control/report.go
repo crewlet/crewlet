@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httprelay"
 )
 
@@ -36,7 +37,8 @@ const traceWithin = coord.BrowserControlTTL
 // none came; and the box's report, nil where none came within HoldReportWait
 // or the run ended under the hold; and what the holder said as they handed it
 // back, where the job's own compare-and-set ended the tenure so: their Result,
-// which the record keeps, and their Note, which only the trace does.
+// which the record keeps, and their Note, which only the trace does; and how
+// fast their input showed, which only the trace carries, nil for no sample.
 type Held struct {
 	Turn, Seat string
 	Launch     uuid.UUID
@@ -46,6 +48,7 @@ type Held struct {
 	Report     *browser.HoldReport
 	Result     browser.HandBackResult
 	Note       string `untrusted:"fence"`
+	Latency    *types.HoldLatency
 }
 
 // HoldBook is where a node's controls keep each hold they follow: the
@@ -110,25 +113,32 @@ type unreported struct {
 }
 
 // Checkin takes the box's check-in (internal/browser's Checkin): every part of
-// a person's control it names, kept for the job's life, since a launch's
-// helper never changes and the relay's own check-in, its supervisor absent,
-// names none, so what the box plays is known once its helper's has come;
-// whether the box's supervisor answers, which with no hold among those parts
-// leaves nobody able to take the browser, so a wait looks again where that
-// changes (wait.go); and whether the job's model connection holds the
-// browser, which the live tenure's tally counts, the job's first check-in
-// starting the tally of a tenure it read live before any came. It never wakes
-// the hub, whose call it is.
-func (j *Job) Checkin(c browser.Checkin) {
+// a person's control it names, and every frame rate its relay takes, kept for
+// the job's life, since a launch's helper never changes and the relay's own
+// check-in, its supervisor absent, names no part, so what the box plays is
+// known once its helper's has come; whether the box's supervisor answers,
+// which with no hold among those parts leaves nobody able to take the browser,
+// so a wait looks again where that changes (wait.go); and whether the job's
+// model connection holds the browser, which the live tenure's tally counts,
+// the job's first check-in starting the tally of a tenure it read live before
+// any came. It never wakes the hub, whose call it is, and answers whether the
+// poll's answer moved: a box come to play batch and name the control rate
+// under a stated hold is asked that rate.
+func (j *Job) Checkin(c browser.Checkin) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
-		return
+		return false
 	}
-	untakable := j.untakableLocked()
+	untakable, before := j.untakableLocked(), j.saidLocked()
 	for _, p := range c.Plays {
 		if !slices.Contains(j.plays, p) {
 			j.plays = append(j.plays, p)
+		}
+	}
+	for _, fps := range c.Rates {
+		if !slices.Contains(j.rates, fps) {
+			j.rates = append(j.rates, fps)
 		}
 	}
 	if j.checkedIn {
@@ -142,6 +152,7 @@ func (j *Job) Checkin(c browser.Checkin) {
 	if j.untakableLocked() != untakable {
 		j.movedWaitsLocked()
 	}
+	return j.saidLocked() != before
 }
 
 // Report takes a hold report the box posted, once by its id: the trace of
@@ -250,9 +261,11 @@ func (j *Job) closeTracesLocked() {
 }
 
 // tracedLocked publishes h, a tenure's trace with what the job took of its
-// box's reports, lets go of its epoch's batches, each still waiting answered
-// pending, and readies its untold end for a wait with them. Under mu.
+// box's reports and how fast its person's input showed, lets go of its
+// epoch's batches, each still waiting answered pending, and readies its untold
+// end for a wait with its report. Under mu.
 func (j *Job) tracedLocked(h Held) {
+	h.Latency = j.latency[h.Tenure.Epoch].latency()
 	j.dropBatchesLocked(h.Tenure.Epoch)
 	j.controls.trace(h)
 	j.reportedLocked(h)

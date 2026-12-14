@@ -169,11 +169,13 @@ func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 	})
 }
 
-// batchRecord is a batch record on relay.sock, as a relay hands one on.
+// batchRecord is a batch record on relay.sock, as a relay hands one on,
+// stamped with when it did.
 type batchRecord struct {
-	T     string `json:"t"`
-	V     int    `json:"v"`
-	Epoch int64  `json:"epoch"`
+	T            string `json:"t"`
+	V            int    `json:"v"`
+	Epoch        int64  `json:"epoch"`
+	DispatchedMS int64  `json:"dispatched_ms"`
 	browser.Batch
 }
 
