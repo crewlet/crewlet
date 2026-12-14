@@ -160,7 +160,7 @@ func TestAWeeksDayIsCountedAsItsTotalsAre(t *testing.T) {
 	nothing := started("dev", "chat:message", "nothing", 3)
 	nothing.Input, nothing.Output = 1_000, 200
 	moved := started("qa", "chat:message", "moved", 5)
-	moved.Input, moved.AuxOutput = 4_000, 50
+	moved.Input, moved.Output = 4_000, 50
 	got := advisor.DayOf("2026-11-09", []usage.TurnLedgerRow{nothing, moved, absorbed("qa", 9)})
 	want := advisor.Day{Day: "2026-11-09", Turns: 8, TurnsNothing: 3, Tokens: 5_250}
 	if got != want {

@@ -10,15 +10,16 @@
  *
  * THE STAGE IS WHOSE COST IT IS (`internal/events/types/auxiliary.go`):
  *
- *  - `turn` — spent inside the turn, for its work. Part of the turn's cost,
- *    in the turn list's tokens and on the work item it was charged to;
+ *  - `turn` — spent for the turn's work while its run was parked. Part of
+ *    the turn's cost, in the turn list's tokens, and never on its work item:
+ *    no segment of the turn is open to pay it;
  *  - `background` and `operator` — spent on no turn (a parked provider's
  *    probe; a person's Dashboard Assistant or Advisor), so never in a turn's
  *    events.
  *
  * A record arrives up to one ledger flush (15 s) after its last call — a
- * turn's in-turn records are flushed when the turn ends — so a running turn's
- * figure trails its phases by that much.
+ * turn's records are flushed when each of its segments ends — so a running
+ * turn's figure trails its phases by that much.
  */
 
 import type { EventRecord } from "~/protocol/index.ts";

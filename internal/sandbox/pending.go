@@ -3990,11 +3990,10 @@ type LaunchRecord struct {
 	// a later fact about the job's browser is a key of this record beside it.
 	Browser *types.ExecutorBrowser `json:"browser,omitempty"`
 
-	// Bridged is what this job's BRIDGED calls cost the engine (auxiliary calls the
-	// seat's tools made for the harness and its delegated workers) as the newest total the
-	// bridge wrote with its calls ([PendingStore.AppendBridgeCall]). The segment resuming
-	// from the job pays it to the turn's work item (ADR-0022), since no segment's tally is
-	// open while a job is out.
+	// Bridged is what this job's BRIDGED calls cost the engine (the workers the harness
+	// delegated to) as the newest total the bridge wrote with its calls
+	// ([PendingStore.AppendBridgeCall]). The segment resuming from the job pays it to the
+	// turn's work item (ADR-0022), since no segment is open to count it while a job is out.
 	//
 	// ON THE JOB'S RECORD as every fact here: the resume may run on another node after a
 	// restart, and a relaunch must not hand one job's spend to the next.
@@ -4170,32 +4169,14 @@ func (r FollowUpReason) Valid() bool {
 	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
 }
 
-// AuxTokens is what a turn's AUXILIARY calls cost, split as every engine
-// token figure is: the whole input, the share the provider's prompt cache served
-// and stored (a breakdown, never an addition), and the output.
-type AuxTokens struct {
-	Input      int `json:"input,omitempty"`
-	Output     int `json:"output,omitempty"`
-	CacheRead  int `json:"cache_read,omitempty"`
-	CacheWrite int `json:"cache_write,omitempty"`
-}
-
-// newest is the larger of a and b in each figure — see [EngineSpend.Newest].
-func (a AuxTokens) newest(b AuxTokens) AuxTokens {
-	return AuxTokens{Input: max(a.Input, b.Input), Output: max(a.Output, b.Output),
-		CacheRead: max(a.CacheRead, b.CacheRead), CacheWrite: max(a.CacheWrite, b.CacheWrite)}
-}
-
 // EngineSpend is what the ENGINE spent on a job outside every segment of its
-// turn: its own auxiliary calls and the workers it ran for the job. The executor's
-// OWN tokens are not here; they are the job's, reported by its harness
-// ([Result.InputTokens]).
+// turn: the workers it ran for the job. The executor's OWN tokens are not here;
+// they are the job's, reported by its harness ([Result.InputTokens]).
 //
 // A run's bridge calls put it there: they continue after the launching segment
-// ended, while no segment runs to tally them. The segment resuming from the job
+// ended, while no segment runs to count them. The segment resuming from the job
 // pays it ([ResumeRequest.Engine]).
 type EngineSpend struct {
-	Aux AuxTokens `json:"aux,omitzero"`
 	// Workers is how many delegated workers ran, and WorkerInput and
 	// WorkerOutput what they cost between them.
 	Workers      int `json:"workers,omitempty"`
@@ -4211,7 +4192,7 @@ type EngineSpend struct {
 // the later's. Figures only grow within one meter, so the larger is the later and
 // this merge never moves a total backwards.
 func (s EngineSpend) Newest(o EngineSpend) EngineSpend {
-	return EngineSpend{Aux: s.Aux.newest(o.Aux), Workers: max(s.Workers, o.Workers),
+	return EngineSpend{Workers: max(s.Workers, o.Workers),
 		WorkerInput: max(s.WorkerInput, o.WorkerInput), WorkerOutput: max(s.WorkerOutput, o.WorkerOutput)}
 }
 

@@ -194,7 +194,7 @@ func TestAnUnattributedCallIsRefusedBeforeAnyCall(t *testing.T) {
 		{},
 		{Stage: types.AuxStageTurn},
 		{Purpose: types.AuxWakeTriage},
-		{Stage: types.AuxStageBackground, Purpose: types.AuxProviderProbe, Tally: auxspend.NewTally()},
+		{Stage: types.AuxStageBackground, Purpose: types.AuxProviderProbe, Budget: &turnBudget{}},
 	} {
 		if _, err := seamMember(r.seam, provider, dev, use); !errors.Is(err, auxspend.ErrUnattributed) {
 			t.Errorf("recordedMembers(%+v) = %v, want ErrUnattributed", use, err)
@@ -272,28 +272,6 @@ func TestAFailedCallIsRecordedAndChargedWhatItReported(t *testing.T) {
 	}
 }
 
-// THE TURN'S TALLY HEARS ITS OWN CALLS. A call made with the turn's tally adds
-// what it cost there — which is what the turn's work item is charged from
-// (ADR-0022) — and a call made without one adds to nothing.
-func TestATurnsTallyHearsItsOwnCalls(t *testing.T) {
-	t.Parallel()
-	r := newSeamRig(&answeringProvider{in: 30, out: 12, cacheRead: 10}, nil)
-	tally := auxspend.NewTally()
-	use := turnUse
-	use.Tally = tally
-	for range 2 {
-		if _, err := r.complete(t, dev, use); err != nil {
-			t.Fatalf("Complete: %v", err)
-		}
-	}
-	if _, err := r.complete(t, dev, turnUse); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
-	if got := tally.Total(); got != (auxspend.Spent{Calls: 2, Input: 60, Output: 24, CacheRead: 20}) {
-		t.Fatalf("tally = %+v, want the two calls made with it", got)
-	}
-}
-
 // turnBudget is a turn's meter as the seam reaches it: what it was asked to
 // record, and the refusal it holds, if any.
 type turnBudget struct {
@@ -342,9 +320,9 @@ func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 	}
 }
 
-// A CALL THE TURN'S METER ALREADY REFUSES IS NOT MADE: the turn's next round
-// will be refused, so a rewrite now would feed a prompt nobody sends. Nothing
-// is charged, recorded or tallied, and the caller gets the budget's refusal.
+// A CALL THE TURN'S METER ALREADY REFUSES IS NOT MADE: it would be billed by
+// the vendor and its charge refused. Nothing is charged or recorded, and the
+// caller gets the budget's refusal.
 func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 	t.Parallel()
 	provider := &answeringProvider{in: 700, out: 300}
@@ -354,7 +332,7 @@ func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 		Scope: "agent", Used: 1600, Limit: 1000, Period: period.Day, Window: "2026-09-23",
 	}}
 	use := turnUse
-	use.Budget, use.Tally = budget, auxspend.NewTally()
+	use.Budget = budget
 
 	_, err := r.complete(t, dev, use)
 	if !errors.Is(err, toolloop.ErrBudgetExhausted) {
@@ -365,9 +343,6 @@ func TestACallTheTurnsMeterRefusesIsNotMade(t *testing.T) {
 	}
 	if budget.calls != 0 || seat.calls != 0 {
 		t.Errorf("a call never made was charged (turn meter %d, seat %d)", budget.calls, seat.calls)
-	}
-	if got := use.Tally.Total(); got != (auxspend.Spent{}) {
-		t.Errorf("a call never made was tallied: %+v", got)
 	}
 	if recs := r.flushed(t); len(recs) != 0 {
 		t.Errorf("a call never made was recorded: %+v", recs)

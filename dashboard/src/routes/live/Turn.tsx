@@ -944,10 +944,10 @@ export function turnFacts(
       // THE TURN'S OWN PHASES, and the note is what says so. A worker's
       // tokens are already charged through the shared meter, which is why the
       // engine keeps them out of `total_tokens` and reports them as
-      // `subagent_tokens`. The AUXILIARY spend inside the turn — its context,
-      // its ledgers' rewrites, its card — is noted the same way, and for the
-      // same reason: it is the turn's cost and no phase's. In and out, with the
-      // notes beside them, add up to the turn list's tokens for the same turn.
+      // `subagent_tokens`. The turn's AUXILIARY spend — a wake's triage while
+      // its run was parked — is noted the same way, and for the same reason:
+      // it is the turn's cost and no phase's. In and out, with the notes
+      // beside them, add up to the turn list's tokens for the same turn.
       note: counted ? tokenNote(view) : undefined,
     },
     {

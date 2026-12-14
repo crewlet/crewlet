@@ -5,10 +5,7 @@ import (
 )
 
 // bridgedSpend is a bridge session's running total, every figure distinct.
-var bridgedSpend = EngineSpend{
-	Aux:     AuxTokens{Input: 1200, Output: 90, CacheRead: 400, CacheWrite: 30},
-	Workers: 2, WorkerInput: 6000, WorkerOutput: 500,
-}
+var bridgedSpend = EngineSpend{Workers: 2, WorkerInput: 6000, WorkerOutput: 500}
 
 // bridgedRig is a coordinator rig with a job whose bridged calls already cost
 // the engine [bridgedSpend].
@@ -27,7 +24,7 @@ func bridgedRig(t *testing.T, turnID string) *coordRig {
 
 // WHAT THE ENGINE SPENT ON A JOB BETWEEN SEGMENTS REACHES THE RESUME THAT PAYS
 // FOR IT. A run's calls through the tool bridge after its segment ended have
-// no segment's tally to add to, so they ride the resume request: the resuming
+// no segment to add to, so they ride the resume request: the resuming
 // segment's charge to the turn's work item is the only one that can include
 // them (ADR-0022).
 //

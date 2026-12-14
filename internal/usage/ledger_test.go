@@ -24,7 +24,7 @@ func TestASeatDaysTurnLedgerIsReplacedAndSummedAcrossNodes(t *testing.T) {
 	morning := seatWithLedger("node-a", day, "seat-1",
 		usage.LedgerRow{Wake: "work_item:mention", Disposition: "started", Outcome: "words", Turns: 1, Input: 100})
 	afternoon := seatWithLedger("node-a", day, "seat-1",
-		usage.LedgerRow{Wake: "work_item:mention", Disposition: "started", Outcome: "words", Turns: 4, Input: 400, AuxInput: 40},
+		usage.LedgerRow{Wake: "work_item:mention", Disposition: "started", Outcome: "words", Turns: 4, Input: 400, CacheWrite: 40},
 		usage.LedgerRow{Wake: "work_pickup", Disposition: "started", Outcome: "moved", Turns: 1, Input: 900, Output: 90})
 	other := seatWithLedger("node-b", day, "seat-1",
 		usage.LedgerRow{Wake: "work_item:mention", Disposition: "started", Outcome: "words", Turns: 2, Input: 200})
@@ -39,7 +39,7 @@ func TestASeatDaysTurnLedgerIsReplacedAndSummedAcrossNodes(t *testing.T) {
 	}
 	want := []usage.TurnLedgerRow{
 		{AgentID: "seat-1", Handle: "dev", Wake: "work_item:mention", Disposition: "started", Outcome: "words", Turns: 6,
-			Input: 600, AuxInput: 40},
+			Input: 600, CacheWrite: 40},
 		{AgentID: "seat-1", Handle: "dev", Wake: "work_pickup", Disposition: "started", Outcome: "moved", Turns: 1,
 			Input: 900, Output: 90},
 	}
@@ -147,9 +147,8 @@ func TestASeatDaysRefusedCallsAreSummedAcrossNodes(t *testing.T) {
 // of the input the engine recorded, so they are inside Input and never added.
 func TestALedgerRowsTokensCountTheCacheOnce(t *testing.T) {
 	t.Parallel()
-	r := usage.TurnLedgerRow{Input: 1_000, Output: 200, CacheRead: 700, CacheWrite: 100,
-		AuxInput: 50, AuxOutput: 5}
-	if got := r.Tokens(); got != 1_255 {
-		t.Errorf("Tokens() = %d, want 1255: input, output and the auxiliary calls', the cache inside the input", got)
+	r := usage.TurnLedgerRow{Input: 1_000, Output: 200, CacheRead: 700, CacheWrite: 100}
+	if got := r.Tokens(); got != 1_200 {
+		t.Errorf("Tokens() = %d, want 1200: input and output, the cache inside the input", got)
 	}
 }

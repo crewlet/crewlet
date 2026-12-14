@@ -3783,11 +3783,11 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Steer:             box,
 		Markers:           e.markers(),
 		Latch:             e.onboarded,
-		// The meter the context assembly was charged through.
+		// The meter the segment's rounds are charged through.
 		Budget: tel.budget.budget(),
 		// The round-cap extension judge, from the same pinned epoch, for the
 		// onboarding pass, the one engine loop with a cap above its budget.
-		Judge: e.judgeFor(company, req.Handle, tel.aux()),
+		Judge: e.judgeFor(company, req.Handle, tel.budget.carried()),
 		// The seat's headroom for a sub-agent spawn. Three-valued: nil is "no
 		// ceiling configured", and a FAILED read refuses the spawn.
 		Remaining: e.remainingFor(company, req.Handle),

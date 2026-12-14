@@ -2920,11 +2920,10 @@ behind a gate that reads the room left *before* it starts:
   wake that reaches the seat while its run works. The gate is the turn's own: a delivery to
   a seat whose window has no room is
   [parked](../concepts/agent-runtime.md#the-budget-park) before it runs, so no
-  prefetch starts. Each completion the turn does make is recorded on the seat's
-  counter and the company's through the turn's meter, which then holds any window
-  the completion filled; the turn makes no further call, auxiliary or not, while
-  that window is full, except its task card's rewrite (the turn's record, made
-  after its last round).
+  prefetch starts. Each completion is recorded on the seat's counter and the
+  company's through a meter asked before the call (the turn's for the judge, the
+  seat's for a triage), which then holds any window the completion filled; no
+  further call through it is made while that window is full.
 
 In each case the next round the seat or company attempts is refused against the
 recorded figure; for a turn's own auxiliary calls and for a launch its resumed

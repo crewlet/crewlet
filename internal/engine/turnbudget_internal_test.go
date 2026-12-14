@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -108,16 +107,16 @@ func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
 	return r
 }
 
-// THE TURN'S JUDGE ASKS THE TURN'S METER, the one its attribution carries, so
-// a window the judge's own evidence rewrite filled stops the judge's call
-// rather than letting it be billed and refused.
+// THE TURN'S JUDGE ASKS THE TURN'S METER, so a window the turn's earlier
+// rounds filled stops the judge's call rather than letting it be billed and
+// refused.
 func TestATurnsJudgeAsksTheTurnsMeter(t *testing.T) {
 	t.Parallel()
 	r := newBudgetedTurn(t, 1000)
-	use := auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1", Budget: &turnBudget{
+	hold := &turnBudget{
 		held: &toolloop.BudgetError{Scope: "agent", Used: 1600, Limit: 1000, Period: period.Day},
-	}}
-	judge := r.e.judgeFor(r.e.Company(), "swe", use)
+	}
+	judge := r.e.judgeFor(r.e.Company(), "swe", hold)
 	if judge == nil {
 		t.Fatal("no judge for a seat with a model")
 	}

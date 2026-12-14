@@ -34,9 +34,11 @@ func init() {
 type AuxStage string
 
 const (
-	// AuxStageTurn is spent INSIDE a turn, for that turn's work: a busy
-	// seat's wake triage. It is part of the turn's cost and is charged to the work item the
-	// turn is on (ADR-0022).
+	// AuxStageTurn is spent for a turn's work: a busy seat's wake triage,
+	// while the turn's run is parked. It is part of the turn's cost as the
+	// history reads it, filed under the run and its unit of work, and never
+	// charged to the work item the turn is on: no segment is open to pay it
+	// (ADR-0022).
 	AuxStageTurn AuxStage = "turn"
 
 	// AuxStageBackground is spent on no turn: the provider park's probe
