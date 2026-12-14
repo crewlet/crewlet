@@ -15,9 +15,7 @@ import (
 
 // danglingCompanyDoc applies cleanly and carries two dangling references: a
 // division lead nobody holds, which its child unit inherits, and a manages
-// entry naming nobody. The embeddings block is what lets the same document
-// be REFUSED at build (see danglingRefusedDoc) while still passing
-// validation, so the refused case exercises the apply rather than the parse.
+// entry naming nobody.
 const danglingCompanyDoc = `
 name: Acme
 providers:
@@ -25,11 +23,6 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-  embeddings:
-    type: openai
-    model: text-embedding-3-large
-    api_key: ${K}
-    dimensions: 3072
 roles:
   - name: CEO
     handle: ceo
@@ -51,11 +44,13 @@ units:
             llm: zulu
 `
 
-// danglingRefusedDoc is the same company asking for a vector width the
-// node's store did not open at. It validates, so it reaches Engine.Apply, and
-// the apply refuses it on every attempt: a revision this node retries and
-// never serves.
-var danglingRefusedDoc = strings.Replace(danglingCompanyDoc, "dimensions: 3072", "dimensions: 1536", 1)
+// danglingRefusedDoc is the same company naming its model through a variable
+// this node cannot resolve. A `${VAR}` is the node's to resolve, so the
+// document validates and reaches Engine.Apply, whose build refuses a model
+// reference that resolves to nothing ([engine.BuildHarness]) on every
+// attempt: a revision this node retries and never serves.
+var danglingRefusedDoc = strings.Replace(danglingCompanyDoc,
+	"model: claude-sonnet-5", "model: ${DANGLING_REFS_MODEL_NEVER_SET}", 1)
 
 // danglingLine is the part of one org_dangling_reference line a test asserts.
 type danglingLine struct {
@@ -141,7 +136,7 @@ func TestDanglingReferencesAreLoggedOncePerAppliedEpoch(t *testing.T) {
 	p.activate(t.Context(), t, danglingRefusedDoc)
 	for range configplane.MaxApplyAttempts {
 		if err := p.recon.Tick(t.Context()); err == nil {
-			t.Fatal("a revision resizing the store's vectors applied cleanly")
+			t.Fatal("a revision whose model resolves to nothing applied cleanly")
 		}
 	}
 	if p.recon.Applied() != second {
