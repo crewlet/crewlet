@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // AN ENTRY NOTHING USED FOR A MONTH IS NOT USED RECENTLY, said only of a kind
@@ -16,7 +17,7 @@ func TestAnEntryNothingUsedIsNotUsedRecently(t *testing.T) {
 	m := must(t)
 	web := atlas.MustRef(atlas.KindHost, "ssh/web-1")
 	zone := atlas.MustRef(atlas.KindDomain, "acme.example")
-	v := atlas.Fold([]atlas.Claim{m(atlas.Exists(web, settings, now)), m(atlas.Exists(zone, settings, now))}, now)
+	v := atlas.Fold([]atlas.Claim{m(atlas.Exists(web, settings, now)), m(atlas.Exists(zone, settings, now))}, coord.LogAt(now))
 	used := func(ago time.Duration) atlas.Joined {
 		return atlas.Joined{Counted: map[atlas.UseChannel]bool{atlas.UseCommand: true},
 			Use: map[atlas.Ref][]atlas.Use{web: {{Channel: atlas.UseCommand, Counted: true, Month: 3, Last: now.Add(-ago),
@@ -53,7 +54,7 @@ func TestWhatARecordSaysJoinsTheMergedEntry(t *testing.T) {
 		m(atlas.Exists(gh, settings, now)),
 		m(atlas.Exists(mirror, gitlet, now)),
 		m(atlas.Says(mirror, atlas.FactPullMirrorOf, "https://github.com/acme/api", settings, now)),
-	}, now)
+	}, coord.LogAt(now))
 	joined := atlas.Join(v, atlas.Joined{
 		Use: map[atlas.Ref][]atlas.Use{
 			mirror: {{Channel: atlas.UsePush, Last: now.Add(-time.Hour)}},
@@ -103,7 +104,7 @@ func TestAMonitorsStateIsASignalOnWhatItWatches(t *testing.T) {
 		atlas.MonitorUnknown: {"", "", atlas.HealthQuiet},
 	} {
 		claims := append(slices.Clone(base), m(atlas.Says(monitor, atlas.FactMonitorState, state, datadog, now)))
-		v := atlas.Join(atlas.Fold(claims, now), atlas.Joined{}, now)
+		v := atlas.Join(atlas.Fold(claims, coord.LogAt(now)), atlas.Joined{}, now)
 		for _, ref := range []atlas.Ref{monitor, api} {
 			e := entry(t, v, ref)
 			if e.Health() != want.health {
@@ -127,13 +128,13 @@ func TestAMonitorsStateIsASignalOnWhatItWatches(t *testing.T) {
 	alerting := append(slices.Clone(base),
 		m(atlas.Says(monitor, atlas.FactMonitorState, atlas.MonitorAlert, datadog, now)),
 		m(atlas.Says(monitor, atlas.FactStateSince, atlas.Instant(began).Text, datadog, now)))
-	v := atlas.Join(atlas.Fold(alerting, now), atlas.Joined{}, now)
+	v := atlas.Join(atlas.Fold(alerting, coord.LogAt(now)), atlas.Joined{}, now)
 	if e := entry(t, v, api); len(e.Signals) != 1 || !e.Signals[0].Since.Equal(began) {
 		t.Errorf("the signal's instant is not the vendor's own: %+v", e.Signals)
 	}
 	gone := m(atlas.Exists(monitor, datadog, now.Add(time.Minute)))
 	gone.Denied = true
-	v = atlas.Join(atlas.Fold(append(alerting, gone), now.Add(time.Minute)), atlas.Joined{}, now.Add(time.Minute))
+	v = atlas.Join(atlas.Fold(append(alerting, gone), coord.LogAt(now.Add(time.Minute))), atlas.Joined{}, now.Add(time.Minute))
 	if e, ok := v.Find(api.ID()); ok && len(e.Signals) != 0 {
 		t.Errorf("a retired monitor still signals on what it watched: %+v", e.Signals)
 	}
@@ -167,7 +168,7 @@ func TestAFailingPipelineIsASignalOnWhatItDeploys(t *testing.T) {
 	for _, result := range atlas.FactLastResult.Spec().Words {
 		failing := result == atlas.ResultFailed || result == atlas.ResultErrored
 		claims := append(slices.Clone(base), m(atlas.Says(environment, atlas.FactLastResult, result, github, now)))
-		v := atlas.Join(atlas.Fold(claims, now), atlas.Joined{}, now)
+		v := atlas.Join(atlas.Fold(claims, coord.LogAt(now)), atlas.Joined{}, now)
 		for _, ref := range []atlas.Ref{environment, name, address} {
 			e := entry(t, v, ref)
 			if !failing {
@@ -191,7 +192,7 @@ func TestAFailingPipelineIsASignalOnWhatItDeploys(t *testing.T) {
 	failed := append(slices.Clone(base), m(atlas.Says(environment, atlas.FactLastResult, atlas.ResultFailed, github, now)))
 	gone := m(atlas.Exists(environment, github, now.Add(time.Minute)))
 	gone.Denied = true
-	v := atlas.Join(atlas.Fold(append(failed, gone), now.Add(time.Minute)), atlas.Joined{}, now.Add(time.Minute))
+	v := atlas.Join(atlas.Fold(append(failed, gone), coord.LogAt(now.Add(time.Minute))), atlas.Joined{}, now.Add(time.Minute))
 	if e, ok := v.Find(name.ID()); ok && len(e.Signals) != 0 {
 		t.Errorf("a retired pipeline still signals on what it deployed: %+v", e.Signals)
 	}

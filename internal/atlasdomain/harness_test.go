@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -381,5 +382,5 @@ func (n *writeNode) live() []atlas.Claim {
 // view is the atlas n's live claims fold to.
 func (n *writeNode) view() atlas.View {
 	n.t.Helper()
-	return atlas.Fold(n.live(), time.Now().UTC())
+	return atlas.Fold(n.live(), coord.LogAt(time.Now().UTC()))
 }

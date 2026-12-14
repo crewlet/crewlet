@@ -20,9 +20,18 @@ const (
 	LapseAfter = 180 * 24 * time.Hour
 )
 
-// Fold is what the atlas says, given every claim and the instant it is read
-// at. It is PURE and DETERMINISTIC: the same claims in any order give the same
-// view, so every node answers alike with nothing written.
+// LogClock is the atlas log's clock as one read of the atlas found it
+// (coord.LogReading). An agent's claim carries the instant the log took it, so
+// its age is elapsed time on that clock, never on the reading node's
+// (ADR-0210). On a clock that could not be read no window has passed: nothing
+// lapses or goes stale early.
+type LogClock interface {
+	Passed(stamp time.Time, window time.Duration) bool
+}
+
+// Fold is what the atlas says, given every claim and the atlas log's clock it
+// is read on. It is PURE and DETERMINISTIC: the same claims in any order give
+// the same view, so every node answers alike with nothing written.
 //
 // Two entries of one kind sharing an exact key (a public address, a forge
 // address, an account's own id) are ONE entry, unless the key is shared inside
@@ -32,7 +41,7 @@ const (
 // For each fact and relation, a source's newest claim stands; across sources
 // the most trusted wins, then the newest. A person outranks every inference,
 // and a disagreement is shown beside the value, never settled.
-func Fold(claims []Claim, now time.Time) View {
+func Fold(claims []Claim, log LogClock) View {
 	var view View
 	live := make([]Claim, 0, len(claims))
 	for _, c := range claims {
@@ -40,7 +49,7 @@ func Fold(claims []Claim, now time.Time) View {
 			view.Skipped = append(view.Skipped, Skip{Subject: named(c.Subject), Reason: err.Error()})
 			continue
 		}
-		if c.Source.Kind == SourceAgent && now.Sub(c.ObservedAt) > LapseAfter {
+		if c.Source.Kind == SourceAgent && log.Passed(c.ObservedAt, LapseAfter) {
 			continue
 		}
 		live = append(live, c)
@@ -73,7 +82,7 @@ func Fold(claims []Claim, now time.Time) View {
 	}
 	view.Entries = make([]Entry, 0, len(byEntry))
 	for ref, cs := range byEntry {
-		if e, ok := entryOf(ref, cs, hosts, canonical.members[ref], now); ok {
+		if e, ok := entryOf(ref, cs, hosts, canonical.members[ref], log); ok {
 			view.Entries = append(view.Entries, e)
 		}
 	}
@@ -240,7 +249,7 @@ func resolve(claims []*Claim) resolution {
 func agrees(a, b *Claim) bool { return a.Denied == b.Denied && a.Value.Equal(b.Value) }
 
 // entryOf folds one entry's claims. An entry nothing live asserts is no entry.
-func entryOf(ref Ref, claims []*Claim, hosts map[*Claim]Ref, members []Ref, now time.Time) (Entry, bool) {
+func entryOf(ref Ref, claims []*Claim, hosts map[*Claim]Ref, members []Ref, log LogClock) (Entry, bool) {
 	facets := map[facetID][]*Claim{}
 	for _, c := range claims {
 		k := facetOf(c)
@@ -306,7 +315,7 @@ func entryOf(ref Ref, claims []*Claim, hosts map[*Claim]Ref, members []Ref, now 
 	slices.SortFunc(e.reports, func(a, b Report) int {
 		return cmp.Or(b.ObservedAt.Compare(a.ObservedAt), cmp.Compare(a.Source.Name, b.Source.Name))
 	})
-	e.State, e.Confidence = stateOf(exists, support, winners, now)
+	e.State, e.Confidence = stateOf(exists, support, winners, log)
 	e.Word = e.Confidence.Display()
 	for _, f := range e.Facts {
 		if f.Fact == FactName {
@@ -327,7 +336,7 @@ func entryOf(ref Ref, claims []*Claim, hosts map[*Claim]Ref, members []Ref, now 
 // stateOf reads an entry's state and confidence off the claims supporting it.
 // support is the live claims an entry's facts and relations rest on, winners
 // those and its suggestions too.
-func stateOf(exists *resolution, support, winners []*Claim, now time.Time) (State, Confidence) {
+func stateOf(exists *resolution, support, winners []*Claim, log LogClock) (State, Confidence) {
 	if exists != nil && exists.winner.Denied {
 		return StateRetired, exists.winner.Confidence()
 	}
@@ -344,7 +353,7 @@ func stateOf(exists *resolution, support, winners []*Claim, now time.Time) (Stat
 	case slices.ContainsFunc(support, decides):
 		return StateConfirmed, best.Confidence()
 	case !slices.ContainsFunc(support, func(c *Claim) bool {
-		return c.Source.Kind != SourceAgent || now.Sub(c.ObservedAt) <= StaleAfter
+		return c.Source.Kind != SourceAgent || !log.Passed(c.ObservedAt, StaleAfter)
 	}):
 		return StateStale, best.Confidence()
 	}

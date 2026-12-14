@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 var (
@@ -21,7 +22,7 @@ func fleetView(t *testing.T, nodes ...derive.FleetNode) (atlas.View, derive.Deri
 	t.Helper()
 	s := derive.FromSettings(&config.Company{Name: "acme"}, "r1", derive.Deployment{})
 	d, _ := s.Records(derive.Records{Fleet: nodes}, now)
-	return atlas.Fold(d.Claims, now), d
+	return atlas.Fold(d.Claims, coord.LogAt(now)), d
 }
 
 func edges(t *testing.T, v atlas.View, from atlas.Ref, rel atlas.Relation) []string {

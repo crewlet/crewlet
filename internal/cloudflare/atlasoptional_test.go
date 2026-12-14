@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/cloudflare"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -71,7 +72,7 @@ func optionalFake() *fakeCloudflare {
 }
 
 func viewOf(read collect.Read) atlas.View {
-	return atlas.Join(atlas.Fold(read.Claims, atlasNow), atlas.Joined{}, atlasNow)
+	return atlas.Join(atlas.Fold(read.Claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 }
 
 // decided is the standing a read leaves over what the log already holds.

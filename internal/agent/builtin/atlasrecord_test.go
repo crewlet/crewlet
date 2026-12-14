@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -214,7 +215,7 @@ func TestAnAgentRecordsWhatACallOfItsTurnShowed(t *testing.T) {
 		}
 	}
 	live, _ := r.ledger.Live(t.Context(), statelog.Freshness{})
-	e, ok := atlas.Fold(live.Claims, r.at).Find(atlas.MustRef(atlas.KindDatastore, "web-1/orders-db").ID())
+	e, ok := atlas.Fold(live.Claims, coord.LogAt(r.at)).Find(atlas.MustRef(atlas.KindDatastore, "web-1/orders-db").ID())
 	if !ok || e.Word != atlas.WordLikely || e.State != atlas.StateDiscovered {
 		t.Errorf("the entry reads %+v (found %v), want a likely, discovered one", e, ok)
 	}
@@ -316,7 +317,7 @@ func TestAFactFromAChatMessageStaysUnconfirmed(t *testing.T) {
 				}
 			}
 			live, _ := r.ledger.Live(t.Context(), statelog.Freshness{})
-			view := atlas.Fold(live.Claims, r.at)
+			view := atlas.Fold(live.Claims, coord.LogAt(r.at))
 			db := atlas.MustRef(atlas.KindDatastore, "web-1/orders-db")
 			if e, ok := view.Find(db.ID()); !ok || e.Word != atlas.WordUnconfirmed {
 				t.Errorf("the entry reads %+v (found %v), want it unconfirmed", e, ok)
@@ -449,7 +450,7 @@ func TestAnAgentCannotRetireAnythingOrSetAnOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	withDev := append(live.Claims, gone)
-	e, ok := atlas.Fold(withDev, r.at).Find(gone.Subject.ID())
+	e, ok := atlas.Fold(withDev, coord.LogAt(r.at)).Find(gone.Subject.ID())
 	if !ok || e.State == atlas.StateRetired || len(e.Facts) != 3 {
 		t.Errorf("after two agents' disputes the database reads %+v (found %v), want it standing with its facts",
 			e, ok)

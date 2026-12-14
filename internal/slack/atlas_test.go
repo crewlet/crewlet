@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -128,7 +129,7 @@ func (f *atlasSlack) read(t *testing.T, edit ...func(*config.Company)) collect.R
 // atlasAccount is the Slack account of claims as the atlas folds them.
 func atlasAccount(t *testing.T, claims []atlas.Claim) (atlas.View, atlas.Entry) {
 	t.Helper()
-	v := atlas.Join(atlas.Fold(claims, atlasNow), atlas.Joined{}, atlasNow)
+	v := atlas.Join(atlas.Fold(claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 	e, ok := v.Find(atlas.MustRef(atlas.KindAccount, "slack").ID())
 	if !ok {
 		t.Fatal("the Slack account is not in the read")

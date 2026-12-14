@@ -575,6 +575,41 @@ func TestWhatPeopleRecordedFoldsIntoTheRead(t *testing.T) {
 	}
 }
 
+// AN AGENT'S CLAIM IS AGED ON THE ATLAS LOG'S CLOCK, the one that stamped it,
+// never on the reading node's (ADR-0210): on a node an hour ahead, a claim half
+// an hour short of each window by the log neither goes stale nor lapses, and
+// the answer hands back the reading it was folded on.
+//
+// Mutation: fold on req.Now and both go an hour early.
+func TestAnAgentsClaimLapsesOnTheAtlasLogsClock(t *testing.T) {
+	t.Parallel()
+	c := company()
+	service := atlas.MustRef(atlas.KindService, "checkout-api")
+	stamped := now.Add(-400 * 24 * time.Hour) // the broker's instant, as the applier stored it
+	seen, err := atlas.Exists(service, atlas.AgentSource("sre", "run-1", atlas.EvidenceCall), stamped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		window time.Duration
+		want   atlas.State
+	}{{atlas.StaleAfter, atlas.StateDiscovered}, {atlas.LapseAfter, atlas.StateStale}} {
+		onLog := coord.LogAt(stamped.Add(tc.window - 30*time.Minute))
+		sources := records(t, c)
+		sources.Log = fakeLog{claims: []atlas.Claim{seen}}
+		a := gather.Read(context.Background(), sources, gather.Request{Company: c, Revision: "r1",
+			Now: onLog.At().Add(time.Hour), Clock: onLog})
+		e, ok := a.View.Find(service.ID())
+		if !ok || e.State != tc.want {
+			t.Errorf("half an hour short of %s by the log, on a node an hour ahead, the claim reads %q "+
+				"(shown %v), want %q", tc.window, e.State, ok, tc.want)
+		}
+		if !a.Clock.At().Equal(onLog.At()) {
+			t.Errorf("the answer hands back the reading %v, want the %v it was folded on", a.Clock.At(), onLog.At())
+		}
+	}
+}
+
 // EVERY CLAIM A RECORD SOURCE DERIVES IS OF AN ENTRY ITS SOURCE IS SAID TO
 // DESCRIBE (gather.SourceName.Claims). A write to the atlas waits on a source
 // that could not be read only where that answers true for an entry it
