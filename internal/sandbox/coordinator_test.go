@@ -1342,7 +1342,7 @@ func TestARelaunchWhoseBoxIsGoneStartsInAFreshOne(t *testing.T) {
 	}
 }
 
-// A RELAUNCH DOES NOT CONTINUE IN A BOX A WEEK OLD. A box's checkouts are as
+// A RELAUNCH DOES NOT CONTINUE IN A BOX AT ITS BOUND. A box's checkouts are as
 // old as the box, and every job continued in it is a fresh launch with a fresh
 // credential, so send-backs and answered parks could keep one checkout pushing
 // for as long as the turn lasts — past the two weeks Gitlet keeps a
@@ -1369,10 +1369,10 @@ func TestARelaunchOfABoxPastItsKeptAgeStartsFresh(t *testing.T) {
 		t.Fatalf("OnCompleted: %v", err)
 	}
 	if relaunch.Reused || relaunch.SandboxID == "" || relaunch.SandboxID == run.SandboxID {
-		t.Fatalf("relaunch = %+v, want a fresh box in place of the week-old %q", relaunch, run.SandboxID)
+		t.Fatalf("relaunch = %+v, want a fresh box in place of the aged %q", relaunch, run.SandboxID)
 	}
 	if killed := rig.provider.KilledIDs(); !slices.Contains(killed, run.SandboxID) {
-		t.Fatalf("killed %v, want the week-old box %q reclaimed before it was replaced",
+		t.Fatalf("killed %v, want the aged box %q reclaimed before it was replaced",
 			killed, run.SandboxID)
 	}
 	got := rig.get("t1")
@@ -1407,7 +1407,7 @@ func TestAKeptBoxIsDatedFromItsFirstLaunch(t *testing.T) {
 		t.Fatalf("OnCompleted: %v", err)
 	}
 	if !relaunch.Reused || relaunch.SandboxID != run.SandboxID {
-		t.Fatalf("relaunch = %+v, want it continued in the turn's box %q, short of a week old",
+		t.Fatalf("relaunch = %+v, want it continued in the turn's box %q, short of its bound",
 			relaunch, run.SandboxID)
 	}
 	if got := rig.get("t1"); !got.BoxSince.Shown().Equal(first) {
