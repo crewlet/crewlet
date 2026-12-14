@@ -94,6 +94,7 @@ func (r executorRecords) Capture(ctx context.Context, c sandbox.CaptureRecord) (
 		// row, which outlives it: a launch continuing the session after its
 		// turn ended has no run record to read them from.
 		ContextTokens: stamp.ContextTokens, Interrupted: stamp.Interrupted, Trimmed: stamp.Trimmed,
+		ShedPlans: stamp.ShedPlans,
 	}
 	if c.ReadThrough > 0 {
 		// THE TURN'S FIRST READ, as its first launch froze it: the log
