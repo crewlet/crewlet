@@ -399,6 +399,34 @@ func TestAToolsHintsAreAdvertised(t *testing.T) {
 	}
 }
 
+// A PHASE'S TOOLS ARE ADVERTISED ALWAYS LOADED, because Antigravity CLI
+// otherwise hands its model a tool's name alone and its schema as a file,
+// which a phase on the engine host has no tool to read.
+//
+// Mutation: drop LoadAlways from the host's Open, and they are deferred.
+func TestAPhasesToolsAreAdvertisedAlwaysLoaded(t *testing.T) {
+	t.Parallel()
+	h := host(t)
+	d := &fakeDispatcher{offered: []toolsession.Tool{tool("get_item"), tool("submit_work")}}
+	s, err := h.Open(t.Context(), "crewlet", "", d)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Retire()
+	res, err := client(t, s).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(res.Tools) != 2 {
+		t.Fatalf("advertised %d tools, want 2", len(res.Tools))
+	}
+	for _, tl := range res.Tools {
+		if tl.Meta["antigravity/alwaysLoad"] != true {
+			t.Errorf("%s was advertised with _meta %v, want antigravity/alwaysLoad true", tl.Name, tl.Meta)
+		}
+	}
+}
+
 // RETIRING WAITS FOR A CALL THAT IS RUNNING, then leaves nothing to connect
 // to. A call is a tool that may be writing, so ending a harness run does not cut it
 // off; and a relay left behind by that run must find no socket, rather than the

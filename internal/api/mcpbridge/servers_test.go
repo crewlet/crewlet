@@ -138,6 +138,30 @@ func TestEachServerIsServedUnderItsOwnNameBeneathTheJob(t *testing.T) {
 	}
 }
 
+// THE ENGINE'S OWN TOOLS ARE LISTED ALWAYS LOADED, A SEAT SERVER'S ARE NOT: a
+// harness that defers a server's tools (Antigravity CLI hands its model a
+// deferred tool's name alone) must declare every request's tools, and may
+// defer the seat's, needed a few at a time.
+//
+// Mutation: drop LoadAlways from the job's endpoint, or call it on every one.
+func TestOnlyTheEnginesOwnToolsAreListedAlwaysLoaded(t *testing.T) {
+	t.Parallel()
+	f := newServersFixture(t)
+	for url, want := range map[string]bool{f.endpoint: true, mcpbridge.ServerURL(f.endpoint, "github"): false} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		res, err := dial(t, url).ListTools(ctx, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("ListTools(%s): %v", url, err)
+		}
+		for _, tool := range res.Tools {
+			if got := tool.Meta["antigravity/alwaysLoad"] == true; got != want {
+				t.Errorf("%s lists %s always loaded %v, want %v", url, tool.Name, got, want)
+			}
+		}
+	}
+}
+
 // THE ENGINE'S OWN SERVER LISTS NO NAME ANOTHER SERVER COULD SPELL. Qwen Code
 // 0.28.4 named a user server `crewlet_`'s tool `x` and a repository server
 // `crewlet__dup`'s tool `x` as the bridge's `_x` and `dup__x` (MEASURE-P3 N1,

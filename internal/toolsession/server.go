@@ -189,6 +189,10 @@ type Server struct {
 	// retiring is closed once the session ends its listens ([Server.endListens]).
 	retiring   chan struct{}
 	retireOnce sync.Once
+
+	// meta is every listed tool's _meta: [alwaysLoaded] on the engine's own
+	// server ([Server.LoadAlways]), nothing on a seat's.
+	meta mcp.Meta
 }
 
 // listenMethod is the MCP request a client holds open to hear that a list
@@ -339,6 +343,7 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 			Description: tool.Def.Description,
 			InputSchema: tool.Def.Parameters,
 			Annotations: crewletmcp.SDKAnnotations(tool.Annotations),
+			Meta:        s.meta,
 		}, s.handler(name))
 		s.advertised[name] = struct{}{}
 		changed = true
@@ -357,6 +362,25 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 		changed = true
 	}
 	return changed, listsBefore
+}
+
+// alwaysLoaded asks a harness that defers a server's tools to declare each
+// to its model on every request, as the engine asks of Claude Code, Qwen Code
+// and OpenCode in their configuration. Antigravity CLI 1.5.30 honours it only
+// here, on the tool (measured: neither its mcp_config's forceAllToolsEager
+// nor a tool's eager key moved one); a deferred tool's schema is a file its
+// model must read, and a phase on the engine host has no file tool to read.
+var alwaysLoaded = mcp.Meta{"antigravity/alwaysLoad": true}
+
+// LoadAlways lists every tool as one a harness declares to its model on every
+// request ([alwaysLoaded]): the engine's own server's, never a seat's server's,
+// whose tools a harness may defer. Called before any client connects; the
+// tools already listed are listed again with it.
+func (s *Server) LoadAlways() {
+	s.mu.Lock()
+	s.meta, s.advertised = alwaysLoaded, nil
+	s.mu.Unlock()
+	s.Sync()
 }
 
 // awaitRelist waits until the client has listed the tools more than after

@@ -1621,6 +1621,9 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 		ep.server.KeepAnswersGoing(answerEvery)
 	}
 	own := opened.servers[""].server
+	// ALWAYS LOADED, the engine's own alone: a harness may defer a seat
+	// server's tools, never the ones every request needs.
+	own.LoadAlways()
 	// steer_take, ANSWERED BEFORE THE TOOLS ARE: never listed, never reaches the
 	// surface or record (steer.go); on the engine's own server, where hooks name it.
 	own.MCP().AddReceivingMiddleware(opened.steerMiddleware)
