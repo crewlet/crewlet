@@ -97,6 +97,9 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company) {
 		// Through the node's wake queue ([Engine.wakes]): a fire to a seat
 		// whose mailbox is not complete is refused, not discarded.
 		Publisher: e.wakes(),
+		// Every claim's FiredAt is stamped on it, so a fire's age reads alike
+		// on every node.
+		Fleet: e.FleetTime(),
 		// Confirmed before it is claimed, so the next tick retries a refused
 		// fire rather than spending a claim on nothing.
 		Mailboxes: e.mailboxConfirmer(),
@@ -245,6 +248,7 @@ func (e *Engine) RunScheduleNow(ctx context.Context, ask schedule.ManualAsk) ([]
 	manual, err := schedule.NewManual(schedule.ManualOptions{
 		Publisher: e.wakes(),
 		Ledger:    claimer,
+		Fleet:     e.FleetTime(),
 		Paused:    e.seatPaused,
 		Held:      e.scheduleHeld,
 		Mailboxes: e.mailboxConfirmer(),

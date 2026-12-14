@@ -57,8 +57,13 @@ type KeptBox struct {
 	// layer. KeptAt is when it was kept, which eviction orders by; BoxSince
 	// the box's date ([PendingRun.BoxSince]), which [KeptBoxMaxAge] holds it
 	// to and the turn taking it keeps ([BoxRef.Since]).
-	Bytes    int64
-	KeptAt   time.Time //fleettime:local in this node's own file; it orders eviction and forgets a tombstone here
+	Bytes int64
+	//fleettime:local stamped and judged by this node in its node table. It
+	// orders which idle box this node evicts first for room, and ages a gone
+	// box's tombstone before it is forgotten. A volume moved to another host
+	// only shifts that timing; the box's own bound, [KeptBoxMaxAge], is
+	// BoxSince's.
+	KeptAt   time.Time
 	BoxSince coord.Stored[coord.InRuns]
 
 	// Removed are the paths the credential scan removed from it, as its lead

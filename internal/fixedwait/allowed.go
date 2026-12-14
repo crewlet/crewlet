@@ -1008,7 +1008,6 @@ var allowed = []Entry{
 	{File: "internal/scaleway/fake_test.go", Func: "fakeScaleway.serve", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/schedule/scheduler_test.go", Func: "TestRunTicksUntilItsContextIsDone", ExemptWait: 3, Piece: 14},
 	{File: "internal/schedule/scheduletest/scheduletest.go", Func: "harness.await", ExemptWait: 1, Piece: 14},
-	{File: "internal/schedule/scheduletest/scheduletest.go", Func: "recordCases", ElapsedBound: 2, Piece: 14},
 	{File: "internal/search/bench_test.go", Func: "BenchmarkIVFRecallAtScale", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/search/bench_test.go", Func: "BenchmarkIndexTraining", ExemptElapsed: 6, Piece: 14},
 	{File: "internal/search/bench_test.go", Func: "indexedCorpus.run", ExemptElapsed: 1, Piece: 14},

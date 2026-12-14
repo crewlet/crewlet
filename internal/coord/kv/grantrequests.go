@@ -31,13 +31,14 @@ func (f *FleetStore) GrantRequest(ctx context.Context, id string) ([]byte, bool,
 	return bytes.Clone(entry.Value()), true, nil
 }
 
-// GrantRequests returns every request, by id.
-func (f *FleetStore) GrantRequests(ctx context.Context) (map[string][]byte, error) {
-	out := map[string][]byte{}
+// GrantRequests returns every request, by id, each with its entry's stamp.
+func (f *FleetStore) GrantRequests(ctx context.Context) (map[string]coord.StoredGrantRequest, error) {
+	out := map[string]coord.StoredGrantRequest{}
 	err := f.eachUnder(ctx, f.positions, coord.GrantRequestFilter(), "the grant requests",
 		func(kve jetstream.KeyValueEntry) error {
 			if id, ok := coord.GrantRequestID(kve.Key()); ok {
-				out[id] = bytes.Clone(kve.Value())
+				out[id] = coord.StoredGrantRequest{Value: bytes.Clone(kve.Value()),
+					StoredAt: stampOf[coord.InPositions](kve)}
 			}
 			return nil
 		})

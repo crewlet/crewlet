@@ -50,7 +50,7 @@ func keepSweepingGrants(ctx context.Context, e *engine.Engine, cfg *configapi.Se
 func sweepGrantsOnce(ctx context.Context, e *engine.Engine, cfg *configapi.Service, log *slog.Logger) {
 	now := time.Now().UTC()
 	if requests, err := e.GrantRequests(); err == nil {
-		if err := requests.Sweep(ctx, now); err != nil {
+		if err := requests.Sweep(ctx); err != nil {
 			log.WarnContext(ctx, "grant_requests_unswept", "error", err.Error())
 		}
 	}

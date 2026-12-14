@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -668,7 +669,9 @@ type ToolCalls struct {
 
 // Fire is one dispatch a schedule made.
 type Fire struct {
-	At time.Time `json:"at"`
+	// At is when the scheduler claimed it, on the fleet's time
+	// (schedule.Run.FiredAt): a time.Time on the wire.
+	At fleettime.Started `json:"at"`
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
 	// as the dispatch ledger keys it: the schedule's local wall-clock

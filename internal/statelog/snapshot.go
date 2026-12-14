@@ -182,7 +182,11 @@ type DomainPosition struct {
 // through a rename, so its presence IS the claim: a copy without one is debris
 // of an unfinished run.
 type Manifest struct {
-	V             int                       `json:"v"`
+	V int `json:"v"`
+	//fleettime:local stamped and judged by this node on its own snapshot dir
+	// (adoption writes none there); it decides only whether this node skips its
+	// next take as recent. Peers only show it or test it for zero. A volume moved
+	// to another host only shifts when the next take runs.
 	TakenAt       time.Time                 `json:"taken_at"`
 	NodeID        string                    `json:"node_id"`
 	EngineVersion string                    `json:"engine_version"`

@@ -405,7 +405,9 @@ error (20 seconds) after it. The [Advisor](advisor.md#when-it-runs) checks an
 applied fix's effect the same way, so no server finds it ineffective early,
 and ages each group's last run on the fleet's time, so a takeover by a server
 whose clock runs ahead runs no check early and expires no finding early; its
-alarm classes read the week of the alarms' history on the fleet's time too. A token budget's
+alarm classes read the week of the alarms' history on the fleet's time too, and
+a [schedule's fire](advisor.md#patterns-the-engine-is-handling) is stamped on the fleet's time and counted only
+once it is an hour old there, so no server counts a turn still running. A token budget's
 [calendar windows](../concepts/coordination.md#token-budgets-are-windows) are cut at the latest edge and a
 hold on one waits for its end at the earliest, so every node has rolled to the next window before a
 parked seat runs again, each at most 20 seconds off; a resume held on one, or on a model's limit, is

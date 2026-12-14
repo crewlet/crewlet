@@ -79,8 +79,8 @@ type Fleet struct {
 	// seatAccess is the seat access ledger, by integration then handle.
 	seatAccess map[string]map[string][]byte
 
-	// grantRequests is the agents' grant requests, by id.
-	grantRequests map[string][]byte
+	// grantRequests is the agents' grant requests, by id, each stamped.
+	grantRequests map[string]coord.StoredGrantRequest
 
 	// accessReviews is each seat's pending access review, by handle, and the
 	// counter its revisions are drawn from.
@@ -324,7 +324,7 @@ func NewFleet() *Fleet {
 		atlasCode:         map[string][]byte{},
 		atlasRefresh:      map[string][]byte{},
 		seatAccess:        map[string]map[string][]byte{},
-		grantRequests:     map[string][]byte{},
+		grantRequests:     map[string]coord.StoredGrantRequest{},
 		accessReviews:     map[string]accessReview{},
 		homeBoards:        map[string]homeBoard{},
 		instructions:      map[string]seatInstructions{},
