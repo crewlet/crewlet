@@ -116,12 +116,8 @@ func (o *Organization) UnitFor(r *Role) *Unit {
 // UnitChainFor returns the units from the outermost down to the one holding
 // r — [division, department, team] — or nothing for a root-level seat.
 //
-// The chain is what onboarding walks (a seat reads the Onboarding page of
-// every scope above it) and what the engine hashes to decide that a seat
-// has MOVED and must onboard again. Found by the seat itself, as
-// [Organization.UnitFor] is: by an identity string, the second of two seats
-// sharing one was onboarded for the first one's chain, and moving it
-// re-onboarded nothing.
+// Found by the seat itself, as [Organization.UnitFor] is: by an identity
+// string, the second of two seats sharing one was given the first one's chain.
 func (o *Organization) UnitChainFor(r *Role) []*Unit {
 	for _, u := range o.Units {
 		if chain := buildUnitChain(u, r); chain != nil {
@@ -139,10 +135,10 @@ func (o *Organization) UnitChainFor(r *Role) []*Unit {
 // # Why it exists beside [Organization.UnitChainFor]
 //
 // That one is keyed on a SEAT and this on a unit, and the two answer
-// different questions. "Which scopes does this person sit inside" is what
-// onboarding walks; "which units contain this team, itself included" is what
-// an authority check over a unit asks, and a caller with only a key has no
-// seat to ask the first with.
+// different questions. "Which scopes does this person sit inside" is asked of
+// a seat; "which units contain this team, itself included" is what an
+// authority check over a unit asks, and a caller with only a key has no seat
+// to ask the first with.
 func (o *Organization) UnitChainTo(key string) []*Unit {
 	target := o.Unit(key)
 	if target == nil {

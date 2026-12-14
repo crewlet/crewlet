@@ -45,9 +45,7 @@ func TestEveryLimitIsReadFromTheKeyItNames(t *testing.T) {
 	// so a row answering its default rather than the document fails.
 	written := map[string]string{
 		"turn_engine.max_iterations":                  "5",
-		"turn_engine.onboarding_max_tool_rounds":      "7",
 		"turn_engine.delegation_depth_limit":          "4",
-		"turn_engine.extension_round_step":            "6",
 		"turn_engine.executor_min_budget_tokens":      "30000",
 		"turn_engine.delegation.max_turns_ceiling":    "45",
 		"turn_engine.delegation.min_tokens_per_task":  "800",

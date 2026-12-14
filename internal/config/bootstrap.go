@@ -941,8 +941,8 @@ type Node struct {
 	// live. Per node, hence Tier A: a fleet's ceiling is N × this. There is no
 	// "unbounded"; zero is unset.
 	//
-	// It bounds the turn SEGMENTS this process runs itself (onboarding, a launch, the
-	// collect, the review), not the executor runs between them: a turn suspends at its
+	// It bounds the turn SEGMENTS this process runs itself (a launch, the collect,
+	// the review), not the executor runs between them: a turn suspends at its
 	// launch and frees its slot, and the seats this node holds bound those.
 	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
 
