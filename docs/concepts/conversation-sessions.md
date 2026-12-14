@@ -413,6 +413,14 @@ earlier history. A session whose bulk is large payloads (files the harness read
 whole) and whose text fits is kept whole instead, at the kept bound, and reads as
 any other ([At the kept bound](code-sandbox.md#each-launchs-session-kept)).
 
+**A session whose plans were shed says which.** A pack still past the bound once
+trimmed leaves plan files out, largest first, until it fits ([A session's plans
+and task lists](code-sandbox.md#a-sessions-plans-and-task-lists)). Its row names
+each file and its size in the engine's one sentence (`shed_note`), eight at most
+and a count of the rest; a seat's `read_session` and `list_sessions` say the
+same, `list_sessions` cut as its other words are. The session is kept and
+continues without those files.
+
 ## Schedules
 
 A schedule is a **conversation of each seat that runs it**. The scheduler stamps
