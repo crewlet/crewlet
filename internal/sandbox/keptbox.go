@@ -657,7 +657,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
-	return keptTake{box: box, runner: runner, outcome: outcome}
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince}
 }
 
 // keptOf is the record of the box turn left on this node, false for none: what

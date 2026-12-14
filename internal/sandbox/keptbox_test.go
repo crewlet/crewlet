@@ -440,6 +440,45 @@ func TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt(t *testing.T) {
 	}
 }
 
+// A BOX TAKEN BY A NEXT TURN KEEPS ITS FIRST LAUNCH'S DATE: its checkouts are
+// as old as that launch's, so the next turn's attach carries the date the kept
+// record holds rather than date it at its own launch, and a box handed from
+// turn to turn still reaches [KeptBoxMaxAge].
+//
+// Mutation: drop the date from the kept take, and the taker dates the box at
+// its own launch, an hour later.
+func TestABoxTakenByANextTurnKeepsItsFirstLaunchsDate(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run0 := rig.get("t2")
+		if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
+			SessionCapture{LaunchSeq: run0.LaunchSeq, CaptureSeq: 1, Launch: run0.LaunchID,
+				State: CaptureLanded, Final: true}); err != nil || !stamped {
+			t.Fatalf("StampCapture = %v, %v", stamped, err)
+		}
+		run := rig.get("t2")
+		first := run.BoxSince
+		if first.IsZero() || !rig.coordinator.settleNoted(t.Context(), run, nil) {
+			t.Fatalf("the first turn's box, dated %v, was not settled", first)
+		}
+		if r, ok := store.record(run.SandboxID); !ok || !r.BoxSince.Equal(first) {
+			t.Fatalf("the kept record = %+v (%v), want it dated at the first launch %v", r, ok, first)
+		}
+		rig.now = rig.now.Add(time.Hour)
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+		got := rig.get("t3")
+		if got.SandboxID != run.SandboxID {
+			t.Fatalf("the next turn ran in %s, want the kept box %s", got.SandboxID, run.SandboxID)
+		}
+		if !got.BoxSince.Equal(first) || got.BoxSince.Equal(got.LaunchOpened) {
+			t.Errorf("the taken box is dated %v, want its first launch's %v, not the taker's %v",
+				got.BoxSince, first, got.LaunchOpened)
+		}
+	})
+}
+
 // AN UNREAD RUNS CLOCK NEVER READS A BOX AS YOUNG: a box's age is judged only
 // on the runs bucket's clock, so where it cannot be read the box is not kept,
 // not continued in and not taken by the next turn, which starts in a new box.

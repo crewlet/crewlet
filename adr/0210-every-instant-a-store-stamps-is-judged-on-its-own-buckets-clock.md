@@ -30,6 +30,7 @@
   - `internal/iamdomain.TestTwoNodesStoreTheBrokersRevocationAndDeleteIdenticalRows`
   - `internal/sandbox.TestANodeADayOffJudgesABoxsAgeOnTheRunsBucketsClock`
   - `internal/sandbox.TestAReaderReadsAKeptBoxsAgeOnTheRunsBucketsClock`
+  - `internal/sandbox.TestABoxTakenByANextTurnKeepsItsFirstLaunchsDate`
   - `internal/sandbox.TestAnUnreadRunsClockNeverReadsABoxAsYoung`
   - `internal/queue/jetstream.TestTheLogsClockIsTheOneItsRecordsAreStampedOn`
   - `internal/assistant/proposal.TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
@@ -174,8 +175,8 @@ keeps it on every later one. The one-sided repair ages it on that log's clock
 The runs bucket's leader stamps every revision of a sandbox run. A box is
 dated at the revision that opened the launch it was made for (`launch_opened`,
 resolved on read and carried forward as a mark is), which precedes every
-checkout in it, and a box a next turn restores keeps its first launch's
-date. Every judge of a box's age (its keep, the kept take, the kept
+checkout in it, and a box a next turn takes or restores keeps its first
+launch's date. Every judge of a box's age (its keep, the kept take, the kept
 watch, a restore, a relaunch and a reader asking whether one would continue in
 it) reads the runs bucket's clock (`sandbox.PendingStore.RunsNow`); unread, no
 box is continued in. The box's age and its token's life together stay inside
