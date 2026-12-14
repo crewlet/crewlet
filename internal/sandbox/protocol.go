@@ -1198,6 +1198,12 @@ type CallIdentifier interface{ CallIDMeta() string }
 // early. EXPORTED so a runner asserts it implements it.
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
+// ToolMetaLister is a [Runner] whose harness reads a directive about each
+// tool in the `_meta` the engine's own server lists it with: ToolMeta is that
+// `_meta` ([OpenedJob.ToolMeta]), nil for a harness that reads none. OPTIONAL,
+// as [CallIdentifier] is, and EXPORTED so a runner asserts it implements it.
+type ToolMetaLister interface{ ToolMeta() map[string]any }
+
 // RunRequest is one launch's inputs.
 //
 // NEVER PERSISTED: a run is started once, by the node that launched it, and

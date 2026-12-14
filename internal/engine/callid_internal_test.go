@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -186,5 +187,46 @@ func TestARecoveredRunsCallsAreParkedBeforeItsHarnesssCeiling(t *testing.T) {
 		parked.ParkedCalls[0].Tool != "read_page" {
 		t.Errorf("the recovered run's row parks on %+v, want its job parked on its call to read_page",
 			parked.ParkedCalls)
+	}
+}
+
+// A BOX'S BRIDGE LISTS THE ENGINE'S OWN TOOLS WITH THE `_META` ITS RUNNER
+// ASKS FOR, AND NONE WHERE IT ASKS NONE: through the real launcher, the job
+// the launch names and the bridge's session, as a box's harness lists them.
+// Antigravity CLI's runner asks `antigravity/alwaysLoad`; every other harness's
+// first request carries only what ADR-0066's floor measured.
+//
+// Mutation: name the job without its runner's meta, or hand the bridge it
+// whatever the runner asked, and one of the two goes red.
+func TestABoxsBridgeListsToolsWithTheMetaItsRunnerAsksFor(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		meta map[string]any
+	}{
+		{"asked", map[string]any{"antigravity/alwaysLoad": true}},
+		{"not asked", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			turnID := "t-meta-" + strings.ReplaceAll(tc.name, " ", "-")
+			rig := bridgedRig(t, turnID, newHeldTool("read_page"))
+			rig.jobs.Meta = tc.meta
+			run := rig.launch(t, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			listed, err := run.session.ListTools(ctx, nil)
+			if err != nil {
+				t.Fatalf("the box's bridge listed nothing: %v", err)
+			}
+			if len(listed.Tools) == 0 {
+				t.Fatal("the box's bridge listed no tool, so this read nothing")
+			}
+			for _, tool := range listed.Tools {
+				if got := map[string]any(tool.Meta); !reflect.DeepEqual(got, tc.meta) {
+					t.Errorf("the bridge lists %s with _meta %v, want %v", tool.Name, got, tc.meta)
+				}
+			}
+		})
 	}
 }

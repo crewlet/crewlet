@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -399,31 +400,47 @@ func TestAToolsHintsAreAdvertised(t *testing.T) {
 	}
 }
 
-// A PHASE'S TOOLS ARE ADVERTISED ALWAYS LOADED, because Antigravity CLI
-// otherwise hands its model a tool's name alone and its schema as a file,
-// which a phase on the engine host has no tool to read.
+// A PHASE'S TOOLS CARRY THE _META ITS HARNESS ASKS FOR, AND NONE ELSE: a
+// harness that reads a directive there (Antigravity CLI, which otherwise hands
+// its model a tool's schema as a file) is sent it, and every other harness's
+// requests carry no bytes it never reads.
 //
-// Mutation: drop LoadAlways from the host's Open, and they are deferred.
-func TestAPhasesToolsAreAdvertisedAlwaysLoaded(t *testing.T) {
+// Mutation: list with meta from the host's Open, or drop ListWithMeta's meta,
+// and one of the two goes red.
+func TestAPhasesToolsCarryOnlyTheMetaItsHarnessAsksFor(t *testing.T) {
 	t.Parallel()
-	h := host(t)
-	d := &fakeDispatcher{offered: []toolsession.Tool{tool("get_item"), tool("submit_work")}}
-	s, err := h.Open(t.Context(), "crewlet", "", d)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Retire()
-	res, err := client(t, s).ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	if len(res.Tools) != 2 {
-		t.Fatalf("advertised %d tools, want 2", len(res.Tools))
-	}
-	for _, tl := range res.Tools {
-		if tl.Meta["antigravity/alwaysLoad"] != true {
-			t.Errorf("%s was advertised with _meta %v, want antigravity/alwaysLoad true", tl.Name, tl.Meta)
-		}
+	for _, tc := range []struct {
+		name string
+		meta mcp.Meta
+	}{
+		{"asked", mcp.Meta{"antigravity/alwaysLoad": true}},
+		{"not asked", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := host(t)
+			d := &fakeDispatcher{offered: []toolsession.Tool{tool("get_item"), tool("submit_work")}}
+			s, err := h.Open(t.Context(), "crewlet", "", d)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer s.Retire()
+			if tc.meta != nil {
+				s.Server().ListWithMeta(tc.meta)
+			}
+			res, err := client(t, s).ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatalf("ListTools: %v", err)
+			}
+			if len(res.Tools) != 2 {
+				t.Fatalf("advertised %d tools, want 2", len(res.Tools))
+			}
+			for _, tl := range res.Tools {
+				if !reflect.DeepEqual(map[string]any(tl.Meta), map[string]any(tc.meta)) {
+					t.Errorf("%s was advertised with _meta %v, want %v", tl.Name, tl.Meta, tc.meta)
+				}
+			}
+		})
 	}
 }
 

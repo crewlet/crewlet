@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -38,6 +39,28 @@ func TestEachBoxRunnerDeclaresTheCallIDKeyItsHarnessProfileReads(t *testing.T) {
 			t.Errorf("the %s runner declares the call-id key %q, and its profile reads %q: want the profile's, "+
 				"which is empty only for a harness that sends no id of a call (sends one: %v)", name, got, reads,
 				tc.sends)
+		}
+	}
+}
+
+// EACH BOX RUNNER ASKS ITS TOOLS LISTED WITH THE `_META` ITS PROFILE NAMES,
+// AND NO OTHER: Antigravity CLI reads `antigravity/alwaysLoad` there alone and
+// otherwise hands its model a tool's schema as a file; Claude Code reads
+// nothing there, so its bridge lists none and its first request carries no
+// byte it never reads (ADR-0066's floor).
+//
+// Mutation: declare no meta for any runner, or the same meta for every one.
+func TestEachBoxRunnerAsksTheToolMetaItsHarnessProfileNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		runner *executor.Runner
+		want   map[string]any
+	}{
+		{executor.NewAntigravityCLI(), map[string]any{"antigravity/alwaysLoad": true}},
+		{executor.NewClaudeCode(), nil},
+	} {
+		if got := tc.runner.ToolMeta(); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("the %s runner asks its tools listed with _meta %v, want %v", tc.runner.Name(), got, tc.want)
 		}
 	}
 }

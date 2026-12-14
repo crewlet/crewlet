@@ -4955,6 +4955,11 @@ antigravity-cli:
         content: '{"mcpServers":{"crewlet":{"command":{relay_command_json},"args":{relay_args_json},"timeoutSeconds":{tool_timeout_seconds}}}}'
     tool_timeout_seconds: 600
     relists: true
+    # agy hands its model a deferred tool's name alone and its schema as a
+    # file to read, which a phase on the engine host has no tool for. This
+    # `_meta` is the one switch 1.5.30 honours (measured: neither the
+    # config's forceAllToolsEager nor a tool's eager key moved one).
+    tool_meta: {"antigravity/alwaysLoad": true}
     concurrency: in_turn
     failure_events:
       - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]

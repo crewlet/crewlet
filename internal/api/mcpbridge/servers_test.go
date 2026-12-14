@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -138,27 +139,40 @@ func TestEachServerIsServedUnderItsOwnNameBeneathTheJob(t *testing.T) {
 	}
 }
 
-// THE ENGINE'S OWN TOOLS ARE LISTED ALWAYS LOADED, A SEAT SERVER'S ARE NOT: a
-// harness that defers a server's tools (Antigravity CLI hands its model a
-// deferred tool's name alone) must declare every request's tools, and may
-// defer the seat's, needed a few at a time.
+// THE ENGINE'S OWN TOOLS CARRY THE _META THE BOX'S HARNESS ASKS FOR, A SEAT
+// SERVER'S NONE, AND A HARNESS THAT ASKS NOTHING IS SENT NOTHING: Antigravity
+// CLI hands its model a deferred tool's name alone, so its runner asks every
+// request's tools declared; a seat's it may defer, needed a few at a time; and
+// no other harness's requests carry bytes it never reads.
 //
-// Mutation: drop LoadAlways from the job's endpoint, or call it on every one.
-func TestOnlyTheEnginesOwnToolsAreListedAlwaysLoaded(t *testing.T) {
+// Mutation: drop ListWithMeta from the job's endpoint, call it on every one,
+// or call it with a meta the session did not ask for.
+func TestTheEnginesOwnToolsCarryOnlyTheMetaTheHarnessAsksFor(t *testing.T) {
 	t.Parallel()
-	f := newServersFixture(t)
-	for url, want := range map[string]bool{f.endpoint: true, mcpbridge.ServerURL(f.endpoint, "github"): false} {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		res, err := dial(t, url).ListTools(ctx, nil)
-		cancel()
-		if err != nil {
-			t.Fatalf("ListTools(%s): %v", url, err)
-		}
-		for _, tool := range res.Tools {
-			if got := tool.Meta["antigravity/alwaysLoad"] == true; got != want {
-				t.Errorf("%s lists %s always loaded %v, want %v", url, tool.Name, got, want)
+	asked := map[string]any{"antigravity/alwaysLoad": true}
+	for _, tc := range []struct {
+		name string
+		meta map[string]any
+	}{{"asked", asked}, {"not asked", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := openServers(t, serversSurface(t), func(s *mcpbridge.Session) { s.ToolMeta = tc.meta })
+			for url, want := range map[string]map[string]any{
+				f.endpoint: tc.meta, mcpbridge.ServerURL(f.endpoint, "github"): nil,
+			} {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				res, err := dial(t, url).ListTools(ctx, nil)
+				cancel()
+				if err != nil {
+					t.Fatalf("ListTools(%s): %v", url, err)
+				}
+				for _, tool := range res.Tools {
+					if got := map[string]any(tool.Meta); !reflect.DeepEqual(got, want) {
+						t.Errorf("%s lists %s with _meta %v, want %v", url, tool.Name, got, want)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 

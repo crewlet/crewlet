@@ -134,13 +134,14 @@ func (a *agyRecorder) end(script fakeScript, total fakeUsage, last string) int {
 // step's counts as it is read, the calls of a response made in turn.
 //
 // Mutation: drop the profile's eager call rule, or its host_prefix, and the
-// search is not the host's call on the first request.
+// search is not the host's call on the first request; drop its tool_meta, or
+// the host is told none, and its tools are deferred.
 func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
 	t.Parallel()
 	p := fakeAs(t, "antigravity-cli", routeCase, nil)
 	holdsTheRoute(t, p, llm.ServeOptions{
 		Relists: true, ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsInTurn,
-		RecordsCallsLate: true,
+		RecordsCallsLate: true, ToolMeta: map[string]any{"antigravity/alwaysLoad": true},
 	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
 }
 

@@ -406,6 +406,12 @@ type Session struct {
 	// session stating none.
 	CallCeiling time.Duration
 
+	// ToolMeta is the `_meta` the box's harness asks the engine's own server
+	// to list each tool with, as the runner that starts the box declares it
+	// (sandbox.OpenedJob.ToolMeta); nil lists none, so a harness that reads
+	// nothing there is sent nothing.
+	ToolMeta map[string]any
+
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them (sandbox.OpenedJob.ParkedCalls): zero for a job just launched,
 	// the row's count for one served again after its seat moved. An opening
@@ -1621,9 +1627,12 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 		ep.server.KeepAnswersGoing(answerEvery)
 	}
 	own := opened.servers[""].server
-	// ALWAYS LOADED, the engine's own alone: a harness may defer a seat
-	// server's tools, never the ones every request needs.
-	own.LoadAlways()
+	// THE `_META` ITS HARNESS ASKS FOR, the engine's own server's alone: a
+	// harness may defer a seat server's tools, never the ones every request
+	// needs.
+	if len(s.ToolMeta) > 0 {
+		own.ListWithMeta(s.ToolMeta)
+	}
 	// steer_take, ANSWERED BEFORE THE TOOLS ARE: never listed, never reaches the
 	// surface or record (steer.go); on the engine's own server, where hooks name it.
 	own.MCP().AddReceivingMiddleware(opened.steerMiddleware)

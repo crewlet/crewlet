@@ -149,7 +149,6 @@ func (h *Host) Open(ctx context.Context, name, title string, d Dispatcher) (_ *S
 		ln:     ln,
 		ctx:    context.WithoutCancel(ctx),
 	}
-	s.server.LoadAlways()
 	s.wg.Add(1)
 	go s.accept()
 	return s, nil

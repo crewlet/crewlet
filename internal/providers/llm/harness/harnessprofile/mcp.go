@@ -72,6 +72,13 @@ type MCP struct {
 	// activation and starts the next with the new list.
 	Relists bool `yaml:"relists,omitempty"`
 
+	// ToolMeta is the `_meta` the engine's own server lists each tool with,
+	// for a harness that takes a directive about a tool there and nowhere
+	// else; scalar values only. Empty lists none: a harness that reads
+	// nothing there is sent nothing, so its requests carry what ADR-0066's
+	// floor was measured over.
+	ToolMeta map[string]any `yaml:"tool_meta,omitempty"`
+
 	// Concurrency is which of one response's calls the harness makes without
 	// waiting for the one before it to be answered. Required, because no
 	// value is safe for every harness: the engine holds a call that ends a phase
@@ -388,6 +395,7 @@ func (m *MCP) clone() *MCP {
 	out.UsageArgs = slices.Clone(m.UsageArgs)
 	out.Seed = slices.Clone(m.Seed)
 	out.Env = cloneMap(m.Env)
+	out.ToolMeta = maps.Clone(m.ToolMeta)
 	if m.Serve != nil {
 		srv := Serve{Args: slices.Clone(m.Serve.Args), Ready: slices.Clone(m.Serve.Ready)}
 		if poll := m.Serve.Poll; poll != nil {
@@ -454,6 +462,17 @@ func (p *Profile) validateMCP(add func(string, ...any)) {
 		add("mcp.tool_timeout_seconds is %d — say how long the harness waits for one call, the "+
 			"value the profile sets or the harness's own fixed one: a call still running near it "+
 			"is answered by the engine first, and with no value nothing is", m.ToolTimeoutSeconds)
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.ToolMeta)) {
+		switch m.ToolMeta[key].(type) {
+		case bool, string, int, float64:
+			if key == "" {
+				add("mcp.tool_meta has an empty key — name the `_meta` key the harness reads")
+			}
+		default:
+			add("mcp.tool_meta.%s is %v — a tool's `_meta` value here is a boolean, a string or a "+
+				"number", key, m.ToolMeta[key])
+		}
 	}
 	// What the run itself is handed may carry a server's ready values; what
 	// is written or started before the server is up may not.

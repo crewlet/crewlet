@@ -440,33 +440,29 @@ func (m *Manager) RunnerFor(harness string) (Runner, error) {
 	return runner, nil
 }
 
-// CallIDMeta is the `_meta` key harness's runner declares its calls' ids
-// under ([CallIdentifier]), which the bridge serving its job reads
-// ([OpenedJob.CallIDMeta]). "" with no such runner, none declared, or a nil
-// manager (no sandbox runtime yet): a call is then recorded with no id, never
-// refused.
-func (m *Manager) CallIDMeta(harness string) string {
+// JobTerms is what harness's runner states of its calls, which the bridge
+// serving its job holds them to ([OpenedJob]): the `_meta` key it sends each
+// call's id under ([CallIdentifier]), how long it waits for one
+// ([CallCeilinged]) and the `_meta` each tool is listed with
+// ([ToolMetaLister]). Each is its zero with no such runner, none stated, or a
+// nil manager (no sandbox runtime yet): a call is then recorded with no id,
+// none is answered early and no tool carries a `_meta`, never refused.
+func (m *Manager) JobTerms(harness string) JobTerms {
+	var terms JobTerms
 	if m == nil {
-		return ""
+		return terms
 	}
-	if identifier, ok := m.runners[harness].(CallIdentifier); ok {
-		return identifier.CallIDMeta()
+	runner := m.runners[harness]
+	if identifier, ok := runner.(CallIdentifier); ok {
+		terms.CallIDMeta = identifier.CallIDMeta()
 	}
-	return ""
-}
-
-// MCPCallCeiling is how long harness's runner states its harness waits for
-// one bridged call ([CallCeilinged]), which the bridge serving its job answers
-// a call still running before ([OpenedJob.CallCeiling]). Zero with no such
-// runner, none stated, or a nil manager: no call is then answered early.
-func (m *Manager) MCPCallCeiling(harness string) time.Duration {
-	if m == nil {
-		return 0
+	if ceilinged, ok := runner.(CallCeilinged); ok {
+		terms.CallCeiling = ceilinged.MCPCallCeiling()
 	}
-	if ceilinged, ok := m.runners[harness].(CallCeilinged); ok {
-		return ceilinged.MCPCallCeiling()
+	if lister, ok := runner.(ToolMetaLister); ok {
+		terms.ToolMeta = lister.ToolMeta()
 	}
-	return 0
+	return terms
 }
 
 // SpecInput are the per-role values overlaid onto the provider defaults.

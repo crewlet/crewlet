@@ -505,6 +505,9 @@ var _ sandbox.CallIdentifier = (*Runner)(nil)
 // And states how long its harness waits for one call ([Runner.MCPCallCeiling]).
 var _ sandbox.CallCeilinged = (*Runner)(nil)
 
+// And the `_meta` its harness asks each tool listed with ([Runner.ToolMeta]).
+var _ sandbox.ToolMetaLister = (*Runner)(nil)
+
 // New wraps a harness in the shared plumbing.
 func New(harness Harness) *Runner {
 	return &Runner{harness: harness, failureBound: sandbox.MaxFailureBytes, lineBound: maxLineBytes, now: time.Now,
@@ -535,6 +538,24 @@ func (r *Runner) CallIDMeta() string { return callIDKeys()[r.harness.Name()] }
 // whatever its box's settings say, zero for no such ceiling
 // ([Harness.MCPCallCeiling], [sandbox.CallCeilinged]).
 func (r *Runner) MCPCallCeiling() time.Duration { return r.harness.MCPCallCeiling() }
+
+// ToolMeta is the `_meta` this runner's harness asks the engine's own server
+// to list each tool with (harnessprofile's MCP.ToolMeta, Antigravity CLI's
+// `antigravity/alwaysLoad`), nil for none: the built-in profile's, never an
+// entry's `overrides`, as [Runner.CallIDMeta] is.
+func (r *Runner) ToolMeta() map[string]any { return toolMetas()[r.harness.Name()] }
+
+// toolMetas is each harness's [Runner.ToolMeta], read off its built-in
+// profile once: every launch asks.
+var toolMetas = sync.OnceValue(func() map[string]map[string]any {
+	metas := map[string]map[string]any{}
+	for _, h := range Registered() {
+		if p, ok := harnessprofile.Builtin(h.Name()); ok && p.MCP != nil && len(p.MCP.ToolMeta) > 0 {
+			metas[h.Name()] = p.MCP.ToolMeta
+		}
+	}
+	return metas
+})
 
 // callIDKeys is the `_meta` key of each harness this build drives
 // ([Names]), read off its built-in profile once: every launch asks.
