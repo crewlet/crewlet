@@ -79,7 +79,7 @@ import type { ObjectRef } from "~/app/frame/objects.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 import { useOrg } from "~/lib/store-hooks.ts";
-import { indexOrg, seatLookup, seatPath, unitPlace, type SeatBadge } from "~/lib/seats.ts";
+import { indexOrg, seatLookup, seatPath, unitPlace } from "~/lib/seats.ts";
 import { describe as describeCron, nextFires } from "~/lib/cron.ts";
 import {
   fmtDateTime,
@@ -101,6 +101,7 @@ import { useViewer } from "~/lib/viewer.ts";
 import { zone as readerZone } from "~/lib/prefs.ts";
 import { NotFound } from "../NotFound.tsx";
 import { NewScheduleButton, ScheduleActions } from "./ScheduleControls.tsx";
+import { scopeLabel, type Who } from "./scheduleWords.ts";
 import {
   clocksDiffer,
   onClock,
@@ -331,9 +332,6 @@ export function scheduleFacts(row: ScheduleRow, now: number, who: Who): Fact[] {
   ];
 }
 
-/** Who a handle is: its seat's name and kind, off the chart the screen holds. */
-type Who = (handle: string) => SeatBadge;
-
 /**
  * A cron expression and what it means: the expression's chip, and the
  * sentence on the line under it.
@@ -379,18 +377,6 @@ export function CronReading({
       )}
     </span>
   );
-}
-
-/**
- * Where a schedule is declared, in the reader's words: "Seat · Agent PM" for a
- * role's schedule, "Unit · Core" for a unit's.
- *
- * ONE PHRASE FOR THE EYEBROW AND THE DEFINITION. The eyebrow drew the address
- * (`role:agent-pm`) in the mono face, a line above a definition that said the
- * same scope by name — a seat is named, never shown by its handle.
- */
-export function scopeLabel(scopeType: string, name: string, who: Who): string {
-  return scopeType === "role" ? `Seat · ${who(name).name}` : `Unit · ${name}`;
 }
 
 /**
