@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // agyFixture is a stream or record Antigravity CLI 1.5.30 wrote against the
@@ -281,6 +282,43 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 			(capHook > 0) != (tc.notes || tc.req.Limits.MaxTurns > 0) {
 			t.Errorf("%s: PreInvocation %v, Stop %v", name, h.PreInvocation, h.Stop)
 		}
+	}
+}
+
+// EVERY START RUNS IN THE SAME DIRECTORY, staged afresh: two starts in one box
+// run at one path, and nothing the first left there reaches the second.
+//
+// Mutation: make the directory per start (mktemp -d), and the paths differ.
+func TestEveryAntigravityStartRunsInTheSameDirectoryStagedAfresh(t *testing.T) {
+	t.Parallel()
+	tmp, st := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(st, "AGENTS.md"), []byte("staged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := func() string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "sh", "-c",
+			"st="+shellword.Quote(st)+"\n"+agyRunDir()+`printf '%s' "$rd"`)
+		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("the run directory's script: %v", err)
+		}
+		return string(out)
+	}
+	first := start()
+	if err := os.WriteFile(filepath.Join(first, "left.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := start()
+	if second != first {
+		t.Errorf("two starts ran in %s and %s, want one path", first, second)
+	}
+	if _, err := os.Stat(filepath.Join(second, "left.txt")); err == nil {
+		t.Error("a file the first start left reached the second")
+	}
+	if _, err := os.Stat(filepath.Join(second, "AGENTS.md")); err != nil {
+		t.Errorf("the second start was not staged: %v", err)
 	}
 }
 

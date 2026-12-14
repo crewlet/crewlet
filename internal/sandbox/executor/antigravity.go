@@ -210,9 +210,14 @@ const (
 	agyADCSettings = `{}`
 )
 
-// agyRunDir is the part of a run's script that makes its run directory, rd: a
-// new directory under the box's temporary directory, outside the home and
-// every checkout, made for this start alone and removed at its end. It holds
+// agyRunName is the run directory's name under the box's temporary directory,
+// the same for every start: a resumed conversation returns to the path it
+// started in (measured on 1.5.30).
+const agyRunName = "crewlet-agy-run"
+
+// agyRunDir is the part of a run's script that makes its run directory, rd:
+// [agyRunName] under the box's temporary directory, outside the home and every
+// checkout, made afresh for this start and removed at its end. It holds
 // the engine's `.git` file (harnessprofile.ProjectRootGitdir), which ends
 // 1.5.30's walk for rules and hooks there (measured: an AGENTS.md or
 // .agents/hooks.json above it neither loads nor runs), and the staged files
@@ -222,7 +227,8 @@ const (
 func agyRunDir() string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`rd=$(mktemp -d "${TMPDIR:-/tmp}/crewlet-agy.XXXXXX") || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`)
+	line(`rd="${TMPDIR:-/tmp}"/%s; { rm -rf "$rd" && mkdir -m 700 "$rd"; } || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`,
+		agyRunName)
 	line(`{ cp -R "$st"/. "$rd"/ && printf '%%s\n' %s > "$rd/.git"; } || { rm -rf "$rd"; echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`,
 		shellword.Quote(strings.TrimSuffix(harnessprofile.ProjectRootGitdir, "\n")))
 	line(`ag=%s; [ -n "${AGY_ADC_AUTH:-}" ] && ag=%s`, shellword.Quote(agyKeySettings), shellword.Quote(agyADCSettings))
