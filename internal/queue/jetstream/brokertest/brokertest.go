@@ -184,11 +184,12 @@ func StoreIn(s *config.Stream, dir string) {
 const CodeCacheMaxBytes = config.GitletCacheMaxBytesFloor
 
 // GitTransfers is the transfer lane a node fixture declares: four transfers,
-// 256 MiB of request spool, within the 20 the concept page's 8 GiB, four-core
-// node holds beside seats ([GitletMemory]). Unset, the lane follows the machine's cores, four a
-// core as memory allows. A sixteen-core runner's 4 GiB of spools then came out
-// of the room of every cache beside them, so whether a node hosted code was a
-// property of the machine running the suite, never of the case.
+// 256 MiB of request spool, within the most the concept page's 8 GiB,
+// four-core node holds beside seats ([GitletMemory]). Unset, the lane follows
+// the machine's cores, four a core as memory allows. A sixteen-core runner's
+// 4 GiB of spools then came out of the room of every cache beside them, so
+// whether a node hosted code was a property of the machine running the suite,
+// never of the case.
 const GitTransfers = 4
 
 // GitProcesses is the git process slots a node fixture declares: four, the
