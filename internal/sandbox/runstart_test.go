@@ -155,6 +155,57 @@ func TestACaptureStatesItsPlaintextOnlyWhereEveryReaderReadsIt(t *testing.T) {
 	}
 }
 
+// A CAPTURE NAMES THE PLAN FILES ITS PACK SHED ONLY WHERE EVERY READER READS
+// IT ([SessionPolicy.ShedRead]): every take is asked whether it may keep a
+// shed pack, and one that may stamps the capture with the shed; where a node
+// applying the executor log does not read it, the shed pack is refused as too
+// large, stamped and ended as LossTooLarge, as before plans were shed, so no
+// older applier defers the capture and its seat's continuation with it.
+//
+// Mutation: ask every take to keep a shed, leave the shed off the stamp, or
+// keep it with a reader below, and a case goes red.
+func TestACaptureNamesItsShedOnlyWhereEveryReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	shed := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/s-1/1.json", Bytes: 4 << 20}}}
+	for _, read := range []bool{true, false} {
+		t.Run(fmt.Sprintf("read %v", read), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, keep := keepingRig(t)
+				keep.mu.Lock()
+				keep.policy.ShedRead = read
+				keep.mu.Unlock()
+				rig.runner.Session.Archive.Trim.Shed = shed
+				rig.launchKept(t, "t1")
+				session := rig.runner.Session
+				rig.runner.Finish(Result{Success: true, Text: "done", SessionID: "s-1",
+					HarnessVersion: "2.1.310", Captured: &session.Archive})
+				collectHeld(t, rig, "t1")
+				for _, take := range rig.runner.Takes() {
+					if take.ShedRead != read {
+						t.Errorf("a take was asked to keep a shed pack: %v, want %v", take.ShedRead, read)
+					}
+				}
+				captures := writes.captured()
+				if !read {
+					row := rig.get("t1")
+					if len(captures) != 0 || row.Capture == nil || row.Capture.Loss != executorkeep.LossTooLarge {
+						t.Errorf("a shed pack with a reader below recorded %d captures and stamped %+v, want it "+
+							"refused as too large", len(captures), row.Capture)
+					}
+					return
+				}
+				if len(captures) != 1 {
+					t.Fatalf("recorded %d captures, want 1", len(captures))
+				}
+				if got := captures[0].CaptureRecord.Stamp.ShedPlans; !reflect.DeepEqual(got, shed) {
+					t.Errorf("the capture names the shed %+v, want %+v", got, shed)
+				}
+			})
+		})
+	}
+}
+
 // AN OLDER BUILD'S WRITE CARRIES WHERE A RUN BEGAN: mid-upgrade, a build that
 // does not know the start rewrites the row, so the start rides under keys of
 // its own that such a build keeps verbatim and writes back (wirekeys.go).

@@ -1772,6 +1772,11 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 	if session.TakeErr != nil {
 		return TakenSession{}, session.TakeErr
 	}
+	// A SHED PACK IS REFUSED where its take may not keep one, as a runner's is.
+	if archive.Trim.Shed != nil && !take.ShedRead {
+		return TakenSession{}, fmt.Errorf("fake: the session's pack shed plan files and the take may not keep "+
+			"them: %w", executorkeep.ErrSessionTooLarge)
+	}
 	framed := take.MediaApart && session.Framed != nil
 	if framed {
 		raw = session.Framed

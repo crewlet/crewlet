@@ -295,6 +295,14 @@ type SessionPolicy struct {
 	// until then no box is sealed ([executorkeep.BoxArchiveOff]), since a
 	// node below would defer the record naming it and could not restore it.
 	BoxArchiveRead bool
+
+	// ShedRead says every node applying the executor log reads a capture
+	// naming the plan files its pack shed (executordomain.ShedCaptureVersion),
+	// read in the same pass, so a take keeps a shed pack
+	// ([SessionTake.ShedRead]); until then one is refused as too large, as
+	// before plans were shed, since a node below would defer its capture and
+	// the seat's continuation with it. It lasts only a rolling upgrade.
+	ShedRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without
@@ -310,7 +318,7 @@ func (p SessionPolicy) bound() captureBound { return boundOf(p.kept()) }
 func (p SessionPolicy) Bound(take SessionTake) SessionTake {
 	limit := p.bound().limits()
 	take.MaxBytes, take.MediaApart, take.KeepPaceMiB = limit.archive, p.MediaApart, limit.paceMiB
-	take.CountPlain = p.PlainRead
+	take.CountPlain, take.ShedRead = p.PlainRead, p.ShedRead
 	return take
 }
 

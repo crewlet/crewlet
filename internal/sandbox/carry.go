@@ -511,6 +511,13 @@ type SessionTake struct {
 	// executor log reads a capture stating it ([SessionPolicy.PlainRead]).
 	CountPlain bool
 
+	// ShedRead says the take keeps an archive whose pack shed plan files to
+	// fit the bound ([ArchiveTrim.Shed]): asked only where every node applying
+	// the executor log reads a capture naming them ([SessionPolicy.ShedRead]).
+	// Where not, such an archive is refused as one past the bound
+	// (executorkeep.ErrSessionTooLarge).
+	ShedRead bool
+
 	// KeepPaceMiB is the store's pace units (objstore.PaceFor) the take's keep
 	// uploads its objects in, its budget's ([takeBound]): a take keeping its
 	// media apart keeps no more apart than that pace holds, every object's
