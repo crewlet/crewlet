@@ -2,6 +2,7 @@ package queries_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -286,8 +287,13 @@ func TestAFileOfAFormatThisBuildDoesNotKnowIsShownWhole(t *testing.T) {
 		!strings.Contains(file.Whole, `"memory_index"`) {
 		t.Errorf("a file of an unknown format reads %+v, want it whole, saying its format is unknown", file)
 	}
-	if keys := len(file.File.Entries); keys != 2 {
-		t.Errorf("its row lists %d entries, want both its keys", keys)
+	listed, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sets := listed.(queries.HarnessMemoryAnswer).Harnesses; len(sets) != 1 || len(sets[0].Files) != 1 ||
+		len(sets[0].Files[0].Entries) != 2 {
+		t.Errorf("the listing names %+v, want the file's both keys", sets)
 	}
 }
 
@@ -324,55 +330,84 @@ func TestAnObjectBackedFileOpensFromTheStore(t *testing.T) {
 	}
 }
 
-// A FILE PAST THE VIEW'S BOUND IS CUT, AND SAYS SO: a file at P1's bound
-// whose redaction lengthens it past [queries.SeatHarnessFileViewMaxBytes] is
-// shown to the bound, marked cut, its whole size named; a file exactly at the
-// bound is shown whole, not marked. A read asking for less (`text_bytes`) is
-// cut there; one asking for more is held to the bound.
+// oversized is a seat whose one file holds content past any file's cap,
+// which only a reader that skips the log's bounds could hand over.
+type oversized struct {
+	emptyHarness
+	content string
+}
+
+func (o oversized) HarnessFile(_ context.Context, handle, harness, path string,
+	_ statelog.Freshness) (executordomain.HarnessFile, error) {
+	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
+		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Size: int64(len(o.content)),
+		Inline: true, Content: o.content}, nil
+}
+
+func (o oversized) OpenHarnessFile(context.Context, executordomain.HarnessFile) (string, error) {
+	return o.content, nil
+}
+
+// sentBytes is what parts cost an answer, their JSON and a comma each.
+func sentBytes(t *testing.T, parts []queries.HarnessFilePart) int {
+	t.Helper()
+	n := 0
+	for _, p := range parts {
+		encoded, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += len(encoded) + 1
+	}
+	return n
+}
+
+// A FILE PAST THE READ'S BOUND IS CUT, AND SAYS SO: a read asking for less
+// (`parts_bytes`) is shown the opening of the file's redaction that fits, as
+// sent, marked cut, its whole size named; one asking exactly what the file
+// sends is shown it whole, not marked; and none is handed more than
+// [queries.SeatHarnessFileViewMaxBytes] however much it asks for.
 //
 // Mutation: cut at `>=` rather than `>`, cut before redacting, leave the mark
-// off, or ignore or stop clamping `text_bytes`, and a check goes red.
+// off, or ignore or stop clamping `parts_bytes`, and a check goes red.
 func TestAFilePastTheViewBoundIsCut(t *testing.T) {
 	t.Parallel()
 	h := newHarnessLog(t)
 	long := strings.Repeat("pwd=x\n", executorkeep.HarnessFileMaxBytes/6)
-	exact := strings.Repeat("a", queries.SeatHarnessFileViewMaxBytes)
-	if len(exact) > executorkeep.HarnessFileMaxBytes {
-		t.Fatalf("the view's bound %d is past a file's %d: no file reaches it", len(exact),
-			executorkeep.HarnessFileMaxBytes)
-	}
 	redacted := redact.Secrets(long)
-	if len(redacted) <= queries.SeatHarnessFileViewMaxBytes {
-		t.Fatalf("the fixture redacts to %d bytes, inside the bound: it proves nothing", len(redacted))
+	if redacted == long {
+		t.Fatal("the fixture redacts to itself: it proves nothing of redacting before the cut")
 	}
 	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
-		Put: []executordomain.HarnessPut{
-			h.sealed(t, "ana", "claude-code", "memory/long.md", long, wholeBy("")),
-			h.sealed(t, "ana", "claude-code", "memory/exact.md", exact, wholeBy("")),
-		}})
+		Put: []executordomain.HarnessPut{h.sealed(t, "ana", "claude-code", "memory/long.md", long, wholeBy(""))}})
 
-	cut := harnessFile(t, h, "claude-code", "memory/long.md")
-	if !cut.Cut || len(cut.Parts) != 1 || cut.Parts[0].Text != redacted[:queries.SeatHarnessFileViewMaxBytes] ||
-		cut.File.Size != int64(len(long)) {
-		t.Errorf("a file redacted past the bound reads cut=%v, %d parts, size %d; want the bound's prefix of "+
-			"its redaction, marked, and its whole size %d", cut.Cut, len(cut.Parts), cut.File.Size, len(long))
+	opening := harnessFile(t, h, "claude-code", "memory/long.md", "parts_bytes", 8<<10)
+	if !opening.Cut || len(opening.Parts) != 1 || !strings.HasPrefix(redacted, opening.Parts[0].Text) ||
+		sentBytes(t, opening.Parts) > 8<<10 || sentBytes(t, opening.Parts) <= 8<<10-6 ||
+		opening.File.Size != int64(len(long)) {
+		t.Errorf("a read asking for 8 KiB reads cut=%v, %d parts sending %d bytes, size %d; want the opening "+
+			"of the file's redaction that fits, marked, and its whole size %d", opening.Cut, len(opening.Parts),
+			sentBytes(t, opening.Parts), opening.File.Size, len(long))
 	}
-	whole := harnessFile(t, h, "claude-code", "memory/exact.md")
-	if whole.Cut || len(whole.Parts) != 1 || whole.Parts[0].Text != exact {
-		t.Errorf("a file at the bound reads cut=%v with %d parts, want it whole", whole.Cut, len(whole.Parts))
+	exact := sentBytes(t, []queries.HarnessFilePart{{Text: redacted}})
+	if whole := harnessFile(t, h, "claude-code", "memory/long.md", "parts_bytes", exact); whole.Cut ||
+		len(whole.Parts) != 1 || whole.Parts[0].Text != redacted {
+		t.Errorf("a read asking exactly what the file sends reads cut=%v with %d parts, want it whole",
+			whole.Cut, len(whole.Parts))
 	}
 
-	// A READER OF ONE STEP ASKS FOR LESS, and none is handed more than the
-	// bound however much it asks for.
-	opening := harnessFile(t, h, "claude-code", "memory/exact.md", "text_bytes", 8<<10)
-	if !opening.Cut || len(opening.Parts) != 1 || opening.Parts[0].Text != exact[:8<<10] {
-		t.Errorf("a read asking for 8 KiB reads cut=%v with %d parts, want the file's opening, marked",
-			opening.Cut, len(opening.Parts))
+	// NONE IS HANDED MORE THAN THE BOUND, even of a file no log would keep.
+	big := oversized{content: strings.Repeat("<", queries.SeatHarnessFileViewMaxBytes/6+1<<10)}
+	got, err := askHolding(t, harnessSources(t, big), "ana", "seat_harness_file",
+		map[string]any{"harness": "claude-code", "path": "x.md", "parts_bytes": 16 << 20})
+	if err != nil {
+		t.Fatal(err)
 	}
-	greedy := harnessFile(t, h, "claude-code", "memory/long.md", "text_bytes", 8<<20)
-	if !greedy.Cut || len(greedy.Parts) != 1 || len(greedy.Parts[0].Text) != queries.SeatHarnessFileViewMaxBytes {
-		t.Errorf("a read asking for 8 MiB reads cut=%v with %d parts, want it held to the bound", greedy.Cut,
-			len(greedy.Parts))
+	greedy := got.(queries.HarnessFileAnswer)
+	if sent := sentBytes(t, greedy.Parts); !greedy.Cut || sent > queries.SeatHarnessFileViewMaxBytes ||
+		sent < queries.SeatHarnessFileViewMaxBytes-6 {
+		t.Errorf("a read asking for 16 MiB reads cut=%v, sending %d bytes; want it held to the bound %d",
+			greedy.Cut, sent, queries.SeatHarnessFileViewMaxBytes)
 	}
 }
 
@@ -469,7 +504,7 @@ func TestAHarnessFileTheSeatDoesNotKeepIsNotFound(t *testing.T) {
 func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{
-		"HarnessMemoryFile.Path": provenance.FieldName, "HarnessMemoryFile.WrittenBy": provenance.FieldName,
+		"HarnessFileRow.Path": provenance.FieldName, "HarnessFileRow.WrittenBy": provenance.FieldName,
 		"HarnessMemoryEntry.Key": provenance.FieldName, "HarnessAuthor.Seat": provenance.FieldName,
 		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
@@ -477,15 +512,16 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
 	// format it registered, the turn id it minted.
 	engines := map[string]bool{
-		"HarnessMemoryAnswer.Handle": true, "HarnessMemorySet.Harness": true, "HarnessMemoryFile.Format": true,
+		"HarnessMemoryAnswer.Handle": true, "HarnessMemorySet.Harness": true, "HarnessFileRow.Format": true,
 		"HarnessMemoryEntry.Turn": true, "HarnessFileAnswer.Handle": true, "HarnessFileAnswer.Harness": true,
-		"HarnessFilePart.Turn": true, "HarnessMemoryAnswer.Next": true, "HarnessMemoryFile.Kind": true,
+		"HarnessFilePart.Turn": true, "HarnessMemoryAnswer.Next": true, "HarnessFileRow.Kind": true,
 		"HarnessAuthor.Kind": true, "HarnessMemoryAnswer.ReadLevel": true, "HarnessFileAnswer.ReadLevel": true,
 	}
 	got := map[string]string{}
 	for _, typ := range []reflect.Type{
 		reflect.TypeFor[queries.HarnessMemoryAnswer](), reflect.TypeFor[queries.HarnessMemorySet](),
-		reflect.TypeFor[queries.HarnessMemoryFile](), reflect.TypeFor[queries.HarnessMemoryEntry](),
+		reflect.TypeFor[queries.HarnessFileRow](), reflect.TypeFor[queries.HarnessMemoryFile](),
+		reflect.TypeFor[queries.HarnessMemoryEntry](),
 		reflect.TypeFor[queries.HarnessTurnRead](), reflect.TypeFor[queries.HarnessAuthor](),
 		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
 	} {
@@ -592,7 +628,7 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	holdShape(t, "HarnessMemoryFile", files, false)
 	holdShape(t, "HarnessMemoryEntry", entries, false)
 
-	var answers, parts []map[string]any
+	var answers, parts, rows []map[string]any
 	for _, path := range slices.Sorted(maps.Keys(h.files)) {
 		got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_file",
 			map[string]any{"harness": "claude-code", "path": path})
@@ -604,12 +640,12 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 		if list, ok := answer["parts"].([]any); ok && len(list) > 0 {
 			parts = append(parts, rowsOf(t, answer["parts"])...)
 		}
-		files = append(files, asMap(t, answer["file"]))
+		rows = append(rows, asMap(t, answer["file"]))
 	}
 	collect(parts)
 	holdShape(t, "HarnessFileAnswer", answers, false)
 	holdShape(t, "HarnessFilePart", parts, false)
-	holdShape(t, "HarnessMemoryFile", files, false)
+	holdShape(t, "HarnessFileRow", rows, false)
 	holdShape(t, "HarnessTurnRead", reads, false)
 	holdShape(t, "HarnessAuthor", authors, false)
 

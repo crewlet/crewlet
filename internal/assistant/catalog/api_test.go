@@ -978,7 +978,7 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 			"query": map[string]any{"history": "true"}}, "history=true"},
 		{map[string]any{"route": "GET /agents/{id}/memory/harness/{harness}/file",
 			"path":  map[string]any{"id": "qa", "harness": "codex"},
-			"query": map[string]any{"path": "AGENTS.md"}}, "path=AGENTS.md&text_bytes=1024"},
+			"query": map[string]any{"path": "AGENTS.md"}}, "parts_bytes=4096&path=AGENTS.md"},
 	} {
 		req, err := read.Request(c.args)
 		if err != nil {

@@ -45,8 +45,8 @@ export interface HarnessMemoryEntry {
   read: HarnessTurnRead | null;
 }
 
-/** One harness file as a listing shows it, no contents. */
-export interface HarnessMemoryFile {
+/** What a harness file's row says of it, no contents. */
+export interface HarnessFileRow {
   /** Its path in its harness's home (`memory/MEMORY.md`). */
   path: string;
   kind: HarnessFileKind;
@@ -56,6 +56,10 @@ export interface HarnessMemoryFile {
   /** The actor of the record that last wrote it, and when. */
   written_by: string;
   written_at: string;
+}
+
+/** One harness file as a listing shows it: its row and its entries. */
+export interface HarnessMemoryFile extends HarnessFileRow {
   entries: HarnessMemoryEntry[];
 }
 
@@ -86,8 +90,11 @@ export interface HarnessFilePart {
 export interface HarnessFileAnswer {
   handle: string;
   harness: string;
-  /** In file order; empty where `unreadable` says why nothing was read. */
+  /** In file order, each with its entry's turn and read; empty where
+   *  `unreadable` says why nothing was read. */
   parts: HarnessFilePart[];
+  /** How many parts past the read's bound were left out whole. */
+  parts_omitted: number;
   /** Why the file is shown whole rather than by entry, where the format did
    *  not split it. */
   whole?: string;
@@ -96,6 +103,6 @@ export interface HarnessFileAnswer {
   /** The parts end before the file does, at the read's bound; the file's
    *  whole size is `file.size`. */
   cut: boolean;
-  file: HarnessMemoryFile;
+  file: HarnessFileRow;
   read_level: string;
 }

@@ -237,14 +237,18 @@ export function HarnessFileView({ answer }: { answer: HarnessFileAnswer }) {
       {answer.parts.map((part, i) => (
         <HarnessPartView key={`${part.key}#${i}`} path={answer.file.path} part={part} />
       ))}
-      {answer.cut && <p className="t-caption">{cutWords(shown, answer.file.size)}</p>}
+      {answer.cut && (
+        <p className="t-caption">{cutWords(shown, answer.file.size, answer.parts_omitted)}</p>
+      )}
     </div>
   );
 }
 
-/** What a cut file says of itself: how much is shown of how much. */
-export function cutWords(shown: number, size: number): string {
-  return `Shown up to ${fmtBytes(shown)} of its ${fmtBytes(size)}: the rest is past what one read shows.`;
+/** What a cut file says of itself: how much is shown of how much, and how
+ *  many of its entries are left out. */
+export function cutWords(shown: number, size: number, omitted: number): string {
+  const left = omitted > 0 ? `, and ${plural(omitted, "more entry", "more entries")} with it` : "";
+  return `Shown up to ${fmtBytes(shown)} of its ${fmtBytes(size)}: the rest is past what one read shows${left}.`;
 }
 
 /** One part of a file: its key, its text as the file holds it, and its turn's marks. */

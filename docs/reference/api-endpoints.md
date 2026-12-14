@@ -4233,7 +4233,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `agent_memory` | `{id, limit}` | `GET /agents/{id}/memory`. A seat's trail, so it takes `audit.seat.read` — the seat's lead, or `admin`. ANSWERED BY THE NODE HOLDING THE SEAT, which it names (`held_by`, or `none` with an empty answer for a seat no node holds; `unavailable` while the holder is silent or still taking the seat) — every node keeps a copy of a seat's memory and only the holder keeps it current. Two collections, each a page (`limit`, at most 50; the episodes also end at 1 MiB of text, so a page can be shorter) with its counted total beside it: the diary (`diary_total`) and the episodes (`episodes_total`). Plus `latest_reflection` (the newest live diary entry, whatever the page) and `onboarded_at`. An episode's `ask` and `plan_summary` are their OPENINGS, at most 600 bytes each — the figure a seat is shown of a past turn's words before only their two ends are kept (`learning.EpisodeAccountBytes`) — with each whole text's size in `ask_bytes` and `plan_summary_bytes`. The diary is keyed on the derived agent id and the episodes on the seat's handle; both are resolved from the one identifier a caller has, the handle. See [the route](#get-agentsidmemory) |
 | `agent_episode` | `{id, episode}` | `GET /agents/{id}/memory/episodes/{episode}`. A seat's trail, so it takes `audit.seat.read`, as `agent_memory` does. ONE EPISODE WHOLE — what the turn was asked and what it did, complete — answered by the seat's holder as `agent_memory` is (`held_by`); `episode: null` for one the seat no longer holds. See [the route](#get-agentsidmemoryepisodesepisode) |
 | `seat_harness_memory` | `{id, cursor, read_level, …}` | `GET /agents/{id}/memory/harness`. A seat's trail, so it takes `audit.seat.read`, as `agent_memory` does. The files each of the seat's harnesses keeps between turns, a page of whole harnesses in name order with `next_cursor`, read through the estate router at the caller's freshness. No contents. See [the route](#get-agentsidmemoryharness) |
-| `seat_harness_file` | `{id, harness, path, text_bytes, read_level, …}` | `GET /agents/{id}/memory/harness/{harness}/file`. Decided as `seat_harness_memory` is. One file's text, split into entries by its format and redacted, at most 1 MiB of text (`cut` past it). See [the route](#get-agentsidmemoryharnessharnessfile) |
+| `seat_harness_file` | `{id, harness, path, parts_bytes, read_level, …}` | `GET /agents/{id}/memory/harness/{harness}/file`. Decided as `seat_harness_memory` is. One file's text, split into entries by its format and redacted, its parts at most 7 MiB as sent (`cut` past it). See [the route](#get-agentsidmemoryharnessharnessfile) |
 | `memory_overview` | `{}` | **Decided per seat by `audit.seat.read`**, as `agent_memory` is, and answered for exactly the seats the caller may read — every one for `admin`, a lead's own agents for a lead, none for anybody else; a seat this node cannot decide makes the whole answer `unavailable` rather than a shorter list. Each seat's memory totals — `diary_total`, `episodes_total`, `last_reflection_at` and the `latest_reflection` itself — each counted by the node holding the seat, gathered in ONE scatter rather than a read per seat, with `held_by` per row (`none` for a seat no node holds, nothing counted), an `unavailable` reason on a row whose holder did not answer, and the fleet `coverage`. The seats the caller may read, handle order, no cap. See [the section](#memory_overview) |
 | `executor_sessions` | `{handle, cursor, limit, read_level, …}` | `GET /agents/{id}/sessions`. The seat's EXECUTOR SESSIONS, the latest begun first: a row per turn whose executor captured its harness's session or that read its conversation, naming the sealed object in the fleet's object store that holds the session its harness kept when its run ended — the whole record of what the run read, called and wrote — and how the turn ended. A seat's trail, so it takes `audit.seat.read` — the seat, its lead or `admin`, the verb an executor's tail is decided by — and an absent `handle` is the caller's own seat. Read through the estate router, so any node answers, at the caller's freshness (`read_level`; this surface's own when absent). A page of `limit` rows (25 when absent, 100 at most) with `next_cursor`, the cursor of the page after it, absent on the last; `read_level` and `position` say how it was read, and `complete: false` that the answering copy holds a record of the log it could not read. Each row says which launch would continue it (`continued_by`: `relaunch` while its turn is live, `next_turn` once it has ended, `next_fire` once a fire of a schedule has), whether it would (`continuable`, `null` where that cannot be said now), where (`continues_in`: `any_box` or `parked_box`) and where not, why (`not_continuable`), the session its turn's first launch was handed (`base_turn`), whether it is in progress (`in_progress`: its turn has not ended and its row names a kept session, with the engine's sentence for one, `in_progress_note`) and the engine's note on a session its turn went on past (`kept_note`: kept up to a session its turn went on past, or of a turn that was lost). See [the route](#get-agentsidsessions) |
 | `executor_session` | `{handle, turn_id, cursor, read_level, …}` | `GET /agents/{id}/sessions/{turn_id}`. One turn's session and a page of its TRANSCRIPT, its sealed object opened and read as its harness recorded it — entries of `brief`, `note`, `late_call`, `wake`, `model`, `tool_call`, `tool_result`, `summary` and `unread` — every entry's text redacted at this read. Decided as `executor_sessions` is, and it shows more than the run's live output did: every call's input and each result's text, to an entry's bound. A page holds at most 200 entries and 1 MiB of text, each entry at most 16 KiB, and `cut` says why it ends where it does, `next_cursor` the cursor of the page after it, absent on the last; `read_level`, `position` and `complete` say how the session's row was read. A node decodes at most two transcripts at once, and a question past them waits for a slot, nothing opened, for as long as its caller does. An object the store no longer holds, one that does not open, one that is no archive and one this build does not read are each an answer (`state`) with the engine's sentence (`why`), never a failure. Its first page says of the row whether a launch would continue the session, and a later page leaves `continuable` null. A turn the seat keeps no row of is `not_found`: it recorded none, or its row went with the end of a later turn of its conversation that was handed it, past the retention, or with the seat. A session released while it is read is said as released, from its row read again: `not_found`, or `state: none`, each saying nothing more of it can be read. See [the route](#get-agentsidsessionsturn_id) |
@@ -7545,7 +7545,7 @@ attributes (`web`). No text: one file's is the next route.
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 
 One harness file's text, its path in `?path=` (a path holds slashes no segment
-may). Also the `seat_harness_file` query, which takes `{id, harness, path, text_bytes}`.
+may). Also the `seat_harness_file` query, which takes `{id, harness, path, parts_bytes}`.
 Decided as `GET /agents/{id}/memory/harness` is.
 
 ```json
@@ -7556,8 +7556,9 @@ Decided as `GET /agents/{id}/memory/harness` is.
     { "key": "", "text": "The release window moved to Thursday.\n",
       "turn_id": "<turn>", "read": { "…": "as the listing's" } }
   ],
+  "parts_omitted": 0,
   "cut": false,
-  "file": { "path": "memory/release.md", "…": "the listing's file row" },
+  "file": { "path": "memory/release.md", "…": "the listing's file row, no entries" },
   "read_level": "follower"
 }
 ```
@@ -7567,12 +7568,17 @@ format, each with the turn its row names for that key and what that turn had
 read. Every text is redacted at this read. A format this build does not know,
 one that finds no entry in the text and one that fails to split it each show
 the file whole as one part, and `whole` says why in the engine's words (a
-format's failure can quote the file). The text is held to **1 MiB** after
-redaction, a transcript page's bound: past it the parts end on a character
-boundary and `cut` is `true`; the file's whole size is `file.size`. A reader
-may ask for less with `text_bytes` (never more): the assistant's read asks for
-1 KiB, the file's opening, so the text arrives whole in the 16 KiB its model
-reads of a step, escaped as JSON at most seven times over. A file kept
+format's failure can quote the file). The parts are held to **7 MiB** as this
+answer sends them, each part's JSON counted whole (its text escaped, its key,
+turn and read beside it), so neither the text's escaping nor the count of
+entries takes the answer past the 8 MiB reply: the largest file a seat keeps,
+beside its set's every entry, is sent whole. Past the bound the part that
+crosses it ends on a character boundary, the parts after it are counted in
+`parts_omitted`, and `cut` is `true`; the file's whole size is `file.size`. A
+reader may ask for less with `parts_bytes` (never more): the assistant's read
+asks for 4 KiB, the file's opening, so what it is sent arrives whole in the
+16 KiB its model reads of a step, which reads the answer encoded once more.
+A file kept
 in the object store is opened on the node that answers; one that no longer
 opens (gone, or sealed under a key this node lacks) or a node with no object
 store answers `parts: []` and `unreadable`, the engine's sentence of why, never

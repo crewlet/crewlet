@@ -75,8 +75,8 @@ func TestAFileItsFormatSplitsIsShownByEntry(t *testing.T) {
 	if whole != "" || len(parts) != 2 {
 		t.Fatalf("a file of a splitting format reads %v (whole: %q), want its two entries", parts, whole)
 	}
-	shown, cut := harnessParts(parts, []executordomain.HarnessEntry{{Key: "beta", Turn: "turn-b"}}, 1<<10)
-	if cut || shown[0].Key != "alpha" || shown[0].Turn != "" || shown[1].Key != "beta" ||
+	shown, _, cut, err := harnessParts(parts, []executordomain.HarnessEntry{{Key: "beta", Turn: "turn-b"}}, 1<<10)
+	if err != nil || cut || shown[0].Key != "alpha" || shown[0].Turn != "" || shown[1].Key != "beta" ||
 		shown[1].Turn != "turn-b" || shown[1].Text != "beta two\n" {
 		t.Errorf("the entries read %+v, want alpha with no turn and beta by turn-b", shown)
 	}
@@ -116,41 +116,72 @@ func TestAFileItsFormatCannotSplitIsShownWholeWithTheReason(t *testing.T) {
 	}
 }
 
-// THE VIEW'S BOUND IS HELD ACROSS PARTS, ON A RUNE BOUNDARY: parts within it
-// are whole, the part crossing it is cut to what fits without splitting a
-// rune, none follow it, and the answer says it was cut; parts ending exactly
-// at it are whole and not cut.
+// THE VIEW'S BOUND IS HELD ACROSS PARTS AS THEY ARE SENT, ON A RUNE
+// BOUNDARY, at every bound from nothing to the whole: what is sent of the
+// parts, their JSON and a comma each (escapes, keys, turns and reads
+// included), is within it; every part but the last sent is whole and the last
+// is a prefix on a rune boundary; the rest are counted; nothing more fits
+// (the next rune, of the last part or the next one, would cross it); and cut
+// says whether any text was left out.
 //
-// Mutation: cut at `>=`, cut mid-rune, keep parts after the cut, or leave the
-// mark off, and a check goes red.
+// Mutation: measure a part by its text alone, cut at `>=`, cut mid-rune, keep
+// parts after the cut, miscount them, or leave the mark off, and a check goes
+// red.
 func TestTheViewsBoundIsHeldAcrossPartsOnARuneBoundary(t *testing.T) {
 	t.Parallel()
-	parts := []executorkeep.Entry{{Key: "a", Text: "abcd"}, {Key: "b", Text: "é€ü"}, {Key: "c", Text: "z"}}
-	for _, c := range []struct {
-		bound int
-		texts []string
-		cut   bool
-	}{
-		{bound: 12, texts: []string{"abcd", "é€ü", "z"}},
-		{bound: 11, texts: []string{"abcd", "é€ü"}, cut: true},
-		// MID-RUNE: past "abcd", é takes two bytes, € three and ü two.
-		{bound: 10, texts: []string{"abcd", "é€"}, cut: true},
-		{bound: 9, texts: []string{"abcd", "é€"}, cut: true},
-		{bound: 8, texts: []string{"abcd", "é"}, cut: true},
-		{bound: 7, texts: []string{"abcd", "é"}, cut: true},
-		{bound: 5, texts: []string{"abcd"}, cut: true},
-		{bound: 4, texts: []string{"abcd"}, cut: true},
-	} {
-		shown, cut := harnessParts(parts, nil, c.bound)
-		var texts []string
-		for _, p := range shown {
-			if !utf8.ValidString(p.Text) {
-				t.Errorf("bound %d: part %s is cut mid-rune: %q", c.bound, p.Key, p.Text)
-			}
-			texts = append(texts, p.Text)
+	parts := []executorkeep.Entry{{Key: "a", Text: "ab<d"}, {Key: "b", Text: "é€ü"}, {Key: "c", Text: `"z`}}
+	read := &executorkeep.TurnProvenance{Turn: "turn-b", Authors: []executorkeep.EntryAuthor{{Seat: "bo"}}}
+	entries := []executordomain.HarnessEntry{{Key: "b", Turn: "turn-b", Provenance: read}}
+	cost := func(key, text string) int {
+		t.Helper()
+		part := HarnessFilePart{Key: key, Text: text}
+		if key == "b" {
+			part.Turn, part.Read = "turn-b", turnRead(read)
 		}
-		if cut != c.cut || strings.Join(texts, "|") != strings.Join(c.texts, "|") {
-			t.Errorf("bound %d shows %q (cut %v), want %q (cut %v)", c.bound, texts, cut, c.texts, c.cut)
+		n, err := partBytes(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	whole := 0
+	for _, p := range parts {
+		whole += cost(p.Key, p.Text)
+	}
+	for bound := 0; bound <= whole+1; bound++ {
+		shown, omitted, cut, err := harnessParts(parts, entries, bound)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spent := 0
+		for i, p := range shown {
+			spent += cost(p.Key, p.Text)
+			if p.Key != parts[i].Key || !utf8.ValidString(p.Text) || !strings.HasPrefix(parts[i].Text, p.Text) ||
+				(i < len(shown)-1 && p.Text != parts[i].Text) {
+				t.Errorf("bound %d: part %d reads %q of %q, want it whole, or the last a prefix on a rune "+
+					"boundary", bound, i, p.Text, parts[i].Text)
+			}
+		}
+		if spent > bound || len(shown)+omitted != len(parts) {
+			t.Errorf("bound %d: sends %d bytes of %d parts and counts %d omitted", bound, spent, len(shown), omitted)
+		}
+		// NOTHING MORE FITS: the next rune, of the last part or the next one.
+		next := len(shown)
+		var more int
+		switch {
+		case next > 0 && shown[next-1].Text != parts[next-1].Text:
+			last := shown[next-1]
+			rest := parts[next-1].Text[len(last.Text):]
+			_, size := utf8.DecodeRuneInString(rest)
+			more = spent - cost(last.Key, last.Text) + cost(last.Key, parts[next-1].Text[:len(last.Text)+size])
+		case next < len(parts):
+			_, size := utf8.DecodeRuneInString(parts[next].Text)
+			more = spent + cost(parts[next].Key, parts[next].Text[:size])
+		}
+		wantCut := more != 0
+		if cut != wantCut || (wantCut && more <= bound) {
+			t.Errorf("bound %d: cut=%v with %d bytes sent, and the next rune would take it to %d: want what "+
+				"fits, cut where text is left", bound, cut, spent, more)
 		}
 	}
 }

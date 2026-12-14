@@ -53,6 +53,7 @@ function answer(over: Partial<HarnessFileAnswer> = {}): HarnessFileAnswer {
         },
       },
     ],
+    parts_omitted: 0,
     cut: false,
     file: file(),
     read_level: "local",
@@ -163,16 +164,18 @@ test("a turn that read nothing of anybody's carries no mark", () => {
   expect(screen.queryByText("read the web")).toBeNull();
 });
 
-// A FILE PAST WHAT ONE READ SHOWS says so, with its whole size: the parts on
-// screen are not the file.
-test("a cut file says so with its whole size", () => {
+// A FILE PAST WHAT ONE READ SHOWS says so, with its whole size and the
+// entries it leaves out: the parts on screen are not the file.
+test("a cut file says so with its whole size and the entries left out", () => {
   const size = 3 << 20;
   render(
     <Router>
-      <HarnessFileView answer={answer({ cut: true, file: file({ size }) })} />
+      <HarnessFileView answer={answer({ cut: true, parts_omitted: 3, file: file({ size }) })} />
     </Router>,
   );
-  expect(screen.getByText(cutWords(36, size))).toBeTruthy();
+  expect(screen.getByText(cutWords(36, size, 3))).toBeTruthy();
+  expect(cutWords(36, size, 3)).toContain("3 more entries");
+  expect(cutWords(36, size, 0)).not.toContain("entr");
 });
 
 test("a file read whole says why, and an unreadable one says why it shows nothing", () => {
