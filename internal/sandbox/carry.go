@@ -99,6 +99,11 @@ type ArchiveTrim struct {
 	// one its pack kept beside it (internal/sandbox/executor's trimwhole.go):
 	// the pack's word, or the take's own bound.
 	Whole WholeOutcome
+	// Shed is the plan files the pack left out of the archive, largest first,
+	// to keep it within the bound once its record was cut
+	// (internal/sandbox/executor's planShed), as its box named them; nil where
+	// none were. A whole archive read in its place sheds none.
+	Shed *executorkeep.ShedPlans
 }
 
 // WholeOutcome is what came of the whole archive a pack that trimmed at the

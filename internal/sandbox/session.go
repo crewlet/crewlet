@@ -645,6 +645,10 @@ type SessionCapture struct {
 	// history before its newest compaction is not in it, which Sessions and
 	// read_session say. Carried by an older build as RunBegan is.
 	Trimmed bool `json:"trimmed,omitempty"`
+	// ShedPlans is the box's word on the plan files its pack left out to keep
+	// the session within the bound ([ArchiveTrim.Shed]), which Sessions and
+	// read_session name. Carried by an older build as RunBegan is.
+	ShedPlans *executorkeep.ShedPlans `json:"shed_plans,omitempty"`
 	// trimWhole is why a trimmed capture's whole archive was not kept instead
 	// ([ArchiveTrim.Whole]), held by the node that took it for its meter
 	// alone: a capture another node lands is counted by `unsaid`.
@@ -761,6 +765,11 @@ func (c SessionCapture) Bounded() error {
 	if c.PlainBytes < 0 || c.PlainBytes > executorkeep.SessionPlainMaxBytes {
 		return fmt.Errorf("sandbox: its archive expands to %d bytes, outside the 0 to %d it may: %w",
 			c.PlainBytes, executorkeep.SessionPlainMaxBytes, ErrCaptureUnbounded)
+	}
+	if c.ShedPlans != nil && !c.ShedPlans.Within() {
+		return fmt.Errorf("sandbox: its shed plan files are not what a pack names (at most %d, each a path of "+
+			"at most %d bytes): %w", executorkeep.ShedPlansMaxNamed, executorkeep.ShedPathMaxBytes,
+			ErrCaptureUnbounded)
 	}
 	if len(c.BridgeOpen) > maxOpenPlaces {
 		return fmt.Errorf("sandbox: it names %d open places, past the %d it may: %w", len(c.BridgeOpen),
@@ -2176,7 +2185,7 @@ func captureStamp(row PendingRun, launch string, place int64, final, interrupted
 		SessionID: taken.Archive.SessionID, ArchiveFormat: taken.Archive.Format, ArchiveSize: taken.Archive.Size,
 		RunBegan: taken.Archive.RunStart.Began, RunAfter: taken.Archive.RunStart.After,
 		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(),
-		trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
+		ShedPlans: taken.Archive.Trim.Shed, trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
 		Workspace: path.Join(box.Home(), WorkspaceSubdir), SeatBudget: policy.SeatBudget,
 		// THE BOUND THE TAKE RAN UNDER (its MaxBytes and its take's budget,
 		// takeContext), so its life is counted at that bound, whatever its size.
@@ -2272,7 +2281,7 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 	if taken.Fallback != nil {
 		if fallback, kept := taken.Fallback(); fallback == CarryFellBack {
 			spooled.stamp.ArchiveSize, spooled.stamp.Trimmed = kept.Size, kept.Trim.Trimmed()
-			spooled.stamp.trimWhole = kept.Trim.Whole
+			spooled.stamp.ShedPlans, spooled.stamp.trimWhole = kept.Trim.Shed, kept.Trim.Whole
 		}
 	}
 	// AND THE PLAINTEXT IT EXPANDS TO, as the scrub read it whole: what a
@@ -3458,7 +3467,8 @@ func (c *Coordinator) finishCapture(ctx context.Context, by time.Time, run Pendi
 		log.InfoContext(ctx, "executor_session_kept", "turn_id", run.TurnID, "agent", run.AgentHandle,
 			"launch_seq", stamp.LaunchSeq, "capture_seq", stamp.CaptureSeq, "object", stamp.Object,
 			"bytes", stamp.ObjectSize, "media", stamp.mediaBytes(), "media_fresh", len(stamp.Media)-carried,
-			"media_carried", carried, "session", stamp.SessionID, "trimmed", stamp.Trimmed)
+			"media_carried", carried, "session", stamp.SessionID, "trimmed", stamp.Trimmed,
+			"plans_shed", stamp.ShedPlans != nil)
 		c.meterTrim(stamp)
 	default:
 		sayNotKept(ctx, slog.LevelWarn, loss, run.TurnID, "agent", run.AgentHandle,
