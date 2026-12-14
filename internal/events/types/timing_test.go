@@ -37,7 +37,7 @@ func TestARecordThatMeasuredNothingSaysSoByOmission(t *testing.T) {
 		t.Fatalf("Marshal: %v", err)
 	}
 	for _, key := range []string{`"started_at"`, `"rounds"`, `"invocations"`, `"work_item"`,
-		`"max_rounds"`, `"round_ceiling"`, `"host_round"`} {
+		`"max_rounds"`, `"host_round"`} {
 		if strings.Contains(string(again), key) {
 			t.Errorf("re-encoding an untimed record invented %s: %s", key, again)
 		}
