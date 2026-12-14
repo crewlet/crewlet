@@ -304,6 +304,8 @@ const DEFAULTS: Record<string, unknown> = {
     onboarded_at: "",
     held_by: "node-1",
   },
+  // THE MEMORY TAB DRAWS THE SEAT'S HARNESS MEMORY beside its own: none kept.
+  seat_harness_memory: { handle: "swe", harnesses: [], read_level: "stale" },
   // THE MEMORY TAB LISTS THE SEAT'S EXECUTOR SESSIONS under its memory, so
   // every case that opens it is answered a list — none, here — and a session
   // the address names reads as one whose turn captured nothing.

@@ -634,6 +634,9 @@ const NO_MEMORY = {
   held_by: "node-1",
 };
 
+/** A seat's harness memory with nothing kept, which the memory tab draws beside Memory. */
+const NO_HARNESS_MEMORY = { handle: "ceo", harnesses: [], read_level: "stale" };
+
 /** A seat's executor sessions with none kept, which Memory lists under it. */
 const NO_SESSIONS = {
   handle: "ceo",
@@ -680,6 +683,7 @@ describe("the screens", () => {
         tokens: rollup(),
         turns: { turns: [], next: null },
         agent_memory: NO_MEMORY,
+        seat_harness_memory: NO_HARNESS_MEMORY,
         executor_sessions: NO_SESSIONS,
       },
     ],
