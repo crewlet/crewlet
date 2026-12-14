@@ -39,11 +39,11 @@ import (
 // SeatHarnessFileViewMaxBytes is the most of one harness file's text a read
 // hands out, after redaction, cut on a rune boundary past it and marked.
 //
-// THE TRANSCRIPT'S PAGE BOUND ([executor.TranscriptMaxBytes]): text the API
-// node sends a person, escaped up to six times, within the one reply every
-// transport the engine has carries. A file is at most
-// [executorkeep.HarnessFileMaxBytes], the same mebibyte, so only a redaction
-// that lengthens a file near it is cut.
+// THE TRANSCRIPT'S PAGE BOUND ([executor.TranscriptMaxBytes]), on the same
+// path: text the API node sends a person, which JSON escapes up to six times,
+// within the 8 MiB reply every transport carries (queue.MaxPayloadBytes). A
+// file is at most [executorkeep.HarnessFileMaxBytes], the same mebibyte, so
+// only a redaction that lengthens a file near it is cut.
 const SeatHarnessFileViewMaxBytes = executor.TranscriptMaxBytes
 
 // SeatHarnessMemory is a seat's harness files as this surface reads them: a
@@ -122,9 +122,8 @@ type HarnessAuthor struct {
 
 // HarnessFileAnswer is one harness file's text, as its format splits it.
 type HarnessFileAnswer struct {
-	Handle  string            `json:"handle"`
-	Harness string            `json:"harness"`
-	File    HarnessMemoryFile `json:"file"`
+	Handle  string `json:"handle"`
+	Harness string `json:"harness"`
 
 	// Parts are the file's text in file order: its entries as its format
 	// splits them, or the file whole as one part (key "") where Whole says
@@ -146,6 +145,11 @@ type HarnessFileAnswer struct {
 	// redacted text (`text_bytes`, [SeatHarnessFileViewMaxBytes]); the
 	// file's whole size is File.Size.
 	Cut bool `json:"cut"`
+
+	// File is the file's row as the listing shows it. AFTER THE TEXT, so a
+	// reader that cuts the answer (the assistant's, to what its model reads)
+	// keeps the text before a long list of entries.
+	File HarnessMemoryFile `json:"file"`
 
 	ReadLevel statelog.ReadLevel `json:"read_level"`
 }

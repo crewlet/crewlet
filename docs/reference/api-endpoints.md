@@ -7569,12 +7569,12 @@ Decided as `GET /agents/{id}/memory/harness` is.
 {
   "handle": "swe",
   "harness": "claude-code",
-  "file": { "path": "memory/release.md", "…": "the listing's file row" },
   "parts": [
     { "key": "", "text": "The release window moved to Thursday.\n",
       "turn_id": "<turn>", "read": { "…": "as the listing's" } }
   ],
   "cut": false,
+  "file": { "path": "memory/release.md", "…": "the listing's file row" },
   "read_level": "follower"
 }
 ```
@@ -7588,7 +7588,8 @@ format's failure can quote the file). The text is held to **1 MiB** after
 redaction, a transcript page's bound: past it the parts end on a character
 boundary and `cut` is `true`; the file's whole size is `file.size`. A reader
 may ask for less with `text_bytes` (never more): the assistant's read asks for
-8 KiB, the file's opening, so its answer fits one step. A file kept
+1 KiB, the file's opening, so the text arrives whole in the 16 KiB its model
+reads of a step, escaped as JSON at most seven times over. A file kept
 in the object store is opened on the node that answers; one that no longer
 opens (gone, or sealed under a key this node lacks) or a node with no object
 store answers `parts: []` and `unreadable`, the engine's sentence of why, never
