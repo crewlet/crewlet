@@ -70,6 +70,9 @@ type writeNode struct {
 	applier  *atlasdomain.Applier
 	waiter   *nodeWaiter
 	verifier *recordseal.Verifier
+	// clock is the instant this node's writer authors at, writerClock unless
+	// a case moves it before it writes.
+	clock *time.Time
 
 	mu       sync.Mutex
 	consumed uint64
@@ -124,15 +127,17 @@ func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 	if err != nil {
 		t.Fatalf("build the publisher: %v", err)
 	}
+	clock := new(time.Time)
+	*clock = writerClock
 	writer, err := atlasdomain.NewWriter(atlasdomain.WriterDeps{
 		Publisher: publisher, DB: db.Reader(),
-		Now: func() time.Time { return writerClock },
+		Now: func() time.Time { return *clock },
 	})
 	if err != nil {
 		t.Fatalf("build the writer: %v", err)
 	}
 	n := &writeNode{t: t, db: db, log: log, writer: writer, waiter: waiter,
-		verifier: verifier, applier: atlasdomain.NewApplier()}
+		verifier: verifier, applier: atlasdomain.NewApplier(), clock: clock}
 	waiter.advance = n.drain
 	return n
 }

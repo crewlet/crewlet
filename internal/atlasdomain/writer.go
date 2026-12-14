@@ -255,6 +255,8 @@ func (w *Writer) Observe(ctx context.Context, c Call, claim atlas.Claim, seen Ob
 func (w *Writer) claim(ctx context.Context, c Call, claim atlas.Claim, src atlas.Source,
 	ifMatch uint64) (statelog.Result, error) {
 
+	// THE STAMP ONLY VALIDATES: [claimOf] leaves it off the wire, so every
+	// claim's instant is the one the log took it at (ADR-0210).
 	claim.Source, claim.Position, claim.ObservedAt = src, 0, w.now()
 	// Recordable first: a key shaped like a credential is refused before a
 	// grammar refusal repeats it.
