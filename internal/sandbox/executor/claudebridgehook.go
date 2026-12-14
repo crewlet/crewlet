@@ -143,11 +143,11 @@ func writeClaudeGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunR
 	}
 	guard := claudeGuardHooks(bridges, paths)
 	err = writeClaudeSettings(ctx, box, paths.ClaudeSettingsGuarded(), claudeGuardedSettings{
-		claudeSettings: newClaudeSettings(pin), Hooks: map[string]any{claudeEventToolCall: guard}})
+		claudeSettings: newClaudePinnedSettings(pin), Hooks: map[string]any{claudeEventToolCall: guard}})
 	if err != nil || !req.Steer.Set() {
 		return err
 	}
-	notes := claudeSteerSettings(req.Steer, pin)
+	notes := claudeSteerSettings(req.Steer, newClaudePinnedSettings(pin))
 	hooks := map[string]any{claudeEventToolCall: guard}
 	for event, matchers := range notes.Hooks {
 		hooks[event] = matchers

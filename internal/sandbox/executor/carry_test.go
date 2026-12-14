@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -116,7 +117,8 @@ func transcriptOf(box sandbox.Sandbox, session string) string {
 
 // THE WRAPPER PINS WHERE CLAUDE CODE KEEPS ITS SESSIONS, over whatever set it:
 // CLAUDE_CONFIG_DIR (the box home's `.claude`), CLAUDE_CODE_PROJECT_DIR_NAME (one
-// constant for every run) and auto memory off, exported inside the login shell
+// constant for every run) and auto memory off (on again in the pinned settings,
+// TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff), exported inside the login shell
 // after the unsets of the variables that switch hooks off and before the harness,
 // so no value from the seat's environment, the image or a profile survives.
 //
@@ -130,7 +132,8 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	p := paths(b)
 	script := startAndScript(t, runner, b, sandbox.RunRequest{Brief: "x"})
 	unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE "+
-		"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE; ")
+		"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE "+
+		"CLAUDE_CODE_POST_TURN_MEMORY CLAUDE_CODE_POST_TURN_MEMORY_CONFIG CLAUDE_CODE_POST_TURN_MEMORY_SYNC; ")
 	pinned := strings.Index(script, "export CLAUDE_CONFIG_DIR=")
 	start := strings.Index(script, "claude -p ")
 	if unset < 0 || pinned < unset || start < pinned {
@@ -161,6 +164,63 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	} {
 		if !slices.Contains(env, want) {
 			t.Errorf("the harness's environment lacks %s, the seat's own value replaced", want)
+		}
+	}
+}
+
+// THE SEAT'S CLAUDE MEMORY IS ON, AND ITS BACKGROUND PASSES OFF (#2612), on a
+// release handed the pinned settings, whatever the seat or a repository set:
+// the settings' env forces memory on ("0", which no setting outranks) and
+// blanks the post-turn pass's switches, `autoDreamEnabled` is false, and the
+// wrapper unsets those switches. Below the pin's floor memory stays off (the
+// wrapper's "1"), since nothing holds the consolidation pass there.
+//
+// Mutation: drop the "0" from the pin, the dream setting from the pinned copy,
+// or the pass's switches from the unsets, and a check goes red.
+func TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff(t *testing.T) {
+	t.Parallel()
+	seat := map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_POST_TURN_MEMORY": "1",
+		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG": "{}", "CLAUDE_CODE_POST_TURN_MEMORY_SYNC": "1"}
+	for _, release := range []string{"2.1.310", "2.1.309"} {
+		pinned := executor.ReleaseAtLeast(release, executor.ClaudeSettingsPinFloor)
+		runner, b := sessionBox(t, release)
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", Env: seat})
+		env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n")
+		if !slices.Contains(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
+			t.Errorf("%s: the harness starts without the wrapper's CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", release)
+		}
+		for _, name := range []string{"CLAUDE_CODE_POST_TURN_MEMORY=", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG=",
+			"CLAUDE_CODE_POST_TURN_MEMORY_SYNC="} {
+			if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, name) }) {
+				t.Errorf("%s: the harness starts with the seat's %s, which runs a pass no stream counts", release, name)
+			}
+		}
+		named := after(argvOf(t, b), "--settings")
+		var settings struct {
+			Env   map[string]string `json:"env"`
+			Dream *bool             `json:"autoDreamEnabled"`
+		}
+		if err := json.Unmarshal([]byte(boxFile(t, b, named)), &settings); err != nil {
+			t.Fatalf("%s: the settings %q do not read: %v", release, named, err)
+		}
+		if !pinned {
+			if settings.Env != nil || settings.Dream != nil {
+				t.Errorf("%s, below the pin's floor, is handed settings it cannot validate: %+v", release, settings)
+			}
+			continue
+		}
+		if got, set := settings.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]; !set || got != "0" {
+			t.Errorf("%s: the settings set CLAUDE_CODE_DISABLE_AUTO_MEMORY to %q, want 0, the seat's memory on",
+				release, got)
+		}
+		for _, name := range []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
+			"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"} {
+			if got, set := settings.Env[name]; !set || got != "" {
+				t.Errorf("%s: the settings leave %s at %q, want it blank over a repository's own", release, name, got)
+			}
+		}
+		if settings.Dream == nil || *settings.Dream {
+			t.Errorf("%s: the settings leave autoDreamEnabled %v, want false", release, settings.Dream)
 		}
 	}
 }

@@ -136,9 +136,10 @@ func planKeptApart(t *testing.T, paths Paths) []string {
 			kept = append(kept, path.Join(paths.Home, rel))
 		}
 	}
+	kept = append(kept, memoryScopePaths(paths)...)
 	claude, qwen := paths.ClaudeConfigDir(), paths.QwenDir()
 	return append(kept,
-		claude+"/projects/*/memory", claude+"/settings.json", claude+"/settings.local.json",
+		claude+"/settings.json", claude+"/settings.local.json",
 		claude+"/hooks", claude+"/CLAUDE.md", claude+"/.credentials.json", paths.Home+"/.claude.json",
 		qwen+"/settings.json", qwen+"/QWEN.md", qwen+"/oauth_creds.json")
 }
