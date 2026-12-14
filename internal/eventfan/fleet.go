@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -61,33 +62,40 @@ type Fleet struct {
 	// sentence. Nil counts nothing.
 	Report func(Question, Coverage, time.Duration)
 
-	// Clock is the ASKER'S clock: every question is asked at one instant
-	// read from it, which this node's own read and every peer's floor the
-	// history at — see [store.EventLog]. Nil is the wall clock. Read to the
-	// microsecond, whatever it carries finer ([instant]).
+	// FleetTime is the ASKER'S fleet time, required: every question is
+	// asked at ONE reading of it ([fleettime.Clock.AskedAt]), whose earliest
+	// edge this node's own read and every peer's count the history back
+	// from and whose latest caps a window's newest rows — see
+	// [store.EventLog]. Read to the microsecond ([instant]).
 	//
-	// A dependency rather than a call to time.Now buried in each question,
+	// A dependency rather than a clock read buried in each question,
 	// because the instant is what the answer is about: a question asked of
 	// three nodes is one question only if all three answer it as of the
 	// same moment, and the moment has to come from one place to be one.
-	Clock func() time.Time
+	FleetTime fleettime.Clock
 }
 
-// now is the instant a question is asked at, read ONCE per question.
-func (f *Fleet) now() time.Time {
-	if f.Clock != nil {
-		return instant(f.Clock())
-	}
-	return instant(time.Now())
+// now is the pair a question is asked at, read ONCE per question: the floor
+// at the earliest the fleet's time can be, so no row inside the history is
+// hidden, and the ceiling at the latest, so no row stamped by then is.
+func (f *Fleet) now() (floorAt, at time.Time) {
+	floorAt, at = f.FleetTime.AskedAt()
+	return instant(floorAt), instant(at)
 }
 
-// askedAt is the instant a question is asked at: the one its caller pinned —
+// AskedAt is ONE reading of the asker's fleet time as the pair a question is
+// asked at ([store.ListQuery.At]), for a caller that pins several questions to
+// one instant, or claims what a read covered from the floor it was read at.
+func (f *Fleet) AskedAt() (floorAt, at time.Time) { return f.now() }
+
+// asked is the pair a question is asked at: the one its caller pinned —
 // another answer's own, so the two halves of one screen share it — or [now].
-func (f *Fleet) askedAt(pinned time.Time) time.Time {
-	if pinned.IsZero() {
+// A caller pins both or neither; the store refuses half a pair.
+func (f *Fleet) asked(floorAt, at time.Time) (time.Time, time.Time) {
+	if floorAt.IsZero() && at.IsZero() {
 		return f.now()
 	}
-	return instant(pinned)
+	return instant(floorAt), instant(at)
 }
 
 // instant is t at the STORE'S RESOLUTION, the microsecond ([store.EncodeTime]).
@@ -105,8 +113,8 @@ func instant(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) 
 //
 // What a single node, an embedded engine and a test read history through — the
 // answer is exactly the store's, with a coverage that says so.
-func Solo(self string, local *store.EventLog) *Fleet {
-	return &Fleet{Self: self, Local: local}
+func Solo(self string, local *store.EventLog, fleet fleettime.Clock) *Fleet {
+	return &Fleet{Self: self, Local: local, FleetTime: fleet}
 }
 
 // Listing is a keyset page from the fleet, newest first.
@@ -119,10 +127,11 @@ type Listing struct {
 	// cursor — see listPartOf.
 	More bool
 
-	// At is the instant the page was asked at, which every node floored it
-	// at — for [TurnDetail.At]'s reason: a caller composing one answer from
-	// this page and a second read asks the second at the same instant.
-	At time.Time
+	// FloorAt and At are the pair the page was asked at, every node's floor
+	// counted back from FloorAt — for [TurnDetail.At]'s reason: a caller
+	// composing one answer from this page and a second read asks the second
+	// at the same pair.
+	FloorAt, At time.Time
 }
 
 // Trace is every row of one trace the fleet holds, up to the cap.
@@ -153,14 +162,14 @@ type TurnDetail struct {
 	// fell in a capped read's middle is still named.
 	Nodes []string
 
-	// At is the instant the turn was asked at, which every node floored
-	// its part at. Returned so a caller composing ONE answer from this
-	// read and another — the turn page's other attempts — asks the second
-	// at the same instant ([store.TurnQuery.At]): read at a later one, a
-	// row between the two horizons is in this turn and missing from the
-	// second read, which then lists the turn shown as starting later, or
-	// not at all.
-	At time.Time
+	// FloorAt and At are the pair the turn was asked at, every node's part
+	// floored counting back from FloorAt. Returned so a caller composing ONE
+	// answer from this read and another — the turn page's other attempts —
+	// asks the second at the same pair ([store.TurnQuery.At]): read at a
+	// later one, a row between the two horizons is in this turn and missing
+	// from the second read, which then lists the turn shown as starting
+	// later, or not at all.
+	FloorAt, At time.Time
 }
 
 // TurnPage is a page of turns from the fleet.
@@ -440,8 +449,8 @@ func (f *Fleet) List(ctx context.Context, q store.ListQuery) (Listing, Coverage,
 	if q.Limit <= 0 {
 		q.Limit = store.DefaultListLimit
 	}
-	// ONE INSTANT for the page and the siblings, on every node.
-	q.At = f.askedAt(q.At)
+	// ONE PINNED PAIR for the page and the siblings, on every node.
+	q.FloorAt, q.At = f.asked(q.FloorAt, q.At)
 	g, err := gather(ctx, f, QuestionEvents, listParamsOf(q), nil,
 		func(ctx context.Context) (listPart, error) { return listPartOf(ctx, f.Local, q) })
 	if err != nil {
@@ -452,10 +461,10 @@ func (f *Fleet) List(ctx context.Context, q store.ListQuery) (Listing, Coverage,
 	if q.RelatedAgent != "" && g.fanned {
 		traces := store.TraceIDsOf(rows)
 		if len(traces) > 0 {
-			p := traceRowsParams{TraceIDs: traces, Limit: q.Limit, At: q.At}
+			p := traceRowsParams{TraceIDs: traces, Limit: q.Limit, FloorAt: q.FloorAt}
 			sib, err := gather(ctx, f, QuestionTraceRows, p, nil,
 				func(ctx context.Context) (listPart, error) {
-					sibs, err := f.Local.TraceRows(ctx, traces, q.Limit, q.At)
+					sibs, err := f.Local.TraceRows(ctx, traces, q.Limit, q.FloorAt)
 					return listPart{Rows: sibs}, err
 				})
 			if err != nil {
@@ -482,7 +491,7 @@ func (f *Fleet) List(ctx context.Context, q store.ListQuery) (Listing, Coverage,
 		}
 	}
 	f.report(QuestionEvents, coverage, started)
-	return Listing{Rows: rows, More: more, At: q.At}, coverage, nil
+	return Listing{Rows: rows, More: more, FloorAt: q.FloorAt, At: q.At}, coverage, nil
 }
 
 // Histogram answers the log's time axis over the fleet.
@@ -499,7 +508,7 @@ func (f *Fleet) List(ctx context.Context, q store.ListQuery) (Listing, Coverage,
 // asked at.
 func (f *Fleet) Histogram(ctx context.Context, q store.HistogramQuery) (store.EventHistogram, Coverage, error) {
 	started := time.Now()
-	q.At = f.askedAt(q.At)
+	q.FloorAt, q.At = f.asked(q.FloorAt, q.At)
 	g, err := gather(ctx, f, QuestionSeries, seriesParamsOf(q), nil,
 		func(ctx context.Context) (store.EventHistogram, error) { return f.Local.Histogram(ctx, q) })
 	if err != nil {
@@ -517,7 +526,7 @@ func (f *Fleet) Histogram(ctx context.Context, q store.HistogramQuery) (store.Ev
 		}}})
 	}
 	f.report(QuestionSeries, coverage, started)
-	return merged.InsideHistory(q.At), coverage, nil
+	return merged.InsideHistory(q.FloorAt), coverage, nil
 }
 
 // ByID answers one event, from whichever node holds it.
@@ -528,9 +537,9 @@ func (f *Fleet) Histogram(ctx context.Context, q store.HistogramQuery) (store.Ev
 // either: every node floors its lookup at the asker's instant.
 func (f *Fleet) ByID(ctx context.Context, id string) (store.EventRecord, Coverage, error) {
 	started := time.Now()
-	at := f.now()
-	g, err := gather(ctx, f, QuestionEvent, idParams{ID: id, At: at}, nil,
-		func(ctx context.Context) (eventPart, error) { return eventPartOf(ctx, f.Local, id, at) })
+	floorAt, _ := f.now()
+	g, err := gather(ctx, f, QuestionEvent, idParams{ID: id, FloorAt: floorAt}, nil,
+		func(ctx context.Context) (eventPart, error) { return eventPartOf(ctx, f.Local, id, floorAt) })
 	if err != nil {
 		return store.EventRecord{}, Coverage{}, err
 	}
@@ -549,9 +558,9 @@ func (f *Fleet) ByID(ctx context.Context, id string) (store.EventRecord, Coverag
 // Trace answers every row sharing one trace, oldest first.
 func (f *Fleet) Trace(ctx context.Context, id string) (Trace, Coverage, error) {
 	started := time.Now()
-	at := f.now()
-	g, err := gather(ctx, f, QuestionTrace, idParams{ID: id, At: at}, nil,
-		func(ctx context.Context) (tracePart, error) { return tracePartOf(ctx, f.Local, id, at) })
+	floorAt, _ := f.now()
+	g, err := gather(ctx, f, QuestionTrace, idParams{ID: id, FloorAt: floorAt}, nil,
+		func(ctx context.Context) (tracePart, error) { return tracePartOf(ctx, f.Local, id, floorAt) })
 	if err != nil {
 		return Trace{}, Coverage{}, err
 	}
@@ -569,9 +578,9 @@ func (f *Fleet) Trace(ctx context.Context, id string) (Trace, Coverage, error) {
 // it — which, under custody, is not every node that ran part of it.
 func (f *Fleet) Turn(ctx context.Context, id string) (TurnDetail, Coverage, error) {
 	started := time.Now()
-	at := f.now()
-	g, err := gather(ctx, f, QuestionTurn, idParams{ID: id, At: at}, nil,
-		func(ctx context.Context) (turnPart, error) { return turnPartOf(ctx, f.Local, id, at) })
+	floorAt, at := f.now()
+	g, err := gather(ctx, f, QuestionTurn, idParams{ID: id, FloorAt: floorAt}, nil,
+		func(ctx context.Context) (turnPart, error) { return turnPartOf(ctx, f.Local, id, floorAt) })
 	if err != nil {
 		return TurnDetail{}, Coverage{}, err
 	}
@@ -582,7 +591,7 @@ func (f *Fleet) Turn(ctx context.Context, id string) (TurnDetail, Coverage, erro
 	}
 	rows, total, traces := MergeTurn(parts)
 	f.report(QuestionTurn, coverage, started)
-	return TurnDetail{Rows: rows, Total: total, Traces: traces, Nodes: turnNodes(g), At: at},
+	return TurnDetail{Rows: rows, Total: total, Traces: traces, Nodes: turnNodes(g), FloorAt: floorAt, At: at},
 		coverage, nil
 }
 
@@ -606,11 +615,11 @@ func turnNodes(g gathered[turnPart]) []string {
 func (f *Fleet) Phases(ctx context.Context, agentID string, limit int, before *store.Cursor) (Listing, Coverage, error) {
 	started := time.Now()
 	limit = phaseLimit(limit)
-	at := f.now()
-	p := phasesParams{AgentID: agentID, Limit: limit, Before: cursorOf(before), At: at}
+	floorAt, at := f.now()
+	p := phasesParams{AgentID: agentID, Limit: limit, Before: cursorOf(before), FloorAt: floorAt}
 	g, err := gather(ctx, f, QuestionPhases, p, nil,
 		func(ctx context.Context) (listPart, error) {
-			rows, more, err := f.Local.Phases(ctx, agentID, limit, AnswerBytes, before, at)
+			rows, more, err := f.Local.Phases(ctx, agentID, limit, AnswerBytes, before, floorAt)
 			return listPart{Rows: rows, Full: more}, err
 		})
 	if err != nil {
@@ -618,7 +627,7 @@ func (f *Fleet) Phases(ctx context.Context, agentID string, limit int, before *s
 	}
 	rows, more := MergeListing(g.parts(), limit)
 	f.report(QuestionPhases, g.coverage, started)
-	return Listing{Rows: rows, More: more, At: at}, g.coverage, nil
+	return Listing{Rows: rows, More: more, FloorAt: floorAt, At: at}, g.coverage, nil
 }
 
 // SeatPhases answers one seat's phase records, newest first, payload included —
@@ -635,11 +644,11 @@ func (f *Fleet) SeatPhases(ctx context.Context, agentID string, before *store.Cu
 		// with an empty one — the store says so the same way.
 		return Listing{}, solo(f.Self), nil
 	}
-	at := f.now()
-	p := phasesParams{AgentID: agentID, Before: cursorOf(before), At: at}
+	floorAt, at := f.now()
+	p := phasesParams{AgentID: agentID, Before: cursorOf(before), FloorAt: floorAt}
 	g, err := gather(ctx, f, QuestionSeatPhases, p, nil,
 		func(ctx context.Context) (listPart, error) {
-			rows, more, err := f.Local.AgentPhases(ctx, agentID, AnswerBytes, before, at)
+			rows, more, err := f.Local.AgentPhases(ctx, agentID, AnswerBytes, before, floorAt)
 			return listPart{Rows: rows, Full: more}, err
 		})
 	if err != nil {
@@ -647,7 +656,7 @@ func (f *Fleet) SeatPhases(ctx context.Context, agentID string, before *store.Cu
 	}
 	rows, more := MergeListing(g.parts(), store.AgentPhaseLimit)
 	f.report(QuestionSeatPhases, g.coverage, started)
-	return Listing{Rows: rows, More: more, At: at}, g.coverage, nil
+	return Listing{Rows: rows, More: more, FloorAt: floorAt, At: at}, g.coverage, nil
 }
 
 // Turns answers a page of turns, one row per turn however many nodes it ran on.
@@ -674,14 +683,14 @@ func (f *Fleet) Turns(ctx context.Context, q store.TurnQuery) (TurnPage, Coverag
 	}
 	q.Limit = turnPage(q.Limit)
 	q.IDs = nil
-	// THE WINDOW IS PINNED to the caller's instant (`q.At`, read here once
-	// only when it pinned none) before anybody is asked, for
+	// THE WINDOW IS PINNED to the caller's pair (`q.FloorAt` and `q.At`, read
+	// here once only when it pinned none) before anybody is asked, for
 	// [Fleet.PhaseTokens]' reason and because a node's half of a resumed turn
 	// can start inside the window while the turn began outside it elsewhere.
-	// The instant travels with it, so every node floors the window and its
+	// The pair travels with it, so every node floors the window and its
 	// shares at the asker's horizon, not its own ([store.TurnQuery.At]).
-	q.At = f.askedAt(q.At)
-	q.Since, q.Until = q.Window(q.At)
+	q.FloorAt, q.At = f.asked(q.FloorAt, q.At)
+	q.Since, q.Until = q.Window(q.FloorAt)
 	q.SinceDays = 0
 	wire := turnsParamsOf(q)
 	first, err := gather(ctx, f, QuestionTurns, wire, nil,
@@ -877,8 +886,8 @@ func (f *Fleet) PhaseTokens(ctx context.Context, q store.PhaseTokenQuery) ([]tok
 // the suite can walk pages of a window it can afford to write.
 func (f *Fleet) phaseTokens(ctx context.Context, q store.PhaseTokenQuery, size int) ([]tokens.Record, Coverage, error) {
 	started := time.Now()
-	q.At = f.askedAt(q.At)
-	q.Since, q.Until = q.Window(q.At)
+	q.FloorAt, q.At = f.asked(q.FloorAt, q.At)
+	q.Since, q.Until = q.Window(q.FloorAt, q.At)
 	q.SinceDays = 0
 	q.Before = nil
 	var (
@@ -935,15 +944,15 @@ func (f *Fleet) phaseTokens(ctx context.Context, q store.PhaseTokenQuery, size i
 // A COUNT OVER A NAMED WINDOW, never a page of events: the integrations answer
 // states one window, which a newest page doesn't.
 //
-// THE INSTANT IS THE ASKER'S, read once when unpinned; a caller naming a window
-// beside another read passes that read's instant ([Listing.At]) so both share
-// an edge: the window's top and every node's floor anchor. Nodes count rows
+// THE PAIR IS THE ASKER'S, read once when unpinned; a caller naming a window
+// beside another read passes that read's pair ([Listing.At]) so both share
+// edges: the window's top and every node's floor anchor. Nodes count rows
 // they KEEP and name unsettled custody rows
 // ([store.NotificationOutcomes.Unsettled]); the asker counts each once
 // ([settle], [MergeOutcomes]).
 func (f *Fleet) NotificationOutcomes(ctx context.Context, q store.OutcomeQuery) (store.NotificationOutcomes, Coverage, error) {
 	started := time.Now()
-	q.At = f.askedAt(q.At)
+	q.FloorAt, q.At = f.asked(q.FloorAt, q.At)
 	first, err := gather(ctx, f, QuestionNotificationOutcomes, outcomeParamsOf(q), nil,
 		func(ctx context.Context) (store.NotificationOutcomes, error) {
 			return f.Local.NotificationOutcomes(ctx, q)
@@ -971,7 +980,7 @@ func (f *Fleet) NotificationOutcomes(ctx context.Context, q store.OutcomeQuery) 
 // ([MergeToolCalls]).
 func (f *Fleet) ToolCalls(ctx context.Context, q store.ToolCallQuery) ([]store.ToolCall, Coverage, error) {
 	started := time.Now()
-	q.At = f.askedAt(q.At)
+	q.FloorAt, q.At = f.asked(q.FloorAt, q.At)
 	if q.Limit <= 0 || q.Limit > store.MaxToolCalls {
 		q.Limit = store.MaxToolCalls
 	}

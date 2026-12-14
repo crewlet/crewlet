@@ -66,7 +66,7 @@ func TestALaunchsPriceReachesTheRollup(t *testing.T) {
 	seedLaunch(t, log, "l1", base, "PM", 100, 0.25)
 	seedPhase(t, log, "p2", base.Add(time.Minute), "PM", 50)
 
-	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{SinceDays: 1})
+	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}
@@ -98,6 +98,7 @@ func TestAnInstantWindowSelectsExactlyItsOwnRows(t *testing.T) {
 	seedPhase(t, log, "after", base.Add(time.Hour), "PM", 8)
 
 	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{
+		FloorAt: time.Now(), At: time.Now(),
 		Since: base, Until: base.Add(time.Hour),
 	})
 	if err != nil {
@@ -132,7 +133,7 @@ func TestAPhaseTokenReadIsMeasuredFromTheInstantItIsHanded(t *testing.T) {
 	seedPhase(t, log, "then", at.Add(-time.Hour), "PM", 1)
 	seedPhase(t, log, "now", wall.Add(-time.Hour), "PM", 2)
 
-	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{SinceDays: 1, At: at})
+	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{FloorAt: at, SinceDays: 1, At: at})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}
@@ -163,6 +164,7 @@ func TestAPinnedSpendWindowIsCutAtItsOwnInstant(t *testing.T) {
 	seedPhase(t, log, "after-the-instant", at.Add(time.Minute), "PM", 1000)
 
 	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{
+		FloorAt:   at,
 		SinceDays: store.MaxPhaseTokenDays, At: at,
 	})
 	if err != nil {
@@ -188,7 +190,7 @@ func TestAWindowBelowTheFloorIsRaisedAndSaidSo(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	q := store.PhaseTokenQuery{Since: now.AddDate(-3, 0, 0)}
-	since, until := q.Window(now)
+	since, until := q.Window(now, now)
 	want := now.Add(-time.Duration(store.MaxPhaseTokenDays) * 24 * time.Hour)
 	if !since.Equal(want) {
 		t.Errorf("since = %s, want the floor at %s", since, want)
@@ -203,13 +205,13 @@ func TestAWindowBelowTheFloorIsRaisedAndSaidSo(t *testing.T) {
 	}
 
 	// A DAY COUNT STILL WORKS, and past the ceiling lands on the same floor.
-	if since, _ := (store.PhaseTokenQuery{SinceDays: 9000}).Window(now); !since.Equal(want) {
+	if since, _ := (store.PhaseTokenQuery{SinceDays: 9000}).Window(now, now); !since.Equal(want) {
 		t.Errorf("since from a day count = %s, want the floor at %s", since, want)
 	}
 	// AND AN ABSENT ONE IS THE DEFAULT WINDOW, not the floor: a caller that
 	// named nothing asked for a week, and answering with a month would make
 	// every unparameterised read scan four times what it meant to.
-	if since, _ := (store.PhaseTokenQuery{}).Window(now); !since.Equal(
+	if since, _ := (store.PhaseTokenQuery{}).Window(now, now); !since.Equal(
 		now.Add(-time.Duration(store.DefaultPhaseTokenDays) * 24 * time.Hour)) {
 		t.Errorf("since with nothing named = %s, want the default window", since)
 	}
@@ -225,7 +227,7 @@ func TestAnInvertedWindowCoversNothingRatherThanEverything(t *testing.T) {
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	since, until := store.PhaseTokenQuery{
 		Since: now.Add(-time.Hour), Until: now.Add(-2 * time.Hour),
-	}.Window(now)
+	}.Window(now, now)
 	if !since.Equal(until) {
 		t.Errorf("window = %s..%s, want an empty one at the later edge", since, until)
 	}

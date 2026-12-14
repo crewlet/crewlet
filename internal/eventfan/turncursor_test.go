@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/store"
@@ -44,7 +45,7 @@ func TestTwoTurnsAtOneMicrosecondAreBothOnTheWalkAcrossNodes(t *testing.T) {
 	for _, self := range []node{a, b} {
 		for _, limit := range []int{1, 2, 3} {
 			fan := fanFrom(self, "node-a", "node-b")
-			fan.Clock = func() time.Time { return at.Add(time.Hour) }
+			fan.FleetTime = fleettime.New(func() time.Time { return at.Add(time.Hour) }, nil)
 			var order []string
 			q := store.TurnQuery{SinceDays: 1, Limit: limit}
 			for range 20 {
@@ -148,7 +149,7 @@ func TestACutPageStopsTheMergeAtItsLastTurnByStartAndID(t *testing.T) {
 	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
 
 	fan := fanFrom(a, "node-a", "node-x")
-	fan.Clock = func() time.Time { return at.Add(time.Hour) }
+	fan.FleetTime = fleettime.New(func() time.Time { return at.Add(time.Hour) }, nil)
 	var order []string
 	query := store.TurnQuery{SinceDays: 1, Limit: 10}
 	for range 10 {

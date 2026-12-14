@@ -167,7 +167,8 @@ func wakesFor(t *testing.T, n *node, handle string) []*types.ExternalNotificatio
 	t.Helper()
 	var out []*types.ExternalNotification
 	for _, wake := range storedAs[*types.ExternalNotification](t, n, store.ListQuery{
-		Type: types.ExternalNotification{}.EventType(), Limit: storedLimit,
+		FloorAt: time.Now(),
+		Type:    types.ExternalNotification{}.EventType(), Limit: storedLimit,
 	}) {
 		if wake.Metadata[notify.RecipientField] == handle {
 			out = append(out, wake)
@@ -181,7 +182,8 @@ func wakesFor(t *testing.T, n *node, handle string) []*types.ExternalNotificatio
 func skipsFrom(t *testing.T, n *node, source string) []*types.NotificationSkipped {
 	t.Helper()
 	return storedAs[*types.NotificationSkipped](t, n, store.ListQuery{
-		Type: types.NotificationSkipped{}.EventType(), Source: "notify." + source,
+		FloorAt: time.Now(),
+		Type:    types.NotificationSkipped{}.EventType(), Source: "notify." + source,
 		Limit: storedLimit,
 	})
 }

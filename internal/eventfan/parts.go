@@ -68,8 +68,8 @@ type eventPart struct {
 	Event *store.EventRecord `json:"event,omitempty"`
 }
 
-func eventPartOf(ctx context.Context, log *store.EventLog, id string, at time.Time) (eventPart, error) {
-	rec, err := log.ByID(ctx, id, at)
+func eventPartOf(ctx context.Context, log *store.EventLog, id string, floorAt time.Time) (eventPart, error) {
+	rec, err := log.ByID(ctx, id, floorAt)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		// NOT HELD HERE is an answer, and the ordinary one: an event
@@ -132,10 +132,10 @@ func lastOf(rows []store.EventRecord) *store.EventRecord {
 // the rows, how many it holds, and which of those are unsettled — read apart, a
 // custody batch settled between two of them is counted by one and named by the
 // other (see internal/store's unsettled.go).
-func tracePartOf(ctx context.Context, log *store.EventLog, id string, at time.Time) (tracePart, error) {
+func tracePartOf(ctx context.Context, log *store.EventLog, id string, floorAt time.Time) (tracePart, error) {
 	var part tracePart
 	err := log.Snapshot(ctx, func(s store.EventSnapshot) error {
-		rows, err := s.Trace(ctx, id, at)
+		rows, err := s.Trace(ctx, id, floorAt)
 		if err != nil {
 			return err
 		}
@@ -144,14 +144,14 @@ func tracePartOf(ctx context.Context, log *store.EventLog, id string, at time.Ti
 			// ASKED, NOT INFERRED: a trace of exactly the cap holds every
 			// row it has. DEGRADES, because the rows are in hand and a
 			// missing caution badge beats a missing screen.
-			total, countErr := s.TraceEventCount(ctx, id, at)
+			total, countErr := s.TraceEventCount(ctx, id, floorAt)
 			if countErr != nil {
 				logger.WarnContext(ctx, "trace_extent_unavailable", "trace", id, "error", countErr)
 			} else {
 				part.Total = total
 			}
 		}
-		named, err := s.Unsettled(ctx, "trace_id", id, at)
+		named, err := s.Unsettled(ctx, "trace_id", id, floorAt)
 		if err != nil {
 			return err
 		}
@@ -239,11 +239,11 @@ const TurnClosingEvents = 32
 
 // turnPartOf reads one node's share of a turn from ONE SNAPSHOT of its log, for
 // [tracePartOf]'s reason.
-func turnPartOf(ctx context.Context, log *store.EventLog, id string, at time.Time) (turnPart, error) {
+func turnPartOf(ctx context.Context, log *store.EventLog, id string, floorAt time.Time) (turnPart, error) {
 	var part turnPart
 	err := log.Snapshot(ctx, func(s store.EventSnapshot) error {
 		var err error
-		part, err = readTurnPart(ctx, s, id, at)
+		part, err = readTurnPart(ctx, s, id, floorAt)
 		return err
 	})
 	if err != nil {
@@ -253,8 +253,8 @@ func turnPartOf(ctx context.Context, log *store.EventLog, id string, at time.Tim
 }
 
 // readTurnPart is [turnPartOf] inside its snapshot.
-func readTurnPart(ctx context.Context, log store.EventSnapshot, id string, at time.Time) (turnPart, error) {
-	head, cut, err := log.Turn(ctx, id, AnswerBytes, at)
+func readTurnPart(ctx context.Context, log store.EventSnapshot, id string, floorAt time.Time) (turnPart, error) {
+	head, cut, err := log.Turn(ctx, id, AnswerBytes, floorAt)
 	if err != nil {
 		return turnPart{}, err
 	}
@@ -269,13 +269,13 @@ func readTurnPart(ctx context.Context, log store.EventSnapshot, id string, at ti
 	// rows are in hand, and failing them over a count turns the largest
 	// turns into `query_failed`.
 	if cut || len(head) >= store.MaxTurnEvents {
-		total, countErr := log.TurnEventCount(ctx, id, at)
+		total, countErr := log.TurnEventCount(ctx, id, floorAt)
 		switch {
 		case countErr != nil:
 			logger.WarnContext(ctx, "turn_extent_unavailable", "turn", id, "error", countErr)
 		case total > len(head):
 			part.Total = total
-			closing, closingErr := log.TurnClosing(ctx, id, TurnClosingEvents, AnswerBytes/2, at)
+			closing, closingErr := log.TurnClosing(ctx, id, TurnClosingEvents, AnswerBytes/2, floorAt)
 			if closingErr != nil {
 				logger.WarnContext(ctx, "turn_ending_unavailable", "turn", id, "error", closingErr)
 			} else {
@@ -285,7 +285,7 @@ func readTurnPart(ctx context.Context, log store.EventSnapshot, id string, at ti
 	}
 	// EVERY TRACE THIS TURN TOUCHED, asked rather than derived from rows a
 	// cap may have dropped. Degrades like the reads above.
-	traces, tracesErr := log.TurnTraces(ctx, id, at)
+	traces, tracesErr := log.TurnTraces(ctx, id, floorAt)
 	if tracesErr != nil {
 		logger.WarnContext(ctx, "turn_traces_unavailable", "turn", id, "error", tracesErr)
 	} else {
@@ -294,13 +294,13 @@ func readTurnPart(ctx context.Context, log store.EventSnapshot, id string, at ti
 	// AND WHERE IT RAN, asked of the rows for the same reason and degrading
 	// the same way: a page that cannot say where its turn ran still shows
 	// the turn.
-	nodes, nodesErr := log.TurnNodes(ctx, id, at)
+	nodes, nodesErr := log.TurnNodes(ctx, id, floorAt)
 	if nodesErr != nil {
 		logger.WarnContext(ctx, "turn_nodes_unavailable", "turn", id, "error", nodesErr)
 	} else {
 		part.Nodes = nodes
 	}
-	named, err := log.Unsettled(ctx, "turn_id", id, at)
+	named, err := log.Unsettled(ctx, "turn_id", id, floorAt)
 	if err != nil {
 		return turnPart{}, err
 	}
@@ -371,7 +371,7 @@ func (p turnsPart) keep(n int) any {
 }
 
 // turnsPartOf reads one node's page of turn partials — or, on the second
-// scatter, its share of the named turns — floored at q.At, the instant the
+// scatter, its share of the named turns — floored at q.FloorAt, the floor the
 // asker cut the window from, never this node's own clock.
 func turnsPartOf(ctx context.Context, log *store.EventLog, q store.TurnQuery) (turnsPart, error) {
 	if len(q.IDs) > 0 {
@@ -442,7 +442,7 @@ func (p spendPart) keep(n int) any {
 	return spendPart{Records: p.Records[:n], Full: true}
 }
 
-// spendPartOf reads one node's spend records of a window, floored at q.At —
+// spendPartOf reads one node's spend records of a window, floored at q.FloorAt —
 // the asker's instant, for [turnsPartOf]'s reason.
 func spendPartOf(ctx context.Context, log *store.EventLog, q store.PhaseTokenQuery) (spendPart, error) {
 	records, err := log.PhaseTokens(ctx, q)

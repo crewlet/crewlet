@@ -72,7 +72,9 @@ func seedEvents(t *testing.T, log *store.EventLog, n int, mutate func(int, *stor
 
 // fleetOf is one store read as the fleet it is: a node alone, with nobody
 // else to ask, so every answer is the store's with a complete coverage.
-func fleetOf(log *store.EventLog) *eventfan.Fleet { return eventfan.Solo("node-a", log) }
+func fleetOf(log *store.EventLog) *eventfan.Fleet {
+	return eventfan.Solo("node-a", log, fleettime.New(nil, nil))
+}
 
 func registryOver(t *testing.T, s queries.Sources) *queries.Registry {
 	t.Helper()

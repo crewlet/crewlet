@@ -122,7 +122,7 @@ func appendSpend(t *testing.T, log *store.EventLog, eventType, id string, at tim
 
 func phaseTokens(t *testing.T, log *store.EventLog) []tokens.Record {
 	t.Helper()
-	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{SinceDays: 1})
+	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}

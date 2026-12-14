@@ -41,7 +41,7 @@ func TestThePhaseTokenReadCarriesAuxiliarySpend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{Since: at.Add(-time.Minute)})
+	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), Since: at.Add(-time.Minute)})
 	if err != nil {
 		t.Fatalf("PhaseTokens: %v", err)
 	}

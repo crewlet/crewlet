@@ -252,23 +252,24 @@ func (h *EventHistogram) Count(q HistogramQuery, r UnsettledRow, n int) {
 // answer, and an unbounded top edge is "up to now". Both edges snap OUTWARD to
 // the bucket, so end bars are whole. THE FLOOR SNAPS DOWN LIKE ANY BOTTOM EDGE,
 // so a clipped window begins at the bucket the floor cuts, a PARTIAL first bar.
-// Every node cuts it from the asker's pinned instant and a fleet sums bars INDEX
-// BY INDEX ([eventfan.MergeSeries]), so parts share edges; the partial bar is
-// dropped once, from the sum ([EventHistogram.InsideHistory]).
-func (q HistogramQuery) Window(now time.Time) (since, until time.Time) {
+// Every node cuts it from the asker's pinned pair, the floor counted back from
+// floorAt and an unbounded top at `at`, and a fleet sums bars INDEX BY INDEX
+// ([eventfan.MergeSeries]), so parts share edges; the partial bar is dropped
+// once, from the sum ([EventHistogram.InsideHistory]).
+func (q HistogramQuery) Window(floorAt, at time.Time) (since, until time.Time) {
 	step := q.Bucket.Step()
-	floor := now.Add(-EventHistory)
+	floor := floorAt.Add(-EventHistory)
 	since = q.Since
 	if since.IsZero() || since.Before(floor) {
 		since = floor
 	}
 	// THE EDGE THE SNAP IS MEASURED AGAINST, held apart from the query's
-	// field: an unbounded top edge means `now`, and comparing the truncated
+	// field: an unbounded top edge means `at`, and comparing the truncated
 	// result to the ZERO time would round the top DOWN, leaving every event
 	// of the bucket in progress in no bar and out of Total.
 	top := q.Until
 	if top.IsZero() {
-		top = now
+		top = at
 	}
 	if top.Before(since) {
 		since = top
@@ -285,11 +286,11 @@ func (q HistogramQuery) Window(now time.Time) (since, until time.Time) {
 }
 
 // HistoryStart is the first bucket boundary at or after the history floor
-// under `at`: where the first bar lying wholly inside the history begins, and
-// so where an axis a caller is shown may begin ([EventHistogram.InsideHistory]).
-func (b EventBucket) HistoryStart(at time.Time) time.Time {
+// under floorAt: where the first bar lying wholly inside the history begins,
+// and so where an axis a caller is shown may begin ([EventHistogram.InsideHistory]).
+func (b EventBucket) HistoryStart(floorAt time.Time) time.Time {
 	step := b.Step()
-	floor := at.Add(-EventHistory).UTC()
+	floor := floorAt.Add(-EventHistory).UTC()
 	start := floor.Truncate(step)
 	if start.Before(floor) {
 		start = start.Add(step)
@@ -297,8 +298,8 @@ func (b EventBucket) HistoryStart(at time.Time) time.Time {
 	return start
 }
 
-// InsideHistory is the axis as a caller is shown it: h, cut at the instant
-// `at`, without the bars that begin below the first whole bucket inside the
+// InsideHistory is the axis as a caller is shown it: h, floored at floorAt,
+// without the bars that begin below the first whole bucket inside the
 // history ([EventBucket.HistoryStart]).
 //
 // Such a bar reaches below the floor, which every count stops at, so its height
@@ -307,8 +308,8 @@ func (b EventBucket) HistoryStart(at time.Time) time.Time {
 // summed bar for bar). Since is raised to that bucket, and Total and Failed lose
 // the dropped bars' counts. A window WHOLLY below it comes back empty (Since and
 // Until on it, no bars). ByCategory counts the window asked for, so it stays.
-func (h EventHistogram) InsideHistory(at time.Time) EventHistogram {
-	start := h.Bucket.HistoryStart(at)
+func (h EventHistogram) InsideHistory(floorAt time.Time) EventHistogram {
+	start := h.Bucket.HistoryStart(floorAt)
 	drop := 0
 	for drop < len(h.Bars) {
 		bar, err := time.Parse(time.RFC3339, h.Bars[drop].At)
@@ -349,8 +350,11 @@ func (l *EventLog) Histogram(ctx context.Context, q HistogramQuery) (EventHistog
 	// ONE INSTANT FOR THE WHOLE ANSWER: the window is cut against it, and the
 	// bars and the facet counts are floored under it — see [ListQuery.At]
 	// for what flooring at a second read of the clock cost.
-	at := q.at()
-	since, until, query, args := q.barsSQL(at)
+	floorAt, at, err := asked(q.FloorAt, q.At)
+	if err != nil {
+		return EventHistogram{}, err
+	}
+	since, until, query, args := q.barsSQL(floorAt, at)
 	bars := int(until.Sub(since) / step)
 	if bars > MaxHistogramBuckets {
 		return EventHistogram{}, fmt.Errorf("%w: %s over %s is %d buckets, and the "+
@@ -364,7 +368,7 @@ func (l *EventLog) Histogram(ctx context.Context, q HistogramQuery) (EventHistog
 	var out EventHistogram
 	if err := l.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
-		out, err = q.read(ctx, tx, at, since, until, bars, query, args)
+		out, err = q.read(ctx, tx, floorAt, at, since, until, bars, query, args)
 		return err
 	}); err != nil {
 		return EventHistogram{}, err
@@ -373,7 +377,7 @@ func (l *EventLog) Histogram(ctx context.Context, q HistogramQuery) (EventHistog
 }
 
 // read is [EventLog.Histogram]'s answer, read in one transaction.
-func (q HistogramQuery) read(ctx context.Context, tx *sql.Tx, at, since, until time.Time,
+func (q HistogramQuery) read(ctx context.Context, tx *sql.Tx, floorAt, at, since, until time.Time,
 	bars int, query string, args []any,
 ) (EventHistogram, error) {
 	step := q.Bucket.Step()
@@ -406,7 +410,7 @@ func (q HistogramQuery) read(ctx context.Context, tx *sql.Tx, at, since, until t
 	// caller's own edges. Counted over the snapped window it would include
 	// up to two buckets the list will never show, and on a busy hour that
 	// is thousands of rows a chip claims and the list does not have.
-	byCategory, err := countBy(ctx, tx, q.ListQuery, "category", at)
+	byCategory, err := countBy(ctx, tx, q.ListQuery, "category", floorAt)
 	if err != nil {
 		return EventHistogram{}, err
 	}
@@ -438,7 +442,7 @@ func (q HistogramQuery) read(ctx context.Context, tx *sql.Tx, at, since, until t
 	}
 	// THE ROWS THIS NODE DOES NOT KNOW IT KEEPS come back out of every count,
 	// and are named instead (see unsettled.go).
-	where, whereArgs := q.unsettledWhere(at)
+	where, whereArgs := q.unsettledWhere(floorAt, at)
 	named, err := readUnsettled(ctx, tx, where, whereArgs)
 	if err != nil {
 		return EventHistogram{}, fmt.Errorf("store: event histogram: %w", err)
@@ -453,13 +457,13 @@ func (q HistogramQuery) read(ctx context.Context, tx *sql.Tx, at, since, until t
 }
 
 // unsettledWhere is the predicate [unsettledSQL] narrows the custody rows to for
-// one node's part of the axis, asked at `at`, and its arguments: every filter
+// one node's part of the axis, asked at the pinned pair, and its arguments: every filter
 // but the CATEGORY, over a window holding both the bars' snapped window and the
 // facets' asked one — because the two counts differ in exactly those, and each
 // row is placed the way each count placed it ([EventHistogram.Count]). The
 // history floor is the predicate's own, as it is both counts'.
-func (q HistogramQuery) unsettledWhere(at time.Time) ([]string, []any) {
-	since, until := q.Window(at)
+func (q HistogramQuery) unsettledWhere(floorAt, at time.Time) ([]string, []any) {
+	since, until := q.Window(floorAt, at)
 	filters := q.ListQuery
 	filters.Category = ""
 	// THE SNAPPED EDGES CONTAIN THE ASKED ONES, being snapped outward — but
@@ -469,12 +473,12 @@ func (q HistogramQuery) unsettledWhere(at time.Time) ([]string, []any) {
 	if q.Until.IsZero() {
 		filters.Until = time.Time{}
 	}
-	_, where, args, _ := filters.predicate(at)
+	_, where, args, _ := filters.predicate(floorAt)
 	return where, args
 }
 
 // barsSQL is the statement [EventLog.Histogram] counts its bars with when it is
-// asked at `at`, and its arguments, beside the window the bars cover — a
+// asked at the pinned pair, and its arguments, beside the window the bars cover — a
 // function of its own so TestEveryGroupedReadSeeksItsFiltersIndex reads the plan
 // of exactly the statement that runs. It counts THE WINDOW THE BARS COVER, not
 // the one asked for: edges snap to the bucket ([HistogramQuery.Window]).
@@ -484,12 +488,12 @@ func (q HistogramQuery) unsettledWhere(at time.Time) ([]string, []any) {
 // `event_time` the planner takes the filter's index range, where a facet count
 // grouped by a column intersected it with the primary key's floor range. Nothing
 // promises either choice stays, hence the gate.
-func (q HistogramQuery) barsSQL(at time.Time) (since, until time.Time, query string, args []any) {
+func (q HistogramQuery) barsSQL(floorAt, at time.Time) (since, until time.Time, query string, args []any) {
 	step := q.Bucket.Step()
-	since, until = q.Window(at)
+	since, until = q.Window(floorAt, at)
 	filters := q.ListQuery
 	filters.Since, filters.Until = since, until
-	from, where, args, col := filters.predicate(at)
+	from, where, args, col := filters.predicate(floorAt)
 	// Integer arithmetic on the stored microseconds — the column is a
 	// UnixMicro (see [EncodeTime]) — so the bucket is a division rather
 	// than a date function, and every engine agrees about what it means.
@@ -521,16 +525,16 @@ func (q HistogramQuery) barsSQL(at time.Time) (since, until time.Time, query str
 // Every other filter still applies, because a chip has to answer "how many,
 // given what is already narrowed".
 //
-// `at` is the instant the answer it belongs to is asked at, so the chips are
+// floorAt is the instant the answer it belongs to floors at, so the chips are
 // floored where the bars beside them are — see [ListQuery.predicate].
-func countBy(ctx context.Context, q querier, filters ListQuery, column string, at time.Time) (map[string]int, error) {
+func countBy(ctx context.Context, q querier, filters ListQuery, column string, floorAt time.Time) (map[string]int, error) {
 	switch column {
 	case "category":
 		filters.Category = ""
 	default:
 		return nil, fmt.Errorf("store: no facet count for %q", column)
 	}
-	query, args := filters.facetSQL(column, at)
+	query, args := filters.facetSQL(column, floorAt)
 
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -564,8 +568,8 @@ func countBy(ctx context.Context, q querier, filters ListQuery, column string, a
 // a trace, a turn, a unit of work, an item or a channel intersected that
 // filter's index with every row id of the thirty-day floor's range, on every
 // axis a screen draws.
-func (q ListQuery) facetSQL(column string, at time.Time) (string, []any) {
-	from, where, args, col := q.predicate(at)
+func (q ListQuery) facetSQL(column string, floorAt time.Time) (string, []any) {
+	from, where, args, col := q.predicate(floorAt)
 	return "SELECT " + column + ", COUNT(*) FROM (SELECT " + col(column) + " AS " + column +
 		" FROM " + from + " WHERE " + strings.Join(where, " AND ") + ") GROUP BY " + column, args
 }

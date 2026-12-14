@@ -92,22 +92,24 @@
 // asker sums — each node the rows it keeps, and the asker each row a custody
 // batch still in flight puts on two nodes once.
 //
-// # Every question is asked at one instant
+// # Every question is asked at one reading
 //
 // Exact for disjoint stores, and only if every store answers the same
 // question — and every one of these is floored at the thirty-day history
 // horizon, which is a function of WHEN it is asked. So the asker reads its
-// [Fleet.Clock] once per question — to the microsecond, the store's own
+// [Fleet.FleetTime] once per question — to the microsecond, the store's own
 // resolution, or the floor a statement applies and the window the asker pins
-// are two edges a tick apart — and sends the instant with it, and every
-// node floors at that instant rather than at its own clock; and one node's
-// part of an answer is read at that one instant throughout (see parts.go), so
-// a count is never floored a moment later than the rows it counts. Floored at
+// are two edges a tick apart — and sends both edges with it: every node
+// floors at the earliest, so no row inside the history is hidden, and caps a
+// window at the latest, so none stamped by then is (ADR-0203). One node's
+// part of an answer is read at that one pair throughout (see parts.go), so a
+// count is never floored a moment later than the rows it counts. Floored at
 // each node's own clock, a merged answer was a union of horizons, and a node
 // that answered a second late dropped that second's rows from an axis the
-// answer said covered them. A node refuses a question that carries no instant,
-// and a node on another protocol version refuses every question by version and
-// is named in the coverage ([Protocol]): none answers as of its own clock.
+// answer said covered them. A node refuses a question missing an edge it
+// reads, and a node on another protocol version refuses every question by
+// version and is named in the coverage ([Protocol]): none answers as of its
+// own clock.
 //
 // # Nothing above this package may read one node and call it the fleet
 //

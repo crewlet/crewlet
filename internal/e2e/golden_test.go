@@ -791,7 +791,7 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	// — a broadcast subscription and a publish listener — so one working
 	// says nothing about the other.
 	rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-		store.ListQuery{Limit: 200})
+		store.ListQuery{FloorAt: time.Now(), Limit: 200})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -991,8 +991,9 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		t.Errorf("the live rollup counts %v cache-written tokens over the phases, "+
 			"want the records' %v", got, cacheWrite)
 	}
+	now := time.Now()
 	stored, err := n.engine.Backends().Store.Events().PhaseTokens(t.Context(),
-		store.PhaseTokenQuery{SinceDays: 1, At: time.Now()})
+		store.PhaseTokenQuery{FloorAt: now, SinceDays: 1, At: now})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}
@@ -1962,7 +1963,7 @@ func TestAnOnboardingRefusalEndsTheTurnBeforeTheExecutor(t *testing.T) {
 
 	stored := func(eventType string) []*events.Event {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Type: eventType, Limit: 50})
+			store.ListQuery{FloorAt: time.Now(), Type: eventType, Limit: 50})
 		if err != nil {
 			return nil
 		}
@@ -2034,7 +2035,7 @@ func TestATurnsEventsJoinTheTriggersTrace(t *testing.T) {
 
 	waitFor(t, "the turn to complete", func() bool {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Limit: 200})
+			store.ListQuery{FloorAt: time.Now(), Limit: 200})
 		if err != nil {
 			return false
 		}
@@ -2047,7 +2048,7 @@ func TestATurnsEventsJoinTheTriggersTrace(t *testing.T) {
 	})
 
 	rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-		store.ListQuery{Limit: 200})
+		store.ListQuery{FloorAt: time.Now(), Limit: 200})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}

@@ -190,6 +190,12 @@ func (h *heldHistory) asked() int {
 	return h.n
 }
 
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (*heldHistory) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
+
 func (h *heldHistory) List(ctx context.Context, _ store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	h.mu.Lock()
 	h.n++
@@ -227,6 +233,12 @@ func (h *flakyHistory) instants() []time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.at)
+}
+
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (*flakyHistory) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
 }
 
 func (h *flakyHistory) List(context.Context, store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {

@@ -149,10 +149,8 @@ func (s Sources) turns(ctx context.Context, p Params) (any, error) {
 			"narrow the window with days= instead", ErrBadParams, q.Sort)
 	}
 
-	// ONE READING OF THE CLOCK, handed to every node: a window of whole
-	// days is cut from it, and each node cutting its own would merge pages
-	// cut a moment apart.
-	q.At = s.clock()
+	// UNPINNED: the fleet reads its fleet time once and hands that pair to
+	// every node ([eventfan.Fleet.Turns]), so no node cuts its own window.
 	page, coverage, err := s.Events.Turns(ctx, q)
 	if err != nil {
 		return nil, err

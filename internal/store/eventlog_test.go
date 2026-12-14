@@ -13,13 +13,13 @@ import (
 // the log's own clock.
 //
 // An answer from several reads, across a fleet, is one answer only if every
-// read floors at the ASKER'S instant: `At`, or the last argument. The row sits
-// a minute above the floor under a pinned instant an hour back (below it under
-// now, still on disk), so each read finds it pinned and not at now (zero).
+// read floors at the ASKER'S instant: `FloorAt`, or the last argument. The row
+// sits a minute above the floor under a pinned instant an hour back (below it
+// under now, still on disk), so each read finds it pinned and not at now.
 //
 // Mutation: floor any one of these reads at `now()` rather than the instant it
-// is handed and its pinned case loses the row; drop ByID's floor and its
-// unpinned case finds a row past the horizon.
+// is handed and its pinned case loses the row; drop ByID's floor and its case
+// asked at now finds a row past the horizon.
 func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
@@ -40,11 +40,11 @@ func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 		read func(at time.Time) (int, error)
 	}{
 		{"List", func(at time.Time) (int, error) {
-			rows, err := log.List(ctx, store.ListQuery{At: at})
+			rows, err := log.List(ctx, store.ListQuery{FloorAt: at, At: at})
 			return len(rows), err
 		}},
 		{"List by related agent", func(at time.Time) (int, error) {
-			rows, err := log.List(ctx, store.ListQuery{RelatedAgent: "id-pm", At: at})
+			rows, err := log.List(ctx, store.ListQuery{FloorAt: at, RelatedAgent: "id-pm", At: at})
 			return len(rows), err
 		}},
 		// ONE NODE'S PART OF THE AXIS, whose first bar is the day the floor
@@ -53,7 +53,7 @@ func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 		// TestAWindowTheFloorClipsIsCutAsEveryNodeCutsItAndShownFromItsFirstWholeBar).
 		{"Histogram", func(at time.Time) (int, error) {
 			h, err := log.Histogram(ctx, store.HistogramQuery{
-				ListQuery: store.ListQuery{At: at}, Bucket: store.BucketDay,
+				ListQuery: store.ListQuery{FloorAt: at, At: at}, Bucket: store.BucketDay,
 			})
 			return h.Total, err
 		}},
@@ -61,7 +61,7 @@ func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 		// the floor itself.
 		{"Histogram's chips", func(at time.Time) (int, error) {
 			h, err := log.Histogram(ctx, store.HistogramQuery{
-				ListQuery: store.ListQuery{At: at}, Bucket: store.BucketDay,
+				ListQuery: store.ListQuery{FloorAt: at, At: at}, Bucket: store.BucketDay,
 			})
 			return h.ByCategory["agent"], err
 		}},
@@ -119,7 +119,7 @@ func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 			if pinned != 1 {
 				t.Errorf("asked at %s it answers %d, want the row a minute above the floor under it", at, pinned)
 			}
-			unpinned, err := c.read(time.Time{})
+			unpinned, err := c.read(time.Now().UTC())
 			if err != nil {
 				t.Fatalf("asked at now: %v", err)
 			}
@@ -162,7 +162,7 @@ func TestAListingAndItsTraceSiblingsShareOneFloor(t *testing.T) {
 		}
 	}
 
-	rows, err := log.List(t.Context(), store.ListQuery{RelatedAgent: "id-pm", At: at, Limit: 10})
+	rows, err := log.List(t.Context(), store.ListQuery{FloorAt: at, RelatedAgent: "id-pm", At: at, Limit: 10})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

@@ -138,7 +138,7 @@ func everySeam(t *testing.T) queries.Sources {
 	cfg := company(t)
 	return queries.Sources{
 		State:    &livestate.LiveState{},
-		Events:   eventfan.Solo("node-a", &store.EventLog{}),
+		Events:   eventfan.Solo("node-a", &store.EventLog{}, fleettime.New(nil, nil)),
 		Usage:    usage.Reader{Estate: &store.DB{}},
 		Company:  companySource(t, cfg),
 		Coord:    coordmemory.New(),

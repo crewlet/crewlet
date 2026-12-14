@@ -2,7 +2,6 @@ package observe
 
 import (
 	"context"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/org"
@@ -50,7 +49,8 @@ func (r *TurnReconciler) Reconcile(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	turns, _, asked, err := seedTurns(ctx, r.history, agentSeats(r.organization()), time.Now().UTC())
+	floorAt, at := r.history.AskedAt()
+	turns, _, asked, err := seedTurns(ctx, r.history, agentSeats(r.organization()), floorAt, at)
 	if asked {
 		r.sink.ReconcileTurns(turns)
 	}
