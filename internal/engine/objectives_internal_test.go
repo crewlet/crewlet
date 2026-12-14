@@ -26,7 +26,7 @@ func TestTheAlarmReadingCarriesTheObjectivesTheMeterJudgedBurning(t *testing.T) 
 	for range 10 {
 		meter.Record(objectives.ViewFirstByte, time.Millisecond, false)
 	}
-	r := &retention{metrics: recorder, objectives: meter}
+	r := onDutysClock(&retention{metrics: recorder, objectives: meter})
 	var reading statelog.Reading
 	r.measures().read(&reading, time.Now(), nil)
 	if len(reading.ObjectiveBurns) != 1 || reading.ObjectiveBurns[0].Objective != objectives.ViewFirstByte {
@@ -50,7 +50,7 @@ func TestTheAlarmReadingCarriesTheObjectivesTheMeterJudgedBurning(t *testing.T) 
 	}
 
 	var quiet statelog.Reading
-	(&retention{}).measures().read(&quiet, time.Now(), nil)
+	(onDutysClock(&retention{})).measures().read(&quiet, time.Now(), nil)
 	if len(quiet.ObjectiveBurns) != 0 {
 		t.Errorf("a node with no meter carries burns %+v", quiet.ObjectiveBurns)
 	}

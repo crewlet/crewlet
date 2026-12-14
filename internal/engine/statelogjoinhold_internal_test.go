@@ -52,7 +52,7 @@ func TestAJoinPinsTheTailInTheArtefactsGeneration(t *testing.T) {
 	}
 	for _, domain := range registeredDomains() {
 		in := statelog.TrimInputs{
-			Generation: 3, Now: time.Now().UTC(),
+			Generation:    3,
 			HoldsReadable: true, HoldStale: statelog.TrimHoldStale,
 			Holds: holdsFor(holds, nil, domain.Stream().Name),
 		}
@@ -167,7 +167,7 @@ func watchedPastTheBound(t *testing.T, first, second coord.TrimHold, stream stri
 		t.Fatalf("list again: %v", err)
 	}
 	in := statelog.TrimInputs{
-		Generation: 1, Now: time.Now().UTC(),
+		Generation:    1,
 		HoldsReadable: true, HoldStale: statelog.TrimHoldStale,
 		Holds: holdsFor(holds, silent, stream),
 	}
@@ -372,12 +372,12 @@ func TestATrimTickSeesAJoinsPinOrTheRowThatReplacedIt(t *testing.T) {
 		}
 	}}
 
-	in, err := (&retention{fleet: fleet, nodeID: "node-a"}).read(ctx)
+	in, err := (onDutysClock(&retention{fleet: fleet, nodeID: "node-a"})).read(ctx)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	inputs := statelog.TrimInputs{
-		Generation: 1, Now: in.at,
+		Generation:      1,
 		Counted:         statelog.CountedSet(coord.LogAt(in.at), reportedPositions(in.positions, name), nil, nil),
 		CountedReadable: in.readable,
 		Holds:           holdsFor(in.holds, in.silent, stream), HoldsReadable: true,

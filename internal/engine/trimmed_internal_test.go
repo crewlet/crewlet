@@ -48,8 +48,8 @@ func TestEveryLogThatWritesAnchorsHasATrimmedRecord(t *testing.T) {
 // writes anchors is handed a sweep, and one that writes none is handed none.
 func TestATicksAnchorSweepsShareOneAlarmInterval(t *testing.T) {
 	t.Parallel()
-	r := &retention{state: everyRegisteredLog(), nodeID: "node-a",
-		estate: func() statelog.ReadEstate { return nil }}
+	r := onDutysClock(&retention{state: everyRegisteredLog(), nodeID: "node-a",
+		estate: func() statelog.ReadEstate { return nil }})
 	writers := 0
 	for _, running := range r.state.running() {
 		_, sweeps := r.sweepDeps(running)
@@ -218,10 +218,10 @@ func anchorsOf(t *testing.T, e *Engine, stream string) map[string]int64 {
 // builds it, over the given register.
 func sweepingRetention(e *Engine, fleet coord.Fleet) *retention {
 	s := e.core.Load().log
-	return &retention{
+	return onDutysClock(&retention{
 		fleet: fleet, state: s, nodeID: s.nodeID,
 		estate: func() statelog.ReadEstate { return s.estate().Reader() },
-	}
+	})
 }
 
 // A TICK REMOVES THE ANCHORS BELOW WHAT IT PURGED, on a real stream, through
@@ -300,7 +300,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 			}},
 		}},
 		backups: []coord.BackupPoint{{
-			Owner: r.nodeID, At: now, Verified: true,
+			Owner: r.nodeID, At: provedAt(now), Verified: true,
 			Streams: map[string]coord.Position{stream: {
 				Stream: stream, Generation: committed.Generation, Seq: to,
 			}},

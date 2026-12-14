@@ -255,6 +255,22 @@ func (p Proved) Lapse(d time.Duration) Lapse {
 	return Lapse{lapse: p.proved.Add(d)}
 }
 
+// Age is the most time that can have passed since p on c, read at the latest
+// the fleet's time can be, never negative. A DOOR (package doc): a duration
+// leaves here for a refusal's words or an alarm, which must never read a
+// proof younger than its grantor would. Zero for the zero Proved.
+func (p Proved) Age(c Clock) time.Duration {
+	if p.proved.IsZero() {
+		return 0
+	}
+	return max(c.latest().Sub(p.proved), 0)
+}
+
+// After reports whether p is later than other, by the two stamps alone and
+// no clock: the newer of two proofs. Two nodes' proofs order within their
+// measures' error.
+func (p Proved) After(other Proved) bool { return p.proved.After(other.proved) }
+
 // IsZero reports the zero Proved, as its time's IsZero does.
 func (p Proved) IsZero() bool { return p.proved.IsZero() }
 

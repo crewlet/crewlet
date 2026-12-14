@@ -180,7 +180,8 @@ the day a log's intake is measured over ends at it, and an eviction's fence
 window ages its tombstone, wherever a counted set is taken (the trim, the
 retention report, the snapshot loop, the object collector and the executor
 log's readers). A log's creation instant is its creator's clock, so it reads
-settled only with twice `objstore.AssumedClockSkew` of room. Unread, no
+settled only with twice `objstore.AssumedClockSkew` of room. A backup point is
+no log's stamp: its taker stamps it on the fleet's time (ADR-0203). Unread, no
 tombstone ages, so nobody is uncounted, and the tick neither publishes nor
 purges that log. The code log's push and publication instants pace Gitlet's
 publications, and a pull mirror's last sync its next, on that log's clock read

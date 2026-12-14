@@ -120,7 +120,11 @@ and never while the log's clock cannot be read.
 Every age the trim judges on a log is on that log's clock, read once a tick
 after its state: the records' stored instants and the tombstones are its
 broker's. A log whose clock cannot be read is neither published nor purged that
-tick, as when its state cannot be.
+tick, as when its state cannot be. A backup is no log's stamp: the node that
+takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
+it there, at the latest the fleet's time can be, so no node whose beat has
+measured its clock trims on a copy older than `backup_max_age`, whichever way
+that clock runs.
 
 A node **at boot** is counted by neither until its first position lands, which
 it publishes as its logs start, before it takes a presence lease; until then the

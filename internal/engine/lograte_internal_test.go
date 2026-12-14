@@ -198,7 +198,7 @@ func TestAGaugeFollowsAMeasurementThatBecameUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recorder: %v", err)
 	}
-	r := &retention{metrics: rec}
+	r := onDutysClock(&retention{metrics: rec})
 	stats, p := hourlyLog(100, 0)
 	iam := &fakeRateLog{stats: stats, p: p}
 	logs := []measuredLog{{domain: "iam", log: iam, clock: logClockAt(rateNow), replay: statelog.ReplayStrict}}
@@ -229,9 +229,9 @@ func TestTheCoverageGaugeFollowsAScanThatFailed(t *testing.T) {
 		t.Fatalf("recorder: %v", err)
 	}
 	var fail error
-	r := &retention{metrics: rec, coverage: func(context.Context) (float64, bool, error) {
+	r := onDutysClock(&retention{metrics: rec, coverage: func(context.Context) (float64, bool, error) {
 		return 0.97, true, fail
-	}}
+	}})
 	r.measureCoverage(t.Context())
 	fail = errors.New("the corpus could not be scanned")
 	r.measureCoverage(t.Context())
@@ -309,7 +309,7 @@ func TestATickThatCannotReadALogKeepsItsLastMeasurement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recorder: %v", err)
 	}
-	r := &retention{metrics: rec}
+	r := onDutysClock(&retention{metrics: rec})
 	if got := r.rateOf("iam"); got != nil {
 		t.Fatalf("a node that has never ticked holds a rate of %d", *got)
 	}

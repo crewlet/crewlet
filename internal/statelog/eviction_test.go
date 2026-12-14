@@ -81,10 +81,10 @@ func TestATombstoneIsAgedOnItsLogsClock(t *testing.T) {
 // Mutation: uncount on an unread clock, and the trim passes the node.
 func TestAnUnreadLogClockUncountsNobody(t *testing.T) {
 	t.Parallel()
-	in := baseInputs()
-	back := statelog.NodePosition{NodeID: "back", Generation: 1, Seq: 5_000, At: in.Now}
+	in, now := baseInputs(), time.Now()
+	back := statelog.NodePosition{NodeID: "back", Generation: 1, Seq: 5_000, At: now}
 	reported := append(slices.Clone(in.Counted), back)
-	tombs := []statelog.Tombstone{{NodeID: "back", At: in.Now.AddDate(-1, 0, 0), By: "operator"}}
+	tombs := []statelog.Tombstone{{NodeID: "back", At: now.AddDate(-1, 0, 0), By: "operator"}}
 	isBack := func(n statelog.NodePosition) bool { return n.NodeID == "back" }
 
 	in.Counted = statelog.CountedSet(coord.LogReading{}, reported, nil, tombs)
@@ -95,7 +95,7 @@ func TestAnUnreadLogClockUncountsNobody(t *testing.T) {
 		t.Fatalf("on an unread clock the trim reaches %d, past the evicted node's %d", d.To, back.Seq)
 	}
 	// READ, THE SAME TOMBSTONE UNCOUNTS IT: the unread clock is what kept it.
-	if slices.ContainsFunc(statelog.CountedSet(coord.LogAt(in.Now), reported, nil, tombs), isBack) {
+	if slices.ContainsFunc(statelog.CountedSet(coord.LogAt(now), reported, nil, tombs), isBack) {
 		t.Fatal("a read clock a year past the eviction still counts the node")
 	}
 }

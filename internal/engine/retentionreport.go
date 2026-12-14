@@ -27,6 +27,8 @@ import (
 // Report assembles this node's answer about the state log's retention.
 func (r *retention) Report(ctx context.Context) statelog.Report {
 	now := r.clock()
+	// One reading of the fleet's time, which every log's backup is aged on.
+	fleet := r.fleetTime.Pinned()
 	in := statelog.ReportInputs{
 		NodeID:      r.nodeID,
 		At:          now,
@@ -202,7 +204,10 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// acknowledged on its own: an alarm aging any one point stayed
 		// green beside the logs that point left out.
 		if newest, ok := r.newestCounted(backups, running.spec.Name); ok {
-			d.BackupAt = newest.At
+			d.BackupAt = newest.At.Shown()
+			// AGED AS THE TRIM AGES IT, on the fleet's time: the alarm
+			// never reads a copy younger than the term refuses it.
+			d.BackupAge = statelog.Age(newest.At.Age(fleet))
 		}
 		in.Domains = append(in.Domains, d)
 	}

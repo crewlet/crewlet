@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // ---- backup points ------------------------------------------------------ //
@@ -41,7 +42,7 @@ func (h *fleetHarness) backups() []coord.BackupPoint {
 func (h *fleetHarness) acknowledge(stream string, seq uint64, at time.Time) {
 	h.t.Helper()
 	h.putBackup(coord.BackupPoint{
-		Owner: coord.OperatorBackupOwner, At: at, Verified: true,
+		Owner: coord.OperatorBackupOwner, At: provedAt(at), Verified: true,
 		Streams: map[string]coord.Position{
 			stream: {Stream: stream, Generation: 1, Seq: seq},
 		},
@@ -50,13 +51,19 @@ func (h *fleetHarness) acknowledge(stream string, seq uint64, at time.Time) {
 
 // reach is how far the newest point covering stream reaches, and when it was
 // taken — the two facts the trim's backup term reads off it.
-func (h *fleetHarness) reach(stream string) (uint64, time.Time, bool) {
+func (h *fleetHarness) reach(stream string) (uint64, fleettime.Proved, bool) {
 	h.t.Helper()
 	newest, ok := coord.NewestBackupOf(h.backups(), stream)
 	if !ok {
-		return 0, time.Time{}, false
+		return 0, fleettime.Proved{}, false
 	}
 	return newest.Streams[stream].Seq, newest.At, true
+}
+
+// provedAt is at as a backup point's instant: a proof stamped on a clock
+// reading at, with no fleet measure to widen it.
+func provedAt(at time.Time) fleettime.Proved {
+	return fleettime.New(func() time.Time { return at }, nil).Proved()
 }
 
 var backupCases = []fleetCase{{
@@ -88,7 +95,7 @@ var backupCases = []fleetCase{{
 					"a later acknowledgement of another log replaced it (register %+v)",
 					want.stream, h.backups())
 			}
-			if seq != want.seq || !at.Equal(want.at) {
+			if seq != want.seq || !at.Equal(provedAt(want.at)) {
 				h.t.Errorf("%s: reaches %d at %v, want %d at %v — each log is aged "+
 					"by its own acknowledgement, never by a neighbour's",
 					want.stream, seq, at, want.seq, want.at)
@@ -114,7 +121,7 @@ var backupCases = []fleetCase{{
 			h.t.Errorf("two acknowledgements of one log left %d rows, want 1: %+v",
 				rows, h.backups())
 		}
-		if seq, at, _ := h.reach(trackerLog); seq != 1200 || !at.Equal(base.Add(time.Hour)) {
+		if seq, at, _ := h.reach(trackerLog); seq != 1200 || !at.Equal(provedAt(base.Add(time.Hour))) {
 			h.t.Errorf("the log reaches %d at %v, want the second acknowledgement's 1200",
 				seq, at)
 		}
@@ -127,20 +134,20 @@ var backupCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		base := h.now()
 		h.putBackup(coord.BackupPoint{
-			Owner: "node-a", At: base, Verified: true, Dir: "/backups/a/1", Bytes: 4096,
+			Owner: "node-a", At: provedAt(base), Verified: true, Dir: "/backups/a/1", Bytes: 4096,
 			Streams: map[string]coord.Position{
 				trackerLog: {Stream: trackerLog, Generation: 1, Seq: 100},
 				pagesLog:   {Stream: pagesLog, Generation: 1, Seq: 50},
 			},
 		})
 		h.putBackup(coord.BackupPoint{
-			Owner: "node-b", At: base, Verified: true,
+			Owner: "node-b", At: provedAt(base), Verified: true,
 			Streams: map[string]coord.Position{
 				pagesLog: {Stream: pagesLog, Generation: 1, Seq: 60},
 			},
 		})
 		h.putBackup(coord.BackupPoint{
-			Owner: "node-a", At: base.Add(time.Hour), Verified: true, Dir: "/backups/a/2",
+			Owner: "node-a", At: provedAt(base.Add(time.Hour)), Verified: true, Dir: "/backups/a/2",
 			Streams: map[string]coord.Position{
 				trackerLog: {Stream: trackerLog, Generation: 1, Seq: 300},
 			},
@@ -175,7 +182,7 @@ var backupCases = []fleetCase{{
 	name: "a backup point round-trips whole",
 	fn: func(h *fleetHarness) {
 		want := coord.BackupPoint{
-			Owner: "node-a", At: h.now(), Verified: true, Dir: "/backups/a", Bytes: 1 << 20,
+			Owner: "node-a", At: provedAt(h.now()), Verified: true, Dir: "/backups/a", Bytes: 1 << 20,
 			Streams: map[string]coord.Position{
 				trackerLog: {Stream: trackerLog, Generation: 3, Seq: 918},
 			},
@@ -199,7 +206,7 @@ var backupCases = []fleetCase{{
 	name: "an acknowledgement reaching two logs is refused",
 	fn: func(h *fleetHarness) {
 		err := h.f.PutBackupPoint(h.ctx, coord.BackupPoint{
-			Owner: coord.OperatorBackupOwner, At: h.now(), Verified: true,
+			Owner: coord.OperatorBackupOwner, At: provedAt(h.now()), Verified: true,
 			Streams: map[string]coord.Position{
 				trackerLog: {Stream: trackerLog, Generation: 1, Seq: 900},
 				pagesLog:   {Stream: pagesLog, Generation: 1, Seq: 400},
@@ -221,7 +228,7 @@ var backupCases = []fleetCase{{
 		h.acknowledge(trackerLog, 900, base)
 		h.acknowledge(chatLog, 700, base)
 		h.putBackup(coord.BackupPoint{
-			Owner: "node-a", At: base, Verified: true,
+			Owner: "node-a", At: provedAt(base), Verified: true,
 			Streams: map[string]coord.Position{
 				trackerLog: {Stream: trackerLog, Generation: 1, Seq: 100},
 			},

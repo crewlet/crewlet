@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objectives"
@@ -268,6 +269,11 @@ type retention struct {
 	// first days or an eviction's fence window behind it.
 	logClocks func(running *runningLog) logClock
 
+	// fleetTime is the fleet's time a backup point is judged on: its taker
+	// stamped it there ([coord.BackupPoint.At]). Never zero: a zero Clock
+	// panics on its first read rather than judge on this node's own clock.
+	fleetTime fleettime.Clock
+
 	// watch is what the trim has watched of each hold, judged on its own
 	// monotonic clock and never on now ([statelog.HoldWatch]). Only read(),
 	// on the run goroutine, uses it. Kept across a lost tenure: a sighting
@@ -319,6 +325,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		giveBack:    e.workerGiveBack(retentionDutyName),
 		copies:      e.copyOutOfService,
 		judge:       e.judgeWindow,
+		fleetTime:   e.FleetTime(),
 		nodeID:      s.nodeID,
 		coverage:    e.vectorCoverage,
 		index:       e.indexReading,
@@ -585,7 +592,7 @@ func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
 			continue
 		}
 		log.InfoContext(ctx, "retention_backup_point_forgotten",
-			"node", point.Owner, "taken_at", point.At, "dir", point.Dir)
+			"node", point.Owner, "taken_at", point.At.Shown(), "dir", point.Dir)
 	}
 }
 
@@ -858,8 +865,10 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	generation := running.runner.Committed().Generation
 
 	in := statelog.TrimInputs{
-		Generation:      generation,
-		Now:             shared.at,
+		Generation: generation,
+		// ONE READING of the fleet's time, the one its taker stamped the
+		// backup point on, so the term's judgement and its words agree.
+		FleetTime:       r.fleetTime.Pinned(),
 		CountedReadable: shared.readable && shared.holdersUnknown == "",
 		CountedUnknown:  shared.holdersUnknown,
 		HoldsReadable:   true,
@@ -1259,7 +1268,7 @@ func holdsFor(holds []coord.TrimHold, silent map[string]time.Duration, stream st
 // follows the acknowledgement a person gave once the copy left the host — a
 // fact the engine cannot see for itself.
 func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
-	seq uint64, at time.Time, generation uint32, have bool) {
+	seq uint64, at fleettime.Proved, generation uint32, have bool) {
 
 	newest, ok := r.newestCounted(points, stream)
 	if !ok {
@@ -1267,7 +1276,7 @@ func (r *retention) backupTerm(points []coord.BackupPoint, stream string) (
 		// sequence zero — it is no backup of this domain at all, which
 		// blocks. The distinction is the whole reason the term is
 		// three-valued.
-		return 0, time.Time{}, 0, false
+		return 0, fleettime.Proved{}, 0, false
 	}
 	reach := newest.Streams[stream]
 	return reach.Seq, newest.At, reach.Generation, true

@@ -27,8 +27,8 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 	s := e.core.Load().log
 	self := s.nodeID
 	const away = "node-away"
-	r := &retention{fleet: back.Fleet, state: s, db: back.Store, nodeID: self,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}}
+	r := onDutysClock(&retention{fleet: back.Fleet, state: s, db: back.Store, nodeID: self,
+		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
 	identity := identityLogs(t, s)
 	for _, running := range identity {
 		for range 3 {
@@ -126,7 +126,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 		}
 		// ONE VERIFIED BACKUP COVERING EVERY LOG, as `crewlet backup`
 		// records one: the newest point is what the backup term reads.
-		point := coord.BackupPoint{Owner: self, At: at, Verified: true,
+		point := coord.BackupPoint{Owner: self, At: provedAt(at), Verified: true,
 			Streams: map[string]coord.Position{}}
 		for _, running := range identity {
 			stream := running.spec.Name

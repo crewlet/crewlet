@@ -603,8 +603,14 @@ type DomainInputs struct {
 	EvictionsUnreadable bool
 
 	// BackupAt is when the backup this log's trim counts was taken — see
-	// [DomainReport.BackupAt] — and zero where none covers the log.
+	// [DomainReport.BackupAt] — and zero where none covers the log. Shown,
+	// never judged: BackupAge is its age.
 	BackupAt time.Time
+
+	// BackupAge is how old that copy is as the trim judges it, the most its
+	// proof can be on the fleet's time (coord.BackupPoint.At's Age): what the
+	// backup-age alarm ages. Nil where no backup covers the log.
+	BackupAge *time.Duration
 
 	// SnapshotSkip is this node's snapshot loop's own reason for taking
 	// none, empty when it is taking them.
@@ -1108,9 +1114,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 		if d.BlockedBy != "" && !d.BlockedSince.IsZero() {
 			perDomain.TrimBlockedFor = in.At.Sub(d.BlockedSince)
 		}
-		if !d.BackupAt.IsZero() {
-			perDomain.BackupAge = Age(in.At.Sub(d.BackupAt))
-		}
+		perDomain.BackupAge = held.BackupAge
 		fired := Evaluate(perDomain)
 		// Folded only where both fire on this log: the trim_blocked raised
 		// on the backup term and the log's own backup_age.

@@ -26,8 +26,8 @@ func TestEveryLogCountsTheLiveDataNodes(t *testing.T) {
 	s := e.core.Load().log
 	e.stopRetention()
 	s.publishPositions(t.Context())
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: e.id,
-		holders: fixedHolders{{NodeID: e.id}, {NodeID: "node-unreported"}}}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: e.id,
+		holders: fixedHolders{{NodeID: e.id}, {NodeID: "node-unreported"}}})
 	shared, err := r.read(t.Context())
 	if err != nil {
 		t.Fatalf("read the tick's inputs: %v", err)

@@ -77,9 +77,13 @@ func TestTheCompilerRefusesAStampWherePolarityWouldBreak(t *testing.T) {
 			_ = c.LapseIn(time.Minute).After(c.DeadlineIn(time.Hour))`, "cannot use"},
 		{"a lapse ordered against a raw time", `
 			_ = c.LapseIn(time.Minute).After(c.LapseIn(time.Hour).Shown())`, "cannot use"},
-		{"a proof compared by After", `
-			a, b := c.Proved(), c.Proved()
-			_ = a.After(b)`, "has no field or method After"},
+		{"control: two proofs ordered, and a proof's age", `
+			a, b := c.Proved(), c.ProvedAgo(time.Minute)
+			_ = a.After(b) || a.Age(c) > 0`, ""},
+		{"a proof ordered against a start", `
+			_ = c.Proved().After(c.Started())`, "cannot use"},
+		{"a proof ordered against a raw time", `
+			_ = c.Proved().After(c.Proved().Shown())`, "cannot use"},
 		{"a deadline ordered by <", `
 			a, b := c.DeadlineIn(time.Minute), c.DeadlineIn(time.Hour)
 			_ = a < b`, "operator < not defined"},
