@@ -1877,6 +1877,7 @@ Every other profile has no `web_denial`, says why in `web_tools_note`, and refus
 | `codex` | none: its shell is switched off, but `apply_patch` has no switch, and its patch check answers whether a file outside the call holds given lines | refused |
 | `opencode` | none the gate reads: the denial's deny-all offered no tool against a stub provider (measured on 2.3.2), but it is a seeded file, and `tools_off` checks the argv alone; the denial's run with tools (the crewlet tools allowed above the deny-all) is not yet measured to offer those alone | refused: needs a `tools_off` the gate can check against a seeded policy, and that measurement ([#1905](https://github.com/crewlet/crewlet/issues/1905)) |
 | `kimi-code` | none expressible: its denied agent file lists only `mcp__crewlet__*` and offered no tool on 2.7.2, but `tools_off` judges an argv, and Kimi's allowlist rides a file | refused |
+| `antigravity-cli` | none: no setting turns its web search off (a hook refuses `search_web` on every call), so it has no web denial to run a helper with | refused |
 
 **`pi` is the one profile that denies every tool outright** (`--no-tools`), and honestly so: measured off its actual request, the baseline is `bash`, `edit`, `read` and `write`, with no web tool to keep, and `--no-tools` sends the tool array empty. The same flag on a harness that *has* a web tool would cut it silently, so a test refuses it for every other profile.
 
