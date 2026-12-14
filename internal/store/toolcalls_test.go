@@ -81,7 +81,7 @@ func TestAServersRecentCallsAreReadOutOfThePhaseRecordsThatMadeThem(t *testing.T
 
 	read := func(limit int) []store.ToolCall {
 		t.Helper()
-		got, err := log.ToolCalls(t.Context(), store.ToolCallQuery{Server: "github",
+		got, err := log.ToolCalls(t.Context(), store.ToolCallQuery{FloorAt: time.Now(), At: time.Now(), Server: "github",
 			Since: base, Limit: limit})
 		if err != nil {
 			t.Fatalf("ToolCalls: %v", err)
@@ -164,10 +164,10 @@ func TestTheTurnsThatCalledAToolAreListedByIt(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if got := ids(store.TurnQuery{Server: "github"}); !slices.Equal(got, []string{"t-get", "t-search"}) {
+	if got := ids(store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Server: "github"}); !slices.Equal(got, []string{"t-get", "t-search"}) {
 		t.Errorf("github's turns are %v, want t-get and t-search", got)
 	}
-	if got := ids(store.TurnQuery{Server: "github", Tool: "github_get_issue"}); !slices.Equal(got, []string{"t-get"}) {
+	if got := ids(store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Server: "github", Tool: "github_get_issue"}); !slices.Equal(got, []string{"t-get"}) {
 		t.Errorf("github_get_issue's turns are %v, want t-get alone, never linear's tool of that name", got)
 	}
 }

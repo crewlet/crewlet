@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 var now = time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
@@ -36,7 +37,7 @@ func read(c *config.Company) atlas.View {
 	s := derive.FromSettings(c, "r1", derive.AcmeDeployment)
 	repos, checks := acmeGitlet()
 	claims := append(s.Claims(now).Claims, s.Gitlet(repos, checks, now).Claims...)
-	return atlas.Fold(claims, now)
+	return atlas.Fold(claims, coord.LogAt(now))
 }
 
 func find(t *testing.T, v atlas.View, k atlas.Kind, key string) atlas.Entry {
@@ -88,7 +89,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	if len(claims.Claims) < 100 {
 		t.Fatalf("the planted settings made %d claims: the test reads too little to prove anything", len(claims.Claims))
 	}
-	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, now)} {
+	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, coord.LogAt(now))} {
 		out, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)

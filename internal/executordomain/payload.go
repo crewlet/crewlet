@@ -231,6 +231,72 @@ type SeatDelete struct {
 	Handle string `json:"handle"`
 }
 
+// HarnessFiles is every record of a seat's harness files (package doc, "A
+// seat's harness files"): the files it writes whole and the paths it removes,
+// each decided by the writer from one snapshot of the set, so the apply writes
+// the rows it names and the merge never runs twice.
+type HarnessFiles struct {
+	V int `json:"v"`
+
+	// Handle and Harness are the set's: the record's subject.
+	Handle  string `json:"handle"`
+	Harness string `json:"harness"`
+
+	// Turn is the provenance of the turn whose capture an apply is, which
+	// its entries name ([HarnessPut.Entries]); nil on every other op.
+	Turn *executorkeep.TurnProvenance `json:"turn,omitempty"`
+
+	// Put is every file written, each whole, and Remove every path
+	// removed: none twice, and never one path in both.
+	Put    []HarnessPut `json:"put,omitempty"`
+	Remove []string     `json:"remove,omitempty"`
+
+	// LeftOut is what an apply did not keep, named ([executorkeep.LeftOuts]).
+	LeftOut executorkeep.LeftOuts `json:"left_out,omitzero"`
+
+	// SeenRemoval is [Capture.SeenRemoval] for the set: a record decided
+	// before a removal of its seat it did not see writes nothing landing
+	// after it.
+	SeenRemoval int64 `json:"seen_removal,omitempty"`
+}
+
+// HarnessPut is one file a record writes whole: its content inline, or the
+// sealed object holding it where the record had no room ([HarnessInlineMaxBytes]).
+type HarnessPut struct {
+	Path   string                `json:"path"`
+	Kind   executorkeep.FileKind `json:"kind"`
+	Format string                `json:"format"`
+
+	// Digest is the content's SHA-256 ([executorkeep.FileDigest]) and Size
+	// its length.
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+
+	// Content is the file inline; empty where Object names it.
+	Content string `json:"content,omitempty"`
+
+	// Object, ObjectHash, ObjectSize and ContentKey name the sealed object
+	// holding the content ([HarnessAAD]); empty where it is inline.
+	Object     string `json:"object,omitempty"`
+	ObjectHash string `json:"object_hash,omitempty"`
+	ObjectSize int64  `json:"object_size,omitempty"`
+	ContentKey string `json:"content_key,omitempty"`
+
+	// Entries is every entry the file holds, grouped by the turn that wrote
+	// it ("" for one written whole by the record's actor): the complete set,
+	// which replaces the file's entries.
+	Entries []HarnessEntries `json:"entries"`
+}
+
+// HarnessEntries is the keys of a file's entries one turn wrote.
+type HarnessEntries struct {
+	Turn string   `json:"turn,omitempty"`
+	Keys []string `json:"keys"`
+}
+
+// Inline reports whether the put carries its content rather than an object.
+func (f HarnessPut) Inline() bool { return f.Object == "" }
+
 // BoxArchive names, takes or releases the sealed box a turn left (ADR-0204),
 // on its conversation's subject, at [BoxArchiveVersion].
 //
@@ -339,6 +405,9 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[SeatDelete](rec)
 	case k == KindSeat && op == OpDelete:
 		return decodePayload[Delete](rec)
+	case k == KindHarness && (op == OpHarnessApply || op == OpHarnessPut || op == OpHarnessRemove ||
+		op == OpHarnessRemoveEntry):
+		return decodePayload[HarnessFiles](rec)
 	case k == KindEviction && op == OpEviction:
 		return decodePayload[Eviction](rec)
 	case k == KindGeneration && op == OpGeneration:

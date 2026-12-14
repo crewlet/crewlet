@@ -33,7 +33,8 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 	})
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
 		"executor_session_serves", "executor_session_media", "executor_session_summaries",
-		"executor_box_archives"}
+		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
+		"executor_harness_turns", "executor_harness_left_out"}
 
 	used := map[string]bool{}
 	var planned []string
@@ -140,6 +141,7 @@ const (
 	mediaObject   = "executor_session_media_object_idx"
 	archiveObject = "executor_box_archives_object_idx"
 	summaryObjIdx = "executor_session_summaries_object_idx"
+	harnessObjIdx = "executor_harness_files_object_idx"
 )
 
 // executorReads is every read or write of one row by its key, every read of a
@@ -251,6 +253,26 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"the tombstones past the retention": inOrder(tombsAtIdx, expiredTombsStatement, 1, 10),
 		"the removals past the retention":   inOrder(removalsAtIdx, expiredRemovalsStatement, 1, 10),
 		"the turns that never ended":        inOrder(unendedIdx, unendedStatement, 1, 10),
+
+		// A SEAT'S HARNESS FILES, by their keys: a set in path order, its
+		// entries, provenance and left-out files, and each write's row.
+		"a harness set":                   inOrder(harnessFilesKey, harnessSetStatement, seat, "claude-code"),
+		"a harness set without contents":  inOrder(harnessFilesKey, harnessBareSetStatement, seat, "claude-code"),
+		"a harness file":                  seek(harnessFilesKey, harnessFileStatement, seat, "claude-code", "a.md"),
+		"a seat's next harness":           inOrder(harnessFilesKey, harnessNextStatement, seat, ""),
+		"a harness set's versions":        inOrder(harnessFilesKey, harnessVersionsStatement, seat, "claude-code"),
+		"a harness file's version":        seek(harnessFilesKey, harnessFileVersionStatement, seat, "claude-code", "a.md"),
+		"a harness file removed":          seek(harnessFilesKey, removeHarnessFileStatement, seat, "claude-code", "a.md"),
+		"a harness set's entries":         inOrder(harnessEntriesKey, harnessEntriesStatement, seat, "claude-code"),
+		"a harness file's entries":        inOrder(harnessEntriesKey, harnessFileEntriesStatement, seat, "claude-code", "a.md"),
+		"a harness file's entry turns":    seek(harnessEntriesKey, harnessFileTurnsStatement, seat, "claude-code", "a.md"),
+		"a harness file's entries gone":   seek(harnessEntriesKey, removeHarnessEntriesStatement, seat, "claude-code", "a.md"),
+		"whether an entry names a turn":   seek(harnessTurnIdx, harnessTurnNamedStatement, seat, "claude-code", turn),
+		"a harness set's turns":           seek(harnessTurnsKey, harnessTurnsStatement, seat, "claude-code"),
+		"a harness turn":                  seek(harnessTurnsKey, harnessTurnStatement, seat, "claude-code", turn),
+		"a harness turn forgotten":        seek(harnessTurnsKey, forgetHarnessTurnStatement, seat, "claude-code", turn),
+		"a harness set's left-out files":  seek(harnessLeftKey, harnessLeftOutStatement, seat, "claude-code"),
+		"a harness set's left-out forgot": seek(harnessLeftKey, clearLeftOutStatement, seat, "claude-code", 1),
 	}
 	// THE COLLECTOR'S, THE AUDIT'S AND THE BACKUP'S, as the object store
 	// builds them from the table's declaration: the row naming a key, and a
@@ -285,6 +307,16 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		t.Fatalf("the audit's page of the summaries: %v", err)
 	}
 	out["the audit's page of the summaries"] = inOrder(summaryObjIdx, page, "")
+	among, err = HarnessFileReferences.ObjectsAmong(2)
+	if err != nil {
+		t.Fatalf("the collector's question of the harness files: %v", err)
+	}
+	out["the collector's question of the harness files"] = seek(harnessObjIdx, among, "k1", "k2")
+	page, err = HarnessFileReferences.ReferencesAfter(100)
+	if err != nil {
+		t.Fatalf("the audit's page of the harness files: %v", err)
+	}
+	out["the audit's page of the harness files"] = inOrder(harnessObjIdx, page, "")
 	among, err = BoxArchiveReferences.ObjectsAmong(2)
 	if err != nil {
 		t.Fatalf("the collector's question of the box archives: %v", err)
@@ -325,20 +357,25 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's served rows deleted": {seatServedStatement, []any{"ana"}},
 		"a removed seat's media deleted":       {seatMediaDeleteStatement, []any{"ana"}},
 		"a removed seat's summaries deleted":   {seatSummariesStatement, []any{"ana"}},
+		"a removed seat's harness files":       {seatHarnessFilesStatement, []any{"ana"}},
+		"a removed seat's harness entries":     {seatHarnessEntriesStatement, []any{"ana"}},
+		"a removed seat's harness turns":       {seatHarnessTurnsStatement, []any{"ana"}},
+		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
 		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
 	}
 }
 
 // executorPasses is every statement that reads every row it names by
-// definition: the seats holding sessions, the sessions by sealing key, and the
+// definition: the seats holding rows, the objects by sealing key, and the
 // bases every live turn holds, the last a pass of the partial index alone.
 func executorPasses() map[string]executorPlanned {
 	return map[string]executorPlanned{
-		"the seats holding sessions":      {handlesStatement, nil},
-		"a page of them":                  {handlesPageStatement, []any{"ana"}},
-		"the sessions by sealing key":     {sealedKeysStatement, nil},
-		"the media by sealing key":        {sealedMediaKeysStatement, nil},
-		"the summaries by sealing key":    {sealedSummaryKeysStatement, nil},
-		"the bases every live turn holds": {heldEverywhereStatement, nil},
+		"the seats holding sessions":       {handlesStatement, []any{"ana"}},
+		"the seats holding harness files":  {harnessHandlesStatement, []any{"ana"}},
+		"the sessions by sealing key":      {sealedKeysStatement, nil},
+		"the media by sealing key":         {sealedMediaKeysStatement, nil},
+		"the summaries by sealing key":     {sealedSummaryKeysStatement, nil},
+		"the harness files by sealing key": {sealedHarnessKeysStatement, nil},
+		"the bases every live turn holds":  {heldEverywhereStatement, nil},
 	}
 }

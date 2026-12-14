@@ -1058,10 +1058,10 @@ func TestATurnAndItsAttemptsAreReadAtOneInstant(t *testing.T) {
 	log := db.Events()
 	first := time.Now().UTC().Add(-time.Hour)
 	var readings atomic.Int64
-	fleet := eventfan.Solo("node-a", log)
-	fleet.Clock = func() time.Time {
+	fleet := eventfan.Solo("node-a", log, fleettime.New(nil, nil))
+	fleet.FleetTime = fleettime.New(func() time.Time {
 		return first.Add(time.Duration(readings.Add(1)-1) * 2 * time.Second)
-	}
+	}, nil)
 	// To the microsecond, which is what the log stores.
 	at := first.Add(-store.EventHistory).Add(time.Second).Truncate(time.Microsecond)
 	if err := log.Append(t.Context(), store.EventRecord{

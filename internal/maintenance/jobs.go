@@ -80,7 +80,7 @@ const (
 // A nil database contributes nothing rather than a job that fails every tick:
 // a deployment with no store is real, and its in-memory twins prune themselves
 // inline.
-func StoreJobs(db *store.DB) []Job {
+func StoreJobs(db *store.DB, fleet fleettime.Clock) []Job {
 	if db == nil {
 		return nil
 	}
@@ -88,10 +88,11 @@ func StoreJobs(db *store.DB) []Job {
 	return []Job{
 		// The event log carries its OWN horizon — retention is a property
 		// of the log, set where the log is configured — so it declares no
-		// Horizon here and ignores the cutoff.
+		// Horizon here and ignores the cutoff, which is the worker's clock:
+		// the log's is the fleet's time (store.EventLog.Purge).
 		{Name: "events", Scope: NodeLocal,
 			Run: func(ctx context.Context, _, _ time.Time) (int64, error) {
-				return log.Purge(ctx)
+				return log.Purge(ctx, fleet)
 			}},
 		// NOT HERE any more: webhook_deliveries, rate_limits,
 		// turn_completions, config_apply_status and chat_thread_follows.

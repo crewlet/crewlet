@@ -706,7 +706,7 @@ func (s Sources) deliveryTraffic(ctx context.Context) traffic {
 			out.last[ingress] = row.Time
 		}
 	}
-	s.countOutcomes(ctx, &out, at)
+	s.countOutcomes(ctx, &out, listing)
 	return out
 }
 
@@ -728,7 +728,7 @@ func (s Sources) deliveryTraffic(ctx context.Context) traffic {
 func deliveryWindow(listing eventfan.Listing) time.Time {
 	at := listing.At
 	if !listing.More {
-		return at.Add(-store.EventHistory)
+		return listing.FloorAt.Add(-store.EventHistory)
 	}
 	var oldest time.Time
 	for _, row := range listing.Rows {
@@ -754,11 +754,12 @@ func deliveryWindow(listing eventfan.Listing) time.Time {
 // since outcomes are engine events and deliveries edge rows, so no one
 // listing holds both. Its failure leaves the counts absent, not zero (see
 // [traffic]): a zero meaning "unreadable" is the number an operator acts on.
-// `at` ([eventfan.Listing.At]) is the instant every node floors the history
-// at, one reading of the fleet's clock for the whole row.
-func (s Sources) countOutcomes(ctx context.Context, out *traffic, at time.Time) {
+// listing's pair ([eventfan.Listing.At]) is where every node floors the
+// history and caps the window, one reading of the fleet's time for the whole
+// row.
+func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventfan.Listing) {
 	counted, coverage, err := s.Events.NotificationOutcomes(ctx,
-		store.OutcomeQuery{Since: out.since, At: at})
+		store.OutcomeQuery{Since: out.since, FloorAt: listing.FloorAt, At: listing.At})
 	if err != nil {
 		log.WarnContext(ctx, "integration_outcomes_unreadable", "error", err)
 		out.skipped, out.coalesced = nil, nil

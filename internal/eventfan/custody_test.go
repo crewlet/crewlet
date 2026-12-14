@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/store"
@@ -69,7 +70,7 @@ func TestEveryCountHoldsACustodyRowTwoDataNodesHoldOnce(t *testing.T) {
 		t.Helper()
 		for _, self := range []node{a, b} {
 			fan := fanFrom(self, "node-a", "node-b")
-			fan.Clock = func() time.Time { return at }
+			fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 			complete := func(what string, c eventfan.Coverage) {
 				t.Helper()
 				if !c.Complete {
@@ -217,7 +218,7 @@ func TestANodeThatAnswersOnlyTheSecondQuestionCountsNothing(t *testing.T) {
 	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
 
 	fan := fanFrom(a, "node-a", "node-x")
-	fan.Clock = func() time.Time { return at }
+	fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 	page, c, err := fan.Turns(t.Context(), store.TurnQuery{SinceDays: 1})
 	if err != nil {
 		t.Fatal(err)

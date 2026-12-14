@@ -627,7 +627,7 @@ func TestAStatelessNodesAuditTrailLandsOnADataNode(t *testing.T) {
 	completed := types.AgentPhaseCompleted{}.EventType()
 	waitFor(t, "the stateless node's phase rows on the data node", func() bool {
 		rows, err := p.data.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Limit: 200})
+			store.ListQuery{FloorAt: time.Now(), Limit: 200})
 		if err != nil {
 			t.Fatalf("list events: %v", err)
 		}

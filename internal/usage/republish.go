@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/period"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // EVERY DAY AGAIN, after a reanchor of the usage log on any data node. A
@@ -103,7 +102,7 @@ func (p *Publisher) salt() string {
 // node down while a peer re-anchored still answers it, and one that answered
 // before a restart does not again; an unsettled pass is answered again from
 // the watermark it lowered. The caller holds mu.
-func (p *Publisher) observeGenerations(ctx context.Context, now time.Time,
+func (p *Publisher) observeGenerations(ctx context.Context, floor time.Time,
 	loc *time.Location) error {
 
 	if !p.answeredRead {
@@ -130,7 +129,7 @@ func (p *Publisher) observeGenerations(ctx context.Context, now time.Time,
 	}
 	switch {
 	case current == nil || seen.Rises(current):
-		return p.republishAll(ctx, seen, now, loc)
+		return p.republishAll(ctx, seen, floor, loc)
 	case seen.String() != current.String() && p.republishing == nil:
 		if err := p.deps.Store.SetUsageRepublished(ctx, seen.String()); err != nil {
 			return fmt.Errorf("usage: record the generations this node answered: %w", err)
@@ -145,10 +144,10 @@ func (p *Publisher) observeGenerations(ctx context.Context, now time.Time,
 // published is forgotten, so every object of every day is sent, and its bound
 // is lowered to the first day the floor still lets it derive, so every older
 // day is derived in full. The caller holds mu.
-func (p *Publisher) republishAll(ctx context.Context, seen Generations, now time.Time,
+func (p *Publisher) republishAll(ctx context.Context, seen Generations, floor time.Time,
 	loc *time.Location) error {
 
-	first, err := p.floorDay(ctx, now, loc)
+	first, err := p.floorDay(ctx, floor, loc)
 	if err != nil {
 		return err
 	}
@@ -192,12 +191,12 @@ func (p *Publisher) settleRepublish(ctx context.Context) error {
 	return nil
 }
 
-// floorDay is the first day that starts at or after the event log's floor — the
-// oldest day this node can still derive whole — as this node cuts it.
-func (p *Publisher) floorDay(ctx context.Context, now time.Time, loc *time.Location) (
+// floorDay is the first day that starts at or after the event log's floor, the
+// tick's own — the oldest day this node can still derive whole — as this node
+// cuts it.
+func (p *Publisher) floorDay(ctx context.Context, floor time.Time, loc *time.Location) (
 	period.Window, error) {
 
-	floor := now.Add(-store.EventHistory)
 	day, err := p.dayAt(ctx, floor, loc)
 	if err != nil {
 		return period.Window{}, err

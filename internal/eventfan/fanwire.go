@@ -30,13 +30,13 @@ import (
 //   - EVERY SEAT IS NARROWED BY `agent_id` ALONE, the id derived from the
 //     seat's immutable handle (ADR-0013), never by a role name two seats may
 //     share. No question carries a `role`.
-//   - Every question carries the asker's instant `at`, the floor of every
-//     node's history ([store.EventLog]); a node refuses one without it.
+//   - Every question carries `floor_at`, and one with a top edge `at`: one
+//     reading's edges (package doc); a node refuses one missing either.
 //   - Each count names its unsettled rows; `kept` resolves them so a row two
 //     data nodes hold counts once.
 //   - A turn's part answers `nodes`, those that PUBLISHED its rows
 //     ([store.EventLog.TurnNodes]); a custody keeper holds rows of a turn run elsewhere.
-const Protocol = 9
+const Protocol = 10
 
 // Subject is where a history question is scattered: ONE subject for the whole
 // fleet, every data node serving it, because the answerers are every data node
@@ -142,9 +142,10 @@ type reply struct {
 // rename it on the wire, and a peer reading the old name would drop the filter
 // — a wider answer than was asked for, merged in as though it matched.
 //
-// EVERY QUESTION CARRIES THE ASKER'S INSTANT, `at`, and a node refuses one that
-// carries none ([instantOf]): it is what every node floors the history at, and
-// a node answering as of its own clock would answer a different question.
+// EVERY QUESTION CARRIES THE ASKER'S FLOOR, `floor_at`, and one with a top edge
+// its `at`, and a node refuses one missing either it reads ([pinnedPair]): they
+// are where every node floors the history and caps its window, and a node
+// answering as of its own clock would answer a different question.
 
 type cursorWire struct {
 	Time time.Time `json:"time"`
@@ -190,8 +191,8 @@ type listParams struct {
 	// carries, which every view merged with the live ring asks for.
 	FeedOnly bool `json:"feed_only,omitempty"`
 
-	// At is the asker's instant.
-	At time.Time `json:"at"`
+	// FloorAt is the asker's floor; a listing has no top edge to cap.
+	FloorAt time.Time `json:"floor_at"`
 }
 
 func listParamsOf(q store.ListQuery) listParams {
@@ -201,7 +202,7 @@ func listParamsOf(q store.ListQuery) listParams {
 		WorkKey: q.WorkKey, WorkItem: q.WorkItem, RelatedAgent: q.RelatedAgent,
 		Since: q.Since, Until: q.Until, Before: cursorOf(q.Before), Limit: q.Limit,
 		ChannelID: q.ChannelID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
-		Suspended: q.Suspended, Failed: q.Failed, FeedOnly: q.FeedOnly, At: q.At,
+		Suspended: q.Suspended, Failed: q.Failed, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
 	}
 }
 
@@ -212,7 +213,7 @@ func (p listParams) query() store.ListQuery {
 		WorkKey: p.WorkKey, WorkItem: p.WorkItem, RelatedAgent: p.RelatedAgent,
 		Since: p.Since, Until: p.Until, Before: p.Before.cursor(), Limit: p.Limit,
 		ChannelID: p.ChannelID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
-		Suspended: p.Suspended, Failed: p.Failed, FeedOnly: p.FeedOnly, At: p.At,
+		Suspended: p.Suspended, Failed: p.Failed, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
 	}
 }
 
@@ -221,41 +222,43 @@ func (p listParams) query() store.ListQuery {
 type seriesParams struct {
 	List   listParams        `json:"list"`
 	Bucket store.EventBucket `json:"bucket"`
-	// At is the ASKER's clock, so every node cuts the same window and floors
-	// the rows it counts at the same instant.
+	// FloorAt and At are the ASKER's pinned pair, so every node cuts the same
+	// window, floors the rows it counts at the same instant and caps an
+	// unbounded top at the same one.
 	//
-	// THE AXIS'S OWN FIELD, and the one place its instant travels: the
-	// listing's own `at` is left off the filters this carries rather than
-	// sent twice, and set from this one when the question is read.
-	At time.Time `json:"at"`
+	// THE AXIS'S OWN FIELDS, and the one place its pair travels: the
+	// listing's own `floor_at` is left off the filters this carries rather
+	// than sent twice, and set from this one when the question is read.
+	FloorAt time.Time `json:"floor_at"`
+	At      time.Time `json:"at"`
 }
 
 func seriesParamsOf(q store.HistogramQuery) seriesParams {
 	list := listParamsOf(q.ListQuery)
-	list.At = time.Time{}
-	return seriesParams{List: list, Bucket: q.Bucket, At: q.At}
+	list.FloorAt = time.Time{}
+	return seriesParams{List: list, Bucket: q.Bucket, FloorAt: q.FloorAt, At: q.At}
 }
 
 func (p seriesParams) query() store.HistogramQuery {
 	list := p.List.query()
-	list.At = p.At
+	list.FloorAt, list.At = p.FloorAt, p.At
 	return store.HistogramQuery{ListQuery: list, Bucket: p.Bucket}
 }
 
 type idParams struct {
 	ID string `json:"id"`
 
-	// At is the asker's instant — one for every read of a part.
-	At time.Time `json:"at"`
+	// FloorAt is the asker's floor — one for every read of a part.
+	FloorAt time.Time `json:"floor_at"`
 }
 
 type traceRowsParams struct {
 	TraceIDs []string `json:"trace_ids"`
 	Limit    int      `json:"limit"`
 
-	// At is the page's own instant, so the siblings are floored where the
+	// FloorAt is the page's own floor, so the siblings are floored where the
 	// matches were.
-	At time.Time `json:"at"`
+	FloorAt time.Time `json:"floor_at"`
 }
 
 // turnsParams is a page of turns. It narrows to one seat by AgentID alone —
@@ -281,14 +284,16 @@ type turnsParams struct {
 	// ([store.TurnCursor]).
 	BeforeID string `json:"before_id,omitempty"`
 
-	// At is the instant the asker cut the window against, which every node
-	// floors it at.
-	At time.Time `json:"at"`
+	// FloorAt and At are the pair the asker cut the window against: every
+	// node floors it counting back from FloorAt, and reads a page back from
+	// At, its newest edge.
+	FloorAt time.Time `json:"floor_at"`
+	At      time.Time `json:"at"`
 }
 
 func turnsParamsOf(q store.TurnQuery) turnsParams {
 	p := turnsParams{
-		Since: q.Since, Until: q.Until, At: q.At,
+		Since: q.Since, Until: q.Until, FloorAt: q.FloorAt, At: q.At,
 		SinceDays: q.SinceDays, AgentID: q.AgentID,
 		Model: q.Model, WorkKey: q.WorkKey, WorkItem: q.WorkItem,
 		Server: q.Server, Tool: q.Tool,
@@ -304,7 +309,7 @@ func turnsParamsOf(q store.TurnQuery) turnsParams {
 // ([store.TurnCursor]).
 func (p turnsParams) query(ids []string) store.TurnQuery {
 	q := store.TurnQuery{
-		Since: p.Since, Until: p.Until, At: p.At,
+		Since: p.Since, Until: p.Until, FloorAt: p.FloorAt, At: p.At,
 		SinceDays: p.SinceDays, AgentID: p.AgentID,
 		Model: p.Model, WorkKey: p.WorkKey, WorkItem: p.WorkItem,
 		Server: p.Server, Tool: p.Tool,
@@ -325,8 +330,8 @@ type phasesParams struct {
 	Limit   int         `json:"limit,omitempty"`
 	Before  *cursorWire `json:"before,omitempty"`
 
-	// At is the asker's instant.
-	At time.Time `json:"at"`
+	// FloorAt is the asker's floor.
+	FloorAt time.Time `json:"floor_at"`
 }
 
 // phaseTokenParams names the window as the ASKER's two instants, so every node
@@ -344,53 +349,56 @@ type phaseTokenParams struct {
 	// [Fleet.PhaseTokens].
 	Before *cursorWire `json:"before,omitempty"`
 
-	// At is the instant the window was cut against.
-	At time.Time `json:"at"`
+	// FloorAt and At are the pair the window was cut against.
+	FloorAt time.Time `json:"floor_at"`
+	At      time.Time `json:"at"`
 }
 
 func phaseTokenParamsOf(q store.PhaseTokenQuery) phaseTokenParams {
 	return phaseTokenParams{Since: q.Since, Until: q.Until, AgentID: q.AgentID,
-		Limit: q.Limit, Before: cursorOf(q.Before), At: q.At}
+		Limit: q.Limit, Before: cursorOf(q.Before), FloorAt: q.FloorAt, At: q.At}
 }
 
 func (p phaseTokenParams) query() store.PhaseTokenQuery {
 	return store.PhaseTokenQuery{Since: p.Since, Until: p.Until, AgentID: p.AgentID,
-		Limit: p.Limit, Before: p.Before.cursor(), At: p.At}
+		Limit: p.Limit, Before: p.Before.cursor(), FloorAt: p.FloorAt, At: p.At}
 }
 
 // outcomeParams is the outcome count's window: its bottom edge and the
-// asker's instant, which is its top edge and the instant the history floor
-// sits under — so every node counts `[since, at)` floored at one horizon.
+// asker's pair, whose latest is its top edge and whose earliest the history
+// floor sits under — so every node counts `[since, at)` floored at one horizon.
 type outcomeParams struct {
-	Since time.Time `json:"since,omitzero"`
-	At    time.Time `json:"at"`
+	Since   time.Time `json:"since,omitzero"`
+	FloorAt time.Time `json:"floor_at"`
+	At      time.Time `json:"at"`
 }
 
 func outcomeParamsOf(q store.OutcomeQuery) outcomeParams {
-	return outcomeParams{Since: q.Since, At: q.At}
+	return outcomeParams{Since: q.Since, FloorAt: q.FloorAt, At: q.At}
 }
 
 func (p outcomeParams) query() store.OutcomeQuery {
-	return store.OutcomeQuery{Since: p.Since, At: p.At}
+	return store.OutcomeQuery{Since: p.Since, FloorAt: p.FloorAt, At: p.At}
 }
 
 // keptParams names the rows [QuestionKept] asks about, by the event log's
 // identity alone: their instant and their id.
 // toolCallsParams is [QuestionToolCalls]' parameters: the server, the window's
-// oldest instant and how many calls, at the asker's instant.
+// oldest instant and how many calls, at the asker's pair.
 type toolCallsParams struct {
-	Server string    `json:"server"`
-	Since  time.Time `json:"since"`
-	Limit  int       `json:"limit"`
-	At     time.Time `json:"at"`
+	Server  string    `json:"server"`
+	Since   time.Time `json:"since"`
+	Limit   int       `json:"limit"`
+	FloorAt time.Time `json:"floor_at"`
+	At      time.Time `json:"at"`
 }
 
 func toolCallsParamsOf(q store.ToolCallQuery) toolCallsParams {
-	return toolCallsParams{Server: q.Server, Since: q.Since, Limit: q.Limit, At: q.At}
+	return toolCallsParams{Server: q.Server, Since: q.Since, Limit: q.Limit, FloorAt: q.FloorAt, At: q.At}
 }
 
 func (p toolCallsParams) query() store.ToolCallQuery {
-	return store.ToolCallQuery{Server: p.Server, Since: p.Since, Limit: p.Limit, At: p.At}
+	return store.ToolCallQuery{Server: p.Server, Since: p.Since, Limit: p.Limit, FloorAt: p.FloorAt, At: p.At}
 }
 
 // toolCallsPart is one node's answer to [QuestionToolCalls]: its newest calls,
@@ -477,87 +485,87 @@ func encodeError(self, why string) ([]byte, error) {
 // share and a peer's are the same shape by construction rather than by two
 // readers agreeing.
 func answer(ctx context.Context, log *store.EventLog, q Question, params json.RawMessage, ids []string) (any, error) {
-	decode := func(into any, at func() time.Time) error {
+	decode := func(into any, pinned func() error) error {
 		if err := json.Unmarshal(params, into); err != nil {
 			return fmt.Errorf("the %s parameters do not decode: %w", q, err)
 		}
-		if at != nil {
-			return instantOf(q, at())
+		if pinned != nil {
+			return pinned()
 		}
 		return nil
 	}
 	switch q {
 	case QuestionEvents:
 		var p listParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
 		return listPartOf(ctx, log, p.query())
 	case QuestionSeries:
 		var p seriesParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedPair(q, p.FloorAt, p.At) }); err != nil {
 			return nil, err
 		}
 		return log.Histogram(ctx, p.query())
 	case QuestionEvent:
 		var p idParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
-		return eventPartOf(ctx, log, p.ID, p.At)
+		return eventPartOf(ctx, log, p.ID, p.FloorAt)
 	case QuestionTrace:
 		var p idParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
-		return tracePartOf(ctx, log, p.ID, p.At)
+		return tracePartOf(ctx, log, p.ID, p.FloorAt)
 	case QuestionTurn:
 		var p idParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
-		return turnPartOf(ctx, log, p.ID, p.At)
+		return turnPartOf(ctx, log, p.ID, p.FloorAt)
 	case QuestionTurns:
 		var p turnsParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedPair(q, p.FloorAt, p.At) }); err != nil {
 			return nil, err
 		}
 		return turnsPartOf(ctx, log, p.query(ids))
 	case QuestionPhases:
 		var p phasesParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
-		rows, more, err := log.Phases(ctx, p.AgentID, p.Limit, AnswerBytes, p.Before.cursor(), p.At)
+		rows, more, err := log.Phases(ctx, p.AgentID, p.Limit, AnswerBytes, p.Before.cursor(), p.FloorAt)
 		if err != nil {
 			return nil, err
 		}
 		return listPart{Rows: rows, Full: more}, nil
 	case QuestionSeatPhases:
 		var p phasesParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
-		rows, more, err := log.AgentPhases(ctx, p.AgentID, AnswerBytes, p.Before.cursor(), p.At)
+		rows, more, err := log.AgentPhases(ctx, p.AgentID, AnswerBytes, p.Before.cursor(), p.FloorAt)
 		if err != nil {
 			return nil, err
 		}
 		return listPart{Rows: rows, Full: more}, nil
 	case QuestionPhaseTokens:
 		var p phaseTokenParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedPair(q, p.FloorAt, p.At) }); err != nil {
 			return nil, err
 		}
 		return spendPartOf(ctx, log, p.query())
 	case QuestionNotificationOutcomes:
 		var p outcomeParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedPair(q, p.FloorAt, p.At) }); err != nil {
 			return nil, err
 		}
 		return log.NotificationOutcomes(ctx, p.query())
 	case QuestionToolCalls:
 		var p toolCallsParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedPair(q, p.FloorAt, p.At) }); err != nil {
 			return nil, err
 		}
 		calls, err := log.ToolCalls(ctx, p.query())
@@ -579,10 +587,10 @@ func answer(ctx context.Context, log *store.EventLog, q Question, params json.Ra
 		return keptPart{Rows: rows}, nil
 	case QuestionTraceRows:
 		var p traceRowsParams
-		if err := decode(&p, func() time.Time { return p.At }); err != nil {
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
 			return nil, err
 		}
-		rows, err := log.TraceRows(ctx, p.TraceIDs, p.Limit, p.At)
+		rows, err := log.TraceRows(ctx, p.TraceIDs, p.Limit, p.FloorAt)
 		if err != nil {
 			return nil, err
 		}
@@ -592,13 +600,26 @@ func answer(ctx context.Context, log *store.EventLog, q Question, params json.Ra
 		"it is running a different build", q)
 }
 
-// instantOf refuses a question that carries no instant. Every node floors the
-// history at the asker's instant, so one answering as of its own clock would
+// pinnedFloor refuses a question that carries no `floor_at`. Every node floors
+// the history at the asker's floor, so one answering as of its own clock would
 // answer a different question from its peers; and no asker on this protocol
-// sends a question without one.
-func instantOf(q Question, at time.Time) error {
+// sends a question without one. The refusal is the node's reply, so the asker
+// names this node in its coverage.
+func pinnedFloor(q Question, floorAt time.Time) error {
+	if floorAt.IsZero() {
+		return fmt.Errorf("the %s question carries no floor_at to floor the history at", q)
+	}
+	return nil
+}
+
+// pinnedPair is [pinnedFloor] for a question with a top edge, which carries
+// the asker's `at` too: where every node caps the window it answers.
+func pinnedPair(q Question, floorAt, at time.Time) error {
+	if err := pinnedFloor(q, floorAt); err != nil {
+		return err
+	}
 	if at.IsZero() {
-		return fmt.Errorf("the %s question carries no instant to floor the history at", q)
+		return fmt.Errorf("the %s question carries no at to cap its window at", q)
 	}
 	return nil
 }

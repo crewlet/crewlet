@@ -25,6 +25,11 @@ var ReproducibleTables = []string{
 	// The sealed box a turn left, which goes with its row's session.
 	"executor_box_archives",
 
+	// A seat's harness files, the turn that wrote each entry, what each
+	// such turn had read, and what a set's newest apply left out.
+	"executor_harness_files", "executor_harness_entries", "executor_harness_turns",
+	"executor_harness_left_out",
+
 	// The node gate's table and the reanchor's audit row.
 	"executor_evictions", "executor_log_generations",
 }

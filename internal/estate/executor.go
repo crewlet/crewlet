@@ -43,6 +43,12 @@ type ExecutorReader interface {
 	SessionHeld(ctx context.Context, sessionID string, fresh statelog.Freshness) (bool, error)
 	HandlesPage(ctx context.Context, after string, fresh statelog.Freshness) (executordomain.HandlesPage, error)
 	SealedKeys(ctx context.Context) (executordomain.SealedCount, error)
+	HarnessSet(ctx context.Context, handle, harness string,
+		fresh statelog.Freshness) (executordomain.HarnessRead, error)
+	HarnessSets(ctx context.Context, handle, after string,
+		fresh statelog.Freshness) (executordomain.HarnessPage, error)
+	HarnessFile(ctx context.Context, handle, harness, path string,
+		fresh statelog.Freshness) (executordomain.HarnessFile, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
@@ -63,6 +69,14 @@ type ExecutorWriter interface {
 	ExpireRemoval(ctx context.Context, c executordomain.Call, handle string,
 		cutoff time.Time) (statelog.Result, error)
 	DeleteSeat(ctx context.Context, c executordomain.Call, handle string) (statelog.Result, error)
+	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
+		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
+	PutHarnessFile(ctx context.Context, c executordomain.Call, handle, harness string,
+		f executordomain.HarnessWrite) (executordomain.HarnessResult, error)
+	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
+		handle, harness, path string) (executordomain.HarnessResult, error)
+	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
+		handle, harness, path, key string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
 		n executordomain.NewBoxArchive) (statelog.Result, error)
 	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
@@ -244,6 +258,56 @@ var opExecutorSealedKeys = define("executor.sealed_keys", opRead, executorDomain
 		return r.SealedKeys(ctx)
 	}).oneAnswer()
 
+type executorHarnessArgs struct {
+	Handle  string
+	Harness string
+	Fresh   statelog.Freshness
+}
+
+// One harness's files of a seat, contents included: what a launch restores.
+// Held where it is written: a set to executorkeep.HarnessSetMaxBytes, and its
+// rows at their caps to one read answer.
+var opExecutorHarnessSet = define("executor.harness_set", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessArgs) (executordomain.HarnessRead, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessRead{}, err
+		}
+		return r.HarnessSet(ctx, a.Handle, a.Harness, a.Fresh)
+	}).ownBound(statelog.AnswerBytes)
+
+type executorHarnessPageArgs struct {
+	Handle string
+	After  string
+	Fresh  statelog.Freshness
+}
+
+var opExecutorHarnessSets = define("executor.harness_sets", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessPageArgs) (executordomain.HarnessPage, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessPage{}, err
+		}
+		return r.HarnessSets(ctx, a.Handle, a.After, a.Fresh)
+	}).rowsTo(statelog.AnswerBytes)
+
+type executorHarnessFileArgs struct {
+	Handle  string
+	Harness string
+	Path    string
+	Fresh   statelog.Freshness
+}
+
+// One file, its content inline within a record or named in an object.
+var opExecutorHarnessFile = define("executor.harness_file", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessFileArgs) (executordomain.HarnessFile, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return executordomain.HarnessFile{}, err
+		}
+		return r.HarnessFile(ctx, a.Handle, a.Harness, a.Path, a.Fresh)
+	}).oneAnswer()
+
 type executorBoxArchiveArgs struct {
 	Handle string
 	Turn   string
@@ -376,6 +440,69 @@ var opExecutorDeleteSeat = define("executor.delete_seat", opIdempotentWrite, exe
 			return statelog.Result{}, err
 		}
 		return w.DeleteSeat(ctx, a.Call, a.Handle)
+	}).byEngine()
+
+// THE HARNESS WRITES carry their files as data and are decided on the serving
+// data node, whose writer keeps a file past its record's room in the object
+// store ([executordomain.WriterDeps.Objects]). A turn's whole capture rides one
+// request, so it is held to a message ([queue.ErrTooLarge] past it).
+
+type executorHarnessTurnArgs struct {
+	Call executordomain.Call
+	Turn executordomain.HarnessTurn
+}
+
+var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessTurnArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
+	}).byEngine()
+
+type executorHarnessPutArgs struct {
+	Call    executordomain.Call
+	Handle  string
+	Harness string
+	File    executordomain.HarnessWrite
+}
+
+var opExecutorPutHarnessFile = define("executor.put_harness_file", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessPutArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.PutHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.File)
+	}).byEngine()
+
+// executorHarnessRemoveArgs names a file, or one entry of it where Key is set.
+type executorHarnessRemoveArgs struct {
+	Call    executordomain.Call
+	Handle  string
+	Harness string
+	Path    string
+	Key     string
+}
+
+var opExecutorRemoveHarnessFile = define("executor.remove_harness_file", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessRemoveArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.RemoveHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.Path)
+	}).byEngine()
+
+var opExecutorRemoveHarnessEntry = define("executor.remove_harness_entry", opIdempotentWrite, executorDomain,
+	false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessRemoveArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.RemoveHarnessEntry(ctx, a.Call, a.Handle, a.Harness, a.Path, a.Key)
 	}).byEngine()
 
 type executorNameBoxArgs struct {
@@ -535,6 +662,27 @@ func (x ExecutorReads) SealedKeys(ctx context.Context) (executordomain.SealedCou
 	return out, err
 }
 
+// HarnessSet answers one harness's files of a seat, contents included, at the
+// level fresh asks for.
+func (x ExecutorReads) HarnessSet(ctx context.Context, handle, harness string,
+	fresh statelog.Freshness) (executordomain.HarnessRead, error) {
+	return call(ctx, x.r, opExecutorHarnessSet, nil, executorHarnessArgs{Handle: handle, Harness: harness, Fresh: fresh})
+}
+
+// HarnessSets answers one page of a seat's harness sets, contents left out,
+// after the harness after.
+func (x ExecutorReads) HarnessSets(ctx context.Context, handle, after string,
+	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
+	return call(ctx, x.r, opExecutorHarnessSets, nil, executorHarnessPageArgs{Handle: handle, After: after, Fresh: fresh})
+}
+
+// HarnessFile answers one of a seat's harness files whole.
+func (x ExecutorReads) HarnessFile(ctx context.Context, handle, harness, path string,
+	fresh statelog.Freshness) (executordomain.HarnessFile, error) {
+	return call(ctx, x.r, opExecutorHarnessFile, nil,
+		executorHarnessFileArgs{Handle: handle, Harness: harness, Path: path, Fresh: fresh})
+}
+
 // BoxArchive answers the sealed box a turn left, at the level fresh asks for.
 func (x ExecutorReads) BoxArchive(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error) {
@@ -613,6 +761,41 @@ func (x ExecutorWrites) ExpireRemoval(ctx context.Context, c executordomain.Call
 func (x ExecutorWrites) DeleteSeat(ctx context.Context, c executordomain.Call,
 	handle string) (statelog.Result, error) {
 	return x.written(call(ctx, x.r, opExecutorDeleteSeat, nil, executorSeatArgs{Call: c, Handle: handle}))
+}
+
+// ApplyHarnessTurn applies one turn's capture of a seat's harness files onto
+// what is kept now.
+func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
+	t executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorApplyHarnessTurn, nil, executorHarnessTurnArgs{Call: c, Turn: t}))
+}
+
+// PutHarnessFile writes one of a seat's harness files whole.
+func (x ExecutorWrites) PutHarnessFile(ctx context.Context, c executordomain.Call, handle, harness string,
+	f executordomain.HarnessWrite) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorPutHarnessFile, nil,
+		executorHarnessPutArgs{Call: c, Handle: handle, Harness: harness, File: f}))
+}
+
+// RemoveHarnessFile removes one of a seat's harness files.
+func (x ExecutorWrites) RemoveHarnessFile(ctx context.Context, c executordomain.Call,
+	handle, harness, path string) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessFile, nil,
+		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path}))
+}
+
+// RemoveHarnessEntry removes one entry of a seat's harness file.
+func (x ExecutorWrites) RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
+	handle, harness, path, key string) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessEntry, nil,
+		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, Key: key}))
+}
+
+// harness observes a harness write's position as the next read's floor.
+func (x ExecutorWrites) harness(out executordomain.HarnessResult,
+	err error) (executordomain.HarnessResult, error) {
+	x.r.Observe(out.Position)
+	return out, err
 }
 
 // NameBoxArchive names the sealed box a turn left.

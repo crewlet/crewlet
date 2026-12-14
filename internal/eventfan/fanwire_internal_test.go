@@ -14,7 +14,7 @@ import (
 // A PEER MEASURES A WINDOW FROM THE ASKER'S INSTANT, never its own clock.
 //
 // A peer refuses a question with no instant
-// ([TestAQuestionWithNoInstantIsRefused]) and answers one that carries it AT
+// ([TestAQuestionMissingAnEdgeIsRefusedNamingIt]) and answers one that carries it AT
 // that instant: reading its own "now" there would be the second evaluation of
 // the clock the asker's label was not taken from. Here the asker's instant is
 // two hours back and the only record an hour back: measured from the asker,
@@ -38,7 +38,7 @@ func TestAPeerMeasuresTheWindowFromTheAskersInstant(t *testing.T) {
 	}
 	ask := func(at time.Time) int {
 		t.Helper()
-		params, err := json.Marshal(phaseTokenParams{At: at})
+		params, err := json.Marshal(phaseTokenParams{FloorAt: at, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,48 +57,64 @@ func TestAPeerMeasuresTheWindowFromTheAskersInstant(t *testing.T) {
 	}
 }
 
-// EVERY QUESTION THAT IS FLOORED CARRIES THE ASKER'S INSTANT, AND ONE THAT
-// CARRIES NONE IS REFUSED.
+// EVERY QUESTION THAT IS FLOORED CARRIES THE ASKER'S floor_at, ONE WITH A TOP
+// EDGE ITS at TOO, AND ONE MISSING EITHER IS REFUSED, NAMING IT.
 //
-// Every node floors the history at its asker's instant, so a node answering
-// without one by its own clock would answer a different question from its
-// peers, a union of horizons merged as one. It refuses and is named in the
-// coverage. [QuestionKept] is the one question asked at no instant: it names
-// rows a floored question already found.
+// Every node floors the history at its asker's earliest edge and caps a window
+// at its latest, so a node filling either in by its own clock would answer a
+// different question from its peers, a union of horizons merged as one. It
+// refuses and is named in the coverage. [QuestionKept] is the one question
+// asked at no instant: it names rows a floored question already found.
 //
-// Mutation: drop the instant check from any one question in [answer], and that
+// Mutation: drop either check from any one question in [answer], and that
 // case is answered.
-func TestAQuestionWithNoInstantIsRefused(t *testing.T) {
+func TestAQuestionMissingAnEdgeIsRefusedNamingIt(t *testing.T) {
 	t.Parallel()
-	floored := map[Question]any{
-		QuestionEvents:               listParams{Limit: 10},
-		QuestionSeries:               seriesParams{Bucket: store.BucketHour},
-		QuestionEvent:                idParams{ID: "e"},
-		QuestionTrace:                idParams{ID: "t"},
-		QuestionTurn:                 idParams{ID: "t"},
-		QuestionTurns:                turnsParams{SinceDays: 7},
-		QuestionPhases:               phasesParams{Limit: 10},
-		QuestionSeatPhases:           phasesParams{AgentID: "agent-pm"},
-		QuestionTraceRows:            traceRowsParams{TraceIDs: []string{"t"}, Limit: 10},
-		QuestionPhaseTokens:          phaseTokenParams{},
-		QuestionNotificationOutcomes: outcomeParams{},
-		QuestionToolCalls:            toolCallsParams{Server: "github", Limit: 10},
+	at := time.Now().UTC()
+	// floorOnly carries nothing; capped carries floor_at alone.
+	floorOnly := map[Question]any{
+		QuestionEvents:     listParams{Limit: 10},
+		QuestionEvent:      idParams{ID: "e"},
+		QuestionTrace:      idParams{ID: "t"},
+		QuestionTurn:       idParams{ID: "t"},
+		QuestionPhases:     phasesParams{Limit: 10},
+		QuestionSeatPhases: phasesParams{AgentID: "agent-pm"},
+		QuestionTraceRows:  traceRowsParams{TraceIDs: []string{"t"}, Limit: 10},
+	}
+	capped := map[Question][2]any{
+		QuestionSeries: {seriesParams{Bucket: store.BucketHour},
+			seriesParams{Bucket: store.BucketHour, FloorAt: at}},
+		QuestionTurns:                {turnsParams{SinceDays: 7}, turnsParams{SinceDays: 7, FloorAt: at}},
+		QuestionPhaseTokens:          {phaseTokenParams{}, phaseTokenParams{FloorAt: at}},
+		QuestionNotificationOutcomes: {outcomeParams{}, outcomeParams{FloorAt: at}},
+		QuestionToolCalls: {toolCallsParams{Server: "github", Limit: 10},
+			toolCallsParams{Server: "github", Limit: 10, FloorAt: at}},
 	}
 	for _, q := range Questions {
-		if _, ok := floored[q]; !ok && q != QuestionKept {
-			t.Errorf("question %q is not in this case: decide whether it carries an instant", q)
+		_, floored := floorOnly[q]
+		_, pair := capped[q]
+		if !floored && !pair && q != QuestionKept {
+			t.Errorf("question %q is not in this case: decide which edges it carries", q)
 		}
 	}
-	for q, params := range floored {
+	refused := func(q Question, params any, names string) {
+		t.Helper()
 		raw, err := json.Marshal(params)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// NO STORE: a question refused for its instant never reaches one.
+		// NO STORE: a question refused for its edges never reaches one.
 		if _, err := answer(t.Context(), nil, q, raw, nil); err == nil ||
-			!strings.Contains(err.Error(), "no instant") {
-			t.Errorf("%s with no instant answered %v, want it refused", q, err)
+			!strings.Contains(err.Error(), names) {
+			t.Errorf("%s with no %s answered %v, want it refused naming %s", q, names, err, names)
 		}
+	}
+	for q, params := range floorOnly {
+		refused(q, params, "no floor_at")
+	}
+	for q, params := range capped {
+		refused(q, params[0], "no floor_at")
+		refused(q, params[1], "no at")
 	}
 }
 
@@ -108,7 +124,7 @@ func TestAQuestionWithNoInstantIsRefused(t *testing.T) {
 func TestATurnCursorCrossesTheWireWhole(t *testing.T) {
 	t.Parallel()
 	cursor := &store.TurnCursor{Start: time.Now().UTC().Truncate(time.Microsecond), TurnID: "t-1"}
-	wire := turnsParamsOf(store.TurnQuery{SinceDays: 7, Before: cursor, At: time.Now()})
+	wire := turnsParamsOf(store.TurnQuery{FloorAt: time.Now(), SinceDays: 7, Before: cursor, At: time.Now()})
 	raw, err := json.Marshal(wire)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +149,7 @@ func TestATurnCursorCrossesTheWireWhole(t *testing.T) {
 func TestTheFeedFilterAndTheSpendCursorCrossTheWire(t *testing.T) {
 	t.Parallel()
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	list := store.ListQuery{FeedOnly: true, Limit: 10, At: at}
+	list := store.ListQuery{FloorAt: at, FeedOnly: true, Limit: 10, At: at}
 	raw, err := json.Marshal(listParamsOf(list))
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +174,7 @@ func TestTheFeedFilterAndTheSpendCursorCrossTheWire(t *testing.T) {
 	}
 
 	cursor := &store.Cursor{Time: at, ID: "e-1"}
-	raw, err = json.Marshal(phaseTokenParamsOf(store.PhaseTokenQuery{Before: cursor, Limit: 10, At: at}))
+	raw, err = json.Marshal(phaseTokenParamsOf(store.PhaseTokenQuery{FloorAt: at, Before: cursor, Limit: 10, At: at}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +198,7 @@ func TestTheFeedFilterAndTheSpendCursorCrossTheWire(t *testing.T) {
 func TestAToolsCallsAndItsTurnsCrossTheWire(t *testing.T) {
 	t.Parallel()
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	raw, err := json.Marshal(turnsParamsOf(store.TurnQuery{Server: "github",
+	raw, err := json.Marshal(turnsParamsOf(store.TurnQuery{FloorAt: at, Server: "github",
 		Tool: "github_get_issue", At: at}))
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +210,7 @@ func TestAToolsCallsAndItsTurnsCrossTheWire(t *testing.T) {
 	if q := turnsBack.query(nil); q.Server != "github" || q.Tool != "github_get_issue" {
 		t.Errorf("a page of a tool's turns came back off the wire asking for %q/%q", q.Server, q.Tool)
 	}
-	want := store.ToolCallQuery{Server: "github", Since: at.Add(-time.Hour), Limit: 7, At: at}
+	want := store.ToolCallQuery{FloorAt: at, Server: "github", Since: at.Add(-time.Hour), Limit: 7, At: at}
 	raw, err = json.Marshal(toolCallsParamsOf(want))
 	if err != nil {
 		t.Fatal(err)

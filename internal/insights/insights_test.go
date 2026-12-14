@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -299,7 +300,7 @@ func TestAnAtlasFindingMakesNoRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	findings := advisor.DetectAtlas(advisor.AtlasEvidence{Until: monday, Names: true, Interval: time.Hour,
-		View:    atlas.Fold([]atlas.Claim{service}, monday),
+		View:    atlas.Fold([]atlas.Claim{service}, coord.LogAt(monday)),
 		Sources: []advisor.AtlasSource{{Kind: "datadog", Name: "Datadog", LastCompleteAt: at}}})
 	if len(findings) == 0 {
 		t.Fatal("the atlas raised nothing to hold a record against")

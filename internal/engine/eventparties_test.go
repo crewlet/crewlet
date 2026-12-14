@@ -42,7 +42,7 @@ func TestTheEngineFilesAnEventUnderTheAgentsItNames(t *testing.T) {
 			t.Fatalf("append %s: %v", rec.ID, err)
 		}
 	}
-	got, err := log.List(ctx, store.ListQuery{RelatedAgent: cto.String()})
+	got, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), RelatedAgent: cto.String()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

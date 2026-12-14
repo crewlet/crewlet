@@ -66,7 +66,7 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 func (e *Engine) maintenanceJobs() []maintenance.Job {
 	var jobs []maintenance.Job
 	if db := e.backends.Store; db != nil {
-		jobs = append(jobs, maintenance.StoreJobs(db)...)
+		jobs = append(jobs, maintenance.StoreJobs(db, e.FleetTime())...)
 		// THE CONTROL PLANE'S OWN TABLE, named apart from the store sweep
 		// so an operator reading the job list sees that company_config,
 		// the one table of configuration rows, is swept.

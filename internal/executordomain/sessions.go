@@ -712,12 +712,19 @@ func (s *SessionStore) openSealed(ctx context.Context, object objstore.Object, s
 // not the ones stored, or a seal this keyring cannot open. Any other error (a
 // store that did not answer) is returned as it came, for the caller to retry.
 func unreadable(session Session, err error) error {
-	if errors.Is(err, objstore.ErrNotFound) || errors.Is(err, objstore.ErrCorrupt) ||
-		errors.Is(err, secrets.ErrDecrypt) {
+	if unreadableCause(err) {
 		return fmt.Errorf("%w: %s's turn %s: %w", ErrUnreadable, session.Handle,
 			session.Turn, err)
 	}
 	return err
+}
+
+// unreadableCause reports a failure to read a sealed object that no retry
+// mends: the object gone, its bytes not the ones stored, or a seal this
+// keyring cannot open.
+func unreadableCause(err error) bool {
+	return errors.Is(err, objstore.ErrNotFound) || errors.Is(err, objstore.ErrCorrupt) ||
+		errors.Is(err, secrets.ErrDecrypt)
 }
 
 // openSession is one sealed object of a session, opened.

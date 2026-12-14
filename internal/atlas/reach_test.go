@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // AN AGENT OUTSIDE AN ENTRY'S REACH LOSES ITS PRIVATE ADDRESSES, AND AN ENTRY
@@ -22,7 +23,7 @@ func TestAnAgentOutsideAnEntrysReachLosesItsPrivateAddresses(t *testing.T) {
 		m(atlas.Says(db, atlas.FactPort, "22", settings, now)),
 		m(atlas.Exists(web, settings, now)), m(atlas.Says(web, atlas.FactAddress, "10.0.0.6", settings, now)),
 		m(atlas.Exists(internal, settings, now)), m(atlas.Relates(internal, atlas.RelationResolvesTo, db, settings, now)),
-	}, now)
+	}, coord.LogAt(now))
 	reach := func(e atlas.Entry) bool { return e.Ref == web }
 	got, hidden := atlas.Within(v, reach)
 	if hidden != 2 {
@@ -68,7 +69,7 @@ func TestTheWorkNamesAnEntryExactly(t *testing.T) {
 		m(atlas.Exists(api, ada, now)), m(atlas.Says(api, atlas.FactName, "Checkout", ada, now)),
 		m(atlas.Exists(host, settings, now)),
 		m(atlas.Exists(db, settings, now)), m(atlas.Says(db, atlas.FactName, "db", settings, now)),
-	}, now)
+	}, coord.LogAt(now))
 	keys := func(text string) []string {
 		var out []string
 		for _, e := range v.Named(text) {

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -179,7 +180,7 @@ func (o *orgFake) read(t *testing.T, edit ...func(*config.Company)) collect.Read
 
 // atlasView is claims as the atlas folds them.
 func atlasView(claims []atlas.Claim) atlas.View {
-	return atlas.Join(atlas.Fold(claims, atlasNow), atlas.Joined{}, atlasNow)
+	return atlas.Join(atlas.Fold(claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 }
 
 func atlasEntry(t *testing.T, v atlas.View, key string) atlas.Entry {

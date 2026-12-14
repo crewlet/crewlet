@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/eventfan/eventfantest"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/store"
@@ -67,8 +68,9 @@ func newNode(t *testing.T, b *memory.Broker, id string) node {
 func fanFrom(self node, roster ...string) *eventfan.Fleet {
 	return &eventfan.Fleet{
 		Self: self.id, Local: self.log, Queue: self.q,
-		Roster: func(context.Context) ([]string, error) { return roster, nil },
-		Budget: 5 * time.Second,
+		Roster:    func(context.Context) ([]string, error) { return roster, nil },
+		Budget:    5 * time.Second,
+		FleetTime: fleettime.New(nil, nil),
 	}
 }
 
@@ -427,7 +429,7 @@ func TestOnlyAPageWithMoreBehindItCarriesACursor(t *testing.T) {
 	phaseOn(t, b, "b1", "t3", at.Add(2*time.Minute), 10, "m")
 
 	for name, fan := range map[string]*eventfan.Fleet{
-		"solo":   eventfan.Solo("node-a", a.log),
+		"solo":   eventfan.Solo("node-a", a.log, fleettime.New(nil, nil)),
 		"fanned": fanFrom(a, "node-a", "node-b"),
 	} {
 		whole, _, err := fan.Turns(t.Context(), store.TurnQuery{Limit: 10})
@@ -489,7 +491,7 @@ func TestASoloFleetIsItsOwnStoreAndComplete(t *testing.T) {
 	a := newNode(t, broker, "node-a")
 	appendTo(t, a, store.EventRecord{ID: "e", Type: "x", Category: "task",
 		Time: time.Now().UTC().Add(-time.Minute)})
-	listing, coverage, err := eventfan.Solo("node-a", a.log).List(t.Context(), store.ListQuery{})
+	listing, coverage, err := eventfan.Solo("node-a", a.log, fleettime.New(nil, nil)).List(t.Context(), store.ListQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,7 +538,7 @@ func TestAStoreRanksItsOwnCandidatesByTokens(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour)
 	phaseOn(t, a, "old", "costly", at, 100, "m")
 	phaseOn(t, a, "new", "cheap", at.Add(time.Minute), 10, "m")
-	page, _, err := eventfan.Solo("node-a", a.log).Turns(t.Context(),
+	page, _, err := eventfan.Solo("node-a", a.log, fleettime.New(nil, nil)).Turns(t.Context(),
 		store.TurnQuery{Sort: store.TurnSortTokens, Limit: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -775,6 +777,52 @@ func TestANodeAnswersOnlyItsOwnProtocol(t *testing.T) {
 	}
 }
 
+// A REQUEST WITHOUT floor_at IS DECLINED, NAMING IT, in the shape every
+// refusal takes: this node's version, the error, no answer. So an asker that
+// floored nothing reads the node as one that did not answer, named in its
+// coverage, rather than a page floored at the epoch.
+//
+// Mutation: default a missing floor_at to the request's at, and node-b hands
+// back a page.
+func TestARequestWithoutFloorAtIsDeclinedNamingIt(t *testing.T) {
+	t.Parallel()
+	broker := memory.NewBroker()
+	b := newNode(t, broker, "node-b")
+	at := time.Now().UTC().Add(-time.Minute)
+	appendTo(t, b, store.EventRecord{ID: "on-b", Type: "x", Category: "task", Time: at})
+	for question, params := range map[string]map[string]any{
+		"events": {"limit": 10},
+		"turns":  {"since_days": 7, "at": at},
+	} {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := json.Marshal(map[string]any{"version": eventfan.Protocol, "asker": "node-x",
+			"question": question, "params": json.RawMessage(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		replies, err := client(t, broker).Ask(t.Context(), eventfan.Subject, req, 1)
+		if err != nil || len(replies) != 1 {
+			t.Fatalf("asked node-b %s: %d replies, %v", question, len(replies), err)
+		}
+		var reply struct {
+			Version int             `json:"version"`
+			Error   string          `json:"error"`
+			Answer  json.RawMessage `json:"answer"`
+		}
+		if err := json.Unmarshal(replies[0], &reply); err != nil {
+			t.Fatal(err)
+		}
+		if len(reply.Answer) != 0 || reply.Version != eventfan.Protocol ||
+			!strings.Contains(reply.Error, "floor_at") {
+			t.Errorf("asked %s without floor_at, node-b replied v%d with %q and answer %s — "+
+				"want a refusal naming floor_at", question, reply.Version, reply.Error, reply.Answer)
+		}
+	}
+}
+
 // A HISTOGRAM'S FAILED SPLIT IS EVERY NODE'S, summed bar by bar.
 func TestTheFailedSplitIsSummedAcrossNodes(t *testing.T) {
 	t.Parallel()
@@ -794,7 +842,7 @@ func TestTheFailedSplitIsSummedAcrossNodes(t *testing.T) {
 	appendTo(t, b, store.EventRecord{ID: "b-ok", Type: "x", Category: "task", Time: at})
 
 	got, coverage, err := fanFrom(a, "node-a", "node-b").Histogram(t.Context(),
-		store.HistogramQuery{Bucket: store.BucketHour, At: cut})
+		store.HistogramQuery{FloorAt: cut, Bucket: store.BucketHour, At: cut})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -846,7 +894,7 @@ func TestTheAxisIsSummedOverEveryNodeAndShownFromItsFirstWholeBar(t *testing.T) 
 	appendTo(t, b, store.EventRecord{ID: "b-first", Type: "x", Category: "task", Time: first.Add(20 * time.Minute)})
 	appendTo(t, b, store.EventRecord{ID: "b-recent", Type: "x", Category: "system", Time: at.Add(-10 * time.Minute)})
 	fan := fanFrom(a, "node-a", "node-b")
-	fan.Clock = func() time.Time { return at }
+	fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 
 	got, coverage, err := fan.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour})
 	if err != nil {
@@ -897,7 +945,7 @@ func TestEveryNodeFloorsAPinnedWindowAtTheAskersInstant(t *testing.T) {
 	fan := fanFrom(a, "node-a", "node-b")
 
 	t.Run("event_series", func(t *testing.T) {
-		got, coverage, err := fan.Histogram(t.Context(), store.HistogramQuery{Bucket: store.BucketHour, At: at})
+		got, coverage, err := fan.Histogram(t.Context(), store.HistogramQuery{FloorAt: at, Bucket: store.BucketHour, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -916,7 +964,7 @@ func TestEveryNodeFloorsAPinnedWindowAtTheAskersInstant(t *testing.T) {
 		}
 	})
 	t.Run("turns", func(t *testing.T) {
-		page, coverage, err := fan.Turns(t.Context(), store.TurnQuery{SinceDays: store.MaxTurnDays, At: at})
+		page, coverage, err := fan.Turns(t.Context(), store.TurnQuery{FloorAt: at, SinceDays: store.MaxTurnDays, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -929,7 +977,7 @@ func TestEveryNodeFloorsAPinnedWindowAtTheAskersInstant(t *testing.T) {
 	})
 	t.Run("phase_tokens", func(t *testing.T) {
 		records, coverage, err := fan.PhaseTokens(t.Context(),
-			store.PhaseTokenQuery{SinceDays: store.MaxPhaseTokenDays, At: at})
+			store.PhaseTokenQuery{FloorAt: at, SinceDays: store.MaxPhaseTokenDays, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -973,7 +1021,7 @@ func TestEveryHistoryQuestionIsAskedAtTheAskersInstant(t *testing.T) {
 		Time: horizon.Add(4 * time.Minute), TraceID: "tr-edge", Actor: "PM",
 		Tags: map[string]string{"agent_id": "agent-pm"}})
 	fan := fanFrom(a, "node-a", "node-b")
-	fan.Clock = func() time.Time { return at }
+	fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 
 	answered := func(t *testing.T, c eventfan.Coverage) {
 		t.Helper()
@@ -1130,8 +1178,7 @@ func TestOneNodesPartIsReadAtOneInstant(t *testing.T) {
 			Time: start.Add(time.Duration(i) * time.Millisecond), TraceID: "tr-long",
 			Tags: map[string]string{"turn_id": "t-long"}})
 	}
-	fan := eventfan.Solo("node-a", a.log)
-	fan.Clock = func() time.Time { return at }
+	fan := eventfan.Solo("node-a", a.log, fleettime.New(func() time.Time { return at }, nil))
 
 	turn, _, err := fan.Turn(t.Context(), "t-long")
 	if err != nil {
@@ -1197,7 +1244,7 @@ func TestNotificationOutcomesAreSummedAcrossNodes(t *testing.T) {
 
 	fan := fanFrom(a, "node-a", "node-b", "node-other", "node-gone")
 	fan.Budget = 500 * time.Millisecond
-	fan.Clock = func() time.Time { return at }
+	fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 
 	t.Run("the window", func(t *testing.T) {
 		got, coverage, err := fan.NotificationOutcomes(t.Context(), store.OutcomeQuery{Since: since})
@@ -1256,10 +1303,10 @@ func TestTheAskersInstantIsReadAtTheStoresResolution(t *testing.T) {
 	outcomeOn(t, a, "at-floor", "notification_skipped", "gitlab", edge)
 
 	for name, fan := range map[string]*eventfan.Fleet{
-		"solo":   eventfan.Solo("node-a", a.log),
+		"solo":   eventfan.Solo("node-a", a.log, fleettime.New(nil, nil)),
 		"fanned": fanFrom(a, "node-a"),
 	} {
-		fan.Clock = func() time.Time { return at }
+		fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 		listing, _, err := fan.List(t.Context(), store.ListQuery{Category: "notification"})
 		if err != nil {
 			t.Fatal(err)
@@ -1268,7 +1315,7 @@ func TestTheAskersInstantIsReadAtTheStoresResolution(t *testing.T) {
 			t.Errorf("%s: the listing was asked at %s, finer than the store holds", name,
 				listing.At.Format(time.RFC3339Nano))
 		}
-		counted, _, err := fan.NotificationOutcomes(t.Context(), store.OutcomeQuery{At: listing.At})
+		counted, _, err := fan.NotificationOutcomes(t.Context(), store.OutcomeQuery{FloorAt: listing.At, At: listing.At})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1335,7 +1382,7 @@ func TestACustodyRowTwoDataNodesHoldIsCountedOnce(t *testing.T) {
 		t.Helper()
 		for _, self := range []node{a, b} {
 			fan := fanFrom(self, "node-a", "node-b")
-			fan.Clock = func() time.Time { return at }
+			fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 			got, coverage, err := fan.NotificationOutcomes(t.Context(), store.OutcomeQuery{})
 			if err != nil {
 				t.Fatal(err)
@@ -1449,7 +1496,7 @@ func TestATurnIsPagedWhereItIsListed(t *testing.T) {
 				want = append(want, turn)
 			}
 			fan := fanFrom(a, "node-a", "node-b")
-			fan.Clock = func() time.Time { return at }
+			fan.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 
 			q := c.q
 			q.SinceDays = store.MaxTurnDays

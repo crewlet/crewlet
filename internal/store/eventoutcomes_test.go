@@ -56,7 +56,7 @@ func TestNotificationOutcomesCountExactlyTheirWindow(t *testing.T) {
 	// The category's bulk, which names an app too and is not an outcome.
 	outcome(t, log, "arrived", "external_notification", "gitlab", at.Add(-time.Minute))
 
-	got, err := log.NotificationOutcomes(t.Context(), store.OutcomeQuery{Since: since, At: at})
+	got, err := log.NotificationOutcomes(t.Context(), store.OutcomeQuery{FloorAt: at, Since: since, At: at})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +92,8 @@ func TestNotificationOutcomesAreFlooredAtTheirInstant(t *testing.T) {
 	outcome(t, log, "below", "notification_skipped", "gitlab", floor.Add(-time.Second))
 
 	for name, q := range map[string]store.OutcomeQuery{
-		"no bottom edge":            {At: at},
-		"a bottom edge under floor": {Since: floor.Add(-time.Hour), At: at},
+		"no bottom edge":            {FloorAt: at, At: at},
+		"a bottom edge under floor": {Since: floor.Add(-time.Hour), FloorAt: at, At: at},
 	} {
 		got, err := log.NotificationOutcomes(t.Context(), q)
 		if err != nil {
@@ -110,7 +110,7 @@ func TestNotificationOutcomesAreFlooredAtTheirInstant(t *testing.T) {
 // across a fleet and sent over a wire, and `null` is not a count of nothing.
 func TestNoNotificationOutcomesAreEmptyMaps(t *testing.T) {
 	t.Parallel()
-	got, err := open(t).Events().NotificationOutcomes(t.Context(), store.OutcomeQuery{})
+	got, err := open(t).Events().NotificationOutcomes(t.Context(), store.OutcomeQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestAnUnsettledCustodyRowIsNamedRatherThanCounted(t *testing.T) {
 	}
 	count := func() store.NotificationOutcomes {
 		t.Helper()
-		got, err := log.NotificationOutcomes(t.Context(), store.OutcomeQuery{Since: since, At: at})
+		got, err := log.NotificationOutcomes(t.Context(), store.OutcomeQuery{FloorAt: at, Since: since, At: at})
 		if err != nil {
 			t.Fatal(err)
 		}

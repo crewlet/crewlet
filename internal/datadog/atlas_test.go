@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -256,7 +257,7 @@ func signals(e atlas.Entry) []atlas.SignalKind {
 
 // view is the read as the atlas folds it, with its signals joined.
 func view(read collect.Read) atlas.View {
-	return atlas.Join(atlas.Fold(read.Claims, atlasNow), atlas.Joined{}, atlasNow)
+	return atlas.Join(atlas.Fold(read.Claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 }
 
 // THE READ CLAIMS THE ORGANIZATION, EVERY MONITOR WITH ITS STATE, THE

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/store"
@@ -90,8 +91,9 @@ func TestTheSeedsSpendIsReadInPagesAcrossTheFleet(t *testing.T) {
 
 	fleet := &Fleet{
 		Self: "node-a", Local: a, Queue: qa,
-		Roster: func(context.Context) ([]string, error) { return []string{"node-a", "node-b"}, nil },
-		Budget: 5 * time.Second,
+		Roster:    func(context.Context) ([]string, error) { return []string{"node-a", "node-b"}, nil },
+		Budget:    5 * time.Second,
+		FleetTime: fleettime.New(nil, nil),
 	}
 	for _, limit := range []int{0, 7} {
 		records, coverage, err := fleet.phaseTokens(t.Context(),

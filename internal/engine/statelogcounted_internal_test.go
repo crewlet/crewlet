@@ -107,6 +107,21 @@ func TestADomainsLogClockIsReadOnlyWhereThisNodeRunsItsLog(t *testing.T) {
 	}
 }
 
+// THE ATLAS TOOLS AGE AN AGENT'S CLAIM ON THE ATLAS LOG'S CLOCK, as the node
+// running that log reads it (ADR-0210); an engine running none reads it unread.
+//
+// Mutation: hand the tools no Clock and every claim is aged on nothing.
+func TestTheAtlasToolsReadTheAtlasLogsClockWhereThisNodeRunsIt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	if clock := AtlasToolDeps(e).Clock; clock == nil || !clock(t.Context()).Read() {
+		t.Error("the atlas tools read no atlas log clock on the node that runs the log")
+	}
+	if got := AtlasToolDeps(&Engine{}).Clock(t.Context()); got.Read() {
+		t.Errorf("an engine with no state log read the atlas log's clock %v", got.At())
+	}
+}
+
 // A PRESENCE VIEW THAT CANNOT ANSWER COUNTS THE REGISTER'S HALF, and fails
 // nothing: the count decides whether a copy is worth taking, and a
 // coordination blip that says nothing about this node's disk must not stamp a

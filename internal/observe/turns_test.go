@@ -73,6 +73,12 @@ func (h *turnRecord) set(turns ...store.Turn) {
 	h.turns = turns
 }
 
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (h *turnRecord) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
+
 func (h *turnRecord) List(context.Context, store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	return eventfan.Listing{}, answered("node-1"), nil
 }

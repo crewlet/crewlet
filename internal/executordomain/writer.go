@@ -110,6 +110,15 @@ type WriterDeps struct {
 	// authored instant is read off; nil is the wall clock in UTC. No row
 	// stores it.
 	Now func() time.Time
+
+	// Formats is every format a seat's harness file may be kept in, by name
+	// ([executorkeep.Format]); nil is [executorkeep.BuiltinFormats].
+	Formats executorkeep.Formats
+
+	// Objects keeps a harness file past its record's room, and reads one
+	// back for a merge. Nil is a node running no object store, whose harness
+	// writes are refused ([ErrNoObjects]); every other write is not.
+	Objects HarnessObjects
 }
 
 // Writer is the executor write path.
@@ -117,6 +126,8 @@ type Writer struct {
 	publisher *statelog.Publisher
 	db        store.ReplicatedReader
 	now       func() time.Time
+	formats   executorkeep.Formats
+	objects   HarnessObjects
 }
 
 // NewWriter builds the write path.
@@ -129,7 +140,17 @@ func NewWriter(deps WriterDeps) (*Writer, error) {
 		return nil, errors.New("executordomain: the replicated estate is required: " +
 			"a write decides from this node's own applied rows")
 	}
-	w := &Writer{publisher: deps.Publisher, db: deps.DB, now: deps.Now}
+	w := &Writer{publisher: deps.Publisher, db: deps.DB, now: deps.Now, formats: deps.Formats,
+		objects: deps.Objects}
+	if w.formats == nil {
+		w.formats = executorkeep.BuiltinFormats()
+	}
+	for name, f := range w.formats {
+		if f == nil || f.Name() != name || name == "" || len(name) > executorkeep.FormatNameMaxBytes {
+			return nil, fmt.Errorf("executordomain: harness file format %q must be keyed by its own "+
+				"name, at most %d bytes", name, executorkeep.FormatNameMaxBytes)
+		}
+	}
 	if w.now == nil {
 		w.now = func() time.Time { return time.Now().UTC() }
 	}

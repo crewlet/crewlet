@@ -97,6 +97,25 @@ func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
 // a column of lapses.
 func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 
+// StartsAgedAt is the instant every [Started] is aged to on c, the earliest
+// the fleet's time can be: a DOOR (package doc) for a query whose column holds
+// starts, `start < StartsAgedAt().Add(-d)` selecting exactly those
+// [Started.Older] by d would, so a sweep or a horizon drops none early.
+func (c Clock) StartsAgedAt() time.Time { return c.earliest() }
+
+// AskedAt is ONE reading's two edges, for a read that pins the instant it is
+// asked at: floor, the earliest, is what a history's horizon is counted back
+// from, as [Clock.StartsAgedAt]; ceiling, the latest, caps its newest rows, so
+// no row stamped at or before the fleet's time is hidden. A row stamped past
+// the ceiling is not lost: it lands on a later read. An event's instant leads
+// the fleet's time by at most 2·[WindowClockErr] when measured, or by its
+// node's skew, at most [objstore.AssumedClockSkew], when not (ADR-0203, "An
+// event's instant"). A DOOR.
+func (c Clock) AskedAt() (floor, ceiling time.Time) {
+	t, within, _ := c.read()
+	return t.Add(-within), t.Add(within)
+}
+
 // CalendarAt is the instant a calendar window (a token budget's day, week or
 // month) is cut at, the latest the fleet's time can be: a window rolls on no
 // node later than the fleet's time does. A DOOR (package doc) only a function

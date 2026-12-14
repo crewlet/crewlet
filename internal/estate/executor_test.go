@@ -180,6 +180,7 @@ type logbook struct {
 	begun    []executordomain.NewBegin
 	captured []executordomain.NewCapture
 	ended    []executordomain.NewEnd
+	turns    []executordomain.HarnessTurn
 	writes   []string
 	floors   []statelog.Position
 	sealed   secrets.KeyCounts
@@ -415,6 +416,102 @@ func (l *logbook) DeleteSeat(_ context.Context, c executordomain.Call, handle st
 	return l.wrote("delete_seat:"+handle, c), nil
 }
 
+// harnessProvenance is a turn's provenance with every field set.
+func harnessProvenance() executorkeep.TurnProvenance {
+	return executorkeep.TurnProvenance{Turn: liveTurn, MoreAuthors: 1, Outside: true, Web: true,
+		Authors: []executorkeep.EntryAuthor{{Kind: iam.ActorHuman, Seat: "cto"}}}
+}
+
+// harnessLeftOuts is what an apply left out, a file named and one counted.
+func harnessLeftOuts() executorkeep.LeftOuts {
+	return executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "memory/big.md",
+		Why: executorkeep.LeftTooLarge}}, More: 1}
+}
+
+// harnessFileOf is one harness file with every field set, so a field the
+// router drops shows as zero.
+func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
+	prov := harnessProvenance()
+	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
+		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
+		KeptBytes: 7, Inline: true, Content: "notes",
+		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
+		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
+		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
+}
+
+// harnessSetOf is one harness's set with every field set.
+func harnessSetOf(handle, harness string) executordomain.HarnessSet {
+	return executordomain.HarnessSet{Handle: handle, Harness: harness,
+		Files:   []executordomain.HarnessFile{harnessFileOf(handle, harness, "MEMORY.md")},
+		LeftOut: &executordomain.HarnessLeftOut{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}
+}
+
+// harnessTurnOf is a turn's capture with every field set.
+func harnessTurnOf(harness string) executordomain.HarnessTurn {
+	base, captured := "- memory/a.md a\n", "- memory/a.md a\n- memory/b.md b\n"
+	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
+		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
+			Format: executorkeep.WholeFile.Name(), Base: &base, Captured: &captured}}}
+}
+
+func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
+	fresh statelog.Freshness) (executordomain.HarnessRead, error) {
+	l.asked("harness_set", fresh)
+	return executordomain.HarnessRead{Set: harnessSetOf(handle, harness), Position: atLog(5), Complete: true}, nil
+}
+
+func (l *logbook) HarnessSets(_ context.Context, handle, after string,
+	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
+	l.asked("harness_sets", fresh)
+	return executordomain.HarnessPage{Sets: []executordomain.HarnessSet{harnessSetOf(handle, "claude-code")},
+		Next: after + "+1"}, nil
+}
+
+func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
+	fresh statelog.Freshness) (executordomain.HarnessFile, error) {
+	l.asked("harness_file", fresh)
+	if path == "gone.md" {
+		return executordomain.HarnessFile{}, fmt.Errorf("%w: %s's %s file %s", executordomain.ErrNotFound,
+			handle, harness, path)
+	}
+	return harnessFileOf(handle, harness, path), nil
+}
+
+// harnessWrote records a harness write and answers it recorded, with what an
+// apply left out.
+func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
+	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true}
+}
+
+func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
+	t executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
+	if t.Harness == "objectless" {
+		return executordomain.HarnessResult{}, executordomain.ErrNoObjects
+	}
+	res := l.harnessWrote("apply_harness_turn", c)
+	l.mu.Lock()
+	l.turns = append(l.turns, t)
+	l.mu.Unlock()
+	return res, nil
+}
+
+func (l *logbook) PutHarnessFile(_ context.Context, c executordomain.Call, handle, harness string,
+	f executordomain.HarnessWrite) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("put_harness_file:%s:%s:%s:%s:%s:%s", handle, harness, f.Path, f.Kind,
+		f.Format, f.Content), c), nil
+}
+
+func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
+	handle, harness, path string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_file:%s:%s:%s", handle, harness, path), c), nil
+}
+
+func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
+	handle, harness, path, key string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_entry:%s:%s:%s:%s", handle, harness, path, key), c), nil
+}
+
 // EVERY EXECUTOR OPERATION CROSSES WHOLE, AND A CONSUMER CANNOT TELL LOCAL FROM
 // ROUTED: every argument (the engine's call included) and every answer crosses,
 // each refusal keeps the identity the engine branches on, each read crosses at
@@ -546,6 +643,44 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereNone, err := here.SealedKeys(ctx)
 	sameHere(t, "an empty count", none, hereNone, err)
 
+	set, err := reads.HarnessSet(ctx, "swe", "claude-code", linearizable)
+	if err != nil || set.Position != atLog(5) || len(set.Set.Files) != 1 || set.Set.LeftOut == nil {
+		t.Fatalf("harness set = (%+v, %v)", set, err)
+	}
+	whole(t, "a harness set's read", set)
+	whole(t, "a harness set", set.Set)
+	whole(t, "what a set's newest apply left out", *set.Set.LeftOut)
+	whole(t, "a left-out list", set.Set.LeftOut.LeftOuts)
+	whole(t, "a left-out file", set.Set.LeftOut.Files[0])
+	setFile := set.Set.Files[0]
+	whole(t, "a harness file", setFile)
+	whole(t, "a harness file's object", setFile.Object)
+	whole(t, "a harness entry", setFile.Entries[0])
+	whole(t, "an entry's provenance", *setFile.Entries[0].Provenance)
+	whole(t, "a provenance's author", setFile.Entries[0].Provenance.Authors[0])
+	hereSet, err := here.HarnessSet(ctx, "swe", "claude-code", linearizable)
+	sameHere(t, "harness set", set, hereSet, err)
+
+	sets, err := reads.HarnessSets(ctx, "swe", "codex", linearizable)
+	if err != nil || sets.Next != "codex+1" || len(sets.Sets) != 1 {
+		t.Errorf("harness sets = (%+v, %v)", sets, err)
+	}
+	whole(t, "a page of harness sets", sets)
+	hereSets, err := here.HarnessSets(ctx, "swe", "codex", linearizable)
+	sameHere(t, "harness sets", sets, hereSets, err)
+
+	file, err := reads.HarnessFile(ctx, "swe", "claude-code", "memory/a.md", linearizable)
+	if err != nil || file.Path != "memory/a.md" || file.Harness != "claude-code" {
+		t.Errorf("harness file = (%+v, %v)", file, err)
+	}
+	whole(t, "a harness file read alone", file)
+	hereFile, err := here.HarnessFile(ctx, "swe", "claude-code", "memory/a.md", linearizable)
+	sameHere(t, "harness file", file, hereFile, err)
+	if _, err := reads.HarnessFile(ctx, "swe", "claude-code", "gone.md", linearizable); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("a harness file the set does not hold crossed as %v", err)
+	}
+
 	box, err := reads.BoxArchive(ctx, "swe", endedTurn, linearizable)
 	if err != nil || !reflect.DeepEqual(box, boxOf("swe", endedTurn)) {
 		t.Errorf("box archive = (%+v, %v)", box, err)
@@ -659,11 +794,59 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a box of a turn keeping no session crossed as %v", err)
 	}
 
+	turn := harnessTurnOf("claude-code")
+	whole(t, "the case's harness turn", turn)
+	whole(t, "the case's turn provenance", turn.Provenance)
+	whole(t, "the case's file change", turn.Files[0])
+	applied, err := writes.ApplyHarnessTurn(ctx, call, turn)
+	if err != nil || !applied.Recorded || applied.OpID != call.OpID || applied.Position != atLog(10) {
+		t.Errorf("harness turn = (%+v, %v)", applied, err)
+	}
+	whole(t, "a harness write's result", applied)
+	whole(t, "what a harness write left out", applied.LeftOut)
+	hereApplied, err := hereWrites.ApplyHarnessTurn(ctx, call, turn)
+	sameHere(t, "harness turn", applied, hereApplied, err)
+	if _, err := writes.ApplyHarnessTurn(ctx, call, harnessTurnOf("objectless")); !errors.Is(err,
+		executordomain.ErrNoObjects) {
+		t.Errorf("a harness write on a node with no object store crossed as %v", err)
+	}
+	put := executordomain.HarnessWrite{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
+		Format: executorkeep.WholeFile.Name(), Content: "notes"}
+	whole(t, "the case's harness write", put)
+	for name, write := range map[string]func() (executordomain.HarnessResult, error){
+		"put_harness_file:swe:claude-code:MEMORY.md:memory:whole_file:notes": func() (executordomain.HarnessResult,
+			error) {
+			return writes.PutHarnessFile(ctx, call, "swe", "claude-code", put)
+		},
+		"remove_harness_file:swe:claude-code:memory/b.md": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessFile(ctx, call, "swe", "claude-code", "memory/b.md")
+		},
+		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")
+		},
+	} {
+		if res, err := write(); err != nil || !res.Recorded || res.Outcome != statelog.OutcomeApplied {
+			t.Errorf("%s = (%+v, %v)", name, res, err)
+		}
+		book.mu.Lock()
+		ran := slices.Contains(book.writes, name)
+		book.mu.Unlock()
+		if !ran {
+			t.Errorf("the serving node never ran %s with the arguments the engine gave it", name)
+		}
+	}
+
 	book.mu.Lock()
 	defer book.mu.Unlock()
+	for i, got := range book.turns {
+		if !reflect.DeepEqual(got, turn) {
+			t.Errorf("harness turn %d ran as %+v, want the engine's %+v", i, got, turn)
+		}
+	}
 	for _, want := range []string{"head:linearizable", "session:session", "sessions:consistent_prefix",
 		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
-		"box_archive:linearizable"} {
+		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
+		"harness_file:linearizable"} {
 		if !slices.Contains(book.heard, want) {
 			t.Errorf("the serving node never read %s, as the caller asked: heard %v", want, book.heard)
 		}

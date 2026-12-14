@@ -316,7 +316,7 @@ func knowledgeReadVia(t *testing.T, n *node, via types.KnowledgeReadVia) *types.
 	var found *types.KnowledgeRead
 	waitFor(t, "a knowledge_read via "+string(via)+" to be stored", func() bool {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Type: "knowledge_read", Limit: 50})
+			store.ListQuery{FloorAt: time.Now(), Type: "knowledge_read", Limit: 50})
 		if err != nil {
 			return false
 		}

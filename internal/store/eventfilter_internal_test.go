@@ -125,7 +125,7 @@ func TestEveryGroupedReadSeeksItsFiltersIndex(t *testing.T) {
 	reads = append(reads, read{"a turn's traces", q, a, "crewlet_events_turn_idx", false})
 	q, a = turnNodesSQL("tn-1", at)
 	reads = append(reads, read{"a turn's nodes", q, a, "crewlet_events_turn_idx", false})
-	q, a = OutcomeQuery{Since: at.Add(-time.Hour), At: at}.countSQL(at)
+	q, a = OutcomeQuery{Since: at.Add(-time.Hour), At: at}.countSQL(at, at)
 	reads = append(reads, read{"the notification outcomes", q, a, "crewlet_events_type_time_idx", true})
 	failed := true
 	for _, c := range []struct {
@@ -185,7 +185,7 @@ func TestEveryGroupedReadSeeksItsFiltersIndex(t *testing.T) {
 		for _, c := range bars {
 			hq := HistogramQuery{ListQuery: c.q, Bucket: bucket}
 			hq.Since = at.Add(-time.Duration(MaxHistogramBuckets-1) * bucket.Step())
-			since, until, q, a := hq.barsSQL(at)
+			since, until, q, a := hq.barsSQL(at, at)
 			if n := until.Sub(since) / bucket.Step(); n > MaxHistogramBuckets {
 				t.Fatalf("the %s bars by %s cover %d buckets, which Histogram refuses "+
 					"rather than runs", bucket, c.name, n)
@@ -255,7 +255,7 @@ func TestTheCustodyReadsSeekTheLogByIdentity(t *testing.T) {
 		{name: "the trace's extent", where: []string{"trace_id = ?", "event_time >= ?"}, args: floor},
 		{name: "the turn's extent", where: []string{"turn_id = ?", "event_time >= ?"}, args: floor},
 	}
-	where, args := OutcomeQuery{Since: at.Add(-time.Hour), At: at}.unsettledWhere(at)
+	where, args := OutcomeQuery{Since: at.Add(-time.Hour), At: at}.unsettledWhere(at, at)
 	reads = append(reads, struct {
 		name  string
 		where []string
@@ -267,7 +267,7 @@ func TestTheCustodyReadsSeekTheLogByIdentity(t *testing.T) {
 		{Bucket: BucketMinute, ListQuery: ListQuery{Since: at.Add(-time.Hour), Until: at, Category: "agent"}},
 		{Bucket: BucketDay, ListQuery: ListQuery{AgentID: "a-1", WorkItem: "native:1", Failed: &yes}},
 	} {
-		where, args := h.unsettledWhere(at)
+		where, args := h.unsettledWhere(at, at)
 		reads = append(reads, struct {
 			name  string
 			where []string
