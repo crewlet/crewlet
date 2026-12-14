@@ -167,8 +167,3 @@ function Mention({
     </MentionChip>
   );
 }
-
-/** A body quoted on one line, its marks read away: an excerpt, a delete's preview. */
-export function bodyExcerpt(body: string | undefined): string {
-  return (body ?? "").replace(/\s+/g, " ").trim();
-}
