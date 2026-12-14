@@ -503,6 +503,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	op.Code.Actor = builtin.PrincipalActor
 	op.Health.Code = op.Code
 	op.Pauses.Org = op.Org
+	op.PlanResets.Org = op.Org
 	// A SCHEDULE TO RUN NOW, on the seat the sweep names, and a runner that
 	// sends it: what the answer carries is the seats it reached.
 	company.Role("agent-ceo").Schedules = append(company.Role("agent-ceo").Schedules,
@@ -615,6 +616,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		worklet.RemoveProjectFileTool:   {"project": "ENG", "path": "notes.md"},
 		builtin.ResumeSeatTool:          {"handle": "agent-ceo"},
 		builtin.RunScheduleTool:         {"scope_type": "role", "scope": "agent-ceo", "name": "standup"},
+		builtin.ResetSessionPlansTool:   {"handle": "agent-ceo", "turn_id": "turn-1"},
 		builtin.SearchKnowledgeTool:     {"query": "deploy"},
 		builtin.SearchMessagesTool:      {"text": "backoff"},
 		builtin.SearchWorkItemsTool:     {"text": "checkout"},
