@@ -2190,7 +2190,7 @@ async function counted(method, path, options) {
 }
 /** One round trip — see [request] for what surrounds it. */
 async function attempt$1(method, path, options) {
-	const { body, headers = {}, query, signal, read = "json", timeoutMs = REQUEST_TIMEOUT_MS, forReader = true } = options;
+	const { body, headers = {}, query, signal, read = "json", timeoutMs = REQUEST_TIMEOUT_MS, forReader = true, keepalive } = options;
 	const contentType = options.contentType ?? (body === void 0 ? void 0 : "application/json");
 	let encoded;
 	if (body !== void 0) {
@@ -2210,7 +2210,8 @@ async function attempt$1(method, path, options) {
 			...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, headerBytes(v)])),
 			...forReader ? readerHeaders() : {}
 		},
-		...encoded === void 0 ? {} : { body: encoded }
+		...encoded === void 0 ? {} : { body: encoded },
+		...keepalive ? { keepalive } : {}
 	};
 	const controller = new AbortController();
 	let timedOut = false;

@@ -640,6 +640,16 @@ export interface RequestOptions {
    */
   timeoutMs?: number;
   /**
+   * Whether the request may outlive its page: the browser finishes it after
+   * the tab closes or navigates away, where it cancels an ordinary request
+   * with the page. It is for the last word a page owes the engine as it goes,
+   * sent from `pagehide`, as letting go of a seat's browser is; nothing is
+   * left to read its answer, and the browser caps such a request's body (64
+   * KiB across all of them in flight). Not the session's keepalive
+   * (`keepalive.ts`), which renews the sign-in.
+   */
+  keepalive?: boolean;
+  /**
    * Who asked for this request, where it was not the person's own press (a
    * plan Ask Crewlet works saving a key): the application's step-up dialog
    * says it in one line if the request is refused for a fresh proof.
@@ -879,6 +889,7 @@ async function attempt(
     read = "json",
     timeoutMs = REQUEST_TIMEOUT_MS,
     forReader = true,
+    keepalive,
   } = options;
   const contentType = options.contentType ?? (body === undefined ? undefined : "application/json");
   let encoded: string | Blob | undefined;
@@ -917,6 +928,7 @@ async function attempt(
       ...(forReader ? readerHeaders() : {}),
     },
     ...(encoded === undefined ? {} : { body: encoded }),
+    ...(keepalive ? { keepalive } : {}),
   };
 
   // ABORTED RATHER THAN AWAITED FOR EVER, see [REQUEST_TIMEOUT_MS]. The
