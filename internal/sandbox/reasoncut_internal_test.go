@@ -70,6 +70,9 @@ func TestAReasonIsRedactedWholeThenCut(t *testing.T) {
 // A REWRITE IS MEASURED WHOLE: a model's rewrite is taken only where its whole
 // redaction fits the budget, and then as that redaction, every byte of it; one
 // whose redaction passes the budget by a byte, or grows past it, is refused.
+// The one that grows is a password's value in pieces, each line opening a
+// string: only in one is a value written apart at its escaped breaks, a
+// marker a piece.
 //
 // Mutation: measure only an opening budget bytes long, and a rewrite past the
 // budget is taken cut.
@@ -78,7 +81,7 @@ func TestARewriteIsMeasuredWhole(t *testing.T) {
 	const budget = 4 << 10
 	line := "the run did its work\n"
 	fits := strings.Repeat(line, budget/len(line)+1)[:budget]
-	piece := "pwd=" + strings.Repeat(`x\n`, 20) + "\n"
+	piece := `"pwd=` + strings.Repeat(`x\n`, 20) + "\n"
 	grows := strings.Repeat(piece, budget/len(piece))
 	if len(grows) > budget || len(redact.Secrets(grows)) <= budget {
 		t.Fatalf("the growing rewrite is %d bytes and redacts to %d: it must fit %d as written and not redacted",

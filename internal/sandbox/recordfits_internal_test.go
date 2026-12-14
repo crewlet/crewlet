@@ -195,21 +195,24 @@ func TestTheRecordNamesASessionAndAReleaseOfTheirShapesAlone(t *testing.T) {
 }
 
 // A PIECE IS MEASURED AS THE RECORD CARRIES IT: REDACTED. A redaction can
-// lengthen a text — a password written in pieces between escaped breaks becomes
-// a marker a piece, seven times its bytes — and the record is redacted as it is
-// published, so a piece measured before its last redaction can ride it at up to
-// seven times its bound: a runner's that redacted nothing (no runner is trusted to),
-// or a model's rewrite, which no runner saw. Each is redacted as it is fitted,
-// a rewrite before it is measured, and one the redaction puts past the bound is
-// refused as a long one is: whole lines of the redacted text stand in its place.
+// lengthen a text (a password's value written in a string, in pieces between
+// escaped breaks, becomes a marker a piece, seven times its bytes), and the
+// record is redacted as it is published, so a piece measured before its last
+// redaction can ride it at up to seven times its bound: a runner's that
+// redacted nothing (no runner is trusted to), or a model's rewrite, which no
+// runner saw. Each is redacted as it is fitted, a rewrite before it is
+// measured, and one the redaction puts past the bound is refused as a long one
+// is: whole lines of the redacted text stand in its place.
 //
 // Mutation: fit the report or the failure before redacting it, or measure the
 // rewrite before redacting it, and a case goes red.
 func TestAPieceIsMeasuredAsTheRecordCarriesIt(t *testing.T) {
 	t.Parallel()
-	// LINES OF A VALUE IN PIECES, just inside the bound as written and seven
-	// times it redacted, in lines a fallback can keep whole.
-	line := "pwd=" + strings.Repeat(`x\n`, 20) + "\n"
+	// LINES OF A VALUE IN PIECES, each opening a string: only in one is a
+	// value written apart at its escaped breaks, a marker a piece (outside, it
+	// reads on as one value and one marker). Just inside the bound as written
+	// and over six times it redacted, in lines a fallback can keep whole.
+	line := `"pwd=` + strings.Repeat(`x\n`, 20) + "\n"
 	grows := strings.Repeat(line, MaxRunTextBytes/len(line))
 	if redacted := redact.Secrets(grows); len(redacted) < 4*MaxRunTextBytes {
 		t.Fatalf("the case's text redacts to %d bytes, which is not far past the %d-byte bound", len(redacted),
