@@ -292,7 +292,7 @@ func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredO
 func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
 	switch bucket {
 	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
-		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock:
+		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock, coord.ApplyStatusClock:
 		return f.storedNow(), nil
 	}
 	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)
@@ -682,12 +682,13 @@ func (f *Fleet) RecordApply(_ context.Context, status coord.NodeApply) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	status.UpdatedAt = status.UpdatedAt.UTC()
+	status.StoredAt = stamp[coord.InApplyStatus](f)
 	status.Error = coord.TruncateApplyError(status.Error)
 	f.applies[status.NodeID] = status
 	return nil
 }
 
-// Fleet returns every node's last status, freshest first.
+// Fleet returns every node's last status, in [coord.FreshestFirst] order.
 func (f *Fleet) Fleet(context.Context) ([]coord.NodeApply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -696,29 +697,8 @@ func (f *Fleet) Fleet(context.Context) ([]coord.NodeApply, error) {
 	for _, status := range f.applies {
 		out = append(out, status)
 	}
-	// Freshest first, and the node id breaks a tie, so two nodes that
-	// reported in the same millisecond order the same way on every read.
-	slices.SortFunc(out, func(a, b coord.NodeApply) int {
-		// NEWEST FIRST, so the negated compare; the node id breaks a tie
-		// ascending so one instant's statuses have a stable order.
-		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(a.NodeID, b.NodeID))
-	})
+	slices.SortFunc(out, coord.FreshestFirst)
 	return out, nil
-}
-
-// ExpireApplies drops apply statuses older than the cutoff.
-//
-// The twin's stand-in for the KV bucket's own MaxAge, which the server
-// enforces. Exported so the contract suite can drive the same freshness
-// behaviour against both.
-func (f *Fleet) ExpireApplies(cutoff time.Time) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for node, status := range f.applies {
-		if status.UpdatedAt.Before(cutoff) {
-			delete(f.applies, node)
-		}
-	}
 }
 
 // ---- the token counters ------------------------------------------------ //

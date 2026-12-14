@@ -185,7 +185,8 @@ const (
 	MaxApplyAttempts = 3
 
 	// PeerStatusFreshness bounds how old a peer's status may be and still
-	// count. Four reconcile intervals.
+	// count. Four reconcile intervals, judged on the apply status bucket's
+	// clock (ADR-0210), never the peer's or this node's.
 	//
 	// Without this bound a scaled-in pod's ghost "ok" row makes a
 	// diverged survivor believe a healthy peer exists, so it SHEDS to a

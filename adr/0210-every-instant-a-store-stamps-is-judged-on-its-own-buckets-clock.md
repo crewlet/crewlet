@@ -84,6 +84,11 @@
   - `internal/worklet.TestTheRepairIsNeverEarlyOnTheLogsClock`
   - `internal/worklet.TestAnUnreadLogClockRepairsNothing`
   - `internal/worklet.TestEveryNodeKeepsTheEdgesBrokerInstant`
+  - `internal/coord.TestTheFleetViewIsFreshestFirstByTheStoredInstantThenByNodeID`
+  - `internal/engine.TestAPeerCountsWhileItsRowIsFreshInTheStoreWhateverItsClock`
+  - `internal/engine.TestAGhostStopsCountingOnceItsRowHasStoodTheBoundOnTheStoresClock`
+  - `internal/engine.TestAnUnreadApplyStatusClockFailsOpenAsAnUnreadPlaneDoes`
+  - `internal/engine.TestAPeersRowIsJudgedOnAClockReadAfterIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -91,9 +96,11 @@
 **An instant the coordination store stamps is judged only against the same
 bucket's clock, read now.** coord/kv's stamp is the stream message's
 timestamp, which the bucket's stream leader puts on it; a record's life, its
-absence mark, a mail's attempts and deadline, a mailbox's retirement and the
-webhook edge's absence are each judged against that bucket's clock
-(`coord.StoreNow[B]`), never the reading node's. The bucket is the type
+absence mark, a mail's attempts and deadline, a mailbox's retirement, the
+webhook edge's absence and a peer's apply status (counted toward a node's
+posture until it has stood four reconcile intervals; its node's own instant
+is shown, and the fleet view is ordered by the stamp) are each judged against
+that bucket's clock (`coord.StoreNow[B]`), never the reading node's. The bucket is the type
 parameter of both, so the declaration is the gate. A mark is written with no
 stamp, resolved on read to its revision's, and carried forward on every write
 after, so no writer's clock enters it.
