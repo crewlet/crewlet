@@ -41,27 +41,23 @@ func MailboxTurn(ctx context.Context, e *Engine, handle string, evs []*events.Ev
 }
 
 // TransferWindows are the windows e's bulk transfers take from: its queue's
-// link window ([jetstream.Queue.LinkWindow]), the object store's
-// ([natsobj.Backend.Window]) where the store is the broker's bucket, and the
-// memory syncer's ([memsync.Syncer.Window]), for a test outside the package
-// that holds the engine to handing both stores the one window its queue owns.
-func TransferWindows(e *Engine) (link, objects, memory *jsapi.Window) {
+// link window ([jetstream.Queue.LinkWindow]) and the object store's
+// ([natsobj.Backend.Window]) where the store is the broker's bucket, for a test
+// outside the package that holds the engine to handing the store the one
+// window its queue owns.
+func TransferWindows(e *Engine) (link, objects *jsapi.Window) {
 	if q, ok := e.backends.Queue.(*jetstream.Queue); ok {
 		link = q.LinkWindow()
 	}
 	if b, ok := e.backends.Objects.(*natsobj.Backend); ok {
 		objects = b.Window()
 	}
-	return link, objects, e.memory.Window()
+	return link, objects
 }
 
 // ControlOutcome is what a seat's control-topic delivery leaves with the broker,
 // for a test outside the package that drives the coordinator behind it.
 func ControlOutcome(ctx context.Context, err error) queue.Result { return controlOutcome(ctx, err) }
-
-// Reflects reports whether e has built its reflect dispatcher, for a test
-// outside the package that drives an engine through its public surface.
-func Reflects(e *Engine) bool { return e.reflector.Load() != nil }
 
 // BoxGitURLOf is Gitlet's base e hands every box it gives repositories
 // (CREWLET_BOX_GIT_URL as its boot read it), for a case outside the package

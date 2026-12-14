@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
-	"github.com/crewlet/crewlet/internal/learning/memsync"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -92,14 +91,9 @@ type Backends struct {
 
 	// rides is the connection the coordination store's reads and fleet
 	// buckets ride on EVERY topology, its holds aside ([Backends.leases]):
-	// conn above on an embedded broker, the queue's own on an external one. Not owned here — see [Backends.CoordinationConn].
+	// conn above on an embedded broker, the queue's own on an external one.
+	// Not owned here.
 	rides *nats.Conn
-
-	// coordination is the JetStream client over rides, in the API this
-	// node's broker is addressed in — what the coordination stores were
-	// opened with, and what [Backends.CoordinationJetStream] hands the
-	// subsystems that ride the same connection.
-	coordination natsjs.JetStream
 
 	// leases is the LEASE CONNECTION ([jetstream.Queue.DialLeases]), which
 	// the lease store's holds ride and nothing else (ADR-0174): owned here,
@@ -130,23 +124,21 @@ type Backends struct {
 	// crosses ([jetstream.Queue.LinkMeter]): a leaf's data link to the
 	// members, or every connection dialled to an external cluster. Nil on a
 	// member, whose connection crosses none, and on backends a caller lent
-	// without one. The memory sync's hydrations read it (memsync.Config.Link),
-	// and so do the object store's transfers (natsobj.Config.Link).
-	link memsync.Link
+	// without one. The object store's transfers read it (natsobj.Config.Link).
+	link natsobj.Link
 
 	// window is the ONE window of that link ([jetstream.Queue.LinkWindow]),
 	// which every bulk transfer across it takes from, both ways: the object
-	// store's puts, downloads and walks (natsobj.Config.Window) and the
-	// memory sync's replay pulls (memsync.Config.Window), so a request a
-	// node sends behind them all is answered inside its term. Nil on a
+	// store's puts, downloads and walks (natsobj.Config.Window), so a request
+	// a node sends behind them all is answered inside its term. Nil on a
 	// member, whose connection crosses no link.
 	window *jsapi.Window
 }
 
-// meterOf is q's link meter as the memory sync reads it, and NIL where q has
+// meterOf is q's link meter as the object store reads it, and NIL where q has
 // none: a member's queue answers a nil meter, which held in the interface
 // would be a link that is there and panics on its first reading.
-func meterOf(q *jetstream.Queue) memsync.Link {
+func meterOf(q *jetstream.Queue) natsobj.Link {
 	if m := q.LinkMeter(); m != nil {
 		return m
 	}
@@ -205,31 +197,6 @@ func (b *Backends) API() jsapi.API { return b.api }
 // would take this node's coordination store down SILENTLY, since a close this
 // process makes itself is never the loss the node stops for.
 func (b *Backends) Conn() *nats.Conn { return b.conn }
-
-// CoordinationConn is the broker connection this node's coordination store
-// reads over, its holds aside (ADR-0174), on every topology: the second connection [Backends] owns on an
-// embedded broker, the queue's own on an external one. Nil only where there is
-// no broker at all (a Backends built around the memory twin).
-//
-// For a subsystem that talks to the broker outside the queue contract whoever
-// runs it: the seat memory changelog. It must not use [Backends.Conn], whose
-// nil on an external broker would drop every seat's memory silently. Not the
-// queue's connection on an embedded broker, so a seat's replay volume never
-// sits on the read loop every mailbox consumes through. No ownership.
-func (b *Backends) CoordinationConn() *nats.Conn { return b.rides }
-
-// CoordinationJetStream is the JetStream client over [Backends.CoordinationConn],
-// in the API this node's broker is addressed in ([jsapi]) — the client the
-// coordination stores themselves were opened with — or nil where there is no
-// broker at all.
-//
-// THE CLIENT AND NOT THE CONNECTION, because the client is where the API is
-// decided: one built over the connection with the defaults reaches a member's
-// JetStream and times out on a leaf's, whose JetStream is the members' under
-// their domain. A subsystem that rides this connection — the seat memory
-// changelog — rides it in the API the stores do, on every topology. The
-// caller takes no ownership.
-func (b *Backends) CoordinationJetStream() natsjs.JetStream { return b.coordination }
 
 // Close releases both slots in reverse order of acquisition; each step
 // depends on the one before:
@@ -489,7 +456,6 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: coordination: %w", err))
 	}
-	out.coordination = js
 	leases, err := out.api.Client(out.leases)
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: lease connection: %w", err))
@@ -655,8 +621,8 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 		// ACROSS A LINK on every node whose connection is not to its own
 		// member — a leaf's, an external cluster's client — where every
 		// request sent behind the node's transfers waits for them, so they
-		// take the link's ONE window, the queue's, beside the memory sync's
-		// replays, and are judged by the link's meter.
+		// take the link's ONE window, the queue's, and are judged by the
+		// link's meter.
 		reservation, explicit := objectsReservation(ctx, b, out.Queue, volumeFree)
 		cfg := natsobj.Config{
 			Replicas: b.Stream.Replicas, Clustered: clusteredStream(b),
@@ -1066,28 +1032,9 @@ func coordinationStoresOf(b *config.Bootstrap) coordinationStores {
 // external cluster — rather than its own member in its own process: the one
 // reading of it the engine hands every store on that connection, the object
 // store's transfers ([openObjects]), the coordination store's writes
-// ([coordinationReach]) and the memory sync's hydrations (memsync.Config,
-// whose replays ride the coordination connection) alike. The queue reads the
-// same fact off how its own connection was made.
+// ([coordinationReach]) alike. The queue reads the same fact off how its own
+// connection was made.
 func acrossLink(b *config.Bootstrap) bool { return b.BrokerKind() != placement.BrokerMember }
-
-// memoryConfig is how a node configured as b reaches the memory changelog
-// over backends' coordination connection (memsync.Config): across a link or
-// not ([acrossLink]), on the stream's topology ([clusteredStream]), with
-// its link's one window (Backends.window), which its replay pulls take from
-// beside the object store's transfers, and reading the meter of its link
-// where it crosses one (Backends.link) — what each of a hydration's requests
-// is given, whether its pulls are windowed (memsync's package doc, "A window
-// across a link"), and what tells a hydration held behind the link's other
-// traffic from one whose copy stopped answering.
-func memoryConfig(b *config.Bootstrap, backends *Backends) memsync.Config {
-	return memsync.Config{
-		AcrossLink: acrossLink(b),
-		Clustered:  clusteredStream(b),
-		Link:       backends.link,
-		Window:     backends.window,
-	}
-}
 
 // coordinationReach is how a node configured as b reaches the coordination
 // store's buckets, which decides how long a write's bytes are given to cross
@@ -1186,8 +1133,8 @@ func runsBucketHome(b *config.Bootstrap) string {
 // clusteredStream is whether this node's broker has PEERS.
 //
 // The one place the engine decides it, so the queue, lease store, fleet store
-// and memory sync (memsync.Config) cannot disagree about which budget they are
-// on. It is [Queue.Clustered]'s rule, which the embedded server is built by:
+// and object store cannot disagree about which budget they are on. It is
+// [Queue.Clustered]'s rule, which the embedded server is built by:
 // the cluster block takes effect only when NAMED (Tier A refuses a port or peer
 // list without one).
 //

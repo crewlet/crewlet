@@ -13,14 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
-	"github.com/crewlet/crewlet/internal/version"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -28,8 +26,8 @@ import (
 // runner, and that placement IS the freeze: a runner handed strings cannot
 // re-fetch, so a self_iterate loop cannot move the system prompt under the
 // executor or cost a provider's prompt cache each pass. A turn wanting more
-// calls its own tools (search_knowledge, refresh_memory, query_episodes), each
-// an ordinary entry in its own log.
+// calls its own tools (search_knowledge, lookup_colleague), each an ordinary
+// entry in its own log.
 
 // prefetcher builds the fetcher for the current node, per call rather than
 // held: its sources move (the party registry with each apply, the chat readers
@@ -47,12 +45,8 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 		// prefetch.UnreadableThreadHint rather than silently nothing.
 		Threads: e.ChatThreads(),
 	}
-	// THE FLEET'S TIME, which a short note's lapse and an ask are judged at.
+	// THE FLEET'S TIME, which an ask is judged at.
 	src.Fleet = e.FleetTime()
-	if db := e.backends.Store; db != nil {
-		src.Diary = learning.NewDiary(db)
-		src.Episodes = learning.NewEpisodes(db)
-	}
 	// THE SEAT'S OWN OPEN ASKS, on Worklet's tracker alone: a vendor tracker
 	// holds no asks this engine can read.
 	if e.router != nil && company.Config.TrackerBackendFor() == config.TrackerWorklet {
@@ -63,16 +57,8 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	if reg := e.Registry(); reg != nil {
 		src.Parties = reg
 	}
-	// THE CURRENT EMBEDDER, read at each call: this fetcher is also the pull
-	// tools' ([Engine.equip]), built before its epoch stores the embedder.
-	// None configured answers learning.ErrNoEmbeddings, degrading memory
-	// similarity to recency and episode recall to empty: states, not failures.
-	src.Embed = e.embedText
 	// THE ATLAS, for the entries a turn's ask names, as its seat reads it.
 	src.Systems = atlasSystems{engine: e}
-	// WHAT A SEAT'S NOTES ARE HELD TO: this build, and where the seat's
-	// access last changed, read for a memory refresh as a turn's start reads it.
-	src.Build, src.AccessChanged = version.String(), e.accessChanged
 	return src
 }
 
@@ -127,42 +113,30 @@ func linkedEntriesOf(ctx context.Context, work taskReads, seat string, item *typ
 	return out
 }
 
-// prefetchFor renders one turn's context blocks. The seat and agent ID come
-// off the pinned epoch: a prefetch resolved against a revision the turn is not
-// running would surface another company's memory.
+// prefetchFor renders one turn's context blocks. The seat comes off the pinned
+// epoch: a prefetch resolved against a revision the turn is not running would
+// surface another company's chart.
 func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	task string, ask prefetch.Ask, boundary provenance.Boundary,
-	told *toldTurn, workingFor *types.WorkingFor, readsAtlas bool, item *types.WorkItem,
+	workingFor *types.WorkingFor, readsAtlas bool, item *types.WorkItem,
 ) prefetch.Blocks {
 	seat := company.Org.AgentSeatByHandle(req.Handle)
 	if seat == nil {
 		return prefetch.Blocks{}
 	}
-	if told == nil {
-		// A turn told nothing of its access holds nothing back for it.
-		told = &toldTurn{}
-	}
 	agentID, _ := company.Org.AgentIDFor(seat)
 	r := prefetch.Request{
-		Seat: seat, AgentID: agentID.String(), Org: company.Org, Task: task,
+		Seat: seat, Org: company.Org, Task: task,
 		// WHAT IT WAS ASKED, which every relevance judgement is made against
 		// ([prefetch.Request.Ask], [turnAskFor]), others' words labelled as
 		// the trigger labelled them. The telemetry's own, read once, so the
 		// searches and the turn's record agree on what it was.
 		Ask: ask,
-		// THE ACCESS CHANGES THE SEAT WAS TOLD, which mark its notes told
-		// through a position before them, and where its access last changed,
-		// which holds such a capability note back (capability.go).
-		Told: told.memory, AccessChanged: told.accessChanged,
 		// OFF THE ASK, for a coalesced conversation the merged digest: the
-		// merge decides its senders and recon flag, and re-deriving them
-		// from the constituents would be a second answer free to disagree.
-		// Whom a preference note may be shown to.
+		// merge decides its senders, and re-deriving them from the
+		// constituents would be a second answer free to disagree. Whom the
+		// seat's open asks are read for.
 		Senders: sendersOf(e.Registry(), req.Ask()),
-		// A POINTER TRIGGER gates the two similarity searches. Read off the
-		// events: only their parser knows whether a body is the context or a
-		// reference to it.
-		RequiresRecon: requiresRecon(req.Ask()),
 		// THE TRIGGER'S OWN THREAD, as the notification layer stamped it:
 		// the working indicator, the reply target and this block must never
 		// disagree about which thread a turn is in.
@@ -191,7 +165,7 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	blocks := e.prefetcher(company).Fetch(ctx, r)
 	took := time.Since(began)
 	e.countPrefetch(blocks)
-	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, r, blocks,
+	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, blocks,
 		began.UTC(), took)
 	return blocks
 }
@@ -206,13 +180,13 @@ func (e *Engine) countPrefetch(b prefetch.Blocks) {
 
 // publishPrefetchSummary reports what each block actually surfaced: the only
 // signal this pipeline has. Every block but the chat thread and the systems
-// degrades silently (internal/agent/prefetch), so an unreachable diary, a
-// failing embedder and a seat that never stored a memory all start turns with
-// none; per-block hit and size, once per turn, tell them apart.
+// degrades silently (internal/agent/prefetch), so an unreachable tracker and a
+// seat with no open asks both start turns with none; per-block hit and size,
+// once per turn, tell them apart.
 //
 // Best effort: a turn must not fail because its telemetry could not publish.
 func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
-	agentID, runID, workKey string, r prefetch.Request, b prefetch.Blocks,
+	agentID, runID, workKey string, b prefetch.Blocks,
 	startedAt time.Time, took time.Duration,
 ) {
 	if e.backends == nil || e.backends.Queue == nil {
@@ -220,33 +194,24 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 	}
 	ev := events.NewFrom(types.PrefetchSummary{
 		Agent: agentID, AgentHandle: seat.Handle(), RoleName: seat.Name,
-		TurnID:              runID,
-		WorkKey:             workKey,
-		StartedAt:           startedAt,
-		DurationMS:          int(took / time.Millisecond),
-		OpenAsksHit:         b.OpenAsks != "",
-		OpenAsksBytes:       len(b.OpenAsks),
-		SystemsHit:          b.Systems != "",
-		SystemsNamed:        b.SystemsNamed,
-		SystemsBytes:        len(b.Systems),
-		EpisodeRecallHit:    b.EpisodeRecall != "",
-		EpisodeRecallBytes:  len(b.EpisodeRecall),
-		PersonalMemoryHit:   b.PersonalMemory != "",
-		PersonalMemoryBytes: len(b.PersonalMemory),
-		ThreadContextHit:    b.ThreadContext != "",
-		ThreadContextBytes:  len(b.ThreadContext),
-		ThreadContextPosts:  b.ThreadContextPosts,
+		TurnID:             runID,
+		WorkKey:            workKey,
+		StartedAt:          startedAt,
+		DurationMS:         int(took / time.Millisecond),
+		OpenAsksHit:        b.OpenAsks != "",
+		OpenAsksBytes:      len(b.OpenAsks),
+		SystemsHit:         b.Systems != "",
+		SystemsNamed:       b.SystemsNamed,
+		SystemsBytes:       len(b.Systems),
+		ThreadContextHit:   b.ThreadContext != "",
+		ThreadContextBytes: len(b.ThreadContext),
+		ThreadContextPosts: b.ThreadContextPosts,
 		// THE TWO FACTS THE PROSE CANNOT CARRY: both zero-message paths
 		// render a non-empty hint, so hit, bytes and count cannot say whether
 		// a backend answered, and a thread read to a bound stops short of the
 		// waking message with the same count as a whole one.
 		ThreadContextRead:         b.ThreadContextRead,
 		ThreadContextStoppedShort: b.ThreadContextStoppedShort,
-		TriggerRequiresRecon:      r.RequiresRecon,
-		// AND THE FACT THE EPISODE BLOCK CANNOT CARRY: an empty block is
-		// both "nothing similar" and "the embedder failed, so nothing was
-		// searched".
-		TurnEmbedding: b.TurnEmbedding,
 	}, tracing.TraceOf(ctx))
 	if ev == nil {
 		return
@@ -258,8 +223,8 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 // [turnAskFor]: DescribeTrigger without the wrapping (a notification's brief is
 // the integration's prompt, identical every turn). Per event, in order:
 //   - a notification: its subject unless it only names the surface
-//     ([types.ExternalNotification.SubjectIsLabel], as chat's does, pulling
-//     every chat turn's vectors together), then its salient body, a burst's
+//     ([types.ExternalNotification.SubjectIsLabel], as chat's does, the same
+//     words on every chat turn), then its salient body, a burst's
 //     per sender without re-sent copies (notify's mergedSalient);
 //   - anything else stating an ask (a schedule's task, a colleague's question
 //     or answer): its brief, the ask itself, naming the colleague who asked.
@@ -350,18 +315,6 @@ type quotedBriefer interface {
 	Quoted() (lead, words string, label provenance.Label)
 }
 
-// requiresRecon reports that ANY constituent of the trigger is a bare pointer:
-// a coalesced trigger holding one webhook that only names what changed still
-// needs looking behind, and searching the merged text returns noise for it.
-func requiresRecon(evs []*events.Event) bool {
-	for _, n := range notificationsIn(evs) {
-		if n.ContextRequiresRecon {
-			return true
-		}
-	}
-	return false
-}
-
 // threadOf resolves the chat thread a turn was woken in, or the zero value.
 //
 // First wins, over each notification's FLAT metadata (its latest
@@ -399,14 +352,13 @@ func notificationsIn(evs []*events.Event) []*types.ExternalNotification {
 // sendersOf resolves every distinct party who triggered the turn, in the order
 // they spoke: a turn woken by four people is not about the last. Through the
 // party registry, so a sender who IS a seat here is named by their handle, not
-// a platform id nobody else uses: the memory block's preference notes are
-// shown by it.
-func sendersOf(registry *notify.Registry, evs []*events.Event) []learning.Subject {
+// a platform id nobody else uses: the seat's open asks are read by it.
+func sendersOf(registry *notify.Registry, evs []*events.Event) []prefetch.Subject {
 	var (
-		out  []learning.Subject
-		seen = map[learning.Subject]bool{}
+		out  []prefetch.Subject
+		seen = map[prefetch.Subject]bool{}
 	)
-	add := func(s learning.Subject) {
+	add := func(s prefetch.Subject) {
 		if !s.Valid() || seen[s] {
 			return
 		}
@@ -425,25 +377,25 @@ func sendersOf(registry *notify.Registry, evs []*events.Event) []learning.Subjec
 // constituents (the flat Sender is only the latest), else its flat fields,
 // never both: the flat fields ARE the latest constituent, so taking both would
 // put the last speaker first in a list ordered by who spoke.
-func subjectsOf(registry *notify.Registry, ev *types.ExternalNotification) []learning.Subject {
+func subjectsOf(registry *notify.Registry, ev *types.ExternalNotification) []prefetch.Subject {
 	if len(ev.Messages) > 0 {
-		out := make([]learning.Subject, 0, len(ev.Messages))
+		out := make([]prefetch.Subject, 0, len(ev.Messages))
 		for _, m := range ev.Messages {
 			out = append(out, subjectOf(registry, ev.NotificationSource,
 				m.Sender, m.Metadata, m.Writer))
 		}
 		return out
 	}
-	return []learning.Subject{
+	return []prefetch.Subject{
 		subjectOf(registry, ev.NotificationSource, ev.Sender, ev.Metadata, ev.Writer),
 	}
 }
 
-// subjectOf resolves one sender to the identity their profile is keyed on: a
+// subjectOf resolves one sender to the identity a seat knows them by: a
 // first-party notice's by the writer its record names ([writerSubject]), a
 // vendor's as an id in the vendor's own namespace.
 func subjectOf(registry *notify.Registry, source, sender string, metadata map[string]string,
-	writer *types.NotificationWriter) learning.Subject {
+	writer *types.NotificationWriter) prefetch.Subject {
 
 	external := strings.TrimSpace(metadata[notify.ActorField])
 	if external == "" {
@@ -454,13 +406,13 @@ func subjectOf(registry *notify.Registry, source, sender string, metadata map[st
 	if writer != nil {
 		return writerSubject(registry, source, sender, external, *writer)
 	}
-	subject := learning.Subject{
+	subject := prefetch.Subject{
 		ExternalID: external, Platform: source, Name: strings.TrimSpace(sender),
 	}
 	if registry != nil && external != "" {
 		if party, ok := registry.ByExternalID(source, external); ok {
 			// A COLLEAGUE IS KEYED ON THEIR HANDLE, so chat and the
-			// tracker build one profile, not two under two platform ids.
+			// tracker name one person, not two under two platform ids.
 			subject.Handle = party.Handle
 			if party.Name != "" {
 				subject.Name = party.Name
@@ -477,17 +429,17 @@ func subjectOf(registry *notify.Registry, source, sender string, metadata map[st
 //
 // A SEAT'S WRITE (an agent's, or a person's as their seat) is that seat by
 // handle while the chart holds it, so the turn's reads are decided for it
-// (builtin.ceilingOf) and its profile joins the chat one. THE ENGINE'S OWN
+// (builtin.ceilingOf) and it is the person chat names. THE ENGINE'S OWN
 // names nobody: a repair is no one's errand, like a schedule's fire. ANY OTHER
 // (a credential acting as no seat, a seat the chart dropped, an unknown kind)
 // keeps its platform identity: the closed end, a stranger's turn that may
 // read nothing for them.
 func writerSubject(registry *notify.Registry, source, sender, external string,
-	w types.NotificationWriter) learning.Subject {
+	w types.NotificationWriter) prefetch.Subject {
 
 	switch w.Kind {
 	case iam.ActorSystem:
-		return learning.Subject{}
+		return prefetch.Subject{}
 	case iam.ActorAgent, iam.ActorHuman:
 		if seat := strings.TrimSpace(w.Seat); registry != nil && seat != "" {
 			if party, ok := registry.ByHandle(seat); ok {
@@ -495,23 +447,23 @@ func writerSubject(registry *notify.Registry, source, sender, external string,
 				if name == "" {
 					name = strings.TrimSpace(sender)
 				}
-				return learning.Subject{Handle: party.Handle, ExternalID: seat,
+				return prefetch.Subject{Handle: party.Handle, ExternalID: seat,
 					Platform: source, Name: name}
 			}
 		}
 	}
-	return learning.Subject{ExternalID: external, Platform: source, Name: strings.TrimSpace(sender)}
+	return prefetch.Subject{ExternalID: external, Platform: source, Name: strings.TrimSpace(sender)}
 }
 
-// interactionsOf renders a turn's trigger as the interactions a learning
-// worker reads, carried on the event because the reflect dispatcher is a queue
-// consumer whose node may never have seen the trigger.
+// interactionsOf renders a turn's trigger as the interactions its record and
+// its requester are read from, carried on the event because a reader of the
+// record may be on a node that never saw the trigger.
 //
 // Every constituent of a coalesced trigger, in the order they spoke, as in
 // sendersOf. Each body carries its label (who wrote it, at the trust its
 // writers earn from self, by [notify.SalientLabels]), decided here where the
-// delivery is in hand as the trigger and turn-start judgements read it: the
-// worker runs after the turn with no notification to ask, and fences under it.
+// delivery is in hand as the trigger and turn-start judgements read it: a
+// reader of the record has no notification to ask, and fences under it.
 func (e *Engine) interactionsOf(evs []*events.Event, self string) []types.InboundInteraction {
 	return interactionsFor(e.Registry(), e.notifyPrompts(), self, evs)
 }
@@ -537,7 +489,7 @@ func interactionsFor(registry *notify.Registry, prompts notify.Prompts, self str
 			continue
 		}
 		// A COALESCED EVENT'S FLAT FIELDS MIRROR THE LATEST constituent:
-		// taking them too would double-count that message in every worker.
+		// taking them too would double-count that message in every reader.
 		for i, m := range n.Messages {
 			out = append(out, interaction(registry, n.NotificationSource,
 				m.SourceEventType, m.Sender, m.Body, m.Metadata,
@@ -584,7 +536,7 @@ func credentialLogin(w *types.NotificationWriter) string {
 
 // salientBody is the raw inbound message, never the enriched prompt. A NIL
 // SalientBody (the producer emits no distinct raw message) falls back to Body;
-// an EMPTY one was genuinely empty, and falling back would hand every worker
+// an EMPTY one was genuinely empty, and falling back would hand every reader
 // triage boilerplate as what the person said.
 func salientBody(n *types.ExternalNotification) string {
 	if n.SalientBody != nil {

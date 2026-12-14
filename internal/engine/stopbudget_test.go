@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	natsjs "github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -21,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
-	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/seat"
 )
 
@@ -349,11 +346,9 @@ func (f stallingFleet) DeleteMCPListing(ctx context.Context, server, node string
 // answers; charged to the allowance they left presence, seats, duties and the
 // TTL-less admission held. Here ([unacknowledgedLastRecords]) nothing of this
 // node's is held after the stop ([startedLeaseTTL] keeps a missed lease held).
-// Read off the recorded waits, never the stop's clock:
-//   - a seat's last event ends before its lease is given back, or a peer's
-//     takeover shows in the live projection as terminated;
-//   - it runs beside the seat's teardown ([teardownHold]), so a lease waits
-//     for the longer, not the sum; the announcement runs beside the drain.
+// Read off the recorded waits, never the stop's clock: a seat's last event
+// ends before its lease is given back, or a peer's takeover shows in the live
+// projection as terminated; the announcement runs beside the drain.
 func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 	t.Parallel()
 	b := bootstrap(t, func(b *config.Bootstrap) {
@@ -371,11 +366,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 	}
 	stream := &unacknowledgedLastRecords{Queue: broker}
 	back.Queue = stream
-	// THE MEMORY CHANGELOG RIDES THE COORDINATION CONNECTION, never the
-	// queue's, so its hold is put on that connection's client.
-	engine.WrapCoordinationJetStream(back, func(js natsjs.JetStream) natsjs.JetStream {
-		return heldMemory{JetStream: js, records: stream}
-	})
 	leases := &recordedReleases{coordBackend: back.Coord}
 	back.Coord = leases
 
@@ -385,7 +375,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("engine.New: %v", err)
 	}
-	stream.engine.Store(e)
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -404,19 +393,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 	if admissions, err := back.Fleet.Admissions(ctx); err != nil || len(admissions) == 0 {
 		t.Fatalf("the premise: the node is admitted, got %v (%v)", admissions, err)
 	}
-	// A MEMORY ROW FOR EACH SEAT, which its release publishes whole on its
-	// way out — so each seat's teardown has a record of its own on the
-	// silent stream for its last event to run beside.
-	now := time.Now().UTC().UnixMicro()
-	for _, handle := range []string{"ceo", "cto"} {
-		if _, err := back.Store.SQL().ExecContext(ctx, `INSERT INTO episodes
-			(id, agent_handle, agent_role, turn_id, started_at, ended_at, plan_summary,
-			 task_summary, review_outcome, duration_ms) VALUES (?, ?, ?, 'turn-1', ?, ?, '', '', 'done', 0)`,
-			"episode-"+handle, handle, handle, now, now); err != nil {
-			t.Fatalf("give seat %s a memory row: %v", handle, err)
-		}
-	}
-
 	e.Stop(ctx)
 
 	if live, err := back.Coord.ListLive(ctx, coord.ClassNode); err != nil || len(live) != 0 {
@@ -462,15 +438,10 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 			t.Fatalf("the premise: the running company has no seat %s", handle)
 		}
 		event, published := stream.terminated(role)
-		flush, carried := stream.flushed(id.String())
 		released, gaveBack := leases.released(coord.SeatResource(id))
 		switch {
 		case !published:
 			t.Errorf("seat %s was released with no `agent_terminated` asked for", handle)
-			continue
-		case !carried:
-			t.Errorf("the premise: seat %s's release published no memory, so its "+
-				"teardown held nothing for its last event to run beside", handle)
 			continue
 		case !gaveBack:
 			t.Errorf("seat %s's lease was never given back", handle)
@@ -480,14 +451,6 @@ func TestAStopOnAStreamThatWillNotAcknowledgeLeavesNothingHeld(t *testing.T) {
 			t.Errorf("seat %s's lease was given back %v before its last event was "+
 				"over: a peer taking it over could announce it first",
 				handle, event.to.Sub(released))
-		}
-		// BESIDE ITS TEARDOWN: the event's wait and the seat's held memory
-		// publish overlap. One in front of the other ends before the other
-		// begins, and the lease waits for the sum of the two.
-		if !event.overlaps(flush) {
-			t.Errorf("seat %s's last event waited %v and its teardown's memory "+
-				"publish %v, one after the other rather than beside each other",
-				handle, event, flush)
 		}
 		// AND THE ANNOUNCEMENT BESIDE THE DRAIN, whose give-backs wait for
 		// every seat's last event: in front of the drain, it is over before
@@ -518,28 +481,16 @@ const streamClientTimeout = 5 * time.Second
 // errNoQuorum is what the stalled stream answers once its wait is over.
 var errNoQuorum = errors.New("the event stream has lost quorum")
 
-// teardownHold is how long the memory changelog takes to acknowledge a seat's
-// last memory publish once the stop has begun.
-//
-// Seconds long, and seconds shorter than the event's bound, so each order the
-// case tells apart misses by seconds rather than by scheduling: a hold running
-// to the flush's own deadline would end with the event, so a lease given back
-// without waiting for it would be told apart only by microseconds.
-const teardownHold = 3 * time.Second
-
 // unacknowledgedLastRecords is the engine's own broker with an event stream
 // that never acknowledges a stop's last events — `org_stopped` and
-// `agent_terminated` — and a memory changelog that acknowledges each seat's
-// last memory publish only after [teardownHold], recording how long each was
-// held. Every other publish is the broker's.
+// `agent_terminated` — recording how long each was held. Every other publish
+// is the broker's.
 type unacknowledgedLastRecords struct {
 	*jetstream.Queue
-	engine atomic.Pointer[engine.Engine]
 
 	mu           sync.Mutex
-	announcement *wait            // the node's `org_stopped`
-	lasts        map[string]wait  // role name → its seat's `agent_terminated`
-	flushes      map[string]*wait // seat id → its memory publishes, first to last
+	announcement *wait           // the node's `org_stopped`
+	lasts        map[string]wait // role name → its seat's `agent_terminated`
 }
 
 func (q *unacknowledgedLastRecords) Publish(ctx context.Context, subject string, ev *events.Event) error {
@@ -567,12 +518,6 @@ func (q *unacknowledgedLastRecords) Publish(ctx context.Context, subject string,
 	return errNoQuorum
 }
 
-// stopping is whether the engine's stop has begun.
-func (q *unacknowledgedLastRecords) stopping() bool {
-	e := q.engine.Load()
-	return e != nil && e.ShuttingDown()
-}
-
 // announced is how long the node's `org_stopped` was held, if one was asked
 // for.
 func (q *unacknowledgedLastRecords) announced() (wait, bool) {
@@ -590,62 +535,6 @@ func (q *unacknowledgedLastRecords) terminated(role string) (wait, bool) {
 	defer q.mu.Unlock()
 	held, ok := q.lasts[role]
 	return held, ok
-}
-
-// flushed is how long the seat's memory publishes were held once the stop
-// began, from the first asked for to the last answered, if there were any —
-// by the seat's id, which its changelog subjects are named by.
-func (q *unacknowledgedLastRecords) flushed(seat string) (wait, bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	held, ok := q.flushes[seat]
-	if !ok || held.to.IsZero() {
-		return wait{}, false
-	}
-	return *held, true
-}
-
-// flushing records that a publish of seat's memory was asked for at from and
-// answered at to.
-func (q *unacknowledgedLastRecords) flushing(seat string, from, to time.Time) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.flushes == nil {
-		q.flushes = map[string]*wait{}
-	}
-	held, ok := q.flushes[seat]
-	if !ok {
-		held = &wait{from: from}
-		q.flushes[seat] = held
-	}
-	if to.After(held.to) {
-		held.to = to
-	}
-}
-
-// heldMemory is the coordination connection's JetStream client, whose
-// publishes of a seat's memory are acknowledged only after [teardownHold] once
-// the stop has begun.
-type heldMemory struct {
-	natsjs.JetStream
-	records *unacknowledgedLastRecords
-}
-
-func (j heldMemory) Publish(ctx context.Context, subject string, data []byte,
-	opts ...natsjs.PublishOpt) (*natsjs.PubAck, error) {
-	rest, memory := strings.CutPrefix(subject, topics.MemoryPrefix)
-	if memory && j.records.stopping() {
-		seat, _, _ := strings.Cut(rest, ".")
-		asked := time.Now()
-		select {
-		case <-ctx.Done():
-			j.records.flushing(seat, asked, time.Now())
-			return nil, ctx.Err()
-		case <-time.After(teardownHold):
-		}
-		j.records.flushing(seat, asked, time.Now())
-	}
-	return j.JetStream.Publish(ctx, subject, data, opts...)
 }
 
 // unacknowledged waits as the client waits for an acknowledgement that never

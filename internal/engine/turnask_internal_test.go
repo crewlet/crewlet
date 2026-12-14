@@ -142,7 +142,7 @@ func TestATurnsSendersAreWhoSpokeInOrderOnce(t *testing.T) {
 
 // WHAT A TURN WAS ASKED REACHES ITS COMPLETED-TURN RECORD where nothing else
 // carries it: a colleague's question brings no interactions, so without it the
-// record, and the episode reflection writes from it, would know only who asked.
+// record would know only who asked.
 func TestAColleaguesQuestionIsCarriedOnTheTurnsRecord(t *testing.T) {
 	t.Parallel()
 	_, _, done := turnRecords(t, events.New(types.A2ARequest{

@@ -239,21 +239,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", err)
 	}
 	applied = append(applied, "tools")
-	// The learning workers are rebuilt (they hold the epoch's org); the
-	// dispatcher, its subscription and redelivery ring stay. BUILT here,
-	// SWAPPED IN after the bundles below: live workers run the revision at
-	// once, so they must follow the bundles and every stage that can refuse. A failed swap keeps the previous workers (a stale
-	// org is a smaller wrong than no reflection), except on a node's first
-	// company, whose dispatcher is attached here ([Engine.prepareReflection]).
-	// Named in the trail here because the swap cannot fail.
-	installReflection, attachErr := e.prepareReflection(ctx, next)
-	if attachErr != nil {
-		log.WarnContext(ctx, "config_apply_failed", "error", attachErr,
-			"detail", "the reflect dispatcher could not be attached for this "+
-				"node's first company; the revision is not served here yet")
-		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", attachErr)
-	}
-	applied = append(applied, "learning")
 	// Only the sandbox MANAGER is swapped: the coordinator and waiter hold this
 	// process's busy set and poll loop, and rebuilding them would forget
 	// mid-run seats and start a second loop ([sandbox.Coordinator.SetManager]).
@@ -323,11 +308,10 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	// one per state directory, shared with the running seats, so a refused
 	// revision's bundle would sign them in as an account no published
 	// revision names, and survive every retry ([Company.restoreBundles]). And
-	// before anything runs the revision's models (reflection swaps in next,
-	// turns follow the publish), so the first call finds the login.
+	// before anything runs the revision's models (turns follow the publish),
+	// so the first call finds the login.
 	next.restoreBundles(ctx)
 	next.warnAncestorFiles(ctx)
-	installReflection()
 	previous := e.Company()
 	e.installEpoch(ctx, next)
 	applied = append(applied, "epoch")
@@ -339,12 +323,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.rebuildMaintenance(ctx)
 		applied = append(applied, "maintenance")
 	}
-
-	// THE RETENTION PASS follows after the swap, with this revision's
-	// bounds; the loop keeps running and keeps its clock
-	// ([Engine.reconfigureRetention]).
-	e.reconfigureRetention(next)
-	applied = append(applied, "episode_retention")
 
 	// EVERYTHING DERIVED FROM THE COMPANY, AFTER the pointer moves, so no
 	// refusal rebuilds the derived state of an epoch that never became

@@ -9,7 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/learning/memsync"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -17,17 +17,16 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
-// A NODE'S HYDRATION READS ITS LINK'S METER AND TAKES ITS LINK'S WINDOW:
-// hydration across a link tells a replay held behind the link's other traffic
-// from a stalled copy by the meter the queue makes on the connection it dials
-// (a leaf's data link, any external cluster's), and pulls inside the ONE
-// window that queue owns. So the backends carry both into the memory sync: a
-// member hands it neither, a leaf and an external node their own queue's.
+// A NODE'S BACKENDS CARRY ITS LINK'S METER AND ITS LINK'S ONE WINDOW: the
+// object store's transfers across a link tell a wait held behind the link's
+// other traffic from a stalled copy by the meter the queue makes on the
+// connection it dials (a leaf's data link, any external cluster's), and take
+// from the ONE window that queue owns (ADR-0155, ADR-0161). A member carries
+// neither, a leaf and an external node their own queue's.
 //
-// Mutants: the memory sync's configuration leaves the link or the window out,
-// or the backends (the leaf's and the external branch's) carry no meter, no
-// window, or a window other than the queue's.
-func TestANodesHydrationReadsItsLinksMeter(t *testing.T) {
+// Mutants: the backends (the leaf's and the external branch's) carry no meter,
+// no window, or a window other than the queue's; a member's carries one.
+func TestANodesBackendsCarryItsLinksMeter(t *testing.T) {
 	t.Parallel()
 	open := func(b *bootstrapOf) *Backends {
 		t.Helper()
@@ -101,24 +100,23 @@ func TestANodesHydrationReadsItsLinksMeter(t *testing.T) {
 			q.LinkWindow() != nil, eq.LinkWindow() != nil)
 	}
 	for _, c := range []struct {
-		name     string
-		cfg      memsync.Config
-		want     memsync.Link
-		window   *jsapi.Window
-		acrossIt bool
+		name   string
+		b      *Backends
+		want   natsobj.Link
+		window *jsapi.Window
 	}{
-		{"the member", memoryConfig(&member, onMember), nil, nil, false},
-		{"the leaf", memoryConfig(&leaf, onLeaf), q.LinkMeter(), q.LinkWindow(), true},
-		{"the external node", memoryConfig(&external, onExternal), eq.LinkMeter(), eq.LinkWindow(), true},
+		{"the member", onMember, nil, nil},
+		{"the leaf", onLeaf, q.LinkMeter(), q.LinkWindow()},
+		{"the external node", onExternal, eq.LinkMeter(), eq.LinkWindow()},
 	} {
-		if c.cfg.Link != c.want || c.cfg.AcrossLink != c.acrossIt {
-			t.Errorf("%s's memory sync reads a link %t (its queue's meter: %t), across a link %t; "+
-				"want a link %t, the queue's meter, across a link %t", c.name, c.cfg.Link != nil,
-				c.want != nil && c.cfg.Link == c.want, c.cfg.AcrossLink, c.want != nil, c.acrossIt)
+		if c.b.link != c.want {
+			t.Errorf("%s's backends carry a link %t (its queue's meter: %t); want a link %t, the "+
+				"queue's meter", c.name, c.b.link != nil, c.want != nil && c.b.link == c.want,
+				c.want != nil)
 		}
-		if c.cfg.Window != c.window {
-			t.Errorf("%s's memory sync pulls inside the window %p, want its queue's link window %p",
-				c.name, c.cfg.Window, c.window)
+		if c.b.window != c.window {
+			t.Errorf("%s's backends carry the window %p, want its queue's link window %p",
+				c.name, c.b.window, c.window)
 		}
 	}
 }

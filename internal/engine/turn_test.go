@@ -2077,7 +2077,7 @@ func TestARedeliveredTriggerRunsUnderItsOwnIdentity(t *testing.T) {
 	}
 	if r.reqs[0].WorkKey != r.reqs[1].WorkKey {
 		t.Errorf("the work key changed across a redelivery (%q then %q) — the "+
-			"completion ledger and the episode row could no longer collapse it",
+			"completion ledger could no longer collapse it",
 			r.reqs[0].WorkKey, r.reqs[1].WorkKey)
 	}
 	if r.reqs[0].RunID == r.reqs[1].RunID {

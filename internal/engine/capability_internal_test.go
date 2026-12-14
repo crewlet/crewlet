@@ -11,14 +11,11 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -291,92 +288,6 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 	}
 }
 
-// A TOLD RECORD WHOSE CHANGES DO NOT DECODE IS SAID ONCE. Its changes mark no
-// note, the other records' still do, and a second read of it says nothing more.
-//
-// Mutation: skip the record silently and nothing records that it was skipped.
-func TestAToldRecordWhoseChangesDoNotDecodeIsSaidOnce(t *testing.T) {
-	t.Parallel()
-	e := &Engine{}
-	good, _ := json.Marshal([]capability.Change{{Kind: capability.ChangeLevel, Vendor: "Cloudflare",
-		Lane: "cloudflare", Line: "Cloudflare: your Crewlet grant now sets your level to Secure (was Operate)."}})
-	rows := []accessdomain.ToldRow{
-		{Handle: "ceo", Turn: "t-bad", Changes: json.RawMessage(`{"not":"a list"}`)},
-		{Handle: "ceo", Turn: "t-good", Changes: good},
-	}
-	for range 2 {
-		if marks := e.toldMemory(t.Context(), accessdomain.Recent{Since: rows}); len(marks) != 1 ||
-			marks[0].Vendor != "Cloudflare" {
-			t.Fatalf("the told memory is %+v, want the good record's change alone", marks)
-		}
-	}
-	said := 0
-	e.toldUnreadable.Range(func(any, any) bool { said++; return true })
-	if said != 1 {
-		t.Errorf("the unreadable record is held %d times, want once", said)
-	}
-}
-
-// A SEAT'S ACCESS CHANGE DOES NOT AGE OUT. A capability note is held against
-// where the seat's access last changed, its newest told record however old,
-// so a note told through a position before a change told long past the told
-// memory window is held still; a turn that tells a change holds against the
-// first place its own record can land, past its read; a seat never told holds
-// nothing back for it.
-//
-// Mutation: read the change off the window's records, ignore the turn's own
-// change, or bound it at the read itself, and a row goes red.
-func TestASeatsAccessChangeDoesNotAgeOut(t *testing.T) {
-	t.Parallel()
-	keyed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	stream := accessdomain.Domain{}.Stream().Name
-	old := statelog.Position{Stream: stream, Generation: 1, Seq: 4}
-	read := statelog.Position{Stream: stream, Generation: 1, Seq: 90}
-	quiet := accessdomain.Recent{Complete: true, Position: read, KeyedTo: keyed,
-		Baseline: &accessdomain.ToldRow{Handle: "ceo", Position: old}}
-	if got, want := accessChangedAt(quiet, false), toldPosition(old, keyed); got != want {
-		t.Errorf("after quiet months the seat's access changed at %+v, want its told record's %+v", got, want)
-	}
-	telling := accessChangedAt(quiet, true)
-	if want := (types.ToldPosition{Stream: stream, Packed: read.Packed() + 1, KeyedTo: keyed}); telling != want {
-		t.Errorf("a turn telling a change holds against %+v, want the first place past its read %+v",
-			telling, want)
-	}
-	if got := accessChangedAt(accessdomain.Recent{Complete: true}, false); got != (types.ToldPosition{}) {
-		t.Errorf("a seat never told holds against %+v, want nothing", got)
-	}
-}
-
-// A TURN HOLDS ITS NOTES AGAINST WHERE THE SEAT'S ACCESS LAST CHANGED: once the
-// seat has a told record, every later turn's dispatch carries that record's
-// position to the memory prefetch, on the stream its read names, and the turn
-// that tells a change carries the place its own lands past its read.
-//
-// Mutation: hand the prefetch no access change, or leave Recent.KeyedTo zero,
-// and this goes red.
-func TestATurnHoldsItsNotesAgainstWhereItsAccessLastChanged(t *testing.T) {
-	t.Parallel()
-	e, _ := aRunningNode(t)
-	first, turn := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turn)
-	rows := toldRows(t, e)
-	if len(rows) != 1 {
-		t.Fatalf("the told records are %+v, want the baseline", rows)
-	}
-	next, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	if next.readThrough.KeyedTo.IsZero() {
-		t.Fatal("the dispatch's read names no stream")
-	}
-	if want := toldPosition(rows[0].Position, next.readThrough.KeyedTo); next.accessChanged != want {
-		t.Errorf("the next turn holds against %+v, want the baseline's %+v", next.accessChanged, want)
-	}
-	changed, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes.", "Only the SRE deploys."))
-	if changed.changes == "" || changed.accessChanged.Packed != changed.readThrough.Packed+1 {
-		t.Errorf("a turn telling a change holds against %+v, want past its read %+v",
-			changed.accessChanged, changed.readThrough)
-	}
-}
-
 // A TURN NAMES A LEVEL AS ITS VENDOR DOES, from what the integration's last
 // writing sync recorded, with no vendor asked at dispatch: a Datadog role is
 // its name, never its id; and a fixed level this build names (SSH's Operate)
@@ -436,58 +347,6 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	if got := told(); !strings.Contains(got, "- SSH (db-1): Operate.") ||
 		strings.Contains(got, "no tool server") {
 		t.Errorf("an SSH seat at Operate is told\n%s", got)
-	}
-}
-
-// A TURN'S COMPLETION SAYS WHERE IT WAS TOLD THROUGH, which its reflection's
-// notes carry: its own told record where it wrote one, else what its dispatch
-// read through, and nothing where its record never landed. The first record
-// on a log is placed on its stream though the dispatch's read named none.
-//
-// Mutation: leave turn_completed's told_through unset, settle a turn that
-// writes nothing anywhere but its read, or label a record with a read that
-// named no stream, and a case goes red.
-func TestATurnsCompletionSaysWhereItWasToldThrough(t *testing.T) {
-	t.Parallel()
-	e, _ := aRunningNode(t)
-	company := capabilityCompany(t, "Ship small changes.")
-	first, firstID := dispatchTurn(t, e, company)
-	// THE FIRST RECORD ON A LOG this node had applied nothing of: its
-	// dispatch read named no stream, and the record is still placed on one.
-	// The read is linearizable, so it is current through its own barrier
-	// (@1 of the empty log) whenever the applier applied that before the
-	// read answered; the turn is built as the one whose read beat the
-	// applier, the only case that reads its record's place back.
-	first.readThrough = types.ToldPosition{}
-	launchTurn(t, e, first, firstID)
-	rows := toldRows(t, e)
-	if len(rows) != 1 {
-		t.Fatalf("the told records are %+v, want the turn's baseline", rows)
-	}
-	next, _ := dispatchTurn(t, e, company)
-	if next.pending != nil || !next.readThrough.Ordered() {
-		t.Fatalf("the premise: an unchanged seat's turn writes %+v, read through %+v", next.pending, next.readThrough)
-	}
-	for _, c := range []struct {
-		name string
-		told *turnctx.Told
-		want *types.ToldPosition
-	}{
-		{"a turn that wrote its record", first.told, &types.ToldPosition{Stream: rows[0].Position.Stream,
-			Packed: rows[0].Position.Packed(), KeyedTo: next.readThrough.KeyedTo}},
-		{"a turn that wrote nothing", next.told, &next.readThrough},
-		{"a turn whose record never landed", turnctx.NewTold(func(context.Context) (types.ToldPosition, bool) {
-			return types.ToldPosition{}, false
-		}), nil},
-	} {
-		pubE, p, tel := failing(t)
-		tel.told = c.told
-		pubE.publishTurnCompleted(t.Context(), tel, runner.Spend{}, turn.Result{Decision: phase.Done,
-			Artifact: "done"}, nil, time.Now())
-		got := only[*types.TurnCompleted](t, p, "turn_completed").ToldThrough
-		if (got == nil) != (c.want == nil) || (got != nil && *got != *c.want) {
-			t.Errorf("%s: told through %+v, want %+v", c.name, got, c.want)
-		}
 	}
 }
 

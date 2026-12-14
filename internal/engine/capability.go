@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
@@ -39,10 +38,10 @@ import (
 // FAIL OPEN, NEVER WRONG: no section where the snapshot cannot be taken, and
 // no change block where the baseline cannot be read.
 
-// toldMemoryWindow is how far back a seat's told changes mark its older notes
-// (memory Phase A): a quarter of a year, past which a note older than a change
-// has been read alongside "Your access" on every turn since.
-const toldMemoryWindow = 90 * 24 * time.Hour
+// toldRecordWindow is how far back a read of a seat's told records looks for a
+// turn's own ([ownRecord]): a quarter of a year, past the life of any turn,
+// parked or not, whose record a relaunch or a resumed segment reads back.
+const toldRecordWindow = 90 * 24 * time.Hour
 
 // toldRecordBudget bounds the told record's write at a launch: the log answers
 // in milliseconds, and a write not settled by then is one the next turn's
@@ -71,15 +70,6 @@ type toldTurn struct {
 	// review is whether a told change owes the seat's open work a review
 	// (ADR-0111): a box change alone does not.
 	review bool
-
-	// memory is every change told in the memory window, this turn's
-	// included, which marks the notes told through a position before it.
-	memory []prefetch.ToldChange
-
-	// accessChanged is where on the access log the seat's access last
-	// changed: its newest told record however old, or the first place this
-	// turn's own record can land where it tells one.
-	accessChanged types.ToldPosition
 
 	// readThrough is where the dispatch's read was current through, and
 	// recorded the turn's own told record where that read already holds it
@@ -130,8 +120,6 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 		return &toldTurn{access: capability.YourAccess(snap)}
 	}
 	out := decideTold(snap, recent, handle, turnID, now, accessdomain.SnapshotMaxBytes)
-	out.memory = append(e.toldMemory(ctx, recent), out.memory...)
-	out.accessChanged = accessChangedAt(recent, out.pending != nil && out.changes != "")
 	out.readThrough = toldPosition(recent.Position, recent.KeyedTo)
 	out.recorded = ownRecord(recent, handle, turnID)
 	if out.changes != "" && out.review {
@@ -151,29 +139,12 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 }
 
 // seatTold is what seat handle was told of its access: its newest told record,
-// however old, and every one in the told memory window. The one read a turn's
-// dispatch and a memory refresh make of it.
+// however old, and every one in [toldRecordWindow]. The one read a turn's
+// dispatch makes of it.
 func seatTold(ctx context.Context, reads estate.AccessReader, handle string, now time.Time) (
 	accessdomain.Recent, error) {
 
-	return reads.Recent(ctx, handle, now.Add(-toldMemoryWindow), accessdomain.DispatchRead())
-}
-
-// accessChangedAt is where the seat's access last changed: the first place
-// this turn's own record can land where it tells a change, which is past the
-// read (no record lands at a position a read already covers), else its newest
-// told record's, zero for none.
-func accessChangedAt(recent accessdomain.Recent, telling bool) types.ToldPosition {
-	switch {
-	case telling && recent.Position.Stream != "":
-		return types.ToldPosition{Stream: recent.Position.Stream, Packed: recent.Position.Packed() + 1,
-			KeyedTo: recent.KeyedTo}
-	case telling:
-		return types.ToldPosition{}
-	case recent.Baseline != nil:
-		return toldPosition(recent.Baseline.Position, recent.KeyedTo)
-	}
-	return types.ToldPosition{}
+	return reads.Recent(ctx, handle, now.Add(-toldRecordWindow), accessdomain.DispatchRead())
 }
 
 // ownRecord is the told record of seat handle's turn the read holds, zero
@@ -188,23 +159,6 @@ func ownRecord(recent accessdomain.Recent, handle, turn string) types.ToldPositi
 		}
 	}
 	return types.ToldPosition{}
-}
-
-// accessChanged is where seat handle's access last changed, zero where the
-// access log cannot be read: nothing is held back for a reason the node cannot
-// read.
-func (e *Engine) accessChanged(ctx context.Context, handle string) types.ToldPosition {
-	reads, ok := e.accessReads()
-	if !ok {
-		return types.ToldPosition{}
-	}
-	recent, err := seatTold(ctx, reads, handle, time.Now().UTC())
-	if err != nil {
-		log.WarnContext(ctx, "capability_told_unread", "agent", handle, "error", err.Error(),
-			"detail", "this memory refresh holds back no note for an access change")
-		return types.ToldPosition{}
-	}
-	return accessChangedAt(recent, false)
 }
 
 // toldWithheld is the snapshot a told record keeps where the seat's own is
@@ -276,42 +230,8 @@ func decideTold(snap capability.Snapshot, recent accessdomain.Recent, handle, tu
 	out.changes = capability.ChangesBlock(changes)
 	out.review = slices.ContainsFunc(changes, capability.Change.OwesReview)
 	out.pending = &record
-	// THIS TURN'S OWN CHANGE lies where its record lands, past the read.
-	at := accessChangedAt(recent, true)
 	for _, c := range changes {
 		out.lines = append(out.lines, c.Line)
-		if c.Access() {
-			out.memory = append(out.memory, prefetch.ToldChange{Position: at, At: now,
-				Vendor: c.Vendor, Terms: c.Terms()})
-		}
-	}
-	return out
-}
-
-// toldMemory is every access change the told records hold, for memory Phase
-// A. A record whose changes this build cannot decode is said once, and its
-// changes mark nothing.
-func (e *Engine) toldMemory(ctx context.Context, recent accessdomain.Recent) []prefetch.ToldChange {
-	var out []prefetch.ToldChange
-	for _, row := range recent.Since {
-		if row.Baseline || len(row.Changes) == 0 {
-			continue
-		}
-		var changes []capability.Change
-		if err := json.Unmarshal(row.Changes, &changes); err != nil {
-			if _, said := e.toldUnreadable.LoadOrStore(row.Handle+"/"+row.Turn, true); !said {
-				log.WarnContext(ctx, "capability_told_changes_unreadable", "agent", row.Handle,
-					"turn_id", row.Turn, "error", err.Error(),
-					"detail", "the seat's notes are not marked by this told record's changes")
-			}
-			continue
-		}
-		for _, c := range changes {
-			if c.Access() {
-				out = append(out, prefetch.ToldChange{Position: toldPosition(row.Position, recent.KeyedTo),
-					At: row.At, Vendor: c.Vendor, Terms: c.Terms()})
-			}
-		}
 	}
 	return out
 }

@@ -72,7 +72,7 @@ func TestABridgeSessionsCallsAreFiledUnderItsBoundJobAndCarryItsSpend(t *testing
 	l := &bridgeLedger{store: store, spend: meter}
 	l.bind(sandbox.OpenedJob{LaunchID: "launch-1"})
 	for range 3 {
-		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "query_episodes"}}); err != nil {
+		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "lookup_colleague"}}); err != nil {
 			t.Fatalf("Record: %v", err)
 		}
 	}

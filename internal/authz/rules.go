@@ -40,11 +40,7 @@ const (
 	ActionFileRead Action = "read_project_file"
 
 	// --- the caller's own working state ----------------------------- //
-	ActionSkillLoad     Action = toolname.LoadToolSkill
-	ActionEpisodesQuery Action = "query_episodes"
-	ActionMemoryRefresh Action = "refresh_memory"
-	ActionMemoryPersist Action = toolname.ReflectAndPersist
-	ActionOnboardedMark Action = toolname.MarkOnboarded
+	ActionSkillLoad Action = toolname.LoadToolSkill
 	// AN AGENT SEAT'S OWN EXECUTOR SESSIONS: the caller's own state, an
 	// agent's alone — see [rule.seatOnly].
 	ActionSessionsList Action = "list_sessions"
@@ -1480,11 +1476,7 @@ var rules = map[Action]rule{
 	// --- an agent's own ---------------------------------------------- //
 	//
 	// THE CALLER'S OWN WORKING STATE, no permission and no admin path.
-	ActionSkillLoad:     {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionEpisodesQuery: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionMemoryRefresh: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionMemoryPersist: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistApprove},
-	ActionOnboardedMark: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionSkillLoad: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
 	// A SEAT'S OWN EXECUTOR SESSIONS: its own state, an agent's alone; a person
 	// reads them as the trail ([ActionSeatTrailRead]) — see [rule.seatOnly].
 	ActionSessionsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},

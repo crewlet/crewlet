@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -53,13 +52,6 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		"activation_bodies",
 		// The advisor log's operation ledger (see pages_ops).
 		"advisor_ops",
-		// The diary's Expire has no other caller: unswept, expired
-		// short-term memories stay rows every recall scans.
-		"agent_diary",
-		// Notes an upgrade or an access change held back, retired a held
-		// note's life later (learning.HeldNoteLife).
-		"agent_diary_held",
-		"agent_diary_long",
 		// A comment record's notices to people, divergent, each node's own,
 		// swept at the company's inbox horizon (artifactsdomain.NoticeJobs).
 		"artifact_notifications",
@@ -281,23 +273,21 @@ func TestAStoppedEngineGivesItsDutiesBackAndKeepsItsHolds(t *testing.T) {
 // The idle sweep closes a channel quiet for [maintenance.ChannelIdleTimeout]
 // unless its ask waits where the engine can see it. An ask in flight it cannot
 // see: a dead node's unacknowledged delivery (the broker's ack wait),
-// redelivered once the seat's next holder takes its lease, then up to two
-// dispatch segments, each bounded by an onboarding pass, before a run's record
-// is written. A shorter timeout closes the channel of an ask about to be
-// answered, and the answer is refused.
+// redelivered once the seat's next holder takes its lease, whose dispatch
+// writes the run's record. A shorter timeout closes the channel of an ask about
+// to be answered, and the answer is refused.
 //
-// Four constants in four packages, nothing else connecting them; only the
+// Three constants in three packages, nothing else connecting them; only the
 // order is asserted, for TestARevisionOutlivesTheAuditRowThatNamesIt's reason.
 func TestAnIdleAskOutlastsTheSilenceOfOneStillOwed(t *testing.T) {
 	t.Parallel()
-	silence := jetstream.DefaultAckWait + seat.SeatLeaseTTL + 2*runner.ClaimTTL
+	silence := jetstream.DefaultAckWait + seat.SeatLeaseTTL
 	if maintenance.ChannelIdleTimeout <= silence {
 		t.Errorf("an idle A2A channel is closed after %v, and an ask still owed its answer can "+
-			"be silent for %v (the broker's ack wait %v, a seat lease %v, two onboarding claims "+
-			"of %v).\nThe sweep would close the channel of an ask about to be answered, and the "+
-			"answer would be refused. Raise ChannelIdleTimeout, or shorten what it outlasts.",
-			maintenance.ChannelIdleTimeout, silence, jetstream.DefaultAckWait, seat.SeatLeaseTTL,
-			runner.ClaimTTL)
+			"be silent for %v (the broker's ack wait %v, a seat lease %v).\nThe sweep would "+
+			"close the channel of an ask about to be answered, and the answer would be refused. "+
+			"Raise ChannelIdleTimeout, or shorten what it outlasts.",
+			maintenance.ChannelIdleTimeout, silence, jetstream.DefaultAckWait, seat.SeatLeaseTTL)
 	}
 }
 

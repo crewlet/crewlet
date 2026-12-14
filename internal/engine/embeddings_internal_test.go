@@ -2,18 +2,15 @@ package engine
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/store"
@@ -150,62 +147,6 @@ func TestAStoreOpenedWithoutVectorsVetoesNothing(t *testing.T) {
 	}
 	if got == nil || got.Width() != 3072 {
 		t.Fatalf("embedder = %v, want one at 3072", got)
-	}
-}
-
-// NO EMBEDDER IS AN ANSWER, not a panic: an engine that never stored one, or
-// stored a nil, answers learning.ErrNoEmbeddings.
-func TestNoEmbedderAnswersThatNoneIsConfigured(t *testing.T) {
-	t.Parallel()
-	e := &Engine{}
-	if _, err := e.embedText(t.Context(), "anything"); !errors.Is(err, learning.ErrNoEmbeddings) {
-		t.Fatalf("an engine that never stored an embedder answered %v", err)
-	}
-	var none embeddings.Embedder
-	e.embeddings.Store(&none)
-	if _, err := e.embedText(t.Context(), "anything"); !errors.Is(err, learning.ErrNoEmbeddings) {
-		t.Fatalf("a stored nil embedder answered %v", err)
-	}
-}
-
-// A STORED EMBEDDER IS USED AS ITS WHOLE-TEXT FORM: a short text is exactly
-// Embed's vector, and one past the model's bound is the pool of all of it,
-// never "no similarity search".
-func TestAStoredEmbedderEmbedsTheWholeOfWhatItIsHanded(t *testing.T) {
-	t.Parallel()
-	e := &Engine{}
-	fake := embeddings.NewFake(4)
-	var held embeddings.Embedder = fake
-	e.embeddings.Store(&held)
-	embed := e.embedText
-	short := "the quick brown fox"
-	v, err := embed(t.Context(), short)
-	if err != nil {
-		t.Fatalf("embed: %v", err)
-	}
-	alone, err := embeddings.NewFake(4).Embed(t.Context(), short)
-	if err != nil {
-		t.Fatalf("Embed: %v", err)
-	}
-	if !slices.Equal(v.Values, alone) {
-		t.Fatal("a short text is not the vector Embed gives it")
-	}
-	// TAGGED WITH THE SPACE IT IS IN, read off the embedder that made it.
-	if v.Model != fake.Model() {
-		t.Fatalf("the vector names model %q, want the embedder's %q", v.Model, fake.Model())
-	}
-
-	long := strings.Repeat("the deploy keeps failing on staging ", 400)
-	if _, err := fake.Embed(t.Context(), long); !errors.Is(err, embeddings.ErrTooLong) {
-		t.Fatalf("the fixture is wrong: Embed of %d bytes = %v", len(long), err)
-	}
-	v, err = embed(t.Context(), long)
-	if err != nil {
-		t.Fatalf("a text past the model's bound was not embedded whole: %v", err)
-	}
-	if len(v.Values) != 4 || v.Model != fake.Model() {
-		t.Fatalf("vector = %d wide in %q, want the embedder's 4 in %q",
-			len(v.Values), v.Model, fake.Model())
 	}
 }
 

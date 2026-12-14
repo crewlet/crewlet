@@ -170,18 +170,16 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 // segmentTokens is the segment's model tokens, the one sum the turn's tally
 // and its item's charge both read: its phases as their records state them (a
 // phase resumed across a park is paid by the segment it finished in, never
-// twice), its delegated workers and extension judge, metered beside the
-// phases, and the run it collected — that run's usage and what the engine
+// twice), its delegated workers, metered beside the phases, and the run it
+// collected — that run's usage and what the engine
 // spent on it while no segment ran ([runner.BridgedSpend],
 // [sandbox.ResumeRequest.Engine]). In-turn auxiliary calls come from
 // turnTelemetry.auxSpent, never the records the ledger flushes later.
 func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 	job, aux := t.jobEngine, t.auxSpent.Total()
 	return types.TurnTokens{
-		Input: spend.InputTokens + spend.WorkerInput + spend.JudgeInput + t.jobInput +
-			job.WorkerInput,
-		Output: spend.OutputTokens + spend.WorkerOutput + spend.JudgeOutput + t.jobOutput +
-			job.WorkerOutput,
+		Input:      spend.InputTokens + spend.WorkerInput + t.jobInput + job.WorkerInput,
+		Output:     spend.OutputTokens + spend.WorkerOutput + t.jobOutput + job.WorkerOutput,
 		CacheRead:  spend.CacheRead + t.jobCacheRead,
 		CacheWrite: spend.CacheWrite + t.jobCacheWrite,
 		AuxInput:   aux.Input + job.Aux.Input,

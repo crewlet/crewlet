@@ -8,10 +8,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -29,8 +27,8 @@ import (
 // equip registers the node-backed builtins into an epoch.
 //
 // A failure fails the APPLY: serving the epoch anyway publishes agents that
-// cannot look up a colleague or recall their work, which reads as a model
-// that stopped trying rather than a node missing half its tool surface.
+// cannot look up a colleague or search the company's knowledge, which reads as
+// a model that stopped trying rather than a node missing half its tool surface.
 func (e *Engine) equip(ctx context.Context, c *Company) error {
 	if c == nil {
 		return fmt.Errorf("engine: cannot equip a nil epoch")
@@ -42,21 +40,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		// THIS NODE'S CHAIN for the chart's `${VAR}` contacts, as notification
 		// routing reads them — never the process environment, which an engine
 		// handed an environment of its own reads nowhere else.
-		Env:          e.LookupSecret,
-		Knowledge:    knowledgeSearch(e, c),
-		GrantHeld:    e.grantHeld,
-		Events:       e.telemetry(),
-		Recall:       e.prefetcher(c),
-		EpisodeLimit: c.Config.Learning.Episodic.RetrievalLimit,
-		Retention:    lifecycleOptions(c.Config.Learning.EpisodeLifecycle),
-	}
-	if db := e.backends.Store; db != nil {
-		deps.Episodes = learning.NewEpisodes(db)
-		// A WRITER, so it embeds each note as it is written — read at call
-		// time, like every other embed seam (see [Engine.embedText]).
-		deps.Diary = learning.NewDiary(db, learning.WithEmbed(e.embedText))
-		deps.Fleet = e.FleetTime()
-		deps.Onboarding = learning.NewOnboarding(db)
+		Env:       e.LookupSecret,
+		Knowledge: knowledgeSearch(e, c),
+		GrantHeld: e.grantHeld,
+		Events:    e.telemetry(),
 	}
 	// THE REGISTRY, NOT ITS CONTENT: load_tool_skill is registered whenever
 	// a node HAS a registry, empty or not. Published skills change without an
@@ -270,14 +257,6 @@ func (d agentSeats) SeatInbox(handle string) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	return d.org.AgentIDFor(d.org.AgentSeatByHandle(handle))
-}
-
-// markers is the onboarding marker store, or nil on a node with none.
-func (e *Engine) markers() runner.Markers {
-	if e.backends == nil || e.backends.Store == nil {
-		return nil
-	}
-	return learning.NewOnboarding(e.backends.Store)
 }
 
 // telemetry is where a builtin's own lifecycle events go, or nil.

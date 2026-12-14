@@ -12,9 +12,9 @@
 // It used to be the other way round: a list of prefixes that always needed a
 // token, with everything else following `allow_anonymous_read`, which defaulted
 // to open and could not be closed durably because it was an `omitempty` bool
-// whose safe value was its zero. Under it /events, /agents/{id}/memory and
-// /ws/stream served full LLM transcripts — prompts, tool arguments, diary
-// entries — to anyone who could reach the port. There is no such posture now:
+// whose safe value was its zero. Under it /events and /ws/stream served full
+// LLM transcripts — prompts, tool arguments — to anyone who could reach the
+// port. There is no such posture now:
 // [Unguarded] is the whole of the exemption, every other route needs a
 // credential whatever its method, and a script that only reads what the
 // company is doing holds a service account's machine token carrying no

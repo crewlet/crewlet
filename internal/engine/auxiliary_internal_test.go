@@ -223,8 +223,8 @@ func TestWithNoCounterAnAuxiliaryCallIsStillRecorded(t *testing.T) {
 
 // A FAILED CHARGE DOES NOT FAIL THE COMPLETION, AND DOES NOT LOSE THE RECORD:
 // the vendor already answered and the caller's work is valid, so a coordination
-// blip must not become a reflection outage, and the history still says what
-// was spent.
+// blip must not become an outage of the caller's work, and the history still
+// says what was spent.
 func TestAnUncountedSpendStillReturnsTheCompletionAndIsRecorded(t *testing.T) {
 	t.Parallel()
 	meter := &countingMeter{err: errors.New("counter unreachable")}
@@ -310,8 +310,8 @@ func (b *turnBudget) Held(context.Context) error {
 // A TURN'S CALL IS CHARGED THROUGH THE TURN'S OWN METER, never beside it: the
 // counters are the same either way, but only through the meter does the turn
 // learn of a window the call filled, so its next round is refused before it is
-// sent and billed. A call carrying no meter (between two segments, a
-// reflection) is charged on the seat's recorder.
+// sent and billed. A call carrying no meter (between two segments) is charged
+// on the seat's recorder.
 func TestATurnsCallIsChargedThroughItsOwnMeter(t *testing.T) {
 	t.Parallel()
 	seat := &countingMeter{}

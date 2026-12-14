@@ -62,10 +62,9 @@ func TestTheReservedContainersAreMaterialisedFromTheirOwnAccessors(t *testing.T)
 }
 
 // THE ROOT'S PURPOSE IS TRUE OF A SPACE WITH NO PAGES: it heads the space
-// beside "0 pages" on a new company, so it names the Onboarding page as a
-// convention (a page somebody titles so), never as present.
+// beside "0 pages" on a new company, so it names no page as present.
 //
-// Mutation: put back a purpose that names the page as present and this fails.
+// Mutation: put back a purpose that names a page as present and this fails.
 func TestTheRootSpacesPurposeHoldsBeforeAnythingIsWritten(t *testing.T) {
 	t.Parallel()
 	root := "HOME"
@@ -78,9 +77,6 @@ func TestTheRootSpacesPurposeHoldsBeforeAnythingIsWritten(t *testing.T) {
 	purpose := got[0].Purpose
 	if strings.Contains(purpose, "starting with") {
 		t.Errorf("the root's purpose %q claims a page it may not hold", purpose)
-	}
-	if !strings.Contains(purpose, "titled Onboarding") {
-		t.Errorf("the root's purpose %q does not say what makes a page its Onboarding page", purpose)
 	}
 }
 

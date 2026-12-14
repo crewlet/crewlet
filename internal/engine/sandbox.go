@@ -1345,9 +1345,6 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// a reader watching the thread should see them move when the box's answer
 	// lands.
 	input.OnPhase = func(ph phase.Phase) { status.Phase(ph.String()) }
-	// NO onboarding on a resume. The pass is a seat's FIRST turn, and this
-	// turn already ran its first phase — running it here would spend the
-	// resumed turn's opening on orientation for a seat that is mid-task.
 	input.Resume = runnerResume(in, e.runSteers.carried(in.Run), sandbox.NewCallSeal(e.cipher), e.leads)
 	// AND EVERY WAKE A CONTINUATION OF THE RUN'S SESSION MAY HOLD, off the same
 	// record: each one read, and each its job was served and never read.
@@ -1659,11 +1656,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, in.Run.ColleagueAsk, nil, nil,
 			nil, notes, &refusedIn),
-		Budget: tel.budget.budget(),
-		// NO ROUND-CAP JUDGE: the only engine loop a resumed segment runs is
-		// the reviewer's, whose budget is one submission and its correctives
-		// rather than a cap to extend, and the onboarding pass — the one
-		// phase with a cap — never runs on a resume.
+		Budget:    tel.budget.budget(),
 		Remaining: e.remainingFor(company, in.Turn.Handle()),
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
 		// more than a fresh turn does: its turn was parked across a launch
@@ -3886,27 +3879,6 @@ func (e *Engine) prepareSeat(ctx context.Context, seat placement.Seat, epoch int
 	// once an apply that landed while they were starting has been folded in.
 	e.startSeatServers(ctx, handle)
 
-	// THE SEAT'S MEMORY, before it can take a turn. Its diary, episodes,
-	// counterparties and skills were written on whichever nodes ran it
-	// before, and placement moves seats — so without this the seat opens
-	// its mailbox against a store that has never heard of it and runs its
-	// first turn having forgotten everything it learned elsewhere.
-	//
-	// A failure REFUSES the seat, like every other step here. A peer that
-	// takes it instead may hydrate cleanly, and a seat serving with
-	// amnesia produces work its own history contradicts — which is worse
-	// than the seat waiting for the next placement sweep.
-	if e.memory != nil {
-		if _, err := e.memory.Hydrate(ctx, handle); err != nil {
-			return fmt.Errorf("carrying the seat's memory: %w", err)
-		}
-	}
-	// AND WHAT IT HAS STILL TO LEARN: reflection runs where the seat is held,
-	// on the memory just hydrated.
-	if err := e.attachSeatReflection(ctx, seat); err != nil {
-		return err
-	}
-
 	if rt := e.sandbox.Load(); rt != nil {
 		if err := e.prepareSeatSandbox(ctx, rt, seat, epoch, owner); err != nil {
 			return err
@@ -4191,25 +4163,6 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// bounds each request itself ([notify.StatusDriver.ClearFor]).
 	e.Status().ClearFor(ctx, handle)
 	e.waitsTold.forgetSeat(handle)
-
-	// REFLECTION FIRST, so nothing new writes the seat's memory here after
-	// the flush below.
-	e.detachSeatReflection(ctx, seat)
-
-	// A LAST TURN, then forget the seat ([releaseSeatMemory]). The holding turns
-	// to releasing first, so the sync cycle stops publishing it and the flush
-	// alone carries it; a seat whose hydration failed has no holding and flushes
-	// nothing. The flush sends, from the cycles' marks and before the successor
-	// hydrates, what the seat wrote or changed here, then, while the bound has
-	// time, the rows this node held when it took the seat ([flushSeatMemory]).
-	// It has [memoryFlushTimeout]; what it does not reach is lost as a crash
-	// loses it.
-	// Forgetting drops the marks and boundary, so the seat's next holding here
-	// takes a new boundary and carries back everything this node holds for it, as
-	// a restart does, which restores rows onto a changelog an operator recreated.
-	if e.memory != nil {
-		releaseSeatMemory(ctx, e.memory, handle)
-	}
 
 	rt := e.sandbox.Load()
 	if rt == nil {

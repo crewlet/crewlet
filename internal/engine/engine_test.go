@@ -204,28 +204,6 @@ func TestAnUnvalidatedConfigIsValidatedHere(t *testing.T) {
 	}
 }
 
-func TestTheExtensionJudgeIsOnUnlessTurnedOff(t *testing.T) {
-	t.Parallel()
-	// Documented as on by default: reading an unset Toggle as false would
-	// disable round-cap extensions for every company that never set it.
-	c := company(t, companyDoc)
-	if got, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Reply: turn.NoReply(),
-		Launcher: noLaunch{}, Sessions: toolSessions(t)}); err != nil {
-		t.Fatalf("RunnerFor: %v", err)
-	} else if !got.Caps().ExtensionOn {
-		t.Error("an unset extension_enabled disabled the round-cap judge")
-	}
-	off := company(t, companyDoc+"\nturn_engine:\n  extension_enabled: false\n")
-	got, err := off.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Reply: turn.NoReply(),
-		Launcher: noLaunch{}, Sessions: toolSessions(t)})
-	if err != nil {
-		t.Fatalf("RunnerFor: %v", err)
-	}
-	if got.Caps().ExtensionOn {
-		t.Error("an explicit false did not disable the round-cap judge")
-	}
-}
-
 func TestAProviderBuildsWithoutALogin(t *testing.T) {
 	// It must BUILD without credentials: the call then fails with the
 	// vendor's own "not authenticated", where a refusing constructor would

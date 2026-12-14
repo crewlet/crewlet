@@ -242,14 +242,6 @@ func (t turnTelemetry) stamp(ev *events.Event) *events.Event {
 	return ev
 }
 
-// aux is the attribution this segment's in-turn auxiliary calls state: the one
-// its tools read off the turn context, derived by the turn context's own rule
-// so the engine's calls and the tools' cannot be filed differently.
-func (t turnTelemetry) aux() auxspend.Use {
-	return (&turnctx.Turn{RunID: t.runID, WorkKey: t.workKey, AuxSpend: t.auxSpent,
-		Budget: t.budget.auxiliary()}).Aux()
-}
-
 // newRunID mints the identity of ONE EXECUTION of a turn.
 //
 // FRESH, never derived: every derivable identity (the trigger's ids, the
@@ -610,23 +602,12 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		// decision except where a guard ended it first — so it is read off
 		// the result rather than off the last review, and the two differ
 		// exactly when the engine overrode the reviewer.
-		ReviewOutcome: decision,
-		Iterations:    res.Rounds,
-		// EVERYTHING THE REFLECT DISPATCHER GATES ON: its workers may run on
-		// another node, so a fact left off this payload is one no worker can
-		// consult, and an absent tool sequence reads as "engaged with nothing",
-		// silently skipping the successful turns worth learning from.
-		ToolSequence:    spend.ExecuteTools,
+		ReviewOutcome:   decision,
+		Iterations:      res.Rounds,
 		Outcome:         spend.Outcome,
-		Acted:           actedOutside(calls, deliverySurface(e.ToolsFor(t.handle))),
 		PickupAnswer:    res.PickupAnswer,
 		Interactions:    recordedInteractions(t.interactions),
 		ConversationKey: t.convKey,
-	}
-	// WHERE THE TURN WAS TOLD THROUGH, which its reflection's notes carry;
-	// read, never written: a completion tells the seat nothing.
-	if at := t.told.Settled(); at.Ordered() {
-		completed.ToldThrough = &at
 	}
 	if !res.Suspended && t.measuredWhole() {
 		// THE WHOLE TURN, on the record that ends it: every segment's measurement
@@ -642,26 +623,6 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 			Outcome: types.OutcomeOfPickup(t.written.Outcome(), res.PickupAnswer)}
 	}
 	e.publishEvent(ctx, t.stamp(events.New(completed, t.trace)), t.role)
-	e.publishReflectionDue(ctx, completed, t)
-}
-
-// actedOutside reports whether a successful call of the turn's could reach
-// somebody outside the engine on the seat's surface ([turn.Deliverable]):
-// one its record lists, or one it counts by tool without listing — a call that
-// succeeded acted whether or not the record had room to list it.
-func actedOutside(calls runner.RecordCalls, s turn.Surface) bool {
-	for _, ex := range calls.Rows {
-		name, _ := ex["name"].(string)
-		if ok, _ := ex["success"].(bool); ok && turn.Deliverable(name, s) {
-			return true
-		}
-	}
-	for _, e := range calls.ByTool {
-		if e.Calls > e.Failed && e.Name != "" && turn.Deliverable(e.Name, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // measuredWhole reports whether this segment knows the whole turn before it: a
@@ -706,32 +667,6 @@ func (t turnTelemetry) measured(spend runner.Spend, ended time.Time) execstate.T
 		}
 	}
 	return out
-}
-
-// publishReflectionDue wakes reflection ON THE SEAT'S HOLDER: a
-// [types.ReflectionDue] on the seat's reflection subject, which only the node
-// holding the seat attaches (this one, or the one it moved to, which has
-// hydrated its memory). A wake, not turn_completed again: every event is
-// published once, by one node.
-//
-// ADDRESSED BY THE SEAT'S ID (ADR-0013): a seat the company does not name as
-// an agent seat has no id and no reflection subject.
-func (e *Engine) publishReflectionDue(ctx context.Context, completed types.TurnCompleted, t turnTelemetry) {
-	seat, err := uuid.Parse(t.agentID)
-	if err != nil {
-		return
-	}
-	subject := topics.AgentReflect(seat)
-	if subject == "" {
-		return
-	}
-	ev := t.stamp(events.New(types.ReflectionDue{Turn: completed}, t.trace))
-	ev.Source = t.role
-	if err := e.backends.Queue.Publish(ctx, subject, ev); err != nil {
-		log.WarnContext(ctx, "reflection_due_publish_failed", "seat", t.handle,
-			"turn_id", t.runID, "error", err,
-			"detail", "the turn ran and is recorded; nothing will reflect on it")
-	}
 }
 
 // publishFailure publishes the DEDICATED record of why a turn stopped, as
@@ -861,10 +796,9 @@ func recordedInteractions(in []types.InboundInteraction) []types.InboundInteract
 // planSummary is the reviewer's account of the turn, or the artifact,
 // REDACTED, as the turn's answer on its record is: both are the model's words.
 //
-// The learning subsystem reads this to build an episode. The LAST review's
-// completed-work prose is the better source where it exists — it is the
-// semantic layer over the engine-built call ledger — and the artifact is what
-// a turn that never reached Review has instead.
+// The LAST review's completed-work prose is the better source where it exists
+// — it is the semantic layer over the engine-built call ledger — and the
+// artifact is what a turn that never reached Review has instead.
 func planSummary(res turn.Result) string {
 	if res.LastReview != nil && res.LastReview.CompletedWork != "" {
 		return redact.Secrets(res.LastReview.CompletedWork)

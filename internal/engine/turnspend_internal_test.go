@@ -30,18 +30,17 @@ func segmentSpend(scale int) runner.Spend {
 		InputTokens: 1000 * scale, OutputTokens: 200 * scale,
 		CacheRead: 300 * scale, CacheWrite: 40 * scale,
 		Workers: 2, WorkerInput: 500 * scale, WorkerOutput: 60 * scale,
-		Judged: 1, JudgeInput: 70 * scale, JudgeOutput: 9 * scale,
 		Rounds: 4, SentBack: 1, Phases: []string{"execute", "review"},
 	}
 }
 
 // rollupOf is what a segment's own published records add up to: its phases',
-// workers', judge's and in-turn auxiliary tokens (the `turn`-stage
+// workers' and in-turn auxiliary tokens (the `turn`-stage
 // auxiliary_spend records under its run) and the job it collected. The seat
 // history and every screen's turn cost are built from these records, so no
 // charge to a task may exceed them.
 func rollupOf(s runner.Spend, aux auxspend.Spent, jobIn, jobOut int) int {
-	return s.Total() + s.WorkerTokens() + s.JudgeTokens() + aux.Tokens() + jobIn + jobOut
+	return s.Total() + s.WorkerTokens() + aux.Tokens() + jobIn + jobOut
 }
 
 // jobEngineSpend is what the engine spent on a collected job outside every
@@ -94,7 +93,7 @@ func resumeTel(item *types.WorkItem, carried *execstate.Uncharged, jobIn, jobOut
 // A TASK'S SPEND NEVER EXCEEDS THE ROLLUP.
 //
 // Across every segment of a turn, what it charges its work item never exceeds
-// what its records state it spent (phases, workers, judge, in-turn auxiliary
+// what its records state it spent (phases, workers, in-turn auxiliary
 // calls, collected launches). Folding anything in twice (a resumed phase's
 // pre-park half, a worker inside its host phase and beside it) would show a
 // task costing more than the company paid.
@@ -175,11 +174,11 @@ func TestAResumedSegmentPaysWhatTheEngineSpentOnItsJob(t *testing.T) {
 
 	// The cache shares break down the input they came with.
 	aux, job := jobEngineSpend.Aux, jobEngineSpend
-	if want := spend.InputTokens + spend.WorkerInput + spend.JudgeInput +
+	if want := spend.InputTokens + spend.WorkerInput +
 		job.WorkerInput + aux.Input; got.Input != want {
 		t.Errorf("input = %d, want %d with the job's workers and auxiliary calls", got.Input, want)
 	}
-	if want := spend.OutputTokens + spend.WorkerOutput + spend.JudgeOutput +
+	if want := spend.OutputTokens + spend.WorkerOutput +
 		job.WorkerOutput + aux.Output; got.Output != want {
 		t.Errorf("output = %d, want %d", got.Output, want)
 	}
@@ -229,9 +228,9 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 			t.Errorf("both segments recorded under %q, so the second is dropped as "+
 				"a redelivery of the first", parked.opID)
 		}
-		if got, want := finished.record.Spend.Input, 1000+500+70+4000; got != want {
-			t.Errorf("the resumed segment's input is %d, want its phases, workers, "+
-				"judge and the collected job: %d", got, want)
+		if got, want := finished.record.Spend.Input, 1000+500+4000; got != want {
+			t.Errorf("the resumed segment's input is %d, want its phases, workers "+
+				"and the collected job: %d", got, want)
 		}
 	})
 
@@ -252,7 +251,7 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 			t.Errorf("the turn counted %d times, want the dispatch's one carried",
 				finished.record.Spend.Turns)
 		}
-		if got, want := finished.record.Spend.Input, 2*(1000+500+70)+4000; got != want {
+		if got, want := finished.record.Spend.Input, 2*(1000+500)+4000; got != want {
 			t.Errorf("the turn's input charged is %d, want both halves and the job: %d", got, want)
 		}
 	})

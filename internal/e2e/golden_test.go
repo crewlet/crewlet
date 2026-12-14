@@ -596,13 +596,13 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	}
 	waitFor(t, "the spend rollup for the whole turn", func() bool {
 		have := phasesOf()
-		return have["onboarding"] && have["execute"] && have["review"]
+		return have["execute"] && have["review"]
 	})
 	cancel()
 
 	// --- what the model was actually asked ---------------------------- //
 	got := n.model.seen()
-	for _, want := range []string{"onboarding", "execute", "review"} {
+	for _, want := range []string{"execute", "review"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("the %s phase never ran; phases = %v", want, got)
 		}
@@ -612,11 +612,9 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	if bad := n.model.misrouted(); len(bad) > 0 {
 		t.Errorf("system prompts on the wrong channel: %s", strings.Join(bad, "; "))
 	}
-	// Onboarding runs BEFORE the executor and on its own budget, which is why
-	// it is a phase and not a hint in the executor's prompt, where reading
-	// could starve submit_work.
-	if first := firstPhase(got); first != "onboarding" {
-		t.Errorf("the first phase was %q, not the onboarding pass; calls = %v", first, got)
+	// The executor runs first: nothing precedes the seat's own work.
+	if first := firstPhase(got); first != "execute" {
+		t.Errorf("the first phase was %q, not the executor; calls = %v", first, got)
 	}
 
 	// --- what reached the socket -------------------------------------- //
@@ -625,7 +623,7 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		"agent_phase_started",   // which phase, live
 		"agent_phase_completed", // the durable record
 		"agent_turn_completed",  // what ends the live row
-		"turn_completed",        // the learning subsystem's record
+		"turn_completed",        // the turn's durable record
 	} {
 		if !slices.Contains(seen, want) {
 			t.Errorf("no %s reached the dashboard socket; saw %v", want, seen)
@@ -667,7 +665,7 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 			phases[p] = true
 		}
 	}
-	for _, want := range []string{"onboarding", "execute", "review"} {
+	for _, want := range []string{"execute", "review"} {
 		if !phases[want] {
 			t.Errorf("no live call named the %s phase; saw %v", want, phases)
 		}
@@ -1722,10 +1720,8 @@ func TestTheSeatCanReachItsBuiltins(t *testing.T) {
 	for _, want := range []string{
 		builtin.LookupColleagueTool, // needs only the turn's org
 		builtin.A2AAskTool,          // needs the channel store and the queue
-		builtin.QueryEpisodesTool,
-		builtin.RefreshMemoryTool,
-		builtin.ReflectAndPersistTool,
-		builtin.MarkOnboardedTool,
+		builtin.ListSessionsTool,
+		builtin.ReadSessionTool,
 	} {
 		if !have[want] {
 			t.Errorf("%s is not in the epoch's registry, so no seat can call "+
@@ -1737,8 +1733,8 @@ func TestTheSeatCanReachItsBuiltins(t *testing.T) {
 func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 	t.Parallel()
 	// The seat comes from the SURFACE the runner built, never from the
-	// model's arguments — which is what stops one agent asking a question,
-	// writing a note or marking an onboarding step as another.
+	// model's arguments — which is what stops one agent asking a question
+	// or reading a session as another.
 	n := start(t)
 	company := n.engine.Company()
 	seat := company.Org.AgentSeatByHandle("ceo")
@@ -1801,15 +1797,15 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// silently un-capping the company (every turn once passed runner.Config.Budget
 	// nil, and a `token_budget:` ceiling was decoration).
 	//
-	// THE CAP leaves room for ONE round of the turn's own loop, the onboarding
-	// pass's, and not for a second: the executor's run, charged whole when
-	// collected, crosses it and the review after it is refused. So the cap bites
-	// partway through the turn, the case a pre-flight check would miss.
+	// THE CAP leaves room for ONE round of the turn's own loop, the executor
+	// run's, charged whole when collected, and not for a second: the review
+	// after it crosses it and is refused. So the cap bites partway through the
+	// turn, the case a pre-flight check would miss.
 	round := standintest.ToolUseUsage.Tokens()
 	limit := round + round/2
 	// ALL OF IT IN ONE COMPANY DAY, as the arithmetic assumes: the gate cuts
 	// each round's windows when the round is charged, so a midnight between the
-	// onboarding and execute rounds lands each in a day with room and nothing is
+	// execute and review rounds lands each in a day with room and nothing is
 	// refused. The zone's local time is noon as the case starts ([middayZone]).
 	// The executor's floor is off ([withoutExecutorFloor]): it would refuse the
 	// launch on the room left, which is the floor's case and not this one.
@@ -1913,74 +1909,6 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 		return fmt.Sprintf("seat spent %d and the org %d; one charge must "+
 			"move both", seatUsed, orgUsed)
 	})
-}
-
-// AN ONBOARDING PASS THE BUDGET REFUSES ENDS THE TURN THERE.
-//
-// The cap leaves room for half of the onboarding pass's first round, the
-// turn's first model call, so that round is billed and refused —
-// and, counted, it leaves the window past its ceiling, so every later call of
-// the turn is certain to be refused. The turn used to log the refusal as an
-// onboarding failure and enter its loop anyway, where the executor's first
-// round was billed and refused in turn. It ends on the onboarding's refusal
-// now, published as budget_exhausted like a refusal inside the loop, with no
-// executor phase opened and no executor call made.
-func TestAnOnboardingRefusalEndsTheTurnBeforeTheExecutor(t *testing.T) {
-	t.Parallel()
-	limit := standintest.ToolUseUsage.Tokens() / 2
-	// THE FLOOR OFF, for the reason [withoutExecutorFloor] gives: this cap
-	// is below it, which validation refuses, and the onboarding pass this
-	// case is about would never run.
-	n := startWith(t, func(doc string) string {
-		return withoutExecutorFloor(doc) + fmt.Sprintf("\ntoken_budget: {day: %d}\n", limit)
-	})
-	waitFor(t, "the seat to be claimed", func() bool {
-		return slices.Contains(n.engine.Node().Host().Held(), "ceo")
-	})
-	n.wake(t, "ceo", "How did the week go?")
-
-	stored := func(eventType string) []*events.Event {
-		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{FloorAt: time.Now(), Type: eventType, Limit: 50})
-		if err != nil {
-			return nil
-		}
-		var out []*events.Event
-		for _, row := range rows {
-			full, err := n.engine.Backends().Store.Events().ByID(t.Context(), row.ID, time.Now())
-			if err != nil {
-				return nil
-			}
-			var ev events.Event
-			if err := json.Unmarshal(full.Payload, &ev); err != nil {
-				t.Fatalf("decode a stored %s: %v", eventType, err)
-			}
-			out = append(out, &ev)
-		}
-		return out
-	}
-	// The completion is published after every phase event of the turn, so
-	// once it is stored an executor phase that opened would be too.
-	waitFor(t, "the turn to end on the budget", func() bool {
-		return len(stored("budget_exhausted")) > 0 && len(stored("agent_turn_completed")) > 0
-	})
-
-	var phases []string
-	for _, ev := range stored("agent_phase_started") {
-		if started, ok := events.DataAs[*types.AgentPhaseStarted](ev); ok {
-			phases = append(phases, string(started.Phase))
-		}
-	}
-	if !slices.Contains(phases, "onboarding") {
-		t.Fatalf("phases opened = %v, want the onboarding pass the budget refused", phases)
-	}
-	if slices.Contains(phases, "execute") {
-		t.Errorf("phases opened = %v: the turn entered its loop after the budget had "+
-			"already refused it", phases)
-	}
-	if calls := n.model.seen(); slices.Contains(calls, "execute") {
-		t.Errorf("the executor called the model after the onboarding pass was refused: %v", calls)
-	}
 }
 
 // The trace a wake starts must reach the events the turn it caused writes —

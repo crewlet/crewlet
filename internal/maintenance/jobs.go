@@ -41,9 +41,10 @@ const (
 	// Waits with no clock-sized end are SPARED, not timed (internal/a2a's
 	// Owed). The longest silence left is a delivery a dead node held
 	// unacknowledged: ack wait (jetstream.DefaultAckWait, 30 min), the next
-	// holder's lease (seat.SeatLeaseTTL, 45 s), two dispatch segments
-	// (runner.ClaimTTL, 15 min): about an hour. Two hours: closing early drops
-	// an answer on its way, closing late only delays a2a_channel_closed.
+	// holder's lease (seat.SeatLeaseTTL, 45 s), then its dispatch, which
+	// writes the run's record before the first launch: about half an hour.
+	// Two hours: closing early drops an answer on its way, closing late only
+	// delays a2a_channel_closed.
 	// TestAnIdleAskOutlastsTheSilenceOfOneStillOwed (internal/engine) holds it.
 	ChannelIdleTimeout = 2 * time.Hour
 
@@ -188,69 +189,6 @@ func StatelogJobs(domains map[string]OpsHorizon) []Job {
 		}
 	}
 	return jobs
-}
-
-// DiaryStore is the slice of the learning diary this sweep calls. Declared
-// here, by the consumer, like every other seam in this tree.
-type DiaryStore interface {
-	// Expire deletes short-term entries that have lapsed at fleet time,
-	// reporting how many went.
-	Expire(ctx context.Context, fleet fleettime.Clock) (int64, error)
-
-	// TrimLong drops a seat's least-useful durable entries once it holds
-	// more than cap of them. Zero takes the shipped cap.
-	TrimLong(ctx context.Context, cap int) (int64, error)
-
-	// RetireHeld deletes entries held back for longer than a held note's
-	// life, reporting how many went.
-	RetireHeld(ctx context.Context, now time.Time) (int64, error)
-}
-
-// LearningJobs is the sweep for the learning subsystem's diary.
-//
-// No Horizon: every short-term entry carries its own deadline (`ttl_until`),
-// so the job needs the fleet's time rather than a cutoff (the tick's now is
-// this node's clock, and another node minted the lapse), and long-term entries (NULL
-// deadline) are never touched. Recall filters expired rows but reads cannot
-// delete, so without this every expired memory stays a row the per-agent
-// vector scan pays for on every turn start.
-//
-// [NodeLocal]: diary rows are written into whichever node ran the turn and
-// memsync carries them as a compacted changelog, so every node holds rows only
-// its own sweep can reach.
-func LearningJobs(d DiaryStore, fleet fleettime.Clock) []Job {
-	if d == nil {
-		return nil
-	}
-	return []Job{
-		{
-			Name: "agent_diary", Scope: NodeLocal,
-			Run: func(ctx context.Context, _, _ time.Time) (int64, error) {
-				return d.Expire(ctx, fleet)
-			},
-		},
-		{
-			// The DURABLE half, and the only sweep here bounded by a
-			// count rather than a clock: a diary_long row is a fact
-			// the agent marked durable, so it has no deadline to
-			// pass — but recall scans every one of them on every
-			// turn start, so it cannot be unbounded either. See
-			// learning.DiaryLongCap.
-			Name: "agent_diary_long", Scope: NodeLocal,
-			Run: func(ctx context.Context, _, _ time.Time) (int64, error) {
-				return d.TrimLong(ctx, 0)
-			},
-		},
-		{
-			// THE HELD HALF: a note an upgrade or an access change held back,
-			// and nobody kept again within a held note's life
-			// (learning.HeldNoteLife).
-			Name: "agent_diary_held", Scope: NodeLocal,
-			Run: func(ctx context.Context, now, _ time.Time) (int64, error) {
-				return d.RetireHeld(ctx, now)
-			},
-		},
-	}
 }
 
 // Channels is the half of the agent-to-agent surface this sweep drives.

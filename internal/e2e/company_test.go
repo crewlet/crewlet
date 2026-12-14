@@ -713,9 +713,7 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 	saw := func(phase string) { m.sawRequest(phase, req) }
 
 	// Keyed on the tool that DISTINGUISHES each phase, in the order that
-	// makes each one unambiguous. submit_* first, because those name one
-	// phase each; onboarding is then the pass that offers mark_onboarded
-	// and neither submit tool.
+	// makes each one unambiguous: submit_* name one phase each.
 	var reply modelReply
 	switch {
 	case offered["submit_review"]:
@@ -784,15 +782,6 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			"outcome": "delivered",
 			"summary": "Three PRs merged, one incident, zero regressions.",
 		})
-	case offered["mark_onboarded"]:
-		// The first-turn pass, before the executor and on its own budget.
-		// A model that never marked would burn all ten rounds and retry
-		// next turn — correct behaviour, and thirty seconds of it in a
-		// test, which is how this case came to exist.
-		saw("onboarding")
-		reply = toolUse("mark_onboarded", map[string]any{
-			"notes": "Read the team pages; deploys go out on Thursdays.",
-		})
 	default:
 		saw("execute")
 		reply = textReply("Three PRs merged, one incident, zero regressions.")
@@ -834,7 +823,7 @@ func (m *scriptedModel) misrouted() []string {
 	var bad []string
 	for i, phase := range m.calls {
 		phased := slices.ContainsFunc(strings.Split(m.offered[i], "+"), func(tool string) bool {
-			return tool == "submit_work" || tool == "submit_review" || tool == "mark_onboarded"
+			return tool == "submit_work" || tool == "submit_review"
 		})
 		if phased && m.channels[i] != channelAppend {
 			bad = append(bad, fmt.Sprintf("request %d (%s) on %q, want %q", i, phase, m.channels[i],
