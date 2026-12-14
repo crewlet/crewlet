@@ -65,8 +65,8 @@ type checkoutSpec struct {
 }
 
 // skillSep is what joins a copy's tag and skill: `:` (the zero value), or `-`
-// for a harness that lists `a:b` as `a-b` (Gemini CLI 0.70.0, measured), so a
-// home skill's name is compared as the harness lists it.
+// for a harness whose runner names its own skills so (Qwen Code), so a home
+// skill's name is compared as the harness lists it.
 type skillSep string
 
 // Valid reports whether s is a separator the helper names copies with.
@@ -85,17 +85,14 @@ func (s skillSep) String() string {
 // replaces with the launch's sections, the checkouts handed first, in order
 // (the repositories the run pushes to), the spec, NestedSkillsOnly for a
 // nested adapter that hands skills alone (its spec then names no instruction
-// file); Roots, the file listing each handed checkout's root, a line each, for
-// a harness that reads their instructions where the runner names them (Gemini
-// CLI's --include-directories); Budget, the bound the sections share with what
-// loads beside them (nil for none); Skipped, lines for the run's skip log
-// ([skippedLog]). The working directory is the adapter's own.
+// file); Budget, the bound the sections share with what loads beside them (nil
+// for none); Skipped, lines for the run's skip log ([skippedLog]). The working
+// directory is the adapter's own.
 type launchConfig struct {
 	State            string        `json:"state"`
 	Agents           string        `json:"agents"`
 	First            []string      `json:"first"`
 	NestedSkillsOnly bool          `json:"nestedSkillsOnly,omitempty"`
-	Roots            string        `json:"roots,omitempty"`
 	Budget           *launchBudget `json:"budget,omitempty"`
 	Skipped          []string      `json:"skipped,omitempty"`
 	checkoutSpec
@@ -216,7 +213,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	var sections, roots []string
+	var sections []string
 	switch {
 	case room != nil:
 		if answer := hermesAnswer(handed, nil, room); answer != "" {
@@ -230,12 +227,6 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error
 		kept = append(kept, launched{Name: h.name, Root: h.root, Text: h.text})
 		if c.Budget == nil && h.text != "" {
 			sections = append(sections, checkoutSection(h))
-		}
-		roots = append(roots, h.root+"\n")
-	}
-	if c.Roots != "" {
-		if err = os.WriteFile(c.Roots, []byte(strings.Join(roots, "")), 0o600); err != nil {
-			return err
 		}
 	}
 	if err = writeLaunched(c.State, kept); err != nil {
