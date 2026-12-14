@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executordomain/executordomaintest"
@@ -501,5 +504,126 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the view declares %v, want %v", got, want)
+	}
+}
+
+// contractHarness is a seat whose harness files fill every half of both
+// answers: a later page, an entry a turn wrote and one a record's actor wrote,
+// an author with a seat and one without, a file of a format this build does
+// not know, and a file whose content no object store opens.
+type contractHarness struct {
+	files map[string]executordomain.HarnessFile
+}
+
+func newContractHarness() *contractHarness {
+	turn := uuid.NewString()
+	read := &executorkeep.TurnProvenance{Turn: turn, Authors: []executorkeep.EntryAuthor{
+		{Kind: iam.ActorAgent, Seat: "bo"}, {Kind: iam.ActorHuman}}, MoreAuthors: 2, Outside: true, Web: true}
+	file := func(path, format, content string, inline bool,
+		entry executordomain.HarnessEntry) executordomain.HarnessFile {
+		return executordomain.HarnessFile{Handle: "ana", Harness: "claude-code", Path: path,
+			Kind: executorkeep.FileMemory, Format: format, Size: int64(len(content)), Inline: inline,
+			Content: content, WrittenBy: "sandbox", WrittenAt: time.Now().UTC(),
+			Entries: []executordomain.HarnessEntry{entry}}
+	}
+	whole := executorkeep.WholeFile.Name()
+	byTurn := executordomain.HarnessEntry{Turn: turn, Provenance: read}
+	return &contractHarness{files: map[string]executordomain.HarnessFile{
+		"CLAUDE.md": file("CLAUDE.md", whole, "answer in English", true, byTurn),
+		"AGENTS.md": file("AGENTS.md", whole, "run the tests first", true, executordomain.HarnessEntry{}),
+		"lines.md":  file("lines.md", "line_list", "one\ntwo", true, byTurn),
+		"sealed.md": file("sealed.md", whole, "", false, executordomain.HarnessEntry{}),
+	}}
+}
+
+func (c *contractHarness) HarnessSets(context.Context, string, string,
+	statelog.Freshness) (executordomain.HarnessPage, error) {
+	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code"}
+	for _, path := range slices.Sorted(maps.Keys(c.files)) {
+		set.Files = append(set.Files, c.files[path])
+	}
+	return executordomain.HarnessPage{Sets: []executordomain.HarnessSet{set}, Next: "claude-code"}, nil
+}
+
+func (c *contractHarness) HarnessFile(_ context.Context, _, _, path string,
+	_ statelog.Freshness) (executordomain.HarnessFile, error) {
+	return c.files[path], nil
+}
+
+func (c *contractHarness) OpenHarnessFile(_ context.Context, f executordomain.HarnessFile) (string, error) {
+	if f.Inline {
+		return f.Content, nil
+	}
+	return "", executordomain.ErrNoObjects
+}
+
+// THE HARNESS MEMORY SCREEN READS WHAT THE ANSWERS SEND.
+//
+// The seat page's harness memory is typed by `contract/harnessMemory.ts`; this
+// holds every shape there to the answers both ways, over a seat that fills
+// every half ([contractHarness]), and the two unions to the engine's sets.
+func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
+	t.Parallel()
+	h := newContractHarness()
+	listed, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	page := asMap(t, listed)
+	holdShape(t, "HarnessMemoryAnswer", []map[string]any{page}, false)
+	sets := rowsOf(t, page["harnesses"])
+	holdShape(t, "HarnessMemorySet", sets, false)
+	var files, entries, reads, authors []map[string]any
+	collect := func(entryRows []map[string]any) {
+		for _, e := range entryRows {
+			if r, ok := e["read"].(map[string]any); ok {
+				reads = append(reads, r)
+				authors = append(authors, rowsOf(t, r["authors"])...)
+			}
+		}
+	}
+	for _, set := range sets {
+		files = append(files, rowsOf(t, set["files"])...)
+	}
+	for _, f := range files {
+		entries = append(entries, rowsOf(t, f["entries"])...)
+	}
+	collect(entries)
+	holdShape(t, "HarnessMemoryFile", files, false)
+	holdShape(t, "HarnessMemoryEntry", entries, false)
+
+	var answers, parts []map[string]any
+	for _, path := range slices.Sorted(maps.Keys(h.files)) {
+		got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_file",
+			map[string]any{"harness": "claude-code", "path": path})
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		answer := asMap(t, got)
+		answers = append(answers, answer)
+		if list, ok := answer["parts"].([]any); ok && len(list) > 0 {
+			parts = append(parts, rowsOf(t, answer["parts"])...)
+		}
+		files = append(files, asMap(t, answer["file"]))
+	}
+	collect(parts)
+	holdShape(t, "HarnessFileAnswer", answers, false)
+	holdShape(t, "HarnessFilePart", parts, false)
+	holdShape(t, "HarnessMemoryFile", files, false)
+	holdShape(t, "HarnessTurnRead", reads, false)
+	holdShape(t, "HarnessAuthor", authors, false)
+
+	for name, engine := range map[string][]string{
+		"HarnessFileKind":   stringsOf(executorkeep.FileKinds),
+		"HarnessAuthorKind": stringsOf(iam.ActorKinds),
+	} {
+		got, err := clientsource.Union(clientsource.Tree(t), name)
+		if err != nil {
+			t.Fatalf("%v — this gate cannot run without the client's declaration", err)
+		}
+		slices.Sort(got)
+		if want := slices.Sorted(slices.Values(engine)); !slices.Equal(got, want) {
+			t.Errorf("the dashboard's %s is %v; the engine sends %v", name, got, want)
+		}
 	}
 }

@@ -1,0 +1,193 @@
+/**
+ * A seat's harness memory: what a reader is shown of each file and of the
+ * turn that wrote each part. Mounted as units, as the seat's other sections
+ * are (`Memory.test.tsx`): the seat screen needs an org, a roster and four
+ * queries before it draws one.
+ */
+
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+
+import {
+  cutWords,
+  HarnessFileRow,
+  HarnessFileView,
+  HarnessSets,
+  TurnReadMarks,
+} from "./HarnessMemory.tsx";
+import { Router } from "~/app/router.tsx";
+import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
+
+afterEach(cleanup);
+
+const NOW = Date.parse("2026-12-14T10:00:00Z");
+const TURN = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11";
+
+function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {
+  return {
+    path: "memory/MEMORY.md",
+    kind: "memory",
+    format: "whole_file",
+    size: 36,
+    written_by: "sandbox",
+    written_at: "2026-12-14T09:00:00Z",
+    entries: [{ key: "", turn_id: TURN, read: null }],
+    ...over,
+  };
+}
+
+function answer(over: Partial<HarnessFileAnswer> = {}): HarnessFileAnswer {
+  return {
+    handle: "ana",
+    harness: "claude-code",
+    parts: [
+      {
+        key: "",
+        text: "the release window moved to Thursday",
+        turn_id: TURN,
+        read: {
+          authors: [{ kind: "agent", seat: "bo" }],
+          more_authors: 0,
+          outside: false,
+          web: false,
+        },
+      },
+    ],
+    cut: false,
+    file: file(),
+    read_level: "local",
+    ...over,
+  };
+}
+
+// A SEAT NO HARNESS HAS WRITTEN FOR says so, rather than drawing an empty panel
+// a reader takes for a failed read.
+test("a seat whose harnesses kept nothing says no harness has kept memory yet", () => {
+  render(
+    <Router>
+      <HarnessSets handle="ana" sets={[]} now={NOW} />
+    </Router>,
+  );
+  expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
+});
+
+// EACH HARNESS ITS OWN PANEL, each file named with its kind and size, and no
+// text until it is opened: the listing carries none.
+test("every harness lists its files by path, kind and writer, closed", () => {
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
+          },
+          { harness: "codex", files: [file({ path: "AGENTS.md", kind: "instructions" })] },
+        ]}
+        now={NOW}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("claude-code")).toBeTruthy();
+  expect(screen.getByText("codex")).toBeTruthy();
+  expect(screen.getByText("skills/deploy/SKILL.md")).toBeTruthy();
+  expect(screen.getByText("Skill")).toBeTruthy();
+  expect(screen.getByText("Instructions")).toBeTruthy();
+  expect(screen.getAllByRole("button", { expanded: false })).toHaveLength(3);
+  expect(screen.queryByText(/the release window/)).toBeNull();
+});
+
+test("a file row names its writer and how many entries it holds", () => {
+  render(
+    <Router>
+      <HarnessFileRow
+        handle="ana"
+        harness="claude-code"
+        now={NOW}
+        file={file({
+          entries: [
+            { key: "a.md", read: null },
+            { key: "b.md", turn_id: TURN, read: null },
+          ],
+        })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("2 entries")).toBeTruthy();
+  expect(screen.getByText(/sandbox ·/)).toBeTruthy();
+});
+
+// EACH PART NAMES THE TURN THAT WROTE IT, as a link to its session on this
+// page, and its text is drawn as the file holds it: markup is text.
+test("an entry links its turn's session and draws its text plain", () => {
+  render(
+    <Router>
+      <HarnessFileView
+        answer={answer({
+          parts: [{ key: "notes.md", text: "**bold** <img src=x>", turn_id: TURN, read: null }],
+        })}
+      />
+    </Router>,
+  );
+  const link = screen.getByRole("link", { name: TURN });
+  expect(link.getAttribute("href")).toContain(`session=${TURN}`);
+  expect(screen.getByText("notes.md")).toBeTruthy();
+  expect(screen.getByText("**bold** <img src=x>")).toBeTruthy();
+  expect(document.querySelector("img")).toBeNull();
+  expect(document.querySelector("strong")).toBeNull();
+});
+
+// WHAT THE WRITING TURN READ is why a reader trusts a note or checks it: its
+// authors, how many more, and the two marks.
+test("a turn's read names its authors, how many more, and marks outside and web", () => {
+  render(
+    <TurnReadMarks
+      read={{
+        authors: [{ kind: "agent", seat: "bo" }, { kind: "human" }],
+        more_authors: 3,
+        outside: true,
+        web: true,
+      }}
+    />,
+  );
+  expect(screen.getByText("Read words by bo, a person, +3 more")).toBeTruthy();
+  expect(screen.getByText("outside the company")).toBeTruthy();
+  expect(screen.getByText("read the web")).toBeTruthy();
+});
+
+test("a turn that read nothing of anybody's carries no mark", () => {
+  render(<TurnReadMarks read={{ authors: [], more_authors: 0, outside: false, web: false }} />);
+  expect(screen.getByText("Read nobody else's words")).toBeTruthy();
+  expect(screen.queryByText("outside the company")).toBeNull();
+  expect(screen.queryByText("read the web")).toBeNull();
+});
+
+// A FILE PAST WHAT ONE READ SHOWS says so, with its whole size: the parts on
+// screen are not the file.
+test("a cut file says so with its whole size", () => {
+  const size = 3 << 20;
+  render(
+    <Router>
+      <HarnessFileView answer={answer({ cut: true, file: file({ size }) })} />
+    </Router>,
+  );
+  expect(screen.getByText(cutWords(36, size))).toBeTruthy();
+});
+
+test("a file read whole says why, and an unreadable one says why it shows nothing", () => {
+  render(
+    <Router>
+      <HarnessFileView answer={answer({ whole: "format line_list is not one this build knows" })} />
+    </Router>,
+  );
+  expect(screen.getByText(/Shown whole: format line_list/)).toBeTruthy();
+  cleanup();
+  render(
+    <Router>
+      <HarnessFileView answer={answer({ parts: [], unreadable: "its object is gone" })} />
+    </Router>,
+  );
+  expect(screen.getByText("Its content could not be read.")).toBeTruthy();
+  expect(screen.getByText(/its object is gone/)).toBeTruthy();
+});
