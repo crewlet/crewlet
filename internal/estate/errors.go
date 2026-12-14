@@ -322,9 +322,12 @@ var sentinels = []sentinel{
 	{"advisordomain.ErrNotFound", advisordomain.ErrNotFound},
 	{"advisordomain.ErrStaleVersion", advisordomain.ErrStaleVersion},
 	// The session bounds the executor log refuses a capture past live in
-	// executorkeep, since the sandbox that takes a session stops at them too.
+	// executorkeep, since the sandbox that takes a session stops at them too;
+	// so does a harness file's format refusing to split a copy, which the
+	// writer itself merges whole.
 	{"executorkeep.ErrSessionTooLarge", executorkeep.ErrSessionTooLarge},
 	{"executorkeep.ErrSessionPlainTooLarge", executorkeep.ErrSessionPlainTooLarge},
+	{"executorkeep.ErrUnsplit", executorkeep.ErrUnsplit},
 
 	{"estate.ErrOutcomeUnknown", ErrOutcomeUnknown},
 	{"estate.ErrNoGitletNode", ErrNoGitletNode},
