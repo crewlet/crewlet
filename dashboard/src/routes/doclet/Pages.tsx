@@ -67,18 +67,16 @@ import { useWriteAccess } from "~/lib/useWriteAccess.ts";
 import type { PageContainer, PageSummary } from "~/protocol/index.ts";
 import {
   Face,
-  DocletBar,
-  NewPageButton,
   PageGlyph,
   PageTags,
   SPACES_POLL_MS,
-  SpacesRow,
   newPagePath,
   pagePath,
   usePeople,
   useSpaces,
   NotInDoclet,
 } from "./parts.tsx";
+import { DocletBar, NewPageButton, SpacesRow } from "./bar.tsx";
 import { SpaceTrash } from "./page/Tidy.tsx";
 import {
   otherFilers,
