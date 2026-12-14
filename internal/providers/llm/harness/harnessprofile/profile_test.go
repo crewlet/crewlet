@@ -547,16 +547,24 @@ func TestASubscriptionVariableIsRefusedWhereItWouldClash(t *testing.T) {
 			}
 		})
 	}
-	for _, variable := range []string{"GEMINI_API_KEY", "VENDOR_SECRET_TOKEN"} {
+	for variable, value := range map[string]string{"GEMINI_API_KEY": "true", "VENDOR_SECRET_TOKEN": "x",
+		"VENDOR_AUTH": "sk-ant-..."} {
 		p, ok := Builtin("gemini-cli")
 		if !ok {
 			t.Fatal("no built-in gemini-cli profile")
 		}
-		p.SubscriptionEnv = map[string]string{variable: "x"}
+		p.SubscriptionEnv = map[string]string{variable: value}
 		if err := p.ValidateCredentials("gemini-cli"); err == nil ||
 			!strings.Contains(err.Error(), "subscription_env names \""+variable+"\", which is a credential variable") {
 			t.Errorf("subscription_env naming %s: err = %v", variable, err)
 		}
+	}
+	// A credential-shaped name holding a boolean is a switch selecting the
+	// login, as Antigravity CLI's AGY_ADC_AUTH is: it carries no secret.
+	p, _ := Builtin("gemini-cli")
+	p.SubscriptionEnv = map[string]string{"VENDOR_AUTH": "true"}
+	if err := p.ValidateCredentials("gemini-cli"); err != nil {
+		t.Errorf("a credential-shaped switch is refused: %v", err)
 	}
 }
 

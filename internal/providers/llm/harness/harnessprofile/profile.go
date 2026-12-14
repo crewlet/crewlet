@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -2823,8 +2824,10 @@ func (p *Profile) ValidateCredentials(name string) error {
 	for _, env := range slices.Sorted(maps.Keys(p.SubscriptionEnv)) {
 		// Set under subscription alone, where auth supplies the token: a
 		// credential here would sign in with a value no auth field names,
-		// stored unredacted.
-		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env)) {
+		// stored unredacted. A credential-shaped name holding a boolean is a
+		// switch, which carries no secret (Antigravity CLI's AGY_ADC_AUTH).
+		_, notSwitch := strconv.ParseBool(p.SubscriptionEnv[env])
+		if env != "" && (env == p.TokenEnv || env == p.APIKeyEnv || IsCredentialName(env) && notSwitch != nil) {
 			add("subscription_env names %q, which is a credential variable — it selects "+
 				"the login a subscription call signs in with and carries no secret; give "+
 				"a credential through the entry's auth", env)
