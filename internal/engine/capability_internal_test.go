@@ -56,10 +56,9 @@ func dispatchTurn(t *testing.T, e *Engine, company *Company) (*toldTurn, string)
 }
 
 // launchTurn is the turn's first launch reaching a run: what records it told.
-func launchTurn(t *testing.T, e *Engine, told *toldTurn, turn string) {
+func launchTurn(t *testing.T, e *Engine, told *toldTurn) {
 	t.Helper()
-	e.tellCapability(t.Context(), &turnctx.Turn{RunID: turn, WorkKey: "wk-" + turn,
-		WorkSince: time.Now().UTC()}, told)
+	e.tellCapability(t.Context(), told)
 }
 
 // toldRows is what the seat's told records say, newest first.
@@ -87,7 +86,7 @@ func TestABaselineTurnCarriesNoBlock(t *testing.T) {
 		t.Fatalf("a seat's first turn is told %q with %+v, want no block and a baseline to record",
 			told.changes, told.pending)
 	}
-	launchTurn(t, e, told, turn)
+	launchTurn(t, e, told)
 	rows := toldRows(t, e)
 	if len(rows) != 1 || rows[0].Turn != turn || !rows[0].Baseline || !rows[0].Latest {
 		t.Fatalf("the told records are %+v, want the first turn's baseline", rows)
@@ -106,8 +105,8 @@ func TestASeatIsToldAChangeOnce(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	before := capabilityCompany(t, "Ship small changes.")
-	first, turn := dispatchTurn(t, e, before)
-	launchTurn(t, e, first, turn)
+	first, _ := dispatchTurn(t, e, before)
+	launchTurn(t, e, first)
 
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	changed, changedTurn := dispatchTurn(t, e, after)
@@ -115,10 +114,10 @@ func TestASeatIsToldAChangeOnce(t *testing.T) {
 		!strings.Contains(changed.changes, "Only the SRE operates production.") {
 		t.Fatalf("the turn after the policy is told:\n%s", changed.changes)
 	}
-	launchTurn(t, e, changed, changedTurn)
+	launchTurn(t, e, changed)
 	// THE SAME TURN AGAIN, as another node's launch of it would write it.
 	again := &toldTurn{pending: changed.pending, lines: changed.lines}
-	launchTurn(t, e, again, changedTurn)
+	launchTurn(t, e, again)
 
 	next, _ := dispatchTurn(t, e, after)
 	if next.changes != "" || next.pending != nil {
@@ -144,8 +143,8 @@ func TestASeatIsToldAChangeOnce(t *testing.T) {
 func TestManyRevisionsAreToldAsOne(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
-	first, turn := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turn)
+	first, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
+	launchTurn(t, e, first)
 	// A REVISION NO TURN RAN UNDER, then the one the next turn runs under.
 	_ = capabilityCompany(t, "Ship small changes.", "Review every migration.")
 	latest := capabilityCompany(t, "Ship small changes.", "Review every migration.",
@@ -170,8 +169,8 @@ func TestManyRevisionsAreToldAsOne(t *testing.T) {
 func TestATurnThatNeverLaunchedToldNothing(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
-	first, turn := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turn)
+	first, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
+	launchTurn(t, e, first)
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	lost, _ := dispatchTurn(t, e, after)
 	if lost.changes == "" {
@@ -350,27 +349,25 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	}
 }
 
-// A TOLD WRITE AN EARLIER TRY LANDED SETTLES WHERE THAT RECORD LIES: a second
-// process telling the same turn finds its record already there, and the turn
-// is told through it, not left unordered.
+// A TOLD WRITE AN EARLIER TRY LANDED HAS LANDED: a second process telling the
+// same turn finds its record already there, writes no second, and a later
+// launch of it tries no more.
 //
-// Mutation: read the already-recorded answer as a failed write and the note
-// is ordered against nothing.
-func TestAToldWriteAnEarlierTryLandedSettlesAtThatRecord(t *testing.T) {
+// Mutation: read the already-recorded answer as a failed write and the second
+// process's turn is left unlanded.
+func TestAToldWriteAnEarlierTryLandedHasLanded(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	told, turn := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	again := *told
-	launchTurn(t, e, told, turn)
-	rows := toldRows(t, e)
-	if len(rows) != 1 {
+	launchTurn(t, e, told)
+	if rows := toldRows(t, e); len(rows) != 1 {
 		t.Fatalf("the told records are %+v, want the turn's one", rows)
 	}
-	other := e.toldHandle(&again, turn, "wk-another-process", time.Now().UTC().Add(time.Minute))
-	later, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	want := toldPosition(rows[0].Position, later.readThrough.KeyedTo)
-	if got := other.Through(t.Context()); got != want {
-		t.Errorf("the second try settles at %+v, want the record the first landed at %+v", got, want)
+	other := &toldTurn{pending: told.pending, turnID: turn, workKey: "wk-another-process",
+		workSince: time.Now().UTC().Add(time.Minute), keyedTo: told.keyedTo}
+	launchTurn(t, e, other)
+	if !other.landed {
+		t.Error("a second process telling a turn whose record is there left it unlanded")
 	}
 	if rows := toldRows(t, e); len(rows) != 1 {
 		t.Errorf("the second try wrote %+v, want the turn's one record", rows)

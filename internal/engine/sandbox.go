@@ -1623,9 +1623,6 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	// identity, which carries it to every auxiliary call the segment makes
 	// ([turnTelemetry.budget]).
 	tel.budget = e.resumeMeterFor(ctx, company, in.Turn.Handle())
-	// WHERE THE TURN WAS TOLD THROUGH: its own told record, which its first
-	// launch wrote before it parked; this segment tells it nothing.
-	tel.told = e.resumedTold(ctx, in.Turn.Handle(), tel.runID)
 	turnIdentity := tel.runnerTurn(company, in.Run.DelegationDepth,
 		in.Run.DelegationChain, resumeTask(in), resumedReply, e.WithheldContacts())
 	refusedIn := in.Run.Launch.RelaunchRefusedIn
