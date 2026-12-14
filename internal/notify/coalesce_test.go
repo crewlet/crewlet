@@ -364,7 +364,7 @@ func TestEveryConstituentSurvivesAtFullFidelity(t *testing.T) {
 	}
 }
 
-// What the learning workers embed, so it carries the same supersede rule the
+// What the turn records as its ask, so it carries the same supersede rule the
 // digest does.
 func TestTheMergedSalientTextMatchesWhatTheExecutorSees(t *testing.T) {
 	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{

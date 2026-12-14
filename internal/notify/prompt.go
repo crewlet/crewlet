@@ -91,8 +91,8 @@ type Prompt interface {
 	PartitionKey(metadata map[string]string, subject string) string
 
 	// ConversationIdentity is the SOURCE-LOCAL identity of the ongoing
-	// conversation: what the executor log, the episodes and conversation_key
-	// file this event under. Namespaced like [Prompt.PartitionKey]; empty means
+	// conversation: what the executor log and conversation_key file this
+	// event under. Namespaced like [Prompt.PartitionKey]; empty means
 	// none. REQUIRED, not an optional side-interface, whose type assertion would
 	// give a source that forgot it a silent default.
 	//

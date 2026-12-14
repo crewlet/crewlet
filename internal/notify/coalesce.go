@@ -181,8 +181,8 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 // supersede rule.
 //
 // ONE resolver for the digest and the merged salient text, so the trigger the
-// executor reads and the text the learning workers embed can never say
-// different things about what was said.
+// executor reads and the ask the turn records can never say different things
+// about what was said.
 func effectiveBody(prompt Prompt, ev types.ExternalNotification) string {
 	return prompt.DigestBody(eventTypeOf(ev), rawBody(ev))
 }
@@ -275,8 +275,8 @@ func mergedSalient(prompt Prompt, ordered []constituent, superseded map[int]bool
 // constituents is every event in the conversation, at full fidelity.
 //
 // The flat fields mirror only the latest, which is right for replying but
-// wrong for learning: a worker that observed only the last sender would never
-// see the four people who spoke before them.
+// wrong for the turn's record: one that named only the last sender would never
+// show the four people who spoke before them.
 func constituents(ordered []constituent) []types.CoalescedMessage {
 	out := make([]types.CoalescedMessage, 0, len(ordered))
 	for _, c := range ordered {
