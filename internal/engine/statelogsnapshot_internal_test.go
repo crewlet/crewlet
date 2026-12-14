@@ -975,7 +975,7 @@ func TestASnapshotsRecipientsAreTheCountedNodesOtherThanThisOne(t *testing.T) {
 	} {
 		s := &stateLog{fleet: fleet, nodeID: node}
 		waitUntil(t, 10*time.Second, "the presence view to name node-j", func() bool {
-			got, err := e.recipients(ctx, s, time.Now())
+			got, err := e.recipients(ctx, s)
 			return err == nil && got == want
 		})
 	}

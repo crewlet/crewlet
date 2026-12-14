@@ -104,6 +104,52 @@ func leftPress() browser.Event {
 		Button: browser.ButtonLeft, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
 }
 
+// shifted is a mouse event of action at x, 10 on the stand-in's first frame
+// with Shift held through it, a press of the left button.
+func shifted(action browser.MouseAction, x float64) browser.Event {
+	y := 10.0
+	e := browser.Event{Kind: browser.EventMouse, Action: string(action), X: &x, Y: &y,
+		Modifiers: []browser.Modifier{browser.ModifierShift}, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+	if action == browser.MouseDown {
+		e.Button = browser.ButtonLeft
+	}
+	return e
+}
+
+// unshiftedMoves fails t where a move the input made on the stand-in page from
+// the from-th call on went with Shift up, as its keyboard calls from there
+// leave it, Shift down at from: each of those moves' events holds Shift.
+func (p *inputProbe) unshiftedMoves(what string, from int) {
+	p.t.Helper()
+	shift := true
+	var trace []string
+	for _, c := range p.last.Applied[from:] {
+		key, _ := firstString(c.Args)
+		trace = append(trace, c.Kind+" "+key)
+		switch {
+		case c.Kind == "key_down" && key == "Shift":
+			shift = true
+		case c.Kind == "key_up" && key == "Shift":
+			shift = false
+		case c.Kind == "move" && !shift:
+			p.t.Errorf("%s: a move went with Shift up, though its event holds Shift: the calls were %q", what, trace)
+			return
+		}
+	}
+	if !shift {
+		p.t.Errorf("%s: Shift ended up, though the last event holds it: the calls were %q", what, trace)
+	}
+}
+
+// firstString is args' first, where it is a string.
+func firstString(args []any) (string, bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	s, ok := args[0].(string)
+	return s, ok
+}
+
 // answers is every outcome the input sent of seq.
 func (a inputAnswer) answers(seq int64) []outcome {
 	var out []outcome
@@ -182,15 +228,15 @@ func (p *inputProbe) applied(what string, seq int64, events int) {
 	}
 }
 
-// BATCHES APPLY IN ORDER, ONCE EACH: a batch after one missing waits for it
-// and then applies in its turn; one whose missing batch never comes is
-// answered out_of_order naming the seq expected once control.gap_ms, the
-// input budget, has passed, and what was pressed is let go; a repeat of a
-// batch applied is answered from the record, and of one being applied by its
-// outcome once it comes, neither applied again; a batch older than the last
-// MaxOutcomeRecords is out_of_order; and a batch made against another boot is
-// refused at its first event and takes its place. On the probe's clock, over
-// a stand-in page, on each Node.
+// BATCHES APPLY IN ORDER, ONCE EACH: a batch after one missing waits for it and
+// then applies in its turn; one whose missing batch never comes is answered
+// out_of_order once control.gap_ms, the input budget, has passed, given up with
+// the one it waited for, the next expected the seq after it, and what was
+// pressed is let go; a repeat of a batch applied is answered from the record,
+// and of one being applied by its outcome once it comes, neither applied again;
+// a batch older than the last MaxOutcomeRecords is out_of_order; and a batch
+// made against another boot is refused at its first event and takes its place.
+// On the probe's clock, over a stand-in page, on each Node.
 //
 // Mutations, each red: apply a batch as it arrives; apply a repeat again; keep
 // every answer.
@@ -219,9 +265,9 @@ func TestBatchesApplyInOrderOnceEach(t *testing.T) {
 		}
 		p.do("advance", 1)
 		gapped := p.last.answers(5)
-		if len(gapped) != 1 || gapped[0].Result != "out_of_order" || gapped[0].Expected != 4 {
-			t.Fatalf("batch 5, waiting %d ms for batch 4, was answered %+v, want out_of_order expecting 4", gap,
-				gapped)
+		if len(gapped) != 1 || gapped[0].Result != "out_of_order" || gapped[0].Expected != 6 {
+			t.Fatalf("batch 5, waiting %d ms for batch 4, was answered %+v, want out_of_order expecting 6, the "+
+				"seq after it", gap, gapped)
 		}
 		if last := p.last.Applied[len(p.last.Applied)-1]; last.Kind != "up" {
 			t.Errorf("the gap's timeout left the left button pressed: the last call was %s", last.Kind)
@@ -233,9 +279,14 @@ func TestBatchesApplyInOrderOnceEach(t *testing.T) {
 			t.Errorf("a repeat of batch 1 was answered %+v and made %d calls, want its first answer again and "+
 				"none", got, len(p.last.Applied)-calls)
 		}
+		calls = len(p.last.Applied)
 		p.send(4, moveTo(4))
 		p.send(5, moveTo(5))
-		p.applied("batch 5 again, once batch 4 came", 5, 1)
+		if four, five := p.last.answers(4), p.last.answers(5); len(four) != 1 || four[0].Expected != 6 ||
+			len(five) != 2 || five[1].Expected != 6 || len(p.last.Applied) != calls {
+			t.Errorf("batches 4 and 5, given up at 5's gap, were answered %+v and %+v and made %d calls, want "+
+				"out_of_order expecting 6 and none", four, five, len(p.last.Applied)-calls)
+		}
 
 		p.do("stall", true)
 		p.send(6, moveTo(6))
@@ -294,6 +345,158 @@ func TestARepeatOfABatchHeldForAGapJoinsIt(t *testing.T) {
 			t.Errorf("batch 2, sent twice before batch 1, moved the mouse to %v, want 1 then 2 once", got)
 		}
 		p.applied("batch 2, its repeat joining it", 2, 1)
+	})
+}
+
+// A BATCH GIVEN UP AT A GAP NEVER APPLIES: a batch that waited control.gap_ms
+// for one missing before it is answered out_of_order naming the seq after it,
+// and it and every seq before it not yet in its turn are given up for good. A
+// copy of it, sent before or after the batch numbered as the box expects, is
+// out_of_order and applies nothing, as is the batch it waited for, come late; a
+// batch waiting below it is answered with it, once; and one waiting at the seq
+// after it takes its turn at once. So a seq names one batch for good. On the
+// probe's clock, over a stand-in page, on each Node.
+//
+// Mutations, each red: leave the next where it was, so a seq given up comes
+// again in its turn; answer a batch waiting below only at its own gap; leave
+// the batch at the seq after it waiting.
+func TestABatchGivenUpAtAGapNeverApplies(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		gap := int(browser.InputBudget / time.Millisecond)
+		outOfOrder := func(what string, seq, expected int64, n int) {
+			t.Helper()
+			got := p.last.answers(seq)
+			if len(got) != n || got[n-1].Result != "out_of_order" || got[n-1].Expected != expected {
+				t.Fatalf("%s was answered %+v, want out_of_order expecting %d as answer %d", what, got, expected, n)
+			}
+		}
+		p.send(1, moveTo(1))
+		p.send(3, moveTo(3))
+		p.do("advance", gap)
+		outOfOrder("batch 3, its gap past", 3, 4, 1)
+		p.send(3, moveTo(3))
+		outOfOrder("a copy of batch 3 before batch 4", 3, 4, 2)
+		p.send(4, moveTo(4))
+		p.applied("batch 4, numbered past the seq given up", 4, 1)
+		p.send(3, moveTo(3))
+		outOfOrder("a copy of batch 3 after batch 4", 3, 5, 3)
+		p.send(2, moveTo(2))
+		outOfOrder("batch 2, come late", 2, 5, 1)
+
+		p.send(8, moveTo(8))
+		p.do("advance", gap/2)
+		p.send(7, moveTo(7))
+		p.send(9, moveTo(9))
+		p.do("advance", gap-gap/2)
+		outOfOrder("batch 8, its gap past", 8, 9, 1)
+		outOfOrder("batch 7, waiting below batch 8", 7, 9, 1)
+		p.applied("batch 9, waiting at the seq after batch 8", 9, 1)
+		p.do("advance", gap)
+		outOfOrder("batch 7, past its own gap", 7, 9, 1)
+		if got := p.last.moves(); !slices.Equal(got, []float64{1, 4, 9}) {
+			t.Errorf("the batches moved the mouse to %v, want 1, 4 and 9 alone", got)
+		}
+	})
+}
+
+// A GAP LETS GO ONLY OF WHAT ITS OWN HOLD PRESSED: a batch that waits out its
+// gap after its hold ended lets go of nothing the next hold pressed meanwhile,
+// whether its hold ended under it or the box's books started again under the
+// next and a batch of the hold before came; under its own hold, a gap still
+// lets go (TestBatchesApplyInOrderOnceEach). On the probe's clock, over a
+// stand-in page, on each Node.
+//
+// Mutation: let go at every gap, whatever hold is held.
+func TestAGapLetsGoOnlyOfWhatItsOwnHoldPressed(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		gap := int(browser.InputBudget / time.Millisecond)
+		p.send(1, moveTo(1))
+		p.send(3, moveTo(3))
+		p.do("held", jobA, 2, browser.HoldHeld)
+		p.do("batch", jobA, batchOf(2, 1, boot, leftPress()))
+		pressed := len(p.last.Applied)
+		if got := p.last.calls(0); !slices.Contains(got, "down") {
+			t.Fatalf("hold 2's press made the calls %q, want a down", got)
+		}
+		p.do("advance", gap)
+		if got := p.last.calls(pressed); slices.Contains(got, "up") {
+			t.Errorf("hold 1's batch 3, its gap past once hold 1 ended, let go of hold 2's press: the calls after it "+
+				"were %q", got)
+		}
+
+		p.do("new", nil)
+		p.do("held", jobA, 2, browser.HoldHeld)
+		p.do("batch", jobA, batchOf(1, 3, boot, moveTo(3)))
+		p.do("batch", jobA, batchOf(2, 1, boot, leftPress()))
+		pressed = len(p.last.Applied)
+		p.do("advance", gap)
+		if got := p.last.calls(pressed); slices.Contains(got, "up") {
+			t.Errorf("a batch of hold 1, its gap past at books started again under hold 2, let go of hold 2's "+
+				"press: the calls after it were %q", got)
+		}
+	})
+}
+
+// WHAT IS LET GO IS LET GO BEFORE THE NEXT BATCH PLAYS: a key the next batch
+// presses again stays pressed, the page's account and the box's alike, after
+// a gap admits the batch waiting past it while the gap's letting go is under
+// way, and after a hold ends with its letting go under way as the next hold's
+// first batch comes; and a gap that times out while a batch is applied lets
+// go only once that batch is done, in the turn of the one it gave up. On the
+// probe's clock, over a stand-in page, on each Node.
+//
+// Mutations, each red: let go as the gap times out; play a batch while a
+// letting go is under way.
+func TestWhatIsLetGoIsLetGoBeforeTheNextBatchPlays(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		gap := int(browser.InputBudget / time.Millisecond)
+		p.send(1, shifted(browser.MouseDown, 5))
+		p.send(3, shifted(browser.MouseMove, 30))
+		p.send(4, shifted(browser.MouseMove, 40))
+		from := len(p.last.Applied)
+		p.do("stall", []string{"up"})
+		p.do("advance", gap)
+		p.do("stall", false)
+		p.do("apply_done")
+		p.send(5, shifted(browser.MouseMove, 50))
+		p.applied("batch 5, after the gap's letting go", 5, 1)
+		p.unshiftedMoves("batch 4, admitted at batch 3's gap, and batch 5", from)
+
+		p.do("new", nil)
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.send(1, shifted(browser.MouseDown, 5))
+		from = len(p.last.Applied)
+		p.do("stall", []string{"up"})
+		p.do("held", jobA, 2, browser.HoldHeld)
+		p.do("batch", jobA, batchOf(2, 1, boot, shifted(browser.MouseMove, 30)))
+		p.do("stall", false)
+		p.do("apply_done")
+		if got := p.last.answers(1); len(got) != 2 || got[1].Epoch != 2 || got[1].Result != "applied" {
+			t.Fatalf("hold 2's first batch was answered %+v, want applied", got)
+		}
+		p.unshiftedMoves("hold 2's first batch, come as hold 1's end let go", from)
+
+		p.do("new", nil)
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.send(1, shifted(browser.MouseDown, 5))
+		from = len(p.last.Applied)
+		p.do("stall", []string{"move"})
+		p.send(2, shifted(browser.MouseMove, 20))
+		p.send(4, shifted(browser.MouseMove, 40))
+		p.do("advance", gap)
+		if got := p.last.calls(from); !slices.Equal(got, []string{"move"}) {
+			t.Errorf("batch 4's gap, timed out while batch 2 was applied, made the calls %q before batch 2 was "+
+				"done, want batch 2's move alone", got)
+		}
+		p.do("stall", false)
+		p.do("apply_done")
+		p.applied("batch 2, applied as batch 4's gap timed out", 2, 1)
+		if got := p.last.calls(from); !slices.Equal(got, []string{"move", "up", "key_up"}) {
+			t.Errorf("batch 4's gap let go in the calls %q, want after batch 2's move", got)
+		}
 	})
 }
 

@@ -1,14 +1,14 @@
 // input.mjs: a person's input to the box's browser, the batches their hold's
-// relay hands on: each read whole against this build's kinds and
-// config.json's bounds, or refused whole (undeclared); answered once, in its
-// epoch's order, a batch missing before one that came waited for up to
-// control.gap_ms; each event, and each Playwright call it makes, applied only
-// under a held hold of its epoch, on the page in view, a call done once it
-// returns, a dialog its page opens or control.event_ms passes; the modifiers
-// a pointer or key event names held through it, everything pressed let go at
-// every end; a key, text or copy only on a field the guard (guard.mjs) lets
-// it reach. Each answer goes to the batch's relay, an epoch's last
-// control.records kept for a batch sent again.
+// relay hands on: each read whole against this build's kinds and config.json's
+// bounds, or refused whole (undeclared); answered once, in its epoch's order,
+// one past a gap waiting up to control.gap_ms for the one missing, then given
+// up with every seq before it; each event, and each Playwright call it makes,
+// applied only under a held hold of its epoch, on the page in view, a call
+// done once it returns, a dialog its page opens or control.event_ms passes;
+// the modifiers a pointer or key event names held through it, everything
+// pressed let go at every end; a key, text or copy only on a field the guard
+// (guard.mjs) lets it reach. Each answer goes to the batch's relay, an epoch's
+// last control.records kept for a batch sent again.
 // internal/browser/boxhelper/control's package doc carries the argument.
 
 import { describe } from "./common.mjs"
@@ -124,12 +124,15 @@ export class Input {
     // for their turn (live) or for a batch missing before them (waiting).
     this.job = undefined
     this.books = new Map()
-    // turns are the batches whose turn has come, applied one at a time:
-    // applying is that run, undefined once no turn waits, and playing the
-    // batch it applies (play's turn), whose hold each call checks.
+    // turns are the batches whose turn has come, applied one at a time, and
+    // a gap's letting go in the place of the batch it gave up: applying is
+    // that run, undefined once no turn waits, playing the batch it applies
+    // (play's turn), whose hold each call checks, and releasing the letting
+    // go under way (release), which each turn waits for.
     this.turns = []
     this.applying = undefined
     this.playing = undefined
+    this.releasing = undefined
     // held is what the box pressed on held.record's page, in order:
     // {key} or {button, clicks}; offered the page whose left press opened a
     // select's offer instead, whose release the page never sees either; and
@@ -210,14 +213,33 @@ export class Input {
   }
 
   // gapped is a batch that waited control.gap_ms for one missing before it:
-  // what is pressed is let go and it is answered out_of_order, the seq its
-  // book expects named; it took no place, so it may come again in its turn.
+  // it is given up with every seq before it not yet in its turn, each
+  // answered out_of_order naming the seq after it, which its book expects
+  // next. So a seq is one batch's for good: a copy of one given up is below
+  // the next, and the panel numbers past them all. What is pressed is let go
+  // in the turn the missing batch would have taken, the batch being applied
+  // done and before any batch after it, and only where its epoch's hold is
+  // still the one held, since a later hold pressed what it holds. A batch
+  // waiting at the seq after it then takes its turn.
   gapped(job, book, seq) {
     const waiting = book.waiting.get(seq)
     if (waiting === undefined) return
     book.waiting.delete(seq)
-    void this.release()
-    this.answer(job, waiting.b, { result: "out_of_order", applied: 0, expected: book.next })
+    book.next = seq + 1
+    const given = [waiting.b]
+    for (const [below, held] of book.waiting) {
+      if (below > seq) continue
+      this.clock.clearTimeout(held.timer)
+      book.waiting.delete(below)
+      given.push(held.b)
+    }
+    for (const b of given) this.answer(job, b, { result: "out_of_order", applied: 0, expected: book.next })
+    this.turns.push({ job, book, b: undefined })
+    const following = book.waiting.get(book.next)
+    if (following === undefined) return this.pump()
+    this.clock.clearTimeout(following.timer)
+    book.waiting.delete(book.next)
+    this.admit(job, book, following.b)
   }
 
   // pump applies each batch whose turn has come, one at a time, in order.
@@ -230,6 +252,11 @@ export class Input {
   async drain() {
     while (this.turns.length > 0) {
       const { job, book, b } = this.turns.shift()
+      if (this.releasing !== undefined) await this.releasing
+      if (b === undefined) {
+        if (this.heldBy(job, book.epoch)) await this.release()
+        continue
+      }
       let outcome
       try {
         outcome = await this.play(job, b)
@@ -278,8 +305,13 @@ export class Input {
   // makes no call after the end let go of what it pressed (ended), answered
   // not_held where it stopped.
   holds() {
+    return this.heldBy(this.playing.job, this.playing.epoch)
+  }
+
+  // heldBy is whether the hold that lives is job's at epoch, and held.
+  heldBy(job, epoch) {
     const hold = this.hold()
-    return hold?.job === this.playing.job && hold.epoch === this.playing.epoch && hold.phase === "held"
+    return hold?.job === job && hold.epoch === epoch && hold.phase === "held"
   }
 
   // answer sends job's relay b's outcome, as its record, and answers it. A
@@ -669,13 +701,20 @@ export class Input {
   // release lets go of everything pressed, the last first: at a release
   // event, every end of the hold (ended), a gap that timed out and a tab
   // event. Playwright forgets a press as it sends its release, so one whose
-  // call hangs still frees the model's next click.
-  async release() {
+  // call hangs still frees the model's next click. What it lets go is no
+  // longer held as it starts, so the next batch waits for it (releasing):
+  // pressed again meanwhile, a key would be let go after.
+  release() {
     const held = this.held
     this.held = undefined
     this.offered = undefined
     this.back = undefined
-    return this.lift(held)
+    const lifting = this.lift(held)
+    const releasing = Promise.allSettled([this.releasing, lifting]).then(() => {
+      if (this.releasing === releasing) this.releasing = undefined
+    })
+    this.releasing = releasing
+    return lifting
   }
 
   // lift lets go of what held pressed on its page, the last first.
@@ -703,6 +742,7 @@ export class Input {
     this.held = undefined
     this.offered = undefined
     this.back = undefined
+    this.releasing = undefined
   }
 
   // tab puts the tab e names in view, what is pressed let go first: the

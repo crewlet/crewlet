@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -44,16 +45,25 @@ const retentionAlarmsHeld = 46 * time.Hour
 // THE COUNT IS THE LOG'S OWN, read the way the report reads it: the age term's
 // first young-enough sequence against the log's first record.
 func alarmLog(domain statelog.Domain, kept uint64, in statelog.TrimInputs) statelog.DomainInputs {
-	in.Now, in.HoldsReadable, in.HoldStale = retentionAlarmsAt, true, statelog.TrimHoldStale
+	in.FleetTime, in.HoldsReadable, in.HoldStale = retentionAlarmsFleet(), true, statelog.TrimHoldStale
 	in.BackupMaxAge, in.AgeFloor = retentionAlarmsWindow, kept+1
 	spec := domain.Stream()
-	return statelog.DomainInputs{
+	d := statelog.DomainInputs{
 		Domain: domain.Name(), Stream: spec.Name, Replay: spec.Replay,
 		FirstSeq: 1, LastSeq: kept + 400, Bytes: 64 << 20, MaxBytes: 16 << 30,
 		StreamReadable: true, TrimFloor: 1,
 		Decision: statelog.Trim(in.Terms()), FloorState: statelog.TrimFloorPublished,
-		BackupAt: in.BackupAt,
+		BackupAt: in.BackupAt.Shown(),
 	}
+	if !in.BackupAt.IsZero() {
+		d.BackupAge = statelog.Age(in.BackupAt.Age(in.FleetTime))
+	}
+	return d
+}
+
+// retentionAlarmsFleet is the fleet's time at retentionAlarmsAt, unmeasured.
+func retentionAlarmsFleet() fleettime.Clock {
+	return fleettime.New(func() time.Time { return retentionAlarmsAt }, nil)
 }
 
 // counted is a counted set every node of which has applied the log.
@@ -101,7 +111,7 @@ func retentionAlarmsScenarios() map[string]statelog.Report {
 	backed := func(i int, domain statelog.Domain, age time.Duration) statelog.TrimInputs {
 		return statelog.TrimInputs{Counted: counted(keeps(i) + 400), CountedReadable: true,
 			HasBackupFloor: true, BackupFloor: keeps(i) + 400,
-			BackupAt: retentionAlarmsAt.Add(-age)}
+			BackupAt: retentionAlarmsFleet().ProvedAgo(age)}
 	}
 	heldSince := retentionAlarmsAt.Add(-retentionAlarmsHeld)
 	return map[string]statelog.Report{

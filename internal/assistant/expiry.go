@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -72,7 +73,7 @@ func (s *Service) closeDerived(ctx context.Context, w Write, turn uuid.UUID,
 // one reading: fleet pinned and the assistant log's onLog. It answers whether
 // the turn is over now, by this close or any earlier end.
 func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomain.Turn,
-	t assistantdomain.Transcript, fleet fleettime.Clock, onLog proposal.LogReading) (bool, error) {
+	t assistantdomain.Transcript, fleet fleettime.Clock, onLog coord.LogReading) (bool, error) {
 
 	if row.State != wire.TurnWaitingForApproval {
 		return row.State.Final(), nil
@@ -107,7 +108,7 @@ func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomai
 // the request's onLog, answering whether t still holds the transcript as it
 // stands: false when a close landed and t is to be read again.
 func (s *Service) lapseOpen(ctx context.Context, owner uuid.UUID,
-	t assistantdomain.Transcript, onLog proposal.LogReading) (bool, error) {
+	t assistantdomain.Transcript, onLog coord.LogReading) (bool, error) {
 
 	open := t.Conversation.OpenTurn
 	if open == uuid.Nil {
@@ -143,7 +144,7 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 // reaper pass. One that could not be read is logged and is the zero reading,
 // on which no window the log stamped has passed: those wait for a clock that
 // reads, and no other clock stands in (ADR-0210).
-func (s *Service) logReading(ctx context.Context) proposal.LogReading {
+func (s *Service) logReading(ctx context.Context) coord.LogReading {
 	at, err := s.logClock.Clock(ctx)
 	if err == nil && at.IsZero() {
 		err = errors.New("it read no instant")
@@ -151,9 +152,9 @@ func (s *Service) logReading(ctx context.Context) proposal.LogReading {
 	if err != nil {
 		s.log.WarnContext(ctx, "assistant_log_clock_unread", "error", redact.Secrets(err.Error()),
 			"detail", "no window the assistant log stamped is judged passed until it reads")
-		return proposal.LogReading{}
+		return coord.LogReading{}
 	}
-	return proposal.LogAt(at)
+	return coord.LogAt(at)
 }
 
 // ReapLapsed is one pass of the expiry backstop: every parked turn none of

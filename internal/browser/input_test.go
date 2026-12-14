@@ -12,8 +12,8 @@ import (
 // is what its Valid reads, so a value off the wire is valid exactly where its
 // list names it, and a gate reading the list reads what Valid does. Every
 // value of every list, the empty string and near misses are put to each: the
-// typing lists' keys, codes and sources among them, and a key a list's case
-// or count misses.
+// typing lists' keys, codes and sources among them, a batch's faults and
+// results and what a box plays, and a key a list's case or count misses.
 //
 // Mutation: answer a value in a Valid that its list leaves out.
 func TestEveryInputListIsReadByItsValid(t *testing.T) {
@@ -34,6 +34,9 @@ func TestEveryInputListIsReadByItsValid(t *testing.T) {
 		"text sources":    {strs(browser.TextSources()), func(s string) bool { return browser.TextSource(s).Valid() }},
 		"refusal reasons": {strs(browser.RefusalReasons()), func(s string) bool { return browser.RefusalReason(s).Valid() }},
 		"command kinds":   {strs(browser.CommandKinds()), func(s string) bool { return browser.CommandKind(s).Valid() }},
+		"batch faults":    {strs(browser.BatchFaults()), func(s string) bool { return browser.BatchFault(s).Valid() }},
+		"batch results":   {strs(browser.BatchResults()), func(s string) bool { return browser.BatchResult(s).Valid() }},
+		"plays":           {strs(browser.Plays()), func(s string) bool { return browser.Play(s).Valid() }},
 	}
 	candidates := []string{"", "Mouse", "shift", "alt", "told", "dblclick", "back ", "applied", "Space", "enter",
 		"F13", "F0", "KeyAA", "Keya", "Digit10", "Digit", "a", "1", "pasted", "IME", "hold", "Spacebar"}

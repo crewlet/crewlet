@@ -78,7 +78,7 @@ func TestAFeedThatIsDownReachesTheAlarmReading(t *testing.T) {
 	}
 
 	// THROUGH THE RETENTION'S OWN READING, the one every alarm beat takes.
-	r := &retention{feeds: n.feedsReading}
+	r := onDutysClock(&retention{feeds: n.feedsReading})
 	reading := r.reading(t.Context(), began.Add(3*time.Minute), nil, nil)
 	if len(reading.FeedsDown) != 1 {
 		t.Fatalf("the reading carries %+v, want the one chat feed that is down", reading.FeedsDown)

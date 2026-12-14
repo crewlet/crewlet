@@ -55,8 +55,9 @@ It matters most on the **identity log**, which grows with sign-ins and whose
 ceiling is not derived from the disk.
 
 The rate is **measured from the log itself**: the records at or after now − 24 h
-at the log's average record size. Every node derives the same number; a
-restarted node measures on its first tick.
+at the log's average record size, where now is the log's own clock, the one that
+stamped its records, never the measuring node's. Every node derives the same
+number; a restarted node measures on its first tick.
 
 The rate is absent, and the alarm silent, in three places; absent is not zero:
 
@@ -65,7 +66,9 @@ The rate is absent, and the alarm silent, in three places; absent is not zero:
   replaces rather than adds, so the alarm would page for a log not growing.
 - **A log in its first two days** (a fresh deployment, or one re-anchored under
   a running fleet). The first day is the import day and overstates the settled
-  rate, so the measured day must lie wholly after it.
+  rate, so the measured day must lie wholly after it. The log's creation instant
+  was stamped by the node that created it, so it must read two days **and two
+  hours** old on the log's clock, room for two clocks an hour off each.
 - **A node whose trim has not ticked yet.**
 
 A measured `0` is a log that took in nothing yesterday, which holds any window.
@@ -103,15 +106,25 @@ point **down**: each is a floor, never a horizon.
 | `backup_floor` | what has left the host |
 | `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set |
 | `feed_ack_floor` | how far **that log's own** wake feed has acknowledged |
-| `age_floor` | the newest sequence older than `min_age` |
+| `age_floor` | the newest sequence older than `min_age`, on the log's own clock |
 
 The **counted set** of a log is every node the trim waits for there: each node
 that has reported a position on the log, and each **live data node** even before
 its report lands (it counts at position zero, because it applies the log all the
 same). Live data nodes are listed afresh from the presence leases on every tick,
 not from a watched view, which can be a heartbeat old and miss a node that just
-came up. A node evicted from the log stops being counted about a minute after
-that record lands.
+came up. A node evicted from the log stops being counted a minute after that
+record lands, on the log's own clock: whatever the trimming node's clock reads,
+and never while the log's clock cannot be read.
+
+Every age the trim judges on a log is on that log's clock, read once a tick
+after its state: the records' stored instants and the tombstones are its
+broker's. A log whose clock cannot be read is neither published nor purged that
+tick, as when its state cannot be. A backup is no log's stamp: the node that
+takes it stamps the copy's start on the fleet's time, and `backup_floor` judges
+it there, at the latest the fleet's time can be, so no node whose beat has
+measured its clock trims on a copy older than `backup_max_age`, whichever way
+that clock runs.
 
 A node **at boot** is counted by neither until its first position lands, which
 it publishes as its logs start, before it takes a presence lease; until then the

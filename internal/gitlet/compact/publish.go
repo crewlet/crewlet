@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
@@ -96,33 +97,30 @@ const (
 	PublishDutyCycle = 10
 )
 
-// Due reports whether c's tail should be published at now, judged from its
-// row and tailSince (when this node first listed the tail) before any sync:
-// the tail holds a pack; it is WORTH one (never published, PublishPacks
-// packs, or the fewer of a PublishShare-th of the objects and
-// PublishTailObjects); it has SETTLED (PublishDebounce since the last push,
-// or PublishMaxWait since the later of tailSince and the last publication);
-// and the DUTY CYCLE allows it (the longer of PublishMinInterval and
-// PublishDutyCycle times the last build, since the last publication).
-//
-// The ceiling never runs from the last publication alone: PublishMaxWait is
-// PublishMinInterval, so a burst would be published at its first pack. A tail
-// may be a re-pushed published pack, which only the plan finds empty.
-func Due(c gitlet.PublicationCandidate, tailSince, now time.Time) bool {
+// Due reports whether c's tail should be published: it holds a pack; it is
+// WORTH one (never published, PublishPacks packs, or the fewer of a
+// PublishShare-th of the objects and PublishTailObjects); it has SETTLED
+// (PublishDebounce since the last push, or PublishMaxWait since both tailSince,
+// this node's first listing of it, and the last publication); and the DUTY
+// CYCLE allows it (the longer of PublishMinInterval and PublishDutyCycle times
+// the last build, since the last publication). The row's LastPushAt and
+// PublishedAt are the code log's broker instants, aged on log (ADR-0210);
+// tailSince is this node's, aged on now; unread, no row instant has aged. The
+// ceiling never runs from the last publication alone (PublishMaxWait is
+// PublishMinInterval: a burst would publish at its first pack). A tail may be
+// a re-pushed published pack, which only the plan finds empty.
+func Due(c gitlet.PublicationCandidate, tailSince, now time.Time, log coord.LogReading) bool {
 	tailPacks, tailObjects := c.LivePacks-c.PublishedPacks, c.LiveObjects-c.PublishedObjects
 	never := c.PublishedAt.IsZero()
-	waiting := tailSince
-	if c.PublishedAt.After(waiting) {
-		waiting = c.PublishedAt
-	}
+	waited := now.Sub(tailSince) >= PublishMaxWait && (never || log.Passed(c.PublishedAt, PublishMaxWait))
 	switch {
 	case tailPacks <= 0:
 		return false
 	case !never && tailPacks < PublishPacks && tailObjects < min(c.LiveObjects/PublishShare, PublishTailObjects):
 		return false
-	case now.Sub(c.LastPushAt) < PublishDebounce && now.Sub(waiting) < PublishMaxWait:
+	case !log.Passed(c.LastPushAt, PublishDebounce) && !waited:
 		return false
-	case !never && now.Sub(c.PublishedAt) < max(PublishMinInterval, PublishDutyCycle*c.PublishTook):
+	case !never && !log.Passed(c.PublishedAt, max(PublishMinInterval, PublishDutyCycle*c.PublishTook)):
 		return false
 	}
 	return true
@@ -146,7 +144,7 @@ type PublishReport struct {
 // unread; reads the store's room once ([Compactor.releaseHeld]); and until the
 // next tick PUBLISHES ([Compactor.Publish]), one at a time, each repository not
 // remembered empty (a repair excepted), held for a full store, paced
-// ([Compactor.paced]), short of [Due] or [Compactor.repairDue], or maintained
+// ([Compactor.paced]), short of [Due] or [repairDue], or maintained
 // elsewhere. A failed listing is the pass's error; code_publication_pass logs
 // at DEBUG unless the pass published, refused or failed.
 func (c *Compactor) PublishPass(ctx context.Context) (PublishReport, error) {
@@ -156,6 +154,10 @@ func (c *Compactor) PublishPass(ctx context.Context) (PublishReport, error) {
 	if err != nil {
 		return report, err
 	}
+	// THE CODE LOG'S CLOCK, READ ONCE A PASS AFTER THE LISTING whose rows it
+	// ages, so no row is aged on a clock read before its stamp. Unread, every
+	// row's instant reads young ([Due]), and the pass says so.
+	onLog := c.readLog(ctx)
 	report.Listed = len(listed)
 	tails := c.sightTails(listed, began)
 	damaged := map[string]bool{}
@@ -193,8 +195,8 @@ func (c *Compactor) PublishPass(ctx context.Context) (PublishReport, error) {
 		case !repair && c.nothingAt(cand),
 			c.isHeld(publicationLoop, cand.ID) && !released[cand.ID],
 			c.paced(cand.ID, now),
-			repair && !c.repairDue(cand, now),
-			!repair && !Due(cand, tails[cand.ID], now),
+			repair && !repairDue(cand, onLog),
+			!repair && !Due(cand, tails[cand.ID], now, onLog),
 			!maintained[cand.ID]:
 			continue
 		}
@@ -334,12 +336,28 @@ func (c *Compactor) rememberNothing(cand gitlet.PublicationCandidate) {
 	c.nothing[cand.ID] = cand.Version
 }
 
-// repairDue reports whether a REPAIR of cand may be built at now: at most one
-// a PublishMinInterval since the last publication, so a store that keeps
-// losing layers costs one publication an interval, never one a pass. A repair
-// that did not land is paced besides ([Compactor.paced]).
-func (c *Compactor) repairDue(cand gitlet.PublicationCandidate, now time.Time) bool {
-	return cand.PublishedAt.IsZero() || now.Sub(cand.PublishedAt) >= PublishMinInterval
+// repairDue reports whether a REPAIR of cand may be built: at most one a
+// PublishMinInterval since the last publication, on the code log's clock that
+// stamped it (log), so a store that keeps losing layers costs one publication
+// an interval, never one a pass. A repair that did not land is paced besides
+// ([Compactor.paced]).
+func repairDue(cand gitlet.PublicationCandidate, log coord.LogReading) bool {
+	return cand.PublishedAt.IsZero() || log.Passed(cand.PublishedAt, PublishMinInterval)
+}
+
+// readLog is the code log's clock read now, the zero reading when it could
+// not be read, which is logged.
+func (c *Compactor) readLog(ctx context.Context) coord.LogReading {
+	at, err := c.o.LogClock.Clock(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			c.log.Warn("code_publication_log_clock_unread", "error", err, "detail", "this pass ages no "+
+				"push or publication the code log stamped, so it publishes only a never-published tail "+
+				"past its wait")
+		}
+		return coord.LogReading{}
+	}
+	return coord.LogAt(at)
 }
 
 // paced reports whether this node's last build of a publication of repoID

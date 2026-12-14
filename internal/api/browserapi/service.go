@@ -99,10 +99,10 @@ type Options struct {
 	// Controls takes and ends a person's control of a seat's browser and
 	// opens the seat a run's record names, Runs reads that record, Views the
 	// holder's view a take reads, Inputs asks the seat's holder to carry out
-	// a hand-back, and Company is the running org a seat is named in. Nil
-	// Controls mounts no control route and offers no take: a node whose
-	// store offers no control class takes none; the other four are then
-	// unread.
+	// a hand-back or a batch of input, and Company is the running org a seat
+	// is named in. Nil Controls mounts no control route and offers no take: a
+	// node whose store offers no control class takes none; the other four are
+	// then unread.
 	Controls Controls
 	Runs     Runs
 	Views    Views
@@ -143,7 +143,8 @@ func New(o Options) (*Service, error) {
 // on its own, the caller admitted on their own record: the router refuses an
 // agent seat and the assistant, and the control's a token, before the
 // handler, which decides the verb again on the run's seat. A hand-back is
-// declared destroying: it ends the tenure for good.
+// declared destroying: it ends the tenure for good; a person's input
+// rewriting: it acts on the browser the path's run holds, which goes on.
 func (s *Service) Routes(mux authz.Mux) error {
 	router := authz.NewRouter(mux, authz.ContextGuard(s.o.Chart, s.o.Clock), s.o.Clock)
 	err := router.Handle(framesRoute, authz.Policy{Action: authz.ActionBrowserWatch, Object: authz.CallersOwnRecord},
@@ -157,7 +158,10 @@ func (s *Service) Routes(mux authz.Mux) error {
 	if err := router.Handle(releaseRoute, controlPolicy, http.HandlerFunc(s.serveRelease)); err != nil {
 		return err
 	}
-	return router.Handle(handBackRoute, controlPolicy.Destroying(), http.HandlerFunc(s.serveHandBack))
+	if err := router.Handle(handBackRoute, controlPolicy.Destroying(), http.HandlerFunc(s.serveHandBack)); err != nil {
+		return err
+	}
+	return router.Handle(inputRoute, controlPolicy.Rewriting(), http.HandlerFunc(s.serveInput))
 }
 
 // End ends every stream this surface serves, and every one begun after it,

@@ -151,7 +151,7 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutFloor(ctx, past)
 		}})
 
-	backup := coord.BackupPoint{Owner: plain(coord.MaxNodeIDBytes), At: widestAt, Streams: widestStreams(),
+	backup := coord.BackupPoint{Owner: plain(coord.MaxNodeIDBytes), At: provedAt(widestAt), Streams: widestStreams(),
 		Dir: escaped(coord.MaxBackupDirBytes), Verified: true, Bytes: math.MinInt64}
 	add(PositionsWidest{Class: coord.BackupPointClass, Key: coord.BackupPointKey(backup),
 		Bound: coord.SmallValueBytes, Record: backup,

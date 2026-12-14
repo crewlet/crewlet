@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -48,31 +49,31 @@ func TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t 
 		type window struct {
 			name  string
 			edge  time.Time
-			fires func(node fleettime.Clock, onLog proposal.LogReading) bool
+			fires func(node fleettime.Clock, onLog coord.LogReading) bool
 		}
-		lapsed := func(p assistantdomain.Proposal) func(fleettime.Clock, proposal.LogReading) bool {
-			return func(node fleettime.Clock, onLog proposal.LogReading) bool {
+		lapsed := func(p assistantdomain.Proposal) func(fleettime.Clock, coord.LogReading) bool {
+			return func(node fleettime.Clock, onLog coord.LogReading) bool {
 				return proposal.Lapsed([]assistantdomain.Proposal{p}, node, onLog)
 			}
 		}
 		windows := []window{
 			{"the claim", noon.Add(proposal.BrowserClaimWindow),
-				func(_ fleettime.Clock, onLog proposal.LogReading) bool { return !proposal.ClaimOpen(unclaimed, onLog) }},
+				func(_ fleettime.Clock, onLog coord.LogReading) bool { return !proposal.ClaimOpen(unclaimed, onLog) }},
 			{"an unclaimed call's lapse", noon.Add(proposal.BrowserClaimWindow + grace), lapsed(unclaimed)},
 			{"a step's report", claimed.Add(proposal.BrowserStepWindow + grace), lapsed(step)},
 			{"a hand-off's report", claimed.Add(proposal.BrowserHandoffWindow + grace), lapsed(handoff)},
 			{"a write's unknown", noon.Add(proposal.UnknownAfter),
-				func(node fleettime.Clock, onLog proposal.LogReading) bool {
+				func(node fleettime.Clock, onLog coord.LogReading) bool {
 					return proposal.StateNow(write, node, onLog) == wire.ProposalUnknown
 				}},
 		}
 		for _, w := range windows {
 			before := w.edge.Add(-time.Nanosecond)
-			if w.fires(fixedAt(before.Add(skew)), proposal.LogAt(before)) {
+			if w.fires(fixedAt(before.Add(skew)), coord.LogAt(before)) {
 				t.Errorf("on a node %s off the log, %s fired a nanosecond before its edge", skew, w.name)
 			}
 			past := w.edge.Add(time.Microsecond)
-			if !w.fires(fixedAt(past.Add(skew)), proposal.LogAt(past)) {
+			if !w.fires(fixedAt(past.Add(skew)), coord.LogAt(past)) {
 				t.Errorf("on a node %s off the log, %s did not fire past its edge", skew, w.name)
 			}
 		}
@@ -92,7 +93,7 @@ func TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads(t 
 				func(c assistantdomain.BrowserCutoffs) time.Time { return c.Handoff }},
 		}
 		for _, c := range cuts {
-			if got := c.cut(proposal.BrowserCutoffs(proposal.LogAt(c.edge))); !got.Equal(c.want) {
+			if got := c.cut(proposal.BrowserCutoffs(coord.LogAt(c.edge))); !got.Equal(c.want) {
 				t.Errorf("at its edge on the log the %s cutoff is %v, want the stamp %v", c.name, got, c.want)
 			}
 		}
@@ -112,7 +113,7 @@ func TestAWindowOnAStoredStampIsNeverEarlyOnTheBrokersNanoseconds(t *testing.T) 
 	grace := proposal.BrowserLapseGrace
 	lapsed := func(p assistantdomain.Proposal) func(time.Time) bool {
 		return func(at time.Time) bool {
-			return proposal.Lapsed([]assistantdomain.Proposal{p}, fixedAt(at), proposal.LogAt(at))
+			return proposal.Lapsed([]assistantdomain.Proposal{p}, fixedAt(at), coord.LogAt(at))
 		}
 	}
 	for _, w := range []struct {
@@ -121,12 +122,12 @@ func TestAWindowOnAStoredStampIsNeverEarlyOnTheBrokersNanoseconds(t *testing.T) 
 		fires func(at time.Time) bool
 	}{
 		{"the claim", noon.Add(proposal.BrowserClaimWindow),
-			func(at time.Time) bool { return !proposal.ClaimOpen(unclaimed, proposal.LogAt(at)) }},
+			func(at time.Time) bool { return !proposal.ClaimOpen(unclaimed, coord.LogAt(at)) }},
 		{"an unclaimed call's lapse", noon.Add(proposal.BrowserClaimWindow + grace), lapsed(unclaimed)},
 		{"a step's report", claimed.Add(proposal.BrowserStepWindow + grace), lapsed(step)},
 		{"a hand-off's report", claimed.Add(proposal.BrowserHandoffWindow + grace), lapsed(handoff)},
 		{"a write's unknown", noon.Add(proposal.UnknownAfter), func(at time.Time) bool {
-			return proposal.StateNow(write, fixedAt(at), proposal.LogAt(at)) == wire.ProposalUnknown
+			return proposal.StateNow(write, fixedAt(at), coord.LogAt(at)) == wire.ProposalUnknown
 		}},
 	} {
 		for _, inside := range []time.Duration{0, time.Microsecond - time.Nanosecond} {
@@ -150,7 +151,7 @@ func TestAnUnreadLogClockPassesNoWindowTheLogStamped(t *testing.T) {
 	t.Parallel()
 	unclaimed, step, handoff, write := brokerStamped()
 	node := fixedAt(noon.Add(24 * time.Hour))
-	var unread proposal.LogReading
+	var unread coord.LogReading
 	if unread.Read() {
 		t.Fatal("the zero reading reads as a clock that answered")
 	}
@@ -169,7 +170,7 @@ func TestAnUnreadLogClockPassesNoWindowTheLogStamped(t *testing.T) {
 	if !cut.Unclaimed.IsZero() || !cut.Step.IsZero() || !cut.Handoff.IsZero() {
 		t.Errorf("an unread log's cutoffs are %+v, want the zero instants", cut)
 	}
-	if proposal.LogAt(time.Time{}).Read() {
+	if coord.LogAt(time.Time{}).Read() {
 		t.Error("a read of the zero instant reads as a clock that answered")
 	}
 }

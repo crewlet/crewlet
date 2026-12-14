@@ -4,10 +4,16 @@ import (
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 )
+
+// RepairDue is repairDue: whether a repair of cand may be built on log.
+func RepairDue(cand gitlet.PublicationCandidate, log coord.LogReading) bool {
+	return repairDue(cand, log)
+}
 
 // ScaleBounds holds every build c makes to a cut of cut and every output's
 // bundle to maxBundle, in place of gitlet.CompactPackBytes and gitlet.MaxPackBytes,

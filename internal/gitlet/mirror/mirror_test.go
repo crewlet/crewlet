@@ -206,6 +206,11 @@ type harness struct {
 	people gitlet.People
 	// ended is the workers' mirror.Options.Ended: nil for none.
 	ended func(repoID string, out bool, err error)
+	// log is the workers' code log clock: nil reads the case's clock less
+	// nodeAhead (logNow).
+	log mirror.LogClock
+	// nodeAhead is how far the workers' clock reads ahead of the code log's.
+	nodeAhead time.Duration
 
 	mu  sync.Mutex
 	now time.Time
@@ -262,6 +267,21 @@ func (h *harness) clock() time.Time {
 	return h.now
 }
 
+// logNow is the code log's clock: the workers' less nodeAhead.
+func (h *harness) logNow() time.Time { return h.clock().Add(-h.nodeAhead) }
+
+// logReads is a code log clock answering read.
+type logReads func() time.Time
+
+func (f logReads) Clock(context.Context) (time.Time, error) { return f(), nil }
+
+// unreadLog is a code log clock that never answers.
+type unreadLog struct{}
+
+func (unreadLog) Clock(context.Context) (time.Time, error) {
+	return time.Time{}, errors.New("the code log's leader is unreachable")
+}
+
 func (h *harness) advance(d time.Duration) {
 	h.mu.Lock()
 	h.now = h.now.Add(d)
@@ -294,10 +314,14 @@ func (h *harness) mirrors() *mirror.Mirrors {
 	if h.people != nil {
 		people = h.people
 	}
+	var onLog mirror.LogClock = logReads(h.logNow)
+	if h.log != nil {
+		onLog = h.log
+	}
 	m, err := mirror.New(mirror.Options{Estate: h.est, Cache: n.Cache(), Git: git, Objects: objects,
 		Dial: dial, NodeID: n.ID(), Limits: func() gitlet.Limits { return h.limits },
-		Roster: gitlettest.FixtureRoster, People: people, Events: &h.events, Faults: h.faults, Now: h.clock,
-		Ended: h.ended})
+		Roster: gitlettest.FixtureRoster, People: people, LogClock: onLog, Events: &h.events,
+		Faults: h.faults, Now: h.clock, Ended: h.ended})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -618,6 +642,55 @@ func TestAQuietPullMirrorIsNotFetchedAgainByAFreshHome(t *testing.T) {
 	if got := synced(); !got.SyncedAt.Equal(h.clock()) {
 		t.Fatalf("after a sync of nothing the mirror's last sync is %v, want its record's instant %v, past its "+
 			"import's %v", got.SyncedAt, h.clock(), imported.SyncedAt)
+	}
+}
+
+// A PULL MIRROR'S LAST SYNC IS AGED ON THE CODE LOG'S CLOCK, whatever the
+// node reads: it is the broker's instant of the sync's record, so a home an
+// hour ahead does not take a mirror synced a minute ago as an interval old
+// and fetch it again (ADR-0210). The interval passes strictly past its edge,
+// in the log's microseconds; and on an unread clock no synced mirror is due.
+// stampedApplier stamps every record at the log's clock.
+//
+// Mutations: age the last sync on the node's clock, and the fresh worker
+// lists it at once; compare in nanoseconds or not strictly, and it is listed
+// at its edge; read an unread clock as the node's, and it is listed unread.
+func TestAPullMirrorsLastSyncIsAgedOnTheCodeLogsClock(t *testing.T) {
+	h := newHarnessWith(t, gitlet.Limits{}, func(h *harness, o *gitlettest.SoloOptions) {
+		h.now = h.now.Truncate(time.Microsecond)
+		h.nodeAhead = time.Hour
+		o.WrapApplier = func(a statelog.Applier) statelog.Applier { return stampedApplier{Applier: a, clock: h.logNow} }
+	})
+	h.src.commit(map[string]string{"a": "a\n"}, "first")
+	h.src.push("HEAD:refs/heads/main")
+	s := gitlettest.Settings()
+	s.Protections = nil
+	s.MirrorFrom = &gitlet.MirrorSource{URL: h.src.url}
+	h.f.Declare(t, gitlet.Declared{Name: "skewed", Settings: s})
+	h.pass(h.mirrors())
+	a, err := h.est.Read(t.Context(), gitlet.ReadQuery{Kind: gitlet.ReadMirrorsDue, Fresh: gitlettest.Linearizable})
+	if err != nil || len(a.Mirrors) != 1 || !a.Mirrors[0].SyncedAt.Equal(h.logNow()) {
+		t.Fatalf("mirrors_due answered %+v, %v; want the one pull mirror synced at the log's %v", a.Mirrors, err,
+			h.logNow())
+	}
+	id := a.Mirrors[0].ID
+
+	h.advance(time.Minute)
+	if listed := h.pass(h.mirrors()); len(listed) != 0 {
+		t.Fatalf("a home an hour ahead listed %v a minute after its sync on the log", listed)
+	}
+	h.advance(gitlet.MirrorInterval - time.Minute)
+	if listed := h.pass(h.mirrors()); len(listed) != 0 {
+		t.Fatalf("the mirror was listed %v at its interval's edge on the log, not past it", listed)
+	}
+	h.advance(time.Microsecond)
+	h.log = unreadLog{}
+	if listed := h.pass(h.mirrors()); len(listed) != 0 {
+		t.Fatalf("the mirror was listed %v on an unread log clock", listed)
+	}
+	h.log = nil
+	if listed := h.pass(h.mirrors()); !slices.Contains(listed, id) {
+		t.Fatalf("the mirror was not listed %v a microsecond past its interval on the log", listed)
 	}
 }
 

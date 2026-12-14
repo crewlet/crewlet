@@ -180,6 +180,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -451,6 +452,12 @@ type Options struct {
 
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
+
+	// Clock is the fleet's time the announced point's instant is stamped on
+	// ([coord.BackupPoint.At]), so the trim on any node ages the copy as old
+	// as it is, whatever this node's own clock reads. REQUIRED: the engine's
+	// FleetTime().
+	Clock fleettime.Clock
 }
 
 // EstateHolding is which of a node's two databases it holds, and therefore
@@ -503,6 +510,9 @@ type Service struct {
 	logs    []string
 	metrics *metrics.Recorder
 	now     func() time.Time
+	// clock is the fleet's time the announced point is stamped on
+	// ([Options.Clock]).
+	clock fleettime.Clock
 	// pageRead is called after each read of the copy's references — nil but
 	// in a test (export_test.go), which counts the reads to see that the
 	// copy is walked a page at a time rather than gathered first.
@@ -580,6 +590,11 @@ func New(opts Options) (*Service, error) {
 				"the engine's own: %w", err)
 		}
 	}
+	if opts.Clock.IsZero() {
+		return nil, errors.New("backup: Options.Clock is required: the announced point's " +
+			"instant is stamped on the fleet's time, so another node's trim never ages " +
+			"the copy younger than it is; pass the engine's FleetTime()")
+	}
 	now := opts.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -587,7 +602,7 @@ func New(opts Options) (*Service, error) {
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
 		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs),
-		metrics: opts.Metrics, now: now, volumeFree: store.VolumeFree}, nil
+		metrics: opts.Metrics, now: now, clock: opts.Clock, volumeFree: store.VolumeFree}, nil
 }
 
 // checkLogs refuses a register a backup of the replicated estate cannot name
@@ -681,6 +696,9 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		return Manifest{}, err
 	}
 
+	// THE COPY'S START ON THE FLEET'S TIME, at its earliest edge: nothing in
+	// the copy is older, and no node judges the point fresh late.
+	proved := s.clock.Proved()
 	started := s.now()
 	manifest := Manifest{
 		TakenAt:       started,
@@ -884,7 +902,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 	// debris, and the trim would delete the log against a backup that does
 	// not exist. See [Service.announce] for why a failure here does not
 	// fail the backup.
-	s.announce(ctx, dir, manifest)
+	s.announce(ctx, dir, manifest, proved)
 	var objects, reused, replayed int
 	if manifest.Objects != nil {
 		objects, reused, replayed = manifest.Objects.Objects, manifest.Objects.Reused,
@@ -1293,7 +1311,7 @@ func (s *Service) previousObjects(ctx context.Context, dir string) string {
 	return ""
 }
 
-// announce publishes what this backup covers, so the fleet's trim can see it.
+// announce publishes what this backup covers, stamped taken, for the trim.
 //
 // # Why a failure here does not fail the backup
 //
@@ -1305,7 +1323,7 @@ func (s *Service) previousObjects(ctx context.Context, dir string) string {
 // A lost announcement is bounded and self-correcting: the trim's backup term
 // goes on refusing, the log keeps a longer window than needed, and the next
 // backup announces again. That safe direction is why this is a WARN.
-func (s *Service) announce(ctx context.Context, dir string, manifest Manifest) {
+func (s *Service) announce(ctx context.Context, dir string, manifest Manifest, taken fleettime.Proved) {
 	if len(manifest.Domains) == 0 {
 		// NO DOMAINS IS NOT AN EMPTY ANNOUNCEMENT. A node holding no
 		// replicated estate copies no log's rows, so it has nothing to say
@@ -1315,11 +1333,11 @@ func (s *Service) announce(ctx context.Context, dir string, manifest Manifest) {
 	}
 	point := coord.BackupPoint{
 		Owner: s.nodeID,
-		// THE INSTANT THE COPY STARTED, not the one it finished. Nothing
-		// in the artefact is older than that, and the trim's age
-		// comparison has to be against the state the copy describes
-		// rather than against how long writing it took.
-		At:       manifest.TakenAt,
+		// THE INSTANT THE COPY STARTED, not the one it finished, on the
+		// fleet's time rather than the manifest's own clock. Nothing in the
+		// artefact is older than that, and the trim ages the state the copy
+		// describes rather than how long writing it took.
+		At:       taken,
 		Dir:      dir,
 		Streams:  map[string]coord.Position{},
 		Verified: true,

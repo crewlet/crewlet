@@ -138,6 +138,11 @@ func TestStampsOrderByThemselves(t *testing.T) {
 		early.Before(early.Deadline(-time.Second)) {
 		t.Error("Before does not hold a start strictly earlier than a deadline")
 	}
+	older, newer := at(0).Proved(), at(time.Second).Proved()
+	if !newer.After(older) || older.After(newer) || older.After(older) {
+		t.Errorf("Proved.After: newer>older %v, older>newer %v, older>older %v; want true, false, false",
+			newer.After(older), older.After(newer), older.After(older))
+	}
 }
 
 // THE TIME LEFT BEFORE A DEADLINE ANOTHER NODE STAMPED NEVER ENDS IT EARLY: a
@@ -200,6 +205,47 @@ func TestAProofsWindowIsNeverHonouredLate(t *testing.T) {
 		short := 2 * (p.stamp.within + p.judge.within)
 		if l.Passed(p.judge.at(t0.Add(window - short - time.Nanosecond))) {
 			t.Errorf("%+v stamped, %+v judged: refused %s short of its window", p.stamp, p.judge, short)
+		}
+	}
+}
+
+// A PROOF'S AGE IS NEVER READ YOUNG: whichever node stamped it and whichever
+// reads, the age is at least the true time since and at most the two
+// measures' bounds more, never negative; the zero Proved's is zero.
+func TestAProofsAgeIsNeverReadYoung(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		proved := p.stamp.at(t0).Proved()
+		over := 2 * (p.stamp.within + p.judge.within)
+		for _, since := range []time.Duration{0, window} {
+			if age := proved.Age(p.judge.at(t0.Add(since))); age < since || age > since+over {
+				t.Errorf("%+v stamped, %+v judged %s on: age %s, want within [%s, %s]",
+					p.stamp, p.judge, since, age, since, since+over)
+			}
+		}
+		if age := proved.Age(p.judge.at(t0.Add(-time.Hour))); age != 0 {
+			t.Errorf("%+v stamped, %+v judged an hour before: age %s, want zero", p.stamp, p.judge, age)
+		}
+	}
+	if age := (fleettime.Proved{}).Age(fleettime.New(func() time.Time { return t0 }, nil)); age != 0 {
+		t.Errorf("the zero Proved is %s old, want zero", age)
+	}
+}
+
+// A PROOF DATED IN THE PAST AT RECEIPT IS NEVER FRESH LATE: an act its sender
+// dates d before the receiving node's reading goes stale on every node by d
+// short of its window, and stays fresh until the bounds short of that.
+func TestAProofDatedAtReceiptIsNeverFreshLate(t *testing.T) {
+	t.Parallel()
+	const ago = 4 * time.Minute
+	for _, p := range pairs() {
+		proved := p.stamp.at(t0).ProvedAgo(ago)
+		if proved.Fresh(p.judge.at(t0.Add(window-ago)), window) {
+			t.Errorf("%+v received, %+v judged: fresh at its window's end", p.stamp, p.judge)
+		}
+		short := 2 * (p.stamp.within + p.judge.within)
+		if !proved.Fresh(p.judge.at(t0.Add(window-ago-short-time.Nanosecond)), window) {
+			t.Errorf("%+v received, %+v judged: stale %s short of its window", p.stamp, p.judge, short)
 		}
 	}
 }

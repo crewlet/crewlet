@@ -15,12 +15,11 @@ import (
 // the window and a tick is one `trim_blocked` stands on.
 func heldDomain(name string, in statelog.TrimInputs, since time.Time) statelog.DomainInputs {
 	d := healthyDomain(name, true)
-	in.Now = reportAt
+	in.FleetTime = fleetAt(reportAt)
 	d.Decision = statelog.Trim(in.Terms())
 	d.BlockedSince = since
 	// The backup the trim counts, which is none where the inputs have none.
-	d.BackupAt = in.BackupAt
-	return d
+	return backupOf(d, in)
 }
 
 // heldPastWindowBy is the instant a block began that has outlasted the replay
@@ -137,7 +136,7 @@ func TestABackupHoldIsFoldedOnlyUnderItsOwnLogsBackupAlarm(t *testing.T) {
 	t.Parallel()
 	uncovered := heldDomain("tracker", noBackup(), heldPastWindowBy(2*time.Hour))
 	earlier := heldDomain("pages", noBackup(), heldPastWindowBy(time.Hour))
-	earlier.BackupAt = reportAt.Add(-time.Hour)
+	earlier = backedUp(earlier, reportAt.Add(-time.Hour))
 	young := heldDomain("usage", noBackup(), reportAt.Add(-time.Hour))
 	rep := statelog.NewReport(statelog.ReportInputs{
 		NodeID:           "node-1",
@@ -186,7 +185,7 @@ func TestAMeasurementTakenAlikeOnSeveralLogsIsCarriedOnce(t *testing.T) {
 	t.Parallel()
 	young := reportAt.Add(-time.Hour)
 	stale := heldDomain("iam", noBackup(), young)
-	stale.BackupAt = reportAt.Add(-30 * time.Hour)
+	stale = backedUp(stale, reportAt.Add(-30*time.Hour))
 	rep := statelog.NewReport(statelog.ReportInputs{
 		NodeID:           "node-1",
 		At:               reportAt,
@@ -261,7 +260,7 @@ func heldByANodeBehind() statelog.TrimInputs {
 		CountedReadable: true,
 		HoldsReadable:   true,
 		BackupFloor:     880,
-		BackupAt:        reportAt.Add(-time.Hour),
+		BackupAt:        provedAt(reportAt.Add(-time.Hour)),
 		HasBackupFloor:  true,
 		BackupMaxAge:    24 * time.Hour,
 		FeedAckFloor:    890,
@@ -310,8 +309,8 @@ func TestEveryPerLogKindLeadsWithItsMostPressingLog(t *testing.T) {
 			// TWO COPIES PAST THE POLICY: the older leads. A log no copy
 			// covers at all leads either, which
 			// TestTheBackupAlarmAgesEachLogsOwnBackup holds.
-			weak.BackupAt = reportAt.Add(-30 * time.Hour)
-			strong.BackupAt = reportAt.Add(-50 * time.Hour)
+			*weak = backedUp(*weak, reportAt.Add(-30*time.Hour))
+			*strong = backedUp(*strong, reportAt.Add(-50*time.Hour))
 		},
 		statelog.KindDeferredOld: func(weak, strong *statelog.DomainInputs) {
 			weak.DeferredAge = statelog.DeferralGrace + time.Minute

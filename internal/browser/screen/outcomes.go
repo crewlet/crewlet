@@ -175,9 +175,9 @@ type told struct {
 // with nothing of the holder's, since nothing asks the holder then and a park
 // ends a person's hold; otherwise w's, its hub's account of the box (what the
 // browser is doing, the check-in, the relay last heard, who watches and who
-// controls it, and to a stream the file chooser a hold lists) told beside the
-// hub's own word alone, which a holder silent or serving no screen for the
-// job does not give.
+// controls it, and to a stream the file chooser and the select a hold lists)
+// told beside the hub's own word alone, which a holder silent or serving no
+// screen for the job does not give.
 func tell(v verdict, w word, hub *View) told {
 	t := told{outcome: v.outcome, status: v.status, browser: v.browser}
 	if t.outcome == "" {

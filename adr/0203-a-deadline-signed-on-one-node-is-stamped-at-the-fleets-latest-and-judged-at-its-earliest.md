@@ -8,6 +8,12 @@
   - `internal/fleettime.TestALapseAnotherNodeStampedIsNeverHonouredLate`
   - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAgedEarly`
   - `internal/fleettime.TestAProofAnotherNodeStampedIsNeverFreshLate`
+  - `internal/fleettime.TestAProofsAgeIsNeverReadYoung`
+  - `internal/fleettime.TestAProofDatedAtReceiptIsNeverFreshLate`
+  - `internal/backup.TestABackupsPointIsItsStartOnTheFleetsTime`
+  - `internal/statelog.TestABackupIsJudgedOnTheFleetsTimeNeverFreshLate`
+  - `internal/engine.TestTheBackupTermJudgesAPointOnTheFleetsTime`
+  - `internal/api.TestAnAcknowledgementRecordsWhenItsCopyWasTaken`
   - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAheadEarly`
   - `internal/fleettime.TestStampsOrderByThemselves`
   - `internal/fleettime.TestTheCompilerRefusesAStampWherePolarityWouldBreak`
@@ -190,7 +196,11 @@ earliest), a person's step-up proof (a `Proved` stamped where it was taken,
 whose window is a `Lapse` every node judges at its latest; each request is
 judged on ONE reading of the fleet's time its route pins,
 `fleettime.Clock.Pinned`, so a proof the route admitted is not refused a body
-read later), an assistant grant cut to its session's ends and its step-up
+read later), a backup's copy (`coord.BackupPoint.At`, a `Proved` its taker
+stamps at the copy's start, or an operator's acknowledgement dates at receipt,
+`Clock.ProvedAgo`; the trim's backup term counts it fresh only while the latest
+is within `backup_max_age`, and the backup-age alarm reads its `Age` at the
+latest, so no node trims on a copy past the policy), an assistant grant cut to its session's ends and its step-up
 ceiling, a machine token's expiry (stamped once, in the mint's decide, from a
 lifetime held to its ceiling as a duration: a ceiling stamped beside it would
 be a second reading, which can refuse the longest lifetime), a password reset

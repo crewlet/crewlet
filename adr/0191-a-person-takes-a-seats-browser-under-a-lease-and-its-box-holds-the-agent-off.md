@@ -38,6 +38,20 @@
   - `internal/browser/control.TestAWaitWhileTheLeaseIsUnreadAnswersUnavailableAtItsBound`
   - `internal/browser/control.TestAWaitTellsTheBoxBeforeItAnswersTheModel`
   - `internal/browser/boxhelper/control.TestAWaitsToldDropsItsEndAndOneBeforeItsEndLeavesNone`
+  - `internal/api/browserapi.TestEveryBatchDecidesTheVerbAgainAndARefusalRevokes`
+  - `internal/browser/control.TestABatchOfAnotherOwnerCredentialOrTakeIsRefusedAtTheHolder`
+  - `internal/browser/control.TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead`
+  - `internal/browser/control.TestABatchIsNeverQueuedForABoxThatPlaysNoInput`
+  - `internal/browser/control.TestAnOutOfOrderAnswersEveryRetryOfItsBatchForGood`
+  - `internal/engine.TestAPersonsInputCrossesToTheSeatsHolderAndSurvivesASeatMove`
+  - `internal/engine.TestNothingAPersonTypesReachesALogOrAnEvent`
+  - `internal/api/browserapi.TestNothingAPersonTypesReachesTheRoutesLog`
+  - `internal/browser/screen.TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire`
+  - `internal/browser/boxhelper/control.TestBatchesApplyInOrderOnceEach`
+  - `internal/browser/boxhelper/control.TestABatchGivenUpAtAGapNeverApplies`
+  - `internal/browser/boxhelper/control.TestTheGuardRefusesASensitiveFieldWhereverFocusIs`
+  - `internal/browser/control.TestEveryQueuedBatchRestartsTheIdleClock`
+  - `internal/api/browserapi.TestACallerWhoLeadsNobodyIsRefusedABatchAsATake`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -56,7 +70,8 @@ longer.** Once a TTL has passed with no read landed, the lease is unread: no
 hold is stated and nothing is ended until a read lands. No poll is answered
 before the job's first read. A node whose store offers no control class
 serves its screens and no control. Idle is counted on the seat's holder from
-the box first saying it holds, so a seat move or a recovery counts afresh.
+the box first saying it holds, and again from each batch of the person's input
+it queues, so a seat move or a recovery counts afresh.
 
 **The box holds the agent off once its running call has ended, and for no
 longer than a lease's TTL past the last answer stating the hold.** The job's
@@ -271,3 +286,49 @@ harness gives it up, as it does Kimi Code's, parks the job, which ends the hold
 the call waits on; a call past the bridge's floor raises the seat's call
 timeout for every call. A person holding the browser longer is waited for by
 the agent calling again, told each time how the browser stands.
+
+## Amendment: a person acts in a seat's browser they hold
+
+**A person's input reaches the box only under their own hold, through the node
+holding the seat.** The node serving the person decides the verb at every
+batch, first on the run as named, as at a take, refusing a caller who leads
+nobody before the run's record is read, then on the seat the record names under
+its seal, a refusal there ending the hold `revoked`, and asks the seat's holder
+on the signed channel a hand-back crosses ([ADR-0031](0031-every-state-log-record-is-signed.md)'s amendment "a
+person's input to a seat's browser is applied once, under its hold"). Every
+reader reads a batch whole against this build's lists, refusing one it cannot
+by its fault and never by its words. The holder's job takes a batch only for
+the owner and epoch its own read of the lease names, counts it against the
+job's bucket and the node's, and queues it only on a read made within one
+renewal period, once the box holds that epoch, and never for a box whose
+helper's check-in names no batch among what it plays, nor before that check-in;
+it answers what the box did, or that the box has not answered yet. The box
+applies a hold's batches in order, each once, and only while that hold holds, a
+select taking one of the values it offered; a batch that waits out its gap for
+one missing before it is given up for good, with every number before it still
+to come, and the person numbers on past them, so a number names one batch for
+good. Its guard types into no field it finds sensitive: a claim of the box's,
+as the hold and its check-in's batch are, which a page's own script can outrun
+and the agent's shell reaches around. Nothing a person types, pastes or copies
+is logged, traced or audited. The detail is `internal/browser/control`'s, the
+route's `internal/api/browserapi`'s and the box's
+`internal/browser/boxhelper/control`'s.
+
+**Why not an Idempotency-Key.** A batch is named by its job, its hold's epoch
+and its number, which the box keeps its record by; a key beside them would be a
+second identity that could disagree with the first.
+
+**Why not the buckets on the node serving the person.** A person's batches may
+cross several nodes, each seeing only its own; the node holding the seat sees
+them all.
+
+**Why not a tally on the hub.** The box's answer to each batch is the account
+of what applied; a count the hub kept beside it would be a second source that
+could disagree.
+
+**Why not a read of the store per batch.** The person renews the hold once a
+renewal period (`coord.BrowserControlRenewEvery`), a write the holder's job
+hears and reads the lease at, so its read is never older than that while
+renewals arrive; a read per batch, at the batch rate, would ask the store again
+what the job was just told. A batch on an older read, a renewal late or
+unheard, waits for the job's next read, one for every batch waiting.

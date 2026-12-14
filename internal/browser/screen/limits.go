@@ -14,11 +14,16 @@ const (
 	// sends, as a bucket, so frames bunched in transit are all taken.
 	frameRate  = 20
 	frameBurst = 4
-	// reportBurst is a job's states' burst, its check-ins' and its
-	// outcomes', each at browser.ReportRate: a relay meeting a hub lacking
-	// both restates them and retries each, and a box reports each hold once,
-	// its relay retrying the post through a 503.
+	// reportBurst is a job's states' burst and its check-ins', each at
+	// browser.ReportRate: a relay meeting a hub lacking both restates them
+	// and retries each.
 	reportBurst = 4
+	// outcomeRate and outcomeBurst are a job's outcomes: twice its batches
+	// (browser.BatchRate, browser.BatchBurst), since every batch queued comes
+	// back as one and its relay retries a refused post, beside each hold's
+	// one report.
+	outcomeRate  = 2 * browser.BatchRate
+	outcomeBurst = 2 * browser.BatchBurst
 	// nodeRate and nodeBurst are a node's, each verb's: ten times a job's
 	// frames, which the browser jobs one node's memory holds never reach.
 	nodeRate  = 200
@@ -47,7 +52,8 @@ func NewLimits(now func() time.Time) Limits {
 			ScopeRate: nodeRate, ScopeBurst: nodeBurst}, now),
 		States:   costlimit.New(report, now),
 		Checkins: costlimit.New(report, now),
-		Outcomes: costlimit.New(report, now),
+		Outcomes: costlimit.New(costlimit.Rates{PrincipalRate: outcomeRate, PrincipalBurst: outcomeBurst,
+			ScopeRate: nodeRate, ScopeBurst: nodeBurst}, now),
 	}
 }
 

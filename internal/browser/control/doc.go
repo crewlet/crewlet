@@ -57,13 +57,14 @@
 // raising the level, whenever the answer moves: a read landing, the lease
 // turning unread, an end. A renewal moves nothing. The box's word on its hold
 // is its claim, counted only for the job's launch and the epoch the job read
-// live: [browser.IdleLimit] after the box first says it holds, by this node's
-// clock, the job ends the lease idle, a compare-and-set at the epoch for the
-// owner it read, so a seat move or a recovery counts afresh. A hub's close
-// tells its job whether the run is over: a run's end hands the tenure the job
-// last read live to the node, which outlives the job and asks the store to end
-// it job_ended for up to a TTL, past which the lease is left to lapse; a seat
-// leaving leaves the lease to the next holder.
+// live: [browser.IdleLimit] after the box first says it holds, or after the
+// newest batch the job queued since, by this node's clock, the job ends the
+// lease idle, a compare-and-set at the epoch for the owner it read, so a seat
+// move or a recovery counts afresh. A hub's close tells its job whether the run
+// is over: a run's end hands the tenure the job last read live to the node,
+// which outlives the job and asks the store to end it job_ended for up to a
+// TTL, past which the lease is left to lapse; a seat leaving leaves the lease
+// to the next holder.
 //
 // # The commands
 //
@@ -224,4 +225,51 @@
 // of an older build skips the kind and tells it again. A job cannot see the
 // box tell an end at a call, so a wait after that answers it once more, its
 // times saying when it was.
+//
+// # A person's input on the seat's holder
+//
+// A person who holds a seat's browser acts in it through the hand-back's
+// channel, a batch at a time ([Job.Batch]), the latency samples a newer node
+// hands on beside it read whole and kept nowhere here, and the job plays it in
+// one order. Owner: the tenure its last read found live is the request's
+// owner's at its epoch, else control_not_held, and unavailable while that read
+// is unread or spent. Bucket: browser.BatchRate a second of the job, the node's
+// 200 beside, else too_fast with the wait; a retry pays as a batch, so the
+// bucket bounds what a panel sends, answered or not. Record: a batch of an
+// epoch and seq already queued is answered from its record, or joins its wait
+// while its command waits, before the phase is read, since a retry may cross
+// the box arming again; one whose command a poll passed and whose outcome never
+// came is queued again through the steps below, one copy waiting at most; so a
+// person's retry is applied once. Phase: queued only once the box says it holds
+// the epoch, else control_arming. Plays: a box whose helper's check-in names no
+// batch is control_unavailable, its helper the launch's; before the helper's
+// first, as after a seat move whose state lands first, unavailable, the relay's
+// own naming nothing. Fresh: queued only on a read of the lease asked within
+// coord.BrowserControlRenewEvery, the read each renewal's write wakes keeping
+// it that fresh while renewals come, so a tenure ended by a write the job never
+// heard stops its input within one renewal period; else after the read it asks,
+// one in flight a job, the batches meanwhile joining it; a read that fails is
+// unavailable, nothing queued. Queue: at most browser.MaxOutcomeRecords of an
+// epoch's batches wait for the box, the answers it keeps an epoch, so none
+// waits on one it forgot; the oldest answered is let go, else busy; each new
+// one restarts idle. Wait: the holder's share of the asker's wait, past which a
+// queued batch is pending, its outcome unknown. The box's first outcome of a
+// batch answers every wait on it, a later one or one of no record dropped, and
+// nothing here counts them: the trace's counts are the box's. A copy of its
+// command still waiting is withdrawn: the box would only answer it again from
+// its record, a handing and a post the job drops. An out_of_order answers that
+// batch's retries as any outcome does, the box's gap outlasting the person's
+// wait so that only a retry tells it: the box gave that seq up with every one
+// before it, naming the next seq it takes, so no seq is sent again for another
+// batch, and a copy the box is handed is out_of_order too. An epoch's records
+// go as its end is traced, or as a read finds the lease no longer carrying it,
+// and a close lets go of every epoch's, each wait answered pending, never
+// moved, since the box may yet apply them. A batch queued before an end reaches
+// the box before that end, the relay handing the box its commands in order, and
+// its events apply only while their hold holds: what of it the box has yet to
+// apply as it hears the end, waiting behind another batch or a letting go or
+// under way, is refused not_held. Where the answer handing them on places a
+// later hold, the relay hands that hold first and the batch is not_held, since
+// one hold's input never applies under the next. Nothing a batch carries is
+// logged: a line names its seq and result.
 package control

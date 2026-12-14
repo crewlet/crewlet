@@ -135,8 +135,10 @@ var (
 // fixtureView is a ready browser's view with every field set: two watchers and
 // more; two tabs, one in front whose title opens with a right-to-left override
 // and holds `<`, `>` and `&`, which HTML escaping would rewrite, and one on an
-// internationalised host; two dialogs, a prompt cut to fit and a confirm, and
-// a file chooser, each page word holding `<`, `>` and `&` too.
+// internationalised host; two dialogs, a prompt cut to fit and a confirm; a
+// file chooser; and a select cut to fit, of a disabled placeholder with an
+// empty value, the chosen option and another, each page word holding `<`, `>`
+// and `&` too.
 func fixtureView() *screen.StreamView {
 	return &screen.StreamView{Status: screen.Status{V: screen.StatusVersion, TurnID: "turn-7",
 		LaunchID: fixtureLaunch, Outcome: screen.OutcomeReady, Floor: browser.MinChromiumMajor,
@@ -158,7 +160,12 @@ func fixtureView() *screen.StreamView {
 			{ID: "d4", Tab: "t2", Type: browser.DialogConfirm, Message: "Leave <b>Bücher</b> & lose > 3 items?"},
 		},
 		FileChooser: &browser.FileChooser{Tab: "t1", Multiple: true},
-		Boot:        "0123456789abcdef", Rev: 12}
+		Select: &browser.Select{ID: "s5", Tab: "t1", Cut: true, Options: []browser.Option{
+			{Label: "Choose <one> & go", Disabled: true},
+			{Value: "fish&chips", Label: "Fish & chips > pie", Selected: true},
+			{Value: "<b>", Label: "Bücher"},
+		}},
+		Boot: "0123456789abcdef", Rev: 12}
 }
 
 // fixtureRefused is a stream whose watcher no longer leads its seat, as a

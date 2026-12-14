@@ -334,8 +334,8 @@ func TestTheReportSaysWhichLogsWindowsItCouldNotRead(t *testing.T) {
 	}
 	fleet := &windowsBlindTo{liveFleet: e.backends.Fleet, windows: windows,
 		blind: map[string]bool{pagesLog: true}}
-	r := &retention{fleet: fleet, state: e.core.Load().log, db: e.backends.Store,
-		nodeID: "node-a", windows: newWindowWatch()}
+	r := onDutysClock(&retention{fleet: fleet, state: e.core.Load().log, db: e.backends.Store,
+		nodeID: "node-a", windows: newWindowWatch()})
 
 	report := r.Report(ctx)
 	if len(report.Maintenance) != 1 || report.Maintenance[0].Stream != trackerLog {
@@ -392,7 +392,7 @@ func TestAWindowsUnreadPartsAreSaidNotListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	blind := &blindFleet{fleetStore: fleet}
-	r := &retention{fleet: blind, windows: newWindowWatch()}
+	r := onDutysClock(&retention{fleet: blind, windows: newWindowWatch()})
 
 	row := onlyWindow(t, r.openMaintenance(ctx, readWindows(ctx, blind)))
 	if row.AcksUnread || row.AdmissionsUnread || len(row.ParticipantsMissing) != 3 {
