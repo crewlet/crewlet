@@ -156,14 +156,14 @@ func TestACaptureStatesItsPlaintextOnlyWhereEveryReaderReadsIt(t *testing.T) {
 }
 
 // A CAPTURE NAMES THE PLAN FILES ITS PACK SHED ONLY WHERE EVERY READER READS
-// IT ([SessionPolicy.ShedRead]): every take is asked whether it may keep a
-// shed pack, and one that may stamps the capture with the shed; where a node
-// applying the executor log does not read it, the shed pack is refused as too
-// large, stamped and ended as LossTooLarge, as before plans were shed, so no
-// older applier defers the capture and its seat's continuation with it.
+// IT ([SessionPolicy.ShedRead]): every take is asked whether it may name a
+// shed, and one that may stamps the capture with it; where a node applying
+// the executor log does not read it, the shed pack is kept all the same, its
+// capture naming no shed, so no older applier defers it and its seat's
+// continuation with it, and main's keep of a session without plans holds.
 //
-// Mutation: ask every take to keep a shed, leave the shed off the stamp, or
-// keep it with a reader below, and a case goes red.
+// Mutation: ask every take to name a shed, leave the shed off the stamp, or
+// refuse the pack with a reader below, and a case goes red.
 func TestACaptureNamesItsShedOnlyWhereEveryReaderReadsIt(t *testing.T) {
 	t.Parallel()
 	shed := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/s-1/1.json", Bytes: 4 << 20}}}
@@ -183,23 +183,20 @@ func TestACaptureNamesItsShedOnlyWhereEveryReaderReadsIt(t *testing.T) {
 				collectHeld(t, rig, "t1")
 				for _, take := range rig.runner.Takes() {
 					if take.ShedRead != read {
-						t.Errorf("a take was asked to keep a shed pack: %v, want %v", take.ShedRead, read)
+						t.Errorf("a take was asked to name a shed: %v, want %v", take.ShedRead, read)
 					}
 				}
 				captures := writes.captured()
-				if !read {
-					row := rig.get("t1")
-					if len(captures) != 0 || row.Capture == nil || row.Capture.Loss != executorkeep.LossTooLarge {
-						t.Errorf("a shed pack with a reader below recorded %d captures and stamped %+v, want it "+
-							"refused as too large", len(captures), row.Capture)
-					}
-					return
-				}
 				if len(captures) != 1 {
-					t.Fatalf("recorded %d captures, want 1", len(captures))
+					t.Fatalf("a shed pack recorded %d captures (row %+v), want 1, kept", len(captures),
+						rig.get("t1").Capture)
 				}
-				if got := captures[0].CaptureRecord.Stamp.ShedPlans; !reflect.DeepEqual(got, shed) {
-					t.Errorf("the capture names the shed %+v, want %+v", got, shed)
+				want := shed
+				if !read {
+					want = nil
+				}
+				if got := captures[0].CaptureRecord.Stamp.ShedPlans; !reflect.DeepEqual(got, want) {
+					t.Errorf("the capture names the shed %+v, want %+v", got, want)
 				}
 			})
 		})

@@ -298,10 +298,10 @@ type SessionPolicy struct {
 
 	// ShedRead says every node applying the executor log reads a capture
 	// naming the plan files its pack shed (executordomain.ShedCaptureVersion),
-	// read in the same pass, so a take keeps a shed pack
-	// ([SessionTake.ShedRead]); until then one is refused as too large, as
-	// before plans were shed, since a node below would defer its capture and
-	// the seat's continuation with it. It lasts only a rolling upgrade.
+	// read in the same pass, so a take names them ([SessionTake.ShedRead]);
+	// until then a shed pack is kept naming none and its take's node logs
+	// them, since a node below would defer a capture naming them, and the
+	// seat's continuation with it. It lasts only a rolling upgrade.
 	ShedRead bool
 }
 
