@@ -128,7 +128,7 @@ providers:
     # seat's executor too; opencode reads `model` in its own grammar,
     # <provider>/<model> (anthropic/claude-sonnet-5).  The rest serve only a
     # seat's reviewer, workers and side passes, through llm_review /
-    # llm_subagent / llm_auxiliary.
+    # llm_subagent / llm_judge / llm_triage.
     #
     # PREREQUISITE: the `claude` binary on the machine running
     # `crewlet run`, and one of these, once, with the keyring and founder
@@ -230,8 +230,7 @@ providers:
                                     #   Tier A's node.max_concurrent (32
                                     #   turn segments): a reviewer, worker
                                     #   or side pass past this queues for a
-                                    #   harness slot, and the learning passes
-                                    #   below queue for the same four.
+                                    #   harness slot.
       auth:
         mode: subscription          # subscription (default) | api-key | inherit-env | env.
                                     #   Deliberately not inherit-env: a
@@ -479,34 +478,18 @@ workers:
           description: What nobody answered and somebody has to.
       required: [recommendation]
 
-# Agent-learning subsystem — episodic memory, reflection, skill
-# synthesis/refinement/promotion, counterparty profiling.  Auto-disables
-# when the database or embeddings provider above is missing.
-# See docs/concepts/agent-learning.md.
+# Agent-learning subsystem: each seat's own notes (reflect_and_persist) and
+# an episode per finished turn it can search (query_episodes).  No model runs
+# after a turn.  See docs/concepts/agent-learning.md.
 learning:
   enabled: true
-  reflect:
-    enabled: true                          # PersistDecider runs after every terminal turn
-  counterparty:
-    enabled: true                          # observe + auto-inject counterparty traits
-  skill_synthesis:
-    enabled: true                          # single-turn synthesis on >=5 tool calls
-    scheduler_enabled: true                # background clustering pass for cross-turn patterns
-  skill_refinement:
-    enabled: true                          # observed-in-practice / counter-example notes
-  skill_promotion:
-    enabled: true                          # promote sibling skills to unit scope
+  episodic:
+    retrieval_limit: 5                     # query_episodes hits by default
   episode_lifecycle:
-    # Drains the episodes table on a write-triggered, demand-proportional
-    # cadence: drops non-terminal noise + skill-consolidated rows past
-    # grace, LLM-compacts clusters of similar routine turns into
-    # kind='compacted' aggregate summaries.  See agent-learning.md.
-    max_raw_episodes_per_agent: 500        # threshold that fires CompactionRequested
+    # An hourly pass on each node over the seats it holds; no model runs.
+    max_raw_episodes_per_agent: 500        # the oldest past this are deleted
     non_terminal_max_age_days: 14          # drop self_iterate past this
-    consolidated_grace_days: 30            # drop skill-consolidated raw rows past this
-    compaction_min_age_days: 30            # only compact raw rows older than this
-    compaction_min_cluster_size: 3         # singletons / pairs left raw
-    compacted_max_age_days: 0              # 0 = keep compacted summaries forever
+    tool_free_max_age_days: 90             # drop turns that called no tool past this
 
 # Scheduler — role/unit-scoped recurring work (cron analogue).  Auto-enabled
 # because the org below declares ``schedules:`` and a database is configured.
@@ -1026,8 +1009,8 @@ units:
           # ``each`` again, but for coaching: every direct member runs its own
           # weekly 1:1 with its manager (the CTO).  The engine does the fan-out,
           # so there is no long manager turn opening N channels.  A 1:1 is
-          # private, so it runs on an A2A channel (a2a_ask) — NOT chat or a work item; the
-          # post-turn learning loop persists the takeaways automatically.  See
+          # private, so it runs on an A2A channel (a2a_ask) — NOT chat or a work item; each
+          # report keeps what it learns with reflect_and_persist.  See
           # the "Manager 1:1" playbook page (LEAD project) and docs/concepts/one-on-ones.md.
           - name: weekly-1on1
             cron: "0 14 * * 4"            # 14:00 every Thursday
@@ -1037,7 +1020,8 @@ units:
               use query_episodes to recall what you shipped and where you got
               stuck, and put the whole review in the one brief — what you shipped,
               where you are blocked, and the feedback you want — because your
-              manager answers it in one reply. Note the action items you agree on.
+              manager answers it in one reply. Note the action items you agree on,
+              and keep what you learned with reflect_and_persist.
               Follow the "Manager 1:1" playbook page (LEAD project).
         roles:
           - name: Agent SWE

@@ -11,8 +11,7 @@ import (
 )
 
 // ONE FINDING PER CAUSE, THE SEATS INSIDE IT (ADR-0166). A condition that
-// holds on many seats (each agent learning on its main model, schedules that
-// run too often, runs a pause skipped, people taking an agent's every
+// holds on many seats (schedules that run too often, runs a pause skipped, people taking an agent's every
 // recommendation) is one cause, so it is one finding about the company with
 // each affected seat inside it and its number, rather than one identical row
 // per seat. Its fix changes every affected seat together: one action of
@@ -20,8 +19,7 @@ import (
 
 // groupedClasses are the classes stated as one finding per cause, in the
 // order their findings are listed.
-var groupedClasses = []Class{ClassAuxiliaryModel, ClassScheduleFrequent, ClassScheduleOverdue,
-	ClassApprovalRubberStamp}
+var groupedClasses = []Class{ClassScheduleFrequent, ClassScheduleOverdue, ClassApprovalRubberStamp}
 
 // groupCauses replaces every finding of a grouped class with one finding of
 // that class about the company, its seats inside; a finding already about the
@@ -92,10 +90,6 @@ func groupOf(c *config.Company, class Class, fs []Finding) Finding {
 	g.Evidence = append(g.Evidence, Fact{Key: "seats", Value: int64(len(g.Seats))})
 	g.Item = listed(items, 3)
 	switch class {
-	case ClassAuxiliaryModel:
-		g.Fix = mergedOptions(fs)
-		g.Headline = fmt.Sprintf("%s run their learning on the model they work on.",
-			countSaid(len(g.Seats), "agent", "agents"))
 	case ClassScheduleFrequent:
 		fires := 0
 		for _, f := range fs {
@@ -156,43 +150,6 @@ func listed(items []string, n int) string {
 		return strings.Join(items, "; ")
 	}
 	return fmt.Sprintf("%s; and %d more", strings.Join(items[:n], "; "), len(items)-n)
-}
-
-// mergedOptions is fs's configuration fixes as one fix: each option label
-// every seat offers, changing every seat that offers it at once, the first
-// seat's change first and the others' after it.
-func mergedOptions(fs []Finding) Fix {
-	fix := Fix{Kind: FixConfigChange, Options: []Option{}, Sentence: fs[0].Fix.Sentence,
-		Unchanged: fs[0].Fix.Unchanged}
-	var labels []string
-	changes := map[string][]Change{}
-	for _, f := range fs {
-		for _, o := range f.Fix.Options {
-			if _, seen := changes[o.Label]; !seen {
-				labels = append(labels, o.Label)
-			}
-			changes[o.Label] = append(changes[o.Label], o.Change)
-			changes[o.Label] = append(changes[o.Label], o.Also...)
-		}
-	}
-	for _, label := range labels {
-		chs := changes[label]
-		fix.Options = append(fix.Options, Option{Label: groupedLabel(label, len(chs), len(fs)), Change: chs[0],
-			Also: chs[1:]})
-	}
-	if len(fix.Options) == 0 {
-		fix = fs[0].Fix
-	}
-	fix.Sentence = "Change every one of them at once: each is checked again and sent in turn."
-	return fix
-}
-
-// groupedLabel is an option's label with how many of the seats it changes.
-func groupedLabel(label string, changes, seats int) string {
-	if changes == seats {
-		return fmt.Sprintf("%s (all %d)", label, seats)
-	}
-	return fmt.Sprintf("%s (%d of %d)", label, changes, seats)
 }
 
 // groupedScheduleFix runs every frequent schedule once a day, or removes them

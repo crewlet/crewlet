@@ -25,9 +25,6 @@ import {
   TableKeyCell,
   TableNumberCell,
   TableDateCell,
-  TableTextCell,
-  TableTwoLineCell,
-  type DataGridColumn,
 } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
 import { BookOpenGlyph, LayersGlyph } from "@crewlethq/icons/glyphs";
@@ -36,16 +33,7 @@ import { peekHref } from "~/app/frame/peekAddress.ts";
 
 import { QueryState } from "~/components/common.tsx";
 import { conversationLabel } from "~/lib/conversationKey.ts";
-import {
-  fmtBytes,
-  fmtCount,
-  fmtDateTime,
-  fmtPct,
-  plural,
-  tsKey,
-  utf8Bytes,
-  fmtDuration,
-} from "~/lib/format.ts";
+import { fmtBytes, fmtDateTime, plural, tsKey, utf8Bytes, fmtDuration } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { decisionLabel, decisionTone } from "~/lib/phases.ts";
 import { uiletTone } from "~/ui/primitives.tsx";
@@ -56,13 +44,13 @@ import type { AgentMemory } from "~/contract/memory.ts";
  * 142" — or null where the page holds every row, which the header's count
  * already says.
  */
-export function pageWords(shown: number, total: number): string | null {
+function pageWords(shown: number, total: number): string | null {
   if (total <= shown) return null;
   return `Latest ${shown.toLocaleString()} of ${total.toLocaleString()}`;
 }
 
 /** A card's subtitle: the cut, where there is one, then what the list is. */
-export function cutThen(cut: string | null, what: string): string {
+function cutThen(cut: string | null, what: string): string {
   return cut ? `${cut} · ${what}` : what;
 }
 
@@ -80,14 +68,14 @@ type Heading = "h2" | "h3";
  * How many rows a memory list draws on a seat's Activity tab before "Show all".
  *
  * FIVE: the newest of a list a reader glances at on the way to something else,
- * on a tab with three such lists above its Sessions. The holder's page of fifty
+ * on a tab with its episodes and Sessions under it. The holder's page of fifty
  * drawn whole ran a busy seat's tab to 28,000px, and Doclet's diary is where a
  * diary is read through.
  */
 export const MEMORY_ROWS = 5;
 
 /** A list's first `cap` rows until the reader asks for the rest; no cap draws all of them. */
-export function useCappedRows<T>(rows: T[], cap: number | undefined) {
+function useCappedRows<T>(rows: T[], cap: number | undefined) {
   const [whole, setWhole] = useState(false);
   const cut = cap !== undefined && rows.length > cap;
   return {
@@ -103,7 +91,7 @@ export function useCappedRows<T>(rows: T[], cap: number | undefined) {
  * cut is said as the latest it sent, since "all" would claim the seat's whole
  * record under a header reading "Latest 50 of 142".
  */
-export function ShowAllRows({
+function ShowAllRows({
   loaded,
   total,
   whole,
@@ -198,71 +186,6 @@ export function DiaryCard({
       )}
     </Card>
   );
-}
-
-/** One skill a seat drafted, as the `agent_memory` answer sends it. */
-type LearnedSkill = AgentMemory["skills"][number];
-
-/**
- * The columns a seat's learned skills are drawn with: Doclet's Learned grid
- * and the seat's own memory, which list the same records. None sorts here:
- * the holder orders the seat's whole set before it cuts the page.
- */
-export function learnedSkillColumns(
-  now: number,
-  { sortable = false }: { sortable?: boolean } = {},
-): DataGridColumn<LearnedSkill>[] {
-  return [
-    {
-      key: "title",
-      header: "Skill",
-      floor: "14rem",
-      phoneLead: true,
-      cell: (r) => <TableTwoLineCell value={r.title || r.key} detail={r.summary} />,
-    },
-    {
-      key: "uses",
-      header: "Offered",
-      shrink: true,
-      align: "right",
-      sortable,
-      phoneOmit: true,
-      cell: (r) => <TableNumberCell value={r.uses} format={fmtCount} />,
-    },
-    {
-      key: "loads",
-      header: "Loaded",
-      shrink: true,
-      align: "right",
-      phoneOmit: true,
-      cell: (r) => <TableNumberCell value={r.loads} format={fmtCount} />,
-    },
-    {
-      key: "load_rate",
-      header: "Load rate",
-      shrink: true,
-      align: "right",
-      phoneOmit: true,
-      cell: (r) => <TableNumberCell value={r.loads} format={(n) => fmtPct(n, r.uses)} />,
-    },
-    {
-      key: "version",
-      header: "Version",
-      shrink: true,
-      align: "right",
-      drop: 1,
-      phoneOmit: true,
-      cell: (r) => <TableNumberCell value={r.version} format={fmtCount} />,
-    },
-    {
-      key: "updated",
-      header: "Updated",
-      shrink: true,
-      align: "right",
-      sortable,
-      cell: (r) => <TableDateCell value={r.updated_at} now={now} />,
-    },
-  ];
 }
 
 /** One episode as the `agent_memory` answer sends it. */
@@ -371,8 +294,7 @@ function WholeEpisode({
 }
 
 /**
- * What woke a turn, and what it was asked — or, for a compacted row, how many
- * turns it stands for.
+ * What woke a turn, and what it was asked.
  *
  * THE LABEL IS SAID AS WHAT WOKE THE TURN, never as what it did: it names the
  * kind of event ("Message from Ana: Slack message"), and under "What it did"
@@ -381,9 +303,6 @@ function WholeEpisode({
  * its opening, marked, with the way to the whole of it where it is longer.
  */
 function EpisodeWokenCell({ seat, episode: e }: { seat: string; episode: EpisodeRow }) {
-  if (e.compacted) {
-    return <TableTextCell>{plural(Math.max(e.count, 1), "turn")} like this</TableTextCell>;
-  }
   if (!e.task_summary && !e.ask) return <EmptyValue label="Not recorded" />;
   const opening = isOpening(e.ask, e.ask_bytes);
   return (
@@ -395,23 +314,8 @@ function EpisodeWokenCell({ seat, episode: e }: { seat: string; episode: Episode
   );
 }
 
-/**
- * What a turn did — its account — or, for a compacted row, what its turns had
- * in common and what varied: a compacted row has no account of its own, and
- * drawn as a turn it read "The episode recorded no summary" in place of the
- * pattern it was folded into.
- */
+/** What a turn did: its account. */
 function EpisodeDidCell({ seat, episode: e }: { seat: string; episode: EpisodeRow }) {
-  if (e.compacted) {
-    const c = e.compaction;
-    if (!c?.common_task_pattern) return <EmptyValue label="The compaction recorded no pattern" />;
-    return (
-      <span className="col" style={{ gap: 2 }}>
-        <OneLine text={c.common_task_pattern} />
-        {c.notable_patterns && <OneLine text={`What varied: ${c.notable_patterns}`} caption />}
-      </span>
-    );
-  }
   if (!e.plan_summary) return <EmptyValue label="The turn recorded nothing it did" />;
   const opening = isOpening(e.plan_summary, e.plan_summary_bytes);
   if (!opening) return <OneLine text={e.plan_summary} />;
@@ -449,8 +353,7 @@ export function EpisodesCard({
         name="episodes"
         rows={memory.episodes}
         rowKey={(e) => e.id || e.turn_id || e.created_at}
-        // A TURN'S ROW OPENS THAT TURN, beside the list. A compacted row folds
-        // several turns and is none of them, so it has no link.
+        // A TURN'S ROW OPENS THAT TURN, beside the list.
         rowHref={(e) => (e.turn_id ? peekHref({ kind: "turn", id: e.turn_id }) : undefined)}
         defaultSort="-at"
         empty={{
@@ -473,8 +376,8 @@ export function EpisodesCard({
             key: "woke",
             header: "Woken by",
             // BY WHAT WOKE IT, so a seat's chat turns and its scheduled ones
-            // gather; a compacted row names no one event and sorts last.
-            sortValue: (e) => (e.compacted ? null : e.task_summary || e.ask || null),
+            // gather.
+            sortValue: (e) => e.task_summary || e.ask || null,
             cell: (e) => <EpisodeWokenCell seat={memory.id} episode={e} />,
           },
           {
@@ -493,20 +396,12 @@ export function EpisodesCard({
             // drew it amber.
             cell: (e) =>
               e.review_outcome ? (
-                <span className="col" style={{ gap: 2 }}>
-                  <Tag
-                    variant={uiletTone(decisionTone("review", e.review_outcome))}
-                    title={decisionLabel("review", e.review_outcome)}
-                  >
-                    {e.review_outcome}
-                  </Tag>
-                  {e.compacted && e.compaction && (
-                    <span className="t-caption nowrap">
-                      {e.compaction.done.toLocaleString()} of{" "}
-                      {Math.max(e.count, 1).toLocaleString()} done
-                    </span>
-                  )}
-                </span>
+                <Tag
+                  variant={uiletTone(decisionTone("review", e.review_outcome))}
+                  title={decisionLabel("review", e.review_outcome)}
+                >
+                  {e.review_outcome}
+                </Tag>
               ) : (
                 <EmptyValue label="The turn ended without a review outcome" />
               ),

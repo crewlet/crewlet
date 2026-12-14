@@ -208,127 +208,7 @@ test("sort= in the address picks the engine's order", async () => {
   expect(again.asked.findLast((a) => a.kind === "pages")?.params).toMatchObject({ order: "title" });
 });
 
-test("a seat's learned skills say how many of its total are listed", async () => {
-  location.hash = "#/doclet/skills?kind=learned&seat=swe";
-  const { asked } = mount({
-    agent_memory: {
-      id: "swe",
-      skills: [
-        {
-          id: "k-1",
-          key: "triage",
-          title: "Triage an alert",
-          summary: "read before paging",
-          version: 2,
-          updated_at: "2026-09-20T10:00:00Z",
-          uses: 4,
-          loads: 1,
-        },
-      ],
-      skills_total: 40,
-      diary: [],
-      diary_total: 0,
-      episodes: [],
-      episodes_total: 0,
-      counterparties: [],
-      counterparties_total: 0,
-      latest_reflection: null,
-      onboarded_at: "",
-      held_by: "node-a",
-    },
-  });
-  await settle();
-  expect(asked.find((a) => a.kind === "agent_memory")?.params).toEqual({
-    id: "swe",
-    skills_order: "uses",
-  });
-  expect(screen.getByText("Triage an alert")).toBeTruthy();
-  expect(screen.getByText("1 of 40 learned skills.")).toBeTruthy();
-});
-
-// THE HOLDER ORDERS A SEAT'S SKILLS, because it cuts the page: sorted here, the
-// most used were the most used of the newest fifty. The order in `sort=` is
-// asked for as `skills_order`, and a head asks it rather than re-sorting the
-// page, which would answer another question under the same arrow.
-// Mutation: drop `skills_order` from the question and the holder is asked for
-// the newest.
-test("a seat's learned skills are ordered by the holder, in the order sort= names", async () => {
-  location.hash = "#/doclet/skills?kind=learned&seat=swe&sort=-updated";
-  const { asked } = mount({
-    agent_memory: {
-      id: "swe",
-      skills: [],
-      skills_total: 0,
-      diary: [],
-      diary_total: 0,
-      episodes: [],
-      episodes_total: 0,
-      counterparties: [],
-      counterparties_total: 0,
-      latest_reflection: null,
-      onboarded_at: "",
-      held_by: "node-a",
-    },
-  });
-  await settle();
-  expect(asked.find((a) => a.kind === "agent_memory")?.params).toEqual({
-    id: "swe",
-    skills_order: "updated",
-  });
-  // AN EMPTY PAGE DRAWS NO HEAD, so the head's ask has its own case below.
-});
-
-test("a learned skill's Offered and Updated heads ask the holder for its order", async () => {
-  location.hash = "#/doclet/skills?kind=learned&seat=swe";
-  const { asked } = mount({
-    agent_memory: {
-      id: "swe",
-      skills: [
-        { id: "k-1", key: "k-1", title: "Reviewing", summary: "", uses: 2, loads: 1, version: 1 },
-      ],
-      skills_total: 1,
-      diary: [],
-      diary_total: 0,
-      episodes: [],
-      episodes_total: 0,
-      counterparties: [],
-      counterparties_total: 0,
-      latest_reflection: null,
-      onboarded_at: "",
-      held_by: "node-a",
-    },
-  });
-  await settle();
-  const memory = () => asked.findLast((a) => a.kind === "agent_memory")?.params;
-  expect(memory()).toMatchObject({ skills_order: "uses" });
-  expect(screen.queryByRole("button", { name: /^Version/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /^Updated/ }));
-  await settle();
-  expect(location.hash).toContain("sort=-updated");
-  expect(memory()).toMatchObject({ skills_order: "updated" });
-  fireEvent.click(screen.getByRole("button", { name: /^Offered/ }));
-  await settle();
-  expect(location.hash).not.toContain("sort=");
-  expect(memory()).toMatchObject({ skills_order: "uses" });
-});
-
-// WHAT A SEAT LEARNED IS ITS TRAIL, which the engine answers to an admin and
-// to whoever leads the seat: anybody else is shown the lock, naming both ways
-// in, and the seat's memory is never asked. The CONTROL is the case above,
-// read by an admin. Mutation: ask regardless and `agent_memory` is asked.
-test("a seat's learned skills are locked to a reader who may not read its trail", async () => {
-  location.hash = "#/doclet/skills?kind=learned&seat=swe";
-  const { asked } = mount({
-    viewer: { login: "erin", owner: "erin", handle: "", grants: ["doclet"], acts: [] },
-  });
-  await settle();
-  expect(screen.getByText("You need Admin access")).toBeTruthy();
-  expect(screen.getByText(/This seat’s lead can see it too\./)).toBeTruthy();
-  expect(asked.some((a) => a.kind === "agent_memory")).toBe(false);
-});
-
-// A READ IN FLIGHT IS A SKELETON, never the two tabs over an empty page, and
-// never the claim that nothing was learned before anything was asked.
+// A READ IN FLIGHT IS A SKELETON, never an empty page.
 const skeleton = () => document.querySelector(".crewlet-skeleton");
 
 test("the tool skills in flight are a skeleton, not an empty space", async () => {
@@ -336,14 +216,6 @@ test("the tool skills in flight are a skeleton, not an empty space", async () =>
   await settle();
   expect(skeleton()).not.toBeNull();
   expect(screen.queryByText("No tool skills yet")).toBeNull();
-});
-
-test("a seat's learned skills in flight are a wait, not a seat that learned nothing", async () => {
-  location.hash = "#/doclet/skills?kind=learned";
-  mount({ agent_memory: () => new Promise(() => {}) });
-  await settle();
-  expect(screen.queryByText(/has learned no skills yet/)).toBeNull();
-  expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
 });
 
 // AN EMPTY CATALOGUE SAYS WHERE A SKILL GOES, and offers the way there. It

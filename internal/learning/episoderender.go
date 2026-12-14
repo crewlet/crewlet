@@ -1,7 +1,6 @@
 package learning
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -27,8 +26,7 @@ const EpisodeAccountBytes = 600
 const EpisodeReadWhole = toolname.QueryEpisodes + " with this turn's id reads it whole"
 
 // PastTurn is what a prompt carries of one recalled turn's own words, each on
-// one line within the caller's bound: what it was asked and what it did. Both
-// "" for a compacted row, which has neither and is rendered as its pattern.
+// one line within the caller's bound: what it was asked and what it did.
 // Elided says either left its middle out, so the render names the turn's id
 // for the read that shows it whole ([EpisodeReadWhole]).
 type PastTurn struct {
@@ -47,9 +45,6 @@ type PastTurn struct {
 func PastTurns(episodes []Episode, bytes int) []PastTurn {
 	out := make([]PastTurn, len(episodes))
 	for i, ep := range episodes {
-		if ep.Kind == KindCompacted {
-			continue
-		}
 		ask, account := episodeLine(ep.Ask, bytes), episodeLine(ep.PlanSummary, bytes)
 		out[i] = PastTurn{Ask: ask, Account: account,
 			Elided: ask != flatten(ep.Ask) || account != flatten(ep.PlanSummary)}
@@ -58,8 +53,8 @@ func PastTurns(episodes []Episode, bytes int) []PastTurn {
 }
 
 // RenderPastTurn is one recalled turn as a model reads it: THE ONE RENDERING,
-// shared by the turn-start "## Similar prior work" block, the episode summary
-// model's input and `query_episodes` (ADR-0040). past is what [PastTurns] made
+// shared by the turn-start "## Similar prior work" block and `query_episodes`
+// (ADR-0040). past is what [PastTurns] made
 // of its ask and account; b is the token the reader's fences carry.
 //
 // A raw turn is its start, wake label, outcome, tools, ask and account. The ask
@@ -67,24 +62,9 @@ func PastTurns(episodes []Episode, bytes int) []PastTurn {
 // label it was asked with ([Episode.AskProvenance]), neutralised where it was
 // the company's or the seat's own. Everything else is the engine's label or the
 // seat's account, neutralised so nothing opens or closes a fence. A turn with
-// none of label, ask, account renders nothing. A compacted row is the pattern,
-// its turn and done counts, and what varied (neutralised); it keeps no ask.
+// none of label, ask, account renders nothing.
 func RenderPastTurn(b provenance.Boundary, ep Episode, past PastTurn) string {
 	var out strings.Builder
-	if ep.Kind == KindCompacted {
-		count := max(ep.Count, 1)
-		fmt.Fprintf(&out, "- %s to %s — %d turns like this: %s\n",
-			ep.StartedAt.Format(time.DateOnly), ep.EndedAt.Format(time.DateOnly), count,
-			provenance.Neutralise(b, flatten(ep.CommonTaskPattern)))
-		if ep.ReviewOutcome != "" {
-			fmt.Fprintf(&out, "  outcome: %s (%d of %d done)\n",
-				provenance.Neutralise(b, ep.ReviewOutcome), ep.DoneCount(), count)
-		}
-		if notable := flatten(ep.NotablePatterns); notable != "" {
-			fmt.Fprintf(&out, "  what varied: %s\n", provenance.Neutralise(b, notable))
-		}
-		return strings.TrimRight(out.String(), "\n")
-	}
 	label := flatten(ep.TaskSummary)
 	if label == "" && past.Ask == "" && past.Account == "" {
 		return ""
@@ -127,4 +107,15 @@ func episodeLine(text string, bytes int) string {
 		return line
 	}
 	return textcut.Middle(line, bytes, EpisodeReadWhole)
+}
+
+// flatten is s on one line: every run of whitespace one space.
+func flatten(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// orElse is s, or fallback where s is empty.
+func orElse(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
 }

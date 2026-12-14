@@ -432,7 +432,7 @@ Comments and messages always keep their text, each inside the [fence](agent-runt
 
 The merged event carries:
 
-- every constituent in `messages` (sender, salient body, metadata, per-message recon flag), at full fidelity for the [learning workers](agent-learning.md), which observe **each distinct sender**;
+- every constituent in `messages` (sender, salient body, metadata, per-message recon flag), at full fidelity for the [episode](agent-learning.md#episodes-and-query_episodes-search-own-past) and every later reader, which see **each distinct sender**;
 - a conservative event-level recon merge and delivery-obligation merge (one direct ask in a burst of broadcasts is still somebody waiting);
 - the max-depth constituent's delegation bookkeeping (batching cannot launder the depth cap);
 - the FIRST constituent's trace context (a span cannot have two parents; the other constituents are recorded as the turn's interactions).
@@ -636,7 +636,7 @@ turn_trigger_skipped       # a redelivery the completion ledger had already
                            # (naming that turn), each with its wake, which the
                            # turn ledger counts
 
-# learning: the reflection subsystem and the skill lifecycle, grouped so a
+# learning: the reflection pass, the prefetch and the skill loads, grouped so a
 #           dashboard can include or exclude all of it with one toggle
 turn_completed             # the record that ends a turn; its `turn` tally
                            # states the whole turn however it was spread over
@@ -650,14 +650,10 @@ turn_completed             # the record that ends a turn; its `turn` tally
                            # moved; comments, answers to asks and chat posts
                            # are words) and `tokens` (its model spend, and its
                            # in-turn auxiliary calls apart)
-episode_written, persist_decider_completed
-counterparty_profile_updated, reflection_completed
-skill_synthesized, skill_refined, skill_promoted
-skill_used                 # a seat loaded a skill; a company-published tool
-                           # skill names the page it was read from
-                           # (`source_page_id`, `source_container`), absent on
-                           # a skill the seat synthesized for itself
-skill_staled, skill_archived, skill_revived
+episode_written, reflection_completed
+skill_used                 # a seat loaded a tool skill, naming the page it
+                           # was read from (`source_page_id`,
+                           # `source_container`)
 prefetch_summary
 knowledge_read             # a seat read from the knowledge base: ONE row per
                            # act, listing the pages it reached
@@ -670,7 +666,6 @@ knowledge_read             # a seat read from the knowledge base: ONE row per
                            # clipped to 200 bytes. A read that reached no
                            # page, and a read with no seat (the operator
                            # surface), publish nothing
-compaction_requested, compaction_completed
 
 # system: the engine talking about itself
 agent_turn_started         # a turn, or a resumed segment of one, beginning —
@@ -835,8 +830,8 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # phase record carries no tokens. Its
                            # `spend_days` names the company day its
                            # charge counted in
-auxiliary_spend            # what the seat's auxiliary model cost for one key —
-                           # stage (turn, reflection, background, operator),
+auxiliary_spend            # what auxiliary calls cost for one key —
+                           # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider
                            # entry, the company day it was charged in
                            # (`spend_days`, one entry) — coalesced over one flush of
@@ -1029,7 +1024,7 @@ llm_fleet_full             # no member of a fleet can take work: who waits,
                            # `first_room_member`)
 llm_fleet_room             # a member of a full fleet answered its probe,
                            # and the seats it releases
-subagent_batched, phase.tool_skill_blocked, skill_telemetry_write_failed
+subagent_batched, phase.tool_skill_blocked
 prompt.size                # one phase's OPENING prompt, measured in BYTES
                            # plus a token approximation: the system and user
                            # text and the tool-definition array its harness is

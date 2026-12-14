@@ -34,8 +34,7 @@ import (
 // 1024: a diary note or an episode with its vector (8 KiB at 1 536
 // dimensions) counts some 10 550 bytes against a pull ([deliveryOverhead]), so
 // an 8 MiB pull holds 795 and its bytes bind first for any row past about
-// 7.7 KiB; the count binds only for profiles and markers, where 1024 are a few
-// hundred KiB. A year of episodes, some eighteen thousand, takes 23 pulls in a
+// 7.7 KiB; the count binds only for markers, where 1024 are a few hundred KiB. A year of episodes, some eighteen thousand, takes 23 pulls in a
 // member's own process. Across a link the window binds past 136 bytes a row.
 const fetchBatch = 1024
 
@@ -520,14 +519,13 @@ type cursor struct {
 
 // tableReplay is one table's replay of a seat's memory.
 type tableReplay struct {
-	s        *Syncer
-	run      *hydrationRun
-	handle   string
-	ref      seatRef
-	spec     table
-	orphaned map[string]int
-	filter   string
-	barrier  string
+	s       *Syncer
+	run     *hydrationRun
+	handle  string
+	ref     seatRef
+	spec    table
+	filter  string
+	barrier string
 	// first is the hydration's barrier (B).
 	first uint64
 
@@ -552,8 +550,7 @@ type replayPull struct {
 // how many rows it wrote: every row the changelog acknowledged before the
 // hydration's barrier (first), and any it received before its end barrier
 // (package doc, "The end barrier"), a pull at a time ([fetchBatch],
-// [Syncer.pullBound]), each pull's rows in one transaction. A row whose parent
-// the store does not hold is counted in orphaned instead ([table.parent]).
+// [Syncer.pullBound]), each pull's rows in one transaction.
 //
 // It reads through its OWN consumer, filtered to the table's subjects and the
 // seat's barrier subject ([barrierSubject]), which a copy delivers in the
@@ -561,9 +558,9 @@ type replayPull struct {
 // again past what the replay received, and a pull's rows commit before that
 // or a refusal (package doc, "A copy behind is placed again").
 func (s *Syncer) replay(ctx context.Context, run *hydrationRun, handle string, ref seatRef, spec table,
-	first uint64, orphaned map[string]int) (int, error) {
+	first uint64) (int, error) {
 
-	r := &tableReplay{s: s, run: run, handle: handle, ref: ref, spec: spec, orphaned: orphaned,
+	r := &tableReplay{s: s, run: run, handle: handle, ref: ref, spec: spec,
 		filter: tableFilter(ref.AgentID, spec.name), barrier: barrierSubject(ref.AgentID), first: first}
 	defer r.close(ctx)
 	if err := r.place(ctx, placeAgain{}); err != nil {
@@ -1027,8 +1024,7 @@ func (r *tableReplay) receive(ctx context.Context, ev jsapi.Event, p *replayPull
 	}
 	if row.Table != r.spec.name {
 		// A ROW ON ANOTHER TABLE'S SUBJECTS, which no build publishes
-		// ([table.subject]): written in this table's turn it could land
-		// ahead of its parents, so it is refused like a row that does not
+		// ([table.subject]): it is refused like a row that does not
 		// decode.
 		return false, fmt.Errorf("memsync: replay %s's %s: %w, here one that says it is a %q row",
 			r.handle, r.spec.name, errMisroutedRow, row.Table)
@@ -1050,18 +1046,10 @@ func (r *tableReplay) write(ctx context.Context) error {
 	}
 	rows := r.staged
 	r.staged = nil
-	var wrote, skipped int
+	var wrote int
 	if err := r.s.db.Tx(ctx, func(tx *sql.Tx) error {
-		wrote, skipped = 0, 0
+		wrote = 0
 		for _, row := range rows {
-			held, err := r.spec.parentHeld(ctx, tx, row)
-			if err != nil {
-				return err
-			}
-			if !held {
-				skipped++
-				continue
-			}
 			if err := upsert(ctx, tx, r.spec, row); err != nil {
 				return err
 			}
@@ -1073,9 +1061,6 @@ func (r *tableReplay) write(ctx context.Context) error {
 	}
 	r.carried += wrote
 	r.run.rows += wrote
-	if skipped > 0 {
-		r.orphaned[r.spec.name] += skipped
-	}
 	return nil
 }
 

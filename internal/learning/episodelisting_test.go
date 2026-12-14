@@ -26,15 +26,12 @@ func TestAListingReadsTheRowButForItsOpeningsAndItsVector(t *testing.T) {
 	long := ep("e1", "cto", base)
 	long.Ask = strings.Repeat("what the turn was asked, ", 40)
 	long.PlanSummary = strings.Repeat("what it did, ", 40)
-	long.ToolSequence, long.SkillsUsed = []string{"read", "page"}, []string{"triage"}
+	long.ToolSequence = []string{"read", "page"}
 	long.WorkKey, long.ConversationKey = "wk-e1", "slack:C1"
 	long.Embedding = []float32{0.5, 0.5}
-	folded := ep("c1", "cto", base.Add(time.Hour))
-	folded.Kind, folded.Count, folded.SuccessRate = learning.KindCompacted, 4, 0.75
-	folded.CommonTaskPattern, folded.NotablePatterns = "triaging pages", "one escalated"
-	folded.ExemplarTurnIDs, folded.SubjectsInvolved = []string{"turn-x"}, []string{"sre"}
-	folded.WorkKey, folded.Embedding = "wk-c1", nil
-	for _, e := range []learning.Episode{long, folded} {
+	bare := ep("c1", "cto", base.Add(time.Hour))
+	bare.WorkKey, bare.Embedding = "wk-c1", nil
+	for _, e := range []learning.Episode{long, bare} {
 		if _, err := store.Append(t.Context(), e); err != nil {
 			t.Fatalf("append %s: %v", e.ID, err)
 		}
@@ -140,9 +137,8 @@ func TestAListedOpeningNeverEndsInsideAMarker(t *testing.T) {
 }
 
 // A LISTING ENDS BEFORE THE ROW THAT WOULD PASS ITS BYTES, AND ALWAYS HOLDS ONE.
-// The openings bound two texts; the label, the lists and a compacted row's
-// patterns are bounded by nothing, so fifty rows could pass the reply they are
-// sent in. A listing counts every text a row holds and stops before the row
+// The openings bound two texts; the label and the lists are bounded by
+// nothing, so fifty rows could pass the reply they are sent in. A listing counts every text a row holds and stops before the row
 // that would take it past its bound, newest first; a seat whose newest row
 // alone is past it is still shown that row.
 //

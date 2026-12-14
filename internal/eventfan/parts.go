@@ -227,12 +227,11 @@ func (p turnPart) keep(n int) any {
 // beside its opening.
 //
 // Thirty-two, because the rows a reader came for are not reliably the last two:
-// with learning enabled the ending is 17 rows with one sender (the review phase
-// and its card's rewrite, the stop record, two completions, a colleague's
-// audit, the reflection pass's 7 rows and its 4 model-call spends), and a
-// second sender or fallback model adds one each. A smaller budget pushed the
-// review phase out of the recovered rows. 32 leaves fifteen rows of headroom
-// while the second read stays a seek, not a scan. The rows replace nothing: a
+// the review phase is followed by the stop record, two completions, a
+// colleague's audit, the reflection pass's 2 rows, and a wake triage record
+// per message's model and entry, which a busy conversation runs into the
+// dozens. A smaller budget pushed the review phase out of the recovered rows, while
+// 32 keeps the second read a seek, not a scan. The rows replace nothing: a
 // cut view holds [store.MaxTurnEvents] opening rows plus at most this many
 // closing ones, fleet-wide and per node.
 const TurnClosingEvents = 32

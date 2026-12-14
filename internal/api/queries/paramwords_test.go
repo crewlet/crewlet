@@ -29,8 +29,6 @@ func TestAParameterRefusalIsToldInWordsNeverInGos(t *testing.T) {
 	spend := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Usage: usage.Reader{Estate: db.Replicated()}})
 	surface, _ := configSurface(t, companyDoc)
 	config := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface})
-	memory := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company(t)),
-		Memory: &stubMemory{}})
 	data, _ := dataRegistry(t)
 	long := time.Now().Add(-90 * 24 * time.Hour).UTC().Format(time.RFC3339)
 
@@ -74,9 +72,6 @@ func TestAParameterRefusalIsToldInWordsNeverInGos(t *testing.T) {
 		{"an entity nobody declared", config, "config_entities",
 			map[string]any{"kind": "roles", "id": "nobody-here"},
 			`no seat is called "nobody-here"`},
-		{"a skills order nobody knows", memory, "agent_memory",
-			map[string]any{"id": "cto", "skills_order": "alphabetical"},
-			`not "alphabetical"`},
 		{"a datastore query that isn't JSON", data, "artifact_data_query",
 			map[string]any{"id": dataSheet.String(), "collection": "review", "q": "{where"},
 			"the q parameter isn't valid JSON: it goes wrong at byte 2. It takes a query as JSON"},

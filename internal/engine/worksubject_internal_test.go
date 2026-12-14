@@ -729,9 +729,9 @@ func TestTheTurnContextCarriesWhoWokeIt(t *testing.T) {
 //
 // Every executor turn parks at launch and is settled by the segment that
 // collects the run, woken by the run's completion rather than the person who
-// asked. The post-turn workers read that segment's turn_completed, and the
-// persist decider attributes each fact to the interaction that stated it: a
-// settling event carrying none attributes nothing to anybody.
+// asked. The episode is written from that segment's turn_completed, and the
+// turn's senders are read off its interactions: a settling event carrying none
+// names nobody as having asked.
 //
 // Mutation: park no interactions, and the settling event carries none.
 func TestASettledTurnCarriesTheInteractionsItParkedWith(t *testing.T) {

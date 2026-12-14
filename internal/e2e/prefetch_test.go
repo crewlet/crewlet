@@ -43,12 +43,12 @@ func waitForTurn(t *testing.T, n *node) {
 //
 // The claim being tested is NOT "the block rendered" — the prefetch suite
 // covers that against fakes. It is that a real node, with a real store,
-// resolves the seat, reads its diary, runs the filter on the seat's own
-// auxiliary model and puts the result in front of the executor. Every one of
+// resolves the seat, reads its diary, ranks it in code and puts the result in
+// front of the executor. Every one of
 // those is a wire that was not connected before.
 
-// remember writes a memory as this seat's own, the way the persist decider
-// does after a turn.
+// remember writes a memory as this seat's own, the way reflect_and_persist
+// does in a turn.
 func remember(t *testing.T, n *node, content string) {
 	t.Helper()
 	seat, ok := n.engine.Registry().ByHandle("ceo")
@@ -108,13 +108,10 @@ func TestASeatsOwnMemoryReachesTheExecutorsPrompt(t *testing.T) {
 	if !strings.Contains(system, "## Personal memory") {
 		t.Fatalf("the executor prompt has no memory section:\n%s", tail(system))
 	}
-	// The scripted model answers every auxiliary call with the same
-	// canned response, so what reaches the prompt is whichever memory the
-	// filter's answer selected — the point is that the seat's OWN store
-	// was read and the result was rendered, not which one it picked.
-	if !strings.Contains(system, "semantic commit") &&
-		!strings.Contains(system, "no stored memories surfaced") {
-		t.Fatalf("neither the memory nor the empty hint rendered:\n%s", tail(system))
+	// Ranking is code, with no model choosing among the notes, so the seat's
+	// one note renders: its OWN store was read and the result put in the prompt.
+	if !strings.Contains(system, "semantic commit") {
+		t.Fatalf("the seat's own note did not render:\n%s", tail(system))
 	}
 }
 
@@ -159,7 +156,7 @@ func fakeWiki(t *testing.T) *wikiInstance {
 		func(rw http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/content/search") {
 				// THE CQL, not the plain query: what this asserts is
-				// that the aux model's text reached the instance, and it
+				// that the executor's query reached the instance, and it
 				// arrives wrapped in the scope clause BuildCQL adds.
 				w.mu.Lock()
 				w.queries = append(w.queries, r.URL.Query().Get("cql"))

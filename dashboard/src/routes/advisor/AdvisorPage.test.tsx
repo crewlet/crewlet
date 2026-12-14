@@ -535,20 +535,20 @@ test("a row's instants carry no seconds and no year", async () => {
 test("findings of one class are one row, each subject inside it with its own fix", async () => {
   const fix: AdvisorKeptFinding["fix"] = {
     kind: "config_change",
-    sentence: "Run learning on a smaller model.",
+    sentence: "Run the box in a container.",
     options: [
-      { label: "Learn on Haiku", change: { entity: "roles", id: "x", set: {}, summary: "s" } },
+      { label: "Use a container", change: { entity: "roles", id: "x", set: {}, summary: "s" } },
     ],
   };
   const same = (n: number) =>
     finding({
-      class: "learning.auxiliary_model",
-      key: `learning.auxiliary_model:seat:s${n}`,
-      title: "Agents that learn on their main model.",
+      class: "sandbox.direct_box",
+      key: `sandbox.direct_box:seat:s${n}`,
+      title: "Agents whose box runs on the engine's own server.",
       severity: "note",
       fix,
       actions: {
-        primary: press({ kind: "apply", label: "Learn on Haiku", option: 0 }),
+        primary: press({ kind: "apply", label: "Use a container", option: 0 }),
         secondary: [],
       },
     });
@@ -558,9 +558,9 @@ test("findings of one class are one row, each subject inside it with its own fix
   const lines = [...document.querySelectorAll(".crewlet-attention-list__line")].map(
     (l) => l.textContent,
   );
-  expect(lines.filter((l) => l?.includes("Agents that learn on their main model."))).toEqual([
-    "Worth knowing: 3 seats: Agents that learn on their main model.",
-  ]);
+  expect(
+    lines.filter((l) => l?.includes("Agents whose box runs on the engine's own server.")),
+  ).toEqual(["Worth knowing: 3 seats: Agents whose box runs on the engine's own server."]);
   fireEvent.click(screen.getAllByRole("button", { name: /Details/ })[1]!);
   const inside = await screen.findByRole("list", { name: "Each of the 3 seats" });
   expect(
@@ -568,7 +568,7 @@ test("findings of one class are one row, each subject inside it with its own fix
       .getAllByRole("link")
       .map((a) => a.textContent),
   ).toEqual(["Seat 1", "Seat 2", "Seat 3"]);
-  expect(within(inside).getByRole("button", { name: "Learn on Haiku for Seat 2" })).toBeDefined();
+  expect(within(inside).getByRole("button", { name: "Use a container for Seat 2" })).toBeDefined();
   expect(within(inside).getByRole("button", { name: /More for Seat 3/ })).toBeDefined();
 });
 

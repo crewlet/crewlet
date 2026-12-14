@@ -878,12 +878,12 @@ test("people are their own rows, and say they take no turns", async () => {
   const grid = screen.getByText("By agent").closest(".spend-card") as HTMLElement;
   expect(within(grid).getByText(/maya/i)).toBeTruthy();
   expect(within(grid).getByText(/ana/i)).toBeTruthy();
-  expect(
-    within(grid).getAllByLabelText(/Auxiliary model spend for this person/).length,
-  ).toBeGreaterThan(0);
+  expect(within(grid).getAllByLabelText(/Auxiliary spend for this person/).length).toBeGreaterThan(
+    0,
+  );
 });
 
-// THE AUXILIARY MODEL'S SPEND IS NAMED FOR WHAT IT WAS FOR, in the words the
+// AUXILIARY SPEND IS NAMED FOR WHAT IT WAS FOR, in the words the
 // turn screen uses for the same records — never as background work outside
 // the seats, which it is not: every call is inside its seat's row already.
 test("the auxiliary card names each purpose and its provider calls", async () => {
@@ -891,22 +891,22 @@ test("the auxiliary card names each purpose and its provider calls", async () =>
     tokens: rollup(500, {
       by_worker: [
         { worker: "wake_triage", ...bucket(300, { calls: 7 }) },
-        { worker: "persist_decider", ...bucket(200, { calls: 1 }) },
+        { worker: "assistant_turn", ...bucket(200, { calls: 1 }) },
       ],
     }),
     viewer: VIEWER,
   });
   await settle();
-  const card = screen.getByText("Auxiliary model").closest(".spend-card") as HTMLElement;
+  const card = screen.getByText("Auxiliary calls").closest(".spend-card") as HTMLElement;
   expect(within(card).getByText("wake triage")).toBeTruthy();
   expect(within(card).getByText("7 calls")).toBeTruthy();
-  expect(within(card).getByText("persist decider")).toBeTruthy();
+  expect(within(card).getByText("assistant turn")).toBeTruthy();
   expect(screen.queryByText("Background workers")).toBeNull();
 });
 
 // WHO SPENT IT, THEN WHAT ON. The seats' table shares its row with the model
 // and team lists, stacked in the narrow track where every ranked list stands,
-// and the tasks share theirs with the auxiliary model: a team list in the wide
+// and the tasks share theirs with the auxiliary calls: a team list in the wide
 // track ran its bar a thousand pixels from the team's name.
 test("the ranked lists stand in the narrow track, beside the seats and the tasks", async () => {
   mount("#/settings/spend?window=30d", <Spend />, { tokens: rollup(1_000), viewer: VIEWER });
@@ -917,16 +917,16 @@ test("the ranked lists stand in the narrow track, beside the seats and the tasks
   expect(card("By model").parentElement!.className).toBe("spend-side");
   expect(card("By team").parentElement!.className).toBe("spend-side");
   expect(row("By model")).toBe(row("By agent"));
-  expect(row("Auxiliary model")).toBe(row("Most expensive tasks"));
-  expect(row("Auxiliary model")).not.toBe(row("By agent"));
+  expect(row("Auxiliary calls")).toBe(row("Most expensive tasks"));
+  expect(row("Auxiliary calls")).not.toBe(row("By agent"));
   // The wide card leads its row: first in the track, and first to be read.
   expect(row("By agent")!.firstElementChild).toBe(card("By agent"));
   expect(row("Most expensive tasks")!.firstElementChild).toBe(card("Most expensive tasks"));
 });
 
-// WITHOUT WORKLET THERE ARE NO TASKS TO RANK, and the auxiliary model's
+// WITHOUT WORKLET THERE ARE NO TASKS TO RANK, and the auxiliary calls'
 // card joins the side column rather than standing alone in a row of its own.
-test("where the company runs no Worklet, the auxiliary model joins the side column", async () => {
+test("where the company runs no Worklet, the auxiliary calls join the side column", async () => {
   mount(
     "#/settings/spend?window=30d",
     <Spend />,
@@ -943,7 +943,7 @@ test("where the company runs no Worklet, the auxiliary model joins the side colu
   await settle();
   const card = (title: string) =>
     screen.getByRole("heading", { name: title }).closest(".spend-card") as HTMLElement;
-  expect(card("Auxiliary model").parentElement!.className).toBe("spend-side");
+  expect(card("Auxiliary calls").parentElement!.className).toBe("spend-side");
   expect(screen.queryByRole("heading", { name: "Most expensive tasks" })).toBeNull();
   expect(document.querySelectorAll(".spend-pair").length).toBe(1);
 });
@@ -963,7 +963,7 @@ test("every ranked list takes the one label width, so the bars start at one x", 
           seats_total: 1,
         },
       ],
-      by_worker: [{ worker: "persist_decider", ...bucket(200, { calls: 1 }) }],
+      by_worker: [{ worker: "wake_triage", ...bucket(200, { calls: 1 }) }],
     }),
     token_series: (p: Record<string, unknown>) =>
       p.group === "unit"
@@ -978,7 +978,7 @@ test("every ranked list takes the one label width, so the bars start at one x", 
     viewer: VIEWER,
   });
   await settle();
-  for (const title of ["By model", "By team", "Auxiliary model"]) {
+  for (const title of ["By model", "By team", "Auxiliary calls"]) {
     const card = screen.getByRole("heading", { name: title }).closest(".spend-card")!;
     expect(card.querySelector("ul")?.classList.contains("spend-bars"), title).toBe(true);
   }
@@ -1029,7 +1029,7 @@ test("every empty Spend card says so with the one empty state", async () => {
   await settle();
   const task = screen.getByText("No task last changed in this window has spent tokens");
   expect(task.closest(".crewlet-empty-state")).not.toBeNull();
-  const aux = screen.getByText("The auxiliary model spent no tokens in this window");
+  const aux = screen.getByText("No auxiliary call spent tokens in this window");
   expect(aux.closest(".crewlet-empty-state")).not.toBeNull();
 });
 
@@ -1340,7 +1340,7 @@ test("a window that spent no tokens draws no breakdown cards and keeps the idle 
     "By model",
     "By team",
     "Most expensive tasks",
-    "Auxiliary model",
+    "Auxiliary calls",
   ]) {
     expect(screen.queryByText(title)).toBeNull();
   }

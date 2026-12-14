@@ -4170,7 +4170,7 @@ func (r FollowUpReason) Valid() bool {
 	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
 }
 
-// AuxTokens is what calls to a seat's AUXILIARY model cost, split as every engine
+// AuxTokens is what a turn's AUXILIARY calls cost, split as every engine
 // token figure is: the whole input, the share the provider's prompt cache served
 // and stored (a breakdown, never an addition), and the output.
 type AuxTokens struct {

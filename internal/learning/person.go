@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -15,6 +16,65 @@ import (
 // ([DiaryEntry.ShownTo]). A preference note naming nobody is never shown: a
 // row can arrive without a person (an older build's copy carries none), and
 // the read, not the writer, is the guarantee.
+
+// Subject identifies a person a turn spoke with: who a preference note is
+// about, and who a turn's senders are. Empty fields are "" rather than NULL:
+// a note's person columns hold them as written, and a resolved seat (Handle
+// set) and an unmapped external human (ExternalID plus Platform) are both
+// whole identities.
+type Subject struct {
+	// Handle is the seat's handle, when the person resolved to one.
+	Handle string
+	// ExternalID and Platform identify an unmapped external human.
+	ExternalID string
+	Platform   string
+	// Name is display only and is not part of the identity: a person
+	// renaming themselves on a chat surface must not orphan their notes.
+	Name string
+}
+
+// SubjectOf is the subject an inbound sender's identity names: the one
+// conversion, so a note written about a sender and a filter told who the
+// turn's senders are agree about who somebody is.
+func SubjectOf(id types.CanonicalIdentity) Subject {
+	return Subject{
+		Handle:     strings.TrimSpace(id.Handle),
+		ExternalID: strings.TrimSpace(id.ExternalID),
+		Platform:   strings.TrimSpace(id.Platform),
+		Name:       strings.TrimSpace(id.DisplayName),
+	}
+}
+
+// Resolved reports whether the subject is a known seat.
+func (s Subject) Resolved() bool { return s.Handle != "" }
+
+// Valid reports whether the subject identifies anyone at all.
+func (s Subject) Valid() bool {
+	return s.Handle != "" || (s.ExternalID != "" && s.Platform != "")
+}
+
+// Label is how a prompt names the subject: the display name, then in
+// parentheses the identity that outlives a rename ([Subject.PersonID]).
+// Either half stands alone when the other is missing, and "" means nobody.
+// One rendering, so the id a prompt shows is the one a writer passes back as
+// a note's `person`.
+func (s Subject) Label() string {
+	name := strings.TrimSpace(s.Name)
+	id := strings.TrimSpace(s.Handle)
+	if id == "" {
+		id = strings.TrimSpace(s.ExternalID)
+		if platform := strings.TrimSpace(s.Platform); id != "" && platform != "" {
+			id = platform + ":" + id
+		}
+	}
+	switch {
+	case name != "" && id != "" && name != id:
+		return name + " (" + id + ")"
+	case name != "":
+		return name
+	}
+	return id
+}
 
 // PersonID is how a seat names a subject in a note's `person`: a colleague's
 // handle, anyone else's platform and id as `platform:id`. It is the identity

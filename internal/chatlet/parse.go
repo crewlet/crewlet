@@ -347,9 +347,9 @@ func (p *Parser) inbound(record MutationRecord) notify.Inbound {
 		// whole follow model turns on that emptiness meaning "this
 		// started nothing yet".
 		notify.ThreadField: n.ThreadRoot,
-		// A CHATLET SENDER IS A HANDLE. Both keys carry it: the learning
-		// subsystem resolves a counterparty from the sender key and the
-		// self-action guard reads the actor key, and here they are one
+		// A CHATLET SENDER IS A HANDLE. Both keys carry it: a turn's senders
+		// are resolved from the sender key and the self-action guard reads
+		// the actor key, and here they are one
 		// value rather than an id and a name for it.
 		notify.UserField:  n.Author,
 		notify.ActorField: n.Author,

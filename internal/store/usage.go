@@ -16,7 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
-// What one node's seats, its schedules and the people its auxiliary model spent
+// What one node's seats, its schedules and the people its auxiliary calls spent
 // for did in one company day, read from this node's own records — the INPUT to
 // the usage domain's publisher.
 //
@@ -102,9 +102,8 @@ type UsageDay struct {
 	// window, ordered by scope and name.
 	Schedules []UsageSchedule
 
-	// People are the PEOPLE the auxiliary model spent for in the window —
-	// a person's questions on the operator surface, a pass on a unit a
-	// person leads — ordered by handle. A person is no seat: no agent id,
+	// People are the PEOPLE auxiliary calls spent for in the window —
+	// a person's questions on the operator surface — ordered by handle. A person is no seat: no agent id,
 	// no turns, no reads, only spend.
 	People []UsagePerson
 

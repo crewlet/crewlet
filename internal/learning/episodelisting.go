@@ -68,8 +68,8 @@ var episodeListingColumns = func() string {
 //
 // It ends at limit rows, or before the row that would take the text it holds
 // ([textBytes]) past maxBytes, whichever comes first: the openings bound two
-// texts, and the label, the outcome, the tool and skill lists and a compacted
-// row's patterns are bounded by nothing a row holds to.
+// texts, and the label, the outcome and the tool and skill lists are bounded
+// by nothing a row holds to.
 func (e *Episodes) Listing(ctx context.Context, handle string, limit, opening, maxBytes int) ([]ListedEpisode, error) {
 	if limit <= 0 {
 		limit = defaultEpisodeListing

@@ -100,7 +100,7 @@ type bucket struct {
 //
 // FIFTEEN SECONDS, the usage domain's and the live meters' cadence, so a named
 // window trails the counter by at most two. A turn's buckets are flushed before
-// its end and its reflection pass's sentinel ([Ledger.FlushTurn]).
+// its end ([Ledger.FlushTurn]).
 //
 // SAFE FOR CONCURRENT USE: a flush may run on the timer, at a turn's end and at
 // the stop at once. A publish never runs under its lock.
@@ -184,10 +184,9 @@ func (l *Ledger) Flush(ctx context.Context) {
 }
 
 // FlushTurn publishes one turn's buckets now, of every stage — called before a
-// turn segment publishes its end and before its reflection pass publishes its
-// sentinel. The turn's page asks for the turn again at both, so each record is
-// on the stream before the event that makes a reader ask, rather than a flush
-// interval after it. Nil-safe.
+// turn segment publishes its end. The turn's page asks for the turn again then,
+// so each record is on the stream before the event that makes a reader ask,
+// rather than a flush interval after it. Nil-safe.
 func (l *Ledger) FlushTurn(ctx context.Context, turnID string) {
 	if l == nil || turnID == "" {
 		return

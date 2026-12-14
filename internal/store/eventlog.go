@@ -210,7 +210,7 @@ type Spend struct {
 
 	// Calls is how many PROVIDER CALLS the row covers — a phase's rounds,
 	// an auxiliary record's coalesced calls — and zero on a row that is no
-	// call. Stage is an auxiliary record's stage (`turn`, `reflection`, …),
+	// call. Stage is an auxiliary record's stage (`turn`, `background`, …),
 	// empty on every other row. schema/0040.
 	Calls int    `json:"calls,omitempty"`
 	Stage string `json:"stage,omitempty"`

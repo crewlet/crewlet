@@ -37,8 +37,8 @@ var log = logging.Get("agent.prefetch")
 
 // # Every block neutralises what a store hands it
 //
-// Memories, traits, skills and a past turn's account are what a model wrote
-// after reading other people's words, so each is neutralised under the turn's
+// Memories and a past turn's account are what a model wrote after reading
+// other people's words, so each is neutralised under the turn's
 // token before it enters the prompt, not only the thread and the ask. A gate
 // reads every string of [Blocks] by reflection (blockfence_test.go), so a new
 // block cannot skip it by being left off a list.
@@ -70,13 +70,6 @@ type Blocks struct {
 	// EpisodeRecall is similar work this seat has done before.
 	EpisodeRecall string
 
-	// CounterpartyProfile is what this seat has observed about whoever
-	// triggered the turn.
-	CounterpartyProfile string
-
-	// SynthesizedSkills are the procedures this seat wrote for itself.
-	SynthesizedSkills string
-
 	// OpenAsks is the seat's own open questions to the people who triggered
 	// the turn, with the call that withdraws each ([Fetcher.openAsks]).
 	OpenAsks string
@@ -91,13 +84,6 @@ type Blocks struct {
 	// is [UnreadSystemsHint]: counted, since a deadline missed on every turn
 	// is a fleet whose atlas the seats never see.
 	SystemsLate bool
-
-	// SkillIDs are the ids behind that block, carried out because a skill
-	// OFFERED to a turn is a skill used: the curator ages a skill on when
-	// it was last used, so a menu that never reports back would archive
-	// the procedures a seat reads every single turn. Ids rather than
-	// names, since a rename must not restart the clock.
-	SkillIDs []string
 
 	// TurnEmbedding is what became of the turn's one vector: embedded,
 	// failed, or a company with no embeddings — "" where no search asked for
@@ -167,16 +153,14 @@ type Answered struct {
 
 // Empty reports that nothing was surfaced at all.
 func (b Blocks) Empty() bool {
-	return b.PersonalMemory == "" &&
-		b.EpisodeRecall == "" && b.CounterpartyProfile == "" &&
-		b.SynthesizedSkills == "" && b.ThreadContext == "" && b.OpenAsks == "" && b.Systems == ""
+	return b.PersonalMemory == "" && b.EpisodeRecall == "" && b.ThreadContext == "" &&
+		b.OpenAsks == "" && b.Systems == ""
 }
 
 // Request is one turn's worth of context to prefetch against.
 type Request struct {
 	// Seat is the agent whose prompt this is. Its handle is what its
-	// episodes, skills and counterparty profiles are keyed on (see
-	// internal/learning's package doc).
+	// episodes are keyed on (see internal/learning's package doc).
 	Seat *org.Role
 
 	// AgentID is the seat's derived runtime id, which is what the diary is
@@ -440,16 +424,6 @@ type Episodes interface {
 	Unsearchable(ctx context.Context, handle, model string) (int, error)
 }
 
-// Counterparties is what this seat has observed about other people.
-type Counterparties interface {
-	Get(ctx context.Context, observer string, subject learning.Subject) (learning.Profile, bool, error)
-}
-
-// Skills are the procedures this seat has written for itself.
-type Skills interface {
-	List(ctx context.Context, handle string, opts learning.ListOptions) ([]learning.Skill, error)
-}
-
 // Threads reads back the chat thread a turn was woken in.
 //
 // Satisfied by *notify.ThreadReaders, whose fan-out reads a thread only from
@@ -483,10 +457,8 @@ type Sources struct {
 	Build         string
 	AccessChanged func(ctx context.Context, handle string) types.ToldPosition
 
-	Diary          Diary
-	Episodes       Episodes
-	Counterparties Counterparties
-	Skills         Skills
+	Diary    Diary
+	Episodes Episodes
 
 	// Asks reads the seat's open asks to a person who triggered the turn.
 	// Nil on a company whose tracker is not Worklet's, which renders none.
@@ -568,18 +540,13 @@ func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 	vector := f.vectorFor(ctx, r, &embedded)
 	run(&blocks.PersonalMemory, func() string { return f.personalMemory(ctx, r, vector) })
 	run(&blocks.EpisodeRecall, func() string { return f.episodeRecall(ctx, r, vector) })
-	run(&blocks.CounterpartyProfile, func() string { return f.counterpartyProfile(ctx, r) })
 	run(&blocks.OpenAsks, func() string { return f.openAsks(ctx, r) })
-	// The systems and the skills each run in their own goroutine rather than
-	// a run(), because each reports something back besides its prose.
+	// The systems run in their own goroutine rather than a run(), because
+	// they report something back besides their prose.
 	wg.Go(func() {
 		defer recoverInto(&blocks.Systems)
 		block := f.systems(ctx, r)
 		blocks.Systems, blocks.SystemsNamed, blocks.SystemsLate = block.text, block.named, block.late
-	})
-	wg.Go(func() {
-		defer recoverSkills(&blocks.SynthesizedSkills, &blocks.SkillIDs)
-		blocks.SynthesizedSkills, blocks.SkillIDs = f.synthesizedSkills(ctx, r)
 	})
 	// Its own goroutine too, and for the same reason twice over: it reports
 	// a message count AND two facts the prose cannot carry.
@@ -632,29 +599,15 @@ func recoverThread(b *Blocks) {
 	}
 }
 
-// recoverSkills is [recoverInto] for the skills block, which has two outputs
-// too.
-//
-// BOTH are cleared: ids naming skills whose menu never rendered would be
-// reported as used by a turn that was never told about them, which is the
-// one way this list can lie to the curator.
-func recoverSkills(into *string, ids *[]string) {
-	if r := recover(); r != nil {
-		contained := panics.Recovered(panics.ScopePrefetch, r)
-		log.Error("prefetch_block_panicked", "panic", r, "stack", contained.Stack)
-		*into, *ids = "", nil
-	}
-}
-
 // joinBullets renders a block's bullets, dropping the empty ones.
 //
 // No character budget: one admits the first bullet whatever its size and
-// silently drops every later one, so a second sender's profile never renders.
+// silently drops every later one.
 // Each block is bounded by its own item cap (memories shown, episodes
 // recalled), which lands on whole entries.
 //
-// The empty-drop is load-bearing: learning.RenderPastTurn and renderSkill
-// return "" for an entry with nothing to say, and joining those blindly leaves
+// The empty-drop is load-bearing: learning.RenderPastTurn returns "" for an
+// entry with nothing to say, and joining those blindly leaves
 // blank bullets in the prompt.
 func joinBullets(bullets []string) string {
 	kept := make([]string, 0, len(bullets))

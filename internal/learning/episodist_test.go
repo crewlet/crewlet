@@ -47,7 +47,6 @@ func epTurn() learning.Turn {
 			TaskSummary:   "the staging deploy keeps failing",
 			PlanSummary:   "read the pipeline, then reply",
 			ToolSequence:  []string{"read_pipeline", "reply"},
-			SkillsUsed:    []string{"skill-a"},
 			ReviewOutcome: "done", ConversationKey: "chat:general",
 		},
 	}
@@ -91,8 +90,6 @@ func TestACompletedTurnBecomesAnEpisode(t *testing.T) {
 		t.Errorf("conversation key = %q", ep.ConversationKey)
 	case ep.Duration != 3*time.Second:
 		t.Errorf("duration = %s", ep.Duration)
-	case ep.Kind != learning.KindRaw:
-		t.Errorf("kind = %q, want a raw row", ep.Kind)
 	}
 }
 
@@ -165,8 +162,7 @@ func TestTheWorkKeyReachesTheRow(t *testing.T) {
 // A turn that fails without acting is NAK'd and redelivered, so the same
 // trigger legitimately runs again — under a new turn id. Keyed on that, the
 // unique index has nothing to collide with and the retry writes a SECOND row:
-// the seat then recalls one piece of work twice, and every later skill
-// synthesis is weighted by a duplicate. The dedupe has to key on the identity
+// the seat then recalls one piece of work twice. The dedupe has to key on the identity
 // a redelivery reproduces, which is the work key. See ADR-0017.
 func TestTwoRunsOfOneTriggerCollapseToOneEpisode(t *testing.T) {
 	t.Parallel()
@@ -205,9 +201,8 @@ func TestTwoRunsOfOneTriggerCollapseToOneEpisode(t *testing.T) {
 
 // AN ABSENT WORK KEY STAYS ABSENT, even when the turn id has a work key's
 // shape. A turn with no ledgerable trigger carries no work key, and its turn
-// id is a RUN: falling back to it arms the counterparty guard with a value that
-// means nothing, which is the exact disarming [Counterparties.Record] keeps the
-// last KEYED unit of work to avoid.
+// id is a RUN: falling back to it would key the episode's dedupe on a value
+// no redelivery reproduces.
 func TestAnUnkeyedTurnAnswersNoWorkKey(t *testing.T) {
 	t.Parallel()
 	keyShaped := epTurn()
@@ -221,8 +216,8 @@ func TestAnUnkeyedTurnAnswersNoWorkKey(t *testing.T) {
 	unkeyed := epTurn()
 	unkeyed.Event.TurnID, unkeyed.Event.WorkKey = uuid.NewString(), ""
 	if got := unkeyed.WorkKey(); got != "" {
-		t.Errorf("work key = %q, want empty — a fabricated key disarms the "+
-			"counterparty dedupe for the next real one", got)
+		t.Errorf("work key = %q, want empty — a fabricated key collapses two "+
+			"different turns onto one episode", got)
 	}
 	// Its DELIVERY still has an identity, or every unkeyed turn in the
 	// company would collapse onto one mark and reflect exactly once.
@@ -252,13 +247,12 @@ func TestAFailedTurnIsStillRecorded(t *testing.T) {
 	}
 }
 
-// A SELF-PERSISTED TURN IS STILL AN EPISODE, unlike for the persist decider:
-// the diary holds what the agent CONCLUDED, an episode holds what it DID,
-// and one is not the other.
+// A SELF-PERSISTED TURN IS STILL AN EPISODE: the diary holds what the agent
+// CONCLUDED, an episode holds what it DID, and one is not the other.
 func TestASelfPersistedTurnIsStillRecorded(t *testing.T) {
 	t.Parallel()
 	turn := epTurn()
-	turn.Event.AllToolNames = []string{toolname.ReflectAndPersist}
+	turn.Event.ToolSequence = []string{toolname.ReflectAndPersist}
 	if reason := episodist(t, episodes(t)).Skip(turn); reason != "" {
 		t.Fatalf("skipped a self-persisted turn: %s", reason)
 	}
