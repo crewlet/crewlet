@@ -672,6 +672,46 @@ func (s *suite) runScatter(t *testing.T) {
 		}
 	})
 
+	// A WITHDRAWAL ENDS ITS ANSWERS' CONTEXT BEFORE IT WAITS FOR THEM
+	// ([queue.AnswerFunc]): an answer waiting on work of its own hears it
+	// and returns now, so the withdrawal is held only as long as the answers
+	// take to stop, never to the end of their askers' waits (an ask to seal a
+	// kept box waits minutes on the seal, internal/engine).
+	t.Run("a_withdrawal_ends_its_answers_context_before_it_waits", func(t *testing.T) {
+		t.Parallel()
+		q := s.start(ctx, t)
+		subject := ns(t) + ".ask"
+		entered, ended := make(chan struct{}), make(chan error, 1)
+		var enter sync.Once
+		stop, err := q.Serve(ctx, subject, queue.ConcurrentAnswers,
+			func(answering context.Context, _ []byte) ([]byte, error) {
+				enter.Do(func() { close(entered) })
+				<-answering.Done()
+				ended <- answering.Err()
+				return []byte("stopped"), nil
+			})
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+		asked, cancelAsk := context.WithTimeout(ctx, hangFor)
+		defer cancelAsk()
+		go func() { _, _ = q.Ask(asked, subject, []byte("q"), 1) }()
+		select {
+		case <-entered:
+		case <-time.After(stallFor): //fixedwait:liveness
+			t.Fatalf("the answerer was never called, in %s (stallFor)", stallFor)
+		}
+		bound, cancel := context.WithTimeout(ctx, stallFor)
+		defer cancel()
+		if err := stop(bound); err != nil {
+			t.Fatalf("a withdrawal with an answer waiting on its context answered %v: it waited "+
+				"for an answer it never told to stop", err)
+		}
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the answer's context ended with %v, want %v from the withdrawal", err, context.Canceled)
+		}
+	})
+
 	// A REPLY OVER THE CEILING IS A MISSING ANSWER, on every backend. The
 	// real broker's client refuses to publish it, so the asker hears
 	// nothing; a twin that delivered it would certify an answerer whose
