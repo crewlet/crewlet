@@ -172,6 +172,9 @@
   - `internal/usage.TestTheFloorIsCountedOnTheFleetsTimeNotThisNodesClock`
   - `internal/engine.TestASeatsPastCoversExactlyTheFloorItWasReadAt`
   - `internal/api/queries.TestALivePauseStraddlingTheFloorStillStopsTheSeat`
+  - `internal/schedule.TestAFireIsStampedOnTheFleetsTimeNotTheSchedulersClock`
+  - `internal/api/queries.TestAFireSettlesOnTheFleetsTimeNotEitherNodesClock`
+  - `internal/engine.TestAFounderSeedsIDIsJudgedWithItsAllowancesOnThisNodesClock`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -270,7 +273,10 @@ leaders' disagreement, an episode's length the span its own tracker measured),
 the Advisor's deep run (its start a `Started` minted once before it runs and
 carried on its progress lines, so a holder closing it after its writer stopped
 records that start whatever its own clock reads; shown running only while the
-log's stamp of its newest line is recent on the pinned reading),
+log's stamp of its newest line is recent on the pinned reading), a schedule
+fire's settle (its `FiredAt` a `Started` its claimer stamps, carried through
+the dispatch ledger and the usage history and aged on that pinned reading, so
+no node counts a still-running turn's fire as having moved nothing),
 and an OpenID Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
@@ -342,7 +348,12 @@ ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
 A model's limit is a third: the node a resume meets it on converts the
 vendor's retry instant, or its limit probe's next call, into the refusal the
 resume is held on (`engine.atReceipt`); the probe's own instant stays that
-node's.
+node's. The founder seed's invitation id is judged rather than converted:
+whatever runs the engine minted its instant, and the receiving node checks it
+on one reading of its own clock with explicit allowances, `founderSkew` (five
+minutes) ahead for the two hosts' clocks and `statelog.MintHorizon` behind for
+the operation keys the ledger keeps (`engine.Engine.founderIDFresh`); the
+invitation's expiry is minted on fleet time.
 
 **A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
 held to `fleettime.WindowClockErr` and read once per pass): every judgment it makes

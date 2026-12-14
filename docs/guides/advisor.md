@@ -133,7 +133,7 @@ Work sent to a paused agent waits; nothing is dropped.
 **Schedules that rarely change anything** (`schedule.unproductive`, `costs`), one per schedule, is yours to weigh. The item names the schedule and its runs that changed something (`health-check (changed something once in 12 runs)`); evidence counts them (`fires`, `moved`). Listed when a schedule still in the document fired seven or more times in the last 7 days and one in ten or fewer fires moved work.
 
 - A fire moved work when its turn changed anything in the tracker or pages other than comments and watchers (a new item, status, assignee, field, link, file, or a page created, saved, renamed, moved, labelled or removed), pushed code, opened a change or gave a review; a turn that only commented, or wrote nothing, did not.
-- A fire from the last hour is left out; its turn may still be running.
+- A fire from the last hour is left out; its turn may still be running. The hour is counted on the [fleet's time](deployment.md#signed-on-one-node-judged-on-another) from the instant the scheduler claimed the fire, so no server counts a fire early, whichever server's clock is off.
 - Not judged: a schedule on an agent granted a vendor home for work (GitHub with a write permission, GitLab, Jira or Confluence), which writes where the engine keeps no per-turn record, and any schedule of a company whose tracker is a vendor's.
 - Each fire still started a turn on the agent's models.
 

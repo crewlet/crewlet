@@ -124,7 +124,7 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	}
 
 	none := flushFixed(t, store.UsageDay{Schedules: []store.UsageSchedule{{ScopeType: "role", ScopeID: "Dev",
-		Name: "standup", Fires: []store.UsageFire{{At: time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)}}}}})
+		Name: "standup", Fires: []store.UsageFire{{At: fleettime.StoredStarted(time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC))}}}}})
 	if m, held := applied(t, none, usage.Subject{Kind: usage.KindMeters}); held {
 		t.Errorf("a day that counted nothing holds meters %+v", m.Meters)
 	}

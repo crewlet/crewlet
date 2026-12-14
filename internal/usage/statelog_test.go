@@ -147,7 +147,7 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 		working := int64(120_000)
 		rec.Turns.WorkingMS = &working
 	case "Fire.ScheduledAt":
-		rec.Fires[0].ScheduledAt = rec.Fires[0].At
+		rec.Fires[0].ScheduledAt = rec.Fires[0].At.Shown()
 	case "Fire.FireLabel":
 		rec.Fires[0].FireLabel = "20260923T0900"
 	case "Record.Superseded":
@@ -266,7 +266,7 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		rec.Reads = []usage.Read{{PageID: "p-" + id, Backend: "native", Via: "search", Count: 2}}
 	case usage.KindSchedule:
 		subject.ScopeType, subject.ScopeID, subject.Schedule = "role", "Dev", id
-		rec.Fires = []usage.Fire{{At: time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC),
+		rec.Fires = []usage.Fire{{At: fleettime.StoredStarted(time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)),
 			Target: "dev", Outcome: "fired"}}
 	case usage.KindPerson:
 		subject.Person = id

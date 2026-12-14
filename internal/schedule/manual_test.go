@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -27,7 +28,7 @@ type manualRig struct {
 func manualOver(t *testing.T, o *org.Organization, apply ...func(*ManualOptions)) manualRig {
 	t.Helper()
 	h := build(t, o)
-	opts := ManualOptions{Publisher: h.q, Ledger: h.ledger}
+	opts := ManualOptions{Publisher: h.q, Ledger: h.ledger, Fleet: h.opts.Fleet}
 	for _, fn := range apply {
 		fn(&opts)
 	}
@@ -50,11 +51,16 @@ func (r manualRig) ask(t *testing.T, scope types.ScheduleScope, ref, name, ask s
 
 func TestNewManualRefusesAnUnusableWiring(t *testing.T) {
 	t.Parallel()
-	if _, err := NewManual(ManualOptions{Ledger: NewMemoryLedger()}); !errors.Is(err, ErrNoPublisher) {
+	fleet := fleettime.New(nil, nil)
+	if _, err := NewManual(ManualOptions{Ledger: NewMemoryLedger(), Fleet: fleet}); !errors.Is(err, ErrNoPublisher) {
 		t.Fatalf("no publisher: err = %v, want ErrNoPublisher", err)
 	}
-	if _, err := NewManual(ManualOptions{Publisher: newQueue()}); !errors.Is(err, ErrNoLedger) {
+	if _, err := NewManual(ManualOptions{Publisher: newQueue(), Fleet: fleet}); !errors.Is(err, ErrNoLedger) {
 		t.Fatalf("no ledger: err = %v, want ErrNoLedger", err)
+	}
+	if _, err := NewManual(ManualOptions{Publisher: newQueue(), Ledger: NewMemoryLedger()}); !errors.Is(err,
+		ErrNoFleetTime) {
+		t.Fatalf("no fleet time: err = %v, want ErrNoFleetTime", err)
 	}
 }
 

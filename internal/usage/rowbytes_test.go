@@ -70,7 +70,7 @@ func TestAPageOfFiresEndsAtItsBytes(t *testing.T) {
 			break
 		}
 		last := runs[len(runs)-1]
-		q.BeforeAt, q.BeforeKey = last.FiredAt, last.Key()
+		q.BeforeAt, q.BeforeKey = last.FiredAt.Shown(), last.Key()
 	}
 	want := []string{"turn-0", "turn-1", "turn-2", "turn-3", "turn-4"}
 	if !slices.Equal(seen, want) || !slices.Equal(sizes, []int{2, 2, 1}) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 )
 
@@ -19,7 +20,7 @@ func fire(scopeID, name, label, target string) schedule.Run {
 			Scope: types.ScheduleScopeRole, ScopeID: scopeID,
 			ScheduleName: name, FireLabel: label, TargetHandle: target,
 		},
-		ScheduledAt: fireAt, FiredAt: fireAt, Outcome: schedule.OutcomeFired,
+		ScheduledAt: fireAt, FiredAt: fleettime.StoredStarted(fireAt), Outcome: schedule.OutcomeFired,
 	}
 }
 
