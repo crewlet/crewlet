@@ -33,14 +33,8 @@ import { overflowing } from "~/testing.tsx";
 /** The host a link names, parsed as the browser parses it, never read off its text. */
 const hostOf = (href: string | null) =>
   href === null ? null : new URL(href, location.href).hostname;
-import {
-  BridgeLog,
-  BridgeSummary,
-  ExecutorScreen,
-  doingLine,
-  runTitle,
-  taskTitle,
-} from "./Executors.tsx";
+import { BridgeLog, BridgeSummary, ExecutorScreen, doingLine } from "./Executors.tsx";
+import { runTitle, taskTitle } from "./runStatus.tsx";
 import type { ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
 import { notRunningWords } from "./browser/words.ts";
 import { healthFrame } from "~/test/health.ts";

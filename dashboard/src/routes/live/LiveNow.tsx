@@ -80,7 +80,7 @@ import { DecisionRow } from "~/components/DecisionRow.tsx";
 import { LiveDot, LiveRoom, LiveTurnRow } from "~/components/LiveTurnRow.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
-import { RunStatus, runTitle } from "./Executors.tsx";
+import { RunStatus, runTitle } from "./runStatus.tsx";
 import { useRuns } from "~/lib/runs.ts";
 import { RecentPhases } from "./RecentPhases.tsx";
 import { useAgents, useEngineHealth, useEvents, useOrg } from "~/lib/store-hooks.ts";
