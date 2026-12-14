@@ -7194,8 +7194,11 @@ the bound with every plan file shed is refused whole, as `too_large`. The
 capture names a shed only once every node applying the executor log reads
 version 18 (`SessionPolicy.ShedRead`, from `statelog.Readers`): an older
 applier would retain the capture, and the seat's continuation with it, so
-until then a pack that shed is refused as `too_large`, as before plans were
-shed. The paths are the harness's, which its model may have named: a shed
+until then a shed pack is kept all the same as a version 17 capture naming
+no shed, and the node that took it logs the files
+(`executor_session_plans_shed`, `recorded=false`): no version 17 field says
+a shed honestly. Refusing it would lose a session main keeps, over plans
+main never carried. The paths are the harness's, which its model may have named: a shed
 path is somebody's name (`untrusted:"name"`), its note fenced, and the box's
 word on it is held to the pack's shape and the archive's size, never
 trusted past them. A read of a session's plans is held to a transcript
