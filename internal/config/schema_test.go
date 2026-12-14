@@ -738,7 +738,7 @@ roles:
     contact: {slack_user_id: U0FOUNDER}
   - name: CEO
     handle: ceo
-    llm: {default: default, judge: sub}
+    llm: {default: default, triage: sub}
     schedules:
       - {name: standup, cron: "0 9 * * 1-5", task: post a status note}
 units:

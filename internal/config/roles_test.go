@@ -70,7 +70,6 @@ roles:
     llm:
       default: fast
       review: [big, bigger]
-      judge: cheap
       triage: cheaper
 `).Roles[0].Seat()
 		if !slices.Equal(seat.LLM, org.ProviderKeys{"fast"}) {
