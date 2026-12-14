@@ -138,9 +138,8 @@ func (s *Surface) WithGuard(g Guard) *Surface {
 
 // SeatCallable is a tool that needs to know which seat is calling it.
 //
-// The tools that speak FOR a seat (asking a colleague, marking an onboarding
-// step, recalling the agent's own episodes): each
-// is an authorization decision, forgeable if the seat arrived in the model's
+// The tools that speak FOR a seat (asking a colleague, commenting on a work
+// item): each is an authorization decision, forgeable if the seat arrived in the model's
 // arguments. Also `delegate`, whose workers count their calls on the log of the
 // turn it is called as ([Surface.Admit]'s), so the run's record keeps them with
 // the call that made them.
