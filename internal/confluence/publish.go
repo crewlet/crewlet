@@ -436,32 +436,6 @@ func pruneSkills(ctx context.Context, opts PublishOptions,
 	return pruned, notes, nil
 }
 
-// Promote publishes an auto-drafted skill by moving it out of the drafts
-// parent — which IS the review gesture, and is why the read-side exclusion
-// keys on the ancestor chain rather than on a flag somebody has to remember
-// to clear.
-//
-// The TITLE PREFIX is cleared with it, because it is the fail-closed
-// backstop for a lookup that could not read the chain: leaving it on a
-// published page would keep hiding a skill a lead deliberately approved.
-func Promote(ctx context.Context, client *Client, pageID string) (Page, error) {
-	if client == nil {
-		return Page{}, errors.New("confluence: no client")
-	}
-	page, err := client.PageByID(ctx, pageID)
-	if err != nil {
-		return Page{}, err
-	}
-	title := strings.TrimPrefix(page.Title, knowledge.AutoDraftTitlePrefix)
-	if err := client.MovePage(ctx, page.ID, title, page.Version, ""); err != nil {
-		return Page{}, err
-	}
-	page.Title = title
-	page.Ancestors = nil
-	page.Version++
-	return page, nil
-}
-
 // SkillPages reads a space's pages as the registry's own shape.
 func SkillPages(ctx context.Context, client *Client, space string) ([]skills.Page, error) {
 	pages, err := client.PagesIn(ctx, space)

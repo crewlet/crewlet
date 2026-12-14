@@ -108,7 +108,7 @@ func (r *Runner) spawnEntry(ctx context.Context, m meter, ph phase.Phase, round 
 		// Every call the run makes is recorded on its one round ([runRound]).
 		Round: runRound,
 		// The parent turn, or every seat-scoped tool in the grant fails.
-		Turn: m.turn,
+		Turn: r.cfg.Turn.Context,
 		// The parent's load-before-use gate, so spawning reaches nothing
 		// the parent would need a skill for; built from the CHILD's
 		// surface, so the guard and the catalogue read one active list.

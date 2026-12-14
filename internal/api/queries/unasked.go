@@ -1,11 +1,10 @@
-// Three readers that were written, tested, and asked by nothing.
+// Two readers that were written, tested, and asked by nothing.
 //
 // Each of these has existed for as long as the subsystem behind it: the item
-// search a seat calls with `search_work_items`, the counterparty profiles the
-// learning loop writes, and the per-recipient routing the tracker's applier
-// records.
-// Every one of them is read by the engine itself and reaches no screen, which
-// is the quietest way for a feature to be absent — it is not missing, it is
+// search a seat calls with `search_work_items`, and the per-recipient routing
+// the tracker's applier records.
+// Both are read by the engine itself and reach no screen, which is the
+// quietest way for a feature to be absent — it is not missing, it is
 // merely unaddressable.
 
 package queries

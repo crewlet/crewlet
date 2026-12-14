@@ -252,9 +252,9 @@ Admin, and any custom role or permission set that administers a space, is an adm
 
 ## Query-Time Confluence Search
 
-Crewlet keeps no local copy of Confluence content. Shared knowledge is searched **live at query time**: the auxiliary model turns a turn's trigger into a short text query (once per turn) and the searcher runs it as CQL against `/rest/api/content/search`. There is no startup walk, no vector index and no webhook-driven re-index of page bodies.
+Crewlet keeps no local copy of Confluence content. Shared knowledge is searched **live at query time**: the seat writes a short text query with `search_knowledge` and the searcher runs it as CQL against `/rest/api/content/search`. There is no startup walk, no vector index and no webhook-driven re-index of page bodies.
 
-The query text is **capped and escaped** before it reaches the CQL literal: a pathologically long fragment is a slow query and a sign the auxiliary model misbehaved, and an unescaped quote would end the literal early.
+The query text is **capped and escaped** before it reaches the CQL literal: a pathologically long fragment is a slow query, and an unescaped quote would end the literal early.
 
 The search backs the `search_knowledge` builtin (see [Knowledge System](../concepts/knowledge-system.md#relevant-knowledge-prefetch)). Agents that want to search or read Confluence directly use the `confluence_search` and `confluence_get_page` MCP tools.
 
@@ -295,17 +295,15 @@ units:
 
 Read scope is computed at query time from the normalised `knowledge.scope`, so a live config edit takes effect with no restart. With the config above, *every* agent's search is scoped to `{HANDBOOK, GENERAL}` regardless of unit; an Engineering agent is **not** restricted to `ENG`.
 
-**Unreviewed auto-drafted skills never reach an agent.** A hit whose ancestor chain includes `Auto-Drafted Skills` is dropped, and so is one whose title still carries the `[Auto-draft] ` prefix: two tests, because the first can silently stop matching (an instance that answered without the ancestor expand). A lead publishes a draft by **moving it out** of that parent, the review gesture; the prefix is cleared with it.
-
 **The tool-skills space is not knowledge.** Pages in `knowledge.skills_container` (default `TS`) are machinery: a seat told to read one would follow an instruction written for a different phase of a different turn. They are excluded from search and from routing, while still indexed into the skill registry.
 
 ### When Confluence search is unavailable
 
 A search that cannot run answers empty (logged, never an error): no `confluence` block, an org token that did not resolve, an unreachable instance, a refused query. **A turn must not die because a wiki was slow**, so every failure path is an empty result, which `search_knowledge` tells the seat was not a search.
 
-A cheap **no-I/O pre-gate** applies too: when a search is a guaranteed no-op (no scope AND no per-seat credential), the turn-start prefetch skips the auxiliary model call that would have generated the query, the expensive half.
+A cheap **no-I/O pre-gate** applies too: when a search is a guaranteed no-op (no scope AND no per-seat credential), `search_knowledge` says so without a round trip.
 
-The search needs a Confluence connection and a model for query generation. It needs **no** database and **no** embeddings provider.
+The search needs a Confluence connection. It needs **no** database and **no** embeddings provider.
 
 ---
 

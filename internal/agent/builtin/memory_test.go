@@ -75,31 +75,6 @@ func (c *countingEpisodes) ForConversation(_ context.Context, _, _ string, limit
 	return nil, nil
 }
 
-// The body cap (max_body_chars) holds on what refine_skill stores, or a skill
-// that grows an annotation per turn grows without bound.
-func TestARefinementOverTheBodyCapIsRefused(t *testing.T) {
-	t.Parallel()
-	skills := &recordingSkills{skill: learning.Skill{ID: "s-1", Name: "deploys", Version: 3}}
-	tool := registered(t, builtin.Deps{Refinable: skills, SkillBodyMax: 100},
-		builtin.RefineSkillTool)
-
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"skill_name": "deploys",
-		"content":    strings.Repeat("x", 200),
-	})
-	if !res.Failed {
-		t.Fatalf("a 200-character body was accepted under a cap of 100: %q", res.Output)
-	}
-	if !strings.Contains(res.Output, "max_body_chars") {
-		t.Errorf("the refusal does not name the setting: %q", res.Output)
-	}
-	// REFUSED, not truncated, and therefore not written: half a procedure
-	// is worse than the one the seat already has.
-	if skills.updated {
-		t.Error("the over-cap body was stored anyway")
-	}
-}
-
 // ONE STORE, ONE RULE: every writer sharing the diary's content bound refuses
 // an over-long note. A clipped note is worse than a refused one — the seat
 // reads back half of what it wrote and cannot tell — and the refusal NAMES the
@@ -125,14 +100,13 @@ func TestEveryDiaryWriterRefusesAnOverLongNoteAndNamesTheCap(t *testing.T) {
 			},
 		},
 		{
-			name: "refine_skill reason",
-			tool: builtin.RefineSkillTool,
-			args: func(c string) map[string]any {
-				return map[string]any{"skill_name": "deploys", "content": "step one", "reason": c}
-			},
+			name: "reflect_and_persist",
+			tool: builtin.ReflectAndPersistTool,
+			args: func(c string) map[string]any { return map[string]any{"content": c} },
 			deps: func() (builtin.Deps, func() bool) {
-				sk := &recordingSkills{skill: learning.Skill{ID: "s-1", Name: "deploys"}}
-				return builtin.Deps{Refinable: sk}, func() bool { return sk.updated }
+				d := &diaryStore{}
+				return builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d},
+					func() bool { return len(d.wrote) > 0 }
 			},
 		},
 	} {
@@ -161,135 +135,35 @@ func TestEveryDiaryWriterRefusesAnOverLongNoteAndNamesTheCap(t *testing.T) {
 	}
 }
 
-// The company's `max_versions_kept` reaches the store: its prune is the ONLY
-// bound on the skill-version table.
-func TestARefinementCarriesTheConfiguredVersionBound(t *testing.T) {
+// QUERY_EPISODES STATES THE BOUND ITS SEAT IS HELD TO: the company's
+// episode_lifecycle where it sets one, the shipped defaults where it does not.
+// A seat told nothing reads a turn the retention pass deleted as one it never
+// worked.
+func TestQueryEpisodesStatesTheRetentionItsSeatIsHeldTo(t *testing.T) {
 	t.Parallel()
-	skills := &recordingSkills{skill: learning.Skill{ID: "s-1", Name: "deploys", Version: 3}}
-	tool := registered(t, builtin.Deps{Refinable: skills, SkillVersionsKept: 3},
-		builtin.RefineSkillTool)
-
-	callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"skill_name": "deploys", "content": "step one",
-	})
-	if !skills.updated {
-		t.Fatal("the refinement was not stored")
-	}
-	if skills.refinement.KeepVersions != 3 {
-		t.Errorf("KeepVersions = %d, want the company's 3", skills.refinement.KeepVersions)
-	}
-}
-
-// recordingSkills is a RefinableSkills that remembers what it was asked to do.
-type recordingSkills struct {
-	skill      learning.Skill
-	updated    bool
-	refinement learning.Refinement
-}
-
-func (r *recordingSkills) Get(context.Context, string, string) (learning.Skill, bool, error) {
-	return r.skill, true, nil
-}
-
-func (r *recordingSkills) Update(_ context.Context, _ string, _ learning.Revision,
-	ref learning.Refinement,
-) (learning.Skill, error) {
-	r.updated, r.refinement = true, ref
-	return r.skill, nil
-}
-
-func (r *recordingSkills) List(context.Context, string, learning.ListOptions) ([]learning.Skill, error) {
-	return []learning.Skill{r.skill}, nil
-}
-
-func (r *recordingSkills) MarkLoaded(context.Context, string, time.Time) learning.Use {
-	return learning.Use{}
-}
-
-// Loading a skill publishes skill_used: it answers "are the skills the
-// synthesizer drafts ever loaded again", the one question skill induction has
-// to answer to be worth its cost.
-func TestLoadingASkillIsPublished(t *testing.T) {
-	t.Parallel()
-	out := &recordingTelemetry{}
-	skills := &recordingSkills{skill: learning.Skill{
-		ID: "s-1", Name: "deploys", Content: "step one",
-	}}
-	tool := registered(t, builtin.Deps{Skills: skills, Events: out}, builtin.UseSkillTool)
-
-	turn := turnFor(t, "agent-ceo")
-	res := callFor(t, tool, turn, map[string]any{"skill_name": "deploys"})
-	if res.Failed {
-		t.Fatalf("use_skill failed: %q", res.Output)
-	}
-	if len(out.sent) != 1 {
-		t.Fatalf("published %d events, want one per load (topics %v)", len(out.sent), out.topics)
-	}
-	payload, ok := out.sent[0].Data.(*types.SkillUsed)
-	if !ok {
-		t.Fatalf("payload is %T", out.sent[0].Data)
-	}
-	if payload.SkillName != "deploys" || payload.SkillID != "s-1" {
-		t.Errorf("event names %q/%q", payload.SkillName, payload.SkillID)
-	}
-	if payload.SourceKind != types.SkillSourceSynthesized {
-		t.Errorf("source kind = %q, want %q — a company-published tool skill "+
-			"and a seat reusing its own answer different questions",
-			payload.SourceKind, types.SkillSourceSynthesized)
-	}
-	if payload.AgentHandle != "agent-ceo" || payload.TurnID != turn.RunID {
-		t.Errorf("event does not place the load: handle %q turn %q",
-			payload.AgentHandle, payload.TurnID)
-	}
-	if out.sent[0].Source != "agent-ceo" {
-		t.Errorf("source = %q, want the seat — the activity feed groups on it",
-			out.sent[0].Source)
-	}
-}
-
-// A refinement is published with its VERSION, which is what makes successive
-// refinements of one skill distinguishable in the feed.
-func TestARefinementIsPublished(t *testing.T) {
-	t.Parallel()
-	out := &recordingTelemetry{}
-	skills := &recordingSkills{skill: learning.Skill{ID: "s-1", Name: "deploys", Version: 4}}
-	tool := registered(t, builtin.Deps{Refinable: skills, Events: out}, builtin.RefineSkillTool)
-
-	callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"skill_name": "deploys", "content": "step one",
-	})
-	if len(out.sent) != 1 {
-		t.Fatalf("published %d events, want one (topics %v)", len(out.sent), out.topics)
-	}
-	payload, ok := out.sent[0].Data.(*types.SkillRefined)
-	if !ok {
-		t.Fatalf("payload is %T", out.sent[0].Data)
-	}
-	if payload.SkillVersion != 4 {
-		t.Errorf("version = %d, want the stored 4", payload.SkillVersion)
-	}
-	if payload.RefinementKind == "" {
-		t.Error("no refinement kind — a success annotation and a counter-example " +
-			"read the same without it")
-	}
-}
-
-// A publish that fails must not cost the model the skill it asked for: the
-// load already happened, and the event describes it rather than causing it.
-func TestAFailedPublishStillReturnsTheSkill(t *testing.T) {
-	t.Parallel()
-	out := &recordingTelemetry{err: errors.New("the broker is unreachable")}
-	skills := &recordingSkills{skill: learning.Skill{
-		ID: "s-1", Name: "deploys", Content: "step one",
-	}}
-	tool := registered(t, builtin.Deps{Skills: skills, Events: out}, builtin.UseSkillTool)
-
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"skill_name": "deploys"})
-	if res.Failed {
-		t.Errorf("a telemetry failure cost the agent its skill: %q", res.Output)
-	}
-	if !strings.Contains(res.Output, "step one") {
-		t.Errorf("output = %q, want the skill body", res.Output)
+	for _, tc := range []struct {
+		name string
+		kept learning.Options
+		want []string
+	}{{
+		name: "the company's own bound",
+		kept: learning.Options{MaxEpisodes: 120, ToolFreeMaxAge: 30 * 24 * time.Hour,
+			NonTerminalMaxAge: 7 * 24 * time.Hour},
+		want: []string{"newest 120 turns", "after 30 days", "after 7.", builtin.ReflectAndPersistTool},
+	}, {
+		name: "the shipped defaults",
+		want: []string{"newest 500 turns", "after 90 days", "after 14."},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tool := registered(t, builtin.Deps{Episodes: &countingEpisodes{}, Retention: tc.kept},
+				builtin.QueryEpisodesTool)
+			for _, want := range tc.want {
+				if !strings.Contains(tool.Description(), want) {
+					t.Errorf("the description does not say %q:\n%s", want, tool.Description())
+				}
+			}
+		})
 	}
 }
 

@@ -49,8 +49,7 @@ engine's child: on the engine host for a `direct` cell, inside the image of a
 `container` cell, which must carry it too.
 
 In a fleet, install it on every node whose `node.roles` include `seats` (run
-the turns) or `workers` (run the learning passes on each seat's auxiliary
-model), and on the machine where you run `crewlet llm login` and
+the turns) or `workers` (run the company-wide duties), and on the machine where you run `crewlet llm login` and
 `crewlet llm doctor`, which drive the same binary.
 
 Install the release line the engine's built-in profile was written for:

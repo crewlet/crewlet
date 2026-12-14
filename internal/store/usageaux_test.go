@@ -9,12 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// A SEAT'S DAY IS EVERY SPEND IT MADE, the auxiliary model's included, and its
+// A SEAT'S DAY IS EVERY SPEND IT MADE, its auxiliary calls included, and its
 // calls are PROVIDER calls.
 //
-// The usage day was folded from phase records alone, so the replicated history
-// every named spend window reads understated each seat by its prefetch, its
-// compactions and its reflection — spend the counters had charged. An
+// Folded from phase records alone, the replicated history every named spend
+// window reads would understate each seat by its auxiliary calls — spend the
+// counters had charged. An
 // auxiliary record is a cell of the shape a phase's is (phase `auxiliary`, its
 // purpose as the worker), its calls are the ones it coalesced, and landing one
 // moves the day's fingerprint so the publisher re-derives it.
@@ -46,8 +46,8 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 	}
 
 	aux, err := json.Marshal(types.AuxiliarySpend{
-		Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageReflection,
-		Purpose: types.AuxPersistDecider, Model: "haiku", ProviderKey: "cheap",
+		Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
+		Purpose: types.AuxWakeTriage, Model: "haiku", ProviderKey: "cheap",
 		Calls: 3, InputTokens: 900, OutputTokens: 30, TotalTokens: 930,
 	})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 	if c := cells["review/"]; c.Total != 110 || c.Calls != 2 {
 		t.Errorf("the phase's cell = %+v, want 110 tokens over its 2 rounds", c)
 	}
-	if c := cells["auxiliary/persist_decider"]; c.Total != 930 || c.Calls != 3 ||
+	if c := cells["auxiliary/wake_triage"]; c.Total != 930 || c.Calls != 3 ||
 		c.Model != "haiku" || c.ProviderKey != "cheap" {
 		t.Errorf("the auxiliary cell = %+v, want 930 tokens over its 3 coalesced calls "+
 			"on haiku via cheap", c)

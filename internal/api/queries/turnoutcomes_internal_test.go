@@ -27,7 +27,7 @@ func TestTurnOutcomesSumStartedTurnsByAgentAndWake(t *testing.T) {
 		{AgentID: "a-1", Wake: "schedule:nightly", Disposition: "started", Outcome: "nothing",
 			Turns: 2, Input: 50, CacheRead: 30},
 		{AgentID: "a-1", Wake: "schedule:nightly", Disposition: "started", Outcome: "moved",
-			Turns: 1, Input: 40, AuxOutput: 5},
+			Turns: 1, Input: 40, Output: 5},
 		{AgentID: "a-1", Wake: "schedule:nightly", Disposition: "held", Outcome: "", Turns: 9},
 		{AgentID: "a-2", Wake: "work_item:pickup", Disposition: "started", Outcome: "words", Turns: 4, Output: 8},
 	}

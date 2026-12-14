@@ -108,7 +108,7 @@ The engine checks the executor's account against its own record three times (`in
 
 **Every refusal ends by naming how to deliver where the asker is** (`turn.Remedy`). On the engine's own surfaces (`work` for the tracker, `page` for the knowledge base, `chat` for the engine's own chat) that is the first-party tools that deliver there (`comment_on_work_item`, `update_work_item`, `reply_in_thread`, …), which no discovery call lists. On a vendor's surface it is the tools of the MCP server of the same name, which the executor holds from its first round; only a phase that reaches MCP tools by discovery is pointed at `list_mcp_server_tools` and `activate_tool`. Where the asker's surface cannot be named, it falls back to the general instruction, which names no discovery tool to an executor.
 
-**What counts as a delivery, and where it lands** is one rule. A tool delivers (`turn.Deliverable`) when it is **MCP-served and not positively annotated read-only**, or a **first-party tool the engine registered as one that reaches somebody**: Worklet's writes and Doclet's and Chatlet's three posting tools (`post_message`, `reply_in_thread`, `send_dm`) do; `reflect_and_persist` and `use_skill` do not. The flag is set at registration, not derived from annotations, because a diary write and a work-item comment are annotated identically. Each is **scoped to its own source** (below), so a chat post does not discharge an obligation the tracker raised. A **reaction is not a delivery**, deliberately: it wakes nobody and obliges nothing, so if an emoji counted every addressed turn could close itself with a thumb. "Not a known read" is POSITIVE: an unannotated MCP tool counts as a possible delivery (fail-closed; the alternative exempts every tool a server forgot to [annotate](tool-capabilities.md)). Only SUCCESSFUL calls count: a failed post did not post, and counting it would close the check on the turn that needs to iterate.
+**What counts as a delivery, and where it lands** is one rule. A tool delivers (`turn.Deliverable`) when it is **MCP-served and not positively annotated read-only**, or a **first-party tool the engine registered as one that reaches somebody**: Worklet's writes and Doclet's and Chatlet's three posting tools (`post_message`, `reply_in_thread`, `send_dm`) do; `reflect_and_persist` does not. The flag is set at registration, not derived from annotations, because a diary write and a work-item comment are annotated identically. Each is **scoped to its own source** (below), so a chat post does not discharge an obligation the tracker raised. A **reaction is not a delivery**, deliberately: it wakes nobody and obliges nothing, so if an emoji counted every addressed turn could close itself with a thumb. "Not a known read" is POSITIVE: an unannotated MCP tool counts as a possible delivery (fail-closed; the alternative exempts every tool a server forgot to [annotate](tool-capabilities.md)). Only SUCCESSFUL calls count: a failed post did not post, and counting it would close the check on the turn that needs to iterate.
 
 Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`slack`, `github`), an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's Slack DM).
 
@@ -395,7 +395,7 @@ roles:
     llm: claude-sonnet
 ```
 
-Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_subagent`, `llm_auxiliary`, `llm_judge`, `llm_triage`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
+Resolution order for a satellite (`phase.Registry.Chain`): the role's per-phase chain, which is the flat `role.llm_<phase>` field (`llm_review`, `llm_subagent`, `llm_judge`, `llm_triage`) or else the same key inside the `llm` mapping → the role's own `llm` chain (the mapping's `default`, or the plain string or list) → the provider keyed `"default"` → the first provider configured. The flat field wins over the mapping key, so a seat can take a shared mapping and override one phase.
 
 `triage` is the one-call pass that decides a wake reaching a seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)): it only names what the wake is, and the engine decides what follows.
 
@@ -547,8 +547,8 @@ Every invariant is enforced in code, not in prompts (`internal/agent/turn/guards
    - A capped seat whose remaining budget cannot be read, or is zero, is not offered `delegate` for the phase: zero would read as no ceiling.
 
    **A refusal also stops every later model call of the turn, before it is made.** A refused round is counted, so its window reads past its ceiling, and the turn's ceilings are pinned: every later charge in that window is refused, whatever its size, until the window turns over on the turn's own clock.
-   - The turn's one meter is charged by every phase, the judge and every worker, and post-charged by every [auxiliary call](../guides/budgets-and-spend.md#auxiliary-spend) (context assembly and the calls its tools make). It remembers each window seen with no room left: the one a refusal named, any other window of either scope the same refused round filled, one an admitted round filled exactly, and one an auxiliary post-charge took to or past its ceiling.
-   - Every call asks it first: the tool loop before each round (the first included); the round-cap judge immediately before it is consulted; an executor before each launch; each auxiliary call, not made at all while a window is full.
+   - The turn's one meter is charged by every phase, the judge and every worker. It remembers each window seen with no room left: the one a refusal named, any other window of either scope the same refused round filled, and one an admitted round filled exactly.
+   - Every call asks it first: the tool loop before each round (the first included); the round-cap judge immediately before it is consulted; an executor before each launch.
    - So the reviewer after a refused judgement, the executor after a correction or after a context assembly that took the seat past its day, the parent's and siblings' next rounds after a worker's refusal, and a worker starting once its slice is spent (later wave, or behind `max_parallel`) are refused without being sent.
    - Each hold is recorded on the shared counter as a refusal: the first held call in a window stamps that window's `refused_at` (the "last refused" every screen and `crewlet budgets show` read) on the scope the refusal names, once per window per part of the turn (a turn resumed from its executor records again in a window still full).
    - The refusal reported is named as the counter names one, the company's before the seat's, since the company is judged first.
@@ -958,7 +958,7 @@ trigger.
 
 Everything that must happen **once per unit of work however many times it
 runs** keys on the work key, never the run: the completion ledger, the
-[episode row](agent-learning.md), the counterparty interaction count, and the
+[episode row](agent-learning.md) and the
 derived ids that make a re-run's tracker comment, work-item update and **filed
 work item** land once. A create's id is derived from the work key, the project
 and the title, so a turn that filed its work and then broke files it once; two
@@ -1100,10 +1100,10 @@ judges "exactly one" over the whole turn.
 
 **A Worklet item is charged for the turn.** Each completed segment adds what it
 spent to the task's own counters: its phases, delegated workers, the round-cap
-judge, the auxiliary calls made inside it (tallied as each returns) and, on a
-resumed segment, the launch it collected and what the engine spent on that
-launch while no segment was running (the executor's bridged tools and
-delegated workers). The charge is under an id naming the segment
+judge and, on a resumed segment, the launch it collected and the workers it
+delegated to through the tool bridge while no segment was running. No
+auxiliary call is charged: a wake's triage, made while the run is parked, is in
+the turn's cost and on no item ([Auxiliary spend](../guides/budgets-and-spend.md#auxiliary-spend)). The charge is under an id naming the segment
 (`turn/<turn_id>/dispatch`, `turn/<turn_id>/resume/<launch_id>`), so a segment
 recorded twice counts once and only the dispatch segment counts a turn. A parked
 segment on nothing hands what it spent on its parked state (`execstate`,
@@ -1183,7 +1183,7 @@ sends](../reference/api-endpoints.md#what-the-projection-carries-and-what-the-wi
 
 | Prompt | Section keys, in the order they can appear |
 |---|---|
-| Executor system | `identity`, `company_context`, `background`, `responsibilities`, `behavioral_guidelines`, `unit`, `policies`, `team`, `human_colleagues`, `your_turn`, `escalation`, `untrusted_text`, `thread_context`, `open_asks`, `personal_memory`, `synthesized_skills`, `episode_recall`, `counterparty`, `workers`, `tool_skills`, `discoverable_tools` |
+| Executor system | `identity`, `company_context`, `background`, `responsibilities`, `behavioral_guidelines`, `unit`, `policies`, `team`, `human_colleagues`, `your_turn`, `escalation`, `untrusted_text`, `thread_context`, `open_asks`, `personal_memory`, `episode_recall`, `workers`, `tool_skills`, `discoverable_tools` |
 | Executor user | `conversation_endings`, `task`, `prior_work` |
 | Review system | `identity`, `review_phase`, `tool_skills`, `earlier_rounds`, `intent`, `outcome`, `blocked_by`, `tool_log`, `browser_holds`, `refused_replies`, `open_questions`, `produced`, `delivered_refs` |
 | Review user | `reference`, `task` |
@@ -1241,7 +1241,7 @@ Every figure below is measured by the process doing the work, at the frame that 
 | | `brief` / `harness_session_continued` / `session_not_continued` | Which brief the launch handed its run — `continued`, `continued_new_box`, `continued_conversation` or `fresh` ([a relaunch continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session), [a conversation's next turn continues its last turn's session](code-sandbox.md#a-conversations-next-turn-continues-its-last-turns-session)) — whether the run took up the session it was asked to continue, and the launch's verdict on the newest session it did not continue: its loss, what it did instead and the engine's detail cut to 1 KiB ([when a run does not continue its session](conversation-sessions.md#when-a-run-does-not-continue-its-session)) |
 | | `session_taken_bytes` / `session_not_kept` | What the collection [took of the launch's session](code-sandbox.md#each-launchs-session-kept) to be kept: its sealed size, or why none was taken, cut to 1 KiB; whether it then landed is logged after the read (`executor_session_kept`, `executor_session_not_kept`); absent where nothing was taken |
 | `subagent_batched` | `started_at` / `round` | When the delegate call began and the executor round that made it, so a fan-out is placed under its call; each worker's `host_round` matches it |
-| `prefetch_summary` | `started_at` / `duration_ms` | The context assembly: the stretch between `agent_turn_started` and the first phase opening, which reads a diary, a thread and a knowledge base and calls an auxiliary model for two of them |
+| `prefetch_summary` | `started_at` / `duration_ms` | The context assembly: the stretch between `agent_turn_started` and the first phase opening, which reads a diary, a thread, the seat's episodes, its open asks and the atlas, and calls no model but the embedder |
 
 Every one of these is **additive and optional**: a figure nothing measured is absent, decodes as absent and re-encodes as absent (a zero start is omitted, not written as the year 1), so a timeline reads a missing figure as "not recorded". Every backend reports the cache counts on its completion; the runner's own tally of a turn carries them too, beside the delegated workers' input and output kept apart from the turn's own totals.
 

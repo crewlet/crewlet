@@ -324,10 +324,9 @@ var categories = map[string]placement{
 	// A node taking a seat and letting it go: one per tenure's start and
 	// end, bounded by the seat host's claims, drains and rebalances. Stored,
 	// because how long no node held a seat is read back from them.
-	"seat_placed":                  {"system", RateEngine},
-	"seat_released":                {"system", RateEngine},
-	"skill_telemetry_write_failed": {"system", RateEngine},
-	"subagent_batched":             {"system", RateEngine},
+	"seat_placed":      {"system", RateEngine},
+	"seat_released":    {"system", RateEngine},
+	"subagent_batched": {"system", RateEngine},
 	// One launch of an executor's run, as its collection read it: the
 	// executor's spend and its run's own account, stored beside the phase
 	// records of the round that launched it.
@@ -370,7 +369,7 @@ var categories = map[string]placement{
 	"iam_session_generation_bumped": {"auth", RateAuthenticated},
 	"statelog_record_unverifiable":  {"auth", RateEngine},
 	"statelog_record_tampered":      {"auth", RateEngine},
-	// What the auxiliary model cost, coalesced per key per flush — PERSISTED
+	// What auxiliary calls cost, coalesced per key per flush — PERSISTED
 	// and NOT FED: see [unfed].
 	"auxiliary_spend": {"system", RateEngine},
 	// A read of a `visibility: unit` repository's contents — a fetch that
@@ -426,24 +425,14 @@ var categories = map[string]placement{
 	// asked before it begins are one.
 	"code_expunged": {"system", RateEngine},
 
-	// Learning: the reflection subsystem and the skill lifecycle, grouped
-	// so a dashboard's category filter can include or exclude all of that
-	// traffic with one toggle.
-	"turn_completed":               {"learning", RateEngine},
-	"episode_written":              {"learning", RateEngine},
-	"persist_decider_completed":    {"learning", RateEngine},
-	"counterparty_profile_updated": {"learning", RateEngine},
-	"skill_synthesized":            {"learning", RateEngine},
-	"skill_refined":                {"learning", RateEngine},
-	"skill_promoted":               {"learning", RateEngine},
-	"reflection_completed":         {"learning", RateEngine},
-	"prefetch_summary":             {"learning", RateEngine},
-	"skill_used":                   {"learning", RateEngine},
-	"skill_staled":                 {"learning", RateEngine},
-	"skill_archived":               {"learning", RateEngine},
-	"skill_revived":                {"learning", RateEngine},
-	"compaction_requested":         {"learning", RateEngine},
-	"compaction_completed":         {"learning", RateEngine},
+	// Learning: the reflection pass, the turn-start prefetch and the tool
+	// skill loads, grouped so a dashboard's category filter can include or
+	// exclude all of that traffic with one toggle.
+	"turn_completed":       {"learning", RateEngine},
+	"episode_written":      {"learning", RateEngine},
+	"reflection_completed": {"learning", RateEngine},
+	"prefetch_summary":     {"learning", RateEngine},
+	"skill_used":           {"learning", RateEngine},
 	// A seat reading the knowledge base, stored beside the skill loads it
 	// generalises: which pages the company's staff actually open is the
 	// question a knowledge base is curated against.
@@ -574,8 +563,7 @@ var unfed = map[string]string{
 		"only its latest expunge, so the event log keeps every one, for " +
 		"whoever asks what left the repository and when",
 	"auxiliary_spend": "ACCOUNTING, NOT ACTIVITY: a coalesced record of what " +
-		"the auxiliary model cost for one key, several per turn beside the " +
-		"turn's own phases and a burst of them when a compaction runs. In " +
+		"auxiliary calls cost for one key, beside the turns' own phases. In " +
 		"the feed they would push the turns, failures and deliveries a " +
 		"reader watches out of a ring that holds the whole company's last " +
 		"few hundred events; their spend reaches every spend figure through " +

@@ -13,7 +13,7 @@ import (
 )
 
 // A DEEP RUN TAKEN OVER MID-AGENDA RESUMES WHERE IT STOOD: the first holder
-// answers two of four items and stops; its checkpoint keeps the agenda with
+// answers two of three items and stops; its checkpoint keeps the agenda with
 // those verdicts and the read it asked. The next holder starts from it: the
 // two items keep their verdicts, the run is told what was read before and
 // cites its own reads after it, and it answers only the open items before it
@@ -56,7 +56,7 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 	mu.Lock()
 	last := kept[len(kept)-1]
 	mu.Unlock()
-	if len(last.Agenda) != 4 || last.Agenda[0].Verdict != VerdictConfirmed || last.Agenda[1].Verdict != VerdictRefuted ||
+	if len(last.Agenda) != 3 || last.Agenda[0].Verdict != VerdictConfirmed || last.Agenda[1].Verdict != VerdictRefuted ||
 		last.Agenda[2].Verdict != "" || len(last.Reads) != 1 || last.Reads[0].As != "read_1" ||
 		last.Reads[0].Name != "work_items" || last.Reads[0].Params["assignee"] != "sre" {
 		t.Fatalf("checkpoint = %+v, want two items answered and the read asked", last)
@@ -67,8 +67,7 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 			{Name: ReadTool, Args: `{"name":"work_items","params":{"assignee":"sre","status_group":"todo"}}`},
 			{Name: ReadTool, Args: `{"name":"advisor_capacity"}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
-			verdict("A3", "confirmed", "agents learn on their main model", "read_2.total"),
-			verdict("A4", "unreadable", "the capacity tables could not be read", "advisor_capacity")}},
+			verdict("A3", "unreadable", "the capacity tables could not be read", "advisor_capacity")}},
 		{Text: "submitting", Calls: []llmtest.Call{{Name: SubmitTool, Args: `{"findings":[]}`}}},
 	}}}}
 	var told []string
@@ -79,8 +78,8 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 		t.Fatalf("resumed run = %+v, want it concluded with two items carried", resumed)
 	}
 	if a := resumed.Agenda; a[0].Note != "30 items wait against 10" || a[1].Verdict != VerdictRefuted ||
-		a[2].Verdict != VerdictConfirmed || a[3].Verdict != VerdictUnreadable {
-		t.Errorf("agenda = %+v, want the first two carried and the last two answered now", a)
+		a[2].Verdict != VerdictUnreadable {
+		t.Errorf("agenda = %+v, want the first two carried and the last answered now", a)
 	}
 	opening := ""
 	for _, m := range second.Seen()[0].Messages {
@@ -95,7 +94,7 @@ func TestADeepRunTakenOverMidAgendaResumesWhereItStood(t *testing.T) {
 	}) {
 		t.Errorf("results %+v, want the resumed run's first read cited as read_2", second.Results())
 	}
-	if !slices.Contains(told, "Picked up where it stopped: 2 of 4 questions already answered") {
+	if !slices.Contains(told, "Picked up where it stopped: 2 of 3 questions already answered") {
 		t.Errorf("progress = %q, want the takeover said", told)
 	}
 }

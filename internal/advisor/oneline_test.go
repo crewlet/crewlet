@@ -123,7 +123,7 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 			t.Error(long)
 		}
 	}
-	every := append(append(EvidenceClasses(), AtlasClasses()...), ClassHealthUnheld, ClassAuxiliaryModel,
+	every := append(append(EvidenceClasses(), AtlasClasses()...), ClassHealthUnheld,
 		ClassScheduleFrequent)
 	for _, class := range every {
 		if !checked[class] {

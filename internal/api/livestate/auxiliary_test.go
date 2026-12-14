@@ -54,7 +54,7 @@ func TestAnAuxiliaryRecordMovesNoSeat(t *testing.T) {
 		// (turnPayload's): a record naming another seat would move this one
 		// trivially never.
 		Agent: "Lead", AgentHandle: "lead", RoleName: "Lead",
-		Stage: types.AuxStageReflection, Purpose: types.AuxPersistDecider,
+		Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage,
 		TurnID: "tn-1", Model: "claude-haiku-4-5", ProviderKey: "cheap",
 		SpendDays: []types.SpendDay{{Day: "2026-06-14", InputTokens: 900, OutputTokens: 60,
 			TotalTokens: 960, Calls: 2}},

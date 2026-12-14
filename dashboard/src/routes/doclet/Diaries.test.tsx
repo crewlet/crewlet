@@ -64,7 +64,6 @@ function row(handle: string, over: Partial<MemoryOverviewSeat> = {}): MemoryOver
     handle,
     diary_total: 7,
     episodes_total: 3,
-    skills_total: 1,
     last_reflection_at: "2026-09-28T10:00:00Z",
     latest_reflection: entry(`${handle} noted the deploy window`),
     held_by: "node-a",
@@ -148,7 +147,6 @@ test("a holder that did not answer is named, and its agent draws no zeros", asyn
           unavailable: "the node holding it did not answer",
           diary_total: 0,
           episodes_total: 0,
-          skills_total: 0,
           last_reflection_at: "",
           latest_reflection: null,
         }),
@@ -184,7 +182,6 @@ test("an agent no node holds says so on the list", async () => {
           held_by: "none",
           diary_total: 0,
           episodes_total: 0,
-          skills_total: 0,
           last_reflection_at: "",
           latest_reflection: null,
         }),
@@ -206,10 +203,6 @@ const memory = (over: Record<string, unknown> = {}) => ({
   diary_total: 60,
   episodes: [],
   episodes_total: 0,
-  skills: [],
-  skills_total: 2,
-  counterparties: [],
-  counterparties_total: 5,
   latest_reflection: entry("the release window moved to Thursday"),
   onboarded_at: "",
   held_by: "node-b",
@@ -227,23 +220,6 @@ test("one agent's diary is its holder's answer, and says when it last wrote, not
   expect(screen.getByText(/^Last written .+\.$/)).toBeTruthy();
   // THE HEADER IS THE TOTAL, with the page it drew said beside it.
   expect(screen.getByText(/Latest 1 of 60/)).toBeTruthy();
-  expect(
-    screen
-      .getByRole("link", { name: "2 learned skills and 5 colleagues remembered" })
-      .getAttribute("href"),
-  ).toBe("#/company/org/seats/agent-3?tab=memory");
-});
-
-// A LINK ONLY TO SOMETHING: "0 learned skills and 0 colleagues remembered"
-// was a link to a seat's memory with nothing more in it.
-test("a diary with nothing learned and nobody remembered says so, and links nowhere", async () => {
-  mount(<Diary handle="agent-3" />, {
-    agent_memory: memory({ skills_total: 0, counterparties_total: 0 }),
-  });
-  await settle();
-  const line = screen.getByText("No learned skills or remembered colleagues yet.");
-  expect(line.closest("a")).toBeNull();
-  expect(screen.queryByRole("link", { name: /learned skill/ })).toBeNull();
 });
 
 test("one agent no node holds says why its diary is not shown", async () => {

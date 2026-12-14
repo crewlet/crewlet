@@ -10,9 +10,9 @@ import {
   IconButtonLink,
   Spinner,
   useAnnouncer,
-  writeClipboard,
 } from "@crewlethq/ui";
 import { ArrowDownToLineGlyph, CheckGlyph, CopyGlyph } from "@crewlethq/icons/glyphs";
+import { copyWhole } from "~/lib/clipboard.ts";
 import { baseName, shortOID } from "~/lib/code.ts";
 import { fmtBytes } from "~/lib/format.ts";
 import type { CodeBlobAnswer } from "~/protocol/index.ts";
@@ -24,27 +24,6 @@ export const COPY_MAX_BYTES = 1 << 20;
 
 /** Said while the read that names the commit is still on its way. */
 export const WAITING_FOR_COMMIT = "Waiting for the commit the file was read at.";
-
-/**
- * Write what `read` answers. Where `ClipboardItem` takes a promise the write is made
- * at the press, so a browser that ties the clipboard to it keeps it; a failed read throws.
- */
-export async function copyWhole(read: () => Promise<string>): Promise<boolean> {
-  const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
-  const Item = typeof ClipboardItem === "undefined" ? undefined : ClipboardItem;
-  if (Item?.supports?.("text/plain") && clipboard?.write) {
-    const text = read();
-    const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
-    try {
-      await clipboard.write([new Item({ "text/plain": blob })]);
-      return true;
-    } catch {
-      await text;
-      return false;
-    }
-  }
-  return writeClipboard(await read());
-}
 
 /** Why Copy is held for `file`, or undefined. */
 export function copyHeld(file: CodeBlobAnswer): string | undefined {

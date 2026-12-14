@@ -1621,24 +1621,6 @@
         "null"
       ]
     },
-    "Counterparty": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Observe counterparties (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Datadog": {
       "additionalProperties": false,
       "properties": {
@@ -2169,66 +2151,9 @@
     "EpisodeLifecycle": {
       "additionalProperties": false,
       "properties": {
-        "compacted_max_age_days": {
-          "description": "Age at which compacted summaries are dropped; 0 = never.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "compaction_batch_size": {
-          "description": "Raw episodes pulled into one pass.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "compaction_jaccard_threshold": {
-          "description": "Similarity that pools two episodes into one cluster.",
-          "maximum": 1,
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "compaction_min_age_days": {
-          "description": "Only compact rows older than this.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "compaction_min_cluster_size": {
-          "description": "Smallest cluster worth compacting.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "consolidated_grace_days": {
-          "description": "Audit grace before a consolidated raw row is dropped.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "exemplar_count": {
-          "description": "Originals kept raw after a cluster is compacted (at least 1).",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "max_raw_episodes_per_agent": {
-          "description": "Raw episodes per seat that trigger a lifecycle pass.",
-          "minimum": 0,
+          "description": "Episodes a seat keeps; the oldest past it are deleted.",
+          "minimum": 1,
           "type": [
             "integer",
             "null"
@@ -2236,15 +2161,15 @@
         },
         "non_terminal_max_age_days": {
           "description": "Age at which mid-state episodes are dropped.",
-          "minimum": 0,
+          "minimum": 1,
           "type": [
             "integer",
             "null"
           ]
         },
         "tool_free_max_age_days": {
-          "description": "Age at which raw turns that called no tools are dropped.",
-          "minimum": 0,
+          "description": "Age at which turns that called no tools are dropped.",
+          "minimum": 1,
           "type": [
             "integer",
             "null"
@@ -3684,9 +3609,6 @@
     "Learning": {
       "additionalProperties": false,
       "properties": {
-        "counterparty": {
-          "$ref": "#/$defs/Counterparty"
-        },
         "enabled": {
           "description": "Master switch for agent learning (default on).",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
@@ -3701,30 +3623,6 @@
         },
         "episodic": {
           "$ref": "#/$defs/Episodic"
-        },
-        "max_share": {
-          "description": "The most of an agent's day of spend its learning may take, as a fraction (default 0.15; 1 leaves it uncapped). Past it, learning waits for the next company day.",
-          "maximum": 1,
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "reflect": {
-          "$ref": "#/$defs/Reflect"
-        },
-        "skill_curator": {
-          "$ref": "#/$defs/SkillCurator"
-        },
-        "skill_promotion": {
-          "$ref": "#/$defs/SkillPromotion"
-        },
-        "skill_refinement": {
-          "$ref": "#/$defs/SkillRefinement"
-        },
-        "skill_synthesis": {
-          "$ref": "#/$defs/SkillSynthesis"
         }
       },
       "type": [
@@ -4493,33 +4391,6 @@
         "null"
       ]
     },
-    "Reflect": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Run reflection after each turn (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "persist_decider": {
-          "description": "Run the persist decision after each turn (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Role": {
       "additionalProperties": false,
       "properties": {
@@ -4657,29 +4528,6 @@
             {
               "additionalProperties": false,
               "properties": {
-                "auxiliary": {
-                  "anyOf": [
-                    {
-                      "type": [
-                        "string",
-                        "number",
-                        "boolean",
-                        "null"
-                      ]
-                    },
-                    {
-                      "items": {
-                        "type": [
-                          "string",
-                          "number",
-                          "boolean",
-                          "null"
-                        ]
-                      },
-                      "type": "array"
-                    }
-                  ]
-                },
                 "default": {
                   "anyOf": [
                     {
@@ -4800,30 +4648,6 @@
             }
           ],
           "description": "Provider key, chain, or per-phase mapping."
-        },
-        "llm_auxiliary": {
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "number",
-                "boolean",
-                "null"
-              ]
-            },
-            {
-              "items": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Cheap model for reflection and summaries."
         },
         "llm_judge": {
           "anyOf": [
@@ -7338,228 +7162,6 @@
           "description": "How long a proof of identity authorises a sensitive change before it is asked again: 300 to 86400 seconds (5 minutes to 1 day). Empty is 3600 (1 hour).",
           "type": [
             "number",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "SkillCurator": {
-      "additionalProperties": false,
-      "properties": {
-        "archive_after_days": {
-          "description": "Unused days before a skill is archived.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Age unused skills out (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "interval_hours": {
-          "description": "How often the curator walks the skill table.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "stale_after_days": {
-          "description": "Unused days before a skill goes stale.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "SkillPromotion": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Promote sibling skills to unit scope (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "jaccard_threshold": {
-          "description": "Similarity that pools two seats' skills.",
-          "maximum": 1,
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "min_sibling_count": {
-          "description": "Distinct seats a cluster needs before promotion.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "SkillRefinement": {
-      "additionalProperties": false,
-      "properties": {
-        "auto_refine_on_failure": {
-          "description": "Append a counter-example when it failed (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "auto_refine_on_success": {
-          "description": "Append an observation when a skill's turn succeeded (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Refine skills after use (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "max_body_chars": {
-          "description": "Ceiling on a refined skill's body.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_versions_kept": {
-          "description": "Archived versions kept for rollback.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "SkillSynthesis": {
-      "additionalProperties": false,
-      "properties": {
-        "cluster_jaccard_threshold": {
-          "description": "Similarity that pools two turns into one cluster.",
-          "maximum": 1,
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "cluster_min_size": {
-          "description": "Turns a cluster needs before it earns a skill.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "cluster_window_hours": {
-          "description": "How far back the clustering pass looks.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "duplicate_jaccard_threshold": {
-          "description": "Reject a draft this similar to an existing skill.",
-          "maximum": 1,
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Draft skills from turns (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "episode_fetch_limit": {
-          "description": "Episodes pulled into one clustering pass.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_skills_per_agent": {
-          "description": "Hard per-seat skill cap.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "min_tool_calls": {
-          "description": "Tool calls a turn needs before an inline draft.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "scheduler_enabled": {
-          "description": "Background clustering pass (default off).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "scheduler_interval_seconds": {
-          "description": "How often the clustering pass runs.",
-          "minimum": 0,
-          "type": [
-            "integer",
             "null"
           ]
         }

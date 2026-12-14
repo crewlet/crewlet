@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
@@ -110,6 +111,33 @@ func TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter(t *testing.T) {
 		if got := handedOn(t, r.conn); !slices.Equal(got, want) {
 			t.Errorf("the relay handed its supervisor %q, want %q: a hold first, its commands in order, a "+
 				"release last, and no kind it does not read", got, want)
+		}
+	})
+}
+
+// THE RELAY STAMPS A BATCH AS IT HANDS IT OVER: a hub's batch reaches the
+// supervisor's side whole, with dispatched_ms, the relay's clock as it handed
+// the batch over: no earlier than the hub queued it and no later than its
+// record arrived, so the frame that shows it is timed from the box's own
+// handover. On each Node, on a fake bridge and a stand-in supervisor.
+//
+// Mutation: hand a batch over unstamped.
+func TestTheRelayStampsABatchAsItHandsItOver(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		r := relayOn(t, env, boxhelpertest.Options{})
+		r.bridge.Await("the relay's first poll", 0, boxhelpertest.Verb("poll"))
+		batch := worstBatch(t, 1)
+		queued := time.Now().UnixMilli()
+		r.bridge.Command(batch.Command(1))
+		rec := r.conn.Next("batch", "the batch", func(boxhelpertest.Record) bool { return true })
+		arrived := time.Now().UnixMilli()
+		var b batchRecord
+		rec.Decode(t, &b)
+		if b.Seq != batch.Seq || len(b.Events) != len(batch.Events) || b.DispatchedMS < queued ||
+			b.DispatchedMS > arrived {
+			t.Errorf("the batch arrived as seq %d with %d events, handed over at %d, want seq %d with %d, handed "+
+				"over between %d and %d", b.Seq, len(b.Events), b.DispatchedMS, batch.Seq, len(batch.Events), queued,
+				arrived)
 		}
 	})
 }

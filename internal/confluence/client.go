@@ -313,8 +313,7 @@ type Page struct {
 	// view. Everything downstream — the snippet, the skill decoder —
 	// flattens it; nothing renders it.
 	Body string
-	// Ancestors are the parent chain, outermost first. It is what the
-	// auto-draft exclusion reads.
+	// Ancestors are the parent chain, outermost first: a hit's breadcrumb.
 	Ancestors []string
 	// Labels are the page's global labels, which is where this tool
 	// records that it wrote a page. See [ImportedSkillLabel].
@@ -395,9 +394,8 @@ func (p Page) HasLabel(name string) bool {
 // expandFields is what every read asks the server to inline.
 //
 // ONE EXPAND LIST, because the three readers below need the same three
-// things and a search that forgot `ancestors` would silently stop excluding
-// auto-drafts — a filter that quietly matches nothing looks exactly like a
-// knowledge base with no drafts in it.
+// things: the body a snippet and a skill decode read, the space a link and
+// the skills-space filter read, and the ancestors a hit's breadcrumb is.
 const expandFields = "body.storage,space,ancestors,version,metadata.labels"
 
 // Search runs one CQL query.
@@ -535,26 +533,6 @@ func (c *Client) UpdatePage(ctx context.Context, id, title, storage string, vers
 		return Page{}, err
 	}
 	return out.page(), nil
-}
-
-// MovePage re-parents a page, which is how a lead publishes an auto-drafted
-// skill: moving it out of the drafts parent IS the review.
-func (c *Client) MovePage(ctx context.Context, id, title string, version int, parentID string) error {
-	body := map[string]any{
-		"id":      id,
-		"type":    "page",
-		"title":   title,
-		"version": map[string]any{"number": version + 1},
-	}
-	if parentID != "" {
-		body["ancestors"] = []any{map[string]any{"id": parentID}}
-	} else {
-		// An EMPTY list moves the page to the space root. Omitting the
-		// key leaves the parent alone, which would make "publish" a
-		// no-op — the failure mode this method exists to avoid.
-		body["ancestors"] = []any{}
-	}
-	return c.api(ctx, http.MethodPut, "/content/"+url.PathEscape(id), nil, body, nil)
 }
 
 // AddLabel stamps one global label onto a page.

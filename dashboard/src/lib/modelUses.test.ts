@@ -61,7 +61,7 @@ describe("the categories", () => {
   // one model chosen serves every job it writes.
   it("group the jobs that want the same kind of model", () => {
     expect(CATEGORY_JOBS.reviews).toEqual(["review", "subagent"]);
-    expect(CATEGORY_JOBS.routines).toEqual(["auxiliary", "judge", "triage"]);
+    expect(CATEGORY_JOBS.routines).toEqual(["judge", "triage"]);
   });
 
   it("cover every seat job exactly once", () => {
@@ -72,7 +72,7 @@ describe("the categories", () => {
   it("name the fields they write", () => {
     expect(categoryFields("coding")).toEqual(["llm"]);
     expect(categoryFields("reviews")).toEqual(["llm_review", "llm_subagent"]);
-    expect(categoryFields("routines")).toEqual(["llm_auxiliary", "llm_judge", "llm_triage"]);
+    expect(categoryFields("routines")).toEqual(["llm_judge", "llm_triage"]);
   });
 });
 
@@ -178,8 +178,8 @@ describe("intentOf", () => {
 
   it("switches a whole category for one seat", () => {
     const on = withCategory(noUses(), "a", "routines", true);
-    expect(on.jobs.auxiliary).toEqual(["a"]);
     expect(on.jobs.judge).toEqual(["a"]);
+    expect(on.jobs.triage).toEqual(["a"]);
     expect(on.jobs.subagent).toEqual([]);
     expect(categoryState(on, "a", "routines")).toBe("all");
     expect(categoryState(withCategory(on, "a", "routines", false), "a", "routines")).toBe("none");
@@ -195,8 +195,8 @@ describe("applyUses", () => {
       usesForIntent("routines", ["flat"], false),
     );
     const flat = role(doc, "flat");
-    expect(flat.llm_auxiliary).toBe("big");
     expect(flat.llm_judge).toBe("big");
+    expect(flat.llm_triage).toBe("big");
     expect(flat.llm_review).toBeUndefined();
     expect(flat.llm).toBe("old");
     // THE FALLBACKS IT DROPPED are named for the review; `fast`, the model the
@@ -229,13 +229,7 @@ describe("applyUses", () => {
     for (const handle of ["flat", "mapped"]) {
       const r = role(doc, handle);
       expect(r.llm).toBe("big");
-      for (const field of [
-        "llm_review",
-        "llm_subagent",
-        "llm_auxiliary",
-        "llm_judge",
-        "llm_triage",
-      ])
+      for (const field of ["llm_review", "llm_subagent", "llm_judge", "llm_triage"])
         expect(r[field]).toBeUndefined();
     }
     expect(role(doc, "lead").llm).toBe("old");
@@ -256,8 +250,8 @@ describe("applyUses", () => {
       usesForIntent("routines", ["lead"], false),
       noUses(),
     );
-    expect(role(doc, "lead").llm_auxiliary).toBeUndefined();
     expect(role(doc, "lead").llm_judge).toBeUndefined();
+    expect(role(doc, "lead").llm_triage).toBeUndefined();
   });
 
   it("writes the Advisor's one model, and clears it only where it is taken off the model it runs on", () => {

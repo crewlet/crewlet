@@ -1,25 +1,25 @@
 /**
- * A turn's AUXILIARY SPEND: what the seat's cheap model cost for the work that
- * is not a phase — the triage of a wake that reached it while its run worked,
- * and the reflection workers after it.
+ * A turn's AUXILIARY SPEND: what a model call cost for work that is not a
+ * phase — the triage of a wake that reached the seat while its run worked.
  *
  * Read from the engine's `auxiliary_spend` records, one per (stage, purpose,
- * model, provider entry) per flush of the node's ledger — coalesced, so a
- * compaction of seventy rewrites is one record. ACCOUNTING, NOT A TRANSCRIPT:
+ * model, provider entry) per flush of the node's ledger — coalesced, so seventy
+ * triages in one flush are one record. ACCOUNTING, NOT A TRANSCRIPT:
  * a record carries no prompt and no response, only what was spent, in how many
  * calls, and when the first began and the last returned.
  *
  * THE STAGE IS WHOSE COST IT IS (`internal/events/types/auxiliary.go`):
  *
- *  - `turn` — spent inside the turn, for its work. Part of the turn's cost,
- *    in the turn list's tokens and on the work item it was charged to;
- *  - `reflection` — spent after the turn, on the seat's behalf. Drawn beside
- *    the turn, in its Reflection lane, and never in its total — it is how much
- *    the seat had to remember, not what the work cost.
+ *  - `turn` — spent for the turn's work while its run was parked. Part of
+ *    the turn's cost, in the turn list's tokens, and never on its work item:
+ *    no segment of the turn is open to pay it;
+ *  - `background` and `operator` — spent on no turn (a parked provider's
+ *    probe; a person's Dashboard Assistant or Advisor), so never in a turn's
+ *    events.
  *
  * A record arrives up to one ledger flush (15 s) after its last call — a
- * turn's in-turn records are flushed when the turn ends — so a running turn's
- * figure trails its phases by that much.
+ * turn's records are flushed when each of its segments ends — so a running
+ * turn's figure trails its phases by that much.
  */
 
 import type { EventRecord } from "~/protocol/index.ts";
@@ -30,9 +30,9 @@ export const AUXILIARY_SPEND = "auxiliary_spend";
 /** One coalesced record, as its payload states it. */
 export interface AuxRecord {
   id: string;
-  /** `turn`, `reflection`, `background` or `operator`. */
+  /** `turn`, `background` or `operator`. */
   stage: string;
-  /** What the calls were for: `persist_decider`, `wake_triage`, … */
+  /** What the calls were for: `wake_triage`, `provider_probe`, … */
   purpose: string;
   model: string;
   providerKey: string;

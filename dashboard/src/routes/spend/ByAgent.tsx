@@ -1,7 +1,7 @@
 /**
  * "By agent": every seat that spent in the window — its ended turns, its
  * tokens, its share of the window, today's budget and its tokens per turn —
- * and every PERSON the auxiliary model spent for (`person`), who takes no
+ * and every PERSON auxiliary calls were made for (`person`), who takes no
  * turns and has no seat budget, so those two columns say so on their row.
  *
  * THE BUDGET COLUMN IS TODAY'S, and says so in its heading: a seat's ceiling
@@ -74,7 +74,7 @@ const FIGURE_WIDTH = "max-content";
 const SPEND_LOADING_ROWS = 6;
 
 /** What a person's row says where a seat's counts its turns. */
-export const PERSON_TAKES_NO_TURNS = "Auxiliary model spend for this person";
+export const PERSON_TAKES_NO_TURNS = "Auxiliary spend for this person";
 
 export function ByAgent({
   lines,

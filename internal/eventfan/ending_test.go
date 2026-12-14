@@ -17,11 +17,11 @@ import (
 // A turn past the read's cap loses its ending, and what is recovered beside
 // its opening is its last [eventfan.TurnClosingEvents] rows. The review phase
 // is the record a reader who came for "how did it end" wants, and everything
-// stamped after it sits between it and the end: its card's rewrite, the stop's
-// record, the two completions, a colleague's answer, a reflection pass over a
-// trigger three people spoke in, and what that pass cost on two models —
-// twenty rows. Twenty recovered rows, this bound's old value, dropped the
-// review for every one of them.
+// stamped after it sits between it and the end: the stop's record, the wake
+// triage spends of a turn that took fourteen messages while its executor ran
+// (flushed before its completion), the two completions, a colleague's answer
+// and the reflection pass — twenty rows. Twenty recovered rows, this bound's
+// old value, dropped the review for every one of them.
 func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
 	t.Parallel()
 	broker := memory.NewBroker()
@@ -40,18 +40,18 @@ func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
 	}
 	row(opening, "review", "agent_phase_completed")
 	ending := []string{
-		"auxiliary_spend",                        // the card's rewrite
 		"turn.guard_breach",                      // the stop
 		"agent_turn_completed", "turn_completed", // the completions
-		"a2a_message",                         // the colleague's answer
-		"episode_recorded", "persist_decided", // the reflection pass
-		"counterparty_profiled", "counterparty_profiled", "counterparty_profiled",
-		"skill_synthesized", "skill_refined", "skill_promoted",
-		"reflection_completed",
-		// What the pass cost: four purposes on one model, two on another.
-		"auxiliary_spend", "auxiliary_spend", "auxiliary_spend", "auxiliary_spend",
-		"auxiliary_spend", "auxiliary_spend",
+		"a2a_message",                             // the colleague's answer
+		"episode_written", "reflection_completed", // the reflection pass
 	}
+	// The wake triage spends, one record per message's model and entry: the
+	// ledger flushes them before the completions.
+	triage := make([]string, 14)
+	for i := range triage {
+		triage[i] = "auxiliary_spend"
+	}
+	ending = slices.Insert(ending, 1, triage...)
 	for n, typ := range ending {
 		row(opening+1+n, fmt.Sprintf("end-%02d", n), typ)
 	}

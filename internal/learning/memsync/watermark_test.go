@@ -16,8 +16,8 @@ import (
 // THE WATERMARK IS NEVER REUSED. An append-only table is carried past the
 // watermark of the last row the changelog acknowledged, so a later row must
 // come out ABOVE it. A rowid does not: on these text-keyed tables, once the
-// newest row is deleted (the diary's trim and expiry, the lifecycle's sweeps,
-// a skill's pruned history) the next insert takes its rowid again, below the
+// newest row is deleted (the diary's trim and expiry, the episode retention
+// pass) the next insert takes its rowid again, below the
 // mark, and is never published while this node holds the seat.
 
 // appendOnlyRow writes one row of an append-only table for the seat, under
@@ -42,18 +42,6 @@ var appendOnlyRow = map[string]func(t *testing.T, db *store.DB, id string){
 		}); err != nil {
 			t.Fatalf("append episode %s: %v", id, err)
 		}
-	},
-	"synthesized_skill_versions": func(t *testing.T, db *store.DB, id string) {
-		t.Helper()
-		exec(t, db, `INSERT INTO synthesized_skills (id, agent_handle, name,
-			description, content, frontmatter, tool_sequence, source_episode_ids,
-			version, created_at, updated_at, state)
-			VALUES ('s-wm', ?, 'ship-it', 'how', 'body', '{}', '[]', '[]', 1, 0, 0, 'active')
-			ON CONFLICT DO NOTHING`, seat.Handle)
-		exec(t, db, `INSERT INTO synthesized_skill_versions (id, skill_id,
-			agent_handle, name, description, content, version, refinement_kind,
-			archived_at) VALUES (?, 's-wm', ?, 'ship-it', 'how', 'body', 1, 'seed', 0)`,
-			id, seat.Handle)
 	},
 }
 
@@ -201,12 +189,9 @@ func TestANoteWrittenOrFilledAfterTheNewestWasSweptIsStillCarried(t *testing.T) 
 // per table, so a table added to the registry without one fails below rather
 // than going unchecked.
 var changeIndexes = map[string]string{
-	"agent_diary":                "agent_diary_agent_change_idx",
-	"episodes":                   "episodes_agent_change_idx",
-	"counterparty_profiles":      "counterparty_profiles_agent_change_idx",
-	"synthesized_skills":         "synthesized_skills_agent_change_idx",
-	"synthesized_skill_versions": "synthesized_skill_versions_agent_change_idx",
-	"agent_onboarding_markers":   "agent_onboarding_markers_agent_change_idx",
+	"agent_diary":              "agent_diary_agent_change_idx",
+	"episodes":                 "episodes_agent_change_idx",
+	"agent_onboarding_markers": "agent_onboarding_markers_agent_change_idx",
 }
 
 // THE INCREMENTAL EXPORT IS A RANGE SEEK, NOT A SORT.
@@ -215,8 +200,8 @@ var changeIndexes = map[string]string{
 // saves the rest only when the plan is a seek on the (seat, change_seq) index,
 // with no sort and no pass over the table: with a sort, every page first
 // reads and sorts every row above the mark. Planned as a deployment plans it,
-// over a store nothing has ANALYZEd, where episodes has four other indexes
-// leading on the seat and a profile's key leads on it, for both of a seat's
+// over a store nothing has ANALYZEd, where episodes has other indexes leading
+// on the seat, for both of a seat's
 // ranges: its own rows above a mark, and its backlog up to its boundary.
 //
 // Mutation: read either range's page in key order, and this goes red.
@@ -266,56 +251,10 @@ var writtenTogether = map[string]func(t *testing.T, db *store.DB){
 		t.Helper()
 		exec(t, db, `INSERT INTO episodes (id, agent_handle, agent_role, turn_id,
 			started_at, ended_at, plan_summary, task_summary, tool_sequence,
-			review_outcome, duration_ms, kind)
-			VALUES ('a', ?, 'Engineer', 't1', 7, 7, 'p', 't', '[]', 'done', 1, 'raw'),
-			       ('b', ?, 'Engineer', 't2', 7, 7, 'p', 't', '[]', 'done', 1, 'raw')`,
+			review_outcome, duration_ms)
+			VALUES ('a', ?, 'Engineer', 't1', 7, 7, 'p', 't', '[]', 'done', 1),
+			       ('b', ?, 'Engineer', 't2', 7, 7, 'p', 't', '[]', 'done', 1)`,
 			seat.Handle, seat.Handle)
-	},
-	"synthesized_skill_versions": func(t *testing.T, db *store.DB) {
-		t.Helper()
-		exec(t, db, `INSERT INTO synthesized_skills (id, agent_handle, name,
-			description, content, frontmatter, tool_sequence, source_episode_ids,
-			version, created_at, updated_at, state)
-			VALUES ('s-wm', ?, 'ship-it', 'how', 'body', '{}', '[]', '[]', 1, 0, 0, 'active')
-			ON CONFLICT DO NOTHING`, seat.Handle)
-		exec(t, db, `INSERT INTO synthesized_skill_versions (id, skill_id,
-			agent_handle, name, description, content, version, refinement_kind,
-			archived_at)
-			VALUES ('a', 's-wm', ?, 'ship-it', 'how', 'body', 1, 'seed', 0),
-			       ('b', 's-wm', ?, 'ship-it', 'how', 'body', 2, 'seed', 0)`,
-			seat.Handle, seat.Handle)
-	},
-	"counterparty_profiles": func(t *testing.T, db *store.DB) {
-		t.Helper()
-		exec(t, db, `INSERT INTO counterparty_profiles (observer_handle, subject_handle,
-			first_seen_at, last_updated_at, last_corroborated_at)
-			VALUES (?, 'a', 7, 7, 7), (?, 'b', 7, 7, 7)`, seat.Handle, seat.Handle)
-	},
-	"synthesized_skills": func(t *testing.T, db *store.DB) {
-		t.Helper()
-		exec(t, db, `INSERT INTO synthesized_skills (id, agent_handle, name,
-			description, content, frontmatter, tool_sequence, source_episode_ids,
-			version, created_at, updated_at, state)
-			VALUES ('a', ?, 'a', 'how', 'body', '{}', '[]', '[]', 1, 7, 7, 'active'),
-			       ('b', ?, 'b', 'how', 'body', '{}', '[]', '[]', 1, 7, 7, 'active')`,
-			seat.Handle, seat.Handle)
-	},
-}
-
-// mutableRow writes one row of a mutable table for the seat under the given
-// id, for the row a hydration imports below; appendOnlyRow does the rest.
-var mutableRow = map[string]func(t *testing.T, db *store.DB, id string){
-	"counterparty_profiles": func(t *testing.T, db *store.DB, id string) {
-		t.Helper()
-		exec(t, db, `INSERT INTO counterparty_profiles (observer_handle, subject_handle,
-			first_seen_at, last_updated_at, last_corroborated_at)
-			VALUES (?, ?, 7, 7, 7)`, seat.Handle, id)
-	},
-	"synthesized_skills": func(t *testing.T, db *store.DB, id string) {
-		t.Helper()
-		exec(t, db, `INSERT INTO synthesized_skills (id, agent_handle, name,
-			description, content, version, created_at, updated_at, state)
-			VALUES (?, ?, ?, 'how', 'body', 1, 7, 7, 'active')`, id, seat.Handle, id)
 	},
 }
 
@@ -339,13 +278,10 @@ func TestRowsWrittenTogetherCarryDistinctWatermarks(t *testing.T) {
 			t.Parallel()
 			write, ok := writtenTogether[spec.name]
 			one := appendOnlyRow[spec.name]
-			if spec.mutable {
-				one = mutableRow[spec.name]
-			}
 			if !ok || one == nil {
-				t.Fatalf("%s is carried a page at a time and writtenTogether, or "+
-					"appendOnlyRow or mutableRow, has no writer for it, so nothing here "+
-					"checks that its rows never share a watermark value: add one", spec.name)
+				t.Fatalf("%s is carried a page at a time and writtenTogether or "+
+					"appendOnlyRow has no writer for it, so nothing here checks that "+
+					"its rows never share a watermark value: add one", spec.name)
 			}
 			db := openStore(t)
 			write(t, db)

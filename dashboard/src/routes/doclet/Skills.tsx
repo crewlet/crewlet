@@ -1,33 +1,18 @@
 /**
- * Agent skills (`#/doclet/skills`): what the engine teaches its agents, and
- * what they taught themselves.
+ * Agent skills (`#/doclet/skills`): what the engine teaches its agents.
  *
- * # Two kinds, one address
- *
- * `kind=pages` (the default) is the TOOL SKILLS — pages in the knowledge base
- * the engine offers a phase, one line each in its catalogue, and whose body a
- * seat loads when it wants the whole procedure. Each row says who they reached
- * over thirty company days, from BOTH ways a skill does (`skill_loaded_by`:
- * loaded by the seat, offered in a phase's catalogue), answered with the
- * listing in one read rather than per row.
- *
- * `kind=learned` is what one seat DREW from its own repeated work, answered by
- * the node holding that seat (`agent_memory`), with "n of total" — the page is
- * cut at the answer's limit and the total is the seat's own. The HOLDER orders
- * the seat's whole set before it cuts that page: most offered first, or most
- * recently changed (`skills_order`, from `LEARNED_SKILL_ORDERS`), asked by the
- * Offered and Updated heads and kept in `sort=` as the grid's own key, for the
- * reason the tool skills' order is the engine's: sorted here, "most used" was
- * the most used of the newest fifty. A seat's memory
- * is its TRAIL, which the engine answers to an admin and to whoever leads the
- * seat (`mayReadTrail`); for anybody else it is drawn locked and never asked.
+ * The TOOL SKILLS are pages in the knowledge base the engine offers a phase,
+ * one line each in its catalogue, and whose body a seat loads when it wants
+ * the whole procedure. Each row says who they reached over thirty company
+ * days, from BOTH ways a skill does (`skill_loaded_by`: loaded by the seat,
+ * offered in a phase's catalogue), answered with the listing in one read
+ * rather than per row.
  *
  * # Counts are totals
  *
  * Every number here is the engine's total, never the length of what one window
  * carried: a catalogue of six hundred skills says six hundred with the first
- * five hundred drawn and "Load more", and a seat with forty learned skills
- * says forty over the twenty-five listed.
+ * five hundred drawn and "Load more".
  *
  * # The tool skills' order is the engine's
  *
@@ -49,11 +34,8 @@ import {
   Button,
   ButtonLink,
   Card,
-  EmptyState,
   Skeleton,
   EmptyValue,
-  SegmentedControl,
-  Select,
   TableDateCell,
   TableNumberCell,
   TableTextCell,
@@ -63,26 +45,19 @@ import { href, useNavigator, useParam } from "~/app/router.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
 import { QueryState } from "~/components/common.tsx";
-import { learnedSkillColumns } from "~/components/memory.tsx";
-import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN, holds } from "~/lib/access.ts";
-import { GrantRequired } from "~/app/frame/GrantRequired.tsx";
-import { TRAIL_WORDS, mayReadTrail } from "~/routes/agents/seat/profile.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useNow } from "~/lib/clock.ts";
-import { plural, fmtCount } from "~/lib/format.ts";
+import { fmtCount } from "~/lib/format.ts";
 import { engineOrder } from "~/lib/gridOrder.ts";
 import { loadedBy } from "~/lib/pageReads.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 import { PAGE_LIST_ORDERS, type SkillLoad } from "~/contract/pages.ts";
-import { LEARNED_SKILL_ORDERS } from "~/contract/memory.ts";
 import type { PageSummary } from "~/protocol/index.ts";
 import { usePagedPages } from "./usePagedPages.ts";
 import { newPagePath, useSpaces } from "./parts.tsx";
-import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
-import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 
 /** The tool-skill pages: published, and only skills. */
 const SKILL_PAGES = { skills: true, status: "published" } as const;
@@ -100,42 +75,9 @@ export function skillOrderOf(sort: string): ListOrder {
   return PAGE_LIST_ORDERS.find((order) => ORDER_SORT[order] === sort) ?? "title";
 }
 
-type LearnedOrder = (typeof LEARNED_SKILL_ORDERS)[number];
-
-/** Each learned order's `sort=`, the grid's key for the column it orders by. */
-const LEARNED_SORT: Record<LearnedOrder, string> = { uses: "-uses", updated: "-updated" };
-
-/** The learned order a `sort=` asks for, the most used for any other value. */
-export function learnedOrderOf(sort: string): LearnedOrder {
-  return LEARNED_SKILL_ORDERS.find((order) => LEARNED_SORT[order] === sort) ?? "uses";
-}
-
 export function Skills() {
-  const [kind, setKind] = useParam("kind", "pages");
   const [sort, setSort] = useParam("sort", "");
-  return (
-    <>
-      <PageToolbar>
-        <SegmentedControl
-          size="sm"
-          semantics="radio"
-          activate="manual"
-          label="Which skills"
-          value={kind}
-          onValueChange={setKind}
-          options={[
-            { value: "pages", label: "Tool skills", title: "Pages the engine offers a phase" },
-            { value: "learned", label: "Learned", title: "What one agent drew from its own work" },
-          ]}
-        />
-      </PageToolbar>
-      {kind === "learned" ? (
-        <LearnedSkills order={learnedOrderOf(sort)} onSort={setSort} />
-      ) : (
-        <ToolSkills order={skillOrderOf(sort)} onSort={setSort} />
-      )}
-    </>
-  );
+  return <ToolSkills order={skillOrderOf(sort)} onSort={setSort} />;
 }
 
 /**
@@ -315,117 +257,5 @@ function ToolSkills({ order, onSort }: { order: ListOrder; onSort: (sort: string
         )}
       </Card>
     </QueryState>
-  );
-}
-
-function LearnedSkills({ order, onSort }: { order: LearnedOrder; onSort: (sort: string) => void }) {
-  const org = useOrg();
-  const index = useMemo(() => indexOrg(org), [org]);
-  const now = useNow();
-  // EVERY AGENT SEAT — a person learns no skills the engine keeps.
-  const agents = useMemo(
-    () =>
-      index.seats
-        .filter((s) => s.kind !== "human" && s.handle)
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [index],
-  );
-  const [picked, setPicked] = useParam("seat", "");
-  const seat = picked || agents[0]?.handle || "";
-  const viewer = useViewer();
-  const trail = seat !== "" && mayReadTrail(viewer, index, seat);
-  const locked = seat !== "" && !viewer.loading && !trail;
-  const memory = useQuery(
-    "agent_memory",
-    { id: seat, skills_order: order },
-    { enabled: trail, pollMs: 60_000 },
-  );
-  const skills = memory.data?.skills ?? [];
-  const total = memory.data?.skills_total ?? 0;
-  const who = index.byHandle.get(seat);
-  // NO ANSWER AND NO REFUSAL IS A WAIT, whichever read it is waiting on: the
-  // question is asked only once the viewer's answer admits it, and a
-  // question not yet asked reports neither loading nor data, which read as
-  // "has learned no skills yet" before anything had been asked.
-  const waiting = !memory.data && !memory.error;
-
-  if (agents.length === 0) {
-    return (
-      <EmptyState
-        icon={<WandSparklesGlyph size="xl" />}
-        title="No agent seats"
-        description="Add an agent in Structure."
-      />
-    );
-  }
-  return (
-    <Card padding="none">
-      <Card.Header icon={<WandSparklesGlyph size="sm" />}>
-        <Card.Title>Learned by</Card.Title>
-        <Select
-          width="auto"
-          ariaLabel="Whose skills"
-          value={seat}
-          onChange={(v) => setPicked(String(v))}
-          options={agents.map((a) => ({
-            value: a.handle,
-            label: a.name,
-            leading: <ChoiceFace seat={a} />,
-          }))}
-        />
-      </Card.Header>
-      {locked ? (
-        <GrantRequired grants={[ADMIN]} reader={viewer.login} size="compact" also={TRAIL_WORDS} />
-      ) : (
-        <QueryState
-          error={memory.error}
-          refusal={memory.refusal}
-          loading={false}
-          empty={
-            // NOT EMPTY UNTIL THE READ SAYS SO: the grid below draws the wait.
-            skills.length || waiting
-              ? undefined
-              : {
-                  title: `${who?.name ?? seat} has learned no skills yet`,
-                  hint: "Skills come from repeated work.",
-                }
-          }
-        >
-          <DataGrid
-            rows={skills}
-            // IN FLIGHT, THE GRID'S OWN SKELETON under the card's head, where
-            // `QueryState` drew nothing at all.
-            loading={waiting}
-            rowKey={(r) => r.id}
-            {...engineOrder(
-              LEARNED_SORT[order],
-              Object.values(LEARNED_SORT),
-              LEARNED_SORT.uses,
-              onSort,
-            )}
-            phoneRows="compact"
-            columns={learnedSkillColumns(now, { sortable: true })}
-          />
-          <Card.Footer variant="meta">
-            <span className="row wrap gap-2">
-              <span>
-                {skills.length < total
-                  ? `${skills.length} of ${plural(total, "learned skill")}.`
-                  : plural(total, "learned skill")}
-              </span>
-              {memory.data?.held_by && memory.data.held_by !== "none" && (
-                <span>Answered by {memory.data.held_by}, the node holding the seat.</span>
-              )}
-              <a
-                className="t-link"
-                href={href(["company", "org", "seats", seat], { tab: "memory" })}
-              >
-                {who?.name ?? seat}&rsquo;s memory →
-              </a>
-            </span>
-          </Card.Footer>
-        </QueryState>
-      )}
-    </Card>
   );
 }

@@ -2,7 +2,6 @@ package memread
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,8 +16,8 @@ import (
 //
 // FIFTY, and every collection asks its own store for that many rather than
 // reading everything and cutting: the diary and the episodes are a recency
-// feed, where "the most recent fifty" IS the question, and the skills and the
-// profiles are ordered listings. Each travels with its TOTAL, counted in the
+// feed, where "the most recent fifty" IS the question. Each travels with its
+// TOTAL, counted in the
 // store, because a panel that counted the rows it was given reported fifty for
 // exactly the seats whose memory had grown past the page.
 const PageLimit = 50
@@ -28,7 +27,7 @@ const PageLimit = 50
 // HALF OF [queue.MaxPayloadBytes], as a chat page and eventfan's AnswerBytes
 // are: the answer is one reply, and the other half is for the envelope, the
 // counts and the encoding. Fifty rows bound nothing here, since an episode's
-// lists, a skill's description and a profile's traits are unbounded.
+// lists are unbounded.
 const pageBytes = queue.MaxPayloadBytes / 2
 
 // answerWeight is what a memory answer holds of the node's answer budget
@@ -38,13 +37,13 @@ const pageBytes = queue.MaxPayloadBytes / 2
 // (internal/eventfan's answerWeight).
 const answerWeight = 5 * pageBytes
 
-// collectionBytes is the share of [pageBytes] each of the episodes, the skills
-// and the profiles is read to, in the store ([learning.Episodes.Listing],
-// [learning.Skills.Listing], [learning.Counterparties.List]). A FIXED quarter,
-// not what the others left: each read stands alone. The diary takes no bound:
-// a note is bounded where it is written (learning.MaxContentChars bytes), so
-// fifty are about a hundred kilobytes, inside the fourth quarter.
-const collectionBytes = pageBytes / 4
+// episodeBytes is the share of [pageBytes] the episodes are read to, in the
+// store ([learning.Episodes.Listing]). A quarter: fifty rows of two openings
+// at [ListedTextBytes] fill a fraction of it, so it binds only rows whose lists
+// run long, and the rest of the reply holds the diary, its counts and the
+// encoding. The diary takes no bound: a note is bounded where it is written
+// (learning.MaxContentChars bytes), so fifty are about a hundred kilobytes.
+const episodeBytes = pageBytes / 4
 
 // Page clamps a memory page size a caller asked for: an absent or nonsensical
 // one takes [PageLimit], and one past it is served [PageLimit].
@@ -55,24 +54,15 @@ func Page(asked int) int {
 	return asked
 }
 
-// Profiles is what a seat learned about the people it works with — the half
-// of [learning.Counterparties] a read needs.
-type Profiles interface {
-	List(ctx context.Context, observer string, limit, maxBytes int) ([]learning.Profile, error)
-	Count(ctx context.Context, observer string) (int, error)
-}
-
 // Stores is this node's own copy of seats' memory. A nil store answers its
 // half empty, which is how a node that keeps no such half says so.
 //
 // KEYED AS EACH HALF IS WRITTEN: the diary and the onboarding marker on the
-// seat's id, and the episodes, skills and profiles on its handle — both off
-// the [Seat] the asker resolved.
+// seat's id, and the episodes on its handle — both off the [Seat] the asker
+// resolved.
 type Stores struct {
 	Diary      *learning.Diary
 	Episodes   *learning.Episodes
-	Skills     *learning.Skills
-	Profiles   Profiles
 	Onboarding *learning.Onboarding
 	// Fleet is the fleet's time a short note's lapse is judged at, which
 	// another node minted; required with a Diary.
@@ -96,7 +86,7 @@ func agentID(seat Seat) string {
 // ordinary states.
 //
 // A PAGE MAY END SHORT of the size asked for, at its collection's share of the
-// reply ([collectionBytes]), and its total still counts every row.
+// reply ([episodeBytes]), and its total still counts every row.
 type Memory struct {
 	// ID is the seat's handle.
 	ID string `json:"id"`
@@ -110,21 +100,10 @@ type Memory struct {
 	Episodes      []EpisodeRow `json:"episodes"`
 	EpisodesTotal int          `json:"episodes_total"`
 
-	// Skills is a page of the skills it drafted, newest first; SkillsTotal
-	// the whole set: archived hidden, stale shown, as the seat loads them.
-	Skills      []SkillRow `json:"skills"`
-	SkillsTotal int        `json:"skills_total"`
-
-	// Counterparties is the people it learned about, most recently updated
-	// first; CounterpartiesTotal how many it holds a profile of.
-	Counterparties      []ProfileRow `json:"counterparties"`
-	CounterpartiesTotal int          `json:"counterparties_total"`
-
 	// LatestReflection is the newest live diary entry — what the seat most
-	// recently concluded about its own work, by its own tool call or by the
-	// post-turn reflection — whatever page was asked for; null when the diary
-	// holds none. A profile's summary reads this rather than asking for a
-	// page to take the first row of.
+	// recently concluded about its own work — whatever page was asked for;
+	// null when the diary holds none. A profile's summary reads this rather
+	// than asking for a page to take the first row of.
 	LatestReflection *DiaryRow `json:"latest_reflection"`
 
 	// OnboardedAt is when the seat first finished onboarding, or "" when it
@@ -142,7 +121,7 @@ type DiaryRow struct {
 	Content string `json:"content"`
 	// Retention is `diary_long` or `diary_short` — whether it lapses.
 	Retention string `json:"retention"`
-	// Source is what wrote it: a learning worker, or the seat's own tool.
+	// Source is what wrote it: the seat's own tool, or its onboarding.
 	Source    string `json:"source"`
 	TurnID    string `json:"turn_id"`
 	CreatedAt string `json:"created_at"`
@@ -152,14 +131,12 @@ type DiaryRow struct {
 	Retrievals int `json:"retrievals"`
 }
 
-// EpisodeRow is one episode: a completed turn, summarised — or, compacted, a
-// cluster of them.
+// EpisodeRow is one episode: a completed turn, summarised.
 //
 // EACH FIELD UNDER THE NAME OF WHAT IT IS: TaskSummary is the LABEL of the
 // event that woke the turn ("Message from Ana: Slack message") and
 // PlanSummary what the turn DID; headed "What it did", the label told an
-// operator every chat turn had done "Message from Ana". A compacted row has
-// neither and carries [EpisodeRow.Compaction] instead.
+// operator every chat turn had done "Message from Ana".
 //
 // A LISTED ROW CARRIES ITS TWO UNBOUNDED TEXTS AS OPENINGS (at most
 // [ListedTextBytes] each, with each whole size beside it); [Reader.Episode]
@@ -170,8 +147,8 @@ type EpisodeRow struct {
 	AgentHandle string `json:"agent_handle"`
 	// TaskSummary is the label of the event that woke the turn.
 	TaskSummary string `json:"task_summary"`
-	// Ask is what the turn was asked — "" for a turn that was told nothing,
-	// and on every compacted row — and AskBytes the size of the whole of it:
+	// Ask is what the turn was asked — "" for a turn that was told nothing —
+	// and AskBytes the size of the whole of it:
 	// on a listed row Ask is its opening, whole exactly when AskBytes is its
 	// length.
 	Ask      string `json:"ask"`
@@ -183,7 +160,6 @@ type EpisodeRow struct {
 	PlanSummaryBytes int      `json:"plan_summary_bytes"`
 	ReviewOutcome    string   `json:"review_outcome"`
 	ToolSequence     []string `json:"tool_sequence"`
-	SkillsUsed       []string `json:"skills_used"`
 	ConversationKey  string   `json:"conversation_key"`
 	WorkKey          string   `json:"work_key"`
 	CreatedAt        string   `json:"created_at"`
@@ -191,27 +167,6 @@ type EpisodeRow struct {
 	// DurationMs is milliseconds: a time.Duration marshals as NANOSECONDS,
 	// which renders as a plausible and wildly wrong number.
 	DurationMs int64 `json:"duration_ms"`
-	// Compacted is a row that stands for a cluster of turns, Count of them.
-	Compacted bool `json:"compacted"`
-	Count     int  `json:"count"`
-	// Compaction is what a compacted row's turns had in common, how many of
-	// them ended done and what varied — the three things query_episodes
-	// answers a seat with — and null on a raw row, which says how its one
-	// turn ended in ReviewOutcome. ONE OBJECT rather than three fields,
-	// because three zero values on a raw row read as a compaction that
-	// recorded no pattern and none of its turns done.
-	Compaction *EpisodeCompaction `json:"compaction"`
-}
-
-// EpisodeCompaction is what a compacted episode row says about its turns.
-type EpisodeCompaction struct {
-	// CommonTaskPattern is what its turns had in common.
-	CommonTaskPattern string `json:"common_task_pattern"`
-	// Done is how many of its turns ended done, counted from the members
-	// ([learning.Episode.DoneCount]).
-	Done int `json:"done"`
-	// NotablePatterns is what varied across them.
-	NotablePatterns string `json:"notable_patterns"`
 }
 
 // ListedTextBytes is how much of an episode's ask, and of its account, a listed
@@ -231,75 +186,25 @@ type EpisodeDetail struct {
 	// Handle is the seat the answer is about.
 	Handle string `json:"handle"`
 	// Episode is the row, or null when the seat holds no episode of that
-	// id — the lifecycle dropped it or folded it into a compacted row since
-	// it was listed, which is an ordinary absence rather than a failure.
+	// id — the retention pass dropped it since it was listed, which is an
+	// ordinary absence rather than a failure.
 	Episode *EpisodeRow `json:"episode"`
 	// HeldBy is as [Memory.HeldBy].
 	HeldBy string `json:"held_by"`
-}
-
-// SkillRow is one skill the seat drafted from its own repeated work.
-type SkillRow struct {
-	ID        string `json:"id"`
-	Key       string `json:"key"`
-	Title     string `json:"title"`
-	Summary   string `json:"summary"`
-	Version   int    `json:"version"`
-	UpdatedAt string `json:"updated_at"`
-	// Uses is the times it was offered, Loads the times an agent loaded it.
-	Uses  int `json:"uses"`
-	Loads int `json:"loads"`
-}
-
-// ProfileRow is what one seat learned about one colleague.
-//
-// A COLLEAGUE IS NAMED BY THEIR HANDLE ([SubjectRow.Handle]), as the profile
-// was stored.
-//
-// BOTH INSTANTS, because they measure different cadences: `last_updated_at`
-// moves on every interaction and `last_corroborated_at` only when the traits
-// changed, so a colleague seen daily whose profile has not moved in months is
-// one this seat has stopped learning about — the state the prefetch demotes
-// on, which a screen showing one number would contradict.
-type ProfileRow struct {
-	Subject            SubjectRow     `json:"subject"`
-	Resolved           bool           `json:"resolved"`
-	Traits             map[string]any `json:"traits"`
-	Interactions       int            `json:"interactions"`
-	FirstSeenAt        time.Time      `json:"first_seen_at"`
-	LastUpdatedAt      time.Time      `json:"last_updated_at"`
-	LastCorroboratedAt time.Time      `json:"last_corroborated_at"`
-}
-
-// SubjectRow is who a profile is about: a seat of this company, or an
-// unmapped person on a surface. Each identity is sent only for its own kind.
-type SubjectRow struct {
-	Handle     string `json:"handle,omitempty"`
-	ExternalID string `json:"external_id,omitempty"`
-	Platform   string `json:"platform,omitempty"`
-	Name       string `json:"name"`
 }
 
 // emptyMemory is the answer about a seat nobody holds, or a node that keeps no
 // memory: every key, every list empty.
 func emptyMemory(handle, heldBy string) Memory {
 	return Memory{
-		ID: handle, Diary: []DiaryRow{}, Episodes: []EpisodeRow{}, Skills: []SkillRow{},
-		Counterparties: []ProfileRow{}, HeldBy: heldBy,
+		ID: handle, Diary: []DiaryRow{}, Episodes: []EpisodeRow{}, HeldBy: heldBy,
 	}
 }
 
 // MemoryQuery is what a memory read asks for beyond the seat: the page every
-// collection is cut at, and the order the skills are read in before theirs
-// is.
-//
-// THE SKILLS' ORDER TRAVELS TO THE HOLDER, because the page is cut there: a
-// screen that sorted the page it was handed by use answered "the most used of
-// the newest fifty". The other collections keep the one order each answers
-// in — newest first, the counterparties by their last update.
+// collection is cut at. Each collection answers newest first.
 type MemoryQuery struct {
-	Limit  int
-	Skills learning.SkillOrder
+	Limit int
 }
 
 // Memory reads one seat's memory from THIS node's store.
@@ -333,7 +238,7 @@ func (s *Stores) Memory(ctx context.Context, seat Seat, q MemoryQuery) (Memory, 
 	}
 	if s.Episodes != nil {
 		// THE OPENINGS, never the whole texts: see [EpisodeRow].
-		episodes, err := s.Episodes.Listing(ctx, seat.Handle, limit, ListedTextBytes, collectionBytes)
+		episodes, err := s.Episodes.Listing(ctx, seat.Handle, limit, ListedTextBytes, episodeBytes)
 		if err != nil {
 			return Memory{}, err
 		}
@@ -341,39 +246,6 @@ func (s *Stores) Memory(ctx context.Context, seat Seat, q MemoryQuery) (Memory, 
 			out.Episodes = append(out.Episodes, episodeRow(e))
 		}
 		if out.EpisodesTotal, err = s.Episodes.Count(ctx, seat.Handle); err != nil {
-			return Memory{}, err
-		}
-	}
-	if s.Skills != nil {
-		// ONE options value feeds the count and the page, so the two
-		// describe the same set: archived hidden, stale shown — a stale
-		// skill still works and still revives on use.
-		opts := learning.ListOptions{}
-		total, err := s.Skills.Count(ctx, seat.Handle, opts)
-		if err != nil {
-			return Memory{}, err
-		}
-		opts.Limit, opts.Order = limit, q.Skills
-		// LISTED, never read whole: a row of the page draws no body.
-		skills, err := s.Skills.Listing(ctx, seat.Handle, opts, collectionBytes)
-		if err != nil {
-			return Memory{}, err
-		}
-		out.SkillsTotal = total
-		for _, sk := range skills {
-			out.Skills = append(out.Skills, skillRow(sk))
-		}
-	}
-	if s.Profiles != nil {
-		profiles, err := s.Profiles.List(ctx, seat.Handle, limit, collectionBytes)
-		if err != nil {
-			return Memory{}, fmt.Errorf("memread: read what %s learned about its "+
-				"colleagues: %w", seat.Handle, err)
-		}
-		for _, p := range profiles {
-			out.Counterparties = append(out.Counterparties, profileRow(p))
-		}
-		if out.CounterpartiesTotal, err = s.Profiles.Count(ctx, seat.Handle); err != nil {
 			return Memory{}, err
 		}
 	}
@@ -397,8 +269,7 @@ func (s *Stores) Memory(ctx context.Context, seat Seat, q MemoryQuery) (Memory, 
 // Episode reads one of a seat's episodes whole from THIS node's store: its ask
 // and its account complete, where a listing carries their openings.
 //
-// An episode is keyed on the seat's HANDLE, as every row but the diary and the
-// onboarding marker is (see [Seat]).
+// An episode is keyed on the seat's HANDLE (see [Seat]).
 func (s *Stores) Episode(ctx context.Context, seat Seat, id string) (EpisodeDetail, error) {
 	out := EpisodeDetail{Handle: seat.Handle}
 	if s.Episodes == nil || id == "" {
@@ -436,48 +307,13 @@ func diaryRow(e learning.DiaryEntry) DiaryRow {
 // the size of each text whole.
 func episodeRow(listed learning.ListedEpisode) EpisodeRow {
 	e := listed.Episode
-	row := EpisodeRow{
+	return EpisodeRow{
 		ID: e.ID, TurnID: e.TurnID, AgentHandle: e.Handle,
 		TaskSummary: e.TaskSummary, Ask: e.Ask, AskBytes: listed.AskBytes,
 		PlanSummary: e.PlanSummary, PlanSummaryBytes: listed.PlanSummaryBytes,
 		ReviewOutcome: e.ReviewOutcome, ToolSequence: e.ToolSequence,
-		SkillsUsed: e.SkillsUsed, ConversationKey: e.ConversationKey,
-		WorkKey: e.WorkKey, CreatedAt: iso(e.StartedAt), EndedAt: iso(e.EndedAt),
-		DurationMs: e.Duration.Milliseconds(), Compacted: e.Kind != learning.KindRaw,
-		Count: e.Count,
-	}
-	if row.Compacted {
-		row.Compaction = &EpisodeCompaction{
-			CommonTaskPattern: e.CommonTaskPattern, Done: e.DoneCount(),
-			NotablePatterns: e.NotablePatterns,
-		}
-	}
-	return row
-}
-
-func skillRow(sk learning.ListedSkill) SkillRow {
-	return SkillRow{
-		ID: sk.ID, Key: sk.Name, Title: sk.Name, Summary: sk.Description,
-		Version: sk.Version, UpdatedAt: iso(sk.UpdatedAt), Uses: sk.UseCount, Loads: sk.LoadCount,
-	}
-}
-
-func profileRow(p learning.Profile) ProfileRow {
-	subject := SubjectRow{Name: p.Subject.Name, Handle: p.Subject.Handle}
-	if p.Subject.ExternalID != "" {
-		subject.ExternalID = p.Subject.ExternalID
-		subject.Platform = p.Subject.Platform
-	}
-	traits := p.Traits
-	if traits == nil {
-		// AN EMPTY MAP, never null: a profile whose traits failed to
-		// decode and one that has none read the same to a client that has
-		// to guard the field either way.
-		traits = map[string]any{}
-	}
-	return ProfileRow{
-		Subject: subject, Resolved: p.Subject.Resolved(), Traits: traits,
-		Interactions: p.InteractionCount, FirstSeenAt: p.FirstSeenAt,
-		LastUpdatedAt: p.LastUpdatedAt, LastCorroboratedAt: p.LastCorroboratedAt,
+		ConversationKey: e.ConversationKey,
+		WorkKey:         e.WorkKey, CreatedAt: iso(e.StartedAt), EndedAt: iso(e.EndedAt),
+		DurationMs: e.Duration.Milliseconds(),
 	}
 }

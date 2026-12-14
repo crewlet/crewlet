@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -17,12 +16,11 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // --- fixtures -------------------------------------------------------------
 
-// stubWorker is one learning worker whose every outcome is dialable.
+// stubWorker is one post-turn worker whose every outcome is dialable.
 type stubWorker struct {
 	name   string
 	skip   string
@@ -147,21 +145,9 @@ func settledTurn() types.TurnCompleted {
 	}
 }
 
-// reflector builds one with NO budget gate: every case in this file is about
-// a different gate, and a nil gate admits — which is also the ordinary
-// configuration, since a company with no ceiling has nothing to check.
 func reflector(t *testing.T, o *org.Organization, pub queue.Publisher, workers ...learning.Worker) *learning.Reflector {
 	t.Helper()
-	return reflectorGated(t, nil, o, pub, workers...)
-}
-
-// reflectorGated is the same with a budget gate, for the cases that are about
-// one.
-func reflectorGated(t *testing.T, budget learning.BudgetGate, o *org.Organization,
-	pub queue.Publisher, workers ...learning.Worker,
-) *learning.Reflector {
-	t.Helper()
-	r, err := learning.NewReflector(o, pub, workers, budget, nil)
+	r, err := learning.NewReflector(o, pub, workers)
 	if err != nil {
 		t.Fatalf("NewReflector: %v", err)
 	}
@@ -256,8 +242,8 @@ func TestAnUnreadableDeliveryIsAckedRatherThanRedelivered(t *testing.T) {
 }
 
 // Reflection is work about a turn that is already over. A nak would buy a
-// second auxiliary call for the same conclusion and, on a turn that reliably
-// fails, a dead letter nobody is waiting on.
+// second pass to the same conclusion and, on a turn that reliably fails, a
+// dead letter nobody is waiting on.
 func TestAFailingPassStillAcks(t *testing.T) {
 	t.Parallel()
 	w := &stubWorker{name: "w", err: errors.New("the vendor is down")}
@@ -275,7 +261,7 @@ func TestAFailingPassStillAcks(t *testing.T) {
 
 func TestAWorkerFailureIsSwallowedAndNamed(t *testing.T) {
 	t.Parallel()
-	boom := errors.New("aux model refused")
+	boom := errors.New("the store refused")
 	first := &stubWorker{name: "first", err: boom}
 	second := &stubWorker{name: "second", out: types.ReflectionCompleted{TurnID: "t1"}}
 	pub := &recordingPub{}
@@ -328,7 +314,7 @@ func TestAPanickingPublisherDoesNotEscapeTheHandler(t *testing.T) {
 
 func TestAPublishFailureDoesNotUndoTheLearning(t *testing.T) {
 	t.Parallel()
-	w := &stubWorker{name: "w", out: types.PersistDeciderCompleted{TurnID: "t1"}}
+	w := &stubWorker{name: "w", out: types.EpisodeWritten{TurnID: "t1"}}
 	out := reflectOnce(reflector(t, devOrg(), &recordingPub{err: errors.New("broker refused")}, w), settledTurn())
 	if len(out.Ran) != 1 || len(out.Failed) != 0 {
 		t.Errorf("pass = %+v; a lost announcement is not a failed worker", out)
@@ -340,9 +326,8 @@ func TestAPublishFailureDoesNotUndoTheLearning(t *testing.T) {
 func TestOnlySettledTurnsReachAWorkerThatAsksForThem(t *testing.T) {
 	t.Parallel()
 	// The rule is the dispatcher's vocabulary and the worker's policy: the
-	// persist decider must not learn from a turn the engine will reattempt,
-	// while observing who you talked to does not depend on what the agent
-	// decided to do next. Turn.Settled is the shared definition.
+	// episodist must not record a turn the engine will reattempt, and
+	// Turn.Settled is the shared definition.
 	settledOnly := func(x learning.Turn) string {
 		if x.Settled() {
 			return ""
@@ -532,7 +517,7 @@ func TestARedeliveredTurnIsReflectedOnce(t *testing.T) {
 		t.Errorf("first = %+v, second = %+v", first, second)
 	}
 	if w.ran() != 1 {
-		t.Errorf("worker ran %d times; each pass is a fresh aux call that can write a second row", w.ran())
+		t.Errorf("worker ran %d times on one turn, want 1", w.ran())
 	}
 	// Counterfactual: a different turn is not a duplicate.
 	other := settledTurn()
@@ -577,7 +562,7 @@ func TestNothingWiredIsAFastPath(t *testing.T) {
 
 func TestLifecycleEventsHangOffTheTurnThatCausedThem(t *testing.T) {
 	t.Parallel()
-	w := &stubWorker{name: "w", out: types.PersistDeciderCompleted{TurnID: "t1", Classification: types.PersistLong}}
+	w := &stubWorker{name: "w", out: types.EpisodeWritten{TurnID: "t1", AgentHandle: "dev"}}
 	pub := &recordingPub{}
 	r := reflector(t, devOrg(), pub, w)
 
@@ -585,7 +570,7 @@ func TestLifecycleEventsHangOffTheTurnThatCausedThem(t *testing.T) {
 	ev.ParentSpanID = "aaaaaaaaaaaaaaaa"
 	r.Handle(context.Background(), ev)
 
-	for _, kind := range []string{"persist_decider_completed", "reflection_completed"} {
+	for _, kind := range []string{"episode_written", "reflection_completed"} {
 		got := pub.last(t, kind)
 		if got.TraceID != ev.TraceID || got.SpanID != ev.SpanID || got.ParentSpanID != ev.ParentSpanID {
 			t.Errorf("%s carries trace %q/%q/%q, want the turn's %q/%q/%q — otherwise it renders "+
@@ -596,7 +581,7 @@ func TestLifecycleEventsHangOffTheTurnThatCausedThem(t *testing.T) {
 			t.Errorf("%s source = %q, want the seat", kind, got.Source)
 		}
 	}
-	if pub.topics[0] != topics.Event("persist_decider_completed") {
+	if pub.topics[0] != topics.Event("episode_written") {
 		t.Errorf("published to %q", pub.topics[0])
 	}
 	if got := pub.last(t, "reflection_completed").Data.(*types.ReflectionCompleted); got.WorkersRun != 1 ||
@@ -621,23 +606,23 @@ func TestAWorkerWithNothingToAnnounceStillCounts(t *testing.T) {
 
 func TestADispatcherRefusesWiringItCannotWorkWithout(t *testing.T) {
 	t.Parallel()
-	if _, err := learning.NewReflector(nil, &recordingPub{}, nil, nil, nil); err == nil {
+	if _, err := learning.NewReflector(nil, &recordingPub{}, nil); err == nil {
 		t.Error("a dispatcher with no org was accepted; every turn would skip on an unresolvable seat")
 	}
-	if _, err := learning.NewReflector(devOrg(), nil, nil, nil, nil); err == nil {
+	if _, err := learning.NewReflector(devOrg(), nil, nil); err == nil {
 		t.Error("a dispatcher with no publisher was accepted")
 	}
-	if _, err := learning.NewReflector(devOrg(), &recordingPub{}, []learning.Worker{nil}, nil, nil); err == nil {
+	if _, err := learning.NewReflector(devOrg(), &recordingPub{}, []learning.Worker{nil}); err == nil {
 		t.Error("a nil worker was accepted; it panics on the first completed turn")
 	}
-	if _, err := learning.NewReflector(devOrg(), &recordingPub{}, nil, nil, nil); err != nil {
+	if _, err := learning.NewReflector(devOrg(), &recordingPub{}, nil); err != nil {
 		t.Errorf("a dispatcher with no workers yet was refused: %v", err)
 	}
 	// A pass reports its skips and failures BY WORKER NAME, so two workers
 	// sharing one would each erase the other's entry and an operator would
 	// read one worker's failure as the other's.
 	twins := []learning.Worker{&stubWorker{name: "same"}, &stubWorker{name: "same"}}
-	if _, err := learning.NewReflector(devOrg(), &recordingPub{}, twins, nil, nil); err == nil {
+	if _, err := learning.NewReflector(devOrg(), &recordingPub{}, twins); err == nil {
 		t.Error("two workers under one name were accepted")
 	}
 }
@@ -666,69 +651,35 @@ func TestConcurrentDeliveriesAreSafe(t *testing.T) {
 	}
 }
 
-// --- the decider as a worker ----------------------------------------------
+// --- the episodist as the worker -----------------------------------------
 
-// The one wiring that matters today: the dispatcher's gates in front of the
-// real decider, with a scripted model behind it.
-func TestTheDeciderRunsUnderTheDispatcher(t *testing.T) {
+// THE REFLECTION WAKE STILL WRITES THE EPISODE, with nothing to gate it on a
+// budget: the pass makes no model call, so a company at its token ceiling
+// still records what its seats did. The real Episodist behind the
+// dispatcher's own handler, taking the seat's wake as its holder does, writes
+// the turn's row and announces it.
+//
+// Mutation: skip the pass for any reason the turn does not give, or drop the
+// Episodist's write: this goes red.
+func TestTheEpisodistWritesTheEpisodeOnAReflectionDueWake(t *testing.T) {
 	t.Parallel()
-	store := &fakeDiary{}
-	p := says(`{"kind":"LONG","content":"Sam reviews on Mondays."}`)
-	d := decider(t, p, store)
+	store := episodes(t)
 	pub := &recordingPub{}
-	r := reflector(t, devOrg(), pub, d)
-
-	out := reflectOnce(r, settledTurn())
-	if len(out.Ran) != 1 || len(store.written()) != 1 {
-		t.Fatalf("pass = %+v, wrote %d rows", out, len(store.written()))
-	}
-	ev := pub.last(t, "persist_decider_completed").Data.(*types.PersistDeciderCompleted)
-	if !ev.Persisted || ev.Classification != types.PersistLong || ev.Scope != types.MemoryScopeAgent {
-		t.Errorf("event = %+v", ev)
-	}
-
-	// A turn that already wrote its own memory must not be classified
-	// again: the aux call is the expensive half and the dedup block only
-	// suppresses the duplicate if the model recognises its own paraphrase.
-	self := settledTurn()
-	self.TurnID = "t2"
-	self.AllToolNames = []string{toolname.ReflectAndPersist}
-	out = reflectOnce(r, self)
-	if out.Skipped["persist_decider"] != "self_persisted" {
-		t.Errorf("pass = %+v, want the decider skipped", out)
-	}
-	if p.count() != 1 {
-		t.Errorf("the model was called %d times; the second turn had already persisted", p.count())
-	}
-	if len(store.written()) != 1 {
-		t.Errorf("%d rows written, want the self-persisted turn to have added none", len(store.written()))
-	}
-
-	// Counterfactual: a turn naming some OTHER tool is not self-persisted.
-	third := settledTurn()
-	third.TurnID = "t3"
-	third.AllToolNames = []string{"query_episodes"}
-	if out := reflectOnce(r, third); len(out.Ran) != 1 {
-		t.Errorf("pass = %+v, want the decider to run", out)
-	}
-}
-
-func TestAMidTurnStateNeverReachesTheDecider(t *testing.T) {
-	t.Parallel()
-	store := &fakeDiary{}
-	p := says(`{"kind":"LONG","content":"a durable fact"}`)
-	r := reflector(t, devOrg(), &recordingPub{}, decider(t, p, store))
+	r := reflector(t, devOrg(), pub, episodist(t, store))
 
 	turn := settledTurn()
-	turn.ReviewOutcome = "self_iterate"
-	out := reflectOnce(r, turn)
-
-	if out.Skipped["persist_decider"] != "non_terminal" {
-		t.Errorf("pass = %+v, want the decider skipped on a state the engine will reattempt", out)
+	if got := r.Handle(t.Context(), due(turn, events.NewTrace())); got.Outcome != queue.OutcomeAck {
+		t.Fatalf("the wake was answered %+v, want an ack", got)
 	}
-	if p.count() != 0 || len(store.written()) != 0 {
-		t.Errorf("model called %d times, %d rows written from an incomplete turn",
-			p.count(), len(store.written()))
+	rows, err := store.Recent(t.Context(), turn.AgentHandle, 10)
+	if err != nil {
+		t.Fatalf("Recent: %v", err)
+	}
+	if len(rows) != 1 || rows[0].TurnID != turn.TurnID {
+		t.Fatalf("the seat holds %d episodes after its wake, want the turn's one", len(rows))
+	}
+	if pub.count("episode_written") != 1 || pub.count("reflection_completed") != 1 {
+		t.Errorf("published %v, want the episode announced and the pass closed", pub.types())
 	}
 }
 
@@ -736,15 +687,15 @@ func TestAMidTurnStateNeverReachesTheDecider(t *testing.T) {
 //
 // The dispatcher is ONE PER PROCESS and an apply swaps what runs behind it.
 // The alternative — rebuilding it per epoch — empties the redelivery ring,
-// so a redelivery landing either side of a config change is classified
-// twice: two auxiliary calls, two differently-worded rows for one fact.
+// so a redelivery landing either side of a config change is reflected on
+// twice.
 
 func TestReconfigureSwapsTheWorkerSet(t *testing.T) {
 	t.Parallel()
 	before, after := &stubWorker{name: "before"}, &stubWorker{name: "after"}
 	r := reflector(t, devOrg(), &recordingPub{}, before)
 
-	if err := r.Reconfigure(devOrg(), []learning.Worker{after}, nil); err != nil {
+	if err := r.Reconfigure(devOrg(), []learning.Worker{after}); err != nil {
 		t.Fatalf("Reconfigure: %v", err)
 	}
 	res := reflectOnce(r, settledTurn())
@@ -767,7 +718,7 @@ func TestAReconfigureDoesNotForgetWhatWasAlreadyReflected(t *testing.T) {
 		t.Fatalf("the first pass was skipped: %s", res.Skip)
 	}
 
-	if err := r.Reconfigure(devOrg(), []learning.Worker{w}, nil); err != nil {
+	if err := r.Reconfigure(devOrg(), []learning.Worker{w}); err != nil {
 		t.Fatalf("Reconfigure: %v", err)
 	}
 	if res := reflectOnce(r, settledTurn()); res.Skip != learning.SkipDuplicate {
@@ -788,11 +739,11 @@ func TestARefusedReconfigureKeepsThePreviousEpochServing(t *testing.T) {
 		{&stubWorker{name: "dup"}, &stubWorker{name: "dup"}},
 		{nil},
 	} {
-		if err := r.Reconfigure(devOrg(), bad, nil); err == nil {
+		if err := r.Reconfigure(devOrg(), bad); err == nil {
 			t.Fatalf("Reconfigure accepted %d bad workers", len(bad))
 		}
 	}
-	if err := r.Reconfigure(nil, []learning.Worker{good}, nil); err == nil {
+	if err := r.Reconfigure(nil, []learning.Worker{good}); err == nil {
 		t.Fatal("Reconfigure accepted a nil org")
 	}
 	if res := reflectOnce(r, settledTurn()); len(res.Ran) != 1 || res.Ran[0] != "good" {
@@ -806,7 +757,7 @@ func TestReconfiguringToNoWorkersStopsThePasses(t *testing.T) {
 	t.Parallel()
 	w := &stubWorker{name: "w"}
 	r := reflector(t, devOrg(), &recordingPub{}, w)
-	if err := r.Reconfigure(devOrg(), nil, nil); err != nil {
+	if err := r.Reconfigure(devOrg(), nil); err != nil {
 		t.Fatalf("Reconfigure: %v", err)
 	}
 	if res := reflectOnce(r, settledTurn()); res.Skip != learning.SkipNoWorkers {
@@ -822,7 +773,7 @@ func TestReconfigureSwapsTheOrgTheSeatIsResolvedAgainst(t *testing.T) {
 	r := reflector(t, devOrg(), &recordingPub{}, w)
 
 	renamed := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Engineer"}}}
-	if err := r.Reconfigure(renamed, []learning.Worker{w}, nil); err != nil {
+	if err := r.Reconfigure(renamed, []learning.Worker{w}); err != nil {
 		t.Fatalf("Reconfigure: %v", err)
 	}
 	if res := reflectOnce(r, settledTurn()); res.Skip != learning.SkipNoRole {
@@ -874,88 +825,11 @@ func TestTheRedeliveryGuardEvictsRatherThanGrowing(t *testing.T) {
 	}
 }
 
-// THE BUDGET PRE-FLIGHT.
-//
-// Every auxiliary call this package makes is money, and until the gate
-// existed a company sitting at its `token_budget` ceiling kept making them on
-// every completed turn — forever, and uncounted. These cases are about the
-// gate declining to START, which is the only version of the check worth
-// having: a pass that runs and then discovers it is over budget has already
-// spent the tokens.
-
-// A SEAT AT ITS CEILING IS NOT REFLECTED ON, and no worker runs.
-func TestAnExhaustedBudgetSkipsTheWholePass(t *testing.T) {
-	t.Parallel()
-	w := &stubWorker{name: "persist"}
-	r := reflectorGated(t, func(context.Context, string) (bool, error) {
-		return false, nil
-	}, devOrg(), &recordingPub{}, w)
-
-	got := r.Reflect(t.Context(), settledTurn(), events.TraceContext{})
-	if got.Skip != learning.SkipNoBudget {
-		t.Fatalf("skip = %q, want %q", got.Skip, learning.SkipNoBudget)
-	}
-	if len(w.turns()) != 0 {
-		t.Errorf("a worker ran %d times past an exhausted budget — the point of "+
-			"the gate is that the auxiliary call is never made", len(w.turns()))
-	}
-}
-
-// AN UNREADABLE COUNTER IS NO ROOM. Reflection is optional work, so declining
-// it costs one turn's learning, while running it against a ceiling nobody
-// could read is spend past a limit the company set (#1838).
-func TestAnUnreadableCounterSkipsReflection(t *testing.T) {
-	t.Parallel()
-	w := &stubWorker{name: "persist"}
-	r := reflectorGated(t, func(context.Context, string) (bool, error) {
-		return false, errors.New("coordination store unreachable")
-	}, devOrg(), &recordingPub{}, w)
-
-	if got := r.Reflect(t.Context(), settledTurn(), events.TraceContext{}); got.Skip != learning.SkipBudgetUnknown {
-		t.Fatalf("skip = %q, want %q", got.Skip, learning.SkipBudgetUnknown)
-	}
-	if len(w.turns()) != 0 {
-		t.Errorf("a worker ran %d times against a budget nobody could read", len(w.turns()))
-	}
-}
-
-// THE GATE RUNS BEFORE THE REDELIVERY MARK, so a turn skipped for budget is
-// still reflectable when the ceiling moves.
-//
-// This is the ordering the whole design turns on. An exhausted budget is the
-// one TRANSIENT refusal in the sequence — every other gate is a property of
-// the turn that will still hold on a redelivery — so marking first would burn
-// the turn's single chance on a condition that had nothing to do with it.
-func TestABudgetSkipLeavesTheTurnReflectableLater(t *testing.T) {
-	t.Parallel()
-	w := &stubWorker{name: "persist"}
-	var allowed atomic.Bool
-	r := reflectorGated(t, func(context.Context, string) (bool, error) {
-		return allowed.Load(), nil
-	}, devOrg(), &recordingPub{}, w)
-
-	tc := settledTurn()
-	if got := r.Reflect(t.Context(), tc, events.TraceContext{}); got.Skip != learning.SkipNoBudget {
-		t.Fatalf("first pass skip = %q, want %q", got.Skip, learning.SkipNoBudget)
-	}
-	// The operator raises the ceiling; the same turn is redelivered.
-	allowed.Store(true)
-	if got := r.Reflect(t.Context(), tc, events.TraceContext{}); got.Skip != "" {
-		t.Fatalf("after the budget cleared, the redelivery was skipped as %q — "+
-			"the budget check must not consume the redelivery mark", got.Skip)
-	}
-	if len(w.turns()) != 1 {
-		t.Errorf("worker ran %d times, want the one real pass", len(w.turns()))
-	}
-}
-
-// AND THE MARK STILL GUARDS A GENUINE DUPLICATE once a pass has really run.
+// THE MARK GUARDS A GENUINE DUPLICATE once a pass has really run.
 func TestTheMarkStillCollapsesARealRedelivery(t *testing.T) {
 	t.Parallel()
-	w := &stubWorker{name: "persist"}
-	r := reflectorGated(t, func(context.Context, string) (bool, error) {
-		return true, nil
-	}, devOrg(), &recordingPub{}, w)
+	w := &stubWorker{name: "episodist"}
+	r := reflector(t, devOrg(), &recordingPub{}, w)
 
 	tc := settledTurn()
 	_ = r.Reflect(t.Context(), tc, events.TraceContext{})
@@ -973,14 +847,12 @@ func TestTheMarkStillCollapsesARealRedelivery(t *testing.T) {
 //
 // A turn that fails without reaching outside the engine is NAK'd and the same
 // trigger runs again — under a new run id (ADR-0017). Keyed on that, every
-// re-run takes a full second reflection pass: a second diary row (agent_diary
-// has no dedupe of its own), a second skill draft, a second refinement, and a
-// second set of auxiliary-LLM calls the gate exists to avoid. The episode row
-// and the interaction count would still collapse on their own indexes, which
-// is exactly what would make the duplication invisible.
+// re-run takes a full second reflection pass; the episode row would still
+// collapse on its own index, which is exactly what would make the second pass
+// invisible.
 func TestTwoRunsOfOneTriggerReflectOnce(t *testing.T) {
 	t.Parallel()
-	w := &stubWorker{name: "diarist"}
+	w := &stubWorker{name: "episodist"}
 	r := reflector(t, devOrg(), &recordingPub{}, w)
 
 	first := settledTurn()
@@ -991,9 +863,7 @@ func TestTwoRunsOfOneTriggerReflectOnce(t *testing.T) {
 	second := settledTurn()
 	second.TurnID, second.WorkKey = "run-2", "wk-1"
 	if got := reflectOnce(r, second); got.Skip != learning.SkipDuplicate {
-		t.Errorf("the re-run reflected again (skip = %q) — a second diary row, a "+
-			"second skill draft and a second set of auxiliary calls for one "+
-			"piece of work", got.Skip)
+		t.Errorf("the re-run reflected again (skip = %q) for one piece of work", got.Skip)
 	}
 	if w.ran() != 1 {
 		t.Errorf("the worker ran %d times for one unit of work, want 1", w.ran())
@@ -1008,11 +878,10 @@ func TestTwoRunsOfOneTriggerReflectOnce(t *testing.T) {
 // self_iterate. Every worker declines it on [Turn.Settled] — but the mark was
 // taken before they were asked, and it is never released, so the RESUMED
 // half, which publishes under the same run, was refused as a duplicate. No
-// episode, no diary row, no counterparty profile, no skill, and the only
-// symptom is an empty memory tab.
+// episode, and the only symptom is an empty memory tab.
 func TestAParkedTurnLeavesTheMarkForItsResumedHalf(t *testing.T) {
 	t.Parallel()
-	w := &stubWorker{name: "diarist"}
+	w := &stubWorker{name: "episodist"}
 	r := reflector(t, devOrg(), &recordingPub{}, w)
 
 	parked := settledTurn()
@@ -1020,8 +889,8 @@ func TestAParkedTurnLeavesTheMarkForItsResumedHalf(t *testing.T) {
 	// What a suspend publishes: the turn has not decided anything yet.
 	parked.ReviewOutcome = "self_iterate"
 	if got := reflectOnce(r, parked); got.Skip != "" {
-		t.Fatalf("a parked turn was skipped wholesale as %q — the counterparty "+
-			"profiler asks for exactly these", got.Skip)
+		t.Fatalf("a parked turn was skipped wholesale as %q — each worker decides "+
+			"on Settled for itself", got.Skip)
 	}
 
 	// The resume: the same run, finished this time.
@@ -1045,9 +914,8 @@ func TestAParkedTurnLeavesTheMarkForItsResumedHalf(t *testing.T) {
 // id, and is what the org chart resolves — and the turn carries both. Looking
 // the seat up by its display name found nobody on any company whose seats
 // declare a handle: every completed turn was skipped as SkipNoRole, and the
-// company silently stopped learning. No episode, no diary row, no counterparty
-// profile, on a path whose every failure is best effort and therefore says
-// nothing above debug.
+// company silently stopped learning. No episode, on a path whose every failure
+// is best effort and therefore says nothing above debug.
 func TestAReflectionResolvesItsSeatByHandle(t *testing.T) {
 	t.Parallel()
 
@@ -1078,92 +946,5 @@ func TestAReflectionResolvesItsSeatByHandle(t *testing.T) {
 	gone.AgentHandle, gone.RoleName = "not-a-handle", "Senior Developer"
 	if out := reflectOnce(reflector(t, company, &recordingPub{}, w), gone); out.Skip != learning.SkipNoRole {
 		t.Errorf("a turn naming no seat was not skipped: %q", out.Skip)
-	}
-}
-
-// flushProbe is the node's spend ledger as a pass sees it, noting how much the
-// pass had published at each flush.
-type flushProbe struct {
-	pub *recordingPub
-
-	mu      sync.Mutex
-	flushed []string
-	before  []int
-}
-
-func (f *flushProbe) FlushTurn(_ context.Context, turnID string) {
-	sent := len(f.pub.snapshot())
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.flushed = append(f.flushed, turnID)
-	f.before = append(f.before, sent)
-}
-
-// A PASS'S SENTINEL FOLLOWS WHAT ITS MODEL CALLS COST — on both of the paths
-// that publish one.
-//
-// The Turn screen asks for the turn again when `reflection_completed` lands
-// and draws the Reflection lane from the reflection stage's spend records,
-// which the node's ledger publishes. Left to its timer, they landed up to a
-// flush interval after the sentinel, so a page already open never showed
-// them. So the pass flushes the turn's records, and only then publishes the
-// sentinel — whether its workers ran or the turn was one it decided not to
-// learn from.
-func TestAPassFlushesItsSpendBeforeItsSentinel(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		mutate func(*types.TurnCompleted)
-	}{
-		{"its workers ran", func(*types.TurnCompleted) {}},
-		{"it decided not to learn", func(x *types.TurnCompleted) { x.ToolSequence = nil }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			pub := &recordingPub{}
-			probe := &flushProbe{pub: pub}
-			r, err := learning.NewReflector(devOrg(), pub, []learning.Worker{
-				&stubWorker{name: "w", out: types.TurnCompleted{}},
-			}, nil, probe)
-			if err != nil {
-				t.Fatalf("NewReflector: %v", err)
-			}
-			turn := settledTurn()
-			tc.mutate(&turn)
-			reflectOnce(r, turn)
-
-			sentinel := -1
-			for i, ev := range pub.snapshot() {
-				if ev.Type == "reflection_completed" {
-					sentinel = i
-				}
-			}
-			probe.mu.Lock()
-			defer probe.mu.Unlock()
-			if sentinel < 0 || len(probe.flushed) != 1 || probe.flushed[0] != turn.TurnID {
-				t.Fatalf("flushed %v, sentinel at %d — want one flush of %s and a sentinel",
-					probe.flushed, sentinel, turn.TurnID)
-			}
-			if probe.before[0] > sentinel {
-				t.Errorf("the flush came after the sentinel (%d events out, sentinel at %d)",
-					probe.before[0], sentinel)
-			}
-		})
-	}
-}
-
-// A WORKER THE SEAT'S LEARNING SHARE HELD IS SKIPPED, NOT FAILED: the share is
-// the gate working, so it is said as a skip and the other workers still run.
-func TestAWorkerHeldByTheLearningShareIsSkipped(t *testing.T) {
-	t.Parallel()
-	held := &stubWorker{name: "held", err: fmt.Errorf("engine: auxiliary call not made: %w", learning.ErrLearningShare)}
-	other := &stubWorker{name: "other"}
-	out := reflectOnce(reflector(t, devOrg(), &recordingPub{}, held, other), settledTurn())
-	if out.Skipped["held"] != learning.SkipLearningShare || out.Failed["held"] != nil {
-		t.Errorf("the held worker reads skipped %q and failed %v, want skipped for the share", out.Skipped["held"],
-			out.Failed["held"])
-	}
-	if other.ran() != 1 {
-		t.Errorf("the other worker ran %d times, want once", other.ran())
 	}
 }

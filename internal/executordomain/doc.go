@@ -301,7 +301,11 @@
 // A seat's harness files are rows here, one subject per harness
 // ([HarnessSubject]), each change decided by the writer from one snapshot
 // ([Writer.ApplyHarnessTurn]); internal/executorkeep's "A seat's harness
-// files" has why.
+// files" has why. A launch restores one harness's set whole
+// ([Reader.HarnessSet]); a person reads a seat's sets without contents
+// ([Reader.HarnessSets]) and one file whole ([Reader.HarnessFile],
+// [SessionStore.OpenHarnessFile]) as the seat's trail (`audit.seat.read`,
+// internal/api/queries' harnessmemory.go): reads and an open, never a record.
 //
 // # A seat searches its own rows by their words
 //

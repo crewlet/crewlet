@@ -712,7 +712,7 @@ turn_engine:
   executor_min_budget_tokens: 30000
 learning:
   enabled: true
-  skill_synthesis: {scheduler_enabled: true}
+  episode_lifecycle: {max_raw_episodes_per_agent: 300}
 scheduling: {enabled: true, tick_seconds: 10}
 integrations:
   slack:

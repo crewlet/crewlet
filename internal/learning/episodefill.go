@@ -17,14 +17,11 @@ import (
 // was unreachable by meaning until enough new ones accumulated — and the seat
 // asking `query_episodes` was told it had never done this work.
 
-// Unfilled returns up to limit of a seat's RAW episodes that have no vector of
+// Unfilled returns up to limit of a seat's episodes that have no vector of
 // model at this store's width, newest first, strictly after the cursor (see
 // [FillCursor]) — each with exactly the text its vector is of ([episodeText]).
 //
-// RAW ONLY: a compacted row stands for a cluster of turns and is never
-// searched by similarity ([Episodes.Recall]), so a vector on one would be paid
-// for and never read. A row with no text at all is never returned: there is
-// nothing to embed.
+// A row with no text at all is never returned: there is nothing to embed.
 func (e *Episodes) Unfilled(ctx context.Context, handle, model string, after FillCursor,
 	limit int,
 ) ([]Unfilled, error) {
@@ -57,7 +54,7 @@ func (e *Episodes) Unfilled(ctx context.Context, handle, model string, after Fil
 	return out, nil
 }
 
-// Unsearchable is how many of a seat's raw episodes similarity recall under
+// Unsearchable is how many of a seat's episodes similarity recall under
 // model cannot reach — no vector of it at this store's width — so a search
 // that found nothing can say what it did not search rather than that the seat
 // has never done the work.
@@ -79,7 +76,7 @@ func (e *Episodes) Unsearchable(ctx context.Context, handle, model string) (int,
 	return n, nil
 }
 
-// FillEmbeddings stores vectors on raw episodes, in one transaction, and
+// FillEmbeddings stores vectors on episodes, in one transaction, and
 // reports how many it stored — the rule every filled table follows
 // ([fillVectors]). Each takes a fresh change sequence as its vector is set, so
 // the memory changelog carries it to the seat's next holder.
@@ -89,17 +86,17 @@ func (e *Episodes) FillEmbeddings(ctx context.Context, fills []VectorFill) (int,
 
 // unfilledEpisode is the predicate [Episodes.Unfilled] selects by and
 // [Episodes.Unsearchable] counts by — ONE STATEMENT OF IT, so the count names
-// exactly the rows the fill reaches: a seat's raw row with no vector of the
+// exactly the rows the fill reaches: a seat's row with no vector of the
 // model at this store's width, and with text to make one of ([hasTextSQL]).
 // Its binds are [Episodes.unfilledArgs].
-var unfilledEpisode = `agent_handle = ? AND kind = ?
+var unfilledEpisode = `agent_handle = ?
 	AND (embedding IS NULL OR embedding_model <> ?
 	     OR (? > 0 AND length(embedding) <> ?))
 	AND ` + hasTextSQL("task_summary || ask || plan_summary")
 
 // unfilledArgs are [unfilledEpisode]'s binds, in order.
 func (e *Episodes) unfilledArgs(handle, model string) []any {
-	return []any{handle, string(KindRaw), model, e.vectorBytes(), e.vectorBytes()}
+	return []any{handle, model, e.vectorBytes(), e.vectorBytes()}
 }
 
 // vectorBytes is how many bytes a vector at this store's width packs to, or 0

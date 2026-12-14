@@ -114,10 +114,6 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("%d of %d pickups this week ended in words only, the work waiting on something else.",
 				n("words"), n("pickups"))
 		},
-		ClassAuxiliaryShare: func(_ Finding, who string, n func(string) int64) string {
-			return fmt.Sprintf("%s spent %s of its %s tokens on learning this week (%d%%).", who,
-				tokensSaid(n("auxiliary")), tokensSaid(n("tokens")), percent(n("auxiliary"), n("tokens")))
-		},
 		ClassRedeliveredSeen: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%d of %s's %d wakes this week came for changes it had already read.",
 				n("absorbed"), who, n("woke"))

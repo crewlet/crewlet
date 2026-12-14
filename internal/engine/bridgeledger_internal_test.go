@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -50,9 +49,7 @@ func (m *steppingMeter) Total() runner.Bridged {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.n++
-	return runner.Bridged{Aux: auxspend.Spent{Calls: m.n, Input: 100 * m.n, Output: 10 * m.n,
-		CacheRead: 30 * m.n, CacheWrite: 2 * m.n}, Workers: m.n, WorkerInput: 500 * m.n,
-		WorkerOutput: 40 * m.n}
+	return runner.Bridged{Workers: m.n, WorkerInput: 500 * m.n, WorkerOutput: 40 * m.n}
 }
 
 // A SESSION'S CALLS ARE FILED UNDER THE JOB IT WAS BOUND TO, AND CARRY ITS
@@ -60,8 +57,7 @@ func (m *steppingMeter) Total() runner.Bridged {
 // session to before its box existed, so a call outliving its job never lands on
 // the next job's record as that job's (the store lists it late, in its own
 // round or the one after it). Every append carries the meter's
-// running total, every figure (cache shares, workers) included, for the
-// resuming segment to pay.
+// running total, every figure included, for the resuming segment to pay.
 //
 // Mutations: leave the first append unnamed (a ledger learning its job from
 // the row), or send an empty total, and this goes red.
@@ -85,10 +81,7 @@ func TestABridgeSessionsCallsAreFiledUnderItsBoundJobAndCarryItsSpend(t *testing
 		}
 	}
 	n := 3
-	want := sandbox.EngineSpend{
-		Aux:     sandbox.AuxTokens{Input: 100 * n, Output: 10 * n, CacheRead: 30 * n, CacheWrite: 2 * n},
-		Workers: n, WorkerInput: 500 * n, WorkerOutput: 40 * n,
-	}
+	want := sandbox.EngineSpend{Workers: n, WorkerInput: 500 * n, WorkerOutput: 40 * n}
 	if got := store.appends[2].Spent; got != want {
 		t.Errorf("the third append carried %+v, want the meter's running total %+v", got, want)
 	}

@@ -1577,16 +1577,14 @@ func (c Config) dispatched() dispatched {
 // rendered, what [Runner.executorPrompt] reads of them and nothing else.
 func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 	return execstate.Frozen{
-		ThreadContext:       blocks.ThreadContext,
-		PersonalMemory:      blocks.PersonalMemory,
-		EpisodeRecall:       blocks.EpisodeRecall,
-		CounterpartyProfile: blocks.CounterpartyProfile,
-		SynthesizedSkills:   blocks.SynthesizedSkills,
-		OpenAsks:            blocks.OpenAsks,
-		Systems:             blocks.Systems,
-		Endings:             d.endings,
-		Access:              d.access,
-		CapabilityChanges:   d.changes,
+		ThreadContext:     blocks.ThreadContext,
+		PersonalMemory:    blocks.PersonalMemory,
+		EpisodeRecall:     blocks.EpisodeRecall,
+		OpenAsks:          blocks.OpenAsks,
+		Systems:           blocks.Systems,
+		Endings:           d.endings,
+		Access:            d.access,
+		CapabilityChanges: d.changes,
 	}
 }
 
@@ -1594,13 +1592,11 @@ func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 // prompts read: the inverse of [frozen].
 func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 	return prefetch.Blocks{
-		ThreadContext:       f.ThreadContext,
-		PersonalMemory:      f.PersonalMemory,
-		EpisodeRecall:       f.EpisodeRecall,
-		CounterpartyProfile: f.CounterpartyProfile,
-		SynthesizedSkills:   f.SynthesizedSkills,
-		OpenAsks:            f.OpenAsks,
-		Systems:             f.Systems,
+		ThreadContext:  f.ThreadContext,
+		PersonalMemory: f.PersonalMemory,
+		EpisodeRecall:  f.EpisodeRecall,
+		OpenAsks:       f.OpenAsks,
+		Systems:        f.Systems,
 	}, dispatched{endings: f.Endings, access: f.Access, changes: f.CapabilityChanges}
 }
 

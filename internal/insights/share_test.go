@@ -56,8 +56,8 @@ func (h *harness) sharer() *insights.Sharer { return h.sharerOn(tagged) }
 
 // sharerOn is a node's sharer on a build of origin.
 func (h *harness) sharerOn(origin issuereport.Origin) *insights.Sharer {
-	noops := []usage.TurnLedgerRow{started("app", "chat:message", "nothing", 12, 0, 0),
-		started("app", "chat:message", "moved", 18, 0, 0)}
+	noops := []usage.TurnLedgerRow{started("app", "chat:message", "nothing", 12, 0),
+		started("app", "chat:message", "moved", 18, 0)}
 	return &insights.Sharer{
 		Store: h.store, Origin: origin,
 		Findings: func(context.Context) ([]advisor.Finding, error) {
@@ -284,7 +284,7 @@ func TestAnAlwaysSentClassSkipsReview(t *testing.T) {
 func TestAStoredPayloadOutsideTheCatalogueNeverLeaves(t *testing.T) {
 	t.Parallel()
 	h := newHarness(config.InsightsAuto)
-	forged := `{"schema":1,"class":"wake.noop_share","week":"2030-W02","version":"main",` +
+	forged := `{"schema":2,"class":"wake.noop_share","week":"2030-W02","version":"main",` +
 		`"facts":{"share":"75+","seats":"4+"},"seat":"payroll-agent"}`
 	if _, _, err := h.store.ClaimInsightRecord(t.Context(), coord.InsightRecord{Class: "wake.noop_share",
 		Week: "2030-W02", Status: coord.InsightScheduled, SendAt: monday, Payload: []byte(forged)},

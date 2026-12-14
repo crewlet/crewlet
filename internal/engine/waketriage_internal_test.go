@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -175,6 +176,42 @@ func TestATriagePlaysOverTheRealToolSessionAndFencesTheWake(t *testing.T) {
 	silent := &llmtest.Script{Runs: []llmtest.Run{{Responses: []llmtest.Response{{Text: "it is input"}}}}}
 	if _, err := runTriage(t.Context(), triageDeps{provider: silent, key: "cheap", host: host}, in); err == nil {
 		t.Error("a triage whose model called nothing decided something")
+	}
+}
+
+// A WAKE'S TRIAGE IS SPENT IN THE LEDGER ALONE, UNDER THE PARKED RUN'S TURN AND
+// WORK. It runs while no segment of the turn is open, so its record is its one
+// account: the turn stage and its purpose, filed under the run's turn and unit
+// of work, with what it cost (ADR-0022).
+//
+// Mutation: build the triage's attribution without the run's turn or unit of
+// work, or on another stage, and this goes red.
+func TestAWakeTriagesSpendIsTheLedgersUnderTheParkedRunsTurnAndWork(t *testing.T) {
+	t.Parallel()
+	r := newTriageRig(t, decisionRun("noise", "thanks"))
+	pub := &capturedEvents{}
+	r.e.auxSpend = auxspend.NewLedger(pub, nil)
+	deps, err := r.e.triageDepsFor(t.Context(), "swe",
+		sandbox.PendingRun{TurnID: "run-1", WorkKey: "wk-1", AgentHandle: "swe"})
+	if err != nil {
+		t.Fatalf("triageDepsFor: %v", err)
+	}
+	in := prompts.WakeTriage{Seat: "swe", Task: "ship the release", Requester: "lead",
+		Wake: steer.Wake{ID: "w-1", By: "ceo", Text: "nice work everyone",
+			Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}},
+		Place: prompts.PlaceHere}
+	if _, err := runTriage(t.Context(), deps, in); err != nil {
+		t.Fatalf("runTriage: %v", err)
+	}
+	r.e.auxSpend.Flush(t.Context())
+	recs := pub.records(t)
+	if len(recs) != 1 {
+		t.Fatalf("the triage left %d records, want one", len(recs))
+	}
+	if got := recs[0]; got.Stage != types.AuxStageTurn || got.Purpose != types.AuxWakeTriage ||
+		got.TurnID != "run-1" || got.WorkKey != "wk-1" || got.AgentHandle != "swe" || got.TotalTokens == 0 {
+		t.Errorf("the triage was recorded as %+v, want the turn stage's wake_triage of swe under "+
+			"run-1 and wk-1, with what it cost", got)
 	}
 }
 
