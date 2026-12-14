@@ -55,7 +55,11 @@ type KeptBox struct {
 	// Bytes is what it holds on the node: its home, and a container's writable
 	// layer. KeptAt is when it was kept, which eviction orders by; BoxSince
 	// its first attach, which [KeptBoxMaxAge] holds it to.
-	Bytes    int64
+	Bytes int64
+	//fleettime:local stamped and judged by this node in its node table. It
+	// orders which idle box this node evicts first for room, and ages a gone
+	// box's tombstone before it is forgotten. A volume moved to another host
+	// only shifts that timing; the box's own seven-day bound is BoxSince's.
 	KeptAt   time.Time
 	BoxSince time.Time
 
