@@ -157,7 +157,7 @@ func TestCategoriesAreKnownValues(t *testing.T) {
 	for _, typ := range []string{
 		"org_started", "task_assigned", "a2a_channel_opened",
 		"decision_requested", "external_notification",
-		"budget_exhausted", "episode_written", "executor_launched",
+		"budget_exhausted", "prefetch_summary", "executor_launched",
 		"config_revision_activated",
 	} {
 		cat, ok := store.Category(typ)

@@ -1,6 +1,5 @@
 // Package store is the engine's local materialized-index database — the
-// audit event log, the learning subsystem's memory, and the durable runtime
-// state a turn leaves behind.
+// audit event log and the durable runtime state a turn leaves behind.
 //
 // # Two files: the node's own, and the replicated estate
 //
@@ -145,16 +144,16 @@
 // fallback so that every statement here had to parse on both — and it is
 // gone. The short version: the fallback never ran anything but its own test
 // job, the two drivers are not substitutable for a database
-// with rows in it (only Turso has the vector functions the learning
-// subsystem's recall needs), and writing in the intersection of two dialects
+// with rows in it (only Turso has the vector functions the knowledge base's
+// semantic search needs), and writing in the intersection of two dialects
 // cost the engine every Turso-only feature it is on Turso for.
 //
 // Every connection, from [OpenNode], [DB.OpenReplicated] and [Pending], goes
 // through one helper (turso.go): a second path skipped the native-library
 // preparation and panicked.
 //
-// What that buys is spent immediately and deliberately: recall's distance
-// arithmetic now runs in the database (see internal/learning), because
+// What that buys is spent immediately and deliberately: semantic search's
+// distance arithmetic runs in the database (see internal/search), because
 // vector_distance_cos is present on the one driver rather than probable on
 // two. [Capabilities] still measures what the pinned driver can do, and is
 // still the tripwire for the two features Turso announces and does not yet
@@ -187,9 +186,8 @@ import (
 // driverName is what the Turso driver registers itself as with database/sql.
 //
 // Unexported, and nothing selects it: Turso is the one driver because the
-// recall paths (learning's diary and the knowledge base's semantic search)
-// read through its vector distance functions, which no other SQLite driver
-// has. ADR-0007 is the decision.
+// knowledge base's semantic search reads through its vector distance
+// functions, which no other SQLite driver has. ADR-0007 is the decision.
 const driverName = "turso"
 
 // Defaults for Options.

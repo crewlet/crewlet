@@ -164,9 +164,8 @@ type Turn struct {
 
 	// StartedAt and EndedAt are the span of the turn's own EVENTS, which
 	// is not the same as the duration the completion event reports: the
-	// span covers the records that publish after the turn ends (its episode,
-	// its reflection's end), and the duration is what the turn itself
-	// measured.
+	// span covers the records that publish after the turn ends, and the
+	// duration is what the turn itself measured.
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at"`
 

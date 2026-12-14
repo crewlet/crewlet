@@ -309,16 +309,17 @@ func TestPartialIndexConflictTarget(t *testing.T) {
 	}
 }
 
-// The three properties of vector_distance_cos that internal/learning's recall
-// is WRITTEN AGAINST, pinned here because recall cannot pin them itself.
+// The three properties of vector_distance_cos that internal/search's semantic
+// half is WRITTEN AGAINST, pinned here because the search cannot pin them
+// itself.
 //
 // Each one is load-bearing and each one is invisible in the code that depends
 // on it — a pin bump that changed any of them would leave the whole suite
-// green while recall silently returned the wrong rows, or errored, or ranked
-// garbage first. They live in this file rather than in internal/learning
+// green while a search silently returned the wrong rows, or errored, or ranked
+// garbage first. They live in this file rather than in internal/search
 // because they are a claim about a pinned DRIVER, which is what this file is
-// for; the recall tests then assert BEHAVIOUR and stay readable.
-func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
+// for; the search tests then assert BEHAVIOUR and stay readable.
+func TestVectorDistanceSemanticsSearchDependsOn(t *testing.T) {
 	t.Parallel()
 	db, err := store.OpenNode(t.Context(),
 		filepath.Join(t.TempDir(), "sem.db"), store.Options{})
@@ -330,10 +331,10 @@ func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
 
 	// (1) IT IS A DISTANCE, AND IT IS 1 - cosine.
 	//
-	// Recall's floor is written as `distance <= 1 - floor`, which means
-	// `similarity >= floor` only if this holds. A function that answered a
-	// SIMILARITY instead would invert the filter: every irrelevant memory
-	// would pass and every relevant one would be cut.
+	// The search's exact rerank orders by it ascending and its corpus
+	// measure reads it back as a cosine (internal/search's eval.go), both of
+	// which hold only if this does. A function that answered a SIMILARITY
+	// instead would rank the least relevant document first.
 	var identical, orthogonal, opposite float64
 	if err := db.SQL().QueryRowContext(ctx, `SELECT
 		vector_distance_cos(vector32('[1,0]'), vector32('[1,0]')),
@@ -352,8 +353,8 @@ func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
 		{"opposite", opposite, 2},
 	} {
 		if diff := c.got - c.want; diff > 1e-6 || diff < -1e-6 {
-			t.Errorf("distance between %s vectors = %v, want %v — recall's "+
-				"floor is `distance <= 1 - similarity`, which this is what makes true",
+			t.Errorf("distance between %s vectors = %v, want %v — the search reads "+
+				"a distance as 1 - cosine, which this is what makes true",
 				c.name, c.got, c.want)
 		}
 	}
@@ -361,12 +362,12 @@ func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
 	// (2) A NON-FINITE COMPONENT ANSWERS 0 — a PERFECT match, so it sorts
 	// FIRST.
 	//
-	// This is why store.EncodeVector refuses to write one and why recall
-	// re-scores in Go: without both, one bad response from an embeddings
-	// provider puts a garbage row at the top of every recall that seat ever
-	// runs. If a pin bump ever made this NULL or an error instead, the
-	// guards become belt-and-braces rather than load-bearing — worth
-	// knowing, and worth failing here to say so.
+	// This is why the search refuses a non-finite vector before it is
+	// published (internal/search's embed.go): without that, one bad response
+	// from an embeddings provider puts a garbage row at the top of every
+	// search. If a pin bump ever made this NULL or an error instead, the guard
+	// becomes belt-and-braces rather than load-bearing — worth knowing, and
+	// worth failing here to say so.
 	nan := packRaw([]float32{float32(math.NaN()), 0})
 	var poisoned float64
 	if err := db.SQL().QueryRowContext(ctx,
@@ -375,17 +376,17 @@ func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
 	}
 	if poisoned != 0 {
 		t.Errorf("distance to a NaN vector = %v, want 0 — if this is no longer "+
-			"a false perfect match, say so where EncodeVector and "+
-			"learning.Recall explain why they guard against it", poisoned)
+			"a false perfect match, say so where the search explains why it "+
+			"guards against it", poisoned)
 	}
 
 	// (3) A WIDTH MISMATCH FAILS DURING ITERATION, not at the query.
 	//
 	// The statement succeeds and rows come back; the error arrives from
-	// rows.Err() partway through. That is what makes recall's
+	// rows.Err() partway through. That is what makes the search's
 	// `length(embedding) = ?` load-bearing rather than an optimisation: a
 	// company that changed embedding model would otherwise get an error
-	// from recall instead of the rows it can still compare.
+	// from a search instead of the rows it can still compare.
 	if _, err := db.SQL().ExecContext(ctx,
 		`CREATE TABLE sem (id TEXT PRIMARY KEY, e BLOB)`); err != nil {
 		t.Fatal(err)
@@ -398,7 +399,7 @@ func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
 		`SELECT vector_distance_cos(e, vector32('[1,0,0,0]')) FROM sem`)
 	if err != nil {
 		t.Fatalf("a width mismatch now fails the QUERY rather than the "+
-			"iteration: %v — recall filters on length(embedding) because of "+
+			"iteration: %v — the search filters on length(embedding) because of "+
 			"this; re-read the comment there", err)
 	}
 	for rows.Next() {
@@ -408,7 +409,7 @@ func TestVectorDistanceSemanticsRecallDependsOn(t *testing.T) {
 	iterErr := rows.Err()
 	_ = rows.Close()
 	if iterErr == nil {
-		t.Error("a width mismatch no longer fails at all — recall's " +
+		t.Error("a width mismatch no longer fails at all — the search's " +
 			"length(embedding) filter is now merely a narrowing, and the " +
 			"comment there says it is load-bearing")
 	}
