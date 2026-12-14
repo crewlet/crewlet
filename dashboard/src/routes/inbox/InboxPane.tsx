@@ -158,7 +158,7 @@ import {
   type Who,
   titleBeside,
 } from "./model.ts";
-import { Badge } from "./InboxColumn.tsx";
+import { Badge } from "./Badge.tsx";
 import { NoticeActions } from "./NoticeActions.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
