@@ -53,15 +53,20 @@ const (
 	// subject per floor, which the id names. The framework removes the anchors as
 	// it applies it; this domain's case for it writes nothing.
 	KindTrimmed ObjectKind = statelog.TrimmedKind
+
+	// KindHarness is one harness's files of one seat (package doc, "A seat's
+	// harness files"): every record that writes them, on one subject so a
+	// change across files, an index included, is decided from one snapshot.
+	KindHarness ObjectKind = "harness"
 )
 
-// ObjectKinds are the six, and THE ORDER IS LOAD-BEARING: the framework's
+// ObjectKinds are the seven, and THE ORDER IS LOAD-BEARING: the framework's
 // conformance suite publishes a domain's FIRST THREE, twice each, in order, so
 // they are a real sequence: a turn's capture (writes a row), its seat's removal
 // (deletes it, tombstones the live turn) and a node's eviction.
 var ObjectKinds = []ObjectKind{
 	KindConversation, KindSeat, KindEviction, KindGeneration, KindBarrier,
-	KindTrimmed,
+	KindTrimmed, KindHarness,
 }
 
 // Valid reports whether a kind off the wire is one this build knows.
@@ -120,6 +125,13 @@ func ConversationSubject(handle, conversationKey, turn string) Subject {
 
 // SeatSubject names one seat's hold on everything it has here.
 func SeatSubject(handle string) Subject { return Subject{Kind: KindSeat, ID: handle} }
+
+// HarnessSubject names one harness's files of one seat: the seat's handle, a
+// dot and the harness's name ([executorkeep.ValidHarness]), neither of which
+// holds a dot, so the id's first dot ends the seat.
+func HarnessSubject(handle, harness string) Subject {
+	return Subject{Kind: KindHarness, ID: handle + "." + harness}
+}
 
 // EvictionSubject names one node's standing in this log, so an eviction and
 // the readmission that inverts it arbitrate against each other and nothing

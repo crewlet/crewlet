@@ -10,30 +10,29 @@
 // A turn's relaunch may run on any node, in any box, and continues the session
 // the turn's earlier launch left; and a conversation's HEAD — the session its
 // next turn continues, on whichever node that turn runs — is read over the same
-// rows. So the name of a
-// session is the WHOLE FLEET's, identically, which is the replicated estate,
-// which only this domain's applier writes. The bytes are not here at all. A
+// rows. So the name of a session is the WHOLE FLEET's, identically, which is
+// the replicated estate, which only this domain's applier writes. The bytes are not here at all. A
 // session is tens of mebibytes, so it lives in the object store as one sealed
 // object per capture under a key the store mints, and a row names it; the
 // collector keeps every object a row names and deletes one no row names at its
 // first pass once both the object's upload and its key's minting are more than
 // a day old (ADR-0027). So an object the last row stops naming may go within
 // the hour, which is why a session a live turn still means to continue is held
-// by a row rather than trusted to linger (see "A turn's first read holds its
+// by a row rather than trusted to linger ("A turn's first read holds its
 // base"). The rows are a REQUIRED reference
 // ([SessionObjectReferences]): the collector's audit reports a session whose
 // object is gone, and every backup carries the sessions the rows name, reading
 // this log past its store copy through the applier's own decoder for the
-// captures a restore replays. Not a volume per node (a box elsewhere could not
-// reach it, nor the collector, the audit or the backup see it), not the memory
-// changelog (a seat's compacted subject cannot carry a conversation's order),
-// not the coordination store (mebibytes in a bucket every lease shares).
+// captures a restore replays. Not a volume per node (no box elsewhere,
+// collector, audit or backup reaches it), the memory changelog (a compacted
+// subject holds no conversation's order) or the coordination store (mebibytes
+// in a bucket every lease shares).
 //
 // # Who writes the rows and who reads them
 //
 // Only the engine writes them: its sandbox runtime publishes each turn's
-// begin, every launch's capture and the turn's end through the estate
-// router's internal/estate ExecutorWrites, so a node without `data` records
+// begin, every launch's capture and the turn's end through internal/estate's
+// ExecutorWrites, so a node without `data` records
 // through a data node, uploading through the [SessionStore] the engine builds
 // on every node with an object store. Everything else only reads: a launch
 // restores its base or its own kept capture through ExecutorReads as the
@@ -133,8 +132,8 @@
 // parked on a person's answer, beside which a later turn read the conversation
 // and ended, ends after that turn, and is told and offered to the turn after
 // both beside the head the later one left. A read bounded at [MaxEndings]
-// leaves the oldest out, and they stay for the turn after it rather than being
-// absorbed by an end that was never shown them.
+// leaves the oldest out, for the turn after it, never absorbed by an end not
+// shown them.
 //
 // # The head is the turn that read the conversation last
 //
@@ -161,8 +160,8 @@
 // launch, and a first job lost with its box, before any capture, relaunched
 // into that same base, on any node (internal/sandbox's restore.go). The first
 // launch publishes the `begin` below as soon as the run's record that froze the
-// read exists. Every release of an ended row could take
-// the base from under that turn: another turn's end that was handed the same
+// read exists. Every release of an ended row could take the base from under
+// that turn: another turn's end that was handed the same
 // head absorbs it, an end of the same unit of work dedupes it, a capture of
 // any conversation of the seat releases it past the budget, and the retention
 // deletes it. The run record that knows the base lives in the coordination
@@ -241,9 +240,8 @@
 // # Sealed, bounded, and gone with the conversation
 //
 // A session's bytes are a harness's transcript: whatever the run read and
-// wrote. So the object is sealed under the fleet keyring with the streaming
-// format internal/secrets keeps for values too large to hold
-// ([secrets.StreamSealer]), its associated data binding it to
+// wrote. So the object is sealed under the fleet keyring in internal/secrets'
+// streaming format ([secrets.StreamSealer]), its associated data binding it to
 // `executor/<seat handle>/<turn id>/<object key>` ([AAD]), so a capture
 // streams box → seal → put and a restore streams get → open → box, each
 // holding two chunk buffers rather than the session. What a restore hands out
@@ -287,9 +285,8 @@
 // # What a reader is told of the session a row keeps
 //
 // Beside a row's fields, a reader is told one thing more of the session it
-// keeps, in the domain's words and asked of the row's one shown form
-// ([Session.Redacted]), so every surface — a person's read surface, a seat's
-// own reads and searches of its sessions — tells it alike. A row naming the
+// keeps, asked of the row's one shown form ([Session.Redacted]) so every
+// surface tells it alike. A row naming the
 // session of a turn that has not ended is IN PROGRESS ([Session.InProgress]):
 // the newest session its runs have kept, which its run may have gone on past
 // and whose last call may have no result yet, read as the turn's session and
@@ -303,6 +300,13 @@
 // somebody else wrote in part. Both are read off the row alone: nothing on the
 // log says what kind of capture landed a row, and no reader of it reads the
 // turn's run record.
+//
+// # A seat's harness files
+//
+// A seat's harness files are rows here, one subject per harness
+// ([HarnessSubject]), each change decided by the writer from one snapshot
+// ([Writer.ApplyHarnessTurn]); internal/executorkeep's "A seat's harness
+// files" has why.
 //
 // # A seat searches its own rows by their words
 //

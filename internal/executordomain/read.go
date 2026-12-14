@@ -1341,13 +1341,19 @@ func (r *Reader) SessionHeld(ctx context.Context, sessionID string, fresh statel
 	return held, nil
 }
 
-// handlesStatement is every seat holding a row, in order.
-const handlesStatement = `
-	SELECT DISTINCT agent_handle FROM executor_sessions ORDER BY agent_handle`
+// handlesStatement is every seat holding a session, in order, and
+// harnessHandlesStatement every seat holding a harness file; each with its
+// page after a handle.
+const (
+	handlesStatement = `
+	SELECT DISTINCT agent_handle FROM executor_sessions WHERE agent_handle > ? ORDER BY agent_handle`
+	harnessHandlesStatement = `
+	SELECT DISTINCT agent_handle FROM executor_harness_files WHERE agent_handle > ? ORDER BY agent_handle`
+)
 
-// Handles is every seat that holds a row here, in order, at the level fresh
-// asks for: what a seat's retirement matches the departed seat against when
-// its record has lost the seat's handle.
+// Handles is every seat that holds a row here, a session or a harness file,
+// in order, at the level fresh asks for: what a seat's retirement matches the
+// departed seat against when its record has lost the seat's handle.
 //
 // An answer that may be missing a seat is [ErrIncomplete], never a shorter
 // list: an undecodable record may hold exactly the departed seat's rows, and a
@@ -1355,33 +1361,18 @@ const handlesStatement = `
 func (r *Reader) Handles(ctx context.Context, fresh statelog.Freshness) ([]string, error) {
 	var out []string
 	answer, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
-		out = nil
-		rows, queryErr := tx.QueryContext(ctx, handlesStatement)
-		if queryErr != nil {
-			return queryErr
-		}
-		for rows.Next() {
-			var handle string
-			if scanErr := rows.Scan(&handle); scanErr != nil {
-				_ = rows.Close()
-				return scanErr
-			}
-			out = append(out, handle)
-		}
-		return errors.Join(rows.Err(), rows.Close())
+		var readErr error
+		out, readErr = seatHandles(ctx, tx, "", func(string) bool { return true })
+		return readErr
 	})
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("executordomain: list the seats holding sessions: %w", err)
+		return nil, fmt.Errorf("executordomain: list the seats holding rows: %w", err)
 	case !answer.Complete:
-		return nil, fmt.Errorf("%w: list the seats holding sessions", ErrIncomplete)
+		return nil, fmt.Errorf("%w: list the seats holding rows", ErrIncomplete)
 	}
 	return out, nil
 }
-
-// handlesPageStatement is every seat holding a row after a handle, in order.
-const handlesPageStatement = `
-	SELECT DISTINCT agent_handle FROM executor_sessions WHERE agent_handle > ? ORDER BY agent_handle`
 
 // HandlesPage is one page of the seats holding a row: the handles after the
 // page before's Next, in order, and Next where more follow.
@@ -1397,38 +1388,86 @@ func (r *Reader) HandlesPage(ctx context.Context, after string, fresh statelog.F
 	var out HandlesPage
 	answer, err := r.log.Read(ctx, fresh.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		out = HandlesPage{}
-		rows, queryErr := tx.QueryContext(ctx, handlesPageStatement, after)
-		if queryErr != nil {
-			return queryErr
-		}
 		held := statelog.RowsOf(ctx)
-		for rows.Next() {
-			var handle string
-			if scanErr := rows.Scan(&handle); scanErr != nil {
-				_ = rows.Close()
-				return scanErr
-			}
-			if !held.TakeEncoded(handle) {
-				out.Next = out.Handles[len(out.Handles)-1]
-				break
-			}
-			out.Handles = append(out.Handles, handle)
+		full := false
+		handles, readErr := seatHandles(ctx, tx, after, func(handle string) bool {
+			full = full || !held.TakeEncoded(handle)
+			return !full
+		})
+		out.Handles = handles
+		if full && len(handles) > 0 {
+			out.Next = handles[len(handles)-1]
 		}
-		return errors.Join(rows.Err(), rows.Close())
+		return readErr
 	})
 	switch {
 	case err != nil:
-		return HandlesPage{}, fmt.Errorf("executordomain: list the seats holding sessions: %w", err)
+		return HandlesPage{}, fmt.Errorf("executordomain: list the seats holding rows: %w", err)
 	case !answer.Complete:
-		return HandlesPage{}, fmt.Errorf("%w: list the seats holding sessions", ErrIncomplete)
+		return HandlesPage{}, fmt.Errorf("%w: list the seats holding rows", ErrIncomplete)
 	}
 	return out, nil
 }
 
-// SealedCount is how many session and media objects sit sealed under each
-// keyring key: what a keyring rotation waits out before it drops an old key.
+// seatHandles is every seat after `after` holding a session or a harness
+// file, in order, while take keeps them: the two tables' handles merged here
+// rather than by a UNION, which sorts the two lists whole to merge them.
+func seatHandles(ctx context.Context, tx *sql.Tx, after string, take func(string) bool) ([]string, error) {
+	sessions, err := tx.QueryContext(ctx, handlesStatement, after)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sessions.Close() }()
+	harness, err := tx.QueryContext(ctx, harnessHandlesStatement, after)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = harness.Close() }()
+	next := func(rows *sql.Rows) (string, bool, error) {
+		if !rows.Next() {
+			return "", false, rows.Err()
+		}
+		var handle string
+		scanErr := rows.Scan(&handle)
+		return handle, scanErr == nil, scanErr
+	}
+	a, aOK, err := next(sessions)
+	if err != nil {
+		return nil, err
+	}
+	b, bOK, err := next(harness)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for aOK || bOK {
+		handle := a
+		if !aOK || (bOK && b < a) {
+			handle = b
+		}
+		if !take(handle) {
+			return out, nil
+		}
+		out = append(out, handle)
+		if aOK && a == handle {
+			if a, aOK, err = next(sessions); err != nil {
+				return nil, err
+			}
+		}
+		if bOK && b == handle {
+			if b, bOK, err = next(harness); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// SealedCount is how many session, media, summary and harness file objects sit
+// sealed under each keyring key: what a keyring rotation waits out before it
+// drops an old key.
 //
-// Waited out, never moved: an object is sealed once, by the capture that
+// Waited out, never moved: an object is sealed once, by the write that
 // uploaded it, and leaves only with its row. So a rotation keeps the old key
 // until its count reaches zero; dropped sooner, those sessions read as
 // [ErrUnreadable] and their next turns start fresh.
@@ -1442,8 +1481,9 @@ func (c SealedCount) Outside(active string) int { return c.Values.Outside(active
 
 // sealedKeysStatement counts the named objects by the key that sealed them,
 // sealedMediaKeysStatement the media rows likewise (a media object two rows
-// name counts twice, which waits out the same key), and
-// sealedSummaryKeysStatement the named summaries.
+// name counts twice, which waits out the same key),
+// sealedSummaryKeysStatement the named summaries, and
+// sealedHarnessKeysStatement the harness files kept in an object.
 const (
 	sealedKeysStatement = `
 	SELECT content_key, COUNT(*) FROM executor_sessions
@@ -1454,17 +1494,20 @@ const (
 	sealedSummaryKeysStatement = `
 	SELECT content_key, COUNT(*) FROM executor_session_summaries
 	WHERE length(content_key) > 0 GROUP BY content_key`
+	sealedHarnessKeysStatement = `
+	SELECT content_key, COUNT(*) FROM executor_harness_files
+	WHERE object IS NOT NULL AND length(content_key) > 0 GROUP BY content_key`
 )
 
-// SealedKeys counts every session, media and summary object this node's rows
-// name, by the keyring key its row says it is sealed under, fetching none: a
-// summary is sealed under the keyring as a session is.
+// SealedKeys counts every session, media, summary and harness file object
+// this node's rows name, by the keyring key its row says it is sealed under,
+// fetching none: each is sealed under the keyring as a session is.
 func (r *Reader) SealedKeys(ctx context.Context) (SealedCount, error) {
 	out := SealedCount{Values: secrets.KeyCounts{}}
 	_, err := r.log.Read(ctx, stale.Query(DomainScope(), true), func(tx *sql.Tx) error {
 		clear(out.Values)
 		for _, statement := range []string{sealedKeysStatement, sealedMediaKeysStatement,
-			sealedSummaryKeysStatement} {
+			sealedSummaryKeysStatement, sealedHarnessKeysStatement} {
 			if countErr := countSealed(ctx, tx, statement, out.Values); countErr != nil {
 				return countErr
 			}

@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -265,6 +266,8 @@ var standings = map[string]standing{
 		"a large payload of a seat's executor session, kept apart and spliced back into it on every read, which nothing builds again"},
 	"executor_session_summaries": {objstore.Required,
 		"a session's newest compaction summary, the harness's own account a run that cannot continue the session starts from, which nothing builds again once its box is gone"},
+	"executor_harness_files": {objstore.Required,
+		"a seat's harness memory, skill or instruction file, what the seat learned across its turns, which nothing builds again"},
 }
 
 // standingFaults is everything wrong with how declared's standings are
@@ -446,6 +449,11 @@ func TestTheGraceOutlastsTheLongestUnrecordedUpload(t *testing.T) {
 		// before the first went: the session and every media object one
 		// capture names.
 		{"executorkeep.KeptSealedMaxBytes", executorkeep.KeptSealedMaxBytes, 1 + executorkeep.MediaMaxCount},
+		// A WRITE OF A SEAT'S HARNESS FILES, over every plan it makes: an
+		// object one plan uploaded is reused by the next only for the same
+		// file and digest.
+		{"executordomain.HarnessWriteSealedMaxBytes", executordomain.HarnessWriteSealedMaxBytes,
+			executordomain.HarnessWriteMaxObjects},
 	} {
 		slowest := objstore.PaceFor(largest.bytes) + time.Duration(largest.objects-1)*objstore.MiBPace
 		if slowest >= objstore.RecordWithin {

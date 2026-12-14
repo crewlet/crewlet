@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = keptOnVersion
+const RecordVersion = harnessVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -108,6 +108,18 @@ const plainBytesVersion = 14
 // executorMediaReaders, statelog.Readers), so a rolling upgrade defers no end.
 const keptOnVersion = 15
 
+// harnessVersion stamps every record of a seat's harness files ([OpHarnessApply],
+// [OpHarnessPut], [OpHarnessRemove], [OpHarnessRemoveEntry]). An older build
+// retains each: it has no rows to apply one to, and its seat's later records
+// wait behind it (the seat is every such record's scope, [harnessScope]).
+const harnessVersion = 16
+
+// HarnessRecordVersion is what every record of a seat's harness files is
+// stamped at, exported for the gate that writes them only once every node
+// applying the log reads them (statelog.Readers), so a rolling upgrade defers
+// none of a seat's records behind one.
+const HarnessRecordVersion = harnessVersion
+
 // KeptOnEndVersion is what an end naming the node that kept its box is stamped
 // at, exported for the gate that writes the field only once every reader reads
 // it.
@@ -170,6 +182,14 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "plain_bytes"}},
 	{Name: "End.Ending.KeptOn", Since: keptOnVersion, Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "kept_on"}},
+	{Name: "RecordEnvelope.Op harness_apply", Since: harnessVersion, Path: []string{"op"},
+		Equals: string(OpHarnessApply)},
+	{Name: "RecordEnvelope.Op harness_put", Since: harnessVersion, Path: []string{"op"},
+		Equals: string(OpHarnessPut)},
+	{Name: "RecordEnvelope.Op harness_remove", Since: harnessVersion, Path: []string{"op"},
+		Equals: string(OpHarnessRemove)},
+	{Name: "RecordEnvelope.Op harness_remove_entry", Since: harnessVersion, Path: []string{"op"},
+		Equals: string(OpHarnessRemoveEntry)},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -215,12 +235,29 @@ const (
 	// OpTrimmed is the trim's payload-free record that removes the anchors
 	// below a floor (ADR-0080).
 	OpTrimmed OpKind = "trimmed"
+
+	// OpHarnessApply applies a turn's diff of a seat's harness files onto
+	// what is kept, merged by the writer, naming what it left out, on the
+	// harness's subject.
+	OpHarnessApply OpKind = "harness_apply"
+
+	// OpHarnessPut writes one of a seat's harness files whole.
+	OpHarnessPut OpKind = "harness_put"
+
+	// OpHarnessRemove removes one of a seat's harness files, and the
+	// entries of its harness's indexes that name it.
+	OpHarnessRemove OpKind = "harness_remove"
+
+	// OpHarnessRemoveEntry removes one entry of a seat's harness file, and
+	// the entries of its harness's indexes that name the file where none of
+	// its entries is left.
+	OpHarnessRemoveEntry OpKind = "harness_remove_entry"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
-	OpTrimmed,
+	OpTrimmed, OpHarnessApply, OpHarnessPut, OpHarnessRemove, OpHarnessRemoveEntry,
 }
 
 // Valid reports whether an op off the wire is one this build knows.
