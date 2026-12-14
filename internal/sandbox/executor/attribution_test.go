@@ -364,6 +364,15 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 			"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" +
 			scenarioRun})
 	},
+	// One `agy` is the run, and its run_command starts a shell under its
+	// environment in its first --add-dir (measured); the script's release
+	// check only answers.
+	executor.AntigravityCLIName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
+		return standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+			"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" +
+			"while [ $# -gt 0 ]; do [ \"$1\" = --add-dir ] && { cd \"$2\" || exit 1; break; }; shift; done\n" +
+			scenarioRun})
+	},
 	// One `muse exec` is the run, and its shell inherits its environment whole;
 	// the script's other calls (the release, `muse mcp` and `muse plugins`
 	// wiring the run) only answer.
