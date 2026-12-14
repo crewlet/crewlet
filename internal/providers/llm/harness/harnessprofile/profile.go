@@ -1240,6 +1240,12 @@ type Profile struct {
 	// tool policy from a file ([SeedFile]).
 	SeedFiles []SeedFile `yaml:"seed_files,omitempty"`
 
+	// DenyReasons are the reasons a seed file's hooks refuse a call with, by
+	// key: `{deny_command_json:<key>}` in a seed file's content is filled, as
+	// the profile loads, with the JSON string of a command printing the
+	// [Refusal] ([shellword.PrintJSON]), so no reason is quoted by hand.
+	DenyReasons map[string]string `yaml:"deny_reasons,omitempty"`
+
 	// WebTools is the stance on the harness's own web tools ([WebTools]); empty
 	// reads as allowed. Set per entry through overrides; no built-in sets it.
 	WebTools WebTools `yaml:"web_tools,omitempty"`
