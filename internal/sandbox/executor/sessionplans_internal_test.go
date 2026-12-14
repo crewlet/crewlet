@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -462,5 +463,36 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A SHED WORD HOLDS SIZES PAST 32 BITS: the pack's word ([planShedMarked]) is
+// written by awk, which sums the files it counts in doubles, never by the
+// shell's integers, so a shed file of 3 GB and a rest of 6 GB read back whole,
+// as the take reads them ([parseShedMark]).
+//
+// Mutation: count the rest's bytes in the shell, or keep only the last file's,
+// and the rest's bytes read wrong.
+func TestAShedWordHoldsSizesPast32Bits(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "capture")
+	planWrite(t, dest, "archive")
+	const big = 3_000_000_000
+	want := &executorkeep.ShedPlans{More: 2, MoreBytes: 2 * big}
+	psw := ""
+	for i := range executorkeep.ShedPlansMaxNamed + 2 {
+		name := fmt.Sprintf("tasks/x/%d.json", i)
+		psw += fmt.Sprintf("%d %s;", big, name)
+		if i < executorkeep.ShedPlansMaxNamed {
+			want.Files = append(want.Files, executorkeep.ShedPlan{Path: name, Bytes: big})
+		}
+	}
+	if _, errText, code := codexShell(t, dir, "psw="+shellword.Quote(psw)+"\n"+planShedMarked(dest)); code != 0 {
+		t.Fatalf("the word's shell exited %d: %s", code, errText)
+	}
+	word := planRead(t, planShedMarkOf(dest))
+	if got := parseShedMark(word, int64(len("archive")), sessionPlans[ClaudeCodeName], "x"); !reflect.DeepEqual(got, want) {
+		t.Errorf("the word %q reads as %+v, want %+v", word, got, want)
 	}
 }
