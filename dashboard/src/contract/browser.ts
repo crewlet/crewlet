@@ -37,6 +37,22 @@ export const BROWSER_VIEW_OUTCOMES = [
 ] as const;
 
 /**
+ * How a person's control of a seat's browser stands — `control.Phases()`:
+ * nobody holding it, a take the box has not yet said it holds the agent off
+ * for, or held. HELD BY
+ * `internal/browser/control.TestTheDashboardKnowsEveryPhaseOfAPersonsControl`.
+ */
+export const BROWSER_CONTROL_PHASES = ["free", "taking", "held"] as const;
+
+/**
+ * What a dialog a page opened asks — `browser.DialogTypes()`: an alert
+ * acknowledged, a confirm accepted or dismissed, a prompt's line of text, or
+ * whether to leave the page. HELD BY
+ * `internal/browser.TestTheDashboardKnowsEveryTypeOfDialogAPageOpens`.
+ */
+export const BROWSER_DIALOG_TYPES = ["alert", "confirm", "prompt", "beforeunload"] as const;
+
+/**
  * What a box's browser is doing, as its state says — `browser.RunStates`.
  * HELD BY `internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState`.
  */

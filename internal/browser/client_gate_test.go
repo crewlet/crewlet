@@ -118,6 +118,23 @@ func TestTheDashboardKnowsEveryPresenceOfABoxsSupervisor(t *testing.T) {
 	}
 }
 
+// THE DASHBOARD KNOWS EVERY TYPE OF DIALOG A PAGE OPENS, both ways: a view
+// holding a dialog of a type it does not know is refused whole, so a panel
+// keeps its last view while a page waits on that dialog, and a type it names
+// that a box never reports is an answer nothing reaches.
+//
+// Mutation: drop `beforeunload` from contract/browser.ts's
+// BROWSER_DIALOG_TYPES, or add a type to browser.DialogTypes, and this names
+// it.
+func TestTheDashboardKnowsEveryTypeOfDialogAPageOpens(t *testing.T) {
+	t.Parallel()
+	client, engine := clientList(t, "BROWSER_DIALOG_TYPES"), sortedStrings(browser.DialogTypes())
+	if !slices.Equal(client, engine) {
+		t.Errorf("the dashboard knows the dialogs %v and a page opens %v: change contract/browser.ts's "+
+			"BROWSER_DIALOG_TYPES to the engine's set", client, engine)
+	}
+}
+
 // THE DASHBOARD BOUNDS A FRAME AT THE BOX'S VIEWPORT AND BYTES: its stream's
 // reader fails a frame past them, so a copy below the box wire's would refuse
 // a frame the box sends whole, and one above would hold one the hub never

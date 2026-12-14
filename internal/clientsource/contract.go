@@ -670,6 +670,9 @@ var contract = []Entry{
 
 	// browser.ts
 	{"BROWSER_VIEW_OUTCOMES", ReadLiteral, "internal/browser/screen.TestTheDashboardKnowsEveryBrowserOutcome"},
+	{"BROWSER_CONTROL_PHASES", ReadLiteral,
+		"internal/browser/control.TestTheDashboardKnowsEveryPhaseOfAPersonsControl"},
+	{"BROWSER_DIALOG_TYPES", ReadLiteral, "internal/browser.TestTheDashboardKnowsEveryTypeOfDialogAPageOpens"},
 	{"BROWSER_RUN_STATES", ReadLiteral, "internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},
 	{"BROWSER_WITHHELD_REASONS", ReadLiteral,
 		"internal/browser.TestTheDashboardKnowsEveryWithheldReasonCauseAndState"},
