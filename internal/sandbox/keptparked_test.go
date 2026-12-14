@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -24,7 +25,8 @@ func keepWaiting(t *testing.T, rig *coordRig, store *keptStore, n int) []string 
 			t.Fatalf("Create: %v", err)
 		}
 		if err := store.Keep(t.Context(), KeptBox{Box: box.ID(), Turn: fmt.Sprintf("kept-%d", i), Bytes: boxUnit,
-			KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: at, Placement: Direct}); err != nil {
+			KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at),
+			Placement: Direct}); err != nil {
 			t.Fatalf("Keep: %v", err)
 		}
 		boxes = append(boxes, box.ID())

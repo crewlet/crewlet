@@ -1042,6 +1042,12 @@ func (l *agentLauncher) continuesInItsBox(ctx context.Context, pending sandbox.P
 	if err != nil || !found {
 		return true
 	}
+	// ITS AGE ON THE RUNS BUCKET'S CLOCK, read after the row as the launch reads
+	// it; unread, the floor holds as for an unread record.
+	runsNow, err := pending.RunsNow(ctx)
+	if err != nil {
+		return true
+	}
 	// DATED AS THE ROW DATES IT ([sandbox.PendingRun.BoxSince]): a box past
 	// [sandbox.KeptBoxMaxAge] is one the launch reclaims, and an undated one
 	// it never continues in, so the floor is the fresh session's there too.
@@ -1052,7 +1058,7 @@ func (l *agentLauncher) continuesInItsBox(ctx context.Context, pending sandbox.P
 	entry := sandbox.EntryContinues(run.Launch.Entry, agent.EntryID(), agent.Harness(),
 		executor.ResumesOnLaunchRoute(agent.Harness()))
 	return entry.Continues && prior.ReachableFrom(l.engine.id) &&
-		prior.ContinuesIn(sandbox.Spec{Placement: cell, Harness: agent.Harness()}, l.engine.now())
+		prior.ContinuesIn(sandbox.Spec{Placement: cell, Harness: agent.Harness()}, runsNow)
 }
 
 // parkOnCall is [mcpbridge.Session.Park] for job of run turnID: the job's

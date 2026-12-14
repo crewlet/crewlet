@@ -45,7 +45,9 @@ const (
 	// move copies it for its bytes, once, through the same verified read it
 	// makes of every object. A retired one stays behind: the move ends with
 	// every node restarted onto the new store, so no reader is left that has
-	// not caught up with what replaced it.
+	// not caught up with what replaced it. An expendable one stays behind too:
+	// its reader goes on without it, and copying a box nobody may resume
+	// would cost gigabytes once for nothing.
 	PassMove Pass = "move"
 )
 
@@ -58,7 +60,7 @@ func (p Pass) Valid() bool { return p == PassAudit || p == PassBackup || p == Pa
 
 // Reads reports whether p's walk reads a table of standing s: the audit's and
 // a backup's read Required tables alone, a store move's Required and Derived
-// ones, and no pass reads a Retired table's rows as references.
+// ones, and no pass reads a Retired or Expendable table's rows as references.
 func (p Pass) Reads(s Standing) bool {
 	switch p {
 	case PassAudit, PassBackup:
@@ -144,8 +146,8 @@ const WalkPage = 500
 // read.
 //
 // ONLY A TABLE THE PASS READS IS WALKED ([Pass.Reads]): on any other — a
-// retired or derived one for the audit or a backup, a retired one for a store
-// move — the walk's first Next answers a refusal naming the table, its
+// retired, derived or expendable one for the audit or a backup, a retired or
+// expendable one for a store move — the walk's first Next answers a refusal naming the table, its
 // standing and the pass, before anything is read, so a pass that forgot to
 // leave such a table out fails on its first page rather than paging somebody
 // about, copying or carrying an object it is not owed (ADR-0081).

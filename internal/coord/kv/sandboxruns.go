@@ -41,7 +41,8 @@ func (f *FleetStore) SandboxRun(ctx context.Context, turnID string) (coord.Recor
 	if err != nil {
 		return coord.Record{}, false, unavailable("read the sandbox run", err)
 	}
-	return coord.Record{Key: turnID, Value: entry.Value(), Version: entry.Revision()}, true, nil
+	return coord.Record{Key: turnID, Value: entry.Value(), Version: entry.Revision(),
+		StoredAt: stampOf[coord.InRuns](entry)}, true, nil
 }
 
 // runRecordKeys matches a run's RECORD key, one segment ([encodeKey]), and
@@ -105,6 +106,7 @@ func (f *FleetStore) SandboxRuns(ctx context.Context) ([]coord.Record, error) {
 		}
 		out = append(out, coord.Record{
 			Key: turnID, Value: bytes.Clone(kve.Value()), Version: kve.Revision(),
+			StoredAt: stampOf[coord.InRuns](kve),
 		})
 		return nil
 	})
@@ -233,8 +235,10 @@ func (f *FleetStore) MutateSandboxRun(ctx context.Context, turnID string,
 		case err != nil:
 			return false, unavailable("read the sandbox run", err)
 		}
-		read := coord.Record{Key: turnID, Value: bytes.Clone(entry.Value()), Version: entry.Revision()}
-		change, err := decide(coord.Record{Key: read.Key, Value: bytes.Clone(read.Value), Version: read.Version})
+		read := coord.Record{Key: turnID, Value: bytes.Clone(entry.Value()), Version: entry.Revision(),
+			StoredAt: stampOf[coord.InRuns](entry)}
+		change, err := decide(coord.Record{Key: read.Key, Value: bytes.Clone(read.Value), Version: read.Version,
+			StoredAt: read.StoredAt})
 		if err != nil {
 			return false, err
 		}
@@ -398,6 +402,7 @@ func sandboxRunState(turnID string, kve jetstream.KeyValueEntry) coord.SandboxRu
 	}
 	return coord.SandboxRunUpdate{Found: true, Record: coord.Record{
 		Key: turnID, Value: bytes.Clone(kve.Value()), Version: kve.Revision(),
+		StoredAt: stampOf[coord.InRuns](kve),
 	}}
 }
 
@@ -414,7 +419,8 @@ func (f *FleetStore) SandboxRunPart(ctx context.Context, turnID string, part coo
 	if err != nil {
 		return coord.Record{}, false, unavailable("read the sandbox run's "+string(part), err)
 	}
-	return coord.Record{Key: turnID, Value: bytes.Clone(entry.Value()), Version: entry.Revision()}, true, nil
+	return coord.Record{Key: turnID, Value: bytes.Clone(entry.Value()), Version: entry.Revision(),
+		StoredAt: stampOf[coord.InRuns](entry)}, true, nil
 }
 
 // MutateSandboxRunPart is [FleetStore.MutateSandboxRun]'s loop on the part's
@@ -449,9 +455,11 @@ func (f *FleetStore) MutateSandboxRunPart(ctx context.Context, turnID string, pa
 		case err != nil:
 			return false, unavailable("read "+what, err)
 		default:
-			read = coord.Record{Key: turnID, Value: bytes.Clone(entry.Value()), Version: entry.Revision()}
+			read = coord.Record{Key: turnID, Value: bytes.Clone(entry.Value()), Version: entry.Revision(),
+				StoredAt: stampOf[coord.InRuns](entry)}
 		}
-		put, err := decide(coord.Record{Key: read.Key, Value: bytes.Clone(read.Value), Version: read.Version}, found)
+		put, err := decide(coord.Record{Key: read.Key, Value: bytes.Clone(read.Value), Version: read.Version,
+			StoredAt: read.StoredAt}, found)
 		if err != nil {
 			return false, err
 		}

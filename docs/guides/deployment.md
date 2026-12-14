@@ -115,7 +115,7 @@ hours of each other:
   That leaves twelve hours, and a collector's clock running further ahead of
   the writer's than that deletes an object a write still names.
 - Gitlet's `code-retention` duty removes a
-  [retired pack's](../concepts/object-store.md#live-retired-and-derived-references)
+  [retired pack's](../concepts/object-store.md#live-retired-derived-and-expendable-references)
   row once the instant the broker stamped on its retirement is a day old by the
   clock of the node holding the duty: two hours and thirty-nine minutes past
   the longest read of the largest pack, so a duty holder's clock running
@@ -1113,6 +1113,11 @@ boxes to fit, never the parked one. The default assumes a box volume of at least
 boxes beside a few working boxes of the largest measured size (a Go build's box
 held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.
+On `store.objects.backend: s3` an evicted kept box is [sealed to the
+bucket](../concepts/code-sandbox.md#a-box-sealed-to-move) rather than deleted:
+its disk is freed once it is sealed, the bucket holds up to
+`max_box_archive_bytes_per_seat` (4 GiB unless set) per seat, and restoring one
+stages up to 5 GiB beneath `state_dir` while it runs.
 
 **Encrypt the box root's volume.** A kept box is plaintext on disk, as a running
 box is: its checkout, what it built and its harness's session. The engine
@@ -1246,6 +1251,14 @@ keeps past the floors; elsewhere past the engine's own share.
 up to the cap would need), and the readings' budget, its readings and what
 bounded them (`runs`, `turns` or `memory`).
 
+Where its objects are in a bucket (`store.objects.backend: s3`), a node
+running seats [seals its evicted kept boxes and restores
+them](../concepts/code-sandbox.md#a-box-sealed-to-move) through its heap, so
+its floors keep one seal and one restore too, 117 MiB of the runtime's line,
+and past them it keeps more restores at once, 58 MiB each, up to its turns and
+its cores, in turn with the readings and the sets. `engine_box_restores` logs
+how many and what bounded them (`turns`, `cores` or `memory`).
+
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
 a bridged call's frame, a run's tail, a code search's part, a knowledge
@@ -1338,7 +1351,9 @@ does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
 cores or fewer such a node needs 2 666 MiB with `data`, `ingress` and `seats`
 at the default `node.max_concurrent`, and 2 369 MiB running only seats at
-`node.max_concurrent` 8. Its error names its memory and what bound it (the
+`node.max_concurrent` 8; where its objects are in a bucket
+(`store.objects.backend: s3`), so it seals and restores its kept boxes, these
+are 2 791 MiB and 2 493 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and

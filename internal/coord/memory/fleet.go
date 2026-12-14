@@ -292,7 +292,7 @@ func stamp[B coord.StoreBucket](f *Fleet) coord.Stored[B] { return coord.StoredO
 func (f *Fleet) StoreClock(_ context.Context, bucket coord.BucketClock) (time.Time, error) {
 	switch bucket {
 	case coord.PositionsClock, coord.MailboxesClock, coord.DeliveriesClock, coord.ClaimsClock,
-		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock, coord.ApplyStatusClock:
+		coord.SpendsClock, coord.ChatReadsClock, coord.NodeStatusClock, coord.ApplyStatusClock, coord.RunsClock:
 		return f.storedNow(), nil
 	}
 	return time.Time{}, fmt.Errorf("coord/memory: no bucket keeps the %q clock", bucket)

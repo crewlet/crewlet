@@ -156,7 +156,7 @@ func (f *Fleet) applyRunChange(turnID string, read coord.Record, change coord.Sa
 		f.notifyRunLocked(turnID, coord.SandboxRunUpdate{})
 		return read, true
 	}
-	return copyRecord(f.putRunLocked(turnID, change.Put, change.Standing)), true
+	return unstampedAnswer(f.putRunLocked(turnID, change.Put, change.Standing)), true
 }
 
 // WatchSandboxRun streams one run's record, its first state included.
@@ -344,10 +344,11 @@ func (f *Fleet) applyRunPart(key runPartKey, read coord.Record, found bool, put 
 	}
 	// FROM THE STORE-WIDE COUNTER, for the records' reason ([Fleet.version]).
 	f.version++
-	stored := coord.Record{Key: key.turnID, Value: slices.Clone(put), Version: f.version}
+	stored := coord.Record{Key: key.turnID, Value: slices.Clone(put), Version: f.version,
+		StoredAt: stamp[coord.InRuns](f)}
 	f.runParts[key] = stored
 	f.notifyPartLocked(key, coord.SandboxRunUpdate{Found: true, Record: stored})
-	return copyRecord(stored), true, false
+	return unstampedAnswer(stored), true, false
 }
 
 // putRunLocked stores value as turnID's record at the next store-wide version,
@@ -360,7 +361,8 @@ func (f *Fleet) applyRunPart(key runPartKey, read coord.Record, found bool, put 
 // successor.
 func (f *Fleet) putRunLocked(turnID string, value []byte, standing *coord.RunStanding) coord.Record {
 	f.version++
-	stored := coord.Record{Key: turnID, Value: slices.Clone(value), Version: f.version}
+	stored := coord.Record{Key: turnID, Value: slices.Clone(value), Version: f.version,
+		StoredAt: stamp[coord.InRuns](f)}
 	f.runs[turnID] = stored
 	if standing != nil {
 		f.runStandings[turnID] = *standing
@@ -388,5 +390,13 @@ func (f *Fleet) notifyRunLocked(turnID string, u coord.SandboxRunUpdate) {
 // the store's own copy anyway — a write that never happened, visible.
 func copyRecord(r coord.Record) coord.Record {
 	r.Value = slices.Clone(r.Value)
+	return r
+}
+
+// unstampedAnswer is a write's answer: the record written, unstamped as the KV's is,
+// since the leader's stamp comes back on no write's acknowledgement.
+func unstampedAnswer(r coord.Record) coord.Record {
+	r = copyRecord(r)
+	r.StoredAt = coord.Stored[coord.InRuns]{}
 	return r
 }

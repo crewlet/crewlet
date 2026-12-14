@@ -283,8 +283,11 @@ var sentinels = []sentinel{
 
 	// The executor log's ([ExecutorReads], [ExecutorWrites]): an ended turn, a
 	// stale ordinal, a carry no longer named, the seat's budget, a delete no
-	// longer due and a listing not answerable whole each mean a different next
-	// step for the engine, so each crosses as itself.
+	// longer due, a listing not answerable whole, a sealed box another turn
+	// took and one named already each mean a different next step for the
+	// engine, so each crosses as itself.
+	{"executordomain.ErrBoxArchiveNamed", executordomain.ErrBoxArchiveNamed},
+	{"executordomain.ErrBoxArchiveTaken", executordomain.ErrBoxArchiveTaken},
 	{"executordomain.ErrCarryGone", executordomain.ErrCarryGone},
 	{"executordomain.ErrConflict", executordomain.ErrConflict},
 	{"executordomain.ErrIncomplete", executordomain.ErrIncomplete},
