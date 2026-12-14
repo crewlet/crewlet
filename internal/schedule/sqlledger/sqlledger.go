@@ -74,10 +74,12 @@ func (l *Ledger) Claim(ctx context.Context, run schedule.Run) (bool, error) {
 	if l == nil || l.db == nil {
 		return false, ErrNoDB
 	}
-	run = schedule.Stamped(run)
+	if err := schedule.Unstamped(run); err != nil {
+		return false, err
+	}
 	res, err := l.db.ExecContext(ctx, claimSQL,
 		string(run.Scope), run.ScopeID, run.ScheduleName, run.FireLabel, run.TargetHandle,
-		store.EncodeTime(run.ScheduledAt), store.EncodeTime(run.FiredAt),
+		store.EncodeTime(run.ScheduledAt), store.EncodeTime(run.FiredAt.Shown()),
 		string(run.Outcome), run.TraceID,
 	)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -54,6 +55,10 @@ type ManualOptions struct {
 	// ticks in. Required, for the reason [Options.Ledger] is.
 	Ledger Claimer
 
+	// Fleet is the fleet's time a claim is stamped on ([Options.Fleet]).
+	// Required.
+	Fleet fleettime.Clock
+
 	// Paused reports whether a person has a runner seat paused. Nil pauses
 	// nothing. A paused seat is not fired for and nothing is recorded: the
 	// ask is answered, by a person who can resume the seat and ask again,
@@ -93,9 +98,11 @@ func NewManual(opts ManualOptions) (*Manual, error) {
 		return nil, ErrNoPublisher
 	case opts.Ledger == nil:
 		return nil, ErrNoLedger
+	case opts.Fleet.IsZero():
+		return nil, ErrNoFleetTime
 	}
 	return &Manual{
-		dispatcher: dispatcher{pub: opts.Publisher, ledger: opts.Ledger,
+		dispatcher: dispatcher{pub: opts.Publisher, ledger: opts.Ledger, fleet: opts.Fleet,
 			trace: cmpOrFunc(opts.Trace, newTrace)},
 		paused:    opts.Paused,
 		held:      opts.Held,

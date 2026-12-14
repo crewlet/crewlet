@@ -66,11 +66,9 @@ segment's last calls, and the records are the fleet's, read at query time. The
 card is rewritten after that decision, so its call is tallied on its own and
 added as the charge is written.
 
-One kind of auxiliary call is deliberately NOT on the item: the
-**reflection** stage — the learning workers after the turn and the conversation
-ledger's account of it — is what the seat remembers, not what the work cost, so
-a task's cost does not depend on how much its seat had to remember. It is in
-the seat's day and the company's history.
+A seat's memory costs the item nothing: what a turn leaves (its episode, its
+notes) asks no model after the turn, so a task's cost does not depend on how
+much its seat had to remember.
 
 The turn's own spend while **no segment is running** is the segment that
 resumes from the executor's to pay, as it pays the executor's own tokens: its

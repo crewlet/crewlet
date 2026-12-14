@@ -102,14 +102,14 @@ func TestTheAdvisorReadsTheWeeksFiresAndWhatTheirTurnsWrote(t *testing.T) {
 	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
 	fire := func(scope, id, turn string, ago time.Duration) usage.ScheduleRun {
 		return usage.ScheduleRun{ScopeType: scope, ScopeID: id, Name: "health-check",
-			FiredAt: now.Add(-ago), TurnID: turn, Outcome: "fired"}
+			FiredAt: fleettime.StoredStarted(now.Add(-ago)), TurnID: turn, Outcome: "fired"}
 	}
 	var reads int
 	var askedWork, askedPages, askedCode []string
-	s := Sources{FleetTime: fleettime.New(nil, nil),
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
 		Company: func() (*config.Company, *org.Organization) { return cfg, roster },
 		Usage: firesUsage{reads: &reads, pages: [][]usage.ScheduleRun{
-			{fire("role", sre.String(), "t-new", 10*time.Minute), fire("role", sre.String(), "t-1", time.Hour),
+			{fire("role", sre.String(), "t-new", 10*time.Minute), fire("role", sre.String(), "t-1", time.Hour+time.Minute),
 				fire("role", sre.String(), "", 2*time.Hour)},
 			{fire("unit", "night", "t-2", 3*time.Hour), fire("role", "a-gone", "t-3", 4*time.Hour),
 				fire("role", sre.String(), "t-4", 5*time.Hour), fire("role", sre.String(), "t-5", 6*time.Hour),
@@ -167,7 +167,7 @@ func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
 	run := func(scope, id, name string, at time.Duration) usage.ScheduleRun {
-		return usage.ScheduleRun{ScopeType: scope, ScopeID: id, Name: name, FiredAt: now.Add(-at)}
+		return usage.ScheduleRun{ScopeType: scope, ScopeID: id, Name: name, FiredAt: fleettime.StoredStarted(now.Add(-at))}
 	}
 	s := Sources{FleetTime: fleettime.New(nil, nil), Usage: skipsUsage{runs: map[string][]usage.ScheduleRun{
 		"skipped_paused":  {run("unit", "eng", "standup", time.Hour), run("role", "gone-seat", "poll", 2*time.Hour)},
@@ -185,5 +185,43 @@ func TestASchedulesSkippedRunsAreReadByWhy(t *testing.T) {
 	}
 	if _, err := (Sources{FleetTime: fleettime.New(nil, nil)}).scheduleSkips(t.Context(), now); err == nil {
 		t.Error("a node with no usage half read the skipped runs")
+	}
+}
+
+// A FIRE SETTLES ON THE FLEET'S TIME: a scheduler two hours behind stamped
+// its fire on the fleet's time half an hour ago, so its turn may still be
+// running and its fire is not counted, where the scheduler's own clock would
+// have stamped it two and a half hours back; and a reader two hours ahead
+// judges it on the fleet's time too, never its own clock. Settled is past
+// the hour, strictly: a fire exactly an hour old is still settling.
+func TestAFireSettlesOnTheFleetsTimeNotEitherNodesClock(t *testing.T) {
+	t.Parallel()
+	fleetNow := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
+	behind := func(ago time.Duration) fleettime.Started {
+		return fleettime.New(func() time.Time { return fleetNow.Add(-ago - 2*time.Hour) },
+			func() (time.Duration, time.Duration, bool) { return -2 * time.Hour, 0, true }).Started()
+	}
+	fire := func(turn string, ago time.Duration) usage.ScheduleRun {
+		return usage.ScheduleRun{ScopeType: "unit", ScopeID: "night", Name: "health-check",
+			FiredAt: behind(ago), TurnID: turn, Outcome: "fired"}
+	}
+	readerNow := fleetNow.Add(2 * time.Hour)
+	var reads int
+	var asked []string
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return readerNow },
+		func() (time.Duration, time.Duration, bool) { return 2 * time.Hour, 0, true }),
+		Usage: firesUsage{reads: &reads, pages: [][]usage.ScheduleRun{{fire("t-half", 30*time.Minute),
+			fire("t-hour", time.Hour), fire("t-past", time.Hour+time.Nanosecond)}}},
+		Work: movesWork{moved: map[string]bool{}, asked: &asked},
+	}
+	got, err := s.scheduleFires(t.Context(), readerNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"t-past"}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("judged the turns %v, want only %v: the others are still settling", asked, want)
+	}
+	if len(got) != 1 {
+		t.Errorf("fires = %+v, want the one settled", got)
 	}
 }

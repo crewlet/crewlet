@@ -1,6 +1,6 @@
 /**
- * A learned skill's summary and a session's address stand straight under the
- * skill and the device, as every two-line table cell draws them: cut to the
+ * A project's purpose and a session's address stand straight under the
+ * project and the device, as every two-line table cell draws them: cut to the
  * column on a desktop, whole on a phone's card rows.
  */
 import { afterEach, expect, test } from "vitest";
@@ -8,10 +8,9 @@ import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import type { ReactNode } from "react";
-import { DataGrid } from "@crewlethq/ui";
+import { DataGrid, TableDateCell, TableTwoLineCell } from "@crewlethq/ui";
 import "~/test/layout.tsx";
 import { eventually } from "~/test/settle.ts";
-import { learnedSkillColumns } from "./memory.tsx";
 import { SessionDevice } from "./SessionDevice.tsx";
 import { deviceOf } from "~/lib/userAgent.ts";
 
@@ -31,24 +30,37 @@ const AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) Gecko/20100101 Firef
 const ADDRESS =
   "2001:db8:85a3::8a2e:370:7334 through 198.51.100.24, 203.0.113.7 and 192.0.2.146, forwarded by the edge proxy";
 
-const skills = (
+const projects = (
   <DataGrid
-    aria-label="Skills"
+    aria-label="Projects"
     phoneRows="compact"
     rows={[
       {
-        id: "s1",
-        key: "backup-audit",
-        title: "Audit the backups",
-        summary: SUMMARY,
-        version: 2,
+        key: "OPS",
+        name: "Audit the backups",
+        purpose: SUMMARY,
         updated_at: "2026-11-20T10:00:00Z",
-        uses: 12,
-        loads: 5,
       },
     ]}
-    rowKey={(r) => r.id}
-    columns={learnedSkillColumns(Date.parse("2026-11-22T10:00:00Z"))}
+    rowKey={(r) => r.key}
+    columns={[
+      {
+        key: "name",
+        header: "Project",
+        floor: "14rem",
+        phoneLead: true,
+        cell: (r) => <TableTwoLineCell value={r.name} detail={r.purpose} />,
+      },
+      {
+        key: "updated",
+        header: "Updated",
+        shrink: true,
+        align: "right",
+        cell: (r) => (
+          <TableDateCell value={r.updated_at} now={Date.parse("2026-11-22T10:00:00Z")} />
+        ),
+      },
+    ]}
   />
 );
 
@@ -84,7 +96,7 @@ function drawing(text: string): HTMLElement {
 }
 
 const SHAPES: [string, ReactNode, string, string][] = [
-  ["a learned skill's summary", skills, "Audit the backups", SUMMARY],
+  ["a project's purpose", projects, "Audit the backups", SUMMARY],
   ["a session's address", sessions, deviceOf(AGENT), ADDRESS],
 ];
 

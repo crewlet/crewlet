@@ -360,11 +360,13 @@ type SessionDecision struct {
 	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
 	// so the guard is armed empty; InPlace that it is continued in the box
 	// that turn left ([SessionContinuation.Brief]), Recreated that box's
-	// container made again ([SessionContinuation.Recreated]); and Moved why it
+	// container made again ([SessionContinuation.Recreated]), Restored its home
+	// restored into a new box ([SessionContinuation.Restored]); and Moved why it
 	// is not, where the brief handed says so ([SessionContinuation.Taken],
-	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone]).
-	Base, InPlace, Recreated bool
-	Moved                    executorkeep.BoxLoss
+	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone],
+	// [SessionContinuation.Unsealed]).
+	Base, InPlace, Recreated, Restored bool
+	Moved                              executorkeep.BoxLoss
 
 	// Exact says the brief the launch handed is the one told by a reading
 	// of what the kept session holds ([SessionContinuation.Exact]): its
@@ -408,10 +410,13 @@ type SessionContinuation struct {
 	// one changes (continued.go). Of a session the conversation's last turn
 	// left, Brief is for the box that turn left, kept where it ran, "" where
 	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
-	// its container made again; Taken for a new box where another turn took
-	// that one first, Gone where its home is gone, and Elsewhere where another
-	// node keeps it ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Gone string
+	// its container made again; Restored for its home restored into a new box,
+	// "" where the log names no sealed box of it ([BaseBasis.Sealed]); Taken
+	// for a new box where another turn took that one first, Gone where its
+	// home is gone, Unsealed where its sealed home could not be read back,
+	// Unrestored where the node's restores stayed busy past the launch's wait,
+	// and Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -768,9 +773,13 @@ type BaseBasis struct {
 
 	// Box is the box that turn left, where it is kept on this node for the
 	// launch to take (internal/sandbox's KeptBoxOf); nil where none is. KeptOn
-	// is the node its end says keeps it, "" for none.
+	// is the node its end says keeps it, "" for none. Sealed is that box's
+	// home sealed to move, as the executor log names it (internal/sandbox's
+	// SealedBoxOf), nil where it does not: read once, for its lead here and
+	// for the launch's restore.
 	Box    *KeptBoxBasis
 	KeptOn string
+	Sealed *executorkeep.BoxArchiveRow
 }
 
 // KeptBoxBasis is the box a conversation's last turn left, kept where it ran:
@@ -1568,16 +1577,14 @@ func (c Config) dispatched() dispatched {
 // rendered, what [Runner.executorPrompt] reads of them and nothing else.
 func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 	return execstate.Frozen{
-		ThreadContext:       blocks.ThreadContext,
-		PersonalMemory:      blocks.PersonalMemory,
-		EpisodeRecall:       blocks.EpisodeRecall,
-		CounterpartyProfile: blocks.CounterpartyProfile,
-		SynthesizedSkills:   blocks.SynthesizedSkills,
-		OpenAsks:            blocks.OpenAsks,
-		Systems:             blocks.Systems,
-		Endings:             d.endings,
-		Access:              d.access,
-		CapabilityChanges:   d.changes,
+		ThreadContext:     blocks.ThreadContext,
+		PersonalMemory:    blocks.PersonalMemory,
+		EpisodeRecall:     blocks.EpisodeRecall,
+		OpenAsks:          blocks.OpenAsks,
+		Systems:           blocks.Systems,
+		Endings:           d.endings,
+		Access:            d.access,
+		CapabilityChanges: d.changes,
 	}
 }
 
@@ -1585,13 +1592,11 @@ func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 // prompts read: the inverse of [frozen].
 func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 	return prefetch.Blocks{
-		ThreadContext:       f.ThreadContext,
-		PersonalMemory:      f.PersonalMemory,
-		EpisodeRecall:       f.EpisodeRecall,
-		CounterpartyProfile: f.CounterpartyProfile,
-		SynthesizedSkills:   f.SynthesizedSkills,
-		OpenAsks:            f.OpenAsks,
-		Systems:             f.Systems,
+		ThreadContext:  f.ThreadContext,
+		PersonalMemory: f.PersonalMemory,
+		EpisodeRecall:  f.EpisodeRecall,
+		OpenAsks:       f.OpenAsks,
+		Systems:        f.Systems,
 	}, dispatched{endings: f.Endings, access: f.Access, changes: f.CapabilityChanges}
 }
 

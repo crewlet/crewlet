@@ -1,7 +1,6 @@
 package seataccess
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -178,7 +177,9 @@ func lookupEntry(offer Options, e GrantEntry, level string) LookupEntry {
 	return out
 }
 
-// seatRequests is the seat's requests on lane, oldest first.
+// seatRequests is the seat's requests on lane, in the store's order, oldest
+// first by the register's stamp ([CoordRequests.Open]): never re-sorted on
+// AskedAt, an asker's clock.
 func seatRequests(requests []GrantRequest, handle string, lane Lane) []GrantRequest {
 	var out []GrantRequest
 	for _, r := range requests {
@@ -186,9 +187,6 @@ func seatRequests(requests []GrantRequest, handle string, lane Lane) []GrantRequ
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b GrantRequest) int {
-		return cmp.Or(a.AskedAt.Compare(b.AskedAt), strings.Compare(a.ID, b.ID))
-	})
 	return out
 }
 

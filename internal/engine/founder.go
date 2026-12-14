@@ -22,7 +22,10 @@ const founderReason = "the founder seed (api.auth.founder)"
 const founderWithdrawReason = "the founder seed (api.auth.founder) no longer names it"
 
 // founderSkew is how far ahead of this node's clock a seeded invitation's id
-// may be minted: the clocks of two hosts, never a mint planned ahead.
+// may be minted: the clocks of two hosts, never a mint planned ahead. The id's
+// instant is an outside one, minted by whatever runs the engine, so it is
+// judged on one reading of this node's own clock with explicit allowances,
+// this ahead and [statelog.MintHorizon] behind, never on fleet time (ADR-0203).
 const founderSkew = 5 * time.Minute
 
 // seedFounder issues the founder seed's invitation ([config.FounderSeed]) while

@@ -355,8 +355,8 @@ func artifactAnnotations(name string) (tools.Annotations, bool) {
 	switch name {
 	case ListArtifactsTool, GetArtifactTool, DashboardSourcesTool, ArtifactFormatTool, CompanyBrandTool,
 		ListArtifactCommentsTool, RenderArtifactTool:
-		// Reads: get_artifact's condensing through the auxiliary model is a
-		// read's cost, as query_episodes' is, and an administrator's
+		// Reads: get_artifact's condensing is a read's cost, as
+		// query_episodes' is, and an administrator's
 		// elevated-read record is the engine's audit, never a shared
 		// surface. render_artifact writes into the caller's own box, which
 		// nobody else reads.

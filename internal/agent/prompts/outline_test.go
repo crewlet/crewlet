@@ -37,15 +37,13 @@ func outlineCorpus() []outlined {
 				"identity", "company_context", "background", "responsibilities",
 				"behavioral_guidelines", "unit", "policies", KeyAccess, "team", "human_colleagues",
 				"your_turn", "escalation", KeyUntrustedText,
-				KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeySynthesizedSkills,
-				KeyEpisodeRecall, KeyCounterparty,
+				KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeyEpisodeRecall,
 				"workers", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging,
 			},
 			nested: map[string][]string{
-				KeyThreadContext:     {"## not a heading of ours"},
-				KeyPersonalMemory:    {"# Diary"},
-				KeySynthesizedSkills: {"## Deploy summaries"},
-				KeyEpisodeRecall:     {"### 2026-09-30 — deploy 2.2"},
+				KeyThreadContext:  {"## not a heading of ours"},
+				KeyPersonalMemory: {"# Diary"},
+				KeyEpisodeRecall:  {"### 2026-09-30 — deploy 2.2"},
 			},
 		},
 		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText}},
@@ -268,8 +266,7 @@ func TestThePrefetchKeysAreThePrefetchSummarysOwn(t *testing.T) {
 		}
 	}
 	got := []string{
-		KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeySynthesizedSkills,
-		KeyEpisodeRecall, KeyCounterparty,
+		KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeyEpisodeRecall,
 	}
 	slices.Sort(want)
 	slices.Sort(got)

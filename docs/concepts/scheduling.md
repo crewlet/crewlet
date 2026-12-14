@@ -69,7 +69,7 @@ schedules:
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads and is [recalled](agent-learning.md#4-episodes-and-query_episodes-search-own-past) alike; the run id stays in the event's detail. |
+| `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads and is [recalled](agent-learning.md#episodes-and-query_episodes-search-own-past) alike; the run id stays in the event's detail. |
 | `cron` | — (required) | 5-field cron expression, evaluated in `timezone`. |
 | `task` | — (required) | The task prompt handed to the runner agent. |
 | `timezone` | the company's [`timezone`](#which-clock-a-schedule-fires-on) | IANA timezone the cron is evaluated in. |
@@ -252,7 +252,9 @@ one asks "has this work been done" (safe answer: re-run), this one "may I start"
 (safe answer: wait).
 
 `scheduled_runs` (the node's own table) is **this node's audit record** of what
-it dispatched, purged after a week; the fleet agrees only on "may I start" and
+it dispatched, purged after a week, each row's `fired_at` the instant the claim
+was made on the [fleet's time](../guides/deployment.md#signed-on-one-node-judged-on-another),
+so a fire's age reads alike on every node; the fleet agrees only on "may I start" and
 whether a minute was started, as the token counter's shared `budgets` slot does.
 The node derives every fire in it into the replicated usage history
 ([Observability](#observability)), which the dashboard reads. Its `outcome` is

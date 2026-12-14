@@ -149,7 +149,7 @@ func (s Sources) spendWindowOf(p Params) (spendWindow, error) {
 //
 // A PERSON'S SEAT NARROWS TO THEIR SPEND rather than being refused, unlike the
 // turn and phase questions ([Sources.seatAgentID]): a person takes no turn, but
-// what the operator surface's auxiliary model spent for them is filed under
+// what the Dashboard Assistant's model spent for them is filed under
 // their human seat's handle, so "what did this person cost" has an answer and
 // it is theirs alone.
 func (s Sources) spendSeat(p Params, w *spendWindow) error {
@@ -218,8 +218,8 @@ func (s Sources) spendCells(ctx context.Context, w spendWindow) ([]tokens.Cell, 
 }
 
 // personCells adds to a window's cells EVERY PERSON'S, which no seat's row
-// carries: what the auxiliary model spent for a human seat — a question on the
-// operator surface — named by the seat's handle, so a window narrowed to that
+// carries: what the Dashboard Assistant's model spent for a human seat — a
+// question asked of it — named by the seat's handle, so a window narrowed to that
 // handle is the person's alone.
 func (s Sources) personCells(ctx context.Context, w spendWindow, q usage.SpendQuery,
 	cells []tokens.Cell, seats []tokens.SeatDay) ([]tokens.Cell, []tokens.SeatDay, error) {

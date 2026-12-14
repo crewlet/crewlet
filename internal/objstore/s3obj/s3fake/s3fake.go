@@ -248,6 +248,9 @@ type Server struct {
 	held *heldPart
 	// undated is the keys whose listings leave the date out.
 	undated map[string]bool
+	// date is the Date header every answer carries in place of net/http's
+	// stamp, "" none at all ([Server.DateAnswers]); nil leaves net/http's.
+	date *string
 	// batchRefusal is what every DeleteObjects answers, while its status is
 	// set ([Server.RefuseBatches]); refusedKeys the code a DeleteObjects
 	// refuses each key it names with ([Server.RefuseDelete]).
@@ -651,6 +654,16 @@ func (s *Server) Undated(key string) {
 	s.undated[key] = true
 }
 
+// DateAnswers makes every answer from here on carry date, verbatim, as its
+// Date header in place of the one net/http stamps — none at all for "", as a
+// gateway that leaves it out does. A test reads the clock a backend takes off
+// the bucket's answers.
+func (s *Server) DateAnswers(date string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.date = &date
+}
+
 // stamp spells t as a listing does, or nothing for a key [Server.Undated]
 // names. The caller holds mu.
 func (s *Server) stamp(key string, t time.Time) string {
@@ -901,6 +914,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.protocols = map[string]int{}
 	}
 	s.protocols[r.Proto]++
+	switch date := s.date; {
+	case date == nil:
+	case *date == "":
+		w.Header()["Date"] = nil // net/http's way to send none
+	default:
+		w.Header().Set("Date", *date)
+	}
 	s.mu.Unlock()
 	if s.BodyBytesPerSecond > 0 {
 		r.Body = &pacedBody{ReadCloser: r.Body, s: s}

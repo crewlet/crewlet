@@ -188,13 +188,7 @@ describe("weight", () => {
   });
 
   test("the learning aftermath is its own question, not a failure and not work", () => {
-    for (const type of [
-      "episode_written",
-      "persist_decider_completed",
-      "counterparty_profile_updated",
-      "reflection_completed",
-      "skill_synthesized",
-    ]) {
+    for (const type of ["episode_written", "reflection_completed"]) {
       expect(bandOf(event(type)), type).toBe("left_behind");
     }
   });
@@ -236,12 +230,12 @@ describe("a type this build has never seen", () => {
 
 describe("a band entry is a query predicate", () => {
   // Every row these sets sort came from `EventLog.Turn`, which is
-  // `WHERE turn_id = ?`. Eight types were banded whose payloads declare no
+  // `WHERE turn_id = ?`. Six types were banded whose payloads declare no
   // `turn_id` key at all, so they could never be in the answer and each band
   // failed EMPTY — the one way a panel cannot say it is broken.
   //
-  // FOUR OF THEM WERE REPAIRED IN THE ENGINE and are banded again; the four
-  // below describe no single turn and never will be. These cases pin what the
+  // THE THREE A2A RECORDS WERE REPAIRED IN THE ENGINE and are banded again;
+  // the three below describe no single turn and never will be. These cases pin what the
   // screen does with each group NOW, and the wire half is held by
   // `internal/events/types/turnbands_client_test.go`: this file cannot read a
   // Go struct tag, so it asserts the banding and the engine asserts the key.
@@ -256,20 +250,6 @@ describe("a band entry is a query predicate", () => {
     for (const type of ["a2a_channel_opened", "a2a_message_sent", "a2a_channel_closed"]) {
       expect(bandOf(event(type)), type).toBe("did");
     }
-  });
-
-  test("a skill the reflection could not stamp is what went wrong", () => {
-    // Published by the SkillUse worker, which holds the turn id and did not
-    // put it on this one payload — so the panel an operator opens after a
-    // failed counter write could not draw it however it was banded.
-    expect(bandOf(event("skill_telemetry_write_failed"))).toBe("went_wrong");
-  });
-
-  test("a skill this turn brought back is what it left behind", () => {
-    // The same worker's other event. Its second producer — the curator
-    // reviving a row an operator restored — carries no turn id and simply is
-    // not in any turn's answer, which is the correct half.
-    expect(bandOf(event("skill_revived"))).toBe("left_behind");
   });
 
   test("the scheduler's cron fire is the trigger, not work the turn did", () => {
@@ -287,17 +267,11 @@ describe("a band entry is a query predicate", () => {
     expect(bandOf(event("notification_skipped"))).toBe("rest");
   });
 
-  test("work spanning many turns is not what THIS turn left behind", () => {
-    // The curator duty promotes a unit's skill off a cluster of many seats'
-    // turns, so there is no single right turn to name.
-    expect(bandOf(event("skill_promoted"))).toBe("rest");
-  });
-
   test("but a failed one is still loud, exactly as an unknown type is", () => {
     // Falling through to `rest` is about the BAND, never about the weight: the
     // failure taxonomy is the engine's and outranks every set in this file, so
     // a de-banded type that comes back failed is still what went wrong.
-    expect(bandOf(event("skill_promoted", { failed: true }))).toBe("went_wrong");
+    expect(bandOf(event("task_assigned", { failed: true }))).toBe("went_wrong");
   });
 });
 
@@ -309,23 +283,17 @@ describe("the prefetch", () => {
         personal_memory_hit: true,
         personal_memory_bytes: 512,
         episode_recall_hit: false,
-        counterparty_hit: true,
-        counterparty_bytes: 64,
-        synthesized_skills_hit: false,
         ...over,
       },
     });
   }
 
-  test("all five blocks are named, hit or not", () => {
-    // The event's own summary is "2/7 hits", which is right for a feed and
-    // useless on the screen about this turn: WHICH two is the whole question.
+  test("all three blocks are named, hit or not", () => {
+    // The event's own summary is "1/3 hits", which is right for a feed and
+    // useless on the screen about this turn: WHICH one is the whole question.
     const blocks = prefetchBlocks(prefetch());
-    expect(blocks).toHaveLength(5);
-    expect(blocks.filter((b) => b.hit).map((b) => b.label)).toEqual([
-      "Personal memory",
-      "Who it was with",
-    ]);
+    expect(blocks).toHaveLength(3);
+    expect(blocks.filter((b) => b.hit).map((b) => b.label)).toEqual(["Personal memory"]);
   });
 
   test("the thread the turn was woken in counts its messages", () => {

@@ -202,6 +202,19 @@ type backend struct {
 	asks     map[string]int
 	onStat   func(ctx context.Context, name string, nth int) error
 	onDelete func(ctx context.Context, name string) error
+	// clockErr is what a read of the store's clock answers, when set: a
+	// gateway whose answer carried no Date, a leader that did not answer.
+	clockErr error
+}
+
+func (b *backend) Clock(ctx context.Context) (time.Time, error) {
+	b.mu.Lock()
+	failure := b.clockErr
+	b.mu.Unlock()
+	if failure != nil {
+		return time.Time{}, failure
+	}
+	return b.Backend.Clock(ctx)
 }
 
 func (b *backend) Pending(ctx context.Context, visit func(objstore.Pending) error) error {

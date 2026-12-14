@@ -160,6 +160,29 @@ func (c *Cache) Provision(ctx context.Context, in Input, build Builder, dst stri
 	return res, c.record(in.Owner, chain)
 }
 
+// Hold is key's tree held for a read, no collection or build removing it until
+// release: its directory and true, or false where this node holds no tree of
+// key (never built, or collected since). Waits while a build or copy of key
+// holds its lock, as [Cache.Provision] does.
+func (c *Cache) Hold(ctx context.Context, key Key) (string, func(), bool, error) {
+	if !key.Valid() {
+		return "", nil, false, nil
+	}
+	release, err := c.lock(ctx, key)
+	if err != nil {
+		return "", nil, false, err
+	}
+	switch info, err := os.Stat(c.tree(key)); {
+	case errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir():
+		release()
+		return "", nil, false, nil
+	case err != nil:
+		release()
+		return "", nil, false, fmt.Errorf("homecache: reading %s: %w", c.tree(key), err)
+	}
+	return c.tree(key), release, true, nil
+}
+
 // ensure makes key's tree exist, holding key's lock: there already, built now,
 // or cut (where, and whether this call cut it).
 func (c *Cache) ensure(ctx context.Context, key Key, steps []Step, secrets []string, build Builder) (*Cut, bool, error) {

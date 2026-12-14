@@ -59,6 +59,14 @@ const (
 	// with a burst of four (internal/browser/screen); an older frame shows
 	// nothing the person still sees.
 	FramesKept = 64
+	// TagDropMS is how long after a person's batch applied the screen waits
+	// to tag the frame that shows it: a frame five seconds on is no
+	// key-to-paint of that batch, twenty times the 250 ms a container's is
+	// estimated at, and the batch is dropped from tagging instead. Measured
+	// (ADR-0191), every timed batch's frame came tagged, the slowest tag's
+	// box_ms 293 ms: a tighter bound would drop none of them, only a loaded
+	// box's slow but real one.
+	TagDropMS = 5000
 )
 
 // The relay's own knobs, which config.json carries as the relay block beside

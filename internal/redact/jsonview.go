@@ -476,6 +476,12 @@ func decodedReading[T textual](whole T, start, end int, prior [][2]int, c *jsonR
 	return v, true
 }
 
+// seamedSpan is a range a reading names, with its seams ([unionReading]).
+type seamedSpan struct {
+	r     [2]int
+	seams [3]int
+}
+
 // seam is where seam i of a reading of the view stands in the raw text, or 0
 // where there is none ([aValue]).
 func (j jsonString) seam(i int) int {
@@ -493,6 +499,22 @@ func (j jsonString) seam(i int) int {
 func unionReading(v, o aValue) aValue {
 	v.decided, v.unread = max(v.decided, o.decided), v.unread && o.unread
 	v.runs = mergeSpans(append(v.runs, o.runs...))
+	if v.run.form != runNone {
+		// A run's lines are each read by the run ([writeRun]): a range of
+		// the decoded reading's it overlaps, or that lies before it, adds
+		// nothing, and one after it is the second range.
+		for _, r := range []seamedSpan{{[2]int{o.from, o.to}, [3]int{o.gutter, o.ending, o.opening}}, {o.also, o.alsoSeams}} {
+			if r.r[1] <= r.r[0] || r.r[0] < v.to {
+				continue
+			}
+			if v.also[1] <= v.also[0] {
+				v.also, v.alsoSeams = r.r, r.seams
+			} else {
+				v.also = [2]int{min(v.also[0], r.r[0]), max(v.also[1], r.r[1])}
+			}
+		}
+		return v
+	}
 	type read struct {
 		r     [2]int
 		seams [3]int

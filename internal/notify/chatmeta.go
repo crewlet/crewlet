@@ -43,9 +43,9 @@ const (
 	// question — see [Anchor], the one derivation behind it.
 	ThreadAnchorField = "thread_anchor"
 
-	// UserField is the sender's RAW external id, never a display name:
-	// the learning subsystem resolves counterparty identity from it, and
-	// the prompt annotates a known colleague by it.
+	// UserField is the sender's RAW external id, never a display name: a
+	// turn's senders are resolved from it, and the prompt annotates a known
+	// colleague by it.
 	UserField = "user"
 
 	// FollowReasonField is why THIS MESSAGE reached the seat — one of the

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -99,7 +100,7 @@ func TestWhatAReaderIsToldOfAnEndedTurnIsTheNextTurnsOwnDecision(t *testing.T) {
 			if tc.row != nil {
 				tc.row(&row)
 			}
-			got := ReadContinuityOf(row.Kept(), tc.head, nil, tc.target, ContinuedByNextTurn, now)
+			got := ReadContinuityOf(row.Kept(), tc.head, nil, coord.StoreNowOn[coord.InRuns](now), tc.target, ContinuedByNextTurn, now)
 			switch {
 			case got.By != tc.by:
 				t.Fatalf("ReadContinuityOf = %+v, want it about %q", got, tc.by)
@@ -184,7 +185,7 @@ func TestARelaunchOfATurnThatKeptNothingIsSaidToContinueItsBase(t *testing.T) {
 			if tc.run != nil {
 				tc.run(&run)
 			}
-			got := ReadContinuityOf(row.Kept(), "t-head", &run, tc.target, ContinuedByNextTurn, now)
+			got := ReadContinuityOf(row.Kept(), "t-head", &run, coord.StoreNowOn[coord.InRuns](now), tc.target, ContinuedByNextTurn, now)
 			switch {
 			case got.By != ContinuedByRelaunch || !got.Decided || got.Continues:
 				t.Fatalf("ReadContinuityOf = %+v, want a relaunch decided not to continue the row's own", got)
@@ -219,7 +220,7 @@ func TestALiveTurnWhoseRunIsOverOrEndingIsTheNextTurnsUndecided(t *testing.T) {
 		Ending: &RecordedEnding{ID: "ending-1"}}
 	target := RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a", Restorer: fakeRestorer{}}
 	for name, run := range map[string]*PendingRun{"its run over": nil, "its ending decided": stopping} {
-		got := ReadContinuityOf(row.Kept(), "", run, target, ContinuedByNextTurn, now)
+		got := ReadContinuityOf(row.Kept(), "", run, coord.StoreNowOn[coord.InRuns](now), target, ContinuedByNextTurn, now)
 		if got.By != ContinuedByNextTurn || got.Decided || !strings.Contains(got.Why, "not on the executor log") {
 			t.Errorf("%s: ReadContinuityOf = %+v, want the next turn's, undecided until its end lands", name, got)
 		}
@@ -228,7 +229,7 @@ func TestALiveTurnWhoseRunIsOverOrEndingIsTheNextTurnsUndecided(t *testing.T) {
 		}
 		keyless := row
 		keyless.ConversationKey = ""
-		if got := ReadContinuityOf(keyless.Kept(), "", run, target, ContinuedByNextTurn, now); got.By != "" ||
+		if got := ReadContinuityOf(keyless.Kept(), "", run, coord.StoreNowOn[coord.InRuns](now), target, ContinuedByNextTurn, now); got.By != "" ||
 			!got.Decided || !strings.Contains(got.Why, "served no conversation") {
 			t.Errorf("%s: a turn of no conversation reads %+v, want decided, continued by no launch", name, got)
 		}
@@ -253,11 +254,11 @@ func TestAScheduleRowIsToldItsNextFire(t *testing.T) {
 	fire := endedHead(now)
 	fire.ConversationKey = "schedule/role/a-1/health-check"
 
-	head := ReadContinuityOf(fire.Kept(), "t-head", nil, restores, ContinuedByNextFire, now)
+	head := ReadContinuityOf(fire.Kept(), "t-head", nil, coord.StoreNowOn[coord.InRuns](now), restores, ContinuedByNextFire, now)
 	if head.By != ContinuedByNextFire || !head.Decided || !head.Continues || head.In != ContinuesInAnyBox {
 		t.Errorf("the schedule's newest session reads %+v, want its next fire's, continued in any box", head)
 	}
-	older := ReadContinuityOf(fire.Kept(), "t-newer", nil, restores, ContinuedByNextFire, now)
+	older := ReadContinuityOf(fire.Kept(), "t-newer", nil, coord.StoreNowOn[coord.InRuns](now), restores, ContinuedByNextFire, now)
 	if older.By != ContinuedByNextFire || !older.Decided || older.Continues ||
 		!strings.Contains(older.Why, "the schedule's next fire is handed fire t-newer's session, the newest "+
 			"in the schedule's line") {
@@ -265,19 +266,19 @@ func TestAScheduleRowIsToldItsNextFire(t *testing.T) {
 	}
 	ending := fire
 	ending.Ending, ending.EndedAt = nil, time.Time{}
-	over := ReadContinuityOf(ending.Kept(), "", nil, restores, ContinuedByNextFire, now)
+	over := ReadContinuityOf(ending.Kept(), "", nil, coord.StoreNowOn[coord.InRuns](now), restores, ContinuedByNextFire, now)
 	if over.By != ContinuedByNextFire || over.Decided ||
 		!strings.Contains(over.Why, "once it is, the schedule's next fire continues the session") {
 		t.Errorf("a fire whose run is over reads %+v, want its next fire's, undecided until its end lands", over)
 	}
 	begun, run := begunTurn(now)
 	begun.ConversationKey = fire.ConversationKey
-	relaunch := ReadContinuityOf(begun.Kept(), "t-head", &run, restores, ContinuedByNextFire, now)
+	relaunch := ReadContinuityOf(begun.Kept(), "t-head", &run, coord.StoreNowOn[coord.InRuns](now), restores, ContinuedByNextFire, now)
 	if relaunch.By != ContinuedByRelaunch ||
 		!strings.Contains(relaunch.Why, "continues fire t-head's session instead") {
 		t.Errorf("a fire that kept nothing reads %+v, want its relaunch continuing the last fire's session", relaunch)
 	}
-	if got := ReadContinuityOf(fire.Kept(), "t-head", nil, restores, "later", now); got.By != ContinuedByNextTurn {
+	if got := ReadContinuityOf(fire.Kept(), "t-head", nil, coord.StoreNowOn[coord.InRuns](now), restores, "later", now); got.By != ContinuedByNextTurn {
 		t.Errorf("a launch this build does not name reads %+v, want the next turn's", got)
 	}
 }

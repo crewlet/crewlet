@@ -83,7 +83,6 @@ const (
 // Rows with no embedding of the query's model are skipped, not scored: a zero
 // vector would rank them last, a judgment about their content.
 // [Episodes.Unfilled] fills them; [Episodes.Unsearchable] counts the misses.
-// RAW TURNS ONLY: a compacted row carries no vector (see [Summary]).
 func (e *Episodes) Recall(ctx context.Context, q RecallQuery) ([]Hit, error) {
 	if q.Handle == "" {
 		return nil, fmt.Errorf("learning: recall needs a seat")
@@ -120,13 +119,12 @@ func (e *Episodes) Recall(ctx context.Context, q RecallQuery) ([]Hit, error) {
 		          AND embedding IS NOT NULL
 		          AND embedding_model = ?
 		          AND length(embedding) = ?
-		          AND kind = ?
 		    )
 		    WHERE distance <= ?
 		    ORDER BY distance ASC, ended_at DESC, id DESC
 		    LIMIT ?
 		 )`,
-		probe, q.Handle, q.Model, width, string(KindRaw), 1-floor, limit)
+		probe, q.Handle, q.Model, width, 1-floor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("learning: recall for %s: %w", q.Handle, err)
 	}

@@ -76,8 +76,7 @@ func (t *loadToolSkill) Call(ctx context.Context, args map[string]any) (tools.Re
 }
 
 // CallForTurn is Call plus the seat, used only to count the load: the body is
-// the company's, identical for every seat (unlike use_skill's, which resolves
-// against the caller's own synthesized skills).
+// the company's, identical for every seat.
 func (t *loadToolSkill) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	key := argString(args, "key")
 	if key == "" {
@@ -97,7 +96,7 @@ func (t *loadToolSkill) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	page := types.KnowledgeReadPage{
 		ID: loaded.PageID, Container: loaded.Container, Title: loaded.Title,
 	}
-	note(ctx, t.events, turn, skillUsed(turn, key, "", types.SkillSourceRegistry, page))
+	note(ctx, t.events, turn, skillUsed(turn, key, page))
 	// Also a read of the page the skill was written on, or the knowledge
 	// base reports its most-read pages as unread.
 	note(ctx, t.events, turn, knowledgeRead(turn, types.ReadViaSkillLoaded,

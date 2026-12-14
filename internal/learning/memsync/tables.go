@@ -5,9 +5,8 @@ import "slices"
 // The tables a seat's memory is made of, and how each one travels.
 //
 // ONE REGISTRY: replication reads the tables rather than hooking each of the
-// many writers (the reflect worker, the persist decider, the skill
-// synthesizer and refiner, the counterparty profiler, the onboarding claim),
-// every one of which would have to remember the hook. A new memory table is
+// writers (the episodist, reflect_and_persist, the onboarding claim), every
+// one of which would have to remember the hook. A new memory table is
 // one entry here; TestEveryAgentKeyedTableTravels fails for one without it.
 
 // watermark is the column every table's incremental export pages over, per
@@ -53,13 +52,12 @@ type table struct {
 	// text and recall silently breaks for that row.
 	blobs []string
 
-	// mutable says an update of a row IS its content: a profile rewritten, a
-	// skill's state and use count, an onboarding marker flipping. Node
-	// migration 0070 stamps every update of a carried column, so the watermark
-	// carries it as it carries an insert, and an import replaces a stored row
-	// ([table.onConflict]). An append-only row's in-place changes (a retrieval
-	// counter, a compaction flag) are bookkeeping no stamp follows, but for
-	// its vector ([table.fillsVector]).
+	// mutable says an update of a row IS its content: an onboarding marker
+	// flipping. Node migration 0070 stamps every update of a carried column,
+	// so the watermark carries it as it carries an insert, and an import
+	// replaces a stored row ([table.onConflict]). An append-only row's
+	// in-place change (a retrieval counter) is bookkeeping no stamp follows,
+	// but for its vector ([table.fillsVector]).
 	mutable bool
 
 	// fillsVector says the holder FILLS this append-only table's vector (its
@@ -74,29 +72,6 @@ type table struct {
 	// model or another ([table.onConflict]), since with DO NOTHING a peer
 	// holding the vectorless row would keep it and hand it on as holder.
 	fillsVector bool
-
-	// parent is the carried table a row of this one belongs to (a skill
-	// version's skill_id names a synthesized_skills id); nil for none.
-	//
-	// A hydration replays the parent's table first ([tables]) and LEAVES OUT
-	// a row whose parent is still not in the store ([table.parentHeld]),
-	// counted as an orphan: written, its foreign key refused the seat on every
-	// node lacking the parent, over a row nothing reads alone. It is missing
-	// when a crash or a cut flush came after a pass carried the version of a
-	// skill made and refined since that pass read the skills, or when this
-	// store skipped it for another skill of that name ([table.onConflict]).
-	// TestEveryReferenceBetweenCarriedTablesNamesAParentReplayedFirst holds
-	// every schema reference between carried tables to a parent listed first.
-	parent *reference
-}
-
-// reference is a carried table's reference to another, as the schema
-// declares it: the column holding the parent's key, the parent table, and the
-// parent's key column.
-type reference struct {
-	column string
-	table  string
-	key    string
 }
 
 // retiredTables are the memory tables this build no longer carries, which a
@@ -109,16 +84,16 @@ var retiredTables = []string{
 	// Moved to the executor log, where a conversation's sessions are kept
 	// beside the turns that ran them (ADR-0073).
 	"conversation_sessions",
+	// Written only by learning passes this build no longer runs: a seat's
+	// own person-scoped notes replace the profiles, and a seat reads tool
+	// skills from the knowledge base.
+	"counterparty_profiles",
+	"synthesized_skills",
+	"synthesized_skill_versions",
 }
 
 // tables is every table a seat's memory lives in, in the order a hydration
-// replays them and each range of a publish carries them.
-//
-// PARENTS BEFORE CHILDREN: synthesized_skill_versions references
-// synthesized_skills with foreign keys ON, and the changelog keeps no order
-// across subjects (ADR-0014), so a hydration replays each table on its own in
-// this order ([Syncer.Hydrate]) and every skill is in the store before its
-// versions. A child names its parent ([table.parent]).
+// replays them ([Syncer.Hydrate]) and each range of a publish carries them.
 var tables = []table{
 	{
 		name:      "agent_diary",
@@ -142,52 +117,12 @@ var tables = []table{
 		columns: []string{
 			"id", "agent_handle", "agent_role", "work_item", "turn_id",
 			"started_at", "ended_at", "plan_summary", "task_summary", "ask",
-			"tool_sequence", "skills_used", "review_outcome", "duration_ms",
-			"embedding", "embedding_model", "kind", "count", "exemplar_turn_ids",
-			"consolidated_into_skill_id", "common_task_pattern",
-			"common_outcome", "success_rate", "subjects_involved",
-			"notable_patterns", "work_key", "conversation_key", "ask_provenance",
+			"tool_sequence", "review_outcome", "duration_ms",
+			"embedding", "embedding_model", "work_key", "conversation_key",
+			"ask_provenance",
 		},
 		blobs:       []string{"embedding"},
 		fillsVector: true,
-	},
-	{
-		name:    "counterparty_profiles",
-		seatCol: "observer_handle",
-		key: []string{
-			"observer_handle", "subject_handle",
-			"subject_external_id", "subject_platform",
-		},
-		columns: []string{
-			"observer_handle", "subject_handle", "subject_external_id",
-			"subject_platform", "subject_name", "traits", "first_seen_at",
-			"last_updated_at", "last_corroborated_at", "interaction_count",
-			"last_work_key",
-		},
-		mutable: true,
-	},
-	{
-		name:    "synthesized_skills",
-		seatCol: "agent_handle",
-		key:     []string{"id"},
-		columns: []string{
-			"id", "agent_handle", "name", "description", "content",
-			"frontmatter", "tool_sequence", "source_episode_ids", "version",
-			"created_at", "updated_at", "use_count", "last_used_at", "state",
-			"pinned", "stale_at", "archived_at", "load_count",
-		},
-		mutable: true,
-	},
-	{
-		name:    "synthesized_skill_versions",
-		seatCol: "agent_handle",
-		key:     []string{"id"},
-		columns: []string{
-			"id", "skill_id", "agent_handle", "name", "description", "content",
-			"frontmatter", "tool_sequence", "source_episode_ids", "version",
-			"refinement_kind", "refinement_note", "archived_at",
-		},
-		parent: &reference{column: "skill_id", table: "synthesized_skills", key: "id"},
 	},
 	{
 		name:      "agent_onboarding_markers",

@@ -43,14 +43,12 @@
 //
 // # One row per turn, never per conversation
 //
-// A conversation's HEAD is, of its ended turns whose rows still name a session,
-// the one that read the conversation last — what its next turn continues
-// ([Head]) — but that is a READ over rows that each belong to one turn, never a
-// conversation row a later turn's capture takes over: a row that took another
-// turn's object would be an object carry, which ADR-0027 (as ADR-0036 amends
-// it) allows only inside one artifact. So a turn's capture only ever writes its
-// own row, and a conversation's earlier rows go when a later turn's `end`
-// ABSORBS them.
+// A conversation's HEAD, the session its next turn continues ([Head]), is a
+// READ over rows that each belong to one turn, never a conversation row a later
+// turn's capture takes over: a row that took another turn's object would be an
+// object carry, which ADR-0027 (as ADR-0036 amends it) allows only inside one
+// artifact. So a turn's capture only ever writes its own row, and a
+// conversation's earlier rows go when a later turn's `end` ABSORBS them.
 //
 // # Subjects, scopes and the five records
 //
@@ -79,8 +77,7 @@
 //     applier releases the objects of the seat's oldest ENDED turns, never a
 //     live one, keeping their endings, and a capture that cannot fit even
 //     then is refused. Because a release may reach any conversation of the
-//     seat, a capture's scope is the SEAT. From version 6 it names the entry
-//     its session ran under ([Capture.Entry]), and from 9 its media.
+//     seat, a capture's scope is the SEAT.
 //   - `end` stamps the turn ended with the engine's account of how it ended
 //     ([executorkeep.Ending]) and tombstones it. With no row (nothing was captured) it
 //     writes an ended row naming no object, so the next turn is still told how
@@ -105,12 +102,10 @@
 //     its place is the last word the end names ([executorkeep.Ending.LastWord]):
 //     a capture the run's record held refused whose record the log took before
 //     the end all the same, which the row reads as all the turn did. An end
-//     stamped below version 4 is applied by the rule it was written under,
-//     which takes that older session off the row and absorbs nothing: a
-//     record's meaning is fixed by its stamp ([wentOnVersion]). Each session it
-//     names as having run out of context goes too (see "A session that ran out
-//     of context is retired"), and from version 5 it names the other
-//     conversations the turn served.
+//     stamped below version 4 keeps the rule it was written under
+//     ([wentOnVersion]). Each session it names as having run out of context
+//     goes too (see "A session that ran out of context is retired"), and it
+//     names the other conversations the turn served ([End.Served]).
 //   - `delete` removes one turn's row and tombstone past the company's
 //     retention (the duty passes the cutoff, and the apply compares the row's
 //     own instant against it), or, on a seat's subject, the record of where a
@@ -120,11 +115,10 @@
 //
 // # What a conversation still holds is what no ended turn was shown
 //
-// A turn's dispatch reads the conversation ([Reader.Head]): its HEAD (of the
-// ended turns whose rows still name a session, the one that read the
-// conversation last, which the turn's launches continue) and every OTHER ended
-// turn the conversation still holds, which the turn is told of — and, of those
-// that still name a session, the SIBLINGS. The turns that read handed out in
+// A turn's dispatch reads the conversation ([Reader.Head]): its HEAD (below),
+// which the turn's launches continue, and every OTHER ended turn the
+// conversation still holds, which the turn is told of — and, of those that
+// still name a session, the SIBLINGS. The turns that read handed out in
 // full and the turn's brief told are carried on the turn's begin and its
 // captures, and the turn's end absorbs exactly them. So every ended row a
 // conversation holds is one no ended turn was shown, and the next read shows
@@ -257,10 +251,11 @@
 // A capture names its session's media ([Capture.Media]): each payload a gzip
 // member of its own, held once in an object sealed to the seat and its key
 // ([MediaAAD]), which the text object's frames name by digest and
-// [SessionStore.Open] splices back, byte for byte. A turn's media rows go
-// wherever its object goes off its row ([dropMedia]); a capture may carry one
-// its turn's row or held base names, live ([carryGone]); the budget counts each
-// object once ([seatPlan]). ADR-0073's and ADR-0027's amendments have why.
+// [SessionStore.Open] splices back whole. A turn's media rows and sealed box
+// go wherever its object goes off its row ([releaseSessionObjects]); a
+// capture may carry one its turn's row or held base names, live
+// ([carryGone]); the budget counts an object once ([seatPlan]). ADR-0073 and
+// ADR-0027 have why.
 //
 // An end names its turn's newest summary ([executorkeep.Ending.Summary]),
 // sealed apart ([SummaryAAD]), kept with the row until it goes; the budget

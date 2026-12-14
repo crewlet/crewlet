@@ -162,7 +162,7 @@ Read and snooze marks are the `mark_inbox` tool (dashboard buttons through `/ope
 - **Lead roster**: a human member renders with handle, a **human teammate** marker, background, goal, responsibilities, resolved contact IDs and availability. A person no message can reach says so in one line instead: no chat or code-host account, so work is assigned in the PM tool; or, for a seat whose holder the directory withholds, nobody reachable right now. On a large team the full block may not fit: see [a capped roster](#a-capped-roster-still-names-the-people-on-it).
 - **`## Human colleagues` contract block**: in the executor prompt *only when the org contains human seats*, the one place the prompt says how a person is worked with: seats marked (human) or **human teammate** are reached with a mention on the team's chat or a comment where the work lives, never through `a2a_ask`, and handed work by assignment in the PM tool; they reply asynchronously, so leave full context and end the turn; their reply re-triggers you.
 - **`lookup_colleague`**: resolves agents *and* humans, by handle, name, title or a human's contact ID. A match renders name, handle, title, `kind` and resolved contact IDs; a human match adds that a person is reached with a mention, answers asynchronously, and that `a2a_ask` will not reach them. Ambiguous rows carry each candidate's kind. It renders no goal, background, responsibilities or availability, so a report learns what its **human lead** owns from the lead's messages (the roster renders only downward).
-- **Sender attribution**: an inbound notification names its actor through the party registry, so a Jira comment from Sarah renders as `Sarah Chen (sarah-chen, human colleague)`, not an opaque account ID. Counterparty profiles accrue for humans like anyone else (keyed by handle).
+- **Sender attribution**: an inbound notification names its actor through the party registry, so a Jira comment from Sarah renders as `Sarah Chen (sarah-chen, human colleague)`, not an opaque account ID.
 
 ### A capped roster still names the people on it
 
@@ -319,7 +319,7 @@ See `examples/nimbus.company.yaml` for a working org with a founder seat above t
 | Engine notifications | None. The engine never sends as itself; agents reach humans with their own tools |
 | Scheduler | `target: each` fans out to agent members only; an enabled `target: lead` schedule under a (possibly inherited) human lead is a **config error**; human seats cannot define role schedules |
 | A2A channels | Not addressable; `a2a_ask` returns guidance and the A2A service refuses the target |
-| Learning | No diary, no episodes, no synthesized skills (counterparty profiles *about* them still accrue) |
+| Learning | No diary, no episodes (an agent's preference note may name them as its person) |
 | `GET /agents` | Excluded. They appear in `GET /org` with `"kind": "human"`, and Company › Structure says `human` under their name |
 
 ## Hot Reload

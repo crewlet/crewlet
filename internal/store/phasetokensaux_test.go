@@ -13,7 +13,7 @@ import (
 // THE LIVE WINDOW'S SEED READS EVERY SPEND RECORD, the auxiliary ones with the
 // stage and the calls that decide a turn's cost and a bucket's call count —
 // and names a PERSON's by the role of their seat, since a person is no agent
-// role. Read short, a restarted node's rollup would drop the auxiliary model
+// role. Read short, a restarted node's rollup would drop auxiliary spend
 // from the live window that the stream then puts back record by record.
 func TestThePhaseTokenReadCarriesAuxiliarySpend(t *testing.T) {
 	t.Parallel()

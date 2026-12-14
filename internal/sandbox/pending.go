@@ -10,11 +10,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -979,18 +981,19 @@ type PendingRun struct {
 	SandboxID string `json:"sandbox_id"`
 	Harness   string `json:"harness"`
 
-	// BoxSince is when the box this row names was first attached to it, on the
-	// attaching node's clock: the age a relaunch reads off the box before
-	// continuing in it ([KeptBoxMaxAge], [PriorBox.ContinuesIn]). Zero where the
-	// row names no box.
+	// BoxSince is the age of the box this row names: the runs bucket's stamp of
+	// the launch that made it ([PendingRun.LaunchOpened]), judged on that
+	// bucket's clock (ADR-0210), so every node reads one age. What a relaunch
+	// reads off the box before continuing in it ([KeptBoxMaxAge],
+	// [PriorBox.ContinuesIn]). Zero where the row names no box.
 	//
 	// WRITTEN BY THE ATTACH OF A BOX THE ROW DOES NOT ALREADY NAME, kept by
-	// every other: a job continued in the turn's kept box attaches the same box
-	// again, and re-dating it each time would never age it, which the bound
-	// exists to stop. Dated in the attach's own write so no attach can name a
-	// box undated; the attach follows setup and precedes the first job, so every
-	// checkout in it is younger. Cleared wherever the row stops naming a box.
-	BoxSince time.Time `json:"box_since,omitzero"`
+	// every other: re-dating a box each time it is attached would never age it,
+	// which the bound exists to stop. A box older than its launch, kept or
+	// sealed by an earlier turn, keeps that box's date ([BoxRef.Since]). The
+	// launch's write precedes the box's setup, so every checkout in it is
+	// younger. Cleared wherever the row stops naming a box.
+	BoxSince coord.Stored[coord.InRuns] `json:"box_since,omitzero"`
 
 	// BoxWeight is what the box this row names holds of its node's box budget
 	// ([BoxBudget]): its run's harness at the session it resumes, written by
@@ -1028,6 +1031,13 @@ type PendingRun struct {
 	// Minted by the store, never the caller (a chosen id could be reused), in the
 	// write that creates the row and every relaunch; never empty on a row.
 	LaunchID string `json:"launch_id,omitempty"`
+
+	// LaunchOpened is the runs bucket's stamp of the write that opened this
+	// launch ([PendingStore.BeginLaunch]): written zero by it, read as that
+	// revision's stamp, and carried forward by every write after (ADR-0210).
+	// It precedes the box's setup, so a box new to the launch is dated at it
+	// ([PendingRun.BoxSince]).
+	LaunchOpened coord.Stored[coord.InRuns] `json:"launch_opened,omitzero"`
 
 	// LaunchSeq is the launch's ORDINAL in its turn, from 1, minted with LaunchID
 	// by [PendingStore.BeginLaunch], one past the launch before. Every capture of
@@ -2142,6 +2152,11 @@ func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(flee
 // the sandboxtest suite certifies apart from any caller, and because a
 // coordinator case can stage a store refusing one write only by wrapping it.
 type PendingStore interface {
+	// RunsNow reads the clock a row's stamps are judged on, the runs bucket's
+	// ([PendingRun.BoxSince]), after the row it judges: a reading taken later
+	// only ages a stamp more, never less (ADR-0210).
+	RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error)
+
 	// BeginLaunch opens a launch on this turn's row: it creates the row or RESETS an
 	// existing one to launching (clearing the previous job's parked state, question and
 	// charge record, keeping identity and box), minting a new [PendingRun.LaunchID] and
@@ -3362,6 +3377,13 @@ type BoxRef struct {
 	// that is not a launch's does.
 	BoxWeight int64
 
+	// Since is the date of a box older than this launch, kept by the
+	// conversation's last turn or restored from its sealed archive
+	// ([executorkeep.BoxArchiveRow.BoxSince]), which a box new to the row is
+	// dated at in place of its launch: its home, checkouts included, is as old
+	// as that box ([KeptBoxMaxAge]). Zero dates it at its launch.
+	Since coord.Stored[coord.InRuns]
+
 	// FreshSessionID is the session of its own a continuing job's script starts in
 	// the continued one's place ([RunHandle.FreshSessionID]), written onto the job's
 	// record by the attach naming its command ([LaunchRecord.FreshSessionID]).
@@ -3432,9 +3454,9 @@ type PriorBox struct {
 	// box is on ([PendingRun.LaunchNode]), the one node it may be continued in or
 	// reclaimed by.
 	LaunchNode string
-	// Since is when the box was first attached ([PendingRun.BoxSince]): how old its
-	// checkouts can be.
-	Since time.Time
+	// Since is the box's date ([PendingRun.BoxSince]): how old its checkouts can
+	// be.
+	Since coord.Stored[coord.InRuns]
 	// Handed is what the job that used the box was handed, sealed
 	// ([PendingStore.Handed]): a job continuing in the box carries it forward, since
 	// the box holds those values and the session it resumes their lines
@@ -3466,19 +3488,28 @@ type PriorBox struct {
 	Wakes []RunNote
 }
 
-// KeptBoxMaxAge is how old a turn's box may be, from its first attach
-// ([PendingRun.BoxSince]), for a relaunch to still continue in it
-// ([PriorBox.ContinuesIn]); an older one is reclaimed and the job starts fresh from the
-// pushed branch. A BOX'S CHECKOUTS ARE AS OLD AS THE BOX and no one job bounds that
-// (unbounded pause_ttl_seconds would keep one working as long as the turn). Gitlet keeps a deleted seat branch's engine commits gitlet.PruneGrace
-// (fourteen days) and refuses a box's push carrying one it no longer holds
-// (forged_committer); a job's credential lives gitlet/host's RunTokenTTL (seven days). So
-// SEVEN DAYS, the grace less the credential; gitlet/host holds the three to that sum at
-// compile time. EVERY KEPT BOX IS HELD TO IT, a run with no repository included, since a
-// later job in the box may hold a grant the checking-out one lacked. A fresh box costs the
-// provisioning and clone and a parked session, replaced by telling the job the question and
-// answer ([LaunchRequest.Continue]).
-const KeptBoxMaxAge = 7 * 24 * time.Hour
+// KeptBoxMaxAge is how old a turn's box may be ([PendingRun.BoxSince]) for a
+// launch to still continue in it ([PriorBox.ContinuesIn]); an older one is reclaimed
+// and the job starts fresh from the pushed branch. A BOX'S CHECKOUTS ARE AS OLD AS THE
+// BOX and no one job bounds that. Gitlet keeps a deleted seat branch's engine commits
+// gitlet.PruneGrace (14 days, on the code log's clock) and refuses a box's push carrying
+// one it no longer holds (forged_committer); a job's credential lives gitlet/host's
+// RunTokenTTL (7 days, a fleettime.Deadline). So the grace less the credential, less
+// each clock's error: two failovers' disagreement, twice objstore.AssumedClockSkew each
+// (the box's age on the runs bucket, the prune on the code log), and the token's
+// 4·fleettime.WindowClockErr late; rounded down to the hour, 163 hours. gitlet/host
+// holds the sum at compile time. EVERY KEPT BOX IS HELD TO IT, a run with no repository
+// included, since a later job in the box may hold a grant the checking-out one lacked.
+const KeptBoxMaxAge = (keptBoxPushGrace - keptBoxTokenLife - 4*objstore.AssumedClockSkew -
+	4*fleettime.WindowClockErr) / time.Hour * time.Hour
+
+// keptBoxPushGrace and keptBoxTokenLife are gitlet.PruneGrace and gitlet/host's
+// RunTokenTTL, which the sandbox links neither of: land.go fails the build where
+// either moves past what [KeptBoxMaxAge] was derived from.
+const (
+	keptBoxPushGrace = 14 * 24 * time.Hour
+	keptBoxTokenLife = 7 * 24 * time.Hour
+)
 
 // ContinuesIn reports whether a launch of spec, at now, may continue in this box
 // rather than a fresh one.
@@ -3489,12 +3520,13 @@ const KeptBoxMaxAge = 7 * 24 * time.Hour
 // claim) is reclaimed, not shared, since two jobs in one checkout overwrite each
 // other.
 //
-// AND ONLY A BOX YOUNGER THAN [KeptBoxMaxAge]; a box the row never dated has no age
-// to hold to the bound and is not continued either.
-func (p PriorBox) ContinuesIn(spec Spec, now time.Time) bool {
+// AND ONLY A BOX YOUNGER THAN [KeptBoxMaxAge] by the runs bucket's clock read
+// after the row; a box the row never dated, or a clock nothing read, holds no
+// age to the bound, and the box is not continued.
+func (p PriorBox) ContinuesIn(spec Spec, now coord.StoreNow[coord.InRuns]) bool {
 	return p.SandboxID != "" && p.Status == StatusResumed &&
 		p.Placement == string(spec.Placement) && p.Harness == spec.Harness &&
-		!p.Since.IsZero() && now.Sub(p.Since) < KeptBoxMaxAge
+		!p.Since.IsZero() && !now.IsZero() && !p.Since.StoodFor(now, KeptBoxMaxAge)
 }
 
 // ReachableFrom reports whether node can reach the box at all: one node launched
@@ -4138,7 +4170,7 @@ func (r FollowUpReason) Valid() bool {
 	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
 }
 
-// AuxTokens is what calls to a seat's AUXILIARY model cost, split as every engine
+// AuxTokens is what a turn's AUXILIARY calls cost, split as every engine
 // token figure is: the whole input, the share the provider's prompt cache served
 // and stored (a breakdown, never an addition), and the output.
 type AuxTokens struct {

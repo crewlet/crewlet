@@ -20,11 +20,13 @@
 The object store's collector deletes an object only when all of these hold,
 and the rule spans packages because no one of them can make it true alone:
 
-- it was **stored more than a day ago** by the backend's own clock
-  (`collect.PendingGrace`) — the grace an upload gets between storing its
-  object and writing the row that names it;
+- it was **stored more than a day ago** (`collect.PendingGrace`) — the grace
+  an upload gets between storing its object and writing the row that names it
+  — its stamp judged against the backend's own clock, read as the pass begins
+  (`objstore.Backend.Clock`, ADR-0210), so no node's clock running ahead
+  deletes it early, and a backend answering no time has nothing deleted;
 - its **key was minted more than a day ago**, by the instant the key itself
-  carries (a UUIDv7);
+  carries (a UUIDv7), against the collector's own clock;
 - and **no row names it** in an estate the collector has pinned with a barrier
   and read **completely** — a node holding a record it could not apply deletes
   nothing, since that record may name any object.
@@ -45,7 +47,7 @@ outlasts the slowest upload the engine accepts (a file of
 `worklet.MaxFileBytes` at the `objstore.MiBPace` floor, eight and a half
 hours). What the rule rests on, then, is that the clocks of the node deciding a
 write and the node running the collector disagree by less than the twelve hours
-between the two figures.
+between the two figures: the minted half alone reads a node's clock.
 
 Five packages carry it: `objstore` (the key, its minting, and `RecordWithin`),
 `worklet` (the write that refuses an old key), `objstore/collect` (the
@@ -57,7 +59,8 @@ and never finished.
 One more deletion follows the same rule, because it is the same question asked
 of bytes no listing of the objects shows: **an upload that never finished** —
 an S3 multipart upload nobody completed or aborted, broker pieces no metadata
-names — is abandoned once it BEGAN more than the grace ago, and where it is
+names — is abandoned once it BEGAN more than the grace ago, on the backend's clock as
+a stored object's age is, and where it is
 under a key, once that key was also minted more than the grace ago: every
 upload in flight is pending too, and none takes as long as the grace. It needs
 no estate, since no row names an upload that never finished.

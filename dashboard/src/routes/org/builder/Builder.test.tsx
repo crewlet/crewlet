@@ -910,18 +910,18 @@ describe("checking the draft", () => {
    */
   test("the banner and the review say the same warnings, each class once, in a person's words", async () => {
     const engine = new Engine(company());
-    const learning = (seat: string, at: number) => ({
+    const judging = (seat: string, at: number) => ({
       kind: "advisory",
       ref: "",
-      path: `roles[${at}].llm_auxiliary`,
-      segments: ["roles", at, "llm_auxiliary"],
+      path: `roles[${at}].llm_judge`,
+      segments: ["roles", at, "llm_judge"],
       seat,
       unit: "",
       from: "",
       to: "",
-      message: `${seat}'s reflection and summaries run on providers.llm.default, the model its executor runs on`,
-      class: "learning.auxiliary_model",
-      person: "Reflection and summaries run on the same model as the agent's own work.",
+      message: `${seat}'s round-cap judge runs on providers.llm.default, the model its executor runs on`,
+      class: "models.shared_judge",
+      person: "The round-cap judge runs on the same model as the agent's own work.",
     });
     const advise = (answer: Record<string, unknown>) =>
       json({
@@ -940,8 +940,8 @@ describe("checking the draft", () => {
             class: "sandbox.direct_box",
             person: "Agents run their work directly on the engine's own server.",
           },
-          learning("ceo", 0),
-          learning("designer", 1),
+          judging("ceo", 0),
+          judging("designer", 1),
         ],
       });
     engine.script = (r, e) =>
@@ -965,7 +965,7 @@ describe("checking the draft", () => {
         );
     const said = [
       "Agents run their work directly on the engine's own server. / Open Models",
-      "Reflection and summaries run on the same model as the agent's own work. 2 agents / CEO, Designer / Open Models",
+      "The round-cap judge runs on the same model as the agent's own work. 2 agents / CEO, Designer / Open Models",
     ];
     const banner = await screen.findByRole("group", { name: "Warnings about the configuration" });
     fireEvent.click(

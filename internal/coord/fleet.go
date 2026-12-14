@@ -1109,10 +1109,14 @@ type Rebases interface {
 // transaction — a write lands only where the record still stands at the
 // version its decision read — and [SandboxRuns.MutateSandboxRun] is where that
 // comparison is made, inside the store, rather than at every caller.
+//
+// StoredAt is the instant the runs bucket's leader stamped this revision, on
+// its clock ([ReadStoreNow]); zero on a write's answer.
 type Record struct {
-	Key     string
-	Value   []byte
-	Version uint64
+	Key      string
+	Value    []byte
+	Version  uint64
+	StoredAt Stored[InRuns]
 }
 
 // SandboxRunChange is what a decision handed to [SandboxRuns.MutateSandboxRun]
@@ -1210,6 +1214,10 @@ type SandboxRunUpdate struct {
 // or one part's, so a log waiter hears the log's writes alone. What a job can
 // make large is a [RunPart] beside the record, never on it.
 type SandboxRuns interface {
+	// StoreClocks reads the runs bucket's clock ([RunsClock]), which a run's
+	// stamps ([Record.StoredAt]) are judged on.
+	StoreClocks
+
 	// SandboxRun reads one run's record.
 	SandboxRun(ctx context.Context, turnID string) (Record, bool, error)
 

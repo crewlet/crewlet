@@ -161,6 +161,51 @@ var runCases = []fleetCase{{
 		}
 	},
 }, {
+	// EVERY READ OF A RUN CARRIES ITS REVISION'S STAMP, on the runs bucket's
+	// clock (ADR-0210): a box's age is a revision's stamp judged on that clock
+	// (internal/sandbox's PendingRun.BoxSince), so a read, the record a
+	// decision is handed, a watch's and a part's each carry the stamp of the
+	// revision they hold. Zero, a box would have stood for nothing for ever;
+	// re-stamped at the read, it would never age.
+	name: "a run's every read carries the stamp of the revision it holds",
+	fn: func(h *fleetHarness) {
+		h.createRun("turn-1", `{"status":"launching"}`)
+		h.putRunPart("turn-1", coord.RunLog, `{"marks":[1]}`)
+		h.jump(time.Hour)
+		read, _ := h.run("turn-1")
+		now, err := coord.ReadStoreNow[coord.InRuns](h.ctx, h.f)
+		if err != nil {
+			h.t.Fatalf("read the runs bucket's clock: %v", err)
+		}
+		if read.StoredAt.IsZero() || !read.StoredAt.StoodFor(now, time.Hour) || read.StoredAt.StoodFor(now, 2*time.Hour) {
+			h.t.Fatalf("the run's stamp stood %v by the runs bucket's clock, want the hour it was jumped",
+				read.StoredAt.Age(now))
+		}
+		part, found, err := h.f.SandboxRunPart(h.ctx, "turn-1", coord.RunLog)
+		if err != nil || !found || part.StoredAt.IsZero() || !part.StoredAt.StoodFor(now, time.Hour) {
+			h.t.Errorf("the run's log read %v (%v, %v), want it stamped an hour ago", part.StoredAt.Age(now), found, err)
+		}
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		updates := h.watchRun(ctx, "turn-1")
+		if first := h.nextRunUpdate(updates); !first.Record.StoredAt.Equal(read.StoredAt) {
+			h.t.Errorf("the watch's first state is stamped %v, want its revision's %v", first.Record.StoredAt, read.StoredAt)
+		}
+		h.mutateRun("turn-1", func(current coord.Record) (coord.SandboxRunChange, error) {
+			if !current.StoredAt.Equal(read.StoredAt) {
+				return coord.SandboxRunChange{}, fmt.Errorf("decided on a record stamped %v, want its revision's %v",
+					current.StoredAt, read.StoredAt)
+			}
+			return coord.SandboxRunChange{Put: []byte(`{"status":"running"}`)}, nil
+		})
+		if next := h.nextRunUpdate(updates); !read.StoredAt.Before(next.Record.StoredAt) {
+			h.t.Errorf("the next revision's watched stamp %v is not after the first's %v", next.Record.StoredAt, read.StoredAt)
+		}
+		if again, _ := h.run("turn-1"); !read.StoredAt.Before(again.StoredAt) {
+			h.t.Errorf("the next revision is stamped %v, not after the first's %v", again.StoredAt, read.StoredAt)
+		}
+	},
+}, {
 	// The kick-off turn's id IS the key, so a second create is a retried
 	// launch and not a second run. Overwriting would replace the box
 	// reference of a job that is already executing.

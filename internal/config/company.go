@@ -31,8 +31,7 @@ import (
 type Company struct {
 	// Name is the company's identity. It is also half of every agent
 	// seat's derived id (uuid5 over org name and handle), so renaming a
-	// company orphans every seat's diary, onboarding markers and
-	// counterparty profiles.
+	// company orphans every seat's diary, episodes and onboarding markers.
 	Name string `yaml:"name" json:"name" js:"required" desc:"Company name. Half of every seat's derived id: effectively permanent."`
 
 	Mission  string   `yaml:"mission,omitempty" json:"mission,omitempty" desc:"One line on what the company is for; reaches every seat's prompt."`
@@ -1566,7 +1565,7 @@ func (c *Company) validateExecutors() error {
 					"can run the executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at a fleet or an entry on %s, and keep this fleet "+
 					"for the reviewer, workers and side passes with llm_review, llm_subagent, "+
-					"llm_auxiliary, llm_judge or llm_triage",
+					"llm_judge or llm_triage",
 				seat.fleet, c.describeChain(seat.chain), words.And(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1577,8 +1576,8 @@ func (c *Company) validateExecutors() error {
 					"executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at an entry with harness: %s "+
 					"(and keep these entries for the reviewer, workers and "+
-					"side passes with llm_review, llm_subagent, llm_auxiliary, "+
-					"llm_judge or llm_triage), or move one of them to %s",
+					"side passes with llm_review, llm_subagent, llm_judge or "+
+					"llm_triage), or move one of them to %s",
 				c.describeChain(seat.chain), words.And(ExecutorHarnesses()), words.Or(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue

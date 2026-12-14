@@ -15,12 +15,14 @@ import { ID_MAX, guarded } from "./pages.mjs"
 // Prompts is one supervisor's account of what its pages ask. pages is the live
 // view's registry, which names each page's tab and the page in view, and draws
 // a new boot once dialog ids run out; changed() is told whenever what fields()
-// answers changes.
+// answers changes, and asked(page) of each dialog a page opens, before anything
+// else is done with it.
 export class Prompts {
-  constructor({ pages, log, changed }) {
+  constructor({ pages, log, changed, asked }) {
     this.pages = pages
     this.log = log
     this.changed = changed
+    this.asked = asked
     // open is each dialog open, in the order they opened: {id, dialog, page,
     // context}.
     this.open = []
@@ -84,6 +86,7 @@ export class Prompts {
   // and otherwise closed as Playwright closes one nobody listens for.
   opened(ctx, dialog) {
     const page = dialog.page()
+    this.asked(page)
     for (const wait of this.waiting) if (wait.page === page) wait.resolve()
     if (!this.answered(ctx, page) && (this.hold === undefined || page === null)) return this.dismiss(dialog)
     this.open.push({ id: this.nextID(), dialog, page, context: ctx })

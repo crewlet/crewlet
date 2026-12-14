@@ -409,8 +409,11 @@ function liveBounds(config, file) {
     jpeg_header_bytes: [4, SIZE_MAX],
     device_max: [1, VIEWPORT_MAX],
     watch_fps: [1, FPS_MAX],
+    control_fps: [1, FPS_MAX],
     oversize_quality: [1, QUALITY_MAX],
     kept: [1, KEPT_MAX],
+    tag_drop_ms: [1, BOUND_MAX],
+    box_ms_max: [1, BOUND_MAX],
   })
   if (frames !== "") refuseAt("frames", frames)
   const scale = (v, most) => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= most

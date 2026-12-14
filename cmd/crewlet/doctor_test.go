@@ -55,9 +55,9 @@ var doctorAnswer = advisor.Answer{Revision: "rev-7", Findings: []advisor.Finding
 		Subject: advisor.Subject{Kind: advisor.SubjectSeat, Seat: "jordan", Name: "Jordan"},
 		Title:   "Agents named a person without asking them a question.", Why: "Named 6 times.",
 		Evidence: []advisor.Fact{{Key: "named", Value: 6}}, Records: []advisor.Record{{Kind: advisor.RecordComment, ID: "c-1"}}},
-	{Class: advisor.ClassAuxiliaryModel, Severity: advisor.SeverityNote, Actor: advisor.ActorOwner,
+	{Class: advisor.ClassRoundCap, Severity: advisor.SeverityNote, Actor: advisor.ActorOwner,
 		Subject: advisor.Subject{Kind: advisor.SubjectSeat, Seat: "jordan", Name: "Jordan"},
-		Title:   "It learns on its own model.", Why: "Learning costs its spend.", Item: "sonnet-large"},
+		Title:   "Its runs stop at the round cap.", Why: "Each stop leaves its work unfinished.", Item: "sonnet-large"},
 }}
 
 // THE DOCTOR NAMES NOTHING THE COMPANY CHOSE BY DEFAULT: subjects are a kind
@@ -100,21 +100,21 @@ func TestTheDoctorPrintsKindsOrdinalsAndCountsUnlessAskedForWords(t *testing.T) 
 // finding, and the class is listed twice.
 func TestTheDoctorSaysAClassOnceForEverySubject(t *testing.T) {
 	t.Parallel()
-	learns := func(seat, item string) advisor.Finding {
-		return advisor.Finding{Class: advisor.ClassAuxiliaryModel, Severity: advisor.SeverityNote,
+	capped := func(seat, item string) advisor.Finding {
+		return advisor.Finding{Class: advisor.ClassRoundCap, Severity: advisor.SeverityNote,
 			Actor: advisor.ActorOwner, Subject: advisor.Subject{Kind: advisor.SubjectSeat, Seat: seat},
-			Title: "Agents that learn on their main model.", Why: "Learning costs its spend.", Item: item,
+			Title: "Runs stop at the round cap.", Why: "Each stop leaves its work unfinished.", Item: item,
 			Evidence: []advisor.Fact{{Key: "seats", Value: 1}}}
 	}
 	config := doctorNode(t, advisor.Answer{Revision: "rev-1", Findings: []advisor.Finding{
-		learns("ada", "opus"), learns("bo", "sonnet")}})
+		capped("ada", "opus"), capped("bo", "sonnet")}})
 	out, _, _ := cli(t, "doctor", config)
-	if strings.Count(out, string(advisor.ClassAuxiliaryModel)) != 1 || !strings.Contains(out, "seat#1,seat#2") ||
+	if strings.Count(out, string(advisor.ClassRoundCap)) != 1 || !strings.Contains(out, "seat#1,seat#2") ||
 		!strings.Contains(out, "seats=1; seats=1") {
 		t.Errorf("two seats of one class are not one row:\n%s", out)
 	}
 	out, _, _ = cli(t, "doctor", "-words", config)
-	if strings.Count(out, "Learning costs its spend.") != 1 || !strings.Contains(out, "   seat:ada: opus") ||
+	if strings.Count(out, "Each stop leaves its work unfinished.") != 1 || !strings.Contains(out, "   seat:ada: opus") ||
 		!strings.Contains(out, "   seat:bo: sonnet") {
 		t.Errorf("-words does not say the class once with each seat under it:\n%s", out)
 	}

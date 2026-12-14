@@ -27,21 +27,19 @@ func TestEveryModelCallRecordsOneAlignedEntry(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	// Two shapes that take DIFFERENT branches of serve's switch and are
-	// each identifiable from their own system prompt: an auxiliary
-	// reflection pass, and the default text round.
+	// each identifiable from their own system prompt: a review round, which
+	// offers submit_review, and the default text round.
 	const calls = 60
 	var wg sync.WaitGroup
 	for i := range calls {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var system string
+			system, tools := fmt.Sprintf("ordinary round #%d", i), []string(nil)
 			if i%2 == 0 {
-				system = fmt.Sprintf("you are a post-turn reflection classifier #%d", i)
-			} else {
-				system = fmt.Sprintf("ordinary round #%d", i)
+				system, tools = fmt.Sprintf("a review round #%d", i), []string{"submit_review"}
 			}
-			post(t, srv, system, fmt.Sprintf("skill #%d", i))
+			post(t, srv, system, tools, fmt.Sprintf("skill #%d", i))
 		}()
 	}
 	wg.Wait()
@@ -60,8 +58,8 @@ func TestEveryModelCallRecordsOneAlignedEntry(t *testing.T) {
 		}
 	}
 	for i, phase := range phases {
-		aux := strings.Contains(systems[i], "post-turn reflection classifier")
-		if want := "aux:persist"; aux != (phase == want) {
+		review := strings.Contains(systems[i], "a review round")
+		if review != (phase == "review") {
 			t.Fatalf("entry %d says phase %q and carries the prompt %q — the "+
 				"phase and the prompt at one index describe different calls",
 				i, phase, tail(systems[i]))
@@ -70,16 +68,15 @@ func TestEveryModelCallRecordsOneAlignedEntry(t *testing.T) {
 }
 
 // post sends one request the way the scripted harness does, carrying the given
-// system prompt and no tools — a text function's request, which is the shape
-// both branches under test take.
+// system prompt and tools.
 // IT TAKES THE SERVER, not its URL: sixty goroutines post concurrently here
 // and the pool must be this server's own, never the process-global one every
 // httptest cleanup in the binary sweeps — see
 // [github.com/crewlet/crewlet/internal/httpx/httpxtest].
-func post(t *testing.T, srv *httptest.Server, system, skill string) {
+func post(t *testing.T, srv *httptest.Server, system string, tools []string, skill string) {
 	t.Helper()
 	body, err := json.Marshal(modelRequest{System: system, Prompt: "## user\n\nHow did the week go?\n",
-		Skills: []string{skill}})
+		Tools: tools, Skills: []string{skill}})
 	if err != nil {
 		t.Errorf("encode the call: %v", err)
 		return

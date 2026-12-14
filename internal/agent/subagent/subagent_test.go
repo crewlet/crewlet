@@ -303,7 +303,7 @@ func newWorld(t *testing.T) *world {
 	// what makes it reachable by a worker its parent granted it to.
 	add("reflect_and_persist", tools.OriginBuiltin,
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No})
-	add("refine_skill", tools.OriginBuiltin,
+	add("mark_onboarded", tools.OriginBuiltin,
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No})
 	w.snapshot = w.registry.Snapshot()
 	return w
@@ -543,8 +543,8 @@ func TestAGrantRefusesToolsThatWriteToASharedSurface(t *testing.T) {
 // annotation fix restores.
 //
 // The classifier asks whether a sub-agent would "write to a surface a human
-// reads, under the parent agent's identity" — a diary note and a refined skill
-// are read back by this seat's own next turn and by nobody else. They were
+// reads, under the parent agent's identity" — a diary note and the onboarding
+// marker are read back by this seat's own next turn and by nobody else. They were
 // denied anyway, because their OpenWorld hint was UNSET rather than false, and
 // the filter's rule is `ReadOnly == No` AND `OpenWorld != No`. So a founder who
 // named `reflect_and_persist` in a worker template got a worker that could not
@@ -553,9 +553,9 @@ func TestAWorkerMayBeGrantedAWriteToItsParentsOwnMemory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	g := subagent.Permit(w.snapshot, w.parentAll(),
-		[]string{"reflect_and_persist", "refine_skill"})
+		[]string{"reflect_and_persist", "mark_onboarded"})
 
-	for _, name := range []string{"reflect_and_persist", "refine_skill"} {
+	for _, name := range []string{"reflect_and_persist", "mark_onboarded"} {
 		if !slices.Contains(g.Active, name) {
 			t.Errorf("%s writes only the parent's own memory and was refused: "+
 				"active=%v rejected=%v", name, g.Active, g.Rejected)

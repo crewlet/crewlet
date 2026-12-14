@@ -272,9 +272,8 @@ type State struct {
 	// keeps the label its body was read under
 	// ([types.InboundInteraction.Provenance]), as AskProvenance does.
 	//
-	// Two readers, both in that segment: its completed-turn event, for every
-	// post-turn worker (the persist decider attributes each fact to the
-	// interaction that stated it), and who ASKED, read off them as a dispatch
+	// Two readers, both in that segment: its completed-turn event, which the
+	// episode is written from, and who ASKED, read off them as a dispatch
 	// does (turnctx.Turn.Senders) for refresh_memory's per-subject memory
 	// filter. Empty for a turn no interaction woke.
 	Interactions []types.InboundInteraction `json:"interactions,omitempty"`
@@ -305,13 +304,11 @@ type State struct {
 // endings by internal/agent/prompts' EndingsMaxBytes (measured as [Encode]
 // writes them, escapes included).
 type Frozen struct {
-	ThreadContext       string `json:"thread_context,omitempty"`
-	PersonalMemory      string `json:"personal_memory,omitempty"`
-	EpisodeRecall       string `json:"episode_recall,omitempty"`
-	CounterpartyProfile string `json:"counterparty_profile,omitempty"`
-	SynthesizedSkills   string `json:"synthesized_skills,omitempty"`
-	OpenAsks            string `json:"open_asks,omitempty"`
-	Systems             string `json:"systems,omitempty"`
+	ThreadContext  string `json:"thread_context,omitempty"`
+	PersonalMemory string `json:"personal_memory,omitempty"`
+	EpisodeRecall  string `json:"episode_recall,omitempty"`
+	OpenAsks       string `json:"open_asks,omitempty"`
+	Systems        string `json:"systems,omitempty"`
 
 	// Endings is how the conversation's earlier turns ended, rendered once at
 	// the turn's dispatch under its token (internal/agent/prompts'

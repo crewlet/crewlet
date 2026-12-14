@@ -52,17 +52,21 @@
 //
 // A key's object is deleted only when ALL of these hold:
 //
-//   - It was stored more than [PendingGrace] ago, by the backend's own
-//     clock (objstore.Info.Written). Bytes are uploaded BEFORE the record
-//     naming them is written, so every object is unnamed for a while at the
-//     start of its life; the grace outlasts the slowest upload from its key
-//     to its record.
+//   - It was stored more than [PendingGrace] ago, its stamp
+//     (objstore.Info.Written) STRICTLY older than the grace before the
+//     backend's own clock (objstore.Backend.Clock), read once as the pass
+//     begins: the stamp and the reading are one machine's, so no node's
+//     clock running ahead deletes an object early. Bytes are uploaded BEFORE
+//     the record naming them is written, so every object is unnamed for a
+//     while at the start of its life; the grace outlasts the slowest upload
+//     from its key to its record. A backend clock that cannot be read ends
+//     the pass before it judges anything, and the report says so.
 //   - Its key was MINTED more than [PendingGrace] ago, by its own instant
-//     (objstore.Key.Minted). This is the half that makes the rule safe: a
-//     write naming a key is refused once the key is older than
-//     objstore.RecordWithin, which is shorter than the grace by more than
-//     any two nodes' clocks disagree — so a key past the grace is one no
-//     write can name any more, however late a record arrives.
+//     (objstore.Key.Minted) against this node's clock. This is the half that
+//     makes the rule safe: a write naming a key is refused once the key is
+//     older than objstore.RecordWithin, which is shorter than the grace by
+//     more than any two nodes' clocks disagree — so a key past the grace is
+//     one no write can name any more, however late a record arrives.
 //   - No declared table, of any standing, names it in an estate that is
 //     CURRENT and COMPLETE.
 //     Current: before it judges its first object, the pass waits for
@@ -102,7 +106,8 @@
 // multipart upload nobody completed or aborted, broker pieces no metadata
 // names. A listing of the names never shows them, and each can be a gibibyte,
 // so every collection also asks the backend for them (objstore.Backend's
-// Pending) and abandons the ones begun more than [PendingGrace] ago — every
+// Pending) and abandons the ones begun more than [PendingGrace] ago, on the
+// backend's clock as a stored object's age is — every
 // upload still in flight is pending too, and none takes that long — that are
 // named by no name or by a key also minted past the grace; never one under
 // somebody else's name. It needs no estate: an upload that never finished is
@@ -675,7 +680,10 @@ type Options struct {
 	// fleet is its own build may leave it.
 	Unseen func(ctx context.Context) (string, error)
 
-	// Now is the clock the grace is measured on, injected for tests.
+	// Now is this node's clock, injected for tests: a key's mint instant is
+	// judged on it, and a report dated by it. What the backend dates, an
+	// object's Written and an upload's Started, is judged on the backend's
+	// own clock ([objstore.Backend.Clock]).
 	Now func() time.Time
 }
 
@@ -756,11 +764,14 @@ func (c *Collector) Restore(s Status) {
 // rules is needed, and why none is a lock.
 func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
 	var r CollectionReport
-	cutoff := c.opts.Now().Add(-PendingGrace)
-	err := c.collect(ctx, &r, cutoff)
-	if ctx.Err() == nil {
-		c.sweep(ctx, &r, cutoff)
-	} else if err != nil {
+	cut, err := c.readCutoff(ctx)
+	if err == nil {
+		err = c.collect(ctx, &r, cut)
+		if ctx.Err() == nil {
+			c.sweep(ctx, &r, cut)
+		}
+	}
+	if err != nil && ctx.Err() != nil {
 		err = stopped(ctx, "pass")
 	}
 	r.At = c.opts.Now().UTC()
@@ -789,6 +800,25 @@ func (c *Collector) Collect(ctx context.Context) (CollectionReport, error) {
 	return r, err
 }
 
+// cutoff is the pass's two instants a grace ago: the backend's own clock's,
+// which every Written and Started is dated on, and this node's, which a key's
+// mint instant is held against ([objstore.RecordWithin]'s argued allowance
+// for clock skew). Both are read once, before anything is judged.
+type cutoff struct{ stored, minted time.Time }
+
+// readCutoff reads the clocks a pass judges on. A backend clock that could not
+// be read fails the pass before it judges anything, never falling back to
+// this node's clock: one running ahead would delete bytes early.
+func (c *Collector) readCutoff(ctx context.Context) (cutoff, error) {
+	minted := c.opts.Now().Add(-PendingGrace)
+	now, err := c.opts.Store.Backend().Clock(ctx)
+	if err != nil {
+		return cutoff{}, fmt.Errorf("objstore/collect: the object store's clock could not be "+
+			"read, so nothing was deleted or abandoned: %w", err)
+	}
+	return cutoff{stored: now.Add(-PendingGrace), minted: minted}, nil
+}
+
 // stopped is the error of a pass its caller stopped: why ctx ended, in place
 // of the cancellation each of its calls to the store failed with. The engine
 // ends a pass when its duty moves to another node, and a report and a log line
@@ -815,7 +845,7 @@ func (e errUnseen) Error() string {
 	return "this node cannot read every row that may name an object, so nothing is deleted: " + e.why
 }
 
-func (c *Collector) collect(ctx context.Context, r *CollectionReport, cutoff time.Time) error {
+func (c *Collector) collect(ctx context.Context, r *CollectionReport, cut cutoff) error {
 	// THE ESTATE IS PINNED AT THE FIRST JUDGEMENT, not before the listing:
 	// a pass that finds nothing past the grace decides nothing, and a
 	// barrier it took anyway would be a record on every domain's log each
@@ -971,8 +1001,9 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cutoff tim
 		r.Listed++
 		// PAST THE GRACE BY BOTH CLOCKS: the backend's, which dates the
 		// bytes, and the key's own, which is what the bound on the write
-		// naming it is measured from.
-		if !info.Written.Before(cutoff) || !k.Minted().Before(cutoff) {
+		// naming it is measured from. STRICTLY OLDER, as the backend's
+		// reading may be floored to the second its stamp shares.
+		if !info.Written.Before(cut.stored) || !k.Minted().Before(cut.minted) {
 			return nil
 		}
 		r.Aged++
@@ -1027,10 +1058,10 @@ func (c *Collector) collect(ctx context.Context, r *CollectionReport, cutoff tim
 
 // sweep abandons the uploads begun more than the grace ago and never
 // finished: see the package doc. A failure is the report's, never the pass's.
-func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cutoff time.Time) {
+func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cut cutoff) {
 	backend := c.opts.Store.Backend()
 	err := backend.Pending(ctx, func(p objstore.Pending) error {
-		if !p.Started.Before(cutoff) {
+		if !p.Started.Before(cut.stored) {
 			return nil
 		}
 		k, ours := keyNamed(p.Name)
@@ -1041,7 +1072,7 @@ func (c *Collector) sweep(ctx context.Context, r *CollectionReport, cutoff time.
 		case ours:
 			// A KEY'S UPLOAD, past the grace by its key's own instant
 			// too, for the rule a finished object is judged by.
-			if !k.Minted().Before(cutoff) {
+			if !k.Minted().Before(cut.minted) {
 				return nil
 			}
 		default:

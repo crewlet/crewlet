@@ -67,8 +67,8 @@ type Role struct {
 	//
 	// IMMUTABLE: the seat's durable id is derived from the company name and
 	// this handle, so changing it is a removal and a creation — the old
-	// seat's diary, onboarding markers and counterparty profiles stay with
-	// the old handle.
+	// seat's diary, episodes and onboarding markers stay with the old
+	// handle.
 	Handle string `yaml:"handle,omitempty" json:"handle,omitempty" js:"pattern=^[a-z0-9][a-z0-9-]*$" desc:"Canonical slug, and how lead and manages name this seat. Never auto-join, org-chart or sessions, the names the engine writes its own lines in a room under. Immutable: it derives the seat's durable id, so changing it removes the seat and creates another."`
 
 	Email string `yaml:"email,omitempty" json:"email,omitempty" desc:"Seat email; plus-addressing derives from the handle."`
@@ -126,11 +126,10 @@ type Role struct {
 	// operator points somewhere cheaper. They are also where a harness with no
 	// in-box runner serves a seat: only a harness with one can be its executor
 	// ([ExecutorHarnesses]), and any harness can be its reviewer.
-	LLMReview    ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
-	LLMSubagent  ProviderKeys `yaml:"llm_subagent,omitempty" json:"llm_subagent,omitzero" desc:"Provider chain for spawned sub-agents."`
-	LLMAuxiliary ProviderKeys `yaml:"llm_auxiliary,omitempty" json:"llm_auxiliary,omitzero" desc:"Cheap model for reflection and summaries."`
-	LLMJudge     ProviderKeys `yaml:"llm_judge,omitempty" json:"llm_judge,omitzero" desc:"Cheap model for the round-cap extension judge."`
-	LLMTriage    ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works."`
+	LLMReview   ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
+	LLMSubagent ProviderKeys `yaml:"llm_subagent,omitempty" json:"llm_subagent,omitzero" desc:"Provider chain for spawned sub-agents."`
+	LLMJudge    ProviderKeys `yaml:"llm_judge,omitempty" json:"llm_judge,omitzero" desc:"Cheap model for the round-cap extension judge."`
+	LLMTriage   ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works."`
 
 	// LearningEnabled overrides the system-wide learning setting for this
 	// seat alone. Unset inherits it; false skips reflection for this
@@ -781,7 +780,6 @@ func (r *Role) Seat() *org.Role {
 		LLM:                  r.LLM.Default,
 		LLMReview:            pick(r.LLMReview, r.LLM.Review),
 		LLMSubagent:          pick(r.LLMSubagent, r.LLM.Subagent),
-		LLMAuxiliary:         pick(r.LLMAuxiliary, r.LLM.Auxiliary),
 		LLMJudge:             pick(r.LLMJudge, r.LLM.Judge),
 		LLMTriage:            pick(r.LLMTriage, r.LLM.Triage),
 		LearningEnabled:      r.LearningEnabled,

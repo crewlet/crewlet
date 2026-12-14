@@ -104,7 +104,7 @@ func TestOneRuleSaysTheSameAboutEverySubject(t *testing.T) {
 		"      - name: poll\n        cron: \"0 * * * *\"\n        task: Look.\n"+
 		"      - name: sweep\n        cron: \"*/30 * * * *\"\n        task: Sweep.\n"+
 		"  - name: Dev\n    llm: big\n")
-	for _, class := range []config.AdvisoryClass{config.ClassScheduleFrequent, config.ClassAuxiliaryModel} {
+	for _, class := range []config.AdvisoryClass{config.ClassScheduleFrequent} {
 		got := classedWarnings(c, class)
 		if len(got) != 2 {
 			t.Fatalf("%s: advisories = %+v, want two", class, got)
@@ -225,8 +225,9 @@ func everyRule(t *testing.T) []config.Warning {
 	out = append(out, config.SignInWeakens(prior,
 		parsed(t, "name: Acme\nsign_in:\n  issuer_second_factor: admins\n"))...)
 
-	// And what the company does beside a fleet's Tier A: code on the
-	// broker's files bucket, and a cache below the repository limit.
+	// And what the company does beside a fleet's Tier A: code and kept
+	// boxes on the broker's files bucket, and a cache below the repository
+	// limit.
 	boot := config.DefaultBootstrap()
 	boot.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	boot.Stream.StoreDir = "/var/lib/crewlet/stream"
@@ -236,6 +237,7 @@ func everyRule(t *testing.T) []config.Warning {
 	boot.Gitlet.CacheMaxBytes = 1 << 30
 	gitlet := config.DefaultCompany()
 	gitlet.Name, gitlet.Code.Backend = "Acme", config.CodeGitlet
+	gitlet.Providers.Sandbox = &config.SandboxProvider{DefaultRunIn: config.PlacementContainer}
 	out = append(out, config.TierWarnings(&boot, &gitlet)...)
 
 	if !slices.ContainsFunc(out, func(w config.Warning) bool { return w.Kind == config.WarningAdvisory }) {

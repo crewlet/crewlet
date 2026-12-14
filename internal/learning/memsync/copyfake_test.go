@@ -514,7 +514,7 @@ func (j *fakeJS) Publish(ctx context.Context, subject string, data []byte,
 func (j *fakeJS) CreateConsumer(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
 
-	if len(cfg.FilterSubjects) > 0 && j.replay != nil {
+	if !strings.HasPrefix(cfg.Description, countDescription) && j.replay != nil {
 		return j.replay(ctx, cfg)
 	}
 	// A RETIRED TABLE'S COUNT, which the model changelog holds none of.
@@ -527,7 +527,7 @@ func (j *fakeJS) CreateConsumer(ctx context.Context, stream string,
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return countedConsumer{info: &jetstream.ConsumerInfo{Name: "count-" + cfg.FilterSubject}}, nil
+	return countedConsumer{info: &jetstream.ConsumerInfo{Name: "count-" + strings.Join(cfg.FilterSubjects, ",")}}, nil
 }
 
 func (j *fakeJS) DeleteConsumer(ctx context.Context, _, _ string) error {

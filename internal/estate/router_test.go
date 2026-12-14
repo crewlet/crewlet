@@ -1767,25 +1767,19 @@ func TestAKnowledgeHitsLabelCrossesTheWire(t *testing.T) {
 	}
 }
 
-// A SEARCH KEEPS "NO EXCLUSION" APART FROM "THE DEFAULT EXCLUSION", and is
-// scoped by the serving node's chart.
-func TestAKnowledgeSearchKeepsItsExclusionAndTakesTheServersScope(t *testing.T) {
+// A SEARCH IS SCOPED BY THE SERVING NODE'S CHART: the seat crosses as its
+// handle and the read scope is the server's own.
+func TestAKnowledgeSearchTakesTheServersScope(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	searcher := f.client.Knowledge()
 	searcher.Search(t.Context(), knowledge.Query{Text: "deploys", Seat: seat,
-		Org: &org.Organization{}, ExcludeAncestors: []string{}})
+		Org: &org.Organization{}})
 	searcher.Search(t.Context(), knowledge.Query{Text: "deploys"})
 	got := f.nodes["data-a"].queries
 	if len(got) != 2 {
 		t.Fatalf("searches = %d", len(got))
-	}
-	if got[0].ExcludeAncestors == nil || len(got[0].ExcludeAncestors) != 0 {
-		t.Errorf("an empty exclusion arrived as %#v", got[0].ExcludeAncestors)
-	}
-	if got[1].ExcludeAncestors != nil {
-		t.Errorf("no exclusion arrived as %#v", got[1].ExcludeAncestors)
 	}
 	if got[0].Seat == nil || got[0].Seat.Handle() != "swe" || got[0].Org == nil ||
 		!slices.Equal(got[0].Org.KnowledgeScope, []string{"ENG"}) {

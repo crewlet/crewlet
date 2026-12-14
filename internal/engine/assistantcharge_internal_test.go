@@ -120,9 +120,9 @@ func TestATitleIsChargedAndRecordedInOneDay(t *testing.T) {
 func TestAnUnreportedAssistantRunIsRecordedInItsChargesDay(t *testing.T) {
 	t.Parallel()
 	r := newSeamRig(&answeringProvider{in: 300, out: 30}, nil)
-	member, err := r.seam.Auxiliary(dev, turnUse)
+	member, err := seamMember(r.seam, r.provider, dev, turnUse)
 	if err != nil {
-		t.Fatalf("Auxiliary: %v", err)
+		t.Fatalf("recordedMembers: %v", err)
 	}
 	host := &dayHost{days: []string{"2026-09-22"}}
 	if _, err := member.Provider.Complete(t.Context(), llm.Request{Tools: host}); err != nil {

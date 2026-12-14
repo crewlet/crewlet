@@ -408,9 +408,35 @@ func serviceInstruments() []Instrument {
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +
 				"image or setup changed), `evicted` (the node's kept-box budget " +
-				"or free disk), `aged` (past seven days) or `failed` (logged as " +
-				"`sandbox_kept_take_failed`). Mostly `evicted` is a node whose " +
-				"`kept_boxes_max_bytes` is too small for its conversations.",
+				"or free disk), `aged` (past seven days), `failed` (logged as " +
+				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
+				"not be read back whole), " +
+				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
+				"another node, and the object store is not s3) or `restore_busy` " +
+				"(sealed, and the node's restores stayed busy past the launch's " +
+				"wait). Mostly " +
+				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
+				"for its conversations.",
+		},
+		{
+			Name: ExecutorBoxArchiveBytes, Kind: KindHistogram, Unit: UnitBytes,
+			Attributes: []string{"base"},
+			Shows: "The sealed size of each box this node archived when it left " +
+				"the node's kept-box budget, for its conversation's next turn on " +
+				"whichever node runs it, by `base`: `delta`, " +
+				"a container box's home against its cached setup, or `whole`. " +
+				"Near 1,280 MiB is a seat whose boxes are about to be deleted " +
+				"rather than moved (`too_large`): keep build outputs out of the " +
+				"home, or let the turn rebuild them.",
+		},
+		{
+			Name: ExecutorBoxArchiveRestore, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Attributes: []string{"base"},
+			Shows: "How long each restore of an archived box into a new box " +
+				"took on this node, from its download's start to the box being " +
+				"live, by `base` (`delta` or `whole`). A box at its bound " +
+				"restores in about 45 s on two cores; much longer is a slow " +
+				"object store or box disk.",
 		},
 		{
 			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,
@@ -542,16 +568,13 @@ func serviceInstruments() []Instrument {
 			Name: AuxiliaryDeclined, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"pass", "reason"},
 			Shows: "Optional auxiliary passes the token budget's gate declined " +
-				"to start, by `pass` (`reflection`, `episode_compaction`, " +
-				"`skill_clustering`, `skill_promotion`, `advisor`) and " +
-				"`reason`: `no_budget`, a capped window of the seat or the " +
-				"company had no room, which also stamps that window's " +
-				"`refused_at`; `budget_unknown`, the counter could not be " +
-				"read, so the pass did not start rather than spend against a " +
-				"ceiling nobody could read. Each pass runs again at its next " +
-				"cycle. A steady `no_budget` is a ceiling the company's " +
-				"learning keeps meeting; any `budget_unknown` is the " +
-				"coordination store unreachable from this node.",
+				"to start, by `pass` (`advisor`, the Advisor's model pass) and " +
+				"`reason` (`budget_unknown`: the company's counter could not " +
+				"be read, so the pass did not start rather than spend against " +
+				"a ceiling nobody could read). A full window is refused by the " +
+				"pass's own tool loop instead. The pass runs again at its next " +
+				"cycle; any count is the coordination store unreachable from " +
+				"this node.",
 		},
 		{
 			Name: UsageSpendDaysFolded, Kind: KindCounter, Unit: UnitCount,

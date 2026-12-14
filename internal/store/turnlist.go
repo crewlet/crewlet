@@ -164,8 +164,9 @@ type Turn struct {
 
 	// StartedAt and EndedAt are the span of the turn's own EVENTS, which
 	// is not the same as the duration the completion event reports: the
-	// span covers the reflection pass that publishes after the turn ends,
-	// and the duration is what the turn itself measured.
+	// span covers the records that publish after the turn ends (its episode,
+	// its reflection's end), and the duration is what the turn itself
+	// measured.
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at"`
 
@@ -474,12 +475,11 @@ func (c TurnCursor) Before(start time.Time, id string) bool {
 // inTurnCost is true of a row that is part of its turn's COST: every row but an
 // auxiliary record of a stage other than `turn`. A TURN'S COST IS ITS PHASES,
 // ITS EXECUTOR'S LAUNCHES AND ITS IN-TURN AUXILIARY SPEND (tokens.Record.InTurn
-// states it for the live window, and the Turn screen adds the same parts): the
-// reflection after a turn files its spend under the turn's id so the turn's
-// page can draw it, and it is the seat's learning rather than what the work
-// cost — counted here, a turn would grow dearer the more its seat had to
-// remember, and the list's `sort=-tokens` would rank turns by it. Rows that
-// carry no spend have an empty stage and zero tokens, so they change no sum.
+// states it for the live window, and the Turn screen adds the same parts). A
+// record of another stage serves no turn, so one naming a turn id is no part
+// of what the work cost, and the list's `sort=-tokens` must not rank by it.
+// Rows that carry no spend have an empty stage and zero tokens, so they change
+// no sum.
 const inTurnCost = "spend_stage IN ('', 'turn')"
 
 // turnCost sums one spend column over the rows of a turn's cost.
@@ -1158,8 +1158,7 @@ func (q TurnQuery) partialsSQL(floorAt time.Time, read turnRead, probe int, from
 	// and a nameless row in its breakdown.
 	//
 	// THE SPEND AND THE MODELS ARE THE TURN'S COST ([inTurnCost]): its
-	// phases, its executor's launches and its in-turn auxiliary calls, never
-	// the reflection after it.
+	// phases, its executor's launches and its in-turn auxiliary calls.
 	query := `
 		SELECT turn_id,
 		       MAX(work_key),
@@ -1246,10 +1245,8 @@ func (q TurnQuery) turnWhere(from, floor time.Time, read turnRead) ([]string, []
 		// is what a reader means by "turns on the cheap model".
 		//
 		// OVER THE ROWS OF ITS COST ([inTurnCost]), the predicate the
-		// turn's `models` column is folded over: a reflection files its
-		// rows under the turn's id with the auxiliary model on them, and
-		// without the term a turn whose only cheap call was its seat's
-		// learning was listed for a model its own row says it never used.
+		// turn's `models` column is folded over: without the term a turn
+		// would be listed for a model its own row says it never used.
 		where = append(where,
 			"turn_id IN (SELECT turn_id FROM crewlet_events "+
 				"WHERE model = ? AND "+inTurnCost+" AND event_time >= ? AND turn_id != '')")
