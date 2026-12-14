@@ -8,6 +8,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -63,7 +65,9 @@ func SetStall(b *Backend, d time.Duration) { b.stall = newStallBound(d) }
 
 // Watches is how many attempts of b's are being watched now: none once every
 // request has ended, whatever became of it ([watchedClient]).
-func Watches(b *Backend) int { return int(b.watched.live.Load()) }
+func Watches(b *Backend) int {
+	return int(b.engine.watched.live.Load() + b.served.watched.live.Load())
+}
 
 // WatchedClient is [watchedClient], for the cases that drive a watch with a
 // transport of their own.
@@ -81,7 +85,7 @@ func (c *WatchedClient) Live() int { return int(c.live.Load()) }
 // BucketProtocols is what the client [bucketClient] builds for bundle speaks:
 // HTTP/1.1, and whether HTTP/2 too.
 func BucketProtocols(bundle string) (http1, http2 bool, err error) {
-	c, err := bucketClient(bundle)
+	c, err := bucketClient(bundle, 1)
 	if err != nil {
 		return false, false, err
 	}
@@ -132,7 +136,7 @@ func seeded(seed uint64) func(n time.Duration) time.Duration {
 // ClientRetryer is the retryer b's client retries every request with, read off
 // the client itself — after everything the SDK wraps around the retryer it
 // was given.
-func ClientRetryer(b *Backend) aws.Retryer { return b.client.Options().Retryer }
+func ClientRetryer(b *Backend) aws.Retryer { return b.engine.client.Options().Retryer }
 
 // FullJitter is [fullJitter], the production backoff, for the case that holds
 // its spread.
@@ -200,12 +204,104 @@ func Waiting(b *Backend) int {
 // MaxParts is [maxParts], for the case that pins the part arithmetic.
 const MaxParts = maxParts
 
-// PartsInFlight and SpareParts are [partsInFlight] and [spareParts], for the
-// cases that hold an upload to them.
+// PartsInFlight, SpareParts and FirstPartsAtOnce are [partsInFlight],
+// [spareParts] and [firstPartsAtOnce], for the cases that hold an upload to
+// them.
 const (
-	PartsInFlight = partsInFlight
-	SpareParts    = spareParts
+	PartsInFlight    = partsInFlight
+	SpareParts       = spareParts
+	FirstPartsAtOnce = firstPartsAtOnce
 )
+
+// EngineConns and ServedConns are [engineConns] and [servedConns], and
+// PartHeldBytes, ConnectionHeldBytes and ServedGetHeldBytes what
+// [BufferBytes] counts a part, a connection and a served request at, for the case that holds each transport to its cap and the
+// figure to both; EngineBufferBytes and ServedBufferBytes are
+// [engineBufferBytes] and [servedBufferBytes], what each reach may hold, and
+// ServedPlainBytes what the served reach counts for downloads sent plain.
+const (
+	EngineConns         = engineConns
+	ServedConns         = servedConns
+	PartHeldBytes       = PartBytes + requestHeldBytes
+	ConnectionHeldBytes = connectionHeldBytes
+	ServedGetHeldBytes  = servedGetHeldBytes
+	EngineBufferBytes   = engineBufferBytes
+	ServedBufferBytes   = servedBufferBytes
+	ServedPlainBytes    = servedConns * (connectionHeldBytes + servedGetHeldBytes)
+)
+
+// Lend is a body of data as a put lends it to one attempt ([lent]), and what
+// takes it back.
+func Lend(data []byte) (body io.ReadSeeker, recall func()) {
+	var bodies lending
+	return bodies.lend(data), bodies.recall
+}
+
+// KeepBodies makes b keep the body of every put request it sends, as the
+// SDK's context keeps an operation's input past its return, and answers them.
+func KeepBodies(b *Backend) func() []io.Reader {
+	var (
+		mu   sync.Mutex
+		kept []io.Reader
+	)
+	keep := middleware.InitializeMiddlewareFunc("keepBodies", func(ctx context.Context,
+		in middleware.InitializeInput, next middleware.InitializeHandler) (middleware.InitializeOutput,
+		middleware.Metadata, error) {
+		mu.Lock()
+		switch p := in.Parameters.(type) {
+		case *s3.PutObjectInput:
+			kept = append(kept, p.Body)
+		case *s3.UploadPartInput:
+			kept = append(kept, p.Body)
+		}
+		mu.Unlock()
+		return next.HandleInitialize(ctx, in)
+	})
+	opts := b.engine.client.Options()
+	b.engine.client = s3.New(opts, func(o *s3.Options) {
+		o.APIOptions = append(o.APIOptions, func(s *middleware.Stack) error {
+			return s.Initialize.Add(keep, middleware.After)
+		})
+	})
+	return func() []io.Reader {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(kept)
+	}
+}
+
+// CountServed makes every attempt b's served reads send counted, and answers
+// the count, for the case that tells a served read from the engine's.
+func CountServed(b *Backend) *atomic.Int64 {
+	c := &countingClient{next: b.served.watched.next}
+	b.served.watched.next = c
+	return &c.n
+}
+
+// countingClient is next, counting its attempts.
+type countingClient struct {
+	next s3.HTTPClient
+	n    atomic.Int64
+}
+
+func (c *countingClient) Do(req *http.Request) (*http.Response, error) {
+	c.n.Add(1)
+	return c.next.Do(req)
+}
+
+// Transports is the HTTP transport each of b's reaches sends through, the
+// engine's and the served reads', or an error naming one that is not an
+// [http.Transport] — none of b's own then, and so none capped.
+func Transports(b *Backend) (engine, served *http.Transport, err error) {
+	var ok bool
+	if engine, ok = b.engine.http.Transport.(*http.Transport); !ok {
+		return nil, nil, fmt.Errorf("the engine's reach sends through a %T", b.engine.http.Transport)
+	}
+	if served, ok = b.served.http.Transport.(*http.Transport); !ok {
+		return nil, nil, fmt.Errorf("the served reach sends through a %T", b.served.http.Transport)
+	}
+	return engine, served, nil
+}
 
 // PartBudget and CallBudget are [partBudget] and [callBudget], for the case
 // that holds a part's deadline to its share of the link.
@@ -216,17 +312,25 @@ const CallBudget = callBudget
 // SparesHeld is how many of the node's spare part buffers b's uploads and
 // reads hold now — none, once every upload has ended and every read is
 // closed, whatever became of them.
-func SparesHeld(b *Backend) int { return len(b.spare) }
+func SparesHeld(b *Backend) int { return b.spares.held() }
 
-// TakeSpares takes every spare part buffer of b's allowance that is free, as
-// uploads and reads already under way would hold them, and answers what gives
-// them back.
+// TakeSpares takes every spare part buffer of the engine's allowance that is
+// free, as uploads and reads already under way would hold them, and answers
+// what gives them back.
 func TakeSpares(b *Backend) (giveBack func()) {
-	taken := 0
-	for b.takeSpare() {
-		taken++
+	var taken []*[]byte
+	for {
+		buf, ok := b.spares.take()
+		if !ok {
+			break
+		}
+		taken = append(taken, buf)
 	}
-	return func() { b.returnSpares(taken) }
+	return func() {
+		for _, buf := range taken {
+			b.spares.give(buf)
+		}
+	}
 }
 
 // SpanOf is [spanOf], for the case that holds a range's answer to the range
@@ -281,8 +385,10 @@ func GateLetsOut(ctx context.Context, b *Backend, operation string) (ran bool) {
 // a synctest bubble. The connections Open's probe left idle are closed: a
 // socket's read loop would stop the bubble's clock.
 func ServeOver(b *Backend, c s3.HTTPClient) {
-	b.http.CloseIdleConnections()
-	b.watched.next = c
+	for _, r := range []*reach{&b.engine, &b.served} {
+		r.http.CloseIdleConnections()
+		r.watched.next = c
+	}
 }
 
 // LateToLetGo makes every answer b reads take d, once its request has been
@@ -292,8 +398,10 @@ func ServeOver(b *Backend, c s3.HTTPClient) {
 // lets go within microseconds, and a Close that did not wait would pass
 // whenever every range had let go before anything looked.
 func LateToLetGo(b *Backend, d time.Duration) {
-	opts := b.client.Options()
-	b.client = s3.New(opts, func(o *s3.Options) { o.HTTPClient = lateClient{HTTPClient: opts.HTTPClient, d: d} })
+	for _, r := range []*reach{&b.engine, &b.served} {
+		opts := r.client.Options()
+		r.client = s3.New(opts, func(o *s3.Options) { o.HTTPClient = lateClient{HTTPClient: opts.HTTPClient, d: d} })
+	}
 }
 
 // lateClient is the bucket's own client, its answers late to let go.
@@ -344,7 +452,7 @@ func (o oneStream) Get(ctx context.Context, name string, off, n int64) (io.ReadC
 	case off > 0:
 		in.Range = aws.String(fmt.Sprintf("bytes=%d-", off))
 	}
-	out, err := o.client.GetObject(ctx, in)
+	out, err := o.engine.client.GetObject(ctx, in)
 	switch {
 	case missing(err):
 		return nil, objstore.ErrNotFound

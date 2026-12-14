@@ -38,8 +38,9 @@ var ErrCorrupt = errors.New("objstore: an object's bytes are not the ones it was
 // always read.
 var ErrStalled = errors.New("stalled")
 
-// ErrNoDeadline is a read asked for under a context with no deadline.
-var ErrNoDeadline = errors.New("objstore: a read must carry a deadline")
+// ErrNoDeadline is a read asked for under a context with neither a deadline
+// nor a budget ([WithBudget]).
+var ErrNoDeadline = errors.New("objstore: a read must carry a deadline or a budget")
 
 // ErrFull is a put the backend refused because the store has no room: the
 // fleet's own bucket (natsobj) holds only the bytes it reserved and refuses a
@@ -271,10 +272,11 @@ type Backend interface {
 	// backend holds under name is no object it can read. A range at or past
 	// the end is an empty stream; one running past it is short.
 	// ctx bounds the WHOLE read, the stream included, and must carry a
-	// deadline: a backend refuses none ([ErrNoDeadline]) rather than pick its
-	// own bound, beginning with [CheckRead]. ctx ENDING ends the read: a Get
-	// still opening and a Read blocked on the backend each return ctx's error,
-	// which is how [Store]'s stall watchdog stops a read that stopped moving.
+	// deadline or a budget ([WithBudget]): a backend refuses neither
+	// ([ErrNoDeadline]) rather than pick its own bound, beginning with
+	// [CheckRead]. ctx ENDING ends the read: a Get still opening and a Read
+	// blocked on the backend each return ctx's error, which is how [Store]'s
+	// stall watchdog stops a read that stopped moving.
 	//
 	// The bytes are what the backend holds; checking them is [Store]'s.
 	Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
@@ -375,15 +377,33 @@ type BatchDeleter interface {
 	DeleteBatch(ctx context.Context, names []string) error
 }
 
+// Served is a [Backend] that reads for a reader the engine does not pace (a
+// download a person's client takes at its own speed) apart from its own reads:
+// an S3 bucket, reached for them through connections and spare buffers of
+// their own (s3obj), so a slow client holds nothing an upload or the engine's
+// own read waits for.
+//
+// AN OPTIONAL HALF OF THE CONTRACT, as [Ranged] is: a backend with one way to
+// its store (the broker's one connection, a map) has no pacing to keep apart,
+// and [Store.OpenServed] reads it with [Backend.Get]. Declared here for
+// [Ranged]'s reason: the suite certifies it (objstoretest) and the store reads it.
+type Served interface {
+	Backend
+
+	// GetServed is [Backend.Get] for a reader paced outside the engine, held
+	// to every promise Get makes.
+	GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
+}
+
 // CheckRead refuses the reads every backend refuses: a negative offset, an
 // empty range — nothing asks for none, and S3 has no way to spell one — and a
-// context with no deadline ([ErrNoDeadline]). ONE RULE, so the three backends
+// context with neither a deadline nor a budget ([ErrNoDeadline]). ONE RULE, so the three backends
 // cannot each draw it differently.
 func CheckRead(ctx context.Context, off, n int64) error {
 	if off < 0 || n == 0 {
 		return fmt.Errorf("objstore: a read of %d bytes at offset %d", n, off)
 	}
-	if _, ok := ctx.Deadline(); !ok {
+	if _, ok := ctx.Deadline(); !ok && ctx.Value(turnsKey{}) == nil {
 		return ErrNoDeadline
 	}
 	return nil
@@ -490,8 +510,8 @@ func PaceFor(n int64) time.Duration {
 // however often its backend would have asked again.
 const ReadBase = time.Minute
 
-// ReadBudget is the deadline [Store] reads an object of size bytes under,
-// whatever its caller carries: [ReadBase], and a [MiBPace] for every
+// ReadBudget is the budget [Store] reads an object of size bytes under
+// ([WithBudget]), whatever deadline its caller carries: [ReadBase], and a [MiBPace] for every
 // mebibyte begun ON EACH OF THE TWO LEGS a read's bytes cross in series — from
 // the backend to this node, and from this node to whoever reads the stream: a
 // client downloading through the API, which is itself held to MiBPace per
