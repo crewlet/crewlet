@@ -404,10 +404,10 @@ func TestAToolsHintsAreAdvertised(t *testing.T) {
 // harness that hands its model a tool's name alone has it read the schema
 // (Antigravity CLI's read_resource), and what a model may read is what it may
 // call. A tool activated since is read at once; one dropped since, another
-// seat's, and any other address are not found.
+// seat's, one another session lists, and any other address are not found.
 //
-// Mutation: answer a name the session does not list, or read the list as it
-// stood when the session opened, and a refusal below is answered.
+// Mutations, each red: answer a name the session does not list; read the list
+// as it stood when the session opened; serve any URI.
 func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
 	t.Parallel()
 	h := host(t)
@@ -460,6 +460,18 @@ func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
 	refused("a name past the listed one", toolsession.ToolSchemaURI+"get_item/../submit_work")
 	refused("no name", toolsession.ToolSchemaURI)
 	refused("a file", "file:///etc/hostname")
+	refused("another scheme", "https://example.com/get_item")
+	refused("another host under the scheme", "crewlet-tool://example.com/get_item")
+
+	other, err := h.Open(t.Context(), "crewlet", "", &fakeDispatcher{offered: []toolsession.Tool{tool("submit_work")}})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer other.Retire()
+	if _, err := client(t, other).ListTools(t.Context(), nil); err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	refused("another session's listed tool", toolsession.ToolSchemaURI+"submit_work")
 
 	if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "activate_tool", Arguments: map[string]any{}}); err != nil {
 		t.Fatalf("CallTool: %v", err)
