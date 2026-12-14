@@ -71,7 +71,7 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	archiveAsks, err := newArchiveAsks(ring, "node-a", "node-a:1", func() *sandbox.Coordinator { return nil },
+	archiveAsks, err := newArchiveAsks(ring, "node-a", "node-a:1", func() askedSealer { return nil },
 		nil, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
