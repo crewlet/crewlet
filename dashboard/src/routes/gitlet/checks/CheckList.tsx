@@ -36,7 +36,8 @@ import type {
 } from "~/protocol/index.ts";
 import { ChangeRefPill } from "../ChangeRow.tsx";
 import { commitHref, compareHref, repoHref } from "../paths.ts";
-import { BranchChip, RefName } from "../ui.tsx";
+import { BranchChip } from "../ui.tsx";
+import { RefName } from "../pageMarks.tsx";
 import { EndedAgo, CheckMark } from "./marks.tsx";
 import { checkedWords, tailLines, testsWords } from "./standing.ts";
 import { RerunCheck } from "./Rerun.tsx";

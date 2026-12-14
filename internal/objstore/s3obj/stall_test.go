@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httptrace"
 	"slices"
 	"strings"
@@ -447,6 +448,54 @@ func TestAWaitAtTheGateIsNoStall(t *testing.T) {
 	}
 }
 
+// A WAIT FOR A CONNECTION IS NO STALL: past its transport's cap on
+// connections (s3obj's per reach) an attempt waits for one in arrival order,
+// for as long as the request ahead takes, which is the queue and never the
+// bucket stopping; its watch counts its quiet from the connection it gets.
+func TestAWaitForAConnectionIsNoStall(t *testing.T) {
+	t.Parallel()
+	const stall = time.Second
+	ahead := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ahead" {
+			close(ahead)
+			time.Sleep(3 * stall) //fixedwait:simulated a download ahead in the queue that holds the one connection past the stall
+		}
+		_, _ = io.WriteString(w, "answered")
+	}))
+	t.Cleanup(srv.Close)
+	transport := &http.Transport{MaxConnsPerHost: 1}
+	t.Cleanup(transport.CloseIdleConnections)
+	direct := &http.Client{Transport: transport}
+	held := make(chan error, 1)
+	go func() {
+		res, err := direct.Get(srv.URL + "/ahead")
+		if err == nil {
+			_, err = io.ReadAll(res.Body)
+			_ = res.Body.Close()
+		}
+		held <- err
+	}()
+	<-ahead
+	c := s3obj.Watching(direct, stall)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/queued", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("an attempt that waited %v for the one connection, past its %v stall = %v; want it answered",
+			3*stall, stall, err)
+	}
+	if body, err := io.ReadAll(res.Body); err != nil || string(body) != "answered" {
+		t.Fatalf("the queued answer = %q, %v", body, err)
+	}
+	_ = res.Body.Close()
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A WAIT ON THE REQUEST'S BODY IS NO STALL: time the transport spends inside a
 // read of the body is the body's source's — a person's slow upload — and never
 // the bucket's, whatever the bound.
@@ -621,6 +670,120 @@ func TestTheBucketIsSpokenToOverHTTP1(t *testing.T) {
 	if !http1 || http2 {
 		t.Fatalf("the bucket's client with the system's roots speaks HTTP/1.1 %v, HTTP/2 %v; want "+
 			"HTTP/1.1 alone", http1, http2)
+	}
+}
+
+// EACH REACH CARRIES ITS OWN CAP, on a transport of its own: the engine's
+// work at s3obj's engine cap, served reads at theirs, so a download a slow
+// client paces can hold none of the connections an upload or the engine's own
+// read waits for, and BufferBytes counts the connections both caps allow.
+func TestEachReachCarriesItsOwnCap(t *testing.T) {
+	t.Parallel()
+	b := openFake(t, s3fake.Start(t, "files"), "")
+	engine, served, err := s3obj.Transports(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engine == served {
+		t.Fatal("the engine's work and served reads share one transport, so a slow download holds the engine's connections")
+	}
+	if engine.MaxConnsPerHost != s3obj.EngineConns || served.MaxConnsPerHost != s3obj.ServedConns {
+		t.Fatalf("the transports are capped at %d and %d connections; want the engine's %d and served reads' %d",
+			engine.MaxConnsPerHost, served.MaxConnsPerHost, s3obj.EngineConns, s3obj.ServedConns)
+	}
+	parts := (s3obj.FirstPartsAtOnce + s3obj.SpareParts) * s3obj.PartHeldBytes
+	conns := (engine.MaxConnsPerHost + served.MaxConnsPerHost) * s3obj.ConnectionHeldBytes
+	streams := served.MaxConnsPerHost * s3obj.ServedGetHeldBytes
+	gzips := objstore.StreamedGzips * objstore.GzipHeldBytes
+	if s3obj.BufferBytes != parts+conns+streams+gzips {
+		t.Fatalf("BufferBytes is %d: the engine's parts' %d, %d connections' %d, %d served requests' %d "+
+			"and %d compressors' %d", s3obj.BufferBytes, parts, engine.MaxConnsPerHost+served.MaxConnsPerHost,
+			conns, served.MaxConnsPerHost, streams, objstore.StreamedGzips, gzips)
+	}
+}
+
+// A SERVED READ GOES THE SERVED WAY AND NOTHING ELSE DOES: a download and a
+// range of one alike send every attempt through the
+// served reach's transport, and the engine's own read sends none, so the
+// connections a slow client holds are never the ones the engine waits for.
+func TestAServedReadGoesTheServedWay(t *testing.T) {
+	t.Parallel()
+	b := open(t, s3fake.Start(t, "files"), "")
+	body := bytes.Repeat([]byte("served "), 3*part/7+1)
+	if err := b.Put(t.Context(), "served", bytes.NewReader(body), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	served := s3obj.CountServed(b)
+	for _, n := range []int64{10, -1} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		r, err := b.GetServed(ctx, "served", 0, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		_ = r.Close()
+		cancel()
+		want := body
+		if n >= 0 {
+			want = body[:n]
+		}
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("GetServed(0, %d) = %d bytes, %v", n, len(got), err)
+		}
+	}
+	if served.Load() < 2 {
+		t.Fatalf("two served reads sent %d attempts the served way; want every one of theirs", served.Load())
+	}
+	before := served.Load()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	r, err := b.Get(ctx, "served", 0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(r); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	if served.Load() != before {
+		t.Fatalf("the engine's own read sent %d attempts the served way; want none", served.Load()-before)
+	}
+}
+
+// A SERVED READ IS ONE STREAM HOLDING NO SPARE, however long: its client
+// paces it, so a spare it took would be held at that pace, and a range asked
+// ahead would hold a second connection.
+//
+// Mutation, red: read a served read as the engine's wide read.
+func TestAServedReadIsOneStreamHoldingNoSpare(t *testing.T) {
+	t.Parallel()
+	b := open(t, s3fake.Start(t, "files"), "")
+	body := bytes.Repeat([]byte("streamed "), 4*part/9+1)
+	if err := b.Put(t.Context(), "streamed", bytes.NewReader(body), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	served := s3obj.CountServed(b)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	r, err := b.GetServed(ctx, "streamed", 0, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	head := make([]byte, part/2)
+	if _, err := io.ReadFull(r, head); err != nil {
+		t.Fatal(err)
+	}
+	if held := s3obj.SparesHeld(b); held != 0 {
+		t.Errorf("a served read half a part in holds %d spares; want none", held)
+	}
+	rest, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(append(head, rest...), body) {
+		t.Fatalf("the served read of %d bytes read %d, %v", len(body), len(head)+len(rest), err)
+	}
+	if n := served.Load(); n != 1 {
+		t.Fatalf("a served read of %d parts sent %d requests the served way; want one stream",
+			len(body)/part+1, n)
 	}
 }
 

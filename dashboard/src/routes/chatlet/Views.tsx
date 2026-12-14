@@ -78,7 +78,8 @@ import type {
   QueryMap,
 } from "~/protocol/index.ts";
 
-import { bodyExcerpt, MessageLine } from "./Body.tsx";
+import { MessageLine } from "./Body.tsx";
+import { bodyExcerpt } from "./excerpt.ts";
 import { Composer } from "./Composer.tsx";
 import { markRead } from "./cursor.ts";
 import { continues, dayLabel, dayOf, timeOf } from "./days.ts";

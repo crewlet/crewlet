@@ -310,9 +310,9 @@ async function invitationRow(): Promise<HTMLElement> {
 
 let uninstall: (() => void) | null = null;
 
-// THE PEEK'S BODY IS THE SETTINGS CHUNK'S, loaded once.
+// THE PEEK'S BODY IS THE ACCESS CHUNK'S, loaded once.
 beforeAll(async () => {
-  await loadChunk("settings");
+  await loadChunk("access");
 });
 
 beforeEach(() => {

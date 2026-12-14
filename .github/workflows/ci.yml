@@ -45,6 +45,22 @@ concurrency:
 # action ID over its inputs, flags and toolchain, so a stale one only misses,
 # and the test targets run with -count=1.
 
+# THE TIMEOUTS. Every job, and every step that runs apt, has a timeout-minutes,
+# so a hang frees its runner, and the run's required checks, instead of holding
+# them for GitHub's default of six hours. A bound is twice its slowest green
+# run, rounded up to five minutes. A job whose work has a hang detector of its
+# own (the Makefile's TEST_TIMEOUT, .golangci.yml's run.timeout, APT_UPDATE's
+# three tries) gets at least that detector plus its slowest green run, so the
+# detector fires first and names what is stuck. The figure beside a bound is
+# that slowest green run, in minutes, measured over runs from 2026-11-14 to
+# 2026-12-14: pull requests', main's, Dependabot's, and those of the commits
+# that moved a cache key (the pinned gits, Chromium, the sshd images, the floor
+# Node, Playwright), which rebuild what a hit restores. Only a job's own
+# measured green runs lower its bound; a figure taken from a like job, or
+# inferred, may raise one but never lower it, since a false red on a job that
+# runs once per tag fails a release. Measure and restate a bound when a green
+# run passes half of it.
+
 jobs:
   build:
     name: build + vet
@@ -52,6 +68,7 @@ jobs:
     # `ubuntu-latest`: GitHub moves that label to a new Ubuntu release under
     # every job at once, and CI's environment would change with no commit.
     runs-on: &linux ubuntu-24.04
+    timeout-minutes: 25 # slowest green 10.6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # go.mod's toolchain, exactly. setup-go exports GOTOOLCHAIN=local to every
@@ -232,6 +249,7 @@ jobs:
     # here can assert.
     if: github.event_name == 'pull_request'
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 2.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -267,6 +285,7 @@ jobs:
   dashboard-gates:
     name: dashboard gates
     runs-on: *linux
+    timeout-minutes: 15 # APT_UPDATE 9.5 + slowest green 4.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Node as every job runs it (`&setup-node`, in `build + vet`, says why
@@ -302,11 +321,77 @@ jobs:
         working-directory: dashboard
       - run: npm run typecheck
         working-directory: dashboard
+      # APT READS UBUNTU'S OWN ARCHIVE ALONE. The runner image also lists
+      # third-party repositories (packages.microsoft.com among them), and
+      # `apt-get update` exits 100 when any one source fails, so one vendor's
+      # outage would fail every run. Every package installed here is in
+      # Ubuntu's archive: the files naming it (the runner's mirror list, or the
+      # archive's hosts) are copied apart, and apt reads only those. A drop-in
+      # says so for the whole job, not flags on each call, because Playwright's
+      # dry run runs apt-get itself and passes it none. It sorts after the
+      # image's zz-retries, which apt reads first, so its Acquire::Retries wins.
+      #
+      # NO TRANSFER TIMEOUT IN THE DROP-IN: the runner image sets apt's to 15 s
+      # (/etc/apt/apt.conf.d/zz-retries), and the hang seen here came after it
+      # fired. apt fell back from the Azure mirror, fetched the archive's
+      # release files and started nothing more for two hours, apparently with
+      # nothing in flight, where no transfer timer runs. So APT_UPDATE bounds
+      # each `update` by the clock and tries three times. A try gets 180 s:
+      # twice the slowest green update measured, 76 s, in whole minutes (every
+      # other step, update and install, took at most 29 s). KILL ten seconds
+      # after TERM ends a try that ignores it. Three tries, because the stall
+      # hit 2 of 12 runners updating that minute and both reruns took 12-13 s.
+      - &apt-ubuntu
+        name: point apt at Ubuntu's own archive alone
+        run: |
+          src="$RUNNER_TEMP/apt-ubuntu"
+          mkdir -p "$src"
+          for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            if [ -f "$f" ] && grep -qE 'apt-mirrors\.txt|archive\.ubuntu\.com|security\.ubuntu\.com' "$f"; then
+              cp "$f" "$src/"
+            fi
+          done
+          if [ -z "$(ls -A "$src")" ]; then
+            echo "::error::no apt source names Ubuntu's archive"; exit 1
+          fi
+          printf 'Dir::Etc::sourcelist "/dev/null";\nDir::Etc::sourceparts "%s";\nAcquire::Retries "5";\n' "$src" |
+            sudo tee /etc/apt/apt.conf.d/zzz-ubuntu-archive-alone >/dev/null
+          cat > "$RUNNER_TEMP/apt-update" <<'EOF'
+          #!/bin/sh
+          for try in 1 2 3; do
+            sudo timeout -k 10 180 apt-get update && exit 0
+            status=$?
+            case $status in
+              124|137) why="stalled past 180 s" ;;
+              *) why="failed with status $status" ;;
+            esac
+            echo "::warning::apt-get update, try $try of 3, $why"
+          done
+          echo "::error::apt-get update $why on its third try: Ubuntu's mirror stalled or refused this runner; rerun the job"
+          exit 1
+          EOF
+          chmod +x "$RUNNER_TEMP/apt-update"
+          echo "APT_UPDATE=$RUNNER_TEMP/apt-update" >> "$GITHUB_ENV"
       # The layout suites measure panes in a headless browser, at the revision
-      # the locked test runner names, with the system libraries it needs.
+      # the locked test runner names, with the system libraries it needs. Not
+      # `--with-deps`, whose own `apt-get update` nothing bounds or retries:
+      # `install-deps --dry-run` lists what that install would add (`apt-get
+      # install -s` over the same libraries), this step installs the list, and
+      # a second dry run fails the step if anything is still missing. The bound
+      # is APT_UPDATE's 570 s and twice the slowest green step, 122 s.
       - name: install the layout suites' headless browser
-        run: npx --no playwright install --with-deps --only-shell chromium
+        timeout-minutes: 15
         working-directory: dashboard
+        run: |
+          "$APT_UPDATE"
+          dry=$(npx --no playwright install-deps --dry-run chromium) || true
+          missing=$(printf '%s\n' "$dry" | sed -n '/^Missing system dependencies/,$s/^  //p')
+          echo "missing by Playwright's dry run:" ${missing:-none}
+          if [ -n "$missing" ]; then
+            sudo apt-get install -y --no-install-recommends $missing
+          fi
+          npx --no playwright install-deps --dry-run chromium
+          npx --no playwright install --only-shell chromium
       - run: npm run test:layout
         working-directory: dashboard
       # The same predicate as `make dashboard-check`, whose comment carries the
@@ -336,6 +421,7 @@ jobs:
     name: dashboard unit ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     runs-on: *linux
+    timeout-minutes: 30 # slowest green 13.7
     strategy:
       fail-fast: false
       matrix:
@@ -374,6 +460,7 @@ jobs:
     needs: [dashboard-gates, dashboard-unit]
     if: ${{ always() }}
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1
     steps:
       - name: the dashboard's gates and every unit shard passed
         env:
@@ -403,6 +490,7 @@ jobs:
   plan:
     name: test plan
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 1.0
     # `actions: read` lists main's runs and downloads their artifacts.
     permissions:
       contents: read
@@ -509,6 +597,7 @@ jobs:
     name: test (race) ${{ matrix.shard }}/${{ matrix.of }}
     needs: plan
     runs-on: *linux
+    timeout-minutes: 90 # TEST_TIMEOUT 45 + slowest green 43.7
     env:
       HALF: parallel
       TARGET: test
@@ -558,33 +647,22 @@ jobs:
         with:
           path: ${{ env.CREWLET_GIT_CACHE }}
           key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
-      # APT READS UBUNTU'S OWN ARCHIVE ALONE. The runner image also lists
-      # third-party repositories (packages.microsoft.com among them), and
-      # `apt-get update` exits 100 when any one source fails, so one vendor's
-      # outage would fail every run. Every package installed here is in
-      # Ubuntu's archive: the files naming it (the runner's mirror list, or the
-      # archive's hosts) are copied apart, and apt reads only those.
-      - &apt-ubuntu
-        name: point apt at Ubuntu's own archive alone
-        run: |
-          src="$RUNNER_TEMP/apt-ubuntu"
-          mkdir -p "$src"
-          for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
-            if [ -f "$f" ] && grep -qE 'apt-mirrors\.txt|archive\.ubuntu\.com|security\.ubuntu\.com' "$f"; then
-              cp "$f" "$src/"
-            fi
-          done
-          if [ -z "$(ls -A "$src")" ]; then
-            echo "::error::no apt source names Ubuntu's archive"; exit 1
-          fi
-          echo "APT_UBUNTU=-o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=$src -o Acquire::Retries=5" >> "$GITHUB_ENV"
+      - *apt-ubuntu
       # libcurl's development files are what building git's HTTPS transport
       # needs and the runner image may not carry; the C toolchain and zlib's
       # headers it does. Only a miss builds, so only a miss installs.
+      #
+      # `install` is not retried: killed mid-dpkg it can leave packages half
+      # configured. This step's timeout-minutes is its only bound, as it is
+      # for the awks': three tries of APT_UPDATE (570 s at most) and twice the
+      # slowest green install (72 s), rounded up to five minutes.
       - &git-deps
         name: install what building git needs
         if: steps.git.outputs.cache-hit != 'true'
-        run: sudo apt-get $APT_UBUNTU update && sudo apt-get $APT_UBUNTU install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
+        timeout-minutes: 15
+        run: |
+          "$APT_UPDATE"
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
       # EVERY AWK A BOX'S PACK MAY RUN. A box image is the company's own, so a
       # trimming harness's pack meets mawk (Debian, Ubuntu), gawk (Fedora, RHEL,
       # Arch), busybox's (Alpine) or BWK's (macOS, a `direct` box), and its
@@ -592,14 +670,15 @@ jobs:
       # under the make targets. Only what the runner image lacks is installed.
       - &box-awks
         name: install every awk a box's pack may run
+        timeout-minutes: 15
         run: |
           missing=""
           for p in gawk:gawk busybox:busybox original-awk:original-awk mawk:mawk; do
             command -v "${p%%:*}" >/dev/null || missing="$missing ${p#*:}"
           done
           if [ -n "$missing" ]; then
-            sudo apt-get $APT_UBUNTU update
-            sudo apt-get $APT_UBUNTU install -y --no-install-recommends $missing
+            "$APT_UPDATE"
+            sudo apt-get install -y --no-install-recommends $missing
           fi
       # THE PINNED CHROMIUMS (`make chromium`, the Makefile's `##@ The pinned
       # Chromiums`), cached as the gits are, keyed on the pin file's CHROMIUM_
@@ -761,6 +840,7 @@ jobs:
     name: end-to-end gates ${{ matrix.shard }}/${{ matrix.of }}
     needs: plan
     runs-on: *linux
+    timeout-minutes: 65 # TEST_TIMEOUT 45 + slowest green 17.9
     env:
       HALF: solo
       TARGET: test-solo
@@ -831,6 +911,7 @@ jobs:
     needs: [plan, race-shards]
     if: ${{ always() }}
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1
     env:
       HALF: parallel
       PLAN_RESULT: ${{ needs.plan.result }}
@@ -872,6 +953,7 @@ jobs:
     needs: [plan, race-shards, e2e-shards, dashboard-unit]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.2
     steps:
       # The partition the plan built, so this job needs no toolchain.
       - *plan-download
@@ -900,6 +982,7 @@ jobs:
     name: suite build cache
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
+    timeout-minutes: 25 # slowest green 10.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
@@ -919,6 +1002,7 @@ jobs:
     needs: [plan, e2e-shards]
     if: ${{ always() }}
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.2
     env:
       HALF: solo
       PLAN_RESULT: ${{ needs.plan.result }}
@@ -942,6 +1026,7 @@ jobs:
   macos:
     name: macOS
     runs-on: macos-latest
+    timeout-minutes: 50 # TEST_TIMEOUT 45 + slowest green 3.7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
@@ -963,6 +1048,7 @@ jobs:
     name: cross-compile the release targets (${{ matrix.goos }}, ${{ matrix.goarch }})
     needs: plan
     runs-on: *linux
+    timeout-minutes: 15 # slowest green 5.2
     # THE RELEASE TARGETS, cross-compiled on every pull request: `go build
     # ./...` above builds for the runner alone, and goreleaser runs only for a
     # tag. The pairs are the Makefile's CROSS_TARGETS, which internal/store's
@@ -1014,6 +1100,7 @@ jobs:
   lint:
     name: golangci-lint
     runs-on: *linux
+    timeout-minutes: 120 # run.timeout 100 + slowest green 15.6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
@@ -1099,6 +1186,7 @@ jobs:
     needs: [build, dashboard, plan, race-shards, e2e-shards, measure, suitebuild, macos, lint]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.1
     permissions:
       actions: write
     steps:

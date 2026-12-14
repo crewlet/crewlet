@@ -47,7 +47,7 @@ import type { Grant } from "~/lib/access.ts";
 import { href } from "~/app/router.tsx";
 import { useKeptRange } from "~/lib/keptRange.ts";
 import { QueryState } from "~/components/common.tsx";
-import { missingFrom } from "~/components/CoverageNote.tsx";
+import { missingFrom } from "~/lib/coverage.ts";
 import { INCOMPLETE_NOTE } from "~/components/work.tsx";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import type { Coverage } from "~/contract/coverage.ts";

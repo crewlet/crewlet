@@ -31,6 +31,7 @@ import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import type { ConfigRefusal } from "~/protocol/configAnswer.ts";
 import type { TokenBudget } from "~/protocol/types.ts";
 import { PERIOD_ADJECTIVE, readCeiling } from "./budget.ts";
+import type { OrgTarget } from "./useWriteAccess.ts";
 import { fmtCount, possessive } from "./format.ts";
 import { configRefusalWords } from "./configRefusal.ts";
 
@@ -77,6 +78,17 @@ export function scopeName(scope: CeilingScope): string {
     case "seat":
       return scope.name;
   }
+}
+
+/** What changing a scope's ceilings is a change to: one seat, or the company. */
+export function targetOf(scope: CeilingScope): OrgTarget {
+  return scope.kind === "seat" ? { seat: scope.handle } : "company";
+}
+
+/** "Daily", "Weekly", "Monthly" — the label a ceiling's field wears. */
+export function periodTitle(period: Period): string {
+  const word = PERIOD_ADJECTIVE[period];
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 /**

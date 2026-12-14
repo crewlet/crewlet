@@ -49,7 +49,8 @@ import { attentionFigure, isDirect, useChatAttention, type ChatWaiting } from "~
 import type { ChatChannelSummary } from "~/protocol/index.ts";
 
 import { ChatFace } from "./Face.tsx";
-import { useChatFrame, useChatNav, useOpenRoom, type ChatPlace, type OpenRoom } from "./nav.tsx";
+import { useChatFrame, useChatNav, useOpenRoom, type OpenRoom } from "./nav.tsx";
+import type { ChatPlace } from "./places.ts";
 import { matchesPerson, useChatPeople } from "./people.ts";
 import { RoomActions } from "./RoomActions.tsx";
 import { RoomMark } from "./RoomsPanel.tsx";

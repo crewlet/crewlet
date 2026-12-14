@@ -867,7 +867,6 @@ var allowed = []Entry{
 	{File: "internal/objstore/s3obj/stall_test.go", Func: "stoppingBucket.Do", ExemptWait: 2, ExemptElapsed: 2, Piece: 9},
 	{File: "internal/objstore/s3obj/unreachable_test.go", Func: "TestAnEndpointNoDialCanReachFailsAtOnce", ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/store_test.go", Func: "TestABucketThatKeepsFailingAReadsOpenEndsItAtTheStall", ExemptWait: 1, Piece: 9},
-	{File: "internal/objstore/store_test.go", Func: "TestAReadIsBoundedByItsBudget", ElapsedBound: 2, Piece: 9},
 	{File: "internal/objstore/store_test.go", Func: "TestAReadThatBeginsNothingIsEndedAtTheStall", PositiveDeadline: 1, ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/store_test.go", Func: "TestAStalledReadIsEndedAndAClosedOneStops", ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/store_test.go", Func: "watching.Get", PositiveDeadline: 1, Piece: 9},

@@ -23,7 +23,7 @@ import {
 import { shortOID } from "~/lib/code.ts";
 import type { CodeRepoDetail } from "~/protocol/index.ts";
 import { repoHref } from "../paths.ts";
-import { EntryGlyph } from "../ui.tsx";
+import { EntryGlyph } from "../pageMarks.tsx";
 import { TreeRow } from "../FileTree.tsx";
 import { NewFileButton, type CommitTarget } from "./FileWrites.tsx";
 import { GoToFile } from "./GoToFile.tsx";

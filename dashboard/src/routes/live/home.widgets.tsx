@@ -21,7 +21,7 @@ import { fmtDateTime, fmtDuration, plural, relTime } from "~/lib/format.ts";
 import { indexOrg, nameOfIn } from "~/lib/seats.ts";
 import { useEngineHealth, useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { RunStatus, runTitle } from "~/routes/live/Executors.tsx";
+import { RunStatus, runTitle } from "~/routes/live/runStatus.tsx";
 import { useRuns } from "~/lib/runs.ts";
 import {
   WIDGET_PAGE,

@@ -25,7 +25,7 @@ import {
 import { baseName } from "~/lib/code.ts";
 import { fmtCount, plural } from "~/lib/format.ts";
 import type { CodeDiffFile } from "~/protocol/index.ts";
-import { EntryGlyph } from "./ui.tsx";
+import { EntryGlyph } from "./pageMarks.tsx";
 import "~/styles/gitlet.css";
 
 /** What git's status letter says of a file, in a word. */

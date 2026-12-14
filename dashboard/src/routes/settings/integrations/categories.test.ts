@@ -7,7 +7,7 @@
 
 import { expect, test } from "vitest";
 import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
-import { CATALOG, type Entry } from "./catalogue.tsx";
+import { CATALOG, type Entry } from "./entries.ts";
 import { DIRECTORY, SHOWN, shownDirectory } from "./categories.ts";
 
 /** A catalogue that also serves `keys`, each as a copy of a served entry under its own key. */

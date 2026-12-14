@@ -24,7 +24,7 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import type { PAGE_LIST_ORDERS } from "~/contract/pages.ts";
-import { uncounted } from "~/routes/doclet/Diaries.tsx";
+import { uncounted } from "~/routes/doclet/diaryCounts.ts";
 import { foldRuns, pageRows, runPhrase } from "~/routes/doclet/landing.ts";
 import {
   changeAuthor,

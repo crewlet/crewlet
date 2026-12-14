@@ -11,7 +11,7 @@
  */
 
 import type { BuiltInService } from "./model.ts";
-import { CATALOG, type Entry } from "./catalogue.tsx";
+import { CATALOG, type Entry } from "./entries.ts";
 
 /**
  * One line of the directory: a built-in service, an app, one product of an

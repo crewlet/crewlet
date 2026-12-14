@@ -84,9 +84,9 @@ const HOSTS: { file: string; names: string[]; why: string }[] = [
   },
 ];
 
-/** What any module may take from Gitlet: its addresses, and the listings' poll. */
+/** What any module may take from Gitlet: its addresses, and the code log's cadence. */
 const ADDRESSES = "routes/gitlet/paths";
-const ANYWHERE = new Set(["CODE_LIST_POLL_MS"]);
+const ANYWHERE = new Set(["CODE_LOG_POLL_MS"]);
 
 /** The one module that writes each mark's class, and each token's. */
 const WRITERS: Record<string, string> = {
@@ -594,14 +594,14 @@ describe("it can tell", () => {
         "routes/settings/Foo.tsx",
         [
           'import * as g from "~/routes/gitlet/Changes.tsx";',
-          'export { RefName as Ref } from "~/routes/gitlet/ui.tsx";',
+          'export { RefName as Ref } from "~/routes/gitlet/pageMarks.tsx";',
           'export * from "../gitlet/ui.tsx";',
         ].join("\n"),
         "tsx",
       ),
     ).toEqual([
       "routes/settings/Foo.tsx:1 imports ~/routes/gitlet/Changes.tsx whole",
-      "routes/settings/Foo.tsx:2 re-exports ~/routes/gitlet/ui.tsx",
+      "routes/settings/Foo.tsx:2 re-exports ~/routes/gitlet/pageMarks.tsx",
       "routes/settings/Foo.tsx:3 re-exports ../gitlet/ui.tsx",
     ]);
   });
@@ -610,7 +610,7 @@ describe("it can tell", () => {
     const config = [
       'import { DiffFiles } from "~/routes/gitlet/commit/DiffFiles.tsx";',
       'import { ChangePeek } from "../gitlet/ChangePeek.tsx";',
-      'import { CODE_LIST_POLL_MS } from "~/routes/gitlet/ChangeList.tsx";',
+      'import { CODE_LOG_POLL_MS } from "~/routes/gitlet/logPoll.ts";',
       'import type { Revisions } from "~/routes/gitlet/repo/refs.tsx";',
     ].join("\n");
     expect(markSites("routes/settings/Config.tsx", config, "tsx")).toEqual([

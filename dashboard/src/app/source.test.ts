@@ -333,7 +333,7 @@ const READS_ITS_PARAMS: { path: string[]; module: string }[] = [
   // A SEAT'S DIRECT MESSAGE opens the bare `#/chatlet` with the seat chosen,
   // and every Chatlet address, the bare one included, is read into its place
   // in one function, `placeOf`.
-  { path: ["chatlet"], module: "routes/chatlet/nav.tsx" },
+  { path: ["chatlet"], module: "routes/chatlet/places.ts" },
 ];
 
 /** Every link written as a literal path with a literal query, in one module. */

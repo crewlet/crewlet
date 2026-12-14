@@ -50,7 +50,7 @@ import { useCodeQuery } from "~/lib/useCodeQuery.ts";
 import { useServicesAsk } from "~/lib/services.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import type { CodeChangeSummary } from "~/protocol/index.ts";
-import { CODE_LIST_POLL_MS } from "~/routes/gitlet/ChangeList.tsx";
+import { CODE_LOG_POLL_MS } from "~/routes/gitlet/logPoll.ts";
 import { ChangeRows } from "~/routes/gitlet/ChangeRow.tsx";
 import { changeObject, changesHref } from "~/routes/gitlet/paths.ts";
 import {
@@ -88,7 +88,7 @@ export function CodeWaiting() {
     { needs: "review", limit: keep, cards: true },
     {
       enabled: reads && seated,
-      pollMs: CODE_LIST_POLL_MS,
+      pollMs: CODE_LOG_POLL_MS,
       fill: keep,
       refetchOnInboxOf: viewer.handle,
     },
@@ -96,7 +96,7 @@ export function CodeWaiting() {
   const person = useCodeQuery(
     "code_changes",
     { needs: "person", limit: keep, cards: true },
-    { enabled: reads, pollMs: CODE_LIST_POLL_MS, fill: keep },
+    { enabled: reads, pollMs: CODE_LOG_POLL_MS, fill: keep },
   );
   const asked = useMemo(() => (mine.data?.changes ?? []).slice(0, keep), [mine.data, keep]);
   const waiting = useMemo(() => (person.data?.changes ?? []).slice(0, keep), [person.data, keep]);

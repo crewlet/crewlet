@@ -1584,6 +1584,8 @@ Five tiles sit in a row while the page column holds them (five at their 176px fl
   - Whatever stands in a widget's place (that sentence, a widget that could not be drawn, the failed read of who the reader is, with Try again) keeps the widget's own name as the card's title, so a Home whose every read failed still says which card is which.
   - A widget asks the same questions its page asks and only reads; every write stays on the page.
   - A contribution naming no such page is left out and reported, and `board/registry.test.ts` fails the build on it.
+  - A widget's static imports reach no screen's module: none a chunk's index re-exports (`routes/<dir>/index.ts`, which `app/lazyScreen.ts` loads) and no screen loaded as a chunk of its own. The registry loads every widget module with Home, so one helper taken from a screen's module would fetch that whole screen on every visit to Home; what a widget shares with a screen lives in a module of its own. `board/registry.test.ts` holds it.
+  - Every module Home's chunk fetches beyond the entry carries no more of the components and hooks the rest of the app reaches of it than Home reaches of it, each weighed in characters of code, comments, types and whitespace aside. The bundle puts such a module, with everything anyone reaches of it, into a chunk Home fetches, so a hook, a poll interval or a small component Home reaches beside other screens' parts lives in a module of its own; a word map, which carries no component, and a row Home draws whole pass. What Home reaches is followed declaration by declaration, through a namespace's members and every re-export. `board/registry.test.ts` holds it too.
 - **A widget never says "nothing" over an answer that could not account for everything.** An answer says when it is short: a record this build cannot read met the read (`complete: false`), or a node did not answer a fleet read (`coverage`). `WidgetQuery` in `routes/home/board/kit.tsx` decides it in one place, over the gaps `gapsOf` reads from every answer a widget draws and the widget's own lines (a muted room, a list cut at its bound).
   - A claim ("You're caught up", "No turn failed in the last 24 hours") is drawn only over an answer with no gap. With a gap and no rows the card says there is nothing to list and why it may be wrong; with rows it says the gap under them.
   - A figure says "May be incomplete" on its second line; a count stopped at its ceiling is written as the floor it is ("50+").
@@ -2079,7 +2081,7 @@ A message's links (`routes/chatlet/MessageLinks.tsx`):
 - An address of an app the dashboard knows unfurls into its mark, name and reference.
 - Every other is the address token; one whose scheme the allowlist refuses is its words.
 
-An executor's question is read so wherever it is answered: its Answer dialog (`components/writes.tsx`), opened from Live › Executors, a seat's page and every decision row, reads the run's context and reasoning `checked`.
+An executor's question is read so wherever it is answered: its Answer dialog (`components/answers.tsx`), opened from Live › Executors, a seat's page and every decision row, reads the run's context and reasoning `checked`.
 
 An outbound link a token makes opens a tab with `rel="noopener noreferrer"` and says so to a screen reader, as every outbound link in rendered Markdown does.
 
@@ -2303,7 +2305,7 @@ Nothing on screen moves until the engine has answered. Each answer is one of fou
 **One exception: a cell of a sheet (D23).** A native sheet, and a page's sheet through the bridge, draw the reader's value at once, MARKED AS PENDING (a dashed underline and "Saving" in the cell's description and the sheet's sync strip), and make it solid when the engine confirms; a refusal reverts the cell and says why on it. A write nobody could confirm may have landed, so it is never reverted: its values and new rows stay drawn, said not confirmed (the strip's "Could not confirm." with Retry) and pending to a page, until a Retry under its own key settles it or the engine's body for its documents is next read (a push, or a read the store makes), which takes their place. A refusal of that Retry settles nothing either, as **A retry is the same write** says: a spent write budget's offers Retry again, since its wait can change the answer, and any other (access, a trashed or deleted artifact) lets the write go: its cells say why and the strip counts them "not confirmed" until dismissed (a new row with no cell says it on the strip), and its documents are read at once. A page is offered no Retry, as its host mints a key for every call: nothing is kept for one, its write rejects `unavailable` saying that sending it again makes a new one, and its documents are read at once. What is drawn solid is what the engine holds. A sheet that waited for the engine on every checkbox would be unusable by thirty people at once. Everything else an artifact's screens write (sharing, a schema change, a version label, the trash) is confirmed like every other write.
 ### What a screen can change today
 
-`contract/actions.ts` `ACTIONS` is the dashboard's whole write vocabulary: the tool, the arguments a screen may send, the log it lands in and the questions it moves. `TestEveryActionTheDashboardTakesIsOneTheActTransportServes` holds it against the real operator catalogue: every tool is served by the act route and is not a read, every argument is one the tool takes, every required one can be sent. It has a row for each tool a control presses and no other (`app/source.test.ts` holds it to the `useAct("…")` calls both ways), so a tool arrives with the control that sends it. The controls (`components/writes.tsx`; chat's in `routes/chatlet`):
+`contract/actions.ts` `ACTIONS` is the dashboard's whole write vocabulary: the tool, the arguments a screen may send, the log it lands in and the questions it moves. `TestEveryActionTheDashboardTakesIsOneTheActTransportServes` holds it against the real operator catalogue: every tool is served by the act route and is not a read, every argument is one the tool takes, every required one can be sent. It has a row for each tool a control presses and no other (`app/source.test.ts` holds it to the `useAct("…")` calls both ways), so a tool arrives with the control that sends it. The controls (`components/writes.tsx`, and `components/answers.tsx` for a decision row's answers; chat's in `routes/chatlet`):
 
 | Control | Where | Tool |
 |---|---|---|
@@ -3456,7 +3458,7 @@ A change and its conversation are the engine's ([Changes](../concepts/gitlet.md#
 
 The company's own chat (`chat.backend: chatlet`), read AS A SEAT: the engine answers every chat question for the seat the principal holds, so the workspace is guarded whole and a principal acting as no seat is told so and how to give it one (see [The sidebar](#the-sidebar)). Where chat is a vendor's or none there is no Chatlet: its row is hidden and its addresses say where the company talks, as for every service the company does not run (see [The sidebar](#the-sidebar)).
 
-Chatlet runs edge to edge under the page bar (the shell's flush fill). Every place is an address: a room by id, or a view beside the rooms, with at most ONE pane named by `pane=` (see the address table above), so Back closes a pane, a reload keeps it and a thread is a link from anywhere (`routes/chatlet/nav.tsx`). A toast stands at the window's foot on its end side and clears what Chatlet docks there (`app/toastInset.tsx`): above the room's foot and a reply box however tall (`useToastClearOf`), beside an open pane, never over it (`useToastBeside`).
+Chatlet runs edge to edge under the page bar (the shell's flush fill). Every place is an address: a room by id, or a view beside the rooms, with at most ONE pane named by `pane=` (see the address table above), so Back closes a pane, a reload keeps it and a thread is a link from anywhere (`routes/chatlet/places.ts`). A toast stands at the window's foot on its end side and clears what Chatlet docks there (`app/toastInset.tsx`): above the room's foot and a reply box however tall (`useToastClearOf`), beside an open pane, never over it (`useToastBeside`).
 
 - **The top bar** holds, on one line and at one height:
   - **Menu**: slides the Rooms panel in from the start edge (or hides it while pinned); its badge is the sidebar's figure of what waits on you.
@@ -5222,7 +5224,7 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
                             doclet, artifacts, brand, spend, settings,
                             account), with
                             one file per screen inside it and an index.ts
-                            naming what its chunk exports. Five things sit
+                            naming what its chunk exports. Six things sit
                             outside that shape: NotFound, which belongs to no
                             directory and is what the dispatch falls through
                             to; routes/org/, the organization builder, one
@@ -5232,9 +5234,13 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
                             leaves alone; routes/gitlet/repo/ and
                             routes/gitlet/change/, Gitlet's repository and
                             change pages, each a chunk beside its section
-                            pages'; and routes/artifacts/new/, where each
-                            kind's create page is a chunk of its own, never
-                            prefetched either (see below)
+                            pages'; four Settings modules, the model wizard,
+                            the fleet flow, Access.tsx (People, Service
+                            accounts and API tokens) and mcp-tools/index.ts
+                            (MCP & tools), each a chunk beside Settings'; and
+                            routes/artifacts/new/, where each kind's create
+                            page is a chunk of its own, never prefetched
+                            either (see below)
   src/styles/               tokens, base, components, shell, frame, screens —
                             what the design system does not draw
 static/dashboard/           THE BUILD OUTPUT — committed, and what the binary embeds
@@ -5307,7 +5313,7 @@ The suites run in **Europe/Berlin** under jsdom (`vitest.config.ts`), and `src/t
 
 **The engine's own suite loads the shell the way a browser does.** `internal/api` fetches `/dashboard` from the server, never from disk, and follows every file a browser is sent to: the shell's script, preload and stylesheet links, every static `import`, every lazy `import()`, the preload list Vite writes beside one (`__vite__mapDeps`, the only place a lazy chunk's own stylesheet is named, entries relative to `base`), each stylesheet's `url()`s and any `/static/` path a module holds. A file that does not answer 200 with the type a browser requires fails the build, naming the file still asking for it, because that is where the fix is. The converse fails too: a file under `assets/` that nothing reached is dead weight in every binary or a reference the crawl cannot read, and a crawl that silently skipped a lazy chunk would certify a screen nobody can open. Every stylesheet the crawl reaches, a lazy one included, is also held to the Content-Security-Policy.
 
-**A chunk per screen directory, and the next one fetched while nobody waits.** `app/lazyScreen.ts` loads every screen: one chunk per directory in the tree above (`routes/<dir>/index.ts`, held to `ScreenDir` by `app/lazy.test.tsx` both ways), plus one for the org builder (Company › Structure, larger than any whole workspace), one for the sign-in screens, and one per kind's create page (`routes/artifacts/new/`). Gitlet is three chunks, by address: section pages, a repository's pages, and a change's page with its peek. A screen's peek lives in its directory's chunk.
+**A chunk per screen directory, and the next one fetched while nobody waits.** `app/lazyScreen.ts` loads every screen: one chunk per directory in the tree above (`routes/<dir>/index.ts`, held to `ScreenDir` by `app/lazy.test.tsx` both ways), plus one for the org builder (Company › Structure, larger than any whole workspace), one for the sign-in screens, and one per kind's create page (`routes/artifacts/new/`). Gitlet is three chunks, by address: section pages, a repository's pages, and a change's page with its peek. Four Settings modules are chunks of their own: the model wizard and the fleet flow, drawn only while one is open; `routes/settings/Access.tsx` (People, Service accounts and API tokens, with the person peek), which a person link in any workspace opens; and `routes/settings/mcp-tools/index.ts` (MCP & tools, with the tool peek). No other Settings screen draws either of the last two, and without them Settings' chunk would outgrow the chunk budget below. A screen's peek lives in its screen's chunk.
 
 The entry holds the frame (sidebar, page header, socket client) and nothing a screen draws, so a reader of the Inbox does not parse the org builder. The command palette and Ask Crewlet's panel are layers mounted only while open, each its own chunk and the first two the idle prefetch fetches; `app/lazy.test.tsx` refuses a static path to either from `main.tsx`.
 
@@ -5315,7 +5321,7 @@ The artifacts' contract is split the same way. The frame reads `contract/artifac
 
 Two things keep the second click fast: hovering or focusing a sidebar row starts fetching its chunk, and once the first screen is up every other chunk is fetched in turn, one at a time, each in an idle moment the browser reports (not at all for a reader whose browser asks to save data), except the sign-in screens and the create pages, which a signed-in reader, or one who opened Artifacts to look, never needs. `app/lazy.test.tsx` refuses a static import of a screen's module from outside `routes/`, because the bundler follows one wherever it is and would pull that directory into the entry with nothing failing.
 
-**A chunk that does not arrive says so, and can be retried.** The usual reason is an upgrade: chunks are named by content hash, and an engine upgraded while the tab was open serves different ones. The screen names what is missing ("The Spend screens could not be loaded"), says "The engine was updated. Reload to continue.", and offers Reload, which fixes it, beside Try again for the other reason, a dropped request.
+**A chunk that does not arrive says so, and can be retried.** The usual reason is an upgrade: chunks are named by content hash, and an engine upgraded while the tab was open serves different ones. The screen names what is missing ("The Spend and Budgets screens could not be loaded"), says "The engine was updated. Reload to continue.", and offers Reload, which fixes it, beside Try again for the other reason, a dropped request.
 
 Try again really asks again: a failed load is forgotten rather than cached for the life of the page the way `React.lazy` caches one, but only once no place on the page can show the failure any more. A screen, a peek and each layer is such a place; one stops being able to show it when it draws it, when it goes, or when the reader moves it on to another path or object. Until then React's replays of the render that waited read the same rejection instead of each starting a request nobody reads, so a gone chunk costs one request, not one per render React makes before giving up (five, and seven under the whole frame when the cache forgot a failure as it happened) or one per each of two places drawing it at once (a screen and the object peeked beside it). The reader's next attempt (Try again, another navigation, a layer opened again) is the one that asks. A load nobody was drawing (a hover's or the idle prefetch's) is forgotten as it fails, and so is one whose screen the reader left before it failed: nobody was told, so the next hover, prefetch or navigation asks afresh.
 **The bundle has a budget, measured as the engine sends it.** The split above is
@@ -5336,9 +5342,13 @@ through a static `import`, derived from the modules themselves rather than from
 the order the crawl met them in, so a chunk the entry asks for lazily and a
 vendor chunk imports statically counts as the initial load it is. A failure
 lists the files largest first. The values and their reasons live beside the
-test's constants; `vite.config.ts` sets `chunkSizeWarningLimit` to the raw
-equivalent of the chunk budget (439 kB, at the most compressible ratio the build
-writes), so the bundler warns at or before the point the test fails.
+test's constants. The bundler's own chunk-size warning counts raw kB, and
+`vite.config.ts` turns it off (`chunkSizeWarningLimit`), since no raw limit
+tracks a served budget: a chunk this build writes compresses between 2.0x and
+4.0x where it is 10 KiB served or more, and as little as 1.0x where it is
+smaller, so a limit that warns before the least compressible reaches the budget
+(306 kB) would warn about Settings' chunk, 394 kB raw and 114 KiB served, on
+every build, and Vite's default, 500 kB, would still warn on raw size alone.
 
 **The design system's stylesheet is one sheet, above ours.** A uilet component
 imports its own stylesheet as a side effect of its module, which in a

@@ -213,10 +213,10 @@ async function peek(): Promise<HTMLElement> {
   return (await screen.findByRole("complementary", { name: "Person detail" })) as HTMLElement;
 }
 
-// THE PEEK'S BODY IS THE SETTINGS CHUNK'S, loaded once so a case measures what
+// THE PEEK'S BODY IS THE ACCESS CHUNK'S, loaded once so a case measures what
 // it draws rather than a cold import.
 beforeAll(async () => {
-  await loadChunk("settings");
+  await loadChunk("access");
 });
 
 beforeEach(() => {

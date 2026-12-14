@@ -34,7 +34,17 @@ import { App } from "./App.tsx";
 import { Router } from "./router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import { modules, parse, stringValue, walk, type Module, type Node } from "~/test/source.ts";
+import {
+  importChain,
+  modules,
+  parse,
+  resolveSource,
+  staticClosure,
+  staticImports,
+  stringValue,
+  walk,
+  type Node,
+} from "~/test/source.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
 let undo: (() => void)[] = [];
@@ -86,8 +96,10 @@ describe("which chunk draws a screen", () => {
         "home",
         "inbox",
         "doclet",
+        "access",
         "fleet-wizard",
         "live",
+        "mcp-tools",
         "me",
         "model-wizard",
         "org",
@@ -199,6 +211,51 @@ describe("which chunk draws a screen", () => {
     }
   });
 
+  // ACCESS.TSX IS A CHUNK BESIDE SETTINGS', its three pages and the person peek
+  // they hold, so a person link fetches none of Settings (lazyScreen.ts says why).
+  // Mutation: draw People from Settings' chunk, or export the peek from its index.
+  test("People, service accounts, API tokens and the person peek are a chunk of their own", async () => {
+    const at = (...path: string[]) => {
+      const where = resolve(path);
+      return where.resolved ? chunkOf(where) : null;
+    };
+    expect(at("settings", "general")).toBe("settings");
+    expect(at("settings", "people")).toBe("access");
+    expect(at("settings", "service-accounts")).toBe("access");
+    expect(at("settings", "tokens")).toBe("access");
+    const drawn = ["ApiTokens", "People", "PersonPeek", "ServiceAccounts"];
+    const access = await loadChunk("access");
+    const settings = await loadChunk("settings");
+    for (const name of drawn) {
+      expect(name in access, name).toBe(true);
+      expect(name in settings, name).toBe(false);
+    }
+  });
+
+  // MCP & TOOLS IS A CHUNK BESIDE SETTINGS', its pages and the tool peek they
+  // hold, so a tool link fetches none of Settings (lazyScreen.ts says why), and
+  // a failed load names the page as the sidebar does.
+  // Mutation: draw McpTools from Settings' chunk, or export the peek from its index.
+  test("MCP & tools and the tool peek are a chunk of their own", async () => {
+    const at = (...path: string[]) => {
+      const where = resolve(path);
+      return where.resolved ? chunkOf(where) : null;
+    };
+    expect(at("settings", "mcp-tools")).toBe("mcp-tools");
+    expect(at("settings", "mcp-tools", "search_code")).toBe("mcp-tools");
+    expect(at("settings", "mcp-tools", "servers", "github")).toBe("mcp-tools");
+    const drawn = ["McpTools", "ToolPeek"];
+    const tools = await loadChunk("mcp-tools");
+    const settings = await loadChunk("settings");
+    for (const name of drawn) {
+      expect(name in tools, name).toBe(true);
+      expect(name in settings, name).toBe(false);
+    }
+    expect(new ChunkLoadError("mcp-tools", null).title).toBe(
+      "The MCP & tools screens could not be loaded",
+    );
+  });
+
   test("each kind's create page is a chunk of its own, and none is prefetched", () => {
     const doc = resolve(["artifacts", "new", "doc"]);
     const html = resolve(["artifacts", "new", "html"]);
@@ -233,6 +290,23 @@ describe("a chunk that does not load", () => {
     expect(message).toMatch(/Reload/);
     // The cause survives for whoever reads the console.
     expect((error as ChunkLoadError).cause).toBeInstanceOf(TypeError);
+  });
+
+  // ITS SENTENCE NAMES THE PAGES THE CHUNK DRAWS, and a sidebar group need not
+  // be them: the Access group's Sign-in policy and Delegated decisions are
+  // Settings' chunk's, so "The Access screens" would also blame two pages that load.
+  test("names each page of a sidebar group its chunk draws, and none it does not", async () => {
+    serve("access", () => Promise.reject(new TypeError("Failed to fetch")));
+    const error = await loadChunk("access").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChunkLoadError);
+    const title = (error as ChunkLoadError).title.toLowerCase();
+    const group = WORKSPACES.flatMap((ws) => ws.sections).filter((s) => s.group === "Access");
+    expect(group.length, "the sidebar has no Access group for this to read").toBeGreaterThan(1);
+    for (const section of group) {
+      const where = resolve(section.path);
+      const drawn = where.resolved && chunkOf(where) === "access";
+      expect(title.includes(section.label.toLowerCase()), section.label).toBe(drawn);
+    }
   });
 
   // `React.lazy` keeps a rejection for the life of the page; this cache must
@@ -784,44 +858,6 @@ describe("a sidebar row", () => {
 });
 
 describe("the split", () => {
-  /** Where a module-relative or `~` import lands, as a path under `src/`. */
-  function target(from: string, source: string): string {
-    if (source.startsWith("~/")) return source.slice(2);
-    const parts = from.split("/").slice(0, -1);
-    for (const seg of source.split("/")) {
-      if (seg === "..") parts.pop();
-      else if (seg !== ".") parts.push(seg);
-    }
-    return parts.join("/");
-  }
-
-  /**
-   * Each module-relative or `~` import `m` makes that is not type-only, as
-   * the source it spells and the path under `src/` it lands on. A type-only
-   * import is erased and pulls in nothing.
-   */
-  function staticImports(m: Module) {
-    const found: { source: string; to: string }[] = [];
-    walk(parse(m.text, m.lang), (node) => {
-      if (
-        node.type !== "ImportDeclaration" &&
-        node.type !== "ExportNamedDeclaration" &&
-        node.type !== "ExportAllDeclaration"
-      )
-        return;
-      const decl = node as unknown as {
-        source?: unknown;
-        importKind?: string;
-        exportKind?: string;
-      };
-      if (decl.importKind === "type" || decl.exportKind === "type") return;
-      const source = stringValue(decl.source as never);
-      if (!source || !(source.startsWith("~/") || source.startsWith("."))) return;
-      found.push({ source, to: target(m.path, source) });
-    });
-    return found;
-  }
-
   // A SCREEN IMPORTED STATICALLY FROM OUTSIDE `routes/` IS BACK IN THE ENTRY.
   // The bundler follows a static import wherever it is, so one line in the
   // frame — a peek, a helper a screen happens to export — pulls that whole
@@ -881,31 +917,13 @@ describe("the split", () => {
     "contract/artifactsworkspace.ts",
   ];
 
-  /**
-   * The entry's static graph, walked from `main.tsx`: every module the first
-   * paint carries, each with the module that first imports it (none for the
-   * entry itself), which is the chain a failure prints.
-   */
-  function entryGraph(byPath: Map<string, Module>): Map<string, string> {
-    const from = new Map<string, string>([["main.tsx", ""]]);
-    const queue = ["main.tsx"];
-    for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
-      const m = byPath.get(path);
-      if (!m) continue;
-      for (const { to } of staticImports(m)) {
-        if (from.has(to)) continue;
-        from.set(to, path);
-        queue.push(to);
-      }
-    }
-    return from;
-  }
+  /** The entry, whose static graph is every module the first paint carries. */
+  const ENTRY = "main.tsx";
 
   test("the entry's static graph reaches no module only a screen needs", () => {
     const byPath = new Map(modules().map((m) => [m.path, m]));
-    const from = entryGraph(byPath);
-    const chain = (path: string): string =>
-      from.get(path) ? `${chain(from.get(path)!)} > ${path}` : path;
+    const from = staticClosure(ENTRY, byPath);
+    const chain = (path: string) => importChain(from, path);
     expect(
       SCREEN_ONLY.filter((path) => from.has(path)).map(chain),
       "move what the frame needs out of the screen's module",
@@ -929,7 +947,7 @@ describe("the split", () => {
   test("contract/artifacts.ts declares only what the entry's static graph reads", () => {
     const FRAME_CONTRACT = "contract/artifacts.ts";
     const byPath = new Map(modules().map((m) => [m.path, m]));
-    const entry = entryGraph(byPath);
+    const entry = staticClosure(ENTRY, byPath);
     const contract = byPath.get(FRAME_CONTRACT);
     expect(contract, `${FRAME_CONTRACT} no longer exists`).toBeDefined();
     expect(entry.has(FRAME_CONTRACT), `the entry no longer reaches ${FRAME_CONTRACT}`).toBe(true);
@@ -943,7 +961,7 @@ describe("the split", () => {
         const source = stringValue(decl.source);
         if (decl.importKind === "type" || !source) return;
         if (!(source.startsWith("~/") || source.startsWith("."))) return;
-        if (target(m.path, source) !== FRAME_CONTRACT) return;
+        if (resolveSource(m.path, source) !== FRAME_CONTRACT) return;
         for (const spec of decl.specifiers) {
           if (spec.type !== "ImportSpecifier" || spec.importKind === "type") continue;
           const imported = spec.imported as Node;

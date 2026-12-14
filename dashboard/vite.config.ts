@@ -374,17 +374,15 @@ export default defineConfig({
     target: "es2022",
     assetsDir: "assets",
     license: { fileName: NOTICES },
-    // The build's own warning, at the RAW size of the lazy-chunk budget. The
-    // authority is internal/api's TestTheDashboardFitsItsBudget, which holds
-    // every chunk the page fetches later to 150 KiB GZIPPED, as the engine
-    // sends it; this knob can only count raw kB (1,000 bytes). The chunks
-    // this build writes compress between 2.86x (the most compressible) and
-    // 3.48x, so 150 KiB x 1.024 x 2.86 = 439 kB is the raw size at which the
-    // most compressible chunk reaches the budget: the warning fires at or
-    // before the point the test fails, for every chunk, rather than at
-    // Vite's default 500 kB, where a chunk could be 175 KiB on the wire and
-    // the build still say nothing. Change the budget there, then this.
-    chunkSizeWarningLimit: 439,
+    // NO RAW-SIZE WARNING. The chunk budget is internal/api's
+    // TestTheDashboardFitsItsBudget, which holds every chunk the page fetches
+    // later to what the engine SENDS, gzipped. This knob counts raw kB, and no
+    // raw limit tracks a served one: a chunk of 10 KiB served or more
+    // compresses 2.0x to 4.0x, a smaller one as little as 1.0x. A limit low
+    // enough to warn before the least compressible chunk reaches the budget
+    // would warn about Settings on every build, and left unset, Vite's 500 kB
+    // default still warns on raw size alone; so the warning is off.
+    chunkSizeWarningLimit: Infinity,
     // The faces keep the paths they have always had. They arrive from
     // @crewlethq/tokens through its stylesheet rather than from public/, and
     // Vite would otherwise content-hash them into assets/. Two things depend

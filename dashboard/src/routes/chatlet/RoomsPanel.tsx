@@ -48,7 +48,8 @@ import type { ChatChannelSummary } from "~/protocol/index.ts";
 import type { ChatDock } from "./Chat.tsx";
 import { useChatDrafts } from "./drafts.ts";
 import { ChatFace } from "./Face.tsx";
-import { openRoomOf, samePlace, useChatFrame, useChatNav, type ChatPlace } from "./nav.tsx";
+import { useChatFrame, useChatNav } from "./nav.tsx";
+import { openRoomOf, samePlace, type ChatPlace } from "./places.ts";
 import { useChatPeople } from "./people.ts";
 import {
   DEFAULT_LIST_OPTIONS,

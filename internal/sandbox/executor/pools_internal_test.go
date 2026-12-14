@@ -56,24 +56,26 @@ func TestANodeKeepsThePoolsItRunsWithTheLimitsRoom(t *testing.T) {
 	}
 }
 
-// A SEAL AND A RESTORE ARE EACH COUNTED AT THEIR PART BUFFERS AND THEIR CODEC:
-// the sandbox states the codec alone (it links no object store backend) and
-// this package adds the transfer's buffers, so a node that seals keeps what
-// one seal and each restore at once hold whole, with the limit's room.
+// A SEAL AND A RESTORE ARE EACH COUNTED AT THEIR CODEC, AND THEIR PART
+// BUFFERS ONCE, in the object store's: a node on the bucket that seals keeps
+// the s3 backend's buffers whole (s3obj.BufferBytes, the budget every upload
+// and read takes its parts from) and beside them one seal's codec and each
+// restore's at once, with the limit's room, and no transfer's buffers again.
 //
-// Mutations, each red: count a seal or a restore at its codec alone, or at its
-// buffers alone; count the restores once whatever their number.
-func TestASealAndARestoreAreCountedAtTheirBuffersAndTheirCodec(t *testing.T) {
+// Mutations, each red: count a seal or a restore at its codec and its
+// transfer's buffers; leave a codec out; count the restores once whatever
+// their number; leave the object store's buffers out.
+func TestASealAndARestoreAreCountedAtTheirCodecBesideTheObjectStoresBuffers(t *testing.T) {
 	t.Parallel()
-	seal := int64(s3obj.TransferBufferBytes + sandbox.SealCodecBytes)
-	restore := int64(s3obj.TransferBufferBytes + sandbox.RestoreCodecBytes)
 	boxes := NodeWork{Boxes: true, Turns: 32, PeerReads: 64, LiveAdvances: 4}
 	sealing := boxes
-	sealing.Archives, sealing.Restores = true, 3
-	live := sandbox.SealsAtOnce*seal + 3*restore
+	sealing.ObjectBuffers, sealing.Archives, sealing.Restores = s3obj.BufferBytes, true, 3
+	live := int64(s3obj.BufferBytes + sandbox.SealsAtOnce*sandbox.SealCodecBytes + 3*sandbox.RestoreCodecBytes)
 	if got, want := sealing.MemoryPools(16<<30)-boxes.MemoryPools(16<<30), live+live/2; got != want {
-		t.Errorf("a node sealing with 3 restores at once keeps %d bytes more for them, want %d", got, want)
+		t.Errorf("a node on the bucket sealing with 3 restores at once keeps %d bytes more, want %d: the "+
+			"backend's buffers once and the codecs beside them", got, want)
 	}
+	seal, restore := int64(sandbox.SealCodecBytes), int64(sandbox.RestoreCodecBytes)
 	if got, want := SealPoolBytes(), sandbox.SealsAtOnce*seal*3/2; got != want {
 		t.Errorf("the seals are said to add %d bytes to the pools, want %d", got, want)
 	}

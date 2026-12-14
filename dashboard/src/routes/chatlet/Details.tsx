@@ -102,7 +102,8 @@ import type { QueryResult } from "~/lib/useQuery.ts";
 import type { ChatChannelDetail, ChatMember } from "~/protocol/index.ts";
 
 import { ChatFace } from "./Face.tsx";
-import { DETAILS_TABS, useChatFrame, useChatNav, type DetailsTab } from "./nav.tsx";
+import { useChatFrame, useChatNav } from "./nav.tsx";
+import { DETAILS_TABS, type DetailsTab } from "./places.ts";
 import { NotifyLevels } from "./notify.tsx";
 import { ChatSidePanel } from "./PanePanel.tsx";
 import { useChatPeople, type ChatPerson } from "./people.ts";

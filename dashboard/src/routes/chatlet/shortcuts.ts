@@ -11,7 +11,8 @@ import { useKeymap } from "~/app/keymap.ts";
 import type { ChatWaiting } from "~/lib/chatRooms.ts";
 import type { ChatChannelSummary } from "~/protocol/index.ts";
 
-import { openRoomOf, type ChatFrame, type ChatNav } from "./nav.tsx";
+import type { ChatFrame, ChatNav } from "./nav.tsx";
+import { openRoomOf } from "./places.ts";
 import { roomTitle, sectionRooms, unreadIn } from "./rooms.ts";
 
 /**

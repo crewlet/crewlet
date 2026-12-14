@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/paced"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
@@ -260,7 +261,9 @@ func (h *Handler) serveDocument(w http.ResponseWriter, r *http.Request, c artifa
 	if r.Method == http.MethodHead {
 		return
 	}
-	if _, err := newPacedWriter(w).Write(body); err != nil {
+	out := paced.NewWriter(w, time.Now)
+	defer out.End()
+	if _, err := out.Write(body); err != nil {
 		log.InfoContext(r.Context(), "artifacts_serve_cut", "artifact", c.Artifact.String(),
 			"error", err)
 		panic(http.ErrAbortHandler)
@@ -445,7 +448,9 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, c artifacts.
 			header.Set("ETag", pagepolicy.GzipTag(identity))
 			// http.ServeContent for its conditional and ranged answers
 			// over the kept body, written at the object store's pace.
-			http.ServeContent(newPacedWriter(w), r, "", time.Time{}, bytes.NewReader(body))
+			pw := newPacedResponse(w)
+			defer pw.out.End()
+			http.ServeContent(pw, r, "", time.Time{}, bytes.NewReader(body))
 			return
 		}
 		gz = false
@@ -456,6 +461,19 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, c artifacts.
 		// keep compressed, since a range of a stream compressed as it
 		// goes has no stable offsets.
 		gz = false
+	}
+	if gz {
+		// ONE OF THE NODE'S FEW COMPRESSORS, or the identity bytes at once
+		// (objstore.StreamedGzips): past the cap a download costs bytes, never
+		// a wait.
+		release, ok := h.objects.TakeGzip()
+		if ok {
+			defer release()
+		} else {
+			gz = false
+			log.InfoContext(r.Context(), "artifacts_serve_gzip_busy", "artifact", c.Artifact.String(),
+				"key", obj.Key.String())
+		}
 	}
 	etag := identity
 	if gz {
@@ -519,7 +537,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, c artifacts.Tic
 	obj objstore.Object, start, length int64, status int, gz bool) {
 
 	ctx := r.Context()
-	rc, err := h.objects.Open(ctx, obj)
+	rc, err := h.objects.OpenServed(ctx, obj)
 	if err != nil {
 		h.contentFailed(w, r, c, obj, err)
 		return
@@ -538,6 +556,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, c artifacts.Tic
 		h.contentFailed(w, r, c, obj, err)
 		return
 	}
+	body := io.MultiReader(bytes.NewReader(head[:n]), endAt(src, length-int64(n)))
 	header := w.Header()
 	if gz {
 		header.Set("Content-Encoding", "gzip")
@@ -548,13 +567,11 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, c artifacts.Tic
 	if r.Method == http.MethodHead {
 		return
 	}
-	body := io.MultiReader(bytes.NewReader(head[:n]), endAt(src, length-int64(n)))
+	send := paced.Send
 	if gz {
-		err = copyPacedGzip(w, body)
-	} else {
-		err = copyPaced(w, body)
+		send = paced.SendGzip
 	}
-	if err != nil {
+	if err := send(w, body, time.Now); err != nil {
 		log.InfoContext(ctx, "artifacts_serve_cut", "artifact", c.Artifact.String(),
 			"key", obj.Key.String(), "error", err)
 		panic(http.ErrAbortHandler)
@@ -733,122 +750,28 @@ func documentType(contentType string, documentDest bool) bool {
 
 // ---- pacing ------------------------------------------------------------- //
 //
-// ON THE WALL CLOCK, ALWAYS: a write deadline is the connection's, read by the
-// network stack against real time, so the handler's injectable clock (which
-// decides tickets and verdict ages) has no say in it.
+// EVERY BODY GOES OUT THROUGH paced, the one pace every leg a file's bytes
+// cross is held to: the server's write timeout is deliberately unset, so a
+// route that streams a body bounds it itself, and a client that opened a
+// download and never read it would otherwise hold a handler and a connection
+// for ever. ON THE WALL CLOCK, ALWAYS: a write deadline is the connection's,
+// read by the network stack against real time, so the handler's injectable
+// clock (which decides tickets and verdict ages) has no say in it.
 
-// copyPaced writes src to the client a mebibyte at a time, each under its own
-// [objstore.MiBPace] write deadline, set once the mebibyte is in hand, so the
-// time spent waiting on the store for it is never the client's. Done only where
-// src ends in io.EOF itself ([objstore.Fill]).
-//
-// THE OBJECT STORE'S ONE FLOOR, the pace every leg a file's bytes cross is
-// held to: the server's write timeout is deliberately unset, so a route that
-// streams a body bounds it itself, and a client that opened a download and
-// never read it would otherwise hold a handler and a connection for ever.
-func copyPaced(w http.ResponseWriter, src io.Reader) error {
-	rc := http.NewResponseController(w)
-	buf := make([]byte, objstore.MiB)
-	for {
-		n, end, err := objstore.Fill(src, buf)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			if err := deadline(rc); err != nil {
-				return err
-			}
-			if _, err := w.Write(buf[:n]); err != nil {
-				return err
-			}
-		}
-		if end {
-			return nil
-		}
-	}
-}
-
-// copyPacedGzip is [copyPaced] for a body compressed as it streams: each
-// mebibyte read from the store is compressed into memory, and what that
-// produced is written under a fresh deadline.
-func copyPacedGzip(w http.ResponseWriter, src io.Reader) error {
-	rc := http.NewResponseController(w)
-	var out bytes.Buffer
-	zw := gzip.NewWriter(&out)
-	buf := make([]byte, objstore.MiB)
-	send := func() error {
-		if out.Len() == 0 {
-			return nil
-		}
-		if err := deadline(rc); err != nil {
-			return err
-		}
-		_, err := w.Write(out.Bytes())
-		out.Reset()
-		return err
-	}
-	for {
-		n, end, err := objstore.Fill(src, buf)
-		if err != nil {
-			return err
-		}
-		if _, err := zw.Write(buf[:n]); err != nil {
-			return err
-		}
-		if end {
-			if err := zw.Close(); err != nil {
-				return err
-			}
-			return send()
-		}
-		if err := zw.Flush(); err != nil {
-			return err
-		}
-		if err := send(); err != nil {
-			return err
-		}
-	}
-}
-
-// deadline arms the connection's write deadline for one mebibyte. A writer that
-// cannot carry one has no connection to bound.
-func deadline(rc *http.ResponseController) error {
-	err := rc.SetWriteDeadline(time.Now().Add(objstore.MiBPace))
-	if errors.Is(err, http.ErrNotSupported) {
-		return nil
-	}
-	return err
-}
-
-// pacedWriter is a response writer whose body goes out a mebibyte at a time
-// under the same deadline: for a body already in memory, written by
-// http.ServeContent, where nothing waits on the store between writes.
-type pacedWriter struct {
+// pacedResponse is w with its body written through one [paced.Writer], for a
+// body already in memory that http.ServeContent writes. The caller defers
+// out.End.
+type pacedResponse struct {
 	http.ResponseWriter
-	rc *http.ResponseController
+	out *paced.Writer
 }
 
-func newPacedWriter(w http.ResponseWriter) *pacedWriter {
-	return &pacedWriter{ResponseWriter: w, rc: http.NewResponseController(w)}
+func newPacedResponse(w http.ResponseWriter) pacedResponse {
+	return pacedResponse{ResponseWriter: w, out: paced.NewWriter(w, time.Now)}
 }
 
-func (p *pacedWriter) Write(b []byte) (int, error) {
-	written := 0
-	for len(b) > 0 {
-		n := min(len(b), objstore.MiB)
-		if err := deadline(p.rc); err != nil {
-			return written, err
-		}
-		m, err := p.ResponseWriter.Write(b[:n])
-		written += m
-		if err != nil {
-			return written, err
-		}
-		b = b[n:]
-	}
-	return written, nil
-}
+func (p pacedResponse) Write(b []byte) (int, error) { return p.out.Write(b) }
 
 // Unwrap is what lets http.ResponseController reach the connection through
 // this writer.
-func (p *pacedWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
+func (p pacedResponse) Unwrap() http.ResponseWriter { return p.ResponseWriter }

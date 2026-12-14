@@ -12,7 +12,7 @@ import { repoPath } from "~/lib/code.ts";
 import { fmtCount, plural } from "~/lib/format.ts";
 import { useCodeQuery } from "~/lib/useCodeQuery.ts";
 import type { CodeFindMatch } from "~/protocol/index.ts";
-import { EntryGlyph } from "../ui.tsx";
+import { EntryGlyph } from "../pageMarks.tsx";
 import { REFUSED_CODES, refusalSentence } from "./marks.ts";
 
 /** How many files one answer offers: the best, best first. */
