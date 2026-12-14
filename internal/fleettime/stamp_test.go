@@ -596,6 +596,45 @@ func TestAQueryBoundSelectsExactlyTheStampsPassedWould(t *testing.T) {
 	}
 }
 
+// A STARTS' QUERY BOUND SELECTS EXACTLY WHAT OLDER WOULD: a row whose start is
+// before StartsAgedAt less d is older than d and one at or after it is not, at
+// every instant around the window, so a sweep never takes a start early.
+func TestAStartsQueryBoundSelectsExactlyTheStartsOlderWould(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		s := p.stamp.at(t0).Started()
+		for _, by := range []time.Duration{-time.Hour, -2 * time.Second, -time.Nanosecond, 0, time.Nanosecond,
+			2 * time.Second, time.Hour} {
+			judge := p.judge.at(t0.Add(window + by))
+			selected := s.Shown().Before(judge.StartsAgedAt().Add(-window)) //fixedwait:stated instants fixed clocks set
+			if selected != s.Older(judge, window) {
+				t.Errorf("%+v stamped, %+v judged %s past: the bound selects the start %v, Older says %v",
+					p.stamp, p.judge, by, selected, s.Older(judge, window))
+			}
+		}
+	}
+}
+
+// A READ ASKED AT ONE READING BRACKETS THE FLEET'S TIME: its floor is never past
+// it and its ceiling never short of it, whichever way the asker runs, so a
+// horizon counted back from the floor hides no row inside it and the ceiling
+// none stamped at or before it; the floor is StartsAgedAt's, of that reading.
+func TestAReadAskedAtOneReadingBracketsTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		asker := p.judge.at(t0).Pinned()
+		floor, ceiling := asker.AskedAt()
+		if floor.After(t0) || ceiling.Before(t0) { //fixedwait:stated instants fixed clocks set
+			t.Errorf("%+v asked: floor %v and ceiling %v do not bracket the fleet's time %v",
+				p.judge, floor, ceiling, t0)
+		}
+		if !floor.Equal(asker.StartsAgedAt()) {
+			t.Errorf("%+v asked: floor %v, but the same reading ages starts at %v",
+				p.judge, floor, asker.StartsAgedAt())
+		}
+	}
+}
+
 // A CALENDAR WINDOW IS CUT AT THE LATEST AND ITS END PASSES AT THE EARLIEST:
 // a node rolls to the next window no later than the fleet's time reaches the
 // boundary and at most its measure's error both ways before; the end a holder

@@ -125,6 +125,12 @@
 //     column of one polarity, which a store compares where Passed cannot run.
 //     Each is the edge its type's Passed judges at, so a row is selected
 //     exactly when its stamp would read as passed.
+//   - Clock.StartsAgedAt: the same for a column of starts, the earliest edge
+//     [Started.Older] ages at, so a sweep or a history's horizon counted back
+//     from it drops a row only once it is surely past.
+//   - Clock.AskedAt: one reading's two edges for a read pinned across nodes,
+//     its horizon counted back from the earliest and its newest rows capped
+//     at the latest, so neither end hides a row early.
 //
 // # What is deliberately absent
 //
