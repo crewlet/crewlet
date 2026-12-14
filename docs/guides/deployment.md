@@ -109,11 +109,13 @@ hours of each other:
 
 - The [object collector](../concepts/object-store.md#collection-and-audit)
   deletes an object no row names only once its key, minted by the node that
-  uploaded it, and the store's own record of when it was written are both more
-  than a day old by the clock of the node running the collector, while a write
-  may still name a key twelve hours old by the clock of the node deciding it.
-  That leaves twelve hours, and a collector's clock running further ahead of
-  the writer's than that deletes an object a write still names.
+  uploaded it, is more than a day old by the clock of the node running the
+  collector, while a write may still name a key twelve hours old by the clock
+  of the node deciding it. That leaves twelve hours, and a collector's clock
+  running further ahead of the writer's than that deletes an object a write
+  still names. The store's own record of when the object was written, and of
+  when an unfinished upload began, is judged on the store's own clock instead
+  (below).
 - Gitlet's `code-retention` duty removes a
   [retired pack's](../concepts/object-store.md#live-retired-and-derived-references)
   row once the instant the broker stamped on its retirement is a day old by the
@@ -313,7 +315,12 @@ one-time setup state's spent claim is held past that
 The [identity trail's](../concepts/identity-and-access.md#two-retention-horizons-and-one)
 retention horizons, and the instants its log stamped (a session's end, an
 invitation's redemption, a credential's revocation), are read on that log's
-clock the same way.
+clock the same way. So are the instants the
+[object store](../concepts/object-store.md#collection-and-audit) stamps (when
+an object was written, when an unfinished upload began), against the store's
+clock as each collection begins: the `Date` a bucket answers, floored to the
+second, or the time the `nats` bucket's stream leader answers. A store that
+answers no time has nothing deleted or abandoned on that pass.
 
 NTP keeps machines within milliseconds of each other; a host without it drifts,
 and a virtual machine restored from a snapshot can come back hours off.
