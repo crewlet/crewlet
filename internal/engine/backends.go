@@ -763,7 +763,7 @@ func derivedObjectsReservation(limit, declared int64) int64 {
 // openStream dials or starts the broker, and answers the connection
 // coordination should ride (ADR-0001): the queue's own on an external broker,
 // on the embedded one a SECOND to the in-process server, shared with the
-// seat-memory replay and the backup, off the mailboxes' read loop.
+// backup's stream copies, off the mailboxes' read loop.
 //
 // Two connections fail independently, so a node could hold leases while deaf
 // to its inbox: the second is dialled WATCHED ([jetstream.Queue.DialWatched])

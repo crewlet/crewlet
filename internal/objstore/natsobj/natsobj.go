@@ -180,8 +180,9 @@
 //
 // Across a link every transfer takes its bytes from the link's ONE window
 // ([Config.Window], internal/jsapi's Window): a put's piece until its
-// acknowledgement, a download's pull of one piece until the piece is in, a walk's pull of a window of headers or names until it ends, and a
-// leader's read of a whole piece, larger than the window, alone
+// acknowledgement, a download's pull of one piece until the piece is in, a
+// walk's pull of a window of headers or names until it ends, and a leader's
+// read of a whole piece, larger than the window, alone
 // ([reading.caughtUp]). A link carries what a node sends in the order it was
 // sent, and what comes back in the order it was sent back, so a request sent
 // behind the node's transfers (at a first-in, first-out bottleneck, its
@@ -330,9 +331,9 @@ type Config struct {
 	// Window is the ONE window of that link (internal/queue/jetstream's
 	// LinkWindow), required with AcrossLink and refused without it: every
 	// put's piece, every download's pull of a piece and every walk's pull
-	// takes its bytes from it, beside the memory replays' pulls on the same
-	// link, so what the node holds out on the link both ways never crosses
-	// the floor in more than a request's term leaves ([jsapi.LinkWindow]).
+	// takes its bytes from it, so what the node holds out on the link both
+	// ways never crosses the floor in more than a request's term leaves
+	// ([jsapi.LinkWindow]).
 	// On a member's own client the puts share [memberWindow] of their own.
 	Window *jsapi.Window
 	// Link is the meter of that link (internal/queue/jetstream's LinkMeter),

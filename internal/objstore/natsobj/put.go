@@ -118,8 +118,8 @@ func (b *Backend) Put(ctx context.Context, name string, r io.Reader, m objstore.
 // pieces of [MessageBytes] are published IN ORDER from ONE buffer, refilled as
 // each publish returns (nats.go copies a payload at the publish; only a
 // RE-publish reads it again), each taking its share ([Backend.pieceTake]) of
-// the window first: across a link the link's ONE window, shared by downloads,
-// walks and memory replays both ways; on a member's own client [memberWindow]
+// the window first: across a link the link's ONE window, shared by downloads
+// and walks both ways; on a member's own client [memberWindow]
 // messages the connection's puts share. NO PUBLISH RETRY: the library's retry
 // of a piece answered "no responders" re-sends from its one reused message
 // over its one reused buffer, which by then holds a later piece. A piece the
