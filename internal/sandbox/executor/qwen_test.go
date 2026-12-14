@@ -44,17 +44,17 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 }
 
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
-// FOLLOW ITS WIRING: the key in the settings and the shell's environment;
-// the bridge as `httpUrl` held to the question hold, its tools always
-// offered; co-author trailer, memory, statistics and updates off, the chat
-// file kept; agent, ask and plan tools denied; the run's skills named, a hook
-// reporting a load; the note instruction last; the helper told the routes and
-// the bridge, nothing secret. A run wired to nothing has no hook, skills or
-// instruction; one handed no key signs in with the paid login.
+// FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
+// bridge as `httpUrl` held to the question hold, its tools always offered;
+// co-author trailer, memory, statistics and updates off, the chat file kept;
+// ask and plan tools denied, the agent tool offered; the run's skills named, a
+// hook reporting a load; the note instruction last; the helper told the routes
+// and the bridge, nothing secret. Wired to nothing: no hook, skills or
+// instruction; handed no key: the paid login.
 //
 // Mutations, each red: key to OPENAI_API_KEY (or unset for the shell); drop
-// alwaysLoadTools; gitCoAuthor on; drop a denied tool; instruction or hook
-// unwired; the helper handed the key; a keyless run signed in as openai.
+// alwaysLoadTools; gitCoAuthor on; drop a denied tool, or deny agent; an
+// unwired instruction or hook; the helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
 	settings, helper, b, p := writtenQwen(t, qwenWired())
@@ -76,7 +76,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	for _, d := range deny {
 		denied = append(denied, d.(string))
 	}
-	if want := []string{"agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
+	if want := []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}; !slices.Equal(denied, want) {
 		t.Errorf("the settings deny %v, want %v", denied, want)
 	}
 	if skill := boxFile(t, b, p.QwenSkills()+"/crewlet-probe/SKILL.md"); !strings.Contains(skill, `name: "crewlet-probe"`) {

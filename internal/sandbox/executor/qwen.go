@@ -306,10 +306,15 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 
 // qwenDenied is every tool of Qwen Code's a headless run must not reach,
 // each removed outright by `permissions.deny` (measured under ACP on 0.28.4:
-// none of the four offered): agent, a subagent whose loop Qwen Code never
-// asks for notes in; ask_user_question, which asks nobody; and plan mode,
-// which stops the run to wait for an approval nobody gives.
-var qwenDenied = []string{"agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode"}
+// none offered): ask_user_question, which asks nobody, and plan mode, which
+// stops the run to wait for an approval nobody gives.
+//
+// NOT `agent`: a seat fans out with its harness's own subagents. What that
+// costs is a note's wait: Qwen Code asks for notes only between the main
+// agent's tool batches, never inside a subagent's loop, so a note handed to
+// the run waits while a subagent runs. Its requests are the run's
+// ([qwenEvents.Requests]).
+var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}
 
 // qwenSettings is the run's settings, Qwen Code's system tier
 // ([Paths.QwenSettings]):

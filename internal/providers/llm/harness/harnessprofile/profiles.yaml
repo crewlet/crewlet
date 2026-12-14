@@ -1563,7 +1563,10 @@ gemini-cli:
 
 qwen-code:
   # A seat's executor, over ACP (internal/sandbox/executor, qwen.go). Nothing
-  # measured refuses root under --approval-mode yolo.
+  # measured refuses root under --approval-mode yolo. It runs Qwen Code's own
+  # subagents (its agent tool offered), at a cost: a note handed to the run
+  # waits while one runs, since Qwen Code asks for notes only between the main
+  # agent's tool batches (qwenDenied).
   executor:
     runner: true
     first_request: box
