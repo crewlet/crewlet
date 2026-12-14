@@ -107,6 +107,9 @@
   - `internal/engine.TestAGhostStopsCountingOnceItsRowHasStoodTheBoundOnTheStoresClock`
   - `internal/engine.TestAnUnreadApplyStatusClockFailsOpenAsAnUnreadPlaneDoes`
   - `internal/engine.TestAPeersRowIsJudgedOnAClockReadAfterIt`
+  - `internal/seataccess.TestARequestLapsesOnTheRegistersClockNotItsAskers`
+  - `internal/seataccess.TestAnUnreadRegisterClockLapsesNoRequest`
+  - `internal/seataccess.TestTheOpenRequestsAreEveryOneStillOpen`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -138,7 +141,11 @@ clock from them, once, at its first hearing.
 A person's retry of a model, or restart of an MCP server, is an ask, which each
 node applies once, clearing what it opened, or restarting what it started,
 before the instant it heard the record less the record's age on the register's
-clock; the asker's own instant is shown, never judged. A reading judged only where it was gathered (the model
+clock; the asker's own instant is shown, never judged. An agent's grant
+request ages the same way: its month (`seataccess.RequestTTL`) runs from the
+register's stamp, read after the list, and lapses it from the open requests
+and the sweep, which deletes it; its `AskedAt` is only shown. Unread, the
+sweep deletes nothing and every request stays open. A reading judged only where it was gathered (the model
 alarms', the Models page's) restates what is left as an instant on the
 gathering node's clock, read after the bucket's.
 
