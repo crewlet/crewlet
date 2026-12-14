@@ -21,7 +21,9 @@ export async function copyWhole(read: () => Promise<string>): Promise<boolean> {
       await clipboard.write([new Item({ "text/plain": blob })]);
       return true;
     } catch {
-      await text;
+      // The item, not the read: a browser that refuses before it reads the item, as a
+      // permission check does, leaves the item's failure, the read's own, unhandled.
+      await blob;
       return false;
     }
   }
