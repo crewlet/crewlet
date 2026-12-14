@@ -152,7 +152,7 @@ var omittedInventory = map[string][]string{
 		"RawWebhook.first_party", "RawWebhook.replayed", "SeatPaused.stop_running",
 		"SeatProviderParked.subscription", "SubagentBatched.round", "TaskAssigned.timeout_seconds",
 		"ToolSkillPageChanged.walk", "ToolTally.failed", "ToolTally.refused", "ToolTally.total_ms",
-		"ToolTally.unavailable", "TurnCompleted.acted", "TurnCompleted.suspended",
+		"ToolTally.unavailable", "TurnCompleted.suspended",
 		"TurnTally.failed", "TurnTally.reviews", "TurnTally.sent_back", "TurnTally.unaccepted",
 		"TurnTokens.cache_read", "TurnTokens.cache_write", "TurnTokens.input", "TurnTokens.output",
 		"WorkPickup.progressed", "WorkPickup.ready_capped",
