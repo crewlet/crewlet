@@ -285,7 +285,7 @@ const (
 	// default, required where a harness reports a spent plan AS its answer
 	// (Claude Code, on a ZERO exit).
 	//
-	// On a run not reported failed (non-zero exit or [Profile.ErrorPaths]) the
+	// On a run not reported failed (non-zero exit, [Profile.ErrorPaths] or [Profile.ErrorMatch]) the
 	// answer is the model's own words, so a sentinel counts only where it BEGINS
 	// the answer's first non-empty line; anywhere in a failed run. Stderr is
 	// matched anywhere. Without the anchoring a seat asked about its quota
@@ -899,6 +899,13 @@ type Profile struct {
 	// ErrorPaths locates a boolean the harness sets when it failed despite
 	// exiting zero.
 	ErrorPaths []Path `yaml:"error_paths,omitempty"`
+
+	// ErrorMatch is a line the harness prints when it failed despite exiting
+	// zero, for a harness that says so by a value rather than a boolean
+	// ErrorPaths could read: Antigravity CLI's `result` with `status: "ERROR"`,
+	// which a per-minute 429 ends on, exit 0 (measured on 1.5.30). A line
+	// meeting every condition marks the run failed.
+	ErrorMatch []Match `yaml:"error_match,omitempty"`
 
 	// Usage locates the token counts in stdout, or in the report
 	// [Profile.UsageFileArgs] or [Profile.UsageArgs] names.
@@ -1752,6 +1759,9 @@ func (p *Profile) problems() []string {
 			"only exists in a jsonl stream", p.EffectiveOutput())
 	}
 	p.validateEveryStep(add)
+	if len(p.ErrorMatch) > 0 {
+		validateMatches(add, "error_match", p.ErrorMatch)
+	}
 	for _, ch := range p.channels() {
 		ch.validate(add)
 	}

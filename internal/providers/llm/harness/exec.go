@@ -519,7 +519,7 @@ func extractObject(p harnessprofile.Profile, stdout string) extracted {
 	}
 	text, located := firstString(doc, p.TextPaths)
 	out := extracted{text: text, located: located}
-	out.failed = firstBool(doc, p.ErrorPaths)
+	out.failed = firstBool(doc, p.ErrorPaths) || len(p.ErrorMatch) > 0 && matches(doc, p.ErrorMatch)
 	out.input, out.reported = firstInt(doc, p.Usage.Input)
 	if got, ok := firstInt(doc, p.Usage.Output); ok {
 		out.output, out.reported = got, true
@@ -588,7 +588,7 @@ func (e *streamExtractor) event(doc map[string]any) {
 			e.text.WriteString(chunk)
 		}
 	}
-	if firstBool(doc, p.ErrorPaths) {
+	if firstBool(doc, p.ErrorPaths) || len(p.ErrorMatch) > 0 && matches(doc, p.ErrorMatch) {
 		out.failed = true
 	}
 	if got, ok := firstInt(doc, p.Usage.Input); ok {

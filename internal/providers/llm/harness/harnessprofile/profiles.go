@@ -134,6 +134,7 @@ func (p Profile) Clone() Profile {
 	out.HostCredentialPaths = append([]string(nil), p.HostCredentialPaths...)
 	out.TextPaths = clonePaths(p.TextPaths)
 	out.ErrorPaths = clonePaths(p.ErrorPaths)
+	out.ErrorMatch = cloneMatches(p.ErrorMatch)
 	out.Usage = UsagePaths{
 		Input:      clonePaths(p.Usage.Input),
 		Output:     clonePaths(p.Usage.Output),

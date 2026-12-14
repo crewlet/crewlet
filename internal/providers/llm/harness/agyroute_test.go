@@ -1,0 +1,214 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/crewlet/crewlet/internal/providers/llm"
+)
+
+// Antigravity CLI, as the fake plays it: the server from the call
+// directory's .agents/mcp_config.json, no id of its own with a call, and the
+// record its stream-json stdout — a step per model response with its prose
+// and its own counts (the prompt without its cached part), then a step per
+// call as it starts and as it ends, and a `result` per input line (measured
+// on 1.5.30; see the profile). A tool listed with _meta
+// "antigravity/alwaysLoad" is declared to the model by name,
+// `mcp_crewlet_<tool>`, its arguments the call's parameters; any other is
+// reached through agy's own call_mcp_tool, as is a call whose Asked is
+// "call_mcp_tool".
+func init() {
+	fakeHarnesses["antigravity-cli"] = fakeHarness{
+		server: func() (string, []string, error) {
+			raw, err := os.ReadFile(filepath.Join(".agents", "mcp_config.json"))
+			if err != nil {
+				return "", nil, err
+			}
+			return serverIn(raw)
+		},
+		recorder: func(fakeScript, []byte) (fakeRecorder, error) {
+			return &agyRecorder{out: json.NewEncoder(os.Stdout), eager: map[string]bool{}}, nil
+		},
+	}
+}
+
+const agyFakeConversation = "00000000-0000-4000-8000-00000000a6c1"
+
+type agyRecorder struct {
+	out   *json.Encoder
+	eager map[string]bool
+	step  int
+	calls []int
+}
+
+func (a *agyRecorder) listed(tools []*sdk.Tool) {
+	for _, tool := range tools {
+		a.eager[tool.Name] = tool.Meta["antigravity/alwaysLoad"] == true
+	}
+}
+
+// stepLine writes one step_update, numbering it.
+func (a *agyRecorder) stepLine(index int, fields map[string]any) {
+	fields["conversation_id"], fields["step_index"] = agyFakeConversation, index
+	_ = a.out.Encode(map[string]any{"event": "step_update", "step_update": fields})
+}
+
+func (a *agyRecorder) begin(_ string, _ []string) {
+	cwd, _ := os.Getwd()
+	_ = a.out.Encode(map[string]any{"event": "init", "conversation_id": agyFakeConversation,
+		"init": map[string]any{"cwd": cwd, "tools": []string{"call_mcp_tool", "run_command", "search_web", "view_file"}}})
+	a.stepLine(0, map[string]any{"state": "DONE", "step_type": "user_input"})
+	a.step = 1
+}
+
+// agyCallStep is a call's step as the stream writes it.
+func (a *agyRecorder) agyCallStep(c fakeCall) map[string]any {
+	switch {
+	case c.Own:
+		return map[string]any{"step_type": "tool", "tool_name": c.Name,
+			"tool_info": map[string]any{"name": c.Name, "parameters": orEmpty(c.Args)}}
+	case a.eager[c.Name] && c.Asked != "call_mcp_tool":
+		name := "mcp_crewlet_" + c.Name
+		return map[string]any{"step_type": "tool", "tool_name": name,
+			"tool_info": map[string]any{"name": name, "parameters": orEmpty(c.Args)}}
+	default:
+		return map[string]any{"step_type": "tool", "tool_name": "call_mcp_tool",
+			"tool_info": map[string]any{"name": "call_mcp_tool", "parameters": map[string]any{
+				"ServerName": "crewlet", "ToolName": c.Name, "Arguments": orEmpty(c.Args)}}}
+	}
+}
+
+func (a *agyRecorder) asked(_ int, r fakeResponse, _ []string) {
+	response := map[string]any{"state": "DONE", "step_type": "agent_response", "usage": map[string]any{
+		"input_tokens": r.Usage.Input, "output_tokens": r.Usage.Output, "cache_read_tokens": r.Usage.CacheRead,
+		"thinking_tokens": 0, "total_tokens": r.Usage.Input + r.Usage.Output}}
+	if r.Text != "" {
+		response["text_delta"] = r.Text
+	}
+	a.stepLine(a.step, response)
+	a.step++
+	a.calls = a.calls[:0]
+	for _, c := range r.Calls {
+		started := a.agyCallStep(c)
+		started["state"] = "ACTIVE"
+		a.stepLine(a.step, started)
+		a.calls = append(a.calls, a.step)
+		a.step++
+	}
+}
+
+func (a *agyRecorder) answered(_ int, r fakeResponse, _ []string, results []string) {
+	for j, c := range r.Calls {
+		done := a.agyCallStep(c)
+		done["state"] = "DONE"
+		done["tool_info"].(map[string]any)["output"] = results[j]
+		a.stepLine(a.calls[j], done)
+	}
+}
+
+func (a *agyRecorder) end(script fakeScript, total fakeUsage, last string) int {
+	result := map[string]any{"conversation_id": agyFakeConversation, "status": "SUCCESS", "response": last,
+		"usage": map[string]any{"input_tokens": total.Input, "output_tokens": total.Output,
+			"cache_read_tokens": total.CacheRead, "thinking_tokens": 0, "total_tokens": total.Input + total.Output}}
+	if script.IsError {
+		result["status"], result["response"], result["error"] = "ERROR", "", script.Result
+	}
+	_ = a.out.Encode(map[string]any{"event": "result", "result": result})
+	return script.Exit
+}
+
+// AN ANTIGRAVITY RUN IS READ FROM ITS STREAM, ITS CALLS TO THE ENGINE'S TOOLS
+// UNDER THE NAMES IT DECLARES THEM BY. The relay lists every tool always
+// loaded, so agy declares `mcp_crewlet_search` and its stream names the call
+// so, its arguments the step's parameters; each request is charged its own
+// step's counts as it is read, the calls of a response made in turn.
+//
+// Mutation: drop the profile's eager call rule, or its host_prefix, and the
+// search is not the host's call on the first request.
+func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
+	t.Parallel()
+	p := fakeAs(t, "antigravity-cli", routeCase, nil)
+	holdsTheRoute(t, p, llm.ServeOptions{
+		Relists: true, ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsInTurn,
+		RecordsCallsLate: true,
+	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
+}
+
+// A CALL THE MODEL MAKES THROUGH call_mcp_tool IS THE HOST'S TOO: agy keeps
+// its own route to every server's tools beside the names it declares, and
+// files a call made by it under the server and tool its parameters name,
+// the arguments an object (measured on 1.5.30).
+//
+// Mutation: drop the profile's call_mcp_tool rule, and the call is no request's.
+func TestAnAntigravityCallThroughItsOwnRouteIsTheHosts(t *testing.T) {
+	t.Parallel()
+	p := fakeAs(t, "antigravity-cli", fakeScript{Responses: []fakeResponse{
+		{Text: "Looking it up.", Calls: []fakeCall{{Name: "search", Asked: "call_mcp_tool",
+			Args: map[string]any{"q": "release notes"}}}, Usage: fakeUsage{Input: 100, Output: 20}},
+		{Text: "Done.", Usage: fakeUsage{Input: 140, Output: 9}},
+	}}, nil)
+	host := newTestHost(t, "search")
+	host.handle("search", func(context.Context, map[string]any) (string, bool) { return "3 results", false })
+	if _, err := p.Complete(t.Context(), phase(host)); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	turns := host.latestTurns()
+	if len(turns) != 2 || len(turns[0].Calls) != 1 {
+		t.Fatalf("the host was told %+v, want both requests, the first with its call", turns)
+	}
+	if c := turns[0].Calls[0]; c.Name != "search" || !c.Host || c.Arguments["q"] != "release notes" {
+		t.Errorf("the call was read as %+v, want the host's search with its arguments", c)
+	}
+}
+
+// A SPENT DAILY QUOTA SITS THE ENTRY OUT; A PER-MINUTE LIMIT DOES NOT. agy
+// ends a run whose project spent its day at once, exit 3, its QuotaFailure
+// naming a quota id per day; a per-minute 429 it retries itself, and one
+// still refused after eight attempts fails the run alone (both measured on
+// 1.5.30).
+//
+// Mutation: drop the profile's limit marker, or widen it to RESOURCE_EXHAUSTED,
+// and one of the two is read the other's way; drop its error_match, and the
+// per-minute run, exit 0, is an empty answer.
+func TestAnAntigravityDailyQuotaSitsTheEntryOut(t *testing.T) {
+	t.Parallel()
+	const daily = "agent executor error: generating and executing: Error 429, Message: Quota exceeded for quota " +
+		"metric 'Generate Content API requests per day', Status: RESOURCE_EXHAUSTED, Details: [map[@type:" +
+		"type.googleapis.com/google.rpc.QuotaFailure violations:[map[quotaId:GenerateRequestsPerDayPerProjectPerModel" +
+		"-FreeTier]]]]"
+	const perMinute = "API error (attempt 8): Error 429, Message: Resource has been exhausted (e.g. check quota)., " +
+		"Status: RESOURCE_EXHAUSTED, Details: []"
+	for _, tc := range []struct {
+		name, said string
+		exit       int
+		sitsOut    bool
+	}{
+		{"daily", daily, 3, true},
+		{"per-minute", perMinute, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := fakeAs(t, "antigravity-cli", fakeScript{Exit: tc.exit, IsError: true, Result: tc.said}, nil)
+			_, err := p.Complete(t.Context(), phase(newTestHost(t, "search")))
+			if err == nil {
+				t.Fatal("a failed run came back as an answer")
+			}
+			if limited := llm.KindOf(err) == llm.KindRateLimit; limited != tc.sitsOut {
+				t.Errorf("err = %v (kind %v), want a spent plan %v", err, llm.KindOf(err), tc.sitsOut)
+			}
+			if out := p.SittingOut() != nil; out != tc.sitsOut {
+				t.Errorf("sitting out = %v, want %v", out, tc.sitsOut)
+			}
+			if !strings.Contains(err.Error(), "429") {
+				t.Errorf("err = %v, want the harness's own words", err)
+			}
+		})
+	}
+}

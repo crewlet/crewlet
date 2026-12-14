@@ -4926,6 +4926,9 @@ antigravity-cli:
   event_type_path: ["event"]
   text_events: ["result"]
   text_paths: [["result", "response"]]
+  # A per-minute 429 agy gave up on ends its result ERROR and exits 0
+  # (measured), so the run is failed by the result's status.
+  error_match: [{path: ["result", "status"], equals: "ERROR"}]
   usage:
     input: [["result", "usage", "input_tokens"]]
     output: [["result", "usage", "output_tokens"]]
@@ -4947,6 +4950,7 @@ antigravity-cli:
   # the whole conversation, so it charges nothing here.
   requests:
     source: stdout
+    host_prefix: "mcp_crewlet_"
     host_namespace: "crewlet"
     late_calls: true
     events:
@@ -4971,6 +4975,16 @@ antigravity-cli:
           name: ["step_update", "tool_info", "parameters", "ToolName"]
           args: ["step_update", "tool_info", "parameters", "Arguments"]
           namespace: ["step_update", "tool_info", "parameters", "ServerName"]
+      # The engine's tools are listed always loaded (internal/toolsession),
+      # so agy declares each by name and its step carries the call's
+      # arguments as its parameters (measured).
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "tool_name"], prefix: "mcp_crewlet_"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        call:
+          name: ["step_update", "tool_name"]
+          args: ["step_update", "tool_info", "parameters"]
       - match:
           - {path: ["event"], equals: "step_update"}
           - {path: ["step_update", "tool_name"], equals: "search_web"}

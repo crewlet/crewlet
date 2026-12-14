@@ -38,6 +38,12 @@ type fakeRecorder interface {
 	end(script fakeScript, total fakeUsage, last string) int
 }
 
+// fakeToolReader is a recorder that reads the listed tools whole before the
+// record begins, as a harness that offers a tool by its _meta does.
+type fakeToolReader interface {
+	listed(tools []*sdk.Tool)
+}
+
 // fakeHarness is how one harness is played: where its configuration names the
 // crewlet server, the `_meta` it sends with a call, and its recorder.
 type fakeHarness struct {
@@ -105,6 +111,9 @@ func playAs(script fakeScript, rec fakeRecorder, cs *sdk.ClientSession, meta fun
 		}
 		for _, tool := range listed.Tools {
 			tools = append(tools, tool.Name)
+		}
+		if reader, ok := rec.(fakeToolReader); ok {
+			reader.listed(listed.Tools)
 		}
 	}
 	rec.begin(model, tools)
