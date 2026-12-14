@@ -73,19 +73,18 @@ var sessionPlans = map[string]planStore{
 			"TodoWrite, EnterPlanMode and ExitPlanMode are never offered, so no plans/<slug>.md is written headless",
 		Fixture: "testdata/claude/2.1.330/plans"},
 	CodexName: {Kind: planNone,
-		Why: "0.171.0 offers no update_plan; create_goal writes goals_1.sqlite, which the engine never writes, " +
-			"and a resume from the rollout alone in a fresh CODEX_HOME answered get_goal with no goal",
+		Why:     "goal state lives in goals_1.sqlite; the active goal does not survive a carry",
 		Fixture: "testdata/codex/0.171.0/plans"},
 	CopilotName: {Kind: planNone,
 		Why: "1.0.114 in prompt mode offers no plan tool; its todos are rows of session-state/<session>/session.db, " +
-			"the SQLite file the pack leaves out (copilotPackAt)",
+			"which is binary and refused by the pack (copilotPackAt); files/ is tracked in #2631",
 		Fixture: "testdata/copilot/1.0.114/plans"},
 	GeminiCLIName: {Kind: planNone,
 		Why: "not measured: #2621 removes this runner"},
 	GrokName: {Kind: planInRecord,
 		Why: "2.0.15's TodoWrite, CreateGoal and CreatePlan write agent-host/sessions/<session>/session.sqlite, " +
-			"which the pack carries as the helper's snapshot; CreatePlan's copy at ~/.cursor/plans/<name>.plan.md " +
-			"is named by plan, not by session, and stays in the box",
+			"which the pack carries as the helper's snapshot; .cursor/plans/ is left behind: home-wide, " +
+			"named by the plan",
 		Fixture: "testdata/grok/2.0.15/plans"},
 	HermesName: {Kind: planInRecord,
 		Why: "0.23.3's todo_list call and result are messages of state.db, which the dump carries; restored into " +
@@ -97,8 +96,7 @@ var sessionPlans = map[string]planStore{
 		Fixture: "testdata/kimi/2.7.2/plans"},
 	MuseName: {Kind: planInRecord,
 		Why: "1.4.25's write_todos writes todo_snapshot_updated events to session.jsonl, which the pack carries; " +
-			"create_goal writes goals.db beside it, which the pack leaves out with cron.db, and a resume from " +
-			"what the pack carries forfeited the goal (goal_forfeited_store_absent) and answered get_goal with none",
+			"goals.db stays behind: goal state lives in SQLite, so the active goal does not survive a carry",
 		Fixture: "testdata/muse/1.4.25/plans"},
 	OpenCodeName: {Kind: planNone,
 		Why:     "2.3.2's build agent offers no todo or plan tool, and its API has no session.todo operation",
@@ -108,8 +106,9 @@ var sessionPlans = map[string]planStore{
 		Fixture: "testdata/pi/1.6.0/plans"},
 	QwenCodeName: {Kind: planFiles, Root: Paths.QwenDir,
 		Paths: []planPath{{Pattern: "todos/" + sessionToken + ".json", Format: "JSON: planId, todos, sessionId"}},
-		Why: "0.28.4 offers todo_write where a settings tier sets tools.todoWrite.enabled (off by default), " +
-			"which writes todos/<session>.json under the runtime directory: the home's .qwen, QWEN_RUNTIME_DIR unset",
+		Why: "0.28.4 offers todo_write only where a settings tier sets tools.todoWrite.enabled (off by default), " +
+			"which the run's system tier leaves unset, so the home's or the repository's settings decide; " +
+			"todos/<session>.json, under the home's .qwen (QWEN_RUNTIME_DIR unset), is carried for a run they enable",
 		Fixture: "testdata/qwen/0.28.4/plans"},
 }
 
