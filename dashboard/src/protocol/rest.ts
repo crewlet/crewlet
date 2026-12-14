@@ -565,13 +565,17 @@ function offline(err: unknown): RestError {
  * Thirty seconds is comfortably above that and comfortably below the point at
  * which a person concludes the page is broken.
  *
- * It is the DEFAULT, not the only deadline: a call whose path is genuinely
- * longer passes [RequestOptions.timeoutMs] rather than removing the deadline.
- * Two do. A backup copies the whole store before it answers. And the node
- * gate answers a gesture within `engine.GateAnswerBudget`, and a client waits
- * the longer `GATE_REQUEST_TIMEOUT_MS` for it (`contract/gate.ts`), so thirty
- * seconds gave up on a gesture the node went on to finish, holding nothing to
- * finish it with.
+ * It is the DEFAULT, not the only deadline: a call whose deadline differs
+ * passes [RequestOptions.timeoutMs] rather than removing the deadline. Longer
+ * where its path is: a backup copies the whole store before it answers, and
+ * the node gate answers a gesture within `engine.GateAnswerBudget`, which a
+ * client waits the longer `GATE_REQUEST_TIMEOUT_MS` for (`contract/gate.ts`),
+ * so thirty seconds gave up on a gesture the node went on to finish, holding
+ * nothing to finish it with. Shorter where waiting longer would outlive what
+ * the request keeps: a seat's browser's take waits a third of the hold it may
+ * begin, and its renewal and release the hold's `renew_every_ms`, since one
+ * stuck for thirty seconds would outlive the hold, and a try of its hand-back
+ * what is left of one lease from the press.
  */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -631,12 +635,14 @@ export interface RequestOptions {
   forReader?: boolean;
   /**
    * How long this request may take before it is abandoned, in milliseconds —
-   * [REQUEST_TIMEOUT_MS] unless the caller's path is genuinely longer and
-   * says so here, rather than removing the deadline; the refusal it gets on
-   * expiry names ITS deadline, not the default's. Two paths are: `POST
+   * [REQUEST_TIMEOUT_MS] unless the caller's deadline differs and says so
+   * here, rather than removing the deadline; the refusal it gets on expiry
+   * names ITS deadline, not the default's. Longer for a path that is: `POST
    * /backup`, whose copy is synchronous and bounded by the size of the store
    * rather than by anything a screen decides, and the node gate
-   * (`contract/gate.ts`).
+   * (`contract/gate.ts`). Shorter where waiting longer would outlive what the
+   * request keeps: a seat's browser's take, renewal, release and hand-back
+   * (`routes/live/browser/control/store.ts`), within the hold's lease.
    */
   timeoutMs?: number;
   /**

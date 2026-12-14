@@ -62,6 +62,8 @@ import type {
   BROWSER_CONTROL_PHASES,
   BROWSER_DIALOG_TYPES,
   BROWSER_ENSURE_VERDICTS,
+  BROWSER_HAND_BACK_RESULTS,
+  BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
   BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
@@ -5835,6 +5837,39 @@ export interface BrowserOption {
   label: string;
   selected: boolean;
   disabled: boolean;
+}
+
+/**
+ * A take's `202` (`PUT /executors/{turn_id}/browser/control`): the hold's
+ * epoch, its phase, `taking` until the box holds the agent off, and every
+ * figure its taker counts by, in ms: the lease, how often to renew it, how
+ * long the box lets the agent's running call finish, and when a hold nobody
+ * uses ends and is warned of. The dashboard copies none of them.
+ */
+export interface BrowserControlTaken {
+  epoch: number;
+  phase: (typeof BROWSER_CONTROL_PHASES)[number];
+  ttl_ms: number;
+  renew_every_ms: number;
+  arm_limit_ms: number;
+  idle_limit_ms: number;
+  idle_warn_ms: number;
+}
+
+/** A hand-back's body (`POST …/browser/control/hand-back`): the hold as a
+ *  renewal names it, what the person says they did, and their note, every
+ *  control character but the line feed stripped. */
+export interface BrowserHandBack {
+  launch_id: string;
+  take: string;
+  epoch: number;
+  result: (typeof BROWSER_HAND_BACK_RESULTS)[number];
+  note: string;
+}
+
+/** A hand-back's `200`: what became of its note. */
+export interface BrowserHandedBack {
+  note: (typeof BROWSER_NOTE_DELIVERIES)[number];
 }
 
 /** How a seat's browser's stream says it ended. */
