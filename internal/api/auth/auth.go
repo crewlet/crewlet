@@ -386,9 +386,9 @@ func Unguarded(path string) bool {
 //
 // EVERY GUARDED ROUTE NEEDS A CREDENTIAL, reads included. There is no longer a
 // posture in which a GET serves without one: `allow_anonymous_read` defaulted
-// to open over a read surface carrying LLM transcripts, diary entries and the
-// whole event stream, and it was a bool whose safe value was its zero and
-// which was `omitempty`, so closing it did not survive an export round trip. A
+// to open over a read surface carrying LLM transcripts and the whole event
+// stream, and it was a bool whose safe value was its zero and which was
+// `omitempty`, so closing it did not survive an export round trip. A
 // deliberately public reader is a service account's machine token carrying no
 // permission at all, which reads the overview every resolved principal reads
 // and nothing else (ADR-0033) — never a Tier A entry, whose `grants` config
