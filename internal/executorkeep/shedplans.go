@@ -70,7 +70,7 @@ func ShedPathWithin(p string) bool {
 // [ShedPathWithin] and none twice, every size above zero, and the count of
 // the rest (past the list, or past the path bound) with its bytes.
 func (s ShedPlans) Within() bool {
-	if len(s.Files)+int(min(s.More, 1)) == 0 || len(s.Files) > ShedPlansMaxNamed || s.More < 0 ||
+	if (len(s.Files) == 0 && s.More == 0) || len(s.Files) > ShedPlansMaxNamed || s.More < 0 ||
 		s.MoreBytes < 0 || (s.More > 0) != (s.MoreBytes > 0) {
 		return false
 	}
