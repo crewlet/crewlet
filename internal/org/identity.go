@@ -62,7 +62,7 @@ var nonSlugRunes = regexp.MustCompile(NonSlugPattern)
 // This is the SINGLE canonical handle derivation. Every layer that needs a
 // handle — the engine spawning a seat, a webhook route, the dashboard —
 // calls this one function, because a divergent reimplementation produces a
-// different derived agent id and silently orphans that seat's memory.
+// different derived agent id and silently orphans that seat's mailbox.
 func Slugify(name string) string {
 	s := strings.ToLower(strings.TrimSpace(name))
 	s = nonSlugRunes.ReplaceAllString(s, "-")
