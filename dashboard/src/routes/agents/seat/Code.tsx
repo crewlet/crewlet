@@ -36,7 +36,7 @@ import { fmtCount } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
 import { ChangeList, ReviewList } from "~/routes/gitlet/ChangeList.tsx";
-import { CODE_LIST_POLL_MS } from "~/routes/gitlet/listPoll.ts";
+import { CODE_LOG_POLL_MS } from "~/routes/gitlet/logPoll.ts";
 import { changesHref } from "~/routes/gitlet/paths.ts";
 import { ACTIVITY_DAYS } from "./Overview.tsx";
 
@@ -121,7 +121,7 @@ function CodeCounters({ handle }: { handle: string }) {
   const activity = useQuery(
     "seat_activity",
     { seat: handle, days: ACTIVITY_DAYS, previous: true },
-    { enabled: handle !== "", pollMs: CODE_LIST_POLL_MS },
+    { enabled: handle !== "", pollMs: CODE_LOG_POLL_MS },
   );
   const row = activity.data?.seats?.find((r) => r.handle === handle);
   return (

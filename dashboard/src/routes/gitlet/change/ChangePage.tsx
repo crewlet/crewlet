@@ -103,13 +103,13 @@ import { Files } from "./Files.tsx";
 import { Notified, Provenance, Revisions } from "./Facts.tsx";
 import { ReviewDialog, heldItem, verdictItems } from "./ReviewDialog.tsx";
 import {
-  CHANGE_POLL_MS,
   changePartParams,
   revisionInputs,
   useAskAgainWhenMoved,
   useLatestChecks,
   type LatestChecks,
 } from "./reads.ts";
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 import "~/styles/gitlet.css";
 
 /** Each tab's glyph: decorative, its label names it. */
@@ -159,7 +159,7 @@ export function ChangePage({ repo, number }: { repo: string; number: number }) {
   const read = useCodeQuery(
     "code_change",
     { name: repo, change: number },
-    { enabled: named, pollMs: CHANGE_POLL_MS },
+    { enabled: named, pollMs: CODE_LOG_POLL_MS },
   );
   const [tab, setTab] = useTab<ChangeTab>("tab", CHANGE_TABS);
   const panelId = useId();
