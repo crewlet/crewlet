@@ -37,7 +37,7 @@ func TestTheNodesPutsHoldAtMostTheEnginesBuffers(t *testing.T) {
 // TestAServedReadIsOneStreamHoldingNoSpare are its reds.
 func TestTheNodesTransfersHoldAtMostItsBuffers(t *testing.T) {
 	t.Parallel()
-	heldWithin(t, heldLoads{puts: true, served: true}, s3obj.BufferBytes)
+	heldWithin(t, heldLoads{puts: true, served: heldtest.MixGzipped}, s3obj.BufferBytes)
 }
 
 // heldWithin runs load and holds what it held to figure.
@@ -61,17 +61,17 @@ func heldWithin(t *testing.T, load heldLoads, figure int64) {
 // streaming request each, and a compressor for each of the node's
 // objstore.StreamedGzips, when every served connection carries one to a client
 // reading slowly: what the serving site holds for it included (its head, its
-// pieces, its compressor and its response's), served all plain and as the
-// artifact origin streams a file it gzips, plain past the slots
-// ([heldtest.ServedWithin]).
+// pieces, its compressor and its response's), served all plain, as the
+// artifact origin streams a file it gzips, plain past the slots, and the
+// slots' downloads alone ([heldtest.ServedWithin]).
 //
-// Mutations, each red: read a served read ahead; take no gzip slot; raise the
-// node's gzip slots past the figure's; leave the gzip share out of the figure.
+// Mutations, each red: read a served read ahead; take no gzip slot; grant
+// every download a gzip slot; leave the gzip share out of the figure.
 func TestTheNodesServedDownloadsHoldAtMostTheirShare(t *testing.T) {
 	t.Parallel()
 	heldtest.ServedWithin(t, s3obj.ServedPlainBytes, s3obj.ServedBufferBytes,
-		func(t *testing.T, plain bool, figure int64) (high, miss int64) {
-			high, miss, _ = bufferHeld(t, heldLoads{served: true, plain: plain}, figure)
+		func(t *testing.T, mix heldtest.Mix, figure int64) (high, miss int64) {
+			high, miss, _ = bufferHeld(t, heldLoads{served: mix}, figure)
 			return high, miss
 		})
 }
@@ -104,8 +104,11 @@ const (
 const heldURL = "CREWLET_TEST_S3_BUFFER_HELD_URL"
 
 // heldLoads is which of the loads a case runs: the puts, the served
-// downloads, or both at once, the downloads all plain where plain is set.
-type heldLoads struct{ puts, served, plain bool }
+// downloads sent as served (none where it is empty), or both at once.
+type heldLoads struct {
+	puts   bool
+	served heldtest.Mix
+}
 
 // bufferHeld runs the case again in a child of this binary, which runs load
 // there ([heldLoad]) against a stand-in bucket kept here, and answers the most
@@ -146,12 +149,12 @@ func heldLoad(t *testing.T, load heldLoads) {
 		t.Fatal(err)
 	}
 	served := heldtest.Served{End: func() {}}
-	if load.served {
+	if load.served != "" {
 		st, err := objstore.NewStore(b)
 		if err != nil {
 			t.Fatal(err)
 		}
-		served = heldtest.Serving(t, st, load.plain)
+		served = heldtest.Serving(t, st, load.served)
 	}
 	var puts []func() error
 	if load.puts {

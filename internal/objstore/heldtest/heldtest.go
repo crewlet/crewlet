@@ -20,6 +20,12 @@
 // of the node's served reads (objstore.ServedReads), each to a client reading
 // slowly, served as the artifact origin streams a file it gzips, in the
 // node's gzip slots and plain past them.
+//
+// A FIGURE IS HELD BY ONE READING, never the difference of two: two loads'
+// live heaps, each read in a child of its own, move apart by more than a
+// compressor's share between runs (the plain load alone by 4 MB on a busy
+// two-core slot), so the gzip share is held by a load of the slots' downloads
+// alone, against their own figure ([ServedWithin]).
 package heldtest
 
 import (
@@ -224,40 +230,60 @@ const (
 	servedRead      = 2 << 20
 )
 
-// ServedWithin holds the served load to a backend's figures, each load
-// measured by measure in a subtest of its own: all plain to plain, the plain
-// downloads' figure, and as the artifact origin gzips to figure, and past the
-// plain load to figure's gzip share (figure less plain), which the half again
-// counted over the plain downloads would otherwise hide.
+// Mix is how the served load's downloads are sent ([Serving]).
+type Mix string
+
+const (
+	// MixPlain sends a download for each served read, every one plain.
+	MixPlain Mix = "plain"
+	// MixGzipped sends a download for each served read as the artifact
+	// origin does: gzipped in the node's gzip slots, plain past them.
+	MixGzipped Mix = "gzipped"
+	// MixGzips sends a download for each of the node's gzip slots alone,
+	// every one gzipped.
+	MixGzips Mix = "gzips"
+)
+
+// Valid reports whether m is one of the mixes [Serving] sends.
+func (m Mix) Valid() bool { return m == MixPlain || m == MixGzipped || m == MixGzips }
+
+// downloads is how many downloads m sends, and gzipped how many of them go
+// gzipped: the node's slots, whatever the load past them.
+func (m Mix) downloads() (n, gzipped int) {
+	switch m {
+	case MixPlain:
+		return ServedDownloads, 0
+	case MixGzips:
+		return objstore.StreamedGzips, objstore.StreamedGzips
+	}
+	return ServedDownloads, objstore.StreamedGzips
+}
+
+// ServedWithin holds the served load to a backend's figures, each mix
+// measured by measure in a subtest of its own, each against its own figure:
+// all plain to plain, the plain downloads' figure; as the artifact origin
+// gzips to figure; and the gzip slots' downloads alone to a plain download's
+// share of plain each and figure's gzip share (figure less plain), which the
+// half again counted over the plain downloads would otherwise hide. That the
+// node gzips no more than its slots rests on the responses counted
+// ([Serving]), not on a heap.
 func ServedWithin(t *testing.T, plain, figure int64,
-	measure func(t *testing.T, plain bool, figure int64) (high, miss int64)) {
+	measure func(t *testing.T, mix Mix, figure int64) (high, miss int64)) {
 	t.Helper()
-	held := map[bool]int64{}
+	gzips := objstore.StreamedGzips*plain/ServedDownloads + figure - plain
 	for _, c := range []struct {
-		name   string
-		plain  bool
+		mix    Mix
 		figure int64
-	}{{"plain", true, plain}, {"gzipped", false, figure}} {
-		t.Run(c.name, func(t *testing.T) {
-			high, miss := measure(t, c.plain, c.figure)
+	}{{MixPlain, plain}, {MixGzipped, figure}, {MixGzips, gzips}} {
+		t.Run(string(c.mix), func(t *testing.T) {
+			n, _ := c.mix.downloads()
+			high, miss := measure(t, c.mix, c.figure)
 			t.Logf("%d downloads held %d KiB, %d KiB more unseen at most, of %d KiB: %d bytes a download",
-				ServedDownloads, high>>10, miss>>10, c.figure>>10, high/ServedDownloads)
+				n, high>>10, miss>>10, c.figure>>10, high/int64(n))
 			if high > c.figure {
-				t.Errorf("%d downloads held %d bytes, past the %d counted for them", ServedDownloads, high,
-					c.figure)
+				t.Errorf("%d downloads held %d bytes, past the %d counted for them", n, high, c.figure)
 			}
-			held[c.plain] = high
 		})
-	}
-	if Child() || held[true] == 0 || held[false] == 0 {
-		return
-	}
-	past, gzips := held[false]-held[true], figure-plain
-	t.Logf("the gzipped downloads held %d KiB past the plain ones, of the %d KiB counted for the gzip slots",
-		past>>10, gzips>>10)
-	if past > gzips {
-		t.Errorf("the gzipped downloads held %d bytes past the plain ones, past the %d counted for the "+
-			"node's %d gzip slots", past, gzips, objstore.StreamedGzips)
 	}
 }
 
@@ -272,11 +298,18 @@ type Served struct {
 // Serving puts the object the downloads read through st and serves it as
 // the artifact origin streams a file it gzips (a head of servedHead read
 // before the answer starts, then paced.SendGzip in one of st's gzip slots,
-// paced.Send past them, or paced.Send alone where plain is set), over a
-// server of the child's own: each download returns once its client has read
-// servedRead, still holding its connection, which End closes.
-func Serving(t *testing.T, st *objstore.Store, plain bool) Served {
+// paced.Send past them, or paced.Send alone under [MixPlain]), over a server
+// of the child's own: each download returns once its client has read
+// servedRead, still holding its connection, which End closes. End fails t
+// unless as many responses went gzipped as mix sends gzipped: the node's
+// slots, whatever the load past them, counted.
+func Serving(t *testing.T, st *objstore.Store, mix Mix) Served {
 	t.Helper()
+	if !mix.Valid() {
+		t.Fatalf("heldtest: no served mix %q", mix)
+	}
+	downloads, wantGzipped := mix.downloads()
+	var gzipped atomic.Int64
 	o, err := st.Put(t.Context(), io.LimitReader(Body{}, ServedBytes), ServedBytes, objstore.PutMeta{})
 	if err != nil {
 		t.Fatal(err)
@@ -294,8 +327,14 @@ func Serving(t *testing.T, st *objstore.Store, plain bool) Served {
 			return
 		}
 		send := paced.Send
-		if release, ok := st.TakeGzip(); ok && !plain {
+		var release func()
+		ok := false
+		if mix != MixPlain {
+			release, ok = st.TakeGzip()
+		}
+		if ok {
 			defer release()
+			gzipped.Add(1)
 			send = paced.SendGzip
 			w.Header().Set("Content-Encoding", "gzip")
 		} else {
@@ -305,8 +344,8 @@ func Serving(t *testing.T, st *objstore.Store, plain bool) Served {
 		_ = send(w, io.MultiReader(bytes.NewReader(head), body), time.Now)
 	}))
 	addr := srv.Listener.Addr().String()
-	conns := make([]net.Conn, ServedDownloads)
-	bufs := make([][]byte, ServedDownloads)
+	conns := make([]net.Conn, downloads)
+	bufs := make([][]byte, downloads)
 	load := Served{End: func() {
 		for _, c := range conns {
 			if c != nil {
@@ -314,8 +353,12 @@ func Serving(t *testing.T, st *objstore.Store, plain bool) Served {
 			}
 		}
 		srv.Close()
+		if got := gzipped.Load(); got != int64(wantGzipped) {
+			t.Errorf("%d of %d downloads went gzipped, want %d: the node's %d gzip slots under the %s mix",
+				got, downloads, wantGzipped, objstore.StreamedGzips, mix)
+		}
 	}}
-	for i := range ServedDownloads {
+	for i := range downloads {
 		bufs[i] = make([]byte, servedChunk)
 		load.Download = append(load.Download, func() error {
 			c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
