@@ -268,7 +268,7 @@ func (f *listingsHeld) AllSeatAccessRecords(ctx context.Context) (map[string]map
 	return f.wrappedFleet.AllSeatAccessRecords(ctx)
 }
 
-func (f *listingsHeld) GrantRequests(ctx context.Context) (map[string][]byte, error) {
+func (f *listingsHeld) GrantRequests(ctx context.Context) (map[string]coord.StoredGrantRequest, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
 	}
