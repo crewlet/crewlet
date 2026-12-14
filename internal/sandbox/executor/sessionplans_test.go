@@ -3,10 +3,12 @@ package executor_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -110,27 +112,32 @@ func TestAQwenTaskListTravelsWithItsSession(t *testing.T) {
 	}
 }
 
-// A PLAN IS NEVER DROPPED TO FIT THE BOUND. No pack sheds a plan member to
-// bring its archive under the bound a take keeps it at: past it, the take
-// refuses the capture whole, as the session past its bound
-// ([executorkeep.ErrSessionTooLarge], which its refusal is stamped and said
-// as, LossTooLarge), and at it, the capture carries every plan file whole.
+// A TAKE KEEPS THE SHED ITS PACK NAMED, AND ONE PAST ITS OWN BOUND IS REFUSED
+// WHOLE. The box's word beside the capture on the plan files its pack shed
+// (planshed.go) reaches the taken archive, which the capture stamps and its
+// record names; a word sized for another archive, or naming a path that is no
+// plan file of the session's, says nothing. A take's bound no pack knows, so a
+// capture past it is refused whole ([executorkeep.ErrSessionTooLarge], stamped
+// and said as LossTooLarge), and at it carries every plan file its pack kept.
 // Both packs that carry plan files: Claude Code's (tasks/<session>/) and the
 // chat pack's (Qwen Code's todos/<session>.json).
 //
-// Mutations, each red: drop a pack's plan members; take an archive past its
-// bound.
-func TestAPlanIsNeverDroppedToFitTheBound(t *testing.T) {
+// Mutations, each red: read no shed word in the take; hold the word to no
+// archive's size; drop a pack's plan members; take an archive past its bound.
+func TestATakeKeepsTheShedItsPackNamed(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		box  func(*testing.T) (*executor.Runner, sandbox.Sandbox)
 		plan func(session string) string
+		shed func(session string) string
 	}{
 		"Claude Code": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) { return sessionBox(t, "2.1.310") },
-			func(s string) string { return "tasks/" + s + "/1.json" }},
+			func(s string) string { return "tasks/" + s + "/1.json" },
+			func(s string) string { return "tasks/" + s + "/9.json" }},
 		"Qwen Code": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return qwenBox(t, qwenPlansStandIn(t, true))
-		}, func(s string) string { return "todos/" + s + ".json" }},
+		}, func(s string) string { return "todos/" + s + ".json" },
+			func(s string) string { return "todos/" + s + ".json" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -139,8 +146,9 @@ func TestAPlanIsNeverDroppedToFitTheBound(t *testing.T) {
 			if res.Captured == nil {
 				t.Fatalf("the run's session was not captured:\n%s", boxFile(t, b, paths(b).Err()))
 			}
+			size := res.Captured.Size
 			past, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
-				MaxBytes: res.Captured.Size - 1})
+				MaxBytes: size - 1})
 			if past.Body != nil {
 				_ = past.Body.Close()
 			}
@@ -148,15 +156,33 @@ func TestAPlanIsNeverDroppedToFitTheBound(t *testing.T) {
 				t.Errorf("a capture a byte past the take's bound came to %v, want it refused whole as too large",
 					err)
 			}
-			taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
-				MaxBytes: res.Captured.Size})
-			if err != nil || taken.Body == nil {
-				t.Fatalf("a capture at the take's bound: %+v, %v", taken, err)
-			}
-			defer func() { _ = taken.Body.Close() }()
-			members := archiveMembers(t, taken.Body)
-			if plan := c.plan(res.SessionID); members[plan] == "" {
-				t.Errorf("the capture at its bound lacks its plan %s: %v", plan, slices.Sorted(maps.Keys(members)))
+			shed := c.shed(res.SessionID)
+			named := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: shed, Bytes: 4 << 20}}}
+			for _, w := range []struct {
+				name string
+				word string
+				want *executorkeep.ShedPlans
+			}{
+				{"its own", fmt.Sprintf("%d\n%d %s\n", size, 4<<20, shed), named},
+				{"another archive's", fmt.Sprintf("%d\n%d %s\n", size+1, 4<<20, shed), nil},
+				{"no plan of its session's", fmt.Sprintf("%d\n%d %s\n", size, 4<<20, ".claude.json"), nil},
+			} {
+				if err := b.WriteFile(t.Context(), paths(b).SessionCapture()+".shed", []byte(w.word)); err != nil {
+					t.Fatal(err)
+				}
+				taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
+					MaxBytes: size})
+				if err != nil || taken.Body == nil {
+					t.Fatalf("a capture at the take's bound beside %s word: %+v, %v", w.name, taken, err)
+				}
+				members := archiveMembers(t, taken.Body)
+				_ = taken.Body.Close()
+				if plan := c.plan(res.SessionID); members[plan] == "" {
+					t.Errorf("the capture at its bound lacks its plan %s: %v", plan, slices.Sorted(maps.Keys(members)))
+				}
+				if got := taken.Archive.Trim.Shed; !reflect.DeepEqual(got, w.want) {
+					t.Errorf("a take beside %s word keeps the shed %+v, want %+v", w.name, got, w.want)
+				}
 			}
 		})
 	}

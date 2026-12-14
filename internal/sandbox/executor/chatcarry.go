@@ -189,9 +189,10 @@ func chatPackAt(paths Paths, at packAt, cfg string, t chatHarness, trim trimPoin
 		tar = claudeHeldTar(cfg, at.staged)
 	}
 	tar = trimTar(t, trim, q(cfg), `"$cm"`, at.staged, tar)
-	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), packUnmark(at.dest),
-		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest),
+	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
+		q(at.staged), q(at.staged), tar, planShed(t.Name(), paths, trim, at.staged), packDigest(paths, "s", at.staged),
+		packUnmark(at.dest), q(at.staged+"/capture"), q(at.dest),
+		trimMarked(at.dest)+"; "+planShedMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest),
 		q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)

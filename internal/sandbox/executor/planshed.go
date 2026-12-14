@@ -1,0 +1,203 @@
+package executor
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// A PLAN IS SHED BEFORE ITS SESSION IS REFUSED (ADR-0073's amendment "a
+// session's plans and task lists travel with it"): a pack still past the bound
+// once its record's lines are cut leaves plan files out, largest first, until
+// it fits, keeping the record and every other member, and names each file it
+// left out beside the archive ([planShedMarked]), which the take keeps on the
+// capture ([executorkeep.ShedPlans]). Only a pack still past it with every plan
+// file shed is refused whole. "Past" is the trim's own test at the packed
+// point: plaintext past the plain point, or an archive past the packed point
+// whose text the box cannot prove the kept bound holds ([wholeCheck]).
+
+// planShedMarkOf is where a pack leaves its word on the plan files it shed
+// ([planShedMarked]): beside the archive, as [trimMarkOf] is.
+func planShedMarkOf(archive string) string { return archive + ".shed" }
+
+// planShedSteps is how many plan files a pack sheds one at a time, each
+// followed by a repack and a recount, before it sheds the rest at once: EIGHT,
+// the files a capture names ([executorkeep.ShedPlansMaxNamed]). A runaway
+// write is one file, so one step fits it; a session whose plans are many small
+// files is not repacked once for each of them.
+const planShedSteps = executorkeep.ShedPlansMaxNamed
+
+// planShedSafe is the shell `case` pattern of a path a pack never sheds: one
+// holding a byte [executorkeep.ShedPathWithin] refuses, which the word could
+// not name.
+const planShedSafe = `*[!A-Za-z0-9._/-]*`
+
+// planShed is the shell a pack runs once its archive is at staged/capture, its
+// positional parameters its members as tar packed them, before it is digested
+// and moved: where runner keeps plan files ([planFiles]) and the box holds one
+// of the session's, and the archive is past at ([planShedNeed]), the archive
+// is unpacked under staged/shed, plan files are removed from there largest
+// first and every member left is tarred again, until it is within at. Each
+// shed file is said in psw as `<bytes> <path>;`. A pack still past at with
+// every plan file shed, or whose repack fails, is put back as tar made it and
+// psw emptied, for the take to refuse whole. Always true.
+func planShed(runner string, paths Paths, at trimPoints, staged string) string {
+	row := sessionPlans[runner]
+	if row.Kind != planFiles {
+		return `{ psw=; }`
+	}
+	q := shellword.Quote
+	root := row.Root(paths)
+	shed, capture, unshed := q(staged+"/shed"), q(staged+"/capture"), q(staged+"/unshed")
+	errs := q(staged + "/error")
+	present := make([]string, len(row.Paths))
+	rels := make([]string, len(row.Paths))
+	for i, p := range row.Paths {
+		rel, test := planShellPath(p.Pattern)
+		present[i] = fmt.Sprintf(`[ %s %s/%s ]`, test, q(root), rel)
+		rels[i] = rel
+	}
+	// THE PLAN FILES LEFT IN THE UNPACKED COPY, largest first, as `<bytes> <path>`:
+	// run only inside a command substitution, whose subshell the cd leaves.
+	list := fmt.Sprintf(`cd %s && find %s -type f 2> /dev/null | while IFS= read -r f; do case $f in (%s) continue;; esac; `+
+		`printf '%%s %%s\n' "$(wc -c < "$f" | tr -d ' ')" "$f"; done | sort -rn`, shed, strings.Join(rels, " "), planShedSafe)
+	// "$@" HELD TO WHAT THE COPY STILL HOLDS: a plan file member shed whole goes.
+	keep := fmt.Sprintf(`psk=$#; for psa do if [ -e %[1]s/"$psa" ] || [ -L %[1]s/"$psa" ]; then set -- "$@" "$psa"; fi; done; shift $psk`, shed)
+	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, shed, errs)
+	need := planShedNeed(at, capture, mediaLowFound(shed, `"$@"`))
+	drop := fmt.Sprintf(`rm -f %s/"${pf#* }" && psw="$psw$pf;"`, shed)
+	step := fmt.Sprintf(`psi=0; while [ -n "$psn" ] && [ "$psi" -lt %[1]d ]; do pf=$(%[2]s | head -n 1); [ -n "$pf" ] || break; `+
+		`%[3]s || { psg=1; break; }; %[4]s; %[5]s || { psg=1; break; }; %[6]s; psi=$((psi + 1)); done`,
+		planShedSteps, list, drop, keep, repack, need)
+	rest := fmt.Sprintf(`if [ -n "$psn" ] && [ -z "$psg" ]; then psl=$(%[1]s) && pso=$IFS && IFS=$(printf '\n.') && IFS=${IFS%%.} && set -f && `+
+		`for pf in $psl; do %[2]s || { psg=1; break; }; done; set +f; IFS=$pso; [ -n "$psg" ] || { %[3]s; %[4]s || psg=1; } && %[5]s; fi`,
+		list, drop, keep, repack, need)
+	return fmt.Sprintf(`{ psw= psn= psg=; if { %[1]s; } && psz=$(wc -c < %[2]s | tr -d ' ') && psp=$(gzip -dc < %[2]s | wc -c | tr -d ' ') && `+
+		`{ %[3]s || %[4]s; } 2> /dev/null && rm -rf %[5]s %[6]s && mkdir %[5]s && tar -xzf %[2]s -C %[5]s < /dev/null > /dev/null 2>&1 && `+
+		`%[7]s && [ -n "$psn" ] && cp %[2]s %[6]s; then %[8]s; %[9]s; if [ -n "$psn" ] || [ -n "$psg" ]; then psw=; mv -f %[6]s %[2]s || :; fi; fi; `+
+		`rm -rf %[5]s %[6]s 2> /dev/null || :; }`,
+		strings.Join(present, " || "), capture, sizePast("psp", at.plain), sizePast("psz", at.packed), shed, unshed,
+		need, step, rest)
+}
+
+// planShedNeed is the shell that sets psn to 1 where the archive at the shell
+// word archive is past at: its plaintext past at.plain, or the archive past
+// at.packed and its text not proven within the kept bound by [wholeCheck],
+// whose media count is count. The trim's own twk and twy are kept. A count that
+// fails says nothing past, and leaves the archive as it is.
+func planShedNeed(at trimPoints, archive, count string) string {
+	return fmt.Sprintf(`{ psn=; psz=$(wc -c < %[1]s | tr -d ' ') && psp=$(gzip -dc < %[1]s | wc -c | tr -d ' ') && `+
+		`if %[2]s; then psn=1; elif %[3]s; then pwk=$twk pwy=$twy; %[4]s; [ -n "$twk" ] || psn=1; twk=$pwk twy=$pwy; fi; } 2> /dev/null`,
+		archive, sizePast("psp", at.plain), sizePast("psz", at.packed), wholeCheck(at, archive, count))
+}
+
+// planShedMarked is the shell a pack runs once its archive is at dest: where
+// it shed plan files (psw), the word beside it: the archive's bytes, then the
+// first [executorkeep.ShedPlansMaxNamed] shed, largest first, `<bytes> <path>`
+// a line, then `+ <files> <bytes>` of the rest. Best effort, as
+// [trimMarked]: a shed with no word is a capture saying none.
+func planShedMarked(dest string) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`{ [ -z "$psw" ] || { printf '%%s\n' "$(wc -c < %[1]s | tr -d ' ')" && printf '%%s' "$psw" | tr ';' '\n' | `+
+		`awk 'NR <= %[3]d { print; next } { m++; b += $1 } END { if (m) printf "+ %%d %%.0f\n", m, b }'; } > %[2]s 2> /dev/null || :; }`,
+		q(dest), q(planShedMarkOf(dest)), executorkeep.ShedPlansMaxNamed)
+}
+
+// planShedMarkMaxBytes is the longest word [Runner.shedOf] reads: the
+// archive's size, each named file's size and path, and the rest's count and
+// bytes, each a line.
+var planShedMarkMaxBytes = 20 + executorkeep.ShedPlansMaxNamed*(20+1+executorkeep.ShedPathMaxBytes+1) + 2 + 20 + 1 + 20 + 1
+
+// shedOf is what the box says its pack shed of archive's plan files
+// ([planShedMarked]): read only for a runner that keeps plan files, and held to
+// the archive it names by its size and to the session's own plan paths, so a
+// word an earlier pack left beside another archive says nothing. Nil where it
+// says nothing this build reads.
+func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox, archive sandbox.SessionArchive) *executorkeep.ShedPlans {
+	row := sessionPlans[r.harness.Name()]
+	if row.Kind != planFiles {
+		return nil
+	}
+	mark, err := box.ReadTail(ctx, planShedMarkOf(archive.Path), planShedMarkMaxBytes)
+	if err != nil {
+		log.WarnContext(ctx, "executor_session_shed_unread", "harness", r.harness.Name(),
+			"session", archive.SessionID, "error", err.Error(), "detail", "the box's word on the plan files "+
+				"its pack shed could not be read, so the capture is kept naming none")
+		return nil
+	}
+	if mark.Size > int64(planShedMarkMaxBytes) {
+		return nil
+	}
+	return parseShedMark(string(mark.Data), archive.Size, row, archive.SessionID)
+}
+
+// parseShedMark reads a pack's word on the plan files it shed
+// ([planShedMarked]): the archive's size, which must be size, then each file's
+// size and its path under one of row's paths for session, then the rest's
+// count and bytes. Anything else is no shed.
+func parseShedMark(mark string, size int64, row planStore, session string) *executorkeep.ShedPlans {
+	body, ok := strings.CutSuffix(mark, "\n")
+	lines := strings.Split(body, "\n")
+	if !ok || len(lines) < 2 {
+		return nil
+	}
+	if n, ok := markCount(lines[0]); !ok || n != size {
+		return nil
+	}
+	var shed executorkeep.ShedPlans
+	for i, line := range lines[1:] {
+		first, rest, ok := strings.Cut(line, " ")
+		if !ok {
+			return nil
+		}
+		if first == "+" {
+			more, bytes, ok := strings.Cut(rest, " ")
+			files, okFiles := markCount(more)
+			total, okBytes := markCount(bytes)
+			if !ok || !okFiles || !okBytes || i != len(lines)-2 {
+				return nil
+			}
+			shed.More, shed.MoreBytes = files, total
+			continue
+		}
+		bytes, okBytes := markCount(first)
+		if !okBytes || !shedPathOf(row, session, rest) {
+			return nil
+		}
+		shed.Files = append(shed.Files, executorkeep.ShedPlan{Path: rest, Bytes: bytes})
+	}
+	if !shed.Within() {
+		return nil
+	}
+	return &shed
+}
+
+// markCount reads a count a box wrote: a canonical decimal above zero.
+func markCount(s string) (int64, bool) {
+	v, err := strconv.ParseInt(s, 10, 64)
+	return v, err == nil && v > 0 && strconv.FormatInt(v, 10) == s
+}
+
+// shedPathOf reports whether p is a file of one of row's plan paths for
+// session: the file a file pattern names, or one under a directory's.
+func shedPathOf(row planStore, session, p string) bool {
+	if !executorkeep.ShedPathWithin(p) {
+		return false
+	}
+	for _, path := range row.Paths {
+		named := strings.ReplaceAll(path.Pattern, sessionToken, session)
+		if dir, isDir := strings.CutSuffix(named, "/"); isDir {
+			if under, ok := strings.CutPrefix(p, dir+"/"); ok && under != "" {
+				return true
+			}
+		} else if p == named {
+			return true
+		}
+	}
+	return false
+}

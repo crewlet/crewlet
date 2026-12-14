@@ -205,6 +205,9 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// bound, the whole archive the pack kept beside it is read in its place
 	// ([Runner.wholeRead]).
 	archive.Trim = r.trimOf(ctx, box, archive)
+	// AND THE PLAN FILES IT SHED to fit (planshed.go), which a whole archive
+	// read in its place holds and so sheds none.
+	archive.Trim.Shed = r.shedOf(ctx, box, archive)
 	// AND THE TRIMMED ONE, which a scrub that finds the whole one's text past
 	// the bound may fall back to (carryfallback.go).
 	var cut *sandbox.SessionArchive

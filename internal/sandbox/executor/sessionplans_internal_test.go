@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -295,9 +296,9 @@ func planRead(t *testing.T, name string) string {
 // A TRIMMED ARCHIVE KEEPS EVERY PLAN MEMBER: a pack past the point cuts its
 // record's lines, never a plan file, so the archive it trimmed (T) holds the
 // session's task list whole beside the cut chat file, and so does the uncut
-// archive kept beside it for a take at the kept bound (U, [wholeCheck]). A
-// pack still past the bound once trimmed is refused whole by the take, named
-// as a loss (sandbox's takeRefusal), never kept without its plans.
+// archive kept beside it for a take at the kept bound (U, [wholeCheck]). The
+// record's lines go first: a plan file is shed only from a pack still past the
+// bound once they are cut ([TestAPlanPastTheBoundIsShedAndNamed]).
 //
 // Mutations, each red: tar the cut record alone; repack U without the plan
 // members.
@@ -345,5 +346,94 @@ func TestATrimmedArchiveKeepsEveryPlanMember(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A PLAN PAST THE BOUND IS SHED, NAMED, AND THE SESSION KEPT: a pack still past
+// the bound once its record is cut leaves out its largest plan file, keeping the
+// record and every other plan file, and names the file and its size beside the
+// archive, as [Runner.shedOf] reads it; one still past the bound with every
+// plan file shed is put back as tar made it and names nothing, for the take to
+// refuse whole. Both packs that carry plan files: Claude Code's
+// (tasks/<session>/) and the chat pack's (Qwen Code's todos/<session>.json).
+//
+// Mutations, each red: shed without naming; never shed (the take refuses the
+// session whole); shed the smallest first; keep a pack shed while still past.
+func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("0123456789abcdef", 16<<10)
+	small := `{"id":"1","subject":"keep"}`
+	record := `{"type":"user","message":"hello"}` + "\n"
+	fits := trimPoints{plain: 128 << 10, packed: 1 << 40, kept: 1 << 40, room: 1 << 40}
+	never := trimPoints{plain: 1, packed: 1 << 40, kept: 1 << 40, room: 1 << 40}
+	type pack struct {
+		runner string
+		plant  func(p Paths) (member string)
+		script func(p Paths, at packAt, points trimPoints) string
+		shed   string
+		kept   []string
+	}
+	packs := map[string]pack{
+		"Claude Code": {ClaudeCodeName, func(p Paths) string {
+			member := "projects/" + claudeProjectDir + "/x.jsonl"
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "big.json"), big)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "1.json"), small)
+			return member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			return "s=x packed=\n" + claudePack(p, at, points)
+		}, "tasks/x/big.json", []string{"tasks/x/1.json"}},
+		"Qwen Code": {QwenCodeName, func(p Paths) string {
+			h := qwenTrimHarness
+			planWrite(t, filepath.Join(h.cfg(p), h.member), record)
+			planWrite(t, filepath.Join(p.QwenDir(), "todos", "x.json"), big)
+			return h.member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			h := qwenTrimHarness
+			return "s=x cm=" + shellword.Quote(h.member) + " packed=\n" + chatPackAt(p, at, h.cfg(p), h.t, points)
+		}, "todos/x.json", nil},
+	}
+	for name, c := range packs {
+		for _, at := range []struct {
+			name   string
+			points trimPoints
+			shed   bool
+		}{{"within once shed", fits, true}, {"past with every plan shed", never, false}} {
+			t.Run(name+", "+at.name, func(t *testing.T) {
+				t.Parallel()
+				p := Paths{Home: t.TempDir()}
+				member := c.plant(p)
+				staged, dest := p.SessionPackStaging("shed"), p.SessionPackHeld("shed")
+				script := c.script(p, packAt{staged: staged, dest: dest}, at.points) + `[ -n "$packed" ] || exit 9`
+				if _, errText, code := codexShell(t, p.Home, script); code != 0 {
+					t.Fatalf("the pack exited %d: %s", code, errText)
+				}
+				archive := codexFile(t, dest)
+				members := codexMembers(t, archive)
+				if members[member] != record {
+					t.Errorf("the archive holds %q as its record, want it whole", members[member])
+				}
+				for _, kept := range c.kept {
+					if members[kept] != small {
+						t.Errorf("the archive holds %q as the plan file %s, which was never past the bound",
+							members[kept], kept)
+					}
+				}
+				if _, held := members[c.shed]; held == at.shed {
+					t.Errorf("the archive holds the largest plan file %s: %v, want it shed: %v", c.shed, held,
+						at.shed)
+				}
+				word := planRead(t, planShedMarkOf(dest))
+				got := parseShedMark(word, int64(len(archive)), sessionPlans[c.runner], "x")
+				want := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: c.shed,
+					Bytes: int64(len(big))}}}
+				if !at.shed {
+					want = nil
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("the pack's word %q names the shed %+v, want %+v", word, got, want)
+				}
+			})
+		}
 	}
 }
