@@ -33,7 +33,7 @@ import (
 type Reconciler struct {
 	engine  *Engine
 	configs *store.Configs
-	plane   coord.Plane
+	plane   ReconcilePlane
 	queue   Nudger
 	nodeID  string
 
@@ -119,6 +119,13 @@ type Reconciler struct {
 	now func() time.Time
 }
 
+// ReconcilePlane is the coordination plane a reconciler converges on, with the
+// clock its peers' apply statuses are judged on ([Reconciler.peerHealth]).
+type ReconcilePlane interface {
+	coord.Plane
+	coord.StoreClocks
+}
+
 // ReconcilerOptions configure a reconciler.
 type ReconcilerOptions struct {
 	// Store holds the revision payloads and the node's boot row. Required.
@@ -129,7 +136,7 @@ type ReconcilerOptions struct {
 	// Fleet is where the activation pointer and the per-node apply status
 	// live. Required: they are what the fleet converges on, and a node
 	// reading its own database would converge on itself.
-	Fleet coord.Plane
+	Fleet ReconcilePlane
 
 	// Queue publishes this node's apply outcome as a durable event and
 	// brings activations in as a nudge. Required: the coordination record
@@ -333,11 +340,11 @@ func (p applyProgress) failedAttempts(target int64) int {
 	return p.attempts
 }
 
-// stamp is the time as other nodes read it: the wall clock, in UTC. Every
-// instant this node writes for its peers in its status row, or compares with
-// one they wrote there, goes through here — a monotonic reading means nothing
-// in another process. An event's instant is not one: the queue mints it on
-// fleet time ([queue.Options.Stamp]).
+// stamp is the wall clock, in UTC, as this node writes it in its status row
+// for an operator to read: a monotonic reading means nothing in another
+// process. Shown, never compared with a peer's: a peer's row is judged on the
+// apply status bucket's clock ([Reconciler.peerHealth], ADR-0210). An event's
+// instant is not one: the queue mints it on fleet time ([queue.Options.Stamp]).
 func (r *Reconciler) stamp() time.Time { return r.now().UTC() }
 
 // snapshot reads the progress. The zero value is a node that has not ticked.
@@ -1156,15 +1163,27 @@ func nudgeRevision(ev *events.Event) string {
 //
 // The ASKER IS EXCLUDED: counting its own row, a fleet of one reads as
 // unanimous and never sheds; its own status is already SelfStatus.
+//
+// FRESHNESS IS THE STORE'S, never a node's clock: a row counts until it has
+// stood [configplane.PeerStatusFreshness] on the apply status bucket's clock
+// (ADR-0210), so a peer's skew neither drops it nor keeps its ghost counting.
+// An unread clock is an error, as an unread fleet is: counting every row would
+// count the ghost.
 func (r *Reconciler) peerHealth(ctx context.Context, epoch int64) (ok, reported int, err error) {
 	rows, err := r.plane.Fleet(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
-	floor := r.stamp().Add(-configplane.PeerStatusFreshness)
+	// The rows FIRST: a clock read after them can only age them more, never
+	// less, so a ghost is never counted late ([coord.ReadStoreNow]).
+	now, err := coord.ReadStoreNow[coord.InApplyStatus](ctx, r.plane)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read the apply status bucket's clock: %w", err)
+	}
 	for _, row := range rows {
 		switch {
-		case row.NodeID == r.nodeID, row.Epoch != epoch, row.UpdatedAt.Before(floor):
+		case row.NodeID == r.nodeID, row.Epoch != epoch,
+			row.StoredAt.StoodFor(now, configplane.PeerStatusFreshness):
 			// A stale row is NO EVIDENCE rather than a failure, so
 			// one dead node cannot decide the fleet's posture.
 			continue
