@@ -27,9 +27,9 @@ worse ending than agreeing on the action items and stopping.
 
 ## If you are the report (the employee)
 
-1. **Prepare.** Use `query_episodes` to recall what you actually did since
-   the last 1:1 — what you shipped, what stalled, what you learned. Pull the
-   relevant work items if you need specifics.
+1. **Prepare.** Go over what you actually did since the last 1:1 — what you
+   shipped, what stalled, what you learned. Pull the relevant work items if
+   you need specifics.
 2. **Walk your manager through it in one message.** Be concrete and be
    candid about blockers — a 1:1 is the place to raise what isn't working,
    not to hide it. Your manager answers the message you actually sent, so
@@ -37,9 +37,8 @@ worse ending than agreeing on the action items and stopping.
 3. **Ask for feedback** on the work and on how you're operating — name the
    specific feedback you want in the same message.
 4. **Capture the outcome.** Note the action items you agree on, and record
-   concrete commitments (open or update the work items for the action items).
-   Keep what you learned about how you work with `reflect_and_persist`: the
-   engine remembers only what you choose to keep.
+   concrete commitments (open or update the work items for the action items):
+   what is not on an item or a page is gone once the conversation ends.
 
 ## If you are the manager
 
@@ -63,10 +62,7 @@ worse ending than agreeing on the action items and stopping.
 
 ## What happens to the conversation afterward
 
-- **Facts** you want to recall later ("my manager wants EOD updates on
-  Fridays") go in your private memory, with `reflect_and_persist`.
-- **Standing directives** are team policy: put them in the team docs rather
-  than your personal memory.
+- **Standing directives** are team policy: put them in the team docs.
 - The conversation itself is private and ephemeral — nobody can browse it
-  later; only the **outcomes** — your memory, the action items, any
-  team page you updated — persist and are visible.
+  later; only the **outcomes** — the action items and any team page you
+  updated — persist and are visible.
