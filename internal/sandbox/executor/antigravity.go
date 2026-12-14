@@ -183,6 +183,10 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 // approved (a headless run asks no one), no slash command or skill expanded
 // from the brief, the sign-in's settings ([agySettings]), the model and
 // effort, the session it continues where its gate kept one, and the roots.
+// NO --print-timeout: its default waits for the turn, which the turn's own cap
+// bounds, and 1.5.30 exits 0.15 to 0.55 s after its result, a 429 it gave up
+// on included, once it has checkpointed its conversation (measured); a
+// timeout would only cut its own retries short.
 func agyCommand(req sandbox.RunRequest) string {
 	q := shellword.Quote
 	parts := []string{"agy", "--input-format", "stream-json", "--output-format", "stream-json",

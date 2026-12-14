@@ -4891,6 +4891,10 @@ antigravity-cli:
   binary: agy
   written_for: "Antigravity CLI 1.5.x, measured on 1.5.30 (`agy --version`)"
   version_args: ["--version"]
+  # No --print-timeout: its default waits for the turn, which the call's own
+  # timeout bounds, and 1.5.30 exits 0.15 to 0.55 s after its result, a 429
+  # it gave up on included, once it has checkpointed its conversation
+  # (measured); a timeout would only cut its own retries short.
   complete_args:
     - "--output-format"
     - "stream-json"
