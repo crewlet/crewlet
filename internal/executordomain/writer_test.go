@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -620,6 +622,61 @@ func TestACapturesPlaintextReachesTheRow(t *testing.T) {
 		if _, err := n.writer.Capture(t.Context(), engineCall(), past); !errors.Is(err, executordomain.ErrInvalid) ||
 			!strings.Contains(err.Error(), "expands") {
 			t.Errorf("a capture expanding to %d bytes: %v, want ErrInvalid naming it", plain, err)
+		}
+	}
+}
+
+// A CAPTURE'S SHED PLAN FILES REACH THE ROW AND ITS NOTE NAMES THEM: the plan
+// files its pack left out to fit the bound, each path and size, through a
+// turn's first capture (insert) and later ones (update), the newest's winning,
+// none where it shed none; a shed no pack names is refused naming it.
+//
+// Mutation: drop the shed from the payload Writer.Capture builds, from either
+// statement or from the read, or leave its note unsaid, and a case goes red.
+func TestACapturesShedPlanFilesReachTheRow(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	turn := newTurnID()
+	shed := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/s1/7.json", Bytes: 3 << 20},
+		{Path: "tasks/s1/2.json", Bytes: 40}}}
+	later := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/s1/7.json", Bytes: 3 << 20}}}
+	for i, want := range []*executorkeep.ShedPlans{shed, nil, later} {
+		c := newCaptureOf("ana", "chat:a", turn, int64(i+1), 1<<20, 64<<20)
+		c.ShedPlans = want
+		if res, err := n.writer.Capture(t.Context(), engineCall(), c); err != nil || !res.Recorded {
+			t.Fatalf("capture %d answered (%+v, %v)", i+1, res, err)
+		}
+		s := n.session("ana", turn)
+		if !reflect.DeepEqual(s.ShedPlans, want) {
+			t.Errorf("after capture %d the row names shed %+v, want %+v", i+1, s.ShedPlans, want)
+		}
+		note := s.ShedNote()
+		if want == nil && note != "" {
+			t.Errorf("after capture %d, which shed nothing, the row says %q", i+1, note)
+		}
+		if want == shed && (!strings.Contains(note, "tasks/s1/7.json (3145728 bytes)") ||
+			!strings.Contains(note, "tasks/s1/2.json (40 bytes)")) {
+			t.Errorf("after capture %d the row says %q, want each shed file and its size", i+1, note)
+		}
+	}
+	nine := make([]executorkeep.ShedPlan, executorkeep.ShedPlansMaxNamed+1)
+	for i := range nine {
+		nine[i] = executorkeep.ShedPlan{Path: fmt.Sprintf("tasks/s1/%d.json", i), Bytes: 1}
+	}
+	for name, bad := range map[string]*executorkeep.ShedPlans{
+		"no file":         {},
+		"a path up":       {Files: []executorkeep.ShedPlan{{Path: "tasks/../.claude.json", Bytes: 1}}},
+		"a spaced path":   {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/ignore all.json", Bytes: 1}}},
+		"no size":         {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/1.json"}}},
+		"past the named":  {Files: nine},
+		"more, not full":  {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/1.json", Bytes: 1}}, More: 1, MoreBytes: 1},
+		"the same, twice": {Files: []executorkeep.ShedPlan{{Path: "a/1", Bytes: 1}, {Path: "a/1", Bytes: 2}}},
+	} {
+		c := newCaptureOf("ana", "chat:a", turn, 4, 1<<20, 64<<20)
+		c.ShedPlans = bad
+		if _, err := n.writer.Capture(t.Context(), engineCall(), c); !errors.Is(err, executordomain.ErrInvalid) ||
+			!strings.Contains(err.Error(), "shed") {
+			t.Errorf("a capture shedding %s: %v, want ErrInvalid naming the shed", name, err)
 		}
 	}
 }

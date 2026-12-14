@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = boxArchiveVersion
+const RecordVersion = shedPlansVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -128,6 +128,15 @@ const HarnessRecordVersion = harnessVersion
 // a rolling upgrade defers no record.
 const boxArchiveVersion = 17
 
+// shedPlansVersion stamps a capture whose pack shed plan files to keep its
+// session within the bound ([Capture.ShedPlans]), which the apply keeps on the
+// turn's row. An older build retains it: applied without it, its row would show
+// the session's plans as whole, and its readers would not say which were left
+// out. Not gated on statelog.Readers, as [trimmedVersion] is not: a take cannot
+// keep the shed unsaid, so a node still reading 17 holds the capture until it
+// is upgraded rather than name a session no surface says lacks its plans.
+const shedPlansVersion = 18
+
 // BoxArchiveVersion is what a sealed box's every record is stamped at,
 // exported for the gate that archives a box only once every reader reads it.
 const BoxArchiveVersion = boxArchiveVersion
@@ -204,6 +213,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpHarnessRemoveEntry)},
 	{Name: "RecordEnvelope.Op box_archive", Since: boxArchiveVersion, Path: []string{"op"},
 		Equals: string(OpBoxArchive)},
+	{Name: "Capture.ShedPlans", Since: shedPlansVersion, Op: string(OpCapture),
+		Path: []string{"mutation", "shed_plans"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
