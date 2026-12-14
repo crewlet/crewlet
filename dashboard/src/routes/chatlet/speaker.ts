@@ -9,6 +9,10 @@
 
 import type { ChatAuthorKind } from "~/protocol/index.ts";
 
+/** Who the engine's own line in a room is said by: Crewlet, the product a
+ *  person runs, whatever name the line is stored under. */
+export const ENGINE_NAME = "Crewlet";
+
 /** A line as it names its speaker. */
 export interface Said {
   author?: string;
