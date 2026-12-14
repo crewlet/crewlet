@@ -157,12 +157,12 @@ func TestAWorkerCountsOnlyOnItsOwnPhase(t *testing.T) {
 	t.Parallel()
 	// Worker is set only on an auxiliary phase. Keying on a non-empty
 	// worker alone would fold a stray value on some other phase into a
-	// worker's total, which reads as a learning worker spending tokens it
+	// worker's total, which reads as an auxiliary worker spending tokens it
 	// never spent.
 	aux := rec("CEO", "auxiliary", "haiku", "t1", "2026-06-14T12:00:00Z", 10, 5)
-	aux.Worker = "reflect"
+	aux.Worker = "wake_triage"
 	stray := rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:01Z", 100, 50)
-	stray.Worker = "reflect"
+	stray.Worker = "wake_triage"
 
 	got := tokens.Aggregate([]tokens.Record{aux, stray}, tokens.Options{})
 	if len(got.ByWorker) != 1 {
