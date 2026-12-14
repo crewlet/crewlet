@@ -629,7 +629,8 @@ func TestACapturesPlaintextReachesTheRow(t *testing.T) {
 // A CAPTURE'S SHED PLAN FILES REACH THE ROW AND ITS NOTE NAMES THEM: the plan
 // files its pack left out to fit the bound, each path and size, through a
 // turn's first capture (insert) and later ones (update), the newest's winning,
-// none where it shed none; a shed no pack names is refused naming it.
+// none where it shed none, a file past the path bound counted; a shed no pack
+// names is refused naming it.
 //
 // Mutation: drop the shed from the payload Writer.Capture builds, from either
 // statement or from the read, or leave its note unsaid, and a case goes red.
@@ -659,6 +660,15 @@ func TestACapturesShedPlanFilesReachTheRow(t *testing.T) {
 			t.Errorf("after capture %d the row says %q, want each shed file and its size", i+1, note)
 		}
 	}
+	// A FILE WHOSE PATH IS PAST THE BOUND IS COUNTED, never named.
+	unnamed := newCaptureOf("ana", "chat:a", newTurnID(), 1, 1<<20, 64<<20)
+	unnamed.ShedPlans = &executorkeep.ShedPlans{More: 1, MoreBytes: 5 << 20}
+	if res, err := n.writer.Capture(t.Context(), engineCall(), unnamed); err != nil || !res.Recorded {
+		t.Fatalf("a capture counting an unnamed shed file answered (%+v, %v)", res, err)
+	}
+	if note := n.session("ana", unnamed.Turn).ShedNote(); !strings.Contains(note, ": 1 unnamed file (5242880 bytes).") {
+		t.Errorf("a row whose one shed file is counted says %q, want it counted as unnamed", note)
+	}
 	nine := make([]executorkeep.ShedPlan, executorkeep.ShedPlansMaxNamed+1)
 	for i := range nine {
 		nine[i] = executorkeep.ShedPlan{Path: fmt.Sprintf("tasks/s1/%d.json", i), Bytes: 1}
@@ -669,7 +679,7 @@ func TestACapturesShedPlanFilesReachTheRow(t *testing.T) {
 		"a spaced path":   {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/ignore all.json", Bytes: 1}}},
 		"no size":         {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/1.json"}}},
 		"past the named":  {Files: nine},
-		"more, not full":  {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/1.json", Bytes: 1}}, More: 1, MoreBytes: 1},
+		"more, no bytes":  {Files: []executorkeep.ShedPlan{{Path: "tasks/s1/1.json", Bytes: 1}}, More: 1},
 		"the same, twice": {Files: []executorkeep.ShedPlan{{Path: "a/1", Bytes: 1}, {Path: "a/1", Bytes: 2}}},
 	} {
 		c := newCaptureOf("ana", "chat:a", turn, 4, 1<<20, 64<<20)
