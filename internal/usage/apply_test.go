@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -105,7 +106,7 @@ func TestAnOlderRecordDoesNotOverwriteANewerOne(t *testing.T) {
 				ScopeType: "role", ScopeID: "Dev", Schedule: "standup"}}}
 		for _, h := range at {
 			r.Fires = append(r.Fires, usage.Fire{Outcome: "fired",
-				At: time.Date(2026, 9, 23, h, 0, 0, 0, time.UTC)})
+				At: fleettime.StoredStarted(time.Date(2026, 9, 23, h, 0, 0, 0, time.UTC))})
 		}
 		return r
 	}

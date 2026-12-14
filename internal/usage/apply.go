@@ -344,7 +344,7 @@ func (a Applier) schedule(ctx context.Context, tx *sql.Tx, r Record, at statelog
 		func(i int) []any {
 			f := r.Fires[i]
 			return []any{s.Day, s.Node, s.ScopeType, s.ScopeID, s.Schedule,
-				store.EncodeTime(f.At), store.EncodeTime(f.ScheduledAt), f.FireLabel,
+				store.EncodeTime(f.At.Shown()), store.EncodeTime(f.ScheduledAt), f.FireLabel,
 				f.Target, f.Outcome, f.TraceID, f.TurnID, version}
 		})
 	if err != nil {
