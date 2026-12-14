@@ -203,14 +203,6 @@ export function Settings({
                         ),
                       },
                       {
-                        label: "Auxiliary model",
-                        value: llmChain(role?.llm_auxiliary).length ? (
-                          <ModelChain keys={llmChain(role?.llm_auxiliary)} />
-                        ) : (
-                          <span className="muted">uses the model above</span>
-                        ),
-                      },
-                      {
                         label: "Learning",
                         // THREE-VALUED: unset is the company's default, which
                         // is neither of the other two.

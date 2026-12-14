@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -58,13 +57,12 @@ func (m advisorModels) Deps(ctx context.Context, _ *config.Company) (modelpass.D
 		meter := &meter{budgets: m.e.budgets(), basis: basisOf(c, nil), clock: m.e.budgetClock}
 		// A FULL WINDOW the tool loop refuses before the first round, from
 		// what observe reads; an UNREADABLE one observe passes over, so it
-		// is refused here, as every optional auxiliary pass refuses one
-		// ([Engine.auxGate]): the pass waits for its next run rather than
+		// is refused here: the pass waits for its next run rather than
 		// spend against a ceiling nobody could read.
 		if meter.basis.capped() {
 			if _, _, err := meter.refusing(ctx); err != nil {
 				m.e.metrics.Add(metrics.AuxiliaryDeclined, 1,
-					metrics.Attrs{"pass": "advisor", "reason": learning.SkipBudgetUnknown})
+					metrics.Attrs{"pass": "advisor", "reason": budgetUnknown})
 				return modelpass.Deps{}, fmt.Errorf("the company's token budget could not be read, "+
 					"so the pass does not start until its next run: %w", err)
 			}
@@ -74,3 +72,7 @@ func (m advisorModels) Deps(ctx context.Context, _ *config.Company) (modelpass.D
 	}
 	return deps, nil
 }
+
+// budgetUnknown is the [metrics.AuxiliaryDeclined] reason for a pass that did
+// not start because the budget's counter could not be read.
+const budgetUnknown = "budget_unknown"

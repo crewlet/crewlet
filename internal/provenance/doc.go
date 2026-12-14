@@ -121,25 +121,22 @@
 //
 // # A model that judges for a seat
 //
-// Before a turn starts, auxiliary models decide what the seat is shown — which
-// of its memories, which pages, and a briefing of its past work written into
-// its prompt — each from what the turn was asked, which is on most wakes
-// somebody else's words. They read those words fenced like the seat does,
-// labelled as the trigger labels them, and their system prompts carry
+// A model that decides something for a seat — the wake triage reading a
+// message that arrived mid-turn, the judge deciding whether a phase gets more
+// rounds — reads somebody else's words. It reads them fenced like the seat
+// does, labelled as the trigger labels them, and its system prompt carries
 // [StandingInstruction]; but under a [Boundary] minted for each call rather
-// than the turn's, because a model can echo the token it is handed into what it
-// writes, and what the summary writes lands in the seat's prompt — which
+// than the turn's, because a model can echo the token it is handed into what
+// it writes, and what the judge writes lands where the seat reads it — which
 // [Neutralise] then defuses under the turn's own token. A defused copy alone
 // would not do there: these prompts hold no fence to forge, and what such a
 // model needs is to be told the task is somebody's words, which only a fence
 // and the sentence say.
 //
 // The same holds for EVERY model call that reads somebody else's words on a
-// seat's or a person's behalf — the models that learn from a turn after it
-// ends, the one that answers a person from the company's pages, the judge
-// that decides whether a phase gets more rounds, a rewrite — and for what each
-// writes back where a seat reads it (a memory, a trait, a skill, a judge's
-// reason), which is defused under the turn's token. Which calls those are is
+// seat's or a person's behalf — those two, the one that answers a person from
+// the company's pages — and for what each writes back where a seat reads it (a
+// judge's reason), which is defused under the turn's token. Which calls those are is
 // not a list anybody keeps: a walk of the tree finds every function that
 // builds a model's input, a provider request or the launch of a harness's
 // run (every seat's executor is one), and refuses one that does not say which

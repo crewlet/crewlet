@@ -429,8 +429,8 @@ var ErrTTLTooLong = errors.New("coord: ttl exceeds what the store can honour")
 // every backend, the twin included, enforces it through [CheckLeaseTTL], and
 // the contract suite certifies both sides of it.
 //
-// Three hours: the hourly learning passes' lease survives three ticks, as
-// every duty's does (an engine test pins it to the longest duty TTL). It is
+// Three hours: the hourly chat prune's and identity sweep's leases survive
+// three ticks, as every duty's does (an engine test pins it to the longest duty TTL). It is
 // also [MarkerRetention]'s horizon by definition: no operation outlives the
 // claim it runs under. Raising it is safe on a running fleet; lowering, free.
 const MaxDutyTTL = 3 * time.Hour

@@ -1190,9 +1190,6 @@ func (k Knowledge) Search(ctx context.Context, q knowledge.Query) knowledge.Resu
 	if q.Seat != nil {
 		args.Seat = q.Seat.Handle()
 	}
-	if q.ExcludeAncestors != nil {
-		args.Exclusion, args.ExcludeAncestors = true, q.ExcludeAncestors
-	}
 	result, err := call(ctx, k.r, opKnowledgeSearch, nil, args)
 	if err != nil {
 		log.WarnContext(ctx, "knowledge_search_failed", "error", err.Error(),

@@ -22,7 +22,6 @@ export const JOB_WORDS: Record<ModelJob, string> = {
   judge: "evaluations",
   triage: "message sorting",
   subagent: "delegations",
-  auxiliary: "routines",
   assistant: "Ask Crewlet's chat",
   advisor: "the Advisor's findings",
 };

@@ -360,7 +360,6 @@ export function unpinnedProvider(company: CompanyDocument): string | undefined {
 export const PHASE_MODEL_FIELDS = [
   "llm_review",
   "llm_subagent",
-  "llm_auxiliary",
   "llm_judge",
   "llm_triage",
 ] as const;

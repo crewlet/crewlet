@@ -42,7 +42,7 @@ func TestTheLiveAndStoredProducersAgreeOnAnAuxiliaryRecord(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 	for name, rec := range map[string]types.AuxiliarySpend{
 		"a seat's": {Agent: "a-1", AgentHandle: "lead", RoleName: "Lead",
-			Stage: types.AuxStageReflection, Purpose: types.AuxSkillRefiner,
+			Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage,
 			TurnID: "run-1", WorkKey: "wk-1", Model: "haiku", ProviderKey: "cheap",
 			Calls: 4, InputTokens: 900, OutputTokens: 40, TotalTokens: 940,
 			CacheReadTokens: 300},

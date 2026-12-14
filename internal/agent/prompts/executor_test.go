@@ -226,13 +226,6 @@ func TestTheCodeWritesGuidanceNeedsTheCodeWrites(t *testing.T) {
 	}
 }
 
-func TestExecutorPromptOmitsTheLearnedSkillsScaffold(t *testing.T) {
-	t.Parallel()
-	// Synthesized skills arrive as a prefetch block, never in the static
-	// scaffold.
-	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text, "## Your Skills")
-}
-
 func TestExecutorPromptRendersOrgAndRoleContextInline(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(engineer(), ExecutorInput{}).Text
@@ -265,11 +258,9 @@ func TestExecutorPromptDropsEmptySections(t *testing.T) {
 func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	t.Parallel()
 	in := ExecutorInput{
-		ThreadContext:       "- **Ana Ruiz (ana)**: staging redirects in a loop",
-		PersonalMemory:      "- prefers short replies",
-		SynthesizedSkills:   "- how to triage a sev-1",
-		EpisodeRecall:       "- last month's latency spike",
-		CounterpartyProfile: "Subject: U0TESTUSER1",
+		ThreadContext:  "- **Ana Ruiz (ana)**: staging redirects in a loop",
+		PersonalMemory: "- prefers short replies",
+		EpisodeRecall:  "- last month's latency spike",
 	}
 	p := BuildExecutor(engineer(), in).Text
 	// The thread leads, being the trigger's own context rather than
@@ -280,9 +271,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	order(t, p,
 		"\n## The thread so far\n",
 		"\n## Personal memory\n",
-		"\n## Synthesized skills you've learned\n",
 		"\n## Similar prior work\n",
-		"\n## Known counterparty\n",
 	)
 	// NOT `## Thread context`: the chat prompt titles its section in the
 	// user message so, and two sections under one heading leave the model
@@ -291,8 +280,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	// Each block is dropped whole when empty.
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text,
 		"\n## The thread so far\n",
-		"\n## Personal memory\n", "\n## Synthesized skills you've learned\n",
-		"\n## Similar prior work\n", "\n## Known counterparty\n")
+		"\n## Personal memory\n", "\n## Similar prior work\n")
 }
 
 // THE CONTRACT IS THE SAME WHATEVER WAS PREFETCHED: the block's heading says

@@ -100,9 +100,6 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// every removal's marker, and every listing reads each again from
 		// the stream leader, so a listing's cost grows with every removal.
 		"coordination_markers",
-		// Memsync republishes every row to every peer each cycle, so
-		// unswept the table grows with the deployment's age.
-		"counterparty_profiles",
 		"events",
 		// The executor log's operation ledger. Its sessions are Replicated
 		// (the trash reaper's retention delete), and its anchors go by the
@@ -217,7 +214,7 @@ func TestTheEngineRegistersEverySeatMailboxWithTheFleet(t *testing.T) {
 // A GRACEFUL STOP GIVES EVERY FLEET DUTY BACK, AND ONLY THE DUTIES.
 //
 // A duty's lease outlives several ticks (45 minutes for this sweep, three
-// hours for the learning passes) and a restarted process cannot re-claim the
+// hours for the chat prune) and a restarted process cannot re-claim the
 // old incarnation's, so a duty kept goes dark for its whole TTL. A setup hold
 // under the same prefix belongs to a pass that may still be running, and
 // giving it back would let a second writer in mid-pass.
@@ -316,7 +313,6 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		"a2a_channels":           maintenance.ChannelRetention,
 		"a2a_channels_idle":      maintenance.ChannelIdleTimeout,
 		"activation_bodies":      coord.BodyRetention,
-		"counterparty_profiles":  maintenance.CounterpartyRetention,
 		"seat_mailboxes":         maintenance.MailboxRetirementGrace,
 		"chat_read_state":        maintenance.ChatReadForgetGrace,
 		"home_board":             maintenance.HomeBoardForgetGrace,

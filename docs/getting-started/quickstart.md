@@ -245,7 +245,7 @@ units:
         backstory: "Full-stack engineer who writes clean, tested code"
 ```
 
-> **Set `handle` now, and keep it.** The handle is the seat's identity twice over: an agent's durable id is a UUIDv5 over `"<company name>:<handle>"` (`org.DeriveAgentID`), and every `lead:` and `manages:` resolves through it. Changing a handle, *or the company `name`*, mints a new id and orphans that seat's diary and onboarding markers; a handle change also orphans what is kept under the handle itself (episodes, skills, counterparty profiles, conversations' sessions). The seat keeps working, without what was orphaned.
+> **Set `handle` now, and keep it.** The handle is the seat's identity twice over: an agent's durable id is a UUIDv5 over `"<company name>:<handle>"` (`org.DeriveAgentID`), and every `lead:` and `manages:` resolves through it. Changing a handle, *or the company `name`*, mints a new id and orphans that seat's diary and onboarding markers; a handle change also orphans what is kept under the handle itself (its episodes). The seat keeps working, without what was orphaned.
 > A seat that leaves `handle` unset gets one derived from its `name`, and every write stores it, so an edit of the *stored* company (the org builder, `PATCH /config`, the per-entity routes) keeps it when a name is corrected. A *file* does not: every import of one (`crewlet config import`, `crewlet run -import-company`) mints a missing handle afresh from the file's name, so correcting a name in a file without the handle replaces the seat. Declare `handle` on every seat, and `id` on every unit, in any file you keep. With its handle declared, a seat's `name` is display only, so renaming is free. See [Agent Runtime](../concepts/agent-runtime.md#seat-definition-and-the-runner).
 
 ### LLM options
@@ -287,7 +287,7 @@ crewlet llm login plan -capture-token   # or mint a headless token into the secr
 
 An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed under the keyring [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
 
-Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_auxiliary` (reflection, summaries, the turn-start filters) at a fast, cheap entry: each of those calls pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model. Embeddings (`providers.embeddings`) power the agent-learning subsystem and are the one model call the engine makes itself, to any OpenAI-compatible endpoint via `base_url`.
+Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_judge` and `llm_triage` (the round-cap judge, a busy seat's wake triage) at a fast, cheap entry: each of those calls pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model. Embeddings (`providers.embeddings`) power the agent-learning subsystem and are the one model call the engine makes itself, to any OpenAI-compatible endpoint via `base_url`.
 
 ### Token budgets (optional)
 
@@ -476,13 +476,8 @@ public room, because that credential acts as no seat. See
 
 **⌘K (Ctrl+K elsewhere) searches everything and acts on it.** Find a screen,
 task, page or colleague (`#` narrows to tasks, `@` to agents, `>` to actions), or
-paste an event, trace or turn id out of a log to open it. A question of three
-words or more, after a pause, gets a short answer from your company's pages and
-tasks with its sources and tokens, charged to the company's budget, if the
-caller is bound to a seat (a signed-in person always is, or a directory-bound
-token). It runs on the auxiliary model of the seat you act as, so a token bound
-to no seat is told so. You can also assign the found task to an agent, ask an
-agent about what you typed (the answer lands in your Inbox) or file it as a
+paste an event, trace or turn id out of a log to open it. You can also assign
+the found task to an agent, ask an agent about what you typed (the answer lands in your Inbox) or file it as a
 task, each as you: under your seat when signed in as yourself, under the token's
 own login when no seat binds it. A task is filed in the project on screen or
 your team's, else in one you pick. An action the authority table would refuse

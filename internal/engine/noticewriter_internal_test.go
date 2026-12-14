@@ -23,7 +23,7 @@ import (
 // engine's own writers are a seat's handle, a credential's login or the engine
 // itself: read as vendor ids none resolve, so a colleague's comment, or the
 // engine's own write nobody sent, would wake a stranger's turn: every read
-// refused, the counterparty profiled under a platform id, not their handle.
+// refused, the sender named by a platform id, not their handle.
 //
 // THROUGH THE REAL PATH: the record as the feed relays it, the source's own
 // parser, the notification service's wake, and the interactions a turn reads
@@ -120,8 +120,8 @@ func TestAFirstPartyNoticeIsFromWhoeverWroteIt(t *testing.T) {
 						t.Errorf("the turn's senders are %+v, want the seat %s", senders, c.requester)
 					}
 					if len(profiled) != 1 || profiled[0].Handle != c.requester {
-						t.Errorf("the counterparty is profiled as %+v, want under the handle %s — "+
-							"what a seat learned of them on chat and on its own tracker is one profile",
+						t.Errorf("the sender is named as %+v, want by the handle %s — "+
+							"a preference note about them on chat and on its own tracker is one person's",
 							profiled, c.requester)
 					}
 				case !c.stranger && c.login == "":

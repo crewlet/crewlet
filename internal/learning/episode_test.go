@@ -56,7 +56,6 @@ func TestAnEpisodeRoundTrips(t *testing.T) {
 	e := episodes(t)
 	want := ep("a", "ceo", base)
 	want.ToolSequence = []string{"slack_post", "jira_get"}
-	want.SkillsUsed = []string{"weekly-summary"}
 	want.WorkKey = "wk-1"
 	want.ConversationKey = "slack:C1"
 	want.WorkItem = "native:T-9"
@@ -82,9 +81,6 @@ func TestAnEpisodeRoundTrips(t *testing.T) {
 	if g.WorkKey != "wk-1" || g.ConversationKey != "slack:C1" {
 		t.Errorf("keys lost: %q / %q", g.WorkKey, g.ConversationKey)
 	}
-	if g.Kind != learning.KindRaw || g.Count != 1 {
-		t.Errorf("kind = %q count = %d, want a raw single turn", g.Kind, g.Count)
-	}
 }
 
 func TestOneWorkKeyRecordsOneEpisode(t *testing.T) {
@@ -92,8 +88,8 @@ func TestOneWorkKeyRecordsOneEpisode(t *testing.T) {
 	// Two nodes can both complete a turn for one trigger — a zombie
 	// finishing between fence checks, or an honest re-run after the
 	// completion ledger fails open. An episode keyed on nothing lands
-	// twice and then feeds every later recall and skill synthesis,
-	// weighting the agent's behaviour with an event that happened once.
+	// twice and then feeds every later recall, weighting the agent's
+	// behaviour with an event that happened once.
 	e := episodes(t)
 	first := ep("a", "ceo", base)
 	first.WorkKey = "wk-1"
@@ -307,20 +303,14 @@ func TestRecallSkipsRowsWithNoEmbedding(t *testing.T) {
 	}
 }
 
-func TestRecallIsScopedToTheSeatAndToRawEpisodes(t *testing.T) {
+func TestRecallIsScopedToTheSeat(t *testing.T) {
 	t.Parallel()
-	// A compacted cluster summarises many turns and reads in a prompt like
-	// one turn that did all of them.
 	e := episodes(t)
 	mine := ep("mine", "ceo", base)
 	mine.Embedding = []float32{1, 0, 0, 0}
 	theirs := ep("theirs", "cto", base)
 	theirs.Embedding = []float32{1, 0, 0, 0}
-	cluster := ep("cluster", "ceo", base)
-	cluster.Embedding = []float32{1, 0, 0, 0}
-	cluster.Kind = learning.KindCompacted
-	cluster.Count = 12
-	for _, x := range []learning.Episode{mine, theirs, cluster} {
+	for _, x := range []learning.Episode{mine, theirs} {
 		mustAppend(t, e, x)
 	}
 
@@ -328,7 +318,7 @@ func TestRecallIsScopedToTheSeatAndToRawEpisodes(t *testing.T) {
 		Handle: "ceo", Embedding: []float32{1, 0, 0, 0}, Model: testModel,
 	})
 	if len(hits) != 1 || hits[0].Episode.ID != "mine" {
-		t.Errorf("hits = %v, want only this seat's raw episode", hitIDs(hits))
+		t.Errorf("hits = %v, want only this seat's episode", hitIDs(hits))
 	}
 }
 
@@ -470,19 +460,13 @@ func TestListColumnsAlwaysHoldAJSONArray(t *testing.T) {
 	e := learning.NewEpisodes(db)
 	mustAppend(t, e, ep("a", "ceo", base)) // every list nil
 
-	var toolSeq, skills, exemplars, subjects string
+	var toolSeq string
 	if err := db.SQL().QueryRowContext(t.Context(),
-		`SELECT tool_sequence, skills_used, exemplar_turn_ids, subjects_involved
-		 FROM episodes WHERE id = 'a'`).Scan(&toolSeq, &skills, &exemplars, &subjects); err != nil {
+		`SELECT tool_sequence FROM episodes WHERE id = 'a'`).Scan(&toolSeq); err != nil {
 		t.Fatalf("read raw columns: %v", err)
 	}
-	for name, got := range map[string]string{
-		"tool_sequence": toolSeq, "skills_used": skills,
-		"exemplar_turn_ids": exemplars, "subjects_involved": subjects,
-	} {
-		if got != "[]" {
-			t.Errorf("%s = %q, want an empty JSON array", name, got)
-		}
+	if toolSeq != "[]" {
+		t.Errorf("tool_sequence = %q, want an empty JSON array", toolSeq)
 	}
 	// And the column really is queryable as an array.
 	var n int

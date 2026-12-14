@@ -112,12 +112,11 @@ func TestTheDeepRunAnswersItsWholeAgendaInFewTokens(t *testing.T) {
 			verdict("A2", "refuted", "the health finding names no blocked work", "read_1.total"),
 			{Name: ReadTool, Args: `{"name":"advisor_capacity"}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
-			verdict("A3", "confirmed", "agents learn on their main model", "read_1.total"),
-			verdict("A4", "unreadable", "the capacity tables could not be read", "advisor_capacity"),
+			verdict("A3", "unreadable", "the capacity tables could not be read", "advisor_capacity"),
 			{Name: AddTool, Args: `{"question":"Did app-engineer's tokens jump, and is it the cache?"}`},
 			{Name: ReadTool, Args: `{"name":"tokens","params":{"seat":"app-engineer","previous":true}}`}}},
 		{Text: "answering", Calls: []llmtest.Call{
-			verdict("A5", "refuted", "the jump is cache reads, 1.35B of 1.38B", "read_2.rows[0].cache_read_tokens")}},
+			verdict("A4", "refuted", "the jump is cache reads, 1.35B of 1.38B", "read_2.rows[0].cache_read_tokens")}},
 		{Text: "submitting", Calls: []llmtest.Call{{Name: SubmitTool, Args: string(raw)}}},
 		{Text: "submitting again", Calls: []llmtest.Call{{Name: SubmitTool, Args: string(raw)}}},
 		{Text: "submitting as it is", Calls: []llmtest.Call{{Name: SubmitTool, Args: string(raw)}}},
@@ -135,16 +134,16 @@ func TestTheDeepRunAnswersItsWholeAgendaInFewTokens(t *testing.T) {
 			t.Errorf("agenda item %+v has no verdict", it)
 		}
 	}
-	if len(got.Agenda) != 5 || !sources[AgendaStat] || !sources[AgendaFinding] || !sources[AgendaUnread] ||
+	if len(got.Agenda) != 4 || !sources[AgendaStat] || !sources[AgendaFinding] || !sources[AgendaUnread] ||
 		!sources[AgendaModel] || got.Agenda[0].Question == "" || !strings.Contains(got.Agenda[0].Question, "Items waiting") {
-		t.Errorf("agenda = %+v, want the waiting stat, both rule findings, the capacity read and the run's own", got.Agenda)
+		t.Errorf("agenda = %+v, want the waiting stat, the rule finding, the capacity read and the run's own", got.Agenda)
 	}
-	if n := got.Agenda[0].Numbers; len(n) != 1 || n[0].Value != 30 || got.Agenda[3].Read != "advisor_capacity" {
+	if n := got.Agenda[0].Numbers; len(n) != 1 || n[0].Value != 30 || got.Agenda[2].Read != "advisor_capacity" {
 		t.Errorf("verdicts = %+v, want the stat's 30 cited and the failed read named", got.Agenda)
 	}
 	results := prov.Results()
 	early := slices.IndexFunc(results, func(r llmtest.Result) bool { return r.Name == SubmitTool })
-	if early < 0 || !results[early].Failed || !strings.Contains(results[early].Output, "A1, A2, A3, A4") {
+	if early < 0 || !results[early].Failed || !strings.Contains(results[early].Output, "A1, A2, A3") {
 		t.Errorf("the early submission was answered %+v, want it refused naming the open items", results[early])
 	}
 	// 6b: a line per read and per verdict, in words.

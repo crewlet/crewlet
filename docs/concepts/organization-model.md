@@ -100,7 +100,7 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── TokenBudget TokenCeilings          (this seat's own ceiling per window, on
 │                                       top of the company's; absent = uncapped)
 ├── LLM, LLMReview, LLMSubagent,
-│   LLMAuxiliary, LLMJudge ProviderKeys (the executor's chain and the per-phase
+│   LLMJudge, LLMTriage ProviderKeys   (the executor's chain and the per-phase
 │                                       satellites; see Turn Engine)
 ├── Workers []string                   (the worker templates this seat may use)
 ├── LearningEnabled Toggle             (per-seat override for agent learning)
@@ -369,7 +369,7 @@ roles:
 
 - **Mailbox** (and mail still addressed to it): kept 24 hours after the seat leaves the running company's agent seats, then retired. A seat restored within a day finds its backlog; one added under the same handle later starts empty.
 - **Executor**, on any turn it is out for: kept the same 24 hours and ended when the mailbox is retired, each launch announced as lost.
-- **Memory** (diary, episodes, counterparty profiles, onboarding markers): kept, keyed by the handle or the agent id derived from it, so a seat added again under the same handle reattaches to it.
+- **Memory** (diary, episodes, onboarding markers): kept, keyed by the handle or the agent id derived from it, so a seat added again under the same handle reattaches to it.
 - **A removed human seat's chat read state** (how far its holder had read in each room, mutes, do-not-disturb): kept 24 hours, then forgotten.
 - **A removed human seat's Home board** (the widgets its holder placed on the dashboard's Home): kept 24 hours, then forgotten.
 - **An agent seat made a person's** gets the same 24 hours; it is the one departure that can be reversed: made an agent's again within them, it is the same seat and returns to its backlog.

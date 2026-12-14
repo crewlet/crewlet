@@ -47,19 +47,18 @@ func TestABucketCountsProviderCallsNotRecords(t *testing.T) {
 	}
 }
 
-// A TURN'S COST IS ITS PHASES AND ITS IN-TURN AUXILIARY SPEND, and never the
-// reflection after it.
+// A TURN'S COST IS ITS PHASES AND ITS IN-TURN AUXILIARY SPEND, and never a
+// record of another stage that names it.
 //
-// The reflection's records carry the turn's id — the turn's page draws them —
-// and are the seat's learning, not what the work cost: a per-turn row that
-// counted them would make a turn dearer the more its seat had to remember.
-// They are still spend, so every other dimension counts them.
+// No stage of this build but `turn` carries a turn id; a newer peer's might,
+// and its record is that stage's cost, not the work's. It is still spend, so
+// every other dimension counts it.
 func TestATurnsCostIsItsPhasesAndItsInTurnAuxiliarySpend(t *testing.T) {
 	t.Parallel()
 	got := tokens.Aggregate([]tokens.Record{
 		rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:05Z", 90, 30),
 		auxRec(tokens.StageTurn, "wake_triage", "t1", "2026-06-14T12:00:01Z", 1, 300),
-		auxRec("reflection", "persist_decider", "t1", "2026-06-14T12:00:20Z", 1, 5000),
+		auxRec("learning", "a_newer_peers_pass", "t1", "2026-06-14T12:00:20Z", 1, 5000),
 	}, tokens.Options{Since: since, Until: until})
 
 	if len(got.ByTurn) != 1 {
@@ -67,15 +66,15 @@ func TestATurnsCostIsItsPhasesAndItsInTurnAuxiliarySpend(t *testing.T) {
 	}
 	if turn := got.ByTurn[0]; turn.TotalTokens != 120+300 {
 		t.Errorf("the turn costs %d, want 420: its phase and its in-turn auxiliary "+
-			"call, without the 5000 its reflection spent", turn.TotalTokens)
+			"call, without the 5000 another stage spent", turn.TotalTokens)
 	}
 	if turn := got.ByTurn[0]; turn.EndedAt != "2026-06-14T12:00:05Z" {
-		t.Errorf("the turn ends at %s, want its last own record — a reflection is "+
-			"not the turn going on", turn.EndedAt)
+		t.Errorf("the turn ends at %s, want its last own record — another stage's "+
+			"is not the turn going on", turn.EndedAt)
 	}
 	if got.Totals.TotalTokens != 120+300+5000 || got.ByAgent[0].TotalTokens != 5420 {
-		t.Errorf("totals = %d, seat = %d, want every record counted: the reflection is "+
-			"still the seat's spend", got.Totals.TotalTokens, got.ByAgent[0].TotalTokens)
+		t.Errorf("totals = %d, seat = %d, want every record counted: another stage's "+
+			"is still the seat's spend", got.Totals.TotalTokens, got.ByAgent[0].TotalTokens)
 	}
 }
 

@@ -47,10 +47,10 @@ func TestASpendRowCountsItsProviderCalls(t *testing.T) {
 		want:    Spend{Phase: "judge", HostPhase: "execute", Calls: 1},
 	}, {
 		name: "an auxiliary record", eventType: "auxiliary_spend",
-		payload: `{"stage":"reflection","purpose":"persist_decider","calls":7,` +
+		payload: `{"stage":"turn","purpose":"wake_triage","calls":7,` +
 			`"turn_id":"t-1","model":"haiku","provider_key":"cheap","total_tokens":900,` +
 			`"input_tokens":800,"output_tokens":100,"cache_read_tokens":300}`,
-		want: Spend{Phase: "auxiliary", Worker: "persist_decider", Stage: "reflection",
+		want: Spend{Phase: "auxiliary", Worker: "wake_triage", Stage: "turn",
 			TurnID: "t-1", Model: "haiku", ProviderKey: "cheap", TotalTokens: 900,
 			InputTokens: 800, OutputTokens: 100, CacheReadTokens: 300, Calls: 7},
 	}} {

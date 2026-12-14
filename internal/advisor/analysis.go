@@ -122,17 +122,16 @@ type FixBuilder string
 
 // The builders: the advisor's own changes, and the pages a fix may open.
 const (
-	BuildRoundCap       FixBuilder = "round_cap"
-	BuildTokenBudget    FixBuilder = "token_budget"
-	BuildAuxiliaryModel FixBuilder = "auxiliary_model"
-	BuildOpenItem       FixBuilder = "open_item"
-	BuildOpenSeat       FixBuilder = "open_seat"
-	BuildNone           FixBuilder = "none"
+	BuildRoundCap    FixBuilder = "round_cap"
+	BuildTokenBudget FixBuilder = "token_budget"
+	BuildOpenItem    FixBuilder = "open_item"
+	BuildOpenSeat    FixBuilder = "open_seat"
+	BuildNone        FixBuilder = "none"
 )
 
 // FixBuilders is every builder.
 func FixBuilders() []FixBuilder {
-	return []FixBuilder{BuildRoundCap, BuildTokenBudget, BuildAuxiliaryModel, BuildOpenItem, BuildOpenSeat, BuildNone}
+	return []FixBuilder{BuildRoundCap, BuildTokenBudget, BuildOpenItem, BuildOpenSeat, BuildNone}
 }
 
 // SubmittedFix is the change the model asks the engine to build.
@@ -141,7 +140,6 @@ type SubmittedFix struct {
 	Seat    string     `json:"seat,omitempty"`
 	Period  string     `json:"period,omitempty"`
 	Value   int        `json:"value,omitempty"`
-	Entry   string     `json:"entry,omitempty"`
 	Target  string     `json:"target,omitempty"`
 }
 
@@ -492,14 +490,6 @@ func buildFix(f SubmittedFix, served *Served, g Grounding) (Fix, bool) {
 				Change: Change{Entity: EntityRoles, ID: f.Seat, Set: map[string]any{},
 					Merge:   map[string]any{"token_budget": map[string]any{f.Period: f.Value}},
 					Summary: fmt.Sprintf("Set %s's %s token budget to %d", f.Seat, periodWord(f.Period), f.Value)}}}}
-	case BuildAuxiliaryModel:
-		if _, ok := g.Company.Providers.LLM[f.Entry]; !ok {
-			return Fix{}, false
-		}
-		fix = Fix{Kind: FixConfigChange, Options: []Option{{Label: fmt.Sprintf("Learn on %s", g.Company.ModelName(f.Entry)),
-			Change: Change{Entity: EntityRoles, ID: f.Seat, Set: map[string]any{"llm_auxiliary": org.ProviderKeys{f.Entry}},
-				Summary: fmt.Sprintf("Run %s's learning on providers.llm.%s", f.Seat, f.Entry)}}},
-			Sentence: fmt.Sprintf("Run %s's learning on another model.", role.Name)}
 	default:
 		return Fix{}, false
 	}

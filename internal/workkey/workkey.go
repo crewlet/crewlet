@@ -7,13 +7,10 @@
 // trigger events the turn was dispatched for — the same identity the
 // completion ledger keys on, derived here so the two cannot disagree.
 //
-// Two writes carry it: the episode row (exactly one per turn, so a unique
-// index makes a second writer's insert a no-op) and the counterparty
-// profiler's interaction count (an unconditional increment a duplicate turn
-// would double). Both run in the REFLECTION pass, which is a queue consumer
-// on whichever node wins the delivery — routinely not the one that took the
-// turn — so each reads the key off the completed-turn event's own payload
-// (see learning.Turn.WorkKey). This package derives it; it does not carry it.
+// The episode row carries it (exactly one per turn, so a unique index makes a
+// second writer's insert a no-op). It is written by the REFLECTION pass, a
+// later wake than the one that took the turn, so it reads the key off the
+// completed-turn event's own payload (see learning.Turn.WorkKey). This package derives it; it does not carry it.
 //
 // It was carried, on the turn's context, by a With/From pair that nothing in
 // production ever read: the two writers above are on the far side of a broker

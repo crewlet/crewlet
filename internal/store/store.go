@@ -1049,9 +1049,9 @@ func openPool(path string, busy time.Duration, cacheKiB int,
 			"PRAGMA fullfsync = 1",
 			// SQLite defaults foreign keys OFF, which makes a declared
 			// constraint look enforced right up until the day it
-			// matters. synthesized_skill_versions declares one so that
-			// deleting a skill cascades its history rather than
-			// orphaning it; this is what makes the declaration true.
+			// matters. kb_postings declares one so that deleting a
+			// document cascades its postings rather than orphaning
+			// them; this is what makes the declaration true.
 			"PRAGMA foreign_keys = ON",
 			// THE SAME FIGURE ON EVERY CONNECTION OF EITHER FILE, the
 			// replicated estate's pinned writers included: a session

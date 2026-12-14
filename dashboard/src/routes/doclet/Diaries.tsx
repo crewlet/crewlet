@@ -62,7 +62,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { handleLabel, indexOrg, seatLookup, type OrgIndex } from "~/lib/seats.ts";
 import { useNow } from "~/lib/clock.ts";
-import { plural, tsKey, fmtCount } from "~/lib/format.ts";
+import { tsKey, fmtCount } from "~/lib/format.ts";
 import type { MemoryOverviewSeat } from "~/contract/memory.ts";
 import { ago } from "~/lib/ago.ts";
 
@@ -193,15 +193,6 @@ export function Diaries() {
                 sortValue: (r) => (uncounted(r) ? null : r.episodes_total),
                 cell: (r) => count(r, r.episodes_total),
               },
-              {
-                key: "skills",
-                header: "Skills",
-                shrink: true,
-                align: "right",
-                drop: 1,
-                sortValue: (r) => (uncounted(r) ? null : r.skills_total),
-                cell: (r) => count(r, r.skills_total),
-              },
             ]}
           />
         </Card>
@@ -276,21 +267,6 @@ export function Diary({ handle }: { handle: string }) {
             <>
               <DiaryCard memory={data} heading="h2" />
               <EpisodesCard memory={data} now={now} heading="h2" />
-              <p className="t-caption">
-                {/* A LINK ONLY TO SOMETHING: with nothing learned and nobody
-                    remembered, the seat's memory has nothing more to show. */}
-                {data.skills_total === 0 && data.counterparties_total === 0 ? (
-                  "No learned skills or remembered colleagues yet."
-                ) : (
-                  <a
-                    className="t-link prose-link"
-                    href={href(["company", "org", "seats", handle], { tab: "memory" })}
-                  >
-                    {plural(data.skills_total, "learned skill")} and{" "}
-                    {plural(data.counterparties_total, "colleague")} remembered
-                  </a>
-                )}
-              </p>
             </>
           )
         )}

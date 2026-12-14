@@ -17,8 +17,7 @@ func TestEveryClassLeadsWithItsNumber(t *testing.T) {
 	t.Parallel()
 	digit := regexp.MustCompile(`[0-9]`)
 	writesItsOwn := []advisor.Class{advisor.ClassWakeReasonWaste, advisor.ClassTurnCostOutlier,
-		advisor.ClassScheduleLoad, advisor.ClassApprovalRubberStamp, advisor.ClassAuxiliaryModel,
-		advisor.ClassScheduleFrequent, advisor.ClassScheduleOverdue, advisor.ClassModelLimit,
+		advisor.ClassScheduleLoad, advisor.ClassApprovalRubberStamp, advisor.ClassScheduleFrequent, advisor.ClassScheduleOverdue, advisor.ClassModelLimit,
 		advisor.ClassWorkImbalance, advisor.ClassBlockedNoCause}
 	answer := richAnswer(t)
 	raised := map[advisor.Class]bool{}
@@ -59,14 +58,9 @@ func TestEveryClassLeadsWithItsNumber(t *testing.T) {
 		}
 	}
 	for _, class := range []advisor.Class{advisor.ClassHealthUnheld, advisor.ClassBudgetStopped,
-		advisor.ClassWorkBottleneck, advisor.ClassApprovalRubberStamp, advisor.ClassAuxiliaryModel} {
+		advisor.ClassWorkBottleneck, advisor.ClassApprovalRubberStamp} {
 		if !raised[class] {
 			t.Errorf("%s was not raised to check", class)
 		}
-	}
-	if !slices.ContainsFunc(answer.Findings, func(f advisor.Finding) bool {
-		return f.Class == advisor.ClassAuxiliaryShare && f.Headline == "Dev spent 400K of its 1.2M tokens on learning this week (33%)."
-	}) {
-		t.Errorf("no auxiliary share finding names its seat and numbers: %+v", answer.Findings)
 	}
 }

@@ -123,7 +123,7 @@ const (
 	// RoleWorkers runs the company-wide singleton duties behind
 	// worker:{duty} leases — the scheduler tick, the maintenance sweep, the
 	// launch-node watch, the integration reconcile, the atlas collect duty,
-	// the atlas wake duty, the learning passes, the state logs' trim, the
+	// the atlas wake duty, the state logs' trim, the
 	// embedding duty, the identity sweep, the object store's collector, the
 	// storage count, the trash reaper, Chatlet's message horizon, the
 	// code-retention duty, the box meter and the delegated decisions sweep.

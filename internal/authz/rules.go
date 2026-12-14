@@ -40,9 +40,7 @@ const (
 	ActionFileRead Action = "read_project_file"
 
 	// --- the caller's own working state ----------------------------- //
-	ActionSkillUse      Action = "use_skill"
 	ActionSkillLoad     Action = toolname.LoadToolSkill
-	ActionSkillRefine   Action = "refine_skill"
 	ActionEpisodesQuery Action = "query_episodes"
 	ActionMemoryRefresh Action = "refresh_memory"
 	ActionMemoryPersist Action = toolname.ReflectAndPersist
@@ -1482,9 +1480,7 @@ var rules = map[Action]rule{
 	// --- an agent's own ---------------------------------------------- //
 	//
 	// THE CALLER'S OWN WORKING STATE, no permission and no admin path.
-	ActionSkillUse:      {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
 	ActionSkillLoad:     {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
-	ActionSkillRefine:   {class: ClassSelf, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEpisodesQuery: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
 	ActionMemoryRefresh: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistRead},
 	ActionMemoryPersist: {class: ClassSelf, recency: iam.RecencyAny, assist: AssistApprove},

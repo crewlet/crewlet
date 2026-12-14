@@ -145,10 +145,6 @@ type turnTelemetry struct {
 	requesterLogin string
 	requesterApps  []iam.Grant
 
-	// skills is the synthesized-skill ids offered to this turn's prompt.
-	// Set after the prefetch, which is the only thing that knows them.
-	skills []string
-
 	// told is where on the access log the turn was told through, set before
 	// the turn's identity is: the dispatch's handle, or a resume's read of
 	// the turn's own told record. Nil reads as unknown.
@@ -621,11 +617,9 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		// consult, and an absent tool sequence reads as "engaged with nothing",
 		// silently skipping the successful turns worth learning from.
 		ToolSequence:    spend.ExecuteTools,
-		AllToolNames:    spend.AllTools,
 		Outcome:         spend.Outcome,
 		Acted:           actedOutside(calls, deliverySurface(e.ToolsFor(t.handle))),
 		PickupAnswer:    res.PickupAnswer,
-		SkillsUsed:      t.skills,
 		Interactions:    recordedInteractions(t.interactions),
 		ConversationKey: t.convKey,
 	}

@@ -341,9 +341,8 @@ func (e A2AChannelOpened) Summary() string {
 // AN AUDIT RECORD AND NOTHING ELSE, which this comment used to deny: it said
 // the learning subsystem normalizes it into an inbound interaction. Nothing
 // does. Interactions are built by Engine.interactionsOf out of
-// [ExternalNotification] alone, and internal/learning's own profiler states
-// the opposite in as many words — "an internal trigger (a schedule, a sandbox
-// completion, an A2A ask) carries no interactions". What a turn is woken by is
+// [ExternalNotification] alone: an internal trigger (a schedule, a sandbox
+// completion, an A2A ask) carries no interactions. What a turn is woken by is
 // [A2AMessage]; this is the row an operator reads afterwards.
 type A2AMessageSent struct {
 	ChannelID  string `json:"channel_id"`

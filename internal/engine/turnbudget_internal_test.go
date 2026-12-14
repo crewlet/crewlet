@@ -60,38 +60,32 @@ func (p *countedProvider) called() int {
 }
 
 // budgetedTurn is an engine over the in-memory fleet, running one seat whose
-// day is capped at dayCeiling, its text phases and auxiliary model on two
-// counted providers, and one memory in its diary, which context assembly
+// day is capped at dayCeiling, its text phases on a counted provider, and one
+// memory in its diary, which context assembly
 // reads without asking a model. Its executor launches on [runnerKey], where a
 // rigged run gets one.
 type budgetedTurn struct {
-	e         *Engine
-	pub       *pub
-	fleet     *coordmem.Fleet
-	seat      *org.Role
-	org       *org.Organization
-	executor  *countedProvider
-	auxiliary *countedProvider
+	e        *Engine
+	pub      *pub
+	fleet    *coordmem.Fleet
+	seat     *org.Role
+	org      *org.Organization
+	executor *countedProvider
 }
 
 func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
 	t.Helper()
 	seat := &org.Role{
 		Name: "SWE", DeclaredHandle: "swe",
-		LLM: org.ProviderKeys{"main"}, LLMAuxiliary: org.ProviderKeys{"cheap"},
+		LLM:         org.ProviderKeys{"main"},
 		TokenBudget: org.TokenCeilings{period.Day: dayCeiling},
 	}
 	r := &budgetedTurn{
 		pub: &pub{}, fleet: coordmem.NewFleet(), seat: seat,
 		org:      &org.Organization{Name: "Acme", Roles: []*org.Role{seat}},
 		executor: &countedProvider{},
-		// No answer: a turn's start asks the auxiliary model nothing, and a
-		// call here fails as a model no case expects to reach.
-		auxiliary: &countedProvider{},
 	}
-	models := runnable(t, []phase.Entry{
-		{Key: "main", Provider: r.executor}, {Key: "cheap", Provider: r.auxiliary},
-	}, seat)
+	models := runnable(t, []phase.Entry{{Key: "main", Provider: r.executor}}, seat)
 	id, ok := r.org.AgentIDFor(seat)
 	if !ok {
 		t.Fatal("the seat has no agent id")
@@ -114,17 +108,6 @@ func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
 	return r
 }
 
-func (r *budgetedTurn) run(t *testing.T) error {
-	t.Helper()
-	_, err := r.e.runTurn(t.Context(), Request{
-		RunID: newRunID(), Handle: "swe", WorkKey: "wk-1",
-		Events: []*events.Event{events.New(types.TaskAssigned{
-			TaskID: "t-1", RoleName: "SWE", Description: "answer Ana", Schedule: "s",
-		}, events.TraceContext{})},
-	})
-	return err
-}
-
 // THE TURN'S JUDGE ASKS THE TURN'S METER, the one its attribution carries, so
 // a window the judge's own evidence rewrite filled stops the judge's call
 // rather than letting it be billed and refused.
@@ -144,27 +127,6 @@ func TestATurnsJudgeAsksTheTurnsMeter(t *testing.T) {
 	}
 	if n := r.executor.called(); n != 0 {
 		t.Errorf("the judge's model was called %d times on a refusal the turn held", n)
-	}
-}
-
-// A TURN'S START ASKS THE AUXILIARY MODEL NOTHING: its context is read and
-// ranked in code (the diary's notes included), so the first spend a turn
-// makes is its executor's launch, and a seat's day pays no model before the
-// work begins.
-//
-// Mutation: have context assembly put the seat's notes to its auxiliary model
-// again, and this goes red on the auxiliary model's calls.
-func TestATurnsStartAsksTheAuxiliaryModelNothing(t *testing.T) {
-	t.Parallel()
-	r := newBudgetedTurn(t, 100_000)
-	rig := rigRuns(t, r.e, nil)
-
-	_ = r.run(t)
-	if n := r.auxiliary.called(); n != 0 {
-		t.Errorf("the auxiliary model was called %d times before the executor's launch, want none", n)
-	}
-	if n := len(rig.started()); n != 1 {
-		t.Errorf("the turn launched %d executor runs on a day with room left, want one", n)
 	}
 }
 
