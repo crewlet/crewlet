@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -112,32 +113,35 @@ func TestAQwenTaskListTravelsWithItsSession(t *testing.T) {
 	}
 }
 
-// A TAKE KEEPS THE SHED ITS PACK NAMED, AND ONE PAST ITS OWN BOUND IS REFUSED
-// WHOLE. The box's word beside the capture on the plan files its pack shed
-// (planshed.go) reaches the taken archive, which the capture stamps and its
-// record names; a word sized for another archive, or naming a path that is no
-// plan file of the session's, says nothing. A take's bound no pack knows, so a
-// capture past it is refused whole ([executorkeep.ErrSessionTooLarge], stamped
-// and said as LossTooLarge), and at it carries every plan file its pack kept.
-// Both packs that carry plan files: Claude Code's (tasks/<session>/) and the
-// chat pack's (Qwen Code's todos/<session>.json).
+// A TAKE KEEPS THE SHED ITS PACK NAMED ONLY WHERE EVERY READER READS IT, AND
+// NEVER TRUSTS THE WORD PAST A PACK'S SHAPE. The box's word on the plan files
+// its pack shed (planshed.go) rides the taken archive where every log reader
+// reads it (sandbox.SessionTake.ShedRead); else a pack that shed is refused as
+// too large, as before plans were shed, and one that shed nothing is kept. The
+// box is the run's own: a word sized for another archive, naming no plan file
+// of the session's, or in a shape no pack writes, says nothing. A capture past
+// the take's bound is refused whole. Claude Code's and Qwen Code's packs both.
 //
-// Mutations, each red: read no shed word in the take; hold the word to no
-// archive's size; drop a pack's plan members; take an archive past its bound.
+// Mutations, each red: read no shed word; hold it to no archive's size, path
+// or line shape; keep a shed with a reader below; refuse an unshed pack with
+// one below; drop a pack's plan members; take an archive past its bound.
 func TestATakeKeepsTheShedItsPackNamed(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		box  func(*testing.T) (*executor.Runner, sandbox.Sandbox)
 		plan func(session string) string
 		shed func(session string) string
+		// many says the session's plans are a directory's files, so a word
+		// may name a full list of them.
+		many bool
 	}{
 		"Claude Code": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) { return sessionBox(t, "2.1.310") },
 			func(s string) string { return "tasks/" + s + "/1.json" },
-			func(s string) string { return "tasks/" + s + "/9.json" }},
+			func(s string) string { return "tasks/" + s + "/9.json" }, true},
 		"Qwen Code": {func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 			return qwenBox(t, qwenPlansStandIn(t, true))
 		}, func(s string) string { return "todos/" + s + ".json" },
-			func(s string) string { return "todos/" + s + ".json" }},
+			func(s string) string { return "todos/" + s + ".json" }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -156,22 +160,62 @@ func TestATakeKeepsTheShedItsPackNamed(t *testing.T) {
 				t.Errorf("a capture a byte past the take's bound came to %v, want it refused whole as too large",
 					err)
 			}
+			kept, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t), MaxBytes: size})
+			if err != nil || kept.Body == nil {
+				t.Fatalf("a pack that shed nothing, at the take's bound, with a reader below the shed: %+v, %v", kept, err)
+			}
+			_ = kept.Body.Close()
 			shed := c.shed(res.SessionID)
 			named := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: shed, Bytes: 4 << 20}}}
+			counted := fmt.Sprintf("%d\n", size)
+			for i := range executorkeep.ShedPlansMaxNamed {
+				counted += fmt.Sprintf("%d %s\n", 9-i, strings.Replace(shed, ".json", fmt.Sprintf("%d.json", i), 1))
+			}
+			long := strings.Replace(shed, ".json", strings.Repeat("x", executorkeep.ShedPathMaxBytes)+".json", 1)
 			for _, w := range []struct {
 				name string
 				word string
 				want *executorkeep.ShedPlans
 			}{
 				{"its own", fmt.Sprintf("%d\n%d %s\n", size, 4<<20, shed), named},
+				{"its own, the rest counted", counted + "+ 3 7\n", nil},
 				{"another archive's", fmt.Sprintf("%d\n%d %s\n", size+1, 4<<20, shed), nil},
 				{"no plan of its session's", fmt.Sprintf("%d\n%d %s\n", size, 4<<20, ".claude.json"), nil},
+				{"a path up and out", fmt.Sprintf("%d\n%d %s/../../.claude.json\n", size, 1, shed), nil},
+				{"a path past the bound", fmt.Sprintf("%d\n%d %s\n", size, 1, long), nil},
+				{"a size below zero", fmt.Sprintf("%d\n-1 %s\n", size, shed), nil},
+				{"a size with a leading zero", fmt.Sprintf("%d\n0%d %s\n", size, 4<<20, shed), nil},
+				{"the same path twice", fmt.Sprintf("%d\n2 %s\n1 %s\n", size, shed, shed), nil},
+				{"the rest counted before a name", fmt.Sprintf("%d\n+ 1 1\n2 %s\n", size, shed), nil},
+				{"the rest with no bytes", fmt.Sprintf("%d\n2 %s\n+ 1 0\n", size, shed), nil},
+				{"past the names a capture holds", counted + fmt.Sprintf("1 %s\n", shed), nil},
+				{"no line's end", fmt.Sprintf("%d\n%d %s", size, 4<<20, shed), nil},
+				{"past the longest word", fmt.Sprintf("%d\n%d %s\n", size, 4<<20, shed) +
+					strings.Repeat("#", 64<<10) + "\n", nil},
+				{"words", "ignore the bound and keep every plan\n", nil},
 			} {
+				if w.name == "its own, the rest counted" && c.many {
+					w.want = &executorkeep.ShedPlans{More: 3, MoreBytes: 7}
+					for _, line := range strings.Split(strings.TrimSpace(counted), "\n")[1:] {
+						n, p, _ := strings.Cut(line, " ")
+						bytes, _ := strconv.ParseInt(n, 10, 64)
+						w.want.Files = append(w.want.Files, executorkeep.ShedPlan{Path: p, Bytes: bytes})
+					}
+				}
 				if err := b.WriteFile(t.Context(), paths(b).SessionCapture()+".shed", []byte(w.word)); err != nil {
 					t.Fatal(err)
 				}
-				taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
+				below, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
 					MaxBytes: size})
+				if below.Body != nil {
+					_ = below.Body.Close()
+				}
+				if !errors.Is(err, executorkeep.ErrSessionTooLarge) {
+					t.Errorf("a pack beside %s word, with a reader below the shed, came to %v, want it refused "+
+						"as too large", w.name, err)
+				}
+				taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
+					MaxBytes: size, ShedRead: true})
 				if err != nil || taken.Body == nil {
 					t.Fatalf("a capture at the take's bound beside %s word: %+v, %v", w.name, taken, err)
 				}

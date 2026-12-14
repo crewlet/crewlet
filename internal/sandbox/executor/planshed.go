@@ -70,7 +70,8 @@ func planShed(runner string, paths Paths, at trimPoints, staged string) string {
 	keep := fmt.Sprintf(`psk=$#; for psa do if [ -e %[1]s/"$psa" ] || [ -L %[1]s/"$psa" ]; then set -- "$@" "$psa"; fi; done; shift $psk`, shed)
 	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, shed, errs)
 	need := planShedNeed(at, capture, mediaLowFound(shed, `"$@"`))
-	drop := fmt.Sprintf(`rm -f %s/"${pf#* }" && psw="$psw$pf;"`, shed)
+	// A LINE NAMING NO FILE (a name the listing split) fails the shed whole.
+	drop := fmt.Sprintf(`[ -f %[1]s/"${pf#* }" ] && rm -f %[1]s/"${pf#* }" && psw="$psw$pf;"`, shed)
 	step := fmt.Sprintf(`psi=0; while [ -n "$psn" ] && [ "$psi" -lt %[1]d ]; do pf=$(%[2]s | head -n 1); [ -n "$pf" ] || break; `+
 		`%[3]s || { psg=1; break; }; %[4]s; %[5]s || { psg=1; break; }; %[6]s; psi=$((psi + 1)); done`,
 		planShedSteps, list, drop, keep, repack, need)
@@ -98,14 +99,15 @@ func planShedNeed(at trimPoints, archive, count string) string {
 
 // planShedMarked is the shell a pack runs once its archive is at dest: where
 // it shed plan files (psw), the word beside it: the archive's bytes, then the
-// first [executorkeep.ShedPlansMaxNamed] shed, largest first, `<bytes> <path>`
-// a line, then `+ <files> <bytes>` of the rest. Best effort, as
-// [trimMarked]: a shed with no word is a capture saying none.
+// first [executorkeep.ShedPlansMaxNamed] shed, largest first, whose paths are
+// within [executorkeep.ShedPathMaxBytes], `<bytes> <path>` a line, then
+// `+ <files> <bytes>` of the rest. Best effort, as [trimMarked]: a shed with
+// no word is a capture saying none.
 func planShedMarked(dest string) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`{ [ -z "$psw" ] || { printf '%%s\n' "$(wc -c < %[1]s | tr -d ' ')" && printf '%%s' "$psw" | tr ';' '\n' | `+
-		`awk 'NR <= %[3]d { print; next } { m++; b += $1 } END { if (m) printf "+ %%d %%.0f\n", m, b }'; } > %[2]s 2> /dev/null || :; }`,
-		q(dest), q(planShedMarkOf(dest)), executorkeep.ShedPlansMaxNamed)
+		`awk 'n < %[3]d && length($2) <= %[4]d { print; n++; next } { m++; b += $1 } END { if (m) printf "+ %%d %%.0f\n", m, b }'; } > %[2]s 2> /dev/null || :; }`,
+		q(dest), q(planShedMarkOf(dest)), executorkeep.ShedPlansMaxNamed, executorkeep.ShedPathMaxBytes)
 }
 
 // planShedMarkMaxBytes is the longest word [Runner.shedOf] reads: the
@@ -118,22 +120,30 @@ var planShedMarkMaxBytes = 20 + executorkeep.ShedPlansMaxNamed*(20+1+executorkee
 // the archive it names by its size and to the session's own plan paths, so a
 // word an earlier pack left beside another archive says nothing. Nil where it
 // says nothing this build reads.
-func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox, archive sandbox.SessionArchive) *executorkeep.ShedPlans {
+func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox,
+	archive sandbox.SessionArchive) (shed *executorkeep.ShedPlans, said bool) {
+
 	row := sessionPlans[r.harness.Name()]
 	if row.Kind != planFiles {
-		return nil
+		return nil, false
 	}
 	mark, err := box.ReadTail(ctx, planShedMarkOf(archive.Path), planShedMarkMaxBytes)
 	if err != nil {
 		log.WarnContext(ctx, "executor_session_shed_unread", "harness", r.harness.Name(),
 			"session", archive.SessionID, "error", err.Error(), "detail", "the box's word on the plan files "+
 				"its pack shed could not be read, so the capture is kept naming none")
-		return nil
+		return nil, false
 	}
-	if mark.Size > int64(planShedMarkMaxBytes) {
-		return nil
+	if mark.Size == 0 {
+		return nil, false
 	}
-	return parseShedMark(string(mark.Data), archive.Size, row, archive.SessionID)
+	if mark.Size <= int64(planShedMarkMaxBytes) {
+		shed = parseShedMark(string(mark.Data), archive.Size, row, archive.SessionID)
+	}
+	if shed == nil {
+		shedMarkRefused(ctx, r.harness.Name(), archive)
+	}
+	return shed, true
 }
 
 // parseShedMark reads a pack's word on the plan files it shed
@@ -175,6 +185,15 @@ func parseShedMark(mark string, size int64, row planStore, session string) *exec
 		return nil
 	}
 	return &shed
+}
+
+// shedMarkRefused logs a shed word this build does not read as a pack's: the
+// box is the run's own, so its word is held to the pack's shape, never trusted
+// past it, and the capture is kept naming no shed.
+func shedMarkRefused(ctx context.Context, harness string, archive sandbox.SessionArchive) {
+	log.WarnContext(ctx, "executor_session_shed_unread", "harness", harness, "session", archive.SessionID,
+		"detail", "the box left a word on plan files its pack shed that is not one a pack writes, so the "+
+			"capture is kept naming none")
 }
 
 // markCount reads a count a box wrote: a canonical decimal above zero.
