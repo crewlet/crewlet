@@ -101,10 +101,11 @@ func (c Clock) StartsAgedAt() time.Time { return c.earliest() }
 // AskedAt is ONE reading's two edges, for a read that pins the instant it is
 // asked at: floor, the earliest, is what a history's horizon is counted back
 // from, as [Clock.StartsAgedAt]; ceiling, the latest, caps its newest rows, so
-// no row stamped at or before the fleet's time is hidden. A [Started] leads the
-// fleet's time by up to twice the error its stamper's reading admitted, at most
-// 2·[objstore.AssumedClockSkew] ([Clock.read] accepts no wider): a row stamped
-// past the ceiling is not lost, and lands on a later read. A DOOR.
+// no row stamped at or before the fleet's time is hidden. A row stamped past
+// the ceiling is not lost: it lands on a later read. An event's instant leads
+// the fleet's time by at most 2·[WindowClockErr] when measured, or by its
+// node's skew, at most [objstore.AssumedClockSkew], when not (ADR-0203, "An
+// event's instant"). A DOOR.
 func (c Clock) AskedAt() (floor, ceiling time.Time) {
 	t, within, _ := c.read()
 	return t.Add(-within), t.Add(within)
