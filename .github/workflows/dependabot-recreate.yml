@@ -46,7 +46,7 @@ jobs:
     # A fork has no secret and would fail on every push to its own `main`.
     if: ${{ !github.event.repository.fork }}
     environment: dependabot-recreate
-    timeout-minutes: 5
+    timeout-minutes: 5 # slowest green 0.25 (ci.yml's THE TIMEOUTS)
     steps:
       - name: the token is configured
         env:
