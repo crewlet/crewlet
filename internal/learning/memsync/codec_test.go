@@ -198,6 +198,37 @@ func TestAVectorsModelTravelsWithIt(t *testing.T) {
 	}
 }
 
+// A PREFERENCE NOTE ARRIVES NAMING ITS PERSON: the node a seat moves to shows
+// it only on a turn that person speaks in, so a copy that lost any of the four
+// columns would hide it there for good, or keep it from the person it is about.
+//
+// Mutation: drop a person column from the diary's carried columns and this
+// goes red.
+func TestAPreferenceNoteCarriesItsPerson(t *testing.T) {
+	t.Parallel()
+	oldOwner, newOwner := openStore(t), openStore(t)
+	if _, err := oldOwner.SQL().ExecContext(t.Context(), `INSERT INTO agent_diary (id, agent_id, kind,
+		content, source, turn_id, metadata, created_at, provenance, person_handle,
+		person_external_id, person_platform, person_name)
+		VALUES ('p1', ?, 'diary_long', 'prefers terse replies', 'tool:reflect_and_persist',
+		't1', '{}', 1, 'preference', 'sam', 'U0SAM', 'slack', 'Sam')`, seat.AgentID); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if carried := carry(t, oldOwner, newOwner); carried != 1 {
+		t.Fatalf("carried %d rows, want the one note", carried)
+	}
+	var handle, external, platform, name string
+	if err := newOwner.SQL().QueryRowContext(t.Context(), `SELECT person_handle, person_external_id,
+		person_platform, person_name FROM agent_diary WHERE id = 'p1'`).Scan(
+		&handle, &external, &platform, &name); err != nil {
+		t.Fatalf("read the carried person: %v", err)
+	}
+	if handle != "sam" || external != "U0SAM" || platform != "slack" || name != "Sam" {
+		t.Errorf("the carried note names %q %q %q %q, want sam U0SAM slack Sam",
+			handle, external, platform, name)
+	}
+}
+
 // Hydration is repeatable: a re-acquire, a redelivery or a restart mid-replay
 // must not leave the seat remembering everything twice.
 func TestCarryingTwiceCarriesOnce(t *testing.T) {

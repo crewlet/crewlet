@@ -582,9 +582,9 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 
 // crossHolding is a box of one pin whose model is on a held page, its job's
 // hub asking a control of the job's lease on the memory twin (S4's class),
-// the real bridge's routes over the hub, and the job's real relay; the job's
-// control as its holder carries out a hand-back and its run's wait, and its
-// session's fence.
+// the real bridge's routes over the hub, the bridge and the seat its session
+// is the run of, and the job's real relay; the job's control as its holder
+// carries out a hand-back and its run's wait, and its session's fence.
 type crossHolding struct {
 	box      *boxhelpertest.Box
 	page     *boxhelpertest.HeldPage
@@ -594,6 +594,8 @@ type crossHolding struct {
 	boundary provenance.Boundary
 	leases   *coordmemory.Backend
 	book     *tracedHolds
+	bridge   *mcpbridge.Bridge
+	seat     uuid.UUID
 	launch   uuid.UUID
 	seen     int
 }
@@ -653,7 +655,8 @@ func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *cr
 	}
 	t.Cleanup(func() { raw.Close(false) })
 	c.hub = &heardHub{Hub: raw, came: make(chan struct{}, 1)}
-	routes, _, _ := bridged(t, c.hub)
+	var routes string
+	routes, c.bridge, c.seat = bridged(t, c.hub)
 	relay := box.Relay(t, routes, crossJob)
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -862,4 +865,254 @@ func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) 
 			t.Errorf("the cut hold's trace carries the report %+v, want the box's, saying the call was cut", r)
 		}
 	})
+}
+
+// heldJob is the bridge's openings as the input server finds a job's control,
+// as the engine adapts them: the bridge's verdict, and the case's one job
+// wherever the bridge serves its opening.
+type heldJob struct {
+	bridge *mcpbridge.Bridge
+	job    *control.Job
+}
+
+func (o heldJob) Opening(seat uuid.UUID, turn, launch string) (*control.Job, httprelay.Verdict) {
+	b, verdict := o.bridge.ScreenOf(seat, turn, launch)
+	if b == nil {
+		return nil, verdict
+	}
+	return o.job, verdict
+}
+
+// acting is a person acting in a crossHolding's browser from node-a: node-b's
+// incarnation holds the seat and answers the input channel from the bridge's
+// openings, node-a asks it as the route serving the person does, and node-a
+// watches the job, so the box sends the frames a person's points are read
+// from. owner and epoch are the person's tenure, seq their last batch.
+type acting struct {
+	*crossHolding
+	inputs     *control.Inputs
+	owner      coord.BrowserControlOwner
+	epoch, seq int64
+	watched    int64
+}
+
+// actOn arms c for a person's input across the channel, watches the job, and
+// takes its browser for the person once the box holds it.
+func actOn(t *testing.T, c *crossHolding) *acting {
+	t.Helper()
+	broker := memory.NewBroker()
+	wires, err := control.NewWires(recordseal.OneKey("k1", "the input case's key material"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const holder = "node-b:5c1e0d2a-0000-4000-8000-0000000000b2"
+	if lease, _, err := c.leases.TryAcquire(t.Context(), coord.SeatResource(c.seat),
+		coord.AcquireOptions{Owner: holder, TTL: time.Hour}); err != nil || lease == nil {
+		t.Fatalf("hold the seat for node-b: %v", err)
+	}
+	c.bridge.SeatReady(c.seat)
+	stop, err := control.ServeInputs(t.Context(), control.InputServerOptions{Node: "node-b", Owner: holder,
+		Broker: startedQueue(t, broker), Wires: wires, Openings: heldJob{bridge: c.bridge, job: c.job},
+		Held: signedasktest.Uncounted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+	a := &acting{crossHolding: c}
+	if a.inputs, err = control.NewInputs(control.InputsOptions{Node: "node-a", Broker: startedQueue(t, broker),
+		Leases: c.leases, Wires: wires}); err != nil {
+		t.Fatal(err)
+	}
+	a.watch(t)
+	a.owner, a.epoch = c.take(t)
+	c.boxSays(t, "the box holding for the person", a.epoch, browser.HoldHeld)
+	return a
+}
+
+// watch renews node-a's watch of the job, as its follower does.
+func (a *acting) watch(t *testing.T) {
+	t.Helper()
+	a.watched++
+	if err := a.hub.Watch("node-a", a.watched, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// frame is the newest frame the box sent its hub, the one the person's panel
+// shows as they point: waiting within crossWithin for the first.
+func (a *acting) frame(t *testing.T) browser.FrameMeta {
+	t.Helper()
+	newest, _ := a.hub.next(t, "a frame of the page", 0, func(h heard) bool { return h.verb == "frame" })
+	a.hub.mu.Lock()
+	defer a.hub.mu.Unlock()
+	for i := len(a.hub.all) - 1; i >= 0; i-- {
+		if a.hub.all[i].verb == "frame" {
+			return a.hub.all[i].meta
+		}
+	}
+	return newest.meta
+}
+
+// act is the person's next batch of events, its points read from the newest
+// frame, asked of the seat's holder through the channel as their node asks
+// it: their take and the watch renewed first, and the batch asked again
+// unchanged while its outcome is pending or unheard, as the route's retry
+// is, until the box played it within crossWithin.
+func (a *acting) act(t *testing.T, events ...browser.Event) control.InputHeard {
+	t.Helper()
+	a.seq++
+	f := a.frame(t)
+	for i := range events {
+		if events[i].Frame != nil {
+			events[i].Frame = &browser.FrameRef{Boot: f.Boot, Seq: f.Seq}
+		}
+	}
+	b := browser.Batch{Seq: a.seq, Boot: f.Boot, Events: events}
+	ctx, cancel := context.WithTimeout(t.Context(), crossWithin)
+	defer cancel()
+	for {
+		if _, renewed, err := a.leases.RenewBrowserControl(ctx, a.launch, a.owner, a.epoch,
+			coord.BrowserControlTTL); err != nil || !renewed {
+			t.Fatalf("renew the take before batch %d: %v, %v", a.seq, renewed, err)
+		}
+		a.watch(t)
+		heard, err := a.inputs.Ask(ctx, control.Input{Seat: a.seat, Turn: "run-1", Launch: a.launch,
+			Owner: a.owner, Epoch: a.epoch, Batch: &b})
+		switch {
+		case err != nil:
+			t.Fatalf("batch %d was played within no %s", a.seq, crossWithin)
+		case heard.Answered && (heard.Result == control.InputApplied || heard.Result == control.InputRefused):
+			return heard
+		case heard.Answered && heard.Result != control.InputPending:
+			t.Fatalf("batch %d was answered %+v, want it played", a.seq, heard)
+		}
+	}
+}
+
+// listed waits for the next state the box sent its hub that found holds.
+func (a *acting) listed(t *testing.T, what string, found func(browser.State) bool) {
+	t.Helper()
+	_, a.seen = a.hub.next(t, what, a.seen, func(h heard) bool {
+		var s browser.State
+		return h.verb == "state" && json.Unmarshal(h.body, &s) == nil && found(s)
+	})
+}
+
+// played fails t unless heard says the box applied events, all of them, or,
+// with why, applied events and refused the one after them for why.
+func played(t *testing.T, what string, heard control.InputHeard, events int, why browser.RefusalReason) {
+	t.Helper()
+	p := heard.Played
+	switch {
+	case why == "" && (heard.Result != control.InputApplied || p.Applied != events || p.Index != nil):
+		t.Fatalf("%s was played %+v, want its %d events applied", what, heard, events)
+	case why != "" && (heard.Result != control.InputRefused || p.Applied != events || p.Index == nil ||
+		*p.Index != events || p.Reason != why):
+		t.Fatalf("%s was played %+v, want it refused %s at event %d", what, heard, why, events)
+	}
+}
+
+// inputPage lays out, 300 px wide from x 20: a button #go at y 20 and a text
+// field #name at 80, each beaconing as it is clicked or typed in; a password
+// field #pin at 140; a button #ask at 200 whose click asks confirm() and
+// beacons the answer; a popup select #pick at 260 beaconing its choice; and a
+// field #word at 320 holding "Lovelace".
+const inputPage = `<!doctype html><title>Input</title>
+<style>body{margin:0} .at{position:absolute;left:20px;width:300px;height:30px}</style>
+<button id=go class=at style="top:20px">Go</button><input id=name class=at style="top:80px">
+<input id=pin type=password class=at style="top:140px"><button id=ask class=at style="top:200px">Ask</button>
+<select id=pick class=at style="top:260px"><option value=tea>Tea</option><option value=coffee>Coffee</option></select>
+<input id=word class=at style="top:320px" value=Lovelace>
+<script>
+const beacon = (what) => fetch('/beacon/' + what)
+const at = (id) => document.getElementById(id)
+at('go').addEventListener('click', () => beacon('go'))
+for (const id of ['name', 'pin']) at(id).addEventListener('input', () => beacon(id + '-' + encodeURIComponent(at(id).value)))
+at('ask').addEventListener('click', () => beacon('confirm-' + confirm('Send the invoice?')))
+at('pick').addEventListener('change', () => beacon('pick-' + at('pick').value))
+</script>`
+
+// A PERSON'S CLICKS, TYPING AND ANSWERS LAND IN A REAL BROWSER ACROSS THE
+// WIRE: each batch asked through the input channel of the seat's holder,
+// queued by the job's control under the person's hold, polled by the real
+// relay through the bridge, played by the box helper in a pinned Chromium,
+// its outcome handed back the same way. A click lands, as the page's beacon
+// says; text lands whole in a text field, and a password field refuses it
+// sensitive_field; a confirm() is answered by a dialog event, a popup
+// select's option chosen by a select event, and a copy of a field's text,
+// selected whole, hands it back uncut. Both pins, each its Node.
+//
+// Mutations, each red: drop the guard (the box's); queue no batch for the
+// box; hand back no copied text across the channel.
+func TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := crossHold(t, env, boxhelpertest.Options{})
+		c.page.Serve("/input", inputPage)
+		if r := c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "input"}); r.Error != nil ||
+			r.IsError {
+			t.Fatalf("the navigate to the input page was answered %+v %q", r.Error, r.Text())
+		}
+		a := actOn(t, c)
+		beacons := 0
+		beaconed := func(what, want string) {
+			t.Helper()
+			beacons++
+			if got := a.page.Beacons(beacons)[beacons-1]; got != want {
+				t.Errorf("the page beaconed %s as %q, want %q", what, got, want)
+			}
+		}
+		played(t, "the click", a.act(t, clickAt(170, 35)), 1, "")
+		beaconed("the click", "go")
+		const words = "Grüße, Jane ✓"
+		played(t, "the text typed in #name", a.act(t, clickAt(170, 95), typedText(words)), 2, "")
+		beaconed("the text typed", "name-"+words)
+		played(t, "the text typed in the password field", a.act(t, clickAt(170, 155), typedText("1234")), 1,
+			browser.RefusedSensitiveField)
+
+		played(t, "the click that asks confirm()", a.act(t, clickAt(170, 215)), 1, "")
+		var dialog string
+		a.listed(t, "the confirm listed", func(s browser.State) bool {
+			if len(s.Dialogs) != 1 || s.Dialogs[0].Type != browser.DialogConfirm {
+				return false
+			}
+			dialog = s.Dialogs[0].ID
+			return true
+		})
+		played(t, "the confirm's answer", a.act(t, browser.Event{Kind: browser.EventDialog, Dialog: dialog,
+			Action: string(browser.DialogAccept)}), 1, "")
+		beaconed("the confirm's answer", "confirm-true")
+
+		played(t, "the click on the select", a.act(t, clickAt(170, 275)), 1, "")
+		var offer string
+		a.listed(t, "the select's options offered", func(s browser.State) bool {
+			if s.Select == nil || len(s.Select.Options) != 2 || s.Select.Options[1].Value != "coffee" {
+				return false
+			}
+			offer = s.Select.ID
+			return true
+		})
+		played(t, "the choice", a.act(t, browser.Event{Kind: browser.EventSelect, Select: offer,
+			Value: "coffee"}), 1, "")
+		beaconed("the choice", "pick-coffee")
+
+		selectAll := browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Code: browser.CodeKeyA,
+			Modifiers: []browser.Modifier{browser.ModifierControl}}
+		copied := a.act(t, clickAt(170, 335), selectAll, browser.Event{Kind: browser.EventCopy})
+		played(t, "the copy", copied, 3, "")
+		if copied.Played.Copied != "Lovelace" || copied.Played.CopiedCut {
+			t.Errorf("the copy handed back %q, cut %t, want Lovelace whole", copied.Played.Copied,
+				copied.Played.CopiedCut)
+		}
+	})
+}
+
+// clickAt is a person's left click at x, y, on the frame the batch names.
+func clickAt(x, y float64) browser.Event {
+	return browser.Event{Kind: browser.EventMouse, Action: string(browser.MouseClick), X: &x, Y: &y,
+		Button: browser.ButtonLeft, Frame: &browser.FrameRef{}}
+}
+
+// typedText is words as a person types them into the field in focus.
+func typedText(words string) browser.Event {
+	return browser.Event{Kind: browser.EventText, Text: words, Source: browser.SourceTyped}
 }

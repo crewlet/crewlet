@@ -81,6 +81,11 @@ func (c Clock) StartedMeasured() (Started, bool) {
 // earliest: another node never counts it fresh late.
 func (c Clock) Proved() Proved { return Proved{proved: c.earliest()} }
 
+// ProvedAgo is a proof d before now, stamped at the earliest the fleet's time
+// can be: an act from outside the engine that its sender dates d ago,
+// converted at receipt (package doc) and never counted fresh late.
+func (c Clock) ProvedAgo(d time.Duration) Proved { return Proved{proved: c.earliest().Add(-d)} }
+
 // DeadlinesPassedBy is the instant every [Deadline] at or before which has
 // passed on c, the earliest the fleet's time can be: a DOOR (package doc) for
 // a query whose column holds deadlines, `deadline <= ?` selecting exactly

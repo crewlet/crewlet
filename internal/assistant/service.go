@@ -106,7 +106,7 @@ type Deps struct {
 
 	// LogClock is the assistant log's clock, the one the windows that age
 	// what that log stamped are judged on (a browser call's claim and report,
-	// a write's unknown; proposal.LogReading): the engine's assistant log.
+	// a write's unknown; coord.LogReading): the engine's assistant log.
 	LogClock LogClock
 
 	// Now is injectable so a test pins every instant.

@@ -266,13 +266,7 @@ type executorTrash struct {
 
 	// logClock is the executor log's clock, which a sealed box's age is
 	// judged on ([executorTrash.agedArchives]).
-	logClock executorLogClock
-}
-
-// executorLogClock reads the executor log's clock now: its stream leader's,
-// the clock every record's broker instant is stamped on (ADR-0210).
-type executorLogClock interface {
-	Clock(ctx context.Context) (time.Time, error)
+	logClock logClock
 }
 
 // executorRows is the slice of the executor's reader the source reads.
@@ -380,8 +374,8 @@ func (x executorTrash) agedArchives(ctx context.Context, limit int) ([]executork
 			"so no sealed box's age is judged")
 		return nil, nil
 	}
-	now, err := x.logClock.Clock(ctx)
-	if err == nil && now.IsZero() {
+	now, err := readLog(ctx, x.logClock)
+	if err == nil && !now.Read() {
 		err = errors.New("it read no instant")
 	}
 	if err != nil {
@@ -389,7 +383,7 @@ func (x executorTrash) agedArchives(ctx context.Context, limit int) ([]executork
 			"the executor log's clock was not read, so no sealed box's age is judged this pass")
 		return nil, nil
 	}
-	return x.reader.AgedBoxArchives(ctx, now.Add(-sandbox.KeptBoxMaxAge), limit)
+	return x.reader.AgedBoxArchives(ctx, now.At().Add(-sandbox.KeptBoxMaxAge), limit)
 }
 
 // PurgeTrashed ends one lost turn, forgets one removed seat's removal, or

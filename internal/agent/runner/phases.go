@@ -894,7 +894,6 @@ func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
 
 		ThreadContext:       r.cfg.Context.ThreadContext,
 		PersonalMemory:      r.cfg.Context.PersonalMemory,
-		RelevantKnowledge:   r.cfg.Context.RelevantKnowledge,
 		EpisodeRecall:       r.cfg.Context.EpisodeRecall,
 		CounterpartyProfile: r.cfg.Context.CounterpartyProfile,
 		SynthesizedSkills:   r.cfg.Context.SynthesizedSkills,

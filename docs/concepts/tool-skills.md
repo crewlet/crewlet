@@ -388,7 +388,7 @@ A skill page is a leading YAML frontmatter `code` **macro** plus the markdown bo
 
 **The engine reads the config field only.** The environment variables are operator-command flag defaults: nodes reading a container from their own shells would disagree about where skills live, and agents on one node would follow guidance the others never heard of.
 
-The container holds engine-managed scaffolding, not knowledge. Keep it out of the knowledge read scope (`knowledge.scope`) and skill pages won't surface in the `## Relevant knowledge` query-time search; the searcher also drops the skills space from results wholesale.
+The container holds engine-managed scaffolding, not knowledge. Keep it out of the knowledge read scope (`knowledge.scope`) and skill pages won't surface in `search_knowledge`; the searcher also drops the skills space from results wholesale.
 
 The container is also **excluded from notification routing**. Its webhooks still drive the registry update via the skill-sync callback, but both transports short-circuit recipient routing (`set_notification_excluded_spaces` / `set_notification_excluded_projects`), so these pages raise no `notification_undeliverable` warnings or `notification_skipped` events. Only the engine consumes them.
 

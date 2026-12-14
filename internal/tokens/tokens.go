@@ -107,7 +107,7 @@ type Record struct {
 	// or the round-cap extension judge.
 	HostPhase string `json:"host_phase"`
 	// Worker names what an auxiliary record's calls were FOR — its
-	// purpose, `memory_filter` or `wake_triage` — and is set only when
+	// purpose, `wake_triage` or `persist_decider` — and is set only when
 	// Phase is "auxiliary", which is why the worker rollup keys on the
 	// pair. A delegated worker's template rides the same field on its
 	// `subagent` phase, and is kept out of that rollup by the pair.

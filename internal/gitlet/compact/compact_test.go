@@ -232,12 +232,14 @@ func (x *fixture) compactorOf(edit func(*compact.Options)) (*compact.Compactor, 
 		x.t.Fatal(err)
 	}
 	l := &logs{}
-	// A CLOCK A DEBOUNCE AHEAD OF THE WALL'S, so a publication pass takes a
-	// case's fresh pushes as a settled burst (compact.PublishDebounce); a case
-	// about the cadence judges compact.Due or hands its own clock.
+	// CLOCKS A DEBOUNCE AHEAD, the node's and the code log's (strictly past,
+	// in the log's microseconds), so a publication pass takes a case's fresh
+	// pushes as a settled burst (compact.PublishDebounce); a case about the
+	// cadence judges compact.Due or hands its own clocks.
+	onLog := logAhead{log: x.fleet.Data(), by: compact.PublishDebounce + time.Microsecond}
 	o := compact.Options{Cache: x.node().Cache(), Objects: x.store, Estate: served{x.fleet},
 		Maintainers: maintainers{maintains: true}, NodeID: x.node().ID(), Limits: gitlet.DefaultLimits, Metrics: rec,
-		Logger: l.logger(), Now: func() time.Time { return time.Now().Add(compact.PublishDebounce) }}
+		LogClock: onLog, Logger: l.logger(), Now: func() time.Time { return time.Now().Add(compact.PublishDebounce) }}
 	if edit != nil {
 		edit(&o)
 	}
@@ -248,6 +250,25 @@ func (x *fixture) compactorOf(edit func(*compact.Options)) (*compact.Compactor, 
 	x.t.Cleanup(func() { c.Stop(context.Background()) })
 	return c, rec, l
 }
+
+// logAhead is a code log's clock read by ahead of what it answers.
+type logAhead struct {
+	log compact.LogClock
+	by  time.Duration
+}
+
+func (l logAhead) Clock(ctx context.Context) (time.Time, error) {
+	at, err := l.log.Clock(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return at.Add(l.by), nil
+}
+
+// logClock is a code log's clock that answers what the case's clock reads.
+type logClock func() time.Time
+
+func (f logClock) Clock(context.Context) (time.Time, error) { return f(), nil }
 
 // compactWhileBusy is c's compaction of cand, asked again while it answers
 // busy, for a minute at most: the node's maintainer briefly takes the

@@ -27,8 +27,6 @@ export function readVia(reader: PageReadRow): string {
       return on || "opened the page";
     case "search":
       return query ? `search: ${query}` : "found it in a search";
-    case "prefetch":
-      return query ? `turn-start search: ${query}` : "given it at turn start";
     case "skill_loaded":
       return on ? `loaded as a skill, ${on}` : "loaded as a skill";
     default:

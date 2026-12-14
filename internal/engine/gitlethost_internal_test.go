@@ -367,10 +367,10 @@ func TestTheCodeLogsCensusCountsItsGitClients(t *testing.T) {
 		}
 		recorder.Add(metrics.StatelogBarriersApplied, uint64(barriers),
 			metrics.Attrs{"domain": gitlet.Domain{}.Name(), "stream": running.spec.Name})
-		r := &retention{
+		r := onDutysClock(&retention{
 			metrics: recorder, state: s, fleet: e.backends.Fleet, nodeID: e.id,
 			seats: func() int { return seats }, background: e.backgroundBarriers,
-		}
+		})
 		want := fmt.Sprintf("%d linearizable reads a day against the %d ",
 			barriers, census(holds))
 		detail, _ := codeLogDrift(r.Report(t.Context()).Alarms)
@@ -474,11 +474,11 @@ func TestTheCodeLogsCensusCountsItsGitClients(t *testing.T) {
 				metrics.Attrs{"domain": gitlet.Domain{}.Name(), "stream": spec.Name})
 			e := &Engine{objects: &objectStore{}}
 			running := &runningLog{domain: gitlet.Domain{}, spec: spec}
-			r := &retention{
+			r := onDutysClock(&retention{
 				metrics: recorder,
 				state:   runsLogs(&stateLog{}, running),
 				seats:   func() int { return seats }, background: e.backgroundBarriers,
-			}
+			})
 			c, counted := r.census([]*runningLog{running})[gitlet.Domain{}.Name()]
 			if !counted {
 				t.Fatal("the code log has no census half: a log a read appends to is counted")

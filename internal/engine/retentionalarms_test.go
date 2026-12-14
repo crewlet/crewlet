@@ -29,7 +29,7 @@ import (
 // [TestTheHealthAlarmsCountAKindOnTwoLogsOnce]'s: this node runs no log.
 func TestTheHealthAlarmsAreTheRetentionAlarms(t *testing.T) {
 	t.Parallel()
-	r := &retention{
+	r := onDutysClock(&retention{
 		fleet:  coordmem.NewFleet(),
 		state:  &stateLog{},
 		nodeID: "node-a",
@@ -40,7 +40,7 @@ func TestTheHealthAlarmsAreTheRetentionAlarms(t *testing.T) {
 		index: func(_ context.Context, out *statelog.Reading) {
 			out.SearchP95 = 2 * statelog.InteractiveSearchTarget
 		},
-	}
+	})
 	e := &Engine{}
 	if standing, evaluated := e.Alarms(); evaluated {
 		t.Fatalf("a node running no alarm table answered %v as evaluated", standing)
@@ -83,7 +83,7 @@ func TestTheHealthAlarmsAreTheRetentionAlarms(t *testing.T) {
 func TestTheHeartbeatCarriesTheAlarmsFiringOnTheNode(t *testing.T) {
 	t.Parallel()
 	raised := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-	r := &retention{
+	r := onDutysClock(&retention{
 		fleet:  coordmem.NewFleet(),
 		state:  &stateLog{},
 		nodeID: "node-a",
@@ -93,7 +93,7 @@ func TestTheHeartbeatCarriesTheAlarmsFiringOnTheNode(t *testing.T) {
 		index: func(_ context.Context, out *statelog.Reading) {
 			out.SearchP95 = 2 * statelog.InteractiveSearchTarget
 		},
-	}
+	})
 	e := &Engine{}
 	heard := func() coord.NodeStatus {
 		t.Helper()
@@ -202,7 +202,7 @@ func TestTheHeartbeatLeavesTheHardwareMeasurementToTheTrimTick(t *testing.T) {
 	db := storetest.OpenNode(t, t.TempDir()+"/index.db", store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
 
-	r := &retention{
+	r := onDutysClock(&retention{
 		db:      db,
 		fleet:   coordmem.NewFleet(),
 		state:   &stateLog{},
@@ -215,7 +215,7 @@ func TestTheHeartbeatLeavesTheHardwareMeasurementToTheTrimTick(t *testing.T) {
 			"index.db": {count: -4, waited: -2 * time.Second},
 		},
 		claim: func(context.Context) (bool, error) { return false, nil },
-	}
+	})
 	measured := func() (poolWaits uint64, holds bool) {
 		for _, snapshot := range recorder.Read() {
 			switch snapshot.Name {
@@ -259,13 +259,13 @@ func TestTheHeartbeatLeavesTheHardwareMeasurementToTheTrimTick(t *testing.T) {
 func TestAFailedCoverageScanIsUnknownUntilTheNextTick(t *testing.T) {
 	t.Parallel()
 	scans, fail := 0, false
-	r := &retention{coverage: func(context.Context) (float64, bool, error) {
+	r := onDutysClock(&retention{coverage: func(context.Context) (float64, bool, error) {
 		scans++
 		if fail {
 			return 0, false, errors.New("the corpus is unreadable")
 		}
 		return 0.5, true, nil
-	}}
+	}})
 	r.measureCoverage(t.Context())
 	if got := r.semanticCoverage(); got == nil || *got != 0.5 {
 		t.Fatalf("a measured corpus read back as %v, want 0.5", got)
@@ -294,7 +294,7 @@ func TestTheRetentionReadingCarriesTheFleetReadBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recorder: %v", err)
 	}
-	r := &retention{metrics: recorder}
+	r := onDutysClock(&retention{metrics: recorder})
 	var reading statelog.Reading
 	r.observed(&reading, r.measures().window())
 	if reading.HistoryReadBudget != eventfan.FleetReadBudget {

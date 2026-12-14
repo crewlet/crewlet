@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // TermName is one of the six things that must permit a record's removal. Named
@@ -221,8 +222,9 @@ type TrimInputs struct {
 	// space.
 	Generation uint32
 
-	// Now is the tick's instant.
-	Now time.Time
+	// FleetTime is the fleet's time this tick, on which the backup's age is
+	// judged: BackupAt is a proof its taker stamped on the same time.
+	FleetTime fleettime.Clock
 
 	// Counted is every node the fleet counts, including any that has
 	// reported no position yet.
@@ -244,9 +246,10 @@ type TrimInputs struct {
 	// HoldsReadable reports whether they could be listed.
 	HoldsReadable bool
 
-	// BackupFloor is what has left the host, and its age.
+	// BackupFloor is what has left the host, and BackupAt when the copy
+	// started ([coord.BackupPoint.At]).
 	BackupFloor    uint64
-	BackupAt       time.Time
+	BackupAt       fleettime.Proved
 	BackupFloorGen uint32
 	HasBackupFloor bool
 
@@ -388,10 +391,13 @@ func (in TrimInputs) backup() Term {
 			"the recorded backup is at generation %d and this log is on %d",
 			in.BackupFloorGen, in.Generation)}
 	}
-	if in.BackupMaxAge > 0 && in.Now.Sub(in.BackupAt) > in.BackupMaxAge {
+	// NEVER FRESH LATE: the copy is judged at the latest the fleet's time can
+	// be, against its start at the earliest, so a node behind or a taker
+	// ahead refuses early rather than trim on a copy past the policy.
+	if in.BackupMaxAge > 0 && !in.BackupAt.Fresh(in.FleetTime, in.BackupMaxAge) {
 		return Term{Name: TermBackupFloor, Detail: fmt.Sprintf(
 			"the newest backup is %s old, past the %s this deployment accepts",
-			in.Now.Sub(in.BackupAt).Round(time.Second), in.BackupMaxAge)}
+			in.BackupAt.Age(in.FleetTime).Round(time.Second), in.BackupMaxAge)}
 	}
 	return Term{Name: TermBackupFloor, Seq: in.BackupFloor, Known: true,
 		Detail: fmt.Sprintf("the newest backup covers up to %d", in.BackupFloor)}

@@ -19,6 +19,12 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
+// provedAt is at as a backup point's instant: a proof stamped on a clock
+// reading at, with no fleet measure to widen it.
+func provedAt(at time.Time) fleettime.Proved {
+	return fleettime.New(func() time.Time { return at }, nil).Proved()
+}
+
 // backupNow is the fixtures' "now", taken from the wall clock rather than
 // written as a date: the history is the runtime audit read through the event
 // log, whose listing pins no instant and so keeps only rows within
@@ -50,7 +56,7 @@ func reach(seq uint64) map[string]coord.Position {
 // acknowledged is the operator's acknowledgement of one log, as the register
 // files it: one stream, at the generation [reach] gives it, at one instant.
 func acknowledged(stream string, seq uint64, at time.Time) coord.BackupPoint {
-	return coord.BackupPoint{Owner: coord.OperatorBackupOwner, At: at, Verified: true,
+	return coord.BackupPoint{Owner: coord.OperatorBackupOwner, At: provedAt(at), Verified: true,
 		Streams: map[string]coord.Position{stream: {
 			Stream: stream, Generation: max(reach(0)[stream].Generation, 1), Seq: seq,
 		}}}
@@ -61,11 +67,11 @@ func acknowledged(stream string, seq uint64, at time.Time) coord.BackupPoint {
 // both logs, each older than every copy.
 func fourOwners() register {
 	return register{points: []coord.BackupPoint{
-		{Owner: "node-a", At: backupNow.Add(-26 * time.Hour), Dir: "/var/backups/a",
+		{Owner: "node-a", At: provedAt(backupNow.Add(-26 * time.Hour)), Dir: "/var/backups/a",
 			Verified: true, Bytes: 4096, Streams: reach(700)},
-		{Owner: "node-b", At: backupNow.Add(-2 * time.Hour), Dir: "/var/backups/b",
+		{Owner: "node-b", At: provedAt(backupNow.Add(-2 * time.Hour)), Dir: "/var/backups/b",
 			Verified: true, Bytes: 8192, Streams: reach(900)},
-		{Owner: "node-c", At: backupNow.Add(-time.Hour), Dir: "/var/backups/c",
+		{Owner: "node-c", At: provedAt(backupNow.Add(-time.Hour)), Dir: "/var/backups/c",
 			Verified: false, Bytes: 16384, Streams: reach(950)},
 		acknowledged("CREWLET_PAGES_LOG", 600, backupNow.Add(-28*time.Hour)),
 		acknowledged("CREWLET_TRACKER_LOG", 600, backupNow.Add(-30*time.Hour)),
@@ -237,11 +243,11 @@ func TestEachLogsTrimMarksItsOwnPoint(t *testing.T) {
 		"a node's newer copy that leaves a log out": {
 			floor: config.BackupFloorEngine,
 			points: []coord.BackupPoint{
-				{Owner: "node-a", At: backupNow.Add(-time.Hour), Verified: true,
+				{Owner: "node-a", At: provedAt(backupNow.Add(-time.Hour)), Verified: true,
 					Streams: map[string]coord.Position{
 						"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Generation: 2, Seq: 900},
 					}},
-				{Owner: "node-b", At: backupNow.Add(-5 * time.Hour), Verified: true,
+				{Owner: "node-b", At: provedAt(backupNow.Add(-5 * time.Hour)), Verified: true,
 					Streams: map[string]coord.Position{
 						"CREWLET_PAGES_LOG": {Stream: "CREWLET_PAGES_LOG", Generation: 1, Seq: 300},
 					}},

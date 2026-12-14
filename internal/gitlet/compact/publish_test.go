@@ -442,7 +442,7 @@ func TestTheBaseIsAskedOfTheStoreAtOnce(t *testing.T) {
 	newCompactor := func(t *testing.T, s *statStore) *compact.Compactor {
 		t.Helper()
 		c, err := compact.New(compact.Options{Cache: noCache{}, Objects: s, Estate: noEstate{},
-			Maintainers: maintainers{}, NodeID: "git-1", Limits: gitlet.DefaultLimits})
+			Maintainers: maintainers{}, NodeID: "git-1", Limits: gitlet.DefaultLimits, LogClock: logClock(time.Now)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -990,8 +990,8 @@ func (x *fixture) publicationListed(name string) bool {
 // PublishMinInterval and PublishDutyCycle times the build, a repository whose
 // build failed after two minutes is skipped at the next pass, which publishes
 // another, is still held ten minutes on, and is published once its build's
-// tenfold has passed. One clock the case moves is both the compactor's and
-// the broker instant of every record the data node applies (stampedBy).
+// tenfold has passed. The case's one clock is the compactor's, the code log's
+// and every applied record's broker instant (stampedBy).
 //
 // Mutations: skip no repository for a build that did not land, and the next
 // pass rebuilds it; pace by PublishMinInterval alone, and it is rebuilt early.
@@ -1015,12 +1015,12 @@ func TestAPublicationThatDidNotLandIsPacedByItsBuild(t *testing.T) {
 	x.pushN(2, 4<<10)
 	x.fleet.Declare(t, gitlet.Declared{Name: "other", Settings: gitlettest.Settings()})
 	// THE PUSHES SETTLED, a publication debounce on.
-	advance(compact.PublishDebounce)
+	advance(compact.PublishDebounce + time.Microsecond)
 	// THE BUILD FAILS once it has run past the pass's minute: the clock moves
 	// two of them while it builds.
 	const took = 2 * compact.PublishPoll
 	fails := &failingOnce{point: gitletfault.PublishAfterBuild, then: func() { advance(took) }}
-	c, rec, _ := x.compactorOf(func(o *compact.Options) { o.Faults, o.Now = fails, clock })
+	c, rec, _ := x.compactorOf(func(o *compact.Options) { o.Faults, o.Now, o.LogClock = fails, clock, logClock(clock) })
 	if report := publicationPassWhileBusy(t, c, rec); report.Failed != 1 || !fails.didFire() {
 		t.Fatalf("the pass over %s, whose build fails, reported %+v; want it failed", gitlettest.RepoName, report)
 	}
@@ -1032,13 +1032,13 @@ func TestAPublicationThatDidNotLandIsPacedByItsBuild(t *testing.T) {
 	if res := x.p.Push(t.Context(), other, x.node().URL()+"/git/other", "main"); res.Err != nil {
 		t.Fatalf("the push to other: %s", res)
 	}
-	advance(compact.PublishDebounce)
+	advance(compact.PublishDebounce + time.Microsecond)
 	if report := publicationPassWhileBusy(t, c, rec); report.Published != 1 || report.Failed != 0 ||
 		x.publicationListed("other") || !x.publicationListed(gitlettest.RepoName) {
 		t.Errorf("the pass after the failed build reported %+v; want other published and %s, its build "+
 			"failed, not attempted", report, gitlettest.RepoName)
 	}
-	advance(compact.PublishMinInterval - compact.PublishDebounce)
+	advance(compact.PublishMinInterval - compact.PublishDebounce - time.Microsecond)
 	if report := publicationPassWhileBusy(t, c, rec); report.Published != 0 || report.Failed != 0 {
 		t.Errorf("a pass %v after the failed build began reported %+v; want nothing built, the build's pace "+
 			"being %d times its %v", took+compact.PublishMinInterval, report, compact.PublishDutyCycle, took)
@@ -1460,7 +1460,10 @@ func TestAFullStoreHoldsBothLoopsUntilItHasRoom(t *testing.T) {
 func TestAStoredPublicationReleasesItsOwnHold(t *testing.T) {
 	t.Parallel()
 	full := &objstore.Full{Remedy: "the operator raises the bucket's reservation", Err: errors.New("no room")}
-	x := newFixture(t)
+	// THE FLEET'S CLOCK MOVES WITH THE NODE'S, so the code log ages the first
+	// publication as the node does.
+	moved := &gitlettest.Clock{}
+	x := newFixtureWith(t, func(o *gitlettest.SoloOptions) { o.Clock = moved })
 	// THE FIRST PUBLICATION: one push of two hundred files, its layer's
 	// estimate many times the next one's.
 	history := make([]int, 200)
@@ -1511,6 +1514,7 @@ func TestAStoredPublicationReleasesItsOwnHold(t *testing.T) {
 	mu.Lock()
 	now = now.Add(compact.PublishMinInterval)
 	mu.Unlock()
+	moved.Elapse(compact.PublishMinInterval)
 	if report := publicationPassWhileBusy(t, c, rec); report.Published != 1 {
 		t.Fatalf("the pass once the store had room for the first layer reported %+v, want it published", report)
 	}
@@ -1534,6 +1538,7 @@ func TestAStoredPublicationReleasesItsOwnHold(t *testing.T) {
 	mu.Lock()
 	now = now.Add(compact.PublishMinInterval)
 	mu.Unlock()
+	moved.Elapse(compact.PublishMinInterval)
 	if report := publicationPassWhileBusy(t, c, rec); report.Published != 1 {
 		t.Errorf("the pass over the next publication, an estimate of %d bytes, with room for it and not for the "+
 			"first's %d reported %+v, want it published: the repository's own uploads, stored, answered its hold",

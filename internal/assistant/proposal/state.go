@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -31,41 +32,11 @@ func windowClock(c fleettime.Clock) fleettime.Clock { return c.WithinAtMost(flee
 // instead (ADR-0186). Past it a claim is refused and the call lapses.
 const BrowserClaimWindow = 30 * time.Second
 
-// LogReading is the assistant log's clock as one judgment read it: its stream
-// leader's, the clock the log's applier stamped every proposal's CreatedAt and
-// DecidedAt on. The windows that age those stamps ([BrowserClaimWindow], the
-// report windows, [BrowserLapseGrace], [UnknownAfter]) are elapsed time on it,
-// never on the reading node's clock (ADR-0210). THE ZERO VALUE IS UNREAD, and
-// on it no window has passed: a judgment waits for a clock that reads rather
-// than fire early on another.
-type LogReading struct{ at time.Time }
-
-// LogAt is a successful read of the assistant log's clock, at. The caller
-// keeps the read's error and logs or answers it; a failed read is the zero
-// [LogReading].
-func LogAt(at time.Time) LogReading { return LogReading{at: at.UTC()} }
-
-// Read reports whether the log's clock answered this reading.
-func (r LogReading) Read() bool { return !r.at.IsZero() }
-
-// passed reports whether window has elapsed since stamp on the log's clock:
-// never on an unread reading.
-//
-// STRICTLY PAST, IN THE STORE'S MICROSECONDS (truncation to the microsecond
-// is its encoding): stamp is the broker's instant floored, so the raw one may
-// lie up to a microsecond later, and a reading inside the edge's own
-// microsecond may still be short of it. Judged on the next microsecond, no
-// window passes early, and one passes at most a microsecond late (ADR-0210).
-func (r LogReading) passed(stamp time.Time, window time.Duration) bool {
-	return r.Read() && r.at.Truncate(time.Microsecond).After(
-		stamp.Add(window).Truncate(time.Microsecond))
-}
-
 // ClaimOpen reports whether a browser call may still be claimed on log: until
 // [BrowserClaimWindow] has elapsed since it was made. Open on an unread
-// reading, which a claim refuses rather than takes ([LogReading.Read]).
-func ClaimOpen(p assistantdomain.Proposal, log LogReading) bool {
-	return !log.passed(p.CreatedAt, BrowserClaimWindow)
+// reading, which a claim refuses rather than takes ([coord.LogReading.Read]).
+func ClaimOpen(p assistantdomain.Proposal, log coord.LogReading) bool {
+	return !log.Passed(p.CreatedAt, BrowserClaimWindow)
 }
 
 // The report windows of a claimed browser call: how long the tab holding its
@@ -102,12 +73,12 @@ const BrowserLapseGrace = 15 * time.Second
 // holds its turn on log: [Lapsed]'s claim and report windows, each with its
 // grace, as the expiry backstop's nomination reads them. Unread, they are the
 // zero instants, which no stamp is before, so nothing is nominated.
-func BrowserCutoffs(log LogReading) assistantdomain.BrowserCutoffs {
+func BrowserCutoffs(log coord.LogReading) assistantdomain.BrowserCutoffs {
 	cut := assistantdomain.BrowserCutoffs{HandoffPath: wire.BrowserActionPath + string(wire.BrowserHandoff)}
 	if !log.Read() {
 		return cut
 	}
-	grace := log.at.Add(-BrowserLapseGrace)
+	grace := log.At().Add(-BrowserLapseGrace)
 	cut.Unclaimed = grace.Add(-BrowserClaimWindow)
 	cut.Step = grace.Add(-BrowserStepWindow)
 	cut.Handoff = grace.Add(-BrowserHandoffWindow)
@@ -116,7 +87,7 @@ func BrowserCutoffs(log LogReading) assistantdomain.BrowserCutoffs {
 
 // UnknownAfter is how long an approved or executing proposal may go without a
 // settlement before it reads as unknown: two minutes of the assistant log's
-// time since its last move ([LogReading]). It outwaits the exec grant carrying
+// time since its last move ([coord.LogReading]). It outwaits the exec grant carrying
 // the write, which lives sixty seconds of FLEET time (auth.AssistExecLifetime,
 // a fleettime.Deadline judged held to fleettime.WindowClockErr): never ended early,
 // at most 4·10 s late, so 100 s at most, inside 120. Elapsed log time is exact
@@ -275,8 +246,8 @@ func Within(p assistantdomain.Proposal, c fleettime.Clock) bool { return !Expire
 //
 // THE ONE READING every surface renders a proposal card by, so a reload, a
 // stream attach and an approval all agree on what a card offers. One decision
-// passes one [fleettime.Clock.Pinned] reading and one [LogReading].
-func StateNow(p assistantdomain.Proposal, c fleettime.Clock, log LogReading) wire.ProposalState {
+// passes one [fleettime.Clock.Pinned] reading and one [coord.LogReading].
+func StateNow(p assistantdomain.Proposal, c fleettime.Clock, log coord.LogReading) wire.ProposalState {
 	switch p.State {
 	case wire.ProposalProposed:
 		if Expired(p.ExpiresAt, c) {
@@ -290,7 +261,7 @@ func StateNow(p assistantdomain.Proposal, c fleettime.Clock, log LogReading) wir
 		if since.IsZero() {
 			since = p.CreatedAt
 		}
-		if log.passed(since, UnknownAfter) {
+		if log.Passed(since, UnknownAfter) {
 			return wire.ProposalUnknown
 		}
 	}
@@ -309,7 +280,7 @@ func StateNow(p assistantdomain.Proposal, c fleettime.Clock, log LogReading) wir
 // THE ONE RULE every place that ends a parked turn as expired reads: a Start
 // in its conversation, a reload, an expired decision and the reaper's
 // backstop.
-func Lapsed(ps []assistantdomain.Proposal, c fleettime.Clock, log LogReading) bool {
+func Lapsed(ps []assistantdomain.Proposal, c fleettime.Clock, log coord.LogReading) bool {
 	for _, p := range ps {
 		claimed, report := reportWindow(p)
 		switch state := StateNow(p, c, log); {
@@ -317,9 +288,9 @@ func Lapsed(ps []assistantdomain.Proposal, c fleettime.Clock, log LogReading) bo
 		case p.Scope == wire.ScopePage && Expired(p.ExpiresAt, c) &&
 			(state == wire.ProposalApproved || state == wire.ProposalApplying):
 		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApproved &&
-			log.passed(p.CreatedAt, BrowserClaimWindow+BrowserLapseGrace):
+			log.Passed(p.CreatedAt, BrowserClaimWindow+BrowserLapseGrace):
 		case p.Scope == wire.ScopeBrowser && state == wire.ProposalApplying &&
-			log.passed(claimed, report+BrowserLapseGrace):
+			log.Passed(claimed, report+BrowserLapseGrace):
 		default:
 			return false
 		}

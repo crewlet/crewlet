@@ -11,12 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/learning"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 )
 
-// What every relevance judgement is made against: the turn's ASK, never the
+// What every similarity search is made against: the turn's ASK, never the
 // brief the executor is handed.
 
 // countingEmbed records every text it was asked to embed.
@@ -46,11 +46,9 @@ func (c *countingEmbed) asked() []string {
 func TestATurnEmbedsWhatItWasAskedOnceForBothSearches(t *testing.T) {
 	t.Parallel()
 	embedder := &countingEmbed{}
-	model := &aux{answers: []string{"[0]"}}
 	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary:    diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
 		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
-		Models:   models{provider: model},
 		Embed:    embedder.embed,
 	}, request(t))
 
@@ -63,61 +61,24 @@ func TestATurnEmbedsWhatItWasAskedOnceForBothSearches(t *testing.T) {
 	}
 }
 
-// THE THREE AUXILIARY JUDGEMENTS READ THE ASK. The memory filter would have
-// matched the roles the scaffolding names, the query writer would have been
-// handed them as search terms, and the episode summary would have judged past
-// work against boilerplate.
-func TestTheAuxiliaryJudgementsReadWhatWasAskedNotTheBrief(t *testing.T) {
-	t.Parallel()
-	model := &aux{answers: []string{"[0]"}}
-	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:             diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Knowledge:         &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}},
-		Episodes:          episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
-		Models:            models{provider: model},
-		Embed:             embeds,
-		SummarizeEpisodes: true,
-	}, request(t))
-
-	prompts := model.prompts()
-	if len(prompts) != 3 {
-		t.Fatalf("%d auxiliary calls, want the filter, the query and the summary", len(prompts))
-	}
-	for _, prompt := range prompts {
-		if !strings.Contains(prompt, theAsk) {
-			t.Errorf("a judgement was not shown what the turn was asked:\n%s", prompt)
-		}
-		if strings.Contains(prompt, "## Triage") || strings.Contains(prompt, "@SWE") {
-			t.Errorf("a judgement read the executor's scaffolding:\n%s", prompt)
-		}
-	}
-}
-
-// AN ASK WITH NOTHING IN IT IS A THIN TRIGGER: there is nothing to judge
-// relevance against, so no search runs, nothing is embedded, and each block
-// says to look again — exactly as for a pointer.
+// AN ASK WITH NOTHING IN IT IS A THIN TRIGGER: there is nothing to rank by
+// meaning against, so nothing is embedded, the memory block keeps its newest
+// notes and the recall block says to look again — exactly as for a pointer.
 func TestAnEmptyAskIsJudgedLikeAThinTrigger(t *testing.T) {
 	t.Parallel()
 	embedder := &countingEmbed{}
-	model := &aux{answers: []string{"[0]", "a query"}}
-	pages := &searcher{hits: []knowledge.Hit{{Title: "Staging runbook"}}}
 	r := request(t)
 	r.Ask = prefetch.PlainAsk("  \n ")
 	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:     diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
-		Knowledge: pages,
-		Episodes:  episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
-		Models:    models{provider: model},
-		Embed:     embedder.embed,
+		Diary:    diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
+		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
+		Embed:    embedder.embed,
 	}, r)
-	if blocks.PersonalMemory != prefetch.EmptyMemoryHint ||
-		blocks.RelevantKnowledge != prefetch.EmptyKnowledgeHint ||
-		blocks.EpisodeRecall != prefetch.EmptyRecallHint {
-		t.Fatalf("blocks = %+v, want every search's hint", blocks)
+	if blocks.PersonalMemory != "- a memory" || blocks.EpisodeRecall != prefetch.EmptyRecallHint {
+		t.Fatalf("blocks = %+v, want the newest note and the recall hint", blocks)
 	}
-	if model.calls() != 0 || len(embedder.asked()) != 0 || len(pages.asked()) != 0 {
-		t.Fatalf("an empty ask spent %d auxiliary calls, %d embeddings and %d searches",
-			model.calls(), len(embedder.asked()), len(pages.asked()))
+	if got := embedder.asked(); len(got) != 0 {
+		t.Fatalf("an empty ask embedded %q", got)
 	}
 }
 
@@ -138,14 +99,14 @@ func TestAThinTriggerEmbedsNothing(t *testing.T) {
 	if got := embedder.asked(); len(got) != 0 {
 		t.Fatalf("a thin trigger embedded %q", got)
 	}
-	if blocks.PersonalMemory != prefetch.EmptyMemoryHint {
-		t.Fatalf("memory = %q, want the hint for a seat that has memories", blocks.PersonalMemory)
+	if blocks.PersonalMemory != "- a memory" {
+		t.Fatalf("memory = %q, want the newest note", blocks.PersonalMemory)
 	}
-	// And a thin trigger on a seat with NO memories renders nothing: there is
-	// no filter to re-run and nothing for it to find.
+	// And a seat with NO memories renders nothing: no line about notes that
+	// do not exist.
 	none := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil), Diary: diary{}, Embed: embedder.embed}, r)
 	if none.PersonalMemory != "" {
-		t.Fatalf("a seat with no memories was told to refresh them: %q", none.PersonalMemory)
+		t.Fatalf("a seat with no memories was told of some: %q", none.PersonalMemory)
 	}
 }
 
@@ -171,25 +132,60 @@ func TestATurnWaitsNoLongerThanItsBudgetForItsVector(t *testing.T) {
 	}
 }
 
-// THE PULL'S RE-FILTER IS TOLD WHO IS ASKING. refresh_memory built its filter
-// request with no senders, so the "Current sender:" line the turn-start filter
-// judges its per-subject rule by was missing from every re-filter.
-func TestTheMemoryReFilterIsToldWhoIsAsking(t *testing.T) {
+// REFRESH_MEMORY'S HINT IS A SEARCH BY MEANING, held to the turn's senders as
+// the block is: the hint is embedded, the seat's notes ranked by it, and a
+// preference note reaches the answer only where its person is asking — never
+// one that names nobody, even from a store that hands it back.
+//
+// Mutation: drop SearchMemories' ShownTo check, or search the hint by recency,
+// and this goes red.
+func TestSearchMemoriesSearchesByMeaningForTheTurnsSenders(t *testing.T) {
 	t.Parallel()
-	model := &aux{answers: []string{"[0]"}}
+	ana := learning.Subject{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"}
+	morgan := learning.Subject{ExternalID: "U2", Platform: "chat", Name: "Morgan Okafor"}
+	embedder := &countingEmbed{}
+	log := &retrievalLog{}
 	f := prefetch.New(prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:  diary{recent: []learning.DiaryEntry{memory("m1", "Sam prefers short replies")}},
-		Models: models{provider: model},
-		Embed:  embeds,
+		Diary: diary{unfiltered: true, marked: log, hits: []learning.DiaryHit{
+			{Entry: memory("c1", "the deploy freeze ends on the 9th")},
+			{Entry: preference("p1", "Ana wants freeze dates in UTC", ana)},
+			{Entry: preference("p2", "Morgan wants freeze dates as a table", morgan)},
+			{Entry: preference("p0", "wants freeze dates in French", learning.Subject{})},
+		}, recent: []learning.DiaryEntry{memory("r1", "a note only recency finds")}},
+		Embed: embedder.embed,
 	})
 	_, seat := company(t)
-	if _, err := f.RecallMemories(t.Context(), seat, "agent-1", "the deploy freeze",
-		[]learning.Subject{{ExternalID: "U2", Platform: "slack", Name: "Morgan"}}, turnAux); err != nil {
-		t.Fatalf("RecallMemories: %v", err)
+	got, err := f.SearchMemories(t.Context(), seat, "agent-1", "the deploy freeze",
+		[]learning.Subject{ana}, 8)
+	if err != nil {
+		t.Fatalf("SearchMemories: %v", err)
 	}
-	prompts := model.prompts()
-	if len(prompts) != 1 || !strings.Contains(prompts[0], "Current sender: Morgan") {
-		t.Fatalf("the re-filter was not told who is asking:\n%v", prompts)
+	var ids []string
+	for _, e := range got {
+		ids = append(ids, e.ID)
+	}
+	if strings.Join(ids, ",") != "c1,p1" {
+		t.Fatalf("SearchMemories = %v, want the company note and Ana's preference, in rank order", ids)
+	}
+	if asked := embedder.asked(); len(asked) != 1 || asked[0] != "the deploy freeze" {
+		t.Fatalf("embedded %q, want the hint", asked)
+	}
+	if marked, _ := log.seen(); strings.Join(marked, ",") != "c1,p1" {
+		t.Errorf("marked %v, want the notes the search answered with", marked)
+	}
+}
+
+// A HINT ON A COMPANY WITH NO EMBEDDINGS IS NO SIMILARITY, never a recency list
+// passed off as a search: the tool refuses it and points at the call without a
+// hint.
+func TestSearchMemoriesWithNoEmbeddingsIsNoSimilarity(t *testing.T) {
+	t.Parallel()
+	_, seat := company(t)
+	f := prefetch.New(prefetch.Sources{Fleet: fleettime.New(nil, nil),
+		Diary: diary{recent: []learning.DiaryEntry{memory("r1", "a note")}}})
+	got, err := f.SearchMemories(t.Context(), seat, "agent-1", "the deploy freeze", nil, 8)
+	if !errors.Is(err, prefetch.ErrNoSimilarity) || !errors.Is(err, learning.ErrNoEmbeddings) || got != nil {
+		t.Fatalf("SearchMemories = %v, %v; want ErrNoSimilarity and nothing", got, err)
 	}
 }
 
@@ -311,5 +307,26 @@ func TestTheTurnSaysWhatBecameOfItsVector(t *testing.T) {
 				t.Fatalf("turn embedding = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// WHAT THE TURN EMBEDS AND RECORDS IS THE ASK WITH NO FENCE: a fence's token is
+// drawn at random, so a vector of the fenced text would differ for every
+// rendering of one question, and every recorded ask would carry labels.
+func TestTheTurnEmbedsItsAskWithNoFence(t *testing.T) {
+	t.Parallel()
+	embedder := &countingEmbed{}
+	r := request(t)
+	r.Ask = prefetch.Ask{{Text: theAsk,
+		Label: &provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}}}
+	fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
+		Diary: diary{recent: []learning.DiaryEntry{memory("m1", "a memory")}},
+		Embed: embedder.embed,
+	}, r)
+	if got := embedder.asked(); len(got) != 1 || got[0] != theAsk {
+		t.Fatalf("the turn embedded %q, want what it was asked (%q) and nothing else", got, theAsk)
+	}
+	if got := r.Ask.Text(); got != theAsk {
+		t.Fatalf("the ask reads %q, want %q", got, theAsk)
 	}
 }

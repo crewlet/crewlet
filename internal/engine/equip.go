@@ -49,7 +49,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		Events:            e.telemetry(),
 		Recall:            e.prefetcher(c),
 		EpisodeLimit:      c.Config.Learning.Episodic.RetrievalLimit,
-		RefreshesPerTurn:  c.Config.Learning.PersonalMemory.MaxRefreshesPerTurn,
 		SkillBodyMax:      refinement.MaxBodyChars,
 		SkillVersionsKept: refinement.MaxVersionsKept,
 	}

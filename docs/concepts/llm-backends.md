@@ -636,16 +636,15 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-`llm_auxiliary` serves the calls around a turn: the turn-start prefetch (the knowledge query, the relevance filter, the recalled turns' summary) and every reflection and learning pass. `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
+`llm_auxiliary` serves the calls around a turn: every reflection and learning pass. No turn waits on it before it starts: the turn-start blocks ask no model. `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
-| The turn-start prefetch — the knowledge query and the relevance filter, each call; the recalled turns' summary | 30 s |
 | The extension judge | 30 s |
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
 | Each reflection and learning pass — the persist decider, the counterparty profiler, skill synthesis, refinement and promotion, episode compaction | 60 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the prefetch is latency a person waits through, the judge runs on a phase already out of rounds, the triage holds the seat's router until it answers, and a hung learning pass holds up the company's reflection. A call cut off degrades rather than fails: the prefetch goes without what it would have added (a summary falls back to the raw recalled turns), the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own, the learning pass persists nothing. A slow auxiliary model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the judge runs on a phase already out of rounds, the triage holds the seat's router until it answers, and a hung learning pass holds up the company's reflection. A call cut off degrades rather than fails: the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own, the learning pass persists nothing. A slow auxiliary model quietly does less.
 
 **Point `llm_auxiliary`, `llm_judge` and `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off at thirty seconds.
 
@@ -914,7 +913,7 @@ last to finish wipes again. Each call takes one of the entry's `max_concurrent`
 slots while its harness lives, as does a seat's auxiliary command (an export, a
 usage report), inside the slot of the call it brackets. One exception: a model
 call made from *inside* a run's tool call on the same entry (the workers a
-`delegate` call starts, a tool's memory filter) borrows that run's slot when
+`delegate` call starts) borrows that run's slot when
 the entry has none free, one borrower at a time, since the run's harness is idle
 until the call answers.
 
@@ -1506,7 +1505,7 @@ append_system_prompt:
   next.
 - `{system}` substitutes the text itself into argv, for a harness with no file
   variant. A seat's system prompt carries the org chart, policies, the seat's
-  backstory and roster, and its `## Personal memory` and `## Relevant knowledge`
+  backstory and roster, and its `## Personal memory` and `## Similar prior work`
   prefetches; on argv all of it is readable by every account on the machine
   through `/proc/<pid>/cmdline`, and bounded by `ARG_MAX` (256 KB on macOS, the
   limit `grok`'s channels live under).

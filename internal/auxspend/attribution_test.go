@@ -24,9 +24,8 @@ import (
 // a PURPOSE constant written at the call (`types.Aux…`),
 // through `.For(…)`, `.Reflecting(…)`, or the `Purpose` of a `Use` literal.
 //
-// Two shapes pass a purpose through, each held one frame further out: a seam
-// that FORWARDS the use it was handed (a method named Auxiliary), and a helper
-// in [purposeForwarders], whose every caller passes a constant in its position.
+// One shape passes a purpose through, held one frame further out: a seam that
+// FORWARDS the use it was handed (a method named Auxiliary).
 func TestEveryAuxiliaryCallStatesItsPurpose(t *testing.T) {
 	t.Parallel()
 	files := seamFiles(t)
@@ -36,34 +35,12 @@ func TestEveryAuxiliaryCallStatesItsPurpose(t *testing.T) {
 			"purpose constant — write types.Aux… at "+
 			"the call, so the spend is filed under the line of code that made it", where)
 	}
-	if calls < 8 {
+	if calls < 7 {
 		// THE GATE COUNTS WHAT IT READ: a walk that found no calls would
-		// pass having checked nothing. Eight is what the tree makes; a change
-		// that removes one lowers this with it.
-		t.Fatalf("found %d calls of the auxiliary seam, want the eight the tree makes", calls)
-	}
-
-	// The forwarders' callers, one frame out.
-	for name, position := range purposeForwarders {
-		seen := 0
-		for _, f := range files {
-			ast.Inspect(f.file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || calledName(call) != name || len(call.Args) <= position {
-					return true
-				}
-				seen++
-				if !isPurpose(call.Args[position]) {
-					t.Errorf("%s: %s forwards its argument %d as an auxiliary call's "+
-						"purpose, and this call passes no purpose constant there",
-						f.fset.Position(call.Pos()), name, position)
-				}
-				return true
-			})
-		}
-		if seen == 0 {
-			t.Errorf("%s is declared a purpose forwarder and nothing calls it: retire the entry", name)
-		}
+		// pass having checked nothing. Seven is what the tree makes (the
+		// reflection passes, the background curators and the provider
+		// probe); a change that removes one lowers this with it.
+		t.Fatalf("found %d calls of the auxiliary seam, want the seven the tree makes", calls)
 	}
 }
 
@@ -142,13 +119,6 @@ func auxiliaryCalls(files []parsed) (int, []string) {
 	return calls, unstated
 }
 
-// purposeForwarders are the helpers that take a call's purpose as an argument
-// and hand it to the seam, by name and the purpose's argument position.
-var purposeForwarders = map[string]int{
-	// prefetch's one auxiliary call, for its three callers.
-	"auxCall": 2,
-}
-
 // statesPurpose reports whether a use argument states its purpose at the call.
 func statesPurpose(arg ast.Expr, fn *ast.FuncDecl) bool {
 	switch a := arg.(type) {
@@ -159,7 +129,7 @@ func statesPurpose(arg ast.Expr, fn *ast.FuncDecl) bool {
 		}
 		switch sel.Sel.Name {
 		case "For", "Reflecting":
-			return isPurpose(a.Args[0]) || forwardedPurpose(a.Args[0], fn)
+			return isPurpose(a.Args[0])
 		}
 		return false
 	case *ast.CompositeLit:
@@ -179,16 +149,6 @@ func statesPurpose(arg ast.Expr, fn *ast.FuncDecl) bool {
 		return fn.Name.Name == "Auxiliary" && isParam(a.Name, fn)
 	}
 	return false
-}
-
-// forwardedPurpose is a purpose handed in by a declared forwarder's caller.
-func forwardedPurpose(arg ast.Expr, fn *ast.FuncDecl) bool {
-	ident, ok := arg.(*ast.Ident)
-	if !ok {
-		return false
-	}
-	_, declared := purposeForwarders[fn.Name.Name]
-	return declared && isParam(ident.Name, fn)
 }
 
 // isPurpose is a purpose constant: types.Aux… that is not a stage.
@@ -220,16 +180,6 @@ func isParam(name string, fn *ast.FuncDecl) bool {
 		}
 	}
 	return false
-}
-
-func calledName(call *ast.CallExpr) string {
-	switch f := call.Fun.(type) {
-	case *ast.Ident:
-		return f.Name
-	case *ast.SelectorExpr:
-		return f.Sel.Name
-	}
-	return ""
 }
 
 func funcs(f *ast.File) []*ast.FuncDecl {
@@ -269,15 +219,11 @@ var parsedSeamFiles = sync.OnceValues(func() ([]parsed, error) {
 })
 
 // spellsAuxiliary is what a file must spell to hold anything either gate
-// reads: a call of the seam's method, a registry lookup of `phase.Auxiliary`,
-// or a call of a declared forwarder. Each is an identifier in the source, and
-// an identifier has no escapes (sourcetree.Identifiers).
+// reads: a call of the seam's method or a registry lookup of
+// `phase.Auxiliary`, both the identifier Auxiliary, which has no escapes in
+// the source (sourcetree.Identifiers).
 func spellsAuxiliary() sourcetree.Identifiers {
-	names := []string{"Auxiliary"}
-	for name := range purposeForwarders {
-		names = append(names, name)
-	}
-	return sourcetree.MustIdentifiers(names...)
+	return sourcetree.MustIdentifiers("Auxiliary")
 }
 
 // parseTree is every non-test Go file of root's internal/ and cmd/ trees —
@@ -325,8 +271,8 @@ func parseTree(root string) ([]parsed, error) {
 }
 
 // THE WALK AND THE MATCHER, ON A TREE WHOSE VERDICT IS KNOWN: a seam call
-// that states no purpose, one that does, a forwarder's caller, and a file
-// naming neither that is not even Go — which the walk must never parse.
+// that states no purpose, one that does, one in cmd/, and a file naming no
+// seam that is not even Go — which the walk must never parse.
 func TestTheAuxiliaryWalkParsesWhatCanCallTheSeam(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -334,7 +280,8 @@ func TestTheAuxiliaryWalkParsesWhatCanCallTheSeam(t *testing.T) {
 		"internal/a/a.go": "package a\n\nfunc f(e *E, use auxspend.Use) {\n" +
 			"\te.Auxiliary(ctx, use)\n" +
 			"\te.Auxiliary(ctx, auxspend.Use{}.For(types.AuxSummary))\n}\n",
-		"cmd/c/c.go":      "package main\n\nfunc g() { auxCall(ctx, x, types.AuxSummary) }\n",
+		"cmd/c/c.go": "package main\n\nfunc g(e *E) {\n" +
+			"\te.Auxiliary(ctx, auxspend.Use{Purpose: types.AuxSummary})\n}\n",
 		"internal/b/b.go": "package b\n\nthis is not Go and names no seam\n",
 	} {
 		full := filepath.Join(root, filepath.FromSlash(path))
@@ -358,7 +305,7 @@ func TestTheAuxiliaryWalkParsesWhatCanCallTheSeam(t *testing.T) {
 		t.Errorf("parsed %q, want %q", rels, want)
 	}
 	calls, unstated := auxiliaryCalls(files)
-	if calls != 2 || len(unstated) != 1 || !strings.Contains(unstated[0], "a.go:4") {
-		t.Errorf("%d calls, unstated %q; want 2, and the one at a.go:4", calls, unstated)
+	if calls != 3 || len(unstated) != 1 || !strings.Contains(unstated[0], "a.go:4") {
+		t.Errorf("%d calls, unstated %q; want 3, and the one at a.go:4", calls, unstated)
 	}
 }

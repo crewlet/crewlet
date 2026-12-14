@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -731,23 +732,24 @@ func TestAnAcknowledgementCarriesTheNamedStreamsOwnGeneration(t *testing.T) {
 
 // AN ACKNOWLEDGEMENT RECORDS WHEN ITS COPY WAS TAKEN, NEVER WHEN IT WAS GIVEN.
 //
-// The point's At is what the backup-age alarm and the no-verified-backup
-// notice age, and it is documented as the instant the copy was taken
-// ([coord.BackupPoint.At]). The route stamped it with the time of the call,
-// so acknowledging a copy three days old cleared both as though the copy had
-// just been taken. Here the node's clock is pinned three days after the copy:
-// the point must carry the copy's instant, in UTC, and the answer must echo
-// it. An instant this node's clock has not reached is refused, as is one
-// that is missing or no RFC 3339, and nothing is written for any of them.
+// The point's At ([coord.BackupPoint.At]) is what the backup-age alarm and
+// the no-verified-backup notice age. Stamped with the call's time, a copy
+// three days old cleared both as though just taken. The node's clock is
+// pinned three days after the copy and runs three hours ahead of the fleet's,
+// as its beat measured: the point carries the copy's instant on the fleet's
+// time (stamped raw, it read three hours young on every other node), and the
+// answer echoes it in UTC. An instant this node has not reached, a missing
+// one or no RFC 3339 is refused, and nothing is written for any of them.
 func TestAnAcknowledgementRecordsWhenItsCopyWasTaken(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
 	taken := now.Add(-3 * 24 * time.Hour)
+	ahead := func() (time.Duration, time.Duration, bool) { return 3 * time.Hour, time.Second, true }
 	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 3}}
 	app := func(register *fakeBackupRegister) *api.App {
 		b := closedPosture()
 		return newApp(t, api.Options{Bootstrap: &b, Retention: register, Capacity: node,
-			Now: func() time.Time { return now }})
+			Now: func() time.Time { return now }, FleetTime: fleettime.New(func() time.Time { return now }, ahead)})
 	}
 	const path = "/worklet/retention/ack?stream=CREWLET_TRACKER_LOG&position=918100000"
 
@@ -764,9 +766,11 @@ func TestAnAcknowledgementRecordsWhenItsCopyWasTaken(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("%s: the route answered %d: %v", tc.name, code, body)
 		}
-		if !register.point.At.Equal(tc.want) || register.point.At.Location() != time.UTC {
-			t.Errorf("%s: the point records the copy as taken at %v, want %v in UTC: the "+
-				"backup's age is measured from it", tc.name, register.point.At, tc.want)
+		want := fleettime.New(func() time.Time { return tc.want }, ahead).Proved()
+		if !register.point.At.Equal(want) || register.point.At.Shown().Location() != time.UTC {
+			t.Errorf("%s: the point records the copy as taken at %v, want %v in UTC, its "+
+				"instant on the fleet's time: the backup's age is measured from it",
+				tc.name, register.point.At.Shown(), want.Shown())
 		}
 		if body["taken_at"] != tc.want.Format(time.RFC3339) {
 			t.Errorf("%s: the answer echoes taken_at %v, want %s", tc.name, body["taken_at"],

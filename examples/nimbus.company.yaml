@@ -487,7 +487,6 @@ learning:
   enabled: true
   reflect:
     enabled: true                          # PersistDecider runs after every terminal turn
-    summarize_episodes: true               # cheap-model briefing of the Similar prior work hits
   counterparty:
     enabled: true                          # observe + auto-inject counterparty traits
   skill_synthesis:
@@ -497,8 +496,6 @@ learning:
     enabled: true                          # observed-in-practice / counter-example notes
   skill_promotion:
     enabled: true                          # promote sibling skills to unit scope
-  personal_memory:
-    max_refreshes_per_turn: 3              # cap on distinct context_hint values per turn
   episode_lifecycle:
     # Drains the episodes table on a write-triggered, demand-proportional
     # cadence: drops non-terminal noise + skill-consolidated rows past
@@ -827,7 +824,7 @@ units:
               - Delegate execution details to the CTO (technical) and PM (product backlog) — focus on strategic alignment, not implementation specifics.
               - Regularly check in on progress by reviewing the boards and team updates rather than requesting ad-hoc status reports.
               - Store strategic insights, competitive intelligence, and key decisions in your personal knowledge base for future reference.
-              - When documenting strategic decisions or company-wide announcements, publish them as pages in the LEAD space so all team members can reference them — the knowledge base is the company's own, so every agent's ``## Relevant knowledge`` search reaches them.
+              - When documenting strategic decisions or company-wide announcements, publish them as pages in the LEAD space so all team members can reference them — the knowledge base is the company's own, so every agent's ``search_knowledge`` reaches them.
             # Role-scoped recurring work: a weekday-morning backlog review.
             # Fires a TaskAssigned to the CEO's own inbox on the cron.
             schedules:

@@ -81,7 +81,7 @@ var floorCases = []fleetCase{{
 		}
 		h.putHold("tracker")
 		if err := h.f.PutBackupPoint(h.ctx, coord.BackupPoint{
-			Owner: "tracker", At: h.now(), Verified: true,
+			Owner: "tracker", At: provedAt(h.now()), Verified: true,
 			Streams: map[string]coord.Position{"LOG": {Stream: "LOG", Generation: 1, Seq: 5}},
 		}); err != nil {
 			h.t.Fatalf("PutBackupPoint: %v", err)

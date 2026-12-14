@@ -391,7 +391,7 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// a company over its limit can still compact and expunge what it deletes.
 	compactor, err := gitletcompact.New(gitletcompact.Options{
 		Cache: c, Objects: objects.Unlimited(), Estate: compactions, Maintainers: e.router, NodeID: nodeID,
-		Limits: e.codeLimits, Events: e.codeEvents(), Metrics: e.metrics,
+		Limits: e.codeLimits, LogClock: codeLog.log, Events: e.codeEvents(), Metrics: e.metrics,
 	})
 	if err != nil {
 		h.Stop(context.WithoutCancel(ctx))
@@ -430,7 +430,7 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// the loop just built (codemirrors.go): a repository's home fetching it
 	// from the host its rows name, landing chunks and syncs through its
 	// committer. Started by the loop's turns, stopped after the loop.
-	mirrors, err := e.buildMirrors(nodeID, boot, c, pool, objects, homeLoop)
+	mirrors, err := e.buildMirrors(nodeID, boot, c, pool, objects, homeLoop, codeLog)
 	if err != nil {
 		h.Stop(context.WithoutCancel(ctx))
 		return gitletHostParts{}, fmt.Errorf("engine: build the imports and mirrors: %w", err)

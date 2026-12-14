@@ -268,7 +268,6 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 		ThreadContext:       "- **Ana Ruiz (ana)**: staging redirects in a loop",
 		PersonalMemory:      "- prefers short replies",
 		SynthesizedSkills:   "- how to triage a sev-1",
-		RelevantKnowledge:   "- **Incident Response Runbook**: Steps for a sev-1.",
 		EpisodeRecall:       "- last month's latency spike",
 		CounterpartyProfile: "Subject: U0TESTUSER1",
 	}
@@ -276,13 +275,12 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	// The thread leads, being the trigger's own context rather than
 	// something retrieved about it. EVERY BLOCK IS AN ANCHOR: a subset says
 	// nothing of a block appended between two it names. Anchored on the
-	// section break, since ExecutorHeader mentions `## Relevant knowledge` in
-	// prose and the bare heading would match a prompt rendering no block.
+	// section break, so a heading named in prose cannot match a prompt
+	// rendering no block.
 	order(t, p,
 		"\n## The thread so far\n",
 		"\n## Personal memory\n",
 		"\n## Synthesized skills you've learned\n",
-		"\n## Relevant knowledge\n",
 		"\n## Similar prior work\n",
 		"\n## Known counterparty\n",
 	)
@@ -294,7 +292,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text,
 		"\n## The thread so far\n",
 		"\n## Personal memory\n", "\n## Synthesized skills you've learned\n",
-		"\n## Relevant knowledge\n", "\n## Similar prior work\n", "\n## Known counterparty\n")
+		"\n## Similar prior work\n", "\n## Known counterparty\n")
 }
 
 // THE CONTRACT IS THE SAME WHATEVER WAS PREFETCHED: the block's heading says
@@ -302,7 +300,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 // and would move between two turns of one seat.
 func TestTheContractIsTheSameWhateverWasPrefetched(t *testing.T) {
 	t.Parallel()
-	with := BuildExecutor(engineer(), ExecutorInput{RelevantKnowledge: "- **Runbook**: steps."})
+	with := BuildExecutor(engineer(), ExecutorInput{EpisodeRecall: "- fixed the runbook's steps."})
 	without := BuildExecutor(engineer(), ExecutorInput{})
 	a, okA := slice(with, "your_turn")
 	b, okB := slice(without, "your_turn")

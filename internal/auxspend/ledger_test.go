@@ -92,7 +92,7 @@ func TestALedgerCoalescesOneKeysCallsIntoOneRecord(t *testing.T) {
 	failed := call(types.AuxWakeTriage, "t-1", 10*time.Second, 500, 0)
 	failed.Failed = true
 	l.Add(failed)
-	l.Add(call(types.AuxMemoryFilter, "t-1", 20*time.Second, 300, 20))
+	l.Add(call(types.AuxProviderProbe, "t-1", 20*time.Second, 300, 20))
 	l.Flush(t.Context())
 
 	got := pub.records(t)
@@ -217,8 +217,8 @@ func TestATurnsEndFlushesThatTurnsBucketsAlone(t *testing.T) {
 	t.Parallel()
 	pub := &recorder{}
 	l := auxspend.NewLedger(pub, nil)
-	l.Add(call(types.AuxMemoryFilter, "t-1", 0, 100, 10))
-	l.Add(call(types.AuxMemoryFilter, "t-2", 0, 100, 10))
+	l.Add(call(types.AuxWakeTriage, "t-1", 0, 100, 10))
+	l.Add(call(types.AuxWakeTriage, "t-2", 0, 100, 10))
 	l.FlushTurn(t.Context(), "t-1")
 	if got := pub.records(t); len(got) != 1 || got[0].TurnID != "t-1" {
 		t.Fatalf("records = %+v, want t-1's alone", got)
@@ -279,9 +279,9 @@ func TestAPersonsSpendNamesThePerson(t *testing.T) {
 func TestANilLedgerIsInert(t *testing.T) {
 	t.Parallel()
 	var l *auxspend.Ledger
-	l.Add(call(types.AuxMemoryFilter, "t-1", 0, 1, 1))
+	l.Add(call(types.AuxWakeTriage, "t-1", 0, 1, 1))
 	l.Flush(t.Context())
 	l.FlushTurn(t.Context(), "t-1")
 	l.Stop(t.Context())
-	auxspend.NewLedger(nil, nil).Add(call(types.AuxMemoryFilter, "t-1", 0, 1, 1))
+	auxspend.NewLedger(nil, nil).Add(call(types.AuxWakeTriage, "t-1", 0, 1, 1))
 }

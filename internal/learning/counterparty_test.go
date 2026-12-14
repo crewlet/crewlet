@@ -358,9 +358,9 @@ func TestSubjectPredicates(t *testing.T) {
 }
 
 // A PERSON IS NAMED ONE WAY in every auxiliary prompt: the classifier writes
-// a fact in this form and the memory filter matches the sender against it, so
-// the identity half — the part a rename leaves alone — has to be there on
-// both sides, and a seat is named by its handle even behind a display name.
+// a fact in this form and names a preference's person by its identity half —
+// the part a rename leaves alone — so it has to be there, and a seat is named
+// by its handle even behind a display name.
 func TestASubjectIsNamedOneWay(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

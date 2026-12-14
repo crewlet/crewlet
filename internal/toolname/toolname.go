@@ -252,10 +252,12 @@ const (
 const LookupColleague = "lookup_colleague"
 
 // QueryEpisodes recalls a seat's own past turns. The builtins implement it,
-// and internal/config's schema describes the reflection setting that leaves
-// its answer unsummarised — a description a struct tag cannot build, so the
-// config type derives it from this constant.
+// and a shortened past turn names it as the read that shows the turn whole.
 const QueryEpisodes = "query_episodes"
+
+// RefreshMemory reads a seat's own notes again mid-turn. The builtins implement
+// it, and the turn-start memory block names it for the notes it did not show.
+const RefreshMemory = "refresh_memory"
 
 // SubmitResult is how a delegated worker answers. The worker package owns it
 // and imports the prompts, whose worker preamble tells a model to call it.

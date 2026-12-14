@@ -120,14 +120,6 @@ var executorClock = time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
 // node's, so a judge on the wrong one reads another cutoff.
 var executorLogNow = executorClock.Add(-time.Hour)
 
-// logClockAt is a log clock reading at, or failing with err.
-type logClockAt struct {
-	at  time.Time
-	err error
-}
-
-func (c logClockAt) Clock(context.Context) (time.Time, error) { return c.at, c.err }
-
 // sourceOver is the executor's reaper source over fake, with live as the turns
 // whose runs the fleet holds.
 func sourceOver(fake *fakeExecutor, live ...string) executorTrash {
@@ -140,7 +132,7 @@ func sourceOver(fake *fakeExecutor, live ...string) executorTrash {
 			}
 			return out, nil
 		},
-		now: func() time.Time { return executorClock }, logClock: logClockAt{at: executorLogNow}}
+		now: func() time.Time { return executorClock }, logClock: logClockAt(executorLogNow)}
 }
 
 // THE EXECUTOR SOURCE NEVER ENDS OR AGES OUT A LIVE RUN, and nominates a lost
@@ -252,8 +244,8 @@ func TestASealedBoxIsAgedOnTheExecutorLogsClockWhateverTheNodeReads(t *testing.T
 // Mutation: fall back to the node's clock, or fail the pass, and this goes red.
 func TestAnUnreadExecutorLogClockAgesNoSealedBox(t *testing.T) {
 	t.Parallel()
-	for name, clock := range map[string]executorLogClock{
-		"an error": logClockAt{err: errors.New("no leader")},
+	for name, clock := range map[string]logClock{
+		"an error": failingLogClock{err: errors.New("no leader")},
 		"a zero":   logClockAt{},
 		"none":     nil,
 	} {

@@ -1,7 +1,5 @@
 package config
 
-import "github.com/crewlet/crewlet/internal/toolname"
-
 // Learning configures the agent-learning subsystem: what a seat remembers
 // from a turn, distils into reusable skills, and eventually forgets.
 //
@@ -26,7 +24,6 @@ type Learning struct {
 	SkillRefinement  SkillRefinement  `yaml:"skill_refinement,omitempty" json:"skill_refinement"`
 	SkillPromotion   SkillPromotion   `yaml:"skill_promotion,omitempty" json:"skill_promotion"`
 	SkillCurator     SkillCurator     `yaml:"skill_curator,omitempty" json:"skill_curator"`
-	PersonalMemory   PersonalMemory   `yaml:"personal_memory,omitempty" json:"personal_memory"`
 	EpisodeLifecycle EpisodeLifecycle `yaml:"episode_lifecycle,omitempty" json:"episode_lifecycle"`
 }
 
@@ -40,7 +37,6 @@ func DefaultLearning() Learning {
 		SkillRefinement:  DefaultSkillRefinement(),
 		SkillPromotion:   SkillPromotion{MinSiblingCount: 3, JaccardThreshold: 0.6},
 		SkillCurator:     SkillCurator{IntervalHours: 24, StaleAfterDays: 30, ArchiveAfterDays: 90},
-		PersonalMemory:   PersonalMemory{MaxRefreshesPerTurn: 3},
 		EpisodeLifecycle: DefaultEpisodeLifecycle(),
 	}
 }
@@ -70,7 +66,6 @@ func (l *Learning) validate(path Path) error {
 	p.wrap(l.SkillRefinement.validate(at(path, "skill_refinement")))
 	p.wrap(l.SkillPromotion.validate(at(path, "skill_promotion")))
 	p.wrap(l.SkillCurator.validate(at(path, "skill_curator")))
-	p.wrap(l.PersonalMemory.validate(at(path, "personal_memory")))
 	p.wrap(l.EpisodeLifecycle.validate(at(path, "episode_lifecycle")))
 	return p.err()
 }
@@ -104,24 +99,6 @@ type Reflect struct {
 	// PersistDecider runs the deterministic persist decision after each
 	// turn.
 	PersistDecider Toggle `yaml:"persist_decider,omitempty" json:"persist_decider,omitzero" desc:"Run the persist decision after each turn (default on)."`
-
-	// SummarizeEpisodes passes the turn-start `## Similar prior work`
-	// block's hits through the seat's cheap auxiliary model, which writes
-	// ONE short briefing of them (at most four bullets) in place of the raw
-	// entries. Falls back to the raw entries when no auxiliary model
-	// answers. query_episodes' answer is never summarised: a seat that asked
-	// for its turns gets them.
-	SummarizeEpisodes Toggle `yaml:"summarize_episodes,omitempty" json:"summarize_episodes,omitzero"`
-}
-
-// fieldDescriptions is the schema's description of each of Reflect's fields
-// whose text names a tool, which a `desc` tag cannot read from its constant.
-func (Reflect) fieldDescriptions() map[string]string {
-	return map[string]string{
-		"summarize_episodes": "Summarise the turn-start Similar prior work " +
-			"block's hits into one briefing through the auxiliary model " +
-			"(default on); " + toolname.QueryEpisodes + " is never summarised.",
-	}
 }
 
 // Runs reports whether reflection runs, applying the true default.
@@ -130,10 +107,6 @@ func (r *Reflect) Runs() bool { return r.Enabled.Or(true) }
 // Decides reports whether the persist decision runs, applying the true
 // default.
 func (r *Reflect) Decides() bool { return r.PersistDecider.Or(true) }
-
-// Summarizes reports whether episode hits are summarised, applying the true
-// default.
-func (r *Reflect) Summarizes() bool { return r.SummarizeEpisodes.Or(true) }
 
 // Counterparty is per-counterparty profiling: for each turn triggered by an
 // identifiable sender, update a profile of that person from this seat's
@@ -295,21 +268,6 @@ func (s *SkillCurator) validate(path Path) error {
 			s.StaleAfterDays, s.ArchiveAfterDays)
 	}
 	return p.err()
-}
-
-// PersonalMemory is the read side of a seat's own memory: the turn-start
-// digest and the mid-turn refresh tool. Writes are governed by the reflect
-// block, not by this.
-type PersonalMemory struct {
-	// MaxRefreshesPerTurn caps distinct mid-turn refreshes. Repeats with
-	// the same hint are served from an idempotency cache and do not count.
-	// A call at the cap returns an error rather than silently no-opping,
-	// so the agent notices and stops trying.
-	MaxRefreshesPerTurn int `yaml:"max_refreshes_per_turn,omitempty" json:"max_refreshes_per_turn,omitempty" js:"min=0" desc:"Distinct memory refreshes one turn may make."`
-}
-
-func (m *PersonalMemory) validate(path Path) error {
-	return positive(path, "max_refreshes_per_turn", m.MaxRefreshesPerTurn)
 }
 
 // EpisodeLifecycle drains the episode table: it drops low-value rows and

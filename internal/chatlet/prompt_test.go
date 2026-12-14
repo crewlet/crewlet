@@ -62,8 +62,8 @@ func trigger(t *testing.T, recipient string, shape func(*chatlet.Notify)) notify
 // A Chatlet wake is not in that position. It carries what was said, who said
 // it, which room, which thread and why it reached this seat, all copied onto
 // the record inside the decide that routed it. And the flag is not free:
-// setting it also suppresses the turn-start personal-memory filtering and
-// episode recall, so a chat turn raised on it loses exactly the context that
+// setting it also suppresses the turn-start similarity searches of personal
+// memory and episodes, so a chat turn raised on it loses exactly the context that
 // decides how to answer this colleague — what they asked last week.
 func TestAChatletWakeKeepsTheSeatsOwnContext(t *testing.T) {
 	t.Parallel()

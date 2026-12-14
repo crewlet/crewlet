@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A TAKE KEEPS ITS MEDIA APART ONLY ONCE EVERY READER READS IT: every node the
@@ -708,5 +710,54 @@ func TestANodeBelowTheKeptBoundIsLoggedOnceNamingIt(t *testing.T) {
 	}
 	if why, _ := lines[0]["why"].(string); !strings.Contains(why, "seats-c") {
 		t.Errorf("the line says %q, want it to name seats-c", why)
+	}
+}
+
+// AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
+// hour ahead of the log still counts a reader the gate evicted moments ago on
+// it, so the reader's version below the media one keeps media inline until
+// the fence window has passed on the log; and a node that runs no executor log
+// reads its clock unread, which uncounts nobody, however old the eviction.
+//
+// Mutation: age the tombstones on the node's clock, and this is red.
+func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	const away = "node-away"
+	exec := executordomain.Domain{}.Name()
+	row := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
+		Domains: map[string]coord.DomainPosition{}}
+	for _, running := range identityLogs(t, s) {
+		at := running.runner.Committed()
+		row.Domains[running.domain.Name()] = coord.DomainPosition{Generation: at.Generation,
+			Seq: at.Seq, AppliedThrough: at.Seq}
+	}
+	below := row.Domains[exec]
+	below.RecordVersion = executordomain.MediaCaptureVersion - 1
+	row.Domains[exec] = below
+	if err := e.backends.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatalf("publish %s's row: %v", away, err)
+	}
+	res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{
+		Node: away, OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evict %s: %v (%+v)", away, err, res)
+	}
+	waitUntil(t, 20*time.Second, "the executor log to hold the tombstone", func() bool {
+		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, 0)
+		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
+	})
+
+	ahead := func() time.Time { return time.Now().Add(time.Hour) }
+	onLog := &Engine{testNode: e.selfNode(), backends: e.backends, clock: ahead}
+	onLog.core.Store(e.core.Load())
+	blind := &Engine{testNode: e.selfNode(), backends: e.backends, clock: ahead}
+	for name, node := range map[string]*Engine{
+		"a node an hour ahead of the log": onLog, "a node running no executor log": blind} {
+		if got := node.executorMediaReaders(t.Context()); !strings.HasPrefix(got.below, "node "+away+" ") {
+			t.Errorf("%s: the media gate answers %+v, want the evicted reader still counted below "+
+				"inside the window on the executor log", name, got)
+		}
 	}
 }

@@ -28,7 +28,7 @@ func TestACompactorMissingASeamIsRefusedByName(t *testing.T) {
 	if !errors.Is(err, compact.ErrOptions) {
 		t.Fatalf("New with no seams = %v, want ErrOptions", err)
 	}
-	for _, name := range []string{"Cache", "Objects", "Estate", "Maintainers", "NodeID"} {
+	for _, name := range []string{"Cache", "Objects", "Estate", "Maintainers", "NodeID", "LogClock"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("New with no seams = %q, which does not name %s", err, name)
 		}
@@ -196,7 +196,8 @@ func TestTheLoopsPassOnceThisNodeIsListed(t *testing.T) {
 		seam := &kindsRead{kinds: map[gitlet.ReadKind]int{}}
 		var l logs
 		c, err := compact.New(compact.Options{Cache: idleCache{}, Objects: idleObjects{}, Estate: seam,
-			Maintainers: gate, NodeID: "git-a", Limits: gitlet.DefaultLimits, Logger: l.logger()})
+			Maintainers: gate, NodeID: "git-a", Limits: gitlet.DefaultLimits, LogClock: logClock(time.Now),
+			Logger: l.logger()})
 		if err != nil {
 			t.Fatal(err)
 		}

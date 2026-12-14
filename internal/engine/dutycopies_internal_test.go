@@ -114,8 +114,8 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 		"the trim": {
 			decidesFrom: trimCounts(),
 			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
-				r := &retention{state: everyRegisteredLog(), nodeID: "node-a", claim: claim.claim,
-					giveBack: claim.giveBack, copies: e.copyOutOfService}
+				r := onDutysClock(&retention{state: everyRegisteredLog(), nodeID: "node-a", claim: claim.claim,
+					giveBack: claim.giveBack, copies: e.copyOutOfService})
 				r.tick(t.Context())
 			},
 		},
@@ -182,7 +182,7 @@ func TestEveryDutyNamesTheDomainsItDecidesFrom(t *testing.T) {
 	}
 
 	counted := trimCounts()
-	if trim := (&retention{state: everyRegisteredLog()}).decidesFrom(); !slices.Equal(trim, counted) {
+	if trim := (onDutysClock(&retention{state: everyRegisteredLog()})).decidesFrom(); !slices.Equal(trim, counted) {
 		t.Errorf("the trim decides from %v, want the logs whose evictions or "+
 			"anchors it counts, %v", trim, counted)
 	}
@@ -190,7 +190,7 @@ func TestEveryDutyNamesTheDomainsItDecidesFrom(t *testing.T) {
 	// yet): the trim still counts its anchors, so decides from its copy.
 	anchored := anchorsWithoutIdentity{worklet.Domain{}}
 	only := &stateLog{logs: newLogSet([]*runningLog{{domain: anchored, spec: anchored.Stream()}})}
-	if trim := (&retention{state: only}).decidesFrom(); !slices.Equal(trim, []string{anchored.Name()}) {
+	if trim := (onDutysClock(&retention{state: only})).decidesFrom(); !slices.Equal(trim, []string{anchored.Name()}) {
 		t.Errorf("the trim decides from %v over a log that writes anchors and claims "+
 			"no identity, want %s — it counts that log's anchors from this node's rows",
 			trim, anchored.Name())

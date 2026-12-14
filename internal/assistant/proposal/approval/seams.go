@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -163,7 +164,7 @@ type Deps struct {
 
 	// LogClock is the assistant log's clock, the one the windows that age
 	// what that log stamped are judged on (a write's unknown, a browser
-	// call's claim; proposal.LogReading), read once per request. REQUIRED:
+	// call's claim; coord.LogReading), read once per request. REQUIRED:
 	// the engine's assistant domain log.
 	LogClock LogClock
 }
@@ -214,15 +215,15 @@ func New(d Deps) (*Approver, error) {
 
 // logReading reads the assistant log's clock once, for one request: the zero
 // reading, on which no window has passed, and why where it could not.
-func (a *Approver) logReading(ctx context.Context) (proposal.LogReading, error) {
+func (a *Approver) logReading(ctx context.Context) (coord.LogReading, error) {
 	at, err := a.d.LogClock.Clock(ctx)
 	if err == nil && at.IsZero() {
 		err = errors.New("it read no instant")
 	}
 	if err != nil {
-		return proposal.LogReading{}, fmt.Errorf("approval: read the assistant log's clock: %w", err)
+		return coord.LogReading{}, fmt.Errorf("approval: read the assistant log's clock: %w", err)
 	}
-	return proposal.LogAt(at), nil
+	return coord.LogAt(at), nil
 }
 
 // The sentinels, each a different answer the API gives.

@@ -123,9 +123,9 @@ func TestAnEventWithNoAskContributesNothing(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
-// THE TURN'S SENDERS, for a tool that re-runs the memory filter: every distinct
-// identifiable sender in the order they first spoke — the set the turn-start
-// filter was told — and nobody with nothing to be identified by.
+// THE TURN'S SENDERS, whom a preference note must name to be shown: every
+// distinct identifiable sender in the order they first spoke, and nobody with
+// nothing to be identified by.
 func TestATurnsSendersAreWhoSpokeInOrderOnce(t *testing.T) {
 	t.Parallel()
 	ana := types.CanonicalIdentity{ExternalID: "U1", Platform: "slack", DisplayName: "Ana"}

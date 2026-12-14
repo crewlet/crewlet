@@ -84,6 +84,24 @@
   - `internal/engine.TestARestartAskIsAppliedOnce`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
   - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
+  - `internal/coord.TestALogWindowPassesOnlyPastItsEdgesMicrosecond`
+  - `internal/statelog.TestATombstoneIsAgedOnItsLogsClock`
+  - `internal/statelog.TestAnUnreadLogClockUncountsNobody`
+  - `internal/statelog.TestAnEvictionIsEffectiveExactlyWhenTheGateSaysSo`
+  - `internal/statelog.TestAnEvictionIsEffectiveOnlyOnceEveryLogHoldingItHasPassed`
+  - `internal/engine.TestOnlyANodeNoLogCountsLosesItsBackup`
+  - `internal/engine.TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt`
+  - `internal/engine.TestTheAgeFloorCutsOnTheLogsClockWhateverTheDutysClockReads`
+  - `internal/engine.TestTheDayMeasuredIsTheLogsOwn`
+  - `internal/engine.TestALogsCreationIsAgedWithRoomForTheClockThatStampedIt`
+  - `internal/engine.TestADomainsLogClockIsReadOnlyWhereThisNodeRunsItsLog`
+  - `internal/engine.TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock`
+  - `internal/engine.TestTheReportReadsAnEvictionEffectiveOnItsLogsClocks`
+  - `internal/engine.TestAnEvictionStopsEveryIdentityLogCountingTheNode`
+  - `internal/gitlet/compact.TestAPublicationIsJudgedOnTheCodeLogsClockWhateverTheNodeReads`
+  - `internal/gitlet/compact.TestAnUnreadCodeLogClockAgesNoRow`
+  - `internal/gitlet/compact.TestAPublicationsIntervalIsNeverEarlyOnTheBrokersNanoseconds`
+  - `internal/gitlet/mirror.TestAPullMirrorsLastSyncIsAgedOnTheCodeLogsClock`
   - `internal/worklet.TestADutyNodeAheadDoesNotRepairALiveWritersEdge`
   - `internal/worklet.TestTheRepairIsNeverEarlyOnTheLogsClock`
   - `internal/worklet.TestAnUnreadLogClockRepairsNothing`
@@ -160,7 +178,7 @@ applies another way.
 
 The assistant log's leader stamps a proposal's `CreatedAt` and `DecidedAt`,
 and the windows that age them are elapsed time on that log's clock
-(`proposal.LogReading`), read once per request or reaper pass: a browser
+(`coord.LogReading`), read once per request or reaper pass: a browser
 call's claim and report windows with their grace, the expiry backstop's
 cutoffs, and a write's `UnknownAfter`. A proposal's own expiry stays on the
 fleet's time. Unread, none of those windows has passed: the backstop nominates
@@ -192,6 +210,21 @@ read once a pass, never by the box's date, which the runs bucket's clock
 stamped. The naming follows the launch that dated the box, so none is released
 early; one outlives its last restore by at most its seal less that launch, at
 most `KeptBoxMaxAge`, which nothing restores. Unread, it releases none.
+
+Every log's trim ages that log's stamps on its clock (`coord.LogReading`),
+read once a tick after its state: `min_age` cuts the records' stored instants,
+the day a log's intake is measured over ends at it, and an eviction's fence
+window ages its tombstone, wherever a counted set is taken (the trim, the
+retention report, the snapshot loop, the object collector and the executor
+log's readers). A log's creation instant is its creator's clock, so it reads
+settled only with twice `objstore.AssumedClockSkew` of room. A backup point is
+no log's stamp: its taker stamps it on the fleet's time (ADR-0203). Unread, no
+tombstone ages, so nobody is uncounted, and the tick neither publishes nor
+purges that log. The code log's push and publication instants pace Gitlet's
+publications, and a pull mirror's last sync its next, on that log's clock read
+once a pass; a node's own marks (when it first listed a tail, its last
+attempt) stay on its own clock. Unread, only a repository never published is
+published, by its own wait, and no mirror already synced is synced.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so

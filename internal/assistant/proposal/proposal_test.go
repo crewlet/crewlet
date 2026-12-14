@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -285,7 +286,7 @@ func TestAProposalsStateNowIsDecidedOnRead(t *testing.T) {
 
 // stateAt is p's state on one unmeasured reading at at.
 func stateAt(p assistantdomain.Proposal, at time.Time) wire.ProposalState {
-	return proposal.StateNow(p, fixedAt(at), proposal.LogAt(at))
+	return proposal.StateNow(p, fixedAt(at), coord.LogAt(at))
 }
 
 // A PARKED TURN LAPSES ONLY WHEN NOTHING CAN MOVE IT: every proposal settled
@@ -349,7 +350,7 @@ func TestAParkedTurnLapsesWhenNoneOfItsProposalsCanMove(t *testing.T) {
 			noon.Add(10*time.Minute + proposal.BrowserHandoffWindow + proposal.BrowserLapseGrace + time.Microsecond), true},
 	}
 	for _, c := range cases {
-		if got := proposal.Lapsed(c.ps, fixedAt(c.at), proposal.LogAt(c.at)); got != c.want {
+		if got := proposal.Lapsed(c.ps, fixedAt(c.at), coord.LogAt(c.at)); got != c.want {
 			t.Errorf("%s: Lapsed = %v, want %v", c.name, got, c.want)
 		}
 	}

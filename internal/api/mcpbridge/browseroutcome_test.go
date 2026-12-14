@@ -16,11 +16,12 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/screen"
 )
 
-// reportedControl is a job's control that keeps every report its hub hands
-// it, and states no hold.
+// reportedControl is a job's control that keeps every report and batch
+// outcome its hub hands it, and states no hold.
 type reportedControl struct {
-	mu      sync.Mutex
-	reports []browser.HoldReport
+	mu       sync.Mutex
+	reports  []browser.HoldReport
+	outcomes []browser.Outcome
 }
 
 func (*reportedControl) Attach(func())           { /* it never wakes the hub */ }
@@ -38,14 +39,25 @@ func (c *reportedControl) Report(r browser.HoldReport) {
 	c.reports = append(c.reports, r)
 }
 
-// THE OUTCOME VERB IS BOUNDED AND RATED PER JOB: a hold's report posted to
-// the bridge's outcome route reaches the job's control whole, an epoch it
-// holds no record of answered 204 alike; one past browser.MaxOutcomeBytes is
-// 413, one the hub refuses whole 400 invalid_body why report, another method
-// 405; and past a burst of four, on a clock that refills nothing, the job's
-// fifth is 429 too_fast with a whole second's Retry-After, unread.
+func (c *reportedControl) Outcome(o browser.Outcome) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.outcomes = append(c.outcomes, o)
+}
+
+// batchOutcomeBody is the box's outcome of batch 3 of epoch 1, applied whole.
+const batchOutcomeBody = `{"v":1,"t":"outcome","epoch":1,"seq":3,"result":"applied","applied":2}`
+
+// THE OUTCOME VERB IS BOUNDED AND RATED PER JOB: a hold's report and a
+// batch's outcome posted to the bridge's outcome route reach the job's
+// control whole, each as what its t names, an epoch it holds no record of
+// answered 204 alike; one past browser.MaxOutcomeBytes is 413, one of a kind
+// neither is, or one the hub refuses whole, 400 invalid_body, another method
+// 405; and past a burst of eight, on a clock that refills nothing, the job's
+// ninth is 429 too_fast with a whole second's Retry-After, unread.
 //
-// Mutations, each red: drop the outcome's rate; read past its bound.
+// Mutations, each red: drop the outcome's rate; read past its bound; read a
+// batch's outcome as a report.
 func TestTheOutcomeVerbIsBoundedAndRatedPerJob(t *testing.T) {
 	t.Parallel()
 	ctl := &reportedControl{}
@@ -67,23 +79,38 @@ func TestTheOutcomeVerbIsBoundedAndRatedPerJob(t *testing.T) {
 	if got := post(outcomeCall(other)); got.status != http.StatusNoContent {
 		t.Errorf("a report of an epoch the hub holds no record of was answered %d (%s), want 204", got.status, got.raw)
 	}
-	wantRefused(t, "an outcome of another kind", post(outcomeCall(strings.Replace(reportBody, "hold_report",
-		"outcome", 1))), http.StatusBadRequest, "invalid_body")
+	if got := post(outcomeCall(batchOutcomeBody)); got.status != http.StatusNoContent {
+		t.Errorf("a batch's outcome was answered %d (%s), want 204", got.status, got.raw)
+	}
+	wantRefused(t, "an outcome of a kind neither is", post(outcomeCall(strings.Replace(reportBody, "hold_report",
+		"told", 1))), http.StatusBadRequest, "invalid_body")
+	wantRefused(t, "a batch's outcome refused with no index", post(outcomeCall(strings.Replace(batchOutcomeBody,
+		`"applied"`, `"refused"`, 1))), http.StatusBadRequest, "invalid_body")
 	wantRefused(t, "an outcome past its bound", post(outcomeCall(`{"pad":"`+
 		strings.Repeat("x", browser.MaxOutcomeBytes)+`"}`)), http.StatusRequestEntityTooLarge, "body_too_large")
 	wrong := outcomeCall(reportBody)
 	wrong.method = http.MethodGet
 	wantRefused(t, "an outcome by GET", post(wrong), http.StatusMethodNotAllowed, "method_not_allowed")
 	ctl.mu.Lock()
-	reported := slices.Clone(ctl.reports)
+	reported, outcomes := slices.Clone(ctl.reports), slices.Clone(ctl.outcomes)
 	ctl.mu.Unlock()
 	if len(reported) != 2 || reported[0].Epoch != 1 || reported[0].ModelRefused != 2 || reported[1].Epoch != 7 {
 		t.Errorf("the job's control was handed the reports %+v, want epochs 1 and 7, each whole", reported)
 	}
+	if len(outcomes) != 1 || outcomes[0].Epoch != 1 || outcomes[0].Seq != 3 ||
+		outcomes[0].Result != browser.BatchApplied || outcomes[0].Applied != 2 {
+		t.Errorf("the job's control was handed the batch outcomes %+v, want batch 3 of epoch 1, applied whole",
+			outcomes)
+	}
+	for range 2 {
+		if got := post(outcomeCall(reportBody)); got.status != http.StatusNoContent {
+			t.Fatalf("an outcome within the job's burst was answered %d (%s), want 204", got.status, got.raw)
+		}
+	}
 	got := post(outcomeCall(reportBody))
-	wantRefused(t, "the fifth outcome on a clock that refills nothing", got, http.StatusTooManyRequests, "too_fast")
+	wantRefused(t, "the ninth outcome on a clock that refills nothing", got, http.StatusTooManyRequests, "too_fast")
 	if got.retryAfter != "1" {
-		t.Errorf("an outcome past the job's rate carries Retry-After %q, want 1, a tenth of a second rounded up",
+		t.Errorf("an outcome past the job's rate carries Retry-After %q, want 1, a fortieth of a second rounded up",
 			got.retryAfter)
 	}
 }

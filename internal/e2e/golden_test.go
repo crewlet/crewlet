@@ -599,17 +599,6 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		have := phasesOf()
 		return have["onboarding"] && have["execute"] && have["review"]
 	})
-	// AND WHAT ITS CONTEXT COST. The turn-start passes are the turn's own
-	// auxiliary records, flushed as the turn ends, so the rollup draws them
-	// under the Auxiliary band — where they reached no spend figure at all
-	// before, while the counter was charged for them.
-	if slices.ContainsFunc(n.model.seen(), func(call string) bool {
-		return call == "aux:memory" || call == "aux:knowledge" || call == "aux:recall"
-	}) {
-		waitFor(t, "the turn's auxiliary spend in the rollup", func() bool {
-			return phasesOf()["auxiliary"]
-		})
-	}
 	cancel()
 
 	// --- what the model was actually asked ---------------------------- //
@@ -629,11 +618,9 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	// it is a phase and not a hint in the executor's prompt, where reading
 	// could starve submit_work.
 	//
-	// THE FIRST PHASE, not the first model call: the turn-start prefetch
-	// (memory filter, knowledge query, episode summary) runs before any phase
-	// by design, so the context a turn reasons over is FROZEN before the
-	// runner exists. Those passes are labelled `aux:` and are not this
-	// invariant's subject.
+	// THE FIRST PHASE, not the first model call: an auxiliary pass (an
+	// earlier turn's reflection) may reach the model between phases. Those
+	// passes are labelled `aux:` and are not this invariant's subject.
 	if first := firstPhase(got); first != "onboarding" {
 		t.Errorf("the first phase was %q, not the onboarding pass; calls = %v", first, got)
 	}
@@ -1823,13 +1810,12 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// silently un-capping the company (every turn once passed runner.Config.Budget
 	// nil, and a `token_budget:` ceiling was decoration).
 	//
-	// THE CAP leaves room for the turn-start prefetch's knowledge query and ONE
-	// round of the turn's own loop, the onboarding pass's, and not for a second:
-	// the executor's run, charged whole when collected, crosses it and the review
-	// after it is refused. So the cap bites partway through the turn, the case a
-	// pre-flight check would miss.
+	// THE CAP leaves room for ONE round of the turn's own loop, the onboarding
+	// pass's, and not for a second: the executor's run, charged whole when
+	// collected, crosses it and the review after it is refused. So the cap bites
+	// partway through the turn, the case a pre-flight check would miss.
 	aux, round := standintest.TextReplyUsage.Tokens(), standintest.ToolUseUsage.Tokens()
-	limit := aux + round + round/2
+	limit := round + round/2
 	// ALL OF IT IN ONE COMPANY DAY, as the arithmetic assumes: the gate cuts
 	// each round's windows when the round is charged, so a midnight between the
 	// onboarding and execute rounds lands each in a day with room and nothing is
@@ -1952,8 +1938,8 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 
 // AN ONBOARDING PASS THE BUDGET REFUSES ENDS THE TURN THERE.
 //
-// The cap leaves room for the turn-start prefetch's knowledge query and half
-// of the onboarding pass's first round, so that round is billed and refused —
+// The cap leaves room for half of the onboarding pass's first round, the
+// turn's first model call, so that round is billed and refused —
 // and, counted, it leaves the window past its ceiling, so every later call of
 // the turn is certain to be refused. The turn used to log the refusal as an
 // onboarding failure and enter its loop anyway, where the executor's first
@@ -1962,8 +1948,7 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 // executor phase opened and no executor call made.
 func TestAnOnboardingRefusalEndsTheTurnBeforeTheExecutor(t *testing.T) {
 	t.Parallel()
-	aux, round := standintest.TextReplyUsage.Tokens(), standintest.ToolUseUsage.Tokens()
-	limit := aux + round/2
+	limit := standintest.ToolUseUsage.Tokens() / 2
 	// THE FLOOR OFF, for the reason [withoutExecutorFloor] gives: this cap
 	// is below it, which validation refuses, and the onboarding pass this
 	// case is about would never run.

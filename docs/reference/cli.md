@@ -2094,7 +2094,7 @@ vector log, identity estate, artifacts log, artifact
 datastore, Ask Crewlet, executor log and usage log have no wake
 feed, and an absent term differs from one that permits nothing. Where a log has
 one, its `feed_ack_floor` is that log's own feed. `PER DAY` prints `-` where nothing was measured (a
-compacted log, a log in its first two days, a node whose trim has not ticked)
+compacted log, a log in its first two days and two hours, a node whose trim has not ticked)
 and `0 B` only for a log that took in nothing; see
 [Retention](../guides/retention.md#the-one-rate-and-what-it-is-held-against).
 
