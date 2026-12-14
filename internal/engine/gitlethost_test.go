@@ -393,7 +393,7 @@ func TestAPersonPushesThroughTheEnginesHost(t *testing.T) {
 	var acted types.OperatorActed
 	waitFor(t, "the push's audit record", func() bool {
 		rows, err := e.Backends().Store.Events().List(t.Context(),
-			store.ListQuery{Type: types.OperatorActed{}.EventType(), Limit: 10})
+			store.ListQuery{FloorAt: time.Now(), Type: types.OperatorActed{}.EventType(), Limit: 10})
 		if err != nil || len(rows) == 0 {
 			return false
 		}

@@ -40,11 +40,12 @@ func (e *Engine) armHistory(ctx context.Context) error {
 		return nil
 	}
 	e.history = &eventfan.Fleet{
-		Self:   e.id,
-		Local:  e.backends.Store.Events(),
-		Queue:  e.backends.Queue,
-		Roster: e.dataRoster,
-		Report: e.reportHistory,
+		Self:      e.id,
+		Local:     e.backends.Store.Events(),
+		Queue:     e.backends.Queue,
+		Roster:    e.dataRoster,
+		Report:    e.reportHistory,
+		FleetTime: e.FleetTime(),
 	}
 	if e.backends.Queue == nil {
 		// A NODE WITH NO BROKER IS THE FLEET, which is a legal
