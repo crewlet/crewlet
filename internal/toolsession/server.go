@@ -2,8 +2,10 @@ package toolsession
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -162,7 +164,7 @@ type Server struct {
 	// what it carries by name — so a call that changed nothing re-renders
 	// nothing, and a client is told the list changed only when it did.
 	synced     uint64
-	advertised map[string]struct{}
+	advertised map[string]*mcp.Tool
 
 	// listed is closed the first time a client asks for the tool list: a harness
 	// run that never did never had the seat's tools, which is a different
@@ -195,6 +197,12 @@ type Server struct {
 	meta mcp.Meta
 }
 
+// ToolSchemaURI is where a listed tool's schema is read as a resource, the
+// tool's name after it: for a harness that hands its model a tool's name alone
+// and has it read the schema itself (Antigravity CLI's read_resource), on a
+// route with no file tool. Only a tool the session lists now is answered.
+const ToolSchemaURI = "crewlet-tool:///"
+
 // listenMethod is the MCP request a client holds open to hear that a list
 // changed; it is answered only once its context ends.
 const listenMethod = "subscriptions/listen"
@@ -220,6 +228,10 @@ func NewServer(name, title, instructions string, d Dispatcher) *Server {
 		opts = &mcp.ServerOptions{Instructions: instructions}
 	}
 	s.srv = mcp.NewServer(&mcp.Implementation{Name: name, Title: title, Version: "1"}, opts)
+	s.srv.AddResourceTemplate(&mcp.ResourceTemplate{
+		URITemplate: ToolSchemaURI + "{name}", Name: "tool schema", MIMEType: "application/json",
+		Description: "A tool this server lists, as it lists it: its name, description, input schema and hints.",
+	}, s.readSchema)
 	s.srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method == listenMethod {
@@ -324,7 +336,7 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 		return false, listsBefore
 	}
 	if s.advertised == nil {
-		s.advertised = map[string]struct{}{}
+		s.advertised = map[string]*mcp.Tool{}
 	}
 	s.synced = rev
 	live := make(map[string]struct{})
@@ -338,14 +350,15 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 			continue
 		}
 		live[name] = struct{}{}
-		s.srv.AddTool(&mcp.Tool{
+		listed := &mcp.Tool{
 			Name:        name,
 			Description: tool.Def.Description,
 			InputSchema: tool.Def.Parameters,
 			Annotations: crewletmcp.SDKAnnotations(tool.Annotations),
 			Meta:        s.meta,
-		}, s.handler(name))
-		s.advertised[name] = struct{}{}
+		}
+		s.srv.AddTool(listed, s.handler(name))
+		s.advertised[name] = listed
 		changed = true
 	}
 	var gone []string
@@ -375,6 +388,28 @@ func (s *Server) ListWithMeta(meta mcp.Meta) {
 	s.meta, s.advertised = meta, nil
 	s.mu.Unlock()
 	s.Sync()
+}
+
+// readSchema answers a read of [ToolSchemaURI]: the tool as this session
+// lists it NOW, so a tool activated since is read at once and one dropped since
+// is not. Any other name, another seat's tool included, is not found: what a
+// model may read is what it may call, decided where the list is.
+func (s *Server) readSchema(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	uri := req.Params.URI
+	name, ok := strings.CutPrefix(uri, ToolSchemaURI)
+	s.mu.Lock()
+	listed := s.advertised[name]
+	s.mu.Unlock()
+	if !ok || listed == nil {
+		return nil, mcp.ResourceNotFoundError(uri)
+	}
+	body, err := json.Marshal(listed)
+	if err != nil {
+		return nil, fmt.Errorf("toolsession: the schema of %s: %w", name, err)
+	}
+	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+		{URI: uri, MIMEType: "application/json", Text: string(body)},
+	}}, nil
 }
 
 // awaitRelist waits until the client has listed the tools more than after

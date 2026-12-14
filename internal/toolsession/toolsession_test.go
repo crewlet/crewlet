@@ -400,6 +400,82 @@ func TestAToolsHintsAreAdvertised(t *testing.T) {
 	}
 }
 
+// A TOOL'S SCHEMA IS READ ONLY WHILE THE SESSION LISTS IT, as it lists it: a
+// harness that hands its model a tool's name alone has it read the schema
+// (Antigravity CLI's read_resource), and what a model may read is what it may
+// call. A tool activated since is read at once; one dropped since, another
+// seat's, and any other address are not found.
+//
+// Mutation: answer a name the session does not list, or read the list as it
+// stood when the session opened, and a refusal below is answered.
+func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
+	t.Parallel()
+	h := host(t)
+	d := &fakeDispatcher{
+		offered:   []toolsession.Tool{tool("get_item"), tool("activate_tool")},
+		activates: "activate_tool", adds: tool("post_message"),
+	}
+	s, err := h.Open(t.Context(), "crewlet", "", d)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Retire()
+	cs := client(t, s)
+	listed, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	read := func(name string) (*mcp.Tool, error) {
+		t.Helper()
+		res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: toolsession.ToolSchemaURI + name})
+		if err != nil {
+			return nil, err
+		}
+		if len(res.Contents) != 1 {
+			t.Fatalf("reading %s answered %d contents, want 1", name, len(res.Contents))
+		}
+		var got mcp.Tool
+		if err := json.Unmarshal([]byte(res.Contents[0].Text), &got); err != nil {
+			t.Fatalf("reading %s answered %q: %v", name, res.Contents[0].Text, err)
+		}
+		return &got, nil
+	}
+	refused := func(why, uri string) {
+		t.Helper()
+		if res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri}); err == nil {
+			t.Errorf("%s: reading %s answered %+v, want it not found", why, uri, res.Contents)
+		}
+	}
+
+	got, err := read("get_item")
+	if err != nil {
+		t.Fatalf("reading a listed tool: %v", err)
+	}
+	want := listed.Tools[slices.IndexFunc(listed.Tools, func(x *mcp.Tool) bool { return x.Name == "get_item" })]
+	if !reflect.DeepEqual(got.InputSchema, want.InputSchema) || got.Description != want.Description {
+		t.Errorf("read get_item as %+v, want it as listed, %+v", got, want)
+	}
+	refused("a tool not yet activated", toolsession.ToolSchemaURI+"post_message")
+	refused("another seat's tool, never listed here", toolsession.ToolSchemaURI+"submit_work")
+	refused("a name past the listed one", toolsession.ToolSchemaURI+"get_item/../submit_work")
+	refused("no name", toolsession.ToolSchemaURI)
+	refused("a file", "file:///etc/hostname")
+
+	if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "activate_tool", Arguments: map[string]any{}}); err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if _, err := read("post_message"); err != nil {
+		t.Errorf("reading a tool activated since: %v", err)
+	}
+
+	d.mu.Lock()
+	d.offered = slices.DeleteFunc(d.offered, func(x toolsession.Tool) bool { return x.Def.Name == "get_item" })
+	d.revision++
+	d.mu.Unlock()
+	s.Server().Sync()
+	refused("a tool dropped since", toolsession.ToolSchemaURI+"get_item")
+}
+
 // A PHASE'S TOOLS CARRY THE _META ITS HARNESS ASKS FOR, AND NONE ELSE: a
 // harness that reads a directive there (Antigravity CLI, which otherwise hands
 // its model a tool's schema as a file) is sent it, and every other harness's
