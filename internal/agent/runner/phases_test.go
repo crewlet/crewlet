@@ -595,7 +595,7 @@ func TestAnEarlierRoundsDeliveryIsCitableInALaterOne(t *testing.T) {
 func TestTheReviewersCorrectionReachesTheNextRoundWithoutRewritingTheAsk(t *testing.T) {
 	t.Parallel()
 	// The correction is prefixed to the BRIEF, not merged into the task:
-	// knowledge search and the episode record want the requester's own ask.
+	// knowledge search and the turn's record want the requester's own ask.
 	launcher := &playLauncher{}
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 		buildOpts{launcher: launcher})

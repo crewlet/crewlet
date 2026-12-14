@@ -494,8 +494,8 @@ func TestNoActionIsNotASkipOnceAnEarlierRoundActed(t *testing.T) {
 // A NO_ACTION AFTER AN ACT IS CORRECTED, NOT SKIPPED, though nothing was
 // delivered. A turn nobody asked for that asked a colleague or reacted to a
 // message did something somebody else sees; ended as "nobody was asking" it
-// leaves no episode and nothing reviewed, so the conversation's next turn would
-// not know. The check read deliveries alone, and each of these ended skipped.
+// leaves nothing reviewed and a record saying nothing was done, so the
+// conversation's next turn would not know. The check read deliveries alone, and each of these ended skipped.
 // And the correction names what the turn called, which a closed round's call
 // is as much as the round's own.
 //
