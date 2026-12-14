@@ -812,7 +812,6 @@ var allowed = []Entry{
 	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "TestAReadWhoseFirstPullNeverArrivedRemakesItsConsumer", ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "TestEveryReadOpenMakesIsAskedAgainAtTheReadTerm", ExemptWait: 1, Piece: 9},
 	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "TestOpeningOnALeafWaitsOutItsLink", NegativeWindow: 1, ExemptWait: 1, Piece: 9},
-	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "awaitLink", ExemptWait: 1, ExemptElapsed: 1, Piece: 9},
 	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "bucketJS.read", ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "later", ElapsedBound: 1, Piece: 9},
 	{File: "internal/objstore/natsobj/natsobj_test.go", Func: "throttle", ExemptWait: 1, ExemptElapsed: 1, Piece: 9},
