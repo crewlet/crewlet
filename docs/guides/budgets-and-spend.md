@@ -103,22 +103,22 @@ Split by phase, the chart draws **four bands**, folded once by the engine so no 
 | **Execute** | The seat's own turn doing its work: the executor, its harness's own run in a box. What the run spent is recorded from the box once per launch (`executor_collected`), which names no phase and is filed here; the executor's own record carries no tokens |
 | **Review** | The reviewer's pass over that work |
 | **Workers** | The short-lived workers an executor delegated tasks to |
-| **Auxiliary** | Everything not the turn's own work: the seats' [auxiliary model](#auxiliary-spend) (turn-start context, reflection workers, background passes, a person's Ask Crewlet), the round-cap judge, a busy seat's wake triage and the first-turn onboarding |
+| **Auxiliary** | Everything not the turn's own work: the seats' [auxiliary model](#auxiliary-spend) (reflection workers, background passes, a person's Ask Crewlet), the round-cap judge, a busy seat's wake triage and the first-turn onboarding |
 
 The other splits (model, provider entry, seat, unit, worker) draw the four biggest and fold the rest into one "other" band.
 
-- **Worker** is the auxiliary model's spend by purpose (`memory_filter`, `wake_triage`, …). It is only part of the Auxiliary band, which also holds the round-cap judge, the first-turn onboarding and any phase a newer peer records (no purpose), so the Worker split sums to the band less those.
+- **Worker** is the auxiliary model's spend by purpose (`persist_decider`, `wake_triage`, …). It is only part of the Auxiliary band, which also holds the round-cap judge, the first-turn onboarding and any phase a newer peer records (no purpose), so the Worker split sums to the band less those.
 - **Provider** answers "which configured entries are we paying for", which **model** cannot: two entries can run one model (a subscription entry and an `auth.mode: api-key` entry for the same Claude model), and only the entry says which account paid.
 
 ## Auxiliary spend
 
-Each seat names a cheap model, `llm_auxiliary` (falling back to its `llm`), for questions the engine asks on its behalf: what to remember, what to search for, how to fit a long text into a prompt. Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which every spend figure folds (live window, named windows, a turn's page, the turn list, a task's spend). A turn's call is charged through that turn's own meter, the one its rounds use, so the turn knows of a window the call filled before its next round is sent.
+Each seat names a cheap model, `llm_auxiliary` (falling back to its `llm`), for questions the engine asks on its behalf: what to remember, what it has learned, whether a wake can wait. Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which every spend figure folds (live window, named windows, a turn's page, the turn list, a task's spend). A turn's call is charged through that turn's own meter, the one its rounds use, so the turn knows of a window the call filled before its next round is sent.
 
 Each call states its **stage** (whose cost it is) and its **purpose**:
 
 | Stage | What spent it (purposes) | Charged to | In the turn's cost and its task's spend |
 |---|---|---|---|
-| `turn` | The turn-start memory filter, knowledge query and episode summary (`memory_filter`, `knowledge_query`, `episode_summary`), and those its tools made; what its executor cost between two parts of the turn: its bridged tools; and the triage of a wake that reached the seat while its run worked, on the seat's `llm_triage` chain (`wake_triage`, in the turn's cost but not its task's spend, since no part of the turn is open to pay it) | the seat and the company | **yes**; the part that resumes from the executor pays for what it cost between parts |
+| `turn` | What its executor cost between two parts of the turn: its bridged tools; and the triage of a wake that reached the seat while its run worked, on the seat's `llm_triage` chain (`wake_triage`, in the turn's cost but not its task's spend, since no part of the turn is open to pay it) | the seat and the company | **yes**; the part that resumes from the executor pays for what it cost between parts |
 | `reflection` | The learning workers after the turn (`persist_decider`, `counterparty_profiler`, `skill_synthesizer`, `skill_refiner`) | the seat and the company | no; drawn beside the turn in its Reflection lane: it is what the seat remembers, not what the work cost |
 | `background` | The episode compaction, clustered synthesis and skill promotion passes (`episode_compaction`, `skill_clustering`, `skill_promotion`), and the probe of a model entry at its usage limit when tried again, one per seat parked on it, charged to the parked seat it runs as (`provider_probe`) | the seat and the company (the company alone for a unit a person leads) | no, there is no turn |
 | `operator` | An Ask Crewlet turn's rounds, title, summary and web searches (`assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`) | the company alone, and an Ask Crewlet call also the person's `assistant.token_budget`: a person has no seat budget | no, no turn |
@@ -132,7 +132,7 @@ Each call states its **stage** (whose cost it is) and its **purpose**:
 - **The corpus.** The fleet's embedding duty embeds changed pages and tasks, once for the fleet.
 - **What a seat stores.** A diary note and an episode are embedded as written, and the node holding a seat fills every note without a vector of the current model (after a change of `providers.embeddings.model`, the whole diary, up to 512 notes a minute per node).
 - **What a turn recalls by.** Each turn embeds its ask once at its start, for memory and episode recall, and `refresh_memory` and `query_episodes` embed their hint on each call.
-- **Every knowledge or work search that ranks by meaning** (`semantic`, or `hybrid`, the default, over Doclet and Worklet) embeds its query: the turn-start knowledge prefetch (beside its ask vector), `search_knowledge`, `search_work_items`, the operator tools, and the API's and dashboard's search. A query vector is cached per node (1 024 entries, cleared when the model changes), so a phrase searched again soon costs nothing.
+- **Every knowledge or work search that ranks by meaning** (`semantic`, or `hybrid`, the default, over Doclet and Worklet) embeds its query: `search_knowledge`, `search_work_items`, the operator tools, and the API's and dashboard's search. A query vector is cached per node (1 024 entries, cleared when the model changes), so a phrase searched again soon costs nothing.
 
 ### Why the counter and the rollup still differ
 

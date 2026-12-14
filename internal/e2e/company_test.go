@@ -794,11 +794,11 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			"notes": "Read the team pages; deploys go out on Thursdays.",
 		})
 	case auxiliaryPass(req.System) != "":
-		// AN AUXILIARY PASS, not a phase. The prefetch's memory filter,
-		// knowledge query and episode summary all reach this same
-		// model with no tools offered, and counting them as Execute
-		// made the phase list report work that never happened — and made
-		// "the first execute call" name a prompt the executor never saw.
+		// AN AUXILIARY PASS, not a phase. The reflection passes reach
+		// this same model with no tools offered, and counting them as
+		// Execute made the phase list report work that never happened —
+		// and made "the first execute call" name a prompt the executor
+		// never saw.
 		pass := auxiliaryPass(req.System)
 		saw("aux:" + pass)
 		reply = textReply(auxiliaryAnswer(pass))
@@ -809,7 +809,7 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 	answer(w, reply)
 }
 
-// auxiliaryPass names which prefetch pass a request is, or "" for a phase.
+// auxiliaryPass names which auxiliary pass a request is, or "" for a phase.
 //
 // Keyed on each pass's own system prompt, which is the only thing that
 // distinguishes them: they share a harness, a model and an empty tool list.
@@ -817,12 +817,6 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 // guidance below it cannot silently turn every pass back into "execute".
 func auxiliaryPass(system string) string {
 	switch {
-	case strings.Contains(system, "memory-relevance filter"):
-		return "memory"
-	case strings.Contains(system, "into a search query for"):
-		return "knowledge"
-	case strings.Contains(system, "compress an AI agent's record"):
-		return "recall"
 	case strings.Contains(system, "post-turn reflection classifier"):
 		return "persist"
 	case strings.Contains(system, "working profile of one person"):
@@ -841,12 +835,6 @@ func auxiliaryPass(system string) string {
 // works and nothing else.
 func auxiliaryAnswer(pass string) string {
 	switch pass {
-	case "memory":
-		// Every candidate, so a memory written by a test reaches the
-		// prompt it was written for.
-		return "[0, 1, 2, 3, 4, 5, 6, 7]"
-	case "knowledge":
-		return "staging login redirect proxy"
 	case "persist":
 		// A REAL classification, so the write side's end-to-end case has
 		// a row to find. The other passes answer with what they would
@@ -869,7 +857,7 @@ func auxiliaryAnswer(pass string) string {
 // ([executorPrompt] finds "execute" in calls and reads systems at that
 // position), which holds only if one request appends to all of them without
 // another interleaving. Two requests in flight (two seats, or a seat and a
-// prefetch auxiliary pass) would leave calls[i] and systems[i] as different
+// reflection pass) would leave calls[i] and systems[i] as different
 // requests, and the skills case failed intermittently on an auxiliary pass's
 // prompt. It is a pairing bug, not a data race, so -race cannot see it. The
 // phase is what the record is BUILT WITH: take one snapshot and decide inside it.

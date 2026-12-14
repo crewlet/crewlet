@@ -1,8 +1,7 @@
 /**
  * A turn's AUXILIARY SPEND: what the seat's cheap model cost for the work that
- * is not a phase — the turn-start memory filter, knowledge query and episode
- * summary, the rewrites its ledgers needed, its card, and the reflection
- * workers after it.
+ * is not a phase — the triage of a wake that reached it while its run worked,
+ * and the reflection workers after it.
  *
  * Read from the engine's `auxiliary_spend` records, one per (stage, purpose,
  * model, provider entry) per flush of the node's ledger — coalesced, so a
@@ -33,7 +32,7 @@ export interface AuxRecord {
   id: string;
   /** `turn`, `reflection`, `background` or `operator`. */
   stage: string;
-  /** What the calls were for: `memory_filter`, `wake_triage`, … */
+  /** What the calls were for: `persist_decider`, `wake_triage`, … */
   purpose: string;
   model: string;
   providerKey: string;

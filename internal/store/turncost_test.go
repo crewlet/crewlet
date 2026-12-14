@@ -42,7 +42,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		{"reflection", "a-reflection-model", types.AuxStageReflection, 10 * time.Second, 5000},
 	} {
 		payload, err := json.Marshal(types.AuxiliarySpend{
-			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxMemoryFilter,
+			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxWakeTriage,
 			TurnID: "t-1", Model: aux.model, Calls: 1,
 			InputTokens: aux.total, TotalTokens: aux.total,
 		})

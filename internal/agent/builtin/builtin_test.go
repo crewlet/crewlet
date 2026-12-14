@@ -915,10 +915,11 @@ func (d *diaryStore) Write(_ context.Context, e learning.DiaryEntry) error {
 	return nil
 }
 
-func (d *diaryStore) Recent(_ context.Context, agentID string, _ fleettime.Clock, limit int) ([]learning.DiaryEntry, error) {
+func (d *diaryStore) RecentHeldTo(_ context.Context, agentID string, c learning.Currency, _ fleettime.Clock,
+	limit int) ([]learning.DiaryEntry, error) {
 	var out []learning.DiaryEntry
 	for _, e := range d.wrote {
-		if e.AgentID == agentID && len(out) < limit {
+		if e.AgentID == agentID && e.ShownTo(c.Senders) && len(out) < limit {
 			out = append(out, e)
 		}
 	}

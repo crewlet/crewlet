@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -111,10 +110,10 @@ type Recaller interface {
 	// [embeddings.ErrTransient]), which says whether asking again can help.
 	RecallEpisodes(ctx context.Context, seat *org.Role, text string, limit int) (learning.EpisodeSearch, error)
 
-	// RecallMemories re-runs the personal-memory relevance filter against a
-	// hint, returning what it picked. senders (who triggered the turn) feed
-	// the filter's per-subject rule; aux is the attribution its model call is
-	// charged under ([turnctx.Turn.Aux]).
-	RecallMemories(ctx context.Context, seat *org.Role, agentID, hint string,
-		senders []learning.Subject, aux auxspend.Use) ([]learning.DiaryEntry, error)
+	// SearchMemories returns the seat's notes most similar to hint, most
+	// similar first, at most limit, each one the turn may be shown: a
+	// preference note only where its person is among senders. Its errors are
+	// RecallEpisodes'.
+	SearchMemories(ctx context.Context, seat *org.Role, agentID, hint string,
+		senders []learning.Subject, limit int) ([]learning.DiaryEntry, error)
 }

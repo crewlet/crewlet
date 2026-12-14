@@ -51,9 +51,8 @@ keeps in custody for nodes without `data` (ADR-0025).
 
 ## Amendment — a segment pays for its auxiliary calls
 
-A segment's tokens also include the **auxiliary calls made inside it**: its
-turn-start context (the memory filter, the knowledge query, the episode
-summary), every rewrite its ledgers, its judge's evidence, its tools and its
+A segment's tokens also include the **auxiliary calls made inside it**: every
+rewrite its ledgers, its judge's evidence, its tools and its
 delegated workers' answers needed, and its card's own rewrite. They are the
 turn's work, spent on its behalf mid-turn, and the history files them as the
 `turn` stage of `auxiliary_spend` under the turn's run, so a task that left them

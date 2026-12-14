@@ -326,6 +326,20 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		log.WarnContext(ctx, "persist_decider_unknown_about", "turn_id", t.Event.TurnID, "about", string(about))
 		return Decision{Tier: types.PersistNOOP}, nil
 	}
+	// A PREFERENCE NAMES ITS PERSON, one of the turn's senders, or is not
+	// kept: no read shows a preference naming nobody ([DiaryEntry.ShownTo]).
+	var person Subject
+	if about == AboutPreference && tier != types.PersistDoc {
+		named := stringField(parsed, "person")
+		found, ok := PersonAmong(named, turnSenders(t))
+		if !ok {
+			log.WarnContext(ctx, "persist_decider_preference_unattributed", "turn_id", t.Event.TurnID,
+				"person_bytes", len(named),
+				"detail", "a preference naming none of the turn's senders was not kept")
+			return Decision{Tier: types.PersistNOOP}, nil
+		}
+		person = found
+	}
 
 	switch tier {
 	case types.PersistDoc:
@@ -340,7 +354,7 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		return Decision{Tier: types.PersistDoc, Directive: dir}, nil
 
 	case types.PersistLong:
-		entry, err := d.write(ctx, t, content, about, DiaryLong, fleettime.Lapse{})
+		entry, err := d.write(ctx, t, content, about, person, DiaryLong, fleettime.Lapse{})
 		return Decision{Tier: types.PersistLong, Entry: entry}, err
 
 	case types.PersistShort:
@@ -352,7 +366,7 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 		// ever, and the diary refuses a short row with no deadline
 		// precisely so that mistake cannot be made quietly.
 		ttl := d.clock.LapseIn(time.Duration(CoerceTTLDays(parsed["ttl_days"])) * 24 * time.Hour)
-		entry, err := d.write(ctx, t, content, about, DiaryShort, ttl)
+		entry, err := d.write(ctx, t, content, about, person, DiaryShort, ttl)
 		return Decision{Tier: types.PersistShort, Entry: entry}, err
 	}
 
@@ -366,7 +380,8 @@ func (d *PersistDecider) Decide(ctx context.Context, t Turn) (Decision, error) {
 
 // write records one row and returns what landed, zero on failure.
 func (d *PersistDecider) write(
-	ctx context.Context, t Turn, content string, about About, kind DiaryKind, ttl fleettime.Lapse,
+	ctx context.Context, t Turn, content string, about About, person Subject, kind DiaryKind,
+	ttl fleettime.Lapse,
 ) (DiaryEntry, error) {
 	entry := DiaryEntry{
 		ID:       d.newID(),
@@ -374,6 +389,7 @@ func (d *PersistDecider) write(
 		Kind:     kind,
 		Content:  content,
 		About:    about,
+		Person:   person,
 		TTLUntil: ttl,
 		Source:   PersistSource,
 		TurnID:   t.Event.TurnID,
@@ -463,13 +479,16 @@ Rules for LONG and SHORT:
 5. Say what the fact is about in "about": "company" (how the company works),
    "preference" (how a person likes to work), "capability" (what the agent
    can reach or run) or "platform" (how the engine itself works).
+6. A preference names in "person" whose it is: the id in parentheses on that
+   person's Requester line ("slack:U0TESTUSER1" above). A preference of
+   anyone the turn lists no Requester line for is not kept.
 
 Answer with one JSON object and nothing else:
 
   {"kind": "NOOP"}
   {"kind": "DOC", "content": "<the rule itself>", "target_hint": "<where it belongs, or empty>"}
-  {"kind": "LONG", "content": "<declarative fact>", "about": "<company|preference|capability|platform>"}
-  {"kind": "SHORT", "content": "<declarative fact>", "ttl_days": <int>, "about": "<company|preference|capability|platform>"}
+  {"kind": "LONG", "content": "<declarative fact>", "about": "<company|preference|capability|platform>", "person": "<for a preference>"}
+  {"kind": "SHORT", "content": "<declarative fact>", "ttl_days": <int>, "about": "<company|preference|capability|platform>", "person": "<for a preference>"}
 ` + "\n" + provenance.StandingInstruction
 
 // buildPersistPrompt renders the turn and the seat's existing memory, every
@@ -513,6 +532,18 @@ func buildPersistPrompt(b provenance.Boundary, t Turn, existing []DiaryEntry) st
 	out.WriteString(renderExistingMemories(b, existing))
 	out.WriteString("\nClassify and emit the JSON object.")
 	return out.String()
+}
+
+// turnSenders is every identifiable sender of t's interactions, as the
+// Requester lines name them.
+func turnSenders(t Turn) []Subject {
+	out := make([]Subject, 0, len(t.Event.Interactions))
+	for _, in := range t.Event.Interactions {
+		if s := SubjectOf(in.Sender); s.Valid() {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // renderExistingMemories renders the dedup block, "" when there is nothing to

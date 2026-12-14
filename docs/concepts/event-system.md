@@ -664,8 +664,7 @@ knowledge_read             # a seat read from the knowledge base: ONE row per
                            # (`pages[{id, container, title, rank}]`, rank on
                            # a ranked answer only), the `backend` their ids
                            # are addresses in, the `phase` it happened in and
-                           # `via` — get_page, search, prefetch (the
-                           # turn-start block, no phase), skill_loaded, or
+                           # `via` — get_page, search, skill_loaded, or
                            # skill_injected (the pages behind a phase's
                            # tool-skill catalogue). A search's `query` is
                            # clipped to 200 bytes. A read that reached no

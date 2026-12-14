@@ -127,7 +127,7 @@
 | `usage` | What each node's seats, schedules and people did each company day, and who read unit-private repositories: one record per node and day, replicated by `statelog` (ADR-0020), summed by the reader. |
 | `gitlet` | The code domain of Gitlet, the engine's own git host: repositories, their changes, reviews and merge queue as records on the `CREWLET_CODE_LOG` state log, with the packs' bytes in the object store. |
 | `chatlet` | Chatlet, the engine's own chat and `statelog`'s ninth domain: channels, rooms, DMs, threads, messages, reactions, retention, erase and prune, with the routing snapshot a wake derives from. |
-| `knowledge` | The backend-neutral seam through which turn-start knowledge prefetch and `search_knowledge` search the one team knowledge base, best effort, plus the one bound on ranked-search query text. |
+| `knowledge` | The backend-neutral seam through which `search_knowledge` searches the one team knowledge base, best effort, plus the one bound on ranked-search query text. |
 | `providers/llm` | The model contract a harness implements: a conversation in, an answer and usage out, and for a seat at work the phase's tools as a `ToolHost` the harness calls natively |
 | `providers/llm/chain` | The seat's model fallback: an `llm.Provider` over its entries tried in order, per call, with a per-launch `Pick` for executors and `Unready`/`KnownLimit` to answer without a call |
 | `providers/llm/fleet` | The LLM fleet balancer: which member of a fleet of entries takes a seat job's next piece of work, from its sign-ins' readings, sit-outs and refusals, and the walk a failed call takes |

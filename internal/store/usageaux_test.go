@@ -113,7 +113,7 @@ func TestAPersonsAuxiliarySpendIsTheirDayNotASeats(t *testing.T) {
 			Purpose: types.AuxAssistantTitle, Model: "haiku", ProviderKey: "cheap",
 			Calls: 2, InputTokens: 100, OutputTokens: 10, TotalTokens: 110},
 		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
-			Purpose: types.AuxMemoryFilter, Model: "haiku", ProviderKey: "cheap",
+			Purpose: types.AuxWakeTriage, Model: "haiku", ProviderKey: "cheap",
 			Calls: 1, InputTokens: 50, OutputTokens: 5, TotalTokens: 55},
 	} {
 		payload, err := json.Marshal(rec)

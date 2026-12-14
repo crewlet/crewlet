@@ -256,7 +256,7 @@ Crewlet keeps no local copy of Confluence content. Shared knowledge is searched 
 
 The query text is **capped and escaped** before it reaches the CQL literal: a pathologically long fragment is a slow query and a sign the auxiliary model misbehaved, and an unescaped quote would end the literal early.
 
-The search backs the `## Relevant knowledge` prefetch and the `search_knowledge` builtin (see [Knowledge System](../concepts/knowledge-system.md#relevant-knowledge-prefetch)). Agents that want to search or read Confluence directly use the `confluence_search` and `confluence_get_page` MCP tools.
+The search backs the `search_knowledge` builtin (see [Knowledge System](../concepts/knowledge-system.md#relevant-knowledge-prefetch)). Agents that want to search or read Confluence directly use the `confluence_search` and `confluence_get_page` MCP tools.
 
 ### Authentication
 
@@ -301,7 +301,7 @@ Read scope is computed at query time from the normalised `knowledge.scope`, so a
 
 ### When Confluence search is unavailable
 
-The `## Relevant knowledge` prefetch stays empty (logged, never an error) whenever the search cannot run: no `confluence` block, an org token that did not resolve, an unreachable instance, a refused query. **A turn must not die because a wiki was slow**, so every failure path is an empty result.
+A search that cannot run answers empty (logged, never an error): no `confluence` block, an org token that did not resolve, an unreachable instance, a refused query. **A turn must not die because a wiki was slow**, so every failure path is an empty result, which `search_knowledge` tells the seat was not a search.
 
 A cheap **no-I/O pre-gate** applies too: when a search is a guaranteed no-op (no scope AND no per-seat credential), the turn-start prefetch skips the auxiliary model call that would have generated the query, the expensive half.
 
@@ -455,7 +455,7 @@ Each unit's space can host an `Onboarding` page that fresh agents are nudged to 
 
 ### 3. Query-time Confluence search (engine side)
 
-The `## Relevant knowledge` block runs a live Confluence search for the seat: the searcher has the auxiliary LLM generate a CQL query from the trigger and runs it against the Confluence REST API, optionally narrowed to the org-wide `knowledge.scope` (empty means unscoped, with the agent's own Confluence ACLs bounding results). The `search_knowledge` builtin runs the same search on a query the executor writes. See [Knowledge System § Relevant-knowledge prefetch](../concepts/knowledge-system.md#relevant-knowledge-prefetch). Agents that search or read pages themselves use the `confluence_search` and `confluence_get_page` MCP tools.
+The `search_knowledge` builtin runs a live Confluence search for the seat on a query the executor writes, as CQL against the Confluence REST API, optionally narrowed to the org-wide `knowledge.scope` (empty means unscoped, with the agent's own Confluence ACLs bounding results). See [Knowledge System § Relevant-knowledge prefetch](../concepts/knowledge-system.md#relevant-knowledge-prefetch). Agents that search or read pages themselves use the `confluence_search` and `confluence_get_page` MCP tools.
 
 ### Mentioning Other Agents in Confluence Comments
 

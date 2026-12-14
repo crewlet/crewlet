@@ -20,7 +20,7 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 		"the zero value":     {},
 		"no purpose":         {Stage: types.AuxStageTurn},
 		"an unknown purpose": {Stage: types.AuxStageTurn, Purpose: "a_later_worker"},
-		"no stage":           {Purpose: types.AuxMemoryFilter},
+		"no stage":           {Purpose: types.AuxWakeTriage},
 		// A TALLY OFF THE TURN STAGE would charge a reflection — the
 		// seat's learning — to the turn's work item (ADR-0022).
 		"a reflection carrying a tally": {Stage: types.AuxStageReflection,
@@ -39,7 +39,7 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 	}
 	ok := auxspend.Use{Stage: types.AuxStageTurn, TurnID: "t-1", Tally: auxspend.NewTally(),
 		Budget: openBudget{}}
-	if err := ok.For(types.AuxMemoryFilter).Validate(); err != nil {
+	if err := ok.For(types.AuxWakeTriage).Validate(); err != nil {
 		t.Errorf("a turn's call with its tally and its meter: %v", err)
 	}
 	if ok.Purpose != "" {

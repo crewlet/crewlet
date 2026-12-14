@@ -784,8 +784,8 @@ each), then wire them in:
 - Connect a work-item tracker: [Jira](../integrations/jira.md), or the issue
   tracker of the code host you already run
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
-  so shared procedures surface in the executor's `## Relevant knowledge`
-  block; publish version-controlled docs with `crewlet confluence import`
+  so seats find shared procedures with `search_knowledge`; publish
+  version-controlled docs with `crewlet confluence import`
 - Connect a code host, [GitLab](../integrations/gitlab.md) or
   [GitHub](../integrations/github.md), and give each seat that pushes its
   code-host token in `role.sandbox.env` plus the git-auth setup step

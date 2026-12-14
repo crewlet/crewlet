@@ -248,11 +248,10 @@ type Searcher interface {
 	// CanSearch is a cheap, NO-I/O pre-gate: could a search possibly hit
 	// anything at all?
 	//
-	// Its only job is letting the prefetch skip the auxiliary model call
-	// that generates the query, when the search is a guaranteed no-op.
-	// That call is the expensive half — a network round trip to an LLM
-	// before any wiki is touched — so a gate that had to do I/O of its
-	// own to answer would cost more than it saves.
+	// Its only job is telling a seat whose search is a guaranteed no-op so
+	// without a round trip (search_knowledge's answer that the knowledge
+	// base is not searchable from this seat), so a gate that had to do I/O
+	// of its own to answer would cost what it saves.
 	CanSearch(seat *org.Role, o *org.Organization) bool
 
 	// Search returns up to Limit ranked hits and what the search did ([Outcome]).

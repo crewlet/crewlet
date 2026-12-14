@@ -6,9 +6,9 @@
 //
 // # Why the record is separate from the counter
 //
-// Every auxiliary completion — the turn-start memory filter, knowledge query
-// and episode summary, the reflection workers, the background learning
-// passes, a person's Dashboard Assistant — is charged to the
+// Every auxiliary completion — a busy seat's wake triage, the reflection
+// workers, the background learning passes, a person's Dashboard Assistant —
+// is charged to the
 // fleet's token counters, and until this package none reached an event, so
 // every spend figure folded from events understated the counters by exactly
 // that. The record is made at the same ONE SEAM the charge is, and

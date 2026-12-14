@@ -29,7 +29,7 @@ func allSkills() *fakeCatalogue {
 		},
 		{
 			key: "tool:refresh_memory", tool: "refresh_memory",
-			summary: "Re-filter personal memory after recon changed the picture.",
+			summary: "Search personal memory again after recon changed the picture.",
 			body:    "MEMORY-BODY",
 			phases:  []Phase{PhaseExecute, PhaseSubagent},
 		},
@@ -98,7 +98,7 @@ func TestACatalogueFiresOnToolsAndServers(t *testing.T) {
 
 	with := worker(engineer(), cat, []string{"refresh_memory"}, engineerServers)
 	contains(t, with, "## Tool skills", "tool:refresh_memory",
-		"Re-filter personal memory after recon")
+		"Search personal memory again after recon")
 
 	// A server-keyed skill fires on the servers the surface holds,
 	// independent of tools: the engineer's holds atlassian and github.

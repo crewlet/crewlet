@@ -58,7 +58,7 @@ func TestATurnsCostIsItsPhasesAndItsInTurnAuxiliarySpend(t *testing.T) {
 	t.Parallel()
 	got := tokens.Aggregate([]tokens.Record{
 		rec("CEO", "execute", "sonnet", "t1", "2026-06-14T12:00:05Z", 90, 30),
-		auxRec(tokens.StageTurn, "memory_filter", "t1", "2026-06-14T12:00:01Z", 1, 300),
+		auxRec(tokens.StageTurn, "wake_triage", "t1", "2026-06-14T12:00:01Z", 1, 300),
 		auxRec("reflection", "persist_decider", "t1", "2026-06-14T12:00:20Z", 1, 5000),
 	}, tokens.Options{Since: since, Until: until})
 

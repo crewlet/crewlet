@@ -32,8 +32,8 @@ func (Prompt) Source() string { return Backend }
 // carries a rendered title; it does not carry the query, the graph, the
 // recent deploys, or the other monitors that fired at the same moment, which
 // are what make the alert mean anything. The seat has to look before it can
-// act, so the turn-start relevance filters skip their auxiliary model call
-// rather than filter against a bare pointer.
+// act, so the turn-start similarity searches skip their embedding rather
+// than rank against a bare pointer.
 func (Prompt) RequiresRecon(notify.Inbound) bool { return true }
 
 // SubjectIsLabel implements [notify.Prompt]: never — the subject is the

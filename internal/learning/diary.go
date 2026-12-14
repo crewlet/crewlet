@@ -31,7 +31,7 @@ const (
 // MaxContentChars bounds one written diary note, for EVERY writer.
 //
 // A note is re-read in later turns' prompts, so its cost is paid on every turn
-// that recalls it, and it enters the relevance filter's candidate pool too.
+// that recalls it.
 // Two thousand characters is a long paragraph; past that the model is writing
 // a document, which belongs in the knowledge base where colleagues can read it.
 //
@@ -61,6 +61,11 @@ type DiaryEntry struct {
 	// nothing, and EngineBuild the build that wrote it ([DiaryEntry.HeldBack]).
 	About       About
 	EngineBuild string
+
+	// Person is who a preference note is about, and nobody on any other
+	// note: it is shown only to a turn that person speaks in
+	// ([DiaryEntry.ShownTo]).
+	Person Subject
 
 	// TTLUntil is when a short entry lapses, zero for a long one: minted at
 	// the writer's earliest edge and passed at a reader's latest, so no node
@@ -167,6 +172,13 @@ func (d *Diary) Write(ctx context.Context, e DiaryEntry) error {
 		return fmt.Errorf("learning: a %q entry must not carry a deadline", DiaryLong)
 	case e.About != "" && !e.About.Valid():
 		return fmt.Errorf("learning: a diary entry is about %s, not %q", words.Or(Abouts), e.About)
+	case e.About == AboutPreference && !e.Person.Valid():
+		// No read would ever show it ([DiaryEntry.ShownTo]): refused here, so
+		// the writer learns it rather than keeping a note nobody reads.
+		return fmt.Errorf("learning: a %q diary entry needs the person it is about", AboutPreference)
+	case e.About != AboutPreference && e.Person != (Subject{}):
+		return fmt.Errorf("learning: only a %q diary entry names a person, not a %q one",
+			AboutPreference, cmp.Or(e.About, AboutCompany))
 	}
 	if e.About == "" {
 		e.About = AboutCompany
@@ -193,13 +205,15 @@ func (d *Diary) Write(ctx context.Context, e DiaryEntry) error {
 		INSERT INTO agent_diary (id, agent_id, kind, content, ttl_until, source,
 			turn_id, metadata, retrieval_count, last_retrieved_at, embedding,
 			embedding_model, created_at, provenance, engine_build, told_stream,
-			told_through, told_keyed_to)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+			told_through, told_keyed_to, person_handle, person_external_id,
+			person_platform, person_name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
 		e.ID, e.AgentID, string(e.Kind), e.Content, store.NullTime(e.TTLUntil.Shown()),
 		e.Source, e.TurnID, jsonObject(e.Metadata), blob, model,
 		store.EncodeTime(e.CreatedAt.Shown()), string(e.About), e.EngineBuild,
 		e.ToldThrough.Stream, e.ToldThrough.Packed, encodeKeyedTo(e.ToldThrough.KeyedTo),
+		e.Person.Handle, e.Person.ExternalID, e.Person.Platform, e.Person.Name,
 	); err != nil {
 		return fmt.Errorf("learning: write diary entry %s: %w", e.ID, err)
 	}
@@ -208,7 +222,8 @@ func (d *Diary) Write(ctx context.Context, e DiaryEntry) error {
 
 const diaryColumns = `id, agent_id, kind, content, ttl_until, source, turn_id,
 	metadata, retrieval_count, last_retrieved_at, embedding, embedding_model,
-	created_at, provenance, engine_build, told_stream, told_through, told_keyed_to`
+	created_at, provenance, engine_build, told_stream, told_through, told_keyed_to,
+	person_handle, person_external_id, person_platform, person_name`
 
 // encodeKeyedTo is a told stream's identity as its column holds it: 0 for
 // none, which no stream's is.
@@ -236,6 +251,7 @@ func scanDiary(rows interface{ Scan(...any) error }) (DiaryEntry, error) {
 		&e.TurnID, &metadata, &e.RetrievalCount, &lastRetrieved, &embedding,
 		&embeddingModel, &created, &about, &e.EngineBuild,
 		&e.ToldThrough.Stream, &e.ToldThrough.Packed, &keyedTo,
+		&e.Person.Handle, &e.Person.ExternalID, &e.Person.Platform, &e.Person.Name,
 	); err != nil {
 		return DiaryEntry{}, err
 	}
@@ -277,35 +293,68 @@ func scanDiary(rows interface{ Scan(...any) error }) (DiaryEntry, error) {
 // prompt, which is the failure the limit exists for.
 const defaultDiaryListing = 10
 
-// Recent returns a seat's most recent LIVE entries, newest first.
+// Recent returns a seat's most recent LIVE entries, newest first, every one of
+// them: the operator's read of a diary and the persist decider's, never a
+// seat's, which [Diary.RecentHeldTo] is.
 //
 // Live means unexpired. An expired short entry is filtered on READ as well as
 // swept in the background, because the sweep runs on a timer and a memory that
 // has just passed its deadline is exactly as wrong as one that passed it a
 // week ago.
 func (d *Diary) Recent(ctx context.Context, agentID string, fleet fleettime.Clock, limit int) ([]DiaryEntry, error) {
-	return d.RecentHeldTo(ctx, agentID, Currency{}, fleet, limit)
+	return d.recent(ctx, agentID, "1", nil, fleet, limit)
 }
 
-// RecentHeldTo is [Diary.Recent] leaving out every note c holds back, in the
-// query, so a held note never takes the place of a current one.
+// RecentHeldTo is [Diary.Recent] as a seat reads it at c: leaving out every note
+// c holds back and every preference note about none of c's senders, in the
+// query, so neither takes the place of a note the seat may read.
 func (d *Diary) RecentHeldTo(ctx context.Context, agentID string, c Currency, fleet fleettime.Clock,
 	limit int) ([]DiaryEntry, error) {
+
+	where, args := seatWhere(c)
+	return d.recent(ctx, agentID, where, args, fleet, limit)
+}
+
+// recent is a seat's newest live notes that also satisfy where.
+func (d *Diary) recent(ctx context.Context, agentID, where string, whereArgs []any,
+	fleet fleettime.Clock, limit int) ([]DiaryEntry, error) {
 
 	if limit <= 0 {
 		limit = defaultDiaryListing
 	}
-	held, heldArgs := heldWhere(c)
-	args := append([]any{agentID, liveAt(fleet)}, heldArgs...)
+	args := append([]any{agentID, liveAt(fleet)}, whereArgs...)
 	rows, err := d.db.SQL().QueryContext(ctx,
 		`SELECT `+diaryColumns+` FROM agent_diary
-		 WHERE agent_id = ? AND (ttl_until IS NULL OR ttl_until > ?) AND NOT `+held+`
+		 WHERE agent_id = ? AND (ttl_until IS NULL OR ttl_until > ?) AND `+where+`
 		 ORDER BY created_at DESC, id DESC LIMIT ?`,
 		append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("learning: recent diary for %s: %w", agentID, err)
 	}
 	return collectDiary(rows)
+}
+
+// seatWhere is what a seat's read at c keeps: a note c neither holds back nor
+// keeps from c's senders, with its arguments.
+func seatWhere(c Currency) (string, []any) {
+	held, heldArgs := heldWhere(c)
+	shown, shownArgs := shownWhere(c.Senders)
+	return `NOT ` + held + ` AND ` + shown, append(heldArgs, shownArgs...)
+}
+
+// CountHeldTo is how many live notes a seat may read at c: the set
+// [Diary.RecentHeldTo] pages through, under the same predicates, so a turn can
+// say how many it was not shown.
+func (d *Diary) CountHeldTo(ctx context.Context, agentID string, c Currency, fleet fleettime.Clock) (int, error) {
+	where, whereArgs := seatWhere(c)
+	var n int
+	if err := d.db.SQL().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM agent_diary
+		 WHERE agent_id = ? AND (ttl_until IS NULL OR ttl_until > ?) AND `+where,
+		append([]any{agentID, liveAt(fleet)}, whereArgs...)...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("learning: count %s's notes: %w", agentID, err)
+	}
+	return n, nil
 }
 
 // Hold marks the seat's notes live at fleet time c holds back that no read
@@ -369,8 +418,8 @@ func (d *Diary) Count(ctx context.Context, agentID string, fleet fleettime.Clock
 // Same shape as episode recall and for the same reasons — a scan the database
 // ranks, a relevance floor, a total order, a Go re-score over the rows that
 // survive — but scoped to one agent id, which is what makes the diary private.
-// See [Episodes.Recall] for why each of those is the way it is; the only thing
-// this adds is the liveness predicate.
+// See [Episodes.Recall] for why each of those is the way it is; it adds the
+// liveness predicate and a seat's read at q.Held ([Diary.RecentHeldTo]).
 //
 // Live means unexpired, applied here as well as by the background sweep,
 // because the sweep runs on a timer and a memory that has just passed its
@@ -393,7 +442,7 @@ func (d *Diary) Recall(ctx context.Context, agentID string, q RecallQuery, fleet
 	if err != nil {
 		return nil, fmt.Errorf("learning: diary recall for %s: %w", agentID, err)
 	}
-	held, heldArgs := heldWhere(q.Held)
+	where, whereArgs := seatWhere(q.Held)
 	rows, err := d.db.SQL().QueryContext(ctx,
 		`SELECT `+diaryColumns+` FROM agent_diary WHERE id IN (
 		    SELECT id FROM (
@@ -405,13 +454,13 @@ func (d *Diary) Recall(ctx context.Context, agentID string, q RecallQuery, fleet
 		          AND embedding_model = ?
 		          AND length(embedding) = ?
 		          AND (ttl_until IS NULL OR ttl_until > ?)
-		          AND NOT `+held+`
+		          AND `+where+`
 		    )
 		    WHERE distance <= ?
 		    ORDER BY distance ASC, created_at DESC, id DESC
 		    LIMIT ?
 		 )`,
-		append(append([]any{probe, agentID, q.Model, width, liveAt(fleet)}, heldArgs...),
+		append(append([]any{probe, agentID, q.Model, width, liveAt(fleet)}, whereArgs...),
 			1-floor, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("learning: diary recall for %s: %w", agentID, err)

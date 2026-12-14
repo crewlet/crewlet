@@ -73,11 +73,6 @@ var modelCalls = map[string]modelCall{
 		"internal/assistant/catalog.TestEveryAssistantToolResultIsFenced",
 		"internal/assistant.TestThePageContextIsFencedAndARemovedPageIsAbsent",
 	}},
-	"internal/agent/prefetch/knowledge.go:auxRequest": {tests: []string{
-		"internal/agent/prefetch.TestTheTurnStartJudgementsReadSomebodyElsesWordsFenced",
-		"internal/agent/prefetch.TestAPastTurnsAskIsFencedWhereverItIsRead",
-		"internal/agent/prefetch.TestEveryBlockDefusesWhatItReads",
-	}},
 	"internal/agent/extension/llmjudge.go:Decide": {tests: []string{
 		"internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused",
 		"internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused",

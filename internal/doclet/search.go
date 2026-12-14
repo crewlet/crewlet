@@ -131,8 +131,8 @@ func (s *Searcher) Backend() string { return Backend }
 // TRUE WHENEVER THERE IS AN INDEX, because on this backend every seat can
 // read every page: there is no per-seat credential to be missing, which is
 // the condition that makes Confluence's gate answer false. Its only job is
-// letting the prefetch skip the auxiliary model call when the search is a
-// guaranteed no-op, and here that is only "no index at all".
+// telling a search that is a guaranteed no-op so before it runs, and here
+// that is only "no index at all".
 func (s *Searcher) CanSearch(*org.Role, *org.Organization) bool { return s.index != nil }
 
 // Building reports whether the index is still catching up with the projection.

@@ -73,19 +73,14 @@ type Deps struct {
 	// on recency, as a company with no embeddings has.
 	Recall Recaller
 
-	// RefreshesPerTurn is how many DISTINCT context hints one turn may
-	// re-filter its notes on: learning.personal_memory.max_refreshes_per_turn.
-	// Zero takes [DefaultRefreshesPerTurn].
-	RefreshesPerTurn int
-
 	// Events is where the skill lifecycle's telemetry (skill_used,
 	// skill_refined, skill_promoted) goes. Nil publishes nothing, as a
 	// registry built outside an engine has.
 	Events Telemetry
 
 	// Knowledge searches the team knowledge base on demand. Nil omits
-	// search_knowledge. It is the seam the turn-start prefetch reads, so the
-	// two never disagree about scope, exclusions or credentials.
+	// search_knowledge. It is the seam every search of the knowledge base
+	// reads, so none disagrees about scope, exclusions or credentials.
 	Knowledge KnowledgeSearcher
 
 	// GrantHeld reads whether the engine's grant to a seat on an access lane
@@ -235,10 +230,9 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 			limit:    orDefault(deps.EpisodeLimit, DefaultEpisodeLimit),
 		}, deps.Episodes != nil},
 		{&refreshMemory{
-			diary:    deps.Diary,
-			recall:   deps.Recall,
-			maxHints: deps.RefreshesPerTurn,
-			fleet:    deps.Fleet,
+			diary:  deps.Diary,
+			recall: deps.Recall,
+			fleet:  deps.Fleet,
 		}, deps.Diary != nil && !deps.Fleet.IsZero()},
 		{&reflectAndPersist{diary: deps.Diary, fleet: deps.Fleet}, deps.Diary != nil && !deps.Fleet.IsZero()},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,

@@ -13,13 +13,12 @@ import (
 
 // A NOTE AN UPGRADE OR AN ACCESS CHANGE MAY HAVE MADE FALSE IS HELD BACK. A
 // platform note another build wrote and a capability note told through a
-// position before the seat's latest told access change are never put in front of the filter or the
+// position before the seat's latest told access change are never shown to the
 // seat, and the block says how many were held back and how to keep one again;
-// a note of this build, a later capability note and a company note are offered
+// a note of this build, a later capability note and a company note are shown
 // as before.
 //
-// Mutation: offer a held note to the filter, or say nothing of it, and this
-// goes red.
+// Mutation: show a held note, or say nothing of it, and this goes red.
 func TestANoteThatMayHaveBecomeFalseIsHeldBack(t *testing.T) {
 	t.Parallel()
 	keyed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -38,25 +37,22 @@ func TestANoteThatMayHaveBecomeFalseIsHeldBack(t *testing.T) {
 		note("m4", "the engine posts replies in threads", learning.AboutPlatform, "v2", at(9)),
 		note("m5", "deploys go out on thursdays", learning.AboutCompany, "v1", at(9)),
 	}
-	model := &aux{answers: []string{"[0, 1, 2]"}}
 	r := request(t)
 	r.AccessChanged = at(10)
 	got := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Build:  "v2",
-		Diary:  diary{recent: notes},
-		Models: models{provider: model},
+		Build: "v2",
+		Diary: diary{recent: notes},
 	}, r).PersonalMemory
 
-	prompt := model.prompts()[0]
 	for _, held := range []string{"no seat has an execution sandbox", "the tracker refuses long titles"} {
-		if strings.Contains(prompt, held) || strings.Contains(got, held) {
-			t.Errorf("the held-back note %q reached the filter or the seat", held)
+		if strings.Contains(got, held) {
+			t.Errorf("the held-back note %q reached the seat", held)
 		}
 	}
 	for _, offered := range []string{"my box has a browser now", "the engine posts replies in threads",
 		"deploys go out on thursdays"} {
-		if !strings.Contains(prompt, offered) {
-			t.Errorf("the note %q was not offered to the filter", offered)
+		if !strings.Contains(got, offered) {
+			t.Errorf("the note %q was not shown", offered)
 		}
 	}
 	if !strings.Contains(got, "2 notes about the platform or your access held back") ||
