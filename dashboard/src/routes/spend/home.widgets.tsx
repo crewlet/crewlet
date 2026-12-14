@@ -30,7 +30,7 @@ import { mayChangeConfig } from "~/lib/useWriteAccess.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { BudgetTile } from "~/routes/spend/BudgetTile.tsx";
 import { ByModel } from "~/routes/spend/ByModel.tsx";
-import { ExpensiveTasksCard } from "~/routes/spend/ExpensiveTasks.tsx";
+import { ExpensiveTasksCard } from "~/routes/spend/ExpensiveTasksCard.tsx";
 import { Hero } from "~/routes/spend/Hero.tsx";
 import { windowWords } from "~/routes/spend/model.ts";
 import type { BudgetWindow } from "~/protocol/types.ts";

@@ -1045,6 +1045,7 @@ test("every Spend card with a subtitle stacks it under its title", async () => {
     "ByUnit.tsx",
     "Workers.tsx",
     "ExpensiveTasks.tsx",
+    "ExpensiveTasksCard.tsx",
   ]) {
     const source = readFileSync(join(process.cwd(), "src/routes/spend", file), "utf8");
     const subtitles = source.match(/\bsubtitle=/g)?.length ?? 0;

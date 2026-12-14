@@ -52,7 +52,7 @@ import type { BudgetWindow } from "~/protocol/types.ts";
 import { ByAgent } from "./ByAgent.tsx";
 import { ByModel } from "./ByModel.tsx";
 import { ByUnit } from "./ByUnit.tsx";
-import { ExpensiveTasksCard } from "./ExpensiveTasks.tsx";
+import { ExpensiveTasksCard } from "./ExpensiveTasksCard.tsx";
 import { Hero } from "./Hero.tsx";
 import { NothingTurns } from "./NothingTurns.tsx";
 import { PhaseChart } from "./PhaseChart.tsx";
