@@ -31,16 +31,32 @@ const OpenCodeName = "opencode"
 const transcriptDetailLimit = activityline.DetailLimit
 
 // openCodeUsageEvent is the type of the one line the run's script adds to the
-// event stream: the session's own usage report, asked for once the run has
-// ended. OpenCode never prints this type, so nothing it emits is read as it.
+// event stream once the run has ended: its session's id and its server's
+// sessions, newest first, each with its totals ([openCodeRunUsage]). A
+// session's totals are its own steps alone, never a subagent's, whose steps
+// are a child session's of their own (measured on 2.3.2: 3,008 input tokens,
+// its three requests', beside a child's,
+// testdata/opencode/2.3.2/holdings/child-session.json.gz), so the run is
+// charged its session and every one under it. OpenCode never prints this
+// type, so nothing it emits is read as it.
 const openCodeUsageEvent = "crewlet.usage"
 
+// openCodeTreeSessions is the most sessions that line lists: the run's own and
+// every one under it were updated during the run, so they lead any older one
+// the box holds. A THOUSAND: about 450 bytes an entry on 2.3.2, so near half a
+// MiB, one call inside [openCodeCallWait]. A run whose sessions may run past
+// it (a thousand subagents' in one run) says so in its transcript rather than
+// being charged short in silence.
+const openCodeTreeSessions = 1000
+
 // openCodeUsageBefore is the type of the line a run that CONTINUES a session
-// adds before its `opencode run`: the same report, asked for before the run
-// takes the session up. OpenCode reports the session's lifetime totals, an
-// import's restored ones included, so a continued run's own spend is the
-// report after less the report before. Never printed by OpenCode, as
-// [openCodeUsageEvent].
+// adds before its `opencode run`: the session's own report (`session.get`),
+// asked for before the run takes it up. OpenCode reports the session's
+// lifetime totals, an import's restored ones included, so a continued run's
+// own spend is the totals after less the report before. The session alone: one
+// the run takes up holds no child session, children never imported nor kept
+// ([openCodeSessionGate], [openCodeRenew]), so every one under it after is the
+// run's. Never printed by OpenCode, as [openCodeUsageEvent].
 const openCodeUsageBefore = "crewlet.usage_before"
 
 // openCodeContextEvent is the type of the lines a run's script adds once its
@@ -115,17 +131,17 @@ const sinceMostSeconds = 24 * 60 * 60
 const openCodeMCPWait = 60 * time.Second
 
 // openCodeCallWait bounds one call a run's script makes to its own server
-// whose answer is a few KiB at most: the readiness `mcp.list`, `session.get`,
-// the leftover steers' inbox list and cancels, the end's `session.interrupt`,
+// whose answer is small: the readiness `mcp.list`, `session.get`, the usage's
+// `session.list` (half a MiB at most, [openCodeTreeSessions]), the leftover
+// steers' inbox list and cancels, the end's `session.interrupt`,
 // the login's export and import, and the stored logins' list and removal. Past
 // it the call is ended and the script goes on as where the server is gone, or,
 // before the client, ends the run ([openCodeBounded], [openCodeForgetLogins]).
 //
 // TEN SECONDS, about three times the slowest such call measured on 2.3.2: a
-// readiness `mcp.list` answers in 0.4 s, and in 3.5 s where the server's
-// OTLP endpoint refuses connections (a 2-core container; the other kinds
-// untested on 2.3.2). Past it a call costs what a gone server does. OpenCode
-// bounds nothing itself: its client waits as long as an answering server takes.
+// readiness `mcp.list` answers in 0.4 s, 3.5 s where the server's OTLP endpoint
+// refuses connections (2 cores; other kinds untested). Past it a call costs
+// what a gone server does; OpenCode's own client never gives up.
 const openCodeCallWait = 10 * time.Second
 
 // openCodeSessionCallWait bounds one call a run's script makes to its own
@@ -688,10 +704,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	if req.Steer.Set() {
 		line(`%s`, openCodeLeftoverSteers(ans, times))
 	}
-	// THE USAGE from the session, not the stream: `run --format json` drops
-	// the final step's counts ([openCodeUsageEvent]).
-	line(`if bounded report %d - opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null; then report=$(cat %s) && case "$report" in '{'*) printf '{"type":"%s","report":%%s}\n' "$report";; esac; fi; rm -f %s`,
-		secs(times.call), ans, ans, openCodeUsageEvent, ans)
+	// THE USAGE from the sessions, not the stream: `run --format json` drops
+	// the final step's counts, and shows no subagent's ([openCodeUsageEvent]).
+	line(`if bounded report %d - opencode api --server "$url" session.list --param order=desc --param limit=%d > %s 2> /dev/null; then report=$(cat %s) && case "$report" in '{'*) printf '{"type":"%s","session":"%%s","sessions":%%s}\n' "$sid" "$report";; esac; fi; rm -f %s`,
+		secs(times.call), openCodeTreeSessions, ans, ans, openCodeUsageEvent, ans)
 	// NOTHING TO EXPORT of a session the run never started: an end before its
 	// client started leaves a minted session OpenCode does not hold.
 	line(`if [ "$endedas" != before ] || [ "$k" = yes ]; then`)
@@ -1774,34 +1790,97 @@ type openCodeEvent struct {
 			} `json:"time"`
 		} `json:"state"`
 	} `json:"part"`
-	// Report is the session's usage report, on the one line of the
-	// script's own type ([openCodeUsageEvent]).
+	// Report is the session's own report, on the line a continued run's
+	// script adds before the run ([openCodeUsageBefore]).
 	Report *openCodeReport `json:"report"`
+	// Session and Sessions are the run's session and its server's sessions,
+	// on the line the script adds once the run ended ([openCodeUsageEvent]).
+	Session  string            `json:"session"`
+	Sessions *openCodeSessions `json:"sessions"`
 }
 
-// openCodeReport is the part of `opencode api session.get` the usage line
-// carries that a result reads: the session's id, the price OpenCode put on it,
-// and its token totals across every step.
+// openCodeReport is `opencode api session.get`'s answer, a session's totals.
+type openCodeReport struct {
+	Data openCodeTotals `json:"data"`
+}
+
+// openCodeSessions is `opencode api session.list`'s answer: sessions, each
+// with its totals ([openCodeUsageEvent]).
+type openCodeSessions struct {
+	Data []openCodeTotals `json:"data"`
+}
+
+// openCodeTotals is the part of a session a result reads: its id, the session
+// it is a child of, the price OpenCode put on it, and its token totals across
+// its steps.
 //
 // `output` is the VISIBLE text alone: 2.0 subtracts the reasoning tokens from
 // the provider's output count and reports them beside it, and every provider
 // bills them as output — so the result's output is the two added back. `input`
 // is the prompt NOT served from the cache, the cache's two shares reported
 // beside it, so the result's whole prompt count is the three added.
-type openCodeReport struct {
-	Data struct {
-		ID     string  `json:"id"`
-		Cost   float64 `json:"cost"`
-		Tokens struct {
-			Input     int `json:"input"`
-			Output    int `json:"output"`
-			Reasoning int `json:"reasoning"`
-			Cache     struct {
-				Read  int `json:"read"`
-				Write int `json:"write"`
-			} `json:"cache"`
-		} `json:"tokens"`
-	} `json:"data"`
+type openCodeTotals struct {
+	ID       string  `json:"id"`
+	ParentID string  `json:"parentID"`
+	Cost     float64 `json:"cost"`
+	Tokens   struct {
+		Input     int `json:"input"`
+		Output    int `json:"output"`
+		Reasoning int `json:"reasoning"`
+		Cache     struct {
+			Read  int `json:"read"`
+			Write int `json:"write"`
+		} `json:"cache"`
+	} `json:"tokens"`
+}
+
+// add adds o's price and tokens to t's.
+func (t *openCodeTotals) add(o openCodeTotals) {
+	t.Cost += o.Cost
+	t.Tokens.Input += o.Tokens.Input
+	t.Tokens.Output += o.Tokens.Output
+	t.Tokens.Reasoning += o.Tokens.Reasoning
+	t.Tokens.Cache.Read += o.Tokens.Cache.Read
+	t.Tokens.Cache.Write += o.Tokens.Cache.Write
+}
+
+// openCodeRunUsage is what the run whose session is sid spent, from its
+// server's sessions: that session's totals and those of every session under
+// it, each counted once, a subagent's child included. The walk is bounded by
+// the list, itself at most [openCodeTreeSessions]. It also says, for the
+// transcript, where the spend is unknown (the session not listed) or may be
+// short (a full list whose oldest entry is still the run's), else "".
+func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, string) {
+	children := map[string][]openCodeTotals{}
+	var run *openCodeTotals
+	for i, s := range sessions {
+		if s.ID == sid && run == nil {
+			run = &sessions[i]
+		}
+		if s.ParentID != "" {
+			children[s.ParentID] = append(children[s.ParentID], s)
+		}
+	}
+	if run == nil {
+		return nil, fmt.Sprintf("this run's session %s was not among the %d sessions its server listed, so "+
+			"what it spent is unknown", sid, len(sessions))
+	}
+	report := &openCodeReport{Data: *run}
+	seen := map[string]bool{sid: true}
+	for queue := []string{sid}; len(queue) > 0; queue = queue[1:] {
+		for _, c := range children[queue[0]] {
+			if !seen[c.ID] {
+				seen[c.ID] = true
+				report.Data.add(c)
+				queue = append(queue, c.ID)
+			}
+		}
+	}
+	if n := len(sessions); n >= openCodeTreeSessions && seen[sessions[n-1].ID] {
+		return report, fmt.Sprintf("this run's sessions may run past the %d its server listed, so it is "+
+			"charged what those spent", n)
+	}
+	return report, ""
 }
 
 // openCodeInput is the part of a tool call's input a transcript line names.
@@ -1880,9 +1959,10 @@ type openCodeEvents struct {
 	// request each ([openCodeEvents.Requests]).
 	steps idSet
 
-	// usage is the session's usage report, when the script printed one, and
-	// usageBefore the one a continued run's script printed before the run
-	// took the session up ([openCodeUsageBefore]).
+	// usage is the run's totals, its session's and every one under it, when
+	// the script printed them ([openCodeRunUsage]), and usageBefore the
+	// session's report a continued run's script printed before the run took
+	// it up ([openCodeUsageBefore]).
 	usage, usageBefore *openCodeReport
 
 	// plain is the output while no event has been seen: a run that printed its
@@ -1969,8 +2049,11 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.overflowed = openCodeContextOverflow(ev.Error)
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeUsageEvent:
-		if ev.Report != nil {
-			d.usage = ev.Report
+		if ev.Sessions != nil {
+			var note string
+			if d.usage, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" {
+				d.transcript.add(activityline.Words(activityline.TagNote, note))
+			}
 		}
 	case openCodeUsageBefore:
 		if ev.Report != nil {

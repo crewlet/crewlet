@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -384,8 +385,8 @@ func TestAContinuedOpenCodeRunIsChargedWhatItsSessionGained(t *testing.T) {
 		`{"type":"crewlet.usage_before","report":{"data":{"id":"ses_abc","cost":0.40,` +
 			`"tokens":{"input":80,"output":15,"reasoning":4,"cache":{"read":200,"write":5}}}}}`,
 		`{"type":"text","part":{"text":"done"}}`,
-		`{"type":"crewlet.usage","report":{"data":{"id":"ses_abc","cost":0.70,` +
-			`"tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":300,"write":7}}}}}`,
+		`{"type":"crewlet.usage","session":"ses_abc","sessions":{"data":[{"id":"ses_abc","cost":0.70,` +
+			`"tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":300,"write":7}}}]}}`,
 	}, "\n")
 	res := opencode().Parse([]byte(stream))
 	want := spend{input: (100 + 300 + 7) - (80 + 200 + 5), output: 25 - 19, cacheRead: 100, cacheWrite: 2, cost: 0.30}
@@ -395,6 +396,74 @@ func TestAContinuedOpenCodeRunIsChargedWhatItsSessionGained(t *testing.T) {
 	if res.SessionID != "ses_abc" || res.Text != "done" {
 		t.Errorf("session %q answer %q: the report before leaked into the result", res.SessionID, res.Text)
 	}
+}
+
+// AN OPENCODE RUN IS CHARGED EVERY SESSION UNDER ITS OWN: a subagent's steps
+// are a child session's, never in its parent's totals (measured on 2.3.2,
+// testdata/opencode/2.3.2/holdings/child-session.json.gz), and a child may
+// start one of its own. So the run pays its session, its children and theirs,
+// each once, less what a continued session had spent before; never another
+// session's tree its server lists beside it. A run whose session is not listed
+// is charged nothing and says why; one whose sessions may run past the list
+// says so.
+//
+// Mutation: drop the walk, stop at the children, count a child listed twice
+// twice, or charge a session the run's does not lead to, and a case goes red.
+func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
+	t.Parallel()
+	session := func(id, parent string, cost float64, in, out int) string {
+		return fmt.Sprintf(`{"id":%q,"parentID":%q,"cost":%g,"tokens":{"input":%d,"output":%d,`+
+			`"reasoning":1,"cache":{"read":10,"write":2}}}`, id, parent, cost, in, out)
+	}
+	usage := func(sid string, sessions ...string) string {
+		return `{"type":"crewlet.usage","session":"` + sid + `","sessions":{"data":[` +
+			strings.Join(sessions, ",") + `]}}`
+	}
+	run, child, grandchild := session("ses_run", "", 0.5, 100, 20), session("ses_c", "ses_run", 0.25, 1000, 200),
+		session("ses_g", "ses_c", 0.125, 10000, 2000)
+	beside := []string{session("ses_old", "", 4, 7, 7), session("ses_oldchild", "ses_old", 8, 9, 9)}
+	for name, tc := range map[string]struct {
+		stream []string
+		want   spend
+		note   string
+	}{
+		"a child's child": {stream: []string{usage("ses_run", append([]string{grandchild, run, child}, beside...)...)},
+			want: spend{input: 11100 + 3*12, output: 2220 + 3, cacheRead: 30, cacheWrite: 6, cost: 0.875}},
+		"a child listed twice": {stream: []string{usage("ses_run", run, child, child)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75}},
+		"continued": {stream: []string{`{"type":"crewlet.usage_before","report":` +
+			`{"data":{"id":"ses_run","cost":0.5,"tokens":{"input":100,"output":20,"reasoning":1,` +
+			`"cache":{"read":10,"write":2}}}}}`, usage("ses_run", run, child, grandchild)},
+			want: spend{input: 11000 + 2*12, output: 2200 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.375}},
+		"its session not listed": {stream: []string{usage("ses_run", child, grandchild)},
+			note: "this run's session ses_run was not among the 2 sessions its server listed"},
+		"a full list ending in its own": {stream: []string{usage("ses_run", fullList(run, child)...)},
+			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75},
+			note: fmt.Sprintf("this run's sessions may run past the %d its server listed",
+				executor.OpenCodeTreeSessions)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := opencode().Parse([]byte(strings.Join(append(tc.stream, `{"type":"text","part":{"text":"done"}}`),
+				"\n")))
+			if got := spendOf(res); !got.near(tc.want) {
+				t.Errorf("the run was charged %+v, want %+v", got, tc.want)
+			}
+			if tc.note == "" && strings.Contains(res.Transcript, "its server listed") ||
+				!strings.Contains(res.Transcript, tc.note) {
+				t.Errorf("the transcript is %q, want it to say %q", res.Transcript, tc.note)
+			}
+		})
+	}
+}
+
+// fullList is sessions then unrelated ones to the usage line's bound, the last
+// a child of the first, so the list's oldest entry is still the run's.
+func fullList(sessions ...string) []string {
+	for i := len(sessions); i < executor.OpenCodeTreeSessions-1; i++ {
+		sessions = append(sessions, fmt.Sprintf(`{"id":"ses_x%d"}`, i))
+	}
+	return append(sessions, `{"id":"ses_last","parentID":"ses_run"}`)
 }
 
 // A CONTINUED OPENCODE RUN'S SCRIPT ASKS FOR THE REPORT BEFORE THE RUN, of the

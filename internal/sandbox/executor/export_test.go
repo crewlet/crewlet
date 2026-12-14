@@ -118,6 +118,10 @@ const OpenCodeCursorTail = openCodeCursorTail
 // ([openCodeEndPath]).
 func OpenCodeEndPath() time.Duration { return openCodeEndPath(openCodeRunTimes()) }
 
+// OpenCodeTreeSessions is the most sessions a run's usage line lists
+// ([openCodeTreeSessions]).
+const OpenCodeTreeSessions = openCodeTreeSessions
+
 // OpenCodeEndCallTags is the tags of every call a run's script makes to its own
 // server that no end request ends ([openCodeEndCalls]), sorted.
 func OpenCodeEndCallTags() []string {
