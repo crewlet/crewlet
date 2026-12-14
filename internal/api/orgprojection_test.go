@@ -84,7 +84,6 @@ var companyFields = map[string]classified{
 	"Providers": {exposure: exposureResolved, into: "llm",
 		why: "only the KEYS reach an admin, as each seat's resolved chain; every entry's model, endpoint and credentials stay guarded"},
 	"TurnEngine": {exposure: exposureGuarded, why: "an operational setting"},
-	"Learning":   {exposure: exposureGuarded, why: "an operational setting"},
 	"Scheduling": {exposure: exposureGuarded, why: "an operational setting"},
 	"MCPServers": {exposure: exposureResolved, into: "tool_sources",
 		why: "only a granted server's NAME reaches an admin, the label its tools carry in every prompt; its command, URL, env and headers stay guarded"},
