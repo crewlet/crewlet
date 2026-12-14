@@ -43,12 +43,8 @@ import { ADMIN } from "~/lib/access.ts";
 import { useRetentionReport } from "~/routes/settings/Retention.tsx";
 import { MODELS_POLL_MS } from "~/routes/settings/models/data.ts";
 import { HEALTH, product } from "~/routes/settings/models/words.ts";
-import {
-  FINDING_WORDS,
-  type DirectoryCheck,
-  type DirectoryRow,
-} from "~/routes/settings/Access.tsx";
-import { FINDING_KINDS } from "~/contract/identity.ts";
+import type { DirectoryCheck, DirectoryRow } from "~/routes/settings/Access.tsx";
+import { findingWords } from "~/routes/settings/findingWords.ts";
 import {
   WIDGET_PAGE,
   WidgetCard,
@@ -591,11 +587,6 @@ function AuditLogRows() {
 }
 
 // ---- People ---------------------------------------------------------------------------------
-
-const findingWords = (kind: string) =>
-  (FINDING_KINDS as readonly string[]).includes(kind)
-    ? FINDING_WORDS[kind as (typeof FINDING_KINDS)[number]]
-    : undefined;
 
 function PeopleWidget() {
   // One page of the directory is enough to count: a Home says "200+" past it.
