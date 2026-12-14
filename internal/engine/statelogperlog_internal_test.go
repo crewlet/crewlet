@@ -193,8 +193,8 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 
 	// THE FLOOR THE TRIM PUBLISHES: under the domain's key, carrying the
 	// fields listed here and nothing else.
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: e.id,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: e.id,
+		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
 	shared, err := r.read(t.Context())
 	if err != nil {
 		t.Fatalf("read the tick's inputs: %v", err)

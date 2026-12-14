@@ -179,7 +179,7 @@ func (s Sources) backups(ctx context.Context, _ Params) (any, error) {
 	for _, p := range points {
 		key := coord.BackupPointKey(p)
 		row := BackupPointRow{
-			Owner: p.Owner, Kind: BackupOwnerNode, TakenAt: p.At.UTC(), Dir: p.Dir,
+			Owner: p.Owner, Kind: BackupOwnerNode, TakenAt: p.At.Shown(), Dir: p.Dir,
 			Verified: p.Verified, Bytes: p.Bytes, Covers: []BackupCover{},
 			Counted: counted[key] && p.Verified,
 			Newest:  read[key],

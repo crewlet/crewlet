@@ -1532,8 +1532,8 @@ func TestWhoExcludedANodeAndWhoAbandonedTheWindowAreOnTheWindow(t *testing.T) {
 
 	// AND THE RETENTION REPORT SAYS IT, which is the banner `crewlet
 	// retention status` leads with while the window holds the fleet.
-	r := &retention{fleet: fleet, state: runsLogs(&stateLog{},
-		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()})}
+	r := onDutysClock(&retention{fleet: fleet, state: runsLogs(&stateLog{},
+		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()})})
 	row := onlyWindow(t, r.openMaintenance(ctx, readWindows(ctx, r.fleet)))
 	if row.AbandonedBy != op.AbandonedBy {
 		t.Errorf("the report names %+v as having abandoned the window, want %+v",
@@ -1584,8 +1584,8 @@ func TestTheReportAtOpenedSaysWhatTheBaselineWaitsOn(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := &retention{fleet: fleet, state: runsLogs(&stateLog{},
-		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()})}
+	r := onDutysClock(&retention{fleet: fleet, state: runsLogs(&stateLog{},
+		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()})})
 
 	row := onlyWindow(t, r.openMaintenance(ctx, readWindows(ctx, r.fleet)))
 	if !slices.Equal(row.ParticipantsMissing, []string{"node-2", "node-3"}) {
@@ -1649,8 +1649,8 @@ func TestTheReportPastOpenedWaitsOnWhoTheSealWaitsOn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := &retention{fleet: fleet, state: runsLogs(&stateLog{},
-		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()})}
+	r := onDutysClock(&retention{fleet: fleet, state: runsLogs(&stateLog{},
+		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()})})
 	row := onlyWindow(t, r.openMaintenance(ctx, readWindows(ctx, r.fleet)))
 	if want := []string{"node-1", "node-2", "node-4"}; !slices.Equal(row.ParticipantsMissing, want) {
 		t.Errorf("the report waits on %v, want %v: the nodes the seal still waits on",
@@ -1716,9 +1716,9 @@ func TestTheReportNamesEveryOpenWindow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := &retention{fleet: fleet, state: runsLogs(&stateLog{},
+	r := onDutysClock(&retention{fleet: fleet, state: runsLogs(&stateLog{},
 		&runningLog{domain: worklet.Domain{}, spec: worklet.Domain{}.Stream()},
-		&runningLog{domain: doclet.Domain{}, spec: doclet.Domain{}.Stream()})}
+		&runningLog{domain: doclet.Domain{}, spec: doclet.Domain{}.Stream()})})
 	rows := r.openMaintenance(ctx, readWindows(ctx, r.fleet))
 	var got []string
 	for _, row := range rows {

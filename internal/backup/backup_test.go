@@ -17,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -203,6 +204,9 @@ func build(t *testing.T, opts backup.Options) *backup.Service {
 	}
 	if opts.Logs == nil {
 		opts.Logs = suiteLogs()
+	}
+	if opts.Clock.IsZero() {
+		opts.Clock = fleettime.New(opts.Now, nil)
 	}
 	s, err := backup.New(opts)
 	if err != nil {
@@ -534,6 +538,8 @@ func TestNewRefusesAMissingStoreOrRegister(t *testing.T) {
 			Keyring: suiteRing},
 		"Timing": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet,
 			Conn: new(nats.Conn), API: jsapi.Embedded()},
+		// NO FLEET TIME, on a node whose point every trim ages.
+		"Clock": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet},
 	} {
 		svc, err := backup.New(opts)
 		if err == nil {

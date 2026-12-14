@@ -39,7 +39,7 @@ func TestTheCapacityAlarmsFireOnWhatThisNodesDiskIsDoing(t *testing.T) {
 	db := storetest.OpenNode(t, t.TempDir()+"/index.db", store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
 
-	r := &retention{db: db}
+	r := onDutysClock(&retention{db: db})
 	var reading statelog.Reading
 	r.measures().space(&reading, time.Now())
 
@@ -98,9 +98,9 @@ func TestTheVolumeAlarmReadsEachFilesOwnVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	free := map[string]int64{nodeDir: 1 << 40, replicatedDir: 1 << 10}
-	r := &retention{db: db, volumes: func(dir string) (string, int64, error) {
+	r := onDutysClock(&retention{db: db, volumes: func(dir string) (string, int64, error) {
 		return dir, free[dir], nil
-	}}
+	}})
 	var reading statelog.Reading
 	r.measures().space(&reading, time.Now())
 	if reading.FreeBytes != 1<<10 || reading.StoreBytes != replicatedSize ||
@@ -171,7 +171,7 @@ func TestTheReadingNamesACopyHoldingTheLogAndCountsWhatItHoldsBack(t *testing.T)
 	}); err != nil {
 		t.Fatalf("create the table written beside the copy: %v", err)
 	}
-	r := &retention{db: db}
+	r := onDutysClock(&retention{db: db})
 
 	var during statelog.Reading
 	var nodeLog, estateLog int64
@@ -338,7 +338,7 @@ func TestAnIdlePoolRecordsNothingRatherThanAZeroWait(t *testing.T) {
 	db := storetest.OpenNode(t, t.TempDir()+"/index.db", store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
 
-	r := &retention{db: db, metrics: recorder, pooled: map[string]poolCounters{}}
+	r := onDutysClock(&retention{db: db, metrics: recorder, pooled: map[string]poolCounters{}})
 	for range 3 {
 		r.poolWait(db, "index.db")
 	}
@@ -391,8 +391,8 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 		uint64(3*trackerCensus.Expected()),
 		metrics.Attrs{"domain": "tracker", "stream": worklet.Domain{}.Stream().Name})
 
-	r := &retention{metrics: recorder, state: censusLogs(trackerLog),
-		seats: func() int { return 100 }}
+	r := onDutysClock(&retention{metrics: recorder, state: censusLogs(trackerLog),
+		seats: func() int { return 100 }})
 	var reading statelog.Reading
 	window := r.measures().window()
 	r.measures().read(&reading, time.Now(), window)
@@ -446,8 +446,8 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 		t.Fatalf("recorder: %v", err)
 	}
 	var empty statelog.Reading
-	silent := &retention{metrics: quiet, state: censusLogs(trackerLog),
-		seats: func() int { return 100 }}
+	silent := onDutysClock(&retention{metrics: quiet, state: censusLogs(trackerLog),
+		seats: func() int { return 100 }})
 	silent.observed(&empty, silent.measures().window())
 	alarms := statelog.Evaluate(empty)
 	for _, c := range silent.census(silent.state.running()) {
@@ -478,7 +478,7 @@ func TestTheAlarmTableIsEvaluatedOnANodeThatHoldsNoDuty(t *testing.T) {
 		t.Fatalf("recorder: %v", err)
 	}
 	refused := 0
-	r := &retention{
+	r := onDutysClock(&retention{
 		fleet:   coordmem.NewFleet(),
 		state:   &stateLog{},
 		nodeID:  "node-a",
@@ -489,7 +489,7 @@ func TestTheAlarmTableIsEvaluatedOnANodeThatHoldsNoDuty(t *testing.T) {
 			refused++
 			return false, nil
 		},
-	}
+	})
 	r.tick(t.Context())
 
 	if refused != 1 {
@@ -521,10 +521,10 @@ func TestTheVectorCoverageIsMeasuredOnEveryTickAndReadByTheReport(t *testing.T) 
 	scans := 0
 	fraction := 0.99
 	var fail error
-	r := &retention{coverage: func(context.Context) (float64, bool, error) {
+	r := onDutysClock(&retention{coverage: func(context.Context) (float64, bool, error) {
 		scans++
 		return fraction, true, fail
-	}}
+	}})
 	if got := r.semanticCoverage(); got != nil {
 		t.Fatalf("a node that has never ticked read a coverage of %v", *got)
 	}
@@ -706,9 +706,9 @@ func TestALogIsHeldToItsOwnCensus(t *testing.T) {
 				recorder.Add(metrics.StatelogBarrierAppends, uint64(tc.appended),
 					metrics.Attrs{"domain": "tracker"})
 			}
-			r := &retention{metrics: recorder, state: censusLogs(tc.logs...),
+			r := onDutysClock(&retention{metrics: recorder, state: censusLogs(tc.logs...),
 				seats:      func() int { return tc.seats },
-				background: func(domain string) int { return tc.background[domain] }}
+				background: func(domain string) int { return tc.background[domain] }})
 			census := r.census(r.state.running())
 			held, counted := census[tc.log]
 			// None of these logs counts readers of its own, so no ceiling
@@ -857,7 +857,7 @@ func TestTheBackupGaugeAgesThisNodesOwnManifestsOnTheDutysClock(t *testing.T) {
 		return 0, false
 	}
 	point := func(owner, dir string) coord.BackupPoint {
-		return coord.BackupPoint{Owner: owner, At: at.Add(-time.Hour), Dir: dir,
+		return coord.BackupPoint{Owner: owner, At: provedAt(at.Add(-time.Hour)), Dir: dir,
 			Verified: true, Streams: map[string]coord.Position{
 				"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 1}}}
 	}
@@ -873,8 +873,8 @@ func TestTheBackupGaugeAgesThisNodesOwnManifestsOnTheDutysClock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := &retention{fleet: fleet, nodeID: "node-a", metrics: recorder,
-			now: func() time.Time { return at }}
+		r := onDutysClock(&retention{fleet: fleet, nodeID: "node-a", metrics: recorder,
+			now: func() time.Time { return at }})
 		r.backupGauges(ctx)
 		return gauge(recorder)
 	}

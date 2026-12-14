@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -15,7 +16,7 @@ func baseInputs() statelog.TrimInputs {
 	now := time.Now()
 	return statelog.TrimInputs{
 		Generation:      1,
-		Now:             now,
+		FleetTime:       fleetAt(now),
 		CountedReadable: true,
 		Counted: []statelog.NodePosition{
 			{NodeID: "a", Generation: 1, Seq: 9_000, SnapshotSeq: 7_500,
@@ -27,7 +28,7 @@ func baseInputs() statelog.TrimInputs {
 		},
 		HoldsReadable:  true,
 		BackupFloor:    7_000,
-		BackupAt:       now,
+		BackupAt:       provedAt(now),
 		BackupFloorGen: 1,
 		HasBackupFloor: true,
 		BackupMaxAge:   24 * time.Hour,
@@ -99,7 +100,7 @@ func TestACountedNodesPositionIsNeverTrimmedPast(t *testing.T) {
 	// One node far behind, reporting long ago. It is still counted.
 	in.Counted = append(in.Counted, statelog.NodePosition{
 		NodeID: "offline", Generation: 1, Seq: 100,
-		At: in.Now.Add(-30 * 24 * time.Hour),
+		At: time.Now().Add(-30 * 24 * time.Hour),
 	})
 	in.AgeFloor = 1_000_000
 	in.BackupFloor = 1_000_000
@@ -137,7 +138,7 @@ func TestAnUnreadableTermBlocksTheTrim(t *testing.T) {
 		},
 		"the newest backup is too old": {
 			breaks: func(in *statelog.TrimInputs) {
-				in.BackupAt = in.Now.Add(-48 * time.Hour)
+				in.BackupAt = in.FleetTime.ProvedAgo(48 * time.Hour)
 			},
 			want: statelog.TermBackupFloor,
 		},
@@ -180,6 +181,48 @@ func TestAnUnreadableTermBlocksTheTrim(t *testing.T) {
 				t.Errorf("a blocked trim reports removing up to %d", d.To)
 			}
 		})
+	}
+}
+
+// A BACKUP IS JUDGED ON THE FLEET'S TIME, NEVER FRESH LATE: its taker stamps
+// the copy's start on its fleet time and the trim judges it on its own, so a
+// taker or a trimming node hours off the fleet's clock, as each measured,
+// trims on a copy exactly as old as it is: fresh a nanosecond short of
+// backup_max_age, refused at it. On raw clocks a taker three hours ahead
+// stamped a copy three hours young, and one behind three hours old.
+//
+// Mutation: count a copy fresh at its window's end, and the edge goes red.
+func TestABackupIsJudgedOnTheFleetsTimeNeverFreshLate(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2031, 4, 1, 3, 0, 0, 0, time.UTC)
+	const policy = 24 * time.Hour
+	// node is a clock skew off the fleet's, which its beat measured exactly.
+	node := func(skew time.Duration, at time.Time) fleettime.Clock {
+		return fleettime.New(func() time.Time { return at.Add(skew) },
+			func() (time.Duration, time.Duration, bool) { return skew, 0, true })
+	}
+	for _, c := range []struct {
+		name           string
+		taker, trimmer time.Duration
+	}{
+		{"a taker three hours ahead", 3 * time.Hour, 0},
+		{"a taker three hours behind", -3 * time.Hour, 0},
+		{"a trimming node three hours behind a taker three ahead", 3 * time.Hour, -3 * time.Hour},
+	} {
+		for _, at := range []struct {
+			age   time.Duration
+			fresh bool
+		}{{policy - time.Nanosecond, true}, {policy, false}} {
+			in := baseInputs()
+			in.BackupMaxAge = policy
+			in.BackupAt = node(c.taker, start).Proved()
+			in.FleetTime = node(c.trimmer, start.Add(at.age))
+			d := statelog.Trim(in.Terms())
+			if fresh := d.BlockedBy != statelog.TermBackupFloor; fresh != at.fresh {
+				t.Errorf("%s: a copy %s old reads fresh %v (%s), want %v",
+					c.name, at.age, fresh, d.Detail, at.fresh)
+			}
+		}
 	}
 }
 

@@ -23,11 +23,11 @@
 //   - THE PUBLICATION LOOP ([Compactor.PublishPass]) lists the repositories
 //     holding a pack no published layer covers, least recently published first
 //     (`publication_due`), and those whose copy on this node holds a layer this
-//     node refused, and for each whose tail is worth a layer ([Due]), or that
-//     is a REPAIR, writes the next PUBLISHED LAYER: git's incremental
-//     multi-pack-index layer with its bitmap, and the commit-graph layer, over
-//     every live pack the chain beneath it does not cover. It stores the bytes
-//     as parts (gitlet.StoreLayer) and proposes one compaction carrying the
+//     node refused, and for each whose tail is worth a layer ([Due], its row's
+//     instants aged on the code log's clock, ADR-0210), or that is a REPAIR,
+//     writes the next PUBLISHED LAYER: git's incremental multi-pack-index
+//     layer with its bitmap, and the commit-graph layer, over every live pack
+//     the chain beneath it does not cover. It stores the bytes as parts (gitlet.StoreLayer) and proposes one compaction carrying the
 //     layer, which every node installs (internal/gitlet/cache's layers.go).
 //   - THE EXPUNGE LOOP ([Compactor.ExpungePass]) lists the repositories with an
 //     expunge open or a purge requested, then every other one last judged a

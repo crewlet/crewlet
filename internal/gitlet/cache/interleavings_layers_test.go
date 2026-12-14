@@ -52,6 +52,12 @@ func (f fakeCommitter) Read(context.Context, gitlet.ReadQuery) (gitlet.ReadAnswe
 	return gitlet.ReadAnswer{}, fmt.Errorf("%w: an interleaving's committer answers proposals alone", gitlet.ErrInvalid)
 }
 
+// caseLogClock is a code log's clock that answers what the case's clock
+// reads: the interleavings ask for each publication, so no row is aged on it.
+type caseLogClock func() time.Time
+
+func (f caseLogClock) Clock(context.Context) (time.Time, error) { return f(), nil }
+
 // Expunge refuses: the published chain's interleaving only publishes.
 func (f fakeCommitter) Expunge(context.Context, gitlet.ExpungeProposal) (gitlet.ExpungeResult, error) {
 	return gitlet.ExpungeResult{}, fmt.Errorf("%w: the publication's interleavings expunge nothing", gitlet.ErrInvalid)
@@ -253,7 +259,7 @@ func (in *interleaving) publisher(c *cache.Cache, committer fakeCommitter) *comp
 	in.t.Helper()
 	cp, err := compact.New(compact.Options{
 		Cache: c, Objects: in.w.store, Estate: committer, Maintainers: maintainsAll{}, NodeID: "git-1",
-		Limits: gitlet.DefaultLimits, Logger: in.w.logs.logger(), Now: in.clk.Now,
+		Limits: gitlet.DefaultLimits, LogClock: caseLogClock(in.clk.Now), Logger: in.w.logs.logger(), Now: in.clk.Now,
 	})
 	if err != nil {
 		in.fatalf("a compactor over the interleaving's cache: %v", err)

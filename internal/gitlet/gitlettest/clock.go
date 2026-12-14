@@ -56,6 +56,14 @@ func (c *Clock) Elapse(d time.Duration) {
 	c.moves = append(c.moves, clockMove{after: c.applied, ahead: c.ahead})
 }
 
+// offset is how far the clock has been moved in all: how far ahead of the
+// broker's own a record appended now is applied as stamped.
+func (c *Clock) offset() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ahead
+}
+
 // aheadAt is how far the broker's instant on the record at packed reads ahead
 // of the broker's own, and notes the record as applied.
 func (c *Clock) aheadAt(packed int64) time.Duration {

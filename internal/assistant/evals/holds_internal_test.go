@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -56,7 +57,7 @@ func TestTheTwinHoldsATurnExactlyWhileLapsedSaysItWaits(t *testing.T) {
 				16 * time.Minute, time.Hour}, edges...) {
 				now := made.Add(after)
 				fleet := aheadBy(now, within).Pinned()
-				for _, onLog := range []proposal.LogReading{proposal.LogAt(now), {}} {
+				for _, onLog := range []coord.LogReading{coord.LogAt(now), {}} {
 					got := holds(p, proposal.ExpiredBy(fleet), proposal.BrowserCutoffs(onLog))
 					if want := !proposal.Lapsed([]assistantdomain.Proposal{p}, fleet, onLog); got != want {
 						t.Errorf("a %s %s proposal on %s, %s after it was made, measured within %s, "+

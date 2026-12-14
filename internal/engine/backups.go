@@ -39,5 +39,8 @@ func (e *Engine) BackupOptions() (backup.Options, error) {
 		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
+		// The fleet's time the announced point is stamped on, so every
+		// node's trim ages this node's copy alike.
+		Clock: e.FleetTime(),
 	}, nil
 }

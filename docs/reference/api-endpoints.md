@@ -6181,7 +6181,7 @@ last trim tick measured it from the log's own records: the rate the
 pointer too, because `0` means the log took in nothing, the most benign
 reading, and the field is **absent** where nothing was measured: a compacted
 log (whose size follows its subjects, not its age), a log in its first two days
-(whose trailing day would contain its import day), and every log on a node
+and two hours (whose trailing day would contain its import day), and every log on a node
 whose trim has not ticked yet. See
 [Retention](../guides/retention.md#the-one-number-to-watch).
 

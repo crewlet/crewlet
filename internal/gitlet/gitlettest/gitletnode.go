@@ -143,6 +143,9 @@ type GitOptions struct {
 	// Expunges is where it proposes an expunge's begin and commit, as
 	// Compactions (the code seam's Expunge, in the engine).
 	Expunges func(context.Context, gitlet.ExpungeProposal) (gitlet.ExpungeResult, error)
+	// LogClock is the code log's clock, which the node's compactor ages the
+	// rows' instants on: a data node of the fleet (DataNode.Clock).
+	LogClock compact.LogClock
 	// Maintainers is which repositories the node maintains, asked once a
 	// pass: the node's own router, as in the engine, or a case's fixed answer
 	// (SplitMaintainers); on a fleet, none an earlier case made
@@ -314,9 +317,9 @@ func StartGitletNode(t testing.TB, o GitOptions) *GitletNode {
 	t.Helper()
 	switch {
 	case o.ID == "" || o.Dir == "" || o.Estate == nil || o.Reads == nil || o.Compactions == nil ||
-		o.Expunges == nil || o.Maintainers == nil || o.Objects == nil || o.Credentials == nil:
+		o.Expunges == nil || o.Maintainers == nil || o.Objects == nil || o.Credentials == nil || o.LogClock == nil:
 		t.Fatalf("gitlettest: a Gitlet node needs an id, a directory, an estate, its reads, its compactions, "+
-			"its expunges, its maintainers, its objects and its credentials (%+v)", o)
+			"its expunges, its maintainers, its objects, its credentials and the code log's clock (%+v)", o)
 	}
 	if o.Faults == nil {
 		o.Faults = &gitletfault.Script{}
@@ -445,8 +448,8 @@ func (g *GitletNode) start(t testing.TB) *gitIncarnation {
 	// The compactor is built after the host has started, as in the engine.
 	proposals := compactions{read: g.o.Reads, compact: g.o.Compactions, expunge: g.o.Expunges}
 	if n.compactor, err = compact.New(compact.Options{Cache: n.cache, Objects: objects, Estate: proposals,
-		Maintainers: g.o.Maintainers, NodeID: n.id, Limits: limits, Faults: g.o.Faults, Metrics: n.metrics,
-		Logger: g.o.Logger}); err != nil {
+		Maintainers: g.o.Maintainers, NodeID: n.id, Limits: limits, LogClock: g.o.LogClock, Faults: g.o.Faults,
+		Metrics: n.metrics, Logger: g.o.Logger}); err != nil {
 		t.Fatalf("gitlettest: build %s's compactor: %v", n.id, err)
 	}
 	// The host's own handlers behind the API's real guard, never the API's

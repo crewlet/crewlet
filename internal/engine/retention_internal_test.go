@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -155,7 +156,7 @@ func TestAnUnreadableProbeRefusesRatherThanGuessingAFloor(t *testing.T) {
 // floorFleet is a retention loop over the memory coordination twin.
 func floorFleet(t *testing.T) *retention {
 	t.Helper()
-	return &retention{fleet: coordmem.NewFleet(), nodeID: "node-a"}
+	return onDutysClock(&retention{fleet: coordmem.NewFleet(), nodeID: "node-a"})
 }
 
 // fleetFloors is every registered domain's published floor, read as every
@@ -200,7 +201,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 
 	// THE DUTY MOVES to another node three hours later.
 	later := first.Add(3 * time.Hour)
-	peer := &retention{fleet: r.fleet, nodeID: "node-b"}
+	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b"})
 	if err := peer.publish(ctx, "tracker", 1, blocked, 0, fleetInputs{
 		at: later, previous: map[string]coord.TrimFloor{"tracker": published[0]},
 	}); err != nil {
@@ -277,7 +278,7 @@ func TestABlockedTrimIsSaidWhenItStartsChangesAndEnds(t *testing.T) {
 		tick(r, t0.Add(time.Duration(i)*statelog.TrimInterval), noBackup)
 	}
 	// AND NEITHER DOES A HOLDER THAT TOOK THE DUTY OVER MID-BLOCK.
-	peer := &retention{fleet: r.fleet, nodeID: "node-b", logger: logger}
+	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b", logger: logger})
 	tick(peer, t0.Add(5*statelog.TrimInterval), noBackup)
 	got := lines()
 	if len(got) != 1 || got[0]["msg"] != "retention_trim_blocked" ||
@@ -604,7 +605,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		t.Fatalf("the log holds %d..%d, want at least three records to purge", first, last)
 	}
 	fleet := &orderFleet{fleetRegister: back.Fleet, stream: running.log}
-	r := &retention{fleet: fleet, nodeID: "node-a"}
+	r := onDutysClock(&retention{fleet: fleet, nodeID: "node-a"})
 	name := running.domain.Name()
 	to := last
 	after, err := r.apply(t.Context(), running.log, name, running.runner.Committed().Generation,
@@ -652,7 +653,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 	}
 	fleet := &orderFleet{fleetRegister: back.Fleet, stream: running.log,
 		refuse: errors.New("the register refuses writes")}
-	r := &retention{fleet: fleet, nodeID: "node-a"}
+	r := onDutysClock(&retention{fleet: fleet, nodeID: "node-a"})
 	_, err = r.apply(t.Context(), running.log, running.domain.Name(),
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
@@ -679,8 +680,8 @@ func TestEachLogsTrimWaitsOnItsOwnWakeFeed(t *testing.T) {
 	// min_age at a nanosecond, set on the loop past validated config's
 	// 24-hour floor, so the age term permits everything written and the
 	// other five decide.
-	r := &retention{fleet: back.Fleet, state: e.core.Load().log, nodeID: "node-a",
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}}
+	r := onDutysClock(&retention{fleet: back.Fleet, state: e.core.Load().log, nodeID: "node-a",
+		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
 	for _, name := range e.core.Load().log.held().order {
 		running := e.core.Load().log.Domain(name)
 		t.Run(name, func(t *testing.T) {
@@ -734,7 +735,7 @@ func TestEachLogsTrimWaitsOnItsOwnWakeFeed(t *testing.T) {
 					}},
 				}},
 				backups: []coord.BackupPoint{{
-					Owner: "node-a", At: now, Verified: true,
+					Owner: "node-a", At: provedAt(now), Verified: true,
 					Streams: map[string]coord.Position{stream: {
 						Stream: stream, Generation: committed.Generation, Seq: at,
 					}},
@@ -778,29 +779,29 @@ func TestTheBackupTermFollowsTheOperatorsOwnPolicy(t *testing.T) {
 	at := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 	points := []coord.BackupPoint{
 		{
-			Owner: "node-a", At: at, Verified: true,
+			Owner: "node-a", At: provedAt(at), Verified: true,
 			Streams: map[string]coord.Position{
 				"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 900},
 			},
 		},
 		{
-			Owner: coord.OperatorBackupOwner, At: at.Add(-time.Hour), Verified: true,
+			Owner: coord.OperatorBackupOwner, At: provedAt(at.Add(-time.Hour)), Verified: true,
 			Streams: map[string]coord.Position{
 				"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 400},
 			},
 		},
 	}
-	engineFloor := &retention{cfg: config.TrackerRetention{
+	engineFloor := onDutysClock(&retention{cfg: config.TrackerRetention{
 		BackupFloor: config.BackupFloorEngine,
-	}}
+	}})
 	seq, _, _, have := engineFloor.backupTerm(points, "CREWLET_TRACKER_LOG")
 	if !have || seq != 900 {
 		t.Fatalf("under `engine` the term is (%d, %v), want the newest copy at 900",
 			seq, have)
 	}
-	operatorFloor := &retention{cfg: config.TrackerRetention{
+	operatorFloor := onDutysClock(&retention{cfg: config.TrackerRetention{
 		BackupFloor: config.BackupFloorOperator,
-	}}
+	}})
 	seq, _, _, have = operatorFloor.backupTerm(points, "CREWLET_TRACKER_LOG")
 	if !have || seq != 400 {
 		t.Fatalf("under `operator` the term is (%d, %v), want the acknowledgement "+
@@ -814,9 +815,9 @@ func TestTheBackupTermFollowsTheOperatorsOwnPolicy(t *testing.T) {
 // log's only copy of a record against one is what the whole term prevents.
 func TestAnUnverifiedBackupSatisfiesNoPolicy(t *testing.T) {
 	t.Parallel()
-	r := &retention{}
+	r := onDutysClock(&retention{})
 	_, _, _, have := r.backupTerm([]coord.BackupPoint{{
-		Owner: "node-a", At: time.Now(), Verified: false,
+		Owner: "node-a", At: provedAt(time.Now()), Verified: false,
 		Streams: map[string]coord.Position{"S": {Stream: "S", Seq: 900}},
 	}}, "S")
 	if have {
@@ -830,9 +831,9 @@ func TestAnUnverifiedBackupSatisfiesNoPolicy(t *testing.T) {
 // vector log's trim, not permit it up to sequence zero.
 func TestABackupThatDoesNotCoverALogIsNotABackupAtZero(t *testing.T) {
 	t.Parallel()
-	r := &retention{}
+	r := onDutysClock(&retention{})
 	seq, _, _, have := r.backupTerm([]coord.BackupPoint{{
-		Owner: "node-a", At: time.Now(), Verified: true,
+		Owner: "node-a", At: provedAt(time.Now()), Verified: true,
 		Streams: map[string]coord.Position{
 			"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 900},
 		},
@@ -851,25 +852,25 @@ func TestTheBackupTermReadsTheNewestBackupCoveringItsLog(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 	points := []coord.BackupPoint{{
-		Owner: "node-a", At: at, Verified: true,
+		Owner: "node-a", At: provedAt(at), Verified: true,
 		Streams: map[string]coord.Position{
 			"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 900},
 		},
 	}, {
-		Owner: "node-b", At: at.Add(-time.Hour), Verified: true,
+		Owner: "node-b", At: provedAt(at.Add(-time.Hour)), Verified: true,
 		Streams: map[string]coord.Position{
 			"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Seq: 700},
 			"CREWLET_PAGES_LOG":   {Stream: "CREWLET_PAGES_LOG", Seq: 300},
 		},
 	}}
-	r := &retention{cfg: config.TrackerRetention{BackupFloor: config.BackupFloorEngine}}
+	r := onDutysClock(&retention{cfg: config.TrackerRetention{BackupFloor: config.BackupFloorEngine}})
 	if seq, _, _, have := r.backupTerm(points, "CREWLET_TRACKER_LOG"); !have || seq != 900 {
 		t.Errorf("tracker term = (%d, %v), want node-a's newer 900", seq, have)
 	}
 	seq, taken, _, have := r.backupTerm(points, "CREWLET_PAGES_LOG")
-	if !have || seq != 300 || !taken.Equal(at.Add(-time.Hour)) {
+	if !have || seq != 300 || !taken.Equal(provedAt(at.Add(-time.Hour))) {
 		t.Errorf("pages term = (%d at %v, %v), want node-b's 300 at its own "+
-			"instant — node-a's newer copy does not reach this log", seq, taken, have)
+			"instant — node-a's newer copy does not reach this log", seq, taken.Shown(), have)
 	}
 }
 
@@ -878,8 +879,10 @@ func TestTheBackupTermReadsTheNewestBackupCoveringItsLog(t *testing.T) {
 // read. One log still counting it (an eviction not yet there, a readmission)
 // is a node not gone; a tombstone inside the window is one
 // [statelog.CountedSet] still counts behind; two tombstones on one log are one
-// log, or a node evicted twice there reads as gone from both; an unread log says nothing about anybody; and the operator's
-// acknowledgements are never a node's.
+// log, or a node evicted twice there reads as gone from both; an unread log,
+// or one whose clock is unread, says nothing about anybody; and the operator's
+// acknowledgements are never a node's. Each log ages its own tombstones, on
+// its own clock (ADR-0210).
 func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -888,17 +891,18 @@ func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 	tomb := func(node string, at time.Time) statelog.Tombstone {
 		return statelog.Tombstone{NodeID: node, At: at}
 	}
+	onLog := coord.LogAt(now)
 	logs := []logEvictions{
-		{read: true, tombs: []statelog.Tombstone{tomb("everywhere", past),
+		{read: true, clock: onLog, tombs: []statelog.Tombstone{tomb("everywhere", past),
 			tomb("one-log", past), tomb("young", past), tomb("twice", past),
 			tomb("twice", past.Add(-time.Hour)), tomb(coord.OperatorBackupOwner, past)}},
-		{read: true, tombs: []statelog.Tombstone{tomb("everywhere", past),
+		{read: true, clock: onLog, tombs: []statelog.Tombstone{tomb("everywhere", past),
 			tomb("young", inside), tomb(coord.OperatorBackupOwner, past)}},
 	}
 	var points []coord.BackupPoint
 	for _, owner := range []string{"everywhere", "one-log", "young", "twice",
 		"live", coord.OperatorBackupOwner} {
-		points = append(points, coord.BackupPoint{Owner: owner, At: now})
+		points = append(points, coord.BackupPoint{Owner: owner, At: provedAt(now)})
 	}
 	owners := func(points []coord.BackupPoint) []string {
 		var out []string
@@ -907,17 +911,33 @@ func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 		}
 		return out
 	}
-	if got := owners(evictedPoints(now, logs, points)); !slices.Equal(got, []string{"everywhere"}) {
+	if got := owners(evictedPoints(logs, points)); !slices.Equal(got, []string{"everywhere"}) {
 		t.Errorf("forgotten = %v, want [everywhere] alone — a node one log still "+
 			"counts is not gone, two tombstones on one log are one log, and an "+
 			"acknowledgement is nobody's node", got)
 	}
 	unread := slices.Clone(logs)
 	unread[1] = logEvictions{read: false}
-	if got := evictedPoints(now, unread, points); len(got) != 0 {
+	if got := evictedPoints(unread, points); len(got) != 0 {
 		t.Errorf("with one log's evictions unread, %v were forgotten", owners(got))
 	}
-	if got := evictedPoints(now, nil, points); len(got) != 0 {
+	unclocked := slices.Clone(logs)
+	unclocked[1].clock = coord.LogReading{}
+	if got := evictedPoints(unclocked, points); len(got) != 0 {
+		t.Errorf("with one log's clock unread, %v were forgotten", owners(got))
+	}
+	// THE FENCE IS STRICT, in the log's microseconds: a tombstone exactly a
+	// window old on its log is still counted there.
+	edge := slices.Clone(logs)
+	edge[1].clock = coord.LogAt(past.Add(statelog.EvictionFenceWindow))
+	if got := evictedPoints(edge, points); len(got) != 0 {
+		t.Errorf("with one log's clock at the fence's edge, %v were forgotten", owners(got))
+	}
+	edge[1].clock = coord.LogAt(past.Add(statelog.EvictionFenceWindow + time.Microsecond))
+	if got := owners(evictedPoints(edge, points)); !slices.Equal(got, []string{"everywhere"}) {
+		t.Errorf("a microsecond past the fence on every log forgot %v, want [everywhere]", got)
+	}
+	if got := evictedPoints(nil, points); len(got) != 0 {
 		t.Errorf("with no log counting anybody, %v were forgotten", owners(got))
 	}
 }
@@ -928,7 +948,7 @@ func TestOnlyANodeNoLogCountsLosesItsBackup(t *testing.T) {
 // against a decommissioned host's copy. Inside the fence window the node and
 // its copy are still counted, unread evictions make nobody gone, and the
 // operator's acknowledgement and a live node's copy are never touched. Driven
-// through the tick on the loop's own clock, because a tick that stopped asking
+// through the tick on the logs' clocks, because a tick that stopped asking
 // would leave every point standing with the selection still right.
 func TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt(t *testing.T) {
 	t.Parallel()
@@ -942,7 +962,7 @@ func TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt(t *testing.T) {
 		t.Helper()
 		stream := identity[0].spec.Name
 		if err := r.fleet.PutBackupPoint(t.Context(), coord.BackupPoint{
-			Owner: owner, At: at, Verified: true,
+			Owner: owner, At: provedAt(at), Verified: true,
 			Streams: map[string]coord.Position{stream: {Stream: stream, Seq: 1}},
 		}); err != nil {
 			t.Fatalf("record %s's backup: %v", owner, err)
@@ -982,6 +1002,14 @@ func TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt(t *testing.T) {
 	if got := owners(); !slices.Equal(got, all) {
 		t.Fatalf("inside the fence window the register holds %v, want %v", got, all)
 	}
+	// A DUTY AHEAD OF THE LOGS FORGETS NOTHING inside the window on theirs:
+	// a tombstone is its log's broker instant, aged on that log's clock
+	// (ADR-0210), never on the duty's.
+	r.now = func() time.Time { return time.Now().UTC().Add(statelog.EvictionFenceWindow + time.Minute) }
+	r.tick(t.Context())
+	if got := owners(); !slices.Equal(got, all) {
+		t.Fatalf("a duty a fence window ahead of the logs left the register holding %v, want %v", got, all)
+	}
 	// AN UNREAD EVICTION IS NOBODY GONE: a loop with no store cannot read
 	// the logs' evictions.
 	past := time.Now().UTC().Add(statelog.EvictionFenceWindow + time.Minute)
@@ -989,14 +1017,15 @@ func TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the backup points: %v", err)
 	}
-	(&retention{fleet: r.fleet, state: s, nodeID: s.nodeID}).forgetEvicted(t.Context(),
+	pastOnLogs := func(*runningLog) logClock { return logClockAt(past) }
+	(onDutysClock(&retention{fleet: r.fleet, state: s, nodeID: s.nodeID, logClocks: pastOnLogs})).forgetEvicted(t.Context(),
 		fleetInputs{at: past, readable: true, backups: points})
 	if got := owners(); !slices.Equal(got, all) {
 		t.Fatalf("with its evictions unread the register holds %v, want %v", got, all)
 	}
-	// PAST THE WINDOW the node is counted nowhere, and the tick forgets its
-	// copy.
-	r.now = func() time.Time { return past }
+	// PAST THE WINDOW on every log's clock the node is counted nowhere, and
+	// the tick forgets its copy.
+	r.now, r.logClocks = func() time.Time { return past }, pastOnLogs
 	r.tick(t.Context())
 	want := []string{stays, coord.OperatorBackupOwner}
 	slices.Sort(want)
@@ -1006,6 +1035,24 @@ func TestAnEvictedNodesBackupIsForgottenOnceNoLogCountsIt(t *testing.T) {
 			got, want)
 	}
 }
+
+// provedAt is at as a backup point's instant: a proof stamped on a clock
+// reading at, with no fleet measure to widen it.
+func provedAt(at time.Time) fleettime.Proved {
+	return fleettime.New(func() time.Time { return at }, nil).Proved()
+}
+
+// onDutysClock gives a case's retention the fleet's time the engine hands
+// it, here the duty's own clock unmeasured, read through r.now as it moves.
+func onDutysClock(r *retention) *retention {
+	r.fleetTime = fleettime.New(r.clock, nil)
+	return r
+}
+
+// logClockAt is a log's clock that reads at.
+type logClockAt time.Time
+
+func (c logClockAt) Clock(context.Context) (time.Time, error) { return time.Time(c), nil }
 
 // pinOneLog puts one hold on one identity log of e, at seq 1 of the log's
 // current generation, as a holder's put names it, and answers the log.
@@ -1028,6 +1075,13 @@ func pinOneLog(t *testing.T, e *Engine, r *retention) *runningLog {
 // published for running's log.
 func minHoldAfterTick(t *testing.T, r *retention, running *runningLog) coord.TrimTerm {
 	t.Helper()
+	return termAfterTick(t, r, running, statelog.TermMinHold)
+}
+
+// termAfterTick runs one trim tick and answers the term named name the duty
+// published for running's log.
+func termAfterTick(t *testing.T, r *retention, running *runningLog, name statelog.TermName) coord.TrimTerm {
+	t.Helper()
 	r.tick(t.Context())
 	floor, published, err := r.fleet.Floor(t.Context(), running.domain.Name())
 	if err != nil || !published {
@@ -1035,12 +1089,97 @@ func minHoldAfterTick(t *testing.T, r *retention, running *runningLog) coord.Tri
 			running.domain.Name(), published, err)
 	}
 	for _, term := range floor.Terms {
-		if term.Name == string(statelog.TermMinHold) {
+		if term.Name == string(name) {
 			return term
 		}
 	}
-	t.Fatalf("the %s log's floor carries no min_hold term: %+v", running.domain.Name(), floor.Terms)
+	t.Fatalf("the %s log's floor carries no %s term: %+v", running.domain.Name(), name, floor.Terms)
 	return coord.TrimTerm{}
+}
+
+// THE AGE FLOOR CUTS ON THE LOG'S CLOCK, whatever the duty's reads: a record's
+// stored instant is its log's broker's, so a duty a min_age and an hour ahead
+// keeps every record the log stamped moments ago, where on its own clock it
+// would let the trim pass all of them (ADR-0210). Control: the log's clock a
+// min_age and an hour on lets them go.
+//
+// Mutation: cut at the duty's clock, and the age term passes the log's head.
+func TestTheAgeFloorCutsOnTheLogsClockWhateverTheDutysClockReads(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	r := quietRetention(t, e)
+	// A RECORD ON THE TRACKER'S LOG, stamped moments ago by its broker.
+	waitingTask(t, e, worklet.StatusInProgress)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	stats, err := running.log.Stats(t.Context())
+	if err != nil || stats.Messages == 0 {
+		t.Fatalf("the tracker log holds %d records (%v), so no age floor has anything to keep", stats.Messages, err)
+	}
+	ahead := time.Now().UTC().Add(r.cfg.MinAge() + time.Hour)
+	r.now = func() time.Time { return ahead }
+	if term := termAfterTick(t, r, running, statelog.TermAgeFloor); !term.Known || term.Seq != stats.FirstSeq {
+		t.Fatalf("a duty a min_age and an hour ahead published the %s log's age term %+v, want it keeping "+
+			"every record from %d: the log stamped them moments ago", running.domain.Name(), term, stats.FirstSeq)
+	}
+	r.logClocks = func(*runningLog) logClock { return logClockAt(ahead) }
+	if term := termAfterTick(t, r, running, statelog.TermAgeFloor); !term.Known || term.Seq <= stats.LastSeq {
+		t.Errorf("with the log's clock a min_age and an hour on, the %s log's age term is %+v, want it past "+
+			"%d", running.domain.Name(), term, stats.LastSeq)
+	}
+}
+
+// THE BACKUP TERM JUDGES A POINT ON THE FLEET'S TIME: its taker stamped the
+// copy's start there (coord.BackupPoint.At), so a taker three hours ahead and
+// a duty three hours behind, each as its beat measured, refuse a copy an hour
+// past backup_max_age, and a taker three hours behind trims on one an hour
+// inside it; the backup-age alarm says the same of each. On the raw clocks
+// the first read five hours young and the second two hours old.
+//
+// Mutation: judge the term or the alarm on the duty's raw clock, and the
+// first trims on the copy, or stays quiet about it.
+func TestTheBackupTermJudgesAPointOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	r := quietRetention(t, e)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	stream := running.spec.Name
+	policy := r.cfg.BackupMaxAge()
+	truth := time.Now().UTC()
+	// node is a clock skew off the fleet's at its true instant at, measured.
+	node := func(skew time.Duration, at time.Time) fleettime.Clock {
+		return fleettime.New(func() time.Time { return at.Add(skew) },
+			func() (time.Duration, time.Duration, bool) { return skew, 0, true })
+	}
+	for _, c := range []struct {
+		name        string
+		taker, duty time.Duration
+		age         time.Duration
+		known       bool
+	}{
+		{"a taker ahead, judged by a duty behind", 3 * time.Hour, -3 * time.Hour, policy + time.Hour, false},
+		{"a taker behind", -3 * time.Hour, 0, policy - time.Hour, true},
+	} {
+		r.now = func() time.Time { return truth.Add(c.duty) }
+		r.fleetTime = node(c.duty, truth)
+		if err := e.backends.Fleet.PutBackupPoint(t.Context(), coord.BackupPoint{
+			Owner: "node-backup", At: node(c.taker, truth.Add(-c.age)).Proved(), Verified: true,
+			Streams: map[string]coord.Position{stream: {Stream: stream,
+				Generation: running.runner.Committed().Generation, Seq: 1}},
+		}); err != nil {
+			t.Fatalf("%s: record the backup: %v", c.name, err)
+		}
+		if term := termAfterTick(t, r, running, statelog.TermBackupFloor); term.Known != c.known {
+			t.Errorf("%s: a copy %s old reads the term %+v, want known %v under a %s policy",
+				c.name, c.age, term, c.known, policy)
+		}
+		alarm, _ := alarmOf(r.Report(t.Context()), statelog.KindBackupAge)
+		stale := slices.ContainsFunc(alarm.Domains, func(d statelog.AlarmDomain) bool {
+			return slices.Contains(d.Domains, running.domain.Name())
+		})
+		if stale == c.known {
+			t.Errorf("%s: a copy %s old raises backup_age %v, want %v", c.name, c.age, stale, !c.known)
+		}
+	}
 }
 
 // A HOLD PINS THE TRIM WHATEVER THE DUTY'S CLOCK READS. A duty holder two
@@ -1178,8 +1317,8 @@ func TestALogPastItsCensusNamesItsOwnCeilingField(t *testing.T) {
 			"code log's: %v",
 			len(want), want)
 	}
-	r := &retention{state: e.core.Load().log, fleet: e.backends.Fleet, nodeID: "node-a",
-		metrics: recorder, seats: func() int { return 1 }}
+	r := onDutysClock(&retention{state: e.core.Load().log, fleet: e.backends.Fleet, nodeID: "node-a",
+		metrics: recorder, seats: func() int { return 1 }})
 	report := r.Report(t.Context())
 	got := map[string]string{}
 	for _, alarm := range report.Alarms {
@@ -1232,7 +1371,7 @@ func TestTheSearchAlarmsReadWhatTheAnswersActuallyCovered(t *testing.T) {
 	e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
 		11*time.Millisecond)
 
-	r := &retention{metrics: recorder}
+	r := onDutysClock(&retention{metrics: recorder})
 	var reading statelog.Reading
 	r.observed(&reading, r.measures().window())
 
@@ -1298,7 +1437,7 @@ func TestASlowTurnStartAndASlowSearchAreTwoAlarms(t *testing.T) {
 				e.reportSearch(search.FanQuery{}, answer, tc.deliberate)
 			}
 			var reading statelog.Reading
-			r := &retention{metrics: recorder}
+			r := onDutysClock(&retention{metrics: recorder})
 			r.observed(&reading, r.measures().window())
 			if reading.PrefetchP95 < tc.prefetch/2 || reading.SearchP95 < tc.deliberate/2 ||
 				reading.PrefetchP95 > 2*tc.prefetch || reading.SearchP95 > 2*tc.deliberate {
@@ -1360,7 +1499,7 @@ func TestAPercentileInsideItsBudgetFiresNothing(t *testing.T) {
 					tc.record(e, recorder, arm.took)
 				}
 				var reading statelog.Reading
-				r := &retention{metrics: recorder}
+				r := onDutysClock(&retention{metrics: recorder})
 				window := r.measures().window()
 				r.measures().read(&reading, time.Now(), window)
 				r.observed(&reading, window)
@@ -1427,7 +1566,7 @@ func TestASearchWithNoSemanticHalfAskedForIsNotDegraded(t *testing.T) {
 		e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64}, time.Millisecond)
 	}
 	var reading statelog.Reading
-	r := &retention{metrics: recorder}
+	r := onDutysClock(&retention{metrics: recorder})
 	r.observed(&reading, r.measures().window())
 	if reading.SearchDegradedFraction != 0 {
 		t.Fatalf("a company running lexical search by choice reports %.2f of "+
@@ -1543,7 +1682,7 @@ func TestAnAlarmClearsOnceItsHourRollsOutOfTheWindow(t *testing.T) {
 	}
 	recorder = recorder.WithClock(func() time.Time { return at })
 	e := &Engine{metrics: recorder}
-	r := &retention{metrics: recorder}
+	r := onDutysClock(&retention{metrics: recorder})
 
 	// One degraded search, and three good ones, all in one hour.
 	e.reportSearch(search.FanQuery{}, search.Answer{BucketsAnswered: 64, SemanticSkipped: true},
@@ -1622,7 +1761,7 @@ func everyLog(s *stateLog) map[string]string {
 
 // coveringEvery is a node's verified backup reaching every stream in logs.
 func coveringEvery(owner string, at time.Time, logs map[string]string) coord.BackupPoint {
-	p := coord.BackupPoint{Owner: owner, At: at, Verified: true,
+	p := coord.BackupPoint{Owner: owner, At: provedAt(at), Verified: true,
 		Streams: map[string]coord.Position{}}
 	for _, stream := range logs {
 		p.Streams[stream] = coord.Position{Stream: stream, Seq: 1}
@@ -1644,7 +1783,7 @@ func TestANodeWithNoBackupReportsTheAbsenceRatherThanAnAge(t *testing.T) {
 	if len(logs) == 0 {
 		t.Fatal("the node runs no log, so this case evaluates nothing")
 	}
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"})
 
 	none := r.Report(t.Context())
 	fired := backupAlarms(t, none)
@@ -1707,8 +1846,8 @@ func TestTheBackupAlarmAgesThePointThePolicyCounts(t *testing.T) {
 		// Nobody acknowledged anything, so no log has a counted backup.
 		{config.BackupFloorOperator, true},
 	} {
-		r := &retention{state: s, fleet: e.backends.Fleet, nodeID: "node-a",
-			cfg: config.TrackerRetention{BackupFloor: c.floor}}
+		r := onDutysClock(&retention{state: s, fleet: e.backends.Fleet, nodeID: "node-a",
+			cfg: config.TrackerRetention{BackupFloor: c.floor}})
 		fired := backupAlarms(t, r.Report(t.Context()))
 		for domain := range logs {
 			if _, got := fired[domain]; got != c.fires {
@@ -1735,12 +1874,12 @@ func TestEachLogIsTrimmedAndAgedByItsOwnAcknowledgement(t *testing.T) {
 		t.Fatalf("the node runs %v, and acknowledging one log proves nothing "+
 			"about a second", logs)
 	}
-	r := &retention{state: s, fleet: e.backends.Fleet, nodeID: "node-a",
-		cfg: config.TrackerRetention{BackupFloor: config.BackupFloorOperator}}
+	r := onDutysClock(&retention{state: s, fleet: e.backends.Fleet, nodeID: "node-a",
+		cfg: config.TrackerRetention{BackupFloor: config.BackupFloorOperator}})
 	acknowledge := func(stream string, seq uint64, at time.Time) {
 		t.Helper()
 		if err := e.backends.Fleet.PutBackupPoint(t.Context(), coord.BackupPoint{
-			Owner: coord.OperatorBackupOwner, At: at, Verified: true,
+			Owner: coord.OperatorBackupOwner, At: provedAt(at), Verified: true,
 			Streams: map[string]coord.Position{stream: {Stream: stream, Seq: seq}},
 		}); err != nil {
 			t.Fatalf("acknowledge %s: %v", stream, err)
@@ -1772,9 +1911,9 @@ func TestEachLogIsTrimmedAndAgedByItsOwnAcknowledgement(t *testing.T) {
 				domain)
 			continue
 		}
-		if seq != want[domain].seq || !at.Equal(want[domain].at) {
+		if seq != want[domain].seq || !at.Equal(provedAt(want[domain].at)) {
 			t.Errorf("%s: the term reaches %d at %v, want its own acknowledgement's "+
-				"%d at %v", domain, seq, at, want[domain].seq, want[domain].at)
+				"%d at %v", domain, seq, at.Shown(), want[domain].seq, want[domain].at)
 		}
 	}
 	report := r.Report(t.Context())
@@ -1812,7 +1951,7 @@ func TestTheRetentionReportShowsOnlyAFloorAtTheDomainsGeneration(t *testing.T) {
 	// after the reanchor below and publish a floor at the pages log's NEW
 	// generation, failing the case for a reason other than the rule.
 	e.stopRetention()
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"})
 	trackerName, pagesName := worklet.Domain{}.Name(), doclet.Domain{}.Name()
 
 	// A FLOOR AT EACH DOMAIN'S CURRENT GENERATION, blocked, so every field
@@ -1911,7 +2050,7 @@ func TestTheRetentionReportSaysWhichLogsEvictionsItCouldNotRead(t *testing.T) {
 		"no store at all":                                {nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := &retention{fleet: e.backends.Fleet, state: s, db: tc.db, nodeID: "node-a"}
+			r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, db: tc.db, nodeID: "node-a"})
 			report := r.Report(t.Context())
 			if len(report.Domains) == 0 {
 				t.Fatal("the report carries no domain rows, so this case shows nothing")
@@ -1950,7 +2089,7 @@ func TestTheRetentionReportNamesARecreatedLog(t *testing.T) {
 	e, js := aRunningNode(t)
 	s := e.core.Load().log
 	e.stopRetention()
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a"})
 	pagesName := doclet.Domain{}.Name()
 
 	rebuildLog(t, js, s.Domain(pagesName).spec)
@@ -2008,8 +2147,8 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a",
-		holders: presenceHolders{leases: lister}}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a",
+		holders: presenceHolders{leases: lister}})
 	report := r.Report(t.Context())
 	if n := lister.calls.Load(); n != 1 {
 		t.Errorf("one report listed the presence leases %d times, want once", n)
@@ -2037,8 +2176,8 @@ func TestOneDomainsUnreadableFloorStopsThatDomainsTrimAlone(t *testing.T) {
 	// that waits it out, so a time window passes its rows for this tick's.
 	// Only this loop publishes under its own node id ([coord.TrimFloor.By]),
 	// which must not be the node's.
-	r := &retention{fleet: fleet, state: e.core.Load().log, nodeID: "node-a",
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}}
+	r := onDutysClock(&retention{fleet: fleet, state: e.core.Load().log, nodeID: "node-a",
+		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
 	if own := e.core.Load().log.nodeID; own == r.nodeID {
 		t.Fatalf("the node is named %s, as this case's tick is, so its boot tick's "+
 			"rows would pass for this tick's", own)
