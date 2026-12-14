@@ -91,7 +91,8 @@ import {
   STATE_GLYPHS,
   waitingReason,
 } from "./ChangeRow.tsx";
-import { CodeList, useListSort } from "./CodeList.tsx";
+import { useListSort } from "~/app/frame/DataGrid.tsx";
+import { CodeList } from "./CodeList.tsx";
 import { REPO_PARAM, changeDiffHref, changeObject, compareHref } from "./paths.ts";
 import {
   DEFAULT_STATE,

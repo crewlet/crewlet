@@ -8,7 +8,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 
-import { addressKeys, DataGrid } from "./DataGrid.tsx";
+import { addressKeys, DataGrid, useListSort } from "./DataGrid.tsx";
 import { Router } from "~/app/router.tsx";
 import { expectConsole } from "~/test/console.ts";
 
@@ -193,6 +193,51 @@ describe("one reader per address key", () => {
     expect(addressKeys("tokens", undefined, false)).toEqual(["sort.tokens", "cols.tokens"]);
     expect(addressKeys(undefined, "list", false)).toEqual(["sort", "cols.list"]);
     expect(addressKeys("view", undefined, true)).toEqual(["cols.view"]);
+  });
+});
+
+/**
+ * A LIST DRAWN WITHOUT THE GRID (Gitlet's) keeps its sort by the grid's rule,
+ * and counts among a key's readers as a grid does.
+ */
+describe("a list's sort", () => {
+  function Sort({ name }: { name?: string }) {
+    const [sort, setSort] = useListSort(name);
+    return (
+      <>
+        <output aria-label={name ?? "sort"}>{sort}</output>
+        <button onClick={() => setSort("name")}>by name</button>
+        <button onClick={() => setSort("")}>default</button>
+      </>
+    );
+  }
+
+  // Mutation: read one key for every list, or write the default.
+  test("reads sort= or sort.<name>=, and the default writes no key", () => {
+    location.hash = "#/x?sort=-at&sort.repos=size";
+    render(
+      <Router>
+        <Sort />
+        <Sort name="repos" />
+      </Router>,
+    );
+    expect(screen.getByRole("status", { name: "sort" }).textContent).toBe("-at");
+    expect(screen.getByRole("status", { name: "repos" }).textContent).toBe("size");
+    fireEvent.click(screen.getAllByRole("button", { name: "default" })[0]!);
+    expect(location.hash).not.toMatch(/[?&]sort=/);
+    expect(location.hash).toContain("sort.repos=size");
+  });
+
+  // Mutation: let a list and a grid share a key unreported.
+  test("on a grid's key is reported", () => {
+    expectConsole("error", /Two grids read the address key "sort"/);
+    location.hash = "#/x";
+    render(
+      <Router>
+        <Sort />
+        <DataGrid<Row> rows={ROWS} rowKey={(r) => r.id} columns={COLUMNS} />
+      </Router>,
+    );
   });
 });
 
