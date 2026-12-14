@@ -35,13 +35,17 @@ func TestAResumedTurnFromAHolderBehindIsDrawnRunning(t *testing.T) {
 			at("2026-06-14T12:00:05Z"), id("c1")))
 		return s
 	}
-	resume := env("agent_turn_started", turnPayload("tn-1", map[string]any{"resumed": true, "node": "core-2"}),
-		at("2026-06-14T11:30:00Z"), id("s2"))
+	// Each case gets its own: Apply stamps the envelope it is handed, so one
+	// shared between parallel cases is a write from two goroutines.
+	resume := func() *livestate.Envelope {
+		return env("agent_turn_started", turnPayload("tn-1", map[string]any{"resumed": true, "node": "core-2"}),
+			at("2026-06-14T11:30:00Z"), id("s2"))
+	}
 
 	t.Run("after its park", func(t *testing.T) {
 		t.Parallel()
 		s := parkedOnCore1(t)
-		s.Apply(resume)
+		s.Apply(resume())
 		o := overlayOf(t, s, "Lead")
 		if turn := soleTurn(t, o.Turns); turn == nil || turn.Stage != livestate.StageContext || turn.Node != "core-2" {
 			t.Fatalf("turn = %+v, want the resumed segment gathering context on core-2", turn)
@@ -60,7 +64,7 @@ func TestAResumedTurnFromAHolderBehindIsDrawnRunning(t *testing.T) {
 		if turn := soleTurn(t, overlayOf(t, s, "Lead").Turns); turn != nil {
 			t.Fatalf("set-up: turn = %+v, want the lost run's turn ended", turn)
 		}
-		s.Apply(resume)
+		s.Apply(resume())
 		o := overlayOf(t, s, "Lead")
 		if turn := soleTurn(t, o.Turns); turn == nil || turn.Stage != livestate.StageContext {
 			t.Fatalf("turn = %+v, want the turn its own start reopened", turn)
