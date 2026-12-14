@@ -28,9 +28,9 @@ func allSkills() *fakeCatalogue {
 			phases:  []Phase{PhaseExecute, PhaseSubagent},
 		},
 		{
-			key: "tool:refresh_memory", tool: "refresh_memory",
-			summary: "Search personal memory again after recon changed the picture.",
-			body:    "MEMORY-BODY",
+			key: "tool:search_knowledge", tool: "search_knowledge",
+			summary: "Search the team's pages again after recon changed the picture.",
+			body:    "KNOWLEDGE-BODY",
 			phases:  []Phase{PhaseExecute, PhaseSubagent},
 		},
 	}}
@@ -52,7 +52,7 @@ func worker(seat Seat, cat SkillCatalogue, tools, servers []string) string {
 func TestTheExecutorsPromptListsNoToolSkill(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: []string{
-		"refresh_memory", "load_tool_skill", "reflect_and_persist",
+		"search_knowledge", "load_tool_skill", "lookup_colleague",
 	}}).Text
 	excludes(t, p, "## Tool skills", "load_tool_skill", "(required — load before use)")
 }
@@ -66,10 +66,10 @@ func TestNoPhaseInlinesSkillBodies(t *testing.T) {
 	s := engineer()
 	for name, p := range map[string]string{
 		"review":   BuildReview(s, ReviewInput{Skills: cat, MCPServers: engineerServers}).Text,
-		"subagent": worker(s, cat, []string{"refresh_memory"}, engineerServers),
+		"subagent": worker(s, cat, []string{"search_knowledge"}, engineerServers),
 	} {
 		t.Run(name, func(t *testing.T) {
-			excludes(t, p, "MENTIONS-BODY", "GITHUB-BODY", "MEMORY-BODY")
+			excludes(t, p, "MENTIONS-BODY", "GITHUB-BODY", "KNOWLEDGE-BODY")
 			// Each header that can load points the model at the
 			// explicit-load mechanism and must never promise automatic
 			// injection — a model that believes the body is coming skips
@@ -94,11 +94,11 @@ func TestACatalogueFiresOnToolsAndServers(t *testing.T) {
 
 	// A tool-keyed skill needs its tool in the surface.
 	without := worker(engineer(), cat, nil, engineerServers)
-	excludes(t, without, "tool:refresh_memory")
+	excludes(t, without, "tool:search_knowledge")
 
-	with := worker(engineer(), cat, []string{"refresh_memory"}, engineerServers)
-	contains(t, with, "## Tool skills", "tool:refresh_memory",
-		"Search personal memory again after recon")
+	with := worker(engineer(), cat, []string{"search_knowledge"}, engineerServers)
+	contains(t, with, "## Tool skills", "tool:search_knowledge",
+		"Search the team's pages again after recon")
 
 	// A server-keyed skill fires on the servers the surface holds,
 	// independent of tools: the engineer's holds atlassian and github.
@@ -139,8 +139,8 @@ func TestAServerSkillFiresOnTheServersTheSurfaceHolds(t *testing.T) {
 // downstream would report it as anything but a larger bill.
 func TestCatalogueOrdersEntriesByKey(t *testing.T) {
 	t.Parallel()
-	p := worker(engineer(), allSkills(), []string{"refresh_memory"}, engineerServers)
-	order(t, p, "- `mcp:github`", "- `skill:platform_mentions`", "- `tool:refresh_memory`")
+	p := worker(engineer(), allSkills(), []string{"search_knowledge"}, engineerServers)
+	order(t, p, "- `mcp:github`", "- `skill:platform_mentions`", "- `tool:search_knowledge`")
 }
 
 // Operators routinely author summaries as YAML "|" literal blocks; an
@@ -223,14 +223,13 @@ func TestNoRegistryMeansNoSkillScaffolding(t *testing.T) {
 	empty := &fakeCatalogue{}
 	for name, p := range map[string]string{
 		"executor": BuildExecutor(s, ExecutorInput{AvailableTools: []string{
-			"reflect_and_persist", "query_knowledge", "refresh_memory",
+			"lookup_colleague", "query_knowledge", "search_knowledge",
 		}}).Text,
 		"review/empty":   BuildReview(s, ReviewInput{Skills: empty}).Text,
 		"subagent/empty": worker(s, empty, nil, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			excludes(t, p, "## Tool skills",
-				"## Persisting durable facts",
 				"## Mentioning teammates", "## GitHub tools")
 		})
 	}
@@ -241,7 +240,7 @@ func TestNoRegistryMeansNoSkillScaffolding(t *testing.T) {
 func TestAWorkersCatalogueIsScopedToItsSurface(t *testing.T) {
 	t.Parallel()
 	p := worker(engineer(), allSkills(), nil, engineerServers)
-	excludes(t, p, "tool:refresh_memory")
+	excludes(t, p, "tool:search_knowledge")
 	// Server-keyed skills still fire: they key on the servers the surface
 	// holds, not on the tool list.
 	contains(t, p, "mcp:github")

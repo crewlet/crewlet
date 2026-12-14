@@ -29,7 +29,7 @@ import (
 // Neither takes a seat: both read the bound turn's ([turnctx.Turn.Handle]),
 // which the tool bridge sets whatever the request carried, so another seat's
 // turn id reads a row that does not exist and is answered as one nobody has.
-// The seat reads them whoever the reading turn acts for, as it does its diary.
+// The seat reads them whoever the reading turn acts for.
 // Each call is one linearizable read of the executor log at the seat's level,
 // which executordomain.LinearizableReadsPerSeatDay counts. A read writes no
 // record and no hold: a hold would be a write a model originates, and would keep
@@ -888,4 +888,13 @@ func wantedOf(filter executor.TranscriptFilter) string {
 		return "holds every word of `match`"
 	}
 	return "is of the kinds asked"
+}
+
+// clampInt bounds a model-supplied count into what a prompt can carry.
+//
+// The floor stays a parameter: the ceiling is about prompt weight, the floor
+// about a tool that returns nothing, and folding one in hides which a caller
+// means.
+func clampInt(v, lo, hi int) int { //nolint:unparam // see the doc comment
+	return min(max(v, lo), hi)
 }

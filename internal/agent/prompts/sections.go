@@ -50,8 +50,8 @@ func BuildIdentitySection(s Seat, reports roster) []string {
 	return parts
 }
 
-// BuildIdentityLine is the one-line identity for the review and onboarding
-// phases: their user message carries what they are about, so the reporting
+// BuildIdentityLine is the one-line identity for the review phase: its user
+// message carries what they are about, so the reporting
 // line and unit context are not needed.
 func BuildIdentityLine(s Seat) string {
 	if !s.ok() {

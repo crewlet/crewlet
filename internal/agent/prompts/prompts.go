@@ -3,9 +3,9 @@
 // Each phase gets only what it needs. Org-config context (mission / vision /
 // policies / role profile / unit context / team roster) renders directly into
 // the executor's prompt from the in-memory org chart — no DB seed step, no
-// per-turn knowledge round-trip. Static org config is in the prompt;
-// agent-written diary memory arrives as the "## Personal memory" prefetch
-// block, and the team knowledge base is the executor's to search.
+// per-turn knowledge round-trip. Static org config is in the prompt, and the
+// team knowledge base is the executor's to search; the harness's own memory is
+// the seat's only memory.
 //
 //   - Executor — identity + role profile + unit context + org mission/vision +
 //     full policies + roster (team-member profiles for leads, for as many
@@ -19,8 +19,6 @@
 //   - Review — one-line identity + the rules that decide its decision + the
 //     round's evidence + the skills scoped to review. No policies, no
 //     roster: the reviewer judges one round's record and needs nothing else.
-//   - Onboarding — one-line identity + the one-time setup contract + the
-//     tools it can discover.
 //   - Sub-agent — parent-provided task prompt + the tools it can discover +
 //     the mandated runtime rules.
 //

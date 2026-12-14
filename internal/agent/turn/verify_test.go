@@ -15,19 +15,19 @@ import (
 func TestDeliverableIsServerBackedAndNotAKnownRead(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
-		Catalogue: []string{"slack_post", "slack_history", "reflect_and_persist", "tracker_do"},
+		Catalogue: []string{"slack_post", "slack_history", "set_pins", "tracker_do"},
 		// The registry computed this: slack_history is annotated read-only
-		// so it is absent, and reflect_and_persist is a first-party tool
+		// so it is absent, and set_pins is a first-party tool
 		// registered without tools.DeliversTo().
 		Deliveries: map[string]string{"slack_post": "test", "tracker_do": "test"},
 		KnownReads: []string{"slack_history"},
 	}
 	for name, want := range map[string]bool{
-		"slack_post":          true,  // server-backed write
-		"tracker_do":          true,  // server-backed, unannotated — fail closed
-		"slack_history":       false, // positively read-only
-		"reflect_and_persist": false, // a builtin, however much it writes
-		"never_registered":    false,
+		"slack_post":       true,  // server-backed write
+		"tracker_do":       true,  // server-backed, unannotated — fail closed
+		"slack_history":    false, // positively read-only
+		"set_pins":         false, // a builtin, however much it writes
+		"never_registered": false,
 	} {
 		if got := turn.Deliverable(name, s); got != want {
 			t.Errorf("Deliverable(%q) = %v, want %v", name, got, want)
@@ -55,14 +55,14 @@ func TestDeliveredIgnoresFailedCalls(t *testing.T) {
 // (internal/agent/runner/phases.go), so "not proven read-only" reads true for
 // the executor's own terminator and every turn that closed a round would be
 // abandoned. The rest is annotated and none open-world: the discovery pair is
-// read-only and closed-world, and the sub-agent spawner and
-// `reflect_and_persist` are closed-world writes.
+// read-only and closed-world, and the sub-agent spawner and `set_pins` are
+// closed-world writes.
 func TestATurnsOwnMachineryIsNoAct(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
 		Catalogue: []string{
 			"slack_post", "slack_history", "tracker_do", "submit_work",
-			"activate_tool", "reflect_and_persist", "a2a_ask", "github_open_pr",
+			"activate_tool", "set_pins", "a2a_ask", "github_open_pr",
 			"web_search",
 		},
 		Deliveries:     map[string]string{"slack_post": "test", "tracker_do": "test"},
@@ -80,13 +80,13 @@ func TestATurnsOwnMachineryIsNoAct(t *testing.T) {
 		// !ReadOnlyProven, and the reason it is not written that way: a
 		// healthy turn calls them constantly. None delivers or says
 		// open-world — submit_work carries no annotations at all, and the
-		// discovery pair and the diary are annotated closed-world — so none
+		// discovery pair and the pins are annotated closed-world — so none
 		// trips the rule, which these cases assert by leaving all three
 		// unclassified here.
-		"submit_work":         false,
-		"activate_tool":       false,
-		"reflect_and_persist": false, // an agent's own diary is not the world
-		"never_registered":    false,
+		"submit_work":      false,
+		"activate_tool":    false,
+		"set_pins":         false, // a seat's own pins are not the world
+		"never_registered": false,
 	} {
 		if got := turn.Acted([]ledger.Call{{Name: name}}, s); got != want {
 			t.Errorf("Acted(%q) = %v, want %v", name, got, want)
@@ -533,7 +533,7 @@ func TestANoActionAfterAnActIsCorrectedNotSkipped(t *testing.T) {
 // WHAT A TURN ACTED WITH IS SAID ONCE A TOOL, IN NAME ORDER, AND BOUNDED. A
 // correction is carried into every later round's brief, so it names each
 // acting tool once however often it was called, five at most and then how many
-// more; it names no read, no failed call and no diary write, and it is empty —
+// more; it names no read, no failed call and no write to its own state, and it is empty —
 // never "none" — exactly where the turn did not act, so no correction can say
 // a turn called nothing.
 //
@@ -554,7 +554,7 @@ func TestActedWithNamesEachActingToolOnceAndCountsTheRest(t *testing.T) {
 	}{
 		"each acting tool once, in name order": {
 			calls: []ledger.Call{{Name: "react_to_message"}, {Name: "a2a_ask"}, {Name: "web_search"},
-				{Name: "a2a_ask"}, {Name: "comment_on_work_item", Failed: true}, {Name: "reflect_and_persist"}},
+				{Name: "a2a_ask"}, {Name: "comment_on_work_item", Failed: true}, {Name: "set_pins"}},
 			want: `"a2a_ask" and "react_to_message"`,
 		},
 		"a record of reads":        {calls: []ledger.Call{{Name: "web_search"}, {Name: "get_work_item"}}, want: ""},

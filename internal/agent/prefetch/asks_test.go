@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -69,9 +68,9 @@ func TestATurnWithAPersonListsTheSeatsOpenAsksToThem(t *testing.T) {
 	}}}
 	o.Normalize()
 	asks := &ownAsks{open: map[string]int{"ana": 12, "bo": 1, "qa": 4}}
-	r := prefetch.Request{Seat: o.Role("lead"), AgentID: "agent-1", Org: o,
+	r := prefetch.Request{Seat: o.Role("lead"), Org: o,
 		Boundary: provenance.NewBoundary(),
-		Senders: []learning.Subject{
+		Senders: []prefetch.Subject{
 			{Handle: "ana", Name: "Ana Lind"}, {Handle: "qa", Name: "Quality"},
 			{Handle: "ana", Name: "Ana Lind"}, {ExternalID: "U9", Platform: "chat", Name: "Stranger"},
 			{Handle: "bo", Name: "Bo Reyes"},
@@ -125,8 +124,8 @@ func TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce(t *testing.T) {
 		func() (time.Duration, time.Duration, bool) { return time.Hour, within, true })
 	asks := &ownAsks{open: map[string]int{"ana": 1, "bo": 1}}
 	fetch(t, prefetch.Sources{Asks: asks, Fleet: clock}, prefetch.Request{Seat: o.Role("lead"),
-		AgentID: "agent-1", Org: o, Boundary: provenance.NewBoundary(),
-		Senders: []learning.Subject{{Handle: "ana", Name: "Ana Lind"}, {Handle: "bo", Name: "Bo Reyes"}}})
+		Org: o, Boundary: provenance.NewBoundary(),
+		Senders: []prefetch.Subject{{Handle: "ana", Name: "Ana Lind"}, {Handle: "bo", Name: "Bo Reyes"}}})
 	if len(asks.at) != 2 || reads != 1 {
 		t.Fatalf("read the asks %d times on %d readings of the fleet, want two on one", len(asks.at), reads)
 	}
@@ -153,8 +152,8 @@ func TestOpenAsksWithNoFleetClockAreRefused(t *testing.T) {
 	o.Normalize()
 	unread := &ownAsks{open: map[string]int{"ana": 1}}
 	got := fetch(t, prefetch.Sources{Asks: unread}, prefetch.Request{Seat: o.Role("lead"),
-		AgentID: "agent-1", Org: o, Boundary: provenance.NewBoundary(),
-		Senders: []learning.Subject{{Handle: "ana", Name: "Ana Lind"}}}).OpenAsks
+		Org: o, Boundary: provenance.NewBoundary(),
+		Senders: []prefetch.Subject{{Handle: "ana", Name: "Ana Lind"}}}).OpenAsks
 	if got != "" || len(unread.asked) != 0 {
 		t.Errorf("open asks with no fleet clock read %v and rendered %q, want neither", unread.asked, got)
 	}

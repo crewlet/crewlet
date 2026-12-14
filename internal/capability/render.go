@@ -26,8 +26,7 @@ const (
 
 	ChangesHeading = "## What changed since your last turn"
 	changesIntro   = "Your access changed. These lines are current and replace anything you " +
-		"remember, or that earlier messages in this conversation say, about the same access. " +
-		"Keep each corrected fact with `" + toolname.ReflectAndPersist + "`."
+		"remember, or that earlier messages in this conversation say, about the same access."
 )
 
 // YourAccess renders the "## Your access" section: one line per granted

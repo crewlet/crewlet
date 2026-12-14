@@ -59,8 +59,7 @@ func (r *Runner) workerCatalogue() string {
 // spawnEntry is the sub-agent tool as it goes onto a phase surface, or the
 // zero Entry when this turn cannot spawn.
 //
-// EXECUTE ONLY: review judges finished work, and onboarding reads the team's
-// own pages; neither is fan-out work.
+// EXECUTE ONLY: review judges finished work, which is not fan-out work.
 func (r *Runner) spawnEntry(ctx context.Context, m meter, ph phase.Phase, round int,
 	snapshot tools.Snapshot, surface func() *tools.Surface,
 ) tools.Entry {

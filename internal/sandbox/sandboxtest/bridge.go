@@ -226,7 +226,7 @@ func testABridgedRunsSpendIsTheNewestTotal(t *testing.T, s sandbox.PendingStore)
 	// The third call's total lands before the second's.
 	for _, n := range []int{1, 3, 2} {
 		if recorded, err := s.AppendBridgeCall(ctx, r.TurnID, sandbox.BridgeAppend{
-			Launch: launch, Call: sandbox.BridgeCall{Name: "refresh_memory"}, Spent: bridged(n),
+			Launch: launch, Call: sandbox.BridgeCall{Name: "lookup_colleague"}, Spent: bridged(n),
 		}); err != nil || !recorded {
 			t.Fatalf("append %d = %v, %v; want it recorded on job %q", n, recorded, err, launch)
 		}

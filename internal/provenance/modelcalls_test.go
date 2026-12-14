@@ -73,10 +73,6 @@ var modelCalls = map[string]modelCall{
 		"internal/assistant/catalog.TestEveryAssistantToolResultIsFenced",
 		"internal/assistant.TestThePageContextIsFencedAndARemovedPageIsAbsent",
 	}},
-	"internal/agent/extension/llmjudge.go:Decide": {tests: []string{
-		"internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused",
-		"internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused",
-	}},
 	// THE SEAT'S EXECUTOR, its harness's run (ADR-0066): launched with the
 	// seat's system prompt and the turn's brief. Every foreign word in either
 	// arrived fenced under the token of the segment that built it (the trigger,
