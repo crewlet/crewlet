@@ -98,6 +98,12 @@
   - `internal/gitlet/compact.TestAnUnreadCodeLogClockAgesNoRow`
   - `internal/gitlet/compact.TestAPublicationsIntervalIsNeverEarlyOnTheBrokersNanoseconds`
   - `internal/gitlet/mirror.TestAPullMirrorsLastSyncIsAgedOnTheCodeLogsClock`
+  - `internal/atlasdomain.TestAnAgentsClaimIsStampedWithTheLogsInstant`
+  - `internal/atlas.TestAnAgentsClaimPassesAWindowStrictlyOnTheLogsMicroseconds`
+  - `internal/atlas/gather.TestAnAgentsClaimLapsesOnTheAtlasLogsClock`
+  - `internal/agent/builtin.TestAnAgentsReconfirmIsJudgedOnTheAtlasLogsClock`
+  - `internal/agent/builtin.TestAnAgentsReconfirmWaitsForTheAtlasLogsClock`
+  - `internal/engine.TestTheAtlasToolsReadTheAtlasLogsClockWhereThisNodeRunsIt`
   - `internal/worklet.TestADutyNodeAheadDoesNotRepairALiveWritersEdge`
   - `internal/worklet.TestTheRepairIsNeverEarlyOnTheLogsClock`
   - `internal/worklet.TestAnUnreadLogClockRepairsNothing`
@@ -195,6 +201,15 @@ publications, and a pull mirror's last sync its next, on that log's clock read
 once a pass; a node's own marks (when it first listed a tail, its last
 attempt) stay on its own clock. Unread, only a repository never published is
 published, by its own wait, and no mirror already synced is synced.
+
+The atlas log stamps an agent's claim: its writer leaves the claim's instant
+off the record, as a person's, so the applier stores the broker's. The fold
+lapses an agent's claim and marks it stale, and the agent tools judge when a
+seat's own claim is due again, on that log's clock read once per read of the
+atlas (`gather.Request.Clock`). Unread, no claim lapses or goes stale, and a
+record that turns on its own claim's age is refused retryably. Whether an
+entry was used recently stays on the reader's own clock: a month against
+stamps from several writers, which a skew shifts by at most that skew.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so

@@ -61,7 +61,7 @@ Each claim's confidence is derived by the engine from its source and the evidenc
 | An agent, backed by a repository file it read in the same turn | Likely |
 | An agent, backed only by text anybody could have written (a message, a page, a work item) | Unconfirmed |
 
-An agent's fact nothing else supports is shown as stale after 30 days and no longer counts after 180 ([What agents record](#what-agents-record)).
+An agent's fact nothing else supports is shown as stale after 30 days and no longer counts after 180 ([What agents record](#what-agents-record)). Its age is counted from when the atlas log took it, on that log's clock, never a node's own ([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)): a node whose clock runs ahead never drops a claim early. While that clock cannot be read, no claim goes stale or lapses.
 
 ### What the settings and Gitlet show
 
@@ -200,7 +200,7 @@ An agent records what it met while working (a server over SSH, a vendor through 
 
 **What an agent never does.** It never removes or retires anything: a dispute stands beside what the atlas holds, never replaces it, and sends the entry to Review only where the cited call was a read of a server, vendor or repository. It never sets a purpose, environment, importance, owner or what depends on what; those are a person's. It never says two entries are the same. It records nothing in a turn somebody outside the company woke, or a person without Atlas ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A value or key shaped like a credential is refused, even where a server printed it, and the refusal never repeats it.
 
-**The caps.** A turn records at most 20 times, and an agent at most 200 times per UTC day across its turns, counted fleet-wide. A record of what the atlas already holds (the agent's own backed claim from the last week, or the same value from the settings, the engine's records, a person or an integration) writes nothing and counts against neither. After a week the agent's claim is written again, so a fact it keeps meeting does not go stale.
+**The caps.** A turn records at most 20 times, and an agent at most 200 times per UTC day across its turns, counted fleet-wide. A record of what the atlas already holds (the agent's own backed claim from the last week, or the same value from the settings, the engine's records, a person or an integration) writes nothing and counts against neither. After a week the agent's claim is written again, so a fact it keeps meeting does not go stale. The week is counted on the atlas log's clock too; while it cannot be read, a record that depends on the agent's own earlier claim is refused, to be tried again shortly.
 ## What waits for a person, and what reaches an Inbox
 
 What waits is computed on every read and stored nowhere ([Review](../guides/atlas.md#review)): a fact or relation the sources disagree on, and an entry only an agent reported. A waiting entry carries what each agent said behind it, newest first: seat, turn, the cited call's tool and what it is evidence of.
