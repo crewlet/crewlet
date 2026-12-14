@@ -116,9 +116,12 @@ func (w *Writer) PutHarnessFile(ctx context.Context, c Call, objects HarnessObje
 		return HarnessResult{}, invalid("file %q is of kind %q, not one of %v", f.Path, f.Kind, executorkeep.FileKinds)
 	case w.formats[f.Format] == nil:
 		return HarnessResult{}, invalid("file %q names format %q, which this build does not keep", f.Path, f.Format)
-	case !utf8.ValidString(f.Content) || len(f.Content) > executorkeep.HarnessFileMaxBytes:
-		return HarnessResult{}, invalid("file %q is not text within %d bytes", f.Path,
-			executorkeep.HarnessFileMaxBytes)
+	case !utf8.ValidString(f.Content):
+		return HarnessResult{}, invalid("file %q is not UTF-8 text: a harness file is kept as text "+
+			"its harness hands to a model; keep binary content in the seat's workspace instead", f.Path)
+	case len(f.Content) > executorkeep.HarnessFileMaxBytes:
+		return HarnessResult{}, invalid("file %q is %d bytes, past the %d a harness file may hold: "+
+			"split it or shorten it", f.Path, len(f.Content), executorkeep.HarnessFileMaxBytes)
 	}
 	return w.writeHarness(ctx, c, objects, handle, harness, OpHarnessPut, nil,
 		func(p *harnessPlanner) error { return p.putWhole(f) })
@@ -221,8 +224,9 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, objects HarnessObject
 		out.Recorded, err = w.harnessRecorded(ctx, record)
 		return out, err
 	}
-	return HarnessResult{}, fmt.Errorf("%w: %s's %s files, over %d plans", ErrConflict, handle, harness,
-		harnessRounds)
+	return HarnessResult{}, fmt.Errorf("%w: %s's %s files, over %d plans: another run or a person "+
+		"kept writing them; write again once they settle, from a fresh read of the set", ErrConflict,
+		handle, harness, harnessRounds)
 }
 
 // harnessSnap is one snapshot of a set: its rows and the basis a plan made

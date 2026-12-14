@@ -12,7 +12,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 )
+
+// log is the component logger. The applier holds nothing (rule 1); a line
+// it writes changes no row, so every node still writes the same ones.
+var log = logging.Get("executordomain")
 
 // THE HARNESS CASE (package doc, "A seat's harness files"): a record names
 // the files it writes whole and the paths it removes, each decided by its
@@ -104,8 +109,18 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 	if !ok {
 		return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T", c.record.Op, c.position, payload)
 	}
-	if !c.on(HarnessSubject(p.Handle, p.Harness)) || !harnessAdmitted(c.record.Op, p) ||
-		len(c.record.Actor) > executorkeep.ActorMaxBytes {
+	if !c.on(HarnessSubject(p.Handle, p.Harness)) || !harnessAdmitted(c.record.Op, p) {
+		return 0, nil
+	}
+	if len(c.record.Actor) > executorkeep.ActorMaxBytes {
+		// NEVER SILENT: the writer refuses such an actor, so a record carrying
+		// one came from a build or a writer that broke that rule, and its rows
+		// would break the read answer's bound ([HarnessSetMaxBytes]).
+		log.WarnContext(ctx, "executor_harness_record_skipped",
+			"position", c.position.String(), "op", string(c.record.Op), "handle", p.Handle,
+			"harness", p.Harness, "actor_bytes", len(c.record.Actor), "cap", executorkeep.ActorMaxBytes,
+			"detail", "the record names an actor longer than the cap and writes no rows; "+
+				"find the writer that recorded it at this position")
 		return 0, nil
 	}
 	removal, err := readRemoval(ctx, tx, p.Handle)
