@@ -155,10 +155,10 @@ import { runStanding } from "~/lib/runStanding.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN, GITLET, WORKLET } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
+import { useHumanSeats } from "~/lib/directory.ts";
 import {
   canManagePeople,
   SeatHolding,
-  useHumanSeats,
   useSeatGesture,
   type SeatGesture,
 } from "~/components/people.tsx";

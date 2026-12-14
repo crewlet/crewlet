@@ -78,7 +78,7 @@ import {
   dockBesidePane,
   dockCap,
 } from "~/app/layout.ts";
-import { UnboundRemedy } from "~/components/people.tsx";
+import { UnboundRemedy } from "~/components/UnboundRemedy.tsx";
 import { useChatActivity, useChatRead, useCoalesced } from "~/lib/chatLive.ts";
 import { badgesAreMeasured, useChatRooms, useChatWaiting } from "~/lib/chatRooms.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";

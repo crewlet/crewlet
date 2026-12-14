@@ -105,12 +105,12 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { WORKLET, accessNames } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
+import { useHumanSeats } from "~/lib/directory.ts";
 import {
   canManagePeople,
   SEAT_GESTURE_WORDS,
   useSeatGesture,
   seatGestures,
-  useHumanSeats,
 } from "~/components/people.tsx";
 import type { HumanSeat } from "~/contract/identity.ts";
 import {

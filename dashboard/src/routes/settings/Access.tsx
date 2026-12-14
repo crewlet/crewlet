@@ -144,11 +144,15 @@ import {
 } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import {
+  DIRECTORY_READ,
+  directoryMoved,
+  useDirectoryMoved,
+  useHumanSeats,
+} from "~/lib/directory.ts";
+import {
   CancelInvitation,
   canManagePeople,
   ConfirmDialog,
-  DIRECTORY_READ,
-  directoryMoved,
   endedWord,
   holderName,
   credentialTimeColumns,
@@ -157,8 +161,6 @@ import {
   listsNoCompany,
   MintTokenDialog,
   ShownOnce,
-  useDirectoryMoved,
-  useHumanSeats,
 } from "~/components/people.tsx";
 import { DIRECTORY_PAGE_MAX, type HumanSeat } from "~/contract/identity.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";

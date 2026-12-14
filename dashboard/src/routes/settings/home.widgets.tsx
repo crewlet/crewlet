@@ -25,7 +25,7 @@ import {
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
-import { DIRECTORY_READ, useHumanSeats } from "~/components/people.tsx";
+import { DIRECTORY_READ, useHumanSeats } from "~/lib/directory.ts";
 import { alarmTitle, alarmsLink } from "~/lib/alarms.ts";
 import { useNow } from "~/lib/clock.ts";
 import { plural, relTime } from "~/lib/format.ts";
