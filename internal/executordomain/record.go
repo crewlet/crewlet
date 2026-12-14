@@ -132,9 +132,11 @@ const boxArchiveVersion = 17
 // session within the bound ([Capture.ShedPlans]), which the apply keeps on the
 // turn's row. An older build retains it: applied without it, its row would show
 // the session's plans as whole, and its readers would not say which were left
-// out. Not gated on statelog.Readers, as [trimmedVersion] is not: a take cannot
-// keep the shed unsaid, so a node still reading 17 holds the capture until it
-// is upgraded rather than name a session no surface says lacks its plans.
+// out. Written only once every node applying the log reads it
+// (internal/sandbox's SessionPolicy.ShedRead, from statelog.Readers): a node
+// still reading 17 would hold the capture, and its seat's continuation with
+// it, so until then a take sheds nothing and refuses a session still past the
+// bound once trimmed, as before plans were shed.
 const shedPlansVersion = 18
 
 // BoxArchiveVersion is what a sealed box's every record is stamped at,
@@ -145,6 +147,11 @@ const BoxArchiveVersion = boxArchiveVersion
 // at, exported for the gate that writes the field only once every reader reads
 // it.
 const KeptOnEndVersion = keptOnVersion
+
+// ShedCaptureVersion is what a capture naming the plan files its pack shed is
+// stamped at, exported for the gate that keeps a shed only once every reader
+// reads it.
+const ShedCaptureVersion = shedPlansVersion
 
 // PlainCaptureVersion is what a capture stating its plaintext is stamped at,
 // exported for the gate that writes the field only once every reader reads it.
