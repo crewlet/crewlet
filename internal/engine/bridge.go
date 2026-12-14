@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -670,19 +669,14 @@ func (l *bridgeLedger) spent() sandbox.EngineSpend {
 
 // engineSpendOf is a bridged meter's total in the shape a run's row carries.
 func engineSpendOf(b runner.Bridged) sandbox.EngineSpend {
-	return sandbox.EngineSpend{Aux: auxTokensOf(b.Aux), Workers: b.Workers,
-		WorkerInput: b.WorkerInput, WorkerOutput: b.WorkerOutput}
+	return sandbox.EngineSpend{Workers: b.Workers, WorkerInput: b.WorkerInput,
+		WorkerOutput: b.WorkerOutput}
 }
 
 // bridgedOf is [engineSpendOf] read back, the total a taken-over run's meter
-// starts from ([runner.NewBridgedSpendFrom]). The row keeps no count of
-// auxiliary calls, only their tokens, and nothing reads that count.
+// starts from ([runner.NewBridgedSpendFrom]).
 func bridgedOf(s sandbox.EngineSpend) runner.Bridged {
-	return runner.Bridged{
-		Aux: auxspend.Spent{Input: s.Aux.Input, Output: s.Aux.Output,
-			CacheRead: s.Aux.CacheRead, CacheWrite: s.Aux.CacheWrite},
-		Workers: s.Workers, WorkerInput: s.WorkerInput, WorkerOutput: s.WorkerOutput,
-	}
+	return runner.Bridged{Workers: s.Workers, WorkerInput: s.WorkerInput, WorkerOutput: s.WorkerOutput}
 }
 
 // encodeArgs renders a call's arguments as the JSON text the log holds, by

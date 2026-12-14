@@ -222,7 +222,7 @@
 | `eventfan` | Answers the fleet's turn-level history (events, turns, traces, tool calls, outcomes) by asking every data node its own store at query time and merging exactly, with a coverage naming nodes that did not answer (ADR-0021) |
 | `tokens` | Rolls LLM spend into the one breakdown a dashboard renders (phase, model, provider, worker, seat, time), for the live window and for named windows read from the replicated `usage` domain. |
 | `coalesce` | How a node publishes a record it makes many times a second: occurrences folded per key, sealed into one retry-safe event a flush, published off the caller's path (ADR-0008); `auxspend` and `gitlet/readaudit` own the records |
-| `auxspend` | The seats' auxiliary-model spend, recorded: the `Use` attribution, the per-turn `Tally` and `Budget` meter, and the `Ledger` coalescing calls into `auxiliary_spend` records |
+| `auxspend` | The seats' auxiliary-model spend, recorded: the `Use` attribution and its `Budget` meter, and the `Ledger` coalescing calls into `auxiliary_spend` records |
 | `tracing` | OpenTelemetry wiring: one always-installed TracerProvider configured from `OTEL_*`, and the conversion between OTel spans and the event envelope's trace ids |
 | `notify` | The backend-neutral notification spine: conversation keys, digest coalescing, party resolution, the rate valve, wake-body fencing, and thread reads and status writes across chat surfaces. |
 | `backup` | A restorable copy of a node's store, streams and objects, taken from inside the engine because it alone reaches all three; the manifest, written last, is the claim. |

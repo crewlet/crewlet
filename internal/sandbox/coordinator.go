@@ -274,7 +274,7 @@ type ResumeRequest struct {
 
 	// Engine is what the ENGINE spent on the job outside every segment of the
 	// turn (its bridged calls, [LaunchRecord.Bridged]), charged here because no
-	// segment tallied it.
+	// segment counted it.
 	Engine EngineSpend
 
 	// Ended is how the harness said the run ended (answer, error, success)

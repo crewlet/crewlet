@@ -3,7 +3,6 @@ package engine
 import (
 	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/auxspend"
 )
 
 // The round-cap extension judge: the one [extension.Judge] implementation,
@@ -17,9 +16,9 @@ import (
 // the seat, no epoch) is not a failure: extension.Consider reads it as "do
 // not ask".
 //
-// use's Budget meters the judge's own call, asked immediately before it
-// ([extension.LLMJudge.WithHold]).
-func (e *Engine) judgeFor(c *Company, handle string, use auxspend.Use) extension.Judge {
+// hold is the turn's meter, asked immediately before the judge's own call
+// ([extension.LLMJudge.WithHold]); nil asks nothing.
+func (e *Engine) judgeFor(c *Company, handle string, hold extension.Hold) extension.Judge {
 	if c == nil || c.Org == nil || c.Models == nil {
 		return nil
 	}
@@ -40,8 +39,8 @@ func (e *Engine) judgeFor(c *Company, handle string, use auxspend.Use) extension
 	inFlight := inFlightProvider{inner: member.Provider,
 		begin: func() func() { return c.Models.Begin(seat, phase.Judge, key) }}
 	judge := extension.NewLLMJudge(inFlight, member.Key)
-	if use.Budget != nil {
-		judge = judge.WithHold(use.Budget)
+	if hold != nil {
+		judge = judge.WithHold(hold)
 	}
 	if judge == nil {
 		return nil

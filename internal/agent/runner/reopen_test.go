@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -37,8 +36,7 @@ func TestARunTakenOverIsServedTheSurfaceItLeft(t *testing.T) {
 		Version: execstate.Version, Round: 1,
 		ActiveTools: []string{"jira_create", "lookup_colleague", "reflect", "slack_history", "slack_post"},
 	}
-	spent := runner.Bridged{Aux: auxspend.Spent{Input: 900, Output: 90}, Workers: 1,
-		WorkerInput: 4000, WorkerOutput: 400}
+	spent := runner.Bridged{Workers: 1, WorkerInput: 4000, WorkerOutput: 400}
 	reopened, err := r.ReopenAgentRun(context.Background(), state, []runner.BridgedCall{
 		// In the order they finished, as the log holds them.
 		{Call: ledger.Call{Name: "jira_create", Args: map[string]any{"summary": "first"},

@@ -639,8 +639,7 @@ type TurnTally struct {
 	// Outcome what its writes committed, read from their records.
 	Wake    string      `json:"wake,omitempty"`
 	Outcome TurnOutcome `json:"outcome,omitempty"`
-	// Tokens is what the turn's model calls and its in-turn auxiliary calls
-	// spent, every segment's summed.
+	// Tokens is what the turn's model calls spent, every segment's summed.
 	Tokens TurnTokens `json:"tokens,omitzero"`
 	// Refusals is the turn's refused calls, the engine's own tools included,
 	// per (server, tool, refusal class).

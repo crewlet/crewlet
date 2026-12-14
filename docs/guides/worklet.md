@@ -330,10 +330,12 @@ nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases, delegated workers, the
-round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
-beside them. That includes the engine's spend on the executor while no part of
-the turn runs (its tool-bridge calls and delegated workers, paid by the part of
-the turn that resumes from it). What the seat keeps afterwards (its episode, its notes) asks no model
+round-cap judge and executor launches, in input and output with the prompt cache's share
+beside them. That includes the workers the executor delegates to through the
+tool bridge while no part of the turn runs, paid by the part of the turn that
+resumes from it. No **auxiliary** model call is charged to the task: a wake's
+triage runs while the turn is parked, and is in the turn's cost on the Turn page
+and the turn list only. What the seat keeps afterwards (its episode, its notes) asks no model
 and costs the task nothing. `spend_workers` (delegated
 tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
 *why* a task was expensive.

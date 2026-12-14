@@ -1,8 +1,9 @@
 // Package auxspend is what the engine's AUXILIARY calls spend, recorded:
-// the attribution every caller of the auxiliary seam states, the per-turn tally a
-// turn's work item is charged from, and the node's LEDGER that coalesces each
-// call into an `auxiliary_spend` record. A [Use]'s tally charges the turn's
-// work item (ADR-0022).
+// the attribution every caller of the auxiliary seam states, and the node's
+// LEDGER that coalesces each call into an `auxiliary_spend` record. The ledger
+// is the only place a call's spend is kept: none is part of a segment's charge
+// to its work item, a turn-stage call (a parked run's wake triage) included,
+// which is filed under the run and unit of work it served (ADR-0022).
 //
 // # Why the record is separate from the counter
 //
@@ -26,19 +27,18 @@
 // length). Every call site states it, and a gate in this package's suite holds
 // that each one names a purpose constant.
 //
-// # A turn's calls are charged through the turn's own meter
+// # A call is charged through the meter its caller hands it
 //
-// A turn-stage [Use] carries the TURN'S BUDGET METER ([Budget]) beside its
-// tally, and the seam charges the call through it rather than through the seat's
-// bare counter. An auxiliary call is post-charged — its size is known only from
-// its answer, and by then there is nothing left for a verdict to stop — but the
-// turn's next model call does have something to stop, and it asks the turn's
-// meter first whether a refusal is certain. A meter that heard only its own
-// rounds' answers never learned of the window an auxiliary call filled, so that
-// round was sent, billed by the vendor and then refused. And the seam asks the
-// meter before an in-turn auxiliary call too ([Budget.Held]), because it is a
-// model call of the turn like any other: once the window is full every later
-// round is held, so a rewrite made for one is bought for nothing.
+// A [Use] may carry a BUDGET METER ([Budget]) — a seat's wake triage its seat's,
+// a person's assistant turn its own — and the seam charges the call through it
+// rather than through the bare counter. An auxiliary call is post-charged — its
+// size is known only from its answer, and by then there is nothing left for a
+// verdict to stop — but the next call on that meter does have something to
+// stop, and it asks the meter first whether a refusal is certain. A meter that
+// heard only its own rounds' answers never learned of the window an auxiliary
+// call filled, so that round was sent, billed by the vendor and then refused.
+// And the seam asks the meter before the auxiliary call too ([Budget.Held]):
+// once the window is full the call is refused like any round, so it is not made.
 //
 // # One record per key per flush
 //
@@ -77,7 +77,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -104,19 +103,12 @@ type Use struct {
 	TurnID  string
 	WorkKey string
 
-	// Tally receives the call's spend for the turn's work item (ADR-0022):
-	// set by a turn on its in-turn calls and on nothing else, and refused on
-	// any other stage: a call that served no turn is no part of what an item
-	// cost.
-	Tally *Tally
-
-	// Budget is the turn's own budget meter ([Budget]), which the seam
-	// charges the call through and asks before making it: set by a seat's
-	// turn on its in-turn calls, beside Tally, and by a person's assistant
-	// turn on the calls it makes beside its rounds (the operator stage), so
-	// the charge and the record read one instant. Refused on the background
-	// stage: a background pass serves no turn, and a turn's meter has no say
-	// over spend no turn made.
+	// Budget is the meter ([Budget]) the seam charges the call through and
+	// asks before making it: set by a seat's wake triage (the turn stage) to
+	// its seat's meter, and by a person's assistant turn on the calls it makes
+	// beside its rounds (the operator stage), so the charge and the record
+	// read one instant. Refused on the background stage: a background pass
+	// serves no turn, and a turn's meter has no say over spend no turn made.
 	Budget Budget
 }
 
@@ -142,13 +134,6 @@ type Budget interface {
 	// cuts, refusing nothing — and keeps every window the counters' answer
 	// shows full, so Held reports it before the turn's next call.
 	Record(ctx context.Context, tokens int, at fleettime.Clock) error
-}
-
-// For is this attribution with one call's purpose — the shape a caller holding
-// a turn's attribution takes for each call it makes.
-func (u Use) For(purpose types.AuxPurpose) Use {
-	u.Purpose = purpose
-	return u
 }
 
 // useKey carries a [Use] on a context.
@@ -178,9 +163,6 @@ func (u Use) Validate() error {
 		return fmt.Errorf("%w: stage %q is not one of %s", ErrUnattributed, u.Stage, words.Or(types.AuxStages))
 	case !u.Purpose.Valid():
 		return fmt.Errorf("%w: purpose %q is not a purpose this build publishes", ErrUnattributed, u.Purpose)
-	case u.Tally != nil && u.Stage != types.AuxStageTurn:
-		return fmt.Errorf("%w: a %s call carries a turn's tally, which only the turn "+
-			"stage is charged to the work item through (ADR-0022)", ErrUnattributed, u.Stage)
 	case u.Budget != nil && u.Stage != types.AuxStageTurn && u.Stage != types.AuxStageOperator:
 		return fmt.Errorf("%w: a %s call carries a turn's budget meter, which only the "+
 			"turn and operator stages are charged through", ErrUnattributed, u.Stage)
@@ -250,44 +232,4 @@ func ChargedDays(charged []DaySpent, whole Spent, day string) []DaySpent {
 		days = AddDay(days, day, rest)
 	}
 	return days
-}
-
-// Tally is one turn segment's in-turn auxiliary spend, kept in process for the
-// charge its work item takes when the segment ends.
-//
-// A TALLY RATHER THAN THE RECORDS, because the records are not where a
-// segment's charge comes from: the charge is decided in the process that ran
-// the segment, at its end, before any record of its last calls has been
-// flushed — and the records are the fleet's, read back at query time. It only
-// ever grows and authorises nothing, so a turn may hand it to everything it
-// calls (internal/agent/turnctx's rule for what a turn may point at).
-//
-// A nil *Tally is meaningful: it records nothing and totals zero, which is
-// every call that is not a turn's own.
-type Tally struct {
-	mu    sync.Mutex
-	spent Spent
-}
-
-// NewTally is an empty tally.
-func NewTally() *Tally { return &Tally{} }
-
-// Add counts one call's spend.
-func (t *Tally) Add(s Spent) {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.spent.add(s)
-}
-
-// Total is everything counted so far.
-func (t *Tally) Total() Spent {
-	if t == nil {
-		return Spent{}
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.spent
 }
