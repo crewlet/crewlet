@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -184,20 +183,13 @@ type turnTelemetry struct {
 	// states it whole ([turnTelemetry.measured]).
 	soFar *execstate.TurnSoFar
 
-	// auxSpent is what this segment's in-turn auxiliary calls have cost,
-	// shared through the turn context ([turnctx.Turn.AuxSpend]); fresh per
-	// segment, since each is charged what IT spent (turnspend.go).
-	auxSpent *auxspend.Tally
-
 	// boundary is the token every fence this segment writes carries
 	// ([turnctx.Turn.Boundary]): minted per segment, a resumed one included,
 	// and kept here because the prompt and the tools must agree on it.
 	boundary provenance.Boundary
 
-	// budget is the meter this segment is charged through (rounds, judge,
-	// workers and, via [turnTelemetry.aux], every in-turn auxiliary call), nil
-	// without a counter. Set BEFORE the segment's first auxiliary call, the
-	// context assembly: a meter built after it never hears of that window.
+	// budget is the meter this segment is charged through (rounds and
+	// workers), nil without a counter.
 	budget *meter
 
 	// closesStop marks the segment that only CLOSES a turn a person
@@ -318,7 +310,6 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	// held in this process's memory while the turn runs, which this node
 	// answers Gitlet's expiry for ([Engine.codeHolds]).
 	t.holds = turnctx.NewHolds(nil)
-	t.auxSpent = auxspend.NewTally()
 	t.boundary = provenance.NewBoundary()
 	t.task = DescribeTrigger(req.Ask(), t.boundary)
 	rebased, err := rebaseFor(ctx, e.rebases(), builtin.Actor{
@@ -419,11 +410,9 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// AND WHAT IT HOLDS FROM GITLET'S EXPIRY, which every
 			// tool call takes its hold in before its request.
 			Holds: t.holds,
-			// AND THE SEGMENT'S AUXILIARY TALLY, which every in-turn
-			// auxiliary call adds to through the turn's attribution, and
-			// the meter every one of them is charged through and asks.
-			AuxSpend: t.auxSpent,
-			Budget:   t.budget.auxiliary(),
+			// AND THE METER the segment is charged through, which its
+			// executor's launch reads what the turn has charged off.
+			Budget: t.budget.carried(),
 			// AND THE FENCE TOKEN the prompt's thread was written with,
 			// so every tool answer of the segment is fenced alike.
 			Boundary: t.boundary,
@@ -902,9 +891,6 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	// unit of work is (resumedTurn read the row into it, with the row's
 	// writer attached): the same turn, holding what it named before it parked.
 	t.holds = in.Turn.Holds
-	// A FRESH TALLY, never the parked one's: what the segments before this
-	// one spent on auxiliary calls is in what they charged or carried.
-	t.auxSpent = auxspend.NewTally()
 	// AND A FRESH FENCE TOKEN: the parked conversation's fences keep the
 	// token they were written with, and their content carries none.
 	t.boundary = provenance.NewBoundary()

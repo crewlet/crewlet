@@ -472,8 +472,8 @@ Every invariant is enforced in code, not in prompts (`internal/agent/turn/guards
    - A capped seat whose remaining budget cannot be read, or is zero, is not offered `delegate` for the phase: zero would read as no ceiling.
 
    **A refusal also stops every later model call of the turn, before it is made.** A refused round is counted, so its window reads past its ceiling, and the turn's ceilings are pinned: every later charge in that window is refused, whatever its size, until the window turns over on the turn's own clock.
-   - The turn's one meter is charged by every phase and every worker, and post-charged by every [auxiliary call](../guides/budgets-and-spend.md#auxiliary-spend) (context assembly and the calls its tools make). It remembers each window seen with no room left: the one a refusal named, any other window of either scope the same refused round filled, one an admitted round filled exactly, and one an auxiliary post-charge took to or past its ceiling.
-   - Every call asks it first: the tool loop before each round (the first included); an executor before each launch; each auxiliary call, not made at all while a window is full.
+   - The turn's one meter is charged by every phase and every worker. It remembers each window seen with no room left: the one a refusal named, any other window of either scope the same refused round filled, and one an admitted round filled exactly.
+   - Every call asks it first: the tool loop before each round (the first included); an executor before each launch.
    - So the reviewer after a refused judgement, the executor after a correction or after a context assembly that took the seat past its day, the parent's and siblings' next rounds after a worker's refusal, and a worker starting once its slice is spent (later wave, or behind `max_parallel`) are refused without being sent.
    - Each hold is recorded on the shared counter as a refusal: the first held call in a window stamps that window's `refused_at` (the "last refused" every screen and `crewlet budgets show` read) on the scope the refusal names, once per window per part of the turn (a turn resumed from its executor records again in a window still full).
    - The refusal reported is named as the counter names one, the company's before the seat's, since the company is judged first.
@@ -1022,11 +1022,11 @@ resumed half may write a second item), so the segment that finishes the turn
 judges "exactly one" over the whole turn.
 
 **A Worklet item is charged for the turn.** Each completed segment adds what it
-spent to the task's own counters: its phases, delegated workers, the auxiliary
-calls made inside it (tallied as each returns) and, on a
-resumed segment, the launch it collected and what the engine spent on that
-launch while no segment was running (the executor's bridged tools and
-delegated workers). The charge is under an id naming the segment
+spent to the task's own counters: its phases, delegated workers and, on a
+resumed segment, the launch it collected and the workers it
+delegated to through the tool bridge while no segment was running. No
+auxiliary call is charged: a wake's triage, made while the run is parked, is in
+the turn's cost and on no item ([Auxiliary spend](../guides/budgets-and-spend.md#auxiliary-spend)). The charge is under an id naming the segment
 (`turn/<turn_id>/dispatch`, `turn/<turn_id>/resume/<launch_id>`), so a segment
 recorded twice counts once and only the dispatch segment counts a turn. A parked
 segment on nothing hands what it spent on its parked state (`execstate`,

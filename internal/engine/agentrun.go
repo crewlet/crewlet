@@ -1010,9 +1010,9 @@ func signInOf(mode config.HarnessAuthMode) executor.SignIn {
 // [meter] wherever a counter counts the seat), nil where it has none.
 //
 // THAT METER, never one the launch builds: what reaches a window before the
-// launch reads it is the turn's own context assembly, its review and its
-// rewrites, every one charged through the turn's meter ([turnTelemetry.aux]),
-// and a meter of the launch's own has charged nothing.
+// launch reads it is the turn's own earlier rounds, its review among them,
+// each charged through the turn's meter, and a meter of the launch's own has
+// charged nothing.
 func turnCharged(t *turnctx.Turn, w coord.Windows) map[period.Period]int {
 	if t == nil {
 		return nil

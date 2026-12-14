@@ -56,10 +56,24 @@ const GenericPage = 25
 // sent as it named it.
 var genericReadQuery = map[string]url.Values{
 	"GET /agents/{id}": seatAlone,
+	// A HARNESS FILE'S PARTS, cut where one step reads them ([harnessPartsModelReadsWhole]).
+	"GET /agents/{id}/memory/harness/{harness}/file": {"parts_bytes": {strconv.Itoa(harnessPartsModelReadsWhole)}},
 	// A ROOM ANSWERS WHOLE, so fifteen of the largest fit one step where
 	// [GenericPage] of them do not.
 	"GET /chatlet/channels": {"limit": {"15"}},
 }
+
+// harnessPartsModelReadsWhole is the most of a harness file's parts the
+// assistant's generic read asks for, measured as the answer sends them
+// (queries.SeatHarnessFileViewMaxBytes): FOUR KIBIBYTES, so what it is sent
+// arrives whole in the 16 KiB the model reads of a step (cards.ModelBytes).
+// The model reads the answer's JSON encoded once more as a string, which at
+// most doubles it (a `"` sent as `\"` is read as `\\\"`): 8 KiB, beside the
+// file's row at its caps and the fence. The route's own bound would answer
+// past one read's 64 KiB and be refused as too large to show; this answers
+// the file's opening, marked cut, with its whole size and how many entries
+// it leaves out (TestTheHarnessFileViewFitsItsPathsBounds).
+const harnessPartsModelReadsWhole = 4 << 10
 
 // The generic tools, by name.
 const (

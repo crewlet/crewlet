@@ -205,10 +205,7 @@ func testBridgeCallsDropTheMiddleNotTheStart(t *testing.T, s sandbox.PendingStor
 
 // bridged is a session's running total after n calls, every figure distinct.
 func bridged(n int) sandbox.EngineSpend {
-	return sandbox.EngineSpend{
-		Aux:     sandbox.AuxTokens{Input: 100 * n, Output: 10 * n, CacheRead: 40 * n, CacheWrite: 4 * n},
-		Workers: n, WorkerInput: 1000 * n, WorkerOutput: 70 * n,
-	}
+	return sandbox.EngineSpend{Workers: n, WorkerInput: 1000 * n, WorkerOutput: 70 * n}
 }
 
 // WHAT A BRIDGED RUN'S CALLS COST THE ENGINE RIDES ITS CALLS, AS THE NEWEST

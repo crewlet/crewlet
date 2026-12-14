@@ -2133,6 +2133,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// through the fleet's object store under this node's keyring.
 			ExecutorSessions: executorSessionReads(e),
 			SessionObjects:   sessionObjects(e, log),
+			// A seat's harness files: rows through the estate router, a
+			// file kept in an object opened under this node's keyring.
+			HarnessMemory: harnessMemoryReads(e),
 			// Whether a launch continues each one (a relaunch of its turn or
 			// its conversation's next), decided as the launch decides: off the
 			// fleet's run records and the member the node holding the seat
@@ -3071,6 +3074,16 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 // unregistered rather than registered over a reader that cannot answer.
 func executorSessionReads(e *engine.Engine) queries.ExecutorSessions {
 	if reads, ok := engine.ExecutorSessionReads(e); ok {
+		return reads
+	}
+	return nil
+}
+
+// harnessMemoryReads is a seat's harness files through this node's estate
+// router, or nil (for [executorSessionReads]' reason) on an engine with no
+// router.
+func harnessMemoryReads(e *engine.Engine) queries.SeatHarnessMemory {
+	if reads, ok := engine.SeatHarnessMemoryReads(e); ok {
 		return reads
 	}
 	return nil

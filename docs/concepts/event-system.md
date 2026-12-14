@@ -633,8 +633,7 @@ turn_completed             # the record that ends a turn; its `turn` tally
                            # committed writes recorded: an item moved, a page
                            # saved, or code pushed, merged or reviewed is
                            # moved; comments, answers to asks and chat posts
-                           # are words) and `tokens` (its model spend, and its
-                           # in-turn auxiliary calls apart)
+                           # are words) and `tokens` (its model spend)
 skill_used                 # a seat loaded a tool skill, naming the page it
                            # was read from (`source_page_id`,
                            # `source_container`)

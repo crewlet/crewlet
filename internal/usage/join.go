@@ -84,8 +84,7 @@ const (
 		  FROM usage_tool_calls
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatLedgerSQL = `
-		SELECT wake, disposition, outcome, turns, input, output, cache_read, cache_write,
-		       aux_input, aux_output
+		SELECT wake, disposition, outcome, turns, input, output, cache_read, cache_write
 		  FROM usage_turn_ledger
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatRefusalsSQL = `
@@ -347,7 +346,7 @@ func appliedLedger(ctx context.Context, tx *sql.Tx, s Subject) ([]LedgerRow, err
 	for rows.Next() {
 		var l LedgerRow
 		if err := rows.Scan(&l.Wake, &l.Disposition, &l.Outcome, &l.Turns, &l.Input, &l.Output,
-			&l.CacheRead, &l.CacheWrite, &l.AuxInput, &l.AuxOutput); err != nil {
+			&l.CacheRead, &l.CacheWrite); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -717,7 +716,6 @@ func joinLedger(d []LedgerRow, dElided int, a []LedgerRow, aElided int) ([]Ledge
 		c := &all[i]
 		c.Turns, c.Input, c.Output = max(c.Turns, l.Turns), max(c.Input, l.Input), max(c.Output, l.Output)
 		c.CacheRead, c.CacheWrite = max(c.CacheRead, l.CacheRead), max(c.CacheWrite, l.CacheWrite)
-		c.AuxInput, c.AuxOutput = max(c.AuxInput, l.AuxInput), max(c.AuxOutput, l.AuxOutput)
 	}
 	held := max(len(d)+dElided, len(a)+aElided, len(all))
 	kept, _ := capLedger(all)

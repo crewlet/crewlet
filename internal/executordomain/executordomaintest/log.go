@@ -128,6 +128,38 @@ func (l *Log) Head(ctx context.Context, handle, conversationKey string) (executo
 	return reader.Head(ctx, handle, conversationKey, statelog.Freshness{Level: statelog.ReadStale})
 }
 
+// Harness applies h, a write of a seat's harness files as its op's record
+// carries it ([executordomain.OpHarnessApply] for a turn's capture), under the
+// seat's scope as the writer declares it.
+func (l *Log) Harness(ctx context.Context, op executordomain.OpKind, h executordomain.HarnessFiles) error {
+	scope := executordomain.ScopeSet{Terms: []executordomain.ScopeTerm{
+		{Kind: executordomain.TermSeat, Seat: h.Handle}}}
+	return l.apply(ctx, executordomain.HarnessSubject(h.Handle, h.Harness), op, scope, h)
+}
+
+// HarnessSets is a page of a seat's harness sets as the domain's reader answers
+// it, held to the answer the routed read is held to (estate's
+// `executor.harness_sets`, [statelog.AnswerBytes]).
+func (l *Log) HarnessSets(ctx context.Context, handle, after string) (executordomain.HarnessPage, error) {
+	reader, err := l.reader()
+	if err != nil {
+		return executordomain.HarnessPage{}, err
+	}
+	return reader.HarnessSets(statelog.WithAnswerBytes(ctx, statelog.AnswerBytes), handle, after,
+		statelog.Freshness{Level: statelog.ReadStale})
+}
+
+// HarnessFile is one of a seat's harness files whole as the domain's reader
+// answers it, and its refusal where the set holds none
+// ([executordomain.ErrNotFound]).
+func (l *Log) HarnessFile(ctx context.Context, handle, harness, path string) (executordomain.HarnessFile, error) {
+	reader, err := l.reader()
+	if err != nil {
+		return executordomain.HarnessFile{}, err
+	}
+	return reader.HarnessFile(ctx, handle, harness, path, statelog.Freshness{Level: statelog.ReadStale})
+}
+
 // apply encodes one record, as a writer of this build stamps it, and applies it
 // at the next position: the gate first, then the apply, in one transaction.
 func (l *Log) apply(ctx context.Context, subject executordomain.Subject, op executordomain.OpKind,

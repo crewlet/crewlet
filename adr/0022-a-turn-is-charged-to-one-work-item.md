@@ -48,31 +48,27 @@ scan of the event log behind every board sort by spend, and no one node's event
 log holds the company's turns: each data node's holds what it ran and what it
 keeps in custody for nodes without `data` (ADR-0025).
 
-## Amendment — a segment pays for its auxiliary calls
+## Amendment — an auxiliary call is the ledger's alone
 
-A segment's tokens also include the **auxiliary calls made inside it**: every
-rewrite its ledgers, its tools and its
-delegated workers' answers needed, and its card's own rewrite. They are the
-turn's work, spent on its behalf mid-turn, and the history files them as the
-`turn` stage of `auxiliary_spend` under the turn's run, so a task that left them
-out would cost less than the turn that worked on it.
-
-They reach the charge through an **explicit per-segment tally**
-(`auxspend.Tally`, carried on the turn context and stated with every call's
-attribution), never by reading the records back: the charge is decided in the
-process that ran the segment, at its end, before the ledger has flushed the
-segment's last calls, and the records are the fleet's, read at query time. The
-card is rewritten after that decision, so its call is tallied on its own and
-added as the charge is written.
+A segment's tokens include **no auxiliary call**. Every one is filed in the
+auxiliary ledger (`internal/auxspend`) under its stage, as an `auxiliary_spend`
+record, and that record is its only account; no segment carries a tally of
+them. The one call of the `turn` stage, a busy seat's triage of a wake, runs
+while the turn's run is parked, when no segment is open to pay it. It is filed
+under the run and its unit of work, so the turn's cost as the history reads it
+includes it and the item's does not: the item can fall short of the turn's cost
+and never exceed it. Charging it to the segment that resumes would mean reading
+the ledger's records back in the process deciding the charge, and they are the
+fleet's, flushed after the call and read at query time.
 
 The turn's own spend while **no segment is running** is the segment that
 resumes from the executor's to pay, as it pays the executor's own tokens: its
 calls through the tool bridge, which go on after the segment that launched it
-has suspended and charged — the auxiliary calls its tools make and the workers
-it delegates to. It is counted on a tally of its own rather than a segment's:
-the bridge session's meter, whose running total rides every bridged call onto
-the run's row (the job's own record, named to the session before its box
-exists, so a relaunch never hands one job's spend to the next), and is read
+has suspended and charged: the workers it delegates to. They are counted on a
+meter of their own rather than a segment's: the bridge session's meter, whose
+running total rides every bridged call onto the run's row (the job's own
+record, named to the session before its box exists, so a relaunch never hands
+one job's spend to the next), and is read
 from the run's record by the resume, including the resume a person's answer
 drives for a run that parked on a question. A bridged call that finishes after its job was claimed for
 the resume stays on that job's record unpaid, and one that finishes after the

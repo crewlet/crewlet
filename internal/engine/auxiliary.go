@@ -112,11 +112,11 @@ func (s auxiliarySeam) seatOf(role *org.Role, stage types.AuxStage) auxspend.Sea
 // its size is known only from its answer, as a RECORD, NEVER A VERDICT: spent
 // tokens are recorded whole, past a ceiling included, so every gate then reads
 // "no room". The gate is asked BEFORE the call, by its caller (the Advisor's
-// own, the answer's own for a person's question), except for a call a turn
-// makes: the turn's meter ([auxspend.Use.Budget]) is asked here, the one frame every
-// in-turn call passes. That meter holds every window the turn has seen full, so
-// a call it holds is a rewrite for a round that would be refused: it is not
-// made, nothing is charged or recorded, and the caller takes the error.
+// own, the answer's own for a person's question), except for a call that
+// carries a meter ([auxspend.Use.Budget]: a wake triage's, an assistant
+// turn's): that meter is asked here, the one frame every such call passes. It
+// holds every window it has seen full, so a call it holds would be refused: it
+// is not made, nothing is charged or recorded, and the caller takes the error.
 type recordedProvider struct {
 	inner  llm.Provider
 	key    string
@@ -197,7 +197,6 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 					"the spend history still records it")
 		}
 	}
-	p.use.Tally.Add(spent)
 	day := coord.WindowsAt(endedOn, p.zone)[0].Label // period.Periods leads with the day
 	p.ledger.Add(auxspend.Call{
 		Seat: p.seat, Use: p.use, Model: model, ProviderKey: p.key,

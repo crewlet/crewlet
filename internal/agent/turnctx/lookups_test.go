@@ -17,14 +17,13 @@ type (
 )
 
 // A TURN'S LOOKUPS ARE THE WHOLE TURN'S: what one phase looked up is what every
-// Turn derived from it reads — a phase session's, a delegated worker's and the
-// bridge's for an executor — and what a derived Turn looked up is its parent's
-// too, so a repository a turn names is resolved once however many of its
-// parts read it. A key is its consumer's own: another type spelling the same
-// value names nothing.
+// Turn derived from it reads — a phase session's and a delegated worker's —
+// and what a derived Turn looked up is its parent's too, so a repository a
+// turn names is resolved once however many of its parts read it. A key is its
+// consumer's own: another type spelling the same value names nothing.
 //
-// Mutation: InPhase, WithCalls or WithAuxSpend dropping the set (a fresh one,
-// or nil) → the derived turn misses, red.
+// Mutation: InPhase or WithCalls dropping the set (a fresh one, or nil) → the
+// derived turn misses, red.
 func TestATurnsLookupsAreSharedByEveryTurnDerivedFromIt(t *testing.T) {
 	t.Parallel()
 	turn := &turnctx.Turn{RunID: "run-1", Lookups: turnctx.NewLookups()}
@@ -33,7 +32,6 @@ func TestATurnsLookupsAreSharedByEveryTurnDerivedFromIt(t *testing.T) {
 	for name, derived := range map[string]*turnctx.Turn{
 		"a phase":         turn.InPhase(types.PhaseExecute),
 		"a worker":        turn.WithCalls(turnctx.NewCallLog()),
-		"the bridge's":    turn.WithAuxSpend(nil),
 		"a worker's step": turn.WithCalls(turnctx.NewCallLog()).InPhase(types.PhaseExecute),
 	} {
 		got, ok := derived.LookedUp().Load(repoName("site"))

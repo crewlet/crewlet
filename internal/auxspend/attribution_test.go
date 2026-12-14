@@ -21,18 +21,16 @@ import (
 // The seam refuses an attribution with no valid purpose at run time, turning a
 // forgotten purpose into a call that never happens, on a path a test may never
 // drive. So the source holds the rule: every [auxspend.Use] the code that runs
-// builds names a PURPOSE constant written where it is built (`types.Aux…`),
-// as the literal's `Purpose` or through `.For(…)` on the literal itself.
+// builds names a PURPOSE constant written where it is built (`types.Aux…`), as
+// the literal's `Purpose`.
 //
-// Two builders name none, each for a reason held here: the turn's base
-// attribution, which its caller completes with `.For`, and the Dashboard
-// Assistant's turn, which picks its purpose between two constants a line above.
-// An entry that no longer builds one is retired.
+// One builder names none, for a reason held here: the Dashboard Assistant's
+// turn, which picks its purpose between two constants a line above. An entry
+// that no longer builds one is retired.
 func TestEveryAuxiliaryAttributionStatesItsPurpose(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{
-		"internal/agent/turnctx/turnctx.go:Aux": "the turn's base, completed by its caller's For",
-		"internal/assistant/service.go:start":   "a turn or a briefing, picked between two constants",
+		"internal/assistant/service.go:start": "a turn or a briefing, picked between two constants",
 	}
 	stated, unstated := attributions(seamFiles(t))
 	found := map[string]bool{}
@@ -72,27 +70,12 @@ func attributions(files []parsed) (int, []unattributed) {
 	var unstated []unattributed
 	for _, f := range files {
 		for _, fn := range funcs(f.file) {
-			completed := map[*ast.CompositeLit]bool{}
-			ast.Inspect(fn, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 1 {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "For" || !isPurpose(call.Args[0]) {
-					return true
-				}
-				if lit, ok := sel.X.(*ast.CompositeLit); ok {
-					completed[lit] = true
-				}
-				return true
-			})
 			ast.Inspect(fn, func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
 				if !ok || !isSelector(lit.Type, "auxspend", "Use") {
 					return true
 				}
-				if completed[lit] || namesPurpose(lit) {
+				if namesPurpose(lit) {
 					stated++
 					return true
 				}
@@ -227,16 +210,16 @@ func parseTree(root string) ([]parsed, error) {
 }
 
 // THE WALK AND THE MATCHER, ON A TREE WHOSE VERDICT IS KNOWN: an attribution
-// that states no purpose, one completed by For, one in cmd/ naming its purpose,
-// and a file naming no attribution that is not even Go — which the walk must
-// never parse.
+// that states no purpose, one naming its purpose, one in cmd/ naming its
+// purpose, and a file naming no attribution that is not even Go — which the
+// walk must never parse.
 func TestTheAttributionWalkParsesWhatCanBuildOne(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	for path, body := range map[string]string{
 		"internal/a/a.go": "package a\n\nfunc f(e *E) {\n" +
 			"\te.call(ctx, auxspend.Use{Stage: types.AuxStageTurn})\n" +
-			"\te.call(ctx, auxspend.Use{}.For(types.AuxSummary))\n}\n",
+			"\te.call(ctx, auxspend.Use{Purpose: types.AuxSummary})\n}\n",
 		"cmd/c/c.go": "package main\n\nfunc g(e *E) {\n" +
 			"\te.call(ctx, auxspend.Use{Purpose: types.AuxSummary})\n}\n",
 		"internal/b/b.go": "package b\n\nthis is not Go and names no attribution\n",

@@ -72,8 +72,8 @@ import (
 //
 // IMMUTABLE after construction: derive a new one, since a tool that could
 // rewrite its seat would make every authorization decision a suggestion. What
-// it POINTS AT that changes: [Turn.Written], [Turn.Calls], [Turn.AuxSpend]
-// and [Turn.Holds] only grow and authorize nothing; [Turn.Lookups] authorizes
+// it POINTS AT that changes: [Turn.Written], [Turn.Calls] and [Turn.Holds]
+// only grow and authorize nothing; [Turn.Lookups] authorizes
 // nothing either (each read is judged again where answered); [Turn.Budget] only
 // learns that a window is full, so a tool holding it can make a call refuse
 // sooner, never later.
@@ -339,28 +339,13 @@ type Turn struct {
 	// such a turn refuses rather than reach it unheld.
 	Holds *Holds
 
-	// AuxSpend is what this turn SEGMENT's auxiliary calls have cost so far,
-	// which the segment's charge to its work item adds at the end
-	// (ADR-0022). Every call reaches it through [Turn.Aux], the attribution
-	// the auxiliary seam files the call under.
-	//
-	// A part of a turn that changes, and like the other two only by
-	// growing: the seam adds what a call cost after it returned, and nothing
-	// reads it to decide anything but the charge. Nil outside a turn, which
-	// tallies nothing.
-	AuxSpend *auxspend.Tally
-
 	// Budget is the meter this turn segment's rounds are charged through,
-	// which every in-turn auxiliary call is charged through too and asks
-	// before it is made ([auxspend.Budget]): a window an auxiliary call
-	// fills is then one the segment's next round is held on rather than
-	// sent, billed and refused, and a call made once a window is full is
-	// not made at all. Every call reaches it through [Turn.Aux].
+	// which an executor's launch reads what the turn has already charged in
+	// each window off (internal/engine's turnCharged).
 	//
 	// The last part of a turn that changes, and only toward refusing: it
 	// learns of full windows and forgets one only when the window turns
-	// over. Nil outside a turn, and wherever there is no counter to charge
-	// — the seat's spend is then charged, or not, as before.
+	// over. Nil outside a turn, and wherever there is no counter to charge.
 	Budget auxspend.Budget
 
 	// Boundary is the token every fence this turn writes carries: around
@@ -391,24 +376,6 @@ func (t *Turn) FenceBoundary() provenance.Boundary {
 	return t.Boundary
 }
 
-// Aux is the attribution an auxiliary call made for this turn states: the
-// TURN stage — part of the turn's cost and charged to its work item — this
-// run, its unit of work, the segment's tally and its budget meter, with the
-// call's own purpose added by the caller ([auxspend.Use.For]).
-//
-// AN ARGUMENT, never the context, for this package's own reason: a rewrite
-// started by a goroutine that outlives the turn would otherwise be charged to
-// whichever turn last wrote the context. Nil — a tool surface built outside a
-// turn — is the turn stage with no run, which files the call on the seat's day
-// alone.
-func (t *Turn) Aux() auxspend.Use {
-	if t == nil {
-		return auxspend.Use{Stage: types.AuxStageTurn}
-	}
-	return auxspend.Use{Stage: types.AuxStageTurn, TurnID: t.RunID, WorkKey: t.WorkKey,
-		Tally: t.AuxSpend, Budget: t.Budget}
-}
-
 // InPhase derives the Turn a phase session's tools see: this one, naming the
 // phase.
 //
@@ -424,26 +391,6 @@ func (t *Turn) InPhase(phase types.Phase) *Turn {
 	}
 	bound := *t
 	bound.Phase = phase
-	return &bound
-}
-
-// WithAuxSpend derives the Turn for calls a DIFFERENT segment pays for: this
-// one, its auxiliary calls tallied on spend rather than on [Turn.AuxSpend].
-//
-// One caller: an executor hands its tool surface to its harness over the
-// bridge, and the harness keeps calling after the launching segment ended and
-// charged its spend, so tallied there those calls would add to a number nothing
-// reads again. A copy, for [Turn.InPhase]'s reason; nil in, nil out.
-//
-// [Turn.Budget] is KEPT: the counters are the seat's and company's whichever
-// segment pays, and the harness's workers already charge the launching
-// segment's meter.
-func (t *Turn) WithAuxSpend(spend *auxspend.Tally) *Turn {
-	if t == nil {
-		return nil
-	}
-	bound := *t
-	bound.AuxSpend = spend
 	return &bound
 }
 

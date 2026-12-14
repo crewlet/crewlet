@@ -3,7 +3,6 @@ package auxspend_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/auxspend"
@@ -21,12 +20,6 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 		"no purpose":         {Stage: types.AuxStageTurn},
 		"an unknown purpose": {Stage: types.AuxStageTurn, Purpose: "a_later_worker"},
 		"no stage":           {Purpose: types.AuxWakeTriage},
-		// A TALLY OFF THE TURN STAGE would charge spend that served no
-		// turn to a work item (ADR-0022).
-		"a background pass carrying a tally": {Stage: types.AuxStageBackground,
-			Purpose: types.AuxAdvisorModel, Tally: auxspend.NewTally()},
-		"an operator call carrying a tally": {Stage: types.AuxStageOperator,
-			Purpose: types.AuxAssistantTitle, Tally: auxspend.NewTally()},
 		// A TURN'S METER ON THE BACKGROUND STAGE would hold a pass that
 		// serves no turn on a meter nothing asks again.
 		"a background pass carrying a turn's meter": {Stage: types.AuxStageBackground,
@@ -36,13 +29,10 @@ func TestAnUnattributedCallIsRefused(t *testing.T) {
 			t.Errorf("%s: Validate = %v, want ErrUnattributed", name, err)
 		}
 	}
-	ok := auxspend.Use{Stage: types.AuxStageTurn, TurnID: "t-1", Tally: auxspend.NewTally(),
+	ok := auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage, TurnID: "t-1",
 		Budget: openBudget{}}
-	if err := ok.For(types.AuxWakeTriage).Validate(); err != nil {
-		t.Errorf("a turn's call with its tally and its meter: %v", err)
-	}
-	if ok.Purpose != "" {
-		t.Error("For changed the attribution it was called on")
+	if err := ok.Validate(); err != nil {
+		t.Errorf("a turn's call with its meter: %v", err)
 	}
 	asked := auxspend.Use{Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 		TurnID: "t-1", Budget: openBudget{}}
@@ -56,26 +46,3 @@ type openBudget struct{}
 
 func (openBudget) Held(context.Context) error                         { return nil }
 func (openBudget) Record(context.Context, int, fleettime.Clock) error { return nil }
-
-// A TALLY SUMS WHAT IT IS GIVEN, from every goroutine a turn hands it to, and
-// a nil one counts nothing.
-func TestATallySumsConcurrentCalls(t *testing.T) {
-	t.Parallel()
-	tally := auxspend.NewTally()
-	var wg sync.WaitGroup
-	for range 50 {
-		wg.Go(func() {
-			tally.Add(auxspend.Spent{Calls: 1, Input: 10, Output: 2, CacheRead: 4})
-		})
-	}
-	wg.Wait()
-	if got := tally.Total(); got != (auxspend.Spent{Calls: 50, Input: 500, Output: 100, CacheRead: 200}) ||
-		got.Tokens() != 600 {
-		t.Errorf("total = %+v", got)
-	}
-	var none *auxspend.Tally
-	none.Add(auxspend.Spent{Calls: 1})
-	if none.Total() != (auxspend.Spent{}) {
-		t.Error("a nil tally counted")
-	}
-}

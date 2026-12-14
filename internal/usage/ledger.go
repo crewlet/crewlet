@@ -15,19 +15,19 @@ type TurnLedgerRow struct {
 	AgentID, Handle            string
 	Wake, Disposition, Outcome string
 
-	Turns, Input, Output, CacheRead, CacheWrite, AuxInput, AuxOutput int64
+	Turns, Input, Output, CacheRead, CacheWrite int64
 }
 
-// Tokens is what the row's turns spent: input, output and the auxiliary calls'.
-// The cache columns are a breakdown of Input, never an addition to it.
-func (r TurnLedgerRow) Tokens() int64 { return r.Input + r.Output + r.AuxInput + r.AuxOutput }
+// Tokens is what the row's turns spent: input and output. The cache columns are
+// a breakdown of Input, never an addition to it.
+func (r TurnLedgerRow) Tokens() int64 { return r.Input + r.Output }
 
 // turnLedgerSQL is [TurnLedger]'s statement: a day range of every node and every
 // seat, through the key's leading day (replicated 0155).
 const turnLedgerSQL = `
 	SELECT l.agent_id, COALESCE(MAX(h.handle), ''), l.wake, l.disposition, l.outcome,
 	       SUM(l.turns), SUM(l.input), SUM(l.output), SUM(l.cache_read),
-	       SUM(l.cache_write), SUM(l.aux_input), SUM(l.aux_output)
+	       SUM(l.cache_write)
 	  FROM usage_turn_ledger AS l
 	  LEFT JOIN usage_turns AS h
 	    ON h.day = l.day AND h.node = l.node AND h.agent_id = l.agent_id
@@ -53,7 +53,7 @@ func TurnLedger(ctx context.Context, estate Estate, q SpendQuery) ([]TurnLedgerR
 		for rows.Next() {
 			var r TurnLedgerRow
 			if err := rows.Scan(&r.AgentID, &r.Handle, &r.Wake, &r.Disposition, &r.Outcome, &r.Turns, &r.Input,
-				&r.Output, &r.CacheRead, &r.CacheWrite, &r.AuxInput, &r.AuxOutput); err != nil {
+				&r.Output, &r.CacheRead, &r.CacheWrite); err != nil {
 				return err
 			}
 			if !held.TakeEncoded(r) {

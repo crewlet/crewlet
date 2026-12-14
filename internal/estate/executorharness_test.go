@@ -1,0 +1,96 @@
+package estate
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// harnessFileAtCaps is one stored harness file row at every cap at once: its
+// content inline up to what a record carries of it as JSON encodes it (every
+// byte `<`, escaped six times), its path, writer, format and harness at their
+// caps of the byte JSON escapes most where they may hold it, and `entries`
+// entries, each naming a turn whose provenance names TurnAuthorsMax authors
+// of the longest handle.
+func harnessFileAtCaps(path string, entries int) executordomain.HarnessFile {
+	long := func(c string, n int) string { return strings.Repeat(c, n) }
+	var authors []executorkeep.EntryAuthor
+	for range executorkeep.TurnAuthorsMax {
+		authors = append(authors, executorkeep.EntryAuthor{Kind: iam.ActorOperator, Seat: long("s", iam.MaxLogin)})
+	}
+	f := executordomain.HarnessFile{Handle: long("h", iam.MaxLogin), Harness: long("c", executorkeep.HarnessMaxBytes),
+		Path: path, Kind: executorkeep.FileInstructions, Format: long("f", executorkeep.FormatNameMaxBytes),
+		Digest: long("d", 64), Size: executorkeep.HarnessFileMaxBytes, KeptBytes: executorkeep.HarnessFileMaxBytes,
+		Inline: true, Content: long("<", executordomain.HarnessInlineMaxBytes/6),
+		Object:     objstore.Object{Key: objstore.Key(uuid.Max), Hash: objstore.Hash(long("a", 64)), Size: 1 << 40},
+		ContentKey: long("k", 64), WrittenBy: long("<", executorkeep.ActorMaxBytes),
+		WrittenAt: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC)}
+	for i := range entries {
+		key := fmt.Sprintf("%0*d", executorkeep.EntryKeyMaxBytes, i)
+		turn := fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i)
+		f.Entries = append(f.Entries, executordomain.HarnessEntry{Key: key, Turn: turn,
+			Provenance: &executorkeep.TurnProvenance{Turn: turn, Authors: authors, MoreAuthors: 1 << 40,
+				Outside: true, Web: true}})
+	}
+	return f
+}
+
+// crossesTheRouter is the sealed reply a data node sends for result, read as
+// op's answer is encoded and sealed ([server.encodeReply]), failing t if it does
+// not cross as a result or passes statelog.AnswerBytes.
+func crossesTheRouter(t *testing.T, spec *opSpec, result any) int {
+	t.Helper()
+	encoded, err := encodeResult(spec, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := server{self: "data-a", env: fleetEnvelopes}.encodeReply(reply{Node: "data-a", Result: encoded})
+	if decoded := rawReply(t, raw); decoded.Err != nil || len(decoded.Result) == 0 {
+		t.Fatalf("%s at its caps did not cross as a result: %+v", spec.name, decoded.Err)
+	}
+	if len(raw) > statelog.AnswerBytes {
+		t.Errorf("%s at its caps is %d bytes sealed, past the %d of one read's answer", spec.name, len(raw),
+			statelog.AnswerBytes)
+	}
+	return len(raw)
+}
+
+// A SEAT'S HARNESS FILES AT THEIR CAPS CROSS THE ESTATE ROUTER, as a person's
+// view of them reads them: the stored row, never the view, which the API node
+// builds after the hop (queries.SeatHarnessFileViewMaxBytes). One file, its
+// content inline at a record's cap and a set's every entry on it at theirs
+// (`executor.harness_file`), and a page of one set of every file a set holds,
+// its entries spread over them (`executor.harness_sets`), each within
+// statelog.AnswerBytes sealed, half the reply a message carries. A file kept
+// in an object is opened on the API node and crosses no router.
+//
+// Mutation: raise a file's inline cap, a set's entries or files, or a turn's
+// authors past what the answer holds, and a check goes red.
+func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
+	t.Parallel()
+	maxPath := strings.Repeat("<", executorkeep.HarnessPathMaxBytes)
+	file := crossesTheRouter(t, opExecutorHarnessFile.spec,
+		harnessFileAtCaps(maxPath, executorkeep.HarnessSetMaxEntries))
+
+	set := executordomain.HarnessSet{Handle: strings.Repeat("h", iam.MaxLogin),
+		Harness: strings.Repeat("c", executorkeep.HarnessMaxBytes)}
+	perFile := executorkeep.HarnessSetMaxEntries / executorkeep.HarnessSetMaxFiles
+	for i := range executorkeep.HarnessSetMaxFiles {
+		path := strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
+		f := harnessFileAtCaps(path, perFile)
+		f.Inline, f.Content = false, "" // a listing leaves contents out
+		set.Files = append(set.Files, f)
+	}
+	page := crossesTheRouter(t, opExecutorHarnessSets.spec,
+		executordomain.HarnessPage{Sets: []executordomain.HarnessSet{set}, Next: set.Harness})
+	t.Logf("sealed at their caps: a file %d bytes, a page of one set %d, of %d", file, page, statelog.AnswerBytes)
+}

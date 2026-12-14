@@ -1228,7 +1228,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 			ledger = append(ledger, LedgerRow{Wake: l.Wake, Disposition: l.Disposition,
 				Outcome: l.Outcome, Turns: l.Turns,
 				Input: int64(t.Input), Output: int64(t.Output), CacheRead: int64(t.CacheRead),
-				CacheWrite: int64(t.CacheWrite), AuxInput: int64(t.AuxInput), AuxOutput: int64(t.AuxOutput)})
+				CacheWrite: int64(t.CacheWrite)})
 		}
 		rec.Ledger, rec.LedgerElided = capLedger(ledger)
 		rec.LedgerUntallied = s.Turns.Untallied

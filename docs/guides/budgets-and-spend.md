@@ -112,13 +112,13 @@ The other splits (model, provider entry, seat, unit, worker) draw the four bigge
 
 ## Auxiliary spend
 
-The engine makes a few model calls outside a turn's phases, each on a model of its own: a busy seat's wake triage (`llm_triage`), the probe of a model entry parked at its usage limit (the parked entry itself), Ask Crewlet (`assistant.model`) and the Advisor (`advisor.model`). Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which every spend figure folds (live window, named windows, a turn's page, the turn list, a task's spend). A turn's call is charged through that turn's own meter, the one its rounds use, so the turn knows of a window the call filled before its next round is sent.
+The engine makes a few model calls outside a turn's phases, each on a model of its own: a busy seat's wake triage (`llm_triage`), the probe of a model entry parked at its usage limit (the parked entry itself), Ask Crewlet (`assistant.model`) and the Advisor (`advisor.model`). Every such call goes through one seam that charges the [budget counter](#budget-windows) and records an `auxiliary_spend` event, which every spend figure but a task's folds (live window, named windows, a turn's page, the turn list). A call made for a turn is charged through a budget meter asked before the call (a wake triage through its seat's, an Ask Crewlet turn's through that turn's own), so a call a full window would refuse is never made.
 
 Each call states its **stage** (whose cost it is) and its **purpose**:
 
 | Stage | What spent it (purposes) | Charged to | In the turn's cost and its task's spend |
 |---|---|---|---|
-| `turn` | What its executor cost between two parts of the turn: its bridged tools; and the triage of a wake that reached the seat while its run worked, on the seat's `llm_triage` chain (`wake_triage`, in the turn's cost but not its task's spend, since no part of the turn is open to pay it) | the seat and the company | **yes**; the part that resumes from the executor pays for what it cost between parts |
+| `turn` | The triage of a wake that reached the seat while its run worked, on the seat's `llm_triage` chain (`wake_triage`), filed under the run | the seat and the company | in the turn's cost; never its task's spend, since no part of the turn is open to pay it |
 | `background` | The probe of a model entry at its usage limit when tried again, one per seat parked on it, charged to the parked seat it runs as (`provider_probe`), and the Advisor's model rounds (`advisor_model`) | the seat and the company (the company alone for the Advisor) | no, there is no turn |
 | `operator` | An Ask Crewlet turn's rounds, title, summary and web searches (`assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`), and a probe of a model entry a person asked for (`provider_probe`) | the company alone, and an Ask Crewlet call also the person's `assistant.token_budget`: a person has no seat budget | no, no turn |
 

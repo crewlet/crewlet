@@ -184,6 +184,57 @@ func ExecutorSessionReads(e *Engine) (estate.ExecutorReads, bool) {
 	return e.router.ExecutorReads(), true
 }
 
+// SeatHarnessMemory is a seat's harness files as a person's view reads them:
+// the rows through the estate router, so any node answers, and a file kept in
+// an object opened through this node's session store. Reads only, for
+// [ExecutorSessionReads]' reason.
+type SeatHarnessMemory struct {
+	reads estate.ExecutorReads
+	// store opens a file kept in an object; nil, with storeErr saying why
+	// where its keyring cannot open a sealed stream, on a node that opens
+	// none.
+	store    *executordomain.SessionStore
+	storeErr error
+}
+
+// SeatHarnessMemoryReads is a seat's harness files as a person's view reads
+// them, and false on an engine built with no router.
+func SeatHarnessMemoryReads(e *Engine) (SeatHarnessMemory, bool) {
+	if e.router == nil {
+		return SeatHarnessMemory{}, false
+	}
+	store, err := e.ExecutorSessions()
+	return SeatHarnessMemory{reads: e.router.ExecutorReads(), store: store, storeErr: err}, true
+}
+
+// HarnessSets answers a page of a seat's harness sets, contents left out.
+func (m SeatHarnessMemory) HarnessSets(ctx context.Context, handle, after string,
+	fresh statelog.Freshness) (executordomain.HarnessPage, error) {
+	return m.reads.HarnessSets(ctx, handle, after, fresh)
+}
+
+// HarnessFile answers one of a seat's harness files whole.
+func (m SeatHarnessMemory) HarnessFile(ctx context.Context, handle, harness, path string,
+	fresh statelog.Freshness) (executordomain.HarnessFile, error) {
+	return m.reads.HarnessFile(ctx, handle, harness, path, fresh)
+}
+
+// OpenHarnessFile answers a harness file's content: inline as its row holds
+// it, else out of its sealed object. A node that opens no object answers
+// [executordomain.ErrNoObjects] for one kept in an object, with its keyring's
+// own error where that is why.
+func (m SeatHarnessMemory) OpenHarnessFile(ctx context.Context, f executordomain.HarnessFile) (string, error) {
+	switch {
+	case f.Inline:
+		return f.Content, nil
+	case m.storeErr != nil:
+		return "", fmt.Errorf("%w: %w", executordomain.ErrNoObjects, m.storeErr)
+	case m.store == nil:
+		return "", executordomain.ErrNoObjects
+	}
+	return m.store.OpenHarnessFile(ctx, f)
+}
+
 // ExecutorSessions is the store a session's sealed bytes stream into and out
 // of: the fleet's object store, sealed under the Tier A keyring's stream
 // format. Nil on a node with no object store, which captures and restores no

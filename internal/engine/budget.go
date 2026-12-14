@@ -749,10 +749,11 @@ func (e *Engine) resumeMeterFor(ctx context.Context, c *Company, handle string) 
 	return m
 }
 
-// budget is m as a turn's runner is handed it, and auxiliary as the turn's
-// auxiliary calls are: each a NIL INTERFACE where there is no meter, never an
-// interface holding a nil *meter, which every reader tests against nil to mean
-// "nothing to charge" and would otherwise call into and panic on.
+// budget is m as a turn's runner is handed it, and carried as the turn context
+// carries it ([turnctx.Turn.Budget]) and its judge asks it: each a NIL
+// INTERFACE where there is no meter, never an interface holding a nil *meter,
+// which every reader tests against nil to mean "nothing to charge" and would
+// otherwise call into and panic on.
 func (m *meter) budget() toolloop.BudgetMeter {
 	if m == nil {
 		return nil
@@ -760,7 +761,7 @@ func (m *meter) budget() toolloop.BudgetMeter {
 	return m
 }
 
-func (m *meter) auxiliary() auxspend.Budget {
+func (m *meter) carried() auxspend.Budget {
 	if m == nil {
 		return nil
 	}

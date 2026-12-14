@@ -1443,7 +1443,7 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 	// seat travelling through the model's arguments, AS THIS PHASE so a tool can
 	// say which leg did it ([turnctx.Turn.InPhase]).
 	surface = tools.NewSurface(ph.String(), snapshot, active).
-		ForTurn(m.turn.InPhase(types.Phase(ph)))
+		ForTurn(r.cfg.Turn.Context.InPhase(types.Phase(ph)))
 	if hold := r.holderFor(ph); hold != nil {
 		surface = surface.WithHolder(hold)
 	}
