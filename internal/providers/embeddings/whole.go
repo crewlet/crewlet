@@ -11,9 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// A text that must be represented WHOLE (a turn's ask whose newest message is
-// at the end, a task whose acceptance criteria close it; an opening keeps the
-// wrong half) is split into pieces that each fit one input ([Chunks]), embedded
+// A text that must be represented WHOLE (a search's query, whose opening alone
+// ranks the answers to another question) is split into pieces that each fit one input ([Chunks]), embedded
 // in one call, and pooled into one vector ([Pool]).
 //
 // THE POOL IS A LENGTH-WEIGHTED MEAN, L2-normalised: each piece's DIRECTION

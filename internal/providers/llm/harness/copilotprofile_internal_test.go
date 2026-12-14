@@ -180,7 +180,7 @@ func TestCopilotReadsEveryCallsSystemPromptFromItsAgentsMd(t *testing.T) {
 				t.Errorf("AGENTS.md holds %q, want %q", body, want)
 			}
 			if mode != "600" {
-				t.Errorf("mode = %s, want 600: the file is the org chart and the seat's memory", mode)
+				t.Errorf("mode = %s, want 600: the file is the org chart and the company's policies", mode)
 			}
 			if strings.Contains(argv, "Agent PM") {
 				t.Errorf("argv = %q carries the system prompt", argv)

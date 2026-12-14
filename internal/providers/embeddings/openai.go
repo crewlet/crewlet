@@ -430,8 +430,8 @@ func (p *Provider) Embed(ctx context.Context, text string) ([]float32, error) {
 	}
 	// float64 on the wire, float32 in the store. The narrowing is lossless
 	// for what these values are — unit-ish components with a handful of
-	// significant digits — and halves what a company's whole episode
-	// history costs to hold.
+	// significant digits — and halves what a company's vectors cost to
+	// hold.
 	raw := res.Data[0].Embedding
 	vector := make([]float32, len(raw))
 	for i, v := range raw {
