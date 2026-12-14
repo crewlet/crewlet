@@ -84,7 +84,9 @@
 // whole. A range is checked for its length, and for the whole digest only
 // where it reaches the file's end. Documents and the gzip of small
 // compressible files are kept per node, by digest, in a bounded cache;
-// everything leaves at the object store's pace, a mebibyte per write deadline.
+// everything leaves through paced, at the object store's pace, and a file too
+// large to keep compressed is gzipped as it streams, a piece at a time, in one
+// of the node's few slots (objstore.StreamedGzips), else sent uncompressed.
 //
 // Docs and native sheets carry no author code and are rendered by the
 // dashboard, so they never reach this origin.

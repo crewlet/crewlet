@@ -211,8 +211,8 @@ func (f *fakeFiles) File(_ context.Context, _, filePath string,
 	return worklet.FileDetail{File: *f.file}, nil
 }
 
-func (f *fakeFiles) Open(ctx context.Context, o objstore.Object) (io.ReadCloser, error) {
-	rc, err := f.store.Open(ctx, o)
+func (f *fakeFiles) OpenServed(ctx context.Context, o objstore.Object) (io.ReadCloser, error) {
+	rc, err := f.store.OpenServed(ctx, o)
 	if err != nil || f.readWork == 0 {
 		return rc, err
 	}

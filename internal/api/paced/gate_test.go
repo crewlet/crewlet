@@ -19,7 +19,7 @@ import (
 )
 
 // TestOnePacingImplementation fails the build when a deadline is set on a
-// client's connection in internal/api or internal/gitlet/host but this
+// client's connection under any of [roots] but this
 // package: a second pacing copy is what ADR-0008 forbids. It judges what a
 // deadline is SET ON, never the method's name (the host also bounds
 // connections that are no client's). Doors: an *http.ResponseController's
@@ -54,14 +54,18 @@ func TestOnePacingImplementation(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("read %d files under internal/api and %d under internal/gitlet/host, and "+
-		"%d package(s) in all: %d deadline(s) judged", found.read["internal/api"],
-		found.read["internal/gitlet/host"], found.packages, found.judged)
+	if found.read["internal/artifactserve"] == 0 {
+		t.Fatal("read no source file under internal/artifactserve — the artifact origin went unjudged")
+	}
+	t.Logf("read %d files under internal/api, %d under internal/gitlet/host and %d under "+
+		"internal/artifactserve, and %d package(s) in all: %d deadline(s) judged",
+		found.read["internal/api"], found.read["internal/gitlet/host"],
+		found.read["internal/artifactserve"], found.packages, found.judged)
 }
 
 // roots are where a client's connection is served, relative to the module
-// root.
-var roots = []string{"internal/api", "internal/gitlet/host"}
+// root: the API, Gitlet's git requests and the artifact origin.
+var roots = []string{"internal/api", "internal/gitlet/host", "internal/artifactserve"}
 
 // exemption is a file, relative to the module root, and the functions in it
 // that may set a deadline on a client's connection: each a function's name,
@@ -612,7 +616,7 @@ func parentsOf(file *ast.File) map[ast.Node]ast.Node {
 // a versioned import's connection or a type's own method; an assertion to an
 // interface with no deadline; a wrapper passing a Hijack on; the exempt
 // functions' own (counted; a second deadline in an exempt file is reported);
-// a test file, testdata or a package outside both roots.
+// a test file, testdata or a package outside every root.
 func TestThePacingWalkFindsADeadline(t *testing.T) {
 	t.Parallel()
 	head := func(imports ...string) string {

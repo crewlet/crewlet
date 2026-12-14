@@ -2,6 +2,7 @@ package paced
 
 import (
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -529,5 +530,42 @@ func TestSendEndsOnlyAtTheSourcesOwnEnd(t *testing.T) {
 		if !errors.Is(err, cut) {
 			t.Errorf("a source cut with %v: Send answered %v, want the source's own failure", cut, err)
 		}
+	}
+}
+
+// A GZIPPED SEND DECODES TO THE SOURCE, WHOLE, AND ENDS ONLY AT ITS END: at
+// every size around a piece's edge, and at one that spans many pieces, the
+// client is sent one gzip stream of exactly the source's bytes; a source cut
+// part way fails as Send's does, never closing the gzip as if it were whole.
+// Mutation, red: close the gzip on the source's failure.
+func TestSendGzipSendsTheSourceCompressedAndEndsOnlyAtItsEnd(t *testing.T) {
+	t.Parallel()
+	text := bytes.Repeat([]byte("crewlet "), (3*objstore.MiB+104)/8)
+	for _, n := range []int{0, 1, sendPiece - 1, sendPiece, sendPiece + 1, len(text)} {
+		rec := httptest.NewRecorder()
+		if err := SendGzip(rec, bytes.NewReader(text[:n]), time.Now); err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
+		zr, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatalf("%d bytes: not gzip: %v", n, err)
+		}
+		plain, err := io.ReadAll(zr)
+		if err != nil || !bytes.Equal(plain, text[:n]) || !rec.Flushed {
+			t.Fatalf("%d bytes: decoded %d bytes (%v), flushed %v; want the source, on its way",
+				n, len(plain), err, rec.Flushed)
+		}
+	}
+	rec := httptest.NewRecorder()
+	err := SendGzip(rec, &failing{r: bytes.NewReader(text), err: io.ErrUnexpectedEOF}, time.Now)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a source cut part way: SendGzip answered %v, want the source's own failure", err)
+	}
+	zr, err := gzip.NewReader(rec.Body)
+	if err == nil {
+		_, err = io.ReadAll(zr)
+	}
+	if err == nil {
+		t.Fatal("a cut source's response decodes as a whole gzip: the client would take it as the file")
 	}
 }

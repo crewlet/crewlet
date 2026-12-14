@@ -58,6 +58,61 @@
 // a failure to retry. [MiBPace] is the one floor every transfer is held to, so
 // no bound is retuned out from under another.
 //
+// # The buffers a put holds
+//
+// A backend holds what a put sends in buffers of its own, and every buffer is
+// taken from its backend's node-wide [Buffers], whose whole the node's memory
+// lines count (each backend's BufferBytes, internal/nodebudget): the s3
+// backend's first part of each upload (its later parts are spares, taken only
+// while free), the broker's one message of each put. A take is charged what
+// it allocates: a whole part or message, or one byte past what the body says
+// it holds ([MostOf]; a put through [Store] says at most its limit), the byte
+// that shows it ended. It is given back once the buffer is freed, after the
+// last request that may still name it, so an upload in parts holds its first
+// for its whole life. Takes wait in arrival order, so a whole part waiting is
+// never passed by small puts behind it.
+//
+// NO TAKE IS NESTED. A put takes once, before it reads its body, and no body
+// a put reads makes a put of its own: every caller's is bytes in memory, a
+// file, a request's body, a pipe from a box's sealer or another backend's get
+// (a migration's copy). A body that put from inside its own read could wait
+// for a share behind the one its put holds, and an exhausted budget would
+// never free. A share lives as long as its put: the backend's side is held to
+// [Stall] and each request's [MiBPace] budget; the body's side to its caller,
+// whose context ends the put at its next read ([ContextReader]) and whose
+// bodies are paced (an upload's at [MiBPace]) or the node's own.
+//
+// # Served reads wait their turn
+//
+// A read whose bytes go to an outside client goes through [Store.OpenServed]
+// and a backend's [Served] get, which the serving surfaces' interfaces name:
+// a client paces it, and nothing the engine's own work waits for, neither a
+// connection nor a buffer, is held at that pace. On s3 it is ONE STREAMING
+// REQUEST holding one connection and no buffer.
+//
+// ONE ADMISSION FOR EVERY BACKEND: at most [ServedReads] stream per node, and
+// more wait their turn in arrival order, for as long as their caller waits
+// (its context ends the wait, and nothing else does), each budget and stall
+// watchdog starting at the turn. Each backend's served term counts what that
+// many hold (its BufferBytes), and [StreamedGzips] of them a compressor
+// ([Store.TakeGzip]). s3's served transport is capped at the same count, so a
+// request never waits a second time inside it.
+//
+// A TURN WAITED FOR IS NEITHER A STALL NOR SPENT BUDGET ([WaitingTurn]): every
+// budget ([WithBudget], each read's [ReadBudget] and each s3 request's) and
+// every stall watchdog counts from the moment the request has its connection.
+// A queue is the backend's order, never the backend stopping; judged from the
+// open, a download was ended a minute into its wait, an accidental cap on the
+// queue. Shedding load, if it is ever wanted, is an explicit admission limit
+// that refuses at once, never a deadline that happens to run out in a queue.
+//
+// THE HOOK RIDES THE CONTEXT, NOT [Backend]: the wait happens inside the HTTP
+// transport, which sees only the request and its context, and one request
+// belongs to a nest of budgets (an s3 request's inside a Store read's), each
+// of which must not count it. The context is what carries a request's place
+// in that nest down to the transport; a method on the backend would have to
+// map each transport request back to its read.
+//
 // # What checking every byte costs, measured
 //
 // A put hashes every byte it stores and a read every byte it hands out, once

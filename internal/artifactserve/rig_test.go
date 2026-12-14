@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -73,11 +74,21 @@ func (c *clock) advance(d time.Duration) {
 // holding is the object store's backend, whose next read, once a case holds
 // it, waits until its context ends or the case fails it: a broker that has not
 // answered yet.
+//
+// It serves reads apart (objstore.Served), counting every read and how many
+// were served, so a case can tell a download from the origin's own read.
 type holding struct {
 	*memobj.Backend
 	mu   sync.Mutex
 	fail chan error
 	held chan struct{}
+
+	gets, served atomic.Int64
+}
+
+func (h *holding) GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	h.served.Add(1)
+	return h.Get(ctx, name, off, n)
 }
 
 // hold arms the next read: held closes once it waits, and fail ends it.
@@ -89,6 +100,7 @@ func (h *holding) hold() (held <-chan struct{}, fail chan<- error) {
 }
 
 func (h *holding) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	h.gets.Add(1)
 	h.mu.Lock()
 	fail, held := h.fail, h.held
 	h.fail, h.held = nil, nil
@@ -484,11 +496,17 @@ type reply struct {
 
 func (r *rig) do(req request) *reply {
 	r.t.Helper()
+	return r.doIn(r.t.Context(), req)
+}
+
+// doIn is [rig.do] under ctx.
+func (r *rig) doIn(ctx context.Context, req request) *reply {
+	r.t.Helper()
 	method := req.method
 	if method == "" {
 		method = http.MethodGet
 	}
-	hr := httptest.NewRequestWithContext(r.t.Context(), method, req.url, nil)
+	hr := httptest.NewRequestWithContext(ctx, method, req.url, nil)
 	if req.dest != "" {
 		hr.Header.Set("Sec-Fetch-Dest", req.dest)
 	}
@@ -513,6 +531,9 @@ func (r *rig) whileHeld(ctx context.Context, req request, act func(fail chan<- e
 	held, fail := r.holding.hold()
 	hr := httptest.NewRequestWithContext(ctx, http.MethodGet, req.url, nil)
 	hr.Header.Set("Sec-Fetch-Dest", req.dest)
+	for k, v := range req.headers {
+		hr.Header.Set(k, v)
+	}
 	w := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
