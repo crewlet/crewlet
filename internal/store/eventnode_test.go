@@ -44,7 +44,7 @@ func TestARowNamesTheNodeThatPublishedItNotTheOneHoldingIt(t *testing.T) {
 	}
 	want := map[string]string{"own": "node-a", "kept-1": "agent-1", "kept-2": "agent-1", "harness": ""}
 
-	listed, err := log.List(ctx, store.ListQuery{TurnID: "tn-1"})
+	listed, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), TurnID: "tn-1"})
 	if err != nil {
 		t.Fatal(err)
 	}

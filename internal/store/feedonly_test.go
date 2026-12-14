@@ -48,10 +48,10 @@ func TestAFeedOnlyListingLeavesOutWhatTheFeedDoesNotCarry(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if got := ids(store.ListQuery{Limit: 10, FeedOnly: true}); !slices.Equal(got, []string{"phase", "turn"}) {
+	if got := ids(store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 10, FeedOnly: true}); !slices.Equal(got, []string{"phase", "turn"}) {
 		t.Errorf("feed-only listing = %v, want every row but the accounting one", got)
 	}
-	if got := ids(store.ListQuery{Limit: 10}); !slices.Equal(got, []string{"phase", "spend", "turn"}) {
+	if got := ids(store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 10}); !slices.Equal(got, []string{"phase", "spend", "turn"}) {
 		t.Errorf("listing = %v, want every row: the accounting row is stored and listed", got)
 	}
 }
@@ -94,11 +94,11 @@ func TestARelatedAgentsFeedOnlyPageLeavesOutItsTracesAccounting(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	if got := ids(store.ListQuery{Limit: 10, RelatedAgent: "a-lead"}); !slices.Equal(got, []string{"cause", "spend", "work"}) {
+	if got := ids(store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 10, RelatedAgent: "a-lead"}); !slices.Equal(got, []string{"cause", "spend", "work"}) {
 		t.Fatalf("related listing = %v, want the agent's row and its trace's — the case "+
 			"exercises nothing otherwise", got)
 	}
-	if got := ids(store.ListQuery{Limit: 10, RelatedAgent: "a-lead", FeedOnly: true}); !slices.Equal(got, []string{"cause", "work"}) {
+	if got := ids(store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 10, RelatedAgent: "a-lead", FeedOnly: true}); !slices.Equal(got, []string{"cause", "work"}) {
 		t.Errorf("feed-only related listing = %v, want the agent's row and its cause, "+
 			"without the trace's accounting", got)
 	}

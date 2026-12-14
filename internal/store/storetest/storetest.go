@@ -57,6 +57,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -256,7 +257,7 @@ func testAppendIdempotent(t *testing.T, db *store.DB) {
 		t.Fatalf("replayed append: %v", err)
 	}
 
-	page, err := log.List(ctx, store.ListQuery{})
+	page, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -287,7 +288,7 @@ func testAppendIncomplete(t *testing.T, db *store.DB) {
 			t.Errorf("%s: got %v, want ErrIncompleteRecord", tc.name, err)
 		}
 	}
-	page, err := log.List(ctx, store.ListQuery{})
+	page, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -301,7 +302,7 @@ func testKeysetPaging(t *testing.T, db *store.DB) {
 	ctx := t.Context()
 	seed(t, log, 6)
 
-	page, err := log.List(ctx, store.ListQuery{Limit: 3})
+	page, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 3})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -311,8 +312,9 @@ func testKeysetPaging(t *testing.T, db *store.DB) {
 
 	oldest := page[len(page)-1]
 	next, err := log.List(ctx, store.ListQuery{
-		Limit:  3,
-		Before: &store.Cursor{Time: oldest.Time, ID: oldest.ID},
+		FloorAt: time.Now(),
+		Limit:   3,
+		Before:  &store.Cursor{Time: oldest.Time, ID: oldest.ID},
 	})
 	if err != nil {
 		t.Fatalf("second page: %v", err)
@@ -327,13 +329,14 @@ func testCursorExclusive(t *testing.T, db *store.DB) {
 	ctx := t.Context()
 	seed(t, log, 3)
 
-	page, err := log.List(ctx, store.ListQuery{Limit: 3})
+	page, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 3})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	oldest := page[len(page)-1]
 	next, err := log.List(ctx, store.ListQuery{
-		Before: &store.Cursor{Time: oldest.Time, ID: oldest.ID},
+		FloorAt: time.Now(),
+		Before:  &store.Cursor{Time: oldest.Time, ID: oldest.ID},
 	})
 	if err != nil {
 		t.Fatalf("page: %v", err)
@@ -355,7 +358,7 @@ func testIdenticalTimestamps(t *testing.T, db *store.DB) {
 			Category: "task", Summary: id,
 		})
 	}
-	first, err := log.List(ctx, store.ListQuery{Limit: 1})
+	first, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 1})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -363,7 +366,8 @@ func testIdenticalTimestamps(t *testing.T, db *store.DB) {
 		t.Fatalf("head is %q, want the highest id among equal timestamps", first[0].ID)
 	}
 	rest, err := log.List(ctx, store.ListQuery{
-		Before: &store.Cursor{Time: base, ID: "c"},
+		FloorAt: time.Now(),
+		Before:  &store.Cursor{Time: base, ID: "c"},
 	})
 	if err != nil {
 		t.Fatalf("page: %v", err)
@@ -388,7 +392,7 @@ func testOrderByTime(t *testing.T, db *store.DB) {
 			Category: "task", Summary: c.id,
 		})
 	}
-	page, err := log.List(t.Context(), store.ListQuery{})
+	page, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -400,7 +404,7 @@ func testOrderByTime(t *testing.T, db *store.DB) {
 func testShortPage(t *testing.T, db *store.DB) {
 	log := db.Events()
 	seed(t, log, 2)
-	page, err := log.List(t.Context(), store.ListQuery{Limit: 10})
+	page, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now(), Limit: 10})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -435,11 +439,11 @@ func testFilters(t *testing.T, db *store.DB) {
 		// The Activity view's category pills push their selection into
 		// the query: filtering a page client-side silently excludes, and
 		// a page holding 2 matches reads as "only 2 exist".
-		{"category", store.ListQuery{Category: "task"}, []string{"t2", "t1"}},
-		{"type", store.ListQuery{Type: "llm_unavailable"}, []string{"s1"}},
-		{"source", store.ListQuery{Source: "engine"}, []string{"s1"}},
-		{"actor", store.ListQuery{Actor: "alice"}, []string{"t2", "t1"}},
-		{"trace", store.ListQuery{TraceID: "tr-1"}, []string{"t2", "t1"}},
+		{"category", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Category: "task"}, []string{"t2", "t1"}},
+		{"type", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Type: "llm_unavailable"}, []string{"s1"}},
+		{"source", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Source: "engine"}, []string{"s1"}},
+		{"actor", store.ListQuery{FloorAt: time.Now(), At: time.Now(), Actor: "alice"}, []string{"t2", "t1"}},
+		{"trace", store.ListQuery{FloorAt: time.Now(), At: time.Now(), TraceID: "tr-1"}, []string{"t2", "t1"}},
 	} {
 		got, err := log.List(ctx, tc.q)
 		if err != nil {
@@ -517,7 +521,7 @@ func testRelatedAgent(t *testing.T, db *store.DB) {
 		TraceID: "tr-9",
 	})
 
-	got, err := log.List(ctx, store.ListQuery{RelatedAgent: "a-eng"})
+	got, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "a-eng"})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -536,7 +540,7 @@ func testRelatedAgent(t *testing.T, db *store.DB) {
 		t.Errorf("duplicate ids in %v", set)
 	}
 	// AND THE OTHER END OF THE CHANNEL IS A PARTY TOO.
-	other, err := log.List(ctx, store.ListQuery{RelatedAgent: "a-qa"})
+	other, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "a-qa"})
 	if err != nil {
 		t.Fatalf("list the other end: %v", err)
 	}
@@ -562,7 +566,7 @@ func testFailureFlag(t *testing.T, db *store.DB) {
 		Time: base.Add(2 * time.Minute), Category: "system",
 	})
 
-	page, err := log.List(t.Context(), store.ListQuery{})
+	page, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -715,7 +719,7 @@ func testListReadsAreNeverNil(t *testing.T, db *store.DB) {
 	log := db.Events()
 	ctx := t.Context()
 
-	if got, err := log.PhaseTokens(ctx, store.PhaseTokenQuery{SinceDays: 1}); err != nil {
+	if got, err := log.PhaseTokens(ctx, store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1}); err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	} else if got == nil {
 		t.Error("PhaseTokens answered nil on an empty window, which serializes as null")
@@ -763,7 +767,7 @@ func testByID(t *testing.T, db *store.DB) {
 
 	// A listing never selects the payload column; that is what keeps the
 	// feed cheap over thirty days of history.
-	page, err := log.List(ctx, store.ListQuery{})
+	page, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -792,7 +796,7 @@ func testReadFloor(t *testing.T, db *store.DB) {
 		Time: time.Now().UTC().Add(-time.Hour), Category: "task", TraceID: "tr-1",
 	})
 
-	page, err := log.List(ctx, store.ListQuery{})
+	page, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -845,7 +849,7 @@ func testRetention(t *testing.T, db *store.DB) {
 			"does not find it: %v", err)
 	}
 
-	n, err := log.Purge(ctx)
+	n, err := log.Purge(ctx, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("purge: %v", err)
 	}
@@ -904,7 +908,7 @@ func testRetentionBacklog(t *testing.T, db *store.DB) {
 		t.Fatalf("the table holds %d of the %d stale rows before the purge", left, stale)
 	}
 
-	n, err := log.Purge(ctx)
+	n, err := log.Purge(ctx, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("purge: %v", err)
 	}
@@ -950,7 +954,7 @@ func testRelatedIndexed(t *testing.T, db *store.DB) {
 		Tags: map[string]string{"recipient": "lead"},
 	})
 
-	got, err := log.List(ctx, store.ListQuery{RelatedAgent: "a-lead"})
+	got, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "a-lead"})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -959,7 +963,7 @@ func testRelatedIndexed(t *testing.T, db *store.DB) {
 	}
 
 	// A seat with nothing to show must not read the log to find that out.
-	quiet, err := log.List(ctx, store.ListQuery{RelatedAgent: "nobody"})
+	quiet, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "nobody"})
 	if err != nil {
 		t.Fatalf("quiet list: %v", err)
 	}
@@ -999,7 +1003,7 @@ func testRelatedSwept(t *testing.T, db *store.DB) {
 		Tags: map[string]string{"agent_id": "a-lead"},
 	})
 
-	if _, err := log.Purge(ctx); err != nil {
+	if _, err := log.Purge(ctx, fleettime.New(nil, nil)); err != nil {
 		t.Fatalf("purge: %v", err)
 	}
 	var orphans int
@@ -1014,7 +1018,7 @@ func testRelatedSwept(t *testing.T, db *store.DB) {
 		t.Errorf("%d party rows outlived their events", orphans)
 	}
 	// And the live one still resolves.
-	got, err := log.List(ctx, store.ListQuery{RelatedAgent: "a-lead"})
+	got, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "a-lead"})
 	if err != nil {
 		t.Fatalf("list after purge: %v", err)
 	}
@@ -1053,7 +1057,7 @@ func testSpendUncapped(t *testing.T, db *store.DB) {
 	}
 	WriteEvents(t, log, recs)
 
-	got, err := log.PhaseTokens(ctx, store.PhaseTokenQuery{SinceDays: 1})
+	got, err := log.PhaseTokens(ctx, store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}
@@ -1106,14 +1110,14 @@ func testSpendLimited(t *testing.T, db *store.DB) {
 		}
 		return out
 	}
-	if got := spendIDs(store.PhaseTokenQuery{SinceDays: 1, Limit: 2}); !slices.Equal(got, []string{"newest", "newer"}) {
+	if got := spendIDs(store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1, Limit: 2}); !slices.Equal(got, []string{"newest", "newer"}) {
 		t.Errorf("limit 2 = %v, want the two newest of the window", got)
 	}
-	if got := spendIDs(store.PhaseTokenQuery{SinceDays: 1, Limit: 10}); !slices.Equal(got,
+	if got := spendIDs(store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1, Limit: 10}); !slices.Equal(got,
 		[]string{"newest", "newer", "older", "oldest"}) {
 		t.Errorf("limit past the window = %v, want the window and nothing older", got)
 	}
-	if got := spendIDs(store.PhaseTokenQuery{SinceDays: 1}); len(got) != 4 {
+	if got := spendIDs(store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1}); len(got) != 4 {
 		t.Errorf("no limit = %v, want the whole window", got)
 	}
 }
@@ -1132,7 +1136,7 @@ func testSpendDerived(t *testing.T, db *store.DB) {
 			`"output_tokens":5,"total_tokens":15}`),
 	})
 
-	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{SinceDays: 1})
+	got, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{FloorAt: time.Now(), At: time.Now(), SinceDays: 1})
 	if err != nil {
 		t.Fatalf("phase tokens: %v", err)
 	}
@@ -1303,7 +1307,7 @@ func testRecordUntracked(t *testing.T, db *store.DB) {
 	if cat, tracked := store.Category("task_assigned"); !tracked || cat != "task" {
 		t.Fatalf("agent_phase_started -> %q,%v", cat, tracked)
 	}
-	page, err := log.List(t.Context(), store.ListQuery{})
+	page, err := log.List(t.Context(), store.ListQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -1438,7 +1442,7 @@ func testWorkKeyFilter(t *testing.T, db *store.DB) {
 		})
 	}
 	// The run selects ONE execution.
-	got, err := log.List(ctx, store.ListQuery{TurnID: "run-1"})
+	got, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), TurnID: "run-1"})
 	if err != nil {
 		t.Fatalf("List by run: %v", err)
 	}
@@ -1447,7 +1451,7 @@ func testWorkKeyFilter(t *testing.T, db *store.DB) {
 	}
 	// The work key selects EVERY execution of one unit of work, which is
 	// the question a turn id by construction cannot ask once it names one.
-	got, err = log.List(ctx, store.ListQuery{WorkKey: "wk-1"})
+	got, err = log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), WorkKey: "wk-1"})
 	if err != nil {
 		t.Fatalf("List by work key: %v", err)
 	}

@@ -352,31 +352,28 @@ type TurnQuery struct {
 
 	Limit int
 
-	// At is the instant the window is cut against — what SinceDays counts
-	// back from, and where the history horizon sits under the window and
-	// under a share. Zero is now.
+	// FloorAt and At are ONE reading of the fleet's time ([asked]): SinceDays
+	// and the history horizon count back from FloorAt; a page reads back from
+	// At, its newest edge.
 	//
-	// A FIELD for [ListQuery.At]'s reason: a fleet pins the window on
-	// the asker's clock, and every node must floor it at the asker's
-	// instant rather than its own. The asker's Since is already floored at
-	// ITS clock; floored again at a peer's later one, a turn that began
-	// between the two floors was dropped by that peer when all of it lay
-	// there, and otherwise folded — on the peer's page and in the share
-	// that asked for it by id — from its rows above the peer's floor alone:
-	// listed as starting later than it did, with only those rows' tokens.
-	At time.Time
+	// FIELDS for [ListQuery.At]'s reason: a fleet pins the window on the
+	// asker's reading, and every node must floor it there rather than at its
+	// own clock. The asker's Since is already floored at ITS reading; floored
+	// again at a peer's later one, a turn that began between the two floors
+	// was dropped by that peer when all of it lay there, and otherwise folded
+	// — on the peer's page and in the share that asked for it by id — from
+	// its rows above the peer's floor alone: listed as starting later than it
+	// did, with only those rows' tokens.
+	FloorAt, At time.Time
 }
 
-// at is the instant the window is cut against, read ONCE per answer.
-func (q TurnQuery) at() time.Time { return askedAt(q.At) }
-
-// Window is the START window a query selects in, as two instants against now:
-// Since (or SinceDays back, or [DefaultTurnDays]) floored at [MaxTurnDays] and
-// at the history horizon, and Until, zero when the query names no upper
-// bound. [PhaseTokenQuery.Window]'s rule, for its reason: a fleet pins the
-// window to the asker's clock with this — and pins [TurnQuery.At] to the same
-// instant, so every node floors it there rather than at its own clock.
-func (q TurnQuery) Window(now time.Time) (since, until time.Time) {
+// Window is the START window a query selects in, as two instants counted back
+// from floorAt: Since (or SinceDays back, or [DefaultTurnDays]) floored at
+// [MaxTurnDays] and at the history horizon, and Until, zero when the query
+// names no upper bound. [PhaseTokenQuery.Window]'s rule, for its reason: a
+// fleet pins the window to the asker's reading with this — and pins
+// [TurnQuery.FloorAt] to the same instant, so every node floors it there.
+func (q TurnQuery) Window(floorAt time.Time) (since, until time.Time) {
 	since = q.Since
 	if since.IsZero() {
 		days := q.SinceDays
@@ -386,17 +383,17 @@ func (q TurnQuery) Window(now time.Time) (since, until time.Time) {
 		case days > MaxTurnDays:
 			days = MaxTurnDays
 		}
-		since = now.Add(-time.Duration(days) * 24 * time.Hour)
+		since = floorAt.Add(-time.Duration(days) * 24 * time.Hour)
 	}
 	// THE FLOOR IS THE HISTORY WINDOW as well as the caller's, for the
 	// reason [phaseListSQL]'s own comment gives: a read without it answers
 	// below the retention horizon on a node whose sweep is behind, and a
 	// turns list showing turns the spend rollup excludes is the exact
 	// comparison an operator makes to decide whether a seat went quiet.
-	if floor := now.Add(-time.Duration(MaxTurnDays) * 24 * time.Hour); since.Before(floor) {
+	if floor := floorAt.Add(-time.Duration(MaxTurnDays) * 24 * time.Hour); since.Before(floor) {
 		since = floor
 	}
-	if history := now.Add(-EventHistory); since.Before(history) {
+	if history := floorAt.Add(-EventHistory); since.Before(history) {
 		since = history
 	}
 	until = q.Until
@@ -764,8 +761,12 @@ func (l *EventLog) TurnShares(ctx context.Context, q TurnQuery) (TurnShares, err
 	if !q.Sort.Valid() {
 		return TurnShares{}, fmt.Errorf("%w: sort %q is not one of %s", ErrTurnSort, q.Sort, words.Or(TurnSorts))
 	}
-	at := q.at()
-	err := l.db.Read(ctx, func(tx *sql.Tx) error {
+	floorAt, err := askedFloor(q.FloorAt)
+	if err != nil {
+		return TurnShares{}, err
+	}
+	q.FloorAt = floorAt
+	err = l.db.Read(ctx, func(tx *sql.Tx) error {
 		partials, err := turnPartials(ctx, tx, q, readShare, len(q.IDs), time.Time{})
 		if err != nil {
 			return err
@@ -774,7 +775,7 @@ func (l *EventLog) TurnShares(ctx context.Context, q TurnQuery) (TurnShares, err
 		if err != nil {
 			return err
 		}
-		history := at.Add(-EventHistory)
+		history := floorAt.Add(-EventHistory)
 		where, args := q.turnWhere(history, history, readShare)
 		named, err := readUnsettled(ctx, tx, where, args)
 		if err != nil {
@@ -829,10 +830,13 @@ func laterOf(a, b *time.Time) *time.Time {
 // filters (seat, work key) still apply, as they decide which records fold.
 // more reports turns past the page ([pastPage]); a share is never more.
 //
-// The window is measured from q.At, the CALLER's instant (see
-// [EventLog.PhaseTokens]), so skewed clocks fold one window; zero At is now,
-// read once. Whether this log LISTS the turn is [EventLog.ListedTurns].
+// The window is measured from q's pinned pair, the CALLER's (see
+// [EventLog.PhaseTokens]), so skewed clocks fold one window; either unset is
+// refused. Whether this log LISTS the turn is [EventLog.ListedTurns].
 func (l *EventLog) TurnPartials(ctx context.Context, q TurnQuery) (partials []TurnPartial, more bool, err error) {
+	if q.FloorAt, q.At, err = asked(q.FloorAt, q.At); err != nil {
+		return nil, false, err
+	}
 	limit := q.Limit
 	switch {
 	case limit <= 0:
@@ -876,12 +880,11 @@ func (l *EventLog) TurnPartials(ctx context.Context, q TurnQuery) (partials []Tu
 // A page ranked by its tokens, or selected by a term that reads the turn's rows
 // across the whole window ([TurnQuery.readsBack]), is read over the window.
 func (l *EventLog) pageOfTurns(ctx context.Context, q TurnQuery, probe int) ([]TurnPartial, error) {
-	// ONE INSTANT for every span, so they are cuts of one window.
-	q.At = q.at()
+	// ONE PINNED PAIR for every span, so they are cuts of one window.
 	if !q.readsBack() {
 		return turnPartials(ctx, l.db.sql, q, readPage, probe, time.Time{})
 	}
-	floor, until := q.Window(q.At)
+	floor, until := q.Window(q.FloorAt)
 	top := q.At
 	if !until.IsZero() && until.Before(top) {
 		top = until
@@ -954,6 +957,11 @@ func (l *EventLog) ListedTurns(ctx context.Context, q TurnQuery) ([]string, erro
 	if !q.Sort.Valid() {
 		return nil, fmt.Errorf("%w: sort %q is not one of %s", ErrTurnSort, q.Sort, words.Or(TurnSorts))
 	}
+	floorAt, err := askedFloor(q.FloorAt)
+	if err != nil {
+		return nil, err
+	}
+	q.FloorAt = floorAt
 	listed, err := turnPartials(ctx, l.db.sql, q, readListed, len(q.IDs), time.Time{})
 	if err != nil {
 		return nil, err
@@ -970,7 +978,7 @@ func (l *EventLog) ListedTurns(ctx context.Context, q TurnQuery) ([]string, erro
 func turnPartials(ctx context.Context, db querier, q TurnQuery, read turnRead, probe int,
 	from time.Time) ([]TurnPartial, error) {
 
-	query, args := q.partialsSQL(q.at(), read, probe, from)
+	query, args := q.partialsSQL(q.FloorAt, read, probe, from)
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list turns: %w", err)
@@ -1051,7 +1059,7 @@ const turnColumns = `turn_id, work_key, agent_id, agent_role, event_time, event_
 	cache_read_tokens, cache_write_tokens, model, spend_stage`
 
 // partialsSQL is the statement [EventLog.TurnPartials] and
-// [EventLog.ListedTurns] run, asked at `at`, for a page (`probe` turns, one past
+// [EventLog.ListedTurns] run, asked at floorAt, for a page (`probe` turns, one past
 // it), a share or the named turns a page selects, a function of its own so
 // TestEveryGroupedReadSeeksItsFiltersIndex and TestEveryTurnFilterSeeksItsIndex
 // read back the plan of what runs.
@@ -1062,14 +1070,14 @@ const turnColumns = `turn_id, work_key, agent_id, agent_role, event_time, event_
 // A PAGE READ FROM A SPAN reads rows from `from` and lists only turns whose
 // folded rows all lie in it ([EventLog.pageOfTurns]); zero or at-floor `from`
 // is the whole window.
-func (q TurnQuery) partialsSQL(at time.Time, read turnRead, probe int, from time.Time) (string, []any) {
+func (q TurnQuery) partialsSQL(floorAt time.Time, read turnRead, probe int, from time.Time) (string, []any) {
 	shares := read == readShare
 	// A SHARE IS NOT A WINDOW: the turns were selected where they were
 	// listed, and applying the window again here would drop the half of a
 	// resumed turn that ran before it — which is the half that says when the
 	// turn began. Only the history horizon bounds it.
-	history := at.Add(-EventHistory)
-	floor, until := q.Window(at)
+	history := floorAt.Add(-EventHistory)
+	floor, until := q.Window(floorAt)
 	if shares {
 		floor, until = history, time.Time{}
 	}

@@ -9,29 +9,51 @@ import (
 	"time"
 )
 
-// now is the clock every store row and every time-bounded query reads. One
-// function so the read floor, the retention sweep and a row's own timestamp
-// cannot disagree about what "now" is.
-//
-// AND READ ONCE PER ANSWER. Every call is a different instant, so a read that
-// applies the history floor in more than one place — a count beside its rows,
-// a page beside its trace siblings — takes this once at its entry and hands
-// the instant to each half, rather than letting each half read the clock for
-// itself and floor its rows a few microseconds, or a few seconds, apart.
+// now is this node's own clock, for a row it stamps and judges itself (a
+// custody batch's settle, a backup's copy): state only this node agrees on.
+// No history read and no event-log sweep reads it: those count on the fleet's
+// time ([asked], [EventLog.Purge]).
 func now() time.Time { return time.Now().UTC() }
 
-// askedAt is the instant a query is asked at: the one it PINNED, or now.
-//
-// A query pins one when somebody else's clock has to govern it — a fleet read,
-// whose asker cuts the window on its own clock and sends that instant to every
-// node, so each one floors its rows where the asker's window begins rather
-// than where its own clock says thirty days ago is. Like [now], it is read
-// once per answer: called twice on an unpinned query it is two instants.
-func askedAt(pinned time.Time) time.Time {
-	if pinned.IsZero() {
-		return now()
+// ErrUnasked is a history read that pins no instant to be asked at: the store
+// reads no clock for one, so its asker pins both edges ([asked]).
+var ErrUnasked = errors.New("store: a history read pins the instants it is asked at")
+
+// asked is a read's two instants, as its asker pinned them from ONE reading
+// of the fleet's time (fleettime.Clock.AskedAt): every horizon is counted back
+// from floorAt, the earliest, so no row inside it is hidden; at, the latest,
+// caps the newest rows and labels the answer. Pinned once per question and
+// sent to every node, so each floors and caps where the asker did. Either
+// unset is refused, naming it.
+func asked(floorAt, at time.Time) (time.Time, time.Time, error) {
+	floorAt, err := askedFloor(floorAt)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
 	}
-	return pinned.UTC()
+	if at.IsZero() {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: At is unset; pin it with FloorAt from one "+
+			"fleettime.Clock.AskedAt reading", ErrUnasked)
+	}
+	return floorAt, at.UTC(), nil
+}
+
+// historyFloor is the encoded bottom of the history a read asked at floorAt
+// answers, [EventHistory] below it, or the refusal of an unset one.
+func historyFloor(floorAt time.Time) (int64, error) {
+	floorAt, err := askedFloor(floorAt)
+	if err != nil {
+		return 0, err
+	}
+	return EncodeTime(floorAt.Add(-EventHistory)), nil
+}
+
+// askedFloor is [asked] for a read capped by nothing: floorAt alone.
+func askedFloor(floorAt time.Time) (time.Time, error) {
+	if floorAt.IsZero() {
+		return time.Time{}, fmt.Errorf("%w: FloorAt is unset; pin it from a "+
+			"fleettime.Clock.AskedAt reading's earliest edge", ErrUnasked)
+	}
+	return floorAt.UTC(), nil
 }
 
 // EncodeTime converts an instant to the storage encoding: microseconds since

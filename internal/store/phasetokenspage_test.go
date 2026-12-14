@@ -41,6 +41,7 @@ func TestAPagedSpendReadCoversEveryRecordOnce(t *testing.T) {
 	var before *store.Cursor
 	for range len(want) + 1 {
 		page, err := log.PhaseTokens(t.Context(), store.PhaseTokenQuery{
+			FloorAt: time.Now(), At: time.Now(),
 			Since: at.Add(-time.Minute), Limit: 2, Before: before,
 		})
 		if err != nil {

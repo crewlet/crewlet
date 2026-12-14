@@ -158,7 +158,7 @@ func TestAPageOfExactlyTheHistorySaysItIsTheLast(t *testing.T) {
 		t.Errorf("a company page of exactly the phases there are: %d rows, more=%v; want %d and false",
 			len(company), more, store.AgentPhaseLimit)
 	}
-	turns, more, err := log.TurnPartials(t.Context(), store.TurnQuery{Limit: store.AgentPhaseLimit})
+	turns, more, err := log.TurnPartials(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Limit: store.AgentPhaseLimit})
 	if err != nil {
 		t.Fatalf("TurnPartials: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestAPageOfExactlyTheHistorySaysItIsTheLast(t *testing.T) {
 		t.Errorf("a company page short of one: %d rows, more=%v, err %v; want %d and true",
 			len(company), more, err, store.AgentPhaseLimit)
 	}
-	turns, more, err = log.TurnPartials(t.Context(), store.TurnQuery{Limit: store.AgentPhaseLimit})
+	turns, more, err = log.TurnPartials(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Limit: store.AgentPhaseLimit})
 	if err != nil || len(turns) != store.AgentPhaseLimit || !more {
 		t.Errorf("a turn page short of one: %d rows, more=%v, err %v; want %d and true",
 			len(turns), more, err, store.AgentPhaseLimit)
@@ -187,7 +187,7 @@ func TestAPageOfExactlyTheHistorySaysItIsTheLast(t *testing.T) {
 
 	// A SHARE IS NOT A PAGE: every turn it names, and never more.
 	ids := []string{"p-000", "p-001"}
-	share, more, err := log.TurnPartials(t.Context(), store.TurnQuery{IDs: ids, Limit: 1})
+	share, more, err := log.TurnPartials(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), IDs: ids, Limit: 1})
 	if err != nil || len(share) != len(ids) || more {
 		t.Errorf("a share of two named turns: %d, more=%v, err %v; want 2 and false", len(share), more, err)
 	}
@@ -217,7 +217,7 @@ func TestASeatsFeedIsItsOwnWhenItsNameIsShared(t *testing.T) {
 		}
 	}
 
-	q := store.ListQuery{AgentID: "a-bob", Since: now.Add(-time.Hour), Until: now.Add(time.Hour)}
+	q := store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "a-bob", Since: now.Add(-time.Hour), Until: now.Add(time.Hour)}
 	rows, err := log.List(t.Context(), q)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -262,7 +262,7 @@ func TestTheSuspendedFilterTellsAnEndFromAParking(t *testing.T) {
 		}
 	}
 	ended, parked := false, true
-	q := store.ListQuery{Type: "agent_turn_completed", Suspended: &ended, Limit: 10}
+	q := store.ListQuery{FloorAt: time.Now(), At: time.Now(), Type: "agent_turn_completed", Suspended: &ended, Limit: 10}
 	rows, err := log.List(t.Context(), q)
 	if err != nil {
 		t.Fatal(err)
