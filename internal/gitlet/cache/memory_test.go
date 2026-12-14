@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -1068,7 +1069,9 @@ func keepsOf(t *testing.T, work executor.NodeWork, cores int) func(int64) int64 
 }
 
 // budgetNode is the nodebudget.Node of a Gitlet node of cores running work, its
-// live readings at most its default turns or its cores if fewer.
+// live readings and its restores at once each at most its default turns or
+// its cores if fewer (executor.LiveAdvancesAtMost, sandbox.RestoresAtMost on
+// a node of cores).
 func budgetNode(t *testing.T, work executor.NodeWork, cores int) nodebudget.Node {
 	t.Helper()
 	conns := store.Options{MaxOpenConns: max(store.MinReaderConns, cores)}.NodeConnections(stateLogs(t))
@@ -1077,7 +1080,7 @@ func budgetNode(t *testing.T, work executor.NodeWork, cores int) nodebudget.Node
 		most, by = enginenode.DefaultMaxConcurrent, "turns"
 	}
 	return nodebudget.Node{Work: work, Conns: conns, PageCacheSized: true, LiveAdvancesAtMost: most,
-		LiveAdvancesAtMostBy: by}
+		LiveAdvancesAtMostBy: by, RestoresAtMost: most, RestoresAtMostBy: by}
 }
 
 // stateLogs is how many state logs docs/concepts/gitlet.md says a Gitlet node's
@@ -1509,10 +1512,19 @@ func seatsBesideGitlet(t *testing.T) []string {
 			t.Errorf("a node of %d cores and %d MiB (seats %v) defaults to %d read slots, not the %d its "+
 				"row is sized at", cores, memory>>20, seats, got, cores)
 		}
-		// THE TABLE IS nats'S: s3's larger buffers can leave a row fewer
-		// transfers, or a lower most, which the page's s3 table lists.
+		// THE TABLE IS nats'S: s3's larger buffers, and with seats the seal
+		// and restores a node keeps there, can leave a row fewer transfers,
+		// or a lower most, which the page's s3 table lists.
 		if background >= cache.MaintenanceFloor() {
-			s3keeps := keepsOf(t, nodeWorkOn(seats, s3obj.BufferBytes), cores)
+			s3keeps := keepsOf(t, nodeWorkOn(seats, config.ObjectBackendS3), cores)
+			if unsealed := nodeWorkOn(seats, config.ObjectBackendS3); seats {
+				unsealed.Archives = false
+				if got := s3keeps(memory) - keepsOf(t, unsealed, cores)(memory); got != nodebudget.ArchivesFloorLine() {
+					t.Errorf("a node of %d cores and %d MiB with seats on s3 keeps %d bytes for its seal and "+
+						"restores, not the %d of nodebudget.ArchivesFloorLine", cores, memory>>20, got,
+						nodebudget.ArchivesFloorLine())
+				}
+			}
 			got, most := lanesOf(t, cores, memory, s3keeps), cache.TransfersHeld(memory, s3keeps(memory))
 			if got != transfers || fmt.Sprint(most) != ceiling {
 				onS3 = append(onS3, fmt.Sprintf("| %s, %s core%s | %s | %d | %d |", amount(t, memory),
@@ -1659,14 +1671,19 @@ func runtimeShare(seats bool, memory int64) int64 {
 
 // nodeWork is the executor's work a Gitlet node runs, as runtimeShare sizes it,
 // on the default object store's buffers (the engine's objectBuffers).
-func nodeWork(seats bool) executor.NodeWork { return nodeWorkOn(seats, natsobj.BufferBytes) }
+func nodeWork(seats bool) executor.NodeWork { return nodeWorkOn(seats, config.ObjectBackendNATS) }
 
-// nodeWorkOn is [nodeWork] on an object store holding buffers bytes (the
-// engine's objectBuffers of its backend).
-func nodeWorkOn(seats bool, buffers int64) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: true, ObjectBuffers: buffers}
+// nodeWorkOn is [nodeWork] on the object store backend, as the engine's
+// gitWork says it: the backend's buffers (the engine's objectBuffers) and,
+// with seats on s3, the seal and restores of the boxes it seals.
+func nodeWorkOn(seats bool, backend config.ObjectBackend) executor.NodeWork {
+	w := executor.NodeWork{PersonReads: true, ObjectBuffers: natsobj.BufferBytes}
+	if backend == config.ObjectBackendS3 {
+		w.ObjectBuffers = s3obj.BufferBytes
+	}
 	if seats {
 		w.Boxes, w.Turns, w.PeerReads = true, enginenode.DefaultMaxConcurrent, queue.ConcurrentAnswers
+		w.Archives = backend == config.ObjectBackendS3
 	}
 	return w
 }
