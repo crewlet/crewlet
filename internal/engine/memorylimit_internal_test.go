@@ -62,12 +62,11 @@ func runtimeOverhead() int64 {
 
 // A GITLET NODE'S RESERVE AND ITS GO MEMORY LIMIT KEEP THE SAME LINES, at every
 // shape the concept page's table sizes that holds what it keeps, each booted
-// at the transfers its row says (gitletRows): Gitlet keeps
-// the runtime's share, the page cache and the read lane from its background
-// work, its serving share giving way for the budget's floor, the limit takes
-// the page cache and the read lane out beside git's transfers and that budget,
-// and so the limit holds the executor's pools with the heap's room and the
-// runtime's own overhead.
+// at the transfers its row says (gitletRows): Gitlet keeps the runtime's share,
+// the page cache and the read lane from its background work, its serving share
+// giving way for the budget's floor, the limit takes the page cache and the
+// read lane out beside git's transfers and that budget, and so the limit holds
+// the executor's pools with the heap's room and the runtime's own overhead.
 //
 // Mutations, each red: drop the read lane, the page cache or the tenth from
 // what Gitlet keeps, or the read lane or the page cache from what the limit
