@@ -59,7 +59,8 @@ type KeptBox struct {
 	//fleettime:local stamped and judged by this node in its node table. It
 	// orders which idle box this node evicts first for room, and ages a gone
 	// box's tombstone before it is forgotten. A volume moved to another host
-	// only shifts that timing; the box's own seven-day bound is BoxSince's.
+	// only shifts that timing; the box's own bound, [KeptBoxMaxAge], is
+	// BoxSince's.
 	KeptAt   time.Time
 	BoxSince time.Time
 
