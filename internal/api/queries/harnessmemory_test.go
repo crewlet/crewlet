@@ -115,6 +115,12 @@ func (h *harnessLog) sealed(t *testing.T, handle, harness, path, content string,
 	return put
 }
 
+// anyTurn is the provenance of a turn whose capture wrote nothing this test
+// reads by.
+func anyTurn() *executorkeep.TurnProvenance {
+	return &executorkeep.TurnProvenance{Turn: uuid.NewString()}
+}
+
 // wholeBy is a whole file's one entry, written by turn ("" for the record's
 // actor).
 func wholeBy(turn string) executordomain.HarnessEntries {
@@ -168,9 +174,9 @@ func TestAPersonSeesEverySeatHarnessFileAndItsEntries(t *testing.T) {
 			inline("memory/release.md", whole, "the release window moved to Thursday", wholeBy(turn)),
 			inline("CLAUDE.md", whole, "answer in English", wholeBy(turn)),
 		}})
-	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "codex",
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana", Harness: "codex",
 		Put: []executordomain.HarnessPut{inline("AGENTS.md", whole, "run the tests first", wholeBy(""))}})
-	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "bo", Harness: "claude-code",
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "bo", Harness: "claude-code",
 		Put: []executordomain.HarnessPut{inline("CLAUDE.md", whole, "bo's own", wholeBy(""))}})
 
 	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
@@ -278,7 +284,7 @@ func TestAFileOfAFormatThisBuildDoesNotKnowIsShownWhole(t *testing.T) {
 	t.Parallel()
 	h := newHarnessLog(t)
 	content := "- memory/a.md the release\n- memory/b.md the rota\n"
-	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana", Harness: "claude-code",
 		Put: []executordomain.HarnessPut{inline("MEMORY.md", "memory_index", content,
 			executordomain.HarnessEntries{Keys: []string{"memory/a.md", "memory/b.md"}})}})
 
@@ -310,7 +316,7 @@ func TestAnObjectBackedFileOpensFromTheStore(t *testing.T) {
 	content := strings.Repeat("a line the harness kept\n", executordomain.HarnessInlineMaxBytes/20) +
 		"token sk-ant-api03-" + strings.Repeat("x", 40) + "\n"
 	put := h.sealed(t, "ana", "claude-code", "memory/long.md", content, wholeBy(""))
-	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana", Harness: "claude-code",
 		Put: []executordomain.HarnessPut{put}})
 
 	file := harnessFile(t, h, "claude-code", "memory/long.md")
@@ -378,7 +384,7 @@ func TestAFilePastTheViewBoundIsCut(t *testing.T) {
 	if redacted == long {
 		t.Fatal("the fixture redacts to itself: it proves nothing of redacting before the cut")
 	}
-	h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana", Harness: "claude-code",
 		Put: []executordomain.HarnessPut{h.sealed(t, "ana", "claude-code", "memory/long.md", long, wholeBy(""))}})
 
 	opening := harnessFile(t, h, "claude-code", "memory/long.md", "parts_bytes", 8<<10)
@@ -427,7 +433,7 @@ func TestOnlyTheSeatsOwnerOrLeadReadsItsHarnessMemory(t *testing.T) {
 		seeded := func(t *testing.T) *harnessLog {
 			h := newHarnessLog(t)
 			for _, handle := range []string{"ana", "bo", "cy"} {
-				h.write(t, executordomain.OpHarnessPut, executordomain.HarnessFiles{Handle: handle,
+				h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: handle,
 					Harness: "claude-code", Put: []executordomain.HarnessPut{
 						inline("CLAUDE.md", executorkeep.WholeFile.Name(), handle+"'s", wholeBy(""))}})
 			}

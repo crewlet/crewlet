@@ -42,14 +42,6 @@ type HarnessTurn struct {
 	Files      []executorkeep.FileChange
 }
 
-// HarnessWrite is one file written whole: a person's edit.
-type HarnessWrite struct {
-	Path    string
-	Kind    executorkeep.FileKind
-	Format  string
-	Content string
-}
-
 // HarnessResult is what a write of a seat's harness files answers: the
 // publish's result, what it left out, and whether the set holds what it
 // wrote now.
@@ -101,31 +93,6 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	turn := t.Provenance
 	return w.writeHarness(ctx, c, t.Handle, t.Harness, OpHarnessApply, &turn,
 		func(p *harnessPlanner) error { return p.applyTurn(t) })
-}
-
-// PutHarnessFile writes one of a seat's harness files whole, its entries
-// attributed to the record's actor rather than a turn. Refused [ErrInvalid]
-// for a path, kind, format or content no set keeps, or a file its set's bounds
-// cannot hold.
-func (w *Writer) PutHarnessFile(ctx context.Context, c Call, handle, harness string,
-	f HarnessWrite) (HarnessResult, error) {
-
-	switch {
-	case !executorkeep.ValidHarnessPath(f.Path):
-		return HarnessResult{}, invalid("%q is not a harness file's path", f.Path)
-	case !f.Kind.Valid():
-		return HarnessResult{}, invalid("file %q is of kind %q, not one of %s", f.Path, f.Kind, words.Or(executorkeep.FileKinds))
-	case w.formats[f.Format] == nil:
-		return HarnessResult{}, invalid("file %q names format %q, which this build does not keep", f.Path, f.Format)
-	case !utf8.ValidString(f.Content):
-		return HarnessResult{}, invalid("file %q is not UTF-8 text: a harness file is kept as text "+
-			"its harness hands to a model; keep binary content in the seat's workspace instead", f.Path)
-	case len(f.Content) > executorkeep.HarnessFileMaxBytes:
-		return HarnessResult{}, invalid("file %q is %d bytes, past the %d a harness file may hold: "+
-			"split it or shorten it", f.Path, len(f.Content), executorkeep.HarnessFileMaxBytes)
-	}
-	return w.writeHarness(ctx, c, handle, harness, OpHarnessPut, nil,
-		func(p *harnessPlanner) error { return p.putWhole(f) })
 }
 
 // RemoveHarnessFile removes one of a seat's harness files, and every entry of
@@ -624,28 +591,6 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 		p.write(f.Path, f.Kind, format, m, t.Provenance.Turn)
 	}
 	p.bound()
-	return nil
-}
-
-// putWhole plans one file written whole by the record's actor.
-func (p *harnessPlanner) putWhole(f HarnessWrite) error {
-	stored, err := p.content(p.stored(f.Path))
-	if err != nil {
-		return err
-	}
-	m, format, err := p.merge(f.Format, stored, stored, &f.Content)
-	if err != nil {
-		return err
-	}
-	if !m.Changed {
-		return nil
-	}
-	p.write(f.Path, f.Kind, format, m, "")
-	if p.bound(); !p.leftOut.Empty() {
-		return invalid("file %q does not fit %s's %s files: a set keeps %d bytes, %d files and %d keyed "+
-			"entries", f.Path, p.snap.set.Handle, p.snap.set.Harness, executorkeep.HarnessSetMaxBytes,
-			executorkeep.HarnessSetMaxFiles, executorkeep.HarnessSetMaxEntries)
-	}
 	return nil
 }
 

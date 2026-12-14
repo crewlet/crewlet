@@ -71,8 +71,6 @@ type ExecutorWriter interface {
 	DeleteSeat(ctx context.Context, c executordomain.Call, handle string) (statelog.Result, error)
 	ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 		t executordomain.HarnessTurn) (executordomain.HarnessResult, error)
-	PutHarnessFile(ctx context.Context, c executordomain.Call, handle, harness string,
-		f executordomain.HarnessWrite) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
 		handle, harness, path string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
@@ -461,22 +459,6 @@ var opExecutorApplyHarnessTurn = define("executor.apply_harness_turn", opIdempot
 		return w.ApplyHarnessTurn(ctx, a.Call, a.Turn)
 	}).byEngine()
 
-type executorHarnessPutArgs struct {
-	Call    executordomain.Call
-	Handle  string
-	Harness string
-	File    executordomain.HarnessWrite
-}
-
-var opExecutorPutHarnessFile = define("executor.put_harness_file", opIdempotentWrite, executorDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessPutArgs) (executordomain.HarnessResult, error) {
-		w, err := b.executorWriter()
-		if err != nil {
-			return executordomain.HarnessResult{}, err
-		}
-		return w.PutHarnessFile(ctx, a.Call, a.Handle, a.Harness, a.File)
-	}).byEngine()
-
 // executorHarnessRemoveArgs names a file, or one entry of it where Key is set.
 type executorHarnessRemoveArgs struct {
 	Call    executordomain.Call
@@ -768,13 +750,6 @@ func (x ExecutorWrites) DeleteSeat(ctx context.Context, c executordomain.Call,
 func (x ExecutorWrites) ApplyHarnessTurn(ctx context.Context, c executordomain.Call,
 	t executordomain.HarnessTurn) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorApplyHarnessTurn, nil, executorHarnessTurnArgs{Call: c, Turn: t}))
-}
-
-// PutHarnessFile writes one of a seat's harness files whole.
-func (x ExecutorWrites) PutHarnessFile(ctx context.Context, c executordomain.Call, handle, harness string,
-	f executordomain.HarnessWrite) (executordomain.HarnessResult, error) {
-	return x.harness(call(ctx, x.r, opExecutorPutHarnessFile, nil,
-		executorHarnessPutArgs{Call: c, Handle: handle, Harness: harness, File: f}))
 }
 
 // RemoveHarnessFile removes one of a seat's harness files.

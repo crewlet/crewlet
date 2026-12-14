@@ -109,7 +109,7 @@ const plainBytesVersion = 14
 const keptOnVersion = 15
 
 // harnessVersion stamps every record of a seat's harness files ([OpHarnessApply],
-// [OpHarnessPut], [OpHarnessRemove], [OpHarnessRemoveEntry]). An older build
+// [OpHarnessRemove], [OpHarnessRemoveEntry]). An older build
 // retains each: it has no rows to apply one to, and its seat's later records
 // wait behind it (the seat is every such record's scope, [harnessScope]).
 const harnessVersion = 16
@@ -212,8 +212,6 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "kept_on"}},
 	{Name: "RecordEnvelope.Op harness_apply", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessApply)},
-	{Name: "RecordEnvelope.Op harness_put", Since: harnessVersion, Path: []string{"op"},
-		Equals: string(OpHarnessPut)},
 	{Name: "RecordEnvelope.Op harness_remove", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessRemove)},
 	{Name: "RecordEnvelope.Op harness_remove_entry", Since: harnessVersion, Path: []string{"op"},
@@ -273,9 +271,6 @@ const (
 	// harness's subject.
 	OpHarnessApply OpKind = "harness_apply"
 
-	// OpHarnessPut writes one of a seat's harness files whole.
-	OpHarnessPut OpKind = "harness_put"
-
 	// OpHarnessRemove removes one of a seat's harness files, and the
 	// entries of its harness's indexes that name it.
 	OpHarnessRemove OpKind = "harness_remove"
@@ -293,7 +288,7 @@ const (
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
-	OpTrimmed, OpHarnessApply, OpHarnessPut, OpHarnessRemove, OpHarnessRemoveEntry,
+	OpTrimmed, OpHarnessApply, OpHarnessRemove, OpHarnessRemoveEntry,
 	OpBoxArchive,
 }
 
