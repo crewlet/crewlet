@@ -521,20 +521,9 @@ type scriptedModel struct {
 	// ([modelRequest.Channel]).
 	channels []string
 
-	// engages makes the executor file a work item before answering: a call
-	// that reaches outside the engine, which the reflect dispatcher's
-	// engagement gate reads. A read alone is not engagement, and this
-	// document configures no chat integration to reply on.
-	// Opt-in rather than default because the phase-count assertions
-	// elsewhere are written against a one-request Execute.
-	engages bool
-	// engaged records whether the extra call has already been made this
-	// turn, so the executor calls the tool once and then answers.
-	engaged bool
-
 	// searchQuery makes the executor call search_knowledge once with that
-	// query. Opt-in for the same reason engages is: the phase-count
-	// assertions elsewhere are written against a one-request executor.
+	// query. Opt-in rather than default because the phase-count assertions
+	// elsewhere are written against a one-request executor.
 	searchQuery string
 	searched    bool
 
@@ -596,13 +585,6 @@ func (m *scriptedModel) nextCall() (scriptedCall, bool) {
 	return call, true
 }
 
-// engageOnExecute makes the next turn's executor file a work item.
-func (m *scriptedModel) engageOnExecute() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.engages, m.engaged = true, false
-}
-
 // searchOnExecute makes the next turn's executor call search_knowledge once
 // before it submits, which is what a real seat does when its turn-start
 // knowledge block came back empty.
@@ -622,18 +604,6 @@ func (m *scriptedModel) shouldSearch() (string, bool) {
 	}
 	m.searched = true
 	return m.searchQuery, true
-}
-
-// shouldEngage reports whether this Execute request is the tool-calling one,
-// and marks it spent.
-func (m *scriptedModel) shouldEngage() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.engages || m.engaged {
-		return false
-	}
-	m.engaged = true
-	return true
 }
 
 // newScriptedModel is a scripted model whose harness keeps its state in a
@@ -756,16 +726,6 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 		if query, ok := m.shouldSearch(); ok {
 			saw("execute")
 			reply = toolUse("search_knowledge", map[string]any{"query": query})
-			break
-		}
-		if m.shouldEngage() {
-			// The request that REACHES OUTSIDE the engine. Recorded as execute
-			// like the submitting one, since it is the same phase. A read
-			// alone is not engagement.
-			saw("execute")
-			reply = toolUse("create_work_item", map[string]any{
-				"title": "Send the numbers", "project": "ENG",
-			})
 			break
 		}
 		saw("execute")
