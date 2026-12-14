@@ -102,6 +102,7 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		LaunchSeq:  2, CaptureSeq: 3,
 		Home: "/home/agent", Workspace: "/work", ContextTokens: 61_000, Interrupted: true, Trimmed: true,
 		ShedPlans:  &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/sess-1/1.json", Bytes: 2 << 20}}},
+		PlansReset: executordomain.PlanReset{Position: atLog(6), ByKind: "human", By: "ada", At: crossedAt},
 		CapturedAt: crossedAt, ReadThrough: atLog(4), Absorbs: []string{endedTurn},
 		BaseTurn: endedTurn, RetiredBy: endedTurn, RetiredLoss: executorkeep.LossRequestRefused,
 		EndedAt: crossedAt, EndedAtPosition: atLog(5),
@@ -350,6 +351,17 @@ func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call, handl
 			handle, turn)
 	}
 	return l.wrote(fmt.Sprintf("take_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, by), c), nil
+}
+
+func (l *logbook) ResetPlans(_ context.Context, c executordomain.Call, handle, conversationKey,
+	turn string) (executordomain.PlanResetResult, error) {
+	if turn == liveTurn {
+		return executordomain.PlanResetResult{}, fmt.Errorf("%w: %s's turn %s", executordomain.ErrNotFound,
+			handle, turn)
+	}
+	res := l.wrote(fmt.Sprintf("reset_plans:%s:%s:%s:%s:%s", handle, conversationKey, turn, c.By.Kind, c.By.Name), c)
+	return executordomain.PlanResetResult{Result: res, Recorded: true, Reset: executordomain.PlanReset{
+		Position: res.Position, ByKind: string(c.By.Kind), By: c.By.Name, At: crossedAt}}, nil
 }
 
 func (l *logbook) ReleaseBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
@@ -796,6 +808,26 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a box of a turn keeping no session crossed as %v", err)
 	}
 
+	person := executordomain.Call{By: iam.Actor{Name: "ada", Kind: iam.ActorHuman, OperatorID: "ada"},
+		OpID: call.OpID}
+	reset, err := writes.ResetPlans(ctx, person, "swe", conversation, endedTurn)
+	if err != nil || !reset.Recorded || reset.Outcome != statelog.OutcomeApplied {
+		t.Errorf("reset_plans = (%+v, %v)", reset, err)
+	}
+	whole(t, "a plan reset's answer", reset.Reset)
+	book.mu.Lock()
+	ranReset := slices.Contains(book.writes, "reset_plans:swe:"+conversation+":"+endedTurn+":human:ada")
+	book.mu.Unlock()
+	if !ranReset {
+		t.Errorf("the serving node never ran the reset with the person riding as the call's actor")
+	}
+	hereReset, err := hereWrites.ResetPlans(ctx, person, "swe", conversation, endedTurn)
+	sameHere(t, "reset_plans", reset, hereReset, err)
+	if _, err := writes.ResetPlans(ctx, person, "swe", conversation, liveTurn); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("a reset of a turn no conversation holds crossed as %v", err)
+	}
+
 	turn := harnessTurnOf("claude-code")
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
@@ -874,6 +906,12 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		}
 	}
 	for i, got := range book.calls {
+		if strings.HasPrefix(book.writes[i], "reset_plans:") {
+			if got != person {
+				t.Errorf("write %s ran under %+v, want the person's call %+v", book.writes[i], got, person)
+			}
+			continue
+		}
 		if got.By != call.By || (got.OpID != call.OpID && got.OpID != endCall.OpID &&
 			got.OpID != beginCall.OpID) {
 			t.Errorf("write %s ran under %+v, want the engine's own call", book.writes[i], got)
