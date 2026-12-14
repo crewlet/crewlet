@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -66,5 +67,59 @@ func TestAResetConversationsSessionIsContinuedWithoutItsPlans(t *testing.T) {
 			t.Errorf("the box's copy of a session whose plans were reset (%v) is continued reset %v", reset,
 				got.plansReset)
 		}
+	}
+}
+
+// A COPY WHOSE ROW CANNOT BE READ CONTINUES WITH ITS PLANS, as main's in-place
+// continuation, which needs no read, does: a read the estate does not answer
+// (no data node serves the log) never costs the box's copy of the session. The
+// node says so once, and the reset is not lost: the row's read stays before
+// it, so the next launch that reads the row drops the plans.
+//
+// Mutation: refuse the copy on the failed read, continue without the line, or
+// drop the plans on it, and a check goes red.
+func TestACopyWhoseRowCannotBeReadContinuesWithItsPlans(t *testing.T) {
+	logs := captureLogs(t)
+	rig := newCoordRig(t)
+	rig.coordinator.spoolDir = t.TempDir()
+	key := objstore.KeyAt(time.Now())
+	kept := SessionCapture{LaunchSeq: 1, CaptureSeq: 1, State: CaptureLanded, Interrupted: true,
+		Through: new(0), Object: key.String(), ObjectHash: strings.Repeat("a", 64), ObjectSize: 14,
+		SessionID: "s-1"}
+	row := keptRow(t, kept)
+	row.PlansReset = true
+	restore := &keptRestore{rows: map[string]executorkeep.TurnRow{"t1": row},
+		archives:   map[string][]byte{key.String(): []byte("the transcript")},
+		unreadRows: errors.New("estate: no data node serves the executor log")}
+	rig.coordinator.restore = restore
+	opened := PendingRun{TurnID: "t1", AgentHandle: "swe", LaunchSeq: 2, Capture: &kept, Kept: &kept}
+	req := continuingKept(kept)
+	req.Continue = &Continuation{SessionID: "s-1", Brief: "carry the box's copy on"}
+	continueInPlace := func() continuedLaunch {
+		got := rig.coordinator.continueSession(t.Context(), req, opened, NewFakeSandbox("box-1"),
+			rig.runner, true, false)
+		t.Cleanup(got.release)
+		return got
+	}
+
+	got := continueInPlace()
+	if got.kind != BriefContinued || got.carried != nil || got.session != "s-1" {
+		t.Fatalf("a copy whose row the estate did not answer is handed %s carrying %+v, want the "+
+			"box's own copy of s-1", got.kind, got.carried)
+	}
+	if got.plansReset {
+		t.Errorf("a copy whose row was not read drops its plans on no reset it read")
+	}
+	if said := strings.Count(logs.String(), "executor_session_plans_reset_unread"); said != 1 ||
+		!strings.Contains(logs.String(), "turn_id=t1") {
+		t.Errorf("the unread row is said %d times, want once naming the turn:\n%s", said, logs)
+	}
+
+	restore.mu.Lock()
+	restore.unreadRows = nil
+	restore.mu.Unlock()
+	if got := continueInPlace(); got.kind != BriefContinued || !got.plansReset {
+		t.Errorf("the next launch reading the reset row continues %s reset %v, want the copy without "+
+			"its plans", got.kind, got.plansReset)
 	}
 }

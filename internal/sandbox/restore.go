@@ -1711,15 +1711,12 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			refused = append(refused, refusal{entry.Loss, entry.Why})
 		} else if why := inPlaceRefused(ctx, box, runner); why != "" {
 			refused = append(refused, refusal{executorkeep.LossBoxRefused, why})
-		} else if reset, err := c.ownPlansReset(ctx, req); err != nil {
-			refused = append(refused, refusal{executorkeep.LossRestoreFailed, fmt.Sprintf("the turn's row "+
-				"could not be read for a reset of its plans: %v", err)})
 		} else {
 			// THE COPY THE BOX HOLDS, measured as the job before's record holds
 			// it ([PriorBox.Context]).
 			launch = continuedLaunch{brief: continued.Brief, fresh: req.Brief, session: continued.SessionID,
 				kind: BriefContinued, told: continued.Told, measure: opened.Prior.Context,
-				restart: opened.Prior.Restart, plansReset: reset, release: func() {}}
+				restart: opened.Prior.Restart, plansReset: c.ownPlansReset(ctx, req), release: func() {}}
 			// AN OPENCODE COPY'S FIRST REQUEST, judged in this box where the
 			// caller handed the summarized telling beside the held one (the
 			// package doc's "first request is judged in its box"): the point is
@@ -1749,20 +1746,26 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 // ownPlansReset is whether a person reset the plans of the conversation req's
 // turn continues since the turn read it, off the turn's own row: the one row
 // an in-place continuation reads, its copy holding what the turn's jobs wrote
-// whatever was captured of it. False on a node built with no log to read,
-// and for a turn the log holds no row of, which no reset can be past.
-func (c *Coordinator) ownPlansReset(ctx context.Context, req LaunchRequest) (bool, error) {
+// whatever was captured of it. False on a node built with no log to read, for
+// a turn the log holds no row of, which no reset can be past, and for a row
+// the estate does not answer now: the copy continues with its plans, as one
+// needing no read does, said once. The reset is not lost: the session's
+// ReadThrough stays the turn's read, before it, so the next launch that reads
+// the row drops them.
+func (c *Coordinator) ownPlansReset(ctx context.Context, req LaunchRequest) bool {
 	if c.restore == nil {
-		return false, nil
+		return false
 	}
 	row, err := c.restore.Session(ctx, req.Turn.AgentHandle, req.Turn.TurnID)
 	switch {
 	case errors.Is(err, ErrTurnRowNotFound):
-		return false, nil
+		return false
 	case err != nil:
-		return false, err
+		log.WarnContext(ctx, "executor_session_plans_reset_unread", "turn_id", req.Turn.TurnID,
+			"agent", req.Turn.AgentHandle, "err", err)
+		return false
 	}
-	return row.PlansReset, nil
+	return row.PlansReset
 }
 
 // toldFresh is l with its fresh brief told under the verdict a run reading it
