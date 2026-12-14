@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -529,8 +528,13 @@ func TestQueryEpisodesFiltersByOutcome(t *testing.T) {
 	}
 }
 
-// refresh_memory re-filters mid-turn on a `context_hint`, as its docs describe.
-func TestRefreshMemoryRefiltersOnAHint(t *testing.T) {
+// REFRESH_MEMORY'S HINT IS A SEARCH BY MEANING, never the recency list: the
+// hint goes to the turn-start block's own similarity search with who is
+// asking, and the notes it ranks come back.
+//
+// Mutation: drop the senders, or answer a hint from the recency read, and
+// this goes red.
+func TestRefreshMemorySearchesItsNotesByMeaningOnAHint(t *testing.T) {
 	t.Parallel()
 	recall := &fakeRecall{notes: []learning.DiaryEntry{
 		{Kind: "convention", Content: "semantic commit messages"},
@@ -538,259 +542,141 @@ func TestRefreshMemoryRefiltersOnAHint(t *testing.T) {
 	diary := &countingDiary{}
 	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: diary, Recall: recall},
 		builtin.RefreshMemoryTool)
+	turn := turnFor(t, "agent-ceo")
+	turn.Senders = []types.CanonicalIdentity{{ExternalID: "U1", Platform: "slack", DisplayName: "Morgan"}}
 
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"context_hint": "fixing the indexing bug",
-	})
+	res := callFor(t, tool, turn, map[string]any{"context_hint": "fixing the indexing bug", "limit": 3})
 	if res.Failed {
 		t.Fatalf("refresh_memory failed: %q", res.Output)
 	}
-	if recall.hint != "fixing the indexing bug" {
-		t.Errorf("filtered on %q", recall.hint)
+	if recall.hint != "fixing the indexing bug" || recall.limit != 3 {
+		t.Errorf("searched %q for %d notes, want the hint and the limit", recall.hint, recall.limit)
 	}
-	if diary.limit != 0 {
-		t.Error("a hinted refresh fell through to the recency dump")
-	}
-	if !strings.Contains(res.Output, "semantic commit messages") {
-		t.Errorf("output = %q, want the selected note", res.Output)
-	}
-}
-
-// THE RE-FILTER IS TOLD WHO IS ASKING, as the turn-start filter is: its hard
-// rule is per subject (a preference about somebody not party to the task does
-// not apply), so without the senders a note about one colleague surfaces on a
-// turn another started.
-func TestRefreshMemoryTellsTheFilterWhoIsAsking(t *testing.T) {
-	t.Parallel()
-	recall := &fakeRecall{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: &countingDiary{}, Recall: recall},
-		builtin.RefreshMemoryTool)
-	turn := turnFor(t, "agent-ceo")
-	turn.Senders = []types.CanonicalIdentity{
-		{ExternalID: "U1", Platform: "slack", DisplayName: "Morgan"},
-	}
-	callFor(t, tool, turn, map[string]any{"context_hint": "the deploy freeze"})
 	want := []learning.Subject{{ExternalID: "U1", Platform: "slack", Name: "Morgan"}}
 	if !slices.Equal(recall.senders, want) {
-		t.Fatalf("the re-filter was told the senders were %+v, want %+v", recall.senders, want)
+		t.Errorf("the search was told the senders were %+v, want %+v", recall.senders, want)
+	}
+	if diary.limit != 0 {
+		t.Error("a hinted refresh fell through to the recency read")
+	}
+	if !strings.Contains(res.Output, "semantic commit messages") {
+		t.Errorf("output = %q, want the note the search found", res.Output)
 	}
 }
 
-// THE RE-FILTER IS THE TURN'S OWN SPEND, filed under the turn's attribution
-// (its run, unit of work and tally) as the turn-start filter is. Handed none,
-// the seam refuses it and the tool recalls nothing.
-func TestRefreshMemoryFilesTheFilterUnderTheTurn(t *testing.T) {
+// A HINT WITH NO SEARCH BY MEANING IS REFUSED, pointing at the call that still
+// answers: a company with no embeddings, or a registry with no search wired,
+// cannot rank by the hint, and a recency list passed off as one would read as
+// the notes that bear on it.
+//
+// Mutation: fall back to the recency read on a hint, and this goes red.
+func TestRefreshMemoryOnAHintIsRefusedWithoutEmbeddings(t *testing.T) {
 	t.Parallel()
-	recall := &fakeRecall{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: &countingDiary{}, Recall: recall},
+	for _, tc := range []struct {
+		name   string
+		recall builtin.Recaller
+	}{
+		{"no embeddings configured", &fakeRecall{err: prefetch.ErrNoSimilarity}},
+		{"no search wired", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			diary := &countingDiary{entries: []learning.DiaryEntry{{Kind: "long", Content: "a note"}}}
+			tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: diary, Recall: tc.recall},
+				builtin.RefreshMemoryTool)
+			res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"context_hint": "the deploy freeze"})
+			if !res.Failed || tools.RefusalOf(res) != tools.RefusalUnavailable {
+				t.Fatalf("a hint with no search answered %+v, want an unavailable refusal", res)
+			}
+			if !strings.Contains(res.Output, "without `context_hint`") || strings.Contains(res.Output, "a note") {
+				t.Errorf("the refusal = %q, want it to point at the call without a hint and list nothing", res.Output)
+			}
+		})
+	}
+}
+
+// THE PLAIN LIST IS HELD TO THE TURN'S SENDERS: a preference note is shown only
+// on a turn its person speaks in, and one naming nobody never, whatever the
+// store hands back — a row carried in from a peer is held to the rule too.
+//
+// Mutation: drop the tool's ShownTo pass, or read with no senders, and this
+// goes red.
+func TestRefreshMemoryShowsAPreferenceOnlyToItsPerson(t *testing.T) {
+	t.Parallel()
+	morgan := learning.Subject{ExternalID: "U1", Platform: "slack", Name: "Morgan"}
+	sam := learning.Subject{ExternalID: "U2", Platform: "slack", Name: "Sam"}
+	diary := &countingDiary{entries: []learning.DiaryEntry{
+		{Kind: "long", Content: "deploys go out on thursdays"},
+		{Kind: "long", About: learning.AboutPreference, Person: morgan, Content: "Morgan wants tables"},
+		{Kind: "long", About: learning.AboutPreference, Person: sam, Content: "Sam wants bullets"},
+		{Kind: "long", About: learning.AboutPreference, Content: "wants replies in French"},
+	}}
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: diary},
 		builtin.RefreshMemoryTool)
 	turn := turnFor(t, "agent-ceo")
-	turn.AuxSpend = auxspend.NewTally()
-	callFor(t, tool, turn, map[string]any{"context_hint": "the deploy freeze"})
-	want := auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1", WorkKey: "wk-1",
-		Tally: turn.AuxSpend}
-	if recall.aux != want {
-		t.Fatalf("the re-filter was filed as %+v, want the turn's %+v", recall.aux, want)
+	turn.Senders = []types.CanonicalIdentity{{ExternalID: "U1", Platform: "slack", DisplayName: "Morgan"}}
+
+	res := callFor(t, tool, turn, nil)
+	if !strings.Contains(res.Output, "thursdays") || !strings.Contains(res.Output, "Morgan wants tables") {
+		t.Fatalf("output = %q, want the company note and Morgan's preference", res.Output)
+	}
+	if strings.Contains(res.Output, "Sam wants") || strings.Contains(res.Output, "French") {
+		t.Fatalf("a preference about somebody not asking, or nobody, was shown:\n%s", res.Output)
+	}
+	if !slices.Equal(diary.held.Senders, []learning.Subject{morgan}) {
+		t.Errorf("the read was held to %+v, want the turn's sender", diary.held.Senders)
 	}
 }
 
-// The cap, and the idempotency that makes it fair. The filter is an auxiliary
-// model call, so a model that re-hints every round spends a completion per
-// round for answers that converge after the second — but charging a REPEAT
-// against the cap would teach it to vary its wording instead.
-func TestRefreshMemoryCapsDistinctHintsAndNotRepeats(t *testing.T) {
+// A PREFERENCE NAMES ITS PERSON, ONE OF THE TURN'S SENDERS, and nothing else
+// names anybody: a preference with no `person`, or one naming somebody not
+// asking, is refused naming the field and listing who may be named; `person`
+// on any other note is refused naming the field; a preference naming a sender
+// is kept with that sender as its person.
+//
+// Mutation: keep a preference with no person, or accept `person` on a company
+// note, and this goes red.
+func TestReflectAndPersistKeepsAPreferenceOnlyAboutASender(t *testing.T) {
 	t.Parallel()
-	recall := &fakeRecall{notes: []learning.DiaryEntry{{Kind: "k", Content: "c"}}}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
-		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
-	}, builtin.RefreshMemoryTool)
+	d := &countingDiary{}
+	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
 	turn := turnFor(t, "agent-ceo")
+	turn.Senders = []types.CanonicalIdentity{{ExternalID: "U1", Platform: "slack", DisplayName: "Morgan"}}
 
-	for _, hint := range []string{"first thing", "second thing"} {
-		if res := callFor(t, tool, turn, map[string]any{"context_hint": hint}); res.Failed {
-			t.Fatalf("hint %q was refused inside the budget: %q", hint, res.Output)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want []string
+	}{
+		{"a preference with no person", map[string]any{"content": "Wants tables.", "about": "preference"},
+			[]string{"`person`", "slack:U1"}},
+		{"a preference about somebody not asking", map[string]any{"content": "Wants tables.",
+			"about": "preference", "person": "slack:U9"}, []string{"`person`", "slack:U1"}},
+		{"a person on a company note", map[string]any{"content": "Deploys on Thursdays.",
+			"person": "slack:U1"}, []string{"`person`"}},
+	} {
+		res := callFor(t, tool, turn, tc.args)
+		if !res.Failed {
+			t.Fatalf("%s was kept: %q", tc.name, res.Output)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(res.Output, want) {
+				t.Errorf("%s: the refusal %q does not name %s", tc.name, res.Output, want)
+			}
 		}
 	}
-	// A repeat, spelled differently. Case and surrounding whitespace are
-	// normalised because a model does not spell consistently and the same
-	// question asked twice is not a second question.
-	if res := callFor(t, tool, turn, map[string]any{"context_hint": "  First Thing "}); res.Failed {
-		t.Errorf("a repeat of an already-used hint was charged against the cap: %q", res.Output)
-	}
-	res := callFor(t, tool, turn, map[string]any{"context_hint": "third thing"})
-	if !res.Failed {
-		t.Fatalf("a third distinct hint was allowed under a cap of 2: %q", res.Output)
-	}
-	if !strings.Contains(res.Output, "2") {
-		t.Errorf("the refusal does not say what the limit is: %q", res.Output)
+	if len(d.wrote) != 0 {
+		t.Fatalf("a refused note was kept: %+v", d.wrote)
 	}
 
-	// PER TURN. A different turn starts with the whole budget, or one busy
-	// turn would silence the tool for every turn after it.
-	other := turnFor(t, "agent-ceo")
-	other.RunID = "run-2"
-	if res := callFor(t, tool, other, map[string]any{"context_hint": "third thing"}); res.Failed {
-		t.Errorf("a new turn inherited the previous turn's spend: %q", res.Output)
+	if res := callFor(t, tool, turn, map[string]any{"content": "Wants tables.", "about": "preference",
+		"person": "slack:U1"}); res.Failed {
+		t.Fatalf("a preference about the sender was refused: %q", res.Output)
 	}
-}
-
-// A REPEAT IS ANSWERED FROM THE LEDGER, not merely left uncharged: re-running
-// the auxiliary filter for free, a model alternating two hints would spend a
-// completion per round without ever taking a third slot.
-func TestARepeatedHintCostsNoSecondFilterCall(t *testing.T) {
-	t.Parallel()
-	recall := &fakeRecall{notes: []learning.DiaryEntry{
-		{Kind: "preference", Content: "one"},
-		{Kind: "preference", Content: "two"},
-	}}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
-		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
-	}, builtin.RefreshMemoryTool)
-	turn := turnFor(t, "agent-ceo")
-
-	first := callFor(t, tool, turn, map[string]any{"context_hint": "the indexing bug"})
-	if first.Failed {
-		t.Fatalf("the first call was refused: %q", first.Output)
+	want := learning.Subject{ExternalID: "U1", Platform: "slack", Name: "Morgan"}
+	if len(d.wrote) != 1 || d.wrote[0].Person != want || d.wrote[0].About != learning.AboutPreference {
+		t.Fatalf("kept %+v, want one preference about Morgan", d.wrote)
 	}
-	if recall.memoryCalls != 1 {
-		t.Fatalf("filter calls = %d, want 1", recall.memoryCalls)
-	}
-	again := callFor(t, tool, turn, map[string]any{"context_hint": "The Indexing Bug  "})
-	if again.Failed {
-		t.Fatalf("the repeat was refused: %q", again.Output)
-	}
-	if recall.memoryCalls != 1 {
-		t.Fatalf("filter calls = %d — a repeat fired a second auxiliary call, "+
-			"so the per-turn cap bounds nothing", recall.memoryCalls)
-	}
-	// The same notes, in the same order. The heading echoes the caller's
-	// own spelling of the hint, so only the rows are compared.
-	if notesIn(again.Output) != notesIn(first.Output) {
-		t.Fatalf("the repeat answered with different notes:\n%q\nvs\n%q",
-			again.Output, first.Output)
-	}
-}
-
-// THE CACHE HOLDS THE ROWS, NOT THE RENDERING. A repeat asking for more notes
-// than the first call printed gets them — the auxiliary call is the expensive
-// half, and keying the cap on `limit` instead would let a model spend a
-// completion per integer.
-func TestARepeatedHintHonoursItsOwnLimit(t *testing.T) {
-	t.Parallel()
-	recall := &fakeRecall{notes: []learning.DiaryEntry{
-		{Kind: "preference", Content: "one"},
-		{Kind: "preference", Content: "two"},
-		{Kind: "preference", Content: "three"},
-	}}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
-		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
-	}, builtin.RefreshMemoryTool)
-	turn := turnFor(t, "agent-ceo")
-
-	narrow := callFor(t, tool, turn, map[string]any{"context_hint": "indexing", "limit": 1})
-	if strings.Contains(narrow.Output, "two") {
-		t.Fatalf("limit=1 printed more than one note:\n%s", narrow.Output)
-	}
-	wide := callFor(t, tool, turn, map[string]any{"context_hint": "indexing", "limit": 3})
-	if !strings.Contains(wide.Output, "three") {
-		t.Fatalf("the repeat was answered with the first call's rendering:\n%s", wide.Output)
-	}
-	if recall.memoryCalls != 1 {
-		t.Fatalf("filter calls = %d, want the second answered from the ledger", recall.memoryCalls)
-	}
-}
-
-// A HINT WHOSE FILTER FAILED STILL COSTS ITS SLOT, and is not answered from an
-// empty cache entry. Otherwise a failing call is retryable without bound —
-// the same unbounded spend the cap exists to stop.
-func TestAFailedFilterSpendsItsSlotAndIsNotCached(t *testing.T) {
-	t.Parallel()
-	recall := &fakeRecall{err: errors.New("the aux model is down")}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
-		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 1,
-	}, builtin.RefreshMemoryTool)
-	turn := turnFor(t, "agent-ceo")
-
-	if res := callFor(t, tool, turn, map[string]any{"context_hint": "indexing"}); !res.Failed {
-		t.Fatalf("a failed filter reported success: %q", res.Output)
-	}
-	// The retry is allowed — the slot is already this hint's — and reaches
-	// the filter rather than being answered with nothing.
-	res := callFor(t, tool, turn, map[string]any{"context_hint": "indexing"})
-	if !res.Failed || recall.memoryCalls != 2 {
-		t.Fatalf("retry: failed=%v calls=%d, want the filter re-tried",
-			res.Failed, recall.memoryCalls)
-	}
-	// But a DIFFERENT hint is refused: the failed one spent the budget.
-	if res := callFor(t, tool, turn, map[string]any{"context_hint": "something else"}); !res.Failed {
-		t.Fatalf("a second distinct hint was allowed under a cap of 1: %q", res.Output)
-	}
-	if recall.memoryCalls != 2 {
-		t.Fatalf("filter calls = %d — the refused hint reached the model", recall.memoryCalls)
-	}
-}
-
-// "NOTHING BEARS ON THIS" IS AN ANSWER, and is cached like any other. A repeat
-// would otherwise cost another completion to be told the same thing — and the
-// empty answer is exactly the one a model is most likely to ask again.
-func TestAnEmptyFilterAnswerIsCachedToo(t *testing.T) {
-	t.Parallel()
-	recall := &fakeRecall{} // the filter matches nothing
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
-		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 2,
-	}, builtin.RefreshMemoryTool)
-	turn := turnFor(t, "agent-ceo")
-
-	first := callFor(t, tool, turn, map[string]any{"context_hint": "indexing"})
-	if first.Failed || !strings.Contains(first.Output, "Nothing in your notes") {
-		t.Fatalf("first call: failed=%v %q", first.Failed, first.Output)
-	}
-	again := callFor(t, tool, turn, map[string]any{"context_hint": "INDEXING"})
-	if again.Failed || !strings.Contains(again.Output, "Nothing in your notes") {
-		t.Fatalf("repeat: failed=%v %q", again.Failed, again.Output)
-	}
-	if recall.memoryCalls != 1 {
-		t.Fatalf("filter calls = %d — an empty answer was not cached, so the "+
-			"hint a model repeats most costs a completion every time", recall.memoryCalls)
-	}
-}
-
-// THE LEDGER IS BOUNDED. A turn's entries are dead the moment it ends and
-// nothing tells the tool when that was, so without the bound this map is a
-// leak that grows for the life of the process.
-func TestTheHintLedgerForgetsOldTurns(t *testing.T) {
-	t.Parallel()
-	recall := &fakeRecall{notes: []learning.DiaryEntry{{Kind: "k", Content: "c"}}}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil),
-		Diary: &countingDiary{}, Recall: recall, RefreshesPerTurn: 1,
-	}, builtin.RefreshMemoryTool)
-
-	oldest := turnFor(t, "agent-ceo")
-	oldest.RunID = "run-oldest"
-	if res := callFor(t, tool, oldest, map[string]any{"context_hint": "indexing"}); res.Failed {
-		t.Fatalf("the first call was refused: %q", res.Output)
-	}
-	// Well past the bound, so the first turn's entry must have fallen out.
-	for i := range builtin.HintLedgerTurns + 1 {
-		turn := turnFor(t, "agent-ceo")
-		turn.RunID = fmt.Sprintf("wk-%d", i)
-		callFor(t, tool, turn, map[string]any{"context_hint": "indexing"})
-	}
-	before := recall.memoryCalls
-	// The oldest turn asking its own hint again is a MISS now: its entry
-	// is gone, so the filter runs rather than the answer being replayed.
-	callFor(t, tool, oldest, map[string]any{"context_hint": "indexing"})
-	if recall.memoryCalls != before+1 {
-		t.Fatalf("filter calls %d -> %d: the ledger still holds a turn %d turns "+
-			"old, so it grows for the life of the process",
-			before, recall.memoryCalls, builtin.HintLedgerTurns+1)
-	}
-}
-
-// notesIn is the bullet lines of a rendered digest, without its heading.
-func notesIn(out string) string {
-	_, notes, _ := strings.Cut(out, "\n\n")
-	return notes
 }
 
 // fakeRecall stands in for the turn-start prefetch's searches.
@@ -804,10 +690,7 @@ type fakeRecall struct {
 	text       string
 	hint       string
 	senders    []learning.Subject
-	aux        auxspend.Use
 	limit      int
-	// memoryCalls counts what the ledger's cache is there to avoid.
-	memoryCalls int
 }
 
 func (f *fakeRecall) RecallEpisodes(_ context.Context, _ *org.Role, text string, limit int) (learning.EpisodeSearch, error) {
@@ -818,23 +701,32 @@ func (f *fakeRecall) RecallEpisodes(_ context.Context, _ *org.Role, text string,
 	return learning.EpisodeSearch{Hits: f.hits, Unsearched: f.unsearched}, nil
 }
 
-func (f *fakeRecall) RecallMemories(_ context.Context, _ *org.Role, _, hint string,
-	senders []learning.Subject, aux auxspend.Use,
+func (f *fakeRecall) SearchMemories(_ context.Context, _ *org.Role, _, hint string,
+	senders []learning.Subject, limit int,
 ) ([]learning.DiaryEntry, error) {
-	f.hint, f.senders, f.aux = hint, senders, aux
-	f.memoryCalls++
+	f.hint, f.senders, f.limit = hint, senders, limit
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.notes, nil
 }
 
-// countingDiary records the limit its recency read was asked for.
-type countingDiary struct{ limit int }
+// countingDiary is a store that hands back every note it holds, recording what
+// its recency read was asked for and what was written.
+type countingDiary struct {
+	entries []learning.DiaryEntry
+	wrote   []learning.DiaryEntry
+	limit   int
+	held    learning.Currency
+}
 
-func (c *countingDiary) Write(context.Context, learning.DiaryEntry) error { return nil }
+func (c *countingDiary) Write(_ context.Context, e learning.DiaryEntry) error {
+	c.wrote = append(c.wrote, e)
+	return nil
+}
 
-func (c *countingDiary) Recent(_ context.Context, _ string, _ fleettime.Clock, limit int) ([]learning.DiaryEntry, error) {
-	c.limit = limit
-	return nil, nil
+func (c *countingDiary) RecentHeldTo(_ context.Context, _ string, held learning.Currency, _ fleettime.Clock,
+	limit int) ([]learning.DiaryEntry, error) {
+	c.limit, c.held = limit, held
+	return c.entries, nil
 }

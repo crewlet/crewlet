@@ -16,8 +16,8 @@ import (
 // space, which [Semantic] ranks against.
 //
 // Cached, because an embedding is a billed provider round trip and the same
-// strings recur (the ⌘K palette as a person types, a seat's `search_knowledge`
-// after the prefetch, a refetch); [QueryEmbeddingCacheEntries] bounds it per node.
+// strings recur (the ⌘K palette as a person types, a seat's repeated
+// `search_knowledge`, a refetch); [QueryEmbeddingCacheEntries] bounds it per node.
 //
 // Keyed on the MODEL and cleared when it moves: a vector is a point in ONE
 // model's space, and after `providers.embeddings.model` changes an old-model

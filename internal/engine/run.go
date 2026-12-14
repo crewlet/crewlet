@@ -1147,6 +1147,13 @@ type Engine struct {
 	// with its memory lines and as many as they count
 	// ([Engine.keepLiveAdvances]); nil until then.
 	stageSets atomic.Pointer[stageSets]
+	// restoresAtMost is sandbox.RestoresAtMost of turns, read once at boot,
+	// and restoresBy what bounds it; boxRestores is how many sealed boxes the
+	// node restores at once, its memory lines' figure, zero until they are
+	// sized ([Engine.keepRestores]).
+	restoresAtMost int
+	restoresBy     string
+	boxRestores    atomic.Int64
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1855,6 +1862,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
+	e.restoresAtMost, e.restoresBy = sandbox.RestoresAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
@@ -3707,32 +3715,30 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		return turn.Result{}, err
 	}
 	// The turn is on the record before anything slow, the prefetch being the
-	// first: it reads a chat thread and searches the knowledge base over the
-	// network, and until a phase opened nothing said this run existed. Every
+	// first: it reads a chat thread and embeds the ask over the network, and
+	// until a phase opened nothing said this run existed. Every
 	// returning path closes it ([Engine.publishTurnStarted]).
 	abandon := e.publishTurnStarted(ctx, tel, req.Depth, req.DelegationChain, false)
 	defer abandon()
-	// The turn's meter, before its first model call: the prefetch makes several
-	// on the seat's auxiliary chain, each charged through it
-	// ([turnTelemetry.aux]), so a window they fill is held before the executor's
-	// first round rather than learned from its refusal once the vendor has
-	// billed it. Off the pinned epoch, so a ceiling raised mid-turn cannot move
-	// the limit a round is judged against.
+	// The turn's meter, before its first model call, so a window already full
+	// is held before the executor's first round rather than learned from its
+	// refusal once the vendor has billed it. Off the pinned epoch, so a
+	// ceiling raised mid-turn cannot move the limit a round is judged against.
 	tel.budget = e.meterFor(company, req.Handle)
 	// The ask, not the partition: a coalesced conversation reaches the model as
 	// one merged digest ([Request.Trigger], coalesce.go).
 	task := tel.task
 	// Rendered before the runner, which freezes it: the runner receives strings
 	// with nowhere to re-fetch from, so a self_iterate loop cannot move the
-	// system prompt under the executor. A thin trigger whose turn-start search
-	// was skipped is served by the executor calling search_knowledge, on a query
-	// it writes once it knows what the task needs. The seat's access and what
+	// system prompt under the executor. The knowledge base is the executor's to
+	// search (search_knowledge), on a query it writes once it knows what the
+	// task needs. The seat's access and what
 	// changed in it since last told, read once and frozen on the turn like the
 	// endings below; its notes written before a told change are marked
 	// (capability.go).
 	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince)
 	tel.told = told.told
-	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.aux(), tel.boundary, told,
+	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary, told,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 	// The skills offered to this turn, carried onto its completion so the curator
 	// ages a skill on when it was last put before a model, not archiving ones a

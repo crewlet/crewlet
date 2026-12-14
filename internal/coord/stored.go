@@ -32,6 +32,7 @@ const (
 	ChatReadsClock   BucketClock = "chat_reads"
 	NodeStatusClock  BucketClock = "node_status"
 	ApplyStatusClock BucketClock = "apply_status"
+	RunsClock        BucketClock = "runs"
 )
 
 type (
@@ -54,6 +55,9 @@ type (
 	// InApplyStatus is the apply status bucket's clock: every node's last
 	// [NodeApply] ([Plane.Fleet]).
 	InApplyStatus struct{}
+	// InRuns is the sandbox runs bucket's clock: every run's record and
+	// parts ([SandboxRuns]).
+	InRuns struct{}
 )
 
 func (InPositions) storeClock() BucketClock   { return PositionsClock }
@@ -64,6 +68,7 @@ func (InSpends) storeClock() BucketClock      { return SpendsClock }
 func (InChatReads) storeClock() BucketClock   { return ChatReadsClock }
 func (InNodeStatus) storeClock() BucketClock  { return NodeStatusClock }
 func (InApplyStatus) storeClock() BucketClock { return ApplyStatusClock }
+func (InRuns) storeClock() BucketClock        { return RunsClock }
 
 // StoreClocks reads a bucket's clock now: its stream leader's, on coord/kv.
 // Callers read it through [ReadStoreNow], which keeps the reading typed.

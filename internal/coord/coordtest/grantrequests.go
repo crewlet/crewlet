@@ -3,6 +3,9 @@ package coordtest
 import (
 	"maps"
 	"slices"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // ---- the agents' grant requests ---------------------------------------- //
@@ -45,6 +48,29 @@ var grantRequestCases = []fleetCase{
 		}
 		if got := h.grantRequestIDs(); !slices.Equal(got, []string{"abcdefghij"}) {
 			h.t.Fatalf("listed %v, want the one request", got)
+		}
+	}},
+
+	{name: "a listed request carries the register's stamp, on the register's clock", fn: func(h *fleetHarness) {
+		// THE REGISTER'S STAMP AGES A REQUEST (seataccess.RequestTTL): a
+		// backend answering no stamp keeps every request for good, and one
+		// answering the asker's instant ages it on the asker's clock.
+		h.putGrantRequest("aaaaaaaaaa", `{"asked_at":"2001-01-01T00:00:00Z"}`)
+		h.putGrantRequest("bbbbbbbbbb", `{}`)
+		h.jump(time.Hour)
+		now, err := coord.ReadStoreNow[coord.InPositions](h.ctx, h.f)
+		if err != nil {
+			h.t.Fatalf("ReadStoreNow: %v", err)
+		}
+		listed, err := h.f.GrantRequests(h.ctx)
+		if err != nil || len(listed) != 2 {
+			h.t.Fatalf("GrantRequests = %v, %v; want both requests", listed, err)
+		}
+		for id, r := range listed {
+			if !r.StoredAt.StoodFor(now, time.Hour) || r.StoredAt.StoodFor(now, 2*time.Hour) {
+				h.t.Errorf("request %s's stamp %v has not stood one hour, and only one, by the "+
+					"register's clock %v", id, r.StoredAt, now)
+			}
 		}
 	}},
 

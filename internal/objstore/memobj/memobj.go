@@ -186,6 +186,15 @@ func (b *Backend) Abandon(ctx context.Context, _ objstore.Pending) error {
 	return ctx.Err()
 }
 
+// Clock implements [objstore.Backend]: the clock the twin dates every put on
+// ([NewAt]), so a case moving it ages every object the twin holds.
+func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
+	return b.now().UTC(), nil
+}
+
 func (o held) info(name string) objstore.Info {
 	return objstore.Info{Name: name, Size: int64(len(o.data)), Written: o.written, Digest: o.digest}
 }

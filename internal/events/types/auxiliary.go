@@ -10,7 +10,7 @@ import (
 )
 
 // Auxiliary spend: what the cheap model a seat's `llm_auxiliary` names cost for
-// work that is not a phase of a turn (memory filter, reflection, background
+// work that is not a phase of a turn (wake triage, reflection, background
 // learning, a person's Dashboard Assistant). Those calls reached
 // no event, so spend figures understated them. Not an `agent_phase_completed`
 // with `phase: auxiliary`: that type DRIVES the live seat state, so a late call
@@ -73,14 +73,6 @@ type AuxPurpose string
 // The callers. Each is the one site that makes the call, so a purpose names a
 // line of code a reader can find.
 const (
-	// AuxMemoryFilter picks which stored memories reach a turn's prompt,
-	// at turn start and again on `refresh_memory`.
-	AuxMemoryFilter AuxPurpose = "memory_filter"
-	// AuxKnowledgeQuery writes the turn-start knowledge search's query.
-	AuxKnowledgeQuery AuxPurpose = "knowledge_query"
-	// AuxEpisodeSummary summarises the recalled episodes for a turn.
-	AuxEpisodeSummary AuxPurpose = "episode_summary"
-
 	// AuxPersistDecider classifies a finished turn for the diary.
 	AuxPersistDecider AuxPurpose = "persist_decider"
 	// AuxCounterpartyProfiler updates what a seat knows about a party.
@@ -130,7 +122,6 @@ const (
 
 // auxPurposes is every purpose this build publishes.
 var auxPurposes = []AuxPurpose{
-	AuxMemoryFilter, AuxKnowledgeQuery, AuxEpisodeSummary,
 	AuxPersistDecider, AuxCounterpartyProfiler, AuxSkillSynthesizer, AuxSkillRefiner,
 	AuxEpisodeCompaction, AuxSkillClustering, AuxSkillPromotion, AuxProviderProbe,
 	AuxAssistantTurn, AuxAssistantTitle,

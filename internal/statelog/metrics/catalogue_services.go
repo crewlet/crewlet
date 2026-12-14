@@ -8,18 +8,13 @@ func serviceInstruments() []Instrument {
 		// ---- search ---------------------------------------------------
 		{
 			Name: TrackerSearchScanDuration, Kind: KindHistogram, Unit: UnitMilliseconds,
-			Attributes: []string{"path", "rung"},
+			Attributes: []string{"rung"},
 			Shows: "One search's scan, recorded by the node that coordinated " +
-				"it, split by what it ran for (`path`: `prefetch` for a turn's " +
-				"knowledge prefetch, which the turn waits on before its first " +
-				"token, `interactive` for somebody's deliberate search) and by " +
-				"the ranking it actually served (`rung`: hybrid, keyword, " +
-				"semantic, or none). Each path has its own budget — half a " +
-				"second for a prefetch (`prefetch_slow`), a second for an " +
-				"interactive search (`search_slow`) — and read as one series " +
-				"the quicker one hides the other; a keyword scan is a fraction " +
-				"of a fused one's cost, so reading rungs as one series hides a " +
-				"slow meaning half.",
+				"it, split by the ranking it actually served (`rung`: hybrid, " +
+				"keyword, semantic, or none), each held to a second at p95 " +
+				"(`search_slow`). A keyword scan is a fraction of a fused " +
+				"one's cost, so reading rungs as one series hides a slow " +
+				"meaning half.",
 		},
 		{
 			Name: TrackerSearchConcurrency, Kind: KindGauge, Unit: UnitCount,
@@ -413,9 +408,35 @@ func serviceInstruments() []Instrument {
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +
 				"image or setup changed), `evicted` (the node's kept-box budget " +
-				"or free disk), `aged` (past seven days) or `failed` (logged as " +
-				"`sandbox_kept_take_failed`). Mostly `evicted` is a node whose " +
-				"`kept_boxes_max_bytes` is too small for its conversations.",
+				"or free disk), `aged` (past seven days), `failed` (logged as " +
+				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
+				"not be read back whole), " +
+				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
+				"another node, and the object store is not s3) or `restore_busy` " +
+				"(sealed, and the node's restores stayed busy past the launch's " +
+				"wait). Mostly " +
+				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
+				"for its conversations.",
+		},
+		{
+			Name: ExecutorBoxArchiveBytes, Kind: KindHistogram, Unit: UnitBytes,
+			Attributes: []string{"base"},
+			Shows: "The sealed size of each box this node archived when it left " +
+				"the node's kept-box budget, for its conversation's next turn on " +
+				"whichever node runs it, by `base`: `delta`, " +
+				"a container box's home against its cached setup, or `whole`. " +
+				"Near 1,280 MiB is a seat whose boxes are about to be deleted " +
+				"rather than moved (`too_large`): keep build outputs out of the " +
+				"home, or let the turn rebuild them.",
+		},
+		{
+			Name: ExecutorBoxArchiveRestore, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Attributes: []string{"base"},
+			Shows: "How long each restore of an archived box into a new box " +
+				"took on this node, from its download's start to the box being " +
+				"live, by `base` (`delta` or `whole`). A box at its bound " +
+				"restores in about 45 s on two cores; much longer is a slow " +
+				"object store or box disk.",
 		},
 		{
 			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,

@@ -377,9 +377,11 @@ func TestNoKeyOrButtonStaysPressedAfterControlEnds(t *testing.T) {
 		f = c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
 		holds("the keys and the press before the gap", f)
 		c.relay.Send(batchOf(c.epoch, 3, f.Boot, moveTo(1)))
-		if o := c.outcome(t, 3); o.Result != "out_of_order" || o.Expected != 2 {
-			t.Fatalf("the batch after a gap was answered %+v, want out_of_order expecting 2", o)
+		o := c.outcome(t, 3)
+		if o.Result != "out_of_order" || o.Expected != 4 {
+			t.Fatalf("the batch after a gap was answered %+v, want out_of_order expecting 4, the seq after it", o)
 		}
+		c.seq = o.Expected - 1
 		ends("the gap's timeout")
 		holds("the keys and the press before the tab event", f)
 		other := s.Tabs[1].ID

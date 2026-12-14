@@ -325,22 +325,21 @@ export interface PrefetchBlock {
 }
 
 /**
- * The six context blocks an executor's prompt is built from.
+ * The context blocks an executor's prompt is built from.
  *
- * The event's own one-line summary collapses this to "2/6 hits", which is the
+ * The event's own one-line summary collapses this to "2/7 hits", which is the
  * right shape for a feed and the wrong one for the screen about this turn:
- * every block degrades to empty on failure by design, so an unreachable store,
- * an unconfigured auxiliary model and a filter that selected nothing all
- * render as the same nothing. `trigger_requires_recon` is the field that tells
- * "empty because gated" from "the filter ran and found nothing", and it is the
- * difference between a configuration problem and a quiet turn.
+ * every block degrades to empty on failure by design, so an unreachable store
+ * and a search that found nothing render as the same nothing.
+ * `trigger_requires_recon` is the field that tells "empty because gated" from
+ * "the search ran and found nothing", and it is the difference between a
+ * configuration problem and a quiet turn.
  */
 export function prefetchBlocks(event: EventRecord | undefined): PrefetchBlock[] {
   const p = event?.payload as Record<string, unknown> | undefined;
   if (!p) return [];
   const gated = p.trigger_requires_recon === true;
   const thin = gated ? "skipped for this trigger" : "";
-  const picks = Number(p.relevant_knowledge_selection_count ?? 0);
   return [
     // NOT GATED, and that is the point of it: this block is what makes a thin
     // trigger thick. `trigger_requires_recon` says the trigger BODY is a
@@ -349,17 +348,6 @@ export function prefetchBlocks(event: EventRecord | undefined): PrefetchBlock[] 
     block("The thread so far", p, "thread_context", "", threadNote(p)),
     block("Personal memory", p, "personal_memory", thin),
     block("Similar prior work", p, "episode_recall", thin),
-    block(
-      "Relevant knowledge",
-      p,
-      "relevant_knowledge",
-      thin,
-      p.relevant_knowledge_hit === true && picks === 0
-        ? "the search ran and selected nothing"
-        : picks > 0
-          ? `${picks} page${picks === 1 ? "" : "s"} selected`
-          : "",
-    ),
     block("Who it was with", p, "counterparty", ""),
     block("Synthesized skills", p, "synthesized_skills", ""),
   ];

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -289,11 +290,8 @@ type RelaunchTarget struct {
 	Placement Placement
 
 	// Node is the node holding the seat: a box is continued in only by the node
-	// it was launched on ([PriorBox.ReachableFrom]). At is Node's clock as it
-	// said this target, which a box it launched is dated on ([PendingRun.BoxSince]),
-	// so a reader on another node judges the box's age as the launch does.
+	// it was launched on ([PriorBox.ReachableFrom]).
 	Node string
-	At   time.Time
 
 	// Entry is the member's providers.llm entry ([LaunchRequest.Entry]), and
 	// LaunchRouted whether its harness resumes on its launch's route: what the
@@ -375,16 +373,16 @@ type ReadContinuity struct {
 // whose executor-log row is row, as a reader is told it (THE DECISION THAT
 // LAUNCH TAKES), and which launch ([ReadContinuity.By]). next is
 // [ContinuedByNextFire] for a schedule's conversation, else
-// [ContinuedByNextTurn]; THE CALLER SAYS WHICH (internal/notify's Scheduled),
-// which notify's import path keeps from here. row is read at
-// executordomain.RelaunchRead wherever the decision reaches it ([RereadsRow]).
-// A LIVE TURN is [ContinuityOf], [inParkedBox], then [relaunchedBase]; an ENDED
-// TURN is [BaseContinuityOf] of its conversation's head, asked by no turn
-// ([TargetAsk]). UNDECIDED WHERE THE LAUNCH WOULD NOT DECIDE NOW EITHER, never
-// a no ([relaunchContinuity]). now is the reader's clock for in-flight captures
-// and the window a record may name an object in ([pastRecordWithin]).
-func ReadContinuityOf(row executorkeep.TurnRow, head string, run *PendingRun, target RelaunchTarget,
-	next ContinuedBy, now time.Time) ReadContinuity {
+// [ContinuedByNextTurn], AS THE CALLER SAYS (internal/notify's Scheduled, which
+// this package cannot import). row is read at executordomain.RelaunchRead
+// wherever the decision reaches it ([RereadsRow]). A LIVE TURN is [ContinuityOf],
+// [inParkedBox], then [relaunchedBase]; an ENDED TURN is [BaseContinuityOf] of its
+// conversation's head, asked by no turn ([TargetAsk]). UNDECIDED WHERE THE LAUNCH
+// WOULD NOT DECIDE NOW EITHER, never a no ([relaunchContinuity]). runsNow, read
+// after run, ages its box; now is the reader's clock for in-flight captures and
+// the window a record may name an object in ([pastRecordWithin]).
+func ReadContinuityOf(row executorkeep.TurnRow, head string, run *PendingRun,
+	runsNow coord.StoreNow[coord.InRuns], target RelaunchTarget, next ContinuedBy, now time.Time) ReadContinuity {
 
 	later := laterLaunchOf(next)
 	switch {
@@ -393,7 +391,7 @@ func ReadContinuityOf(row executorkeep.TurnRow, head string, run *PendingRun, ta
 	case run == nil || run.endDecided():
 		return endingContinuity(row, run, later)
 	}
-	read := relaunchContinuity(row, *run, target, later, now)
+	read := relaunchContinuity(row, *run, runsNow, target, later, now)
 	read.By = ContinuedByRelaunch
 	return read
 }
@@ -485,8 +483,8 @@ func endingContinuity(row executorkeep.TurnRow, run *PendingRun, later laterLaun
 // asks again for the other, and continues whichever lands (not where the
 // company keeps no session, [RelaunchTarget.NoKept]). A newer one that never
 // will land leaves the decision to [ContinuityOf], which continues the older.
-func relaunchContinuity(row executorkeep.TurnRow, run PendingRun, target RelaunchTarget,
-	later laterLaunch, now time.Time) ReadContinuity {
+func relaunchContinuity(row executorkeep.TurnRow, run PendingRun, runsNow coord.StoreNow[coord.InRuns],
+	target RelaunchTarget, later laterLaunch, now time.Time) ReadContinuity {
 
 	if jobWorking(run) {
 		return ReadContinuity{Why: fmt.Sprintf("the job a relaunch would follow (launch %d) is still "+
@@ -540,7 +538,7 @@ func relaunchContinuity(row executorkeep.TurnRow, run PendingRun, target Relaunc
 	if kept.Continues {
 		return ReadContinuity{Decided: true, Continues: true, In: ContinuesInAnyBox}
 	}
-	box, why := inParkedBox(run, row, target)
+	box, why := inParkedBox(run, row, runsNow, target)
 	reason := kept.Why
 	if why != "" {
 		reason += "; " + why
@@ -764,7 +762,8 @@ const (
 // ([PriorBox.ContinuesIn], [PriorBox.ReachableFrom]): a seat that moved leaves
 // its box on the host it was launched on, which the next holder cannot reach.
 // AND OF THE SESSION THE ROW NAMES ([PendingRun.SessionRan]).
-func inParkedBox(run PendingRun, row executorkeep.TurnRow, target RelaunchTarget) (boxCarry, string) {
+func inParkedBox(run PendingRun, row executorkeep.TurnRow, runsNow coord.StoreNow[coord.InRuns],
+	target RelaunchTarget) (boxCarry, string) {
 	carried, undecided := boxContinues, ""
 	switch {
 	case run.Status == StatusAwaiting || run.Status == StatusReseed || run.Status == StatusAnswered ||
@@ -808,21 +807,21 @@ func inParkedBox(run PendingRun, row executorkeep.TurnRow, target RelaunchTarget
 	// THE BOX'S DATE, HOST AND AGE FIRST, each with its own reason: the launch
 	// refuses a box never dated, on another host, or past [KeptBoxMaxAge],
 	// whatever its cell and harness ([PriorBox.ContinuesIn]). The age is read on
-	// its host's clock, the holder's ([RelaunchTarget.At]), as the launch reads it.
+	// the runs bucket's clock, as the launch reads it, whichever node reads.
 	case run.BoxSince.IsZero():
 		return boxNot, "the box its run ran in was never dated, so no age of it holds to the bound a " +
 			"relaunch continues in a box within"
 	case !prior.ReachableFrom(target.Node):
 		return boxNot, fmt.Sprintf("the box its run ran in is on the host of %s, and %s, which holds "+
 			"the seat, cannot continue in it", run.LaunchNode, target.Node)
-	case target.At.IsZero():
-		return boxUndecided, "the node holding the seat did not say its clock, on which the age of the box " +
-			"its run ran in is read"
-	case target.At.Sub(run.BoxSince) >= KeptBoxMaxAge:
-		return boxNot, fmt.Sprintf("the box its run ran in was first attached %s, and a relaunch "+
-			"continues only in a box younger than %d days", run.BoxSince.UTC().Format(time.RFC3339),
-			int(KeptBoxMaxAge/(24*time.Hour)))
-	case !prior.ContinuesIn(Spec{Placement: target.Placement, Harness: target.Harness}, target.At):
+	case runsNow.IsZero():
+		return boxUndecided, "the runs bucket's clock, on which the age of the box its run ran in is read, " +
+			"was not read"
+	case run.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
+		return boxNot, fmt.Sprintf("the box its run ran in is dated %s, and a relaunch "+
+			"continues only in a box younger than %d hours", run.BoxSince.Shown().Format(time.RFC3339),
+			int(KeptBoxMaxAge/time.Hour))
+	case !prior.ContinuesIn(Spec{Placement: target.Placement, Harness: target.Harness}, runsNow):
 		return boxNot, fmt.Sprintf("the box its run ran in runs %s in the %s cell, and a relaunch is "+
 			"launched on %s in the %s cell", run.Harness, run.Placement, target.Harness, target.Placement)
 	}
@@ -1307,16 +1306,26 @@ type SessionContinuation struct {
 	// gone; Replaced in every other box.
 	Base bool
 
-	// Taken, Elsewhere and Gone are the run's prompt for a Base launch in a new
-	// box whose last turn's box another turn took first ([executorkeep.BoxTaken]),
-	// another node keeps ([executorkeep.BoxElsewhere]) or whose home is gone
-	// ([executorkeep.BoxGone]): Replaced's, saying so. "" hands Replaced.
-	Taken, Elsewhere, Gone string
+	// Taken, Elsewhere, Gone, Unsealed and Unrestored are the run's prompt for
+	// a Base launch in a new box whose last turn's box another turn took first
+	// ([executorkeep.BoxTaken]), another node keeps ([executorkeep.BoxElsewhere]),
+	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
+	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
+	// restores ([executorkeep.BoxRestoreBusy]): Replaced's, saying so. ""
+	// hands Replaced.
+	Taken, Elsewhere, Gone, Unsealed, Unrestored string
 
 	// Recreated is Brief where the box's container was made again over its
-	// home ([executorkeep.BoxRecreated]), saying what went with the old one.
-	// "" hands Brief.
-	Recreated string
+	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
+	// and Restored where its home was restored into a new box from its sealed
+	// archive ([executorkeep.BoxRestored]). "" hands Brief, and for Restored,
+	// whose launch the caller wrote no lead for, the take restores nothing.
+	Recreated, Restored string
+
+	// Sealed is the sealed box the log names of the base's turn, as the
+	// caller read it for Restored's lead, nil for none: what the launch
+	// restores where it finds no box of that turn here (boxrestore.go).
+	Sealed *executorkeep.BoxArchiveRow
 
 	// Brief is the run's prompt where the box is the one the session was last
 	// worked in, its working tree as the job before left it.
@@ -1455,14 +1464,17 @@ type LaunchDecision struct {
 	// Base says that session is the one the conversation's last turn left
 	// ([SessionContinuation.Base]); InPlace that the run continues it in the
 	// box that turn left, handed [SessionContinuation.Brief], or Recreated,
-	// that box's container made again, [SessionContinuation.Recreated].
-	Base, InPlace, Recreated bool
+	// that box's container made again, [SessionContinuation.Recreated], or
+	// Restored, its home in a new box, [SessionContinuation.Restored].
+	Base, InPlace, Recreated, Restored bool
 
 	// Moved is why a Base launch's run is in a new box where its brief says so:
 	// [executorkeep.BoxTaken], handed [SessionContinuation.Taken],
-	// [executorkeep.BoxElsewhere], handed [SessionContinuation.Elsewhere], or
-	// [executorkeep.BoxGone], handed [SessionContinuation.Gone]; "" for every
-	// other brief.
+	// [executorkeep.BoxElsewhere], handed [SessionContinuation.Elsewhere],
+	// [executorkeep.BoxGone], handed [SessionContinuation.Gone],
+	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
+	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
+	// "" for every other brief.
 	Moved executorkeep.BoxLoss
 
 	// Exact says the brief handed is one told by a reading of what the session
@@ -1526,10 +1538,10 @@ type continuedLaunch struct {
 	// kept says the session is the turn's kept capture rather than the job
 	// before's own copy in its box ([LaunchDecision.Kept]).
 	kept bool
-	// inPlace, recreated and moved say which of a Base launch's briefs was
+	// inPlace, recreated, restored and moved say which of a Base launch's briefs was
 	// handed ([LaunchDecision.InPlace], [LaunchDecision.Moved]).
-	inPlace, recreated bool
-	moved              executorkeep.BoxLoss
+	inPlace, recreated, restored bool
+	moved                        executorkeep.BoxLoss
 	// exact says brief is the one told by a reading of what the kept capture
 	// holds ([SessionContinuation.Exact]), unheld one for a box whose release
 	// the resume was not read in ([SessionContinuation.Unheld]), so told is
@@ -1577,7 +1589,7 @@ func carriedMeasure(tokens int64, source MeasureSource, launch string) *SessionM
 // decision is how the launch decided, for its caller ([LaunchRequest.Decided]).
 func (l continuedLaunch) decision() LaunchDecision {
 	return LaunchDecision{Brief: l.kind, Kept: l.kept, Base: l.kind == BriefContinuedConversation, Exact: l.exact,
-		Summarized: l.summarized, Unheld: l.unheld, InPlace: l.inPlace, Recreated: l.recreated,
+		Summarized: l.summarized, Unheld: l.unheld, InPlace: l.inPlace, Recreated: l.recreated, Restored: l.restored,
 		Moved: l.moved}
 }
 
@@ -2173,9 +2185,11 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 	}
 	// IN THE BOX THE LAST TURN LEFT, its lead says so, and the kept copy
 	// replaces whatever the box holds of the session (keptbox.go).
-	brief, replace, inPlace, recreated := want.Replaced, base.Interrupted, false, false
+	brief, replace, inPlace, recreated, restored := want.Replaced, base.Interrupted, false, false, false
 	moved := executorkeep.BoxLoss("")
 	switch {
+	case req.inKept && req.keptOutcome == executorkeep.BoxRestored:
+		brief, replace, inPlace, restored = want.Restored, true, true, true
 	case req.inKept && req.keptOutcome == executorkeep.BoxRecreated && want.Recreated != "":
 		brief, replace, inPlace, recreated = want.Recreated, true, true, true
 	case req.inKept:
@@ -2186,10 +2200,14 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Elsewhere, executorkeep.BoxElsewhere
 	case req.keptLoss == executorkeep.BoxGone && want.Gone != "":
 		brief, moved = want.Gone, executorkeep.BoxGone
+	case req.keptLoss == executorkeep.BoxArchiveMissing && want.Unsealed != "":
+		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
+	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":
+		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
 	}
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,
-		recreated: recreated, moved: moved,
+		recreated: recreated, restored: restored, moved: moved,
 		kind: BriefContinuedConversation, kept: true, carried: carried,
 		measure: carriedMeasure(base.ContextTokens, MeasureBase, ""),
 		release: func() { _ = body.Close() }}, "", ""

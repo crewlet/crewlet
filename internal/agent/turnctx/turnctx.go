@@ -31,8 +31,8 @@
 //   - the log fields, which decorate a line or do not.
 //   - the seat handle a model call belongs to (llm.WithSeat). Absent resolves
 //     to a named "shared" rather than an empty string, because the value
-//     becomes a home directory and auxiliary work — summarisation, the
-//     relevance filter — legitimately arrives unbound.
+//     becomes a home directory and auxiliary work — compaction, a learning
+//     pass — legitimately arrives unbound.
 //
 // The work key used to be a third, on the reasoning that store writers read it
 // from frames below the dispatch. They do not: the writes it guards run in the
@@ -289,13 +289,12 @@ type Turn struct {
 	WorkingFor *types.WorkingFor
 
 	// Senders are the parties who triggered this turn, in the order they
-	// spoke — the same people the turn-start memory filter was told about,
-	// carried so a tool that re-runs that filter mid-turn (refresh_memory)
-	// can tell it too: the filter's one hard rule is per subject — a
-	// preference about somebody not party to the task does not apply — and
-	// a filter that does not know who is asking cannot enforce it. Empty
-	// for a turn no identifiable sender woke. A resumed turn re-reads no
-	// trigger, so it reads them off the interactions its turn PARKED with
+	// spoke — the people the turn-start memory block was read for, carried
+	// so the memory tools hold to the same rule: a preference note is shown
+	// only on a turn its person speaks in (refresh_memory), and kept only
+	// about one of them (reflect_and_persist). Empty for a turn no
+	// identifiable sender woke. A resumed turn re-reads no trigger, so it
+	// reads them off the interactions its turn PARKED with
 	// (execstate.State.Interactions).
 	Senders []types.CanonicalIdentity
 

@@ -28,7 +28,7 @@ func (s Sources) weekOf(ctx context.Context, now time.Time, eventType string, fa
 // A read that need not hold the records folds them instead ([Sources.eachOf]).
 func (s Sources) spanOf(ctx context.Context, since, until time.Time, eventType string,
 	failed *bool) ([]store.EventRecord, error) {
-	stream := s.streamOf(since, until, eventType, failed)
+	stream := s.streamOf(s.FleetTime.StartsAgedAt(), since, until, eventType, failed)
 	stream.maxPages = maxFailedRunPages
 	var rows []store.EventRecord
 	for {

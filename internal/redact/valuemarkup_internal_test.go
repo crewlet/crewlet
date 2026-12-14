@@ -191,7 +191,8 @@ func TestAValueLinesMarkupStaysTheValueBeforeAKeyAMarkerAnArmourOrAnEmptyString(
 		"an empty string":       {"Password:\n| \"\" hunter |\n", "Password:\n" + m + " hunter |\n"},
 		"a lone number":         {"Password:\n1.\ndone\n", "Password:\n" + m + "\ndone\n"},
 		"a number value":        {"Password: 123.\ndone\n", "Password: " + m + "\ndone\n"},
-		"a number after markup": {"Password:\n- 2.\ndone\n", "Password:\n" + m + "\ndone\n"},
+		"a number after markup": {"Password:\n| 2.\ndone\n", "Password:\n" + m + "\ndone\n"},
+		"a sequence's number":   {"Password:\n- 2.\ndone\n", "Password:\n- " + m + "\ndone\n"},
 		"a field after a prompt's quote, over a line ending in it": {
 			"msg=\"password:\" level=info\nmsg=started level=info\n", "msg=\"password:" + m + " level=info\nmsg=started level=info\n",
 		},

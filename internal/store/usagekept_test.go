@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -734,7 +735,7 @@ func TestAUsageDayKeepsItsFirstCut(t *testing.T) {
 		store.UsageWindow{Start: old, End: old.Add(24 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Events().Purge(t.Context()); err != nil {
+	if _, err := db.Events().Purge(t.Context(), fleettime.New(nil, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := db.UsageDayWindow(t.Context(), "aged"); err != nil || ok {

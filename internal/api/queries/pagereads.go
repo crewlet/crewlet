@@ -50,7 +50,7 @@ const MaxPageReaders = 100
 // it would make each skill page "read by every agent today" and bury the reads
 // a seat chose. It is what `skill_loaded_by` counts instead.
 var readVias = []types.KnowledgeReadVia{
-	types.ReadViaGetPage, types.ReadViaSearch, types.ReadViaPrefetch, types.ReadViaSkillLoaded,
+	types.ReadViaGetPage, types.ReadViaSearch, types.ReadViaSkillLoaded,
 }
 
 // skillVias are the two ways a tool-skill page reaches a seat as a skill.
@@ -87,8 +87,8 @@ type PageReadRow struct {
 	Handle string `json:"handle"`
 	Role   string `json:"role,omitempty"`
 
-	// Via is how the page reached the seat: `get_page`, `search`,
-	// `prefetch` or `skill_loaded` — the `knowledge_read` vocabulary.
+	// Via is how the page reached the seat: `get_page`, `search` or
+	// `skill_loaded` — the `knowledge_read` vocabulary.
 	Via string `json:"via"`
 
 	Count  int64     `json:"count"`
@@ -96,7 +96,7 @@ type PageReadRow struct {
 
 	// LastTurnID, LastWorkKey and LastQuery are the newest read's: the run
 	// it happened in, the unit of work that run was dispatched for, and the
-	// query a search or prefetch ran.
+	// query a search ran.
 	LastTurnID  string `json:"last_turn_id,omitempty"`
 	LastWorkKey string `json:"last_work_key,omitempty"`
 	LastQuery   string `json:"last_query,omitempty"`

@@ -797,7 +797,7 @@ func TestEveryFigureOfADayIsHeldAgainstTheFleet(t *testing.T) {
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 				FireLabel: at.Format("20060102T1504"), TargetHandle: "dev"},
-			ScheduledAt: at, FiredAt: at, Outcome: schedule.OutcomeFired,
+			ScheduledAt: at, FiredAt: fleettime.StoredStarted(at), Outcome: schedule.OutcomeFired,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)
 		}

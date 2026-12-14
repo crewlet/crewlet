@@ -88,7 +88,7 @@ func TestANodesDayIsDerivedFromItsOwnRecords(t *testing.T) {
 	if _, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev",
 			ScheduleName: "standup", FireLabel: "20260923T0800", TargetHandle: "dev"},
-		ScheduledAt: local(8, 0), FiredAt: local(8, 0),
+		ScheduledAt: local(8, 0), FiredAt: fleettime.StoredStarted(local(8, 0)),
 		Outcome: schedule.OutcomeFired, TraceID: "trace-standup",
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
@@ -247,7 +247,7 @@ func TestARepublishedDayWritesByteIdenticalRows(t *testing.T) {
 	ev.phase(at.Add(-2*time.Hour), "seat-1", "t1", "execute", "", 400, 40)
 	ev.phase(at.Add(-2*time.Hour+time.Minute), "seat-1", "t1", "review", "done", 100, 10)
 	ev.turn(at.Add(-2*time.Hour+2*time.Minute), "seat-1", "dev", "t1", false, 3*time.Minute, "done")
-	ev.read(at.Add(-time.Hour), "seat-1", "t1", "prefetch", "q", "p-1", "p-2")
+	ev.read(at.Add(-time.Hour), "seat-1", "t1", "search", "q", "p-1", "p-2")
 
 	first, log := newPublisher(t, "node-a", own, peer, at)
 	if err := first.Flush(t.Context()); err != nil {

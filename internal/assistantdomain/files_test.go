@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,19 +24,23 @@ import (
 )
 
 // files is a node's file store over an in-memory object store on the
-// harness's clock, and the backend under it.
+// harness's clock, and the backend under it. The store's clock reads monday
+// until a collector moves it ([files.collector]).
 type files struct {
 	n       *node
 	store   *assistantdomain.FileStore
 	backend *memobj.Backend
 	objects *objstore.Store
+	now     atomic.Pointer[time.Time]
 }
 
 func newFiles(t *testing.T, n *node) *files {
 	t.Helper()
-	at := func() time.Time { return monday }
-	backend := memobj.NewAt(at)
-	objects, err := objstore.NewStoreAt(backend, at)
+	f := &files{n: n}
+	f.now.Store(&monday)
+	at := func() time.Time { return *f.now.Load() }
+	f.backend = memobj.NewAt(at)
+	objects, err := objstore.NewStoreAt(f.backend, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +48,8 @@ func newFiles(t *testing.T, n *node) *files {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &files{n: n, store: store, backend: backend, objects: objects}
+	f.store, f.objects = store, objects
+	return f
 }
 
 // png is image content carrying a marker a test looks for in the clear.
@@ -66,9 +72,12 @@ func (f *files) attach(c assistantdomain.Call, conversation uuid.UUID, name stri
 }
 
 // collector is a collector over the assistant domain's declared tables, read
-// through this node's estate, judging objects at now.
+// through this node's estate, judging objects at now: the object store's clock
+// is moved there too, since the collector judges what the store dated on the
+// store's own clock.
 func (f *files) collector(t *testing.T, now time.Time) *collect.Collector {
 	t.Helper()
+	f.now.Store(&now)
 	var tables []objstore.ReferenceTable
 	for _, table := range references.All {
 		if table.Domain == (assistantdomain.Domain{}).Name() {

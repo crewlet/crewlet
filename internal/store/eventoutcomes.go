@@ -32,26 +32,24 @@ type OutcomeQuery struct {
 	// not deleted yet.
 	Since time.Time
 
-	// At is the instant the count is asked at: the window's TOP edge,
-	// exclusive, and the instant the history floor sits [EventHistory]
-	// below — so the count is floored where every other read of one answer
-	// is ([ListQuery.At]). Zero is now.
+	// FloorAt and At are the pinned pair the count is asked at, both
+	// required ([ListQuery.At]): At is the window's TOP edge, exclusive, and
+	// the history floor sits [EventHistory] below FloorAt, so the count is
+	// floored where every other read of one answer is.
 	//
 	// THE TOP EDGE AS WELL as the floor, unlike a listing's, whose unbounded
 	// top is the newest rows a feed is read for: a count stated beside a
 	// window must not also count what was written after the window was
 	// named, or a fleet's sum would be over as many top edges as it has
 	// nodes, each its own clock's reading of "now".
-	At time.Time
+	FloorAt, At time.Time
 }
 
 // window is the half-open window `[since, until)` the count covers, its bottom
-// edge held to the history floor under its instant.
-//
-// `at` is the instant the query is asked at — [askedAt] read ONCE by the
-// caller, so the edge and the floor come from one reading of the clock.
-func (q OutcomeQuery) window(at time.Time) (since, until time.Time) {
-	since = at.Add(-EventHistory)
+// edge held to the history floor under floorAt and its top at `at`, the
+// pinned pair ([asked]) from one reading of the fleet's time.
+func (q OutcomeQuery) window(floorAt, at time.Time) (since, until time.Time) {
+	since = floorAt.Add(-EventHistory)
 	if q.Since.After(since) {
 		since = q.Since.UTC()
 	}
@@ -106,17 +104,20 @@ var (
 // taken off the first: read apart, a batch settled between the two would be
 // counted as kept and named as unsettled, or neither.
 func (l *EventLog) NotificationOutcomes(ctx context.Context, q OutcomeQuery) (NotificationOutcomes, error) {
-	at := askedAt(q.At)
+	floorAt, at, err := asked(q.FloorAt, q.At)
+	if err != nil {
+		return NotificationOutcomes{}, err
+	}
 	var out NotificationOutcomes
 	if err := l.db.Read(ctx, func(tx *sql.Tx) error {
 		out = NotificationOutcomes{Skipped: map[string]int{}, Coalesced: map[string]int{}}
-		query, args := q.countSQL(at)
+		query, args := q.countSQL(floorAt, at)
 		if err := scanOutcomes(ctx, tx, query, args, func(kind, app string, count int) {
 			out.add(kind, app, count)
 		}); err != nil {
 			return err
 		}
-		where, args := q.unsettledWhere(at)
+		where, args := q.unsettledWhere(floorAt, at)
 		named, err := readUnsettled(ctx, tx, where, args)
 		if err != nil {
 			return err
@@ -195,8 +196,8 @@ func scanOutcomes(ctx context.Context, tx *sql.Tx, query string, args []any,
 // event. Rows are selected in a DERIVED TABLE and grouped outside it ([EventLog]).
 // EVERY ROW OF THE WINDOW, unsettled ones included: [OutcomeQuery.unsettledWhere]
 // names them in the same snapshot and they are taken back out.
-func (q OutcomeQuery) countSQL(at time.Time) (string, []any) {
-	since, until := q.window(at)
+func (q OutcomeQuery) countSQL(floorAt, at time.Time) (string, []any) {
+	since, until := q.window(floorAt, at)
 	arms := make([]string, 0, len(outcomeTypes))
 	args := make([]any, 0, 3*len(outcomeTypes))
 	for _, kind := range outcomeTypes {
@@ -211,10 +212,10 @@ func (q OutcomeQuery) countSQL(at time.Time) (string, []any) {
 
 // unsettledWhere is the predicate [unsettledSQL] narrows the custody rows to
 // for this count: the window's outcome rows — what [EventLog.NotificationOutcomes]
-// names instead of counting — and its arguments; `at` as for
+// names instead of counting — and its arguments; the pinned pair as for
 // [OutcomeQuery.countSQL].
-func (q OutcomeQuery) unsettledWhere(at time.Time) ([]string, []any) {
-	since, until := q.window(at)
+func (q OutcomeQuery) unsettledWhere(floorAt, at time.Time) ([]string, []any) {
+	since, until := q.window(floorAt, at)
 	args := make([]any, 0, len(outcomeTypes)+2)
 	for _, kind := range outcomeTypes {
 		args = append(args, kind)

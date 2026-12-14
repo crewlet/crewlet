@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -727,7 +728,7 @@ func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
 	n.park(c, turn)
 	// A MINUTE IN: both calls are fourteen minutes inside their expiry.
 	now := act.CreatedAt.Add(time.Minute)
-	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(proposal.LogAt(now)), 10)
+	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(coord.LogAt(now)), 10)
 	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
 	if err != nil || len(due) != 1 || due[0] != want {
 		t.Fatalf("an applied read beside an unclaimed step past its window: the backstop "+
@@ -774,7 +775,7 @@ func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
 			16 * time.Minute, time.Hour} {
 			now := first.Add(after)
 			fleet := measuredAhead(now, within).Pinned()
-			for _, onLog := range []proposal.LogReading{proposal.LogAt(now), {}} {
+			for _, onLog := range []coord.LogReading{coord.LogAt(now), {}} {
 				due, err := n.reader.ParkedPast(t.Context(), proposal.ExpiredBy(fleet),
 					proposal.BrowserCutoffs(onLog), len(all)+1)
 				if err != nil {

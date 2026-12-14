@@ -236,11 +236,10 @@ func TestSearchKnowledgeSaysWhenItCoveredPartOrNothing(t *testing.T) {
 	}
 }
 
-// SEARCH_KNOWLEDGE FENCES WHAT A PAGE SAYS, as the turn-start block does
-// (ADR-0040): the titles and snippets sit inside one fence of the turn's token
-// under the label the backend stamped, a page that spells the turn's closer or
-// forges an opener stays inside it, and the query echoed back opens nothing
-// either.
+// SEARCH_KNOWLEDGE FENCES WHAT A PAGE SAYS (ADR-0040): the titles and
+// snippets sit inside one fence of the turn's token under the label the
+// backend stamped, a page that spells the turn's closer or forges an opener
+// stays inside it, and the query echoed back opens nothing either.
 func TestSearchKnowledgeFencesWhatAPageSays(t *testing.T) {
 	t.Parallel()
 	turn := searchTurn()

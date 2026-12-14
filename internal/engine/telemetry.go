@@ -126,8 +126,8 @@ type turnTelemetry struct {
 	title string
 
 	// senders is who spoke to this seat ([sendersSpoken] over the
-	// interactions, on every segment), which a tool that re-runs the
-	// turn-start memory filter is judged against ([turnctx.Turn.Senders]).
+	// interactions, on every segment), whom the memory tools show a
+	// preference note to and keep one about ([turnctx.Turn.Senders]).
 	senders []types.CanonicalIdentity
 
 	// requester is the seat whose wake started this turn

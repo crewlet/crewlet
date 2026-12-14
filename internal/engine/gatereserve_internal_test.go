@@ -272,7 +272,7 @@ func TestTheReportAndTheGaugeMeasureHeadroomAgainstTheOrdinaryCeiling(t *testing
 	if err != nil {
 		t.Fatalf("recorder: %v", err)
 	}
-	r := &retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", metrics: recorder}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", metrics: recorder})
 	// READ WHILE EVERY LOG STANDS STILL: a log can move between the report's
 	// reading of its usage and this case's — the code domain's activation
 	// record lands after the apply returns, since its reconcile runs off the

@@ -42,7 +42,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		{"reflection", "a-reflection-model", types.AuxStageReflection, 10 * time.Second, 5000},
 	} {
 		payload, err := json.Marshal(types.AuxiliarySpend{
-			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxMemoryFilter,
+			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxWakeTriage,
 			TurnID: "t-1", Model: aux.model, Calls: 1,
 			InputTokens: aux.total, TotalTokens: aux.total,
 		})
@@ -59,7 +59,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		}
 	}
 
-	got, err := log.Turns(t.Context(), store.TurnQuery{})
+	got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatalf("Turns: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		}
 		rec.Payload = payload
 	})
-	ranked, err := log.Turns(t.Context(), store.TurnQuery{Sort: store.TurnSortTokens})
+	ranked, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Sort: store.TurnSortTokens})
 	if err != nil {
 		t.Fatalf("Turns by tokens: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		{"claude-haiku-4-5", []string{"t-1"}},
 		{"claude-opus-5", []string{"t-2", "t-1"}},
 	} {
-		filtered, err := log.Turns(t.Context(), store.TurnQuery{Model: tc.model})
+		filtered, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Model: tc.model})
 		if err != nil {
 			t.Fatalf("Turns model=%s: %v", tc.model, err)
 		}

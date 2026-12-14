@@ -14,11 +14,10 @@
   - `internal/engine.TestEveryPromptBuilderIsAWakeSurface`
   - `internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords`
   - `internal/engine.TestTheTurnsAskIsFencedAsItsTriggerIs`
-  - `internal/agent/prefetch.TestTheTurnStartJudgementsReadSomebodyElsesWordsFenced`
   - `internal/knowledge.TestRenderFencesEveryHitUnderItsBackendsLabel`
   - `internal/estate.TestAKnowledgeHitsLabelCrossesTheWire`
   - `internal/learning.TestAPastTurnsAskIsFencedAsWhoeverWroteIt`
-  - `internal/agent/prefetch.TestAPastTurnsAskIsFencedWhereverItIsRead`
+  - `internal/agent/prefetch.TestAPastTurnsAskIsFencedInTheBlock`
   - `internal/agent/builtin.TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt`
   - `internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced`
   - `internal/agent/prefetch.TestEveryBlockDefusesWhatItReads`
@@ -115,23 +114,15 @@ on reads it fenced as the trigger labels the same body, under its own turn's
 token: a fence is a model's, and what a person reads back as their reply
 carries none. Told again to a later session of the work that may lack the brief
 it first reached (ADR-0073's amendment on a session's leads), it is fenced as it
-was, under the token of the segment that tells it again. The same words reach
-the models that
-judge for a turn before it starts — the memory filter, the knowledge-query
-writer and the episode summary, each handed what the turn was asked — fenced as
-the trigger labels them, under a token minted for that call rather than the
-turn's, beside the standing sentence; what those calls answer decides what the
-seat is shown, and the briefing the summary writes is defused before it reaches
-the seat's prompt. The label each of those words was read under is a value
+was, under the token of the segment that tells it again. The label each of those words was read under is a value
 (`provenance.Label`) decided once, where the delivery is in hand, and carried
 on the turn's record of what it was asked — each inbound body's, and the ask's
 merged — across a suspension too, and onto the episode the turn writes, so
 every reader after the turn fences the same words the same way rather than
 deciding again from what it can no longer see: a seat recalling a turn a month
-on (the turn-start block of similar prior work, the summary that briefs it,
-`query_episodes`) reads what that turn was asked fenced under the label it was
+on (the turn-start block of similar prior work, `query_episodes`) reads what that turn was asked fenced under the label it was
 first read with, a stranger's message as a stranger's and never as its own
-memory, and one rendering of a past turn serves all three. The models that
+memory, and one rendering of a past turn serves both. The models that
 learn from a turn after it ends — the ones that write a fact, a trait, a skill
 or a practice note into the seat's memory — read what the turn was told the
 same way, each message under the label the turn read it under and the ask

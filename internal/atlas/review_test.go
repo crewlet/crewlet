@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // WHAT WAITS FOR A PERSON IS READ OFF THE VIEW ON EVERY READ: a fact a newer
@@ -42,7 +44,7 @@ func TestTheReviewIsWhatWaitsForAPersonAndNothingElse(t *testing.T) {
 		ok(Exists(declared, files, now.Add(-time.Hour))),
 		gone, ok(Denial(gone, ada, now)),
 	}
-	view := Fold(claims, now)
+	view := Fold(claims, coord.LogAt(now))
 	review, err := view.Review("", "", PageMax)
 	if err != nil {
 		t.Fatal(err)
@@ -95,14 +97,14 @@ func TestTheReviewIsWhatWaitsForAPersonAndNothingElse(t *testing.T) {
 	if e, found := view.Find(declared.ID()); !found || e.Word != WordLikely {
 		t.Fatalf("what the files declared reads %+v, %v; want a likely entry", e, found)
 	}
-	reported := Fold(append(claims, ok(Exists(declared, backed, now))), now)
+	reported := Fold(append(claims, ok(Exists(declared, backed, now))), coord.LogAt(now))
 	both, err := reported.Review(ReviewLikely, "", PageMax)
 	if err != nil || len(both.Items) != 2 {
 		t.Errorf("after an agent reported what the files declared the review lists %+v, %v; want both likely entries", both.Items, err)
 	}
 
 	// The person says the name again, after the report: nothing disagrees.
-	settled := Fold(append(claims, ok(Says(checkout, FactName, "Checkout", ada, now))), now)
+	settled := Fold(append(claims, ok(Says(checkout, FactName, "Checkout", ada, now))), coord.LogAt(now))
 	after, err := settled.Review(ReviewDisagreement, "", PageMax)
 	if err != nil || len(after.Items) != 0 {
 		t.Errorf("after the person settled it the review still lists %+v, %v", after.Items, err)
@@ -137,7 +139,7 @@ func TestAWaitingEntryCarriesEachAgentsNewestReport(t *testing.T) {
 		ok(Says(orders, FactEngineVersion, "16.4", other, now.Add(-2*time.Hour))),
 	}
 	for range 20 {
-		review, err := Fold(claims, now).Review(ReviewLikely, "", PageMax)
+		review, err := Fold(claims, coord.LogAt(now)).Review(ReviewLikely, "", PageMax)
 		if err != nil || len(review.Items) != 1 {
 			t.Fatalf("the review answers %+v, %v", review, err)
 		}
@@ -183,7 +185,7 @@ func TestTheReviewNarrowsToWhatContradictsOnePersonsWord(t *testing.T) {
 		// An entry only an agent reported.
 		ok(Exists(waits, AgentSource("sre", "turn-1", EvidenceNone), now.Add(-time.Hour))),
 	}
-	view := Fold(claims, now)
+	view := Fold(claims, coord.LogAt(now))
 	mine := func(handle string) Review {
 		t.Helper()
 		r, err := view.ReviewOf(ReviewQuery{Limit: PageMax, ContradictedFor: handle})

@@ -16,15 +16,15 @@ import (
 // A SEAT'S BROWSER IS NEVER READ OR TAKEN THROUGH THE ASSISTANT (ADR-0052).
 //
 // An agent's browser is shown as its box reports it, unredacted, so a page can
-// carry a credential in clear: watching it, reading its state and taking it
-// are a person's own gestures. Over the routes this app binds for the
-// assistant, its state, stream and control are kept out of the generic tools'
-// table, and a read naming either is refused in the person's words, naming no
-// verb; so is `executor_browser` on the question route, before any request is
-// built. The run's live output, the seat's trail, stays. Mutations: leave the
-// questions' verbs out of App.AssistantRoutes' named reads (Decides), or the
-// control's verb out of authz's assistantNever, and the assistant is offered
-// them.
+// carry a credential in clear: watching it, reading its state, taking it and
+// acting in it are a person's own gestures. Over the routes this app binds for
+// the assistant, its state, stream and control are kept out of the generic
+// tools' table, and a read naming either is refused in the person's words,
+// naming no verb; so is `executor_browser` on the question route, before any
+// request is built. The run's live output, the seat's trail, stays.
+// Mutations: leave the questions' verbs out of App.AssistantRoutes' named
+// reads (Decides), or the control's verb out of authz's assistantNever, and
+// the assistant is offered them.
 func TestTheBrowserIsNeverReadThroughTheAssistant(t *testing.T) {
 	t.Parallel()
 	app := newApp(t, api.Options{Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"},
@@ -46,7 +46,8 @@ func TestTheBrowserIsNeverReadThroughTheAssistant(t *testing.T) {
 		}
 	}
 	for _, route := range []string{"PUT /executors/{turn_id}/browser/control",
-		"DELETE /executors/{turn_id}/browser/control", "POST /executors/{turn_id}/browser/control/hand-back"} {
+		"DELETE /executors/{turn_id}/browser/control", "POST /executors/{turn_id}/browser/control/hand-back",
+		"POST /executors/{turn_id}/browser/input"} {
 		if _, offered := table.Lookup(route); offered {
 			t.Errorf("%s is offered to the assistant", route)
 		}

@@ -603,7 +603,8 @@ func (s *LiveState) Budget() *OrgBudget {
 
 // Apply updates the projection from one serialized envelope, reporting what
 // moved so the stream service can push the RESULT of applying it rather than
-// the raw event.
+// the raw event. It stamps env.Failed, so an envelope goes to one Apply at a
+// time: a caller sharing one across goroutines races on that write.
 //
 // The result is NAMED because the seat's state is compared after everything
 // else has moved, in a deferred check that has to be able to add to it.

@@ -23,7 +23,8 @@
 // An instant from outside the engine (a vendor's guess at when a grant
 // applies, an end an agent picks) enters on ONE node, which measures what is
 // left of it on one reading of its own clock, d = t − now, and mints
-// [Clock.DeadlineIn](d) on that same reading, held to [WindowClockErr]. It
+// [Clock.DeadlineIn](d) on that same reading, held to [WindowClockErr] (an
+// act it dates in the past, d = now − t, mints [Clock.ProvedAgo](d)). It
 // travels as that Deadline wherever the record carrying it has no store stamp
 // of the write being judged (ADR-0203; one with such a stamp carries d and is
 // judged on the store's clock, ADR-0210). So it is never early relative to the
@@ -69,7 +70,8 @@
 //     without waiting and reports measured or not ([Clock.StartedMeasured]).
 //   - [Proved] counts an age for its grantor, never late: stamped at the
 //     earliest ([Clock.Proved]), fresh only while the latest is within the
-//     window ([Proved.Fresh]).
+//     window ([Proved.Fresh]). A backup's copy, which the trim must not
+//     count fresh late.
 //   - [Happened] orders an event for anyone, never wrongly after: stamped at
 //     the latest on a measure held to [WindowClockErr] ([Clock.Happened]),
 //     after another only when its earliest possible instant is past the
@@ -116,6 +118,8 @@
 //     bytes as well.
 //   - Started.Age: the least time since a start, a duration read at the
 //     earliest edge, for a record or a window its holder keeps.
+//   - Proved.Age: the most time since a proof, read at the latest edge, for a
+//     refusal's words or an alarm.
 //   - Deadline.Until: the least time left before a deadline, read at the
 //     earliest edge, for a local timer or a context that must not end first,
 //     or a header's max-age that must not outlive this node's Passed.
@@ -125,15 +129,21 @@
 //     column of one polarity, which a store compares where Passed cannot run.
 //     Each is the edge its type's Passed judges at, so a row is selected
 //     exactly when its stamp would read as passed.
+//   - Clock.StartsAgedAt: the same for a column of starts, the earliest edge
+//     [Started.Older] ages at, so a sweep or a history's horizon counted back
+//     from it drops a row only once it is surely past.
+//   - Clock.AskedAt: one reading's two edges for a read pinned across nodes,
+//     its horizon counted back from the earliest and its newest rows capped
+//     at the latest, so neither end hides a row early.
 //
 // # What is deliberately absent
 //
-// No Sub or Add, and no Before or After but on a start or between two
-// lapses: two stamps compare only through a method naming both types
+// No Sub or Add, and no Before or After but on a start, between two lapses
+// or between two proofs: two stamps compare only through a method naming both types
 // ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After],
 // [Started.Deadline], [Proved.Lapse], [Started.After], [Started.Before],
-// [Happened.SurelyAfter]), which reads no clock, and a stamp judges only
-// against a [Clock]. A raw time.Time edge is not exported either, but the
-// calendar's cut behind its marker: a caller that needs one is a judge this
-// package does not yet name, and gets a method here rather than an escape.
+// [Proved.After], [Happened.SurelyAfter]), which reads no clock, and a stamp
+// judges only against a [Clock]. A raw time.Time edge is not exported either,
+// but the calendar's cut behind its marker: a caller that needs one is a judge
+// this package does not yet name, and gets a method here rather than an escape.
 package fleettime

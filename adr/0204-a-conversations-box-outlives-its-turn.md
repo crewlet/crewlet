@@ -22,7 +22,22 @@
   - `internal/sandbox.TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt`
   - `internal/engine.TestAnEndNamesItsKeepingNodeOnlyOnceEveryLogReaderReadsIt`
   - `internal/agent/runner.TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave`
-- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk
+  - `internal/sandbox.TestAnEvictedKeptBoxIsSealedAndRestoredForItsNextTurn`
+  - `internal/sandbox.TestATakeOnTheNodeStopsItsBoxsSealAndContinuesInPlace`
+  - `internal/sandbox.TestABoxNotSealedIsDeletedAtItsEviction`
+  - `internal/sandbox.TestARestoreCutShortIsFinishedByItsTurnsRelaunch`
+  - `internal/sandbox.TestASealedBoxThatCannotBeRestoredIsReleased`
+  - `internal/sandbox.TestABoxSealedAgainstItsCachedHomeComesBackWhole`
+  - `internal/sandbox.TestAnArchivedBoxWritesOnlyBeneathItsStaging`
+  - `internal/sandbox.TestARestoreIsNotWholeUntilItsStreamEndsWhole`
+  - `internal/executordomain.TestASealedBoxOpensOnlyUnderItsOwnRow`
+  - `internal/executordomain.TestNoBoxArchiveOutlivesItsSession`
+  - `internal/executordomain.TestASeatsBoxesAreHeldToItsBudgetOldestFirst`
+  - `internal/executordomain.TestASealedBoxIsTakenByTheLiveTurnContinuingIt`
+  - `internal/executordomain.TestABoxPastItsBoundIsNeverSealed`
+  - `internal/engine.TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads`
+  - `internal/engine.TestAnAgedSealedBoxIsReleasedByTheReaper`
+- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; the Go build's box sealed in about 200 s (one run, 173 s of it reading its home), and a synthetic box at the 1,280 MiB bound in a median 29 s, restored in a median 45 s, on two cores
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
 
@@ -48,6 +63,21 @@ each the fallback for the one before:
 2. **Archived only when it has to move**: sealed to the object store when the
    next turn lands on another node or the node needs the room, never at a
    drain, which every rolling upgrade runs.
+
+**A sealed box is its home alone, as the session is one object**: a tar
+keeping hard links, gzip at level 1, and `internal/secrets`' sealed stream
+under associated data naming the seat, the turn and the object, streamed into
+one object of the object store's new `expendable` standing (nothing is owed it:
+its reader starts in a new box), named by a row of `executor_box_archives` the
+log's applier releases with its turn's session at every site through one
+helper. A container box whose home began as a cached home the node still holds
+is sealed as its delta from that home, deletions listed; every other box
+whole. The restore takes the row for its turn on the log first, untars through
+`os.Root` into a staging directory keeping nothing until the stream
+authenticates to its end, and releases the row once its run is attached. One
+box seals to at most 1,280 MiB and a seat's sealed boxes to its
+`max_box_archive_bytes_per_seat`, the oldest released first. Only on `s3`, and
+only once every node applying the executor log reads the record.
 
 **No credential is kept.** Every file the engine wrote from a credential is
 removed at the stop, and the box's home is scanned for every value the run was
@@ -96,8 +126,7 @@ never have another turn; a stopped box holds disk alone.
 
 ## What this does not decide
 
-The archive's format, its sealing and its ask (internal/objstore and the
-executor log's rows), and the kubernetes claim's verbs, admission and quota,
-which `crewlet-operator` renders: the later pieces of #2508 amend this record
-with them. A kept box is plaintext on its node's disk, as a running box is;
+The ask a next turn on another node sends the node keeping its box, and the
+kubernetes claim's verbs, admission and quota, which `crewlet-operator`
+renders: the later pieces of #2508 amend this record with them. A kept box is plaintext on its node's disk, as a running box is;
 the volume under `local.state_dir` is the operator's to encrypt.

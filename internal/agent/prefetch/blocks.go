@@ -8,20 +8,19 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
-// The four blocks with no auxiliary judgement in them — plus one optional
-// summary pass over the episodes.
+// The blocks read straight from a seat's own stores: its past work, the people
+// it talks to, the skills it wrote.
 
 const (
 	// recallHits is how many past turns are recalled.
 	//
-	// Three, and low on purpose: an episode is a whole turn compressed
-	// into two sentences, so each one is expensive to read and the fourth
-	// most-similar is rarely the one that helps.
+	// Three, and low on purpose: each is a whole turn's ask and account,
+	// expensive to read, and the fourth most-similar is rarely the one that
+	// helps.
 	recallHits = 3
 
 	// maxRenderedTraits caps one counterparty's traits.
@@ -43,17 +42,6 @@ const EmptyRecallHint = "(no similar prior work surfaced at turn start — " +
 	"query your episode history once you know what this task actually " +
 	"involves)"
 
-// recallSummarySystemPrompt compresses episode bullets.
-const recallSummarySystemPrompt = `You compress an AI agent's record of its own past turns into a short briefing for its next one.
-
-Output format (strict):
-- At most 4 short bullet lines, no preamble and no conclusion.
-- Each line: what the past turn was about, and what came of it.
-- Keep identifiers, tool names and outcomes verbatim.
-- Drop anything that does not bear on doing similar work again.
-
-If none of the past turns would help with the current task, output nothing at all.`
-
 // episodeRecall renders similar prior work.
 func (f *Fetcher) episodeRecall(ctx context.Context, r Request, vector turnVector) string {
 	if f.src.Episodes == nil || r.Seat == nil || strings.TrimSpace(r.Task) == "" {
@@ -64,8 +52,7 @@ func (f *Fetcher) episodeRecall(ctx context.Context, r Request, vector turnVecto
 		return ""
 	}
 	if !r.judgeable() {
-		// Same gate as memory and knowledge, and the same reason: a
-		// similarity search against a pointer returns the seat's most
+		// A similarity search against a pointer returns the seat's most
 		// recent work rather than its most relevant.
 		return EmptyRecallHint
 	}
@@ -88,65 +75,21 @@ func (f *Fetcher) episodeRecall(ctx context.Context, r Request, vector turnVecto
 		return ""
 	}
 
-	// WHICH PATH SHOWS WHAT. With the summary on, its model reads the
-	// recalled asks and accounts up to [summaryTextBytes] each, which almost
-	// every one is under, and its one briefing replaces them. The raw
-	// bullets, each text past a reader's [learning.EpisodeAccountBytes]
-	// keeping its two ends, are rendered only where they are what the seat
-	// is shown: the summary off, or a summary that did not answer.
-	if f.src.SummarizeEpisodes && f.src.Models != nil {
-		// ONE TOKEN FOR THE CALL, minted for it and never the turn's: the
-		// task and the past asks it reads are both somebody else's words
-		// on most turns, fenced under it ([Ask], [learning.RenderPastTurn]).
-		token := provenance.NewBoundary()
-		whole := joinBullets(renderEpisodes(hits, summaryTextBytes, token))
-		if whole == "" {
-			return ""
-		}
-		// The summary is optional and its failure free: the raw bullets are
-		// a usable block, so a slow or unreachable model costs verbosity.
-		//
-		// Judged against the turn's ask ([Request.Ask]), as the memory
-		// filter is: an integration's triage scaffolding is the same every
-		// turn, so it bears on nothing.
-		//
-		// The task and past asks arrive fenced under the call's token ([Ask],
-		// [learning.RenderPastTurn]): the briefing lands in the seat's system
-		// prompt bare, so words addressing the summary must read as somebody's
-		// words, and the summary's output is neutralised under the turn's
-		// token so nothing it echoes passes for a fence line.
-		summary, ok := f.auxCall(ctx, r, types.AuxEpisodeSummary, recallSummarySystemPrompt,
-			"Current task:\n"+r.Ask.For(token)+
-				"\n\nPast turns by this agent:\n"+whole+
-				"\n\nBriefing:")
-		if ok && strings.TrimSpace(summary) != "" {
-			return provenance.Neutralise(r.Boundary, summary)
-		}
-	}
-	return joinBullets(renderEpisodes(hits, learning.EpisodeAccountBytes, r.Boundary))
+	return joinBullets(renderEpisodes(hits, r.Boundary))
 }
 
-// summaryTextBytes bounds one recalled turn's ask, and its account, as the
-// episode summary's input, where [learning.EpisodeAccountBytes] bounds each as
-// the block a seat reads.
-//
-// ONE AUXILIARY CALL'S INPUT ROOM, shared by the texts recalled: a sixth of 64
-// KiB, about sixteen thousand tokens, so three turns' asks and accounts together
-// fit one call, and only a text past about eleven kilobytes, a task description
-// or a final answer pages long, loses its middle before the summary reads it.
-const summaryTextBytes = (64 << 10) / (2 * recallHits)
-
-// renderEpisodes renders the recalled turns, each one's ask and account
-// within textBytes through [learning.PastTurns], the one rendering the
-// query_episodes tool shares, and each turn rendered by
-// [learning.RenderPastTurn], its ask fenced under b as the label it was asked
-// with says.
-func renderEpisodes(hits []learning.Hit, textBytes int, b provenance.Boundary) []string {
+// renderEpisodes renders the recalled turns, each one's ask and account within
+// a reader's [learning.EpisodeAccountBytes] through [learning.PastTurns], the
+// one rendering the query_episodes tool shares (past it a text keeps its two
+// ends and names the turn's id, for query_episodes to read it whole), and each
+// turn rendered by [learning.RenderPastTurn], its ask fenced under b as the
+// label it was asked with says.
+func renderEpisodes(hits []learning.Hit, b provenance.Boundary) []string {
 	episodes := make([]learning.Episode, len(hits))
 	for i, hit := range hits {
 		episodes[i] = hit.Episode
 	}
-	turns := learning.PastTurns(episodes, textBytes)
+	turns := learning.PastTurns(episodes, learning.EpisodeAccountBytes)
 	bullets := make([]string, len(hits))
 	for i, hit := range hits {
 		bullets[i] = learning.RenderPastTurn(b, hit.Episode, turns[i])

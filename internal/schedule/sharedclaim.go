@@ -85,7 +85,7 @@ func (c *SharedClaimer) Claim(ctx context.Context, run Run) (bool, error) {
 	// bucket when asking which fire a key belongs to.
 	at := run.ScheduledAt
 	if at.IsZero() {
-		at = run.FiredAt
+		at = run.FiredAt.Shown()
 	}
 	minute := FireMinuteKey(run.FireMinute)
 	won, err := c.fires.ClaimFire(ctx, minute, run.TargetHandle, at)

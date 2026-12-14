@@ -1131,16 +1131,20 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// Attached before the job starts, for the reason above — WITH ITS CELL,
 	// in the same write: a relaunch may run in another cell than the job
 	// before it, and the row is how every later reader reaches the box.
-	if err = store.AttachSandbox(ctx, req.Turn.TurnID, BoxRef{
-		SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
-		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec,
-		BoxWeight: admission.Weight(),
-	}, fence); err != nil {
+	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
+		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxWeight: admission.Weight()}
+	ref.Since = took.since
+	if err = store.AttachSandbox(ctx, req.Turn.TurnID, ref, fence); err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
 	}
 	// THE BOX HOLDS THE WEIGHT FROM HERE, as its row now says.
 	admission.Bind(box.ID())
+	// A BOX RESTORED FROM ITS SEALED ARCHIVE is the row's now, so its archive
+	// goes: a relaunch before here restores it again (boxrestore.go).
+	if took.sealed != nil {
+		c.releaseSealed(ctx, *took.sealed, executorkeep.BoxReleaseRestored)
+	}
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
 	// as no step at launch clones from Gitlet ([SetupStep]).
@@ -1458,7 +1462,14 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		prior = PriorBox{}
 	}
 	if prior.SandboxID != "" {
-		if prior.ContinuesIn(req.Spec, c.now()) {
+		// ITS AGE ON THE RUNS BUCKET'S CLOCK, read after the row; unread, the
+		// box is not continued ([PriorBox.ContinuesIn]).
+		now, nowErr := c.pending.RunsNow(ctx)
+		if nowErr != nil {
+			log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID,
+				"sandbox_id", prior.SandboxID, "error", nowErr.Error(), "detail", "the box is not continued in")
+		}
+		if prior.ContinuesIn(req.Spec, now) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)
 			if reconnectErr == nil {
 				return box, runner, true, nil
@@ -1590,7 +1601,7 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 	log.InfoContext(ctx, "sandbox_prior_reclaimed",
 		"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID,
 		"placement", prior.Placement, "harness", prior.Harness,
-		"box_since", prior.Since,
+		"box_since", prior.Since.Shown(),
 		"next_placement", string(req.Spec.Placement), "next_harness", req.Spec.Harness)
 }
 

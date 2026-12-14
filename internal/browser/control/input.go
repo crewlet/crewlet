@@ -25,22 +25,23 @@ import (
 )
 
 // A person's input to a seat's browser (the package doc's "A hand-back is
-// asked of the seat's holder"): the node serving them asks the node holding
-// the seat on a signed channel of its own, and only the job's control there
-// carries it out.
+// asked of the seat's holder" and "A person's input on the seat's holder"):
+// the node serving them asks the node holding the seat on a signed channel of
+// its own, and only the job's control there carries it out.
 
 // InputChannel is the instruction channel the node serving a person asks a
-// seat's holder to carry out their input to its browser on: in this build a
-// hand-back, which ends their control and hands the box their result and note.
+// seat's holder to carry out their input to its browser on: a hand-back,
+// which ends their control and hands the box their result and note, and a
+// batch of their input, which the job's box applies under their hold.
 const InputChannel = "browser.input"
 
 // InputClockAllowance is how far apart the input channel lets two nodes'
 // clocks stand (the allowance internal/signedask's New takes): the view
 // channel's two hours, for its reason (internal/browser/screen's
 // ClockAllowance). A holder keeps the id of each input it admits until the
-// request's deadline plus this, about 20 bytes an id (signedask's guard), and
-// a person hands a tenure back once, a retry after a lost answer aside, so it
-// keeps a few ids a hand-back.
+// request's deadline plus this (signedask's guard): a person's batches, at
+// most browser.BatchRate a second a browser and the node's input bucket's 200
+// a node, are the most it keeps, which ADR-0031 bounds.
 const InputClockAllowance = 2 * objstore.AssumedClockSkew
 
 // InputWireVersion is the shape of the input channel's request and reply.
@@ -103,10 +104,13 @@ const (
 	// kindHandBack ends the person's control and hands the box what they
 	// handed it back with.
 	kindHandBack inputKind = "hand_back"
+	// kindBatch is a batch of the person's input, which the job queues for
+	// its box under their hold.
+	kindBatch inputKind = "batch"
 )
 
 // Valid reports whether this build carries the kind out.
-func (k inputKind) Valid() bool { return k == kindHandBack }
+func (k inputKind) Valid() bool { return k == kindHandBack || k == kindBatch }
 
 // actor is the person an input is by, as the lease names its owner: who,
 // through which credential, and the take their tenure began with. The holder's
@@ -142,15 +146,20 @@ type inputRequest struct {
 	// that answers, so a copy replayed after its restart carries nothing out
 	// (internal/signedask's "A restart forgets"); Node the asker's node,
 	// which the holder's lines name.
-	Holder   string    `json:"holder"`
-	Node     string    `json:"node"`
-	Seat     uuid.UUID `json:"seat"`
-	TurnID   string    `json:"turn_id"`
-	LaunchID uuid.UUID `json:"launch_id"`
-	Actor    actor     `json:"actor"`
-	Epoch    int64     `json:"epoch"`
-	Kind     inputKind `json:"kind"`
-	HandBack HandBack  `json:"hand_back,omitzero"`
+	Holder   string        `json:"holder"`
+	Node     string        `json:"node"`
+	Seat     uuid.UUID     `json:"seat"`
+	TurnID   string        `json:"turn_id"`
+	LaunchID uuid.UUID     `json:"launch_id"`
+	Actor    actor         `json:"actor"`
+	Epoch    int64         `json:"epoch"`
+	Kind     inputKind     `json:"kind"`
+	HandBack HandBack      `json:"hand_back,omitzero"`
+	Batch    browser.Batch `json:"batch,omitzero"`
+	// Latency is how fast the person's earlier batches showed, which a
+	// newer asker hands on beside a batch: declared so that its batch is
+	// read whole and played here, and kept by no holder of this build.
+	Latency []browser.LatencySample `json:"latency,omitzero"`
 
 	// undeclared is the first member the request carried that this build
 	// does not declare, as a JSON pointer, empty for one read whole.
@@ -187,11 +196,12 @@ func (r *inputRequest) UnmarshalJSON(data []byte) error {
 // check is the bound the request breaks, empty for one within every bound: a
 // kind this build carries out, a seat, a launch, a run, an asking node and a
 // wait, an epoch from 1, an actor that can own a tenure, and the hand-back's
-// own bounds.
+// or the batch's own bounds (browser.CheckBatch), the other kind's member
+// left out.
 func (r inputRequest) check() string {
 	switch {
 	case !r.Kind.Valid():
-		return fmt.Sprintf("kind is %q, and this build carries out hand_back", r.Kind)
+		return fmt.Sprintf("kind is %q, and this build carries out hand_back and batch", r.Kind)
 	case r.Seat == uuid.Nil || r.LaunchID == uuid.Nil || r.TurnID == "" || r.Node == "":
 		return "the request names no seat, launch, run or asking node"
 	case r.BudgetMS <= 0 || r.BudgetMS > int64(math.MaxInt64/time.Millisecond):
@@ -202,7 +212,19 @@ func (r inputRequest) check() string {
 	if coord.BrowserControlOwner(r.Actor).Validate() != nil {
 		return "actor owns no tenure: a tenure's owner is a person, a browser session and a take"
 	}
-	return r.HandBack.check()
+	batched := r.Batch.Seq != 0 || r.Batch.Boot != "" || r.Batch.Events != nil || r.Latency != nil
+	switch {
+	case r.Kind == kindHandBack && batched:
+		return "a hand_back carries no batch or latency"
+	case r.Kind == kindHandBack:
+		return r.HandBack.check()
+	case r.HandBack != HandBack{}:
+		return "a batch carries no hand_back"
+	}
+	if refused := browser.CheckBatch(r.Batch); refused != nil {
+		return refused.Error()
+	}
+	return ""
 }
 
 // InputResult is the holder's word on an input, a closed list: the asking
@@ -223,7 +245,8 @@ const (
 	// InputUnavailable is an input the holder could not carry out now, so
 	// wrote nothing: its lease not read yet or its word spent, a hand-back of
 	// the job being written, an epoch newer than its reads, or its asker's
-	// wait spent.
+	// wait spent; or a batch whose fresh read of the lease the store did not
+	// answer, or for a box whose helper has not checked in.
 	InputUnavailable InputResult = "unavailable"
 	// InputUnsettled is a hand-back whose write the store did not answer: it
 	// may have ended the tenure or not, and the job kept nothing the person
@@ -240,24 +263,76 @@ const (
 	InputUndeclared InputResult = holderask.Undeclared
 	// InputInvalid is a request past one of its bounds.
 	InputInvalid InputResult = holderask.Invalid
+	// InputApplied, InputRefused and InputOutOfOrder are a batch the box
+	// answered, its outcome beside: applied whole, refused at one event,
+	// those before it applied, or out of order, none of it applied.
+	InputApplied    InputResult = "applied"
+	InputRefused    InputResult = "refused"
+	InputOutOfOrder InputResult = "out_of_order"
+	// InputArming is a batch under a tenure the box has not said it holds.
+	InputArming InputResult = "control_arming"
+	// InputControlUnavailable is a batch for a box whose helper checked in
+	// naming no batch among what it plays: its helper is the launch's, so no
+	// wait changes it.
+	InputControlUnavailable InputResult = "control_unavailable"
+	// InputTooFast is a batch past its job's or the node's input bucket, its
+	// wait beside.
+	InputTooFast InputResult = "too_fast"
+	// InputBusy is a batch of an epoch that has as many batches waiting for
+	// the box as it keeps answers of (browser.MaxOutcomeRecords).
+	InputBusy InputResult = "busy"
+	// InputPending is a batch queued that the box did not answer within the
+	// wait, or that the job let go unanswered: it may yet be applied.
+	InputPending InputResult = "pending"
 )
 
 // inputResults is every result this build gives.
 var inputResults = []InputResult{InputDelivered, InputNone, InputControlNotHeld, InputUnavailable,
-	InputUnsettled, InputNotRunning, InputMoved, InputUndeclared, InputInvalid}
+	InputUnsettled, InputNotRunning, InputMoved, InputUndeclared, InputInvalid, InputApplied, InputRefused,
+	InputOutOfOrder, InputArming, InputControlUnavailable, InputTooFast, InputBusy, InputPending}
 
 // Valid reports whether this build gives the result.
 func (r InputResult) Valid() bool { return slices.Contains(inputResults, r) }
 
 // inputReply is the holder's answer to an input, signed under
 // [InputChannel]: the request it answers, the incarnation answering, and its
-// result and why. A report: a member this build does not declare is ignored.
+// result and why; for a batch the box answered, what it played, and for one
+// too fast, the wait in milliseconds before it is sent again. Why never
+// carries a person's words: its lines log it. A report: a member this build
+// does not declare is ignored.
 type inputReply struct {
 	V       int         `json:"v"`
 	Request string      `json:"request"`
 	Holder  string      `json:"holder"`
 	Result  InputResult `json:"result"`
 	Why     string      `json:"why,omitempty"`
+	Played
+	RetryAfterMS int64 `json:"retry_after_ms,omitempty"`
+}
+
+// Played is what a seat's box answered of a person's batch, as the holder
+// hands it back beside its result: browser.Outcome's members past the batch's
+// identity, which the request named, each present only where its result sets
+// it: how many events were applied, where and why the box refused, the field
+// it would not type into, the text a copy read and whether it was cut, and
+// the seq the box expected instead.
+type Played struct {
+	Applied   int                   `json:"applied,omitempty"`
+	Index     *int                  `json:"index,omitempty"`
+	Reason    browser.RefusalReason `json:"reason,omitempty"`
+	Field     string                `json:"field,omitempty"`
+	Copied    string                `json:"copied,omitempty" untrusted:"fence"`
+	CopiedCut bool                  `json:"copied_cut,omitempty"`
+	Expected  int64                 `json:"expected,omitempty"`
+}
+
+// playedOf is what the box answered in o, nothing where it has not answered.
+func playedOf(o *browser.Outcome) Played {
+	if o == nil {
+		return Played{}
+	}
+	return Played{Applied: o.Applied, Index: o.Index, Reason: o.Reason, Field: o.Field, Copied: o.Copied,
+		CopiedCut: o.CopiedCut, Expected: o.Expected}
 }
 
 // Answers is the id of the request the reply answers.
@@ -320,10 +395,13 @@ var errInputServerOptions = errors.New("control: an input server answers on its 
 // ServeInputs makes this node the answerer of its input subject until the
 // returned unsubscribe runs (the package doc's "A hand-back is asked of the
 // seat's holder"), on a registration of its own of queue.ConcurrentAnswers
-// slots: an answer waits on the store, never on the box, and no other verb's
-// answers wait behind it. Each request is admitted by the input channel and
-// this node's own guard, then answered only by the incarnation it names,
-// through the control of the job its opening holds.
+// slots, so no other verb's answers wait behind it: a hand-back waits on the
+// store, a batch at most the holder's share of its asker's wait on its box,
+// so one person at the full batch rate holds at most 30 slots, the input
+// bucket keeping a job from more. MARKED: the 64 slots, as the node's input
+// bucket, are production's to confirm. Each request is admitted by the input
+// channel and this node's own guard, then answered only by the incarnation it
+// names, through the control of the job its opening holds.
 func ServeInputs(ctx context.Context, o InputServerOptions) (queue.Unsubscribe, error) {
 	s, err := buildInputServer(o)
 	if err != nil {
@@ -419,20 +497,35 @@ func (s *inputServer) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	wait, _ := sandbox.ShareLeft(req.BudgetMS, time.Since(arrived))
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	if req.Kind == kindBatch {
+		a := job.Batch(waitCtx, coord.BrowserControlOwner(req.Actor), req.Epoch, req.Batch)
+		reply.Played, reply.RetryAfterMS = playedOf(a.outcome), a.wait.Milliseconds()
+		if a.wait > 0 && reply.RetryAfterMS == 0 {
+			reply.RetryAfterMS = 1
+		}
+		return answer(a.result, a.why)
+	}
 	return answer(job.HandBack(waitCtx, coord.BrowserControlOwner(req.Actor), req.Epoch, req.HandBack))
 }
 
-// logAnswered says what became of an input, never the person's note: at info
-// for a hand-back carried out, at warn for another build's request or a bound
-// broken, at debug for every other answer an ordinary fleet gives.
+// logAnswered says what became of an input, never the person's note or
+// anything a batch carried, its seq aside: at info for a hand-back carried
+// out, at warn for another build's request or a bound broken, at debug for a
+// batch the box answered, twenty a second while a person drags, and for every
+// other answer an ordinary fleet gives.
 func (s *inputServer) logAnswered(ctx context.Context, req inputRequest, result InputResult, why string) {
 	attrs := []any{"result", string(result), "turn_id", req.TurnID, "launch_id", req.LaunchID.String(),
-		"epoch", req.Epoch, "node", req.Node}
+		"epoch", req.Epoch, "node", req.Node, "kind", string(req.Kind)}
+	if req.Kind == kindBatch {
+		attrs = append(attrs, "seq", req.Batch.Seq)
+	}
 	switch result {
 	case InputDelivered, InputNone:
 		log.InfoContext(ctx, "executor_browser_input_handed_back", attrs...)
 	case InputUndeclared, InputInvalid:
 		log.WarnContext(ctx, "executor_browser_input_refused", append(attrs, "detail", why)...)
+	case InputApplied, InputRefused, InputOutOfOrder:
+		log.DebugContext(ctx, "executor_browser_input_played", attrs...)
 	default:
 		log.DebugContext(ctx, "executor_browser_input_refused", append(attrs, "detail", why)...)
 	}
@@ -446,8 +539,8 @@ const inputAskBudget = browser.InputBudget
 
 // Input is a person's input to a seat's browser as their node asks the seat's
 // holder to carry it out: whose browser (the run's seat, the run and its job's
-// launch), the tenure it is given under (its owner and epoch), and in this
-// build the hand-back it is.
+// launch), the tenure it is given under (its owner and epoch), and what it is:
+// the batch where Batch is set, otherwise the hand-back.
 type Input struct {
 	Seat     uuid.UUID
 	Turn     string
@@ -455,17 +548,21 @@ type Input struct {
 	Owner    coord.BrowserControlOwner
 	Epoch    int64
 	HandBack HandBack
+	Batch    *browser.Batch
 }
 
 // InputHeard is what asking a seat's holder to carry out an input came to:
 // whom the seat's lease named, "" where nothing held the seat or its lease
-// could not be read, and its node; and the holder's result and why where it
-// answered, Answered false for silence.
+// could not be read, and its node; and where it answered, Answered false for
+// silence, the holder's result and why, what the box played of a batch, and a
+// batch too fast's wait.
 type InputHeard struct {
 	Holder, Node string
 	Answered     bool
 	Result       InputResult
 	Why          string
+	Played       Played
+	RetryAfter   time.Duration
 }
 
 // Inputs asks the holders of seats to carry out people's input to their
@@ -512,11 +609,16 @@ func NewInputs(o InputsOptions) (*Inputs, error) {
 // An error is ctx ending; everything else the holder did or did not say is in
 // what was heard.
 func (i *Inputs) Ask(ctx context.Context, in Input) (InputHeard, error) {
-	h, err := i.ask.Ask(ctx, inputRequest{Node: i.node, Seat: in.Seat, TurnID: in.Turn, LaunchID: in.Launch,
-		Actor: actor(in.Owner), Epoch: in.Epoch, Kind: kindHandBack, HandBack: in.HandBack})
+	req := inputRequest{Node: i.node, Seat: in.Seat, TurnID: in.Turn, LaunchID: in.Launch,
+		Actor: actor(in.Owner), Epoch: in.Epoch, Kind: kindHandBack, HandBack: in.HandBack}
+	if in.Batch != nil {
+		req.Kind, req.HandBack, req.Batch = kindBatch, HandBack{}, *in.Batch
+	}
+	h, err := i.ask.Ask(ctx, req)
 	if err != nil {
 		return InputHeard{}, err
 	}
 	return InputHeard{Holder: h.Holder, Node: h.Node, Answered: h.Answered, Result: h.Reply.Result,
-		Why: h.Reply.Why}, nil
+		Why: h.Reply.Why, Played: h.Reply.Played,
+		RetryAfter: time.Duration(h.Reply.RetryAfterMS) * time.Millisecond}, nil
 }

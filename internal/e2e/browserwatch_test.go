@@ -608,7 +608,7 @@ func watchesRecorded(t *testing.T, n *node, run sandbox.PendingRun, sessions map
 func watchRecords(t *testing.T, n *node) []*types.ExecutorBrowserWatched {
 	t.Helper()
 	stored := n.engine.Backends().Store.Events()
-	rows, err := stored.List(t.Context(), store.ListQuery{Type: types.ExecutorBrowserWatched{}.EventType(),
+	rows, err := stored.List(t.Context(), store.ListQuery{FloorAt: time.Now(), Type: types.ExecutorBrowserWatched{}.EventType(),
 		Limit: 50})
 	if err != nil {
 		return nil

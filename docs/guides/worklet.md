@@ -330,9 +330,7 @@ nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
 **What a turn's tokens include.** Its own phases, delegated workers, the
-round-cap judge, executor launches, and the **auxiliary** model calls it made
-(turn-start memory filter, knowledge query, episode summary, and those its
-tools made), in input and output with the prompt cache's share
+round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
 beside them. That includes the engine's spend on the executor while no part of
 the turn runs (its tool-bridge calls and delegated workers, paid by the part of
 the turn that resumes from it). Learning afterwards (reflection, diary, skills) is the seat's, not the

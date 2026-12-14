@@ -33,7 +33,7 @@ func TestAReadsQueryIsRecordedWhole(t *testing.T) {
 func TestAnUnknownReadViaIsAValueNotAPanic(t *testing.T) {
 	t.Parallel()
 	for _, via := range []KnowledgeReadVia{
-		ReadViaGetPage, ReadViaSearch, ReadViaPrefetch, ReadViaSkillLoaded, ReadViaSkillInjected,
+		ReadViaGetPage, ReadViaSearch, ReadViaSkillLoaded, ReadViaSkillInjected,
 	} {
 		if !via.Valid() {
 			t.Errorf("%q is this build's own and reads as invalid", via)
@@ -105,7 +105,6 @@ func TestAReadsSummaryNamesThePageOrTheQuery(t *testing.T) {
 			"CTO read 'p9'"},
 		{KnowledgeRead{RoleName: "CTO", Via: ReadViaSearch, Query: "deploys", Pages: two},
 			`CTO searched knowledge for "deploys" (2 pages)`},
-		{KnowledgeRead{RoleName: "CTO", Via: ReadViaPrefetch, Pages: two}, "CTO was given 2 pages at turn start"},
 		{KnowledgeRead{RoleName: "CTO", Via: ReadViaSkillLoaded, Pages: one},
 			"CTO loaded tool skill 'Deploy Runbook'"},
 		{KnowledgeRead{RoleName: "CTO", Via: ReadViaSkillInjected, Pages: two},

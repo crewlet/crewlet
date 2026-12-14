@@ -30,8 +30,8 @@ const (
 	// atlas tools read better than a prompt does.
 	MaxSystems = 8
 	// MaxSystemsBytes is the most the listed lines take, about three hundred
-	// tokens: well under the knowledge block beside it, so a turn whose work
-	// names many systems does not crowd out what it was asked.
+	// tokens: about what the eight memories beside it take, so a turn whose
+	// work names many systems does not crowd out what it was asked.
 	MaxSystemsBytes = 1200
 )
 

@@ -21,13 +21,15 @@ import (
 )
 
 // AtlasToolDeps is what the atlas tools read on this node: its settings, read
-// per call, and every record source it reaches, the atlas's log included.
-// Gitlet comes through the code tools' own half, as the caller (ADR-0127).
+// per call, every record source it reaches, the atlas's log included, and that
+// log's clock (atlasregister.go). Gitlet comes through the code tools' own
+// half, as the caller (ADR-0127).
 func AtlasToolDeps(e *Engine) builtin.AtlasDeps {
 	if e == nil {
 		return builtin.AtlasDeps{}
 	}
-	return builtin.AtlasDeps{Settings: e.atlasSettings, Records: e.atlasRecords, Log: e.atlasLog, Sources: e}
+	return builtin.AtlasDeps{Settings: e.atlasSettings, Records: e.atlasRecords, Log: e.atlasLog, Sources: e,
+		Clock: e.atlasLogReading}
 }
 
 // AtlasRefreshToolDeps is what a person asks a read of one atlas source

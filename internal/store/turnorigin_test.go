@@ -57,7 +57,7 @@ func TestATurnIsFoundByEveryMessageItTookIn(t *testing.T) {
 			"trigger": triggerFrom(types.OriginSchedule, "daily standup", "")})
 
 	for _, message := range []string{"msg-1", "msg-2", "msg-3", "msg-4"} {
-		got, err := log.Turns(t.Context(), store.TurnQuery{Origin: "chat_message:" + message})
+		got, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Origin: "chat_message:" + message})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func TestATurnIsFoundByEveryMessageItTookIn(t *testing.T) {
 				"primary origin %+v", message, got[0].Origin, want)
 		}
 	}
-	all, err := log.Turns(t.Context(), store.TurnQuery{})
+	all, err := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestATurnIsFoundByEveryMessageItTookIn(t *testing.T) {
 			t.Errorf("the schedule's turn says it was started by %+v", turn.Origin)
 		}
 	}
-	if got, _ := log.Turns(t.Context(), store.TurnQuery{Origin: "chat_message:msg-9"}); len(got) != 0 {
+	if got, _ := log.Turns(t.Context(), store.TurnQuery{FloorAt: time.Now(), At: time.Now(), Origin: "chat_message:msg-9"}); len(got) != 0 {
 		t.Errorf("a message that started nothing found %d turns", len(got))
 	}
 }
@@ -145,7 +145,7 @@ func TestCombinedPartialsKeepTheEarliestOrigin(t *testing.T) {
 	appendAsWritten(t, other, "early", "agent_phase_completed", at,
 		map[string]any{"turn_id": "run-1", "phase": "execute",
 			"trigger": triggerFrom(types.OriginChatMessage, "msg-1", "answerer")})
-	q := store.TurnQuery{IDs: []string{"run-1"}}
+	q := store.TurnQuery{FloorAt: time.Now(), At: time.Now(), IDs: []string{"run-1"}}
 	a, _, err := log.TurnPartials(t.Context(), q)
 	if err != nil {
 		t.Fatal(err)

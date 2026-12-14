@@ -33,7 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// controls is a memory store's control class, counting renewals and the
+// controls is a memory store's control class, counting renewals, ends and the
 // reports made of an anchor that names no seat, failing each call as a case
 // has it fail, and each run's sealed anchor by turn: a run no case anchored
 // opens unverified, as a record whose seal does not verify. Its clock stands
@@ -42,6 +42,7 @@ import (
 type controls struct {
 	*coordmemory.Backend
 	renewals atomic.Int64
+	ends     atomic.Int64
 	reports  atomic.Int64
 
 	mu      sync.Mutex
@@ -112,6 +113,7 @@ func (c *controls) RenewBrowserControl(ctx context.Context, launch uuid.UUID, ow
 func (c *controls) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
 	epoch int64, by coord.BrowserControlEnd) (coord.BrowserControl, bool, error) {
 
+	c.ends.Add(1)
 	return call(c, "end", func() (coord.BrowserControl, bool, error) {
 		return c.Backend.EndBrowserControl(ctx, launch, owner, epoch, by)
 	})
@@ -216,7 +218,7 @@ func (s *surface) answer(t *testing.T, as iam.Principal, method string, turn uui
 	body any) (int, http.Header, map[string]any) {
 
 	t.Helper()
-	return s.answerAt(t, as, method, turn.String(), query, body)
+	return s.answerAt(t, as, method, turn.String(), "control"+query, body)
 }
 
 // sent is a body sent as it is, declared as contentType.
@@ -225,18 +227,18 @@ type sent struct {
 	body        []byte
 }
 
-// answerAt is [surface.answer] on the run the path spells turn, body sent
-// as JSON unless it is [sent].
-func (s *surface) answerAt(t *testing.T, as iam.Principal, method, turn, query string,
+// answerAt is [surface.answer] on the run the path spells turn, at the
+// browser's route tail names, body sent as JSON unless it is [sent].
+func (s *surface) answerAt(t *testing.T, as iam.Principal, method, turn, tail string,
 	body any) (int, http.Header, map[string]any) {
 
 	t.Helper()
-	return s.answerIn(t.Context(), t, as, method, turn, query, body)
+	return s.answerIn(t.Context(), t, as, method, turn, tail, body)
 }
 
 // answerIn is [surface.answerAt] sent under ctx, which a case can end while
 // the route still serves it.
-func (s *surface) answerIn(ctx context.Context, t *testing.T, as iam.Principal, method, turn, query string,
+func (s *surface) answerIn(ctx context.Context, t *testing.T, as iam.Principal, method, turn, tail string,
 	body any) (int, http.Header, map[string]any) {
 
 	t.Helper()
@@ -246,7 +248,7 @@ func (s *surface) answerIn(ctx context.Context, t *testing.T, as iam.Principal, 
 	} else if body != nil {
 		raw, _ = json.Marshal(body)
 	}
-	r := httptest.NewRequestWithContext(ctx, method, "/executors/"+turn+"/browser/control"+query,
+	r := httptest.NewRequestWithContext(ctx, method, "/executors/"+turn+"/browser/"+tail,
 		bytes.NewReader(raw))
 	r.Header.Set("Content-Type", contentType)
 	var h http.Handler = s.mux
@@ -808,13 +810,13 @@ func TestTheSeatCacheKeepsTheAnchorNeverTheDecision(t *testing.T) {
 // error of the store is unknown: a take whose answer was lost is read back,
 // recorded and let go, and one that cannot be read back is recorded when it
 // is asked again and kept; a release whose answer was lost is 503 and
-// recorded wherever its end is next read, a renewal's answer or the release
-// asked again; a revocation whose answer was lost is read back and recorded.
-// Each record is one row however often it is published.
+// recorded wherever its end is next read, a renewal's answer, a batch's or the
+// release asked again; a revocation whose answer was lost is read back and
+// recorded. Each record is one row however often it is published.
 //
 // Mutations, each red: leave a lost take as it is; record only a take that
 // began a tenure; record a release only as its own answer says; leave a lost
-// revocation unread; record nothing a renewal finds ended.
+// revocation unread; record nothing a renewal or a batch finds ended.
 func TestAGestureAskedAgainAfterItsAnswerWasLostIsRecordedOnce(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -876,6 +878,20 @@ func TestAGestureAskedAgainAfterItsAnswerWasLostIsRecordedOnce(t *testing.T) {
 		}
 	}
 	want("a take and a release whose answers were lost", launch, "taken", "released")
+
+	turn, launch = s.run("swe")
+	_, held := s.take(t, ana, turn, launch, take)
+	epoch = int64(held["epoch"].(float64))
+	s.controls.failing("end", lost)
+	if status := s.release(t, ana, turn, launch, take, epoch); status != http.StatusServiceUnavailable {
+		t.Errorf("a release whose answer was lost answered %d, want 503", status)
+	}
+	s.controls.failing("end", answered)
+	if status, _, body := s.act(t, ana, turn, launch, take, epoch, 1, typed("hello")); status !=
+		http.StatusConflict || body["ended_by"] != "released" {
+		t.Errorf("a batch after the release's lost answer answered %d %v, want 409 ended released", status, body)
+	}
+	want("a release whose answer was lost, read by a batch", launch, "taken", "released")
 
 	turn, launch = s.run("swe")
 	_, body := s.take(t, ana, turn, launch, take)
@@ -1032,7 +1048,7 @@ func TestAGestureTheRouteCannotReadIsRefusedBeforeAnythingIsAsked(t *testing.T) 
 			"invalid_body"},
 	} {
 		reads := s.runs.reads.Load()
-		status, _, body := s.answerAt(t, ana, c.method, c.turn, c.query, c.body)
+		status, _, body := s.answerAt(t, ana, c.method, c.turn, "control"+c.query, c.body)
 		if status != c.status || body["error"] != c.code || s.runs.reads.Load() != reads {
 			t.Errorf("%s: answered %d %v, read %d records; want %d %s, none read", c.name, status, body,
 				s.runs.reads.Load()-reads, c.status, c.code)

@@ -690,6 +690,7 @@ func (unreadControl) Box(*browser.StateHold)    { /* it counts nothing of the bo
 func (unreadControl) Close(bool)                { /* it holds nothing to end */ }
 func (unreadControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
 func (unreadControl) Report(browser.HoldReport) { /* it traces nothing */ }
+func (unreadControl) Outcome(browser.Outcome)   { /* it queues no batch */ }
 func (unreadControl) View(bool) *control.View   { return nil }
 func (unreadControl) Poll(int64, int) (control.Poll, error) {
 	return control.Poll{}, browser.ErrHoldUnread
@@ -709,6 +710,7 @@ func (heldControl) Box(*browser.StateHold)    { /* it counts nothing of the box 
 func (heldControl) Close(bool)                { /* it holds nothing to end */ }
 func (heldControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
 func (heldControl) Report(browser.HoldReport) { /* it traces nothing */ }
+func (heldControl) Outcome(browser.Outcome)   { /* it queues no batch */ }
 func (heldControl) View(bool) *control.View   { return nil }
 
 // newControlledHub is a serving hub of the fixture's job on limits of its

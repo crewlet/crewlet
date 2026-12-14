@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -74,6 +75,19 @@ type AtlasDeps struct {
 	// Sources is each source's standing and the ask waiting on it, as this
 	// node reaches them. Nil serves no question about the sources.
 	Sources AtlasSourceDesk
+	// Clock reads the atlas log's clock, once per read: an agent's claim is
+	// aged on it alone (ADR-0210). Nil, or a node running no atlas log,
+	// reads it unread: no claim lapses or goes stale, and an agent's record
+	// that turns on its own claim's age is refused until it reads.
+	Clock func(ctx context.Context) coord.LogReading
+}
+
+// clock is the atlas log's clock read now, unread where nothing reads it.
+func (d AtlasDeps) clock(ctx context.Context) coord.LogReading {
+	if d.Clock == nil {
+		return coord.LogReading{}
+	}
+	return d.Clock(ctx)
 }
 
 // AtlasSources is every source the company connects as a reader is shown it
@@ -152,7 +166,7 @@ func (d AtlasDeps) AtlasReadAs(ctx context.Context, settings AtlasSettings, read
 	sources.Gitlet = reads
 	return gather.Read(ctx, sources, gather.Request{
 		Company: settings.Company, Revision: settings.Revision, Deployment: settings.Deployment,
-		Asker: asker, GitletUnread: unread, Fresh: fresh, Now: now,
+		Asker: asker, GitletUnread: unread, Fresh: fresh, Now: now, Clock: d.clock(ctx),
 	})
 }
 

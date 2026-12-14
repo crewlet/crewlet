@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 var atlasAt = time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
@@ -78,7 +79,7 @@ func acmeAtlas(t *testing.T) atlas.View {
 		exists(ordersDB, ada, old),
 		says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("scaleway"), old),
 		says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("datadog"), old),
-	), atlasAt)
+	), coord.LogAt(atlasAt))
 }
 
 // acmeEvidence is acmeAtlas as a holder of the atlas app reads it, on a chart
@@ -191,7 +192,7 @@ func TestAnAtlasFindingNamesAtMostFiveEntriesAndCountsThemAll(t *testing.T) {
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
 		made = append(made, exists(atlas.MustRef(atlas.KindService, "svc-"+name), ada, atlasAt))
 	}
-	ev := advisor.AtlasEvidence{Until: atlasAt, View: atlas.Fold(claims(t, made...), atlasAt), Names: true}
+	ev := advisor.AtlasEvidence{Until: atlasAt, View: atlas.Fold(claims(t, made...), coord.LogAt(atlasAt)), Names: true}
 	f := byClass(advisor.DetectAtlas(ev))[advisor.ClassAtlasUnowned]
 	if len(f.Entries) != advisor.MaxAtlasEntries || f.Evidence[0] != (advisor.Fact{Key: "entries", Value: 7}) {
 		t.Errorf("seven unowned services name %d and count %+v, want %d named and 7 counted",
@@ -208,7 +209,7 @@ func TestAnEntryNobodyStandsBehindRaisesNothing(t *testing.T) {
 	t.Parallel()
 	agent := atlas.AgentSource("sre", "turn-1", atlas.EvidenceNone)
 	ev := advisor.AtlasEvidence{Until: atlasAt, Names: true,
-		View: atlas.Fold(claims(t, exists(checkout, agent, atlasAt)), atlasAt)}
+		View: atlas.Fold(claims(t, exists(checkout, agent, atlasAt)), coord.LogAt(atlasAt))}
 	if got := advisor.DetectAtlas(ev); len(got) != 0 {
 		t.Errorf("a service only an agent reported raises %+v", got)
 	}
@@ -225,7 +226,7 @@ func TestADisagreementIsListedAfterAWeekAndNotBefore(t *testing.T) {
 			exists(ordersDB, ada, since.Add(-time.Hour)),
 			ownedBy(ordersDB, atlas.ExternalUnit, "platform", ada, since),
 			says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("scaleway"), since.Add(-24*time.Hour)),
-			says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("datadog"), since)), atlasAt)
+			says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("datadog"), since)), coord.LogAt(atlasAt))
 		return advisor.DetectAtlas(advisor.AtlasEvidence{Until: atlasAt, View: view, Names: true,
 			Holds: func(atlas.Owner) bool { return true }})
 	}
@@ -302,7 +303,7 @@ func TestTheEnginesOwnServiceIsNotAskedForAnOwner(t *testing.T) {
 	own := exists(engine, atlas.RecordSource(atlas.RecordFleet), atlasAt)
 	read := func(made ...claim) []advisor.Finding {
 		return advisor.DetectAtlas(advisor.AtlasEvidence{Until: atlasAt, Names: true,
-			View: atlas.Fold(claims(t, made...), atlasAt)})
+			View: atlas.Fold(claims(t, made...), coord.LogAt(atlasAt))})
 	}
 	if got := read(own); len(got) != 0 {
 		t.Errorf("the engine's own service raises %+v", got)

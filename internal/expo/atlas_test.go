@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -110,7 +111,7 @@ func (w *atlasWorld) read(t *testing.T) collect.Read {
 
 // atlasView is claims as the atlas folds them.
 func atlasView(claims []atlas.Claim) atlas.View {
-	return atlas.Join(atlas.Fold(claims, atlasNow), atlas.Joined{}, atlasNow)
+	return atlas.Join(atlas.Fold(claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 }
 
 func atlasEntry(t *testing.T, v atlas.View, k atlas.Kind, key string) atlas.Entry {

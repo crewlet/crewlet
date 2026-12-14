@@ -240,7 +240,7 @@ func (e *edge) closeStore(t *testing.T) {
 // rows returns every event the log holds.
 func (e *edge) rows(t *testing.T) []store.EventRecord {
 	t.Helper()
-	recs, err := e.events.List(t.Context(), store.ListQuery{Limit: 100})
+	recs, err := e.events.List(t.Context(), store.ListQuery{FloorAt: time.Now(), Limit: 100})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}

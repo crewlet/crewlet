@@ -24,6 +24,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -197,6 +198,7 @@ func build(t *testing.T, o *org.Organization, apply ...func(*Options)) *harness 
 	h := &harness{t: t, q: newQueue(), ledger: newCountingLedger(), org: o}
 	opts := Options{
 		Publisher:      h.q,
+		Fleet:          fleettime.New(nil, nil),
 		Org:            h.currentOrg,
 		Ledger:         h.ledger,
 		ClaimRetention: testClaimRetention,
@@ -259,7 +261,7 @@ func (h *harness) tick(now time.Time) int {
 func TestNewRefusesAnUnusableWiring(t *testing.T) {
 	t.Parallel()
 	ok := Options{Publisher: newQueue(), Org: func() *org.Organization { return nil }, Ledger: NewMemoryLedger(),
-		ClaimRetention: testClaimRetention}
+		ClaimRetention: testClaimRetention, Fleet: fleettime.New(nil, nil)}
 	for _, tc := range []struct {
 		name string
 		opts Options
@@ -276,6 +278,9 @@ func TestNewRefusesAnUnusableWiring(t *testing.T) {
 		// as missed a fire that ran.
 		{"no claim retention", func() Options { o := ok; o.ClaimRetention = 0; return o }(), ErrNoClaimRetention},
 		{"a negative claim retention", func() Options { o := ok; o.ClaimRetention = -time.Hour; return o }(), ErrNoClaimRetention},
+		// No default: a fire stamped on this node's own clock reads settled
+		// early on every node its clock trails.
+		{"no fleet time", func() Options { o := ok; o.Fleet = fleettime.Clock{}; return o }(), ErrNoFleetTime},
 		{"a tick at minute granularity", func() Options { o := ok; o.Tick = time.Minute; return o }(), ErrTickTooLong},
 		{"a tick above minute granularity", func() Options { o := ok; o.Tick = 5 * time.Minute; return o }(), ErrTickTooLong},
 	} {
@@ -1492,5 +1497,27 @@ func TestAFireOnAHeldCompanyIsSkippedHeld(t *testing.T) {
 	unread.seed(tickAt(8, 59, 30))
 	if got := unread.tick(tickAt(9, 0, 30)); got != 1 {
 		t.Fatalf("Tick on an unread hold = %d, want 1", got)
+	}
+}
+
+// A FIRE IS STAMPED ON THE FLEET'S TIME, never the scheduler node's own clock:
+// a node two hours behind that fires at 09:00 by the fleet records 09:00, so
+// no reader counts its turn settled two hours early (internal/api/queries).
+func TestAFireIsStampedOnTheFleetsTimeNotTheSchedulersClock(t *testing.T) {
+	t.Parallel()
+	// The scheduler's own clock, which ticks it, reads 07:00:30 while the
+	// fleet's time is 09:00:30.
+	nodeNow, fleetNow := tickAt(7, 0, 30), tickAt(9, 0, 30)
+	behind := fleettime.New(func() time.Time { return nodeNow },
+		func() (time.Duration, time.Duration, bool) { return -2 * time.Hour, 0, true })
+	h := build(t, roleOrg(org.Schedule{Name: "smoke", Cron: "0 7 * * *", Task: "run smoke tests"}),
+		func(o *Options) { o.Fleet = behind })
+	h.seed(tickAt(6, 59, 30))
+	if got := h.tick(nodeNow); got != 1 {
+		t.Fatalf("tick fired %d, want the one due", got)
+	}
+	rows := h.ledger.rows(t)
+	if len(rows) != 1 || !rows[0].FiredAt.Equal(fleettime.StoredStarted(fleetNow)) {
+		t.Fatalf("the ledger holds %+v, want one fire stamped %v on the fleet's time", rows, fleetNow)
 	}
 }

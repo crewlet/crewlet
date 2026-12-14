@@ -36,9 +36,10 @@ type ToolCallQuery struct {
 	// Limit is how many calls; at most [MaxToolCalls].
 	Limit int
 
-	// At is the asker's instant, which the history is floored at and the
-	// window ends before ([ListQuery.At]'s reason). Zero is now.
-	At time.Time
+	// FloorAt and At are the asker's pinned pair ([ListQuery.At]'s reason),
+	// both required: the history is floored counting back from FloorAt, and
+	// the window ends before At.
+	FloorAt, At time.Time
 }
 
 // MaxToolCalls is the most calls one read answers.
@@ -136,9 +137,12 @@ func (l *EventLog) ToolCalls(ctx context.Context, q ToolCallQuery) ([]ToolCall, 
 	if limit <= 0 || limit > MaxToolCalls {
 		limit = MaxToolCalls
 	}
-	at := askedAt(q.At)
+	floorAt, at, unasked := asked(q.FloorAt, q.At)
+	if unasked != nil {
+		return nil, unasked
+	}
 	since := q.Since.UTC()
-	if floor := at.Add(-EventHistory); since.Before(floor) {
+	if floor := floorAt.Add(-EventHistory); since.Before(floor) {
 		since = floor
 	}
 	var out []ToolCall

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
@@ -18,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -141,7 +139,7 @@ func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	return r
 }
 
-var turnUse = auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxMemoryFilter,
+var turnUse = auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTriage,
 	TurnID: "run-1", WorkKey: "wk-1"}
 
 func (r *seamRig) complete(t *testing.T, role *org.Role, use auxspend.Use) (*llm.Completion, error) {
@@ -181,7 +179,7 @@ func TestAnAuxiliaryCompletionIsChargedAndRecorded(t *testing.T) {
 	id, _ := r.org.AgentIDFor(dev)
 	got := recs[0]
 	if got.Agent != id.String() || got.AgentHandle != dev.Handle() || got.RoleName != "Dev" ||
-		got.Stage != types.AuxStageTurn || got.Purpose != types.AuxMemoryFilter ||
+		got.Stage != types.AuxStageTurn || got.Purpose != types.AuxWakeTriage ||
 		got.TurnID != "run-1" || got.WorkKey != "wk-1" || got.Model != "test-model" ||
 		got.ProviderKey != "cheap" || len(got.SpendDays) != 1 || got.SpendDays[0].Day != "2026-09-23" ||
 		got.SpendDays[0].TotalTokens != 1000 || got.Calls != 1 ||
@@ -203,7 +201,7 @@ func TestAnUnattributedCallIsRefusedBeforeAModelIsResolved(t *testing.T) {
 	for _, use := range []auxspend.Use{
 		{},
 		{Stage: types.AuxStageTurn},
-		{Purpose: types.AuxMemoryFilter},
+		{Purpose: types.AuxWakeTriage},
 		{Stage: types.AuxStageReflection, Purpose: types.AuxPersistDecider, Tally: auxspend.NewTally()},
 	} {
 		if _, err := r.seam.Auxiliary(dev, use); !errors.Is(err, auxspend.ErrUnattributed) {
@@ -486,7 +484,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	for _, rec := range pub.records(t) {
 		byPurpose[rec.Purpose] = rec
 	}
-	if seat := byPurpose[types.AuxMemoryFilter]; seat.Agent == "" || seat.ActorSeat != "" {
+	if seat := byPurpose[types.AuxWakeTriage]; seat.Agent == "" || seat.ActorSeat != "" {
 		t.Errorf("a seat's call was recorded as %+v, want the seat by its agent id", seat)
 	}
 	for _, purpose := range []types.AuxPurpose{types.AuxAssistantTitle, types.AuxSkillPromotion} {
@@ -523,78 +521,6 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 			t.Errorf("%s's day = (%+v, %v), want the 42 tokens the completion spent",
 				scope, u.In(period.Day), err)
 		}
-	}
-}
-
-// searchableKnowledge is a knowledge backend that will always search, so the
-// prefetch's knowledge block reaches its auxiliary query call.
-type searchableKnowledge struct{}
-
-func (searchableKnowledge) Backend() string                             { return "test" }
-func (searchableKnowledge) CanSearch(*org.Role, *org.Organization) bool { return true }
-func (searchableKnowledge) Search(context.Context, knowledge.Query) knowledge.Result {
-	return knowledge.Result{}
-}
-
-// queryingProvider answers a usable search query at a known token cost.
-type queryingProvider struct{ in, out, calls int }
-
-func (p *queryingProvider) Model() string { return "test-model" }
-
-func (p *queryingProvider) Complete(context.Context, llm.Request) (*llm.Completion, error) {
-	p.calls++
-	return &llm.Completion{Model: "test-model", Content: "deploy runbook",
-		InputTokens: p.in, OutputTokens: p.out}, nil
-}
-
-// THE TURN-START PREFETCH'S AUXILIARY CALLS ARE CHARGED, RECORDED AND TALLIED:
-// the memory filter, knowledge query and episode summary each send a full
-// prompt on EVERY turn, so they resolve through the seam, never the bare
-// registry. This drives a real Fetch through the engine's own sources and
-// reads the counters, the record and the turn's tally back.
-func TestThePrefetchsAuxiliaryCompletionsAreChargedAndRecorded(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	fleet := coordmem.NewFleet()
-	seat := &org.Role{Name: "Dev"}
-	c := meteredCompany(config.TokenBudget{}, seat)
-	provider := &queryingProvider{in: 300, out: 25}
-	models, err := phase.NewRegistry([]phase.Entry{{Key: "aux", Provider: provider}})
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	c.Models = models
-	pub := &capturedEvents{}
-	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub, nil),
-		clock: fixedClock(budgetNow)}
-
-	src := e.prefetchSources(c)
-	src.Knowledge = searchableKnowledge{}
-	tally := auxspend.NewTally()
-	prefetch.New(src).Fetch(ctx, prefetch.Request{
-		Seat: seat, Org: c.Org, Task: "ship the release", Ask: prefetch.PlainAsk("ship the release"),
-		Aux: auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1", Tally: tally},
-	})
-	if provider.calls != 1 {
-		t.Fatalf("the auxiliary model was called %d times, want the one knowledge "+
-			"query — the case exercises nothing otherwise", provider.calls)
-	}
-	windows := windowsAt(budgetNow, time.UTC)
-	for _, scope := range []string{coord.OrgScope, scopeOf(t, c, seat)} {
-		u, err := fleet.Used(ctx, scope, windows)
-		if err != nil || u.In(period.Day).Used != 325 {
-			t.Errorf("%s's day = (%+v, %v), want the 325 tokens the prefetch's "+
-				"knowledge query spent", scope, u.In(period.Day), err)
-		}
-	}
-	e.auxSpend.FlushTurn(ctx, "run-1")
-	recs := pub.records(t)
-	if len(recs) != 1 || recs[0].Purpose != types.AuxKnowledgeQuery || recs[0].TurnID != "run-1" ||
-		recs[0].TotalTokens != 325 {
-		t.Fatalf("recorded %+v, want the knowledge query's 325 tokens under the turn", recs)
-	}
-	if got := tally.Total().Tokens(); got != 325 {
-		t.Fatalf("the turn's tally holds %d, want the 325 its context cost", got)
 	}
 }
 

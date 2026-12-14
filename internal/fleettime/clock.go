@@ -81,6 +81,11 @@ func (c Clock) StartedMeasured() (Started, bool) {
 // earliest: another node never counts it fresh late.
 func (c Clock) Proved() Proved { return Proved{proved: c.earliest()} }
 
+// ProvedAgo is a proof d before now, stamped at the earliest the fleet's time
+// can be: an act from outside the engine that its sender dates d ago,
+// converted at receipt (package doc) and never counted fresh late.
+func (c Clock) ProvedAgo(d time.Duration) Proved { return Proved{proved: c.earliest().Add(-d)} }
+
 // DeadlinesPassedBy is the instant every [Deadline] at or before which has
 // passed on c, the earliest the fleet's time can be: a DOOR (package doc) for
 // a query whose column holds deadlines, `deadline <= ?` selecting exactly
@@ -91,6 +96,25 @@ func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
 // c, the latest the fleet's time can be: [Clock.DeadlinesPassedBy]'s door for
 // a column of lapses.
 func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
+
+// StartsAgedAt is the instant every [Started] is aged to on c, the earliest
+// the fleet's time can be: a DOOR (package doc) for a query whose column holds
+// starts, `start < StartsAgedAt().Add(-d)` selecting exactly those
+// [Started.Older] by d would, so a sweep or a horizon drops none early.
+func (c Clock) StartsAgedAt() time.Time { return c.earliest() }
+
+// AskedAt is ONE reading's two edges, for a read that pins the instant it is
+// asked at: floor, the earliest, is what a history's horizon is counted back
+// from, as [Clock.StartsAgedAt]; ceiling, the latest, caps its newest rows, so
+// no row stamped at or before the fleet's time is hidden. A row stamped past
+// the ceiling is not lost: it lands on a later read. An event's instant leads
+// the fleet's time by at most 2·[WindowClockErr] when measured, or by its
+// node's skew, at most [objstore.AssumedClockSkew], when not (ADR-0203, "An
+// event's instant"). A DOOR.
+func (c Clock) AskedAt() (floor, ceiling time.Time) {
+	t, within, _ := c.read()
+	return t.Add(-within), t.Add(within)
+}
 
 // CalendarAt is the instant a calendar window (a token budget's day, week or
 // month) is cut at, the latest the fleet's time can be: a window rolls on no

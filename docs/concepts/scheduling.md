@@ -252,7 +252,9 @@ one asks "has this work been done" (safe answer: re-run), this one "may I start"
 (safe answer: wait).
 
 `scheduled_runs` (the node's own table) is **this node's audit record** of what
-it dispatched, purged after a week; the fleet agrees only on "may I start" and
+it dispatched, purged after a week, each row's `fired_at` the instant the claim
+was made on the [fleet's time](../guides/deployment.md#signed-on-one-node-judged-on-another),
+so a fire's age reads alike on every node; the fleet agrees only on "may I start" and
 whether a minute was started, as the token counter's shared `budgets` slot does.
 The node derives every fire in it into the replicated usage history
 ([Observability](#observability)), which the dashboard reads. Its `outcome` is

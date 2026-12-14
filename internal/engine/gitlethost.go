@@ -178,12 +178,15 @@ func (e *Engine) hostsGit(built builtWith) bool {
 // keeps beside Gitlet before its git lanes and background budget are sized
 // ([executor.NodeWork], whose package doc says why they are declared there):
 // a node running seats hosts their boxes, collecting at its turns
-// (node.max_concurrent) and reading them for its peers at [boxReadsHeld]; one
-// serving ingress answers people's transcript reads.
+// (node.max_concurrent) and reading them for its peers at [boxReadsHeld], and
+// seals and restores them where its objects are in a bucket
+// ([boxArchives.Sealing]); one serving ingress answers people's transcript
+// reads.
 func gitWork(profile placement.NodeProfile, boot *config.Bootstrap) executor.NodeWork {
 	w := executor.NodeWork{PersonReads: profile.RunsIngress()}
 	if profile.RunsSeats() {
 		w.Boxes, w.Turns, w.PeerReads = true, node.TurnsAtOnce(boot.Node.MaxConcurrent), boxReadsHeld
+		w.Archives = boot.Store.Objects.BackendOrDefault() == config.ObjectBackendS3
 	}
 	return w
 }
@@ -388,7 +391,7 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// a company over its limit can still compact and expunge what it deletes.
 	compactor, err := gitletcompact.New(gitletcompact.Options{
 		Cache: c, Objects: objects.Unlimited(), Estate: compactions, Maintainers: e.router, NodeID: nodeID,
-		Limits: e.codeLimits, Events: e.codeEvents(), Metrics: e.metrics,
+		Limits: e.codeLimits, LogClock: codeLog.log, Events: e.codeEvents(), Metrics: e.metrics,
 	})
 	if err != nil {
 		h.Stop(context.WithoutCancel(ctx))
@@ -427,7 +430,7 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// the loop just built (codemirrors.go): a repository's home fetching it
 	// from the host its rows name, landing chunks and syncs through its
 	// committer. Started by the loop's turns, stopped after the loop.
-	mirrors, err := e.buildMirrors(nodeID, boot, c, pool, objects, homeLoop)
+	mirrors, err := e.buildMirrors(nodeID, boot, c, pool, objects, homeLoop, codeLog)
 	if err != nil {
 		h.Stop(context.WithoutCancel(ctx))
 		return gitletHostParts{}, fmt.Errorf("engine: build the imports and mirrors: %w", err)

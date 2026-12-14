@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // A PERSON'S "THE SAME" JOINS TWO ENTRIES NO KEY JOINS: a declared server and
@@ -18,11 +19,11 @@ func TestAPersonsTheSameJoinsTwoEntries(t *testing.T) {
 		m(atlas.Exists(web, settings, now)), m(atlas.Says(web, atlas.FactAddress, "10.0.0.5", settings, now)),
 		m(atlas.Exists(cloud, aws, now)), m(atlas.Says(cloud, atlas.FactAddress, "10.0.0.5", aws, now)),
 	}
-	if v := atlas.Fold(claims, now); len(v.Entries) != 2 {
+	if v := atlas.Fold(claims, coord.LogAt(now)); len(v.Entries) != 2 {
 		t.Fatalf("%d entries before anybody joined them, want 2: a private address merges nothing", len(v.Entries))
 	}
 	same := m(atlas.Same(cloud, web, ada, now.Add(-time.Hour)))
-	v := atlas.Fold(append(claims, same), now)
+	v := atlas.Fold(append(claims, same), coord.LogAt(now))
 	if len(v.Entries) != 1 {
 		t.Fatalf("%d entries after a person said they are the same, want 1", len(v.Entries))
 	}
@@ -30,7 +31,7 @@ func TestAPersonsTheSameJoinsTwoEntries(t *testing.T) {
 		t.Errorf("the joined entry holds %v, want both members", e.Members)
 	}
 	undo := m(atlas.Denial(same, ada, now.Add(-time.Minute)))
-	if v := atlas.Fold(append(claims, same, undo), now); len(v.Entries) != 2 {
+	if v := atlas.Fold(append(claims, same, undo), coord.LogAt(now)); len(v.Entries) != 2 {
 		t.Errorf("%d entries after the person took it back, want 2", len(v.Entries))
 	}
 }
@@ -49,7 +50,7 @@ func TestNotTheSameWinsOverTheSame(t *testing.T) {
 		"the same said first":    {m(atlas.Same(cloud, web, grace, now.Add(-time.Hour))), m(atlas.Distinct(web, cloud, ada, now))},
 		"one person, both words": {m(atlas.Same(web, cloud, ada, now)), m(atlas.Distinct(cloud, web, ada, now))},
 	} {
-		if v := atlas.Fold(append(append([]atlas.Claim{}, base...), pair[0], pair[1]), now); len(v.Entries) != 2 {
+		if v := atlas.Fold(append(append([]atlas.Claim{}, base...), pair[0], pair[1]), coord.LogAt(now)); len(v.Entries) != 2 {
 			t.Errorf("%s: %d entries, want 2: a person's \"not the same\" always wins", name, len(v.Entries))
 		}
 	}

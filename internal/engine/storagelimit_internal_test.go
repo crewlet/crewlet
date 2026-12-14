@@ -335,7 +335,7 @@ func TestACountRecordsTheFilesAndTheBackups(t *testing.T) {
 	ctx := t.Context()
 	fleet := coordmemory.NewFleet()
 	for owner, size := range map[string]int64{"node-a": 70, "node-b": 30} {
-		if err := fleet.PutBackupPoint(ctx, coord.BackupPoint{Owner: owner, At: time.Now(),
+		if err := fleet.PutBackupPoint(ctx, coord.BackupPoint{Owner: owner, At: provedAt(time.Now()),
 			Streams:  map[string]coord.Position{"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Generation: 1, Seq: 1}},
 			Verified: true, Bytes: size}); err != nil {
 			t.Fatalf("premise: %v", err)

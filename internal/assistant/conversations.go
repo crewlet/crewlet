@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/auxspend"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -131,7 +132,7 @@ func (s *Service) Transcript(ctx context.Context, p iam.Principal, id uuid.UUID)
 // The owner's reload and an administrator's compliance read are rendered by
 // this one rule.
 func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal,
-	onLog proposal.LogReading) wire.Transcript {
+	onLog coord.LogReading) wire.Transcript {
 
 	id := t.Conversation.ID
 	out := wire.Transcript{Conversation: t.Conversation.Summary(), Messages: []wire.Message{},
@@ -184,7 +185,7 @@ func (s *Service) render(t assistantdomain.Transcript, reader iam.Principal,
 // recorded.
 func shown(c assistantdomain.Card, reader iam.Principal,
 	proposals map[uuid.UUID]assistantdomain.Proposal, fleet fleettime.Clock,
-	onLog proposal.LogReading) wire.CardEvent {
+	onLog coord.LogReading) wire.CardEvent {
 
 	ev := c.Event()
 	visible, ok := cards.Visible(c.Apps, ev.Card, reader)

@@ -1580,6 +1580,15 @@
             "null"
           ]
         },
+        "max_box_archive_bytes_per_seat": {
+          "description": "Object-store bytes the boxes one seat's turns left, sealed for their conversations' next turns, may hold; past it the seat's oldest is released. Boxes are archived only on store.objects.backend s3 (default 4 GiB, about three Go-build boxes or 22 checkout boxes; 1280 MiB..1024 GiB).",
+          "maximum": 1099511627776,
+          "minimum": 1342177280,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "max_bytes_per_seat": {
           "description": "Object-store bytes one seat's captured executor sessions may hold; past it the oldest ended turns' sessions are released. It is also the allowance of the seat's saves of running sessions, which the object store keeps for about a day once a newer one replaces them, so a seat holds up to twice it (default 64 MiB, 49 MiB..64 GiB).",
           "maximum": 68719476736,
@@ -3702,9 +3711,6 @@
             "null"
           ]
         },
-        "personal_memory": {
-          "$ref": "#/$defs/PersonalMemory"
-        },
         "reflect": {
           "$ref": "#/$defs/Reflect"
         },
@@ -4435,23 +4441,6 @@
         "null"
       ]
     },
-    "PersonalMemory": {
-      "additionalProperties": false,
-      "properties": {
-        "max_refreshes_per_turn": {
-          "description": "Distinct memory refreshes one turn may make.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Providers": {
       "additionalProperties": false,
       "properties": {
@@ -4518,15 +4507,6 @@
         },
         "persist_decider": {
           "description": "Run the persist decision after each turn (default on).",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "summarize_episodes": {
-          "description": "Summarise the turn-start Similar prior work block's hits into one briefing through the auxiliary model (default on); query_episodes is never summarised.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",

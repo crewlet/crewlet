@@ -67,11 +67,13 @@ func publisherOn(t *testing.T, own *store.DB, st usage.Store, c *clock, log *loo
 // publisherOptions is what a case changes about node-a's publisher beyond its
 // store, clock and log: the company's clock, which an apply can move, whether
 // its usage applier has caught up with the log, and the organisation that names
-// a seat it holds. Zero is Santiago, caught up, and no organisation.
+// a seat it holds, and the fleet's time where it is not the node's own clock.
+// Zero is Santiago, caught up, no organisation, and the case's clock.
 type publisherOptions struct {
 	zone   func() *time.Location
 	caught func() bool
 	handle func(agentID string) (string, bool)
+	fleet  *clock
 }
 
 // publisherWith is [publisherOn] with the options a case sets.
@@ -88,9 +90,12 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 	if o.caught == nil {
 		o.caught = caught
 	}
+	if o.fleet == nil {
+		o.fleet = c
+	}
 	lines := &refusalLines{}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
-		Fleet: fleettime.New(c.now, nil),
+		Fleet: fleettime.New(o.fleet.now, nil),
 		Store: st, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: o.caught,
 		Generations: unseen,
 		Handle:      o.handle,
@@ -235,6 +240,39 @@ func TestASettleMarkRepublishesTheDayItChanged(t *testing.T) {
 	}
 }
 
+// THE FLOOR IS ON THE FLEET'S TIME, NOT THIS NODE'S CLOCK: a node whose clock
+// runs ahead of the fleet's would put the floor above days the log's sweep,
+// counting on the fleet's time, still keeps whole, and a settled row on one of
+// them would never be billed. Here the node's clock is three days ahead, and
+// a day twenty-nine days back on the fleet's time is still derived.
+//
+// Mutation: count the floor back from Now, and the day is past it.
+func TestTheFloorIsCountedOnTheFleetsTimeNotThisNodesClock(t *testing.T) {
+	t.Parallel()
+	own := openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	fleet, ahead := &clock{t: noon}, &clock{t: noon.AddDate(0, 0, 3)}
+	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
+
+	p, lines := publisherWith(t, own, nil, ahead, &loopback{t: t, into: own, node: "node-a"},
+		publisherOptions{fleet: fleet})
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	owed := daysBack(noon, 29, 10)
+	keep(t.Context(), t, own, "batch-owed", custodyPhase(t, "o29", owed, santiago, "seat-2", 2900))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := spendOn(t, own, owed); got["seat-2"] != 2900 {
+		t.Fatalf("twenty-nine days back on the fleet's time holds %v, want the batch's 2900: "+
+			"a day inside the fleet's floor was skipped on this node's clock", got)
+	}
+	if got := lines.said("usage_rederive_past_floor"); got != 0 {
+		t.Errorf("the floor was said %d time(s) for a day inside it", got)
+	}
+}
+
 // A DAY PAST THE EVENT LOG'S FLOOR IS NEVER DERIVED AGAIN, whatever the mark
 // names — and a day past the dispatch ledger's is derived without its
 // schedules.
@@ -255,7 +293,7 @@ func TestADayPastTheFloorIsNeverDerivedAgain(t *testing.T) {
 	if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 			FireLabel: tenBack.Format("20060102T1504"), TargetHandle: "dev"},
-		ScheduledAt: tenBack, FiredAt: tenBack, Outcome: schedule.OutcomeFired,
+		ScheduledAt: tenBack, FiredAt: fleettime.StoredStarted(tenBack), Outcome: schedule.OutcomeFired,
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
 	}
@@ -424,7 +462,7 @@ func TestAStartDerivesEveryDayTheNodeStillOwed(t *testing.T) {
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 				FireLabel: noon.Format("20060102T1504"), TargetHandle: "dev"},
-			ScheduledAt: noon.Add(-time.Minute), FiredAt: noon.Add(-time.Minute),
+			ScheduledAt: noon.Add(-time.Minute), FiredAt: fleettime.StoredStarted(noon.Add(-time.Minute)),
 			Outcome: schedule.OutcomeFired,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)

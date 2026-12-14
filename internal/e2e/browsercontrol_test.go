@@ -654,7 +654,7 @@ func heldTraced(t *testing.T, n *node, run sandbox.PendingRun, epoch int64) *typ
 func storedEvents(t *testing.T, n *node, kind string) []events.Event {
 	t.Helper()
 	stored := n.engine.Backends().Store.Events()
-	rows, err := stored.List(t.Context(), store.ListQuery{Type: kind, Limit: 50})
+	rows, err := stored.List(t.Context(), store.ListQuery{FloorAt: time.Now(), Type: kind, Limit: 50})
 	if err != nil {
 		return nil
 	}

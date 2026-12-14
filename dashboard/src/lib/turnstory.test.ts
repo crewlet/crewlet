@@ -309,7 +309,6 @@ describe("the prefetch", () => {
         personal_memory_hit: true,
         personal_memory_bytes: 512,
         episode_recall_hit: false,
-        relevant_knowledge_hit: false,
         counterparty_hit: true,
         counterparty_bytes: 64,
         synthesized_skills_hit: false,
@@ -318,11 +317,11 @@ describe("the prefetch", () => {
     });
   }
 
-  test("all six blocks are named, hit or not", () => {
-    // The event's own summary is "2/6 hits", which is right for a feed and
+  test("all five blocks are named, hit or not", () => {
+    // The event's own summary is "2/7 hits", which is right for a feed and
     // useless on the screen about this turn: WHICH two is the whole question.
     const blocks = prefetchBlocks(prefetch());
-    expect(blocks).toHaveLength(6);
+    expect(blocks).toHaveLength(5);
     expect(blocks.filter((b) => b.hit).map((b) => b.label)).toEqual([
       "Personal memory",
       "Who it was with",
@@ -387,8 +386,8 @@ describe("the prefetch", () => {
 
   test("gated is not the same as empty", () => {
     // Every block degrades to empty on failure by design, so an unreachable
-    // store, an unconfigured auxiliary model and a filter that genuinely
-    // found nothing all render as the same nothing. `trigger_requires_recon`
+    // store and a search that genuinely found nothing render as the same
+    // nothing. `trigger_requires_recon`
     // is the field that separates a configuration problem from a quiet turn,
     // and it is the whole reason the engine puts it on the wire.
     const blocks = prefetchBlocks(prefetch({ trigger_requires_recon: true }));
@@ -396,29 +395,11 @@ describe("the prefetch", () => {
     expect(recall.hit).toBe(false);
     expect(recall.gated).toBeTruthy();
     // A block that HIT was not gated whatever the flag says: the gate stops
-    // the aux-LLM call, and only the filters behind it are affected.
+    // the similarity search, and personal memory still shows its newest notes.
     expect(blocks.find((b) => b.label === "Personal memory")!.gated).toBe("");
   });
 
-  test("a knowledge search that ran and picked nothing says so", () => {
-    // hit=true with a zero selection count is the filter running and finding
-    // nothing relevant — which reads nothing like the filter never running.
-    const blocks = prefetchBlocks(
-      prefetch({ relevant_knowledge_hit: true, relevant_knowledge_selection_count: 0 }),
-    );
-    expect(blocks.find((b) => b.label === "Relevant knowledge")!.note).toBe(
-      "the search ran and selected nothing",
-    );
-  });
-
-  test("and one that picked pages counts them", () => {
-    const blocks = prefetchBlocks(
-      prefetch({ relevant_knowledge_hit: true, relevant_knowledge_selection_count: 3 }),
-    );
-    expect(blocks.find((b) => b.label === "Relevant knowledge")!.note).toBe("3 pages selected");
-  });
-
-  test("no prefetch event means no blocks, not six empty ones", () => {
+  test("no prefetch event means no blocks, not five empty ones", () => {
     // A turn whose prefetch event fell outside the store's window has no
     // answer here, which is different from a turn whose every block missed.
     expect(prefetchBlocks(undefined)).toEqual([]);

@@ -25,16 +25,17 @@ import (
 // code seam, this node's cache and git pool, the fleet's object store and the
 // one outbound dial (mirrorDial), its limits the current epoch's, a push
 // mirror's seat judged against the published chart (Engine.codeRoster) and
-// its pushes announced on the node's event stream (Engine.codeEvents). The
-// attempts it starts run on goroutines of its own, ended by its Stop in
-// Gitlet's one bounded stop, after the home's loop that starts them.
+// its pushes announced on the node's event stream (Engine.codeEvents), a last
+// sync aged on this node's code log's clock (codeLog). The attempts it starts
+// run on goroutines of its own, ended by its Stop in Gitlet's one bounded
+// stop, after the home's loop that starts them.
 func (e *Engine) buildMirrors(nodeID string, boot *config.Bootstrap, c *cache.Cache, pool *gitproc.Pool,
-	objects gitlet.Putter, home *gitlethome.Loop) (*mirror.Mirrors, error) {
+	objects gitlet.Putter, home *gitlethome.Loop, codeLog *runningLog) (*mirror.Mirrors, error) {
 
 	o := mirror.Options{
 		Estate: e.router.Code(), Cache: c, Git: pool, Objects: objects, NodeID: nodeID, Limits: e.codeLimits,
 		Dial: mirrorDial(boot.Gitlet.ImportAllowPrivate, e.codeRemoteCredentials, e.LookupSecret), Roster: e.codeRoster,
-		People: turnRequesters{engine: e}, Events: e.codeEvents(), Metrics: e.metrics,
+		People: turnRequesters{engine: e}, LogClock: codeLog.log, Events: e.codeEvents(), Metrics: e.metrics,
 	}
 	if e.mirrorSeams != nil {
 		o = e.mirrorSeams(o)

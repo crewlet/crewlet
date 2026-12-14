@@ -44,11 +44,11 @@ func TestARowNamesTheNodeThatPublishedItNotTheOneHoldingIt(t *testing.T) {
 	}
 	want := map[string]string{"own": "node-a", "kept-1": "agent-1", "kept-2": "agent-1", "harness": ""}
 
-	listed, err := log.List(ctx, store.ListQuery{TurnID: "tn-1"})
+	listed, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), TurnID: "tn-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn, _, err := log.Turn(ctx, "tn-1", 0, time.Time{})
+	turn, _, err := log.Turn(ctx, "tn-1", 0, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestARowNamesTheNodeThatPublishedItNotTheOneHoldingIt(t *testing.T) {
 			}
 		}
 	}
-	one, err := log.ByID(ctx, "kept-1", time.Time{})
+	one, err := log.ByID(ctx, "kept-1", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestARowNamesTheNodeThatPublishedItNotTheOneHoldingIt(t *testing.T) {
 		t.Errorf("the kept row reads as published by %q, want agent-1 — its keeper only holds it", one.Node)
 	}
 
-	nodes, err := log.TurnNodes(ctx, "tn-1", time.Time{})
+	nodes, err := log.TurnNodes(ctx, "tn-1", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestARowNamesTheNodeThatPublishedItNotTheOneHoldingIt(t *testing.T) {
 		t.Errorf("the turn ran on %v, want %v — each node that published a row of it, "+
 			"once, sorted, and no node called \"\"", nodes, want)
 	}
-	none, err := log.TurnNodes(ctx, "tn-absent", time.Time{})
+	none, err := log.TurnNodes(ctx, "tn-absent", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

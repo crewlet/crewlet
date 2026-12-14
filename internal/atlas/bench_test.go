@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // boundCompany is a company at the map's bound, [atlas.MapMax] entries, with
@@ -87,7 +88,7 @@ func boundCompany(b *testing.B) atlas.View {
 		add(atlas.Relates(n, atlas.RelationInZone, zone(i), ada, now))
 		add(atlas.Relates(n, atlas.RelationFrontedBy, account(i+2), ada, now))
 	}
-	v := atlas.Fold(claims, now)
+	v := atlas.Fold(claims, coord.LogAt(now))
 	if len(v.Entries) != atlas.MapMax {
 		b.Fatalf("the company holds %d entries, want the map's bound of %d", len(v.Entries), atlas.MapMax)
 	}

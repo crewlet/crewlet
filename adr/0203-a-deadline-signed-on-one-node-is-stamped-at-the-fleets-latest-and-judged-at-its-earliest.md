@@ -8,6 +8,12 @@
   - `internal/fleettime.TestALapseAnotherNodeStampedIsNeverHonouredLate`
   - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAgedEarly`
   - `internal/fleettime.TestAProofAnotherNodeStampedIsNeverFreshLate`
+  - `internal/fleettime.TestAProofsAgeIsNeverReadYoung`
+  - `internal/fleettime.TestAProofDatedAtReceiptIsNeverFreshLate`
+  - `internal/backup.TestABackupsPointIsItsStartOnTheFleetsTime`
+  - `internal/statelog.TestABackupIsJudgedOnTheFleetsTimeNeverFreshLate`
+  - `internal/engine.TestTheBackupTermJudgesAPointOnTheFleetsTime`
+  - `internal/api.TestAnAcknowledgementRecordsWhenItsCopyWasTaken`
   - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAheadEarly`
   - `internal/fleettime.TestStampsOrderByThemselves`
   - `internal/fleettime.TestTheCompilerRefusesAStampWherePolarityWouldBreak`
@@ -154,6 +160,21 @@
   - `internal/datadog.TestEveryDatadogCopyIsSequencedOnDatadogsClock`
   - `internal/changefeed.TestADeliveryCarriesItsRecordsBrokerInstant`
   - `internal/engine.TestADomainsWakesAreReadAsItsLogStoredThem`
+  - `internal/fleettime.TestAStartsQueryBoundSelectsExactlyTheStartsOlderWould`
+  - `internal/fleettime.TestAReadAskedAtOneReadingBracketsTheFleetsTime`
+  - `internal/store.TestThePurgeKeepsARowExactlyARetentionOldOnTheFleetsTime`
+  - `internal/store.TestAMeasuredFastNodeNeverPurgesEarlierThanTheFleetsTime`
+  - `internal/store.TestASettledCustodyBatchAgesOnThisNodesOwnClock`
+  - `internal/store.TestEveryHistoryReadIsRefusedUnpinned`
+  - `internal/eventfan.TestAnUnpinnedQuestionIsAskedAtBothEdgesOfOneReading`
+  - `internal/eventfan.TestAQuestionMissingAnEdgeIsRefusedNamingIt`
+  - `internal/eventfan.TestARequestWithoutFloorAtIsDeclinedNamingIt`
+  - `internal/usage.TestTheFloorIsCountedOnTheFleetsTimeNotThisNodesClock`
+  - `internal/engine.TestASeatsPastCoversExactlyTheFloorItWasReadAt`
+  - `internal/api/queries.TestALivePauseStraddlingTheFloorStillStopsTheSeat`
+  - `internal/schedule.TestAFireIsStampedOnTheFleetsTimeNotTheSchedulersClock`
+  - `internal/api/queries.TestAFireSettlesOnTheFleetsTimeNotEitherNodesClock`
+  - `internal/engine.TestAFounderSeedsIDIsJudgedWithItsAllowancesOnThisNodesClock`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -190,7 +211,11 @@ earliest), a person's step-up proof (a `Proved` stamped where it was taken,
 whose window is a `Lapse` every node judges at its latest; each request is
 judged on ONE reading of the fleet's time its route pins,
 `fleettime.Clock.Pinned`, so a proof the route admitted is not refused a body
-read later), an assistant grant cut to its session's ends and its step-up
+read later), a backup's copy (`coord.BackupPoint.At`, a `Proved` its taker
+stamps at the copy's start, or an operator's acknowledgement dates at receipt,
+`Clock.ProvedAgo`; the trim's backup term counts it fresh only while the latest
+is within `backup_max_age`, and the backup-age alarm reads its `Age` at the
+latest, so no node trims on a copy past the policy), an assistant grant cut to its session's ends and its step-up
 ceiling, a machine token's expiry (stamped once, in the mint's decide, from a
 lifetime held to its ceiling as a duration: a ceiling stamped beside it would
 be a second reading, which can refuse the longest lifetime), a password reset
@@ -248,7 +273,10 @@ leaders' disagreement, an episode's length the span its own tracker measured),
 the Advisor's deep run (its start a `Started` minted once before it runs and
 carried on its progress lines, so a holder closing it after its writer stopped
 records that start whatever its own clock reads; shown running only while the
-log's stamp of its newest line is recent on the pinned reading),
+log's stamp of its newest line is recent on the pinned reading), a schedule
+fire's settle (its `FiredAt` a `Started` its claimer stamps, carried through
+the dispatch ledger and the usage history and aged on that pinned reading, so
+no node counts a still-running turn's fire as having moved nothing),
 and an OpenID Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
@@ -320,7 +348,12 @@ ran it (`watch.Run.Next`) and judged by whichever node holds the duty next.
 A model's limit is a third: the node a resume meets it on converts the
 vendor's retry instant, or its limit probe's next call, into the refusal the
 resume is held on (`engine.atReceipt`); the probe's own instant stays that
-node's.
+node's. The founder seed's invitation id is judged rather than converted:
+whatever runs the engine minted its instant, and the receiving node checks it
+on one reading of its own clock with explicit allowances, `founderSkew` (five
+minutes) ahead for the two hosts' clocks and `statelog.MintHorizon` behind for
+the operation keys the ledger keeps (`engine.Engine.founderIDFresh`); the
+invitation's expiry is minted on fleet time.
 
 **A tracker read is asked at the fleet's earliest edge** (`worklet.TrackerNow`,
 held to `fleettime.WindowClockErr` and read once per pass): every judgment it makes
@@ -420,6 +453,23 @@ though a domain log's stamp a change feed relays is a wake's instant (above):
 - a live feed hands the handler the event without the message's metadata;
 - each re-publish of one value is stamped anew, and the instant is half the
   retry identity the store collapses on.
+
+**The event log's history is cut on the fleet's time too.** Its sweep deletes
+a row older than `store.EventRetention` before the earliest the fleet's time
+may be (`fleettime.Clock.StartsAgedAt`), strictly, so a node whose clock runs
+fast never sweeps early. A history read is asked at one reading's two edges
+(`fleettime.Clock.AskedAt`): it floors `store.EventHistory` back from the
+earliest, the edge the sweep counts from, so a read never reaches below any
+node's sweep while the day of slack between the two exceeds twice the
+measure's cap; it caps a window at the latest, which no row stamped at the
+true time passes (one its producer stamped ahead, by up to twice its error,
+comes in on a later read). The store reads no clock for either and refuses a
+read that pins neither (`store.ErrUnasked`); a peer refuses a question
+missing `floor_at`, or `at` where it caps a window, and is named in the
+asker's coverage. What this node alone stamped, a custody batch's settle, ages
+on its own clock. The usage publisher's floor, which a day must start after
+to be derived again, is the same earliest edge less `store.EventHistory`: on
+this node's clock, a fast one would skip a day the sweep still keeps whole.
 
 ## Why the obvious alternative is wrong
 

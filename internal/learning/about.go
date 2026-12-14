@@ -33,10 +33,13 @@ func (a About) Valid() bool { return slices.Contains(Abouts, a) }
 // Currency is what a note is held to at a turn: the engine build running it,
 // and where on the access log the seat's access last changed (its newest told
 // change, however old, or the place this turn's own change will land); zero
-// for never changed or unknown.
+// for never changed or unknown. Senders are who spoke to the turn: a
+// preference note is shown only where its person is one of them
+// ([DiaryEntry.ShownTo]), so a read with none shows no preference note.
 type Currency struct {
 	Build         string
 	AccessChanged types.ToldPosition
+	Senders       []Subject
 }
 
 // HeldBack reports whether d may be false at c: a platform note another build

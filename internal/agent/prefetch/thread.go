@@ -26,7 +26,7 @@ import (
 // turn's token and the speakers as authors. The preamble and the engine's own
 // notices stay outside it: they are the engine telling the seat how to read.
 // It does not turn the trigger thick: [Request.RequiresRecon] still gates the
-// relevance filters, because it describes the trigger BODY, which this block
+// similarity searches, because it describes the trigger BODY, which this block
 // does not change. See [notify.ChatPrompt].
 
 const (
@@ -49,8 +49,8 @@ const (
 	// trigger is answering keep three quarters of the room.
 	threadEarlierShare = 4
 
-	// ThreadTimeout bounds the read. Not [AuxTimeout]: the prefetch's wall
-	// clock is its slowest block, which a person sits through.
+	// ThreadTimeout bounds the read: the prefetch's wall clock is its
+	// slowest block, which a person sits through.
 	//
 	//   - A vendor read is one HTTP call; 5s is under the self-hosted
 	//     client's 10s retry budget, so its 429 retry cannot stall every turn.
@@ -71,9 +71,8 @@ const EmptyThreadHint = "(this thread has no earlier messages — the message " 
 // UnreadableThreadHint is what the block says when the thread could not be
 // read from this node.
 //
-// A different sentence from [EmptyThreadHint], as [BuildingKnowledgeHint]
-// differs from [EmptyKnowledgeHint]: it tells the seat the trigger is a
-// fragment of a conversation, so go and read it before concluding anything.
+// A different sentence from [EmptyThreadHint]: it tells the seat the trigger is
+// a fragment of a conversation, so go and read it before concluding anything.
 //
 // It covers more than a failed request: maintenance mode starts no chat
 // transport, a self-hosted instance unreachable at boot leaves no chat

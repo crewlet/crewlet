@@ -3,12 +3,15 @@ package learning_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -138,6 +141,40 @@ func TestTheDeciderSaysWhatAFactIsAbout(t *testing.T) {
 	}
 }
 
+// THE POST-TURN DECIDER KEEPS A PREFERENCE ONLY NAMING ONE OF THE TURN'S
+// SENDERS, as its Requester line names them, and stores that sender as the
+// note's person; one naming nobody, or somebody who did not speak, is not kept,
+// since no turn would ever be shown it.
+//
+// Mutation: keep an unattributed preference, or store the note without the
+// sender, and a row goes red.
+func TestTheDeciderKeepsAPreferenceOnlyAboutASender(t *testing.T) {
+	t.Parallel()
+	turn := pdTurn()
+	turn.Event.Interactions = []types.InboundInteraction{{Sender: types.CanonicalIdentity{
+		ExternalID: "U0SAM", Platform: "slack", DisplayName: "Sam"}, Body: "short answers, please"}}
+	for _, tc := range []struct {
+		answer string
+		kept   bool
+	}{
+		{`{"kind":"LONG","content":"Sam prefers short answers","about":"preference","person":"slack:U0SAM"}`, true},
+		{`{"kind":"LONG","content":"Sam prefers short answers","about":"preference","person":"U0SAM"}`, true},
+		{`{"kind":"LONG","content":"Sam prefers short answers","about":"preference"}`, false},
+		{`{"kind":"LONG","content":"Kim prefers long ones","about":"preference","person":"slack:U0KIM"}`, false},
+	} {
+		store := &fakeDiary{}
+		if _, err := decider(t, says(tc.answer), store).Reflect(context.Background(), turn); err != nil {
+			t.Fatalf("Reflect %s: %v", tc.answer, err)
+		}
+		switch {
+		case !tc.kept && len(store.writes) != 0:
+			t.Errorf("%s kept %+v", tc.answer, store.writes)
+		case tc.kept && (len(store.writes) != 1 || store.writes[0].Person.PersonID() != "slack:U0SAM"):
+			t.Errorf("%s kept %+v, want one note about slack:U0SAM", tc.answer, store.writes)
+		}
+	}
+}
+
 // heldFixture is one seat's notes of every class, build and told position
 // around one access change, each with the same vector, and where the change is.
 func heldFixture(t *testing.T, d *learning.Diary) types.ToldPosition {
@@ -160,6 +197,9 @@ func heldFixture(t *testing.T, d *learning.Diary) types.ToldPosition {
 	} {
 		e := longEntry(fmt.Sprintf("n%d", i), "a1", "a note", at)
 		e.About, e.EngineBuild, e.Embedding, e.ToldThrough = n.about, n.build, []float32{1, 0, 0, 0}, n.told
+		if n.about == learning.AboutPreference {
+			e.Person = sam
+		}
 		if err := d.Write(context.Background(), e); err != nil {
 			t.Fatalf("write: %v", err)
 		}
@@ -188,6 +228,9 @@ func TestTheHeldPredicateIsHeldBack(t *testing.T) {
 	for _, c := range []learning.Currency{{}, {Build: "v2"}, {AccessChanged: changed},
 		{Build: "v2", AccessChanged: changed}, {Build: "v1", AccessChanged: toldAt(98)},
 		{Build: "v2", AccessChanged: remade(changed)}} {
+		// THE PREFERENCE NOTE'S PERSON SPEAKS, so only the hold decides here;
+		// TestTheShownPredicateIsShownTo has the senders' half.
+		c.Senders = []learning.Subject{sam}
 		var want []string
 		held := 0
 		for _, e := range all {
@@ -249,6 +292,124 @@ func TestAHeldNoteIsRetiredAfterItsLife(t *testing.T) {
 	for _, e := range left {
 		if e.HeldBack(c) {
 			t.Errorf("the sweep left the held note %s", e.ID)
+		}
+	}
+}
+
+// sam is the person the fixtures' preference notes are about.
+var sam = learning.Subject{Handle: "sam", ExternalID: "U0SAM", Platform: "slack", Name: "Sam"}
+
+// THE READS SHOW A PREFERENCE NOTE ONLY TO A TURN ITS PERSON SPEAKS IN, in
+// their query, so one about somebody else never takes a shown note's place
+// under a limit: the recency read, the similarity read and the count agree
+// with ShownTo for every set of senders. A preference row naming nobody,
+// which a peer's older copy can carry, is shown to no turn at all.
+//
+// Mutation: drop the person clause from shownWhere, match a name instead of
+// an identity, or show a personless preference to a turn with senders, and a
+// row goes red.
+func TestTheShownPredicateIsShownTo(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "d.db"), store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	d := learning.NewDiary(db)
+	ctx := context.Background()
+	at := time.Unix(1_700_000_000, 0).UTC()
+	morgan := learning.Subject{ExternalID: "U0MORGAN", Platform: "slack", Name: "Morgan"}
+	write := func(id string, about learning.About, person learning.Subject) {
+		t.Helper()
+		e := longEntry(id, "a1", "a note", at)
+		e.About, e.Person, e.Embedding = about, person, []float32{1, 0, 0, 0}
+		if err := d.Write(ctx, e); err != nil {
+			t.Fatalf("write %s: %v", id, err)
+		}
+	}
+	write("company", learning.AboutCompany, learning.Subject{})
+	write("sam", learning.AboutPreference, sam)
+	write("morgan", learning.AboutPreference, morgan)
+	// AS A PEER'S OLDER COPY ARRIVES: a preference row with no person, which
+	// Write refuses and memsync's import does not.
+	if _, err := db.SQL().ExecContext(ctx, `INSERT INTO agent_diary (id, agent_id, kind, content,
+		source, turn_id, metadata, created_at, provenance, embedding, embedding_model)
+		SELECT 'nobody', agent_id, kind, content, source, turn_id, metadata, created_at,
+		'preference', embedding, embedding_model FROM agent_diary WHERE id = 'company'`); err != nil {
+		t.Fatalf("seed the personless row: %v", err)
+	}
+	fleet := fleetAt(at.Add(time.Hour))
+	all, err := d.Recent(ctx, "a1", fleet, 50)
+	if err != nil || len(all) != 4 {
+		t.Fatalf("Recent = %v (%v), want all four notes for the operator's read", diaryIDs(all), err)
+	}
+	for _, tc := range []struct {
+		name    string
+		senders []learning.Subject
+		want    []string
+	}{
+		{"nobody speaks", nil, []string{"company"}},
+		{"sam speaks", []learning.Subject{sam}, []string{"company", "sam"}},
+		{"sam on another surface, by handle", []learning.Subject{{Handle: "sam", ExternalID: "sam",
+			Platform: "worklet"}}, []string{"company", "sam"}},
+		{"morgan speaks, by platform id", []learning.Subject{{ExternalID: "U0MORGAN", Platform: "slack"}},
+			[]string{"company", "morgan"}},
+		{"morgan's id on another platform", []learning.Subject{{ExternalID: "U0MORGAN", Platform: "teams"}},
+			[]string{"company"}},
+		{"a name alone", []learning.Subject{{Name: "Sam"}}, []string{"company"}},
+		{"both speak", []learning.Subject{morgan, sam}, []string{"company", "sam", "morgan"}},
+	} {
+		var want []string
+		for _, e := range all {
+			if e.ShownTo(tc.senders) {
+				want = append(want, e.ID)
+			}
+		}
+		if !sameIDs(want, tc.want) {
+			t.Errorf("%s: ShownTo keeps %v, want %v", tc.name, want, tc.want)
+		}
+		c := learning.Currency{Senders: tc.senders}
+		recent, err := d.RecentHeldTo(ctx, "a1", c, fleet, len(tc.want))
+		if err != nil || !sameIDs(diaryIDs(recent), tc.want) {
+			t.Errorf("%s: RecentHeldTo = %v (%v), want %v", tc.name, diaryIDs(recent), err, tc.want)
+		}
+		hits, err := d.Recall(ctx, "a1", learning.RecallQuery{Embedding: []float32{1, 0, 0, 0},
+			Model: testModel, Limit: len(tc.want), Held: c}, fleet)
+		var recalled []string
+		for _, h := range hits {
+			recalled = append(recalled, h.Entry.ID)
+		}
+		if err != nil || !sameIDs(recalled, tc.want) {
+			t.Errorf("%s: Recall = %v (%v), want %v", tc.name, recalled, err, tc.want)
+		}
+		if n, err := d.CountHeldTo(ctx, "a1", c, fleet); err != nil || n != len(tc.want) {
+			t.Errorf("%s: CountHeldTo = %d (%v), want %d", tc.name, n, err, len(tc.want))
+		}
+	}
+}
+
+// A PREFERENCE NOTE IS KEPT ONLY NAMING ITS PERSON, and no other note names
+// one: the first would be shown to nobody, the second would read as about a
+// person it is not filtered on.
+//
+// Mutation: drop either refusal from Write and a row goes red.
+func TestOnlyAPreferenceNoteNamesAPerson(t *testing.T) {
+	t.Parallel()
+	d := diary(t)
+	at := time.Unix(1_700_000_000, 0).UTC()
+	for _, tc := range []struct {
+		name   string
+		about  learning.About
+		person learning.Subject
+		kept   bool
+	}{
+		{"a preference naming its person", learning.AboutPreference, sam, true},
+		{"a preference naming nobody", learning.AboutPreference, learning.Subject{}, false},
+		{"a preference naming only a name", learning.AboutPreference, learning.Subject{Name: "Sam"}, false},
+		{"a company note naming a person", learning.AboutCompany, sam, false},
+		{"a note of no class naming a person", "", sam, false},
+	} {
+		e := longEntry(tc.name, "a1", "a note", at)
+		e.About, e.Person = tc.about, tc.person
+		if err := d.Write(context.Background(), e); (err == nil) != tc.kept {
+			t.Errorf("%s: Write = %v, want kept %t", tc.name, err, tc.kept)
 		}
 	}
 }

@@ -88,15 +88,15 @@ const (
 	// Not every call is bounded (a script awaiting the page's own promise is
 	// not), so without it one call could keep a take waiting indefinitely.
 	ArmLimit = 90 * time.Second
-	// IdleLimit is how long past the box first saying it holds the browser
-	// the seat's holder ends a person's control as idle: the maintainer's
-	// five minutes without input, so a browser held from a forgotten tab
-	// comes back to its agent.
+	// IdleLimit is how long past the box first saying it holds the browser,
+	// or past the person's newest batch queued since, the seat's holder ends
+	// a person's control as idle: the maintainer's five minutes without
+	// input, so a browser held from a forgotten tab comes back to its agent.
 	IdleLimit = 5 * time.Minute
-	// IdleWarn is how long past the box first saying it holds the browser a
-	// person's client warns them that control ends at IdleLimit: a minute
-	// before, time to act or let go. The take's answer hands it to the
-	// caller, which counts it on its own clock.
+	// IdleWarn is how long past the same instant a person's client warns
+	// them that control ends at IdleLimit: a minute before, time to act or
+	// let go. The take's answer hands it to the caller, which counts it on
+	// its own clock, from held and again from each batch it sends.
 	IdleWarn = IdleLimit - time.Minute
 	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
 	// eight times the 512 the engine's longest stays under (a stopped call's,
@@ -170,12 +170,13 @@ const (
 	WhyCheckin    Why = "checkin"
 	WhyQuery      Why = "query"
 	WhyReport     Why = "report"
+	WhyOutcome    Why = "outcome"
 )
 
 // Valid reports whether w is a reason the wire refuses with.
 func (w Why) Valid() bool {
 	switch w {
-	case WhyNotJPEG, WhyDimensions, WhyMetadata, WhyState, WhyCheckin, WhyQuery, WhyReport:
+	case WhyNotJPEG, WhyDimensions, WhyMetadata, WhyState, WhyCheckin, WhyQuery, WhyReport, WhyOutcome:
 		return true
 	}
 	return false
@@ -335,9 +336,9 @@ func (s RunState) Valid() bool { return slices.Contains(RunStates(), s) }
 
 // State is the box's state of its browser: the boot it numbers under, its
 // rev, what the browser is doing, its tabs, the dialogs its pages have open,
-// the file chooser a page opened while a person holds the browser, nil for
-// none, and the hold it keeps for a person, nil for none. A report: keys it
-// does not declare are ignored.
+// the file chooser a page opened and the popup select it offers while a
+// person holds the browser, each nil for none, and the hold it keeps for a
+// person, nil for none. A report: keys it does not declare are ignored.
 type State struct {
 	V           int          `json:"v"`
 	Boot        string       `json:"boot"`
@@ -346,6 +347,7 @@ type State struct {
 	Tabs        []Tab        `json:"tabs"`
 	Dialogs     []Dialog     `json:"dialogs"`
 	FileChooser *FileChooser `json:"file_chooser"`
+	Select      *Select      `json:"select"`
 	Hold        *StateHold   `json:"hold"`
 }
 
@@ -391,6 +393,28 @@ type FileChooser struct {
 	Multiple bool   `json:"multiple"`
 }
 
+// Select is the popup select a page offers on one of the state's tabs while a
+// person holds the browser: its id in the state's boot, the tab, Cut where
+// the box left options out to fit, and the options, at most
+// [MaxSelectOptions]. One value is chosen of it, as a popup select takes one.
+type Select struct {
+	ID      string   `json:"id"`
+	Tab     string   `json:"tab"`
+	Cut     bool     `json:"cut"`
+	Options []Option `json:"options"`
+}
+
+// Option is one option of a select: the value a choice names exactly, at most
+// [MaxOptionValueBytes], its label, one line of at most [MaxTitleChars]
+// characters, and whether it is selected or disabled. Both are the page's
+// words.
+type Option struct {
+	Value    string `json:"value" untrusted:"name"`
+	Label    string `json:"label" untrusted:"name"`
+	Selected bool   `json:"selected"`
+	Disabled bool   `json:"disabled"`
+}
+
 // HoldPhase is how far a box's hold for a person has come: arming while the
 // model's running call finishes, at most [ArmLimit], then held, every call of
 // the model's refused.
@@ -433,17 +457,16 @@ type Tab struct {
 }
 
 // ParseState reads a state, refusing it whole, why state, past any bound:
-// MaxStateBytes; a boot of 16 lower-case hex digits and a rev of at least 1;
-// a state the browser is in; at most MaxTabs tabs, none named twice and at
-// most one in front (none when no page is in view); each title at most
-// MaxTitleChars characters, its controls aside; each address at most
-// MaxURLBytes, with no user name or password; at most MaxDialogs dialogs, none
-// named twice, each of a type a page opens on a tab the state lists, its
-// message at most MaxDialogMessageChars characters, its lines counted and its
-// other controls aside, and its default at most MaxTitleChars, as a title;
-// a file chooser, where it names one, on a tab the state lists; and a hold,
-// where it names one, of a job named by its lower-case UUID, at an epoch of
-// at least 1, in a phase a hold is in.
+// MaxStateBytes; a boot of 16 lower-case hex digits and a rev from 1; a
+// state the browser is in; at most MaxTabs tabs, none named twice, at most
+// one in front, each title at most MaxTitleChars characters, its controls
+// aside, each address at most MaxURLBytes, with no user name or password. On
+// a tab it lists: at most MaxDialogs dialogs, none named twice, each of a type
+// a page opens, its message at most MaxDialogMessageChars characters, lines
+// counted, other controls aside, its default as a title; a file chooser; and
+// a select of an id s and 1 to 9 digits, at most MaxSelectOptions options,
+// each value at most MaxOptionValueBytes and label at most MaxTitleChars. A
+// hold names a job by its lower-case UUID, an epoch from 1 and a hold's phase.
 func ParseState(body []byte) (State, error) {
 	if len(body) > MaxStateBytes {
 		return State{}, refuse(WhyState, "the state is %d bytes, past %d", len(body), MaxStateBytes)
@@ -493,7 +516,34 @@ func ParseState(body []byte) (State, error) {
 	if s.FileChooser != nil && !listsTab(s.Tabs, s.FileChooser.Tab) {
 		return State{}, refuse(WhyState, "the file chooser names a tab the state does not list")
 	}
+	if s.Select != nil {
+		if err := checkSelect(*s.Select, s.Tabs); err != nil {
+			return State{}, err
+		}
+	}
 	return s, nil
+}
+
+// checkSelect holds a state's select to its bounds and to a tab of tabs.
+func checkSelect(s Select, tabs []Tab) error {
+	switch {
+	case !numbered(s.ID, 's'):
+		return refuse(WhyState, "the select's id is not s and 1 to 9 digits")
+	case !listsTab(tabs, s.Tab):
+		return refuse(WhyState, "the select names a tab the state does not list")
+	case len(s.Options) > MaxSelectOptions:
+		return refuse(WhyState, "the select offers %d options, past %d", len(s.Options), MaxSelectOptions)
+	}
+	for i, o := range s.Options {
+		switch {
+		case len(o.Value) > MaxOptionValueBytes:
+			return refuse(WhyState, "option %d's value is %d bytes, past %d", i, len(o.Value), MaxOptionValueBytes)
+		case titleChars(o.Label) > MaxTitleChars:
+			return refuse(WhyState, "option %d's label is %d characters, past %d", i, titleChars(o.Label),
+				MaxTitleChars)
+		}
+	}
+	return nil
 }
 
 // checkDialog holds the i-th dialog to its bounds and to a tab of tabs, and
@@ -633,14 +683,18 @@ func (p SupervisorPresence) Valid() bool { return slices.Contains(SupervisorPres
 
 // Play is a part of a person's control a box's helper plays, which its
 // check-in names: hold, a supervisor keeping the model off the browser while
-// a person holds it.
+// a person holds it, and batch, applying their input under that hold.
 type Play string
 
-// PlayHold is a box that holds the model off while a person holds its browser.
-const PlayHold Play = "hold"
+// The parts a box's helper plays: PlayHold a box that holds the model off
+// while a person holds its browser, PlayBatch one that applies their input.
+const (
+	PlayHold  Play = "hold"
+	PlayBatch Play = "batch"
+)
 
 // Plays is every part this build reads a box naming.
-func Plays() []Play { return []Play{PlayHold} }
+func Plays() []Play { return []Play{PlayHold, PlayBatch} }
 
 // Valid reports whether p is a part this build reads.
 func (p Play) Valid() bool { return slices.Contains(Plays(), p) }
@@ -839,11 +893,15 @@ const (
 // OutcomeKind is what an outcome a box posts reports.
 type OutcomeKind string
 
-// OutcomeHoldReport is a hold's report ([HoldReport]).
-const OutcomeHoldReport OutcomeKind = "hold_report"
+// The outcomes a box posts: OutcomeHoldReport a hold's report ([HoldReport]),
+// OutcomeBatch a batch's ([Outcome]).
+const (
+	OutcomeHoldReport OutcomeKind = "hold_report"
+	OutcomeBatch      OutcomeKind = "outcome"
+)
 
 // Valid reports whether k is an outcome this build reads.
-func (k OutcomeKind) Valid() bool { return k == OutcomeHoldReport }
+func (k OutcomeKind) Valid() bool { return k == OutcomeHoldReport || k == OutcomeBatch }
 
 // HoldReport is a box's report of one hold of a person's, posted once as the
 // hold ends: the epoch it held under, and its own ID, which the box draws as

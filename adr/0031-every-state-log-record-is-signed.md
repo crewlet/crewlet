@@ -78,6 +78,9 @@
   - `internal/api/browserapi.TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse`
   - `internal/browser/control.TestAnInputTheFleetDidNotSignPlaysNothing`
   - `internal/browser/control.TestOnlyTheSeatsHolderAnswersAnInputAndAMoveIsAskedAgain`
+  - `internal/browser/control.TestABatchIsQueuedOnceAndARetryJoinsItsOutcome`
+  - `internal/browser/control.TestAnInputNamingAMemberThisBuildDoesNotDeclareRunsNothing`
+  - `internal/browser/control.TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -597,3 +600,41 @@ a compare-and-set at the hold's epoch for the owner the request names, so a
 copy that reached one would end nothing the first ended, tell no note twice,
 and end no later hold, nor another person's. The guard keeps a few ids a hold,
 since a person hands a hold back once, at about 20 bytes an id.
+
+## Amendment: a person's input to a seat's browser is applied once, under its hold
+
+A person's batch of input to a seat's browser crosses the hand-back's channel,
+asked of the node holding the seat, whose job queues it for the box
+([ADR-0191](0191-a-person-takes-a-seats-browser-under-a-lease-and-its-box-holds-the-agent-off.md)'s
+amendment "a person acts in a seat's browser they hold"). The guard is its
+replay rule, as every signed channel's, and the batch's own name, its job, its
+hold's epoch and its number from 1, keeps a copy past the guard from acting
+twice:
+
+- **A batch applies once.** The holder's job keeps a record of each batch it
+  queued under a hold, answering a retry from it or joining it while it waits,
+  and the box keeps its own record of the hold's last 64 answers, which a batch
+  that reaches it again, after a seat move too, is answered from. One older
+  than the box's record, or given up past its gap, applies nothing, answered
+  `out_of_order`.
+- **Only under its hold.** The holder queues a batch only for the owner and
+  epoch its own read of the lease names, a read made within one renewal period
+  (`coord.BrowserControlRenewEvery`), and only once the box holds that epoch;
+  the box applies it only while that hold holds. A copy that outlives its hold
+  applies nothing.
+
+**The guard's memory at the batch rate.** The guard keeps an id about two hours
+and five minutes (the channel's clock allowance, the request's deadline and at
+most one of its five-minute buckets) at about 20 bytes. One browser acted in
+without pause at a job's 20 batches a second leaves about 150,000 ids, 3 MB; a
+node at its input bucket's 200 a second, about 1.5 million, 30 MB. Real input
+comes in bursts of a few batches a second, so a few hundred KB is typical. A
+batch past a bucket is refused `too_fast` and still holds its id, as any signed
+request does: the bound is the rate people send at, which a client keeping to
+`Retry-After` holds to the buckets'.
+
+**Why not a channel with no id memory.** The batch's name already makes a
+replay apply nothing, but a channel that kept no ids would change a rule every
+signed channel shares for one channel's memory, and a replayed batch older
+than the box's record would then cost its person's bucket and a waiting slot
+before the box answered it.

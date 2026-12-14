@@ -25,13 +25,15 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// holder is the node holding the seat as a hand-back asks it: unless a case
-// has it answer otherwise, it carries the hand-back out as the job's control
-// does, writing the tenure's end `handed_back` itself, a compare-and-set at
-// its epoch for its owner, and answering delivered, none where no note came,
-// or control_not_held where the write answered false. It keeps what it was
-// asked, and as control.Inputs does, answers ctx's error, and nothing it
-// heard, where ctx ended before the answer.
+// holder is the node holding the seat as a hand-back and a batch ask it:
+// unless a case has it answer otherwise, it carries a hand-back out as the
+// job's control does, writing the tenure's end `handed_back` itself, a
+// compare-and-set at its epoch for its owner, and answering delivered, none
+// where no note came, or control_not_held where the write answered false; and
+// it plays a batch whole under the owner's live tenure at its epoch, as the
+// store holds it, control_not_held otherwise. It keeps what it was asked, and
+// as control.Inputs does, answers ctx's error, and nothing it heard, where
+// ctx ended before the answer.
 type holder struct {
 	controls *controls
 	mu       sync.Mutex
@@ -44,7 +46,11 @@ func (h *holder) Ask(ctx context.Context, in control.Input) (control.InputHeard,
 	h.asked = append(h.asked, in)
 	answer := h.answer
 	h.mu.Unlock()
-	if answer == nil {
+	switch {
+	case answer != nil:
+	case in.Batch != nil:
+		answer = plays
+	default:
 		answer = carriesOut
 	}
 	heard := answer(ctx, h, in)
@@ -54,15 +60,32 @@ func (h *holder) Ask(ctx context.Context, in control.Input) (control.InputHeard,
 	return heard, nil
 }
 
-// answering has the holder answer every hand-back from now as answer does,
-// nil carrying it out.
+// plays is the job's control playing a batch: applied whole under the owner's
+// live tenure at its epoch, control_not_held otherwise.
+func plays(ctx context.Context, h *holder, in control.Input) control.InputHeard {
+	heard := control.InputHeard{Holder: "node-b:incarnation", Node: "node-b", Answered: true}
+	c, _, err := h.controls.Backend.BrowserControl(ctx, in.Launch)
+	held, live := c.Held()
+	switch {
+	case err != nil:
+		heard.Result = control.InputUnavailable
+	case !live || held.Epoch != in.Epoch || held.Owner != in.Owner:
+		heard.Result = control.InputControlNotHeld
+	default:
+		heard.Result, heard.Played = control.InputApplied, control.Played{Applied: len(in.Batch.Events)}
+	}
+	return heard
+}
+
+// answering has the holder answer every hand-back and batch from now as
+// answer does, nil carrying it out.
 func (h *holder) answering(answer func(ctx context.Context, h *holder, in control.Input) control.InputHeard) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.answer = answer
 }
 
-// questions is every hand-back the holder was asked.
+// questions is every hand-back and batch the holder was asked.
 func (h *holder) questions() []control.Input {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -129,7 +152,7 @@ func (s *surface) handBack(t *testing.T, as iam.Principal, turn, launch, take uu
 	result browser.HandBackResult, note string) (int, http.Header, map[string]any) {
 
 	t.Helper()
-	return s.answerAt(t, as, http.MethodPost, turn.String(), "/hand-back", map[string]any{"launch_id": launch,
+	return s.answerAt(t, as, http.MethodPost, turn.String(), "control/hand-back", map[string]any{"launch_id": launch,
 		"take": take, "epoch": epoch, "result": result, "note": note})
 }
 
@@ -347,7 +370,7 @@ func TestAHandBacksBodyTakesItsLongestNoteHoweverJSONEscapesIt(t *testing.T) {
 		turn, launch, take, epoch := s.taken(t)
 		asked := len(s.holder.questions())
 		raw := escaped(launch, take, epoch, c.size)
-		status, _, body := s.answerAt(t, ana, http.MethodPost, turn.String(), "/hand-back",
+		status, _, body := s.answerAt(t, ana, http.MethodPost, turn.String(), "control/hand-back",
 			sent{contentType: "application/json", body: raw})
 		q := s.holder.questions()[asked:]
 		if c.status == http.StatusOK && (status != c.status || len(q) != 1 ||
@@ -401,7 +424,7 @@ func TestAHandBackIsSeenThroughWhenItsCallerLeavesMidAsk(t *testing.T) {
 		case <-ctx.Done():
 		}
 	}()
-	s.answerIn(ctx, t, ana, http.MethodPost, turn.String(), "/hand-back", map[string]any{"launch_id": launch,
+	s.answerIn(ctx, t, ana, http.MethodPost, turn.String(), "control/hand-back", map[string]any{"launch_id": launch,
 		"take": take, "epoch": epoch, "result": browser.HandBackDone, "note": "Done."})
 	leave()
 	select {

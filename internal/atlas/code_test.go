@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // WHAT A REPOSITORY'S FILES DECLARE IS LIKELY, AND STAYS SO UNTIL A PERSON
@@ -30,7 +31,7 @@ func TestWhatCodeDeclaresIsLikelyUntilAPersonConfirmsIt(t *testing.T) {
 		m(atlas.Says(db, atlas.FactEngine, "postgres", code, now)),
 		m(atlas.Exists(repo, atlas.RecordSource(atlas.RecordGitlet), now)),
 	}
-	view := atlas.Fold(declared, now)
+	view := atlas.Fold(declared, coord.LogAt(now))
 	for _, r := range []atlas.Ref{svc, db} {
 		e := entry(t, view, r)
 		if e.Word != atlas.WordLikely || e.State != atlas.StateDiscovered || e.Confidence != atlas.ConfidenceInferred {
@@ -43,7 +44,7 @@ func TestWhatCodeDeclaresIsLikelyUntilAPersonConfirmsIt(t *testing.T) {
 	if shown := view.Select(atlas.Query{Kind: atlas.KindDatastore}); len(shown) != 1 {
 		t.Errorf("a default read shows %d databases, want the declared one", len(shown))
 	}
-	confirmed := atlas.Fold(append(declared, m(atlas.Exists(svc, ada, now))), now)
+	confirmed := atlas.Fold(append(declared, m(atlas.Exists(svc, ada, now))), coord.LogAt(now))
 	if e := entry(t, confirmed, svc); e.Word != atlas.WordConfirmed || e.State != atlas.StateConfirmed {
 		t.Errorf("after a person's claim the service reads %s, %s; want confirmed", e.Word, e.State)
 	}
@@ -61,7 +62,7 @@ func TestAFileNeverContestsWhatAnIntegrationRead(t *testing.T) {
 		m(atlas.Exists(db, aws, now)),
 		m(atlas.Says(db, atlas.FactEngineVersion, "16.4", aws, now)),
 		m(atlas.Says(db, atlas.FactEngineVersion, "15", code, now.Add(1))),
-	}, now.Add(2))
+	}, coord.LogAt(now.Add(2)))
 	e := entry(t, view, db)
 	if len(e.Facts) != 1 || e.Facts[0].Value.Text != "16.4" || e.Facts[0].Standing != atlas.StandingSettled || e.Review {
 		t.Errorf("the database reads %+v (review %v); want the integration's 16.4, settled", e.Facts, e.Review)

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -181,7 +182,7 @@ func inventoryCompany(t *testing.T) (collect.Input, *setup.SSHCertificateAuthori
 }
 
 func inventoryView(read collect.Read) atlas.View {
-	return atlas.Join(atlas.Fold(read.Claims, inventoryNow), atlas.Joined{}, inventoryNow)
+	return atlas.Join(atlas.Fold(read.Claims, coord.LogAt(inventoryNow)), atlas.Joined{}, inventoryNow)
 }
 
 // CONTAINERS BECOME WORKLOADS ON THEIR SERVER, AND OPEN PORTS FACTS OF IT. The

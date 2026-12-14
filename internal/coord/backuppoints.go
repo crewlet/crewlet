@@ -4,7 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // A BACKUP POINT is what one owner's newest backup covers and when it was
@@ -35,8 +36,11 @@ type BackupPoint struct {
 
 	// At is when the backup was TAKEN, not when this row was written: an
 	// operator acknowledges after the copy reached its destination, and the
-	// term ages the copy, not the paperwork.
-	At time.Time `json:"at"`
+	// term ages the copy, not the paperwork. A [fleettime.Proved], stamped at
+	// the copy's start on its taker's fleet time (or dated at receipt), so no
+	// node judges it fresh late: the trim deleting against a copy older than
+	// `backup_max_age` is the failure this record exists to prevent.
+	At fleettime.Proved `json:"at"`
 
 	// Streams is how far the backup reaches, a [Position] per STREAM: a bare
 	// sequence from before a reanchor names a dead number space. Keyed by

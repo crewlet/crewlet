@@ -28,7 +28,6 @@ describe("an alarm kind is read as words", () => {
     ["trim_blocked", "Trim blocked"],
     ["deferred_old", "Deferred old"],
     ["floor_unknown", "Floor unknown"],
-    ["prefetch_slow", "Prefetch slow"],
     ["search_slow", "Search slow"],
     ["search_degraded", "Search degraded"],
     ["search_scoped", "Search scoped"],

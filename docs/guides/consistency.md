@@ -306,8 +306,8 @@ The floor travels with the request because the node running the turn may hold no
 data and have no applier to wait on. A floor on one domain's log never holds up
 a read of another.
 
-**What the floor does not reach.** The ranked searches (`search_knowledge`,
-`search_work_items` and the turn-start knowledge block) read an index each node
+**What the floor does not reach.** The ranked searches (`search_knowledge` and
+`search_work_items`) read an index each node
 builds behind its own rows, so no log position describes them and they carry no
 floor: a seat woken by a page created a moment ago may not find it by search
 yet, and finds it by listing or by its id. `search_messages` is half of each:

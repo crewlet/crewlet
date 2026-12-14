@@ -73,7 +73,6 @@ func TestEveryPrefetchedBlockReachesTheExecutorsPrompt(t *testing.T) {
 	system := launchedSystem(t, prefetch.Blocks{
 		ThreadContext:       "- **Ana Ruiz (ana)**: staging redirects in a loop",
 		PersonalMemory:      "- always use semantic commits",
-		RelevantKnowledge:   "- **Staging runbook**: how the proxy is wired",
 		EpisodeRecall:       "- fixed a redirect loop before",
 		CounterpartyProfile: "Subject: Ana Ruiz\nObserved by you:\n  - tone: terse",
 		SynthesizedSkills:   "- **ship-a-fix**: the release checklist",
@@ -81,7 +80,6 @@ func TestEveryPrefetchedBlockReachesTheExecutorsPrompt(t *testing.T) {
 	for _, want := range []string{
 		"## The thread so far", "staging redirects in a loop",
 		"## Personal memory", "always use semantic commits",
-		"## Relevant knowledge", "Staging runbook",
 		"## Similar prior work", "fixed a redirect loop before",
 		"## Known counterparty", "tone: terse",
 		"## Synthesized skills", "ship-a-fix",
@@ -92,7 +90,7 @@ func TestEveryPrefetchedBlockReachesTheExecutorsPrompt(t *testing.T) {
 	}
 }
 
-// THE REVIEWER GETS NONE OF IT: memory, docs and the requester's traits served
+// THE REVIEWER GETS NONE OF IT: memory, past work and the requester's traits served
 // the executor doing the work, and in front of a reviewer they compete with the
 // evidence it judges.
 func TestTheReviewerIsNotHandedThePrefetch(t *testing.T) {
@@ -102,7 +100,7 @@ func TestTheReviewerIsNotHandedThePrefetch(t *testing.T) {
 	}
 	r := withContext(t, prov, prefetch.Blocks{
 		PersonalMemory:      "- always use semantic commits",
-		RelevantKnowledge:   "- **Staging runbook**: how the proxy is wired",
+		EpisodeRecall:       "- fixed a redirect loop before",
 		CounterpartyProfile: "Subject: Ana Ruiz",
 	})
 	if _, err := r.Review(context.Background(), 1, workFor("reply to Ana"), nil); err != nil {
@@ -110,7 +108,7 @@ func TestTheReviewerIsNotHandedThePrefetch(t *testing.T) {
 	}
 	system := systemOf(t, prov, "review")
 	for _, unwanted := range []string{
-		"always use semantic commits", "Staging runbook", "Subject: Ana Ruiz",
+		"always use semantic commits", "fixed a redirect loop before", "Subject: Ana Ruiz",
 	} {
 		if strings.Contains(system, unwanted) {
 			t.Fatalf("the reviewer was handed the executor's context: %q", unwanted)
@@ -119,13 +117,13 @@ func TestTheReviewerIsNotHandedThePrefetch(t *testing.T) {
 }
 
 // AN EMPTY BLOCK RENDERS NO HEADING, which would tell the agent it has a
-// memory or knowledge base it cannot read.
+// memory or past work it cannot read.
 func TestAnEmptyBlockRendersNoHeading(t *testing.T) {
 	t.Parallel()
 	system := launchedSystem(t, prefetch.Blocks{})
 	for _, heading := range []string{
 		"## The thread so far",
-		"## Personal memory", "## Relevant knowledge", "## Similar prior work",
+		"## Personal memory", "## Similar prior work",
 		"## Known counterparty", "## Synthesized skills",
 	} {
 		if strings.Contains(system, heading) {
