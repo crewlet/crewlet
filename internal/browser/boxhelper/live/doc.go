@@ -87,9 +87,10 @@
 // While the page changes the screen takes one capture a slot and runs no
 // screencast: Chromium's screencast copies every frame the compositor draws,
 // sixty a second on a page that moves, whatever its parameters ask, since
-// they act only on the copies. A capture that shows what the one before it
-// did, its bytes and the page's size and scale alike, is not sent, and a
-// screencast stands watch instead: on a still page the compositor draws
+// they act only on the copies; under a person's hold, captures sent a moving
+// page at 6.8 to 7.2 a second (ADR-0191). A capture that shows what the one
+// before it did, its bytes and the page's size and scale alike, is not sent,
+// and a screencast stands watch instead: on a still page the compositor draws
 // nothing, so it costs nothing there. It is started with every frame and
 // nothing else, at the quality of the capture that found the page still and
 // bounded by that capture's size, into which it fits the page as the capture
@@ -112,17 +113,19 @@
 // and captures of an unchanged page encode to the same bytes; a build that
 // broke either would keep a still page in the captures, one a slot.
 //
-// One frame is in flight at every rate: the container is the browser's one
-// cell, where a post's round trip is milliseconds against a slot. A slot
-// opens once 1000/fps ms have passed since the last frame sent and none
-// awaits its frame_ack. A capture that sends nothing and starts no
-// screencast, one that failed or that never fits, takes its slot as a frame
-// sent does, so a page whose captures fail is captured no faster; a failed
-// capture is logged once until one succeeds. A capture is an ordinary frame,
-// of the visual viewport, its metadata from the same layout metrics, read
-// afresh for each; it resizes no page, and is scaled, by a clip, only where
-// it must be, for a page past the frame bound or a frame past the byte bound,
-// since a scaled capture runs through device emulation.
+// One frame is in flight at every rate, frames.watch_fps or, while a person
+// holds the browser and the box plays their input, frames.control_fps: the
+// container is the browser's one cell, where a post's round trip is
+// milliseconds against a slot. A slot opens once 1000/fps ms have passed since
+// the last frame sent and none awaits its frame_ack, or at once for the first
+// frame showing a batch of theirs (below). A capture that sends nothing and
+// starts no screencast, one that failed or that never fits, takes its slot as a
+// frame sent does, so a page whose captures fail is captured no faster; a
+// failed capture is logged once until one succeeds. A capture is an ordinary
+// frame, of the visual viewport, its metadata from the same layout metrics,
+// read afresh for each; it resizes no page, and is scaled, by a clip, only
+// where it must be, for a page past the frame bound or a frame past the byte
+// bound, since a scaled capture runs through device emulation.
 //
 // A frame's header is what the panel maps clicks with: its JPEG's own size,
 // read as the hub reads it (jpeg.mjs mirrors image/jpeg's DecodeConfig within
@@ -138,6 +141,24 @@
 // The screen keeps the last frames.kept frames it sent, each one's tab and
 // viewport by its boot and seq: a person's point is read on the frame it was
 // mapped on, and an older one, or another boot's, maps nothing they still see.
+//
+// A batch of a person's input an applied event of which draws is told to the
+// screen with the relay's handover instant (dispatched_ms) and the instant
+// its last event finished. The first frame asked at or after that, a capture
+// by when it was asked and a screencast's first frame by when it was drawn,
+// goes once none is in flight, not waiting for its slot, and carries
+// the batch's tag (internal/browser's BatchTag), box_ms its at_ms less the
+// handover, within frames.box_ms_max, else sent untagged, logged. A frame
+// asked before waits its slot untagged: stamped as it is answered, it may
+// still show the page before the batch. Batches applied before one frame tag
+// it with the newest, the older dropped; one untagged frames.tag_drop_ms
+// after it applied is dropped, as is the oldest past control.records. A
+// capture taken for a batch that fails is taken again no sooner. A batch that
+// ends with a dialog open on the page in view, which it opened or played under,
+// is not told, and one opening there drops the batches told: what they led to
+// is the dialog, which the state names, and a frame would show them only once
+// it is answered, counting its time. The batch answering it ends with it
+// closed, Playwright telling it closed before the answer settles.
 //
 // # The state and the check-in
 //
@@ -239,7 +260,8 @@
 // not declare; a poll naming after refused so, 400 invalid_query, as a seat
 // moved to such a hub meets, drops the cursor and asks again without it at the
 // backoff's pace. The answer's watch is told the supervisor where its rate is
-// one the settings name; and a hub it has not heard from, the first included,
+// one the settings name, as every check-in the relay posts names them, so a
+// hub asks no other; and a hub it has not heard from, the first included,
 // has the newest state and check-in posted again, each unless that hub
 // answered its post, taking it or refusing it for good. A serving hub's answer
 // names it (internal/browser's HubHeader); one naming none, as every answer of

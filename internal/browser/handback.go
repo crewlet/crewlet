@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,8 +20,11 @@ const (
 	HandBackCouldnt HandBackResult = "couldnt"
 )
 
+// HandBackResults is every result a person hands a seat's browser back with.
+func HandBackResults() []HandBackResult { return []HandBackResult{HandBackDone, HandBackCouldnt} }
+
 // Valid reports whether this build knows r.
-func (r HandBackResult) Valid() bool { return r == HandBackDone || r == HandBackCouldnt }
+func (r HandBackResult) Valid() bool { return slices.Contains(HandBackResults(), r) }
 
 // Said is what a person said they did, as the engine's words to the model and
 // to a run's reviewer attribute it to them after "saying they": their word,

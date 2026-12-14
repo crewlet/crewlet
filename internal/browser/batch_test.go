@@ -56,18 +56,18 @@ func edited(i int, edit func(e *browser.Event)) browser.Event {
 	return e
 }
 
-// A BATCH IS READ WHOLE OR REFUSED NAMING ITS FIRST FAULT: an event of every
-// kind at its bounds is taken, as are 64 events and text of 2,000 code points
-// whatever its bytes, its lines and tabs kept. Refused, naming the first
-// fault's event and a closed word: no seq or boot, a seq below 1, a boot off
-// its grammar, 0 or 65 events, an unknown kind, a member another kind takes or
-// left out, a value off its list, each number past its bound, text of 2,001
-// characters or holding a control but a line feed or tab, a code under Shift
-// alone or none, a key and a code both, a frame of another boot, and an id
-// off its grammar.
-//
-// Mutations, each red: count bytes for characters; accept another kind's
-// member; accept a code with Shift alone; accept a frame of another boot.
+// A BATCH IS READ WHOLE OR REFUSED NAMING ITS FIRST FAULT: every kind's event
+// at its bounds is taken, as are 64 events, a seq of 2^53 - 1, text of 2,000
+// code points whatever its bytes, lines and tabs kept, and 16 latency samples
+// from 0 to 60,000 ms. Refused, naming the first fault's event and a closed
+// word: no seq or boot, a seq below 1 or of 2^53, a boot off its grammar, 0 or
+// 65 events, an unknown kind, a member another kind takes or left out, a value
+// off its list, a number past its bound, text of 2,001 characters or holding a
+// control but LF or tab, a code under Shift alone or none, a key and a code
+// both, a frame of another boot, an id off its grammar, 17 samples, and one
+// past 60,000 ms, below 0 or of no earlier batch. Mutations, each red: count
+// bytes for characters; accept another kind's member, a code with Shift alone,
+// a frame of another boot, a seq of 2^53, 17 samples, or a sample of 60,001 ms.
 func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 	t.Parallel()
 	sixtyFour := make([]browser.Event, browser.MaxBatchEvents)
@@ -79,6 +79,33 @@ func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 	refused := func(index int, why browser.BatchFault) *browser.BatchRefusal {
 		return &browser.BatchRefusal{Index: index, Why: why}
 	}
+	sixteen := make([]browser.LatencySample, browser.MaxLatencySamples)
+	for i := range sixteen {
+		sixteen[i] = browser.LatencySample{Seq: int64(i + 1), KeyToPaintMS: int64(i%2) * browser.MaxLatencyMS}
+	}
+	seventeenth := browser.Batch{Seq: browser.MaxLatencySamples + 1, Boot: batchBoot, Events: everyKind()}
+	sample := func(seq, ms int64) []browser.LatencySample {
+		return []browser.LatencySample{{Seq: 1, KeyToPaintMS: 90}, {Seq: seq, KeyToPaintMS: ms}}
+	}
+	for _, tc := range []struct {
+		name    string
+		b       browser.Batch
+		latency []browser.LatencySample
+		want    *browser.BatchRefusal
+	}{
+		{"sixteen samples at their bounds", seventeenth, sixteen, nil},
+		{"17 samples", seventeenth, append(sample(2, 0), sixteen[1:]...), refused(-1, browser.FaultLatency)},
+		{"a sample of 60,001 ms", seventeenth, sample(2, browser.MaxLatencyMS+1), refused(-1, browser.FaultLatency)},
+		{"a sample below 0 ms", seventeenth, sample(2, -1), refused(-1, browser.FaultLatency)},
+		{"a sample of seq 0", seventeenth, sample(0, 90), refused(-1, browser.FaultLatency)},
+		{"a sample of the batch itself", seventeenth, sample(seventeenth.Seq, 90), refused(-1, browser.FaultLatency)},
+		{"samples beside a batch refused first", batchOf(), sample(2, -1), refused(-1, browser.FaultCount)},
+	} {
+		if got := browser.CheckBatch(tc.b, tc.latency); (got == nil) != (tc.want == nil) ||
+			got != nil && *got != *tc.want {
+			t.Errorf("%s was answered %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		b    browser.Batch
@@ -88,6 +115,9 @@ func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 		{"64 events", batchOf(sixtyFour...), nil},
 		{"no seq", browser.Batch{Boot: batchBoot, Events: everyKind()}, refused(-1, browser.FaultMissing)},
 		{"a seq below 1", browser.Batch{Seq: -1, Boot: batchBoot, Events: everyKind()},
+			refused(-1, browser.FaultBounds)},
+		{"a seq of 2^53 - 1", browser.Batch{Seq: browser.MaxBatchSeq, Boot: batchBoot, Events: everyKind()}, nil},
+		{"a seq of 2^53", browser.Batch{Seq: browser.MaxBatchSeq + 1, Boot: batchBoot, Events: everyKind()},
 			refused(-1, browser.FaultBounds)},
 		{"no boot", browser.Batch{Seq: 1, Events: everyKind()}, refused(-1, browser.FaultMissing)},
 		{"a boot in capitals", browser.Batch{Seq: 1, Boot: strings.ToUpper(batchBoot), Events: everyKind()},
@@ -184,7 +214,7 @@ func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 		{"the first of two faults", batchOf(everyKind()[0], edited(tab, func(e *browser.Event) { e.Tab = "x" }),
 			edited(nav, func(e *browser.Event) { e.Action = "home" })), refused(1, browser.FaultID)},
 	} {
-		got := browser.CheckBatch(tc.b)
+		got := browser.CheckBatch(tc.b, nil)
 		switch {
 		case tc.want == nil && got != nil:
 			t.Errorf("%s was refused %+v, want it taken", tc.name, *got)
@@ -217,7 +247,7 @@ func TestNoRefusalOfABatchQuotesWhatItCarried(t *testing.T) {
 		edited(15, func(e *browser.Event) { e.Kind = marker }),
 		edited(9, func(e *browser.Event) { e.Action, e.Text = "dismiss", marker }),
 	} {
-		got := browser.CheckBatch(batchOf(everyKind()[0], e))
+		got := browser.CheckBatch(batchOf(everyKind()[0], e), nil)
 		if got == nil {
 			t.Errorf("an event of %s holding the marker was taken, want it refused", e.Kind)
 			continue

@@ -32,12 +32,13 @@ type outcome struct {
 	Expected  int64                 `json:"expected"`
 }
 
-// inputAnswer is the probe's answer about its input: each record sent, each
-// call made on the stand-in page, each event's word to the prompts that it
-// touched the page, true where it closes a popup, each entry logged, and its
-// clock.
+// inputAnswer is the probe's answer about its input: what its call answered,
+// each record sent, each call made on the stand-in page, each batch it told
+// the screen drew, each event's word to the prompts that it touched the page,
+// true where it closes a popup, each entry logged, and its clock.
 type inputAnswer struct {
-	Sent []struct {
+	Answered string `json:"answered"`
+	Sent     []struct {
 		Header outcome `json:"header"`
 		At     int64   `json:"at"`
 	} `json:"sent"`
@@ -45,6 +46,12 @@ type inputAnswer struct {
 		Kind string `json:"kind"`
 		Args []any  `json:"args"`
 	} `json:"applied"`
+	Drew []struct {
+		Epoch        int64 `json:"epoch"`
+		Seq          int64 `json:"seq"`
+		DispatchedMS int64 `json:"dispatched_ms"`
+		AppliedMS    int64 `json:"applied_ms"`
+	} `json:"drew"`
 	Touched []bool           `json:"touched"`
 	Logged  []map[string]any `json:"logged"`
 	Now     int64            `json:"now"`
@@ -85,9 +92,11 @@ func (p *inputProbe) send(seq int64, events ...browser.Event) inputAnswer {
 	return p.do("batch", jobA, batchOf(1, seq, boot, events...))
 }
 
-// batchOf is the record a relay hands on for epoch's batch seq.
+// batchOf is the record a relay hands on for epoch's batch seq, stamped as
+// handed over now.
 func batchOf(epoch, seq int64, boot string, events ...browser.Event) map[string]any {
-	return map[string]any{"t": "batch", "v": 1, "epoch": epoch, "seq": seq, "boot": boot, "events": events}
+	return map[string]any{"t": "batch", "v": 1, "epoch": epoch, "seq": seq, "boot": boot, "events": events,
+		"dispatched_ms": time.Now().UnixMilli()}
 }
 
 // moveTo is a mouse move to x, 10 on the stand-in's first frame.
@@ -226,6 +235,170 @@ func (p *inputProbe) applied(what string, seq int64, events int) {
 		p.t.Fatalf("%s: batch %d was answered %+v, want it applied once, with %d events, as its last answer", what,
 			seq, got, events)
 	}
+}
+
+// A BATCH THAT DREW TELLS THE SCREEN WHEN IT APPLIED: a batch whose applied
+// events hold one that draws tells the screen its epoch, seq, the relay's
+// handover instant and the instant its last event finished, though a later
+// event was refused, and so does a release that lets go of a press, which the
+// browser answers as any release; one of copy, confirm_field and a release
+// with nothing pressed alone, one refused at its first event, and one whose
+// only event that draws was refused tell it nothing. On the probe's clock,
+// over a stand-in page, on each Node.
+//
+// Mutations, each red: tell the screen of every batch; stamp a batch applied
+// as it arrived; read every release as drawing nothing, or as drawing.
+func TestABatchThatDrewTellsTheScreenWhenItApplied(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		p.do("stall", []string{"move"})
+		b := batchOf(1, 1, boot, moveTo(1), copied)
+		p.do("batch", jobA, b)
+		p.do("advance", 30)
+		a := p.do("apply_done")
+		if len(a.Drew) != 1 || a.Drew[0].Epoch != 1 || a.Drew[0].Seq != 1 ||
+			a.Drew[0].DispatchedMS != b["dispatched_ms"].(int64) || a.Drew[0].AppliedMS != a.Now {
+			t.Fatalf("a move, then a copy of nothing selected, done 30 ms after they came, told the screen %+v, "+
+				"want batch 1/1 handed over at %d and applied at %d", a.Drew, b["dispatched_ms"], a.Now)
+		}
+		p.do("stall", false)
+		p.do("found", safeField)
+		p.send(2, copied, browser.Event{Kind: browser.EventRelease},
+			browser.Event{Kind: browser.EventConfirmField, Field: "f1"})
+		p.applied("a copy, a release and a word on a field", 2, 3)
+		p.do("dialog", true)
+		p.send(3, moveTo(2))
+		p.do("dialog", false)
+		p.send(4, copied, browser.Event{Kind: browser.EventTab, Tab: "t9"})
+		if got := p.last.answers(4); len(got) != 1 || got[0].Applied != 1 || got[0].Reason != browser.RefusedNoTab {
+			t.Fatalf("a copy then a tab of no page was answered %+v, want the copy applied and the tab refused", got)
+		}
+		if a := p.last; len(a.Drew) != 1 {
+			t.Errorf("batches that drew nothing told the screen %+v, want only batch 1 told", a.Drew[1:])
+		}
+		x, y := 5.0, 5.0
+		p.send(5, browser.Event{Kind: browser.EventMouse, Action: string(browser.MouseDown), X: &x, Y: &y,
+			Button: browser.ButtonRight, Frame: &browser.FrameRef{Boot: boot, Seq: 1}})
+		p.send(6, browser.Event{Kind: browser.EventRelease})
+		p.applied("a release of the button pressed", 6, 1)
+		p.send(7, browser.Event{Kind: browser.EventRelease})
+		p.applied("a release with nothing pressed", 7, 1)
+		var told []int64
+		for _, d := range p.last.Drew {
+			told = append(told, d.Seq)
+		}
+		if !slices.Equal(told, []int64{1, 5, 6}) {
+			t.Errorf("a press, its release and a release of nothing told the screen of batches %v, want 1, 5 and 6",
+				told)
+		}
+	})
+}
+
+// A BATCH THAT ENDS UNDER A DIALOG TELLS THE SCREEN NOTHING: a click, applied,
+// whose page opened a dialog on the page in view as it landed tells the screen
+// nothing, the dialog being what it led to; and the batch answering the
+// dialog, which closes it, tells the screen once it applied, though it began
+// under it. On the probe's clock, over a stand-in page, on each Node.
+//
+// Mutations, each red: tell the screen of a batch whatever is open as it ends;
+// ask whether a dialog is open as the batch begins.
+func TestABatchThatEndsUnderADialogTellsTheScreenNothing(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		x, y := 5.0, 5.0
+		click := browser.Event{Kind: browser.EventMouse, Action: string(browser.MouseClick), X: &x, Y: &y,
+			Button: browser.ButtonRight, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+		p.do("stall", []string{"up"})
+		p.do("batch", jobA, batchOf(1, 1, boot, click))
+		p.do("dialog", true)
+		p.do("apply_done")
+		p.applied("a click whose page opened a dialog", 1, 1)
+		if len(p.last.Drew) != 0 {
+			t.Errorf("a click whose page opened a dialog as it landed told the screen %+v, want nothing", p.last.Drew)
+		}
+		p.do("stall", false)
+		p.send(2, browser.Event{Kind: browser.EventDialog, Dialog: "d1", Action: string(browser.DialogAccept)})
+		p.applied("the dialog's answer", 2, 1)
+		if d := p.last.Drew; len(d) != 1 || d[0].Seq != 2 || d[0].AppliedMS != p.last.Now {
+			t.Errorf("the answer that closed the dialog told the screen %+v, want batch 2, applied at %d", d,
+				p.last.Now)
+		}
+	})
+}
+
+// A SEQ NO NUMBER HOLDS EXACTLY IS ANSWERED NOWHERE: the box reads a batch's
+// seq as a JavaScript number, so one of 2^53, past internal/browser's
+// MaxBatchSeq, where two seqs read as one number, is bad_batch, ending the
+// relay's connection, and one of 2^53 - 1 is taken. On the probe, on each
+// Node.
+//
+// Mutation: read a seq as any integer.
+func TestASeqNoNumberHoldsExactlyIsAnsweredNowhere(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		for _, tc := range []struct {
+			seq  int64
+			want string
+		}{{browser.MaxBatchSeq, ""}, {browser.MaxBatchSeq + 1, "bad_batch"}} {
+			if got := p.do("batch", jobA, batchOf(1, tc.seq, boot, moveTo(1))).Answered; got != tc.want {
+				t.Errorf("a batch of seq %d was answered %q, want %q", tc.seq, got, tc.want)
+			}
+		}
+	})
+}
+
+// A GAP TELLS THE SCREEN ONLY OF A BATCH APPLIED: a batch given up at its gap,
+// and one waiting below it given up with it, never apply and tell the screen
+// nothing; the gap's letting go of a press, in the missing batch's turn, is no
+// batch and tells it nothing, though the page sees the press let go; the batch
+// waiting at the seq after, admitted at the gap, tells it once it applied, the
+// letting go done, with its own handover; and a release after finds nothing
+// pressed and tells nothing. On the probe's clock, over a stand-in page, on
+// each Node.
+//
+// Mutations, each red: tell the screen of the gap's letting go; tell it of a
+// batch given up; play the batch after while the letting go is under way;
+// keep on the box's account the press the gap let go.
+func TestAGapTellsTheScreenOnlyOfABatchApplied(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		gap := int(browser.InputBudget / time.Millisecond)
+		p.send(1, leftPress())
+		p.send(4, moveTo(4))
+		p.do("advance", gap/2)
+		p.send(3, moveTo(3))
+		after := batchOf(1, 5, boot, moveTo(5))
+		p.do("batch", jobA, after)
+		p.do("stall", []string{"up"})
+		p.do("advance", gap-gap/2)
+		for _, seq := range []int64{3, 4} {
+			if got := p.last.answers(seq); len(got) != 1 || got[0].Result != "out_of_order" || got[0].Expected != 5 {
+				t.Fatalf("batch %d, given up at batch 4's gap, was answered %+v, want out_of_order expecting 5", seq,
+					got)
+			}
+		}
+		p.do("advance", 30)
+		p.do("stall", false)
+		a := p.do("apply_done")
+		p.applied("batch 5, admitted at batch 4's gap", 5, 1)
+		var told []int64
+		for _, d := range a.Drew {
+			told = append(told, d.Seq)
+		}
+		if !slices.Equal(told, []int64{1, 5}) {
+			t.Fatalf("a press, two batches given up at a gap, its letting go and the batch after told the screen "+
+				"of batches %v, want 1 and 5 alone", told)
+		}
+		if d := a.Drew[1]; d.DispatchedMS != after["dispatched_ms"].(int64) || d.AppliedMS != a.Now {
+			t.Errorf("batch 5 told the screen it was handed over at %d and applied at %d, want %d and %d, the "+
+				"letting go done", d.DispatchedMS, d.AppliedMS, after["dispatched_ms"], a.Now)
+		}
+		p.send(6, browser.Event{Kind: browser.EventRelease})
+		p.applied("a release once the gap let go", 6, 1)
+		if got := p.last.Drew; len(got) != 2 {
+			t.Errorf("a release once the gap let go of the press told the screen %+v, want nothing", got[2:])
+		}
+	})
 }
 
 // BATCHES APPLY IN ORDER, ONCE EACH: a batch after one missing waits for it and
@@ -737,15 +910,15 @@ func TestAnEventItsPageCannotTakeIsRefusedWithWhy(t *testing.T) {
 	})
 }
 
-// A BATCH THIS BUILD CANNOT READ IS REFUSED WHOLE: a batch holding an event
-// of a kind this build does not read, one whose kind is a list naming a kind,
-// an event with a member its kind does not declare or a value past its
-// kind's, or a key a batch does not declare, is answered undeclared at
-// index 0 with nothing applied, not even the events before it this build
-// reads, and takes its place, so the next batch applies. A person's text is
-// 1 to control.text_chars code points, well formed, its only controls LF and
-// TAB; a key names a key that types no text, or a letter's or digit's place
-// under Alt, Control or Meta. On each Node.
+// A BATCH THIS BUILD CANNOT READ IS REFUSED WHOLE: a batch holding an event of
+// a kind this build does not read, one whose kind is a list naming a kind, an
+// event with a member its kind does not declare or a value past its kind's, a
+// key a batch does not declare, or no whole number for when the relay handed it
+// over, is answered undeclared at index 0 with nothing applied, not even the
+// events before it this build reads, and takes its place, so the next batch
+// applies. A person's text is 1 to control.text_chars code points, well formed,
+// its only controls LF and TAB; a key names a key that types no text, or a
+// letter's or digit's place under Alt, Control or Meta. On each Node.
 //
 // Mutations, each red: apply the events it reads; count text in UTF-16
 // units; read a code without a modifier that makes it a shortcut.
@@ -788,12 +961,18 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		p := inputOn(t, env, nil)
 		keyBatch := batchOf(1, 1, boot, moveTo(1))
 		keyBatch["later"] = 1
-		batches := []map[string]any{keyBatch}
-		names := []string{"a batch with a key it does not declare"}
+		unstamped := batchOf(1, 2, boot, moveTo(1))
+		delete(unstamped, "dispatched_ms")
+		stampedText := batchOf(1, 3, boot, moveTo(1))
+		stampedText["dispatched_ms"] = "1764000000000"
+		batches := []map[string]any{keyBatch, unstamped, stampedText}
+		names := []string{"a batch with a key it does not declare", "a batch with no handover instant",
+			"a batch whose handover instant is no number"}
 		for what, e := range undeclared {
 			names = append(names, what)
-			batches = append(batches, map[string]any{"t": "batch", "v": 1, "epoch": 1,
-				"seq": int64(len(batches) + 1), "boot": boot, "events": []any{moveTo(1), e}})
+			b := batchOf(1, int64(len(batches)+1), boot)
+			b["events"] = []any{moveTo(1), e}
+			batches = append(batches, b)
 		}
 		for i, b := range batches {
 			seq := int64(i + 1)

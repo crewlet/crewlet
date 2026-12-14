@@ -229,9 +229,9 @@
 // # A person's input on the seat's holder
 //
 // A person who holds a seat's browser acts in it through the hand-back's
-// channel, a batch at a time ([Job.Batch]), the latency samples a newer node
-// hands on beside it read whole and kept nowhere here, and the job plays it in
-// one order. Owner: the tenure its last read found live is the request's
+// channel, a batch at a time ([Job.Batch]), the latency samples their panel
+// hands on beside it kept for the hold's trace (below), and the job plays it
+// in one order. Owner: the tenure its last read found live is the request's
 // owner's at its epoch, else control_not_held, and unavailable while that read
 // is unread or spent. Bucket: browser.BatchRate a second of the job, the node's
 // 200 beside, else too_fast with the wait; a retry pays as a batch, so the
@@ -272,4 +272,33 @@
 // later hold, the relay hands that hold first and the batch is not_held, since
 // one hold's input never applies under the next. Nothing a batch carries is
 // logged: a line names its seq and result.
+//
+// # How fast a person's input showed
+//
+// While a job states a person's hold, its box plays batch and its relay takes
+// browser.ControlFPS, a poll's answer paces the box's frames at that rate
+// ([Poll]), five times the watch rate, so the page they drive shows their
+// input as it lands. The rate rides on the stated hold, so the first answer
+// stating none, however the hold ended or lapsed, its lease unread or the job
+// closed, asks the watch rate again. A box that plays no batch is never asked
+// it, since a hold with no input shows nothing faster; nor is one whose
+// check-ins never named it among the rates its relay takes, since a relay
+// keeps its last watch at a rate it does not know, so a screen not yet on
+// would stay dark. Both are the check-ins' words, so a check-in can move the
+// poll's answer, which [Job.Checkin] returns to its hub rather than waking it.
+//
+// A tenure keeps two measures of its newest [MaxHoldSamples] batches, on two
+// clocks never compared: key_to_paint, the panel's, from a batch's first event
+// to its paint of the frame tagged with it, which the panel hands on beside a
+// later batch and the job takes once the owner step passes; and box, the
+// box's, from its relay handing a batch over to that frame, handed on by the
+// hub from a frame it took as the newest ([Job.Frame]). Each is taken once a
+// batch and only for one the tenure queued, so a repeat, or a figure of no
+// batch of its own, is dropped: a retry answered from the record, or a copy
+// withdrawn, adds none, and the box tags only the first frame showing a batch
+// it applied, so one it gave up at its gap has neither. The trace carries each
+// as its count, p50 and p95 by nearest rank, each a sample, never an average a
+// clock's jump would drag, and none for a tenure with no sample; a seat moved
+// mid-hold traces what the job ending it took. A figure is a seq and
+// milliseconds, nothing a batch carried.
 package control

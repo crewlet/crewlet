@@ -74,8 +74,14 @@ export const REASONS = Object.freeze([
 // NAVIGATE is the page's method each navigation calls.
 const NAVIGATE = Object.freeze({ back: "goBack", forward: "goForward", reload: "reload" })
 
-// BATCH_KEYS are the keys a batch record declares.
-const BATCH_KEYS = new Set(["t", "v", "epoch", "seq", "boot", "events"])
+// BATCH_KEYS are the keys a batch record declares, dispatched_ms the relay's
+// clock as it handed the batch over.
+const BATCH_KEYS = new Set(["t", "v", "epoch", "seq", "boot", "events", "dispatched_ms"])
+
+// QUIET are the kinds of event that draw nothing: a batch of them alone tells
+// the screen nothing (drew). A release draws only where it lets go of a press
+// (draws).
+const QUIET = Object.freeze(["copy", "confirm_field"])
 
 // The grammars of what a batch names: a boot, and the ids of a tab, a dialog
 // and a select of it, and of what a person's word lets their typing into, an
@@ -100,12 +106,14 @@ const ASKED = Symbol("asked")
 // launch.json's control, device_max its frames'; pages the live view's
 // registry, prompts what pages ask (prompts.mjs) and guard the field a page
 // has focused (guard.mjs); frame(boot, seq) the frame the screen sent of that
-// boot and seq, among its last frames.kept; hold() the hold that lives ({job,
+// boot and seq, among its last frames.kept; drew({epoch, seq, dispatched_ms,
+// applied_ms}) tells the screen of a batch an event of which, applied, drew,
+// applied_ms as its last event finished; hold() the hold that lives ({job,
 // epoch, phase}); send(job, header) sends a record to a relay of job; and
 // see(job, record) puts record in view as the person asks, the model's server
 // following it.
 export class Input {
-  constructor({ clock, log, bounds, deviceMax, pages, prompts, guard, frame, hold, send, see }) {
+  constructor({ clock, log, bounds, deviceMax, pages, prompts, guard, frame, drew, hold, send, see }) {
     this.clock = clock
     this.log = log
     this.bounds = bounds
@@ -114,6 +122,7 @@ export class Input {
     this.prompts = prompts
     this.guard = guard
     this.frame = frame
+    this.drew = drew
     this.hold = hold
     this.send = send
     this.see = see
@@ -144,10 +153,11 @@ export class Input {
   }
 
   // batch is a batch record from the relay of job, taken, or answered with
-  // why it ends the relay's connection: one whose epoch or seq is no positive
-  // integer can be answered nowhere.
+  // why it ends the relay's connection: one whose epoch is no positive
+  // integer, or whose seq is none from 1 that a number holds exactly
+  // (internal/browser's MaxBatchSeq), can be answered nowhere.
   batch(job, b) {
-    if (!Number.isInteger(b.epoch) || b.epoch < 1 || !Number.isInteger(b.seq) || b.seq < 1) return "bad_batch"
+    if (!Number.isInteger(b.epoch) || b.epoch < 1 || !Number.isSafeInteger(b.seq) || b.seq < 1) return "bad_batch"
     if (job !== this.job) this.forget(job)
     const book = this.bookOf(b.epoch)
     if (book === undefined) return void this.answer(job, { epoch: b.epoch, seq: b.seq }, refused(0, "not_held"))
@@ -257,18 +267,28 @@ export class Input {
         if (this.heldBy(job, book.epoch)) await this.release()
         continue
       }
+      const told = { drew: false }
       let outcome
       try {
-        outcome = await this.play(job, b)
+        outcome = await this.play(job, b, told)
       } catch (err) {
         this.log("input_failed", { error: describe(err) })
         outcome = refused(0, "page_unresponsive")
       }
+      const applied = this.clock.now()
       book.live.delete(b.seq)
       const answered = this.answer(job, b, outcome, this.counted(b))
       if (this.books.get(book.epoch) === book) {
         book.records.set(b.seq, answered)
         if (book.records.size > this.bounds.records) book.records.delete(book.records.keys().next().value)
+      }
+      // A batch that ends with a dialog open on the page in view, which it
+      // opened or played under, is told nothing: what it led to is the dialog
+      // the state names, and the page shows its change only once that is
+      // answered. One that answered it ends with it closed, Playwright telling
+      // a dialog closed before its answer settles.
+      if (outcome.applied > 0 && told.drew && !this.prompts.dialogOn(this.pages.view?.page)) {
+        this.drew({ epoch: b.epoch, seq: b.seq, dispatched_ms: b.dispatched_ms, applied_ms: applied })
       }
     }
   }
@@ -277,11 +297,11 @@ export class Input {
   // read it, or where it was made against another boot; else its events
   // applied in order while its epoch's hold holds, the first refused answered
   // at its index and none after it applied, with the text the last copy
-  // applied read. turn, playing as it applies, keeps the guard's finding read
-  // at its first key, text or copy (found), for the page it was read on (on),
-  // until an event that may move the page's focus: one check a batch while
-  // the person types.
-  async play(job, b) {
+  // applied read, told.drew set where one applied draws. turn, playing as it
+  // applies, keeps the guard's finding read at its first key, text or copy
+  // (found), for the page it was read on (on), until an event that may move
+  // the page's focus: one check a batch while the person types.
+  async play(job, b, told) {
     const events = this.read(b)
     if (events === undefined) return refused(0, "undeclared")
     if (b.boot !== this.pages.boot) return refused(0, "boot_changed")
@@ -289,11 +309,13 @@ export class Input {
     this.playing = turn
     let outcome = { result: "applied", applied: events.length }
     for (let i = 0; i < events.length; i++) {
+      const drawn = draws(events[i], this.held)
       const why = this.holds() ? await this.event(turn, events[i]) : "not_held"
       if (why !== undefined) {
         outcome = refused(i, why)
         break
       }
+      if (drawn) told.drew = true
       if (moves(events[i])) turn.found = undefined
     }
     if (turn.copied === undefined) return outcome
@@ -341,10 +363,12 @@ export class Input {
 
   // read is b's events as this build reads them, or undefined where it
   // cannot read b whole: a key it does not declare, a boot off its grammar,
-  // no event or more than control.batch_events, or an event off its kind.
+  // no handover instant, no event or more than control.batch_events, or an
+  // event off its kind.
   read(b) {
     if (Object.keys(b).some((key) => !BATCH_KEYS.has(key))) return undefined
     if (typeof b.boot !== "string" || !BOOT.test(b.boot)) return undefined
+    if (!Number.isSafeInteger(b.dispatched_ms) || b.dispatched_ms < 0) return undefined
     const events = b.events
     if (!Array.isArray(events) || events.length < 1 || events.length > this.bounds.batch_events) return undefined
     return events.every((e) => this.readable(e)) ? events : undefined
@@ -895,6 +919,14 @@ function opens(picker, e) {
       (k.needs === undefined || held.includes(k.needs)) &&
       !(k.unless ?? []).some((m) => held.includes(m)),
   )
+}
+
+// draws is whether e, applied, may change what the page shows: an event of
+// any kind but QUIET's, and a release where held names a press, since the
+// page sees each key or button it lets go of, a button's with a click.
+function draws(e, held) {
+  if (e.kind === "release") return (held?.pressed.length ?? 0) > 0
+  return !QUIET.includes(e.kind)
 }
 
 // moves is whether e may move the page's focus, so the guard reads the field
