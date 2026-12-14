@@ -154,9 +154,9 @@ func Tail(s string, max int) string {
 // A FRAGMENT IS THE ONE THING IT MAY NOT SHOW, because a reader handed the
 // first two hundred bytes of a message reads them as the message. A size says
 // how much is missing, and the digest is what still lets a reader tell two
-// omitted values apart: the round-cap judge's whole question is whether two
-// calls were the same call, and two identical bodies share a digest where two
-// different ones do not.
+// omitted values apart: a ledger's reader asks whether two calls were the
+// same call, and two identical bodies share a digest where two different ones
+// do not.
 func Omitted(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return fmt.Sprintf("(%s not shown, digest %s)", Size(len(text)), hex.EncodeToString(sum[:4]))
