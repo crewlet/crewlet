@@ -60,14 +60,26 @@ func some(s string) *string { return &s }
 
 // memory is a memory file's change, kept whole.
 func memory(path string, base, captured *string) executorkeep.FileChange {
-	return executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
-		Base: base, Captured: captured}
+	return change(path, executorkeep.WholeFile, base, captured)
 }
 
 // index is the memory index's change, kept by entry.
 func index(base, captured *string) executorkeep.FileChange {
-	return executorkeep.FileChange{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
-		Format: memoryIndex{}.Name(), Base: base, Captured: captured}
+	return change("MEMORY.md", memoryIndex{}, base, captured)
+}
+
+// change is a memory file's change in format f, as a capture carries it: its
+// base by digests and its content inline.
+func change(path string, f executorkeep.Format, base, captured *string) executorkeep.FileChange {
+	c := executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory, Format: f.Name(), Captured: captured}
+	if base != nil {
+		b := executorkeep.BaseOf(f, *base)
+		c.Base = &b
+	}
+	if captured != nil {
+		c.Digest, c.Size = executorkeep.FileDigest(*captured), int64(len(*captured))
+	}
+	return c
 }
 
 // turnOf is one turn's capture of ana's Claude Code files.
@@ -340,5 +352,61 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	}
 	if set := harnessSet(t, n); len(set.Files) != 0 {
 		t.Errorf("the removed seat still keeps %d harness files", len(set.Files))
+	}
+}
+
+// A FILE THE CAPTURE SEALED IS KEPT IN THAT OBJECT, and what the capture left
+// out before the writer is named beside what the writer left out: a turn's
+// request carries an object reference, never the bytes past its room, and a
+// merge that keeps the file as the turn left it names the object rather than
+// seal it again. Mutation: seal every planned content anew, and the row names
+// another object; drop the turn's left-out files, and the set never names
+// them.
+func TestACapturesSealedFileIsKeptInItsObject(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	big := strings.Repeat("m", executordomain.HarnessInlineMaxBytes+1)
+	sealed, err := objects.PutHarnessFile(t.Context(), "ana", "claude-code", "memory/big.md", big)
+	if err != nil {
+		t.Fatalf("seal the captured file: %v", err)
+	}
+	f := memory("memory/big.md", nil, nil)
+	f.Object, f.Digest, f.Size = &sealed, executorkeep.FileDigest(big), int64(len(big))
+	ht := turnOf(newTurnID(), f)
+	ht.LeftOut.Add("skills/deploy/SKILL.md", executorkeep.LeftDelivered)
+	res := applyTurn(t, harnessWriter(t, n, objects), ht)
+
+	set := harnessSet(t, n)
+	row, ok := fileIn(set, "memory/big.md")
+	if !ok || row.Inline || row.Object.Key != sealed.Object.Key {
+		t.Fatalf("the sealed file's row is %+v; want it naming the capture's object %s", row, sealed.Object.Key)
+	}
+	want := []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
+	if !slices.Equal(res.LeftOut.Files, want) || set.LeftOut == nil || !slices.Equal(set.LeftOut.Files, want) {
+		t.Errorf("the apply named left out %+v and the set %+v; want %+v", res.LeftOut, set.LeftOut, want)
+	}
+}
+
+// A CHANGE NO CAPTURE MAKES IS REFUSED, NEVER GUESSED AT: content inline and
+// in an object at once, inline content its digest does not name, and a base
+// keying one entry twice. Mutation: drop a check, and that change applies.
+func TestAChangeNoCaptureMakesIsRefused(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	both := memory("memory/a.md", nil, some("A"))
+	both.Object = &executorkeep.SealedObject{}
+	lying := memory("memory/a.md", nil, some("A"))
+	lying.Digest = executorkeep.FileDigest("B")
+	twice := memory("memory/a.md", some("A"), some("B"))
+	twice.Base.Entries = append(twice.Base.Entries, twice.Base.Entries[0])
+	for name, f := range map[string]executorkeep.FileChange{"inline and sealed": both, "a lying digest": lying,
+		"a base keyed twice": twice} {
+		if _, err := w.ApplyHarnessTurn(t.Context(), engineCall(), turnOf(newTurnID(), f)); !errors.Is(err,
+			executordomain.ErrInvalid) {
+			t.Errorf("%s: the apply answered %v; want ErrInvalid", name, err)
+		}
 	}
 }

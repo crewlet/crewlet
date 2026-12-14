@@ -167,17 +167,25 @@ func FileDigest(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FileChange is one file of a turn's capture: as the turn's box was given it
-// (Base, nil where the box was given none) and as the turn left it (Captured,
-// nil where the turn removed it). Format names the [Format] its entries are
-// merged by.
+// FileChange is one file of a turn's capture, as it crosses to the log's
+// writer: the base its box was given, by digests ([FileBase], nil where the
+// box was given none), and what the turn left, as Digest and Size name it,
+// carried inline (Captured) or sealed in an object (Object) by the node that
+// took it; neither where the turn removed the file. Format names the
+// [Format] its entries are merged by.
 type FileChange struct {
 	Path     string
 	Kind     FileKind
 	Format   string
-	Base     *string
+	Base     *FileBase
+	Digest   string
+	Size     int64
 	Captured *string
+	Object   *SealedObject
 }
+
+// Removed reports a change that removed its file.
+func (c FileChange) Removed() bool { return c.Captured == nil && c.Object == nil }
 
 // EntryAuthor is one writer a turn read, as provenance.Author names one, kept
 // beside the entries the turn wrote; its seat is declared a name, since a
@@ -272,6 +280,22 @@ const (
 	// LeftNoRoom is a change the record had no room for with every file's
 	// content in an object: its entries and paths alone filled it.
 	LeftNoRoom LeftOutReason = "no_room"
+
+	// LeftDelivered is a file the harness wrote at a path its launch
+	// delivered (a tool skill, a setup file, a file the engine keeps in
+	// the home), or under a delivered skill's name: a seat may not shadow
+	// what a person wrote around the gate that keeps it theirs.
+	LeftDelivered LeftOutReason = "delivered"
+
+	// LeftUnbased is a file of a box whose record of what its launch gave it
+	// no longer matched the digest the run's row kept: no change can be told
+	// from a base the run itself may have rewritten.
+	LeftUnbased LeftOutReason = "unbased"
+
+	// LeftUnapplied is a file of a capture no node applied: the data node
+	// the request reached runs an older build, which refused its shape
+	// during a rolling upgrade. The stored copy stands.
+	LeftUnapplied LeftOutReason = "unapplied"
 )
 
 // LeftOut is one file an apply did not keep, and why: its stored copy, if
@@ -297,6 +321,16 @@ func (l *LeftOuts) Add(p string, why LeftOutReason) {
 	}
 	shown := textcut.Bytes(strings.ToValidUTF8(p, "�"), HarnessPathMaxBytes)
 	l.Files = append(l.Files, LeftOut{Path: shown, Why: why})
+}
+
+// Join names every file other names, after l's, as [LeftOuts.Add] would.
+func (l *LeftOuts) Join(other LeftOuts) {
+	for _, f := range other.Files {
+		l.Add(f.Path, f.Why)
+	}
+	if other.More > 0 {
+		l.More += other.More
+	}
 }
 
 // Empty reports an apply that left nothing out.

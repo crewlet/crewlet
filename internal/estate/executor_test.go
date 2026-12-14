@@ -449,12 +449,20 @@ func harnessSetOf(handle, harness string) executordomain.HarnessSet {
 		LeftOut: &executordomain.HarnessLeftOut{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}
 }
 
-// harnessTurnOf is a turn's capture with every field set.
+// harnessTurnOf is a turn's capture with every field set: its one change
+// carries its content inline and in an object at once, which no writer takes
+// and the router carries all the same.
 func harnessTurnOf(harness string) executordomain.HarnessTurn {
-	base, captured := "- memory/a.md a\n", "- memory/a.md a\n- memory/b.md b\n"
+	captured := "- memory/a.md a\n- memory/b.md b\n"
+	base := executorkeep.BaseOf(executorkeep.WholeFile, "- memory/a.md a\n")
+	base.Unsplit = true
+	sealed := executorkeep.SealedObject{Object: objstore.Object{Key: sessionKey,
+		Hash: objstore.HashOf([]byte(captured)), Size: int64(len(captured))}, ContentKey: "k1"}
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
-			Format: executorkeep.WholeFile.Name(), Base: &base, Captured: &captured}}}
+			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
+			Size: int64(len(captured)), Captured: &captured, Object: &sealed}},
+		LeftOut: harnessLeftOuts()}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -794,6 +802,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
 	whole(t, "the case's file change", turn.Files[0])
+	whole(t, "the case's file base", *turn.Files[0].Base)
 	applied, err := writes.ApplyHarnessTurn(ctx, call, turn)
 	if err != nil || !applied.Recorded || applied.OpID != call.OpID || applied.Position != atLog(10) {
 		t.Errorf("harness turn = (%+v, %v)", applied, err)
