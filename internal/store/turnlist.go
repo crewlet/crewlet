@@ -754,6 +754,11 @@ type TurnShares struct {
 // TurnShares answers [TurnShares] for q, whose IDs name the turns. Nil IDs ask
 // about nothing, and every slice of the answer is non-nil.
 func (l *EventLog) TurnShares(ctx context.Context, q TurnQuery) (TurnShares, error) {
+	floorAt, unasked := askedFloor(q.FloorAt)
+	if unasked != nil {
+		return TurnShares{}, unasked
+	}
+	q.FloorAt = floorAt
 	out := TurnShares{Partials: []TurnPartial{}, Listed: []string{}, Unsettled: []UnsettledRow{}}
 	if len(q.IDs) == 0 {
 		return out, nil
@@ -761,11 +766,6 @@ func (l *EventLog) TurnShares(ctx context.Context, q TurnQuery) (TurnShares, err
 	if !q.Sort.Valid() {
 		return TurnShares{}, fmt.Errorf("%w: sort %q is not one of %s", ErrTurnSort, q.Sort, words.Or(TurnSorts))
 	}
-	floorAt, unasked := askedFloor(q.FloorAt)
-	if unasked != nil {
-		return TurnShares{}, unasked
-	}
-	q.FloorAt = floorAt
 	err := l.db.Read(ctx, func(tx *sql.Tx) error {
 		partials, err := turnPartials(ctx, tx, q, readShare, len(q.IDs), time.Time{})
 		if err != nil {
@@ -950,6 +950,11 @@ func (q TurnQuery) readsBack() bool {
 // position no page reaches. It runs the page's own statement, so a new page
 // filter applies here too.
 func (l *EventLog) ListedTurns(ctx context.Context, q TurnQuery) ([]string, error) {
+	floorAt, err := askedFloor(q.FloorAt)
+	if err != nil {
+		return nil, err
+	}
+	q.FloorAt = floorAt
 	out := []string{}
 	if len(q.IDs) == 0 {
 		return out, nil
@@ -957,11 +962,6 @@ func (l *EventLog) ListedTurns(ctx context.Context, q TurnQuery) ([]string, erro
 	if !q.Sort.Valid() {
 		return nil, fmt.Errorf("%w: sort %q is not one of %s", ErrTurnSort, q.Sort, words.Or(TurnSorts))
 	}
-	floorAt, err := askedFloor(q.FloorAt)
-	if err != nil {
-		return nil, err
-	}
-	q.FloorAt = floorAt
 	listed, err := turnPartials(ctx, l.db.sql, q, readListed, len(q.IDs), time.Time{})
 	if err != nil {
 		return nil, err
