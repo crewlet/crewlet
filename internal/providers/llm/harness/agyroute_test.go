@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -291,5 +292,61 @@ func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
 	slices.Sort(backstop)
 	if !slices.Equal(refused, backstop) || !slices.Contains(refused, "search_web") {
 		t.Errorf("the hook refuses %v, the backstop fails %v; want the same, search_web among them", refused, backstop)
+	}
+}
+
+// A CALL WHOSE STANDING INSTRUCTIONS ARE PAST WHAT ANTIGRAVITY CLI KEEPS IS
+// REFUSED BEFORE IT STARTS, AS OVERSIZE, NAMING THE BOUND: 1.5.30 cuts an
+// AGENTS.md past 24,000 bytes (measured), so the call is never run with its
+// instructions cut unseen, and the chain walks on to a member that may take
+// them. At the bound it runs.
+//
+// Mutation: drop the profile's max_bytes, or compare with >=, and a case
+// goes red.
+func TestAnAntigravityCallPastItsInstructionsBoundIsRefused(t *testing.T) {
+	t.Parallel()
+	// written is the AGENTS.md a request's call writes, the harness note on a
+	// phase that keeps the harness's own prompt included.
+	written := func(p *Provider, req llm.Request) int {
+		route := p.routeFor(req)
+		if route.KeepsDefault {
+			req = withHarnessNote(req)
+		}
+		system, _ := SplitSystem(req)
+		return len(route.Channel.File.Render(system))
+	}
+	for _, tc := range []struct {
+		name    string
+		past    int
+		refused bool
+	}{{"at the bound", 0, false}, {"past it", 1, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := fakeAs(t, "antigravity-cli", fakeScript{Responses: []fakeResponse{
+				{Text: "Done.", Usage: fakeUsage{Input: 100, Output: 9}}}}, nil)
+			host := newTestHost(t, "search")
+			req := phase(host)
+			req.Messages[0].Content = "s"
+			req.Messages[0].Content = strings.Repeat("s", 24000-written(p, req)+1+tc.past)
+			if got := written(p, req); got != 24000+tc.past {
+				t.Fatalf("the call writes %d bytes, want %d", got, 24000+tc.past)
+			}
+			_, err := p.Complete(t.Context(), req)
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("Complete: %v", err)
+				}
+				return
+			}
+			if llm.KindOf(err) != llm.KindOversize || !strings.Contains(fmt.Sprint(err), "24000") {
+				t.Fatalf("err = %v (kind %v), want oversize naming the bound", err, llm.KindOf(err))
+			}
+			if turns := host.latestTurns(); len(turns) != 0 {
+				t.Errorf("the harness ran: %+v", turns)
+			}
+			if p.SittingOut() != nil {
+				t.Error("an oversize call sat the entry out")
+			}
+		})
 	}
 }

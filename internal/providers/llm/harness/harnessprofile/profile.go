@@ -680,6 +680,13 @@ type SystemPromptFile struct {
 	// Discovered says the harness FINDS the file by location instead of being
 	// handed its path ([Discovery]).
 	Discovered Discovery `yaml:"discovered,omitempty"`
+
+	// MaxBytes is the most of the file, as written, the harness keeps whole:
+	// a call whose file would be longer is refused before the harness starts
+	// (an oversize failure), never run with its instructions cut unseen. Zero
+	// is no bound. Antigravity CLI cuts an AGENTS.md past 24,000 bytes
+	// (measured on 1.5.30).
+	MaxBytes int `yaml:"max_bytes,omitempty"`
 }
 
 // Discovery is how a harness comes to read a file it finds by location.
@@ -2754,6 +2761,10 @@ func (ch namedChannel) validate(add func(string, ...any)) {
 		// bare, and the operator meant the frontmatter to reach the harness.
 		add("%s.file is set but the channel writes no file — give %s.args a {file} "+
 			"placeholder, set %s.env, or make the file discovered", f, f, f)
+	}
+	if ch.File.MaxBytes < 0 {
+		add("%s.file.max_bytes is %d — give the most bytes the harness keeps of the "+
+			"file, or leave it unset for no bound", f, ch.File.MaxBytes)
 	}
 	if tpl := ch.File.Template; tpl != "" && !strings.Contains(tpl, "{system}") {
 		add("%s.file.template has no {system} placeholder — every call would hand "+

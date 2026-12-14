@@ -441,6 +441,14 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	if route.Channel.Declared() {
 		system, req = SplitSystem(req)
 	}
+	if bound := route.Channel.File; bound != nil && bound.MaxBytes > 0 && system != "" {
+		if n := len(bound.Render(system)); n > bound.MaxBytes {
+			return nil, p.fail(llm.KindOversize, fmt.Errorf("the call's standing instructions are %d bytes "+
+				"in %s, past the %d the %s harness keeps whole (%s.file.max_bytes); shorten the seat's "+
+				"prompt, policies or memory, or put this phase on an entry with another harness",
+				n, bound.FileName(), bound.MaxBytes, p.harness, route.Field))
+		}
+	}
 	prompt, err := RenderPrompt(req)
 	if err != nil {
 		return nil, p.fail(llm.KindFatal, err)

@@ -417,8 +417,9 @@ func agyBriefLine(brief string) ([]byte, error) {
 }
 
 // agyRuleMax is the most bytes of standing instructions a run's AGENTS.md
-// holds: 1.5.30 keeps no more of a rules file (PLAN's round 4, measured), so
-// a run whose instructions are longer is refused rather than cut unseen.
+// holds: 1.5.30 keeps no more of a rules file (measured), so a run whose
+// instructions are longer is refused rather than cut unseen. The profile's
+// bound on a call's AGENTS.md is the same figure (append_system_prompt).
 const agyRuleMax = 24000
 
 // agyHookTimeout is how long 1.5.30 waits on one of the run's hooks, in

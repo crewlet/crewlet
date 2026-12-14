@@ -670,7 +670,8 @@ A seat's `llm` (and every per-phase field) takes a **list**, tried in order for 
 - a missing or expired login (`auth`);
 - a `timeout`;
 - a run that failed for no reason the profile recognises (`server`: an error or overload the harness relayed from its vendor, a crash, a run not seen to its end; see [a helper that outlives the harness](#a-helper-that-outlives-the-harness));
-- output this build can no longer read (`profile_drift`), treated the same.
+- output this build can no longer read (`profile_drift`), treated the same;
+- standing instructions longer than the entry's harness keeps whole (`oversize`, its profile's [`file.max_bytes`](#a-channel-with-a-shape)), refused before the harness starts, and not sat out, since the next call may be shorter.
 
 Only a `fatal` failure stops the walk: a call the engine itself cannot make. That is a prompt it cannot render, a file of the call's it cannot write, or a harness it cannot start on this host (binary missing or not executable; no output file or process, refused before any harness exists; a `state_dir` whose filesystem keeps no lock per open file or whose volume could not reserve room for the harness's output; a process whose identity the engine could not read as it started, ended at once). Those are yours to fix. Apart from that last case, a harness that started is never `fatal`, however it ended.
 
@@ -1543,8 +1544,13 @@ is where the check matters.
 #### A channel with a shape
 
 **`file`** shapes the file a `{file}`, `env` or discovered channel writes:
-`{name, template, discovered}`. Without it the file is the system prompt alone,
-under a name no harness reads on its own.
+`{name, template, discovered, max_bytes}`. Without it the file is the system prompt alone,
+under a name no harness reads on its own. `max_bytes` is the most of the file, as
+written, the harness keeps whole: a call whose file would be longer is refused
+before the harness starts, as `oversize`, naming the bound, and the chain walks on
+([below](#falling-back-between-entries)), never running the call with its
+instructions cut unseen. `antigravity-cli` sets 24,000, where 1.5.30 cuts an
+`AGENTS.md` (measured).
 
 Kimi Code's only per-call channel is `--agent-file`, which takes an *agent
 definition*: YAML frontmatter naming the agent, describing it (required) and
@@ -3331,7 +3337,7 @@ reference](../reference/cli.md#crewlet-llm).
 `local tools`, `web` and `executor` are each one check (`binary`, `version`, `sign-in`, `usage`,
 `smoke`, `shell`, `web`, `executor`), kept as structure as well as text: whether it passed, what it
 found (the line), and for a failure its kind and remedy (the problems it raised). The kind is a
-failed call's (`auth`, `rate_limit`, `timeout`, `server`, `profile_drift`, `fatal`) where a probe's
+failed call's (`auth`, `rate_limit`, `timeout`, `server`, `profile_drift`, `oversize`, `fatal`) where a probe's
 call failed, and `config` where the entry or the harness's build is to change, so a client can tell
 a credential to replace from a setting to fix. The problems list is the checks' problems in line
 order. A skipped probe is no failure: the check that stopped it, a missing binary, carries the

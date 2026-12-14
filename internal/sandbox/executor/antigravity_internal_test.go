@@ -418,3 +418,18 @@ func TestAnAntigravityMCPCallIsLoggedAsItsServersTool(t *testing.T) {
 		t.Errorf("the transcript logs a call under the harness's route rather than its tool:\n%s", got)
 	}
 }
+
+// A RUN AND A CALL ARE HELD TO ONE BOUND ON THEIR AGENTS.md: the runner's
+// refusal and the profile's are the one figure 1.5.30 cuts a rules file at.
+//
+// Mutation: move either figure.
+func TestARunAndACallShareTheirInstructionsBound(t *testing.T) {
+	t.Parallel()
+	p, ok := harnessprofile.Builtin(AntigravityCLIName)
+	if !ok || p.AppendSystemPrompt.File == nil {
+		t.Fatal("no antigravity-cli profile with an AGENTS.md channel")
+	}
+	if got := p.AppendSystemPrompt.File.MaxBytes; got != agyRuleMax {
+		t.Errorf("the profile bounds a call's AGENTS.md at %d, the runner a run's at %d", got, agyRuleMax)
+	}
+}

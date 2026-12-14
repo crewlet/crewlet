@@ -418,6 +418,15 @@ const (
 	// of the vendor's. Treated as [KindServer] is: the chain walks on, since
 	// another member may read fine, and the entry is not sat out.
 	KindProfileDrift
+
+	// KindOversize is a call this member's harness cannot take whole: its
+	// standing instructions are past what the harness keeps of the file that
+	// carries them (Antigravity CLI cuts its AGENTS.md past 24,000 bytes,
+	// measured), refused before the harness starts rather than run with the
+	// instructions cut unseen. The chain walks on, since another member's
+	// harness may take them, and the entry is not sat out: the next call may
+	// be smaller.
+	KindOversize
 )
 
 func (k ErrorKind) String() string {
@@ -434,6 +443,8 @@ func (k ErrorKind) String() string {
 		return "canceled"
 	case KindProfileDrift:
 		return "profile_drift"
+	case KindOversize:
+		return "oversize"
 	default:
 		return "fatal"
 	}
