@@ -12,6 +12,10 @@
  * A directory finding is drawn on the page of the principal it names
  * ([findingOn]).
  *
+ * The three pages and the person peek are a chunk of their own, loaded as this
+ * module beside Settings' chunk rather than through its index
+ * (`app/lazyScreen.ts` says why).
+ *
  * # One join, drawn from both ends
  *
  * A person acts in this company as themself once the identity directory holds

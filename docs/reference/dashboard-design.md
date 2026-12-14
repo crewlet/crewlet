@@ -5226,7 +5226,7 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
                             doclet, artifacts, brand, spend, settings,
                             account), with
                             one file per screen inside it and an index.ts
-                            naming what its chunk exports. Five things sit
+                            naming what its chunk exports. Six things sit
                             outside that shape: NotFound, which belongs to no
                             directory and is what the dispatch falls through
                             to; routes/org/, the organization builder, one
@@ -5236,7 +5236,10 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
                             leaves alone; routes/gitlet/repo/ and
                             routes/gitlet/change/, Gitlet's repository and
                             change pages, each a chunk beside its section
-                            pages'; and routes/artifacts/new/, where each
+                            pages'; three Settings modules, the model wizard,
+                            the fleet flow and Access.tsx (People, Service
+                            accounts and API tokens), each a chunk beside
+                            Settings'; and routes/artifacts/new/, where each
                             kind's create page is a chunk of its own, never
                             prefetched either (see below)
   src/styles/               tokens, base, components, shell, frame, screens —
@@ -5311,7 +5314,7 @@ The suites run in **Europe/Berlin** under jsdom (`vitest.config.ts`), and `src/t
 
 **The engine's own suite loads the shell the way a browser does.** `internal/api` fetches `/dashboard` from the server, never from disk, and follows every file a browser is sent to: the shell's script, preload and stylesheet links, every static `import`, every lazy `import()`, the preload list Vite writes beside one (`__vite__mapDeps`, the only place a lazy chunk's own stylesheet is named, entries relative to `base`), each stylesheet's `url()`s and any `/static/` path a module holds. A file that does not answer 200 with the type a browser requires fails the build, naming the file still asking for it, because that is where the fix is. The converse fails too: a file under `assets/` that nothing reached is dead weight in every binary or a reference the crawl cannot read, and a crawl that silently skipped a lazy chunk would certify a screen nobody can open. Every stylesheet the crawl reaches, a lazy one included, is also held to the Content-Security-Policy.
 
-**A chunk per screen directory, and the next one fetched while nobody waits.** `app/lazyScreen.ts` loads every screen: one chunk per directory in the tree above (`routes/<dir>/index.ts`, held to `ScreenDir` by `app/lazy.test.tsx` both ways), plus one for the org builder (Company › Structure, larger than any whole workspace), one for the sign-in screens, and one per kind's create page (`routes/artifacts/new/`). Gitlet is three chunks, by address: section pages, a repository's pages, and a change's page with its peek. A screen's peek lives in its directory's chunk.
+**A chunk per screen directory, and the next one fetched while nobody waits.** `app/lazyScreen.ts` loads every screen: one chunk per directory in the tree above (`routes/<dir>/index.ts`, held to `ScreenDir` by `app/lazy.test.tsx` both ways), plus one for the org builder (Company › Structure, larger than any whole workspace), one for the sign-in screens, and one per kind's create page (`routes/artifacts/new/`). Gitlet is three chunks, by address: section pages, a repository's pages, and a change's page with its peek. Three Settings modules are chunks of their own: the model wizard and the fleet flow, drawn only while one is open, and `routes/settings/Access.tsx` (People, Service accounts and API tokens, with the person peek), which no other Settings screen draws and a person link in any workspace opens, and without which Settings' chunk would outgrow the chunk budget below. A screen's peek lives in its screen's chunk.
 
 The entry holds the frame (sidebar, page header, socket client) and nothing a screen draws, so a reader of the Inbox does not parse the org builder. The command palette and Ask Crewlet's panel are layers mounted only while open, each its own chunk and the first two the idle prefetch fetches; `app/lazy.test.tsx` refuses a static path to either from `main.tsx`.
 

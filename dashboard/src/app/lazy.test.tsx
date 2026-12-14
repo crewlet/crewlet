@@ -86,6 +86,7 @@ describe("which chunk draws a screen", () => {
         "home",
         "inbox",
         "doclet",
+        "access",
         "fleet-wizard",
         "live",
         "me",
@@ -199,6 +200,27 @@ describe("which chunk draws a screen", () => {
     }
   });
 
+  // ACCESS.TSX IS A CHUNK BESIDE SETTINGS', its three pages and the person peek
+  // they hold, so a person link fetches none of Settings (lazyScreen.ts says why).
+  // Mutation: draw People from Settings' chunk, or export the peek from its index.
+  test("People, service accounts, API tokens and the person peek are a chunk of their own", async () => {
+    const at = (...path: string[]) => {
+      const where = resolve(path);
+      return where.resolved ? chunkOf(where) : null;
+    };
+    expect(at("settings", "general")).toBe("settings");
+    expect(at("settings", "people")).toBe("access");
+    expect(at("settings", "service-accounts")).toBe("access");
+    expect(at("settings", "tokens")).toBe("access");
+    const drawn = ["ApiTokens", "People", "PersonPeek", "ServiceAccounts"];
+    const access = await loadChunk("access");
+    const settings = await loadChunk("settings");
+    for (const name of drawn) {
+      expect(name in access, name).toBe(true);
+      expect(name in settings, name).toBe(false);
+    }
+  });
+
   test("each kind's create page is a chunk of its own, and none is prefetched", () => {
     const doc = resolve(["artifacts", "new", "doc"]);
     const html = resolve(["artifacts", "new", "html"]);
@@ -233,6 +255,23 @@ describe("a chunk that does not load", () => {
     expect(message).toMatch(/Reload/);
     // The cause survives for whoever reads the console.
     expect((error as ChunkLoadError).cause).toBeInstanceOf(TypeError);
+  });
+
+  // ITS SENTENCE NAMES THE PAGES THE CHUNK DRAWS, and a sidebar group need not
+  // be them: the Access group's Sign-in policy and Delegated decisions are
+  // Settings' chunk's, so "The Access screens" would also blame two pages that load.
+  test("names each page of a sidebar group its chunk draws, and none it does not", async () => {
+    serve("access", () => Promise.reject(new TypeError("Failed to fetch")));
+    const error = await loadChunk("access").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChunkLoadError);
+    const title = (error as ChunkLoadError).title.toLowerCase();
+    const group = WORKSPACES.flatMap((ws) => ws.sections).filter((s) => s.group === "Access");
+    expect(group.length, "the sidebar has no Access group for this to read").toBeGreaterThan(1);
+    for (const section of group) {
+      const where = resolve(section.path);
+      const drawn = where.resolved && chunkOf(where) === "access";
+      expect(title.includes(section.label.toLowerCase()), section.label).toBe(drawn);
+    }
   });
 
   // `React.lazy` keeps a rejection for the life of the page; this cache must

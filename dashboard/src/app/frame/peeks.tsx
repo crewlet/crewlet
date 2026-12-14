@@ -56,7 +56,7 @@ const ToolPeek = lazyScreen("settings", (m) => m.ToolPeek);
 const IntegrationPeek = lazyScreen("settings", (m) => m.IntegrationPeek);
 const CredentialPeek = lazyScreen("settings", (m) => m.CredentialPeek);
 const RevisionPeek = lazyScreen("settings", (m) => m.RevisionPeek);
-const PersonPeek = lazyScreen("settings", (m) => m.PersonPeek);
+const PersonPeek = lazyScreen("access", (m) => m.PersonPeek);
 const PagePeek = lazyScreen("doclet", (m) => m.PagePeek);
 const ContainerPeek = lazyScreen("doclet", (m) => m.ContainerPeek);
 const ChangePeek = lazyScreen("gitlet-change", (m) => m.ChangePeek);
