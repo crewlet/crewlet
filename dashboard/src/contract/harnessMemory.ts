@@ -20,7 +20,7 @@ export type HarnessFileKind = "memory" | "skill" | "instructions";
 export type HarnessAuthorKind = "agent" | "human" | "operator" | "system";
 
 /** One author of what a turn was served: a seat where it holds one. */
-export interface HarnessAuthor {
+interface HarnessAuthor {
   kind: HarnessAuthorKind;
   seat?: string;
 }
@@ -39,14 +39,14 @@ export interface HarnessTurnRead {
 /** One entry of a file as the listing shows it: its key in the file's format
  *  ("" for a file kept whole) and the turn that wrote it, absent where a
  *  record's actor wrote it rather than a turn. */
-export interface HarnessMemoryEntry {
+interface HarnessMemoryEntry {
   key: string;
   turn_id?: string;
   read: HarnessTurnRead | null;
 }
 
 /** What a harness file's row says of it, no contents. */
-export interface HarnessFileRow {
+interface HarnessFileRow {
   /** Its path in its harness's home (`memory/MEMORY.md`). */
   path: string;
   kind: HarnessFileKind;
