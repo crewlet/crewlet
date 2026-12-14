@@ -16,11 +16,19 @@ import (
 // Code's each keep a session as one append-only JSON-lines file
 // ([GeminiCLI], [QwenCode]), so one gate restores either, one pack packs
 // either, and one walk reads either's archive: a gzipped tar holding that file
-// alone, named relative to a directory of the harness's own. The package
+// and the harness's plan files ([sessionPlans]), named relative to a
+// directory of the harness's own. The package
 // doc's "A run's harness session, carried between boxes" has the protocol
 // (digests, a cut-off copy replaced, a session of the run's own where none is
 // held or restored); what each harness packs and how it restores is at its
 // own carry file (geminicarry.go, qwencarry.go).
+
+// chatHarness is the harness whose chat file a pack packs: its record's trim,
+// and its name, which finds its plan files ([sessionPlans]).
+type chatHarness interface {
+	recordTrimmer
+	Name() string
+}
 
 // chatGate is what one harness tells [chatSessionGate].
 type chatGate struct {
@@ -146,33 +154,35 @@ func tornCut() string {
 // harness has exited ([chatPack]), trimmed by the box's bare release
 // ([trimRelVar], read off v as [releaseOf] reads it) and its run's start
 // ([chatRunStartFrom]).
-func chatCapture(paths Paths, cfg string, t recordTrimmer) string {
+func chatCapture(paths Paths, cfg string, t chatHarness) string {
 	return bareReleaseShell(trimRelVar) + chatPack(paths, packAt{staged: paths.SessionStaging(),
 		dest: paths.SessionCapture()}, cfg, t)
 }
 
 // chatPack is ONE PACK of t's chat file, the run's end's, a pack on demand's
 // and a save's, at the bounds a take keeps ([trimAt]): [chatPackAt].
-func chatPack(paths Paths, at packAt, cfg string, t recordTrimmer) string {
+func chatPack(paths Paths, at packAt, cfg string, t chatHarness) string {
 	return chatPackAt(paths, at, cfg, t, trimAt())
 }
 
 // chatPackAt is the pack of the session "$s" names whose chat file is cm,
 // relative to cfg (the shell has set cm, "" for none): one gzipped tar of
-// that file alone, made in at.staged, its digest recorded ([packDigest]) and
-// moved over at.dest whole, packed set where it was, and its trim past trim
-// said beside it ([trimTar], [trimMarked]). A pack beside a harness that may
+// that file and the plan files beside it ([planMembers]), made in at.staged,
+// its digest recorded ([packDigest]) and moved over at.dest whole, packed set
+// where it was, and its trim past trim said beside it ([trimTar],
+// [trimMarked]). A pack beside a harness that may
 // still be writing is held to [claudeHeldTar]'s rule; one made once the
 // harness is gone takes GNU tar's "file changed as we read it" as whole, the
 // one writer left having outlived the harness. Nothing to pack is said
 // nowhere; a failed pack is said on the error stream, never the run's status.
-func chatPackAt(paths Paths, at packAt, cfg string, t recordTrimmer, trim trimPoints) string {
+func chatPackAt(paths Paths, at packAt, cfg string, t chatHarness, trim trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	line(`if [ -n "$cm" ]; then`)
 	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    set -- "$cm"`)
+	b.WriteString(planMembers(t.Name(), paths, "    "))
 	tar := fmt.Sprintf(`{ tar -czf %s -C %s "$@" < /dev/null > /dev/null 2> %s; t=$?; [ "$t" = 0 ] || { [ "$t" = 1 ] && grep -q 'changed as we read it' %s; }; }`,
 		q(at.staged+"/capture"), q(cfg), q(at.staged+"/error"), q(at.staged+"/error"))
 	if at.working {
@@ -195,7 +205,7 @@ func chatPackAt(paths Paths, at packAt, cfg string, t recordTrimmer, trim trimPo
 // script, at at, its chat file found by locate (which sets cm) and trimmed as
 // t's ([chatPack]): [packNothing] where the box holds no chat file of it,
 // [packFailed] where no archive was made.
-func chatOnDemand(paths Paths, session string, at packAt, cfg, locate string, t recordTrimmer) string {
+func chatOnDemand(paths Paths, session string, at packAt, cfg, locate string, t chatHarness) string {
 	return "s=" + shellword.Quote(session) + " packed=\n" + locate + "\n" +
 		fmt.Sprintf("[ -n \"$cm\" ] || exit %d\n", packNothing) +
 		chatPack(paths, at, cfg, t) +

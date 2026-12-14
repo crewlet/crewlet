@@ -1,0 +1,3 @@
+# kimi-code 2.7.2
+offered: Agent AgentSwarm AskUserQuestion Bash CreateGoal CronCreate CronDelete CronList Edit ExitPlanMode FetchURL GetGoal Glob Grep Read ReadMediaFile SetGoalBudget Skill TaskList TaskOutput TaskStop TodoList UpdateGoal WaitFor Write
+# TodoList and CreateGoal wrote the records in wire-plan-records.jsonl to agents/main/wire.jsonl.

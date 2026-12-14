@@ -454,21 +454,20 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	digests := q(paths.SessionDigests())
 	in := staged + "/in"
 	from := in + "/projects/" + claudeProjectDir + "/" + session.ID
-	tasks := in + "/tasks/" + session.ID
 	restore := strings.Join([]string{
 		"rm -rf " + q(staged),
-		"mkdir -p " + q(in) + " " + q(project) + " " + q(cfg+"/tasks"),
+		"mkdir -p " + q(in) + " " + q(project),
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		"[ -f " + q(from+".jsonl") + " ]",
 		"[ ! -L " + q(from+".jsonl") + " ]",
 		// THE BOX'S OWN COPY GOES only now, once the archive is known to
-		// hold a transcript: wherever a release filed it, and its task list.
+		// hold a transcript: wherever a release filed it.
 		"rm -rf " + q(cfg) + "/projects/*/" + q(session.ID+".jsonl") + " " + q(cfg) + "/projects/*/" +
-			q(session.ID) + " " + q(cfg+"/tasks/"+session.ID),
+			q(session.ID),
 		"{ [ ! -d " + q(from) + " ] || [ -L " + q(from) + " ] || mv " + q(from) + " " +
 			q(project+"/"+session.ID) + "; }",
-		"{ [ ! -d " + q(tasks) + " ] || [ -L " + q(tasks) + " ] || mv " + q(tasks) + " " +
-			q(cfg+"/tasks/"+session.ID) + "; }",
+		// ITS PLANS AND TASK LISTS ([sessionPlans]), the box's copy replaced.
+		planRestore(ClaudeCodeName, paths, q(in)),
 		// THE TRANSCRIPT LAST, so a box that holds it holds the whole of
 		// what was restored with it.
 		"mv " + q(from+".jsonl") + " " + q(project+"/"+session.ID+".jsonl"),
@@ -619,8 +618,7 @@ func claudePack(paths Paths, at packAt) string {
 	line(`    set -- %s/"$s".jsonl`, q(project))
 	line(`    if [ -d %s/"$s" ] && [ ! -L %s/"$s" ]; then set -- "$@" %s/"$s"; fi`,
 		q(cfg+"/"+project), q(cfg+"/"+project), q(project))
-	line(`    if [ -d %s/"$s" ] && [ ! -L %s/"$s" ]; then set -- "$@" tasks/"$s"; fi`,
-		q(cfg+"/tasks"), q(cfg+"/tasks"))
+	b.WriteString(planMembers(ClaudeCodeName, paths, "    "))
 	tar := fmt.Sprintf(`{ tar -czf %s -C %s "$@" < /dev/null > /dev/null 2> %s; t=$?; [ "$t" = 0 ] || { [ "$t" = 1 ] && grep -q 'changed as we read it' %s; }; }`,
 		q(at.staged+"/capture"), q(cfg), q(at.staged+"/error"), q(at.staged+"/error"))
 	if at.working {

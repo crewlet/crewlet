@@ -1,0 +1,167 @@
+package executor
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// A SESSION'S PLANS AND TASK LISTS travel with it ([sessionPlans]): a carry
+// that left them behind would hand the next box a conversation referring to a
+// list it no longer has. Each runner keeps them one of three ways, measured
+// at its pin:
+//   - planFiles: files beside its record, which its one pack carries as
+//     members (so every take that packs the session takes them), and its
+//     session gate restores with the record;
+//   - planInRecord: inside the record the pack already carries;
+//   - planNone: nowhere a carry could take: no such tool, or a store the
+//     engine never writes (a harness's private database).
+// A runner whose members change bumps its archive format.
+
+// planKind is how a runner keeps a session's plans and task lists.
+type planKind string
+
+const (
+	planFiles    planKind = "files"
+	planInRecord planKind = "in_record"
+	planNone     planKind = "none"
+)
+
+// Valid reports whether k is one of the kinds.
+func (k planKind) Valid() bool {
+	switch k {
+	case planFiles, planInRecord, planNone:
+		return true
+	}
+	return false
+}
+
+// planStore is one runner's row of [sessionPlans].
+type planStore struct {
+	Kind planKind
+	// Root is the directory the runner's archive members are named from,
+	// which Paths are relative to: planFiles only.
+	Root func(Paths) string
+	// Paths are a planFiles runner's plan and task files.
+	Paths []planPath
+	// Why is what was measured, at the release Fixture names.
+	Why string
+	// Fixture is the directory, under this package, holding what the
+	// measurement found: "" only for a runner not measured, which Why says.
+	Fixture string
+}
+
+// planPath is one plan or task file a planFiles runner keeps.
+type planPath struct {
+	// Pattern is relative to the row's Root, sessionToken standing for the
+	// session's id; a trailing slash names a directory, packed whole.
+	Pattern string
+	// Format is what the file holds.
+	Format string
+}
+
+// sessionToken stands for the session's id in a [planPath] pattern.
+const sessionToken = "<s>"
+
+// sessionPlans is every registered runner's plan store, keyed by its name
+// (TestEveryRegisteredRunnerDeclaresItsPlanStore).
+var sessionPlans = map[string]planStore{
+	ClaudeCodeName: {Kind: planFiles, Root: Paths.ClaudeConfigDir,
+		Paths: []planPath{{Pattern: "tasks/" + sessionToken + "/", Format: "JSON, a file a task, beside a lock"}},
+		Why: "2.1.330 under -p with bypassPermissions offers TaskCreate, which writes tasks/<session>/<n>.json; " +
+			"TodoWrite, EnterPlanMode and ExitPlanMode are never offered, so no plans/<slug>.md is written headless",
+		Fixture: "testdata/claude/2.1.330/plans"},
+	CodexName: {Kind: planNone,
+		Why: "0.171.0 offers no update_plan; create_goal writes goals_1.sqlite, which the engine never writes, " +
+			"and a resume from the rollout alone in a fresh CODEX_HOME answered get_goal with no goal",
+		Fixture: "testdata/codex/0.171.0/plans"},
+	CopilotName: {Kind: planNone,
+		Why: "1.0.114 in prompt mode offers no plan tool; its todos are rows of session-state/<session>/session.db, " +
+			"the SQLite file the pack leaves out (copilotPackAt)",
+		Fixture: "testdata/copilot/1.0.114/plans"},
+	GeminiCLIName: {Kind: planNone,
+		Why: "not measured: #2621 removes this runner"},
+	GrokName: {Kind: planInRecord,
+		Why: "2.0.15's TodoWrite, CreateGoal and CreatePlan write agent-host/sessions/<session>/session.sqlite, " +
+			"which the pack carries as the helper's snapshot; CreatePlan's copy at ~/.cursor/plans/<name>.plan.md " +
+			"is named by plan, not by session, and stays in the box",
+		Fixture: "testdata/grok/2.0.15/plans"},
+	HermesName: {Kind: planInRecord,
+		Why: "0.23.3's todo_list call and result are messages of state.db, which the dump carries; restored into " +
+			"a fresh home and resumed, todo_list answered the list",
+		Fixture: "testdata/hermes/0.23.3/plans"},
+	KimiName: {Kind: planInRecord,
+		Why: "2.7.2's TodoList and CreateGoal write tools.update_store and goal.create records to " +
+			"agents/main/wire.jsonl, which the pack carries",
+		Fixture: "testdata/kimi/2.7.2/plans"},
+	MuseName: {Kind: planInRecord,
+		Why: "1.4.25's write_todos writes todo_snapshot_updated events to session.jsonl, which the pack carries; " +
+			"create_goal writes goals.db beside it, which the pack leaves out with cron.db, and a resume from " +
+			"what the pack carries forfeited the goal (goal_forfeited_store_absent) and answered get_goal with none",
+		Fixture: "testdata/muse/1.4.25/plans"},
+	OpenCodeName: {Kind: planNone,
+		Why:     "2.3.2's build agent offers no todo or plan tool, and its API has no session.todo operation",
+		Fixture: "testdata/opencode/2.3.2/plans"},
+	PiName: {Kind: planNone,
+		Why:     "1.6.0 offers read, bash, edit and write, no todo or plan tool",
+		Fixture: "testdata/pi/1.6.0/plans"},
+	QwenCodeName: {Kind: planFiles, Root: Paths.QwenDir,
+		Paths: []planPath{{Pattern: "todos/" + sessionToken + ".json", Format: "JSON: planId, todos, sessionId"}},
+		Why: "0.28.4 offers todo_write where a settings tier sets tools.todoWrite.enabled (off by default), " +
+			"which writes todos/<session>.json under the runtime directory: the home's .qwen, QWEN_RUNTIME_DIR unset",
+		Fixture: "testdata/qwen/0.28.4/plans"},
+}
+
+// planMembers is shell adding, to the positional parameters a pack tars
+// relative to the runner's Root, each of runner's plan files the session "$s"
+// names that the box holds as a plain file or directory, never a link: a line
+// each, opened with indent.
+func planMembers(runner string, paths Paths, indent string) string {
+	row := sessionPlans[runner]
+	if row.Kind != planFiles {
+		return ""
+	}
+	q := shellword.Quote
+	root := row.Root(paths)
+	var b strings.Builder
+	for _, p := range row.Paths {
+		rel, test := planShellPath(p.Pattern)
+		fmt.Fprintf(&b, "%sif [ %s %s/%s ] && [ ! -L %s/%s ]; then set -- \"$@\" %s; fi\n",
+			indent, test, q(root), rel, q(root), rel, rel)
+	}
+	return b.String()
+}
+
+// planRestore is an && chain moving runner's plan files for the session "$s"
+// out of an archive unpacked under in (a shell word) into the box, each box
+// copy of them removed first: the archive is the session as far as anything
+// after it is told, so a file it does not hold is one the session does not
+// have. True unless a removal or a move fails.
+func planRestore(runner string, paths Paths, in string) string {
+	row := sessionPlans[runner]
+	if row.Kind != planFiles {
+		return "true"
+	}
+	q := shellword.Quote
+	root := row.Root(paths)
+	steps := make([]string, 0, len(row.Paths))
+	for _, p := range row.Paths {
+		rel, test := planShellPath(p.Pattern)
+		box, from := q(root)+"/"+rel, in+"/"+rel
+		steps = append(steps, fmt.Sprintf(`{ rm -rf %[1]s && { [ ! %[3]s %[2]s ] || [ -L %[2]s ] || { mkdir -p "$(dirname %[1]s)" && mv -f %[2]s %[1]s; }; }; }`,
+			box, from, test))
+	}
+	return strings.Join(steps, " && ")
+}
+
+// planShellPath is a pattern as a shell word relative to its root, the
+// session's id as "$s" and no trailing slash, and the test that finds it: -d
+// for a directory, -f for a file.
+func planShellPath(pattern string) (rel, test string) {
+	test = "-f"
+	if strings.HasSuffix(pattern, "/") {
+		test, pattern = "-d", strings.TrimSuffix(pattern, "/")
+	}
+	return strings.ReplaceAll(pattern, sessionToken, `"$s"`), test
+}
