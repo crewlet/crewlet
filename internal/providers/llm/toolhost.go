@@ -64,11 +64,6 @@ type ServeOptions struct {
 	// one starts with the new list.
 	Relists bool
 
-	// ToolMeta is the `_meta` the harness asks each of the server's tools to
-	// be listed with (its profile's mcp.tool_meta), nil for none: a directive
-	// it reads there alone, sent to no harness that does not ask.
-	ToolMeta map[string]any
-
 	// ToolTimeout is how long the harness waits for one call before it gives up
 	// on it and tells the model it failed. A call still running near it is
 	// answered by the host first (the run ends, and the next one is handed

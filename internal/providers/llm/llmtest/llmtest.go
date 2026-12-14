@@ -218,16 +218,11 @@ type Script struct {
 	// by its name and arguments.
 	NoCallIDs bool
 
-	// ToolMeta is the `_meta` the script tells the host to list each tool
-	// with, as a harness profile's mcp.tool_meta does; nil asks none.
-	ToolMeta map[string]any
-
-	mu     sync.Mutex
-	next   int
-	seen   []llm.Request
-	got    []Result
-	late   int
-	listed []*mcp.Tool
+	mu   sync.Mutex
+	next int
+	seen []llm.Request
+	got  []Result
+	late int
 }
 
 // Result is what one call was answered.
@@ -265,14 +260,6 @@ func (s *Script) Late() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.late
-}
-
-// Listed is every tool as the harness's client last listed it, its `_meta`
-// included.
-func (s *Script) Listed() []*mcp.Tool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]*mcp.Tool(nil), s.listed...)
 }
 
 // Results is what every call was answered, in order.
@@ -341,7 +328,6 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 	served, err := host.Serve(ctx, llm.ServeOptions{
 		Relists: !s.NoRelist, ToolTimeout: s.ToolTimeout, ObservesRequests: !s.Unobserved,
 		Concurrency: s.Concurrency, CallIDMeta: s.callIDMeta(), RecordsCallsLate: s.LateRecord,
-		ToolMeta: s.ToolMeta,
 		OnCall: func(busy bool) {
 			if s.OnCall != nil {
 				s.OnCall(n, busy)
@@ -397,13 +383,9 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 		return nil, fmt.Errorf("llmtest: connect: %w", err)
 	}
 	defer func() { _ = cs.Close() }()
-	listed, err := cs.ListTools(ctx, nil)
-	if err != nil {
+	if _, err := cs.ListTools(ctx, nil); err != nil {
 		return nil, fmt.Errorf("llmtest: list the tools: %w", err)
 	}
-	s.mu.Lock()
-	s.listed = listed.Tools
-	s.mu.Unlock()
 
 	var total llm.Usage
 	var last Response

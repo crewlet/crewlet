@@ -384,6 +384,15 @@ func (p *Provider) routeFor(req llm.Request) harnessprofile.Route {
 	return p.profile.RouteFor(req.Agent)
 }
 
+// toolsLine is the profile's sentence after the engine's tools note
+// ([harnessprofile.MCP.PromptLine]), "" for a profile that states none.
+func (p *Provider) toolsLine() string {
+	if p.profile.MCP == nil {
+		return ""
+	}
+	return p.profile.MCP.PromptLine
+}
+
 // Complete runs one harness invocation and reads its answer. An entry its
 // harness last reported spent is NOT called while it sits out
 // ([Provider.SittingOut]): the call fails at once as a rate limit, naming the
@@ -435,7 +444,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	// it is never both.
 	route := p.routeFor(req)
 	if route.KeepsDefault {
-		req = withHarnessNote(req)
+		req = withHarnessNote(req, p.toolsLine())
 	}
 	var system string
 	if route.Channel.Declared() {

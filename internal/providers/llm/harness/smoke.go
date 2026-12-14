@@ -59,10 +59,6 @@ func (h *smokeHost) Serve(ctx context.Context, opts llm.ServeOptions) (llm.Serve
 	if err != nil {
 		return llm.Served{}, err
 	}
-	// LISTED AS A RUN'S ARE, so the doctor sees what a run's harness is sent.
-	if len(opts.ToolMeta) > 0 {
-		session.Server().ListWithMeta(opts.ToolMeta)
-	}
 	h.mu.Lock()
 	h.opts = opts
 	h.mu.Unlock()

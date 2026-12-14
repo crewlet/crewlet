@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -24,11 +21,9 @@ import (
 // record its stream-json stdout — a step per model response with its prose
 // and its own counts (the prompt without its cached part), then a step per
 // call as it starts and as it ends, and a `result` per input line (measured
-// on 1.5.30; see the profile). A tool listed with _meta
-// "antigravity/alwaysLoad" is declared to the model by name,
-// `mcp_crewlet_<tool>`, its arguments the call's parameters; any other is
-// reached through agy's own call_mcp_tool, as is a call whose Asked is
-// "call_mcp_tool".
+// on 1.5.30; see the profile). The model is handed each of the server's
+// tools by name alone: it reads the schema with read_resource, a step naming
+// no tool, then calls it through agy's own call_mcp_tool.
 func init() {
 	fakeHarnesses["antigravity-cli"] = fakeHarness{
 		server: func() (string, []string, error) {
@@ -39,7 +34,7 @@ func init() {
 			return serverIn(raw)
 		},
 		recorder: func(fakeScript, []byte) (fakeRecorder, error) {
-			return &agyRecorder{out: json.NewEncoder(os.Stdout), eager: map[string]bool{}}, nil
+			return &agyRecorder{out: json.NewEncoder(os.Stdout)}, nil
 		},
 	}
 }
@@ -48,15 +43,18 @@ const agyFakeConversation = "00000000-0000-4000-8000-00000000a6c1"
 
 type agyRecorder struct {
 	out   *json.Encoder
-	eager map[string]bool
 	step  int
 	calls []int
 }
 
-func (a *agyRecorder) listed(tools []*sdk.Tool) {
-	for _, tool := range tools {
-		a.eager[tool.Name] = tool.Meta["antigravity/alwaysLoad"] == true
+// read records a read_resource step, which names no tool (measured).
+func (a *agyRecorder) read(_ string, failed bool) {
+	state := "DONE"
+	if failed {
+		state = "ERROR"
 	}
+	a.stepLine(a.step, map[string]any{"state": state, "step_type": "tool"})
+	a.step++
 }
 
 // stepLine writes one step_update, numbering it.
@@ -68,7 +66,7 @@ func (a *agyRecorder) stepLine(index int, fields map[string]any) {
 func (a *agyRecorder) begin(_ string, _ []string) {
 	cwd, _ := os.Getwd()
 	_ = a.out.Encode(map[string]any{"event": "init", "conversation_id": agyFakeConversation,
-		"init": map[string]any{"cwd": cwd, "tools": []string{"call_mcp_tool", "run_command", "search_web", "view_file"}}})
+		"init": map[string]any{"cwd": cwd, "tools": []string{"call_mcp_tool", "read_resource", "run_command", "search_web", "view_file"}}})
 	a.stepLine(0, map[string]any{"state": "DONE", "step_type": "user_input"})
 	a.step = 1
 }
@@ -79,10 +77,6 @@ func (a *agyRecorder) agyCallStep(c fakeCall) map[string]any {
 	case c.Own:
 		return map[string]any{"step_type": "tool", "tool_name": c.Name,
 			"tool_info": map[string]any{"name": c.Name, "parameters": orEmpty(c.Args)}}
-	case a.eager[c.Name] && c.Asked != "call_mcp_tool":
-		name := "mcp_crewlet_" + c.Name
-		return map[string]any{"step_type": "tool", "tool_name": name,
-			"tool_info": map[string]any{"name": name, "parameters": orEmpty(c.Args)}}
 	default:
 		return map[string]any{"step_type": "tool", "tool_name": "call_mcp_tool",
 			"tool_info": map[string]any{"name": "call_mcp_tool", "parameters": map[string]any{
@@ -129,48 +123,43 @@ func (a *agyRecorder) end(script fakeScript, total fakeUsage, last string) int {
 	return script.Exit
 }
 
-// AN ANTIGRAVITY RUN IS READ FROM ITS STREAM, ITS CALLS TO THE ENGINE'S TOOLS
-// UNDER THE NAMES IT DECLARES THEM BY. The relay lists every tool always
-// loaded, so agy declares `mcp_crewlet_search` and its stream names the call
-// so, its arguments the step's parameters; each request is charged its own
-// step's counts as it is read, the calls of a response made in turn.
+// AN ANTIGRAVITY RUN IS READ FROM ITS STREAM, EVERY CALL TO THE ENGINE'S
+// TOOLS MADE THROUGH call_mcp_tool. agy names each tool to its model alone,
+// the model reads its schema from the run's session with read_resource (the
+// fake reads it, and one it cannot read ends the run) and calls the tool
+// through call_mcp_tool, whose step names the server and the tool apart; each
+// request is charged its own step's counts as it is read, the calls of a
+// response made in turn (measured on 1.5.30).
 //
-// Mutation: drop the profile's eager call rule, or its host_prefix, and the
-// search is not the host's call on the first request; drop its tool_meta, or
-// the host is told none, and its tools are deferred.
+// Mutation: drop the profile's call_mcp_tool rule, or its host_namespace, and
+// the search is not the host's call; serve no tool's schema, and the run fails.
 func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
 	t.Parallel()
 	p := fakeAs(t, "antigravity-cli", routeCase, nil)
 	holdsTheRoute(t, p, llm.ServeOptions{
 		Relists: true, ToolTimeout: 10 * time.Minute, ObservesRequests: true, Concurrency: llm.CallsInTurn,
-		RecordsCallsLate: true, ToolMeta: map[string]any{"antigravity/alwaysLoad": true},
+		RecordsCallsLate: true,
 	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
 }
 
-// A CALL THE MODEL MAKES THROUGH call_mcp_tool IS THE HOST'S TOO: agy keeps
-// its own route to every server's tools beside the names it declares, and
-// files a call made by it under the server and tool its parameters name,
-// the arguments an object (measured on 1.5.30).
+// AN ANTIGRAVITY MODEL IS TOLD WHERE A TOOL'S SCHEMA IS READ: the line its
+// profile adds to a call with tools names read_resource, the `crewlet`
+// server, the address the session serves a schema at
+// (toolsession.ToolSchemaURI) and call_mcp_tool, and no tool name of its
+// model's holds the server's, so the engine's longest name is not cut for it.
 //
-// Mutation: drop the profile's call_mcp_tool rule, and the call is no request's.
-func TestAnAntigravityCallThroughItsOwnRouteIsTheHosts(t *testing.T) {
+// Mutation: drop the profile's prompt_line, or its bare_names.
+func TestAnAntigravityModelIsToldWhereAToolsSchemaIsRead(t *testing.T) {
 	t.Parallel()
-	p := fakeAs(t, "antigravity-cli", fakeScript{Responses: []fakeResponse{
-		{Text: "Looking it up.", Calls: []fakeCall{{Name: "search", Asked: "call_mcp_tool",
-			Args: map[string]any{"q": "release notes"}}}, Usage: fakeUsage{Input: 100, Output: 20}},
-		{Text: "Done.", Usage: fakeUsage{Input: 140, Output: 9}},
-	}}, nil)
-	host := newTestHost(t, "search")
-	host.handle("search", func(context.Context, map[string]any) (string, bool) { return "3 results", false })
-	if _, err := p.Complete(t.Context(), phase(host)); err != nil {
-		t.Fatalf("Complete: %v", err)
+	p := fakeAs(t, "antigravity-cli", fakeScript{}, nil)
+	system, _ := SplitSystem(withHarnessNote(phase(newTestHost(t, "search")), p.toolsLine()))
+	for _, want := range []string{"read_resource", "ServerName `crewlet`", "Uri `" + toolsession.ToolSchemaURI + "`", "call_mcp_tool"} {
+		if !strings.Contains(system, want) {
+			t.Errorf("a call with tools is told %q, which does not name %q", system, want)
+		}
 	}
-	turns := host.latestTurns()
-	if len(turns) != 2 || len(turns[0].Calls) != 1 {
-		t.Fatalf("the host was told %+v, want both requests, the first with its call", turns)
-	}
-	if c := turns[0].Calls[0]; c.Name != "search" || !c.Host || c.Arguments["q"] != "release notes" {
-		t.Errorf("the call was read as %+v, want the host's search with its arguments", c)
+	if prefix := p.profile.ModelToolPrefix(); prefix != "" {
+		t.Errorf("antigravity-cli's model spells the engine's tools with %q, want them bare", prefix)
 	}
 }
 
@@ -383,7 +372,7 @@ func TestAnAntigravityCallPastItsInstructionsBoundIsRefused(t *testing.T) {
 	written := func(p *Provider, req llm.Request) int {
 		route := p.routeFor(req)
 		if route.KeepsDefault {
-			req = withHarnessNote(req)
+			req = withHarnessNote(req, p.toolsLine())
 		}
 		system, _ := SplitSystem(req)
 		return len(route.Channel.File.Render(system))

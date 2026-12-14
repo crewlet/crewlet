@@ -421,9 +421,6 @@ func (d *dispatcher) Serve(ctx context.Context, opts llm.ServeOptions) (_ llm.Se
 	if err != nil {
 		return llm.Served{}, err
 	}
-	if len(opts.ToolMeta) > 0 {
-		session.Server().ListWithMeta(opts.ToolMeta)
-	}
 	if opts.Relists {
 		// The answer to an activation waits for the harness's re-list, so its
 		// next request offers the tool — see [toolsession.Server.HoldAnswersForRelist].

@@ -191,10 +191,6 @@ type Server struct {
 	// retiring is closed once the session ends its listens ([Server.endListens]).
 	retiring   chan struct{}
 	retireOnce sync.Once
-
-	// meta is every listed tool's _meta ([Server.ListWithMeta]): what the
-	// harness's profile asks of the engine's own server, nothing on a seat's.
-	meta mcp.Meta
 }
 
 // ToolSchemaURI is where a listed tool's schema is read as a resource, the
@@ -355,7 +351,6 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 			Description: tool.Def.Description,
 			InputSchema: tool.Def.Parameters,
 			Annotations: crewletmcp.SDKAnnotations(tool.Annotations),
-			Meta:        s.meta,
 		}
 		s.srv.AddTool(listed, s.handler(name))
 		s.advertised[name] = listed
@@ -375,19 +370,6 @@ func (s *Server) sync() (changed bool, listsBefore uint64) {
 		changed = true
 	}
 	return changed, listsBefore
-}
-
-// ListWithMeta lists every tool with meta as its `_meta`: a directive the
-// harness reads there alone (its profile's mcp.tool_meta, Antigravity CLI's
-// `antigravity/alwaysLoad`), for the engine's own server, never a seat's,
-// whose tools a harness may defer. Only the harness that asks is sent it, so
-// no other request carries the bytes. Called before any client connects; the
-// tools already listed are listed again with it.
-func (s *Server) ListWithMeta(meta mcp.Meta) {
-	s.mu.Lock()
-	s.meta, s.advertised = meta, nil
-	s.mu.Unlock()
-	s.Sync()
 }
 
 // readSchema answers a read of [ToolSchemaURI]: the tool as this session

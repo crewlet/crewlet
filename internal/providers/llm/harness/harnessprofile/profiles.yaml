@@ -4959,11 +4959,11 @@ antigravity-cli:
         content: '{"mcpServers":{"crewlet":{"command":{relay_command_json},"args":{relay_args_json},"timeoutSeconds":{tool_timeout_seconds}}}}'
     tool_timeout_seconds: 600
     relists: true
-    # agy hands its model a deferred tool's name alone and its schema as a
-    # file to read, which a phase on the engine host has no tool for. This
-    # `_meta` is the one switch 1.5.30 honours (measured: neither the
-    # config's forceAllToolsEager nor a tool's eager key moved one).
-    tool_meta: {"antigravity/alwaysLoad": true}
+    # agy names each of a server's tools to its model alone and hands it the
+    # schema as a file, which a phase on the engine host may not read; the
+    # server serves each listed tool's schema as a resource instead
+    # (internal/toolsession), which agy's read_resource reaches (measured).
+    prompt_line: "Each is named to you without its parameters: read its schema with read_resource, ServerName `crewlet` and Uri `crewlet-tool:///` followed by the tool's name, never from a file, then call it with call_mcp_tool."
     concurrency: in_turn
     failure_events:
       - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]
@@ -4973,8 +4973,8 @@ antigravity-cli:
   # the whole conversation, so it charges nothing here.
   requests:
     source: stdout
-    host_prefix: "mcp_crewlet_"
     host_namespace: "crewlet"
+    bare_names: true
     late_calls: true
     events:
       - match: [{path: ["event"], equals: "init"}]
@@ -4990,6 +4990,8 @@ antigravity-cli:
           output: [["step_update", "usage", "output_tokens"]]
           cache_read: [["step_update", "usage", "cache_read_tokens"]]
           reasoning: [["step_update", "usage", "thinking_tokens"]]
+      # Every call to the engine's tools: the server lists them with no
+      # `_meta`, and agy then declares none by name (measured).
       - match:
           - {path: ["event"], equals: "step_update"}
           - {path: ["step_update", "tool_name"], equals: "call_mcp_tool"}
@@ -4998,16 +5000,6 @@ antigravity-cli:
           name: ["step_update", "tool_info", "parameters", "ToolName"]
           args: ["step_update", "tool_info", "parameters", "Arguments"]
           namespace: ["step_update", "tool_info", "parameters", "ServerName"]
-      # The engine's tools are listed always loaded (internal/toolsession),
-      # so agy declares each by name and its step carries the call's
-      # arguments as its parameters (measured).
-      - match:
-          - {path: ["event"], equals: "step_update"}
-          - {path: ["step_update", "tool_name"], prefix: "mcp_crewlet_"}
-          - {path: ["step_update", "state"], equals: "ACTIVE"}
-        call:
-          name: ["step_update", "tool_name"]
-          args: ["step_update", "tool_info", "parameters"]
       - match:
           - {path: ["event"], equals: "step_update"}
           - {path: ["step_update", "tool_name"], equals: "search_web"}

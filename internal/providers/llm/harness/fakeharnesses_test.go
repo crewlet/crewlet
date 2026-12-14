@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
 // THE FAKE PLAYS EVERY HARNESS WITH A TOOL ROUTE, not Claude Code alone: a script
@@ -39,10 +39,13 @@ type fakeRecorder interface {
 	end(script fakeScript, total fakeUsage, last string) int
 }
 
-// fakeToolReader is a recorder that reads the listed tools whole before the
-// record begins, as a harness that offers a tool by its _meta does.
-type fakeToolReader interface {
-	listed(tools []*sdk.Tool)
+// fakeSchemaReader is a recorder for a harness that names each of the
+// server's tools to its model alone, so the model reads a tool's schema before
+// calling it: the fake reads it over the session first, as Antigravity CLI's
+// read_resource does, and records the read. A schema it cannot read ends the
+// run, exit 76: the model could not have written the call.
+type fakeSchemaReader interface {
+	read(name string, failed bool)
 }
 
 // fakeHarness is how one harness is played: where its configuration names the
@@ -113,9 +116,6 @@ func playAs(script fakeScript, rec fakeRecorder, cs *sdk.ClientSession, meta fun
 		for _, tool := range listed.Tools {
 			tools = append(tools, tool.Name)
 		}
-		if reader, ok := rec.(fakeToolReader); ok {
-			reader.listed(listed.Tools)
-		}
 	}
 	rec.begin(model, tools)
 	var total fakeUsage
@@ -132,6 +132,9 @@ func playAs(script fakeScript, rec fakeRecorder, cs *sdk.ClientSession, meta fun
 		total.Output += r.Usage.Output
 		total.CacheRead += r.Usage.CacheRead
 		total.CacheWrite += r.Usage.CacheWrite
+		if !readSchemas(rec, cs, r.Calls) {
+			return 76
+		}
 		rec.asked(i, r, ids)
 		if r.Text != "" {
 			last = r.Text
@@ -168,6 +171,27 @@ func playAs(script fakeScript, rec fakeRecorder, cs *sdk.ClientSession, meta fun
 		total = *script.ResultUsage
 	}
 	return rec.end(script, total, last)
+}
+
+// readSchemas reads the schema of every server tool calls names, for a
+// recorder that reads them ([fakeSchemaReader]), and reports whether each was.
+func readSchemas(rec fakeRecorder, cs *sdk.ClientSession, calls []fakeCall) bool {
+	reader, ok := rec.(fakeSchemaReader)
+	if !ok || cs == nil {
+		return true
+	}
+	for _, c := range calls {
+		if c.Own {
+			continue
+		}
+		_, err := cs.ReadResource(context.Background(), &sdk.ReadResourceParams{URI: toolsession.ToolSchemaURI + c.Name})
+		reader.read(c.Name, err != nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fake: the schema of %s: %v\n", c.Name, err)
+			return false
+		}
+	}
+	return true
 }
 
 // connectStdio starts the stdio server command names — the relay — and
@@ -281,11 +305,10 @@ func holdsTheRoute(t *testing.T, p *Provider, wantOpts llm.ServeOptions, wantSpe
 	host.mu.Unlock()
 	if opts.Relists != wantOpts.Relists || opts.ToolTimeout != wantOpts.ToolTimeout ||
 		opts.ObservesRequests != wantOpts.ObservesRequests || opts.Concurrency != wantOpts.Concurrency ||
-		opts.CallIDMeta != wantOpts.CallIDMeta || opts.RecordsCallsLate != wantOpts.RecordsCallsLate ||
-		!reflect.DeepEqual(opts.ToolMeta, wantOpts.ToolMeta) {
+		opts.CallIDMeta != wantOpts.CallIDMeta || opts.RecordsCallsLate != wantOpts.RecordsCallsLate {
 		t.Errorf("the host was told relists %v, tool timeout %v, observes %v, concurrency %q, call id "+
-			"meta %q, calls recorded late %v, tool meta %v; want %+v", opts.Relists, opts.ToolTimeout,
-			opts.ObservesRequests, opts.Concurrency, opts.CallIDMeta, opts.RecordsCallsLate, opts.ToolMeta, wantOpts)
+			"meta %q, calls recorded late %v; want %+v", opts.Relists, opts.ToolTimeout,
+			opts.ObservesRequests, opts.Concurrency, opts.CallIDMeta, opts.RecordsCallsLate, wantOpts)
 	}
 	return host
 }

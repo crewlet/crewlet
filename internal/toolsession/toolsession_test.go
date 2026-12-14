@@ -476,50 +476,6 @@ func TestAToolsSchemaIsReadOnlyWhileTheSessionListsIt(t *testing.T) {
 	refused("a tool dropped since", toolsession.ToolSchemaURI+"get_item")
 }
 
-// A PHASE'S TOOLS CARRY THE _META ITS HARNESS ASKS FOR, AND NONE ELSE: a
-// harness that reads a directive there (Antigravity CLI, which otherwise hands
-// its model a tool's schema as a file) is sent it, and every other harness's
-// requests carry no bytes it never reads.
-//
-// Mutation: list with meta from the host's Open, or drop ListWithMeta's meta,
-// and one of the two goes red.
-func TestAPhasesToolsCarryOnlyTheMetaItsHarnessAsksFor(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		meta mcp.Meta
-	}{
-		{"asked", mcp.Meta{"antigravity/alwaysLoad": true}},
-		{"not asked", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := host(t)
-			d := &fakeDispatcher{offered: []toolsession.Tool{tool("get_item"), tool("submit_work")}}
-			s, err := h.Open(t.Context(), "crewlet", "", d)
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			defer s.Retire()
-			if tc.meta != nil {
-				s.Server().ListWithMeta(tc.meta)
-			}
-			res, err := client(t, s).ListTools(t.Context(), nil)
-			if err != nil {
-				t.Fatalf("ListTools: %v", err)
-			}
-			if len(res.Tools) != 2 {
-				t.Fatalf("advertised %d tools, want 2", len(res.Tools))
-			}
-			for _, tl := range res.Tools {
-				if !reflect.DeepEqual(map[string]any(tl.Meta), map[string]any(tc.meta)) {
-					t.Errorf("%s was advertised with _meta %v, want %v", tl.Name, tl.Meta, tc.meta)
-				}
-			}
-		})
-	}
-}
-
 // RETIRING WAITS FOR A CALL THAT IS RUNNING, then leaves nothing to connect
 // to. A call is a tool that may be writing, so ending a harness run does not cut it
 // off; and a relay left behind by that run must find no socket, rather than the

@@ -72,12 +72,13 @@ type MCP struct {
 	// activation and starts the next with the new list.
 	Relists bool `yaml:"relists,omitempty"`
 
-	// ToolMeta is the `_meta` the engine's own server lists each tool with,
-	// for a harness that takes a directive about a tool there and nowhere
-	// else; scalar values only. Empty lists none: a harness that reads
-	// nothing there is sent nothing, so its requests carry what ADR-0066's
-	// floor was measured over.
-	ToolMeta map[string]any `yaml:"tool_meta,omitempty"`
+	// PromptLine is one sentence the engine adds after its own note on a call
+	// with tools, which tells the model to act through the `crewlet` server's
+	// tools: for a harness whose model must also be told how it reaches them.
+	// Antigravity CLI names each tool alone and hands its model the schema as a
+	// file, which a phase on the engine host may not read, so its line says
+	// where the schema is read instead.
+	PromptLine string `yaml:"prompt_line,omitempty"`
 
 	// Concurrency is which of one response's calls the harness makes without
 	// waiting for the one before it to be answered. Required, because no
@@ -395,7 +396,6 @@ func (m *MCP) clone() *MCP {
 	out.UsageArgs = slices.Clone(m.UsageArgs)
 	out.Seed = slices.Clone(m.Seed)
 	out.Env = cloneMap(m.Env)
-	out.ToolMeta = maps.Clone(m.ToolMeta)
 	if m.Serve != nil {
 		srv := Serve{Args: slices.Clone(m.Serve.Args), Ready: slices.Clone(m.Serve.Ready)}
 		if poll := m.Serve.Poll; poll != nil {
@@ -458,21 +458,14 @@ func (p *Profile) validateMCP(add func(string, ...any)) {
 			"until the calls beside it have run, and on a harness that makes them in turn those "+
 			"never come until it is answered", m.Concurrency)
 	}
+	if strings.ContainsAny(m.PromptLine, "\r\n") {
+		add("mcp.prompt_line spans lines — write one sentence: it follows the engine's own note " +
+			"on the same line")
+	}
 	if m.ToolTimeoutSeconds <= 0 {
 		add("mcp.tool_timeout_seconds is %d — say how long the harness waits for one call, the "+
 			"value the profile sets or the harness's own fixed one: a call still running near it "+
 			"is answered by the engine first, and with no value nothing is", m.ToolTimeoutSeconds)
-	}
-	for _, key := range slices.Sorted(maps.Keys(m.ToolMeta)) {
-		switch m.ToolMeta[key].(type) {
-		case bool, string, int, float64:
-			if key == "" {
-				add("mcp.tool_meta has an empty key — name the `_meta` key the harness reads")
-			}
-		default:
-			add("mcp.tool_meta.%s is %v — a tool's `_meta` value here is a boolean, a string or a "+
-				"number", key, m.ToolMeta[key])
-		}
 	}
 	// What the run itself is handed may carry a server's ready values; what
 	// is written or started before the server is up may not.
@@ -856,6 +849,13 @@ type Requests struct {
 	// is one of the harness's own.
 	HostNamespace string `yaml:"host_namespace,omitempty"`
 
+	// BareNames says the model names one of the server's tools bare and the
+	// server apart, as arguments to one tool of the harness's own: Antigravity
+	// CLI's call_mcp_tool takes ServerName and ToolName. Its record files the
+	// call under [Requests.HostNamespace], and no tool name of the model's
+	// holds the server's ([Profile.ModelToolPrefix] is empty).
+	BareNames bool `yaml:"bare_names,omitempty"`
+
 	// Owner says which file is this run's record, for a file record under
 	// the seat's home whose name the engine does not choose — see
 	// [RecordOwner]. A glob there that names the run's own file through
@@ -1151,6 +1151,10 @@ func (p *Profile) validateRequests(add func(string, ...any)) {
 	case !namespaced && strings.TrimSpace(r.HostNamespace) != "":
 		add("requests.host_namespace is set but no call rule reads a namespace — give the " +
 			"call its namespace path, or drop host_namespace")
+	case r.BareNames && (r.HostNamespace == "" || r.HostPrefix != ""):
+		add("requests.bare_names is set with host_namespace %q and host_prefix %q — a model that "+
+			"names a tool bare has the server apart, so name its namespace and no prefix",
+			r.HostNamespace, r.HostPrefix)
 	}
 	for _, from := range slices.Sorted(maps.Keys(r.Stops)) {
 		if !slices.Contains(StopValues, r.Stops[from]) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -803,42 +802,6 @@ func TestACallsIDIsReadOnlyUnderTheKeyItsHarnessDeclared(t *testing.T) {
 			if got := res.Executions[0].CallID == "cli-7"; got != tc.read {
 				t.Errorf("the call is recorded as %q; read the harness's id = %v, want %v",
 					res.Executions[0].CallID, got, tc.read)
-			}
-		})
-	}
-}
-
-// A PHASE'S TOOLS ARE LISTED WITH THE `_META` ITS HARNESS ASKS FOR, AND NONE
-// ELSE: Antigravity CLI's profile asks `antigravity/alwaysLoad`, without which
-// it hands its model a tool's schema as a file a phase cannot read; a harness
-// asking none is sent no bytes it never reads.
-//
-// Mutation: drop the session's ListWithMeta, or list with meta unasked.
-func TestAPhasesToolsAreListedWithTheMetaItsHarnessAsks(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		meta map[string]any
-	}{
-		{"asked", map[string]any{"antigravity/alwaysLoad": true}},
-		{"not asked", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			prov := &llmtest.Script{ToolMeta: tc.meta, Runs: []llmtest.Run{{Responses: []llmtest.Response{
-				{Text: "done"},
-			}}}}
-			if _, err := run(t, toolloop.Config{Provider: prov, Surface: newSurface("post")}); err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			listed := prov.Listed()
-			if len(listed) == 0 {
-				t.Fatal("the harness listed no tool, so this read nothing")
-			}
-			for _, tool := range listed {
-				if got := map[string]any(tool.Meta); !reflect.DeepEqual(got, tc.meta) {
-					t.Errorf("%s was listed with _meta %v, want %v", tool.Name, got, tc.meta)
-				}
 			}
 		})
 	}
