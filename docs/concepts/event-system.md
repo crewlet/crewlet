@@ -37,10 +37,6 @@ crewlet.agent.{seat-id}.control      # Sandbox starts and completions. Separate,
                                      #   and a completion riding the inbox
                                      #   would wait behind the hold it exists
                                      #   to lift
-crewlet.agent.{seat-id}.reflect      # A finished turn, put in front of post-turn
-                                     #   reflection on the node HOLDING the
-                                     #   seat, whose store is the one its
-                                     #   memory is written to and carried from
 
 # Fleet-wide work queues — ONE consumer group each, so whichever node wins a
 # delivery is the node that has to route it
@@ -84,17 +80,6 @@ crewlet.rooms.ask
 crewlet.browser.view.{node}
 crewlet.browser.input.{node}
 crewlet.browser.live.{launch-id}
-
-# A seat's memory, ONE SUBJECT PER ROW, on a stream that retains one message
-# per subject — so it holds the current value of every row rather than a log of
-# every write, and a node acquiring a seat reads each row once, a table at a time
-crewlet.memory.{seat-id}.{table}.{key-digest}
-# and beside its rows one subject of the seat's that is no row's: the barrier
-# a node publishes before it replays the seat, which each table's replay reads
-# to, so a replay served by a copy behind the stream's leader is never short,
-# and each table's end barrier, published there once that barrier has arrived,
-# which the replay reads on to, so a row replaced around the barrier is carried
-crewlet.memory.{seat-id}.hydration-barrier
 
 # Dead letters, deliberately OUTSIDE the crewlet.* space so the dashboard's
 # crewlet.events.> stream cannot resurface poison as live traffic
@@ -385,7 +370,7 @@ The one exception is the seen-through mark above, which keys on the thread, neve
 - A work pickup: the item's conversation (`work:task:<id>`), one conversation with the item's other wakes.
 - Everything else (a `task_assigned` no schedule names, A2A wakes, notifications without a derivable conversation) keys uniquely on the event id and is **never coalesced**; single-event partitions follow the unbatched dispatch path.
 
-**Conversation identities** (`notify.Prompt.ConversationIdentity`, namespaced the same way) are the SECOND key, the one that outlives the drain. [Conversation sessions](conversation-sessions.md) carry what the seat did into that conversation's **next** turn, which continues the session its last turn left, and the episode row and turn telemetry are stamped with the identity so history can be asked for by thread. The `event:{uuid}` fallback serves both keys, so those consumers store nothing for a trigger without a real conversation (no later message could reproduce the key).
+**Conversation identities** (`notify.Prompt.ConversationIdentity`, namespaced the same way) are the SECOND key, the one that outlives the drain. [Conversation sessions](conversation-sessions.md) carry what the seat did into that conversation's **next** turn, which continues the session its last turn left, and the turn telemetry is stamped with the identity so history can be asked for by thread. The `event:{uuid}` fallback serves both keys, so those consumers store nothing for a trigger without a real conversation (no later message could reproduce the key).
 
 **The scheduler stamps an identity too**: a fire carries its schedule's conversation as both keys, so each fire's turn continues the session the schedule's last fire left on that seat ([Scheduling](scheduling.md#each-fire-continues-the-last-fires-session)). Nobody can reply into it, so `notify.Derived` refuses it like the fallback, and a fire is never offered to a parked run as the answer to the schedule's last question.
 
@@ -432,8 +417,8 @@ Comments and messages always keep their text, each inside the [fence](agent-runt
 
 The merged event carries:
 
-- every constituent in `messages` (sender, salient body, metadata, per-message recon flag), at full fidelity for the [episode](agent-learning.md#episodes-and-query_episodes-search-own-past) and every later reader, which see **each distinct sender**;
-- a conservative event-level recon merge and delivery-obligation merge (one direct ask in a burst of broadcasts is still somebody waiting);
+- every constituent in `messages` (sender, salient body, metadata), at full fidelity for the turn's record and every later reader, which see **each distinct sender**;
+- a conservative delivery-obligation merge (one direct ask in a burst of broadcasts is still somebody waiting);
 - the max-depth constituent's delegation bookkeeping (batching cannot launder the depth cap);
 - the FIRST constituent's trace context (a span cannot have two parents; the other constituents are recorded as the turn's interactions).
 
@@ -636,7 +621,7 @@ turn_trigger_skipped       # a redelivery the completion ledger had already
                            # (naming that turn), each with its wake, which the
                            # turn ledger counts
 
-# learning: the reflection pass, the prefetch and the skill loads, grouped so a
+# learning: the turn's record, the prefetch and the skill loads, grouped so a
 #           dashboard can include or exclude all of it with one toggle
 turn_completed             # the record that ends a turn; its `turn` tally
                            # states the whole turn however it was spread over
@@ -650,7 +635,6 @@ turn_completed             # the record that ends a turn; its `turn` tally
                            # moved; comments, answers to asks and chat posts
                            # are words) and `tokens` (its model spend, and its
                            # in-turn auxiliary calls apart)
-episode_written, reflection_completed
 skill_used                 # a seat loaded a tool skill, naming the page it
                            # was read from (`source_page_id`,
                            # `source_container`)
@@ -1125,9 +1109,7 @@ the seats one node holds, which the next report supersedes; the live projection
 reads it), `raw_webhook` (the delivery is already a row, as the `inbound_delivery` its
 edge publishes beside it), `custody_batch` (a carrier rather than an event: the
 data node that keeps a batch writes each event inside it as the row it is),
-`reflection_due` (the wake that puts a finished turn in front of reflection on
-the seat's holder: the turn is already `turn_completed`, and what reflecting on
-it did is `reflection_completed`), the two A2A inbox wakes `a2a_request` and `a2a_message` (the ask and the answer are
+the two A2A inbox wakes `a2a_request` and `a2a_message` (the ask and the answer are
 already rows as `a2a_channel_opened` and `a2a_message_sent`),
 `executor_answer_given` (the command an answer by turn puts on the seat's control topic:
 what the answer became is `executor_answered`, and that a person gave it is
@@ -1167,7 +1149,7 @@ So each categorised type also records **who authors its rate**: who decides how 
 
 | Author | What sets the pace | Examples |
 |---|---|---|
-| `engine` | This company's own work: a turn, a tick, a duty, a schedule | `agent_phase_completed`, `executor_launched`, `reflection_completed` |
+| `engine` | This company's own work: a turn, a tick, a duty, a schedule | `agent_phase_completed`, `executor_launched`, `turn_completed` |
 | `authenticated` | An admitted caller: an operator holding a token, a seat, a delivery whose signature or shared token verified | `external_notification`, `config_revision_activated`, `task_assigned` |
 | `anonymous` | Anybody who can reach the listener, with no credential and no identity | — none, and that is the rule |
 
@@ -1576,7 +1558,7 @@ The answering turn closes the channel right after its reply; so does the ending 
 
 Closing under these would refuse the later answer and leave the asker never woken. A spared channel is re-asked every tick; one the engine cannot judge (run records or budget counters unreadable, pauses not yet read, lease unreadable, holder silent past the fleet read budget of two seconds) is spared for that tick.
 
-The timeout covers only an ask in flight where the engine cannot see: the longest such answerable silence is a delivery a dead node held unacknowledged, invisible for the broker's 30-minute [ack wait](#delivery-semantics), redelivered once the lease moves, then up to two turn starts before a launch writes the run's record (one ahead in the seat's mail, and its own), each bounded by a first turn's fifteen-minute onboarding pass. That is about an hour; the timeout is twice it, since closing early drops an answer and strands the asker, while closing late only keeps a record open.
+The timeout covers only an ask in flight where the engine cannot see: the longest such answerable silence is a delivery a dead node held unacknowledged, invisible for the broker's 30-minute [ack wait](#delivery-semantics), redelivered once the lease moves (45 seconds), then the next holder's dispatch, which writes the run's record before its first launch. That is about half an hour; the timeout is twice it, since closing early drops an answer and strands the asker, while closing late only keeps a record open.
 
 Every close publishes `a2a_channel_closed` naming both participants, the message count and the time open, the sweep path included. The duration is the record's `opened_at` to `closed_at`, never two nodes' clocks (skew).
 

@@ -577,7 +577,6 @@ node driving the box.
 
 - [Code Sandbox](code-sandbox.md) — where a session is kept, continued and read
 - [Turn Engine](turn-engine.md) — the phases, the within-turn prior-work ledger, and how a turn ends on the executor log
-- [Agent Learning](agent-learning.md) — episodes and the diary
 - [Event System](event-system.md) — the two keys, and inbox coalescing
 - [Scheduling](scheduling.md#each-fire-continues-the-last-fires-session) — a schedule as a conversation of each seat that runs it
 - [Architecture](architecture.md#5-where-state-lives) — where state lives, and the replicated domains the executor log is one of

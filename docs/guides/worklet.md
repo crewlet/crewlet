@@ -329,12 +329,11 @@ touched, if exactly one. A chat message leading to no task write is charged to
 nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
-**What a turn's tokens include.** Its own phases, delegated workers, the
-round-cap judge, executor launches, and the **auxiliary** model calls it made, in input and output with the prompt cache's share
-beside them. That includes the engine's spend on the executor while no part of
-the turn runs (its tool-bridge calls and delegated workers, paid by the part of
-the turn that resumes from it). What the seat keeps afterwards (its episode, its notes) asks no model
-and costs the task nothing. `spend_workers` (delegated
+**What a turn's tokens include.** Its own phases, delegated workers, executor
+launches, and the **auxiliary** model calls it made, in input and output with
+the prompt cache's share beside them. That includes the engine's spend on the
+executor while no part of the turn runs (its tool-bridge calls and delegated
+workers, paid by the part of the turn that resumes from it). `spend_workers` (delegated
 tasks its turns ran) and `spend_sent_back` (reviews that returned the work) say
 *why* a task was expensive.
 

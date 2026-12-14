@@ -10,7 +10,7 @@ Crewlet is a source-available Go engine for orchestrating hierarchically organiz
 AI agent companies. You describe a company in YAML — mission, org chart, roles,
 policies, integrations — and Crewlet runs it: one persistent agent per seat,
 planning and executing real work in chat, your issue tracker, and your code host,
-learning from what it did, and escalating to the humans in the org chart when stuck.
+and escalating to the humans in the org chart when stuck.
 
 [![Release](https://img.shields.io/github/v/release/crewlet/crewlet?style=flat-square&color=7c56ff&label=release)](https://github.com/crewlet/crewlet/releases)
 [![CI](https://github.com/crewlet/crewlet/actions/workflows/ci.yml/badge.svg)](https://github.com/crewlet/crewlet/actions/workflows/ci.yml)
@@ -58,8 +58,8 @@ Identity, delegation, communication and knowledge are scoped by a seat's place i
 </td>
 <td width="33%" align="center" valign="top">
 <img src="docs/assets/knowledge.svg" width="64" alt=""><br>
-<b>Memory that compounds</b><br>
-<sub>Agents search the team knowledge base at query time, keep a private diary, recall similar past turns and synthesize reusable skills.</sub>
+<b>Knowledge and continuity</b><br>
+<sub>Agents search the team knowledge base at query time and carry each conversation's session from one turn to the next.</sub>
 </td>
 <td width="33%" align="center" valign="top">
 <img src="docs/assets/human-in-loop.svg" width="64" alt=""><br>
@@ -264,7 +264,7 @@ Full reference: [CLI](docs/reference/cli.md) ·
 **Core concepts**
 - [Overview](docs/concepts/overview.md) · [Organization model](docs/concepts/organization-model.md) · [Humans in the org chart](docs/concepts/humans-in-the-org.md)
 - [Agent runtime](docs/concepts/agent-runtime.md) · [Turn engine](docs/concepts/turn-engine.md) · [LLM backends](docs/concepts/llm-backends.md) · [Code sandbox](docs/concepts/code-sandbox.md)
-- [Knowledge system](docs/concepts/knowledge-system.md) · [Chatlet](docs/concepts/chatlet.md) · [Agent learning](docs/concepts/agent-learning.md) · [Tool skills](docs/concepts/tool-skills.md)
+- [Knowledge system](docs/concepts/knowledge-system.md) · [Chatlet](docs/concepts/chatlet.md) · [Tool skills](docs/concepts/tool-skills.md)
 - [Event system](docs/concepts/event-system.md) · [Scheduling](docs/concepts/scheduling.md) · [Configuration](docs/concepts/configuration.md)
 - [Ask Crewlet](docs/concepts/assistant.md): ask questions and approve changes, acting as you
 
