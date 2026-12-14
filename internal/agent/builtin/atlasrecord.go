@@ -89,7 +89,8 @@ type AtlasRecordDeps struct {
 	// bounds what a misled agent writes, so it fails closed. Required.
 	Allow func(ctx context.Context, agentID string, limit int, now time.Time) (bool, error)
 
-	// Now is the clock a claim's instant is read off; nil is the wall clock.
+	// Now is this node's clock, which the day's allowance is counted on; nil
+	// is the wall clock. A claim's instant is the atlas log's, which ages it.
 	Now func() time.Time
 }
 
@@ -379,7 +380,7 @@ func readAtlasNow(ctx context.Context, read atlasReader, turn *turnctx.Turn, too
 		}
 	}
 	n.view, n.recorded, n.recordedAt, n.gitlet = answer.View, answer.Recorded, answer.RecordedAt, gitletRead
-	n.coverage = answer.Coverage
+	n.coverage, n.clock = answer.Coverage, answer.Clock
 	return n, nil
 }
 
@@ -457,7 +458,7 @@ func (o *observing) planRecord(a map[string]any) (atlas.Ref, *tools.Result) {
 			return atlas.Ref{}, bad
 		}
 	} else if mine, ok := o.own(ref, atlas.Claim{Subject: ref, Facet: atlas.Facet{Kind: atlas.FacetExists}}); ok &&
-		o.at.Sub(mine.ObservedAt) >= atlasReconfirmAfter {
+		o.due(mine) {
 		// THE SEAT'S OWN ENTRY, SEEN AGAIN: the record that keeps an entry
 		// only this seat reports from going stale.
 		shown, host := met(m)
@@ -593,6 +594,18 @@ func (o *observing) own(subject atlas.Ref, c atlas.Claim) (atlas.Claim, bool) {
 	return atlas.Claim{}, false
 }
 
+// due reports whether the seat's own claim mine has stood [atlasReconfirmAfter]
+// on the atlas log's clock, the one that stamped it (ADR-0210), so the same
+// record is made again. An unread clock cannot say, and the plan is refused
+// ([atlasNow.unread]) rather than judged on this node's clock.
+func (o *observing) due(mine atlas.Claim) bool {
+	if !o.clock.Read() {
+		o.unaged = true
+		return false
+	}
+	return o.clock.Passed(mine.ObservedAt, atlasReconfirmAfter)
+}
+
 // holds reports whether the atlas already holds what c says, so recording it
 // again would add a row and no knowledge: the seat's own claim of the same
 // value, made within [atlasReconfirmAfter] with evidence the engine checked
@@ -600,7 +613,7 @@ func (o *observing) own(subject atlas.Ref, c atlas.Claim) (atlas.Claim, bool) {
 // same value held by anybody the atlas trusts more than an agent.
 func (o *observing) holds(m member, c atlas.Claim) bool {
 	if mine, ok := o.own(c.Subject, c); ok && !mine.Denied && mine.Value.Equal(c.Value) {
-		return mine.Source.Evidence != atlas.EvidenceNone && o.at.Sub(mine.ObservedAt) < atlasReconfirmAfter
+		return mine.Source.Evidence != atlas.EvidenceNone && !o.due(mine)
 	}
 	if !m.found {
 		return false
@@ -671,7 +684,7 @@ func (o *observing) planDispute(a map[string]any) (atlas.Ref, *tools.Result) {
 		r := failed(fmt.Sprintf("%s: `reason` is %s.", o.tool, words.Or(atlasDisputeReasons())))
 		return atlas.Ref{}, &r
 	}
-	if mine, ok := o.own(ref, disputed); ok && mine.Denied && o.at.Sub(mine.ObservedAt) < atlasReconfirmAfter {
+	if mine, ok := o.own(ref, disputed); ok && mine.Denied && !o.due(mine) {
 		o.known++
 		return ref, nil
 	}

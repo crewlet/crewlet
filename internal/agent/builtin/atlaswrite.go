@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -199,6 +200,12 @@ type atlasNow struct {
 	coverage  []gather.Coverage
 	decidedOn []atlas.Ref
 	whole     bool
+
+	// clock is the atlas log's clock the view was folded on, and unaged set
+	// where the plan turned on a claim's age that clock could not tell
+	// ([atlasNow.unread]).
+	clock  coord.LogReading
+	unaged bool
 }
 
 // find is the entry ref names, as the view holds it, and the plan is decided
@@ -242,6 +249,12 @@ func (n *atlasNow) entries() []atlas.Entry {
 // states no fact; one this node does not serve, and Gitlet where the caller may
 // not read it, hold nothing the write may touch.
 func (n *atlasNow) unread() *tools.Result {
+	if n.unaged {
+		r := refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("%s wrote nothing: the atlas log's "+
+			"clock could not be read just now, and this change turns on how long a claim has stood on it. "+
+			"Try again shortly.", n.tool))
+		return &r
+	}
 	for _, c := range n.coverage {
 		if c.Complete || c.Reason == gather.ErrNoSource.Error() || c.Source == gather.SourceGitlet && !n.gitlet {
 			continue
