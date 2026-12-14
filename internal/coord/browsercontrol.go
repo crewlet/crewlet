@@ -235,6 +235,9 @@ type BrowserControlTenure struct {
 	// EndedAt is the instant of the write that ended it, or the deadline that
 	// passed for a lapse.
 	EndedAt time.Time
+	// Answered reports a take of it answered to its caller, or about to be
+	// ([BrowserControls]' AnswerBrowserControl): no withdrawal ends it.
+	Answered bool
 }
 
 // Ended reports whether the tenure has ended.
@@ -339,6 +342,24 @@ type BrowserControls interface {
 	EndBrowserControl(ctx context.Context, launch uuid.UUID, owner BrowserControlOwner, epoch int64,
 		by BrowserControlEnd) (BrowserControl, bool, error)
 
+	// AnswerBrowserControl marks the owner's live tenure at epoch answered, a
+	// take of it about to be answered to its caller, in one write that holds
+	// it for ttl on the store's clock, or in none where it is marked already,
+	// answering the record as it then stands; false, with the record read,
+	// where that tenure is not live for that owner. Every later write of the
+	// tenure keeps the mark, so no withdrawal ends it.
+	AnswerBrowserControl(ctx context.Context, launch uuid.UUID, owner BrowserControlOwner, epoch int64,
+		ttl time.Duration) (BrowserControl, bool, error)
+
+	// WithdrawBrowserControl ends the owner's live tenure at epoch
+	// [ControlReleased] where it is not answered, in one write: a take let go
+	// that no ask of it marked answered. False, with the record read, where
+	// it is answered or not live for that owner. The mark and this end are
+	// each one compare-and-set on the record, so whichever lands first refuses
+	// the other, on whichever node each runs.
+	WithdrawBrowserControl(ctx context.Context, launch uuid.UUID, owner BrowserControlOwner,
+		epoch int64) (BrowserControl, bool, error)
+
 	// BrowserControl reads a launch's record, false where it has none, judging
 	// its newest tenure on the store's clock and handing out no deadline. A
 	// record and its ends stay readable at least three hours less a TTL after
@@ -412,9 +433,10 @@ type BrowserControlJudged struct {
 }
 
 // The keys of a browser control's record, in its lease's Meta: short, since the
-// record crosses on every renewal ([MaxLeaseMetaBytes]). Every value is a JSON
-// string, an epoch included: the stores hand a Meta back as JSON decodes it
-// ([Lease.Meta]), and a JSON number would round past 2^53.
+// record crosses on every renewal ([MaxLeaseMetaBytes]). Every value but a flag
+// is a JSON string, an epoch included: the stores hand a Meta back as JSON
+// decodes it ([Lease.Meta]), and a JSON number would round past 2^53. A flag is
+// a JSON boolean, absent while it is false.
 const (
 	keyLaunch     = "launch"
 	keyTurn       = "turn"
@@ -429,6 +451,7 @@ const (
 	keyHolderSeat = "holder_seat"
 	keyEndedBy    = "ended_by"
 	keyEndedAt    = "ended_at"
+	keyAnswered   = "answered"
 )
 
 // BrowserControlTakeMeta is the Meta a take writes over prior, the Meta of the
@@ -509,6 +532,21 @@ func BrowserControlEndMeta(meta map[string]any, by BrowserControlEnd) (map[strin
 	}
 	tenure[keyEndedBy] = string(by)
 	delete(tenure, keyEndedAt)
+	return out, nil
+}
+
+// BrowserControlAnswerMeta is meta with its tenure marked answered, for the
+// write that marks it ([BrowserControls]' AnswerBrowserControl).
+func BrowserControlAnswerMeta(meta map[string]any) (map[string]any, error) {
+	out, err := copyRecord(meta)
+	if err != nil {
+		return nil, err
+	}
+	tenure, err := tenureIn(out)
+	if err != nil {
+		return nil, err
+	}
+	tenure[keyAnswered] = true
 	return out, nil
 }
 
@@ -594,6 +632,9 @@ func currentOf(meta map[string]any, was BrowserControlJudged) (BrowserControlTen
 	if t.Owner, t.Holder, err = whoIn(tenure); err != nil {
 		return BrowserControlTenure{}, err
 	}
+	if t.Answered, err = flagIn(tenure, keyAnswered); err != nil {
+		return BrowserControlTenure{}, err
+	}
 	if !was.Live {
 		if t.EndedBy, t.EndedAt, err = endOf(tenure, was); err != nil {
 			return BrowserControlTenure{}, err
@@ -638,6 +679,9 @@ func endedTenure(end map[string]any) (BrowserControlTenure, error) {
 		return BrowserControlTenure{}, recordErr("carries an end at epoch %q", raw)
 	}
 	if t.Owner, t.Holder, err = whoIn(end); err != nil {
+		return BrowserControlTenure{}, err
+	}
+	if t.Answered, err = flagIn(end, keyAnswered); err != nil {
 		return BrowserControlTenure{}, err
 	}
 	if t.TakenAt, err = instantIn(end, keyTakenAt, false); err != nil {
@@ -716,6 +760,19 @@ func stringIn(m map[string]any, key string, optional bool) (string, error) {
 		return "", recordErr("holds %q as %T", key, raw)
 	}
 	return s, nil
+}
+
+// flagIn is m's flag at key, false where it is absent.
+func flagIn(m map[string]any, key string) (bool, error) {
+	raw, ok := m[key]
+	if !ok {
+		return false, nil
+	}
+	flag, isBool := raw.(bool)
+	if !isBool {
+		return false, recordErr("holds %q as %T", key, raw)
+	}
+	return flag, nil
 }
 
 // uuidIn is m's uuid at key, which every record names.

@@ -76,9 +76,7 @@ func (b *Backend) RenewBrowserControl(ctx context.Context, launch uuid.UUID, own
 	if row == nil {
 		return b.refusedWith(launch)
 	}
-	return answered(coord.DecodeBrowserControl(launch, row.meta, coord.BrowserControlJudged{
-		Epoch: row.epoch, TakenAt: row.acquiredAt, Live: true,
-	}))
+	return answered(coord.DecodeBrowserControl(launch, row.meta, liveTenure(row)))
 }
 
 // EndBrowserControl ends the owner's live tenure at epoch as by: a release of
@@ -95,7 +93,33 @@ func (b *Backend) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner
 	if err := coord.CheckBrowserControlTenure(launch, owner, epoch); err != nil {
 		return coord.BrowserControl{}, false, err
 	}
-	row, err := b.release(coord.BrowserControlResource(launch), owner.Key(), epoch, endMark(by))
+	return b.end(launch, owner, epoch, by, nil)
+}
+
+// WithdrawBrowserControl ends the owner's live tenure at epoch released where
+// it is not answered: an end whose release spares a row whose tenure reads
+// answered, judged under the lock the release holds.
+func (b *Backend) WithdrawBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64) (coord.BrowserControl, bool, error) {
+
+	if err := unavailable(ctx); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	if err := coord.CheckBrowserControlTenure(launch, owner, epoch); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	return b.end(launch, owner, epoch, coord.ControlReleased, func(row *record) (bool, error) {
+		held, err := coord.DecodeBrowserControl(launch, row.meta, liveTenure(row))
+		return err == nil && held.Current.Answered, err
+	})
+}
+
+// end is an end of the owner's live tenure at epoch as by, past its checks,
+// spared where spare says.
+func (b *Backend) end(launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64, by coord.BrowserControlEnd,
+	spare spareRule) (coord.BrowserControl, bool, error) {
+
+	row, err := b.release(coord.BrowserControlResource(launch), owner.Key(), epoch, endMark(by), spare)
 	switch {
 	case err != nil:
 		return coord.BrowserControl{}, false, err
@@ -103,6 +127,66 @@ func (b *Backend) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner
 		return b.refusedWith(launch)
 	}
 	return answered(coord.DecodeBrowserControl(launch, row.meta, ended(row)))
+}
+
+// AnswerBrowserControl marks the owner's live tenure at epoch answered under
+// the lock, holding it for ttl from the mark, or leaves a row marked already
+// as it is, as the KV store writes nothing for one.
+func (b *Backend) AnswerBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64, ttl time.Duration) (coord.BrowserControl, bool, error) {
+
+	if err := unavailable(ctx); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	if err := coord.CheckBrowserControlTenure(launch, owner, epoch); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	resource := coord.BrowserControlResource(launch)
+	if err := validateTTL(resource, owner.Key(), ttl); err != nil {
+		return coord.BrowserControl{}, false, err
+	}
+	row, err := b.answer(resource, launch, owner.Key(), epoch, ttl)
+	switch {
+	case err != nil:
+		return coord.BrowserControl{}, false, err
+	case row == nil:
+		return b.refusedWith(launch)
+	}
+	return answered(coord.DecodeBrowserControl(launch, row.meta, liveTenure(row)))
+}
+
+// answer is [Backend.AnswerBrowserControl] past its checks, under the lock:
+// the row as it then stands, or nil where that tenure is not live for owner.
+func (b *Backend) answer(resource string, launch uuid.UUID, owner string, epoch int64,
+	ttl time.Duration) (*record, error) {
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	row := b.rows[resource]
+	if row == nil || row.owner != owner || row.epoch != epoch || !row.live(now) {
+		return nil, nil
+	}
+	held, err := coord.DecodeBrowserControl(launch, row.meta, liveTenure(row))
+	switch {
+	case err != nil:
+		return nil, err
+	case held.Current.Answered:
+		return row.copied(), nil
+	}
+	meta, err := coord.BrowserControlAnswerMeta(row.meta)
+	if err != nil {
+		return nil, err
+	}
+	if err = coord.HoldLeaseMeta(resource, meta); err != nil {
+		return nil, err
+	}
+	if row.meta, err = wireCopy(meta); err != nil {
+		return nil, err
+	}
+	row.expiresAt = now.Add(ttl)
+	b.wrote(row)
+	return row.copied(), nil
 }
 
 // BrowserControl reads a launch's row, its tenure judged on the twin's clock.
@@ -183,11 +267,16 @@ func endMark(by coord.BrowserControlEnd) releaseMark {
 	}
 }
 
+// liveTenure is how the twin holds row's tenure where it is live.
+func liveTenure(row *record) coord.BrowserControlJudged {
+	return coord.BrowserControlJudged{Epoch: row.epoch, TakenAt: row.acquiredAt, Live: true}
+}
+
 // judged is how the twin holds row's tenure at now: live while its lease is,
 // else as [ended] says.
 func judged(row *record, now time.Time) coord.BrowserControlJudged {
 	if row.epoch != 0 && row.live(now) {
-		return coord.BrowserControlJudged{Epoch: row.epoch, TakenAt: row.acquiredAt, Live: true}
+		return liveTenure(row)
 	}
 	return ended(row)
 }

@@ -163,6 +163,20 @@ func TestDeadContextIsUnknownNotRefusal(t *testing.T) {
 			}
 			return err
 		}},
+		{"AnswerBrowserControl", func() error {
+			_, marked, err := b.AnswerBrowserControl(ctx, take.Launch, take.Owner, 1, time.Minute)
+			if marked {
+				t.Error("AnswerBrowserControl reported success on a cancelled context")
+			}
+			return err
+		}},
+		{"WithdrawBrowserControl", func() error {
+			_, withdrawn, err := b.WithdrawBrowserControl(ctx, take.Launch, take.Owner, 1)
+			if withdrawn {
+				t.Error("WithdrawBrowserControl reported success on a cancelled context")
+			}
+			return err
+		}},
 		{"BrowserControl", func() error {
 			_, found, err := b.BrowserControl(ctx, take.Launch)
 			if found {
