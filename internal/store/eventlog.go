@@ -1871,13 +1871,13 @@ func (l *EventLog) Phases(ctx context.Context, agentID string, limit, maxBytes i
 func (l *EventLog) phaseList(ctx context.Context, agentID string, limit, maxBytes int, before *Cursor,
 	floorAt time.Time,
 ) ([]EventRecord, bool, error) {
-	floor, err := historyFloor(floorAt)
-	if err != nil {
-		return nil, false, err
+	floor, unasked := historyFloor(floorAt)
+	if unasked != nil {
+		return nil, false, unasked
 	}
 	var rows []EventRecord
 	var cutAt []EventRecord
-	err = l.Snapshot(ctx, func(s EventSnapshot) error {
+	err := l.Snapshot(ctx, func(s EventSnapshot) error {
 		// AFRESH ON EVERY ATTEMPT: a snapshot that met a conflict runs
 		// this again, and a page kept from the attempt it abandoned would
 		// be counted twice.
@@ -1983,9 +1983,9 @@ const MaxPhasePage = 60
 // so label and rows are ONE evaluation, not two clock readings. Either unset is
 // refused ([asked]).
 func (l *EventLog) PhaseTokens(ctx context.Context, q PhaseTokenQuery) ([]tokens.Record, error) {
-	floorAt, at, err := asked(q.FloorAt, q.At)
-	if err != nil {
-		return nil, err
+	floorAt, at, unasked := asked(q.FloorAt, q.At)
+	if unasked != nil {
+		return nil, unasked
 	}
 	since, until := q.Window(floorAt, at)
 
@@ -2021,7 +2021,7 @@ func (l *EventLog) PhaseTokens(ctx context.Context, q PhaseTokenQuery) ([]tokens
 	// so the rollup is one reading of the log, as one statement's would be.
 	kinds := spendTypes()
 	var held []stampedSpend
-	err = l.Snapshot(ctx, func(s EventSnapshot) error {
+	err := l.Snapshot(ctx, func(s EventSnapshot) error {
 		// AFRESH ON EVERY ATTEMPT: a snapshot that met a conflict runs this
 		// again, and records kept from the attempt it abandoned would be
 		// counted twice.

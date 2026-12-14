@@ -137,16 +137,16 @@ func (l *EventLog) ToolCalls(ctx context.Context, q ToolCallQuery) ([]ToolCall, 
 	if limit <= 0 || limit > MaxToolCalls {
 		limit = MaxToolCalls
 	}
-	floorAt, at, err := asked(q.FloorAt, q.At)
-	if err != nil {
-		return nil, err
+	floorAt, at, unasked := asked(q.FloorAt, q.At)
+	if unasked != nil {
+		return nil, unasked
 	}
 	since := q.Since.UTC()
 	if floor := floorAt.Add(-EventHistory); since.Before(floor) {
 		since = floor
 	}
 	var out []ToolCall
-	err = l.db.Read(ctx, func(tx *sql.Tx) error {
+	err := l.db.Read(ctx, func(tx *sql.Tx) error {
 		query, args := toolCallsSQL(q.Server, since, at)
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {

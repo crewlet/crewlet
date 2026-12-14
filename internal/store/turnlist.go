@@ -761,12 +761,12 @@ func (l *EventLog) TurnShares(ctx context.Context, q TurnQuery) (TurnShares, err
 	if !q.Sort.Valid() {
 		return TurnShares{}, fmt.Errorf("%w: sort %q is not one of %s", ErrTurnSort, q.Sort, words.Or(TurnSorts))
 	}
-	floorAt, err := askedFloor(q.FloorAt)
-	if err != nil {
-		return TurnShares{}, err
+	floorAt, unasked := askedFloor(q.FloorAt)
+	if unasked != nil {
+		return TurnShares{}, unasked
 	}
 	q.FloorAt = floorAt
-	err = l.db.Read(ctx, func(tx *sql.Tx) error {
+	err := l.db.Read(ctx, func(tx *sql.Tx) error {
 		partials, err := turnPartials(ctx, tx, q, readShare, len(q.IDs), time.Time{})
 		if err != nil {
 			return err
