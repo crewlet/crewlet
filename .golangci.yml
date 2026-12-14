@@ -6,8 +6,8 @@ version: "2"
 # team disable the linter.
 
 run:
-  # A HANG DETECTOR, NOT A BUDGET. ci.yml's jobs set no timeout-minutes, so
-  # this is the lint's only bound short of GitHub's six hours: twice the
+  # A HANG DETECTOR, NOT A BUDGET, below ci.yml's bound on the lint job (THE
+  # TIMEOUTS there), which leaves it room to fire and report: twice the
   # slowest cold lint, on the slowest runner seen, because a false red costs
   # more than a late one. Measured on CI's runner on 2026-12-13, golangci-lint
   # v2.16.0 (v2.15.0 the same), over 3.50M Go lines:

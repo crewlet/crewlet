@@ -121,13 +121,11 @@ BIN := crewlet
 # package that hangs dies in forty-five minutes rather than go's default ten,
 # which is the cost of having a gate that can pass at all.
 #
-# AND IT IS THE ONLY DEADLINE A HUNG TEST MEETS. ci.yml sets no
-# `timeout-minutes`, so the outer bound is GitHub's own per-job default of six
-# hours — this fires eight times sooner, and it is the one that fires
-# usefully: `go test` hitting its own deadline prints a full goroutine dump
-# naming what is stuck, where a job killed by the runner prints nothing at all.
-# A ceiling in the workflow would have to sit ABOVE this one to keep that true,
-# which is most of the reason there is not one.
+# AND IT IS THE DEADLINE THAT FIRES USEFULLY: `go test` hitting its own
+# deadline prints a full goroutine dump naming what is stuck, where a job
+# killed by the runner prints nothing at all. So each ci.yml job that runs the
+# tests sits ABOVE it, at this plus the job's slowest green run (ci.yml's THE
+# TIMEOUTS).
 #
 # TEST_TIMEOUT is defined BEFORE GOTEST, and that is load-bearing rather than
 # tidy: `:=` expands immediately, so with the assignment below the reference
