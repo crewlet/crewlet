@@ -65,7 +65,8 @@ import {
 } from "~/lib/backups.ts";
 
 import type { BackupPointRow, BackupRunRow, BackupsAnswer } from "~/contract/backups.ts";
-import { RetentionPanels, RetentionStatus, useRetentionReport } from "./Retention.tsx";
+import { RetentionPanels, RetentionStatus } from "./Retention.tsx";
+import { useRetentionReport } from "./retentionReport.ts";
 import { DomainScreen } from "./Domain.tsx";
 import { TakeBackupDialog } from "./TakeBackupDialog.tsx";
 

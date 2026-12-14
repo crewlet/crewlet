@@ -40,7 +40,7 @@ import { rest, type SecretRow } from "~/protocol/index.ts";
 import { OPERATOR_SOURCE } from "~/contract/audit.ts";
 import { CATALOG, entryState } from "~/routes/settings/integrations/entries.ts";
 import { ADMIN } from "~/lib/access.ts";
-import { useRetentionReport } from "~/routes/settings/Retention.tsx";
+import { useRetentionReport } from "~/routes/settings/retentionReport.ts";
 import { MODELS_POLL_MS } from "~/routes/settings/models/data.ts";
 import { HEALTH, product } from "~/routes/settings/models/words.ts";
 import type { DirectoryCheck, DirectoryRow } from "~/routes/settings/Access.tsx";

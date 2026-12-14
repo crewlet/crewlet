@@ -42,14 +42,8 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
 import { QueryState } from "~/components/common.tsx";
-import {
-  Checks,
-  DomainRefusals,
-  DomainSize,
-  FloorFact,
-  TrimStatus,
-  useRetentionReport,
-} from "./Retention.tsx";
+import { Checks, DomainRefusals, DomainSize, FloorFact, TrimStatus } from "./Retention.tsx";
+import { useRetentionReport } from "./retentionReport.ts";
 import type { RetentionGenerationState } from "~/contract/retention.ts";
 import type { RetentionNode } from "~/protocol/index.ts";
 
