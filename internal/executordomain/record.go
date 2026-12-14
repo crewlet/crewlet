@@ -135,8 +135,8 @@ const boxArchiveVersion = 17
 // out. Written only once every node applying the log reads it
 // (internal/sandbox's SessionPolicy.ShedRead, from statelog.Readers): a node
 // still reading 17 would hold the capture, and its seat's continuation with
-// it, so until then a take sheds nothing and refuses a session still past the
-// bound once trimmed, as before plans were shed.
+// it, so until then a shed pack is kept as a version 17 capture naming no
+// shed, and the node that took it logs the files.
 const shedPlansVersion = 18
 
 // BoxArchiveVersion is what a sealed box's every record is stamped at,
