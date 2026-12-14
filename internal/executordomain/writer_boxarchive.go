@@ -67,7 +67,7 @@ func (n NewBoxArchive) validate() error {
 	case n.Harness == "" || n.Cell == "" || n.Setup == "":
 		return invalid("a sealed box names the harness, cell and setup its restore must match")
 	case n.BoxSince.IsZero():
-		return invalid("a sealed box names its box's first attach, which its age counts from")
+		return invalid("a sealed box names its box's date, which its age counts from")
 	case len(n.LeftOut) > executorkeep.BoxLeftOutMax || n.LeftOutMore < 0:
 		return invalid("a sealed box names at most %d paths it left out, and counts the rest",
 			executorkeep.BoxLeftOutMax)

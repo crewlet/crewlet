@@ -17,7 +17,7 @@ import (
 // the bound has passed in real time; an empty clock is nobody's, never matched.
 // A process recording the wait again
 // restarts its window on its own clock ([RowWindow]), count and first kept. A
-// kept box's age is read on its host's clock ([RelaunchTarget.At]).
+// kept box's age is read on the runs bucket's clock ([PendingRun.BoxSince]).
 
 // RowClockAllowance is what a process adds to a bound it judges against an
 // instant another clock stamped: twice [objstore.AssumedClockSkew], the

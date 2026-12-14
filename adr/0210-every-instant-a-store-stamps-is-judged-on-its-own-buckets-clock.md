@@ -28,6 +28,9 @@
   - `internal/iamdomain.TestAnUnreadLogClockBoundsNothingTheLogStamped`
   - `internal/iamdomain.TestAnOlderBuildRetainsWhatTheLogsClockNowJudges`
   - `internal/iamdomain.TestTwoNodesStoreTheBrokersRevocationAndDeleteIdenticalRows`
+  - `internal/sandbox.TestANodeADayOffJudgesABoxsAgeOnTheRunsBucketsClock`
+  - `internal/sandbox.TestAReaderReadsAKeptBoxsAgeOnTheRunsBucketsClock`
+  - `internal/sandbox.TestAnUnreadRunsClockNeverReadsABoxAsYoung`
   - `internal/queue/jetstream.TestTheLogsClockIsTheOneItsRecordsAreStampedOn`
   - `internal/assistant/proposal.TestABrokerStampedWindowFiresAtItsEdgeOnTheLogsClockWhateverTheNodeReads`
   - `internal/assistant/proposal.TestAnUnreadLogClockPassesNoWindowTheLogStamped`
@@ -168,13 +171,26 @@ applier writes the instant of the first record that carried the edge and
 keeps it on every later one. The one-sided repair ages it on that log's clock
 (`worklet.LogClock`), read once a pass. Unread, it repairs nothing.
 
+The runs bucket's leader stamps every revision of a sandbox run. A box is
+dated at the revision that opened the launch it was made for (`launch_opened`,
+resolved on read and carried forward as a mark is), which precedes every
+checkout in it, and a box a next turn restores keeps its first launch's
+date. Every judge of a box's age (its keep, the kept take, the kept
+watch, a restore, a relaunch and a reader asking whether one would continue in
+it) reads the runs bucket's clock (`sandbox.PendingStore.RunsNow`); unread, no
+box is continued in. The box's age and its token's life together stay inside
+the grace an expunge keeps a deleted branch's commits for with four times
+`objstore.AssumedClockSkew` and four times `fleettime.WindowClockErr` to spare,
+held at compile time by gitlet's `land.go`, so `sandbox.KeptBoxMaxAge` is
+derived from that grace rather than chosen.
+
 The executor log's leader stamps a sealed box's `made_at`, the instant of the
 record that first named it, which a second naming keeps. The trash reaper
-releases the box seven days past that stamp on that log's clock, read once a
-pass, never by the box's first attach, which the attaching node's clock dated.
-The naming follows the attach, so none is released early; one outlives its
-last restore by at most its seal less its attach, at most seven days, which
-nothing restores. Unread, it releases none.
+releases the box `sandbox.KeptBoxMaxAge` past that stamp on that log's clock,
+read once a pass, never by the box's date, which the runs bucket's clock
+stamped. The naming follows the launch that dated the box, so none is released
+early; one outlives its last restore by at most its seal less that launch, at
+most `KeptBoxMaxAge`, which nothing restores. Unread, it releases none.
 
 A dismissal on the advisor log carries its hold as a span, and the applier
 stores its lapse as the broker's instant of the record plus that span, so

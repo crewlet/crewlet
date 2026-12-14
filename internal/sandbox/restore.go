@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -289,11 +290,8 @@ type RelaunchTarget struct {
 	Placement Placement
 
 	// Node is the node holding the seat: a box is continued in only by the node
-	// it was launched on ([PriorBox.ReachableFrom]). At is Node's clock as it
-	// said this target, which a box it launched is dated on ([PendingRun.BoxSince]),
-	// so a reader on another node judges the box's age as the launch does.
+	// it was launched on ([PriorBox.ReachableFrom]).
 	Node string
-	At   time.Time
 
 	// Entry is the member's providers.llm entry ([LaunchRequest.Entry]), and
 	// LaunchRouted whether its harness resumes on its launch's route: what the
@@ -375,16 +373,16 @@ type ReadContinuity struct {
 // whose executor-log row is row, as a reader is told it (THE DECISION THAT
 // LAUNCH TAKES), and which launch ([ReadContinuity.By]). next is
 // [ContinuedByNextFire] for a schedule's conversation, else
-// [ContinuedByNextTurn]; THE CALLER SAYS WHICH (internal/notify's Scheduled),
-// which notify's import path keeps from here. row is read at
-// executordomain.RelaunchRead wherever the decision reaches it ([RereadsRow]).
-// A LIVE TURN is [ContinuityOf], [inParkedBox], then [relaunchedBase]; an ENDED
-// TURN is [BaseContinuityOf] of its conversation's head, asked by no turn
-// ([TargetAsk]). UNDECIDED WHERE THE LAUNCH WOULD NOT DECIDE NOW EITHER, never
-// a no ([relaunchContinuity]). now is the reader's clock for in-flight captures
-// and the window a record may name an object in ([pastRecordWithin]).
-func ReadContinuityOf(row executorkeep.TurnRow, head string, run *PendingRun, target RelaunchTarget,
-	next ContinuedBy, now time.Time) ReadContinuity {
+// [ContinuedByNextTurn], AS THE CALLER SAYS (internal/notify's Scheduled, which
+// this package cannot import). row is read at executordomain.RelaunchRead
+// wherever the decision reaches it ([RereadsRow]). A LIVE TURN is [ContinuityOf],
+// [inParkedBox], then [relaunchedBase]; an ENDED TURN is [BaseContinuityOf] of its
+// conversation's head, asked by no turn ([TargetAsk]). UNDECIDED WHERE THE LAUNCH
+// WOULD NOT DECIDE NOW EITHER, never a no ([relaunchContinuity]). runsNow, read
+// after run, ages its box; now is the reader's clock for in-flight captures and
+// the window a record may name an object in ([pastRecordWithin]).
+func ReadContinuityOf(row executorkeep.TurnRow, head string, run *PendingRun,
+	runsNow coord.StoreNow[coord.InRuns], target RelaunchTarget, next ContinuedBy, now time.Time) ReadContinuity {
 
 	later := laterLaunchOf(next)
 	switch {
@@ -393,7 +391,7 @@ func ReadContinuityOf(row executorkeep.TurnRow, head string, run *PendingRun, ta
 	case run == nil || run.endDecided():
 		return endingContinuity(row, run, later)
 	}
-	read := relaunchContinuity(row, *run, target, later, now)
+	read := relaunchContinuity(row, *run, runsNow, target, later, now)
 	read.By = ContinuedByRelaunch
 	return read
 }
@@ -485,8 +483,8 @@ func endingContinuity(row executorkeep.TurnRow, run *PendingRun, later laterLaun
 // asks again for the other, and continues whichever lands (not where the
 // company keeps no session, [RelaunchTarget.NoKept]). A newer one that never
 // will land leaves the decision to [ContinuityOf], which continues the older.
-func relaunchContinuity(row executorkeep.TurnRow, run PendingRun, target RelaunchTarget,
-	later laterLaunch, now time.Time) ReadContinuity {
+func relaunchContinuity(row executorkeep.TurnRow, run PendingRun, runsNow coord.StoreNow[coord.InRuns],
+	target RelaunchTarget, later laterLaunch, now time.Time) ReadContinuity {
 
 	if jobWorking(run) {
 		return ReadContinuity{Why: fmt.Sprintf("the job a relaunch would follow (launch %d) is still "+
@@ -540,7 +538,7 @@ func relaunchContinuity(row executorkeep.TurnRow, run PendingRun, target Relaunc
 	if kept.Continues {
 		return ReadContinuity{Decided: true, Continues: true, In: ContinuesInAnyBox}
 	}
-	box, why := inParkedBox(run, row, target)
+	box, why := inParkedBox(run, row, runsNow, target)
 	reason := kept.Why
 	if why != "" {
 		reason += "; " + why
@@ -764,7 +762,8 @@ const (
 // ([PriorBox.ContinuesIn], [PriorBox.ReachableFrom]): a seat that moved leaves
 // its box on the host it was launched on, which the next holder cannot reach.
 // AND OF THE SESSION THE ROW NAMES ([PendingRun.SessionRan]).
-func inParkedBox(run PendingRun, row executorkeep.TurnRow, target RelaunchTarget) (boxCarry, string) {
+func inParkedBox(run PendingRun, row executorkeep.TurnRow, runsNow coord.StoreNow[coord.InRuns],
+	target RelaunchTarget) (boxCarry, string) {
 	carried, undecided := boxContinues, ""
 	switch {
 	case run.Status == StatusAwaiting || run.Status == StatusReseed || run.Status == StatusAnswered ||
@@ -808,21 +807,21 @@ func inParkedBox(run PendingRun, row executorkeep.TurnRow, target RelaunchTarget
 	// THE BOX'S DATE, HOST AND AGE FIRST, each with its own reason: the launch
 	// refuses a box never dated, on another host, or past [KeptBoxMaxAge],
 	// whatever its cell and harness ([PriorBox.ContinuesIn]). The age is read on
-	// its host's clock, the holder's ([RelaunchTarget.At]), as the launch reads it.
+	// the runs bucket's clock, as the launch reads it, whichever node reads.
 	case run.BoxSince.IsZero():
 		return boxNot, "the box its run ran in was never dated, so no age of it holds to the bound a " +
 			"relaunch continues in a box within"
 	case !prior.ReachableFrom(target.Node):
 		return boxNot, fmt.Sprintf("the box its run ran in is on the host of %s, and %s, which holds "+
 			"the seat, cannot continue in it", run.LaunchNode, target.Node)
-	case target.At.IsZero():
-		return boxUndecided, "the node holding the seat did not say its clock, on which the age of the box " +
-			"its run ran in is read"
-	case target.At.Sub(run.BoxSince) >= KeptBoxMaxAge:
-		return boxNot, fmt.Sprintf("the box its run ran in was first attached %s, and a relaunch "+
-			"continues only in a box younger than %d days", run.BoxSince.UTC().Format(time.RFC3339),
-			int(KeptBoxMaxAge/(24*time.Hour)))
-	case !prior.ContinuesIn(Spec{Placement: target.Placement, Harness: target.Harness}, target.At):
+	case runsNow.IsZero():
+		return boxUndecided, "the runs bucket's clock, on which the age of the box its run ran in is read, " +
+			"was not read"
+	case run.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
+		return boxNot, fmt.Sprintf("the box its run ran in is dated %s, and a relaunch "+
+			"continues only in a box younger than %d hours", run.BoxSince.Shown().Format(time.RFC3339),
+			int(KeptBoxMaxAge/time.Hour))
+	case !prior.ContinuesIn(Spec{Placement: target.Placement, Harness: target.Harness}, runsNow):
 		return boxNot, fmt.Sprintf("the box its run ran in runs %s in the %s cell, and a relaunch is "+
 			"launched on %s in the %s cell", run.Harness, run.Placement, target.Harness, target.Placement)
 	}

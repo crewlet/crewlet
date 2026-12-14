@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
@@ -20,7 +21,8 @@ import (
 func keptRecord(box, turn string, at time.Time) sandbox.KeptBox {
 	return sandbox.KeptBox{Box: box, Seat: "seat-1", Handle: "swe", Turn: turn, Harness: "claude-code",
 		Placement: sandbox.Container, ImageID: "sha256:img", SetupKey: "key-1", Bytes: 1 << 30,
-		KeptAt: at, BoxSince: at.Add(-time.Hour), Removed: []string{".config/tool/token"}, RemovedMore: 2}
+		KeptAt: at, BoxSince: coord.StoredOn[coord.InRuns](at.Add(-time.Hour)), Removed: []string{".config/tool/token"},
+		RemovedMore: 2}
 }
 
 // A KEPT BOX'S RECORD OUTLIVES ITS NODE'S RESTART, whole, in the node's own

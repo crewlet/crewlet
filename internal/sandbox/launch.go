@@ -1133,9 +1133,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// before it, and the row is how every later reader reaches the box.
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxWeight: admission.Weight()}
-	if took.sealed != nil {
-		ref.Since = took.sealed.BoxSince
-	}
+	ref.Since = took.since
 	if err = store.AttachSandbox(ctx, req.Turn.TurnID, ref, fence); err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
@@ -1464,7 +1462,14 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		prior = PriorBox{}
 	}
 	if prior.SandboxID != "" {
-		if prior.ContinuesIn(req.Spec, c.now()) {
+		// ITS AGE ON THE RUNS BUCKET'S CLOCK, read after the row; unread, the
+		// box is not continued ([PriorBox.ContinuesIn]).
+		now, nowErr := c.pending.RunsNow(ctx)
+		if nowErr != nil {
+			log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID,
+				"sandbox_id", prior.SandboxID, "error", nowErr.Error(), "detail", "the box is not continued in")
+		}
+		if prior.ContinuesIn(req.Spec, now) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)
 			if reconnectErr == nil {
 				return box, runner, true, nil
@@ -1596,7 +1601,7 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 	log.InfoContext(ctx, "sandbox_prior_reclaimed",
 		"turn_id", req.Turn.TurnID, "sandbox_id", prior.SandboxID,
 		"placement", prior.Placement, "harness", prior.Harness,
-		"box_since", prior.Since,
+		"box_since", prior.Since.Shown(),
 		"next_placement", string(req.Spec.Placement), "next_harness", req.Spec.Harness)
 }
 

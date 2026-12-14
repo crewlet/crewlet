@@ -39,8 +39,8 @@ type BoxRelease string
 const (
 	// BoxReleaseRestored is the next turn's box restored from it and live.
 	BoxReleaseRestored BoxRelease = "restored"
-	// BoxReleaseAged is its box past the age a box is continued in, seven days
-	// from its first attach (internal/sandbox's KeptBoxMaxAge).
+	// BoxReleaseAged is its box past the age a box is continued in, from the
+	// launch that dated it (internal/sandbox's KeptBoxMaxAge).
 	BoxReleaseAged BoxRelease = "aged"
 	// BoxReleaseSetupChanged is a next turn's setup differing from it, its
 	// harness and cell alike: a revision changed its seat's image or setup
@@ -98,8 +98,8 @@ type BoxArchiveRow struct {
 	Cell    string
 	Setup   string
 
-	// BoxSince is its box's first attach, which the age a box is continued in
-	// is counted from;
+	// BoxSince is its box's date, the runs bucket's stamp on the launch that
+	// first made it, which the age a box is continued in is counted from;
 	// MadeAt the broker's instant its row was named at.
 	BoxSince time.Time
 	MadeAt   time.Time

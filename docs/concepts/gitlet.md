@@ -2829,8 +2829,9 @@ pushing back a branch deleted since, the engine's own tool commits on it), so
 each such commit is looked up in the node's copy and only one the copy lacks is
 refused. The copy keeps a deleted branch's commits two weeks, and a box is never
 that old when it pushes: a turn's job continues in its kept box only while the
-box is younger than seven days, and its credential is valid seven days from its
-launch ([reuse across launches](code-sandbox.md#how-a-coding-task-runs)). A
+box is younger than 163 hours from its first launch, and its credential is valid
+seven days from its launch, with the clocks' error to spare
+([reuse across launches](code-sandbox.md#how-a-coding-task-runs)). A
 person's purge keeps nothing, so a box pushing a purged commit back is refused.
 One push may bring back up to 1 000 of them; a longer history is refused with
 the remedy of pushing it in parts, since a part that landed is reached by a ref

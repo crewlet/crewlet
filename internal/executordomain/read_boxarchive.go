@@ -126,12 +126,11 @@ func (r *Reader) BoxArchive(ctx context.Context, handle, turn string,
 // cutoff, an instant on the log's clock, the oldest first: the retention
 // duty's nomination, read stale as its others are.
 //
-// JUDGED ON THE LOG'S STAMP, never the box's first attach: BoxSince is the
-// attaching node's clock, and a node running ahead would release an archive
-// early (ADR-0210). The naming follows the attach, so an archive is never
-// deleted early: it outlives the last restore it can serve by at most its
-// seal's delay (seal − attach), an overhang nothing restores, bounded by
-// sandbox.KeptBoxMaxAge. STRICTLY BEFORE, in the store's microseconds:
+// JUDGED ON THE LOG'S STAMP, never the box's date: BoxSince is the runs
+// bucket's stamp, on a clock this log's need not share (ADR-0210). The naming
+// follows the launch that dated the box, so an archive is never deleted early:
+// it outlives the last restore it can serve by at most its seal's delay (seal
+// − launch), an overhang nothing restores, bounded by sandbox.KeptBoxMaxAge. STRICTLY BEFORE, in the store's microseconds:
 // floor(s) < floor(cutoff) holds only when s < cutoff, so none is taken early.
 func (r *Reader) AgedBoxArchives(ctx context.Context, cutoff time.Time,
 	limit int) ([]executorkeep.BoxArchiveRow, error) {

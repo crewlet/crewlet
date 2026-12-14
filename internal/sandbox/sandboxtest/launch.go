@@ -8,12 +8,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.PendingStore) {
-	// IN A BUBBLE, so the store's clock is the case's: the box is dated the
-	// instant it is attached, and the relaunch comes a second later.
+	// IN A BUBBLE, so the store's clock is the case's: the box is dated at the
+	// write that opened its launch, a second before its attach, and the
+	// relaunch comes a second after that.
 	synctest.Test(t, func(t *testing.T) {
 		// A second launch in one turn presents the same turn id, and the box
 		// on that row is the paused checkout it may reattach to. A launch
@@ -32,21 +34,31 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 		// the box: its copy of the session continues only under it.
 		first.Launch.Entry = "entry-primary"
 		mustLaunched(t, s, first)
-		attached := time.Now().UTC()
+		launched := mustGet(t, s, "t1").LaunchOpened
+		if launched.IsZero() {
+			t.Fatal("the launch's row carries no stamp of the write that opened it")
+		}
+		time.Sleep(time.Second)
 		if err := s.AttachSandbox(t.Context(), "t1",
 			sandbox.BoxRef{SandboxID: "box-9", CommandID: "c-1", SessionID: "s-1", Harness: "claude-code"},
 			sandbox.Fence{}); err != nil {
 			t.Fatalf("attach: %v", err)
 		}
-		// AND WHEN IT WAS FIRST ATTACHED, which is how old its checkouts can be:
-		// a relaunch continues in it only while it is young enough
-		// ([sandbox.KeptBoxMaxAge]), so a box the attach left undated, or a reset
-		// that handed the launch no date, would never be continued in. And a
-		// relaunch that dated it again would date it a second later, where on
-		// the machine's clock the two read equal inside one tick.
-		if dated := mustGet(t, s, "t1").BoxSince; !dated.Equal(attached) {
-			t.Fatalf("attaching a box to a run that named none dated it %v, want %v, the instant it "+
-				"was attached", dated, attached)
+		// AND DATED AT ITS LAUNCH'S WRITE, before its setup checked anything
+		// out, which is how old its checkouts can be: a relaunch continues in it
+		// only while it is young enough ([sandbox.KeptBoxMaxAge]), so a box the
+		// attach left undated, or a reset that handed the launch no date, would
+		// never be continued in; and one dated at its attach, a second later,
+		// would be continued in that much past the bound.
+		attachedRow := mustGet(t, s, "t1")
+		if dated := attachedRow.BoxSince; !dated.Equal(launched) {
+			t.Fatalf("attaching a box to a run that named none dated it %v, want %v, its launch's "+
+				"write", dated, launched)
+		}
+		// THE STAMP IS THE OPENING WRITE'S, carried by every later one: a row
+		// read after its attach still names the launch's write, not the attach's.
+		if opened := attachedRow.LaunchOpened; !opened.Equal(launched) {
+			t.Fatalf("after its attach the launch is stamped %v, want its opening write's %v", opened, launched)
 		}
 		time.Sleep(time.Second)
 		next := run("t1")
@@ -73,13 +85,17 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 			Harness: "claude-code", Status: sandbox.StatusRunning, LaunchNode: "node-a", Entry: "entry-primary"}
 		prior := opened.Prior
 		since := prior.Since
-		prior.Since = time.Time{}
-		if !reflect.DeepEqual(prior, want) || !since.Equal(attached) {
+		prior.Since = coord.Stored[coord.InRuns]{}
+		if !reflect.DeepEqual(prior, want) || !since.Equal(launched) {
 			t.Errorf("the relaunch was handed %+v, dated %v, as the box it found, want %+v dated %v",
-				prior, since, want, attached)
+				prior, since, want, launched)
 		}
-		if !got.BoxSince.Equal(attached) {
-			t.Errorf("the relaunch's row dates its box %v, want the attach's %v", got.BoxSince, attached)
+		if !got.BoxSince.Equal(launched) {
+			t.Errorf("the relaunch's row dates its box %v, want its first launch's %v", got.BoxSince, launched)
+		}
+		relaunched := got.LaunchOpened
+		if !launched.Before(relaunched) {
+			t.Errorf("the relaunch's write is stamped %v, want after the first launch's %v", relaunched, launched)
 		}
 		// THE ATTACH THAT NAMES THIS JOB'S BOX NAMES ITS HOST WITH IT.
 		if err := s.AttachSandbox(t.Context(), "t1",
@@ -87,12 +103,14 @@ func testASecondLaunchKeepsTheBoxItWillReattachTo(t *testing.T, s sandbox.Pendin
 			sandbox.Fence{}); err != nil {
 			t.Fatalf("attach the relaunch's box: %v", err)
 		}
-		if got := mustGet(t, s, "t1"); got.SandboxID != "box-10" || got.LaunchNode != "node-b" {
-			t.Errorf("the relaunch's box %q is named on %q, want box-10 on node-b", got.SandboxID, got.LaunchNode)
+		if got := mustGet(t, s, "t1"); got.SandboxID != "box-10" || got.LaunchNode != "node-b" ||
+			!got.BoxSince.Equal(relaunched) {
+			t.Errorf("the relaunch's box %q is named on %q dated %v, want box-10 on node-b dated at "+
+				"the relaunch's write %v", got.SandboxID, got.LaunchNode, got.BoxSince, relaunched)
 		}
 		// A BOX RESTORED FROM A SEALED ONE IS DATED AT THAT BOX'S FIRST ATTACH
 		// ([sandbox.BoxRef.Since]): its checkouts are as old as that box's.
-		sealedSince := attached.Add(-48 * time.Hour)
+		sealedSince := coord.StoredOn[coord.InRuns](launched.Shown().Add(-48 * time.Hour))
 		if err := s.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-11", Placement: "direct",
 			Node: "node-b", Harness: "claude-code", Since: sealedSince}, sandbox.Fence{}); err != nil {
 			t.Fatalf("attach a restored box: %v", err)

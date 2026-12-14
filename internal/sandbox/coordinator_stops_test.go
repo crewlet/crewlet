@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -1028,6 +1029,13 @@ func (s *refusingStore) Get(ctx context.Context, turnID string) (PendingRun, boo
 		return PendingRun{}, false, errRefusedCall
 	}
 	return s.inner.Get(ctx, turnID)
+}
+
+func (s *refusingStore) RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error) {
+	if s.called("RunsNow") {
+		return coord.StoreNow[coord.InRuns]{}, errRefusedCall
+	}
+	return s.inner.RunsNow(ctx)
 }
 
 // RowCrossing is the inner store's, never refused nor recorded: a figure the

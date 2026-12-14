@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -37,7 +38,7 @@ func (k keptBoxes) Keep(ctx context.Context, box sandbox.KeptBox) error {
 			kept_at = excluded.kept_at, box_since = excluded.box_since, removed = excluded.removed,
 			removed_more = excluded.removed_more, taken_by = excluded.taken_by, gone = excluded.gone`,
 			box.Box, box.Seat, box.Handle, box.Turn, box.Harness, string(box.Placement), box.ImageID,
-			box.SetupKey, box.Bytes, store.EncodeTime(box.KeptAt), store.EncodeTime(box.BoxSince),
+			box.SetupKey, box.Bytes, store.EncodeTime(box.KeptAt), store.EncodeTime(box.BoxSince.Shown()),
 			string(removed), box.RemovedMore, box.TakenBy, string(box.Gone))
 		return err
 	})
@@ -86,7 +87,7 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 				return fmt.Errorf("kept box %s's removed paths: %w", r.Box, err)
 			}
 			r.Placement, r.Gone = sandbox.Placement(placement), executorkeep.BoxLoss(gone)
-			r.KeptAt, r.BoxSince = store.DecodeTime(keptAt), store.DecodeTime(boxSince)
+			r.KeptAt, r.BoxSince = store.DecodeTime(keptAt), keptBoxSince(boxSince)
 			out = append(out, r)
 		}
 		return rows.Err()
@@ -147,4 +148,12 @@ func (m keptMeter) BoxSealed(base executorkeep.BoxBase, bytes int64) {
 
 func (m keptMeter) BoxRestored(base executorkeep.BoxBase, took time.Duration) {
 	m.metrics.Observe(metrics.ExecutorBoxArchiveRestore, took, metrics.Attrs{"base": string(base)})
+}
+
+// keptBoxSince is a kept box's date as this node's file stores it: the runs
+// bucket's stamp ([sandbox.PendingRun.BoxSince]), copied here when it was kept.
+//
+//coord:storeclock
+func keptBoxSince(stored int64) coord.Stored[coord.InRuns] {
+	return coord.StoredOn[coord.InRuns](store.DecodeTime(stored))
 }

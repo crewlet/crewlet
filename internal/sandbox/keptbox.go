@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -54,10 +55,11 @@ type KeptBox struct {
 
 	// Bytes is what it holds on the node: its home, and a container's writable
 	// layer. KeptAt is when it was kept, which eviction orders by; BoxSince
-	// its first attach, which [KeptBoxMaxAge] holds it to.
+	// the box's date ([PendingRun.BoxSince]), which [KeptBoxMaxAge] holds it
+	// to and the turn taking it keeps ([BoxRef.Since]).
 	Bytes    int64
 	KeptAt   time.Time
-	BoxSince time.Time
+	BoxSince coord.Stored[coord.InRuns]
 
 	// Removed are the paths the credential scan removed from it, as its lead
 	// tells them (at most [MaxKeptRemoved]), and RemovedMore how many more.
@@ -183,7 +185,7 @@ func (c *Coordinator) keeperOf(placement Placement) boxKeeper {
 // this node's host, in a cell that keeps boxes, younger than [KeptBoxMaxAge].
 // Read off the row and this node's configuration alone, before any work on
 // the box; the head read is [Coordinator.keepBox]'s.
-func (c *Coordinator) keepable(run PendingRun) string {
+func (c *Coordinator) keepable(run PendingRun, now coord.StoreNow[coord.InRuns]) string {
 	switch {
 	case c.kept.store == nil || c.kept.heads == nil:
 		return "this node keeps no box after its turn"
@@ -203,7 +205,9 @@ func (c *Coordinator) keepable(run PendingRun) string {
 		return "the box is on another node's host"
 	case c.keeperOf(Placement(run.Placement)) == nil:
 		return "the box's cell keeps no box after its turn"
-	case run.BoxSince.IsZero() || c.now().Sub(run.BoxSince) >= KeptBoxMaxAge:
+	case now.IsZero():
+		return "the runs bucket's clock was not read, so the box's age holds to no bound"
+	case run.BoxSince.IsZero() || run.BoxSince.StoodFor(now, KeptBoxMaxAge):
 		return "the box is past the age a box is continued in"
 	}
 	return ""
@@ -220,7 +224,12 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 	if c.ended != nil {
 		c.ended(run.TurnID)
 	}
-	if why := c.keepable(run); why != "" {
+	// THE AGE ON THE RUNS BUCKET'S CLOCK, read after the row ([PendingStore.RunsNow]).
+	now, err := c.pending.RunsNow(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", run.TurnID, "error", err.Error())
+	}
+	if why := c.keepable(run, now); why != "" {
 		log.DebugContext(ctx, "sandbox_box_not_kept", "turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"detail", why)
 		return false
@@ -275,7 +284,7 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 	}
 	record := KeptBox{Box: run.SandboxID, Seat: run.AgentID, Handle: run.AgentHandle, Turn: run.TurnID,
 		Harness: run.Harness, Placement: Placement(run.Placement), ImageID: facts.ImageID,
-		SetupKey: facts.SetupKey, Bytes: facts.Bytes, KeptAt: c.now().UTC(), BoxSince: run.BoxSince.UTC(),
+		SetupKey: facts.SetupKey, Bytes: facts.Bytes, KeptAt: c.now().UTC(), BoxSince: run.BoxSince,
 		Removed: removed, RemovedMore: more}
 	if err := c.kept.store.Keep(ctx, record); err != nil {
 		c.notKept(ctx, run, fmt.Errorf("its record could not be written to the node's file: %w", err))
@@ -509,6 +518,9 @@ type keptTake struct {
 	outcome executorkeep.BoxOutcome
 	reason  executorkeep.BoxLoss
 	sealed  *executorkeep.BoxArchiveRow
+	// since is the taken box's date ([KeptBox.BoxSince]), which its new
+	// row keeps ([BoxRef.Since]).
+	since coord.Stored[coord.InRuns]
 }
 
 // takeKept takes the box the turn's base turn left, for a launch that continues
@@ -591,12 +603,18 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxUnkept}
 	}
 	r := records[idx]
+	// THE AGE ON THE RUNS BUCKET'S CLOCK, read after the record.
+	runsNow, runsErr := c.pending.RunsNow(ctx)
 	switch {
 	case r.Gone != "":
 		return keptTake{reason: r.Gone}
 	case r.TakenBy != "":
 		return keptTake{reason: executorkeep.BoxTaken}
-	case c.now().Sub(r.BoxSince) >= KeptBoxMaxAge:
+	case runsErr != nil:
+		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", runsErr.Error(), "detail", "the kept box's age holds to no bound, so the launch starts in a new box")
+		return keptTake{reason: executorkeep.BoxFailed}
+	case r.BoxSince.IsZero() || r.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
 		c.dropKept(ctx, r, executorkeep.BoxAged)
 		return keptTake{reason: executorkeep.BoxAged}
 	case keyErr != nil:
@@ -734,11 +752,17 @@ func (c *Coordinator) WatchKept(ctx context.Context) {
 		log.WarnContext(ctx, "sandbox_kept_unread", "error", err.Error(), "detail", "the watch passes nothing")
 		return
 	}
+	// THE RUNS BUCKET'S CLOCK, read once a pass after the records: unread, the
+	// pass ages no box.
+	now, err := c.pending.RunsNow(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_runs_clock_unread", "error", err.Error(), "detail", "the watch ages no kept box")
+	}
 	for _, r := range records {
 		if ctx.Err() != nil {
 			return
 		}
-		c.watchKept(ctx, r)
+		c.watchKept(ctx, r, now)
 	}
 	for _, placement := range m.Placements() {
 		if keeper := c.keeperOf(placement); keeper != nil {
@@ -751,7 +775,7 @@ func (c *Coordinator) WatchKept(ctx context.Context) {
 
 // watchKept is [Coordinator.WatchKept]'s pass over one record; a box being
 // sealed is its seal's.
-func (c *Coordinator) watchKept(ctx context.Context, r KeptBox) {
+func (c *Coordinator) watchKept(ctx context.Context, r KeptBox, now coord.StoreNow[coord.InRuns]) {
 	if sealing, _ := c.sealing(); sealing[r.Box] {
 		return
 	}
@@ -776,7 +800,7 @@ func (c *Coordinator) watchKept(ctx context.Context, r KeptBox) {
 		c.dropKept(ctx, r, executorkeep.BoxGone)
 		return
 	}
-	if r.Gone == "" && c.now().Sub(r.BoxSince) >= KeptBoxMaxAge {
+	if r.Gone == "" && !now.IsZero() && r.BoxSince.StoodFor(now, KeptBoxMaxAge) {
 		c.dropKept(ctx, r, executorkeep.BoxAged)
 		return
 	}

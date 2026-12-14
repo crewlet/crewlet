@@ -316,10 +316,10 @@ func TestAnEvictedKeptBoxIsSealedAndRestoredForItsNextTurn(t *testing.T) {
 }
 
 // A RESTORED BOX IS AS OLD AS THE BOX IT WAS SEALED FROM: its home, checkouts
-// included, is that box's, so its row is dated at that box's first attach
-// ([BoxRef.Since]), never the restore's. Dated anew, a box moved by a
-// seal and a restore before each seventh day would never age past
-// [KeptBoxMaxAge], and its pushes would outlive Gitlet's grace.
+// included, is that box's, so its row is dated at that box's first launch
+// ([BoxRef.Since]), never the restore's. Dated anew, a box moved by a seal and
+// a restore before each bound would never age past [KeptBoxMaxAge], and its
+// pushes would outlive Gitlet's grace.
 //
 // Mutation: attach the restored box without the sealed row's date, and this
 // goes red.
@@ -327,35 +327,35 @@ func TestARestoredBoxIsAsOldAsTheBoxItWasSealedFrom(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, _, _, _, m, sealed := sealingNode(t, 32<<30)
-		attached := rig.now
+		launched := rig.now
 		_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 		evict(t, rig)
 		row, named := sealed.row("t2")
-		if !named || !row.BoxSince.Equal(attached) {
-			t.Fatalf("the sealed box was named %+v (%v), want it dated at its attach %v", row, named, attached)
+		if !named || !row.BoxSince.Equal(launched) {
+			t.Fatalf("the sealed box was named %+v (%v), want it dated at its launch %v", row, named, launched)
 		}
 		rig.now = rig.now.Add(time.Hour)
 		restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
-		if got := rig.get("t3"); got.SandboxID == "" || !got.BoxSince.Equal(attached) {
-			t.Errorf("the restored box %q is dated %v, want its sealed box's first attach %v",
-				got.SandboxID, got.BoxSince, attached)
+		if got := rig.get("t3"); got.SandboxID == "" || !got.BoxSince.Shown().Equal(launched) {
+			t.Errorf("the restored box %q is dated %v, want its sealed box's first launch %v",
+				got.SandboxID, got.BoxSince, launched)
 		}
 	})
 }
 
 // A BOX CHAINED THROUGH A SEAL AND A RESTORE STILL AGES OUT AT [KeptBoxMaxAge]
-// FROM ITS FIRST ATTACH: the restored turn's box is kept, and continued in,
+// FROM ITS FIRST LAUNCH: the restored turn's box is kept, and continued in,
 // only until the box it was sealed from would have been that old, however
 // late the restore came. The age is read by both judges a next turn meets:
 // the keep at the turn's end and the relaunch's [PriorBox.ContinuesIn].
 //
-// Mutation: date the restored box at its restore, and at its first attach's
-// seventh day it is still kept and continued in, so this goes red.
-func TestABoxChainedThroughASealAndARestoreAgesOutFromItsFirstAttach(t *testing.T) {
+// Mutation: date the restored box at its restore, and at its first launch's
+// bound it is still kept and continued in, so this goes red.
+func TestABoxChainedThroughASealAndARestoreAgesOutFromItsFirstLaunch(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, _, _, _, m, sealed := sealingNode(t, 32<<30)
-		attached := rig.now
+		launched := rig.now
 		_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 		evict(t, rig)
 		row, named := sealed.row("t2")
@@ -373,15 +373,18 @@ func TestABoxChainedThroughASealAndARestoreAgesOutFromItsFirstAttach(t *testing.
 			now   time.Time
 			young bool
 		}{
-			{"a microsecond short of its first attach's seventh day", attached.Add(KeptBoxMaxAge - time.Microsecond), true},
-			{"its first attach's seventh day", attached.Add(KeptBoxMaxAge), false},
+			{"a microsecond short of its first launch's bound", launched.Add(KeptBoxMaxAge - time.Microsecond), true},
+			{"its first launch's bound", launched.Add(KeptBoxMaxAge), false},
 		} {
 			rig.now = at.now
-			if kept := rig.coordinator.keepable(run) == ""; kept != at.young {
-				t.Errorf("at %s the restored box is kept %v (%q), want %v", at.name, kept,
-					rig.coordinator.keepable(run), at.young)
+			now, err := rig.pending.RunsNow(t.Context())
+			if err != nil {
+				t.Fatalf("reading the runs bucket's clock: %v", err)
 			}
-			if continues := prior.ContinuesIn(spec, at.now); continues != at.young {
+			if why := rig.coordinator.keepable(run, now); (why == "") != at.young {
+				t.Errorf("at %s the restored box is kept %v (%q), want %v", at.name, why == "", why, at.young)
+			}
+			if continues := prior.ContinuesIn(spec, now); continues != at.young {
 				t.Errorf("at %s a relaunch continues in the restored box %v, want %v", at.name, continues, at.young)
 			}
 		}

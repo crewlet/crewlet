@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -248,7 +249,7 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) (executorkeep.B
 	removed := r.Removed
 	sealed := executorkeep.BoxArchiveRow{Handle: r.Handle, Turn: r.Turn, ConversationKey: row.ConversationKey,
 		Object: obj, Base: home.Base, BaseKey: home.BaseKey, ImageID: r.ImageID, Harness: r.Harness,
-		Cell: string(r.Placement), Setup: r.SetupKey, BoxSince: r.BoxSince, LeftOut: removed,
+		Cell: string(r.Placement), Setup: r.SetupKey, BoxSince: r.BoxSince.Shown(), LeftOut: removed,
 		LeftOutMore: r.RemovedMore}
 	name, cancel := detached(ctx)
 	defer cancel()
@@ -289,6 +290,8 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		return keptTake{reason: executorkeep.BoxArchiveOff}, true
 	}
 	row := *want.Sealed
+	// THE AGE ON THE RUNS BUCKET'S CLOCK, the one its date was stamped on.
+	runsNow, runsErr := c.pending.RunsNow(ctx)
 	switch {
 	case row.Harness != req.Spec.Harness || row.Cell != string(req.Spec.Placement):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
@@ -296,7 +299,11 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	case row.Setup != key:
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseSetupChanged)
 		return keptTake{reason: executorkeep.BoxMismatch}, true
-	case c.now().Sub(row.BoxSince) >= KeptBoxMaxAge:
+	case runsErr != nil:
+		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "error", runsErr.Error(),
+			"detail", "the sealed box's age holds to no bound, so the launch starts in a new box")
+		return keptTake{reason: executorkeep.BoxFailed}, true
+	case row.BoxSince.IsZero() || sealedSince(row).StoodFor(runsNow, KeptBoxMaxAge):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseAged)
 		return keptTake{reason: executorkeep.BoxAged}, true
 	}
@@ -349,7 +356,8 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	}
 	log.InfoContext(ctx, "sandbox_sealed_restored", "turn_id", req.Turn.TurnID, "sandbox_id", box.ID(),
 		"sealed_turn", row.Turn, "base", string(row.Base), "sealed_bytes", row.Object.Size)
-	return keptTake{box: box, runner: runner, outcome: executorkeep.BoxRestored, sealed: &row}, true
+	return keptTake{box: box, runner: runner, outcome: executorkeep.BoxRestored, sealed: &row,
+		since: sealedSince(row)}, true
 }
 
 // dropRestored deletes a box restored for a launch that cannot use it.
@@ -427,4 +435,12 @@ func (c *Coordinator) SealedBoxOf(ctx context.Context, handle, turn string) (exe
 		return executorkeep.BoxArchiveRow{}, false, err
 	}
 	return row, true, nil
+}
+
+// sealedSince is a sealed box's date as its row carries it: the runs bucket's
+// stamp ([PendingRun.BoxSince]), copied through the executor log.
+//
+//coord:storeclock
+func sealedSince(row executorkeep.BoxArchiveRow) coord.Stored[coord.InRuns] {
+	return coord.StoredOn[coord.InRuns](row.BoxSince)
 }

@@ -55,6 +55,11 @@ func NewCoordStore(runs coord.SandboxRuns, fleet func() fleettime.Clock) *CoordS
 
 var _ PendingStore = (*CoordStore)(nil)
 
+// RunsNow reads the runs bucket's clock: see [PendingStore.RunsNow].
+func (s *CoordStore) RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error) {
+	return coord.ReadStoreNow[coord.InRuns](ctx, s.runs)
+}
+
 // RowCrossing is how long a change of a run's value at its bound takes to
 // cross this node's connection to the coordination store, its read and every
 // send of its write — see [PendingStore.RowCrossing].
@@ -132,6 +137,8 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	// Nor the job's name, new on every launch: a completion claims only the
 	// job it names.
 	run.LaunchID = uuid.NewString()
+	// NOR ITS STAMP, which the store's stamp of this write is ([PendingRun.LaunchOpened]).
+	run.LaunchOpened = coord.Stored[coord.InRuns]{}
 	// NOR ITS ORDINAL: the first is 1, a reset numbers later ones past the
 	// row's ([PendingRun.LaunchSeq]).
 	run.LaunchSeq = 1
@@ -290,6 +297,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 			told: run.BriefRead}
 		existing.Status = StatusLaunching
 		existing.LaunchID = run.LaunchID
+		existing.LaunchOpened = coord.Stored[coord.InRuns]{}
 		// ONE PAST THE ROW'S, in the write that names the job, so ordinal and
 		// name are never apart.
 		existing.LaunchSeq++
@@ -1812,7 +1820,7 @@ func (s *CoordStore) ExpirePause(ctx context.Context, turnID string) (bool, erro
 		// Cleared in the SAME write as the flip: two writes expose a reseeded
 		// run still naming the box an arriving answer would continue in.
 		run.SandboxID, run.CommandID = "", ""
-		run.PausedAt, run.BoxSince = time.Time{}, time.Time{}
+		run.PausedAt, run.BoxSince = time.Time{}, coord.Stored[coord.InRuns]{}
 		return true
 	})
 	return won, err
@@ -1917,14 +1925,14 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 	var job handedSet
 	_, attached, err := s.mutateFenced(ctx, turnID, fence, func(run *PendingRun) bool {
 		job = handedSet{}
-		// A BOX NEW TO THE ROW IS DATED HERE, one it names keeps its date
-		// ([PendingRun.BoxSince]): a continued job attaches its turn's kept box
-		// twice, and a re-dated box would never age past [KeptBoxMaxAge]. A
-		// restored box keeps its sealed one's date ([BoxRef.Since]) likewise.
+		// A BOX NEW TO THE ROW IS DATED AT ITS LAUNCH, one it names keeps its
+		// date ([PendingRun.BoxSince]): a continued job attaches its turn's kept
+		// box twice, and a re-dated box would never age past [KeptBoxMaxAge]. A
+		// box an earlier turn kept or sealed keeps that box's ([BoxRef.Since]).
 		if run.SandboxID != box.SandboxID {
-			run.BoxSince = s.clock()
+			run.BoxSince = run.LaunchOpened
 			if !box.Since.IsZero() {
-				run.BoxSince = box.Since.UTC()
+				run.BoxSince = box.Since
 			}
 		}
 		run.SandboxID = box.SandboxID
@@ -2369,7 +2377,7 @@ func (s *CoordStore) ReleaseBox(ctx context.Context, turnID string) error {
 		// Together: a paused_at naming no box is a paused box the reaper seeks
 		// every tick and never finds. The box's date goes with it.
 		run.SandboxID, run.CommandID, run.PausedAt = "", "", time.Time{}
-		run.BoxSince = time.Time{}
+		run.BoxSince = coord.Stored[coord.InRuns]{}
 		return true
 	})
 	return err
@@ -3652,6 +3660,12 @@ func decodeRun(record coord.Record) (_ PendingRun, err error) {
 	run := stored.run()
 	run.Extra = extra
 	run.forgetOtherJobs()
+	// A LAUNCH'S STAMP IS ITS OPENING WRITE'S: written zero, read as the stamp
+	// of the revision holding it, which every later write carries forward
+	// ([PendingRun.LaunchOpened]).
+	if run.LaunchID != "" && run.LaunchOpened.IsZero() {
+		run.LaunchOpened = record.StoredAt
+	}
 	// A null state is NO state: the struct writes null for a run with none, and
 	// a raw field reads it back as four bytes, which every `len(...) == 0` test
 	// of "is a conversation parked here?" would answer wrongly.
