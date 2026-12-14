@@ -39,10 +39,9 @@ func sealedTurn(e *estate) (string, BoxArchive) {
 	return turn, sealed("ana", "chat:a", turn, 40, budget)
 }
 
-// A SEALED BOX AGES FROM THE LOG'S STAMP, WHATEVER ITS ATTACH SAYS: the box's
-// first attach is the attaching node's clock, here a day behind, and a sweep
-// judging it would release the archive a day before its box is seven days
-// old. Aged from the broker instant of the record naming it, the archive is
+// A SEALED BOX AGES FROM THE LOG'S STAMP, WHATEVER ITS DATE SAYS: the box's
+// date is another clock's, here a day behind, and a sweep judging it would
+// release the archive a day before its box reaches its bound. Aged from the broker instant of the record naming it, the archive is
 // nominated only once the log's cutoff passes that instant (ADR-0210). The
 // green half of the skewed-node pair (engine's
 // TestASealedBoxIsAgedOnTheExecutorLogsClockWhateverTheNodeReads).

@@ -177,7 +177,7 @@ func TestTheExecutorSourceNeverEndsOrAgesOutALiveRun(t *testing.T) {
 
 // A SEALED BOX PAST THE AGE A BOX IS CONTINUED IN IS RELEASED BY THE REAPER:
 // nominated after the lost ends and before what is past the retention, read
-// at seven days before the log's clock (sandbox.KeptBoxMaxAge), and released
+// at sandbox.KeptBoxMaxAge before the log's clock, and released
 // as aged naming its object, so a newer box of the turn is never taken off.
 // No next turn restores it: a restore refuses one that old.
 //
@@ -204,7 +204,7 @@ func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 		t.Fatalf("the source nominates %v, want %v", got, want)
 	}
 	if !fake.agedBefore.Equal(executorLogNow.Add(-sandbox.KeptBoxMaxAge)) {
-		t.Errorf("a sealed box was judged on boxes named before %s, want seven days before %s",
+		t.Errorf("a sealed box was judged on boxes named before %s, want KeptBoxMaxAge before %s",
 			fake.agedBefore, executorLogNow)
 	}
 	if err := src.PurgeTrashed(t.Context(), box, executorClock, "op-1"); err != nil {
@@ -218,7 +218,7 @@ func TestAnAgedSealedBoxIsReleasedByTheReaper(t *testing.T) {
 
 // A SEALED BOX IS AGED ON THE EXECUTOR LOG'S CLOCK WHATEVER THE NODE READS: a
 // node a day ahead of the log, past the bound on its own clock, judges the
-// cutoff at seven days before the log's reading, so it releases no box a next
+// cutoff at KeptBoxMaxAge before the log's reading, so it releases no box a next
 // turn may still restore (ADR-0210). The red half of the skewed-node pair
 // (executordomain's TestASealedBoxAgesFromTheLogsStampWhateverItsAttachSays).
 //
