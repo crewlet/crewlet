@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
 // Antigravity CLI, as the fake plays it: the server from the call
@@ -268,25 +270,55 @@ func TestAnAntigravityRefusalFailsNothing(t *testing.T) {
 	}
 }
 
-// EVERY BUILTIN THE CALL'S HOOK REFUSES FAILS THE CALL WHERE IT RAN: the
-// seeded hook's matcher and the error_match that is its backstop name the
-// same tools, search_web among them.
-//
-// Mutation: add a tool to the hook's matcher alone.
-func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
-	t.Parallel()
+// agyHook is one entry of the call's seeded .agents/hooks.json: the tools its
+// matcher names and the command that answers for them.
+type agyHook struct {
+	tools   []string
+	command string
+}
+
+// agyHooks reads the antigravity-cli profile's seeded PreToolUse hooks.
+func agyHooks(t *testing.T) (harnessprofile.Profile, []agyHook) {
+	t.Helper()
 	profile, ok := harnessprofile.Builtin("antigravity-cli")
 	if !ok {
 		t.Fatal("no antigravity-cli profile")
 	}
-	var hooks map[string]map[string][]struct {
+	var file map[string]map[string][]struct {
 		Matcher string `json:"matcher"`
+		Hooks   []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
 	}
-	if len(profile.SeedFiles) != 1 || json.Unmarshal([]byte(profile.SeedFiles[0].Content), &hooks) != nil {
+	if len(profile.SeedFiles) != 1 || json.Unmarshal([]byte(profile.SeedFiles[0].Content), &file) != nil {
 		t.Fatalf("seed files %+v, want the call's hooks.json alone", profile.SeedFiles)
 	}
-	matcher := hooks["crewlet"]["PreToolUse"][0].Matcher
-	refused := strings.Split(strings.TrimSuffix(strings.TrimPrefix(matcher, "^("), ")$"), "|")
+	var hooks []agyHook
+	for _, e := range file["crewlet"]["PreToolUse"] {
+		if len(e.Hooks) != 1 {
+			t.Fatalf("the hook for %s runs %d commands, want one", e.Matcher, len(e.Hooks))
+		}
+		tools := strings.Split(strings.TrimSuffix(strings.TrimPrefix(e.Matcher, "^"), "$"), "|")
+		for i, tool := range tools {
+			tools[i] = strings.Trim(tool, "()")
+		}
+		hooks = append(hooks, agyHook{tools: tools, command: e.Hooks[0].Command})
+	}
+	return profile, hooks
+}
+
+// EVERY BUILTIN THE CALL'S HOOK REFUSES FAILS THE CALL WHERE IT RAN: the
+// seeded hooks' matchers and the error_match that is their backstop name the
+// same tools, search_web among them.
+//
+// Mutation: add a tool to a hook's matcher alone.
+func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
+	t.Parallel()
+	profile, hooks := agyHooks(t)
+	var refused []string
+	for _, h := range hooks {
+		refused = append(refused, h.tools...)
+	}
 	var backstop []string
 	for _, m := range profile.ErrorMatch {
 		for _, c := range m.Match {
@@ -297,6 +329,42 @@ func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
 	slices.Sort(backstop)
 	if !slices.Equal(refused, backstop) || !slices.Contains(refused, "search_web") {
 		t.Errorf("the hook refuses %v, the backstop fails %v; want the same, search_web among them", refused, backstop)
+	}
+}
+
+// EVERY HOOK ANSWERS A REFUSAL THE MODEL READS, and the one for read_file
+// tells it where a crewlet tool's schema is read instead: read_resource on
+// the `crewlet` server, at the address the engine serves it
+// (toolsession.ToolSchemaURI). agy hands the model a hook's reason verbatim
+// (measured on 1.5.30), and runs the command through the shell, so the
+// command must parse and print the decision whole.
+//
+// Mutation: put a quote in a reason, or drop read_resource from the steer.
+func TestEveryAntigravityHookAnswersARefusalTheModelReads(t *testing.T) {
+	t.Parallel()
+	_, hooks := agyHooks(t)
+	steered := false
+	for _, h := range hooks {
+		out, err := exec.Command("sh", "-c", h.command).Output() //nolint:gosec // the profile's own hook
+		var answer struct {
+			Decision string `json:"decision"`
+			Reason   string `json:"reason"`
+		}
+		if err != nil || json.Unmarshal(out, &answer) != nil || answer.Decision != "deny" || answer.Reason == "" {
+			t.Errorf("the hook for %v printed %q (%v), want a deny decision with its reason", h.tools, out, err)
+			continue
+		}
+		if slices.Contains(h.tools, "read_file") {
+			steered = true
+			for _, want := range []string{"read_resource", "ServerName crewlet", "Uri " + toolsession.ToolSchemaURI} {
+				if !strings.Contains(answer.Reason, want) {
+					t.Errorf("read_file is refused with %q, which does not name %q", answer.Reason, want)
+				}
+			}
+		}
+	}
+	if !steered {
+		t.Error("no hook refuses read_file")
 	}
 }
 

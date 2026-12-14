@@ -4907,7 +4907,7 @@ antigravity-cli:
   seed_files:
     - path: .agents/hooks.json
       in: work
-      content: '{"crewlet":{"PreToolUse":[{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|read_file|run_command|run_workflow|schedule|search_web|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":"printf ''%s'' ''{\"decision\":\"deny\",\"reason\":\"Crewlet offers this call no local tool: use the crewlet server''s tools\"}''","timeout":10}]}]}}'
+      content: '{"crewlet":{"PreToolUse":[{"matcher":"^read_file$","hooks":[{"type":"command","command":"printf ''%s'' ''{\"decision\":\"deny\",\"reason\":\"Crewlet offers this call no local tool. Read a crewlet tool schema with read_resource, ServerName crewlet, Uri crewlet-tool:/// and the tool name\"}''","timeout":10}]},{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|run_command|run_workflow|schedule|search_web|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":"printf ''%s'' ''{\"decision\":\"deny\",\"reason\":\"Crewlet offers this call no local tool: use the crewlet server tools\"}''","timeout":10}]}]}}'
   key_seed_files:
     - path: .gemini/antigravity-cli/settings.json
       content: '{"modelProvider":"gemini"}'
