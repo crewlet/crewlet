@@ -321,6 +321,86 @@ func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
 	}
 }
 
+// agyDeclares is every builtin Antigravity CLI 1.5.30 declares to its model
+// (measured), and agyServerTools those of them that reach an MCP server, which
+// a call with tools needs.
+var (
+	agyDeclares = []string{"ask_question", "call_mcp_tool", "define_subagent", "edit_file", "invoke_subagent",
+		"list_resources", "manage_subagents", "manage_task", "read_file", "read_resource", "run_command",
+		"run_workflow", "schedule", "search_web", "send_message", "swarm", "update_steps", "write_file"}
+	agyServerTools = []string{"call_mcp_tool", "list_resources", "read_resource"}
+)
+
+// agySettingsDenies is each tool the profile's --settings deny names, by the
+// tool a rule names (measured on 1.5.30: edit_file is held to write_file's
+// rules, and run_command to command's).
+func agySettingsDenies(t *testing.T, profile harnessprofile.Profile) []string {
+	t.Helper()
+	covers := map[string][]string{"read_file": {"read_file"}, "write_file": {"write_file", "edit_file"},
+		"command": {"run_command"}}
+	i := slices.Index(profile.CompleteArgs, "--settings")
+	if i < 0 || i+1 >= len(profile.CompleteArgs) {
+		t.Fatalf("complete_args %q pass no --settings", profile.CompleteArgs)
+	}
+	var settings struct {
+		Permissions struct {
+			Deny []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(profile.CompleteArgs[i+1]), &settings); err != nil {
+		t.Fatalf("--settings %q: %v", profile.CompleteArgs[i+1], err)
+	}
+	var denied []string
+	for _, rule := range settings.Permissions.Deny {
+		tools, ok := covers[strings.TrimSuffix(rule, "(*)")]
+		if !ok {
+			t.Fatalf("--settings denies %q, which names no tool this test knows", rule)
+		}
+		denied = append(denied, tools...)
+	}
+	slices.Sort(denied)
+	return denied
+}
+
+// AN ANTIGRAVITY CALL REFUSES EVERY BUILTIN 1.5.30 DECLARES BUT ITS SERVER
+// TOOLS: the --settings deny and the hooks' matchers together name exactly
+// those, as the backstop's error_match does.
+//
+// Mutation: drop one tool from a hook's matcher, or from the backstop.
+func TestAnAntigravityCallRefusesEveryBuiltinButItsServerTools(t *testing.T) {
+	t.Parallel()
+	profile, hooks := agyHooks(t)
+	refused := agySettingsDenies(t, profile)
+	for _, h := range hooks {
+		refused = append(refused, h.tools...)
+	}
+	slices.Sort(refused)
+	refused = slices.Compact(refused)
+	want := slices.DeleteFunc(slices.Clone(agyDeclares), func(n string) bool { return slices.Contains(agyServerTools, n) })
+	var backstop []string
+	for _, m := range profile.ErrorMatch {
+		for _, c := range m.Match {
+			backstop = append(backstop, c.OneOf...)
+		}
+	}
+	slices.Sort(backstop)
+	if !slices.Equal(refused, want) || !slices.Equal(backstop, want) {
+		t.Errorf("refused %v, backstop %v; want both %v", refused, backstop, want)
+	}
+}
+
+// AN ANTIGRAVITY CALL'S SETTINGS DENY NAMES ITS FILE AND SHELL TOOLS, exactly:
+// read_file, write_file, edit_file and run_command.
+//
+// Mutation: drop one rule from the profile's --settings.
+func TestAnAntigravityCallsSettingsDenyNamesItsFileAndShellTools(t *testing.T) {
+	t.Parallel()
+	profile, _ := agyHooks(t)
+	if got, want := agySettingsDenies(t, profile), []string{"edit_file", "read_file", "run_command", "write_file"}; !slices.Equal(got, want) {
+		t.Errorf("the settings deny %v, want %v", got, want)
+	}
+}
+
 // EVERY HOOK ANSWERS A REFUSAL THE MODEL READS, and the one for read_file
 // tells it where a crewlet tool's schema is read instead: read_resource on
 // the `crewlet` server, at the address the engine serves it

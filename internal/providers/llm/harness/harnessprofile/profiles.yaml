@@ -4889,6 +4889,9 @@ antigravity-cli:
     first_request: box
     floor: "1.5.30"
   binary: agy
+  # Moving to another release measures again every builtin it declares: the
+  # refusal tests in agyroute_test.go hold the settings deny, the hooks and the
+  # backstop to 1.5.30's.
   written_for: "Antigravity CLI 1.5.x, measured on 1.5.30 (`agy --version`)"
   version_args: ["--version"]
   # No --print-timeout: its default waits for the turn, which the call's own
