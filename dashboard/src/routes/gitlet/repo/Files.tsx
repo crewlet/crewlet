@@ -128,15 +128,8 @@ import {
   type CodeTreeEntry,
 } from "~/protocol/index.ts";
 import { commitHref, repoHref } from "../paths.ts";
-import {
-  CheckRollupMark,
-  Face,
-  GITLET,
-  LICENSE_NAMES,
-  README_NAMES,
-  ShaChip,
-  useWhoName,
-} from "../ui.tsx";
+import { Face, GITLET, useWhoName } from "../ui.tsx";
+import { CheckRollupMark, LICENSE_NAMES, README_NAMES, ShaChip } from "../pageMarks.tsx";
 import { Painted, paintFence, tokensOf, useGrammar, useLineStates } from "../syntax.tsx";
 import { gitletWrote, mergeTitle, subjectOf } from "./History.tsx";
 import { useReportDocs } from "./About.tsx";

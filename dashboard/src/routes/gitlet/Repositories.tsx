@@ -94,7 +94,8 @@ import {
   type RepoKind,
 } from "./repoListing.ts";
 import { useGitletSectionCounts } from "./sectionCounts.ts";
-import { CheckRollupMark, Face, useWhoName } from "./ui.tsx";
+import { Face, useWhoName } from "./ui.tsx";
+import { CheckRollupMark } from "./pageMarks.tsx";
 import { CODE_LOG_POLL_MS } from "./logPoll.ts";
 import "~/styles/gitlet.css";
 

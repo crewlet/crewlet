@@ -103,7 +103,8 @@ import {
   readinessWaits,
   reviewsWords,
 } from "../readinessWords.ts";
-import { Byline, Face, GITLET, useWhoName } from "../ui.tsx";
+import { Face, GITLET, useWhoName } from "../ui.tsx";
+import { Byline } from "../pageMarks.tsx";
 import { DequeueButton, RebaseButton, RevertChangePanel } from "./ChangeWrites.tsx";
 import {
   boxTone,

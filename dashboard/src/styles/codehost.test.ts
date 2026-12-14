@@ -594,14 +594,14 @@ describe("it can tell", () => {
         "routes/settings/Foo.tsx",
         [
           'import * as g from "~/routes/gitlet/Changes.tsx";',
-          'export { RefName as Ref } from "~/routes/gitlet/ui.tsx";',
+          'export { RefName as Ref } from "~/routes/gitlet/pageMarks.tsx";',
           'export * from "../gitlet/ui.tsx";',
         ].join("\n"),
         "tsx",
       ),
     ).toEqual([
       "routes/settings/Foo.tsx:1 imports ~/routes/gitlet/Changes.tsx whole",
-      "routes/settings/Foo.tsx:2 re-exports ~/routes/gitlet/ui.tsx",
+      "routes/settings/Foo.tsx:2 re-exports ~/routes/gitlet/pageMarks.tsx",
       "routes/settings/Foo.tsx:3 re-exports ../gitlet/ui.tsx",
     ]);
   });
