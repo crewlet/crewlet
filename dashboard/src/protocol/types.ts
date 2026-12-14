@@ -4246,7 +4246,6 @@ export interface PageSummary {
   /** A tool-skill page: machinery the sync publishes, not prose somebody
    *  wrote to be read. */
   skill?: boolean;
-  onboarding?: boolean;
   labels?: string[];
   updated_at: string;
   revision: number;
@@ -4391,11 +4390,9 @@ export interface PageRevisionBody {
 export interface PageDetail {
   page: Page;
   revision: number;
-  /** What the applier DERIVED the page as — a tool skill, the onboarding
-   *  page. Beside `page` rather than on it: neither is anything a writer
-   *  wrote. */
+  /** Whether the applier DERIVED the page as a tool skill. Beside `page`
+   *  rather than on it: it is nothing a writer wrote. */
   skill: boolean;
-  onboarding: boolean;
   /** The page's body is empty: a folder, a page that only groups pages. */
   folder?: boolean;
   /** For a tool-skill page: the seats it reached as a skill over thirty

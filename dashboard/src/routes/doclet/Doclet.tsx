@@ -448,11 +448,7 @@ function LatestChange({ run, detail }: { run: Run; detail: PageDetail | null }) 
       <header className="knowledge-latest-head">
         <p className="knowledge-latest-where">
           <span>{space?.name || container}</span>
-          <PageTags
-            status={detail?.page.status}
-            skill={detail?.skill}
-            onboarding={detail?.onboarding}
-          />
+          <PageTags status={detail?.page.status} skill={detail?.skill} />
         </p>
         <DocumentTitle as="h2">
           <Link variant="plain" size="inherit" href={href(pagePath(id))}>
@@ -1114,20 +1110,18 @@ function PageHead({
   folder,
   status,
   skill,
-  onboarding,
 }: {
   id: string;
   container: string | undefined;
   folder: boolean | undefined;
   status: PageStatus | undefined;
   skill: boolean | undefined;
-  onboarding: boolean | undefined;
 }) {
   return (
     <div className="knowledge-preview-head">
       <PageGlyph folder={folder} />
       {container && <KeyChip>{container}</KeyChip>}
-      <PageTags status={status} skill={skill} onboarding={onboarding} />
+      <PageTags status={status} skill={skill} />
       <span className="spacer" />
       <ButtonLink
         size="small"
@@ -1493,7 +1487,6 @@ function ResultPreview({ hit, terms }: { hit: KnowledgeHit; terms: readonly stri
         folder={detail.folder}
         status={detail.page.status}
         skill={detail.skill}
-        onboarding={detail.onboarding}
       />
       <DocumentTitle as="h2">{detail.page.title}</DocumentTitle>
       <dl className="knowledge-facts">

@@ -19,10 +19,9 @@
  *
  * # Colour is a state, never a kind
  *
- * A draft is a state and wears the warning tone; a tool skill and the
- * onboarding page are KINDS and are drawn neutral, as words ([PageTags]). The
- * reader drew both kinds in state tones, so the onboarding page read as a page
- * with something wrong with it.
+ * A draft is a state and wears the warning tone; a tool skill is a KIND and is
+ * drawn neutral, as a word ([PageTags]), never in a state tone, which would
+ * read as a page with something wrong with it.
  */
 
 import { Children, useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -178,16 +177,14 @@ export function PageGlyph({ folder }: { folder?: boolean | undefined }) {
 
 /**
  * The words a page wears beside its title: Draft and Trashed, states, Draft in
- * its tone; and Tool skill and Onboarding, kinds, as neutral outlined words.
+ * its tone; and Tool skill, a kind, as a neutral outlined word.
  */
 export function PageTags({
   status,
   skill,
-  onboarding,
 }: {
   status?: PageStatus | undefined;
   skill?: boolean | undefined;
-  onboarding?: boolean | undefined;
 }) {
   return (
     <>
@@ -208,11 +205,6 @@ export function PageTags({
       {skill && (
         <Tag size="xs" appearance="outline" title="Instructions for agents">
           Tool skill
-        </Tag>
-      )}
-      {onboarding && (
-        <Tag size="xs" appearance="outline" title="Where a new seat's reading starts">
-          Onboarding
         </Tag>
       )}
     </>

@@ -43,10 +43,10 @@
 // holds tool-skill pages: machinery, excluded from search and from routing,
 // and a seat told to read one would follow an instruction written for a
 // different phase of a different turn — so an AGENT writes nothing there. The
-// ROOT container holds the organisation's own pages, starting with the
-// Onboarding page every seat reads first; it is searched and routed like any
-// other, and what an agent may not do there is ADD a page, because a new page
-// at the top of the company is a person's decision. [Reserved] states both,
+// ROOT container holds the organisation's own pages; it is searched and
+// routed like any other, and what an agent may not do there is ADD a page,
+// because a new page at the top of the company is a person's decision.
+// [Reserved] states both,
 // and the store enforces them on every write path. Both are refused as a
 // unit's own space by the config loader, and both are named there rather than
 // here so an operator can move either.
@@ -303,15 +303,6 @@ func (k ChangeKind) Valid() bool { return slices.Contains(ChangeKinds(), k) }
 func (k ChangeKind) Moves() bool {
 	return k != ChangeComment && k != ChangeCommentEdited && k != ChangeWatchers
 }
-
-// OnboardingTitle is the page every seat's reading chain starts at, in each
-// container it appears in.
-//
-// A TITLE RATHER THAN A LABEL OR A FLAG, because it is a convention a person
-// follows when they write the page — nobody has to remember to tick a box —
-// and because the chain is walked from the org root down through a unit's own
-// container, where a page called anything else is an ordinary page.
-const OnboardingTitle = "Onboarding"
 
 // NormalizeTitle is the canonical form of a title, for comparison and for the
 // claim key.
