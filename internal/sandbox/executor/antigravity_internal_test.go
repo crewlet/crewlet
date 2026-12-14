@@ -357,39 +357,12 @@ func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
 	}
 }
 
-// THE ENGINE'S TOOLS ARE DECLARED UNDER NAMES A MODEL TAKES. 1.5.30 declares
-// an always-loaded tool as `mcp_<server>_<tool>` (measured), and Gemini takes
-// a name of at most 64 characters, so the engine's own server is named to
-// leave its longest tool name room, where `crewlet` under the nonce would not.
-// A seat's server keeps its name under the nonce; its tools are deferred.
-//
-// Mutation: name the engine's server as a seat's, and its longest tool's
-// declared name runs past 64.
-func TestTheEnginesToolsAreDeclaredUnderNamesAModelTakes(t *testing.T) {
-	t.Parallel()
-	_, names, err := agyMCPConfig(map[string]sandbox.MCPServer{
-		"crewlet": {AlwaysLoaded: true}, "github": {Command: "github-mcp"}}, "ab12cd")
-	if err != nil {
-		t.Fatalf("agyMCPConfig: %v", err)
-	}
-	if !slices.Equal(names, []string{"cab12cd", "github_ab12cd"}) {
-		t.Fatalf("the run's servers are %q, want the engine's c and the nonce, the seat's under the nonce", names)
-	}
-	longest := agyEagerPrefix + names[0] + "_" + strings.Repeat("x", harnessprofile.ToolNameMax()-1)
-	if len(longest) > harnessprofile.ModelToolNameMax {
-		t.Errorf("the engine's longest tool is declared as %d characters, past the model's %d", len(longest),
-			harnessprofile.ModelToolNameMax)
-	}
-}
-
-// AN MCP CALL IS LOGGED AS ITS SERVER'S TOOL, HOWEVER THE MODEL MADE IT: by
-// the name an always-loaded tool is declared under, or through call_mcp_tool,
+// AN MCP CALL IS LOGGED AS ITS SERVER'S TOOL: made through call_mcp_tool,
 // whose arguments 1.5.30 forwards as the model wrote them, an object or a
 // string (measured).
 //
 // Mutation: read call_mcp_tool's arguments as a string alone, and the object
-// call is logged as call_mcp_tool; drop the declared name's split, and the
-// eager call is logged under it.
+// call is logged as call_mcp_tool.
 func TestAnAntigravityMCPCallIsLoggedAsItsServersTool(t *testing.T) {
 	t.Parallel()
 	step := func(index int, state, name, params string) string {
@@ -399,8 +372,6 @@ func TestAnAntigravityMCPCallIsLoggedAsItsServersTool(t *testing.T) {
 	}
 	lines := []string{
 		`{"event":"init","conversation_id":"c","init":{"cwd":"/run","tools":[]}}`,
-		step(1, "ACTIVE", "mcp_cab12cd_submit_work", `{"summary":"EAGER-ARGS"}`),
-		step(1, "DONE", "mcp_cab12cd_submit_work", `{"summary":"EAGER-ARGS"}`),
 		step(2, "ACTIVE", "call_mcp_tool", `{"ServerName":"github_ab12cd","ToolName":"create_issue","Arguments":{"title":"OBJECT-ARGS"}}`),
 		step(2, "DONE", "call_mcp_tool", `{"ServerName":"github_ab12cd","ToolName":"create_issue","Arguments":{"title":"OBJECT-ARGS"}}`),
 		step(3, "ACTIVE", "call_mcp_tool", `{"ServerName":"github_ab12cd","ToolName":"get_issue","Arguments":"{\"n\":7}"}`),
@@ -408,13 +379,13 @@ func TestAnAntigravityMCPCallIsLoggedAsItsServersTool(t *testing.T) {
 		`{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"ok","usage":{}}}`,
 	}
 	got := AntigravityCLI{}.Parse([]byte(strings.Join(lines, "\n") + "\n")).Transcript
-	for _, want := range []string{"cab12cd/submit_work", "EAGER-ARGS", "github_ab12cd/create_issue", "OBJECT-ARGS",
+	for _, want := range []string{"github_ab12cd/create_issue", "OBJECT-ARGS",
 		"github_ab12cd/get_issue", `{"n":7}`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the transcript does not hold %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, agyCallMCPTool) || strings.Contains(got, "mcp_cab12cd") {
+	if strings.Contains(got, agyCallMCPTool) {
 		t.Errorf("the transcript logs a call under the harness's route rather than its tool:\n%s", got)
 	}
 }

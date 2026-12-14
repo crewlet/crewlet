@@ -527,12 +527,6 @@ type OpenedJob struct {
 	// THE RUNNER'S, NEVER THE ROW'S, as CallIDMeta is.
 	CallCeiling time.Duration
 
-	// ToolMeta is the `_meta` the job's harness asks the engine's own server
-	// to list each tool with, as the runner that starts the job's box declares
-	// it ([ToolMetaLister], [Manager.JobTerms]); nil lists none. THE RUNNER'S,
-	// NEVER THE ROW'S, as CallIDMeta is.
-	ToolMeta map[string]any
-
 	// ParkedCalls is how many calls the job is parked on already, as its row
 	// holds them ([PendingRun.ParkedCalls]): zero for a job just opened, and
 	// the row's count for one a node serves again after taking its seat over.
@@ -560,13 +554,11 @@ const (
 )
 
 // JobTerms is what the runner of a job's box states of its harness's calls
-// ([Manager.JobTerms]): the key each call's id is read under, the wait each
-// is answered before and the `_meta` each tool is listed with
-// ([OpenedJob]). The zero value states none of them.
+// ([Manager.JobTerms]): the key each call's id is read under and the wait
+// each is answered before ([OpenedJob]). The zero value states neither.
 type JobTerms struct {
 	CallIDMeta  string
 	CallCeiling time.Duration
-	ToolMeta    map[string]any
 }
 
 // NamedJob is the job r's row names, as what serves its box is told it
@@ -579,7 +571,7 @@ type JobTerms struct {
 // round, nor without what its runner states of its calls.
 func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
-		CallCeiling: terms.CallCeiling, ToolMeta: terms.ToolMeta, ParkedCalls: len(r.ParkedCalls)}
+		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls)}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}

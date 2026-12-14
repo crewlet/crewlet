@@ -914,11 +914,6 @@ type FakeRunner struct {
 	// such ceiling. Set it before the launch that should read it.
 	Ceiling time.Duration
 
-	// Meta is what [FakeRunner.ToolMeta] answers: the `_meta` the harness this
-	// fake stands in for asks each tool listed with, nil for none. Set it
-	// before the launch that should read it.
-	Meta map[string]any
-
 	// StartErr, when set, fails every Start.
 	StartErr error
 	// PollErr, when set, fails every Poll — the transient case the waiter
@@ -1230,13 +1225,6 @@ var (
 func (r *FakeRunner) MCPCallCeiling() time.Duration { return r.Ceiling }
 
 var _ CallCeilinged = (*FakeRunner)(nil)
-
-// ToolMeta answers [FakeRunner.Meta]: the optional answer a runner whose
-// harness reads a directive in each tool's `_meta` gives the launch
-// ([ToolMetaLister]).
-func (r *FakeRunner) ToolMeta() map[string]any { return r.Meta }
-
-var _ ToolMetaLister = (*FakeRunner)(nil)
 
 // Install records that the agent was provisioned into the box.
 func (r *FakeRunner) Install(ctx context.Context, box Sandbox) error {

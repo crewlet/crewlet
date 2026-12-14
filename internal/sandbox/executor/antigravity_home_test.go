@@ -57,7 +57,7 @@ func agyLoads(t *testing.T) {
 	}
 	for name := range servers.MCPServers {
 		if !agyOwnServerName.MatchString(name) {
-			t.Errorf("the run's bridge is named %q, want c and the run's nonce", name)
+			t.Errorf("the run's bridge is named %q, want crewlet and the run's nonce", name)
 		}
 	}
 	if hooks := boxFile(t, box, box.Home()+"/observed.hooks.json"); !strings.Contains(hooks, "PreToolUse") {
@@ -70,6 +70,6 @@ func agyLoads(t *testing.T) {
 	}
 }
 
-// agyOwnServerName is the engine's own server's name in a run: c and the
-// run's nonce.
-var agyOwnServerName = regexp.MustCompile(`^c[0-9a-f]{6}$`)
+// agyOwnServerName is the engine's own server's name in a run: crewlet and
+// the run's nonce.
+var agyOwnServerName = regexp.MustCompile(`^crewlet_[0-9a-f]{6}$`)

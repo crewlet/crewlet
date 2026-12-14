@@ -266,7 +266,6 @@ func (d *agyEvents) started(index int, name string, params json.RawMessage) muse
 		ToolName   string          `json:"ToolName"`
 		Arguments  json.RawMessage `json:"Arguments"`
 	}
-	server, eager, isEager := strings.Cut(strings.TrimPrefix(name, agyEagerPrefix), "_")
 	switch {
 	case name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "":
 		// Arguments as the model wrote them: an object, or a string (measured).
@@ -275,8 +274,6 @@ func (d *agyEvents) started(index int, name string, params json.RawMessage) muse
 		if json.Unmarshal(lazy.Arguments, &written) == nil {
 			subject = written
 		}
-	case strings.HasPrefix(name, agyEagerPrefix) && isEager:
-		tool = server + "/" + eager
 	default:
 		if s := kimiSubject(params); s != "" {
 			subject = s

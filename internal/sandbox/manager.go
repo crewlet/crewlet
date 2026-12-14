@@ -442,11 +442,10 @@ func (m *Manager) RunnerFor(harness string) (Runner, error) {
 
 // JobTerms is what harness's runner states of its calls, which the bridge
 // serving its job holds them to ([OpenedJob]): the `_meta` key it sends each
-// call's id under ([CallIdentifier]), how long it waits for one
-// ([CallCeilinged]) and the `_meta` each tool is listed with
-// ([ToolMetaLister]). Each is its zero with no such runner, none stated, or a
-// nil manager (no sandbox runtime yet): a call is then recorded with no id,
-// none is answered early and no tool carries a `_meta`, never refused.
+// call's id under ([CallIdentifier]) and how long it waits for one
+// ([CallCeilinged]). Each is its zero with no such runner, none stated, or a
+// nil manager (no sandbox runtime yet): a call is then recorded with no id
+// and none is answered early, never refused.
 func (m *Manager) JobTerms(harness string) JobTerms {
 	var terms JobTerms
 	if m == nil {
@@ -458,9 +457,6 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	}
 	if ceilinged, ok := runner.(CallCeilinged); ok {
 		terms.CallCeiling = ceilinged.MCPCallCeiling()
-	}
-	if lister, ok := runner.(ToolMetaLister); ok {
-		terms.ToolMeta = lister.ToolMeta()
 	}
 	return terms
 }

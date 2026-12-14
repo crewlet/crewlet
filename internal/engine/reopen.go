@@ -123,8 +123,7 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	// relaunch carries the round on is listed in the round's log, marked late.
 	// AND EACH CALL'S ID READ UNDER THE KEY THIS NODE'S RUNNER OF THE JOB'S
 	// HARNESS DECLARES ([sandbox.OpenedJob.CallIDMeta]), each answered before
-	// the ceiling it states ([sandbox.OpenedJob.CallCeiling]), each tool listed
-	// with the `_meta` it asks for ([sandbox.OpenedJob.ToolMeta]): the bridge
+	// the ceiling it states ([sandbox.OpenedJob.CallCeiling]): the bridge
 	// reading the box's calls from here on is this build's, whatever the
 	// launch's was, and the row records neither.
 	manager := rt.coordinator.Manager()
