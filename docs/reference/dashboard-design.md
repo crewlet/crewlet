@@ -5239,8 +5239,8 @@ static/protocol/            the second's, the wire protocol alone — committed,
 
 **The dev server forwards exactly what the source reaches.** `make
 dashboard-dev` proxies to an engine on `localhost:8000`, and
-`protocol/proxy.test.ts` reads every URL the tree hands `rest`, `fetch`, a
-socket or a beacon, and every path a JSX `src`, `href` or `poster` names (the shell's `index.html` included, up to its first substitution), against the proxy table in `vite.config.ts`. Markup is read because the browser fetches it with no call to read. It fails when:
+`protocol/proxy.test.ts` reads every URL the tree hands `rest` or its stream's
+open (`openStream`), `fetch`, a socket or a beacon, and every path a JSX `src`, `href` or `poster` names (the shell's `index.html` included, up to its first substitution), against the proxy table in `vite.config.ts`. Markup is read because the browser fetches it with no call to read. It fails when:
 - no entry forwards a path: Vite would answer 404 itself, which a screen cannot tell from the engine's refusal;
 - a socket's entry does not upgrade;
 - an entry nothing reaches: it reads as a dependency somebody relies on and outlives its screen;
