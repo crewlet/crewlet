@@ -2939,8 +2939,6 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// leads, kept beside its record, for a later brief to tell again:
 		// see [Engine.leads].
 		Leads: e.leads,
-		// A report, a failure or a question past what the run's record
-		// carries is condensed by the seat's auxiliary model rather than cut.
 		// What a run given repositories pushed to Gitlet is read from
 		// its push rows when it is collected — see runpushes.go.
 		Pushes: e.codeRunPushes(),

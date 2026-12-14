@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 )
 
@@ -53,4 +56,11 @@ advisor: {model: sonnet}
 	if _, err = AdvisorModels(over(company(""), true)).Deps(t.Context(), nil); err != nil {
 		t.Fatalf("a pass for a company that caps nothing asked the store: %v", err)
 	}
+}
+
+// unreadableCounted is a counted fleet whose counters cannot be read.
+type unreadableCounted struct{ countedFleet }
+
+func (unreadableCounted) Used(context.Context, string, coord.Windows) (coord.Usage, error) {
+	return coord.Usage{}, errors.New("the coordination store is unreachable")
 }

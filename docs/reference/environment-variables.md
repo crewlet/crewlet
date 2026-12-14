@@ -85,7 +85,7 @@ Each seat's own Atlassian account covers Jira and Confluence alike, on the share
 | Variable | Description | Where to get it |
 |----------|-------------|-----------------|
 | `CONFLUENCE_URL` | Your Confluence instance URL (`integrations.confluence.url`) | e.g., `https://company.atlassian.net/wiki` |
-| `CONFLUENCE_ADMIN_TOKEN` | Admin or service-account API token (`integrations.confluence.token`), what the tool-skill sync and skill promotion run on | Atlassian account > API tokens |
+| `CONFLUENCE_ADMIN_TOKEN` | Admin or service-account API token (`integrations.confluence.token`), what the tool-skill sync runs on | Atlassian account > API tokens |
 | `CONFLUENCE_ADMIN_EMAIL` | That account's email, for Cloud Basic Auth (`integrations.confluence.email`) | Your Atlassian account email |
 | `CONFLUENCE_SITE_URL` | The human-clickable wiki base, as the `confluence_base_url` [skill variable](../concepts/tool-skills.md#skill-variables) | e.g., `https://company.atlassian.net/wiki` |
 | `CONFLUENCE_WEBHOOK_SECRET` | HMAC secret for Data Center webhooks (`integrations.confluence.webhook_secret`) | Set when creating the webhook |

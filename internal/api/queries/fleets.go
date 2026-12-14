@@ -135,7 +135,6 @@ var fleetJobs = []struct {
 	{config.JobExecutor, phase.Execute},
 	{config.JobReview, phase.Review},
 	{config.JobSubagent, phase.Subagent},
-	{config.JobAuxiliary, phase.Auxiliary},
 	{config.JobJudge, phase.Judge},
 	{config.JobTriage, phase.Triage},
 }

@@ -2,8 +2,7 @@
 //
 // # The bug this exists for
 //
-// A seat's memory — its diary, its episodes, the counterparties it has
-// learned, the skills it has synthesized, what it has already said in a
+// A seat's memory — its diary, its episodes, what it has already said in a
 // thread — is written to the node's OWN database. That was a deliberate
 // choice, and its stated test was "would a peer reading this change any
 // answer?", answered no because a seat's memory is read by the node running
@@ -34,14 +33,8 @@
 // else on the stream, and a node that acquires a seat replays that seat's
 // subjects into its own database before the seat is allowed to take work.
 //
-// A TABLE AT A TIME, in the registry's order. A compacted stream keeps no
-// order across subjects, and a skill's versions reference the skill: a skill
-// is published again on each change and a version once, so the changelog can
-// hold a skill's only copy after the versions published before it, and one
-// replay in the changelog's order wrote those versions first and refused the
-// seat on any store without the skill (crewlet/crewlet#1051). Replayed table
-// by table, parents are written before children whatever order the changelog
-// keeps.
+// A TABLE AT A TIME, in the registry's order: each table's replay is a
+// consumer of its own over the table's subjects, read to the barrier below.
 //
 // EACH TABLE READ TO A BARRIER. A replay is a consumer the server places on
 // any member of the stream, which delivers out of that member's copy, and a
@@ -78,15 +71,11 @@
 // name, never read as a copy that stalled.
 //
 // EVERY ROW PAST A MARK. Each table's rows carry this node's change sequence,
-// stamped on every insert, on a vector set, and, in the three mutable tables
-// (counterparty profiles, skills, onboarding markers), on every update of a
-// carried column (node migrations 0041 and 0070). A publish reads each table
-// past the seat's mark and moves the mark past each acknowledged row, so a cut
-// publish keeps what it carried and the next resumes after it. Sent whole on
-// every publish, the mutable tables kept nothing of a cut one: a seat whose
-// profiles and skills outlast a publish never carried what followed them, and
-// a release flush cut inside them lost every change after the cut
-// (crewlet/crewlet#1040).
+// stamped on every insert, on a vector set, and, in a mutable table (the
+// onboarding markers), on every update of a carried column (node migrations
+// 0041 and 0070). A publish reads each table past the seat's mark and moves
+// the mark past each acknowledged row, so a cut publish keeps what it carried
+// and the next resumes after it (crewlet/crewlet#1040).
 //
 // ROWS IN FLIGHT, THE MARK AT THE ACKNOWLEDGED PREFIX. A publish has up to
 // [rowsInFlight] of a page's rows sent and not yet answered, each its own
@@ -279,15 +268,13 @@
 //
 // # What is deliberately not replicated
 //
-// DELETES. The lifecycle drops rows constantly — mid-state turns, tool-free
-// turns, rows a skill absorbed, whole clusters replaced by a summary — and
-// carrying tombstones for each would double the protocol to keep a table
-// converged that already converges itself. A hydrated node may resurrect rows
-// its predecessor had swept; the next lifecycle pass drops them again by the
-// same rules, and rows a summary already covers are removed by the orphan
-// sweep that exists for precisely that shape. The cost of a resurrection is a
-// few rows carried until the next pass. The cost of a tombstone protocol is a
-// second thing to keep correct forever.
+// DELETES. The episode retention pass drops rows constantly — mid-state
+// turns, tool-free turns, the oldest past the per-seat count — and carrying
+// tombstones for each would double the protocol to keep a table converged
+// that already converges itself. A hydrated node may resurrect rows its
+// predecessor had swept; the next pass drops them again by the same rules.
+// The cost of a resurrection is a few rows carried until the next pass. The
+// cost of a tombstone protocol is a second thing to keep correct forever.
 package memsync
 
 import (
@@ -297,7 +284,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -492,8 +478,8 @@ func decodeCell(cell any) (any, error) {
 // subject is the row's durable address on the compacted changelog.
 //
 // The seat is its agent id (ADR-0013), a fixed-width token a subject can hold.
-// The key is hashed: a natural key can be anything a chat platform calls a
-// counterparty, dots, spaces and wildcards included, which are subject syntax.
+// The key is hashed: a natural key can hold anything, dots, spaces and
+// wildcards included, which are subject syntax.
 // Nothing reads the key back out; the row carries its own values.
 func (t table) subject(seat string, values map[string]any) string {
 	parts := make([]string, 0, len(t.key))
@@ -562,33 +548,6 @@ func upsert(ctx context.Context, tx *sql.Tx, t table, row Row) error {
 	return nil
 }
 
-// parentHeld reports whether this store holds the row a carried row of t
-// belongs to ([table.parent]), and true where t has no parent.
-//
-// Looked up rather than left to the foreign key, whose refusal could only be
-// told apart by the driver's text and would leave the transaction past a failed
-// statement: one orphan would cost the fetch's every row, and the seat.
-func (t table) parentHeld(ctx context.Context, tx *sql.Tx, row Row) (bool, error) {
-	if t.parent == nil {
-		return true, nil
-	}
-	key, err := decodeCell(row.Values[t.parent.column])
-	if err != nil {
-		return false, err
-	}
-	var one int
-	err = tx.QueryRowContext(ctx, "SELECT 1 FROM "+t.parent.table+" WHERE "+t.parent.key+" = ?",
-		key).Scan(&one)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
-	case err != nil:
-		return false, fmt.Errorf("memsync: look for the %s a carried %s row belongs to: %w",
-			t.parent.table, t.name, err)
-	}
-	return true, nil
-}
-
 // seatRef is one seat in both spellings the schema uses: its handle, for the
 // handle-keyed tables, and the agent id derived from it, for the changelog's
 // subjects and the id-keyed tables. Both are stable across nodes because a
@@ -637,8 +596,8 @@ func decode(body []byte) (Row, error) {
 // had alone rather than nulling them.
 //
 // The trailing bare clause skips a collision on another unique index, which
-// SQLite's targeted upsert would raise: episodes (agent_handle, work_key) and
-// synthesized_skills (agent_handle, name) collide in ordinary fleet history,
+// SQLite's targeted upsert would raise: episodes (agent_handle, work_key)
+// collide in ordinary fleet history,
 // such as a re-run of a dead node's work, and a raise inside hydration refuses
 // the seat everywhere (TestARowCollidingOnAnUntargetedIndexIsSkippedNotRaised).
 func (t table) onConflict(carried []string) string {

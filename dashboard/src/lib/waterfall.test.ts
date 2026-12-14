@@ -507,24 +507,15 @@ describe("buildWaterfall", () => {
     expect(byId(w.spans, "turn").end).toBe(review.end);
   });
 
-  // THE REFLECTION'S WORKERS ARE WHAT THEY SPENT: one span per
-  // `auxiliary_spend` of the `reflection` stage, from its first call to its
-  // last — and the in-turn records are not reflection, so they are not here.
-  test("the reflection lane draws the reflection stage's spend records, and only those", () => {
+  // THE REFLECTION CALLS NO MODEL: its lane runs from the turn's completion
+  // to its own record, with nothing under it — an in-turn spend record is the
+  // turn's, never the reflection's.
+  test("the reflection lane spans the reflection alone, and no spend record is drawn under it", () => {
     const { events, phases } = settledTurn();
     const w = buildWaterfall({
       events: [
         ...events,
         event("agent_turn_completed", 11_100),
-        event("auxiliary_spend", 11_400, {
-          stage: "reflection",
-          purpose: "persist_decider",
-          model: "haiku",
-          calls: 2,
-          failed_calls: 1,
-          started_at: iso(11_200),
-          ended_at: iso(11_400),
-        }),
         event("auxiliary_spend", 900, {
           stage: "turn",
           purpose: "wake_triage",
@@ -540,10 +531,7 @@ describe("buildWaterfall", () => {
       running: false,
       parked: false,
     });
-    const workers = w.spans.filter((s) => s.kind === "worker");
-    expect(workers.map((s) => [s.label, s.sub, s.start, s.end, s.failed])).toEqual([
-      ["persist decider", "haiku · 2 calls", T0 + 11_200, T0 + 11_400, true],
-    ]);
+    expect(w.spans.filter((s) => s.kind === "worker")).toEqual([]);
     const reflection = byId(w.spans, "reflection");
     expect([reflection.start, reflection.end]).toEqual([T0 + 11_100, T0 + 11_500]);
   });

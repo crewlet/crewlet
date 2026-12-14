@@ -24,12 +24,12 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -891,28 +891,32 @@ func TestTheScriptedHarnessAnswersTheBackendTheCompanyBuilds(t *testing.T) {
 		t.Errorf("the system prompt rode the transcript as well as its own channel:\n%s", transcript)
 	}
 
-	// AN AUXILIARY PASS: no tools, and an answer handed back whole — a JSON
-	// object included, which is the persist decider's whole contract.
-	persist, err := provider.Complete(ctx, llm.Request{
+	// A SIDE PASS: no tools, and an answer handed back whole.
+	side, err := provider.Complete(ctx, llm.Request{
 		Messages: []llm.Message{
-			{Role: llm.RoleSystem, Content: learning.PersistSystemPrompt},
+			{Role: llm.RoleSystem, Content: prompts.WakeTriageSystem},
 			{Role: llm.RoleUser, Content: "The founder asked for the weekly numbers, plainly."},
 		},
 	})
 	if err != nil {
-		t.Fatalf("an auxiliary pass: %v", err)
+		t.Fatalf("a side pass: %v", err)
 	}
-	if want := auxiliaryAnswer("persist"); persist.Content != want {
-		t.Errorf("the persist pass came back as %q, want %q whole", persist.Content, want)
+	if want := "Three PRs merged, one incident, zero regressions."; side.Content != want {
+		t.Errorf("the side pass came back as %q, want %q whole", side.Content, want)
 	}
-	charged(t, "a text answer", persist, standintest.TextReplyUsage)
-	if got := model.seen(); !slices.Equal(got, []string{"execute", "execute", "aux:persist"}) {
-		t.Errorf("the model recorded %v, want the executor's two requests and the persist pass", got)
+	charged(t, "a text answer", side, standintest.TextReplyUsage)
+	if got := model.seen(); len(got) != 3 {
+		t.Errorf("the model recorded %v, want the executor's two requests and the side pass", got)
 	}
 	// Whole and alone, on the replace channel: a side pass has no use for
 	// the harness's own prompt.
-	if got := model.systemPrompts(); len(got) != 3 || got[2] != strings.TrimSpace(learning.PersistSystemPrompt) {
-		t.Errorf("the persist pass was shown %q, want its own prompt alone", got)
+	model.mu.Lock()
+	channels := slices.Clone(model.channels)
+	model.mu.Unlock()
+	if got := model.systemPrompts(); len(got) != 3 || got[2] != strings.TrimSpace(prompts.WakeTriageSystem) ||
+		channels[2] != channelReplace {
+		t.Errorf("the side pass was shown %q on %q, want its own prompt alone on %q", got, channels,
+			channelReplace)
 	}
 	if bad := model.misrouted(); len(bad) > 0 {
 		t.Errorf("system prompts on the wrong channel: %s", strings.Join(bad, "; "))

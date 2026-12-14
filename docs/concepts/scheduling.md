@@ -69,7 +69,7 @@ schedules:
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads and is [recalled](agent-learning.md#4-episodes-and-query_episodes-search-own-past) alike; the run id stays in the event's detail. |
+| `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads and is [recalled](agent-learning.md#episodes-and-query_episodes-search-own-past) alike; the run id stays in the event's detail. |
 | `cron` | — (required) | 5-field cron expression, evaluated in `timezone`. |
 | `task` | — (required) | The task prompt handed to the runner agent. |
 | `timezone` | the company's [`timezone`](#which-clock-a-schedule-fires-on) | IANA timezone the cron is evaluated in. |

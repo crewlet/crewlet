@@ -9,7 +9,6 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { EMPTY_VALUE } from "@crewlethq/ui";
 import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -301,10 +300,6 @@ const DEFAULTS: Record<string, unknown> = {
     diary_total: 0,
     episodes: [],
     episodes_total: 0,
-    skills: [],
-    skills_total: 0,
-    counterparties: [],
-    counterparties_total: 0,
     latest_reflection: null,
     onboarded_at: "",
     held_by: "node-1",
@@ -1518,10 +1513,6 @@ test("the memory card counts what the seat holds, never the page it was sent", a
         diary_total: 142,
         episodes: [],
         episodes_total: 38,
-        skills: [],
-        skills_total: 4,
-        counterparties: [],
-        counterparties_total: 0,
         latest_reflection: {
           id: "d1",
           content: "Kernel matrix changes need the CI image bumped first.",
@@ -1542,7 +1533,7 @@ test("the memory card counts what the seat holds, never the page it was sent", a
     expect(el).not.toBeNull();
     return el as HTMLElement;
   });
-  expect([...totals.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["142", "38", "4"]);
+  expect([...totals.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["142", "38"]);
   expect(screen.getByText(/Kernel matrix changes need the CI image bumped first/)).toBeTruthy();
   // ONE ROW IS ALL THE CARD DRAWS, so one row is all it asks for.
   expect(askedFor("agent_memory")[0]?.params).toMatchObject({ id: "swe", limit: 1 });
@@ -2400,10 +2391,6 @@ const memoryOf = (over: Record<string, unknown> = {}) => ({
   diary_total: 142,
   episodes: [],
   episodes_total: 0,
-  skills: [],
-  skills_total: 0,
-  counterparties: [],
-  counterparties_total: 0,
   latest_reflection: null,
   onboarded_at: "",
   held_by: "node-2",
@@ -2418,108 +2405,6 @@ test("the memory tab's lists say they are the latest page of the whole", async (
   });
   await waitFor(() => expect(screen.getByText(/Latest 50 of 142/)).toBeTruthy());
   expect(screen.getByText(/Runs on node-2\./)).toBeTruthy();
-});
-
-// ONE RULE FOR ALL FOUR HEADERS: the skills card said its cut in a footer,
-// "(50 of 63 shown)", where every other card says it in its header.
-test("the learned skills say their cut in the header, as the other three lists do", async () => {
-  const skill = (i: number) => ({
-    id: `s${i}`,
-    key: `k${i}`,
-    title: `Skill ${i}`,
-    summary: "",
-    version: 1,
-    uses: 0,
-    loads: 0,
-    updated_at: "",
-  });
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        skills: Array.from({ length: 50 }, (_, i) => skill(i)),
-        skills_total: 63,
-      }),
-    },
-  });
-  await waitFor(() => expect(screen.getByText("Skills it taught itself")).toBeTruthy());
-  const card = screen.getByText("Skills it taught itself").closest(".crewlet-card") as HTMLElement;
-  expect(card.querySelector(".crewlet-card__header")?.textContent).toContain("Latest 50 of 63");
-  expect(card.textContent).not.toContain("shown)");
-});
-
-// THE SAME RECORDS AS DOCLET'S LEARNED GRID, in its columns: a hand-built list
-// of them read differently on the two screens. The holder ordered the page, so
-// no head sorts it.
-test("a seat's learned skills are drawn in the Learned grid's columns, in the holder's order", async () => {
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        skills: [
-          {
-            id: "s1",
-            key: "triage",
-            title: "Triage a failed deploy",
-            summary: "Read the log first.",
-            version: 3,
-            uses: 12,
-            loads: 3,
-            updated_at: "2026-09-20T07:00:00Z",
-          },
-          {
-            id: "s2",
-            key: "unnamed-skill",
-            title: "",
-            summary: "",
-            version: 1,
-            uses: 40,
-            loads: 10,
-            updated_at: "2026-09-19T07:00:00Z",
-          },
-          {
-            id: "s3",
-            key: "never-offered",
-            title: "Never offered",
-            summary: "",
-            version: 1,
-            uses: 0,
-            loads: 0,
-            updated_at: "2026-09-18T07:00:00Z",
-          },
-        ],
-        skills_total: 3,
-      }),
-    },
-  });
-  const title = await screen.findByText("Triage a failed deploy");
-  const card = screen.getByText("Skills it taught itself").closest(".crewlet-card") as HTMLElement;
-  const table = within(card).getByRole("table");
-  const heads = within(table).getAllByRole("columnheader");
-  expect(heads.map((h) => h.textContent)).toEqual([
-    "Skill",
-    "Offered",
-    "Loaded",
-    "Load rate",
-    "Version",
-    "Updated",
-  ]);
-  for (const head of heads) expect(within(head).queryByRole("button")).toBeNull();
-  const rows = [...table.querySelectorAll<HTMLElement>(".crewlet-data-grid__row")];
-  expect(rows[0]?.contains(title)).toBe(true);
-  expect(rows[0]?.textContent).toContain("Read the log first.");
-  expect(rows[0]?.querySelector('[data-label="Offered"]')?.textContent).toBe("12");
-  expect(rows[1]?.querySelector('[data-label="Loaded"]')?.textContent).toBe("10");
-  // THE LOAD RATE IS LOADS OVER OFFERS: 10 of 40 offers taken up.
-  expect(rows[1]?.querySelector('[data-label="Load rate"]')?.textContent).toBe("25%");
-  // A SKILL NEVER OFFERED HAS NO RATE, never a false 0%.
-  expect(rows[2]?.querySelector('[data-label="Load rate"]')?.textContent).toBe(EMPTY_VALUE);
-  // A SKILL WITH NO TITLE SAYS ITS KEY, as Doclet's does.
-  expect(rows[1]?.textContent).toContain("unnamed-skill");
-});
-
-test("a seat with no learned skills says so in the grid's empty state", async () => {
-  mount("#/company/org/seats/swe?tab=memory", { answers: { agent_memory: memoryOf() } });
-  await screen.findByText("No learned skills");
-  expect(screen.getByText("Skills learned from repeated work appear here.")).toBeTruthy();
 });
 
 // THE REVIEWER'S DECISION IN THE ONE TABLE THAT TONES IT: `failed` is red on
@@ -2549,10 +2434,8 @@ test("an episode's outcome takes the review decision's own tone", async () => {
 });
 
 // WHAT WOKE A TURN IS NOT WHAT IT DID. The label of the waking event sat under
-// "What it did", so every chat turn read as having done "Message from Ana";
-// and a compacted row, which has no label, read "The episode recorded no
-// summary" in place of the pattern it was folded into.
-test("an episode says what woke it apart from what it did, and a compacted row its pattern", async () => {
+// "What it did", so every chat turn read as having done "Message from Ana".
+test("an episode says what woke it apart from what it did", async () => {
   mount("#/company/org/seats/swe?tab=memory", {
     answers: {
       agent_memory: memoryOf({
@@ -2566,21 +2449,8 @@ test("an episode says what woke it apart from what it did, and a compacted row i
             review_outcome: "done",
             created_at: "2026-09-21T07:00:00Z",
           },
-          {
-            id: "c1",
-            turn_id: "",
-            compacted: true,
-            count: 12,
-            compaction: {
-              common_task_pattern: "Triaging a failed staging deploy",
-              done: 9,
-              notable_patterns: "Two went to the SRE lead.",
-            },
-            review_outcome: "done",
-            created_at: "2026-08-01T07:00:00Z",
-          },
         ],
-        episodes_total: 2,
+        episodes_total: 1,
       }),
     },
   });
@@ -2598,19 +2468,10 @@ test("an episode says what woke it apart from what it did, and a compacted row i
     "Asked: The staging deploy keeps failing.",
   );
   expect(cellUnder(turn, "What it did").textContent).toBe("Rolled staging back to v41.");
-  // The compacted row: how many turns, its pattern and what varied, and its tally.
-  const folded = row("Triaging a failed staging deploy");
-  expect(cellUnder(folded, "Woken by").textContent).toBe("12 turns like this");
-  expect(cellUnder(folded, "What it did").textContent).toContain(
-    "What varied: Two went to the SRE lead.",
-  );
-  expect(cellUnder(folded, "Outcome").textContent).toContain("9 of 12 done");
-  expect(screen.queryByText("The episode recorded no summary")).toBeNull();
 });
 
 // AN EPISODE IS A TURN, AND OPENS IT: each turn's row links to the turn it
-// summarises, and the list orders by what woke each turn. A compacted row
-// folds several turns, is none of them, and has no link. What it did is
+// summarises, and the list orders by what woke each turn. What it did is
 // prose, never an order.
 test("an episode opens its turn, and the list sorts by what woke it", async () => {
   const turn = (id: string, task_summary: string, created_at: string) => ({
@@ -2627,17 +2488,8 @@ test("an episode opens its turn, and the list sorts by what woke it", async () =
         episodes: [
           turn("e1", "Schedule: weekly-review", "2026-09-21T09:00:00Z"),
           turn("e2", "Message from a colleague", "2026-09-21T08:00:00Z"),
-          {
-            id: "c1",
-            turn_id: "",
-            compacted: true,
-            count: 3,
-            compaction: { common_task_pattern: "Triage", done: 3, notable_patterns: "" },
-            review_outcome: "done",
-            created_at: "2026-09-20T07:00:00Z",
-          },
         ],
-        episodes_total: 3,
+        episodes_total: 2,
       }),
     },
   });
@@ -2646,7 +2498,7 @@ test("an episode opens its turn, and the list sorts by what woke it", async () =
   const rows = () => [...card.querySelectorAll<HTMLElement>(".crewlet-data-grid__row")];
   const link = (r: HTMLElement) =>
     r.querySelector("a.crewlet-data-grid__row-link")?.getAttribute("href") ?? null;
-  expect(rows().map(link)).toEqual(["#/live/turns/turn-e1", "#/live/turns/turn-e2", null]);
+  expect(rows().map(link)).toEqual(["#/live/turns/turn-e1", "#/live/turns/turn-e2"]);
   const head = (name: string) =>
     within(card)
       .getAllByRole("columnheader")
@@ -2657,7 +2509,6 @@ test("an episode opens its turn, and the list sorts by what woke it", async () =
     expect(rows().map((r) => r.querySelector('[data-label="Woken by"]')?.textContent)).toEqual([
       "Message from a colleague",
       "Schedule: weekly-review",
-      "3 turns like this",
     ]),
   );
 });
@@ -3580,7 +3431,7 @@ test("the settings tab names a seat's credentials and prints none of their value
   expect(screen.getByRole("link", { name: "Edit in org" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=open",
   );
-  // THE AUXILIARY MODEL AND LEARNING ARE EDITED IN STRUCTURE, and each link
+  // THE MODELS AND LEARNING ARE EDITED IN STRUCTURE, and each link
   // opens the editor on the tab that edits it.
   expect(screen.getByRole("link", { name: "Edit models" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=model",
@@ -3923,39 +3774,12 @@ test("the Activity tab's head jumps to each of its sections", async () => {
   expect(memory.contains(sessions)).toBe(false);
 });
 
-// A SEAT'S PAGE OF FIFTY IS NOT DRAWN WHOLE: the diary, the skills and the
-// colleagues start at the newest five with the way to the rest, which says the
-// latest where the holder cut the page, so it never claims the whole record.
+// A SEAT'S PAGE OF FIFTY IS NOT DRAWN WHOLE: the diary starts at the newest
+// five with the way to the rest, which says the latest where the holder cut the
+// page, so it never claims the whole record — and says all of them where the
+// page is the whole.
 test("a seat's long memory lists start capped, with the way to the rest", async () => {
-  const skill = (i: number) => ({
-    id: `s${i}`,
-    key: `k${i}`,
-    title: `Skill ${i}`,
-    summary: "",
-    version: 1,
-    uses: 0,
-    loads: 0,
-    updated_at: "",
-  });
-  const colleague = (i: number) => ({
-    subject: { handle: `h${i}`, name: `Colleague ${i}` },
-    resolved: true,
-    traits: {},
-    interactions: 1,
-    first_seen_at: "2026-09-01T07:00:00Z",
-    last_updated_at: "2026-09-01T07:00:00Z",
-    last_corroborated_at: "2026-09-01T07:00:00Z",
-  });
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        skills: Array.from({ length: 7 }, (_, i) => skill(i)),
-        skills_total: 7,
-        counterparties: Array.from({ length: 6 }, (_, i) => colleague(i)),
-        counterparties_total: 6,
-      }),
-    },
-  });
+  mount("#/company/org/seats/swe?tab=memory", { answers: { agent_memory: memoryOf() } });
   const diary = (await screen.findByText("Diary")).closest(".crewlet-card") as HTMLElement;
   expect(diary.querySelectorAll(".thread-entry")).toHaveLength(5);
   const more = within(diary).getByRole("button", { name: "Show the latest 50" });
@@ -3966,14 +3790,13 @@ test("a seat's long memory lists start capped, with the way to the rest", async 
   expect(less.getAttribute("aria-expanded")).toBe("true");
   expect(document.getElementById(less.getAttribute("aria-controls")!)).toBeTruthy();
 
-  const skills = screen
-    .getByText("Skills it taught itself")
-    .closest(".crewlet-card") as HTMLElement;
-  expect(skills.querySelectorAll(".crewlet-data-grid__row")).toHaveLength(5);
-  fireEvent.click(within(skills).getByRole("button", { name: "Show all 7" }));
-  expect(skills.querySelectorAll(".crewlet-data-grid__row")).toHaveLength(7);
-
-  const people = screen.getByText("Who it has worked with").closest(".crewlet-card") as HTMLElement;
-  expect(people.querySelectorAll(".thread-entry")).toHaveLength(5);
-  expect(within(people).getByRole("button", { name: "Show all 6" })).toBeTruthy();
+  cleanup();
+  const whole = memoryOf();
+  mount("#/company/org/seats/swe?tab=memory", {
+    answers: { agent_memory: { ...whole, diary: whole.diary.slice(0, 7), diary_total: 7 } },
+  });
+  const short = (await screen.findByText("Diary")).closest(".crewlet-card") as HTMLElement;
+  expect(short.querySelectorAll(".thread-entry")).toHaveLength(5);
+  fireEvent.click(within(short).getByRole("button", { name: "Show all 7" }));
+  expect(short.querySelectorAll(".thread-entry")).toHaveLength(7);
 });

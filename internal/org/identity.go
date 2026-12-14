@@ -35,8 +35,8 @@ import (
 // agentIDNamespace is a fixed UUIDv4, chosen once and frozen.
 //
 // Changing it re-derives every agent id and orphans every per-seat row
-// written before the change — diary, episodes, onboarding markers,
-// counterparty profiles. The seat keeps working; it has simply lost its
+// written before the change — diary, episodes, onboarding markers. The seat
+// keeps working; it has simply lost its
 // memory. Treat as load-bearing.
 //
 // The value is arbitrary and must never change: every per-agent row in every

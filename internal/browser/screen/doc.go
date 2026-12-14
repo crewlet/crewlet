@@ -68,9 +68,10 @@
 // Retry-After.
 //
 // A job's frames are held to twenty a second with a burst of four: twice the
-// fastest a box sends (ten, while a person controls its browser), as a bucket
-// rather than a least gap between frames, since frames bunch in transit and a
-// gap would drop the newer of two. Its states and check-ins are held to
+// pace of a box a person drives (ten a second), the first frame showing each
+// batch of theirs that draws sent at once, as a bucket rather than a least gap
+// between frames, since frames bunch in transit and a gap would drop the newer
+// of two. Its states and check-ins are held to
 // internal/browser's ReportRate, ten a second, each with a burst of four, so
 // a relay that meets a hub lacking both restates them and retries each; its
 // outcomes to twice its batches (internal/browser's BatchRate and
@@ -78,10 +79,9 @@
 // node's are two hundred a second with a burst of forty, each verb: ten times
 // a job's frames, which the browser jobs one node's memory holds (a box's
 // browser alone peaks near 600 MiB) never reach watched at two frames a
-// second, or a person controlling twenty, while every box on the node together
-// posts at most 100 MiB of frames a second into its hubs. How many browser
-// jobs a node holds at once is production's to say; past this bound a relay
-// waits out its 429.
+// second, while every box on the node together posts at most 100 MiB of frames
+// a second into its hubs. How many browser jobs a node holds at once is
+// production's to say; past this bound a relay waits out its 429.
 //
 // # The held poll and the watch
 //

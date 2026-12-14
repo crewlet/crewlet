@@ -27,7 +27,6 @@ describe("PhaseTag", () => {
       "execute",
       "review",
       "subagent",
-      "auxiliary",
       "judge",
       "a_phase_from_a_later_build",
     ].map((phase) => {

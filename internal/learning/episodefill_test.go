@@ -56,10 +56,9 @@ func TestAnEpisodesFillTextIsTheTextItWasEmbeddedFrom(t *testing.T) {
 	}
 }
 
-// THE FILL READS WHAT RECALL CANNOT REACH, AND ONLY THAT: raw episodes with no
+// THE FILL READS WHAT RECALL CANNOT REACH, AND ONLY THAT: episodes with no
 // vector of the model at this width, newest first, a page at a time past the
-// cursor — never a compacted row, which recall never searches, never another
-// seat's, never one with nothing to embed. Unsearchable counts the SAME rows:
+// cursor — never another seat's, never one with nothing to embed. Unsearchable counts the SAME rows:
 // a row with no text is not a turn the search could not reach but one nothing
 // will ever embed, and counting it told the seat for ever that it was being
 // embedded again.
@@ -83,9 +82,6 @@ func TestAnEpisodeFillReadsWhatRecallCannotReach(t *testing.T) {
 	})
 	add("current", "ceo", 3, func(x *learning.Episode) {
 		x.Embedding, x.EmbeddingModel = []float32{1, 0, 0, 0}, testModel
-	})
-	add("compacted", "ceo", 4, func(x *learning.Episode) {
-		x.Kind, x.Count, x.CommonTaskPattern = learning.KindCompacted, 3, "deploys"
 	})
 	add("theirs", "cto", 5, nil)
 	add("blank", "ceo", 6, func(x *learning.Episode) { x.TaskSummary = " \n " })
@@ -118,10 +114,11 @@ func TestAnEpisodeFillReadsWhatRecallCannotReach(t *testing.T) {
 
 	filled, err := e.FillEmbeddings(context.Background(), []learning.VectorFill{
 		{ID: "bare", Vector: learning.Vector{Values: []float32{0, 1, 0, 0}, Model: testModel}},
-		{ID: "compacted", Vector: learning.Vector{Values: []float32{0, 1, 0, 0}, Model: testModel}},
+		{ID: "current", Vector: learning.Vector{Values: []float32{0, 1, 0, 0}, Model: testModel}},
 	})
 	if err != nil || filled != 1 {
-		t.Fatalf("FillEmbeddings = %d, %v; want the raw row filled and the compacted one not", filled, err)
+		t.Fatalf("FillEmbeddings = %d, %v; want the unfilled row filled and the one already "+
+			"holding this model's vector left alone", filled, err)
 	}
 	if n, _ := e.Unsearchable(context.Background(), "ceo", testModel); n != 2 {
 		t.Errorf("after the fill %d rows are unsearchable, want 2", n)

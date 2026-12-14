@@ -17,11 +17,11 @@
 // itself, on the supervisor's clock and log, hands it relay.sock's hold, ended,
 // told and batch records, each relay's hello, each browser the supervisor
 // serves, its registry of pages, the frames its screen sent and the model
-// connection's job, lets it observe its pages and send its job's relay a
-// record, puts its hold and what pages ask in each state, and names in each
-// check-in what it plays, hold and batch (internal/browser's Play). It builds
-// on the supervisor's hooks for the model's calls (internal/browser/boxhelper's
-// "Serving the browser").
+// connection's job, lets it observe its pages, send its job's relay a record
+// and tell its screen of a batch that drew or a dialog opened, puts its hold
+// and what pages ask in each state, and names in each check-in what it plays,
+// hold and batch (internal/browser's Play). It builds on the supervisor's hooks
+// for the model's calls (internal/browser/boxhelper's "Serving the browser").
 //
 // # The hold
 //
@@ -106,13 +106,13 @@
 // and the rest counted as they come, so a page opening windows in a loop costs
 // no more than the report names; how many calls of the model it refused, and
 // whether it cut one off. As the hold ends the report goes once to its job's
-// relay, which posts it to the hub (internal/browser/boxhelper/live), under an
-// id drawn as the hold was placed, so a hold placed again after it lapsed
-// reports apart and a post repeated is one report; fitted to
-// control.report_bytes, tabs leaving from the end into the count, which leaves
-// the relay room for what it adds. A report whose job's relay is not linked
-// waits for that relay's hello, at most control.untold of them, the newest,
-// and another job's relay's hello drops it: no hub but its job's takes it.
+// relay, which posts it to the hub, under an id drawn as the hold was placed,
+// so a hold placed again after it lapsed reports apart and a post repeated is
+// one report; fitted to control.report_bytes, tabs leaving from the end into
+// the count, which leaves the relay room for what it adds. A report whose
+// job's relay is not linked waits for that relay's hello, at most
+// control.untold of them, the newest, and another job's relay's hello drops
+// it: no hub but its job's takes it.
 //
 // # Input
 //
@@ -148,9 +148,9 @@
 // at a release event, a tab event, every end of the hold, and a gap timed out
 // in its turn under its own hold alone, so nothing stays down under the model's
 // next click; a relaunch forgets it, its browser holding none. Each answer goes
-// to the batch's relay as an outcome, which it posts; a batch not applied whole
-// is logged by its epoch, seq, kind counts and outcome, with a refused field's
-// id, never by a word, a key, a value, a point or what a copy read.
+// to the batch's relay as an outcome to post; a batch not applied whole is
+// logged by its epoch, seq, kind counts and outcome, with a refused field's id,
+// never by a word, a key, a value, a point or what a copy read.
 //
 // # The guard
 //

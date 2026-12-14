@@ -82,6 +82,14 @@
   - `internal/engine.TestAPeersWindowSitsThisNodeOutNeverEarlyWhateverItsWritersClock`
   - `internal/engine.TestARestartEndsWhatBeganBeforeTheAskOnEveryNodesOwnClock`
   - `internal/engine.TestARestartAskIsAppliedOnce`
+  - `internal/objstore/collect.TestACollectorAheadOfTheStoreDeletesNothingEarly`
+  - `internal/objstore/collect.TestACollectorAheadOfTheStoreAbandonsNothingEarly`
+  - `internal/objstore/collect.TestAStampExactlyAGraceOldIsKept`
+  - `internal/objstore/collect.TestAStoreWhoseClockCannotBeReadHasNothingJudged`
+  - `internal/objstore/s3obj.TestTheBucketsClockIsItsDateFlooredToTheSecond`
+  - `internal/objstore/s3obj.TestABucketThatAnswersNoDateHasNoClock`
+  - `internal/objstore/natsobj.TestTheBucketsClockIsItsStreamsTime`
+  - `internal/objstore/memobj.TestContract`, `internal/objstore/natsobj.TestContract` and `internal/objstore/s3obj.TestContract`, each running objstoretest's `the_clock_reads_no_earlier_than_what_it_dated`
   - `internal/engine.TestARestartHeardOnAnUnreadClockRestartsAtTheHearing`
   - `internal/engine.TestARestartTriesAFailedSeatChildNowAndStartsItsScheduleAgain`
   - `internal/coord.TestALogWindowPassesOnlyPastItsEdgesMicrosecond`
@@ -260,6 +268,18 @@ that span before the expiry's own stamp, never by an instant a writer's clock
 put in a record. A zero stamp (nothing stamped yet) or a zero span cuts
 nothing. A span changes what an apply does, so it is the advisor log's record
 version 5, which an older build retains.
+
+**The object store's backend is a store too.** It dates every object's
+`Written` and every unfinished upload's `Started` on its own clock, which it
+answers (`objstore.Backend.Clock`): an S3-compatible bucket's response `Date`,
+floored to the second, the `nats` bucket's stream time, the twin's own. The
+collector reads it once, as a pass begins, and deletes or abandons only what
+it stamped strictly more than the grace before that reading, so a floored
+reading judges late, never early. A backend answering no time
+(`objstore.ErrNoClock`) ends the pass incomplete and reported, deleting and
+abandoning nothing; neither the node's clock nor a LastModified stands in. A
+key's mint instant is its minter's clock, judged on the collector's own within
+`objstore.RecordWithin`'s allowance (ADR-0027).
 
 A log stores its broker's instant floored to the microsecond, so every judge
 of a stored log stamp compares strictly in the store's microseconds: a window

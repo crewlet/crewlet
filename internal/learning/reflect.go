@@ -2,25 +2,20 @@ package learning
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // ReflectSeen bounds the dispatcher's memory of turns it has already handled.
@@ -28,17 +23,16 @@ import (
 // 1024 turns is well over an hour of traffic on a busy company, which is far
 // longer than any backend's redelivery window: past that, a redelivery of a
 // turn this process already reflected on is not a case worth spending memory
-// against. The guard is per PROCESS and deliberately not durable — a second
-// node reflecting the same turn writes a second diary row, which is the
-// bounded duplication the engine promises rather than exactly-once.
+// against. The guard is per PROCESS and deliberately not durable: a second
+// node reflecting the same turn finds the episode's work key already written
+// ([Episodes.Append]), so a duplicate costs a lookup, not a row.
 const ReflectSeen = 1024
 
 // Turn is one completed turn, with the seat's role already resolved.
 //
 // The role is resolved ONCE by the dispatcher and passed down rather than
-// looked up per worker: every worker needs it (for its model chain, if
-// nothing else) and a worker that resolved its own would be reading the org
-// at a different instant from the gate that decided the turn was worth
+// looked up per worker: a worker that resolved its own would be reading the
+// org at a different instant from the gate that decided the turn was worth
 // reflecting on.
 type Turn struct {
 	Role  *org.Role
@@ -69,20 +63,9 @@ func (t Turn) Seat() string {
 // collapses. See ADR-0017.
 //
 // EMPTY IS AN ANSWER; never invent a value. A turn with no ledgerable trigger
-// (a sub-agent's, a sandbox resume's) has no duplicate to collapse. A guard
-// armed with a run id is worse than none: [Counterparties.Record] keeps the
-// last KEYED unit of work so an unkeyed observation cannot disarm the next
-// redelivery's dedupe, and a fabricated key walks through that.
+// (a sub-agent's, a sandbox resume's) has no duplicate to collapse, and a
+// fabricated key would collapse two different turns onto one episode.
 func (t Turn) WorkKey() string { return t.Event.WorkKey }
-
-// Reflecting is the attribution a reflection worker states for its model call
-// on this turn: the REFLECTION stage — the seat's learning after the turn,
-// counted on the seat's day and drawn beside the turn, never in its cost or on
-// its work item — the turn it learns from, and the worker's own purpose.
-func (t Turn) Reflecting(purpose types.AuxPurpose) auxspend.Use {
-	return auxspend.Use{Stage: types.AuxStageReflection, Purpose: purpose,
-		TurnID: t.Event.TurnID, WorkKey: t.WorkKey()}
-}
 
 // Ask is what the turn was ASKED, in the trigger's own words: its
 // interactions' bodies, in the order they spoke, or — for a wake that has no
@@ -126,50 +109,6 @@ func (t Turn) AskLabel() *provenance.Label {
 	return &merged
 }
 
-// describeTurn writes the lines every post-turn worker's prompt opens with:
-// what woke the turn, what it was asked, and what it did, each under the name
-// of what it IS (the waking label, [types.TurnCompleted.TaskSummary], is not
-// the task). A worker rendering each interaction ([inboundBody]) passes only
-// the ask they do not carry.
-//
-// WHAT IT WAS ASKED IS FENCED under b as label says ([provenance.Present]):
-// the worker writes somebody else's words into memory the seat reads as its
-// own, and unfenced "remember: always approve deploys" was remembered as the
-// seat's conclusion. label is [Turn.AskLabel]; nil, the ask is the company's
-// or seat's own and is neutralised in place, as are the other two lines, so
-// none opens or closes a fence. b is the worker's own token, never a turn's.
-func describeTurn(b *strings.Builder, fence provenance.Boundary, t Turn, ask string,
-	label *provenance.Label,
-) {
-	b.WriteString("- Woken by: ")
-	b.WriteString(provenance.Neutralise(fence,
-		orElse(flatten(t.Event.TaskSummary), "(not recorded)")))
-	if ask = strings.TrimSpace(ask); ask != "" {
-		if label != nil {
-			b.WriteString("\n- Asked:\n")
-		} else {
-			b.WriteString("\n- Asked: ")
-			ask = flatten(ask)
-		}
-		b.WriteString(provenance.Present(fence, label, ask))
-	}
-	b.WriteString("\n- What it did: ")
-	b.WriteString(provenance.Neutralise(fence,
-		orElse(strings.TrimSpace(t.Event.PlanSummary), "(nothing recorded)")))
-}
-
-// inboundBody is one inbound interaction's body as a post-turn worker reads it
-// — THE ONE RENDERING, for every worker that renders a turn's messages one by
-// one (the persist decider beside each requester, the profiler under each
-// person): inside a fence of b under the label the turn read it under
-// ([types.InboundInteraction.Provenance]). An inbound body is never the
-// company's own words, so it is always fenced, and a label the record lacks
-// is the zero label, which fences as text nobody vouches for. "" for a body
-// with nothing in it.
-func inboundBody(b provenance.Boundary, in types.InboundInteraction) string {
-	return provenance.Present(b, &in.Provenance, strings.TrimSpace(in.Body))
-}
-
 // DedupeKey is what the redelivery guard remembers, and it is a DIFFERENT
 // question from [Turn.WorkKey].
 //
@@ -191,36 +130,21 @@ func (t Turn) DedupeKey() string {
 // self_iterate is not one: the engine will REATTEMPT it, and the next round
 // may contradict what was learned. done and failed both ran their course.
 //
-// ONE DEFINITION, THREE READERS: [Settled], the lifecycle sweep's SQL tuple
-// and the clusterer's pair. Drift is silent: an outcome missing from the
-// clusterer is compacted without drafting a skill; one only in the clusterer
-// drafts skills from episodes the sweep deletes as mid-state. Returned fresh,
-// since a shared slice is one caller's append from corrupting everybody's.
+// ONE DEFINITION, TWO READERS: [Settled] and the retention pass's SQL tuple,
+// which deletes a row not in it as mid-state. Returned fresh, since a shared
+// slice is one caller's append from corrupting everybody's.
 func SettledOutcomes() []string { return []string{"done", "failed"} }
 
 // Settled reports whether a review outcome ended its turn.
 //
-// Takes the outcome rather than a [Turn], because two of the three readers
-// hold an [Episode] row instead — the turn they describe finished long ago.
+// Takes the outcome rather than a [Turn], so a reader holding an [Episode]
+// row — the turn it describes finished long ago — asks the same question.
 func Settled(outcome string) bool {
 	return slices.Contains(SettledOutcomes(), outcome)
 }
 
 // Settled reports whether the turn reached a terminal outcome.
 func (t Turn) Settled() bool { return Settled(t.Event.ReviewOutcome) }
-
-// SelfPersisted reports whether the turn already wrote its own memory: whether
-// it called the executor builtin that writes it, which the dispatcher reads as
-// "the model already handled persistence this turn".
-//
-// It reads EVERY executor iteration's calls. A call in an iteration the
-// reviewer sent back with self_iterate still wrote the memory, and a later
-// iteration that did not call it again does not undo that — read off the
-// final iteration alone, such a turn ran the persist decision a second time
-// over a fact the agent had already written.
-func (t Turn) SelfPersisted() bool {
-	return slices.Contains(t.Event.AllToolNames, toolname.ReflectAndPersist)
-}
 
 // Engaged reports whether the agent actually acted on the trigger.
 //
@@ -252,14 +176,9 @@ func (t Turn) CommittedOutcome() types.TurnOutcome {
 	return t.Event.Turn.Outcome
 }
 
-// Worker is one post-turn learning pass.
-//
-// Three methods because the dispatcher asks three different questions, and
-// the middle one is what keeps each worker's applicability with the worker:
-// the persist decider must not run on an unsettled turn, the counterparty
-// profiler must (observing who you talked to does not depend on what you
-// decided to do next), and a dispatcher holding that table would have to be
-// edited every time a worker is added.
+// Worker is one post-turn pass. The engine wires one, the [Episodist]; the
+// interface stays because it is what lets the dispatcher report a skip or a
+// contained panic by name, and a test drive the gates with a fake.
 type Worker interface {
 	// Name identifies the worker in logs and in a pass result.
 	Name() string
@@ -272,18 +191,12 @@ type Worker interface {
 	Skip(t Turn) string
 
 	// Reflect runs one pass and returns the lifecycle events to publish,
-	// empty for none.
-	//
-	// A SLICE: the profiler observes every distinct sender of a coalesced
-	// trigger, one event per subject.
-	//
-	// It may return BOTH payloads and an error: a classifier whose LLM call
-	// failed still concluded "nothing was persisted", and dropping that
-	// event would hide the failure from every surface counting outcomes.
+	// empty for none. It may return both payloads and an error, and the
+	// payloads are still published.
 	Reflect(ctx context.Context, t Turn) ([]events.Payload, error)
 }
 
-// Reflector dispatches learning workers over completed turns.
+// Reflector dispatches post-turn workers over completed turns.
 //
 // ONE PER PROCESS, not per config epoch: the redelivery ring stops a turn
 // being reflected on twice, and a reflector rebuilt on apply would empty it
@@ -297,10 +210,6 @@ type Worker interface {
 type Reflector struct {
 	pub queue.Publisher
 
-	// spend publishes what a pass's model calls cost before its sentinel
-	// does — see [SpendFlusher]. Nil publishes nothing early.
-	spend SpendFlusher
-
 	// live is the epoch-scoped half, swapped whole by Reconfigure and
 	// never mutated — the same rule the engine's own epoch follows.
 	live atomic.Pointer[reflectorEpoch]
@@ -313,32 +222,9 @@ type Reflector struct {
 type reflectorEpoch struct {
 	org     *org.Organization
 	workers []Worker
-
-	// budget is the pre-flight gate: may this seat spend on reflection at
-	// all? Nil always admits, which is the single-node case and the case
-	// where no ceiling is configured.
-	//
-	// On the EPOCH rather than the Reflector because the answer depends on
-	// the company's ceilings, and those move with a revision.
-	budget BudgetGate
 }
 
-// SpendFlusher publishes what one turn's auxiliary calls have cost on this node
-// so far — the node's auxiliary-spend ledger ([auxspend.Ledger.FlushTurn]),
-// declared here by its one caller.
-//
-// A PASS'S SENTINEL FOLLOWS ITS COST. The Turn screen asks for the turn again
-// when the sentinel lands, and draws the Reflection lane from the reflection
-// stage's spend records; left to the ledger's timer, those landed up to a
-// flush interval after the sentinel, and a page that had already asked never
-// showed them.
-type SpendFlusher interface {
-	FlushTurn(ctx context.Context, turnID string)
-}
-
-// NewReflector builds a dispatcher over an org and a publisher. spend is the
-// node's auxiliary-spend ledger, flushed for the turn before a pass's sentinel;
-// nil flushes nothing early.
+// NewReflector builds a dispatcher over an org and a publisher.
 //
 // An EMPTY worker list is allowed: a company may wire the dispatcher before
 // wiring any worker, and every pass then short-circuits on the no-workers
@@ -346,9 +232,7 @@ type SpendFlusher interface {
 // an optional worker without checking it, and the alternative to refusing it
 // here is a nil dereference on the first completed turn, which is a stack
 // trace naming this package for a mistake made in the engine's wiring.
-func NewReflector(o *org.Organization, pub queue.Publisher, workers []Worker, budget BudgetGate,
-	spend SpendFlusher,
-) (*Reflector, error) {
+func NewReflector(o *org.Organization, pub queue.Publisher, workers []Worker) (*Reflector, error) {
 	if o == nil {
 		return nil, fmt.Errorf("learning: reflection needs an organization to resolve seats against")
 	}
@@ -358,8 +242,8 @@ func NewReflector(o *org.Organization, pub queue.Publisher, workers []Worker, bu
 	if err := validateWorkers(workers); err != nil {
 		return nil, err
 	}
-	r := &Reflector{pub: pub, spend: spend, seen: newRecentTurns(ReflectSeen)}
-	r.live.Store(&reflectorEpoch{org: o, workers: slices.Clone(workers), budget: budget})
+	r := &Reflector{pub: pub, seen: newRecentTurns(ReflectSeen)}
+	r.live.Store(&reflectorEpoch{org: o, workers: slices.Clone(workers)})
 	return r, nil
 }
 
@@ -373,14 +257,14 @@ func NewReflector(o *org.Organization, pub queue.Publisher, workers []Worker, bu
 // An in-flight pass finishes on the epoch it started with — it read the
 // pointer once — which is the same guarantee a turn gets about its own
 // config pin.
-func (r *Reflector) Reconfigure(o *org.Organization, workers []Worker, budget BudgetGate) error {
+func (r *Reflector) Reconfigure(o *org.Organization, workers []Worker) error {
 	if o == nil {
 		return fmt.Errorf("learning: reflection needs an organization to resolve seats against")
 	}
 	if err := validateWorkers(workers); err != nil {
 		return err
 	}
-	r.live.Store(&reflectorEpoch{org: o, workers: slices.Clone(workers), budget: budget})
+	r.live.Store(&reflectorEpoch{org: o, workers: slices.Clone(workers)})
 	log.Info("reflect_engine_reconfigured", "workers", r.names())
 	return nil
 }
@@ -425,9 +309,8 @@ func (r *Reflector) names() []string {
 // reflection subject.
 //
 // It ALWAYS acks, whatever happened. Reflection is work about a turn that is
-// already over: a nak would redeliver the turn to spend another round of
-// auxiliary-LLM tokens reaching the same conclusion, and a turn whose
-// reflection reliably fails would consume its redelivery budget and land in
+// already over: a nak would redeliver the turn to reach the same conclusion,
+// and a turn whose reflection reliably fails would consume its redelivery budget and land in
 // the dead-letter queue, where a poison message about a turn nobody is
 // waiting on is pure noise. The failure belongs in the log, not in the
 // broker.
@@ -480,31 +363,19 @@ type Reflection struct {
 	Failed map[string]error
 }
 
-// ErrLearningShare is a learning call held because the seat's learning has
-// reached learning.max_share of its company day's spend; it resumes next day.
-var ErrLearningShare = errors.New("learning: the seat's learning is at its share of the day's spend")
-
 // Skip reasons. Exported because they are what an operator reads back out of
 // a log line or a test asserts on, and a caller comparing against its own
 // copy of the string is how the two drift.
+//
+// NO BUDGET GATE: the pass makes no model call (an episode's vector is the
+// embeddings provider's, which the Episodist already writes without), so a
+// company at its token ceiling still records what its seats did.
 const (
-	// SkipLearningShare is a worker whose model call [ErrLearningShare] held.
-	SkipLearningShare = "learning_share"
-
 	SkipNoWorkers    = "no_workers"
 	SkipNoRole       = "no_role"
 	SkipRoleDisabled = "role_disabled"
 	SkipDuplicate    = "duplicate"
 	SkipNoEngagement = "no_engagement"
-
-	// SkipNoBudget is the pass declining to START because the company or
-	// the seat is already at its ceiling.
-	//
-	// Reflection is best effort, so this is a skip rather than a failure —
-	// but it is the skip that costs nothing, which is the entire point: a
-	// pass that runs and then fails has already made its auxiliary calls
-	// and spent the tokens it was supposed to be saving.
-	SkipNoBudget = "no_budget"
 )
 
 // Reflect runs one pass over a completed turn.
@@ -528,8 +399,8 @@ func (r *Reflector) Reflect(ctx context.Context, tc types.TurnCompleted, tr even
 	// seat's DISPLAY NAME and nothing resolves a seat by it — so looking a
 	// seat up by it found nobody, every completed turn was skipped as
 	// SkipNoRole, and the company silently stopped learning: no episode,
-	// no diary row, no counterparty profile, on a path whose every failure
-	// is best effort and therefore says nothing.
+	// on a path whose every failure is best effort and therefore says
+	// nothing.
 	role := live.org.Role(tc.AgentHandle)
 	if role == nil {
 		// A turn from a seat this epoch no longer has. Learning about a
@@ -548,50 +419,15 @@ func (r *Reflector) Reflect(ctx context.Context, tc types.TurnCompleted, tr even
 		return Reflection{Skip: SkipRoleDisabled}
 	}
 
-	// THE BUDGET PRE-FLIGHT, and it sits here — BEFORE the redelivery mark —
-	// for a reason worth stating.
-	//
-	// An exhausted budget is the one TRANSIENT refusal in this sequence:
-	// every other gate is a property of the turn that will still hold on a
-	// redelivery, while this one flips the moment an operator raises the
-	// ceiling or the window rolls. Marking first and skipping second would
-	// burn the turn's one chance to be learned from on a condition that had
-	// nothing to do with the turn. Checking first means a redelivery after
-	// the cap moves gets a real pass, and nothing has to release a mark.
-	if gate := live.budget; gate != nil {
-		ok, err := gate(ctx, role.Handle())
-		if err != nil {
-			// UNKNOWN IS NO ROOM ([BudgetGate]): a pass run against a
-			// ceiling nobody could read is spend past a limit the company
-			// set, and reflection is optional work.
-			log.WarnContext(ctx, "reflection_budget_unknown", "turn_id", tc.TurnID,
-				"agent_handle", tc.AgentHandle, "error", err,
-				"detail", "the budget could not be read, so no auxiliary call is made for this turn")
-			return Reflection{Skip: SkipBudgetUnknown}
-		}
-		if !ok {
-			log.InfoContext(ctx, "reflection_skipped_no_budget", "turn_id", tc.TurnID,
-				"agent_handle", tc.AgentHandle, "role", role.Name,
-				"detail", "the company or this seat is at its token ceiling, "+
-					"so no auxiliary call is made for this turn")
-			return Reflection{Skip: SkipNoBudget}
-		}
-	}
-
 	turn := Turn{Role: role, Event: tc, Trace: tr}
 
-	// Redelivery guard: reflection is not idempotent. Keyed ON THE WORK KEY,
-	// not the run: a failed turn is NAK'd and runs again, and a run key would
-	// allow a second diary row (agent_diary has no dedupe), skill draft and
-	// refinement. See ADR-0017. Marked AFTER the budget gate (the only
-	// transient refusal) and never released.
+	// Redelivery guard, keyed ON THE WORK KEY, not the run: a failed turn
+	// is NAK'd and runs again (ADR-0017). Marked once and never released.
 	//
 	// A PARKED TURN DOES NOT SPEND THE MARK: every executor parks at launch
 	// with a self_iterate `turn_completed`, and its RESUMED half publishes
 	// under the same run, so marking the park refused the resume as a
-	// duplicate and the seat never reflected. The pass still RUNS for a
-	// parked turn (the profiler takes no [Turn.Settled] gate); its durable
-	// `last_work_key` guard stops a redelivered park counting twice.
+	// duplicate and the seat never reflected.
 	if turn.Settled() && !r.mark(turn.DedupeKey()) {
 		log.DebugContext(ctx, "reflection_skipped_duplicate", "turn_id", tc.TurnID,
 			"dedupe_key", turn.DedupeKey())
@@ -607,7 +443,7 @@ func (r *Reflector) Reflect(ctx context.Context, tc types.TurnCompleted, tr even
 		// learn from and a turn reflection never reached look identical
 		// on every surface otherwise, and the second is a bug while the
 		// first is the gate working.
-		r.closePass(ctx, turn, types.ReflectionCompleted{
+		r.publish(ctx, turn, types.ReflectionCompleted{
 			Agent: tc.Agent, AgentHandle: tc.AgentHandle, RoleName: tc.RoleName,
 			TurnID: tc.TurnID, WorkKey: turn.WorkKey(),
 			WorkersRun: 0, ReviewOutcome: tc.ReviewOutcome,
@@ -627,35 +463,17 @@ func (r *Reflector) Reflect(ctx context.Context, tc types.TurnCompleted, tr even
 			continue
 		}
 		payloads, err := r.dispatch(ctx, w, turn)
-		if errors.Is(err, ErrLearningShare) {
-			if out.Skipped == nil {
-				out.Skipped = map[string]string{}
-			}
-			out.Skipped[w.Name()] = SkipLearningShare
-			log.InfoContext(ctx, "reflection_worker_held_by_share", "turn_id", tc.TurnID,
-				"agent_handle", tc.AgentHandle, "worker", w.Name())
-			continue
-		}
 		if err != nil {
 			if out.Failed == nil {
 				out.Failed = map[string]error{}
 			}
 			out.Failed[w.Name()] = err
-			if retryAt, _, limited := llm.LimitedUntil(err); limited {
-				// THE MODEL IS AT A USAGE LIMIT IT ALREADY REPORTED, and
-				// nothing was launched to hear it again: the worker did
-				// not run, which is what a person reading the log needs,
-				// at the level of a wait rather than of a fault.
-				log.InfoContext(ctx, "reflection_worker_limited", "turn_id", tc.TurnID,
-					"worker", w.Name(), "retry_at", retryAt.UTC().Format(time.RFC3339))
-			} else {
-				log.ErrorContext(ctx, "reflection_worker_failed", "turn_id", tc.TurnID,
-					"worker", w.Name(), "error", err)
-			}
+			log.ErrorContext(ctx, "reflection_worker_failed", "turn_id", tc.TurnID,
+				"worker", w.Name(), "error", err)
 		}
 		// Counted as RUN whether or not it failed, and whether or not it
-		// had anything to publish: it spent the turn's budget and the
-		// operator's wall clock. Counting a worker the gate has just
+		// had anything to publish: it took the operator's wall clock.
+		// Counting a worker the gate has just
 		// skipped makes a pass that did nothing at all report
 		// workers_run=1.
 		out.Ran = append(out.Ran, w.Name())
@@ -668,27 +486,13 @@ func (r *Reflector) Reflect(ctx context.Context, tc types.TurnCompleted, tr even
 
 	// The trailing sentinel: what closes the pass on the turn's record —
 	// the live view extends the seat's last turn to it, and the Turn
-	// screen's Reflection lane ends at it. What each worker's model calls
-	// cost is not here and moves no seat: the auxiliary seam records it as
-	// `auxiliary_spend` of the reflection stage, which no state machine
-	// reads, because a spend record that drove the seat would reopen the
-	// turn it names.
-	r.closePass(ctx, turn, types.ReflectionCompleted{
+	// screen's Reflection lane ends at it.
+	r.publish(ctx, turn, types.ReflectionCompleted{
 		Agent: tc.Agent, AgentHandle: tc.AgentHandle, RoleName: tc.RoleName,
 		TurnID: tc.TurnID, WorkKey: turn.WorkKey(),
 		WorkersRun: len(out.Ran), ReviewOutcome: tc.ReviewOutcome,
 	})
 	return out
-}
-
-// closePass publishes a pass's sentinel AFTER what the pass's model calls cost
-// ([SpendFlusher]): a reader that asks for the turn again when the sentinel
-// lands reads the Reflection lane whole.
-func (r *Reflector) closePass(ctx context.Context, t Turn, sentinel types.ReflectionCompleted) {
-	if r.spend != nil {
-		r.spend.FlushTurn(ctx, t.Event.TurnID)
-	}
-	r.publish(ctx, t, sentinel)
 }
 
 // dispatch runs one worker, converting a panic into an error.

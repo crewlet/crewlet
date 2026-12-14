@@ -3832,8 +3832,8 @@ task does not open on its node tells that answer on its own, never nowhere.
 **What it costs.** A brief to a session that may lack its job's brief is the
 longer for the leads that brief told, and a fresh brief for the turn's answers,
 each held to a lead's bounds; telling a task again renders the prior-work
-ledger of the rounds its brief rendered, which can spend the seat's auxiliary
-model, so it is built before the relaunch's last ask of the seat's budget, as
+ledger of the rounds its brief rendered, so it is built before the relaunch's
+last ask of the seat's budget, as
 the calls are, and the launch's floor counts the brief. The run's leads are held
 to `sandbox.MaxKeptLeadBytes` (512 KiB, one lead at its worst and many ordinary
 ones) and `sandbox.MaxKeptLeads` (2,048), the oldest dropped first and counted,

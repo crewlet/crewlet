@@ -197,8 +197,8 @@ live-editable, so the first version does not need to be the last.
      reads an OpenAI API key from `CODEX_API_KEY`, the variable codex signs in
      with; leave `auth` out for a ChatGPT login.
    - **Any other harness** serves only a seat's reviewer, workers and side
-     passes, through `llm_review`, `llm_subagent`, `llm_auxiliary`,
-     `llm_judge` or `llm_triage`: every agent seat's executor is its harness's
+     passes, through `llm_review`, `llm_subagent`, `llm_judge` or
+     `llm_triage`: every agent seat's executor is its harness's
      own run, which only `claude-code`, `codex`, `qwen-code`, `opencode`,
      `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` can be, so the seat's `llm` names one of those beside it.
 
@@ -238,8 +238,8 @@ live-editable, so the first version does not need to be the last.
    on `llm: fleet:<key>`), which spreads the seats across them. A seat on a
    fleet with no members waits until one joins, so list the members before
    pointing seats at it. A cheap, fast entry
-   for `llm_auxiliary` is worth suggesting once the company grows: every
-   auxiliary call pays a harness launch under a fixed deadline. See
+   for `llm_judge` and `llm_triage` is worth suggesting once the company
+   grows: every such call pays a harness launch under a fixed deadline. See
    [LLM Backends](https://docs.crewlet.com/engine/latest/concepts/llm-backends/).
 
    Ask whether they want a cost ceiling, and on which window:

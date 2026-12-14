@@ -24,8 +24,10 @@ import { Report } from "./report.mjs"
 // attachment takes one: view.pages is the live view's registry of pages,
 // view.changed() is told whenever what the control puts in the state changes,
 // view.send(job, header) sends a record to a relay of job, answering whether
-// one was linked, and view.frame(boot, seq) is the frame of that boot and seq
-// among the last the screen sent.
+// one was linked, view.frame(boot, seq) is the frame of that boot and seq
+// among the last the screen sent, view.drew(batch) tells the screen of a
+// batch that drew (Input's drew), and view.asked(page) of a dialog page opened
+// (Prompts' asked).
 export function control(s, view) {
   return new Control(s, view)
 }
@@ -38,7 +40,12 @@ class Control {
     this.log = s.io.log
     this.bounds = s.launch.control
     this.ends = new Ends({ bounds: s.launch.control, words: s.launch.words, log: s.io.log })
-    this.prompts = new Prompts({ pages: view.pages, log: s.io.log, changed: () => view.changed() })
+    this.prompts = new Prompts({
+      pages: view.pages,
+      log: s.io.log,
+      changed: () => view.changed(),
+      asked: (page) => view.asked(page),
+    })
     this.guard = new Guard({ pages: view.pages, log: s.io.log, bounds: s.launch.control })
     // report is the live hold's, as it gathers; unsent is each report whose
     // job's relay was not linked as it ended, {job, report}, oldest first.
@@ -84,6 +91,7 @@ class Control {
       prompts: this.prompts,
       guard: this.guard,
       frame: view.frame,
+      drew: view.drew,
       hold: () => this.hold.state(),
       send: (job, header) => view.send(job, header),
       see: (job, record) => this.see(job, record),

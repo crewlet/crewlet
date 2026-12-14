@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // FixKind is how a finding is fixed.
@@ -132,40 +131,6 @@ func healthFix(c *config.Company, _ place, _ config.Warning) Fix {
 			Change: Change{Entity: EntityRoles, ID: handle, Set: map[string]any{"health_tools": true},
 				Summary: fmt.Sprintf("Let %s watch the engine's health", handle)},
 		})
-	}
-	return fix
-}
-
-// auxiliaryFix offers every providers.llm entry on another model as the
-// seat's learning model, in the company's provider order. With none, it opens
-// the providers, where a smaller model is added first.
-func auxiliaryFix(c *config.Company, p place, w config.Warning) Fix {
-	handle := p.role.Seat().Handle()
-	order := c.Providers.ProviderOrder()
-	current := executorEntry(c, p.role)
-	fix := Fix{
-		Kind:      FixConfigChange,
-		Sentence:  fmt.Sprintf("Run %s's learning on a smaller model.", p.role.Name),
-		Unchanged: fmt.Sprintf("%s's own work stays on %s.", p.role.Name, executorModel(c, p.role)),
-		Options:   []Option{},
-	}
-	for _, key := range order {
-		if current != "" && c.SameModel(key, current) {
-			continue
-		}
-		fix.Options = append(fix.Options, Option{
-			Label: fmt.Sprintf("Learn on %s", c.ModelName(key)),
-			Change: Change{Entity: EntityRoles, ID: handle,
-				Set:     map[string]any{"llm_auxiliary": org.ProviderKeys{key}},
-				Summary: fmt.Sprintf("Run %s's learning on providers.llm.%s", handle, key)},
-		})
-	}
-	if len(fix.Options) == 0 {
-		return Fix{
-			Kind:     FixOpenSetting,
-			Sentence: "Add a smaller model, then run this agent's learning on it.",
-			Options:  []Option{}, Setting: "providers.llm",
-		}
 	}
 	return fix
 }

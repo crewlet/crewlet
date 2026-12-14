@@ -1124,8 +1124,8 @@ A window no ceiling caps still shows its spend, with `LIMIT` `unlimited`.
 since the refused round is counted), `near` at nine tenths of the ceiling, `ok`
 otherwise. `LAST REFUSED` is when the window last turned a call away: a round
 whose charge it refused, or work turned away unsent because the window was
-already full (a turn's next call, a parked delivery, a person's question, a
-reflection pass). It prints only while `STATE` is `refusing`, else `-`: a window
+already full (a turn's next call, a parked delivery, a person's question, the
+Advisor's pass). It prints only while `STATE` is `refusing`, else `-`: a window
 whose ceiling was raised after refusing reads `ok` or `near` with `-`, though it
 keeps the stamp (`refused_at` on `GET /budgets`) until its next admitted charge
 clears it. The window turning over clears it too. A refused round is counted

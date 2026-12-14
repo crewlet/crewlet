@@ -20,12 +20,10 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The questions answered from the epoch: what the company DECLARES, which is a
@@ -887,8 +885,7 @@ func (s Sources) agentSeatID(handle string) (string, bool) {
 
 // memorySeat is the AGENT seat a handle names, as the memory reader is handed
 // it: its agent id, which its lease, diary and onboarding are keyed by, and its
-// handle, which its episodes, skills, counterparty profiles and conversation
-// ledger are filed under.
+// handle, which its episodes and conversation ledger are filed under.
 //
 // False for a human seat — a person keeps no memory here — for a handle no
 // seat answers to, and on a node with no company to resolve against.
@@ -937,33 +934,23 @@ func (s Sources) trailSeat(ctx context.Context, asked string) (memread.Seat, err
 	return seat, nil
 }
 
-// agentMemory answers a seat's memory: its diary, its episodes, the skills it
-// drafted, what it learned about the people it works with, and whether it
+// agentMemory answers a seat's memory: its diary, its episodes and whether it
 // onboarded — each with its total — ANSWERED BY THE SEAT'S HOLDER, which the
 // answer names (`held_by`). See [Sources.Memory] for why.
 //
 // `id` is the seat's handle, or a person's login; `limit` pages
 // every collection (at most [memread.PageLimit]); a profile's summary asks for
 // one, since the totals and the latest reflection travel whatever the page.
-// `skills_order` is the order the skills are read in before their page is
-// cut ([learning.SkillOrders], newest first when absent), so a screen sorting
-// them by use is handed the most used rather than sorting the newest.
 func (s Sources) agentMemory(ctx context.Context, p Params) (any, error) {
 	id := strings.TrimSpace(p.String("id"))
 	if id == "" {
 		return nil, fmt.Errorf("%w: agent_memory needs an id", ErrBadParams)
 	}
-	order := learning.SkillOrder(strings.TrimSpace(p.String("skills_order")))
-	if !order.Valid() {
-		return nil, fmt.Errorf("%w: agent_memory reads a seat's skills in one of %s, "+
-			"not %q", ErrBadParams, words.Or(learning.SkillOrders()), order)
-	}
 	seat, err := s.trailSeat(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	memory, err := s.Memory.Memory(ctx, seat,
-		memread.MemoryQuery{Limit: p.Int("limit", 0), Skills: order})
+	memory, err := s.Memory.Memory(ctx, seat, memread.MemoryQuery{Limit: p.Int("limit", 0)})
 	if err != nil {
 		return nil, err
 	}
@@ -973,7 +960,7 @@ func (s Sources) agentMemory(ctx context.Context, p Params) (any, error) {
 // agentEpisode answers one of a seat's episodes WHOLE — what it was asked and
 // what it did, complete — where `agent_memory` lists each as its opening.
 // ANSWERED BY THE SEAT'S HOLDER, as `agent_memory` is and for its reason; an
-// episode the seat no longer holds (the lifecycle dropped or folded it since it
+// episode the seat no longer holds (the retention pass dropped it since it
 // was listed) is `episode: null`, an ordinary absence.
 func (s Sources) agentEpisode(ctx context.Context, p Params) (any, error) {
 	id := strings.TrimSpace(p.String("id"))
@@ -992,8 +979,8 @@ func (s Sources) agentEpisode(ctx context.Context, p Params) (any, error) {
 	return s.Memory.Episode(ctx, seat, episode)
 }
 
-// memoryOverview answers every agent seat's memory totals (diary, episodes,
-// drafted skills) and newest reflection, counted by the node holding the seat,
+// memoryOverview answers every agent seat's memory totals (diary, episodes)
+// and newest reflection, counted by the node holding the seat,
 // with the `coverage` naming every holder asked.
 // EVERY AGENT SEAT IN THE CHART, in handle order, uncapped: a cut list hid
 // the seats a reader looked for. A seat no node holds is still a row

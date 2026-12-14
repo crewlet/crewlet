@@ -824,9 +824,8 @@ type Detail struct {
 	// says sixty rather than drawing fifty as all of them.
 	ChildrenTotal int `json:"children_total"`
 
-	// Ancestors are the parent chain, outermost first. Carried because
-	// the auto-draft exclusion is by ancestor and a reader wants the
-	// breadcrumb.
+	// Ancestors are the parent chain, outermost first: the breadcrumb a
+	// reader places the page by.
 	Ancestors []Summary `json:"ancestors,omitempty"`
 
 	// Level is what the read was SERVED at, and Position the point on the

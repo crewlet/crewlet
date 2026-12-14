@@ -24,8 +24,6 @@ func (e *Engine) armMemoryReads(ctx context.Context) error {
 	stores := &memread.Stores{
 		Diary:      learning.NewDiary(db),
 		Episodes:   learning.NewEpisodes(db),
-		Skills:     learning.NewSkills(db),
-		Profiles:   learning.NewCounterparties(db),
 		Onboarding: learning.NewOnboarding(db),
 		Fleet:      e.FleetTime(),
 	}

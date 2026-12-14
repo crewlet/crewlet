@@ -43,16 +43,21 @@ type batchAnswer struct {
 
 // Batch plays a person's batch b under owner's tenure at epoch, in the order
 // the package doc gives: owner, bucket, record, phase, plays, fresh, queue,
-// wait. ctx is the share of the asker's wait the holder may spend: past it a
-// batch queued is pending, its outcome unknown, and one waiting for a fresh
-// read of the lease is unavailable, nothing queued.
+// wait, keeping latency, their panel's figures for the epoch's earlier
+// batches, once the owner step passes (latency.go). ctx is the share of the
+// asker's wait the holder may spend: past it a batch queued is pending, its
+// outcome unknown, and one waiting for a fresh read of the lease is
+// unavailable, nothing queued.
 //
 //nolint:contextcheck // ctx bounds the batch's wait alone: a read of the lease it asks lands for the whole job (every batch waiting on it, the hold), so it runs on the job's own lifetime (j.life), as every read the job asks
-func (j *Job) Batch(ctx context.Context, owner coord.BrowserControlOwner, epoch int64,
-	b browser.Batch) batchAnswer {
+func (j *Job) Batch(ctx context.Context, owner coord.BrowserControlOwner, epoch int64, b browser.Batch,
+	latency []browser.LatencySample) batchAnswer {
 	j.mu.Lock()
 	a := j.ownsLocked(owner, epoch)
 	if a.result == "" {
+		for _, s := range latency {
+			j.latency[epoch].take(s.Seq, measureKeyToPaint, s.KeyToPaintMS)
+		}
 		// A RETRY PAYS AS A BATCH: the bucket bounds what a person's panel
 		// sends, and a retry crossing a slow answer is the burst's to carry.
 		if refused := j.controls.inputs.Take(inputScope, j.launchID, 1); refused != nil {
@@ -161,6 +166,7 @@ func (j *Job) placeLocked(epoch int64, b browser.Batch) (*batchRecord, batchAnsw
 	}
 	r = &batchRecord{done: make(chan struct{}), command: j.commands.batch(epoch, b)}
 	records[b.Seq] = r
+	j.latencyOf(epoch).queue(b.Seq)
 	j.idleFrom = time.Now()
 	stopTimer(&j.idle)
 	j.idleEpoch = 0
@@ -230,7 +236,7 @@ func (j *Job) Outcome(o browser.Outcome) {
 
 // dropBatchesLocked lets go of every record of epoch, each waiting one's wait
 // answered pending: its batch, still queued or passed to the box, may yet be
-// applied. Under mu.
+// applied; and of its latency. Under mu.
 func (j *Job) dropBatchesLocked(epoch int64) {
 	for _, r := range j.batches[epoch] {
 		if !r.answered() {
@@ -238,6 +244,7 @@ func (j *Job) dropBatchesLocked(epoch int64) {
 		}
 	}
 	delete(j.batches, epoch)
+	delete(j.latency, epoch)
 }
 
 // settleLocked answers every batch waiting for the next read of the lease to

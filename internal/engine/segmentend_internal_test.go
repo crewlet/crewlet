@@ -12,7 +12,7 @@ import (
 )
 
 // swapModel puts one provider behind every chain the spending engine's seat
-// resolves (phases and auxiliary model), ahead of the executor's entry, which
+// resolves (its phases), ahead of the executor's entry, which
 // it keeps.
 func swapModel(t *testing.T, e *Engine, p llm.Provider) {
 	t.Helper()

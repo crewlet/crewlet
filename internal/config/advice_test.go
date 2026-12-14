@@ -104,7 +104,7 @@ func TestOneRuleSaysTheSameAboutEverySubject(t *testing.T) {
 		"      - name: poll\n        cron: \"0 * * * *\"\n        task: Look.\n"+
 		"      - name: sweep\n        cron: \"*/30 * * * *\"\n        task: Sweep.\n"+
 		"  - name: Dev\n    llm: big\n")
-	for _, class := range []config.AdvisoryClass{config.ClassScheduleFrequent, config.ClassAuxiliaryModel} {
+	for _, class := range []config.AdvisoryClass{config.ClassScheduleFrequent} {
 		got := classedWarnings(c, class)
 		if len(got) != 2 {
 			t.Fatalf("%s: advisories = %+v, want two", class, got)

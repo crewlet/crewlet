@@ -30,7 +30,7 @@ Pinning a seat moves the whole seat: an agent is a place where things run, not a
 | Moves to the satellite | Stays on the core |
 |---|---|
 | The agent instance, its state and its turns | The HTTP API, the dashboard, every integration's webhooks |
-| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the embeddings, the learning passes, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep), on whichever core node holds `workers` |
+| **Its per-role MCP servers**, spawned as child processes of the node that claimed the seat | Every [singleton duty](../concepts/seat-ownership.md#singleton-duties) (the scheduler tick, the launch-node watch, the maintenance sweep, the identity sweep, the trim, the embeddings, the integration reconcile, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep), on whichever core node holds `workers` |
 | Its LLM calls, its knowledge searches, its tool calls | Every other seat's agents and MCP servers |
 | Its executor runs' launches, and a `direct` or `container` box itself, on the satellite's own host | The company config, the leases and the ledgers — all shared, in the coordination slot |
 
@@ -426,10 +426,9 @@ It is a full engine process with roles subtracted. Before choosing a host:
     live in a store deleted at next boot), so `GET /events` on that data node
     shows them.
   - Its seats' memory rides the compacted changelog and is rehydrated into the
-    fresh store after a restart, a table at a time (a refined skill's versions
-    arrive after the skill).
-  - **Hydration time** is what its bytes take: a seat's 29 round trips cost
-    about 2.9 seconds across a 100 ms leaf link (145 ms at 5 ms, 29 ms at
+    fresh store after a restart, a table at a time.
+  - **Hydration time** is what its bytes take: a seat's 17 round trips cost
+    about 1.7 seconds across a 100 ms leaf link (85 ms at 5 ms, 17 ms at
     1 ms) before its rows' bytes; a year of episodes about two and a half
     minutes across a 100 ms, 100 Mbit/s link.
   - **When it refuses.** Only when nothing arrives for its stall (9.1 seconds

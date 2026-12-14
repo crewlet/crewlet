@@ -188,7 +188,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/ready` | Readiness for a load balancer: `503` with `reason: "starting"` before the node serves (see [While a node is starting](#while-a-node-is-starting)), then `503` while draining, before the first config revision applies, on a `shed` or `stuck` posture, or while this node can no longer route the estate's reads and writes; `200` otherwise. A `503` names why in `reason`: `draining`, `unconfigured`, `shed` or `stuck`, then `estate_behind`, in that order of precedence. `estate_behind` also gives a node's seats back ([`unserviceable`](../concepts/seat-ownership.md#a-copy-that-is-behind-and-a-copy-that-is-wrong)): its calls need another data node (its own copy is out of service) and its view of who serves the estate has been unreadable over 60 seconds. A copy that is merely behind never takes a node out of rotation. The deciding term is logged at debug (`ready_withheld_for_the_estate`), never in the body. It never reads the fleet's presence or alarm counts. A node without the `ingress` role answers a different question here, whether it is doing its work: see [Probes on a node without ingress](#probes-on-a-node-without-ingress) |
 | `GET` | `/agents` | List agent roles, each merged with live state from the in-memory projection (including the in-flight `live_calls`). [Human seats](../concepts/humans-in-the-org.md) are excluded; they appear only in `/org` with `"kind": "human"` |
 | `GET` | `/agents/{id}` | Single agent: `handle`, `agent_id`, `role` (its name), the live overlay (incl. `live_calls`), and `llm_history`, the seat's finished phases newest first, capped at 50. `{id}` is the seat's **handle** (every roster row's `id`); a role name is NOT accepted (two seats may share one). A handle no agent seat answers to is `404` |
-| `GET` | `/agents/{id}/memory` | Durable memories (personal, episodic, counterparty, synthesized skills). `{id}` is the seat's handle, resolved to the derived agent id the diary is keyed by |
+| `GET` | `/agents/{id}/memory` | Durable memories (the diary and the episodes). `{id}` is the seat's handle, resolved to the derived agent id the diary is keyed by |
 | `GET` | `/agents/{id}/memory/episodes/{episode}` | One episode **whole**, ask and account complete (the memory listing carries only their openings; see [below](#get-agentsidmemoryepisodesepisode)) |
 | `GET` | `/agents/{id}/sessions` | The seat's **executor sessions**, latest begun first, paged: each turn whose executor captured its harness's session or read its conversation, how it ended, what it was asked, whether its session is still kept, and whether a relaunch of it (or, once ended, its conversation's next turn) would continue it. The seat's trail, `audit.seat.read` (see [below](#get-agentsidsessions)) |
 | `GET` | `/agents/{id}/sessions/{turn_id}` | One turn's session and a page of its **transcript**, read from its sealed object as its harness recorded it, redacted; an object that is gone or does not open is an answer saying so (see [below](#get-agentsidsessionsturn_id)) |
@@ -350,11 +350,11 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/mcp/{token}/steer/notes?after={seq}` | The run's [notes](../concepts/code-sandbox.md#notes-to-a-running-run): the notes waiting for its turn past the cursor, `{"notes": [{seq, id, inbox, message}]}`, held up to ten seconds while none waits and answered at once when one arrives. `503` with a `Retry-After` once the node is stopping (`draining`) or the run's session has ended here (`unavailable`), the held poll included: its notes wait for the session's next opening. Same token, routing and refusals as the bridge; `404` for a run that has nothing to steer |
 | `POST` | `/mcp/{token}/steer/read` | Record the notes the run's harness put in front of its model, `{"ids": [...]}` (one to twenty: a turn's ten notes and up to ten more meant for the job alone; at most 64 KiB): `204`, or `503` with a `Retry-After` when the record could not be written; when the run's session ended here as the read reached it or before it was recorded; while the run's tools are closed here, its seat leaving the node or a person having stopped it; once the run's record takes no read of its job any more, its completion having claimed the run; or where it names a waiting note sealed under a key this node does not hold (a node that holds the key records it: `unavailable`). The notes it did not record wait |
 | `POST` | `/mcp/{token}/skill` | Record that the run's harness loaded one of the skills it was handed as its own, `{"skill": "<name>"}` (at most 4 KiB), naming the skill as the harness listed it: recorded as a `load_tool_skill` call on the run's record, which unlocks the tools a required skill covers. `204` whether or not the name is one of the run's skills; `404` for a run handed none. The plugin of an OpenCode run posts here; a Claude Code run's hook reports the same load as a call of the bridge's `skill_loaded` tool, which is never listed. Same token, routing and refusals as the bridge |
-| `POST` | `/mcp/{token}/browser/frame` | One frame of the run's [browser](../concepts/code-sandbox.md#how-its-screen-leaves-the-box) screen, posted by its box's relay while somebody watches: the JPEG as the body (`Content-Type: image/jpeg`, at most 512 KiB) and its metadata in `X-Crewlet-Frame` (one JSON object, at most 1 KiB). `204` whether the job's hub took it or dropped it as no newer than its newest. `415 unsupported_media_type` for another type; `413 body_too_large`; `400 invalid_body` with `why` (`metadata`, `not_jpeg` for bytes that are not a JPEG whose header lies within its first 64 KiB, `dimensions` for one not the size its metadata names); `429 too_fast` past the job's 20 a second (a burst of 4) or the node's 200 a second (a burst of 40), with the refusing limit's own wait as its `Retry-After`, never under a second. On every browser route: same token and routing as the bridge; every answer of a hub that serves names it in `X-Crewlet-Hub`, the id a poll's answer names, so the relay posts what it holds again only to a hub that has not answered it; `404 not_found` for a run with no browser to show (none, or one not ready at or above Chromium 153); `404 no_route` for a verb this build does not serve; `405 method_not_allowed` for another method; `503` with a `Retry-After` once the run's session has ended here (`unavailable`), and, for the poll or a call still waiting for the seat's holder, once the node is stopping (`draining`) |
+| `POST` | `/mcp/{token}/browser/frame` | One frame of the run's [browser](../concepts/code-sandbox.md#how-its-screen-leaves-the-box) screen, posted by its box's relay while somebody watches: the JPEG as the body (`Content-Type: image/jpeg`, at most 512 KiB) and its metadata in `X-Crewlet-Frame` (one JSON object, at most 1 KiB), which, on the first frame taken after batches of a person's input changed what is drawn, tags it with the newest of them: `batch`, `{"epoch", "seq", "box_ms"}`, `box_ms` the milliseconds from the relay handing the batch over until the frame was taken, by the box's clock, 0 to 60,000; an older batch the frame also shows goes untagged, as does a batch that opens a page dialog or is waiting for its frame when one opens, its effect being the dialog in the view. The hub hands each tag of a frame it takes as its newest to the hold's trace. `204` whether the job's hub took it or dropped it as no newer than its newest. `415 unsupported_media_type` for another type; `413 body_too_large`; `400 invalid_body` with `why` (`metadata`, a tag out of its bounds included, `not_jpeg` for bytes that are not a JPEG whose header lies within its first 64 KiB, `dimensions` for one not the size its metadata names); `429 too_fast` past the job's 20 a second (a burst of 4) or the node's 200 a second (a burst of 40), with the refusing limit's own wait as its `Retry-After`, never under a second. On every browser route: same token and routing as the bridge; every answer of a hub that serves names it in `X-Crewlet-Hub`, the id a poll's answer names, so the relay posts what it holds again only to a hub that has not answered it; `404 not_found` for a run with no browser to show (none, or one not ready at or above Chromium 153); `404 no_route` for a verb this build does not serve; `405 method_not_allowed` for another method; `503` with a `Retry-After` once the run's session has ended here (`unavailable`), and, for the poll or a call still waiting for the seat's holder, once the node is stopping (`draining`) |
 | `POST` | `/mcp/{token}/browser/state` | The run's browser as its box sees it, JSON (at most 64 KiB): its tabs, at most 32, each named once, with at most one in front, the page the model's tab calls last made current, or, while a person holds the browser, the one they keep in view, a tab's address never carrying a user name or password; the dialogs its pages have open, at most 4, each `{"id", "tab", "type", "message", "cut", "default"}` on a tab it names, of type `alert`, `confirm`, `prompt` or `beforeunload`, its message at most 1,000 characters (`cut` where the box cut it to fit) and a prompt's default at most 200; the file chooser a page opened while a person holds the browser, `{"tab", "multiple"}`, null for none; the popup select a page offers while a person holds it, `{"id", "tab", "cut", "options"}` on a tab it names, null for none, its id `s` and 1 to 9 digits, at most 500 options, each `{"value", "label", "selected", "disabled"}`, its value at most 256 bytes and its label at most 200 characters (`cut` where the box left options out to fit); and the hold it keeps for a person, null for none: `{"job", "epoch", "phase"}`, the job's id and the epoch, 1 or more, of the person's control it holds under, and `arming` while the model's running call finishes, at most 90 seconds, then `held`, a claim the node holding the seat believes for its job's live epoch alone. `204` whether taken or dropped as no newer than the hub's newest. `413`; `400 invalid_body` (`why: state`); `429 too_fast` past 10 a second (a burst of 4) or the node's limit, as a frame. Refused otherwise as a frame is |
-| `POST` | `/mcp/{token}/browser/checkin` | Whether the job's model connection holds its box's browser, whether the box's supervisor answers the relay (`supervisor`: `answering` or `absent`), and what of a person's control its helper plays (`plays`: `hold`, where it keeps the agent off the browser while a person holds it, without which nobody [takes the browser](#put-executorsturn_idbrowsercontrol), and `batch`, where it applies their input, without which none is sent; a part this build does not know dropped; none on the relay's own check-in, no supervisor answering it), JSON (at most 1 KiB) naming the job's launch: `204`. `413`; `400 invalid_body` (`why: checkin`), one naming another job among them; `429 too_fast` past 10 a second, as a state. Refused otherwise as a frame is |
+| `POST` | `/mcp/{token}/browser/checkin` | Whether the job's model connection holds its box's browser, whether the box's supervisor answers the relay (`supervisor`: `answering` or `absent`), and what of a person's control its helper plays (`plays`: `hold`, where it keeps the agent off the browser while a person holds it, without which nobody [takes the browser](#put-executorsturn_idbrowsercontrol), and `batch`, where it applies their input, without which none is sent; a part this build does not know dropped; none on the relay's own check-in, no supervisor answering it), and the frame rates its relay takes a watch at (`rates`: of 2 and 10, any other dropped; none from a relay that takes 2 alone, which is never asked for 10), JSON (at most 1 KiB) naming the job's launch: `204`. `413`; `400 invalid_body` (`why: checkin`), one naming another job among them; `429 too_fast` past 10 a second, as a state. Refused otherwise as a frame is |
 | `POST` | `/mcp/{token}/browser/outcome` | What the box reports of a person's control, posted by its relay, JSON (at most 64 KiB), read by its `t`. A hold's report, once a person's hold of the run's browser ended there: `{"v", "t": "hold_report", "epoch", "id", "origins", "tabs_opened", "tabs_closed", "more", "model_refused", "cut", "hubs"}`, `id` the report's own (16 lower-case hex digits), so a repeated post is one report, the origins any tab went to (at most 64, each at most 268 bytes), the tabs opened and closed (at most 16 each, `{"id", "title", "origin"}`, `more` counting the rest), the agent's browser calls the box refused, whether it stopped one for the take, and how many hubs stated the hold, the box's claim, which the node holding the seat traces with the hold. A batch's outcome, once the box answered a person's batch: `{"v", "t": "outcome", "epoch", "seq", "result", "applied", "index", "reason", "field", "copied", "copied_cut", "expected"}`, `result` `applied`, `refused` (with the `index` of the event refused, the events before it applied, its `reason`, and for `unknown_field` the `field` a person may confirm) or `out_of_order` (none of it applied, ever, the box having given its seq up, `expected` the next `seq` it takes, past every `seq` it gave up), and `copied`, at most 2,000 characters a copy read, `copied_cut` where the box cut it; the box's word, which the node holding the seat answers the person with. `204`, and `204` for one of no hold the hub traces or no batch it waits on, which it drops. `413`; `400 invalid_body` for one past any bound (`why: report` or `outcome`) or of another `t` (`why: report`); `429 too_fast` past 40 a second (a burst of 8) or the node's limit, as a state. Refused otherwise as a frame is |
-| `GET` | `/mcp/{token}/browser/poll?hub={id}&level={n}&after={cursor}` | Whether anybody watches the run's browser, and whether a person holds it: `{"v", "hub", "level", "watch": {"on", "fps"}, "hold", "cursor", "commands"}`, every field sent. `hold` is null while nobody holds the browser, else the hold the box keeps the agent off under, restated on every answer: `{"job", "epoch", "ttl_ms", "refusal", "cut", "lost"}`, the box keeping it `ttl_ms` past the answer unless restated, and the last three the engine's words to the agent for a call refused while held, one stopped for the take, and an end the box never heard. `commands` are what the node holding the seat queued for the box past the poll's `after`, `[]` where none waits, each `{"seq", "kind", "epoch", "words"}` numbered from 1 per hub: an `ended` for each end of a person's control the hub had stated, its `words` the engine's to the agent for how it ended, carried by the answer whose `hold` turns null, or by a later one where that answer could not yet know how it ended, as at a lapse or while the store cannot be read; a `told` for each end the agent's `wait_for_browser` answered, its `words` empty, queued before that answer, so the box drops that end rather than tell it again, the newest four of each of those two kinds waiting, none refused; and a `batch` for each batch of a person's input queued under the hold at `epoch`, `words` empty, the batch's own `seq`, `boot` and `events` as `batch`, `boot` and `events`, which the box answers with an outcome, a batch passed with none queued again only once the person sends it again, and at most 64 of an epoch's waiting for theirs. An answer carries every one in order that fits its 256 KiB, the first always. `cursor` is the last one's `seq`, or the newest numbered where none waits, which the relay names as `after` to pass every command up to it: optional, named once, a missing one read as 0, a poll naming another hub read from the first still waiting, and named only to the hub whose answer gave it a cursor, since an older one refuses it. Answered at once where `hub` names another hub (a first poll names none), `level` is below the hub's or commands wait past the `after` it names, and otherwise held up to ten seconds until the answer moves. One poll a job is held: a newer one answers the held one. Until the node holding the seat has read who controls the browser, every poll is held for that read and, unanswered at its hold, is `503 unavailable` with a `Retry-After` of 2, never a `hold` of null, which would release a hold the box keeps. `400 invalid_query` for a `hub`, `level` or `after` it cannot read, or any other parameter. Refused otherwise as a frame is |
+| `GET` | `/mcp/{token}/browser/poll?hub={id}&level={n}&after={cursor}` | Whether anybody watches the run's browser, and whether a person holds it: `{"v", "hub", "level", "watch": {"on", "fps"}, "hold", "cursor", "commands"}`, every field sent. `fps` is how many frames a second the box's screen is paced to: 2, or 10 while a hold is stated and the box's check-ins have named `batch` among what it plays and 10 among its `rates`, set whether or not anybody watches; an answer raises `level` as that starts. `hold` is null while nobody holds the browser, else the hold the box keeps the agent off under, restated on every answer: `{"job", "epoch", "ttl_ms", "refusal", "cut", "lost"}`, the box keeping it `ttl_ms` past the answer unless restated, and the last three the engine's words to the agent for a call refused while held, one stopped for the take, and an end the box never heard. `commands` are what the node holding the seat queued for the box past the poll's `after`, `[]` where none waits, each `{"seq", "kind", "epoch", "words"}` numbered from 1 per hub: an `ended` for each end of a person's control the hub had stated, its `words` the engine's to the agent for how it ended, carried by the answer whose `hold` turns null, or by a later one where that answer could not yet know how it ended, as at a lapse or while the store cannot be read; a `told` for each end the agent's `wait_for_browser` answered, its `words` empty, queued before that answer, so the box drops that end rather than tell it again, the newest four of each of those two kinds waiting, none refused; and a `batch` for each batch of a person's input queued under the hold at `epoch`, `words` empty, the batch's own `seq`, `boot` and `events` as `batch`, `boot` and `events`, which the box answers with an outcome, a batch passed with none queued again only once the person sends it again, and at most 64 of an epoch's waiting for theirs. An answer carries every one in order that fits its 256 KiB, the first always. `cursor` is the last one's `seq`, or the newest numbered where none waits, which the relay names as `after` to pass every command up to it: optional, named once, a missing one read as 0, a poll naming another hub read from the first still waiting, and named only to the hub whose answer gave it a cursor, since an older one refuses it. Answered at once where `hub` names another hub (a first poll names none), `level` is below the hub's or commands wait past the `after` it names, and otherwise held up to ten seconds until the answer moves. One poll a job is held: a newer one answers the held one. Until the node holding the seat has read who controls the browser, every poll is held for that read and, unanswered at its hold, is `503 unavailable` with a `Retry-After` of 2, never a `hold` of null, which would release a hold the box keeps. `400 invalid_query` for a `hub`, `level` or `after` it cannot read, or any other parameter. Refused otherwise as a frame is |
 | `POST` | `/operator/mcp` | Worklet, Doclet and Chatlet, served over MCP to **your** AI assistant. **Always needs a credential**, which for an assistant is a [machine token](#post-iamcredentials-mints-a-machine-token) acting as you: it files and moves work (see [below](#operatormcp--your-own-assistant)). The catalogue is built per request: `503 no_active_revision` until this node has met its first company, never empty after that. Pausing, resuming and steering a seat and answering a parked run concern the fleet's own records, so every company is served them whatever backends it runs. Stateless: no session, so any node answers any request, and a `GET` or `DELETE` is answered `405` |
 | `POST` | `/operator/act/{tool}` | The same catalogue's writes, one tool per request, **as the principal your request resolves to**: the dashboard's write surface. Any credential the guard resolved; every tool is decided by the authority table, and the `Idempotency-Key` header is required (see [below](#operatoract--the-dashboards-write-surface)). Answers `503 no_active_revision` before the first company, as `/operator/mcp` does, and `404 unknown_tool` for a tool the company's catalogue does not serve |
 | `GET` `HEAD` | `/git/{repo}/info/refs` | A git client's advertisement of a repository the engine hosts, on a node whose roles name `gitlet`. git's protocol, a person's credential as the Basic password; a push only with one that resolves to a person. **Always needs a credential**, never on `api.public` (see [Gitlet](#gitlet-git-and-gitlet)) |
@@ -1467,7 +1467,7 @@ Every write that stores a revision (`PUT`, `PATCH`, a per-entity `PUT`, a reload
   - `dangling_reference`: a reference that resolves to nothing. `ref` says what carries it: `lead` (a unit's lead, a seat handle), `unit` (a root seat's `unit:`, a unit key) or `manages` (one `manages` entry, a seat handle or unit key, at its written index).
   - `admission`: an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to) the stored company breaks, with `ref`, `from` and `to` empty. A write that keeps one is refused, so only a reload or a revert of a company a newer peer admitted under other rules answers with one, one beside each entity the violation names.
   - `advisory`: a valid setting worth knowing before it runs. Either the company's own (a human seat with no account on the Slack workspace the company talks on, which nobody can @-mention there; a token ceiling another ceiling makes unable to refuse a turn; a `${VAR}` nothing supplies; a repository or a seat's `code.access` that will not do what it seems to), or what the company does together with the Tier A of the node that served the write. `path` and `message` locate and say it; `ref`, `from` and `to` are empty. Every node also logs each of the company's own when it applies the revision, as a [`config_advisory`](../concepts/configuration.md#what-an-applied-company-is-worth-knowing) line. The cross-tier ones are [Warnings across the two tiers](../concepts/configuration.md#warnings-across-the-two-tiers): a fleet hosting code on the default `nats` object store (`store.objects.backend`), and a Gitlet node whose explicit `gitlet.cache_max_bytes` is below `code.limits.repo_max_bytes`. **They are judged against the Tier A of the node that answered the write**, so the same `PUT /config` can answer them on a Gitlet node and not on an ingress node without the `gitlet` role. A write answers a budget only where it is set explicitly: a derived one is a share of a volume the write never sees, which each Gitlet node compares itself when it applies the revision (`config_tier_warning`).
-  - Every advisory and dangling reference also carries `title` (what it is about in a few words) and `person` (the warning in the words of the person who owns the company: what is wrong and what it costs, then the fix, naming no document key; the dashboard draws it where `message` is the operator's). Both are the same for every warning one rule raises. What it is about is named apart, in `seat` or `unit` and in `item`, the one thing within it as a person reads it in a list (a schedule's name and how often it runs, `poll (24 a day)`; a repository; a server; a variable). An admission warning carries `person` where its rule wrote words for a person (a problem's `said`), and no `title`. An advisory the [setup advisor](../guides/advisor.md) builds a fix for also carries its `class` (`grant.health_unheld`, `learning.auxiliary_model`, `schedule.frequent` or `sandbox.direct_box`).
+  - Every advisory and dangling reference also carries `title` (what it is about in a few words) and `person` (the warning in the words of the person who owns the company: what is wrong and what it costs, then the fix, naming no document key; the dashboard draws it where `message` is the operator's). Both are the same for every warning one rule raises. What it is about is named apart, in `seat` or `unit` and in `item`, the one thing within it as a person reads it in a list (a schedule's name and how often it runs, `poll (24 a day)`; a repository; a server; a variable). An admission warning carries `person` where its rule wrote words for a person (a problem's `said`), and no `title`. An advisory the [setup advisor](../guides/advisor.md) builds a fix for also carries its `class` (`grant.health_unheld`, `schedule.frequent` or `sandbox.direct_box`).
 - **`derived`** is the full hierarchy the engine derives: every seat in the engine's order with its effective unit, primary manager, managers, reports, automatic reports and onboarding chain, and every unit with its effective type, lead and channel (and whether each was inherited). Each seat and unit carries its authored `path`. The fields are those [`GET /org`](#get-org) carries without paths; a client draws the hierarchy from this.
 
 #### A write that changes nothing
@@ -3377,7 +3377,7 @@ One shape, whether it came from the live projection or from the event store, wit
 
 A stored event also carries `node`, the node that **published** it (where the work it describes ran), on every read, listings included. It is not the node that answered with it: a node without the `data` role keeps no event log, and the data node keeping its events in [custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data) holds rows it never published. It is absent only on an event no node published (a test harness's).
 
-Every stored type reaches the activity feed (the snapshot's `events` and each `event` frame) except `auxiliary_spend`, which is accounting rather than activity: what the auxiliary model cost, coalesced per key per flush. It is a row like any other in `GET /events`, a turn's `turn` answer and a trace, and it reaches every spend figure through the rollups; it is never pushed as an `event` frame and never takes a row of the feed (see [Event System](../concepts/event-system.md)). A read merged with the feed or drawn beside it asks `feed_only=true` on `events` and `event_series` and gets the feed's rows alone, as the dashboard's event log, its Live strip and a seat's latest events do.
+Every stored type reaches the activity feed (the snapshot's `events` and each `event` frame) except `auxiliary_spend`, which is accounting rather than activity: what auxiliary calls cost, coalesced per key per flush. It is a row like any other in `GET /events`, a turn's `turn` answer and a trace, and it reaches every spend figure through the rollups; it is never pushed as an `event` frame and never takes a row of the feed (see [Event System](../concepts/event-system.md)). A read merged with the feed or drawn beside it asks `feed_only=true` on `events` and `event_series` and gets the feed's rows alone, as the dashboard's event log, its Live strip and a seat's latest events do.
 
 ### A seat's LLM history
 
@@ -3446,7 +3446,7 @@ A **failed** phase is first-class: the projection stamps its in-flight call `fai
 
 The agent detail page paints from an `agent` query, then stays current from pushes. `agent_phase_completed` / `agent_turn_completed` envelopes append to the phase transcript live, and each of the agent's `live_calls`, pushed every round, is the in-flight row inside its turn's card until the completed record replaces it. Progress envelopes carry `turn_id` / `phase` / `iteration` for this correlation.
 
-The **spend rollup** HOLDS the spend records of its own 24-hour window: each phase's and each `auxiliary_spend` record (what the auxiliary model cost), the newest 24 000 of them. It is the WHOLE COMPANY's, since every projection is fed fleet-wide (about 2 600 turns a day; a company past that sees a rollup covering slightly less than a day, not a wrong total). It folds them with `internal/tokens`, which folds the named windows' company days into the same breakdown, so changing the window cannot change what a phase counts as. The window ROLLS, aged on the serving node's clock and never a record's stamp; every read leaves out what the window has aged past, and an arriving record and the shared tick both drop it:
+The **spend rollup** HOLDS the spend records of its own 24-hour window: each phase's and each `auxiliary_spend` record (what auxiliary calls cost), the newest 24 000 of them. It is the WHOLE COMPANY's, since every projection is fed fleet-wide (about 2 600 turns a day; a company past that sees a rollup covering slightly less than a day, not a wrong total). It folds them with `internal/tokens`, which folds the named windows' company days into the same breakdown, so changing the window cannot change what a phase counts as. The window ROLLS, aged on the serving node's clock and never a record's stamp; every read leaves out what the window has aged past, and an arriving record and the shared tick both drop it:
 
 - a record stamped before the window is not counted, however late it arrives;
 - one stamped ahead (a node whose clock runs fast) is aged from when it arrived (from the startup seed, for one read from history), so it leaves a day after it came, or the cap takes it, rather than moving the window or outliving it. It still shows its published stamp, which is how the wrong-clock node is found;
@@ -3949,7 +3949,7 @@ in the same shape.
 - `refused_at` is when the window last turned a call away, in UTC, and
   **absent** while it has not: a round whose charge it refused, or work turned
   away before its first call because the window was already full (a turn's
-  next call, a seat's delivery parked, a person's question, a reflection pass),
+  next call, a seat's delivery parked, a person's question, the Advisor's pass),
   each recorded as the gate's refusal on the scope a charge would be refused
   by, the company's before the seat's. A refused round is counted in
   `used` (the vendor billed it), so a window that refused one
@@ -4228,9 +4228,9 @@ REST route calls, so the two surfaces cannot diverge:
 |--------|----------|--------------|
 | `agent` | `{id, history}` | `GET /agents/{id}`: config, live state and `llm_history`. `history=false` answers the seat and its live state with an empty `llm_history` and no `next`, for a caller asking what a seat is doing rather than what it said: the finished calls' payloads are whole transcripts |
 | `live_call` | `{agent_id}` | `GET /query/live_call?agent_id=…`. `{agent_id, handle, live_calls, live_call_seq}`: the seat's calls in flight, one per turn it runs, each with every field and its `versions`, or `live_calls: []` while it has none (a seat the projection has never seen included, at `live_call_seq` 0), and the seat's `live_call_seq` beside it either way, which the tab orders the answer by against the pushes that may overtake it. Asked and answered by the seat's AGENT ID, the key every overlay is merged by, and never by its name, which two seats may share; `handle` is a label. From the projection alone, so it costs what a push does — the REPAIR a tab makes when an `agents` push names a version of a heavy field newer than the copy it holds: the push that carried the field was dropped (see [What the projection carries, and what the wire sends](#what-the-projection-carries-and-what-the-wire-sends)) |
-| `agent_memory` | `{id, limit, skills_order}` | `GET /agents/{id}/memory`. A seat's trail, so it takes `audit.seat.read` — the seat's lead, or `admin`. ANSWERED BY THE NODE HOLDING THE SEAT, which it names (`held_by`, or `none` with an empty answer for a seat no node holds; `unavailable` while the holder is silent or still taking the seat) — every node keeps a copy of a seat's memory and only the holder keeps it current. Four collections, each a page (`limit`, at most 50; the episodes, skills and profiles also end at 1 MiB of text each, so a page can be shorter) with its counted total beside it: the diary (`diary_total`), the episodes (`episodes_total`), the synthesized skills (`skills_total`, newest drafted first, or in `skills_order` — `uses`, the most used first, or `updated`, the most recently changed — which the holder applies to the whole set BEFORE it cuts the page, so the page is the top of the set and never the newest page re-sorted; any other value is `bad_params`) and the COUNTERPARTY PROFILES (`counterparties_total`) — what this seat has learned about the colleagues it works with, both instants carried because `last_updated_at` moves on every interaction and `last_corroborated_at` only when the traits changed. `traits` is a bag whose keys the model invents, never a fixed schema. Plus `latest_reflection` (the newest live diary entry, whatever the page) and `onboarded_at`. An episode's `ask` and `plan_summary` are their OPENINGS, at most 600 bytes each — the figure a seat is shown of a past turn's words before only their two ends are kept (`learning.EpisodeAccountBytes`) — with each whole text's size in `ask_bytes` and `plan_summary_bytes`. The diary is keyed on the derived agent id and the other three on the seat's handle; both are resolved from the one identifier a caller has, the handle. See [the route](#get-agentsidmemory) |
+| `agent_memory` | `{id, limit}` | `GET /agents/{id}/memory`. A seat's trail, so it takes `audit.seat.read` — the seat's lead, or `admin`. ANSWERED BY THE NODE HOLDING THE SEAT, which it names (`held_by`, or `none` with an empty answer for a seat no node holds; `unavailable` while the holder is silent or still taking the seat) — every node keeps a copy of a seat's memory and only the holder keeps it current. Two collections, each a page (`limit`, at most 50; the episodes also end at 1 MiB of text, so a page can be shorter) with its counted total beside it: the diary (`diary_total`) and the episodes (`episodes_total`). Plus `latest_reflection` (the newest live diary entry, whatever the page) and `onboarded_at`. An episode's `ask` and `plan_summary` are their OPENINGS, at most 600 bytes each — the figure a seat is shown of a past turn's words before only their two ends are kept (`learning.EpisodeAccountBytes`) — with each whole text's size in `ask_bytes` and `plan_summary_bytes`. The diary is keyed on the derived agent id and the episodes on the seat's handle; both are resolved from the one identifier a caller has, the handle. See [the route](#get-agentsidmemory) |
 | `agent_episode` | `{id, episode}` | `GET /agents/{id}/memory/episodes/{episode}`. A seat's trail, so it takes `audit.seat.read`, as `agent_memory` does. ONE EPISODE WHOLE — what the turn was asked and what it did, complete — answered by the seat's holder as `agent_memory` is (`held_by`); `episode: null` for one the seat no longer holds. See [the route](#get-agentsidmemoryepisodesepisode) |
-| `memory_overview` | `{}` | **Decided per seat by `audit.seat.read`**, as `agent_memory` is, and answered for exactly the seats the caller may read — every one for `admin`, a lead's own agents for a lead, none for anybody else; a seat this node cannot decide makes the whole answer `unavailable` rather than a shorter list. Each seat's memory totals — `diary_total`, `episodes_total`, `skills_total`, `last_reflection_at` and the `latest_reflection` itself — each counted by the node holding the seat, gathered in ONE scatter rather than a read per seat, with `held_by` per row (`none` for a seat no node holds, nothing counted), an `unavailable` reason on a row whose holder did not answer, and the fleet `coverage`. The seats the caller may read, handle order, no cap. See [the section](#memory_overview) |
+| `memory_overview` | `{}` | **Decided per seat by `audit.seat.read`**, as `agent_memory` is, and answered for exactly the seats the caller may read — every one for `admin`, a lead's own agents for a lead, none for anybody else; a seat this node cannot decide makes the whole answer `unavailable` rather than a shorter list. Each seat's memory totals — `diary_total`, `episodes_total`, `last_reflection_at` and the `latest_reflection` itself — each counted by the node holding the seat, gathered in ONE scatter rather than a read per seat, with `held_by` per row (`none` for a seat no node holds, nothing counted), an `unavailable` reason on a row whose holder did not answer, and the fleet `coverage`. The seats the caller may read, handle order, no cap. See [the section](#memory_overview) |
 | `executor_sessions` | `{handle, cursor, limit, read_level, …}` | `GET /agents/{id}/sessions`. The seat's EXECUTOR SESSIONS, the latest begun first: a row per turn whose executor captured its harness's session or that read its conversation, naming the sealed object in the fleet's object store that holds the session its harness kept when its run ended — the whole record of what the run read, called and wrote — and how the turn ended. A seat's trail, so it takes `audit.seat.read` — the seat, its lead or `admin`, the verb an executor's tail is decided by — and an absent `handle` is the caller's own seat. Read through the estate router, so any node answers, at the caller's freshness (`read_level`; this surface's own when absent). A page of `limit` rows (25 when absent, 100 at most) with `next_cursor`, the cursor of the page after it, absent on the last; `read_level` and `position` say how it was read, and `complete: false` that the answering copy holds a record of the log it could not read. Each row says which launch would continue it (`continued_by`: `relaunch` while its turn is live, `next_turn` once it has ended, `next_fire` once a fire of a schedule has), whether it would (`continuable`, `null` where that cannot be said now), where (`continues_in`: `any_box` or `parked_box`) and where not, why (`not_continuable`), the session its turn's first launch was handed (`base_turn`), whether it is in progress (`in_progress`: its turn has not ended and its row names a kept session, with the engine's sentence for one, `in_progress_note`) and the engine's note on a session its turn went on past (`kept_note`: kept up to a session its turn went on past, or of a turn that was lost). See [the route](#get-agentsidsessions) |
 | `executor_session` | `{handle, turn_id, cursor, read_level, …}` | `GET /agents/{id}/sessions/{turn_id}`. One turn's session and a page of its TRANSCRIPT, its sealed object opened and read as its harness recorded it — entries of `brief`, `note`, `late_call`, `wake`, `model`, `tool_call`, `tool_result`, `summary` and `unread` — every entry's text redacted at this read. Decided as `executor_sessions` is, and it shows more than the run's live output did: every call's input and each result's text, to an entry's bound. A page holds at most 200 entries and 1 MiB of text, each entry at most 16 KiB, and `cut` says why it ends where it does, `next_cursor` the cursor of the page after it, absent on the last; `read_level`, `position` and `complete` say how the session's row was read. A node decodes at most two transcripts at once, and a question past them waits for a slot, nothing opened, for as long as its caller does. An object the store no longer holds, one that does not open, one that is no archive and one this build does not read are each an answer (`state`) with the engine's sentence (`why`), never a failure. Its first page says of the row whether a launch would continue the session, and a later page leaves `continuable` null. A turn the seat keeps no row of is `not_found`: it recorded none, or its row went with the end of a later turn of its conversation that was handed it, past the retention, or with the seat. A session released while it is read is said as released, from its row read again: `not_found`, or `state: none`, each saying nothing more of it can be read. See [the route](#get-agentsidsessionsturn_id) |
 | `event` | `{id}` | `GET /events/{id}` — one event with its full payload, and `node`, the node that published it (every stored event carries it, not only this answer's) |
@@ -4620,7 +4620,7 @@ Every reference in it is an **identity, not a display name**: a seat's `manages`
           "avatar": {"character": "hexlet", "color": "cyan"},
           "llm": {
             "execute": ["fast", "backup"], "review": ["big", "fast"],
-            "subagent": ["fast", "backup"], "auxiliary": ["cheap"], "judge": ["cheap"],
+            "subagent": ["fast", "backup"], "judge": ["cheap"], "triage": ["cheap"],
             "onboarding": ["fast", "backup"]
           },
           "tool_sources": ["builtin", "mcp:search", "mcp:github"]
@@ -7403,17 +7403,15 @@ already waited; a poll costs a lookup.
 ### `GET /agents/{id}/memory`
 
 What one seat has learned, in one round trip, **answered by the node holding the
-seat**. Also the `agent_memory` query, which takes `{id, limit,
-skills_order}`; the route takes `?limit=` and `?skills_order=` (`uses` or
-`updated`; the newest drafted first when absent), the order the holder reads the seat's whole set of
-skills in before it cuts their page.
+seat**. Also the `agent_memory` query, which takes `{id, limit}`; the route takes
+`?limit=`.
 
 `{id}` is the seat's **handle**, the canonical identifier everywhere, or a
 person's **login**, which names the seat the identity directory binds them to and
 is never read as a handle. It is a seat's TRAIL, so it takes `audit.seat.read`
 (the seat's lead, or `admin`); an absent name is the caller's own seat. The
 answer resolves the store's two keys (diary and onboarding marker by derived
-agent id; episodes, skills and counterparty profiles by handle) itself.
+agent id; episodes by handle) itself.
 
 ```json
 {
@@ -7426,22 +7424,11 @@ agent id; episodes, skills and counterparty profiles by handle) itself.
   "episodes": [
     { "id", "turn_id", "agent_handle", "task_summary", "ask", "ask_bytes",
       "plan_summary", "plan_summary_bytes",
-      "review_outcome", "tool_sequence", "skills_used",
+      "review_outcome", "tool_sequence",
       "conversation_key", "work_key", "created_at", "ended_at",
-      "duration_ms", "compacted", "count",
-      "compaction": { "common_task_pattern", "done", "notable_patterns" } }
+      "duration_ms" }
   ],
   "episodes_total": 38,
-  "skills": [
-    { "id", "key", "title", "summary", "version", "updated_at", "uses" }
-  ],
-  "skills_total": 4,
-  "counterparties": [
-    { "subject": { "handle" | "external_id" + "platform", "name" },
-      "resolved", "traits", "interactions",
-      "first_seen_at", "last_updated_at", "last_corroborated_at" }
-  ],
-  "counterparties_total": 11,
   "latest_reflection": { "id", "content", "…": "a diary row" },
   "onboarded_at": "2026-09-01T08:02:11Z",
   "held_by": "node-2"
@@ -7465,14 +7452,12 @@ and the socket's `unavailable` code with `retry_after`: a moment's wait, not a
 fault.
 
 **Every collection is a page with its total beside it.** `limit` (1–50, default
-50) pages all four; `diary_total`, `episodes_total`, `skills_total` and
-`counterparties_total` are COUNTED in the store over the seat's whole set. The
-answer is one reply on the broker, so the episodes, the skills and the
-counterparties each also end at 1 MiB of text (a quarter of half the reply),
-before the row that would pass it and never before the first: a page can hold
-fewer than `limit` rows while its total counts them all. A diary note is bounded
-where it is written, so the diary takes no such bound. A skill row never carries
-the skill's body.
+50) pages both; `diary_total` and `episodes_total` are COUNTED in the store over
+the seat's whole set. The answer is one reply on the broker, so the episodes also
+end at 1 MiB of text (a quarter of half the reply), before the row that would
+pass it and never before the first: a page can hold fewer than `limit` rows while
+its total counts them all. A diary note is bounded where it is written, so the
+diary takes no such bound.
 `latest_reflection` is the newest live diary entry whatever the page (a profile's
 summary asks for `limit=1` and reads the totals and this), null when the diary
 holds none.
@@ -7481,10 +7466,7 @@ holds none.
 nothing" is distinct from "this answer lacks that half".
 
 **An episode:** `task_summary` is the label of the event that woke the turn,
-`ask` what it was asked (`""` if told nothing), `plan_summary` what it did. A
-compacted row stands for `count` turns and carries `compaction` (what they had in
-common, how many ended `done`, counted from the members, and what varied);
-`compaction` is `null` on a raw row.
+`ask` what it was asked (`""` if told nothing), `plan_summary` what it did.
 
 **A listed episode carries only the openings of its two long texts**, so one
 long turn does not fill the page. `ask` and `plan_summary` are each at most
@@ -7511,8 +7493,9 @@ included: `audit.seat.read`, the seat's lead or `admin`.
 }
 ```
 
-`episode` is `null` for one the seat does not hold (dropped or folded into a
-compacted row since it was listed, or another seat's), an ordinary absence. An
+`episode` is `null` for one the seat does not hold (dropped by the
+[retention pass](../concepts/agent-learning.md#episode-lifecycle) since it was
+listed, or another seat's), an ordinary absence. An
 episode's ask and account came in one turn's event, which the transport held to
 8 MiB, so a whole read fits; should one ever not, it is `unavailable`, with the
 holder saying how large the answer was, rather than cut.
@@ -7527,7 +7510,7 @@ one seat's record).
 {
   "seats": [
     { "handle": "swe", "diary_total": 142, "episodes_total": 38,
-      "skills_total": 4, "last_reflection_at": "2026-09-28T16:02:11Z",
+      "last_reflection_at": "2026-09-28T16:02:11Z",
       "latest_reflection": { "id", "content", "…": "a diary row" },
       "held_by": "node-2", "unavailable": "" }
   ],
@@ -7560,29 +7543,20 @@ row's raw embedding vector.
 
 Sources:
 
-* **`diary`**: the seat's private observation log, written by
-  `reflect_and_persist` and the reflection pass, live entries only, newest first.
+* **`diary`**: the seat's private observation log, written by its own
+  `reflect_and_persist`, live entries only, newest first.
   `retention` is `diary_long` or `diary_short`; a short entry carries the
   `ttl_until` it lapses at. `retrievals` is how often it has been recalled.
-* **`episodes`**: one row per completed turn (or compacted cluster), newest
-  first. `duration_ms` is milliseconds (a Go `time.Duration` marshals as
+* **`episodes`**: one row per completed turn, newest first, as many as the
+  [retention pass](../concepts/agent-learning.md#episode-lifecycle) keeps. `duration_ms` is milliseconds (a Go `time.Duration` marshals as
   nanoseconds).
-* **`skills`**: the seat's own synthesized skills, drafted from repeated work and
-  loadable mid-turn via `use_skill`. Archived rows are hidden and stale ones
-  shown, because a stale skill still works and revives on use.
-* **`counterparties`**: what the seat learned about the people it works with,
-  most recently updated first. `last_updated_at` moves on every interaction,
-  `last_corroborated_at` only when the traits changed. `traits` is a bag whose
-  keys the model invents. `subject` carries a `handle` for a seat of this company
-  and an `external_id` with its `platform` for anybody else.
 * **`onboarded_at`**: when the seat first finished onboarding, or `""`; a pass
   claimed and never finished is not an onboarding.
 
 A store that cannot be read fails the read rather than answering an empty
 section: "remembers nothing" and "the store did not answer" are opposite facts.
-The table is strictly per-agent; cross-agent procedural artefacts are
-[promoted](../concepts/agent-learning.md) as draft pages in the shared knowledge
-backend, reachable by all members via query-time search.
+The table is strictly per-agent; what a team shares is a page in the shared
+knowledge backend, reachable by all members via query-time search.
 
 ---
 
@@ -9581,7 +9555,7 @@ big-endian length, that many bytes of JSON head (at most 256 KiB, its `<` and
 | `kind` | Head | Payload |
 |---|---|---|
 | `hello` | `bytes: 0`, `v` (1), `session` (the watch, which its two audit records name), `turn_id`, `launch_id`, `max_frame_bytes` (524,288) | none |
-| `frame` | `bytes`, the JPEG's, and `frame`: `{v, boot, seq, tab, capture, at_ms, width, height, device_width, device_height, offset_top, page_scale, bytes}` | the JPEG |
+| `frame` | `bytes`, the JPEG's, and `frame`: `{v, boot, seq, tab, capture, at_ms, width, height, device_width, device_height, offset_top, page_scale, bytes}`, with `batch`, `{epoch, seq, box_ms}`, on the first frame the box took after batches of the hold's input changed what is drawn, naming the newest, and never a batch that opened a page dialog or was waiting for its frame when one opened ([`POST /mcp/{token}/browser/frame`](#routes)) | the JPEG |
 | `view` | `bytes: 0`, and `view`: `executor_browser`'s answer, with `watchers[].you`, `control.you` and `may_control` set for the reader, plus `tabs` (each `{id, title, title_cut, url, url_cut, front, loading, crashed}`), `dialogs`, those its pages have open (each `{id, tab, type, message, cut, default}`, `[]` with none), `boot` and `rev`: the page as the box last reported it, whatever decides the outcome; and `file_chooser`, one a page opened while a person holds the browser, from which nothing is uploaded (`{tab, multiple}`, null with none), and `select`, the popup select a page offers while a person holds it (`{id, tab, cut, options}`, each option `{value, label, selected, disabled}`, null with none), each sent, as `control` is, only with the hub's own `ready` or `helper_silent` | none |
 | `keepalive` | `bytes: 0`, after 15 s with no other record | none |
 | `end` | `bytes: 0`, `reason`; and where a request before the stream would have been refused for the same cause, `refusal`, that refusal's envelope, and `refusal_status`, its status | none: the response ends |
@@ -9644,8 +9618,8 @@ token_refused`, an agent seat `403 seat_refused`, Ask Crewlet `403
 assist_refused`, and a Tier A token or a session exchanged from one `403
 forbidden`, its `detail` saying why. The verb is decided again at every take
 and renewal, on the seat the run's record names under its seal, never the
-record's plain handle; a caller who leads nobody is refused before the record
-is read, and a record whose seal does not open is `503 unavailable` with no
+record's plain handle; a take refuses a caller who leads nobody before it reads
+the record, and a record whose seal does not open is `503 unavailable` with no
 `Retry-After`, since waiting does not open it: one sealed under a key the node
 does not hold opens once an administrator gives the fleet's nodes the same
 keys, which its `detail` says.
@@ -9780,10 +9754,17 @@ Whose hold is live is decided by the node holding the seat, on its own reads
 of the coordination store.
 
 **The body**, at most 16 KiB of `application/json`, is `{"launch_id", "take",
-"epoch", "seq", "boot", "events"}`: the hold as a renewal names it; `seq`, the
-batch's number, from 1 in each hold; `boot`, the 16 hex digits of the frames
-and the state its ids and points were read from; and 1 to 64 `events`, played
-in order, each `{"kind", …}` with its kind's members and no other:
+"epoch", "seq", "boot", "events", "latency"}`: the hold as a renewal names it;
+`seq`, the batch's number, from 1 in each hold to 2^53 − 1
+(9,007,199,254,740,991), the most a number holds exactly as the box reads it;
+`boot`, the 16 hex digits of the frames and the state its ids and points were
+read from; `latency`, optional, how fast the hold's earlier batches showed on
+the caller's screen, at most 16 `{"seq", "key_to_paint_ms"}`, each an earlier
+batch's of the hold, from its first event to the paint of the frame tagged with
+it, 0 to 60,000, kept once a batch for
+[the hold's trace](../concepts/code-sandbox.md#what-is-recorded); and 1 to 64
+`events`, played in order, each `{"kind", …}` with its kind's members and no
+other:
 
 | `kind` | Members | Plays |
 |---|---|---|
@@ -9806,17 +9787,18 @@ followed by 1 to 9 digits.
 
 **A body it cannot read** is `415 unsupported_media_type` where it is not
 declared JSON, `413 body_too_large` past 16 KiB, and `400 invalid_body` with
-`why`, and `index` where the fault is in an event, never what the body
-carried: `body`, no JSON object of these members; `keys`, a member this build
-does not declare, one its kind or action does not take, or both `key` and
-`code`; `count`, no event or more than 64; `kind`; `missing`, a member left
-out that is required, `launch_id`, `take`, `seq` and `boot` among them, a
-`seq` of 0 read as left out; `value`, a value off its list, a modifier named
-twice, a `code` without `Alt`, `Control` or `Meta`, or text holding another
-control; `bounds`, a number or a text past its bound, an `epoch` left out or
-below 1 and a negative `seq` among them; and `id`, an id off its grammar or a
-`frame` of another `boot`. A `turn_id` that is not a UUID is `400
-bad_params`.
+`why`, and `index` where the fault is in an event, never what the body carried:
+`body`, no JSON object of these members; `keys`, a member this build does not
+declare, one its kind or action does not take, or both `key` and `code`;
+`count`, no event or more than 64; `kind`; `missing`, a member left out that is
+required, `launch_id`, `take`, `seq` and `boot` among them, a `seq` of 0 read as
+left out; `value`, a value off its list, a modifier named twice, a `code`
+without `Alt`, `Control` or `Meta`, or text holding another control; `bounds`, a
+number or a text past its bound, an `epoch` left out or below 1 and a `seq`
+negative or past 2^53 − 1 among them; `id`, an id off its grammar or a `frame`
+of another `boot`; and `latency`, more than 16 samples, or one of no earlier
+batch of the hold or outside 0 to 60,000 ms. A `turn_id` that is not a UUID is
+`400 bad_params`.
 
 **It answers** what the node holding the seat said of the batch:
 
@@ -9866,7 +9848,7 @@ Backs the dashboard's **Budgets** screen and `crewlet budgets show`. Every scope
 
 - **`used`** is the fleet's shared counter for that window, in the [coordination store](../concepts/coordination.md#token-budgets-are-windows), written by every node running the company and surviving restarts. The engine enforces against it, and it is the counter the [live token meter](#the-live-token-meter) pushes. A window no ceiling caps is still counted.
 - **`limit`** is configuration (the company's and a seat's, from the active revision) and **absent** where no ceiling caps the window, never `0`, which would state a range of nothing that is already full.
-- **`refused_at`** is when a capped window last turned a call away (a refused charge, or work turned away unsent because the window was already full: a turn's next call, a parked delivery, a person's question, a reflection pass). Kept in the same counter, cleared by the scope's next admitted charge or the window turning over, and absent while it has not happened.
+- **`refused_at`** is when a capped window last turned a call away (a refused charge, or work turned away unsent because the window was already full: a turn's next call, a parked delivery, a person's question, the Advisor's pass). Kept in the same counter, cleared by the scope's next admitted charge or the window turning over, and absent while it has not happened.
 - **`state`** is the engine's judgement, `refusing`, `near` or `ok`, exactly as on the [live meter](#the-live-token-meter); `near_fraction` beside it is the one threshold behind `near` (0.9), for a screen that draws it as a mark.
 
 Where the counter is already on a **later** window than the moment of the answer (a peer's clock a few seconds ahead across a boundary, or the company's `timezone` moved west), the row states the later window's spend, because that is what the gate refuses against. Each window's allowance comes back when it turns over; no route resets a counter, and room before then is made by raising the ceiling.
@@ -10210,7 +10192,7 @@ The rollup: the window's spend by phase, model, provider entry, worker and seat.
       "total_tokens": 20100, "calls": 5, ... }
   ],
   "by_worker": [
-    { "worker": "persist_decider", "total_tokens": 900, "calls": 1, ... }
+    { "worker": "wake_triage", "total_tokens": 900, "calls": 1, ... }
   ],
   "by_agent": [
     { "role": "PM", "handle": "pm", "agent_id": "<seat's agent id>",
@@ -10231,14 +10213,14 @@ Notes:
 
 - `since`/`until` are the window as instants (first instant of its first company day; first instant after its last, `until` exclusive). `from`/`to`/`days` name the same window by days. The live window carries only the instants.
 - `horizon` states how far back a named window reaches: the history in days and `floor`, the oldest company day still answerable. Not `coverage`: nothing was asked of a node; rows are replicated whole and only time bounds them.
-- `by_phase` covers every phase the [Turn Engine](../concepts/turn-engine.md) emits (`onboarding`, `execute`, `review`, `subagent`, `judge`) as recorded (`execute` includes every launch of the executor's run; its `executor_collected` record names no phase and is filed there), plus `auxiliary`: what the seats' auxiliary model spent, from `auxiliary_spend` records (turn-start context, every compaction, reflection workers, background learning passes, a person's answered question). The series folds these into four bands; the rollup does not.
-- `by_worker` breaks `auxiliary` down by purpose: `persist_decider`, `counterparty_profiler`, `skill_synthesizer`, `skill_refiner`, `episode_compaction`, `skill_clustering`, `skill_promotion`, `provider_probe`, `assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`, `advisor_model` and `wake_triage`. Rows sum to that phase.
+- `by_phase` covers every phase the [Turn Engine](../concepts/turn-engine.md) emits (`onboarding`, `execute`, `review`, `subagent`, `judge`) as recorded (`execute` includes every launch of the executor's run; its `executor_collected` record names no phase and is filed there), plus `auxiliary`: what [auxiliary calls](../guides/budgets-and-spend.md#auxiliary-spend) spent, from `auxiliary_spend` records (a busy seat's wake triage, a parked model's probe, Ask Crewlet, the Advisor). The series folds these into four bands; the rollup does not.
+- `by_worker` breaks `auxiliary` down by purpose: `provider_probe`, `assistant_turn`, `assistant_brief`, `assistant_title`, `assistant_summary`, `assistant_search`, `advisor_model` and `wake_triage`. Rows sum to that phase.
 - `calls` is PROVIDER CALLS in every bucket: a phase's model rounds, a launch's harness turns as its harness reported them (`harness_turns`; one for a launch whose harness reports none, as OpenCode), an auxiliary record's coalesced calls. The executor's own record counts none: its run's calls are its launches'.
 - `by_provider` answers "which configured entry (`providers.llm.<key>`) do we pay for", which `by_model` cannot (a fallback chain serves several models under one key). `models` is every model the entry answered with, biggest first; `seats` the three handles that spent most through it, `seats_total` how many spent at all. A call recorded before the key was promoted (node migration 0032) is under `unknown`. **An admin's alone**: every other reader, of this answer and of the socket's `tokens` push, gets `by_provider` empty and `entries_withheld: true`, other figures unchanged. A model a call did not name is `unknown` in `by_model`, never its entry's key.
 - `by_agent[].turns` and `failed` are how many of the seat's turns ENDED in the window and how many failed; a named window only (the live window holds phase records, not endings). A seat that ended a turn without spending is still listed.
-- `by_turn` (one row per RUN, newest first, capped at 50, each the turn's COST: its phases and in-turn auxiliary records, not the reflection after it) and `aggregated_through` (the newest record counted) are the **live window's only**; a company day holds no turn and no per-call instant. Per-turn spend over any window is [`GET /turns?sort=-tokens`](#queries). Both carry each record's stamp as published, so a record from a node with a fast clock lands past `until` for the day holding it, which is how that node is found.
+- `by_turn` (one row per RUN, newest first, capped at 50, each the turn's COST: its phases and in-turn auxiliary records) and `aggregated_through` (the newest record counted) are the **live window's only**; a company day holds no turn and no per-call instant. Per-turn spend over any window is [`GET /turns?sort=-tokens`](#queries). Both carry each record's stamp as published, so a record from a node with a fast clock lands past `until` for the day holding it, which is how that node is found.
 - A seat is one row per derived agent id, on both windows, named from the company (handle and name) or, for a seat the company no longer holds, by the newest day that named it; a seat renamed mid-window is one row under its current name. `agent_id` and `seat` on the answer echo a `seat=` narrowing, absent when nothing narrowed it.
-- A **person** is a row of their own with `person: true`, on both windows: what the auxiliary model spent for a human seat (an Ask Crewlet turn, a background pass on a unit a person leads), keyed and named by that seat's `handle` (never an identity-directory id), with no `agent_id` and, on a named window, no `turns` or `failed`. A caller bound to no seat charges the company alone and has no row. `seat=<handle>` narrows to one person as to one seat. A person's spend reaches named windows as its own usage record, published with the rest of the day of the data node whose event log holds it.
+- A **person** is a row of their own with `person: true`, on both windows: what auxiliary calls spent for a human seat (an Ask Crewlet turn), keyed and named by that seat's `handle` (never an identity-directory id), with no `agent_id` and, on a named window, no `turns` or `failed`. A caller bound to no seat charges the company alone and has no row. `seat=<handle>` narrows to one person as to one seat. A person's spend reaches named windows as its own usage record, published with the rest of the day of the data node whose event log holds it.
 - All lists sort by `total_tokens` descending, ties on the name.
 - Every bucket carries `cache_read_tokens` and `cache_write_tokens`: the share of `input_tokens` the providers' prompt caches served and stored. A **breakdown** of the input, never an addition: `input_tokens` already counts the cached prefix on every backend, so the cache share is `cache_read_tokens / input_tokens` and `total_tokens` stays input plus output. Both sources carry them, so a window reads the same share whichever answered. A phase recorded by a build that did not count the cache reads 0.
 - Every live-window bucket carries `cost_usd` and `priced_calls`. **Two numbers, because zero dollars is two facts**: only a subscription harness reports a price, so `cost_usd` 0 over `priced_calls: 0` means nobody said what this cost, while 0 over 3 means three runs were billed nothing. A named window's are zero over zero (the usage domain carries no price). The dashboard reads neither: it measures spend in tokens, never money ([rule 19](dashboard-design.md#rules-a-change-has-to-keep)).

@@ -186,105 +186,29 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   by size, about 27 min per sealed MiB past
                                         #   0.4 MiB (see concepts/code-sandbox.md)
 
-learning:                               # optional — agent-learning subsystem
-                                        #   Every pass here calls the seat's auxiliary
-                                        #   model (`llm_auxiliary`), a harness like
-                                        #   every model, under a FIXED deadline — 60 s
-                                        #   after a turn, 30 s for a turn-start
-                                        #   briefing — so point that key at a fast,
-                                        #   cheap model (see concepts/llm-backends.md
-                                        #   § Auxiliary work and latency)
+learning:                               # optional — agent-learning subsystem.
+                                        #   No model runs here: a seat keeps notes
+                                        #   with reflect_and_persist, and every
+                                        #   turn leaves an episode it can search
   enabled: true                         # master switch (auto-disables without DB + embeddings)
-  max_share: 0.15                       # the most of an agent's day of spend its learning
-                                        #   may take (0 < x <= 1; 1 leaves it uncapped)
   episodic:
     retrieval_limit: 5                  # default hits query_episodes returns when the
                                         # model names no limit (1-20)
-  reflect:
-    enabled: true                       # ReflectEngine + reflect_and_persist tool
-    persist_decider: true               # run the post-turn PersistDecider on every turn
-  counterparty:
-    enabled: true                       # CounterpartyProfiler + auto-inject + lookup inline
-  skill_synthesis:
-    enabled: true                       # SkillSynthesizer (single-turn + clustered)
-    min_tool_calls: 5                   # single-turn trigger threshold
-    max_skills_per_agent: 50            # hard cap; once reached the synthesizer no-ops
-    duplicate_jaccard_threshold: 0.7    # reject near-duplicates of existing skills
-    # Clustered synthesis (opt-in). A fleet singleton: one node runs the tick.
-    scheduler_enabled: false            # set true to enable the background tick
-    scheduler_interval_seconds: 3600    # seconds between ticks. Hourly is cheap:
-                                        #   a tick is one indexed scan per seat
-                                        #   and only calls the model when a NEW
-                                        #   cluster qualified
-    cluster_window_hours: 168           # look-back window (7d). Bounds the QUIET
-                                        #   seat, whose last 200 turns can span a
-                                        #   year; episode_fetch_limit bounds the
-                                        #   busy one
-    cluster_min_size: 3                 # turns that must converge before a
-                                        #   cluster earns a skill. Two is a
-                                        #   coincidence
-    cluster_jaccard_threshold: 0.6      # similarity that pools two turns. Lower
-                                        #   than duplicate_jaccard_threshold on
-                                        #   purpose: pooling asks "same kind of
-                                        #   work", rejecting asks "same skill"
-    episode_fetch_limit: 200            # max episodes pulled per agent per tick
-  skill_refinement:
-    enabled: true                       # both halves: the post-turn refiner AND
-                                        # the refine_skill tool. false withdraws
-                                        # the tool too — they write the same rows
-    auto_refine_on_success: true        # append "Observed in practice" on done
-    auto_refine_on_failure: true        # append "Counter-example" on failed.
-                                        # self_iterate is never refined: the turn
-                                        # is not settled yet. Both false leaves
-                                        # the refiner unbuilt
-    max_body_chars: 20000               # a refinement whose result exceeds this
-                                        # is refused, not truncated
-    max_versions_kept: 10               # history retention per skill (older pruned)
-  skill_promotion:
-    enabled: true                       # daily cross-agent promotion pass. Needs a
-                                        #   knowledge base (integrations.confluence)
-                                        #   — a promoted skill is a draft
-                                        #   page a unit lead reviews
-    min_sibling_count: 3                # distinct SEATS that must converge. One seat
-                                        #   with four similar skills is a catalogue
-                                        #   to curate, not a team practice
-    jaccard_threshold: 0.6              # similarity that pools two seats' skills
-  skill_curator:
-    enabled: true                       # age unused skills out: active → stale → archived.
-                                        #   Pinned skills are exempt; an archived skill stays in
-                                        #   the table, and restoring one is a state change
-    interval_hours: 24                  # how often the curator walks the skill table
-    stale_after_days: 30                # unused days before a skill goes stale
-    archive_after_days: 90              # unused days before it is archived (≥ stale_after_days)
   episode_lifecycle:
-    # Trigger: the background pass counts each seat's raw rows on its own
-    # tick — one indexed query per seat — and compacts whoever is over.
-    max_raw_episodes_per_agent: 500     # threshold that fires CompactionRequested
-    # Action 1: drop non-terminal mid-state rows past this age.
-    non_terminal_max_age_days: 14
-    # Action 1b: drop raw turns that called no tools past this age — the one
-    # bound on a chat-only seat's rows, which compaction cannot cluster.
-    tool_free_max_age_days: 90
-    # Action 2: drop skill-consolidated rows past this grace.
-    consolidated_grace_days: 30
-    # Action 3: cluster + LLM-compact remaining raw rows past this age.
-    compaction_min_age_days: 30
-    compaction_min_cluster_size: 3      # singletons / pairs left raw
-    compaction_jaccard_threshold: 0.6   # tool-sequence similarity to pool a cluster
-    compaction_batch_size: 200          # max raw rows pulled per pass
-    exemplar_count: 2                   # raw rows kept per cluster for drill-down (at least 1)
-    # Action 4 (optional): evict ancient compacted entries for hard storage caps.
-    compacted_max_age_days: 0           # 0 = disabled
+    # An hourly pass on every node over the seats it holds, three indexed
+    # deletes in this order; query_episodes tells each seat these bounds.
+    non_terminal_max_age_days: 14       # drop mid-state (self_iterate) rows past this age
+    tool_free_max_age_days: 90          # drop turns that called no tool past this age
+    max_raw_episodes_per_agent: 500     # then the oldest rows past this count. It
+                                        #   bounds the turn-start recall scan
 ```
 
-Per-role auxiliary model (for reflection + episode summarisation) and
-extension-judge model:
+Per-role models for the side calls:
 
 ```yaml
 roles:
   - name: Engineer
     llm: sonnet                         # the seat's own model — what the executor runs on
-    llm_auxiliary: haiku                # cheap/fast model for reflection
     llm_judge: haiku                    # cheap/fast model for the round-cap extension judge
     llm_triage: haiku                   # cheap/fast model for a busy seat's wake triage
 ```
@@ -1953,13 +1877,12 @@ units:
 | `avatar` | dict | no | **Agent seats only.** How the dashboard draws the seat: `character`, one of the thirty Crewlet characters (`crewlet`, `hexlet`, `peaklet`, `prismlet`, `towerlet`, `bricklet`, `gemlet`, `coglet`, `pluslet`, `shieldlet`, `stacklet`, `sparklet`, `cloudlet`, `foxlet`, `rocketlet`, `crownlet`, `cactlet`, `wisplet`, `heartlet`, `flasklet`, `chiplet`, `duolet`, `chatlet`, `pagelet`, `archlet`, `dashlet`, `octlet`, `conelet`, `hivelet`, `folderlet`), and `color`, one of `purple`, `cyan`, `green`, `amber`, `rose` or `blue`. Either may be omitted: the engine picks the absent part from the seat's handle (minted once, never changes), so a renamed seat keeps its look. Every read that serves a seat to the dashboard serves the resolved look. Presentation only: no prompt, route or placement reads it. An id outside those lists, or the block on a human seat, is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to). The org builder offers both as pickers in the seat's editor and Add dialog, which suggests a character no agent wears yet |
 | `goal` | string | no | Individual mission statement |
 | `backstory` | string | no | Personality, background, expertise |
-| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `subagent`, `auxiliary`, `judge`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer, workers and side passes |
+| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `subagent`, `judge`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer, workers and side passes |
 | `llm_review` / `llm_subagent` | string | no | Per-phase overrides (alternative to the dict-shaped `llm`) |
-| `llm_auxiliary` | string | no | Cheap/fast model for the turn-start prefetch and the reflection workers (PersistDecider, episode summariser). Each call pays a harness launch under a fixed deadline, so name a fast model; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency) |
 | `llm_judge` | string | no | Cheap/fast model for the [round-cap extension judge](../concepts/turn-engine.md#round-cap-extension-judge) of the onboarding pass; falls back to `llm` |
 | `llm_triage` | string | no | Cheap/fast model for the [triage](../concepts/turn-engine.md#per-phase-llm-models) of a wake that reaches the seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
-| `learning_enabled` | bool | no | Overrides the company's [learning](../concepts/agent-learning.md) setting for this seat. Unset inherits; `false` skips reflection for its turns but still writes its episodes, which are cheap and useful to a person |
+| `learning_enabled` | bool | no | Overrides the company's [learning](../concepts/agent-learning.md) setting for this seat. Unset inherits; `false` skips reflection for its turns, so they leave no episode; its own `reflect_and_persist` notes are unaffected |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
 | `email` | string | no | Seat email address. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |

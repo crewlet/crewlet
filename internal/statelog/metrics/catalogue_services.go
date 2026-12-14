@@ -568,16 +568,13 @@ func serviceInstruments() []Instrument {
 			Name: AuxiliaryDeclined, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"pass", "reason"},
 			Shows: "Optional auxiliary passes the token budget's gate declined " +
-				"to start, by `pass` (`reflection`, `episode_compaction`, " +
-				"`skill_clustering`, `skill_promotion`, `advisor`) and " +
-				"`reason`: `no_budget`, a capped window of the seat or the " +
-				"company had no room, which also stamps that window's " +
-				"`refused_at`; `budget_unknown`, the counter could not be " +
-				"read, so the pass did not start rather than spend against a " +
-				"ceiling nobody could read. Each pass runs again at its next " +
-				"cycle. A steady `no_budget` is a ceiling the company's " +
-				"learning keeps meeting; any `budget_unknown` is the " +
-				"coordination store unreachable from this node.",
+				"to start, by `pass` (`advisor`, the Advisor's model pass) and " +
+				"`reason` (`budget_unknown`: the company's counter could not " +
+				"be read, so the pass did not start rather than spend against " +
+				"a ceiling nobody could read). A full window is refused by the " +
+				"pass's own tool loop instead. The pass runs again at its next " +
+				"cycle; any count is the coordination store unreachable from " +
+				"this node.",
 		},
 		{
 			Name: UsageSpendDaysFolded, Kind: KindCounter, Unit: UnitCount,

@@ -828,7 +828,6 @@ var usedByPhases = []struct {
 	{phase.Execute, config.JobExecutor},
 	{phase.Review, config.JobReview},
 	{phase.Subagent, config.JobSubagent},
-	{phase.Auxiliary, config.JobAuxiliary},
 	{phase.Judge, config.JobJudge},
 	{phase.Triage, config.JobTriage},
 }

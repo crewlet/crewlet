@@ -99,12 +99,10 @@ const (
 	BandReview Band = "review"
 	// BandWorkers is the delegated workers the executor handed tasks to.
 	BandWorkers Band = "workers"
-	// BandAuxiliary is everything that is not the turn's own work: the
-	// seat's auxiliary model (the turn-start context, every compaction
-	// rewrite, the reflection workers, the background learning passes, a
-	// person's answered question — the `auxiliary` phase of an
-	// `auxiliary_spend` record), the round-cap judge and the first-turn
-	// onboarding.
+	// BandAuxiliary is everything that is not the turn's own work: an
+	// `auxiliary_spend` record's calls (a busy seat's wake triage, a
+	// person's Dashboard Assistant — its `auxiliary` phase), the round-cap
+	// judge and the first-turn onboarding.
 	BandAuxiliary Band = "auxiliary"
 )
 

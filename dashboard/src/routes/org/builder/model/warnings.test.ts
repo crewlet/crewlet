@@ -15,7 +15,7 @@ import { groupNotices } from "@crewlethq/ui";
 import { configWarningEntries, subjectCount } from "~/components/ConfigWarnings.tsx";
 import { warningsOf } from "./warnings.ts";
 
-const LEARNING = "Reflection and summaries run on the same model as the agent's own work.";
+const JUDGING = "The round-cap judge runs on the same model as the agent's own work.";
 
 const advisory = (
   segments: (string | number)[],
@@ -57,7 +57,7 @@ const text = (node: unknown): string =>
 
 describe("the builder's warnings", () => {
   /*
-   * SEVEN AGENTS LEARNING ON THEIR OWN MODEL ARE ONE THING TO KNOW: the
+   * SEVEN AGENTS JUDGED ON THEIR OWN MODEL ARE ONE THING TO KNOW: the
    * engine raises it once per seat in the same words for a person, and the
    * list says it once, with how many agents and where it is changed. The one
    * about no node stays a line of its own, first, as the engine said it.
@@ -67,9 +67,9 @@ describe("the builder's warnings", () => {
     const got = lines(
       [
         advisory(["providers", "sandbox", "default_run_in"], "", "Agents run on the server."),
-        advisory(["roles", 0, "llm_auxiliary"], "ceo", LEARNING, "ceo's reflection"),
-        advisory(["units", 0, "roles", 0, "llm_auxiliary"], "vp-engineering", LEARNING, "vp's"),
-        advisory(["units", 0, "roles", 1, "llm_auxiliary"], "dev", LEARNING, "dev's"),
+        advisory(["roles", 0, "llm_judge"], "ceo", JUDGING, "ceo's judge"),
+        advisory(["units", 0, "roles", 0, "llm_judge"], "vp-engineering", JUDGING, "vp's"),
+        advisory(["units", 0, "roles", 1, "llm_judge"], "dev", JUDGING, "dev's"),
       ],
       derived([
         { handle: "ceo", name: "CEO", kind: "agent" },
@@ -79,7 +79,7 @@ describe("the builder's warnings", () => {
     );
     expect(got).toEqual([
       { who: null, words: "Agents run on the server.", link: "models" },
-      { who: "3 agents", words: LEARNING, link: "models" },
+      { who: "3 agents", words: JUDGING, link: "models" },
     ]);
   });
 
@@ -88,8 +88,8 @@ describe("the builder's warnings", () => {
       { handle: "ceo", name: "CEO", kind: "agent" },
       { handle: "designer", name: "Designer", kind: "human" },
     ]);
-    expect(lines([advisory(["roles", 0, "llm_auxiliary"], "ceo", LEARNING)], answer)).toEqual([
-      { who: "CEO", words: LEARNING, link: "models" },
+    expect(lines([advisory(["roles", 0, "llm_judge"], "ceo", JUDGING)], answer)).toEqual([
+      { who: "CEO", words: JUDGING, link: "models" },
     ]);
     expect(
       lines(

@@ -192,7 +192,7 @@ func isSpendType(eventType string) bool {
 // phaseAuxiliary is the phase an auxiliary record is filed under. Its event
 // carries no phase of its own because it is none, and every reader — the
 // rollup's bands, the worker breakdown, the usage cells — already keys the
-// auxiliary model's spend on this value.
+// auxiliary spend on this value.
 const phaseAuxiliary = string(types.PhaseAuxiliary)
 
 // phaseExecute is the phase a launch's record is filed under: its event
@@ -249,7 +249,7 @@ func SpendFor(eventType string, payload []byte) *Spend {
 		spend.Phase, spend.HostPhase, spend.Worker = phaseExecute, "", ""
 		spend.Calls = tokens.LaunchCalls(jsonInt(body["harness_turns"]))
 	case auxiliarySpendType:
-		// THE AUXILIARY MODEL'S SPEND, filed where every reader already
+		// AUXILIARY SPEND, filed where every reader already
 		// looks for it: phase `auxiliary`, its purpose as the worker. The
 		// record names no phase, host phase or iteration of its own, and its
 		// calls are the ones it coalesced: none on an earlier day's share of

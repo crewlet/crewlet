@@ -15,7 +15,7 @@ import (
 
 // The usage domain's writer: the loop that turns this node's own event log into
 // the replicated record of what its seats, its schedules and the people its
-// auxiliary model spent for did each day.
+// auxiliary calls spent for did each day.
 //
 // Every data node runs one, and only its own; unlike the embedding duty it is
 // no fleet singleton. A data node's event log holds only what ITS seats did and
@@ -160,7 +160,7 @@ func (s *stateLog) usageCaught() bool {
 // [usage.FinalFlushBudget]).
 //
 // The teardown runs it after every writer of a row this node's day counts (the
-// learning passes, the scheduler, Gitlet and its unit-repository reads, the
+// scheduler, Gitlet and its unit-repository reads, the
 // auxiliary-spend ledger's last flush, the custody keeper leaving its group)
 // and before the trim and the core's logs
 // (TestTheDutiesStopBeforeTheirLeasesAndTheLogs): the final day is then the

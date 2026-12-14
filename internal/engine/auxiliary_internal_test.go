@@ -23,9 +23,9 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 )
 
-// THE AUXILIARY SEAM, held to both of its jobs: a caller that resolves its
-// model the ordinary way is charged against `token_budget` AND recorded as an
-// event without knowing either is happening, so a caller added later does both.
+// THE AUXILIARY SEAM, held to both of its jobs: a member it wraps is charged
+// against `token_budget` AND recorded as an event without its caller knowing
+// either is happening, so a caller added later does both.
 
 // countingMeter records what it was asked to record, and the fleet's time it
 // was handed to cut its windows on.
@@ -66,21 +66,14 @@ func (p *answeringProvider) Complete(context.Context, llm.Request) (*llm.Complet
 		CacheRead: p.cacheRead}, p.err
 }
 
-// staticHeads is a registry whose every head is one provider, recording the
-// phases it was asked for.
-type staticHeads struct {
-	provider llm.Provider
-	asked    *[]phase.Phase
-}
-
-// Begin records nothing in flight: the seam's ledger is the engine's.
-func (staticHeads) Begin(*org.Role, phase.Phase, string) func() { return func() {} }
-
-func (m staticHeads) Walk(_ *org.Role, ph phase.Phase) (phase.Walk, error) {
-	if m.asked != nil {
-		*m.asked = append(*m.asked, ph)
+// seamMember is provider as the seam wraps one member of a chain its caller
+// resolved, under the key "cheap".
+func seamMember(s auxiliarySeam, provider llm.Provider, role *org.Role, use auxspend.Use) (chain.Member, error) {
+	members, err := s.recordedMembers(role, []chain.Member{{Key: "cheap", Provider: provider}}, use)
+	if err != nil {
+		return chain.Member{}, err
 	}
-	return phase.Walk{Members: []chain.Member{{Key: "cheap", Provider: m.provider}}}, nil
+	return members[0], nil
 }
 
 // capturedEvents is a publisher keeping what the ledger published.
@@ -117,19 +110,20 @@ var dev = &org.Role{Name: "Dev"}
 // seamRig is a seam over one provider, with its ledger's publisher and a
 // fixed clock.
 type seamRig struct {
-	seam   auxiliarySeam
-	pub    *capturedEvents
-	ledger *auxspend.Ledger
-	org    *org.Organization
+	seam     auxiliarySeam
+	provider llm.Provider
+	pub      *capturedEvents
+	ledger   *auxspend.Ledger
+	org      *org.Organization
 }
 
 func newSeamRig(provider llm.Provider, meter spendRecorder) *seamRig {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{dev}}
 	pub := &capturedEvents{}
 	ledger := auxspend.NewLedger(pub, nil)
-	r := &seamRig{pub: pub, ledger: ledger, org: o}
+	r := &seamRig{pub: pub, ledger: ledger, org: o, provider: provider}
 	r.seam = auxiliarySeam{
-		heads: staticHeads{provider: provider}, org: o, zone: time.UTC, ledger: ledger,
+		org: o, zone: time.UTC, ledger: ledger,
 		now:   func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) },
 		clock: fleetOn(func() time.Time { return time.Date(2026, 9, 23, 12, 0, 0, 0, time.UTC) }),
 	}
@@ -144,9 +138,9 @@ var turnUse = auxspend.Use{Stage: types.AuxStageTurn, Purpose: types.AuxWakeTria
 
 func (r *seamRig) complete(t *testing.T, role *org.Role, use auxspend.Use) (*llm.Completion, error) {
 	t.Helper()
-	member, err := r.seam.Auxiliary(role, use)
+	member, err := seamMember(r.seam, r.provider, role, use)
 	if err != nil {
-		t.Fatalf("Auxiliary: %v", err)
+		t.Fatalf("recordedMembers: %v", err)
 	}
 	return member.Provider.Complete(t.Context(), llm.Request{})
 }
@@ -189,31 +183,28 @@ func TestAnAuxiliaryCompletionIsChargedAndRecorded(t *testing.T) {
 	}
 }
 
-// AN ATTRIBUTION THE RECORD CANNOT BE FILED UNDER IS REFUSED BEFORE A MODEL IS
-// RESOLVED, so a caller that forgot its purpose spends nothing rather than
-// spending under a line no breakdown names.
-func TestAnUnattributedCallIsRefusedBeforeAModelIsResolved(t *testing.T) {
+// AN ATTRIBUTION THE RECORD CANNOT BE FILED UNDER IS REFUSED BEFORE ANY CALL,
+// so a caller that forgot its purpose spends nothing rather than spending under
+// a line no breakdown names.
+func TestAnUnattributedCallIsRefusedBeforeAnyCall(t *testing.T) {
 	t.Parallel()
-	var asked []phase.Phase
 	provider := &answeringProvider{in: 1, out: 1}
 	r := newSeamRig(provider, nil)
-	r.seam.heads = staticHeads{provider: provider, asked: &asked}
 	for _, use := range []auxspend.Use{
 		{},
 		{Stage: types.AuxStageTurn},
 		{Purpose: types.AuxWakeTriage},
-		{Stage: types.AuxStageReflection, Purpose: types.AuxPersistDecider, Tally: auxspend.NewTally()},
+		{Stage: types.AuxStageBackground, Purpose: types.AuxProviderProbe, Tally: auxspend.NewTally()},
 	} {
-		if _, err := r.seam.Auxiliary(dev, use); !errors.Is(err, auxspend.ErrUnattributed) {
-			t.Errorf("Auxiliary(%+v) = %v, want ErrUnattributed", use, err)
+		if _, err := seamMember(r.seam, provider, dev, use); !errors.Is(err, auxspend.ErrUnattributed) {
+			t.Errorf("recordedMembers(%+v) = %v, want ErrUnattributed", use, err)
 		}
 	}
-	if len(asked) != 0 || provider.calls != 0 {
-		t.Fatalf("an unattributed call resolved %v and called %d times", asked, provider.calls)
+	if provider.calls != 0 {
+		t.Fatalf("an unattributed call reached the provider %d times", provider.calls)
 	}
-	// And a valid one resolves the AUXILIARY chain, nothing else.
-	if _, err := r.seam.Auxiliary(dev, turnUse); err != nil || len(asked) != 1 || asked[0] != phase.Auxiliary {
-		t.Fatalf("a valid call resolved %v (%v), want the auxiliary chain", asked, err)
+	if _, err := seamMember(r.seam, provider, dev, turnUse); err != nil {
+		t.Fatalf("a valid attribution was refused: %v", err)
 	}
 }
 
@@ -424,7 +415,7 @@ func TestTheRecordsDayIsTheDayTheCounterWasCharged(t *testing.T) {
 // AN AGENT SEAT'S SPEND IS THE SEAT'S AND THE COMPANY'S; EVERYTHING ELSE IS THE
 // COMPANY'S ALONE. A person's question (the operator stage) is the company's
 // even when the credential's seat runs as an agent, since a person has no seat
-// budget, and so is a background pass on a HUMAN seat's chain. Both are
+// budget, and so is a background call on a HUMAN seat's chain. Both are
 // recorded for the person (actor_seat), never as a seat the live view would
 // key a state on.
 func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
@@ -442,13 +433,16 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	pub := &capturedEvents{}
 	e := &Engine{backends: &Backends{Fleet: fleet}, auxSpend: auxspend.NewLedger(pub, nil),
 		clock: fixedClock(budgetNow)}
-	seam := e.auxiliaryFor(c)
+	seam, ok := e.seamFor(c)
+	if !ok {
+		t.Fatal("no seam for a company with a model")
+	}
 
 	call := func(role *org.Role, use auxspend.Use) {
 		t.Helper()
-		member, err := seam.Auxiliary(role, use)
+		member, err := seamMember(seam, provider, role, use)
 		if err != nil {
-			t.Fatalf("Auxiliary: %v", err)
+			t.Fatalf("recordedMembers: %v", err)
 		}
 		if _, err := member.Provider.Complete(ctx, llm.Request{}); err != nil {
 			t.Fatalf("Complete: %v", err)
@@ -473,9 +467,9 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 		t.Fatalf("a person's question: company %d, seat %d — want it on the company alone",
 			day(coord.OrgScope), day(scopeOf(t, c, dev)))
 	}
-	call(founder, auxspend.Use{Stage: types.AuxStageBackground, Purpose: types.AuxSkillPromotion})
+	call(founder, auxspend.Use{Stage: types.AuxStageBackground, Purpose: types.AuxProviderProbe})
 	if day(coord.OrgScope) != 126 {
-		t.Fatalf("a pass on a person's chain: company %d — want it counted there, 126",
+		t.Fatalf("a call on a person's chain: company %d — want it counted there, 126",
 			day(coord.OrgScope))
 	}
 
@@ -487,7 +481,7 @@ func TestWhoseCounterAnAuxiliaryCallIsChargedTo(t *testing.T) {
 	if seat := byPurpose[types.AuxWakeTriage]; seat.Agent == "" || seat.ActorSeat != "" {
 		t.Errorf("a seat's call was recorded as %+v, want the seat by its agent id", seat)
 	}
-	for _, purpose := range []types.AuxPurpose{types.AuxAssistantTitle, types.AuxSkillPromotion} {
+	for _, purpose := range []types.AuxPurpose{types.AuxAssistantTitle, types.AuxProviderProbe} {
 		rec := byPurpose[purpose]
 		if rec.Agent != "" || rec.RoleName != "" || rec.ActorSeat == "" {
 			t.Errorf("%s was recorded as %+v, want a person's: actor_seat, no agent, no role", purpose, rec)
@@ -505,11 +499,11 @@ func TestAnUncappedSeatsAuxiliarySpendIsCounted(t *testing.T) {
 	free := &org.Role{Name: "Free"}
 	c := meteredCompany(config.TokenBudget{}, free)
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow)}
-	seam := auxiliarySeam{heads: staticHeads{provider: &answeringProvider{in: 30, out: 12}},
-		org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now, clock: e.budgetClock}
-	member, err := seam.Auxiliary(free, turnUse)
+	seam := auxiliarySeam{org: c.Org, zone: time.UTC, charge: e.auxiliaryCharge(c), now: e.now,
+		clock: e.budgetClock}
+	member, err := seamMember(seam, &answeringProvider{in: 30, out: 12}, free, turnUse)
 	if err != nil {
-		t.Fatalf("Auxiliary: %v", err)
+		t.Fatalf("recordedMembers: %v", err)
 	}
 	if _, err := member.Provider.Complete(ctx, llm.Request{}); err != nil {
 		t.Fatalf("Complete: %v", err)
@@ -567,9 +561,9 @@ func (p chargedRun) Complete(_ context.Context, req llm.Request) (*llm.Completio
 func TestAnAssistantTurnIsCountedInEachDayItWasCharged(t *testing.T) {
 	t.Parallel()
 	r := newSeamRig(chargedRun{requests: []llm.Usage{{Input: 100, Output: 10}, {Input: 200, Output: 20}}}, nil)
-	member, err := r.seam.Auxiliary(dev, turnUse)
+	member, err := seamMember(r.seam, r.provider, dev, turnUse)
 	if err != nil {
-		t.Fatalf("Auxiliary: %v", err)
+		t.Fatalf("recordedMembers: %v", err)
 	}
 	host := &dayHost{days: []string{"2026-09-22", "2026-09-23"}}
 	if _, err := member.Provider.Complete(t.Context(), llm.Request{Tools: host}); err != nil {

@@ -199,13 +199,13 @@ export function Spend() {
                   <ByModel rollup={rollup} loading={tokens.loading} />
                   <ByUnit params={params} />
                   {/* WHERE THE COMPANY RUNS NO WORKLET there are no tasks to
-                  rank, and the auxiliary model's card joins this column
+                  rank, and the auxiliary calls' card joins this column
                   rather than standing alone in a row of its own. */}
                   {!runs.tracker && <Workers rollup={rollup} loading={tokens.loading} />}
                 </div>
               </div>
               {/* WHAT IT WAS SPENT ON: the tasks, in the wide track their titles
-              need, beside the auxiliary model's purposes. */}
+              need, beside the auxiliary calls' purposes. */}
               {runs.tracker && (
                 <div className="spend-pair">
                   <ExpensiveTasksCard

@@ -152,7 +152,7 @@ func TestTheTrailSplitsWhereTheValuesLinesDo(t *testing.T) {
 	}
 	for _, e := range spacingSpellings {
 		for _, text := range []string{e, e + " ", e + "\n", e + `\n`} {
-			if got := pastSpacing(text, 0, len(text), false); got < len(e) {
+			if got := pastSpacing(text, 0, len(text), false, false); got < len(e) {
 				t.Errorf("%q: read past to %d, short of the spacing's %d", text, got, len(e))
 			}
 		}

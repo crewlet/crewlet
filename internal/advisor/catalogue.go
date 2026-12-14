@@ -31,15 +31,6 @@ var catalogue = map[Class]entry{
 		},
 		fix: healthFix,
 	},
-	ClassAuxiliaryModel: {
-		severity: SeverityNote, area: AreaLearning,
-		words: func(_ *config.Company, _ place, w config.Warning) (string, string) {
-			return sentence(w.Title),
-				"Learning is paid at the main model's price when a smaller model would do. " +
-					"Reflection, summaries and memory run after each turn, on the model the agent works on."
-		},
-		fix: auxiliaryFix,
-	},
 	ClassScheduleFrequent: {
 		severity: SeverityNote, area: AreaSchedules,
 		words: func(_ *config.Company, _ place, w config.Warning) (string, string) {
@@ -105,14 +96,6 @@ func sentence(message string) string {
 		s += "."
 	}
 	return s
-}
-
-// executorModel is the model a seat's executor runs on, as a person reads it.
-func executorModel(c *config.Company, r *config.Role) string {
-	if key := executorEntry(c, r); key != "" {
-		return c.ModelName(key)
-	}
-	return "its executor's model"
 }
 
 // agentSeats is every agent seat, in the chart's order.
