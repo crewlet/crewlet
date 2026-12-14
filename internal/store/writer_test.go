@@ -152,7 +152,7 @@ func TestCategoriesAreKnownValues(t *testing.T) {
 	known := map[string]bool{
 		"lifecycle": true, "task": true, "a2a": true,
 		"decision": true, "notification": true,
-		"system": true, "learning": true,
+		"system": true, "turn": true,
 	}
 	for _, typ := range []string{
 		"org_started", "task_assigned", "a2a_channel_opened",

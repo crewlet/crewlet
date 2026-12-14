@@ -425,16 +425,16 @@ var categories = map[string]placement{
 	// asked before it begins are one.
 	"code_expunged": {"system", RateEngine},
 
-	// Learning: the turn's record, the turn-start prefetch and the tool
-	// skill loads, grouped so a dashboard's category filter can include or
+	// Turn: the turn's record, the turn-start prefetch and the tool skill
+	// loads, grouped so a dashboard's category filter can include or
 	// exclude all of that traffic with one toggle.
-	"turn_completed":   {"learning", RateEngine},
-	"prefetch_summary": {"learning", RateEngine},
-	"skill_used":       {"learning", RateEngine},
+	"turn_completed":   {"turn", RateEngine},
+	"prefetch_summary": {"turn", RateEngine},
+	"skill_used":       {"turn", RateEngine},
 	// A seat reading the knowledge base, stored beside the skill loads it
 	// generalises: which pages the company's staff actually open is the
 	// question a knowledge base is curated against.
-	"knowledge_read": {"learning", RateEngine},
+	"knowledge_read": {"turn", RateEngine},
 }
 
 // excluded are the types deliberately kept OUT of the event store, each with

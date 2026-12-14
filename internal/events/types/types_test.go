@@ -54,7 +54,7 @@ func catalogue() []events.Payload {
 		// agent.go
 		AgentTurnStarted{}, AgentTurnCompleted{}, TurnCompleted{}, AgentPhaseStarted{},
 		AgentPhaseCompleted{}, AgentTurnProgress{}, SubagentBatched{},
-		// learning.go
+		// turnstart.go
 		SkillUsed{}, PrefetchSummary{},
 		// executor.go
 		ExecutorLaunched{}, ExecutorFinished{}, ExecutorCollected{}, ExecutorFailed{},

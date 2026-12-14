@@ -621,8 +621,8 @@ turn_trigger_skipped       # a redelivery the completion ledger had already
                            # (naming that turn), each with its wake, which the
                            # turn ledger counts
 
-# learning: the turn's record, the prefetch and the skill loads, grouped so a
-#           dashboard can include or exclude all of it with one toggle
+# turn: the turn's record, the prefetch and the skill loads, grouped so a
+#       dashboard can include or exclude all of it with one toggle
 turn_completed             # the record that ends a turn; its `turn` tally
                            # states the whole turn however it was spread over
                            # nodes and parks: duration, reviews, tool calls,
