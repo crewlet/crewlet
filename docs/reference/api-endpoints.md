@@ -2166,7 +2166,7 @@ without it every cell reads `unconfigured`. A refusal carries its `fix`.
 Read from the public [models.dev](https://models.dev) catalogue, which needs no
 key: no credential leaves the engine to name models, and whether a plan reaches
 one is what the test call says. Claude Code reads provider `anthropic`, Codex
-`openai`, Gemini CLI `google` and Grok `xai`; OpenCode and Pi name their
+`openai` and Grok `xai`; OpenCode and Pi name their
 `provider` and are offered `<provider>/<id>`. Every other built-in harness names
 its own models and is answered its aliases and page with `"source": "none"`. An
 alias's `model` and `version` are what it resolves to on the vendor's service,
@@ -7890,7 +7890,7 @@ OpenCode 2 gives it (its `type`). Each entry is one of:
 | `tool_call` | A tool the model called, its input as JSON, the tool in `tool` |
 | `tool_result` | What the tool answered, `failed` where the harness recorded an error |
 | `summary` | A compaction summary: the harness's own account of the conversation before it, which the model read in its place |
-| `unread` | A part of the record the read could not read, said where it was so a gap never reads as continuity: a line that is no record, a line longer than the read reads of a harness (a Codex or Hermes line's images aside), a record or a message of no shape the read knows, a Hermes message's stored content of no shape the read knows, an OpenCode message of a kind the read does not know, a transcript that is no plain file in the archive (a link), a text whose redaction could not be read, a call's result or a text joined from parts with a part written out of order past the value bound, a Qwen Code compaction's summary past the value bound, a Qwen Code or Gemini CLI tool result past it whose error is no text or that names its output or error twice, a Codex tool result past it of no shape the read knows, a record past the lines and elements one read reads (`bounds.read_lines`) |
+| `unread` | A part of the record the read could not read, said where it was so a gap never reads as continuity: a line that is no record, a line longer than the read reads of a harness (a Codex or Hermes line's images aside), a record or a message of no shape the read knows, a Hermes message's stored content of no shape the read knows, an OpenCode message of a kind the read does not know, a transcript that is no plain file in the archive (a link), a text whose redaction could not be read, a call's result or a text joined from parts with a part written out of order past the value bound, a Qwen Code compaction's summary past the value bound, a Qwen Code tool result past it whose error is no text or that names its output or error twice, a Codex tool result past it of no shape the read knows, a record past the lines and elements one read reads (`bounds.read_lines`) |
 
 The harness's bookkeeping (a session's title, a snapshot of the files it
 edited, its system notices), the model's thinking and a tool result Claude Code
