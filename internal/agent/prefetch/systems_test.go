@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -42,7 +43,7 @@ func fold(t *testing.T, claims ...func() (atlas.Claim, error)) atlas.View {
 		}
 		out = append(out, claim)
 	}
-	return atlas.Fold(out, atlasNow)
+	return atlas.Fold(out, coord.LogAt(atlasNow))
 }
 
 func exists(r atlas.Ref, src atlas.Source) func() (atlas.Claim, error) {

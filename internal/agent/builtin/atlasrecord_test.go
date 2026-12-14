@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -40,6 +41,9 @@ func (l *atlasLedger) Observe(_ context.Context, c atlasdomain.Call, claim atlas
 	}
 	claim.Source = atlas.AgentSource(c.By.Name, seen.Turn, seen.Evidence).Citing(seen.Tool)
 	claim.Position = uint64(len(l.claims) + 1)
+	if l.brokerAt != nil {
+		claim.ObservedAt = l.brokerAt()
+	}
 	if err := errors.Join(claim.Recordable(), claim.Validate()); err != nil {
 		return statelog.Result{}, fmt.Errorf("%w: %w", atlasdomain.ErrInvalid, err)
 	}
@@ -98,6 +102,11 @@ type recordRig struct {
 	settings *builtin.AtlasSettings
 	counter  *dayCounter
 	at       time.Time
+	// skew is how far this node's clock (at) runs ahead of the atlas log's,
+	// which stamps every claim the ledger stores; logDown is that clock
+	// unread.
+	skew    time.Duration
+	logDown bool
 }
 
 func newRecordRig(t *testing.T) *recordRig {
@@ -110,6 +119,12 @@ func newRecordRig(t *testing.T) *recordRig {
 		Atlas: builtin.AtlasDeps{
 			Settings: func(context.Context) (builtin.AtlasSettings, bool) { return *r.settings, true },
 			Records:  atlasLogOnly(r.ledger),
+			Clock: func(context.Context) coord.LogReading {
+				if r.logDown {
+					return coord.LogReading{}
+				}
+				return coord.LogAt(r.onLog())
+			},
 		},
 		AtlasRecord: builtin.AtlasRecordDeps{Log: r.ledger, Allow: r.counter.allow,
 			Now: func() time.Time { return r.at }},
@@ -121,8 +136,12 @@ func newRecordRig(t *testing.T) *recordRig {
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
+	r.ledger.brokerAt = r.onLog
 	return r
 }
+
+// onLog is the atlas log's clock now.
+func (r *recordRig) onLog() time.Time { return r.at.Add(-r.skew) }
 
 // turn is a turn of sre's under run, which has called nothing yet.
 func (r *recordRig) turn(run string) *turnctx.Turn {
@@ -214,7 +233,7 @@ func TestAnAgentRecordsWhatACallOfItsTurnShowed(t *testing.T) {
 		}
 	}
 	live, _ := r.ledger.Live(t.Context(), statelog.Freshness{})
-	e, ok := atlas.Fold(live.Claims, r.at).Find(atlas.MustRef(atlas.KindDatastore, "web-1/orders-db").ID())
+	e, ok := atlas.Fold(live.Claims, coord.LogAt(r.at)).Find(atlas.MustRef(atlas.KindDatastore, "web-1/orders-db").ID())
 	if !ok || e.Word != atlas.WordLikely || e.State != atlas.StateDiscovered {
 		t.Errorf("the entry reads %+v (found %v), want a likely, discovered one", e, ok)
 	}
@@ -316,7 +335,7 @@ func TestAFactFromAChatMessageStaysUnconfirmed(t *testing.T) {
 				}
 			}
 			live, _ := r.ledger.Live(t.Context(), statelog.Freshness{})
-			view := atlas.Fold(live.Claims, r.at)
+			view := atlas.Fold(live.Claims, coord.LogAt(r.at))
 			db := atlas.MustRef(atlas.KindDatastore, "web-1/orders-db")
 			if e, ok := view.Find(db.ID()); !ok || e.Word != atlas.WordUnconfirmed {
 				t.Errorf("the entry reads %+v (found %v), want it unconfirmed", e, ok)
@@ -449,7 +468,7 @@ func TestAnAgentCannotRetireAnythingOrSetAnOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	withDev := append(live.Claims, gone)
-	e, ok := atlas.Fold(withDev, r.at).Find(gone.Subject.ID())
+	e, ok := atlas.Fold(withDev, coord.LogAt(r.at)).Find(gone.Subject.ID())
 	if !ok || e.State == atlas.StateRetired || len(e.Facts) != 3 {
 		t.Errorf("after two agents' disputes the database reads %+v (found %v), want it standing with its facts",
 			e, ok)
@@ -592,6 +611,92 @@ func TestARecordTheAtlasAlreadyHoldsWritesNothing(t *testing.T) {
 	if got := r.call(builtin.AtlasRecordTool, later, ordersDB()); got.Failed || len(r.ledger.by("sre")) != 2*held {
 		t.Errorf("the same record past a week = failed %v, %q, %d claims; want it written again (%d)", got.Failed,
 			got.Output, len(r.ledger.by("sre")), 2*held)
+	}
+}
+
+// AN AGENT'S OWN CLAIM IS RECONFIRMED ON THE ATLAS LOG'S CLOCK, the one that
+// stamped it, never on its node's (ADR-0210): on a node an hour ahead, the
+// same record half an hour short of a week by the log is still known, as it
+// is at the week's edge and inside its microsecond, and is made again only
+// past it.
+//
+// Mutation: judge on deps.now() and the record is made again an hour early;
+// judge at the edge (>=), or drop the truncation, and it is made at the edge.
+func TestAnAgentsReconfirmIsJudgedOnTheAtlasLogsClock(t *testing.T) {
+	t.Parallel()
+	r := newRecordRig(t)
+	r.skew = time.Hour
+	first := r.turn("run-1")
+	sawOnWeb1(first, dockerPS)
+	if got := r.call(builtin.AtlasRecordTool, first, ordersDB()); got.Failed {
+		t.Fatalf("the first record: %s", got.Output)
+	}
+	held, edge := len(r.ledger.by("sre")), r.onLog().Add(7*24*time.Hour)
+	for i, tc := range []struct {
+		past  time.Duration
+		again bool
+	}{{-30 * time.Minute, false}, {0, false}, {500 * time.Nanosecond, false}, {time.Microsecond, true}} {
+		r.at = edge.Add(tc.past + r.skew)
+		turn := r.turn(fmt.Sprintf("run-%d", i+2))
+		sawOnWeb1(turn, dockerPS)
+		got := r.call(builtin.AtlasRecordTool, turn, ordersDB())
+		want := held
+		if tc.again {
+			want = 2 * held
+		}
+		if got.Failed || len(r.ledger.by("sre")) != want {
+			t.Errorf("the same record %v past the week's edge on the log = failed %v, %q, %d claims; want %d",
+				tc.past, got.Failed, got.Output, len(r.ledger.by("sre")), want)
+		}
+	}
+}
+
+// AN AGENT'S RECORD THAT TURNS ON ITS OWN CLAIM'S AGE IS REFUSED, RETRYABLY,
+// WHILE THE ATLAS LOG'S CLOCK CANNOT BE READ: no other clock stands in
+// (ADR-0210). A record or a dispute of the seat's own claim waits, and
+// nothing is written; with nothing of its own to age, the record is made.
+//
+// Mutation: take an unread clock as passed, or as not passed without refusing,
+// and the repeat is written or answered as known.
+func TestAnAgentsReconfirmWaitsForTheAtlasLogsClock(t *testing.T) {
+	t.Parallel()
+	r := newRecordRig(t)
+	first := r.turn("run-1")
+	sawOnWeb1(first, dockerPS)
+	if got := r.call(builtin.AtlasRecordTool, first, ordersDB()); got.Failed {
+		t.Fatalf("the first record: %s", got.Output)
+	}
+	if got := r.call(builtin.AtlasDisputeTool, first, map[string]any{"atlas_entry": "host:ssh/web-1",
+		"reason": "gone", "seen_in": builtin.SSHReadTool}); got.Failed {
+		t.Fatalf("the first dispute: %s", got.Output)
+	}
+	held := len(r.ledger.by("sre"))
+	r.logDown = true
+	for _, at := range []time.Duration{24 * time.Hour, 8 * 24 * time.Hour} {
+		r.at = r.at.Add(at)
+		turn := r.turn(fmt.Sprintf("run-%v", at))
+		sawOnWeb1(turn, dockerPS)
+		for name, args := range map[string]map[string]any{
+			builtin.AtlasRecordTool: ordersDB(),
+			builtin.AtlasDisputeTool: {"atlas_entry": "host:ssh/web-1", "reason": "gone",
+				"seen_in": builtin.SSHReadTool},
+		} {
+			got := r.call(name, turn, args)
+			if !got.Failed || tools.RefusalOf(got) != tools.RefusalUnavailable ||
+				builtin.RetryAfter(got.Cause, time.Second) == 0 || !strings.Contains(got.Output, "clock") ||
+				len(r.ledger.by("sre")) != held {
+				t.Errorf("%s of the seat's own claim on an unread clock = failed %v, %q (%v); want it refused "+
+					"retryably, saying the clock was not read, with nothing written", name, got.Failed,
+					got.Output, got.Cause)
+			}
+		}
+	}
+	fresh := r.turn("run-new")
+	sawOnWeb1(fresh, "postgres:16.2  billing-db\n")
+	if got := r.call(builtin.AtlasRecordTool, fresh, map[string]any{"atlas_entry": "datastore:web-1/billing-db",
+		"seen_in": builtin.SSHReadTool}); got.Failed || len(r.ledger.by("sre")) != held+1 {
+		t.Errorf("a record of nothing the seat holds, on an unread clock = failed %v, %q; want it made",
+			got.Failed, got.Output)
 	}
 }
 

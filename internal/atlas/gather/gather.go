@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -88,8 +89,13 @@ type Request struct {
 	GitletUnread string
 	// Fresh is how fresh the replicated reads must be.
 	Fresh statelog.Freshness
-	// Now is the instant the atlas is read at.
+	// Now is the instant the atlas is read at: what the settings and records
+	// say is seen at it, and the not-used-recently mark judged on it.
 	Now time.Time
+	// Clock is the atlas log's clock, read once for this read: an agent's
+	// claim, stamped with the log's own instant, is aged on it alone
+	// ([atlas.Fold]). Unread, no claim lapses or goes stale.
+	Clock coord.LogReading
 }
 
 // SourceName names one place the atlas reads.
@@ -173,6 +179,9 @@ type Answer struct {
 	// sent anywhere: the view is the answer.
 	Recorded   []atlas.Claim     `json:"-"`
 	RecordedAt statelog.Position `json:"-"`
+	// Clock is the request's reading of the atlas log's clock, the one View
+	// was folded on, for a caller that ages a recorded claim beside it.
+	Clock coord.LogReading `json:"-"`
 }
 
 // Complete reports whether name was read in full.
@@ -194,7 +203,7 @@ var ErrNoSource = errors.New("not served here, or not readable by this reader")
 func Read(ctx context.Context, src Sources, req Request) Answer {
 	settings := derive.FromSettings(req.Company, req.Revision, req.Deployment)
 	var derived []derive.Derived
-	answer := Answer{Revision: req.Revision}
+	answer := Answer{Revision: req.Revision, Clock: req.Clock}
 	take := func(d derive.Derived) {
 		derived = append(derived, d)
 		answer.Withheld = append(answer.Withheld, d.Withheld...)
@@ -245,7 +254,7 @@ func Read(ctx context.Context, src Sources, req Request) Answer {
 		claims = append(claims, d.Claims...)
 	}
 	claims = append(claims, told.Claims...)
-	answer.View = atlas.Join(atlas.Fold(claims, req.Now), joined, req.Now)
+	answer.View = atlas.Join(atlas.Fold(claims, req.Clock), joined, req.Now)
 	slices.SortFunc(answer.Coverage, func(a, b Coverage) int { return cmp.Compare(a.Source, b.Source) })
 	return answer
 }

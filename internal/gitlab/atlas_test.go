@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -382,7 +383,7 @@ func signalsOf(e atlas.Entry) []atlas.SignalKind {
 
 // atlasView is claims as the atlas folds them, with their signals joined.
 func atlasView(claims []atlas.Claim) atlas.View {
-	return atlas.Join(atlas.Fold(claims, atlasNow), atlas.Joined{}, atlasNow)
+	return atlas.Join(atlas.Fold(claims, coord.LogAt(atlasNow)), atlas.Joined{}, atlasNow)
 }
 
 // The keys of the fixture's entries.

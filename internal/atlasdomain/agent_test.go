@@ -147,6 +147,43 @@ func TestAnAgentNeverRecordsWhatAPersonDecides(t *testing.T) {
 //
 // Mutation: let applyClaim retire on any denied exists claim and the entry's
 // row is marked retired by the agent's dispute.
+// AN AGENT'S CLAIM IS STAMPED WITH THE INSTANT THE LOG TOOK IT, never its
+// writer's clock: it leaves the writer with no observed_at, and the node stores
+// the broker's instant, the one the atlas log's clock ages (ADR-0210).
+//
+// Mutation: carry the writer's stamp onto the wire (claimOf), and a writer
+// behind the broker stores its own, aged early on the log.
+func TestAnAgentsClaimIsStampedWithTheLogsInstant(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openAtlasLog(t), "data-1")
+	behind := time.Date(2020, 1, 1, 9, 0, 0, 0, time.UTC)
+	*n.clock = behind
+	n.observe("sre", "run-1", atlas.EvidenceCall, must(t)(atlas.Exists(orders, asAgent, behind)))
+	end, err := n.log.End(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload, storedAt, ok, err := n.log.At(t.Context(), end)
+	if err != nil || !ok {
+		t.Fatalf("read the claim's record: %v (found %v)", err, ok)
+	}
+	body, _ := n.verifier.Open(payload)
+	rec, err := atlasdomain.Decode(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := atlasdomain.DecodeMutation(rec)
+	wire, isClaim := p.(atlasdomain.Claim)
+	if err != nil || !isClaim || !wire.ObservedAt.IsZero() {
+		t.Fatalf("the agent's claim left the writer as %+v (%v), want a claim with no observed_at", p, err)
+	}
+	n.drain()
+	live := n.live()
+	if want := statelog.AppliedInstant(storedAt); len(live) != 1 || !live[0].ObservedAt.Equal(want) {
+		t.Errorf("the node stores %+v, want the one claim seen at the broker's instant %v", live, want)
+	}
+}
+
 func TestAnAgentsDisputeRetiresNothingOnTheLog(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openAtlasLog(t), "data-1")

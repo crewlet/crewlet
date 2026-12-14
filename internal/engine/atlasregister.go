@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -103,6 +104,14 @@ func (c *core) openAtlas(sl *stateLog) error {
 	}
 	c.atlasReader, c.atlasWriter = reader, writer
 	return nil
+}
+
+// atlasLogReading is the atlas log's clock as this node reads it now: its
+// running log's stream leader's, which stamped every claim's instant. Unread
+// on a node without `data`, which runs no turn and serves no dashboard, or
+// where the read fails ([Engine.domainLogReading]).
+func (e *Engine) atlasLogReading(ctx context.Context) coord.LogReading {
+	return e.domainLogReading(ctx, atlasdomain.Domain{}.Name())
 }
 
 // AtlasReads is the atlas log's reads through the router, from this node's

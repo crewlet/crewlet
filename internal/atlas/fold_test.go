@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 var now = time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
@@ -73,11 +74,11 @@ func TestTheFoldIsAPureFunctionOfItsClaims(t *testing.T) {
 		m(atlas.Says(web, atlas.FactName, "Web one", ada, now.Add(-2*time.Hour))),
 		m(atlas.Says(web, atlas.FactName, "web-1", sre, now.Add(-time.Minute))),
 	}
-	want, _ := json.Marshal(atlas.Fold(claims, now))
+	want, _ := json.Marshal(atlas.Fold(claims, coord.LogAt(now)))
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 50 {
 		rng.Shuffle(len(claims), func(i, j int) { claims[i], claims[j] = claims[j], claims[i] })
-		if got, _ := json.Marshal(atlas.Fold(claims, now)); string(got) != string(want) {
+		if got, _ := json.Marshal(atlas.Fold(claims, coord.LogAt(now))); string(got) != string(want) {
 			t.Fatalf("the order of the claims changed the atlas:\n%s\nwant\n%s", got, want)
 		}
 	}
@@ -94,12 +95,12 @@ func TestAPersonOutranksEveryInference(t *testing.T) {
 		m(atlas.Says(db, atlas.FactEngineVersion, "16", ada, now.Add(-24*time.Hour))),
 		m(atlas.Says(db, atlas.FactEngineVersion, "15", sre, now.Add(-48*time.Hour))),
 	}
-	got, _ := fact(entry(t, atlas.Fold(base, now), db), atlas.FactEngineVersion)
+	got, _ := fact(entry(t, atlas.Fold(base, coord.LogAt(now)), db), atlas.FactEngineVersion)
 	if got.Value.Text != "16" || got.Standing != atlas.StandingSettled || len(got.Others) != 1 {
 		t.Fatalf("a person's value over an older observation: %+v", got)
 	}
 	newer := append(base, m(atlas.Says(db, atlas.FactEngineVersion, "17", sre, now.Add(-time.Hour))))
-	e := entry(t, atlas.Fold(newer, now), db)
+	e := entry(t, atlas.Fold(newer, coord.LogAt(now)), db)
 	got, _ = fact(e, atlas.FactEngineVersion)
 	if got.Value.Text != "16" || got.Source.Kind != atlas.SourcePerson {
 		t.Errorf("a newer observation overwrote a person's value: %+v", got)
@@ -121,7 +122,7 @@ func TestTwoSourcesThatDisagreeAreShownNotSettled(t *testing.T) {
 		m(atlas.Exists(repo, gitlet, now)),
 		m(atlas.Says(repo, atlas.FactDefaultBranch, "main", gitlet, now)),
 		m(atlas.Says(repo, atlas.FactDefaultBranch, "trunk", settings, now)),
-	}, now), repo)
+	}, coord.LogAt(now)), repo)
 	got, _ := fact(e, atlas.FactDefaultBranch)
 	if got.Standing != atlas.StandingDisputed || !e.Review || len(got.Others) != 1 {
 		t.Errorf("a disagreement between the settings and Gitlet: %+v, review %v", got, e.Review)
@@ -140,7 +141,7 @@ func TestAnExactKeyMergesTwoEntries(t *testing.T) {
 		m(atlas.Exists(mirror, gitlet, now)),
 		m(atlas.Says(mirror, atlas.FactPullMirrorOf, "https://github.com/acme/api.git", settings, now)),
 		m(atlas.Says(mirror, atlas.FactDefaultBranch, "main", gitlet, now)),
-	}, now)
+	}, coord.LogAt(now))
 	if len(v.Entries) != 1 {
 		t.Fatalf("%d entries, want the mirror and its source as one", len(v.Entries))
 	}
@@ -167,17 +168,17 @@ func TestASharedPublicAddressNeverMerges(t *testing.T) {
 		m(atlas.Exists(web2, settings, now)), m(atlas.Says(web2, atlas.FactAddress, "9.9.9.9", settings, now)),
 		m(atlas.Exists(cloud, aws, now)), m(atlas.Says(cloud, atlas.FactAddress, "9.9.9.9", aws, now)),
 	}
-	if v := atlas.Fold(claims, now); len(v.Entries) != 3 {
+	if v := atlas.Fold(claims, coord.LogAt(now)); len(v.Entries) != 3 {
 		t.Errorf("%d entries from three servers behind one shared address, want 3", len(v.Entries))
 	}
-	if v := atlas.Fold(claims[2:], now); len(v.Entries) != 1 {
+	if v := atlas.Fold(claims[2:], coord.LogAt(now)); len(v.Entries) != 1 {
 		t.Errorf("%d entries from one server seen by two sources at its own address, want 1", len(v.Entries))
 	}
 	private := []atlas.Claim{
 		m(atlas.Exists(web1, settings, now)), m(atlas.Says(web1, atlas.FactAddress, "10.0.0.5", settings, now)),
 		m(atlas.Exists(cloud, aws, now)), m(atlas.Says(cloud, atlas.FactAddress, "10.0.0.5", aws, now)),
 	}
-	if v := atlas.Fold(private, now); len(v.Entries) != 2 {
+	if v := atlas.Fold(private, coord.LogAt(now)); len(v.Entries) != 2 {
 		t.Errorf("a private address merged two servers, which may sit on two networks")
 	}
 }
@@ -194,11 +195,11 @@ func TestAPersonsNotTheSameAlwaysWins(t *testing.T) {
 		m(atlas.Exists(cloud, aws, now)), m(atlas.Says(cloud, atlas.FactAddress, "9.9.9.9", aws, now)),
 	}
 	apart := m(atlas.Distinct(cloud, web, ada, now.Add(-time.Hour)))
-	if v := atlas.Fold(append(claims, apart), now); len(v.Entries) != 2 {
+	if v := atlas.Fold(append(claims, apart), coord.LogAt(now)); len(v.Entries) != 2 {
 		t.Errorf("%d entries after a person said they are not the same, want 2", len(v.Entries))
 	}
 	undo := m(atlas.Denial(apart, ada, now.Add(-time.Minute)))
-	if v := atlas.Fold(append(claims, apart, undo), now); len(v.Entries) != 1 {
+	if v := atlas.Fold(append(claims, apart, undo), coord.LogAt(now)); len(v.Entries) != 1 {
 		t.Errorf("%d entries after the person took it back, want 1", len(v.Entries))
 	}
 }
@@ -213,7 +214,7 @@ func TestAnAgentsClaimNeverMergesEntries(t *testing.T) {
 	v := atlas.Fold([]atlas.Claim{
 		m(atlas.Exists(web, settings, now)), m(atlas.Says(web, atlas.FactAddress, "9.9.9.9", settings, now)),
 		m(atlas.Exists(other, sre, now)), m(atlas.Says(other, atlas.FactAddress, "9.9.9.9", sre, now)),
-	}, now)
+	}, coord.LogAt(now))
 	if len(v.Entries) != 2 {
 		t.Errorf("an agent's address merged its entry into a declared server")
 	}
@@ -228,12 +229,12 @@ func TestAFactOfMeaningIsOnlySuggestedByAnIntegration(t *testing.T) {
 		m(atlas.Exists(host, aws, now)),
 		m(atlas.Says(host, atlas.FactEnvironment, "staging", aws, now)),
 	}
-	got, _ := fact(entry(t, atlas.Fold(claims, now), host), atlas.FactEnvironment)
+	got, _ := fact(entry(t, atlas.Fold(claims, coord.LogAt(now)), host), atlas.FactEnvironment)
 	if !got.Suggested || got.Value.Text != "staging" {
 		t.Errorf("an integration's environment: %+v, want a suggestion", got)
 	}
 	claims = append(claims, m(atlas.Says(host, atlas.FactEnvironment, "production", ada, now.Add(-time.Hour))))
-	got, _ = fact(entry(t, atlas.Fold(claims, now), host), atlas.FactEnvironment)
+	got, _ = fact(entry(t, atlas.Fold(claims, coord.LogAt(now)), host), atlas.FactEnvironment)
 	if got.Suggested || got.Value.Text != "production" || got.Standing != atlas.StandingSettled {
 		t.Errorf("a person's environment over an integration's suggestion: %+v", got)
 	}
@@ -246,7 +247,7 @@ func TestARetiredEntryIsKeptAsRetired(t *testing.T) {
 	m := must(t)
 	svc := atlas.MustRef(atlas.KindService, "legacy-api")
 	exists := m(atlas.Exists(svc, sre, now.Add(-time.Hour)))
-	v := atlas.Fold([]atlas.Claim{exists, m(atlas.Denial(exists, ada, now))}, now)
+	v := atlas.Fold([]atlas.Claim{exists, m(atlas.Denial(exists, ada, now))}, coord.LogAt(now))
 	if e := entry(t, v, svc); e.State != atlas.StateRetired {
 		t.Errorf("a service a person retired is %s", e.State)
 	}
@@ -262,7 +263,7 @@ func TestAnAgentsClaimGoesStaleThenLapses(t *testing.T) {
 		40 * 24 * time.Hour:  atlas.StateStale,
 		200 * 24 * time.Hour: "",
 	} {
-		v := atlas.Fold([]atlas.Claim{m(atlas.Exists(svc, sre, now.Add(-age)))}, now)
+		v := atlas.Fold([]atlas.Claim{m(atlas.Exists(svc, sre, now.Add(-age)))}, coord.LogAt(now))
 		var got atlas.State
 		if e, ok := v.Find(svc.ID()); ok {
 			got = e.State
@@ -270,6 +271,44 @@ func TestAnAgentsClaimGoesStaleThenLapses(t *testing.T) {
 		if got != want {
 			t.Errorf("an agent's service seen %s ago is %q, want %q", age, got, want)
 		}
+	}
+}
+
+// AN AGENT'S CLAIM PASSES A WINDOW ON THE ATLAS LOG'S CLOCK ONLY STRICTLY PAST
+// IT, IN THE LOG'S MICROSECONDS, and on a clock that could not be read passes
+// none: nothing goes stale or lapses early (ADR-0210).
+//
+// Mutation: judge at the edge (>=), drop the truncation, or take an unread
+// clock as passed, and a claim goes stale or lapses early.
+func TestAnAgentsClaimPassesAWindowStrictlyOnTheLogsMicroseconds(t *testing.T) {
+	t.Parallel()
+	svc := atlas.MustRef(atlas.KindService, "checkout-api")
+	stamped := now.Add(-time.Hour)
+	claims := []atlas.Claim{must(t)(atlas.Exists(svc, sre, stamped))}
+	state := func(log atlas.LogClock) atlas.State {
+		if e, ok := atlas.Fold(claims, log).Find(svc.ID()); ok {
+			return e.State
+		}
+		return ""
+	}
+	for _, w := range []struct {
+		window        time.Duration
+		within, after atlas.State
+	}{{atlas.StaleAfter, atlas.StateDiscovered, atlas.StateStale}, {atlas.LapseAfter, atlas.StateStale, ""}} {
+		edge := stamped.Add(w.window)
+		for _, tc := range []struct {
+			past time.Duration
+			want atlas.State
+		}{{0, w.within}, {500 * time.Nanosecond, w.within}, {time.Microsecond, w.after}} {
+			if got := state(coord.LogAt(edge.Add(tc.past))); got != tc.want {
+				t.Errorf("read %v past its %s edge on the log, the claim is %q, want %q",
+					tc.past, w.window, got, tc.want)
+			}
+		}
+	}
+	if got := state(coord.LogReading{}); got != atlas.StateDiscovered {
+		t.Errorf("on an unread clock the claim is %q, want it %q: nothing passes on a clock that did not read",
+			got, atlas.StateDiscovered)
 	}
 }
 
@@ -282,7 +321,7 @@ func TestAClaimNoWriterMayMakeIsSkippedAndNamed(t *testing.T) {
 	secret := tokens()[0]
 	bad := atlas.Claim{Subject: svc, Facet: atlas.Facet{Kind: atlas.FacetFact, Fact: atlas.FactName},
 		Value: atlas.Value{Type: atlas.TypeLabel, Text: secret}, Source: ada, ObservedAt: now}
-	v := atlas.Fold([]atlas.Claim{bad}, now)
+	v := atlas.Fold([]atlas.Claim{bad}, coord.LogAt(now))
 	if len(v.Entries) != 0 || len(v.Skipped) != 1 || v.Skipped[0].Subject != svc {
 		t.Fatalf("the refused claim: %+v", v)
 	}
@@ -291,7 +330,7 @@ func TestAClaimNoWriterMayMakeIsSkippedAndNamed(t *testing.T) {
 	}
 	keyed := atlas.Claim{Subject: atlas.Ref{Kind: atlas.KindService, Key: secret},
 		Facet: atlas.Facet{Kind: atlas.FacetExists}, Source: ada, ObservedAt: now}
-	v = atlas.Fold([]atlas.Claim{keyed}, now)
+	v = atlas.Fold([]atlas.Claim{keyed}, coord.LogAt(now))
 	if out, _ := json.Marshal(v); len(v.Skipped) != 1 || strings.Contains(string(out), secret) {
 		t.Errorf("a refused key was repeated in the view: %s", out)
 	}
@@ -306,7 +345,7 @@ func TestAnEdgeToAnEntryNothingClaimsIsDropped(t *testing.T) {
 	v := atlas.Fold([]atlas.Claim{
 		m(atlas.Exists(host, settings, now)),
 		m(atlas.Relates(host, atlas.RelationInZone, zone, settings, now)),
-	}, now)
+	}, coord.LogAt(now))
 	if e := entry(t, v, host); len(e.Relations) != 0 {
 		t.Errorf("an edge to a zone nothing claims: %+v", e.Relations)
 	}
@@ -324,11 +363,11 @@ func TestAnIntegrationsRetirementIsContestedByAPerson(t *testing.T) {
 	seen := m(atlas.Exists(host, cloudflare, now.Add(-48*time.Hour)))
 	gone := seen
 	gone.Denied, gone.ObservedAt = true, now
-	v := atlas.Fold([]atlas.Claim{seen, gone}, now)
+	v := atlas.Fold([]atlas.Claim{seen, gone}, coord.LogAt(now))
 	if e := entry(t, v, host); e.State != atlas.StateRetired || e.Review {
 		t.Errorf("an entry only a read reported and then stopped seeing is %s, review %v", e.State, e.Review)
 	}
-	v = atlas.Fold([]atlas.Claim{seen, gone, m(atlas.Exists(host, ada, now.Add(-24*time.Hour)))}, now)
+	v = atlas.Fold([]atlas.Claim{seen, gone, m(atlas.Exists(host, ada, now.Add(-24*time.Hour)))}, coord.LogAt(now))
 	if e := entry(t, v, host); e.State != atlas.StateConfirmed || !e.Review {
 		t.Errorf("an entry a person asserted that a read stopped seeing is %s, review %v", e.State, e.Review)
 	}
@@ -351,7 +390,7 @@ func TestAnAgentsDisputeNeverWins(t *testing.T) {
 	exists := m(atlas.Exists(db, sre, now))
 	engine := m(atlas.Says(db, atlas.FactEngine, "postgres", sre, now))
 	v := atlas.Fold([]atlas.Claim{exists, engine,
-		m(atlas.Dispute(exists, dev, later)), m(atlas.Dispute(engine, dev, later))}, later)
+		m(atlas.Dispute(exists, dev, later)), m(atlas.Dispute(engine, dev, later))}, coord.LogAt(later))
 	e := entry(t, v, db)
 	if e.State == atlas.StateRetired {
 		t.Fatal("an agent's dispute retired an entry")
@@ -368,7 +407,7 @@ func TestAnAgentsDisputeNeverWins(t *testing.T) {
 	// A PERSON'S ENTRY, DISPUTED: contested, never retired.
 	svc := atlas.MustRef(atlas.KindService, "checkout-api")
 	said := m(atlas.Exists(svc, ada, now))
-	v = atlas.Fold([]atlas.Claim{said, m(atlas.Dispute(said, dev, later))}, later)
+	v = atlas.Fold([]atlas.Claim{said, m(atlas.Dispute(said, dev, later))}, coord.LogAt(later))
 	if e := entry(t, v, svc); e.State != atlas.StateConfirmed || !e.Review {
 		t.Errorf("a person's entry an agent disputes reads state %s, review %v; want confirmed and in review",
 			e.State, e.Review)
@@ -376,13 +415,13 @@ func TestAnAgentsDisputeNeverWins(t *testing.T) {
 
 	// A DISPUTE NOTHING CHECKED sends nothing to review.
 	unbacked := atlas.AgentSource("dev", "turn-2", atlas.EvidenceNone)
-	v = atlas.Fold([]atlas.Claim{said, m(atlas.Dispute(said, unbacked, later))}, later)
+	v = atlas.Fold([]atlas.Claim{said, m(atlas.Dispute(said, unbacked, later))}, coord.LogAt(later))
 	if e := entry(t, v, svc); e.Review {
 		t.Error("a dispute with nothing the engine checked behind it sent an entry to review")
 	}
 
 	// ONLY DISPUTES ON A FACET: no fact, and nothing folds to an entry.
-	v = atlas.Fold([]atlas.Claim{m(atlas.Dispute(engine, dev, later))}, later)
+	v = atlas.Fold([]atlas.Claim{m(atlas.Dispute(engine, dev, later))}, coord.LogAt(later))
 	if _, found := v.Find(db.ID()); found {
 		t.Error("a dispute alone made an entry")
 	}
@@ -410,7 +449,7 @@ func TestAnUnbackedRecordStaysHiddenUntilAPersonConfirmsIt(t *testing.T) {
 		m(atlas.Exists(rumoured, heard, now)),
 		m(atlas.Relates(svc, atlas.RelationRunsOn, rumoured, sre, now)),
 	}
-	full := atlas.Fold(claims, now)
+	full := atlas.Fold(claims, coord.LogAt(now))
 	if e := entry(t, full, rumoured); e.Word != atlas.WordUnconfirmed {
 		t.Fatalf("an entry only an unbacked report names reads %s, want unconfirmed", e.Word)
 	}
@@ -440,7 +479,7 @@ func TestAnUnbackedRecordStaysHiddenUntilAPersonConfirmsIt(t *testing.T) {
 		t.Errorf("a read that asks for the unconfirmed shows the name as %q", got.Name)
 	}
 	confirmed := atlas.Fold(append(claims, m(atlas.Says(svc, atlas.FactName, "Checkout", ada, now.Add(time.Minute)))),
-		now.Add(time.Minute))
+		coord.LogAt(now.Add(time.Minute)))
 	if got := entry(t, atlas.Vouched(confirmed), svc); got.Name != "Checkout" {
 		t.Errorf("after a person confirmed it the name reads %q, want it shown", got.Name)
 	}
@@ -503,7 +542,7 @@ func TestAVisibilityIsAFactOfEachHost(t *testing.T) {
 		}
 		return out
 	}
-	e := entry(t, atlas.Fold(base, now), forge)
+	e := entry(t, atlas.Fold(base, coord.LogAt(now)), forge)
 	got := visibilities(e)
 	if len(e.Members) != 2 || len(got) != 2 || got[forge].Value.Text != "private" || got[mirror].Value.Text != "company" {
 		t.Fatalf("the mirrored repository's visibilities: %+v", got)
@@ -524,7 +563,7 @@ func TestAVisibilityIsAFactOfEachHost(t *testing.T) {
 		m(atlas.Says(forge, atlas.FactVisibility, "public", ada, now)),
 		m(atlas.Says(forge, atlas.FactVisibility, "private", github, now.Add(time.Minute))),
 		m(atlas.Says(mirror, atlas.FactVisibility, "company", gitlet, now)))
-	e = entry(t, atlas.Fold(disputed, now.Add(time.Minute)), forge)
+	e = entry(t, atlas.Fold(disputed, coord.LogAt(now.Add(time.Minute))), forge)
 	got = visibilities(e)
 	if !e.Review || got[forge].Standing == atlas.StandingSettled || got[mirror].Standing != atlas.StandingSettled {
 		t.Errorf("one host's voices disagree: review %v, %+v", e.Review, got)
