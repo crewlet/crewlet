@@ -98,7 +98,7 @@ func TestASeatParkedThousandsOfTimesIsStillMeasured(t *testing.T) {
 	// 3,000 parks of a minute each, one every three minutes, from the window's start.
 	log := newPagedLog(parkedEvery(seat, from, 3_000, 3*time.Minute, time.Minute))
 	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: log}
-	stops, err := s.seatStops(t.Context(), from, to)
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatalf("6,000 stop records: %v", err)
 	}
@@ -123,7 +123,8 @@ func TestReadingTheStopsHoldsAPageAndTheStretchesNotTheRecords(t *testing.T) {
 	rows[released] = append(rows[released], store.EventRecord{ID: "in", AgentID: seat.String(),
 		Time: from.Add(3 * time.Hour)})
 	log := newPagedLog(rows)
-	stops, err := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: log}.seatStops(t.Context(), from, to)
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: log}
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,8 @@ func TestTheStopsReadNewestFirstAreTheStopsReadOldestFirst(t *testing.T) {
 		// AS THE OLDEST-FIRST READ TOOK THEM: by type in [stopEvents]' order.
 		slices.SortStableFunc(marks, func(a, b stopMark) int { return cmp.Compare(a.kind, b.kind) })
 		want, _ := stoppedIn(oldestFirst(marks, floor, to), from, to)
-		stops, err := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: newPagedLog(rows)}.seatStops(t.Context(), from, to)
+		s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: newPagedLog(rows)}
+		stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +256,7 @@ func TestAWindowsRefusalsReadItsPayloadOnce(t *testing.T) {
 	}
 	counting := countingLog{pagedLog: log, reads: &reads}
 	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: counting, Company: func() (*config.Company, *org.Organization) { return cfg, roster }}
-	stops, err := s.seatStops(t.Context(), from, to)
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +274,7 @@ func TestAWindowsRefusalsReadItsPayloadOnce(t *testing.T) {
 	for _, r := range refusals {
 		log.payloads[r.ID] = unknown
 	}
-	stops, err = s.seatStops(t.Context(), from, to)
+	stops, err = s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +311,7 @@ func TestALivePauseStraddlingTheFloorStillStopsTheSeat(t *testing.T) {
 	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil),
 		Events: newPagedLog(map[string][]store.EventRecord{}),
 		Pauses: pauseList{pauses: []coord.SeatPause{{Seat: seat, At: now.Add(-store.EventHistory + time.Second)}}}}
-	stops, err := s.seatStops(t.Context(), from, to)
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}

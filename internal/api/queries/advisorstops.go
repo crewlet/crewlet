@@ -243,10 +243,10 @@ func (f *stopFold) done() {
 // limit events over the history; and its budget refusals, each until its
 // window reset. A stop whose end its records do not give leaves the seat
 // unmeasured. Each seat's stops are clipped to [from, to) and merged. The
-// history's floor is ONE reading of the fleet's time, at the earliest edge the
-// store's own floor counts back from, so the fold's floor is the streams'.
-func (s Sources) seatStops(ctx context.Context, from, to time.Time) (map[string][]span, error) {
-	floorAt := s.FleetTime.StartsAgedAt()
+// history's floor counts back from floorAt, the question's ONE reading of the
+// fleet's time, as the store's own floor does, so the fold's floor is the
+// streams'.
+func (s Sources) seatStops(ctx context.Context, floorAt, from, to time.Time) (map[string][]span, error) {
 	floor := floorAt.Add(-store.EventHistory)
 	fold := newStopFold(from, to, floor)
 	streams := make([]*recordStream, len(stopEvents))

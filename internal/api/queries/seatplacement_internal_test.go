@@ -48,7 +48,7 @@ func TestTheTimeNoNodeHeldASeatIsReadFromItsPlacements(t *testing.T) {
 			at(live, now.Add(-time.Hour)),
 		},
 	}}}
-	unplaced, unknown, err := s.seatPlacement(t.Context(), from, to)
+	unplaced, unknown, err := s.seatPlacement(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}

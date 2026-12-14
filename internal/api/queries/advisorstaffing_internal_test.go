@@ -2,12 +2,14 @@ package queries
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -47,7 +49,7 @@ func TestASeatsStopsAreReadFromItsOwnRecords(t *testing.T) {
 		types.SeatProviderParked{}.EventType():   {event(a, at(5*24*time.Hour))},
 		types.SeatProviderReleased{}.EventType(): {event(b, at(-40*time.Hour))},
 	}}, Pauses: pauseList{pauses: []coord.SeatPause{{Seat: b, At: now.Add(-40 * 24 * time.Hour)}}}}
-	stops, err := s.seatStops(t.Context(), from, to)
+	stops, err := s.seatStops(t.Context(), s.FleetTime.StartsAgedAt(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,5 +107,61 @@ func TestASeatsBusyTimeIsItsDaysExactSum(t *testing.T) {
 	}
 	if got["a"] != (busyOf{busy: 90 * time.Minute, measured: true}) || got["b"].measured || !got["c"].measured {
 		t.Errorf("busy %+v, want a's 1h30m measured, b unmeasured, c measured idle", got)
+	}
+}
+
+// floorsAsked is a fleet's event stores keeping the floor every listing asked.
+type floorsAsked struct {
+	pagedLog
+	asked *[]time.Time
+}
+
+func (l floorsAsked) List(ctx context.Context, q store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
+	*l.asked = append(*l.asked, q.FloorAt)
+	return l.pagedLog.List(ctx, q)
+}
+
+// A SEAT'S STOPS AND PLACEMENT ARE READ FROM ONE FLOOR: they answer one
+// question over one window, so one reading of the fleet's time floors both,
+// and a release exactly at that floor is in the answer though the fleet's
+// time moves between the reads. Mutation: read the fleet's time in each half,
+// and the placement half asks a later floor, misses the release and leaves
+// the seat's placement unknown.
+func TestASeatsStopsAndPlacementAreReadFromOneFloor(t *testing.T) {
+	t.Parallel()
+	first := time.Date(2030, 1, 14, 9, 0, 0, 0, time.UTC)
+	to := time.Date(2030, 1, 14, 0, 0, 0, 0, time.UTC)
+	from := to.AddDate(0, 0, -7)
+	var readings atomic.Int64
+	moving := fleettime.New(func() time.Time {
+		return first.Add(time.Duration(readings.Add(1)-1) * 2 * time.Second)
+	}, nil)
+	floorAt := fleettime.New(func() time.Time { return first }, nil).StartsAgedAt()
+	seat := uuid.New()
+	event := func(when time.Time) store.EventRecord {
+		return store.EventRecord{ID: uuid.NewString(), AgentID: seat.String(), Time: when}
+	}
+	var asked []time.Time
+	s := Sources{FleetTime: moving, Coord: coordmemory.New(), Events: floorsAsked{asked: &asked,
+		pagedLog: newPagedLog(map[string][]store.EventRecord{
+			types.SeatReleased{}.EventType(): {event(floorAt.Add(-store.EventHistory)), event(from.Add(48 * time.Hour))},
+			types.SeatPlaced{}.EventType():   {event(from.Add(24 * time.Hour))},
+		})}}
+	stops, unknown, err := s.seatStopped(t.Context(), from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) == 0 {
+		t.Fatal("the read listed nothing")
+	}
+	for _, at := range asked {
+		if !at.Equal(floorAt) {
+			t.Errorf("a listing asked floor_at %s, want the one reading's %s", at, floorAt)
+		}
+	}
+	if got, whole := stoppedIn(stops[seat.String()], from, to); got != 6*24*time.Hour || !whole ||
+		unknown[seat.String()] {
+		t.Errorf("unplaced %s (whole %v, unknown %v), want the six days it was let go, from the release at the floor",
+			got, whole, unknown[seat.String()])
 	}
 }

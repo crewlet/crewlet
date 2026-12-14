@@ -98,11 +98,7 @@ func (s Sources) advisorStaffing(ctx context.Context, company *config.Company, n
 	if err != nil {
 		return nil, err
 	}
-	stops, err := s.seatStops(ctx, from, to)
-	if err != nil {
-		return nil, err
-	}
-	unplaced, unplacedUnknown, err := s.seatPlacement(ctx, from, to)
+	stops, unplacedUnknown, err := s.seatStopped(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -120,12 +116,33 @@ func (s Sources) advisorStaffing(ctx context.Context, company *config.Company, n
 		if !worked {
 			b.measured = true
 		}
-		// NO NODE HOLDING THE SEAT IS STOPPED TIME, as a pause is.
-		stopped, whole := stoppedIn(append(stops[id], unplaced[id]...), from, to)
+		stopped, whole := stoppedIn(stops[id], from, to)
 		out.Seats[handle] = advisor.SeatTime{Busy: b.busy, Stopped: stopped,
 			Measured: b.measured && whole && !unplacedUnknown[id]}
 	}
 	return out, nil
+}
+
+// seatStopped is each seat's stopped spans over [from, to), by agent id: its
+// stops and the time no node held it; and the seats whose placement cannot be
+// told. ONE READING of the fleet's time floors both reads, which answer one
+// question over one window, so a mark at the history's floor is in both halves
+// or in neither.
+func (s Sources) seatStopped(ctx context.Context, from, to time.Time) (map[string][]span, map[string]bool, error) {
+	floorAt := s.FleetTime.StartsAgedAt()
+	stops, err := s.seatStops(ctx, floorAt, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	unplaced, unknown, err := s.seatPlacement(ctx, floorAt, from, to)
+	if err != nil {
+		return nil, nil, err
+	}
+	// NO NODE HOLDING THE SEAT IS STOPPED TIME, as a pause is.
+	for agent, spans := range unplaced {
+		stops[agent] = append(stops[agent], spans...)
+	}
+	return stops, unknown, nil
 }
 
 // seatBusy is each seat's busy time over [from, to), by agent id, and whether
@@ -208,8 +225,9 @@ func stoppedIn(spans []span, from, to time.Time) (time.Duration, bool) {
 // a seat, and the seat's live lease; and the seats whose placement over the
 // window cannot be told: a node that stopped without letting its seat go
 // leaves a gap whose start nobody recorded, and a seat with no record before
-// the window says nothing of its start.
-func (s Sources) seatPlacement(ctx context.Context, from, to time.Time) (map[string][]span, map[string]bool, error) {
+// the window says nothing of its start. The history's floor counts back from
+// floorAt, the reading [Sources.seatStops] is floored by.
+func (s Sources) seatPlacement(ctx context.Context, floorAt, from, to time.Time) (map[string][]span, map[string]bool, error) {
 	if s.Coord == nil {
 		return nil, nil, errors.New("queries: this node reads no lease table to place the seats by")
 	}
@@ -218,8 +236,6 @@ func (s Sources) seatPlacement(ctx context.Context, from, to time.Time) (map[str
 		placed bool
 	}
 	marks := map[string][]mark{}
-	// THE HISTORY'S FLOOR on the fleet's time, as [Sources.seatStops] reads it.
-	floorAt := s.FleetTime.StartsAgedAt()
 	floor := floorAt.Add(-store.EventHistory)
 	for _, kind := range []struct {
 		kind   string
