@@ -87,9 +87,11 @@ import (
 // lowers the bound to today and yesterday.
 
 // Never past the event log's floor. A day that STARTS before
-// now - [store.EventHistory] is never derived again: its rows may be partly
-// swept, and a short record would REPLACE the whole day every peer holds. It
-// keeps its last value; the tick says so once (`usage_rederive_past_floor`).
+// [store.EventHistory] under the fleet's earliest time is never derived again:
+// its rows may be partly swept, and a short record would REPLACE the whole day
+// every peer holds. The sweep counts back from that edge too, a day below; a
+// floor on this node's fast clock would skip a day still owed. It keeps its
+// last value; the tick says so once (`usage_rederive_past_floor`).
 // The floor is exact except for a turn whose end states no tally, read off
 // records reaching back to wherever it STARTED, which nothing bounds (a park
 // lasts as long as its executor or a person's answer); the join holds every
@@ -241,8 +243,9 @@ type PublisherDeps struct {
 	Fleet fleettime.Clock
 
 	// Now is this node's clock, which the live segments are counted to and
-	// the read floor and FireHistory are measured from: both bound this
-	// node's own event log. Nil is [time.Now].
+	// FireHistory is measured from, this node's own dispatch ledger's
+	// horizon. The event log's floor is on Fleet ([Publisher.flush]). Nil is
+	// [time.Now].
 	Now func() time.Time
 
 	// FireHistory is how long this node's dispatch ledger keeps a fire —
@@ -532,7 +535,11 @@ func (p *Publisher) Flush(ctx context.Context) error {
 func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now, loc := p.deps.Now(), p.deps.Zone() //fleettime:local the horizons of this node's own log
+	now, loc := p.deps.Now(), p.deps.Zone() //fleettime:local live segments and this node's dispatch ledger
+	// THE EVENT LOG'S FLOOR, read ONCE a tick so every use of it agrees: on
+	// the fleet's time at its earliest edge, the one the log's sweep counts
+	// back from. See the file's header.
+	floor := p.deps.Fleet.StartsAgedAt().Add(-store.EventHistory)
 	var failed []error
 
 	// WHAT A RESTART OWES, read once per process before anything that could
@@ -555,7 +562,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	// generation of this log, before the bound below is read: the pass it
 	// starts lowers that bound to the floor. See republish.go.
 	if !final {
-		if err := p.observeGenerations(ctx, now, loc); err != nil {
+		if err := p.observeGenerations(ctx, floor, loc); err != nil {
 			failed = append(failed, err)
 		}
 	}
@@ -603,12 +610,12 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 				from = labelled
 			}
 		}
-		if older, err = p.olderDays(ctx, from, window[0], now, loc); err != nil {
+		if older, err = p.olderDays(ctx, from, window[0], floor, loc); err != nil {
 			failed = append(failed, err)
 			olderSettled = false
 		}
 	}
-	p.forget(now, window, loc)
+	p.forget(floor, window, loc)
 
 	// NOT BEFORE THE APPLIER HAS CAUGHT UP — no day, today and yesterday
 	// included. What a day is published as is joined with the rows the
@@ -887,9 +894,8 @@ func (p *Publisher) windowOf(ctx context.Context, natural period.Window) (period
 
 // forget drops what this process remembers of days it will never derive
 // again: a fingerprint outside the two a tick takes, and an object's last
-// publish and refusal on a day past the event log's floor.
-func (p *Publisher) forget(now time.Time, window []period.Window, loc *time.Location) {
-	floor := now.Add(-store.EventHistory)
+// publish and refusal on a day past the event log's floor, the tick's own.
+func (p *Publisher) forget(floor time.Time, window []period.Window, loc *time.Location) {
 	for day := range p.marks {
 		if day != window[0].Label && day != window[1].Label {
 			delete(p.marks, day)
@@ -943,15 +949,15 @@ func (p *Publisher) lower(t time.Time) {
 }
 
 // olderDays is every day from the one `from` falls in through the day before
-// yesterday that is not past the event log's floor — see the file's header —
-// each as this node cuts it, saying once which days the floor kept it from.
+// yesterday that is not past the event log's floor, the tick's own — see the
+// file's header — each as this node cuts it, saying once which days the floor
+// kept it from.
 func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday period.Window,
-	now time.Time, loc *time.Location) ([]period.Window, error) {
+	floor time.Time, loc *time.Location) ([]period.Window, error) {
 
 	if from.IsZero() || !from.Before(yesterday.Start) {
 		return nil, nil
 	}
-	floor := now.Add(-store.EventHistory)
 	var (
 		kept period.Window
 		err  error
@@ -967,7 +973,7 @@ func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday per
 		// back on a clock nobody trusted — and never by cutting the days
 		// before it, which nothing will derive.
 		first := period.At(period.Day, from, loc).Label
-		if kept, err = p.floorDay(ctx, now, loc); err != nil {
+		if kept, err = p.floorDay(ctx, floor, loc); err != nil {
 			return nil, err
 		}
 		through := kept.Shift(-1).Label
