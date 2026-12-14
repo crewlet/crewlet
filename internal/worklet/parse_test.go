@@ -205,10 +205,12 @@ func TestTheWakeIdIsDerivedAndStable(t *testing.T) {
 	}
 }
 
-// EVERY WAKE CARRIES ITS RECORD'S OWN INSTANT, which every redelivery of the
-// record reproduces — see notify.Routed.WakeAt for what the delivery's own
-// clock cost a re-run turn.
-func TestAWakeIsStampedWithItsRecordsInstant(t *testing.T) {
+// NO WAKE IS STAMPED WITH ITS RECORD'S AUTHORED INSTANT, its writer's clock:
+// each takes its delivery's, the log's broker instant, which every redelivery
+// reproduces and the log orders by (notify.Routed.WakeAt).
+//
+// Mutation: stamp the record's CreatedAt again, and it goes red.
+func TestAWakeTakesItsDeliverysInstant(t *testing.T) {
 	t.Parallel()
 	record := parseRecord(&worklet.Notify{
 		Kind: worklet.ChangeComment,
@@ -222,10 +224,13 @@ func TestAWakeIsStampedWithItsRecordsInstant(t *testing.T) {
 	if err != nil || len(routed) == 0 {
 		t.Fatalf("Parse = (%d, %v)", len(routed), err)
 	}
+	if record.CreatedAt.IsZero() {
+		t.Fatal("the premise: the record carries an authored instant")
+	}
 	for _, r := range routed {
-		if !r.WakeAt.Equal(record.CreatedAt) {
-			t.Errorf("%s's wake is stamped %s, want the record's %s",
-				r.To.Handle, r.WakeAt, record.CreatedAt)
+		if !r.WakeAt.IsZero() {
+			t.Errorf("%s's wake is stamped %s, want none, for its delivery's broker instant",
+				r.To.Handle, r.WakeAt)
 		}
 	}
 }

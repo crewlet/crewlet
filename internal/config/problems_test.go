@@ -199,6 +199,7 @@ var humanSeatKeys = []humanSeatKey{
 	{"handle", "sarah", ""},
 	{"email", "sarah@example.com", ""},
 	{"unit", "Eng", ""},
+	{"title", "Founder", ""},
 	{"goal", "Keep the team unblocked", ""},
 	{"backstory", "Twenty years in infrastructure", ""},
 	{"responsibilities", "[Approvals]", ""},
@@ -515,6 +516,8 @@ func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 		{"invalid schedule",
 			"name: Acme\nroles:\n  - name: Dev\n    schedules:\n      - {name: a, cron: \"x\", task: t}\n",
 			"shape"},
+		{"title must be one line",
+			"name: Acme\nroles:\n  - name: Ada\n    title: \"Engineer\\nand on call\"\n", "shape"},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()

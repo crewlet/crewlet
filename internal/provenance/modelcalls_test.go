@@ -78,15 +78,9 @@ var modelCalls = map[string]modelCall{
 		"internal/agent/prefetch.TestAPastTurnsAskIsFencedWhereverItIsRead",
 		"internal/agent/prefetch.TestEveryBlockDefusesWhatItReads",
 	}},
-	"internal/agent/builtin/answerknowledge.go:CallForTurn": {tests: []string{
-		"internal/agent/builtin.TestAnAnswerReadsItsSourcesAsTheirWritersWords",
-	}},
 	"internal/agent/extension/llmjudge.go:Decide": {tests: []string{
 		"internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused",
 		"internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused",
-	}},
-	"internal/compact/compact.go:complete": {tests: []string{
-		"internal/compact.TestARewriteReadsItsTextFencedUnderATokenOfItsOwn",
 	}},
 	"internal/learning/persist.go:Decide": {tests: []string{
 		"internal/learning.TestEveryPostTurnWorkerReadsWhatItsTurnWasToldFenced",

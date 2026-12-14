@@ -178,7 +178,7 @@ func TestTheTranscriptRidesTheLaunchsRecordRedacted(t *testing.T) {
 // ([Ask.Redacted]), so its case asks through the store.
 //
 // Mutation: skip redaction where a report or failure is fitted
-// ([Coordinator.fitText]) or published (collectedRecord's), each enough alone,
+// ([fitText]) or published (collectedRecord's), each enough alone,
 // or the ask's; drop the run-token rule from internal/redact and all go red.
 func TestABoxThatPrintsItsTokensPersistsNone(t *testing.T) {
 	t.Parallel()

@@ -20,7 +20,7 @@ func TestAnOwedReadAndALateCallTheLogDroppedAreEachCountedOnce(t *testing.T) {
 	t.Parallel()
 	r := &Runner{cfg: Config{Resume: &Resume{}}}
 	round := roundCalls{of: 1, elided: []ledger.Elided{{Name: "slack_history", Calls: 2}}, lateElided: 1}
-	out, _, _ := r.calledAfter(t.Context(), round, nil, []int{3}, nil, toldAs{lateOwed: []int{5}}, nil, "")
+	out, _, _ := r.calledAfter(round, nil, []int{3}, nil, toldAs{lateOwed: []int{5}}, nil, "")
 	if out.OwedDropped != 1 || out.LateDropped != 1 {
 		t.Errorf("the brief counts %d owed reads and %d late calls dropped, want one each: the log dropped "+
 			"%d calls", out.OwedDropped, out.LateDropped, ledger.Count(round.elided))

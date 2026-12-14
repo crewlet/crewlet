@@ -160,15 +160,14 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 		return nil, nil
 	}
 
-	// THE RECORD'S OWN INSTANT stamps every wake it produces — see
-	// [notify.Routed.WakeAt].
-	at := record.CreatedAt
+	// No WakeAt: every wake takes its delivery's, the log's broker instant
+	// ([notify.Routed.WakeAt]).
 	out := make([]notify.Routed, 0, len(routed)+len(held))
 	for _, c := range held {
 		// TOLD AND NOT WOKEN: the held wake's record, never a delivery.
 		out = append(out, notify.Routed{Inbound: notify.Inbound{Source: base.Source},
 			To: notify.Recipient{Handle: c.Handle}, Held: true,
-			WakeID: changefeed.WakeID(base.Metadata[MetaChangeID], c.Handle), WakeAt: at})
+			WakeID: changefeed.WakeID(base.Metadata[MetaChangeID], c.Handle)})
 	}
 	for _, c := range routed {
 		out = append(out, notify.Routed{
@@ -180,7 +179,6 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 			// notifications — so this is what catches what slips through.
 			// See [changefeed.WakeID].
 			WakeID: changefeed.WakeID(base.Metadata[MetaChangeID], c.Handle),
-			WakeAt: at,
 		})
 	}
 	return out, nil

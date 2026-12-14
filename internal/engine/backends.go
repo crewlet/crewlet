@@ -300,14 +300,16 @@ type backgroundCloser interface {
 // It does NOT re-validate the topology (config.Bootstrap.Validate does), but
 // embedded-KV coordination rides the stream's broker, so the slots are not
 // independent at runtime. The COMPANY gives the embedding vector width.
-//
 // A NIL COMPANY IS A REAL CASE: a node whose store activated no revision, and
 // `-import-company`, which reads none so an unrunnable stored revision does not
 // refuse the boot that replaces it. Both open at width 0 and learn it from the
-// first epoch ([store.DB.LearnEmbeddingDim]); it is immutable once non-zero
-// ([Engine.buildEmbedder]), since a wrong width silently empties recall.
-// rec counts what a backend does from its first request; nil counts nothing.
-func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, rec *metrics.Recorder) (*Backends, error) {
+// first epoch ([store.DB.LearnEmbeddingDim]), immutable once non-zero
+// ([Engine.buildEmbedder]): a wrong width silently empties recall. rec counts
+// a backend's requests from the first (nil, none); opts set its queue client
+// beside its node id ([New]'s event mint).
+func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, rec *metrics.Recorder,
+	opts ...queue.Option,
+) (*Backends, error) {
 	if b == nil {
 		return nil, fmt.Errorf("engine: no bootstrap config")
 	}
@@ -318,7 +320,7 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, r
 	var err error
 	switch b.Stream.Type {
 	case config.StreamNATS, config.StreamEmbedded, "":
-		out, err = openNATS(ctx, b, rec)
+		out, err = openNATS(ctx, b, rec, opts...)
 	default:
 		err = fmt.Errorf("engine: unknown stream type %q", b.Stream.Type)
 	}
@@ -453,8 +455,8 @@ func heldLogs(b *config.Bootstrap) int {
 // ends up without a fleet store — which is not a startup error but a panic
 // hours later in whichever subsystem reached for it first. rec is the node's
 // recorder, handed on to the embedded broker's refusals ([openStream]) and to
-// the object store ([openObjects]).
-func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder) (*Backends, error) {
+// the object store ([openObjects]); opts are [OpenBackends]'.
+func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, opts ...queue.Option) (*Backends, error) {
 	cfg, err := streamConfig(b)
 	if err != nil {
 		return nil, err
@@ -465,7 +467,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder) (
 	// store is written inline on the publishing node and a reader holding
 	// any one row or frame has only that to find the node whose store holds
 	// the rest — see events.Event.Node.
-	out, conn, err := openStream(ctx, b, cfg, rec, queue.WithNode(nodeID))
+	out, conn, err := openStream(ctx, b, cfg, rec, append([]queue.Option{queue.WithNode(nodeID)}, opts...)...)
 	if err != nil {
 		return nil, err
 	}

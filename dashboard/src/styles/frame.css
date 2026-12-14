@@ -284,99 +284,16 @@
   color: var(--color-text-tertiary);
 }
 
-/* THE ANSWER, inside the kit's raised lead. */
-.palette-answer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-.palette-answer-head,
-.palette-answer-note {
+.palette-note {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-2);
   margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-.palette-answer-note {
   font-size: var(--font-size-compact);
   color: var(--color-text-secondary);
 }
-.palette-answer-note.is-refused {
+.palette-note.is-refused {
   color: var(--color-feedback-danger-ink);
-}
-.palette-answer-body > :first-child {
-  margin-top: 0;
-}
-.palette-answer-body > :last-child {
-  margin-bottom: 0;
-}
-.palette-answer-wait {
-  margin: 0;
-  color: var(--color-text-tertiary);
-}
-.palette-sources-label {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-/* ONE LINE OF SOURCES: a chip gives up width before the line wraps, and the
-   ones past the first few are "+N" (`SOURCE_CHIPS`) — a second line of chips
-   is what pushed the three actions off the first screen. */
-.palette-answer-sources {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--spacing-2);
-  min-width: 0;
-}
-.palette-sources-label,
-.palette-sources-more {
-  flex: none;
-}
-.palette-sources-more {
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-tertiary);
-}
-/* A SOURCE IS A CHIP numbered as the answer cites it ([n]), so a claim leads
-   to its document. A pointer target: every source is also a row. CAPPED, so a
-   long title is the one cut and a short one keeps its whole word. */
-.palette-source {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--spacing-1);
-  min-height: 20px;
-  min-width: 4em;
-  max-width: min(16em, 100%);
-  padding: 0 var(--spacing-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-secondary);
-  text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.palette-source:hover {
-  color: var(--color-text-primary);
-  border-color: var(--color-border-hover);
-}
-.palette-source-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.palette-source-n {
-  font-family: var(--font-family-mono);
-  color: var(--color-text-tertiary);
-}
-.palette-answer-foot {
-  margin: 0;
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-tertiary);
 }
 .palette-pick {
   display: flex;
@@ -961,14 +878,6 @@
   .palette-keys > .palette-keys-chord {
     display: none;
   }
-  /* AND ITS SOURCES WRAP: four chips on one 326px line are four numbers and
-     an ellipsis each. The one-line rule is for the first screen of a desktop
-     window, where the actions under the answer have to stay in view; a
-     phone scrolls to them in any case. */
-  .palette-answer-sources {
-    flex-wrap: wrap;
-  }
-
   /* ONE GUTTER ON A PHONE: the tabs and a Settings section start where
      every other screen's content does, the kit's 16px. */
   .section-tabs {

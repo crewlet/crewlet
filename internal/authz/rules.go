@@ -338,13 +338,6 @@ const (
 	// now. It wakes the runner seats, so it is decided on each, as a pause is.
 	ActionScheduleRun Action = "run_schedule"
 
-	// ActionKnowledgeAnswer is a person's question answered by a model from
-	// what the company has written down, at its expense. A READ in what it
-	// discloses (pages and board, each searched only for a holder of its app),
-	// and a person's alone: it runs on the auxiliary model of the asker's
-	// bound seat, and a seat has search_knowledge and a model of its own.
-	ActionKnowledgeAnswer Action = "answer_knowledge"
-
 	// --- using the chat ---------------------------------------------- //
 	//
 	// THE NINE A SEAT HOLDS, which a person's surface serves too. Named after
@@ -881,14 +874,6 @@ type rule struct {
 	// decided elsewhere.
 	app iam.Grant
 
-	// anyOf is the apps a [ClassAnyApp] row admits on, any ONE, and the set its
-	// refusal names. A walk holds a ClassAnyApp row to at least two apps and
-	// every other row to none.
-	//
-	// ON THE ROW, NEVER "EVERY APP": iterating [iam.Apps] admitted a holder of
-	// chat alone to a search of nothing.
-	anyOf []iam.Grant
-
 	// humanOnly marks a verb NO AGENT may take, whatever its class allows. A
 	// fact about the VERB, so a field beside the class, composing with the
 	// container relation and with admin.
@@ -1403,18 +1388,6 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionPageCommentRemove: {class: ClassAuthored, app: iam.GrantDoclet, recency: iam.RecencyAny,
 		assist: AssistApprove},
-
-	// A QUESTION ANSWERED FROM WHAT THE COMPANY WROTE DOWN draws on whichever
-	// of two apps the asker uses (pages for a knowledge holder, the board for a
-	// tracker holder), so either admits and a caller with neither has nothing
-	// to search. A person's alone: it runs on the auxiliary model of the
-	// asker's seat, and a seat has search_knowledge and a model of its own. And
-	// SEATED: a principal no seat binds (a Tier A session or service account;
-	// a person holds a human seat, ADR-0032) has no model to answer on and
-	// nobody to charge.
-	ActionKnowledgeAnswer: {class: ClassAnyApp,
-		anyOf:     []iam.Grant{iam.GrantWorklet, iam.GrantDoclet},
-		humanOnly: true, seated: true, recency: iam.RecencyAny, assist: AssistApprove},
 
 	// --- using the chat ---------------------------------------------- //
 	//
@@ -2014,18 +1987,6 @@ func AppOf(a Action) (iam.Grant, bool) {
 	return r.app, ok
 }
 
-// AnyOf reports the apps a [ClassAnyApp] verb admits on, any one of them —
-// see [rule.anyOf] — and whether the table knows the verb at all. Nil for
-// every other class.
-//
-// EXPORTED FOR THE WALKS, and for a caller that must NAME the set a refusal it
-// did not make would have named. A copy, so no caller edits the row. Use
-// [Decide].
-func AnyOf(a Action) ([]iam.Grant, bool) {
-	r, ok := ruleOf(a)
-	return slices.Clone(r.anyOf), ok
-}
-
 // HumanOnlyOf reports whether NO AGENT may take a verb — see [rule.humanOnly]
 // — and whether the table knows the verb at all.
 //
@@ -2135,9 +2096,7 @@ const (
 	tellFrame = "An artifact's page opens from the artifact itself: open it from Artifacts."
 	tellOwn   = "Ask Crewlet never approves, declines or reads its own conversations: that " +
 		"stays with you."
-	tellSeat      = "Only an agent does this, as part of its own work."
-	tellKnowledge = "Asking the knowledge base's own model would spend outside this " +
-		"conversation's budget, so Ask Crewlet searches the pages itself instead."
+	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +
 		"you: answer it from the Inbox or Settings › MCP & tools."
@@ -2185,8 +2144,6 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 		ActionAssistantDecline:          {"the assistant never decides its own proposal", tellOwn},
 		ActionAssistantAuditRead: {"a compliance read of somebody's conversations is the " +
 			"administrator's own, recorded beside their name", tellOwn},
-		ActionKnowledgeAnswer: {"a model call inside a model turn, spent outside the turn's own " +
-			"budget meter; the assistant reads the same pages itself", tellKnowledge},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
 		ActionColleagueAsk: {"an agent seat's own verb, which no person takes", tellSeat},

@@ -175,10 +175,9 @@ type Response struct {
 const ReadLifetime = 20 * time.Minute
 
 // MaxResponseBytes is the most of one answer a call reads: sixty-four
-// kibibytes, sixteen of answer_knowledge's four-kibibyte sources: what one
-// step reads before the model's own cut (16 KiB per result, which is what
-// keeps a turn's steps inside the model's context) and the cards' (256 KiB per
-// card) apply.
+// kibibytes, four times the 16 KiB the model's own cut keeps of one result
+// (which keeps a turn's steps inside the model's context), read before that
+// cut and the cards' (256 KiB per card) apply.
 const MaxResponseBytes = 64 << 10
 
 // PreviewMaxResponseBytes is the most of one answer a write's PREVIEW reads:

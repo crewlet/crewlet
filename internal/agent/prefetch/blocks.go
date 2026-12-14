@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -89,34 +88,18 @@ func (f *Fetcher) episodeRecall(ctx context.Context, r Request, vector turnVecto
 		return ""
 	}
 
-	// ONE DEADLINE FOR EVERY MODEL CALL THE BLOCK MAKES — its rewrites and
-	// its summary alike — so the block waits at most one auxiliary call's
-	// [AuxTimeout] past the recall, as it did when the summary was all it
-	// called, and is never the block every turn's start waits for. Each
-	// render already holds its own rewrites to one deadline
-	// ([learning.PastTurns]); this one is shared across the summary and
-	// the bullets it falls back to, so a summary that did not answer in
-	// time is not followed by another thirty seconds of rewrites from the
-	// same seat's auxiliary chain: whatever is left of the deadline is
-	// theirs, and a text no rewrite reached by then is named by its size.
-	ctx, cancel := context.WithTimeout(ctx, AuxTimeout)
-	defer cancel()
-
-	// WHICH PATH PAYS WHICH CALL. With the summary on, its model reads the
-	// recalled asks and accounts WHOLE — up to [summaryTextBytes] each,
-	// which almost every one is under — and its one briefing replaces them,
-	// so condensing them to a reader's [learning.EpisodeAccountBytes] first
-	// was rewrites spent on text the summary threw away, and a summary
-	// written from rewrites instead of from the turns. The raw bullets, each
-	// text condensed past that reader's bound, are rendered only where they
-	// are what the seat is shown: the summary off, or a summary that did not
-	// answer.
+	// WHICH PATH SHOWS WHAT. With the summary on, its model reads the
+	// recalled asks and accounts up to [summaryTextBytes] each, which almost
+	// every one is under, and its one briefing replaces them. The raw
+	// bullets, each text past a reader's [learning.EpisodeAccountBytes]
+	// keeping its two ends, are rendered only where they are what the seat
+	// is shown: the summary off, or a summary that did not answer.
 	if f.src.SummarizeEpisodes && f.src.Models != nil {
 		// ONE TOKEN FOR THE CALL, minted for it and never the turn's: the
 		// task and the past asks it reads are both somebody else's words
 		// on most turns, fenced under it ([Ask], [learning.RenderPastTurn]).
 		token := provenance.NewBoundary()
-		whole := joinBullets(f.renderEpisodes(ctx, r, hits, summaryTextBytes, token))
+		whole := joinBullets(renderEpisodes(hits, summaryTextBytes, token))
 		if whole == "" {
 			return ""
 		}
@@ -140,35 +123,30 @@ func (f *Fetcher) episodeRecall(ctx context.Context, r Request, vector turnVecto
 			return provenance.Neutralise(r.Boundary, summary)
 		}
 	}
-	return joinBullets(f.renderEpisodes(ctx, r, hits, learning.EpisodeAccountBytes, r.Boundary))
+	return joinBullets(renderEpisodes(hits, learning.EpisodeAccountBytes, r.Boundary))
 }
 
 // summaryTextBytes bounds one recalled turn's ask, and its account, as the
 // episode summary's input, where [learning.EpisodeAccountBytes] bounds each as
 // the block a seat reads.
 //
-// ONE AUXILIARY CALL'S INPUT ROOM, shared by the texts recalled: a sixth of
-// [compact.ChunkBytes] — the most one auxiliary completion is handed, about
-// sixteen thousand tokens — so three turns' asks and accounts together fit one
-// call, and only a text past about eleven kilobytes, a task description or a
-// final answer pages long, is condensed before the summary reads it.
-const summaryTextBytes = compact.ChunkBytes / (2 * recallHits)
+// ONE AUXILIARY CALL'S INPUT ROOM, shared by the texts recalled: a sixth of 64
+// KiB, about sixteen thousand tokens, so three turns' asks and accounts together
+// fit one call, and only a text past about eleven kilobytes, a task description
+// or a final answer pages long, loses its middle before the summary reads it.
+const summaryTextBytes = (64 << 10) / (2 * recallHits)
 
 // renderEpisodes renders the recalled turns, each one's ask and account
-// condensed where it is past textBytes — through [learning.PastTurns], the
-// one rendering the query_episodes tool shares, so at most [compact.Parallel]
-// rewrites run at once and all of them are held to one deadline: the render's
-// own [learning.EpisodeRewriteTimeout], or ctx's when sooner — and each turn
-// rendered by [learning.RenderPastTurn], its ask fenced under b as the label it
-// was asked with says.
-func (f *Fetcher) renderEpisodes(ctx context.Context, r Request, hits []learning.Hit,
-	textBytes int, b provenance.Boundary,
-) []string {
+// within textBytes through [learning.PastTurns], the one rendering the
+// query_episodes tool shares, and each turn rendered by
+// [learning.RenderPastTurn], its ask fenced under b as the label it was asked
+// with says.
+func renderEpisodes(hits []learning.Hit, textBytes int, b provenance.Boundary) []string {
 	episodes := make([]learning.Episode, len(hits))
 	for i, hit := range hits {
 		episodes[i] = hit.Episode
 	}
-	turns := learning.PastTurns(ctx, episodes, f.src.Compact.For(r.Seat, r.Aux), textBytes)
+	turns := learning.PastTurns(episodes, textBytes)
 	bullets := make([]string, len(hits))
 	for i, hit := range hits {
 		bullets[i] = learning.RenderPastTurn(b, hit.Episode, turns[i])

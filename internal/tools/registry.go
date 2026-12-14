@@ -36,7 +36,7 @@
 // gesture until somebody changes it (archived, trashed, or its contents at
 // their cap), like a lost race, is conflict. A limit the vocabulary names a
 // class for (quota_exceeded, inbox_full, reassignment_budget, notes_full,
-// notes_spent, budget_exhausted) is that class. agent/builtin's
+// notes_spent) is that class. agent/builtin's
 // TestEveryDomainRefusalIsClassed holds every domain sentinel to its row's
 // meaning and, where its NAME says one (…Taken, …Clash, …Exists, …Full), to
 // that meaning's class; TestEveryFirstPartyRefusalIsClassified walks the
@@ -115,7 +115,6 @@ const (
 	RefusalNotesFull          = mcp.RefusalNotesFull
 	RefusalNotesSpent         = mcp.RefusalNotesSpent
 	RefusalNotRunning         = mcp.RefusalNotRunning
-	RefusalBudgetExhausted    = mcp.RefusalBudgetExhausted
 	RefusalCompanyHeld        = mcp.RefusalCompanyHeld
 	RefusalStoreFull          = mcp.RefusalStoreFull
 	RefusalUnavailable        = mcp.RefusalUnavailable

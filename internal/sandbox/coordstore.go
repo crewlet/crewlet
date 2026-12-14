@@ -1174,8 +1174,6 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		// reply: both belong to the question they were matched to.
 		run.AskedAt = q.AskedAt
 		run.Answer, run.DeclinedAnswers, run.AnswerRefusal, run.WaitOver = nil, nil, nil, nil
-		// The cost of condensing the parking collection ([LaunchRecord.Condensed]).
-		run.Launch.Condensed = q.Condensed
 		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
 		// is owed no more ([LaunchRecord.RefusalOwed]).
 		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
@@ -1713,7 +1711,6 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 		stop.Collected = true
 		stop.InputTokens, stop.OutputTokens = c.InputTokens, c.OutputTokens
 		stop.CacheReadTokens, stop.CacheWriteTokens = c.CacheReadTokens, c.CacheWriteTokens
-		stop.Condensed = c.Condensed
 		run.Stop = &stop
 		// RECORDED, NEVER CLEARED, as a release does: a charge or publish an
 		// earlier attempt made stays made.

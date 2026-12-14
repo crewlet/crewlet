@@ -43,7 +43,8 @@ func snapshot() *artifactsdomain.CommentNotify {
 
 // A comment's wake is derived from its record (ADR-0012): only a snapshot naming
 // an agent is relayed, and each agent is woken under its reason and addressing.
-// Mutation: relay a record that wakes nobody, or drop the addressing.
+// Mutation: relay a record that wakes nobody, drop the addressing, or stamp
+// the record's CreatedAt.
 func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 	t.Parallel()
 	rec, artifact := commentRecord(t, artifactsdomain.OpCommentReply, artifactsdomain.CommentReplyPayload{
@@ -74,6 +75,12 @@ func TestACommentWakesTheAgentsItsRecordNames(t *testing.T) {
 	}
 	if pm.WakeID == routed[1].WakeID || pm.WakeID != changefeed.WakeID("op-comment_reply", "pm") {
 		t.Errorf("the wake ids are not derived per recipient from the record")
+	}
+	// NO INSTANT OF ITS OWN: each wake takes its delivery's, the log's broker
+	// instant, never the record's authored one (notify.Routed.WakeAt).
+	if !pm.WakeAt.IsZero() || !routed[1].WakeAt.IsZero() {
+		t.Errorf("the wakes are stamped %v and %v, want none, for their delivery's broker instant",
+			pm.WakeAt, routed[1].WakeAt)
 	}
 
 	// A RECORD TELLING ONLY PEOPLE, AND AN EDIT, RELAY NOTHING.

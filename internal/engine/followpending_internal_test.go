@@ -289,7 +289,7 @@ func TestATickStopsAtTheFirstStepRefusedAgain(t *testing.T) {
 // targetPlane is the coordination store's activation pointer, read through
 // Target alone, counting its reads.
 type targetPlane struct {
-	coord.Plane
+	ReconcilePlane
 	err   error
 	reads int
 }
@@ -341,7 +341,7 @@ func TestATickRunsItsPendingStepsAfterItsOwnWork(t *testing.T) {
 // is gone, so a tick reaches the apply and the apply fails at its first read;
 // with activation nil, nothing is activated.
 type attemptingPlane struct {
-	coord.Plane
+	ReconcilePlane
 	activation *coord.Activation
 	bodies     int
 }

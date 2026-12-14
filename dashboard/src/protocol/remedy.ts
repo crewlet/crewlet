@@ -2,7 +2,7 @@
  * A refusal's remedy, read off the wire: where a person changes the limit a
  * refusal was caused by (ADR-0060). The engine sends it beside a budget
  * refusal's words, on a question the assistant refused (`429
- * budget_exhausted`), a turn's error frame, and an act's refusal.
+ * budget_exhausted`) and a turn's error frame.
  *
  * READ, NEVER TRUSTED AS TYPED: a setting this build does not know, or a seat
  * remedy naming no seat, reads as no remedy at all, so a refusal from a newer

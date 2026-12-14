@@ -363,12 +363,6 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
       "held on somebody else's day but for a lead's own reorder",
     suite: "routes/me/MyWork.test.tsx",
   },
-  "app/palette/answer.ts": {
-    why:
-      "the palette's answer from the company's knowledge, asked only for a reader " +
-      "who may ask, and telling an anonymous or unbound one what would let them",
-    suite: "app/palette/Palette.test.tsx",
-  },
   "routes/chatlet/Room.tsx": {
     why:
       "a room's Join bar above its composer, for a room the reader may read and is not " +

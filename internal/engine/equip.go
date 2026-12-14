@@ -48,7 +48,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		GrantHeld:         e.grantHeld,
 		Events:            e.telemetry(),
 		Recall:            e.prefetcher(c),
-		Compact:           e.compactorFor(c),
 		EpisodeLimit:      c.Config.Learning.Episodic.RetrievalLimit,
 		RefreshesPerTurn:  c.Config.Learning.PersonalMemory.MaxRefreshesPerTurn,
 		SkillBodyMax:      refinement.MaxBodyChars,
@@ -260,7 +259,7 @@ func (e *Engine) a2aService(c *Company) *a2a.Service {
 		return nil
 	}
 	svc, err := a2a.New(a2a.NewCoordStore(e.backends.Fleet), e.wakes(),
-		a2a.Options{Directory: agentSeats{org: c.Org}, Mailboxes: e.mailboxConfirmer()})
+		a2a.Options{Directory: agentSeats{org: c.Org}, Mailboxes: e.mailboxConfirmer(), Mint: e.mint})
 	if err != nil {
 		// Logged rather than returned: agent-to-agent messaging is
 		// optional, and refusing to boot over it takes the node down.

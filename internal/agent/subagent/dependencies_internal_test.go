@@ -1,31 +1,15 @@
 package subagent
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
-	"github.com/crewlet/crewlet/internal/compact"
 )
 
-type answerFitter struct {
-	err    error
-	budget []int
-}
-
-func (f *answerFitter) Fit(_ context.Context, kind compact.Kind, text string, budget int) (compact.Result, error) {
-	f.budget = append(f.budget, budget)
-	if f.err != nil {
-		return compact.Result{From: len(text)}, f.err
-	}
-	return compact.Result{Text: `{"summary":"condensed"}`, Compacted: true, From: len(text)}, nil
-}
-
-// AN ANSWER IS CARRIED WHOLE while the answers together fit: each one is
-// bounded where it was made, so a task waiting on two workers is never handed
-// a rewrite — and never a fragment.
+// AN ANSWER IS CARRIED WHOLE while the answers together fit, so a task waiting
+// on two workers is never handed a fragment.
 func TestDependencyAnswersAreWholeWithinTheBudget(t *testing.T) {
 	t.Parallel()
 	big := strings.Repeat("finding ", 2000) // 16 KB, past the old per-answer cut
@@ -33,50 +17,38 @@ func TestDependencyAnswersAreWholeWithinTheBudget(t *testing.T) {
 		{ID: "a", Status: StatusOK, Text: big},
 		{ID: "b", Status: StatusOK, Output: map[string]any{"files": []any{"x.go"}}},
 	}
-	fit := &answerFitter{}
-	got := withDependencies(context.Background(), fit, "do the thing", deps).Text
+	got := withDependencies("do the thing", deps).Text
 	if !strings.Contains(got, big) || !strings.Contains(got, `{"files":["x.go"]}`) {
 		t.Fatal("an answer within the budget was not carried whole")
 	}
-	if len(fit.budget) != 0 {
-		t.Fatalf("answers within the budget were rewritten %d time(s)", len(fit.budget))
+	if strings.Contains(got, "left out here") {
+		t.Fatal("an answer within the budget was elided")
 	}
 }
 
-// PAST THE BUDGET, AN ANSWER OVER ITS SHARE IS REWRITTEN — marked as one —
-// and one under its share is still whole.
-func TestAFanInPastTheBudgetIsCondensedNotCut(t *testing.T) {
+// PAST THE BUDGET, AN ANSWER OVER ITS SHARE KEEPS BOTH ENDS AND SAYS ITS MIDDLE
+// WAS LEFT OUT, within its share; one under its share is still whole.
+//
+// Mutation: carry the over-share answer whole, or keep only its start, and a
+// case goes red.
+func TestAFanInPastTheBudgetIsElidedNotCut(t *testing.T) {
 	t.Parallel()
-	huge := strings.Repeat("row of results\n", 9000) // ~135 KB
+	huge := "FIRST ROW\n" + strings.Repeat("row of results\n", 9000) + "LAST ROW" // ~135 KB
 	deps := []Result{
 		{ID: "wide", Status: StatusOK, Text: huge},
 		{ID: "small", Status: StatusOK, Text: "three files changed"},
 	}
-	fit := &answerFitter{}
-	got := withDependencies(context.Background(), fit, "merge them", deps).Text
-	if strings.Contains(got, huge[:1000]+"…") || strings.Contains(got, huge) {
-		t.Fatal("the over-share answer was carried whole or cut, not condensed")
+	got := withDependencies("merge them", deps).Text
+	if strings.Contains(got, huge) {
+		t.Fatal("the over-share answer was carried whole")
 	}
-	if !strings.Contains(got, "condensed by a model") || !strings.Contains(got, `{"summary":"condensed"}`) {
-		t.Fatalf("the rewrite is missing or unmarked:\n%s", got[:400])
+	for _, want := range []string{"FIRST ROW", "LAST ROW", "left out here", "three files changed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q", want)
+		}
 	}
-	if !strings.Contains(got, "three files changed") {
-		t.Fatal("an answer under its share was touched")
-	}
-	if len(fit.budget) != 1 || fit.budget[0] != dependencyBudget/2 {
-		t.Fatalf("budgets asked = %v, want one share of %d", fit.budget, dependencyBudget/2)
-	}
-}
-
-// NO REWRITE IS NOT A CUT: the dependent task needs its input, so an answer
-// that could not be condensed is carried whole.
-func TestAnAnswerThatCannotBeCondensedIsCarriedWhole(t *testing.T) {
-	t.Parallel()
-	huge := strings.Repeat("row of results\n", 9000)
-	got := withDependencies(context.Background(), &answerFitter{err: compact.ErrUnavailable},
-		"merge", []Result{{ID: "wide", Status: StatusOK, Text: huge}}).Text
-	if !strings.Contains(got, huge) {
-		t.Fatal("an answer that could not be condensed was not carried whole")
+	if len(got) > dependencyBudget+4<<10 {
+		t.Errorf("the prompt is %d bytes, past the %d-byte budget", len(got), dependencyBudget)
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/compact"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -756,9 +755,8 @@ func TestAListedEpisodeCarriesItsOpeningsAndOneReadHasItWhole(t *testing.T) {
 
 // WHAT A SEAT IS SHOWN WHOLE IS LISTED WHOLE. The screen's opening is the
 // prompt's own figure (learning.EpisodeAccountBytes): an ask exactly that long
-// is one a recalled turn shows a seat whole — no rewrite asked for — and the
-// listing carries it whole too; a byte longer, the prompt condenses it and the
-// listing opens it. Two figures, they drift: a screen cutting what every seat
+// is one a recalled turn shows a seat whole, and the listing carries it whole
+// too; a byte longer, the prompt leaves its middle out and the listing opens it. Two figures, they drift: a screen cutting what every seat
 // reads whole, or listing whole what no seat was ever shown.
 func TestWhatASeatIsShownWholeIsListedWhole(t *testing.T) {
 	t.Parallel()
@@ -777,10 +775,12 @@ func TestWhatASeatIsShownWholeIsListedWhole(t *testing.T) {
 			t.Fatalf("episode %s: %v", ep.ID, err)
 		}
 	}
-	// The zero binding can rewrite nothing: a text the prompt asks it to
-	// condense would fail, and one shown whole never reaches it.
-	if prompt := learning.PastTurns(t.Context(), turns[:1], compact.Bound{}, at); prompt[0].Ask != shown {
+	prompt := learning.PastTurns(turns, at)
+	if prompt[0].Ask != shown || prompt[0].Elided {
 		t.Fatalf("the prompt showed a %d-byte ask as %q, want it whole", at, prompt[0].Ask)
+	}
+	if !prompt[1].Elided {
+		t.Fatalf("the prompt showed a %d-byte ask whole", at+1)
 	}
 	reader := &memread.Reader{Owner: n.owner, Local: n.stores}
 	got, err := reader.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{})

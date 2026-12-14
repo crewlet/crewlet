@@ -267,11 +267,6 @@ type Runner struct {
 	// load, a reanchor, a join), each of which replaces the rows it claimed
 	// about. UNDER mu.
 	reached Position
-	// changed is the position of the last record a committed transaction of
-	// this loop CHANGED A ROW with (every record but a barrier, [writesNoRow]),
-	// and the checkpoint wherever cursor is set, for reached's reason
-	// ([Runner.Changed]). UNDER mu.
-	changed Position
 	// checkpointAt is the broker's instant for the record at the cursor's
 	// sequence, zero where unknown ([cursorRow.storedAt]). UNDER mu AND MOVED
 	// WITH cursor: a sequence paired with another record's instant is a false
@@ -482,7 +477,6 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		// [Runner.checkpointAt] gives.
 		cursor:       checkpoint,
 		reached:      checkpoint,
-		changed:      checkpoint,
 		checkpointAt: d.CheckpointStoredAt,
 	}, nil
 }
@@ -565,34 +559,6 @@ func (r *Runner) mayCommitBeside(batch []Record) bool {
 		return false
 	}
 	return !r.verify || highest(batch, Position{}).Packed() <= r.cursor.Packed()
-}
-
-// Change is one reading of where this node's rows last changed ([Runner.Changed]).
-type Change struct {
-	// At is the position of the last record this node committed that changed a
-	// row: every record but a barrier.
-	At Position
-
-	// loads is [Runner.rows] when read: a load reprocesses what an earlier
-	// build retained, changing rows without moving a position.
-	loads uint64
-}
-
-// String is the reading as one token, which two readings of the same rows share
-// and two of different rows do not.
-func (c Change) String() string { return fmt.Sprintf("%s#%d", c.At, c.loads) }
-
-// Changed is where this node's rows LAST CHANGED, beside how many times they
-// may have been replaced or reloaded. Two equal readings are of the same rows.
-//
-// NOT [Runner.Reached] OR [Runner.Committed]: both move on every barrier, which
-// every linearizable read writes, so a cache keyed on them (the knowledge
-// answers) is retired by its own reads. This moves on everything but a barrier
-// ([writesNoRow]), a retained record included.
-func (r *Runner) Changed() Change {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return Change{At: r.changed, loads: r.rows}
 }
 
 // reach moves the reached position over what run carries that writes no row
@@ -699,7 +665,7 @@ func (r *Runner) Reanchored(at Position, created, storedAt time.Time) error {
 	}
 	r.created = created
 	r.cursor, r.checkpointAt = at, storedAt
-	r.reached, r.changed = at, at
+	r.reached = at
 	r.rows++
 	// The divergence's node-estate record is about the checkpoint this left;
 	// [Runner.recallDiverged] removes it on its next read.
@@ -1248,7 +1214,7 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 	if at.Generation != r.cursor.Generation {
 		r.truncated = nil
 	}
-	r.cursor, r.reached, r.changed = at, at, at
+	r.cursor, r.reached = at, at
 	r.rows++
 	if IdentityOf(keyed, live, !keyed.IsZero()) == StreamRecreated {
 		// The rows are still another stream's: the verdict holds.
@@ -1889,7 +1855,6 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 			// Together, for [Runner.checkpointAt]'s reason.
 			r.cursor, r.checkpointAt = at, row.storedAt
 		}
-		r.changed = r.cursor
 		r.rows++
 		// A starting run owes a verification of that record before applying past
 		// it: a boot is when a node meets a broker restored from an older copy.
@@ -2292,8 +2257,6 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 	var consumed []Record
 	var committedAt Position
 	var committedRecord time.Time
-	// The last record this transaction changed a row with ([Runner.Changed]).
-	var changed Position
 	var tally results
 	var rows int
 	var boundBy string
@@ -2314,7 +2277,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 		// retention that may not have committed.
 		consumed, committedAt, tally, rows, boundBy = consumed[:0], Position{}, results{}, 0, ""
 		notes = notes[:0]
-		committedRecord, changed = time.Time{}, Position{}
+		committedRecord = time.Time{}
 		txStart := r.now()
 
 		hasDeferred, err := r.anyDeferred(ctx, tx)
@@ -2345,9 +2308,6 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				}
 			}
 
-			// Every record changes a row ([Runner.Changed]) but a barrier applied
-			// here; one retained below is a row of the deferral index.
-			wrote := true
 			switch {
 			case rec.verdict == recordseal.KeyUnknown:
 				// Same disposition as a record from a newer build: "cannot read
@@ -2419,13 +2379,9 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 						tally.applied++
 						tally.version = max(tally.version, rec.V)
 					}
-					wrote = !writesNoRow(rec, r.spec.ArbitratedKinds)
 				}
 			}
 
-			if wrote {
-				changed = rec.Position
-			}
 			consumed = append(consumed, rec)
 			highWater = rec.Position
 			switch {
@@ -2486,7 +2442,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 	}
 	// Every waiter at or below the reached position the commit leaves, never
 	// below it: barriers already reached past it stay reached.
-	r.waiters.release(r.advance(at, committedRecord, changed))
+	r.waiters.release(r.advance(at, committedRecord))
 	if tally.retained > 0 {
 		// What the batch retained, which no Apply call saw ([RetentionHook]),
 		// AFTER the deferral index refresh so a listener reads this batch's.
@@ -2751,14 +2707,10 @@ func (r *Runner) refreshDeferred(ctx context.Context) error {
 }
 
 // advance moves the in-memory checkpoint the publisher's fast path reads to a
-// committed position, with reached and changed ([Runner.Changed]), and answers
-// the reached position it leaves.
-func (r *Runner) advance(at Position, record time.Time, changed Position) Position {
+// committed position, with reached, and answers the reached position it leaves.
+func (r *Runner) advance(at Position, record time.Time) Position {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.changed.Packed() < changed.Packed() {
-		r.changed = changed
-	}
 	if r.cursor.Packed() < at.Packed() {
 		// The pair moves together ([Runner.checkpointAt]).
 		r.cursor, r.checkpointAt = at, record

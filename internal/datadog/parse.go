@@ -3,6 +3,7 @@ package datadog
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 
@@ -100,6 +101,8 @@ func (p *Parser) Source() string { return Backend }
 // monitor tagged with a seat that does not exist is a TYPO the operator must
 // see: the spine records an undeliverable notification with the handle on it,
 // and dropping it here would make the typo silent.
+//
+// Every copy is sequenced on Datadog's clock, the alert's `date`.
 func (p *Parser) Parse(_ context.Context, w types.RawWebhook, _ *notify.Registry) ([]notify.Routed, error) {
 	alert := decode(w)
 
@@ -152,8 +155,16 @@ func (p *Parser) Parse(_ context.Context, w types.RawWebhook, _ *notify.Registry
 		})
 	}
 
-	return out, nil
+	return notify.Sequence(out,
+		notify.Sequenced{At: notify.UnixMilli(alert.Date), Late: DeliveryWindow}), nil
 }
+
+// DeliveryWindow is how late a Datadog alert's instant is honoured: a day.
+// Datadog retries a 5xx or a missed connection five times, 15 s per attempt,
+// and documents no backoff or time bound (docs.datadoghq.com, "Webhooks"),
+// while a retry queues that service's later pings behind it, so a retry's
+// reach has no documented end. A day bounds it as for Jira and Confluence.
+const DeliveryWindow = 24 * time.Hour
 
 // inbound assembles one recipient's copy.
 //

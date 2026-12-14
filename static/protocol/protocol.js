@@ -1442,7 +1442,7 @@ var LIMIT_SETTINGS = [
 * A refusal's remedy, read off the wire: where a person changes the limit a
 * refusal was caused by (ADR-0060). The engine sends it beside a budget
 * refusal's words, on a question the assistant refused (`429
-* budget_exhausted`), a turn's error frame, and an act's refusal.
+* budget_exhausted`) and a turn's error frame.
 *
 * READ, NEVER TRUSTED AS TYPED: a setting this build does not know, or a seat
 * remedy naming no seat, reads as no remedy at all, so a refusal from a newer
@@ -4299,14 +4299,12 @@ var SessionKeepAlive = class {
 *    write that lands in no log a question reads. A wrong one is SILENT: a
 *    write filed under `null` raises no floor, so the screen's next read may
 *    come from before the press;
-*  - `apps` — the apps ANY ONE of which the change needs, in the order its
-*    authority row names them: its app for an app's change (Gitlet for every
-*    change on the code log, ADR-0110), the row's own set for one that draws
-*    on whichever of several the caller holds (`answer_knowledge`, the
-*    tracker and the knowledge base it answers from), and none for a change
-*    no app holds (pausing a seat, answering an executor). What a control
-*    the engine does not offer is held with —
-*    "needs Worklet access" — so a reader is told what to ask an admin for
+*  - `apps` — the app the change needs, as its authority row names it: its
+*    app for an app's change (Gitlet for every change on the code log,
+*    ADR-0110), and none for a change no app holds (pausing a seat,
+*    answering an executor). What a control the engine does not offer is
+*    held with — "needs Worklet access" — so a reader is told what to ask an
+*    admin for
 *    (`lib/useWriteAccess.ts`). It is the authority table's, stated per row
 *    rather than guessed from the domain: a change can need an app and land
 *    in no log;
@@ -4363,13 +4361,6 @@ var ACTIONS = {
 		domain: "tracker",
 		apps: ["worklet"],
 		refreshes: ["work_search"],
-		scope: "person"
-	},
-	answer_knowledge: {
-		args: ["q"],
-		domain: null,
-		apps: ["worklet", "doclet"],
-		refreshes: [],
 		scope: "person"
 	},
 	update_work_item: {
@@ -5347,7 +5338,7 @@ var ACTIONS = {
 * (`protocol/writeOutcome.ts`, `sentenceOf`): a refusal the engine answered
 * with a `detail`, which it writes only in a person's words (ADR-0060), is
 * shown in that `detail`, as an executor's question somebody already
-* answered names who did and a spent token budget names whose it was; and a
+* answered names who did; and a
 * sentence below that asks for a wait (`unavailable`, `identity_unavailable`)
 * gives way to the engine's own sentence for the code where the answer
 * carries no `Retry-After`, since the engine said waiting won't change it.
@@ -5388,7 +5379,6 @@ var ACT_ERRORS = {
 	notes_full: "The turn already holds as many notes as it can before it reads them. Send this again once it has read them, at its next step.",
 	notes_spent: "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
 	not_running: "It is not running any more.",
-	budget_exhausted: "The token budget for this window is spent. Raise it, or wait for the window to reset.",
 	company_held: "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
 	store_full: "The company’s file store is full, so nothing was saved. Ask an operator to make room; trying again won’t help until then.",
 	unavailable: "This node could not make the change just now. Try again in a moment.",
@@ -5539,7 +5529,6 @@ function writeFailed(err) {
 		reason: err.reason,
 		retryable,
 		...wait === null ? {} : { retryAfterMs: wait },
-		remedy: err.remedy,
 		lookAgain: LOOK_AGAIN.has(code)
 	};
 }
@@ -5574,7 +5563,6 @@ var WORDED_FOR_A_PERSON = /* @__PURE__ */ new Set([
 	"notes_full",
 	"notes_spent",
 	"not_running",
-	"budget_exhausted",
 	"company_held",
 	"unavailable",
 	"internal_error",
@@ -5714,21 +5702,9 @@ function refusedFieldSentence(tool, fields) {
 * abort, which is not an answer at all.
 */
 var ROWS = ACTIONS;
-/** Resolves after ms, or rejects as an abort ([isAbort]) once signal aborts. */
-function pause(ms, signal) {
-	const aborted = () => new DOMException("The press was abandoned.", "AbortError");
-	return new Promise((done, fail) => {
-		if (signal?.aborted) return fail(aborted());
-		const stop = () => {
-			clearTimeout(timer);
-			fail(aborted());
-		};
-		const timer = setTimeout(() => {
-			signal?.removeEventListener("abort", stop);
-			done();
-		}, ms);
-		signal?.addEventListener("abort", stop, { once: true });
-	});
+/** Resolves after ms. */
+function pause(ms) {
+	return new Promise((done) => setTimeout(done, ms));
 }
 /**
 * A fresh operation key: a UUIDv7, stamped with the instant the gesture began.
@@ -5768,7 +5744,7 @@ async function act(tool, args, options = {}) {
 	for (let asked = 0; reask && asked < 3; asked++) {
 		if (result.kind !== "unknown" || result.retryAfterMs === void 0) break;
 		options.onRecheck?.();
-		await pause(result.retryAfterMs, options.signal);
+		await pause(result.retryAfterMs);
 		const again = await attempt(tool, args, opId, options);
 		if (again.kind === "refused") break;
 		result = again;
@@ -5789,11 +5765,9 @@ async function attempt(tool, args, opId, options) {
 		({body} = await rest.request("POST", `/operator/act/${pathSegment(tool)}`, {
 			body: { args },
 			contentType: "application/json",
-			headers: { "Idempotency-Key": opId },
-			signal: options.signal
+			headers: { "Idempotency-Key": opId }
 		}));
 	} catch (err) {
-		if (isAbort(err)) throw err;
 		if (!(err instanceof RestError)) return unknown(CONNECTION_DROPPED);
 		return refusalOf(tool, opId, err, floors);
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -149,7 +150,23 @@ func (p *Parser) Parse(ctx context.Context, w types.RawWebhook, reg *notify.Regi
 	}
 
 	targets = append(targets, p.thread(ctx, h, fan)...)
-	return build(h, targets, reg), nil
+	return notify.Sequence(build(h, targets, reg), notify.Sequenced{At: sequencedAt(h), Late: DeliveryHorizon}), nil
+}
+
+// sequencedAt is GitHub's instant for a delivery that adds to a thread, to the
+// second: a comment's creation (on an issue, a pull request's conversation or
+// a diff line) and a review's submission. Every other event is no message in a
+// thread (an assignment, a state change, a failed run), so it keeps its
+// receipt. Ties at one second fall back to arrival order. GitHub retries no
+// delivery; its redelivery, within [DeliveryHorizon], sends the same body.
+func sequencedAt(h hook) time.Time {
+	switch h.Event {
+	case EventIssueComment, EventReviewNote:
+		return h.Comment.CreatedAt
+	case EventReview:
+		return h.Review.SubmittedAt
+	}
+	return time.Time{}
 }
 
 // routeIssue handles an issue's own lifecycle.

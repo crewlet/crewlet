@@ -52,7 +52,6 @@ import type { ActionTool } from "~/protocol/act.ts";
 import type { Act } from "~/lib/useAct.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { accessToAsk } from "~/lib/authorityRemedy.ts";
-import { LimitRemedy } from "./LimitRemedy.tsx";
 
 export interface WriteButtonProps<T extends ActionTool> extends Omit<
   ButtonProps,
@@ -227,9 +226,6 @@ export function RefusalNote<T extends ActionTool>({ write }: { write: Act<T> }) 
       {/* ONE SENTENCE where access would admit: the refusal and its remedy
           said the same thing twice. */}
       {accessToAsk(refusal) ?? marked(refusal.sentence, "inherit")}
-      {/* WHERE THE LIMIT THAT REFUSED IT IS RAISED, for a refusal a limit
-          caused, behind the gate of the editor it opens. */}
-      <LimitRemedy remedy={refusal.remedy} />
     </RefusalStrip>
   );
 }

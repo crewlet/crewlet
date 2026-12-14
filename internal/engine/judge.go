@@ -17,10 +17,8 @@ import (
 // the seat, no epoch) is not a failure: extension.Consider reads it as "do
 // not ask".
 //
-// use is the turn's attribution: the judge's evidence rewrites are filed
-// under it, and its Budget meters the judge's own call, held only after the
-// evidence is rendered, since a rewrite can fill the window the call would be
-// refused in ([extension.LLMJudge.WithHold]).
+// use's Budget meters the judge's own call, asked immediately before it
+// ([extension.LLMJudge.WithHold]).
 func (e *Engine) judgeFor(c *Company, handle string, use auxspend.Use) extension.Judge {
 	if c == nil || c.Org == nil || c.Models == nil {
 		return nil
@@ -38,13 +36,10 @@ func (e *Engine) judgeFor(c *Company, handle string, use auxspend.Use) extension
 		return nil
 	}
 	// NewLLMJudge returns nil for a nil provider, the same nil-judge path.
-	// The seat's compactor rewrites evidence past its budget for the judge
-	// rather than cutting it or carrying it whole.
 	key := member.Key
 	inFlight := inFlightProvider{inner: member.Provider,
 		begin: func() func() { return c.Models.Begin(seat, phase.Judge, key) }}
-	judge := extension.NewLLMJudge(inFlight, member.Key).
-		WithCompactor(e.seatCompactor(c, handle, use))
+	judge := extension.NewLLMJudge(inFlight, member.Key)
 	if use.Budget != nil {
 		judge = judge.WithHold(use.Budget)
 	}

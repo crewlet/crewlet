@@ -21,7 +21,7 @@ func personRecord(node, day, person string, models ...string) usage.Record {
 	}
 	for i, m := range models {
 		r.Tokens = append(r.Tokens, usage.Tokens{Phase: "auxiliary",
-			Worker: string(types.AuxAnswerKnowledge), Model: m,
+			Worker: string(types.AuxAssistantTitle), Model: m,
 			Input: int64(400 * (i + 1)), Output: 20, Total: int64(400*(i+1)) + 20, Calls: 1})
 	}
 	return r
@@ -33,7 +33,7 @@ func (e *events) personAsked(at time.Time, handle, role string, input, output in
 	e.t.Helper()
 	e.seq++
 	rec := types.AuxiliarySpend{ActorSeat: handle, ActorRole: role,
-		Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge,
+		Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 		Model: "haiku", ProviderKey: "cheap", Calls: 1,
 		InputTokens: input, OutputTokens: output, TotalTokens: input + output,
 		SpendDays: []types.SpendDay{{Day: e.day(at), InputTokens: input, OutputTokens: output,

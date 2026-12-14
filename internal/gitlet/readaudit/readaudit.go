@@ -58,6 +58,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coalesce"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -100,10 +101,13 @@ type Ledger struct {
 
 // New is an empty ledger publishing through pub. A nil publisher (a node with
 // no queue, which records no event of any kind) keeps and publishes nothing.
-func New(pub coalesce.Publisher) *Ledger {
+// mint is the instant of a record whose reads name none
+// ([coalesce.Records.Mint]).
+func New(pub coalesce.Publisher, mint func() fleettime.Started) *Ledger {
 	return &Ledger{l: coalesce.New(pub, coalesce.Records[key, bucket]{
 		Type: types.CodeFetched{}.EventType(),
 		Seal: seal,
+		Mint: mint,
 		Held: func(held []*bucket) []any {
 			var reads int64
 			for _, b := range held {

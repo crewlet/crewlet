@@ -147,32 +147,6 @@ test("a change in an app the reader lacks names that app", () => {
   ).toMatchObject({ block: "not_served" });
 });
 
-// A CHANGE THAT NEEDS AN APP AND LANDS IN NO LOG. `answer_knowledge` spends a
-// model call and writes nothing a question reads, and it is either of the two
-// apps it answers from: a reader holding neither is told either would do,
-// where reading the app off the log the write lands in told them the engine
-// does not make the change. The CONTROL is a reader holding one app, whom the
-// app does not hold — what holds them is the engine's own list. Mutation: read
-// the app off `domain` again and the first reads `not_served`.
-test("a change several apps open names each of them to a reader holding none", () => {
-  const none: ViewerState = {
-    ...BOUND,
-    grants: [],
-    worklet: false,
-    doclet: false,
-    chatlet: false,
-    acts: [],
-  };
-  expect(writeAccess("answer_knowledge", none, "open", EVERY)).toEqual({
-    can: false,
-    block: "no_access",
-    reason: "This change needs Worklet or Doclet access. An admin can give it to you.",
-  });
-  expect(
-    writeAccess("answer_knowledge", { ...none, grants: ["doclet"], doclet: true }, "open", EVERY),
-  ).toMatchObject({ block: "not_served" });
-});
-
 // A QUEUED WRITE IS ONE THE PERSON WALKED AWAY FROM believing it happened:
 // offline outranks every other reason, including a reader who could act.
 test("offline outranks everything, a bound person included", () => {

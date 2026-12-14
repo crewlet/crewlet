@@ -80,9 +80,6 @@ var trustDoors = map[string]trustDoor{
 		// A hand-back's note, as wait_for_browser tells it.
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
-	"internal/agent/builtin/answerknowledge.go:workDescription": {hosted, []string{
-		"internal/agent/builtin.TestAnAnswerReadsItsSourcesAsTheirWritersWords",
-	}},
 	"internal/events/types/a2a.go:colleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
 	}},

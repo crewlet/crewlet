@@ -250,35 +250,6 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 			authz.ActionPageCreate, authz.Object{Kind: authz.KindPage},
 			true, authz.ReasonGrant},
 
-		// --- any app --------------------------------------------------- //
-		{"a person using Doclet asks it", personLeading("sam", doclet),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			true, authz.ReasonGrant},
-		{"so does a person using Worklet", personLeading("sam", worklet),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			true, authz.ReasonGrant},
-		{"somebody using neither has nothing to search", personLeading("sam"),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			false, authz.ReasonNoGrant},
-		// AND CHAT IS NOT ONE OF THE APPS IT DRAWS ON: the answer searches
-		// the pages and the board, never a room, so a person using chat alone
-		// has nothing to search either.
-		{"a person using chat alone has nothing to search", personLeading("sam", chat),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			false, authz.ReasonNoGrant},
-		{"a seat never does — it has a search and a model of its own",
-			seat("sre", iam.Apps...), authz.ActionKnowledgeAnswer,
-			authz.Object{Kind: authz.KindCompany}, false, authz.ReasonSeatRefused},
-		// AND NEITHER DOES A CREDENTIAL ACTING AS ITSELF, whatever it holds:
-		// the answer runs on the model of the seat its asker acts as, and it
-		// acts as none.
-		{"a credential bound to no seat has no model to answer on",
-			machine("ci:release", admin), authz.ActionKnowledgeAnswer,
-			authz.Object{Kind: authz.KindCompany}, false, authz.ReasonUnseated},
-		{"nor does a person the directory binds to none", person("jane.doe", admin),
-			authz.ActionKnowledgeAnswer, authz.Object{Kind: authz.KindCompany},
-			false, authz.ReasonUnseated},
-
 		// --- the chat -------------------------------------------------- //
 		{"chat posts in a room", personLeading("sam", chat), authz.ActionChatPost,
 			authz.Object{Kind: authz.KindChannel}, true, authz.ReasonGrant},

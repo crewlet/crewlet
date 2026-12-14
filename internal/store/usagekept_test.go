@@ -111,7 +111,7 @@ func readRecord(t *testing.T, id string, at time.Time, agent, page string) store
 func personRecord(t *testing.T, id string, at time.Time, seat string, total int) store.EventRecord {
 	t.Helper()
 	rec := types.AuxiliarySpend{ActorSeat: seat, ActorRole: "Founder",
-		Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge, Model: "haiku",
+		Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle, Model: "haiku",
 		ProviderKey: "cheap", Calls: 1, InputTokens: total, TotalTokens: total}
 	payload, err := json.Marshal(rec)
 	if err != nil {

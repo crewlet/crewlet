@@ -83,6 +83,8 @@ export interface UnitForm {
 
 export interface SeatForm {
   readonly name: string;
+  /** What the seat does, one line; empty for none. */
+  readonly title: string;
   /** Editable only on a seat this draft created. */
   readonly handle: string;
   readonly email: string;
@@ -234,6 +236,7 @@ export function seatForm(
   const contact = isRecord(data.contact) ? data.contact : {};
   return {
     name: text(data.name),
+    title: text(data.title),
     handle: text(data.handle),
     email: text(data.email),
     goal: text(data.goal),
@@ -488,6 +491,7 @@ export function seatParts(
   };
   const set: FieldSet[] = [
     ...(editableHandle ? textPart(["handle"], initial.handle, form.handle, line) : []),
+    ...textPart(["title"], initial.title, form.title, line),
     ...textPart(["email"], initial.email, form.email, line),
     ...textPart(["goal"], initial.goal, form.goal, prose),
     ...textPart(["backstory"], initial.backstory, form.backstory, prose),

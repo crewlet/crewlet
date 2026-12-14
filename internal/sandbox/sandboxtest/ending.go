@@ -370,7 +370,7 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 	}
 	collection := sandbox.StopCollection{
 		Ending: decided.Ending.ID, InputTokens: 9000, OutputTokens: 1000,
-		CacheReadTokens: 4000, CacheWriteTokens: 500, Condensed: sandbox.AuxTokens{Input: 30, Output: 7},
+		CacheReadTokens: 4000, CacheWriteTokens: 500,
 		Charged: true, CompanyCharged: true, Published: true,
 	}
 	if _, won, err := s.CollectStop(ctx, "t1", sandbox.StopCollection{Ending: "another-ending"}); err != nil || won {
@@ -382,8 +382,7 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 	}
 	got := mustGet(t, s, "t1")
 	if got.Stop == nil || !got.Stop.Collected || got.Stop.InputTokens != 9000 || got.Stop.OutputTokens != 1000 ||
-		got.Stop.CacheReadTokens != 4000 || got.Stop.CacheWriteTokens != 500 ||
-		got.Stop.Condensed != collection.Condensed || got.Stop.By != "founder" {
+		got.Stop.CacheReadTokens != 4000 || got.Stop.CacheWriteTokens != 500 || got.Stop.By != "founder" {
 		t.Fatalf("the stop reads %+v, want the collection recorded beside who made it", got.Stop)
 	}
 	if !got.Charged || !got.CompanyCharged || !got.Launch.Published {

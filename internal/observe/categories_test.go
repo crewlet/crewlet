@@ -194,29 +194,6 @@ func TestAnEnvelopeTimestampParsesAsTheProjectionReadsIt(t *testing.T) {
 	}
 }
 
-func TestAnEventWithNoTimestampIsStillReadable(t *testing.T) {
-	t.Parallel()
-	// A zero time lands in year 1, permanently below every read floor: the
-	// row exists and no query returns it. The store refuses it outright,
-	// which would drop the event entirely — so it is stamped instead, one
-	// write late rather than lost.
-	ev := events.New(types.AgentPhaseStarted{RoleName: "CEO"}, events.TraceContext{})
-	ev.Timestamp = time.Time{}
-
-	rec, ok := observe.Record(ev)
-	if !ok {
-		t.Fatal("not persisted")
-	}
-	if rec.Time.IsZero() {
-		t.Error("a zero timestamp reached the store, where the row is unreadable")
-	}
-	env, _ := observe.Envelope(ev)
-	if env.Timestamp == "" {
-		t.Error("a zero timestamp reached the projection as an empty string, " +
-			"which skips its ordering guard entirely")
-	}
-}
-
 func TestTheEnvelopePayloadIsFlatForTheClient(t *testing.T) {
 	t.Parallel()
 	// The wire contract says a payload is one flat object of the

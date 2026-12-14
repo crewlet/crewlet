@@ -6102,12 +6102,6 @@ ul.md-tasks > li > input[type="checkbox"] {
 .prose.md > * + .md-heading {
   margin-top: var(--spacing-4);
 }
-/* Inside dimmed words — the palette's answer — it keeps the dimming: emphasis
-   within a block set quieter than the page, never a line louder than the
-   block it is in. */
-.prose.md.muted .md-heading {
-  color: var(--color-text-secondary);
-}
 
 /* WORDS QUOTED UNDER A LINE (`components/Said.tsx`): a reply under "You
    replied" in an Inbox row or a decision row. Set in the line's own size and

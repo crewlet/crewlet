@@ -119,7 +119,10 @@ func mergeNotifications(prompts notify.Prompts, evs []*events.Event) (*events.Ev
 		}
 		notes = append(notes, *n)
 		at = append(at, ev.Timestamp)
-		if latest == nil || ev.Timestamp.After(latest.Timestamp) {
+		// The LAST of a tie, as notify.Coalesce's stable chronological order
+		// takes it: a mint held across a measure stamps equal instants, and
+		// the envelope must be the constituent its flat fields mirror.
+		if latest == nil || !ev.Timestamp.Before(latest.Timestamp) {
 			latest = ev
 		}
 	}

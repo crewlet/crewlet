@@ -129,15 +129,13 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		return builtin.Actor{Handle: "founder", Kind: worklet.AuthorOperator}, nil
 	}
 	company := &org.Organization{Name: "Acme"}
-	answers := newAnswerRig()
 	served := builtin.OperatorTools(builtin.OperatorDeps{
 		Work: work, Pages: full.Pages, Knowledge: full.Knowledge, Chat: talk,
 		Org:  func() *org.Organization { return company },
 		Runs: builtin.RunDeps{Desk: &deskFake{}, Actor: actor},
 		Pauses: builtin.SeatPauseDeps{Pauses: coordmem.NewFleet(), Announce: &announced{},
 			Org: func() *org.Organization { return company }, Actor: actor},
-		Steer:  builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
-		Answer: builtin.AnswerDeps{Models: answers.model, Budget: answers.budget, Actor: actor},
+		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
 		// THE CODE READS AS EVERY SURFACE WIRES THEM (Gitlet and the
 		// requester ceiling's halves) AND ITS WRITES, or the catalogue serves
 		// none of them, nor the readers audit or a person's own code mark.
@@ -179,8 +177,7 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		}
 	}
 	for _, name := range append([]string{builtin.AnswerExecutorTool, builtin.PauseSeatTool,
-		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AnswerKnowledgeTool,
-		builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.CodeRepoReadersTool,
+		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.CodeRepoReadersTool,
 		builtin.CodeMarkInboxTool, builtin.CodeMarkViewedTool}, append(chatlet.OperatorOnlyTools(),
 		builtin.AtlasWriteTools...)...) {
 		if !slices.Contains(only, name) {

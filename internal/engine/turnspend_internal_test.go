@@ -15,14 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/compact"
-	"github.com/crewlet/crewlet/internal/config"
-	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/period"
-	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -483,139 +476,32 @@ func TestAFailedSegmentNamesThePhaseThatBroke(t *testing.T) {
 	}
 }
 
-type cardModels struct {
-	answer string
-	err    error
-}
-
-func (m cardModels) Auxiliary(*org.Role, auxspend.Use) (chain.Member, error) {
-	if m.err != nil {
-		return chain.Member{}, m.err
-	}
-	return chain.Member{Key: "aux", Provider: cardProvider(m)}, nil
-}
-
-type cardProvider cardModels
-
-func (cardProvider) Model() string { return "aux" }
-func (p cardProvider) Complete(context.Context, llm.Request) (*llm.Completion, error) {
-	return &llm.Completion{Content: p.answer}, nil
-}
-
-// A TURN'S CARD IS WHOLE, REWRITTEN OR POINTED AWAY — NEVER CUT. The card is
-// the one line a person reads for a turn, and a summary cut at its cap read as
-// the turn's whole account.
-func TestATurnCardIsWholeRewrittenOrPointedAway(t *testing.T) {
+// A TURN'S CARD IS WHOLE OR KEEPS BOTH ENDS — NEVER CUT. The card is the one
+// line a person reads for a turn, and a summary cut at its cap read as the
+// turn's whole account. Past its cap it keeps the account's opening and its
+// conclusion with a note saying to open the turn, and the tracker, which
+// refuses a card past [worklet.MaxTurnSummary], takes it however long the
+// account was.
+//
+// Mutation: drop cardNoteRoom, and the card passes the tracker's bound.
+func TestATurnCardIsWholeOrKeepsBothEnds(t *testing.T) {
 	t.Parallel()
-	seat := &org.Role{Name: "Writer"}
-	if got := turnCard(t.Context(), compact.Bound{}, "fixed it"); got != "fixed it" {
+	if got := turnCard("fixed it"); got != "fixed it" {
 		t.Errorf("a short account was altered: %q", got)
 	}
-	long := strings.Repeat("The turn investigated the flaky test and ", 40) + "opened !42."
-	fit := compact.New(cardModels{answer: "Fixed the flaky test; opened !42."}, compact.NewCache()).
-		For(seat, auxspend.Use{Stage: types.AuxStageTurn, TurnID: "run-1"})
-	if got := turnCard(t.Context(), fit, long); got != condensedCard+"Fixed the flaky test; opened !42." {
-		t.Errorf("a long account was not rewritten and marked: %q", got)
+	for _, n := range []int{40, 400, 600_000} {
+		long := "The turn looked at the flaky test. " + strings.Repeat("It investigated the cache key and ", n) +
+			"opened !42."
+		got := turnCard(long)
+		if len(got) > worklet.MaxTurnSummary {
+			t.Fatalf("a %d-byte account's card is %d bytes, past the tracker's %d", len(long), len(got),
+				worklet.MaxTurnSummary)
+		}
+		if !strings.HasPrefix(got, "The turn looked at the flaky test.") || !strings.HasSuffix(got, "opened !42.") ||
+			!strings.Contains(got, cardWhole) {
+			t.Errorf("a %d-byte account's card is %q, want its two ends and a pointer to the turn", len(long), got)
+		}
 	}
-	got := turnCard(t.Context(), compact.Bound{}, long)
-	if len(got) > worklet.MaxTurnSummary || strings.Contains(got, "investigated") ||
-		!strings.Contains(got, "open the turn") {
-		t.Errorf("an account with no rewrite was %q, want a pointer to the turn and no fragment", got)
-	}
-}
-
-// A TURN'S CARD IS PAID FOR BY ITS TASK. The card is rewritten after the
-// segment's tally was summed, so the rewrite tallies on its own and is added
-// as the charge is written, filed under the turn like its other auxiliary
-// calls.
-func TestACardsRewriteIsChargedToItsTask(t *testing.T) {
-	t.Parallel()
-	seat := &org.Role{Name: "Dev"}
-	c := meteredCompany(config.TokenBudget{}, seat)
-	registry, err := phase.NewRegistry([]phase.Entry{{Key: "cheap", Provider: &cardRewriter{
-		answer: "Fixed the flaky test; opened !42.", in: 900, out: 30}}})
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	c.Models = registry
-	pub := &capturedEvents{}
-	e := &Engine{auxSpend: auxspend.NewLedger(pub)}
-	e.epoch.current.Store(c)
-
-	tel := dispatchTel(&workletItem)
-	tel.handle = seat.Handle()
-	tel.auxSpent.Add(segmentAux(1))
-	charge := tel.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil,
-		time.Unix(1_700_000_060, 0).UTC())
-	before := charge.record.Spend
-	charge.record.Summary = strings.Repeat("The turn investigated the flaky test and ", 40) + "opened !42."
-
-	charge = e.withCards(t.Context(), charge)
-	if charge.record.Summary != condensedCard+"Fixed the flaky test; opened !42." {
-		t.Fatalf("the card was not rewritten: %q", charge.record.Summary)
-	}
-	if got, want := charge.record.Spend.Tokens(), before.Tokens()+930; got != want {
-		t.Fatalf("the task is charged %d tokens, want %d: the segment's own and the "+
-			"card rewrite's 930", got, want)
-	}
-	e.auxSpend.Flush(t.Context())
-	recs := pub.records(t)
-	if len(recs) != 1 || recs[0].Stage != types.AuxStageTurn || recs[0].TurnID != fixtureRun ||
-		recs[0].Purpose != types.AuxCondense(string(compact.KindOutcome)) {
-		t.Fatalf("the rewrite was recorded as %+v, want the turn's condense_outcome", recs)
-	}
-}
-
-// A TURN THE BUDGET ENDED STILL GETS ITS CARD.
-//
-// Once a window is full the turn's meter holds every call of the turn, since
-// what they buy feeds a round never sent. The card is not such a call: it is
-// the task's record of the turn, written after the last round, and a turn a
-// budget ended is the one a person most needs it for. So its rewrite is not
-// asked of the meter.
-func TestATurnTheBudgetEndedStillGetsItsCard(t *testing.T) {
-	t.Parallel()
-	seat := &org.Role{Name: "Dev", TokenBudget: org.TokenCeilings{period.Day: 100}}
-	c := meteredCompany(config.TokenBudget{}, seat)
-	rewriter := &cardRewriter{answer: "Fixed the flaky test; ran out of budget.", in: 90, out: 10}
-	registry, err := phase.NewRegistry([]phase.Entry{{Key: "cheap", Provider: rewriter}})
-	if err != nil {
-		t.Fatalf("NewRegistry: %v", err)
-	}
-	c.Models = registry
-	e := &Engine{auxSpend: auxspend.NewLedger(&capturedEvents{})}
-	e.epoch.current.Store(c)
-
-	// The segment's meter, holding the seat's day its last call filled.
-	fleet := coordmem.NewFleet()
-	m := &meter{budgets: fleet, agentScope: scopeOf(t, c, seat), basis: basisOf(c, seat), clock: fleetOn(time.Now)}
-	if err := m.Record(t.Context(), 150, fixedAt(time.Now())); err != nil {
-		t.Fatalf("Record: %v", err)
-	}
-	if m.Held(t.Context()) == nil {
-		t.Fatal("the meter holds nothing; this case asserts nothing")
-	}
-	tel := dispatchTel(&workletItem)
-	tel.handle, tel.budget = seat.Handle(), m
-	charge := tel.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Failed}, nil,
-		time.Unix(1_700_000_060, 0).UTC())
-	charge.record.Summary = strings.Repeat("The turn investigated the flaky test and ", 40) + "stopped."
-
-	charge = e.withCards(t.Context(), charge)
-	if charge.record.Summary != condensedCard+"Fixed the flaky test; ran out of budget." {
-		t.Fatalf("the card of a turn the budget ended was not condensed: %q", charge.record.Summary)
-	}
-}
-
-// cardRewriter answers a card rewrite at a known cost.
-type cardRewriter struct {
-	answer  string
-	in, out int
-}
-
-func (cardRewriter) Model() string { return "aux" }
-func (p *cardRewriter) Complete(context.Context, llm.Request) (*llm.Completion, error) {
-	return &llm.Completion{Model: "aux", Content: p.answer, InputTokens: p.in, OutputTokens: p.out}, nil
 }
 
 // A RESUMED SEGMENT'S END COUNTS THE WORKERS ITS RUN DELEGATED TO. They ran

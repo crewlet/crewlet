@@ -5056,6 +5056,16 @@
             "null"
           ]
         },
+        "title": {
+          "description": "What the seat does, in words: Software Engineer, Founder. Shown beside the name wherever the seat is introduced, and a colleague lookup finds the seat by it, so the name can be anything. One line, at most 100 characters. Optional.",
+          "maxLength": 100,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "token_budget": {
           "$ref": "#/$defs/TokenBudget",
           "description": "This seat's own token ceilings per calendar window on the company clock: day, week and month, each optional. Absent = only the company's ceilings apply."

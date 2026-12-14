@@ -93,11 +93,11 @@ func TestAnAuxiliaryRecordIsPartOfItsSeatsDay(t *testing.T) {
 	}
 }
 
-// A PERSON'S SPEND IS THEIR OWN DAY, NEVER A SEAT'S. A question answered on
-// the operator surface is spent for the person whose credential asked it: the
+// A PERSON'S SPEND IS THEIR OWN DAY, NEVER A SEAT'S. A call made for a
+// person's Ask Crewlet conversation is spent for the person who asked: the
 // record names no agent, so it is no seat's cell, and it names the person as
 // its envelope's actor. Folded with the seats it would vanish (no agent id to
-// file it under) — which is how a person's questions were missing from every
+// file it under) — which is how a person's spend was missing from every
 // named spend window — so the day carries it as the person's.
 func TestAPersonsAuxiliarySpendIsTheirDayNotASeats(t *testing.T) {
 	t.Parallel()
@@ -107,10 +107,10 @@ func TestAPersonsAuxiliarySpendIsTheirDayNotASeats(t *testing.T) {
 	w := usageDayOf(day, day.Add(24*time.Hour))
 	for i, rec := range []types.AuxiliarySpend{
 		{ActorSeat: "maya", ActorRole: "Founder", Stage: types.AuxStageOperator,
-			Purpose: types.AuxAnswerKnowledge, Model: "haiku", ProviderKey: "cheap",
+			Purpose: types.AuxAssistantTitle, Model: "haiku", ProviderKey: "cheap",
 			Calls: 1, InputTokens: 400, OutputTokens: 20, TotalTokens: 420},
 		{ActorSeat: "maya", ActorRole: "Founder", Stage: types.AuxStageOperator,
-			Purpose: types.AuxAnswerKnowledge, Model: "haiku", ProviderKey: "cheap",
+			Purpose: types.AuxAssistantTitle, Model: "haiku", ProviderKey: "cheap",
 			Calls: 2, InputTokens: 100, OutputTokens: 10, TotalTokens: 110},
 		{Agent: "seat-1", RoleName: "Dev", Stage: types.AuxStageTurn,
 			Purpose: types.AuxMemoryFilter, Model: "haiku", ProviderKey: "cheap",
@@ -144,8 +144,8 @@ func TestAPersonsAuxiliarySpendIsTheirDayNotASeats(t *testing.T) {
 		t.Fatalf("maya = %+v, want her one cell under her seat's role", maya)
 	}
 	cell := maya.Tokens[0]
-	if cell.Phase != "auxiliary" || cell.Worker != string(types.AuxAnswerKnowledge) ||
+	if cell.Phase != "auxiliary" || cell.Worker != string(types.AuxAssistantTitle) ||
 		cell.Total != 530 || cell.Calls != 3 || cell.Input != 500 {
-		t.Fatalf("maya's cell = %+v, want both questions' 530 tokens over 3 calls", cell)
+		t.Fatalf("maya's cell = %+v, want both records' 530 tokens over 3 calls", cell)
 	}
 }

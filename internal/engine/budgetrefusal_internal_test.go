@@ -151,10 +151,8 @@ func TestEveryRefusalTheCounterAnswersReachesTheLatch(t *testing.T) {
 	}
 }
 
-// A TURN'S METER AND A PERSON'S ANSWER CHARGE THROUGH THE COUNTER THAT TELLS.
-//
-// Both places a gate is built (a turn's meter, the answer budget) take this
-// node's counter; one built over the bare fleet store refuses unseen.
+// A TURN'S METER CHARGES THROUGH THE COUNTER THAT TELLS: it takes this node's
+// counter, and one built over the bare fleet store refuses unseen.
 func TestTheGatesChargeThroughTheCounterThatTellsTheMeters(t *testing.T) {
 	t.Parallel()
 	lead := &org.Role{Name: "Lead"}
@@ -168,13 +166,6 @@ func TestTheGatesChargeThroughTheCounterThatTellsTheMeters(t *testing.T) {
 	}
 	if !woke(e.refusals) {
 		t.Fatal("a turn's refused round did not reach the live meters")
-	}
-	e.refusals.admitted(coord.OrgScope)
-	if _, refused, err := AnswerBudget(e).Refusing(t.Context()); err != nil || !refused {
-		t.Fatalf("Refusing = (%v, %v), want the full day to refuse the question", refused, err)
-	}
-	if !woke(e.refusals) {
-		t.Error("a person's refused question did not reach the live meters")
 	}
 }
 

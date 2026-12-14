@@ -579,6 +579,7 @@ func replyBatch(n, size int) sandbox.RecordedAnswer {
 	for range n {
 		body := strings.Repeat("<", size)
 		ev := events.New(types.ExternalNotification{Body: body}, events.TraceContext{})
+		ev.Timestamp = base // as the queue stamped the delivery
 		raw, err := json.Marshal(ev)
 		if err != nil {
 			panic(err)

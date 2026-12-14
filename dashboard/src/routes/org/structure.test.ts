@@ -43,3 +43,19 @@ test("the finder ranks a name or handle that starts with the term first", () => 
   expect(findSeats(index, term)[0]?.name.toLowerCase().startsWith(term.toLowerCase())).toBe(true);
   expect(findSeats(index, "   ")).toEqual([]);
 });
+
+// A TITLE FINDS THE SEAT ITS NAME HIDES, ranked as a name would be; a seat
+// with no title is found as before.
+//
+// Mutation: leave the title out of the finder's words, and "software" finds nobody.
+test("the finder finds a seat by its title as it would by its name", () => {
+  const org = structuredClone(CHART_ORG);
+  const swe = org.units?.[1]?.children?.[0]?.roles?.[0];
+  expect(swe?.handle).toBe("swe");
+  swe!.title = "Software Engineer";
+  const index = indexOrg(org);
+  expect(findSeats(index, "software").map((s) => s.handle)).toEqual(["swe"]);
+  // Before FE, which only its unit (Engineering) puts in the list.
+  expect(findSeats(index, "engineer").map((s) => s.handle)).toEqual(["swe", "fe"]);
+  expect(findSeats(index, "devrel").map((s) => s.title)).toEqual([""]);
+});

@@ -22,13 +22,12 @@
   - `internal/api/workapi.TestTheWorkSurfaceAnswersAPersonInAPersonsWords`
   - `internal/agent/builtin.TestEveryAnswerAPersonCanBeGivenIsWordedForAPerson`
   - `internal/api.TestARefusedAssistedWriteTellsTheModelAndNeverTheAnswer`
-  - `internal/caveat.TestEveryRemedyNamesAKnownSetting`
-  - `internal/caveat.TestARefusalCrossesToAPeerWithItsRemedy`
+  - `internal/caveat.TestARefusalCrossesToAPeerWithItsWords`
   - `internal/caveat.TestTheDashboardKnowsEverySettingARemedyNames`
   - `internal/caveat.TestTheDashboardReadsARemedyAsTheEngineWritesIt`
   - `internal/assistant.TestASpentBudgetNamesTheCeilingToRaise`
   - `internal/api/assistantapi.TestABudgetRefusalIsATooManyRequestsWithItsReset`
-  - `internal/api/operator.TestASpentBudgetAnswersBudgetExhausted`, and the compile errors a caveat or a refusal phrasing built outside its package meets (their fields are unexported), and a free sentence handed to `operator.Fail` meets (it takes a `caveat.Refusal`)
+  - the compile errors a caveat or a refusal phrasing built outside its package meets (their fields are unexported), and a free sentence handed to `operator.Fail` meets (it takes a `caveat.Refusal`)
 - **Cost-when-tried:** answering a decision in the dashboard Inbox left a warning toast that never went away, telling a person "backend-engineer is woken by this but is not asked to answer it. Use ask: backend-engineer, or @-mention them, if you are expecting a reply." The sentence was `comment_on_work_item`'s `warnings`, written for a model, and `useAct` showed every receipt warning verbatim as a sticky toast. The same path carried a project's default-assignee advice naming `write_project` and `default_assignee`, internal task ids from a retried create, and a near-duplicate tag sentence appended into the `labels_created` list of slugs. PR #408 fixed the one branch that fired on an answer, and the class stayed open. Refusals took the same route: `operator.Fail` put the tool's sentence in `detail` and the dashboard's `RefusalNote` drew it, so a decision answered with a choice the question did not offer was refused with "comment_on_work_item was refused: … change the argument this names (`answers`, or `choice`) and comment again".
 - **Tag-status:** unreleased
 
@@ -98,12 +97,9 @@ take) answer their code and `tool`, and log what a developer needs.
 The words say what happened; a person who can raise the limit then still has to
 find it. So such a refusal carries a **remedy** beside its words: a value naming
 the setting (`caveat.Setting`: the company's `token_budget`, a seat's, or
-`assistant.token_budget`) and, for a seat's, the seat. It rides the
-`caveat.Refusal` it belongs to (constructed by the catalog's
-`TokenBudgetSpent`, and carried across the estate router with the words), and
-`operator.Fail` answers it as `remedy` beside `detail`. The Dashboard
-Assistant's own refusals answer it too, with no `caveat.Refusal` of their own:
-the turn route's `429 budget_exhausted` and a turn's `budget_exhausted` error
+`assistant.token_budget`) and, for a seat's, the seat. The Dashboard
+Assistant's refusals carry it, with no `caveat.Refusal` of their own: the turn
+route's `429 budget_exhausted` and a turn's `budget_exhausted` error
 frame name the ceiling the meter refused by, through one mapping from the
 meter's scope (`org` or `person`) to the setting. The remedy is a value, not a
 sentence and not an address: the dashboard's link table (`lib/remedy.ts`)
@@ -170,7 +166,7 @@ catalogue, coercion, project, tag, dependency and move code, and
 arms); the page tools and Doclet's refusals, the tool-less page verbs among
 them; the artifact tools' remaining arms (an edit that does not apply, content
 and upload refusals, a turn's publish quota, sources, folders, sharing) and
-the artifact data tools; the run, pause, steer and knowledge-answer tools;
+the artifact data tools; the run, pause and steer tools;
 Chatlet's tools and a person's chat gestures (an argument past its grammar or
 its cap, a gesture the room's rule refuses its caller, an archived room, a
 message carrying all the emoji it may, a name another room holds, a room this

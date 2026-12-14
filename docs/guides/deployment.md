@@ -409,7 +409,10 @@ alarm classes read the week of the alarms' history on the fleet's time too. A to
 [calendar windows](../concepts/coordination.md#token-budgets-are-windows) are cut at the latest edge and a
 hold on one waits for its end at the earliest, so every node has rolled to the next window before a
 parked seat runs again, each at most 20 seconds off; a resume held on one, or on a model's limit, is
-[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). The reasoning is
+[held the same way](../concepts/code-sandbox.md#mid-run-clarification-ask_and_wait). An
+[event's](../concepts/event-system.md#an-events-instant) `timestamp` is stamped at the latest edge as it is
+published, held to the same 10 seconds and never waiting for a measure, so events two nodes publish order on
+the fleet's time within 20 seconds. The reasoning is
 [ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
 
 **Unmeasured, each side reads its own clock**, as before fleet time: the first
@@ -424,6 +427,13 @@ grant, a held act's lapse and an Ask Crewlet proposal likewise, so each ends at 
 where an hour a side could end a short window at once). Then a deadline is
 honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.
+An event's instant is the node's own clock then too, past the same 10 seconds,
+and each one is counted on `crewlet.event_instants.unmeasured`
+([metrics](../reference/metrics.md)). After a boot a node stamps its own
+clock until its second clock beat reads back, one beat (10 seconds) after its
+first, while its beats land and a data node's row lands between them; each
+failed beat adds a beat, up to 40 seconds after its first row, past which it
+needs two landed beats again.
 
 ### The room the stream's volume needs
 
@@ -2859,25 +2869,24 @@ and on the [live token meter](../reference/api-endpoints.md#the-live-token-meter
 the next charge the scope admits clears it, as does the window turning over. The
 gate turns work away two ways, both recorded: it refuses a round's charge, or,
 once a window is already full (a context assembly, a rewrite, an executor's
-launch, a person's answers or an earlier round took it there), it turns the work
+launch or an earlier round took it there), it turns the work
 away before its first call, since that call would be billed and then refused.
 The second way covers every refusal of a full window the engine can see coming:
 a turn stops its next call, the
 [budget park](../concepts/agent-runtime.md#the-budget-park) defers a seat's
-delivery, a person's `answer_knowledge` question is refused, and the reflection
-stage declines a pass. Each is recorded on the scope a charge would be refused by
+delivery, and the reflection stage declines a pass. Each is recorded on the scope a charge would be refused by
 (the company's before the seat's), a turn's once per window for each part of the
 turn. Because the counter carries every refused round, `GET /budgets`, the live
 meter and the park all read a refusing window **over** its ceiling by the round
 that crossed it, never just short; `refused_at` is when the gate last said no. A
 window filled with nothing asked of it since (a background pass, an executor
-whose turn has not resumed, and no later delivery, question or pass for that
+whose turn has not resumed, and no later delivery or pass for that
 scope) carries no `refused_at` until something is, though its `state` is already
 `refusing`.
 
 A model call cannot be checked by its own size first. A turn's round is judged
 when charged because a verdict still has something to stop: its tools and every
-later model call of the turn, each refused before being sent. Four other spends
+later model call of the turn, each refused before being sent. Three other spends
 have nothing left to stop once their size is known, so each is **post-charged**
 (added to the counters in the windows it is recorded in, without a verdict)
 behind a gate that reads the room left *before* it starts:
@@ -2912,13 +2921,6 @@ behind a gate that reads the room left *before* it starts:
   the completion filled; the turn makes no further call, auxiliary or not, while
   that window is full, except its task card's rewrite (the turn's record, made
   after its last round).
-- **A person's knowledge answer**: the dashboard's ⌘K answer
-  ([`answer_knowledge`](../reference/api-endpoints.md#answering-a-question-from-the-companys-knowledge)).
-  It is a person's question, not a seat's work, so it is gated on the
-  **company's** windows alone (refused `budget_exhausted` before any model call
-  when one has no room) and recorded on the company's counter alone, though it
-  runs on the auxiliary model of the seat the asker is bound to (so a credential
-  bound to no seat is refused it).
 
 In each case the next round the seat or company attempts is refused against the
 recorded figure; for a turn's own auxiliary calls and for a launch its resumed

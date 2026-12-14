@@ -47,7 +47,7 @@ func TestTheLiveAndStoredProducersAgreeOnAnAuxiliaryRecord(t *testing.T) {
 			Calls: 4, InputTokens: 900, OutputTokens: 40, TotalTokens: 940,
 			CacheReadTokens: 300},
 		"a person's": {ActorSeat: "maya", ActorRole: "Founder",
-			Stage: types.AuxStageOperator, Purpose: types.AuxAnswerKnowledge,
+			Stage: types.AuxStageOperator, Purpose: types.AuxAssistantTitle,
 			Model: "haiku", ProviderKey: "cheap", Calls: 1, TotalTokens: 70},
 	} {
 		t.Run(name, func(t *testing.T) {

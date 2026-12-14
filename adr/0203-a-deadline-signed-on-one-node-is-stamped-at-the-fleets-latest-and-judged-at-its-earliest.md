@@ -138,6 +138,22 @@
   - `internal/api/queries.TestTheLatestRunPrefersNewerTruthOverAStaleLiveRun`
   - `internal/advisor/duty.TestALineIsWrittenOnlyWhileThisHoldersOwnClaimStands`
   - `internal/advisordomain.TestAnInterruptedRunBeginsAtItsDeadHoldersFleetStart`
+  - `internal/fleettime.TestStartedMeasuredStampsWhatStartedStampsAndSaysWhetherAMeasureBoundIt`
+  - `internal/queue/memory.TestConformance` and `internal/queue/jetstream.TestConformance`, for queuetest's `publish_mints_a_zero_timestamp_from_the_contracts_mint` and `a_set_timestamp_is_kept`
+  - `internal/engine.TestTheEventMintCountsTheInstantsItStampsOnItsOwnClock`
+  - `internal/engine.TestEveryEventInstantANodeMakesComesFromItsMint`
+  - `internal/engine.TestAHeldParkNoticeCarriesOneInstantThroughEveryAttempt`
+  - `internal/coalesce.TestARecordSealedWithNoInstantCarriesOneInstantThroughEveryAttempt`
+  - `internal/sandbox.TestALaunchsTwoCopiesCarryOneInstant`
+  - `internal/sandbox.TestACompletionsTwoCopiesCarryOneInstant`
+  - `internal/a2a.TestAWakeCarriesTheInstantItsChannelRecorded`
+  - `internal/engine.TestTheEventMintNeverStepsBackAcrossMeasures`
+  - `internal/notify.TestAnAppsInstantIsHeldToItsReceipt`
+  - `internal/notify.TestAWakeWithNoInstantTakesItsDeliverys`
+  - `internal/slack.TestTwoRepliesOfOneThreadAreReadInSlacksOrder`
+  - `internal/datadog.TestEveryDatadogCopyIsSequencedOnDatadogsClock`
+  - `internal/changefeed.TestADeliveryCarriesItsRecordsBrokerInstant`
+  - `internal/engine.TestADomainsWakesAreReadAsItsLogStoredThem`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -324,6 +340,86 @@ register, or a measure erring past `objstore.AssumedClockSkew` (or past a
 tighter cap a window asks, `fleettime.Clock.WithinAtMost`). Then a deadline is
 honoured late or refused early by the two raw clocks' difference, and an
 unmeasured signer ahead of the fleet stamps a later expiry than it should.
+
+## An event's instant
+
+**The queue mints an event's instant as it publishes it.** An event whose
+`timestamp` is zero takes the publishing client's mint (`queue.WithMint`,
+applied in `queue.Options.Stamp` before any listener, consumer or broadcast
+sees it); one that names an instant keeps it. The engine's mint is one
+function: `Started`'s latest edge on fleet time held to
+`fleettime.WindowClockErr`, read without waiting
+(`fleettime.Clock.StartedMeasured`). Unmeasured it is the node's own clock,
+and counted (`crewlet.event_instants.unmeasured`). So events two measured
+nodes publish order on the fleet's time within 2·`WindowClockErr`, where raw
+clocks put them as far apart as the nodes' skew.
+
+**A node's measured instants are monotonic.** A measured instant is held at
+the latest measured one the node minted before it, so a later measure with a
+smaller `within` or a larger offset cannot reorder a seat's events. A held
+stamp leads the fleet's time by at most 2·`WindowClockErr`: a measured stamp
+is the fleet's time plus the measure's error plus its `within`, the error at
+most `within` and `within` at most the cap (`WithinAtMost(WindowClockErr)` in
+`newEventMint`, which `fleettime.Clock.read` applies: a measure past it reads
+as none). **An unmeasured instant carries no fleet guarantee**, of order or of
+monotonicity across the boot or a lapse past the cap: it is the node's own
+clock, off by its skew (at most `objstore.AssumedClockSkew`), about 10 seconds
+after a boot while its beats land and at most 40 seconds on failed beats
+([deployment](../docs/guides/deployment.md#every-machines-clock)). It neither
+raises nor reads the floor: raised by a fast clock, the floor would pin every
+later measured instant for as long as that clock's skew; read by a slow one,
+every unmeasured instant would pin to one stale instant as long. A client with no
+mint stamps the wall clock (`fleettime.New(nil, nil)`), which steps back only
+when the wall clock does, as every stamp did before the mint.
+
+**Within 2·`WindowClockErr` is the worst case**, 20 seconds: fleet time
+orders events better than raw clocks only where their skew passes about twice
+a measure's `within`. A healthy `within` is about three round trips to the
+register. Measured on one host (a 1 Gbit/s link, 30 beats, true skew zero):
+0.8 to 1.2 ms on a member and 3 to 4 ms on a leaf, p50 to max, and two nodes'
+leads differing by at most 4 ms. Inferred from those round trips: a few
+milliseconds on a LAN and about seconds across regions, where NTP holds
+clocks within 0.1 to 1 ms.
+
+**So a wake takes the instant its change's sequencer gave it**, and a
+thread's order does not rest on the band. A vendor's delivery wakes under the
+vendor's own instant (Slack's message `ts`, Jira's and Confluence's
+`timestamp`, Datadog's alert `date`, and on GitHub and GitLab a comment's, a
+note's or a review's creation, the events that add to a thread), held to [receipt − the vendor's
+retry window, receipt] at receipt (`notify.Sequenced`): a retry keeps its
+instant, one ahead of the receipt is the receipt, and a payload with none is
+the receipt. GitHub's and GitLab's instants are whole seconds before GitLab
+19.0, and two replies within one fall back to arrival order, which the
+dispatch's stable sort keeps. A domain's change wakes
+under its log's broker instant (`changefeed.Record.StoredAt`), the instant
+its rows order by, which the change feed reads off the record it relays and
+every redelivery reads alike. The band applies only to events minted on
+several nodes with no sequencer: a2a, the scheduler, and a code host's event
+that adds to no thread.
+
+**A producer that publishes one value more than once seals its instant from
+the same mint as it builds it**: a held park notice, a coalesced record, the
+two copies of an executor's launch and completion announcements. The instant
+is half the store's `(event_time, event_id)` key, so a retry or a second copy
+the queue minted anew would be a second row. a2a stamps a channel's row and
+the wake it sends from one reading of the mint.
+
+**The type is `Started`**: its readers order and age events, and its mint is
+the edge that never ages one early. `Happened` would make every publish wait
+for a measure. `events.Event.Timestamp` takes this type, its JSON unchanged
+([#1406](https://github.com/crewlet/crewlet/issues/1406)); until then its
+readers take it as a plain time.
+
+Rejected, **the broker's stamp** (JetStream's message time) as the mint,
+though a domain log's stamp a change feed relays is a wake's instant (above):
+
+- the event store's row is written by the publishing node's publish
+  listener (`observe.Writer`), which runs before any acknowledgement and
+  sees no broker stamp;
+- custody reads another stream, whose leader stamps another instant;
+- a live feed hands the handler the event without the message's metadata;
+- each re-publish of one value is stamped anew, and the instant is half the
+  retry identity the store collapses on.
 
 ## Why the obvious alternative is wrong
 

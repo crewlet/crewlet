@@ -119,6 +119,7 @@ import {
   IDENTITY_FIXED,
   IDENTITY_HELP,
   NAME_HELP,
+  TITLE_HELP,
   UnitTypeField,
   placeOnFields,
   unitTypeLabel,
@@ -1145,6 +1146,7 @@ function seatFieldPaths(
 ): Segment[][] {
   return [
     ["name"],
+    ["title"],
     // An existing seat's handle is a read-only fact, so a problem about it
     // belongs at the top of the form with the rest.
     ...(minted ? [["handle"] as Segment[]] : []),
@@ -1263,16 +1265,26 @@ function SeatEditor({
           error={errorFor(["name"])}
         />
         <ConfigField
-          label="Email"
-          kind="email"
-          value={form.email}
-          onChange={(email) => set({ email })}
+          label="Title"
+          value={form.title}
+          onChange={(title) => set({ title })}
           required={false}
-          disabled={disabled || keyLimit !== null}
-          help={keyLimit ?? undefined}
-          error={errorFor(["email"])}
+          disabled={disabled}
+          placeholder={human ? "Founder" : "Software Engineer"}
+          help={TITLE_HELP}
+          error={errorFor(["title"])}
         />
       </div>
+      <ConfigField
+        label="Email"
+        kind="email"
+        value={form.email}
+        onChange={(email) => set({ email })}
+        required={false}
+        disabled={disabled || keyLimit !== null}
+        help={keyLimit ?? undefined}
+        error={errorFor(["email"])}
+      />
       {minted ? (
         <ConfigField
           label="Handle"
@@ -1388,7 +1400,15 @@ function SeatEditor({
         {
           id: "profile",
           label: "Profile",
-          paths: [["name"], ["handle"], ["email"], ["goal"], ["backstory"], ["responsibilities"]],
+          paths: [
+            ["name"],
+            ["title"],
+            ["handle"],
+            ["email"],
+            ["goal"],
+            ["backstory"],
+            ["responsibilities"],
+          ],
           content: (
             <>
               {identity}
@@ -1464,6 +1484,7 @@ function SeatEditor({
           label: "Profile",
           paths: [
             ["name"],
+            ["title"],
             ["handle"],
             ["email"],
             ["avatar"],

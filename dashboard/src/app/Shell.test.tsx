@@ -1492,7 +1492,6 @@ const REFUSED_RUN: Act<"run_schedule"> = {
     retryable: false,
     grants: [],
     reason: "",
-    remedy: null,
   },
   run: vi.fn(async () => null),
   retry: vi.fn(async () => null),

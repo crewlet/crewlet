@@ -119,9 +119,10 @@ type seatGroup struct {
 	roles []*config.Role
 }
 
-// key is what a group is known by across documents: its unit and its job.
+// key is what a group is known by across documents: its unit and its job,
+// which the title names as much as the goal and responsibilities state it.
 func groupKey(unit string, r *config.Role) string {
-	return unit + "\x00" + r.Goal + "\x00" + strings.Join(r.Responsibilities, "\x1f")
+	return unit + "\x00" + r.Title + "\x00" + r.Goal + "\x00" + strings.Join(r.Responsibilities, "\x1f")
 }
 
 // groupsOf is every group of c's agent seats, each one's seats in the chart's

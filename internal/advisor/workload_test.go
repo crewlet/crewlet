@@ -51,6 +51,37 @@ func TestASeatHoldingItsTwinsShareOfTheWorkIsMovedToIt(t *testing.T) {
 	}
 }
 
+// A TITLE NAMES THE JOB, NOT THE NAME: two seats titled alike are twins whatever they are called,
+// and two named alike but for a number are not once their titles say different jobs.
+// Mutation: leave the title out of the job (groupKey and jobWord), and both cases turn.
+func TestSeatsTitledAlikeAreTwinsWhateverTheirNames(t *testing.T) {
+	t.Parallel()
+	held := func(handle string, open int, started []string) worklet.HeldOpen {
+		return worklet.HeldOpen{Handle: handle, Open: open, Keys: started, NotStarted: len(started),
+			NotStartedKeys: started}
+	}
+	todo := []string{"ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5"}
+
+	titled := replace(t, replace(t, stallShape,
+		"  - name: QA\n", "  - name: QA\n    title: Software Engineer\n"),
+		"  - name: Ops\n", "  - name: Ops\n    title: Software Engineer\n")
+	ev := advisor.Evidence{Work: worklet.WorkPatterns{Open: worklet.OpenWork{
+		Holders: []worklet.HeldOpen{held("qa", 27, todo), held("ops", 2, nil)}}}}
+	got := stalls(t, titled, ev, advisor.ClassWorkImbalance)
+	if len(got) != 1 || got[0].Subject.Seat != "qa" || got[0].Fix.Reassign == nil || got[0].Fix.Reassign.To != "ops" {
+		t.Errorf("findings = %+v, want QA's work moved to Ops, both Software Engineers", got)
+	}
+
+	apart := replace(t, replace(t, twinShape(t),
+		"  - name: Dev\n", "  - name: Dev\n    title: Backend Engineer\n"),
+		"  - name: Dev 2\n", "  - name: Dev 2\n    title: Frontend Engineer\n")
+	ev = advisor.Evidence{Work: worklet.WorkPatterns{Open: worklet.OpenWork{
+		Holders: []worklet.HeldOpen{held("dev", 27, todo), held("dev-2", 2, nil)}}}}
+	if got := stalls(t, apart, ev, advisor.ClassWorkImbalance); len(got) != 0 {
+		t.Errorf("a backend and a frontend engineer were read as one job: %+v", got)
+	}
+}
+
 // WORK BLOCKED A DAY ON NOTHING ANYONE HOLDS is one finding for the company, the holders inside,
 // its fix asking Crewlet to find why each waits; a wait set within the day is none.
 // Mutation: drop the day's bar, and the fresh wait is counted.

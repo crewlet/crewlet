@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/crewlet/crewlet/internal/learning"
 )
 
 // EACH REVISION GETS ITS OWN PASSES, and a company with no model gets only the
@@ -107,46 +105,6 @@ roles:
 	// The display name is not an address, so the assertion above is the
 	// handle working, not any string resolving.
 	_, err := complete(t.Context(), "Senior Developer", "system", "user")
-	if err == nil || !strings.Contains(err.Error(), "no seat with that handle") {
-		t.Errorf("a display name resolved a seat: %v", err)
-	}
-}
-
-// AN EPISODE IS CONDENSED ON ITS SEAT, FOUND BY HANDLE: the pass names the
-// seat by the handle the episodes are keyed on ([learning.FitFunc]), and a
-// lookup by display name resolves nobody, so every oversized field would be
-// refused rather than condensed.
-//
-// Ended at the lookup, as the compaction case is: a text under its budget is
-// returned untouched by a seat that resolved, so only the refusal names a
-// failed lookup.
-func TestEpisodeCondensingResolvesItsSeatByHandle(t *testing.T) {
-	t.Parallel()
-	e := engineOver(t)
-	c := companyFor(t, `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    gateway:
-      model: m
-roles:
-  - name: Senior Developer
-    handle: dev
-    llm: gateway
-    llm_auxiliary: gateway
-`)
-	fit := e.episodeFit(c)
-	if fit == nil {
-		t.Fatal("no condenser on a company whose seat has an auxiliary model")
-	}
-	if _, err := fit(t.Context(), "dev", learning.FieldTask, "short", 1<<10); err != nil &&
-		strings.Contains(err.Error(), "no seat with that handle") {
-
-		t.Errorf("the seat's own handle resolved nobody: %v — every oversized "+
-			"field on this company is carried whole", err)
-	}
-	_, err := fit(t.Context(), "Senior Developer", learning.FieldTask, "short", 1<<10)
 	if err == nil || !strings.Contains(err.Error(), "no seat with that handle") {
 		t.Errorf("a display name resolved a seat: %v", err)
 	}

@@ -121,7 +121,6 @@ var codeSentences = map[string]string{
 	"notes_full":          "The turn already holds as many notes as it can before it reads them. Send it again once it has read them, at its next step.",
 	"notes_spent":         "The turn has taken as many notes as a turn takes. Put the rest on its work item.",
 	"not_running":         "It is not running any more, or not waiting for this.",
-	"budget_exhausted":    "The token budget for this window is spent. Raise it, or wait for the window to turn over.",
 	"quota_exceeded":      "The company has used all the storage its quota allows.",
 	"artifact_trashed":    "It is in the trash. Restore it first.",
 	"artifact_purging":    "It is being deleted for good.",

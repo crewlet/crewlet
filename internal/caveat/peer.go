@@ -46,9 +46,8 @@ func RebuildFromPeer(raw []byte, out any) error {
 
 // SaidFromPeer is a refusal's phrasing a peer wrote, as the error chain
 // carries it, or nil for none: raw is the JSON the peer's
-// [Refusal.MarshalJSON] wrote, and an error is JSON that is not that. A
-// remedy this build does not know is dropped and the words kept, since the
-// words alone are still the person's. FOR THE ESTATE ROUTER ALONE, for
+// [Refusal.MarshalJSON] wrote, and an error is JSON that is not that. FOR THE
+// ESTATE ROUTER ALONE, for
 // [RebuildFromPeer]'s reason.
 func SaidFromPeer(raw []byte) (*Said, error) {
 	var peer peerRefusal
@@ -59,11 +58,7 @@ func SaidFromPeer(raw []byte) (*Said, error) {
 	if person == "" {
 		return nil, nil
 	}
-	words := Refusal{person: person}
-	if peer.Remedy != nil && peer.Remedy.valid() {
-		words.remedy = *peer.Remedy
-	}
-	return &Said{Words: words}, nil
+	return &Said{Words: Refusal{person: person}}, nil
 }
 
 var caveatType = reflect.TypeFor[Caveat]()

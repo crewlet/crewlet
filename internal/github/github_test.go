@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -2385,5 +2386,61 @@ func TestAnEmptySchemeIsNoCredential(t *testing.T) {
 		if got := github.CredentialOf(seat, func(v string) string { return v }); got != want {
 			t.Errorf("%q: credential = %q, want %q", value, got, want)
 		}
+	}
+}
+
+// A GITHUB WAKE THAT ADDS TO A THREAD IS SEQUENCED ON GITHUB'S CLOCK: a
+// comment's creation (on an issue, a pull request's conversation, a diff line)
+// and a review's submission, within the horizon GitHub redelivers in. Every
+// other event is no message in a thread and names no instant, so it keeps its
+// receipt, as a comment GitHub gave no instant does.
+//
+// Mutation: read the comment's update, the item's update for an assignment or
+// a run's, or drop a thread case, and a case goes red.
+func TestAGitHubWakeIsSequencedOnGitHubsClock(t *testing.T) {
+	t.Parallel()
+	const (
+		repo   = `"repository": {"full_name": "acme/api", "name": "api", "owner": {"login": "acme"}}`
+		item   = `"number": 7, "title": "Add the thing", "user": {"login": "author"}, "updated_at": "2026-12-13T09:30:00Z"`
+		sender = `"sender": {"login": "bob"}`
+		times  = `"created_at": "2026-12-13T09:00:01Z", "updated_at": "2026-12-13T09:30:00Z"`
+	)
+	want := time.Date(2026, 12, 13, 9, 0, 1, 0, time.UTC)
+	for _, tc := range []struct {
+		name, event, body string
+		at                time.Time
+	}{
+		{"a comment", "issue_comment", `{"action": "created", "issue": {` + item + `},
+			"comment": {"body": "@swe look", "user": {"login": "bob"}, ` + times + `},
+			` + repo + `, ` + sender + `}`, want},
+		{"a review comment", "pull_request_review_comment", `{"action": "created", "pull_request": {` + item + `},
+			"comment": {"body": "nit", "user": {"login": "bob"}, ` + times + `},
+			` + repo + `, ` + sender + `}`, want},
+		{"a review", "pull_request_review", `{"action": "submitted", "pull_request": {` + item + `},
+			"review": {"state": "approved", "user": {"login": "bob"}, "submitted_at": "2026-12-13T09:00:01Z"},
+			` + repo + `, ` + sender + `}`, want},
+		{"a comment with no instant", "issue_comment", `{"action": "created", "issue": {` + item + `},
+			"comment": {"body": "@swe look", "user": {"login": "bob"}}, ` + repo + `, ` + sender + `}`, time.Time{}},
+		{"a review request", "pull_request", `{"action": "review_requested", "requested_reviewer": {"login": "swe"},
+			"pull_request": {` + item + `}, ` + repo + `, ` + sender + `}`, time.Time{}},
+		{"an assignment", "issues", `{"action": "assigned", "assignee": {"login": "swe"},
+			"issue": {` + item + `}, ` + repo + `, ` + sender + `}`, time.Time{}},
+		{"a failed run", "workflow_run", `{"action": "completed", "workflow_run": {"name": "ci",
+			"conclusion": "failure", "actor": {"login": "swe"}, "updated_at": "2026-12-13T09:30:00Z"},
+			` + repo + `, ` + sender + `}`, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := route(t, tc.event, tc.body)
+			if len(got) == 0 {
+				t.Fatal("nobody was woken")
+			}
+			for _, r := range got {
+				if !r.Sequenced.At.Equal(tc.at) || r.Sequenced.Late != github.DeliveryHorizon {
+					t.Errorf("copy to %+v: Sequenced = %+v, want At %v within %v",
+						r.To, r.Sequenced, tc.at, github.DeliveryHorizon)
+				}
+			}
+		})
 	}
 }

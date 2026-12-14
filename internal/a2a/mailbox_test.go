@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -42,7 +41,7 @@ func confirmingService(t *testing.T, seats dir, boxes *refusing) (*a2a.Service, 
 	rec := &recorder{}
 	svc, err := a2a.New(st, rec, a2a.Options{
 		Directory: seats, Mailboxes: boxes,
-		Now:   func() time.Time { return clock },
+		Mint:  mintAt(clock),
 		NewID: func() string { return "a2a-fixed" },
 	})
 	if err != nil {

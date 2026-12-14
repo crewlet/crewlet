@@ -680,6 +680,20 @@ func serviceInstruments() []Instrument {
 				"broker keeps dropping.",
 		},
 
+		// ---- event instants -----------------------------------------------
+		{
+			Name: EventInstantsUnmeasured, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Event instants this node minted on its own clock rather " +
+				"than on the fleet's time: an event the queue stamped at " +
+				"publish, or an instant a producer sealed to publish again, " +
+				"while the node had no measure of the fleet's clock within 10 " +
+				"seconds (before its first after a boot, through a register " +
+				"outage, or past that error). Each is off by at most the " +
+				"node's own skew, which the `clock_skew` alarm judges; a count " +
+				"that keeps rising long after a boot is a node that cannot " +
+				"measure.",
+		},
+
 		// ---- signed requests ----------------------------------------------
 		{
 			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,

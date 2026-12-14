@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,8 +24,7 @@ import (
 func TestADeliveredRefIsRedactedBeforeItIsRecorded(t *testing.T) {
 	t.Parallel()
 	secret := "ghp_" + strings.Repeat("c", 36)
-	got := (&Coordinator{}).fitResult(t.Context(), PendingRun{},
-		Result{Success: true, DeliveredRefs: []string{"wip/t1", secret}})
+	got := fitResult(Result{Success: true, DeliveredRefs: []string{"wip/t1", secret}})
 	rec := collectedRecord(PendingRun{}, LaunchRecord{}, got, 0, time.Now())
 	for where, refs := range map[string][]string{
 		"the result": got.DeliveredRefs, "the record": rec.DeliveredRefs,
@@ -51,7 +49,7 @@ func TestDeliveredRefsAreDedupedAndBoundedWithTheRestCounted(t *testing.T) {
 		refs = append(refs, fmt.Sprintf("https://github.com/acme/api/pull/%d", i))
 		refs = append(refs, fmt.Sprintf("https://github.com/acme/api/pull/%d", i)) // named twice
 	}
-	got := (&Coordinator{}).fitResult(t.Context(), PendingRun{}, Result{Success: true, DeliveredRefs: refs})
+	got := fitResult(Result{Success: true, DeliveredRefs: refs})
 
 	size := 0
 	seen := map[string]bool{}
@@ -88,8 +86,7 @@ func TestDeliveredRefsAreDedupedAndBoundedWithTheRestCounted(t *testing.T) {
 func TestTheRunsReportSaysRefsTheRecordListsNoneOf(t *testing.T) {
 	t.Parallel()
 	long := "https://h/a/b/pull/1?x=" + strings.Repeat("y", MaxDeliveredRefBytes)
-	got := (&Coordinator{}).fitResult(t.Context(), PendingRun{},
-		Result{Success: true, DeliveredRefs: []string{long}})
+	got := fitResult(Result{Success: true, DeliveredRefs: []string{long}})
 	if len(got.DeliveredRefs) != 0 || got.DeliveredRefsElided != 1 {
 		t.Fatalf("listed %d and counted %d more; want none listed and the one ref counted",
 			len(got.DeliveredRefs), got.DeliveredRefsElided)
@@ -123,7 +120,7 @@ func TestADeliveredRefThatIsNotUTF8IsCountedNeverListed(t *testing.T) {
 		"https://h/a/b/pull/1\uFFFD", // what JSON makes of both, written as UTF-8: a ref of its own
 	}
 	want := []string{"wip/t1", "https://h/a/b/pull/1\uFFFD"}
-	got := (&Coordinator{}).fitResult(t.Context(), PendingRun{}, Result{Success: true, DeliveredRefs: refs})
+	got := fitResult(Result{Success: true, DeliveredRefs: refs})
 	if !slices.Equal(got.DeliveredRefs, want) || got.DeliveredRefsElided != 3 {
 		t.Errorf("listed %q and counted %d more; want %q and the 3 distinct refs that are not UTF-8",
 			got.DeliveredRefs, got.DeliveredRefsElided, want)
@@ -152,8 +149,7 @@ func TestADeliveredRefThatIsNotUTF8IsCountedNeverListed(t *testing.T) {
 
 	// A RUN WHOSE ONLY REF IS ONE lists none, and its report still says it
 	// delivered one.
-	alone := (&Coordinator{}).fitResult(t.Context(), PendingRun{},
-		Result{Success: true, DeliveredRefs: []string{"https://h/a/b/pull/1\xff"}})
+	alone := fitResult(Result{Success: true, DeliveredRefs: []string{"https://h/a/b/pull/1\xff"}})
 	if text := runReport(PendingRun{}, alone); len(alone.DeliveredRefs) != 0 || alone.DeliveredRefsElided != 1 ||
 		!strings.Contains(text, "Delivered: 1 ref(s) its report names, not listed here") {
 		t.Errorf("a run whose only ref is not UTF-8: listed %q, counted %d, its report reads %q",
@@ -198,13 +194,12 @@ func TestTheRecordNamesASessionAndAReleaseOfTheirShapesAlone(t *testing.T) {
 // lengthen a text — a password written in pieces between escaped breaks becomes
 // a marker a piece, seven times its bytes — and the record is redacted as it is
 // published, so a piece measured before its last redaction can ride it at up to
-// seven times its bound: a runner's that redacted nothing (no runner is trusted to),
-// or a model's rewrite, which no runner saw. Each is redacted as it is fitted,
-// a rewrite before it is measured, and one the redaction puts past the bound is
-// refused as a long one is: whole lines of the redacted text stand in its place.
+// seven times its bound: a runner's that redacted nothing (no runner is trusted
+// to). Each is redacted as it is fitted: whole lines of the redacted text are
+// kept.
 //
-// Mutation: fit the report or the failure before redacting it, or measure the
-// rewrite before redacting it, and a case goes red.
+// Mutation: fit the report or the failure before redacting it, and the case
+// goes red.
 func TestAPieceIsMeasuredAsTheRecordCarriesIt(t *testing.T) {
 	t.Parallel()
 	// LINES OF A VALUE IN PIECES, just inside the bound as written and seven
@@ -215,31 +210,13 @@ func TestAPieceIsMeasuredAsTheRecordCarriesIt(t *testing.T) {
 		t.Fatalf("the case's text redacts to %d bytes, which is not far past the %d-byte bound", len(redacted),
 			MaxRunTextBytes)
 	}
-	controls := strings.Repeat(strings.Repeat("\x01", 99)+"\n", 2*MaxRunTextBytes/100+1)
-	failure := strings.Repeat(strings.Repeat("\x01", 99)+"\n", MaxCondenseBytes/100+2)
-	noModel := &fakeCondenser{answer: func(RunPart, string, int) (string, error) {
-		return "", errors.New("no model")
-	}}
-	// A REWRITE OF THAT SHAPE, inside the budget as the model wrote it.
-	growingRewrite := &fakeCondenser{answer: func(_ RunPart, _ string, budget int) (string, error) {
-		return grows[:budget/len(line)*len(line)], nil
-	}}
-	for name, tc := range map[string]struct {
-		condense Condenser
-		result   Result
-	}{
-		"a runner that redacted nothing": {noModel, Result{Text: grows, Error: grows}},
-		"a rewrite a redaction grows":    {growingRewrite, Result{Text: controls, Error: failure}},
-	} {
-		c := &Coordinator{condense: tc.condense}
-		rec := collectedRecord(PendingRun{}, LaunchRecord{}, c.fitResult(t.Context(), PendingRun{}, tc.result), 0, time.Now())
-		// THE NOTE saying what was left out is not counted against the bound
-		// ([wholeLines]); a KiB holds it.
-		for piece, text := range map[string]string{"report": rec.Response, "failure": rec.Error} {
-			if len(text) > MaxRunTextBytes+1<<10 {
-				t.Errorf("%s: the record's %s is %d bytes, past the %d it is held to", name, piece, len(text),
-					MaxRunTextBytes)
-			}
+	rec := collectedRecord(PendingRun{}, LaunchRecord{}, fitResult(Result{Text: grows, Error: grows}), 0,
+		time.Now())
+	// THE NOTE saying what was left out is not counted against the bound
+	// ([wholeLines]); a KiB holds it.
+	for piece, text := range map[string]string{"report": rec.Response, "failure": rec.Error} {
+		if len(text) > MaxRunTextBytes+1<<10 {
+			t.Errorf("the record's %s is %d bytes, past the %d it is held to", piece, len(text), MaxRunTextBytes)
 		}
 	}
 }
@@ -255,13 +232,12 @@ func TestTheWholeRecordFitsTheQueuesCeiling(t *testing.T) {
 	//
 	// EACH PIECE JUST PAST WHAT IT IS HELD TO, where its fitted form is
 	// largest: the report and the transcript twice the record's bound, the
-	// failure past what one condensation reads (so it is brought inside that
-	// first). A larger input fits to the same record. The question is the
+	// failure too. A larger input fits to the same record. The question is the
 	// row's, held to [decision.MaxQuestion] when recorded, so it is at that
 	// bound, in bytes JSON escapes.
 	line := strings.Repeat("\x01", 99) + "\n"
 	twice := strings.Repeat(line, 2*MaxRunTextBytes/len(line)+1)
-	failure := strings.Repeat(line, MaxCondenseBytes/len(line)+2)
+	failure := twice
 	refs := make([]string, 0, 2000)
 	for i := range 2000 {
 		refs = append(refs, fmt.Sprintf("https://github.com/acme/api/pull/%d?x=%s", i, strings.Repeat("<", 400)))
@@ -286,9 +262,6 @@ func TestTheWholeRecordFitsTheQueuesCeiling(t *testing.T) {
 	// whole, any one puts the record past the ceiling.
 	reason := strings.Repeat("\x01", 1<<20)
 	kept := &SessionKept{NotKept: reason}
-	c := &Coordinator{condense: &fakeCondenser{answer: func(RunPart, string, int) (string, error) {
-		return "", errors.New("no model")
-	}}}
 	for name, tc := range map[string]struct {
 		run    PendingRun
 		result Result
@@ -303,7 +276,7 @@ func TestTheWholeRecordFitsTheQueuesCeiling(t *testing.T) {
 			DeliveredRefs: refs, PushedUnread: unread, FellBack: reason, Kept: kept, SessionID: reason,
 			HarnessVersion: reason}},
 	} {
-		fitted := c.fitResult(t.Context(), tc.run, tc.result)
+		fitted := fitResult(tc.result)
 		rec := collectedRecord(tc.run, LaunchRecord{}, fitted, 0, time.Now())
 		if len(rec.SessionNotContinued.Detail) > MaxFellBackBytes ||
 			len(rec.SessionNotKept) > executorkeep.UnkeptReasonMaxBytes {

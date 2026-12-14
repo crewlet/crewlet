@@ -67,9 +67,6 @@ var spelledElsewhere = map[string]map[string]string{
 	},
 	// EVENT PAYLOAD VALUES: the event envelope evolves additive-only, and a
 	// row written before a tool's rename keeps the word it was written with.
-	"internal/events/types/auxiliary.go": {
-		"answer_knowledge": "an auxiliary purpose on the event wire",
-	},
 	"internal/events/types/knowledge.go": {
 		"get_page": "a knowledge read's channel on the event wire",
 	},

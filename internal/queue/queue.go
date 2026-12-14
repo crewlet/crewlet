@@ -98,6 +98,15 @@
 //     nothing, and nothing that knew of the hold was left to lift it.
 //     queuetest's a_hold_taken_for_a_detached_attachment_does_not_pause_the_next
 //     holds both backends to it.
+//   - A PUBLISH NAMES WHAT AN EVENT LEAVES WITHOUT, through one stamp both
+//     backends call first (Options.Stamp): the client's node as an event's
+//     origin, and its mint's instant (WithMint) as the timestamp of one that
+//     names none, the engine's fleet-time mint (ADR-0203, "An event's
+//     instant"). Never what an event already names: a relay keeps its origin
+//     and its instant, and a producer that sealed one to publish again
+//     publishes one row. queuetest holds both backends to it:
+//     publish_mints_a_zero_timestamp_from_the_contracts_mint and
+//     a_set_timestamp_is_kept.
 //   - A failed verb is MARKED with one of four sentinels when the failure is
 //     one a caller acts on, and nothing else about it may be branched on:
 //     ErrTooLarge (the event can never fit — permanent), ErrNotLive (this
@@ -943,8 +952,9 @@ type EventQueue interface {
 	// An event marked [Prioritize] on a laned topic goes to its priority lane
 	// ([SubjectFor]), taken ahead of the topic's other mail; elsewhere the mark
 	// changes nothing. An event whose Node is empty is stamped with this
-	// client's ([WithNode]) before any listener or consumer sees it; one naming
-	// a node keeps it. The caller's event is never written to ([Options.Stamp]).
+	// client's ([WithNode]), and one whose Timestamp is zero with its mint's
+	// instant ([WithMint]), before any listener or consumer sees it; one naming
+	// either keeps it. The caller's event is never written to ([Options.Stamp]).
 	// A nil event is REFUSED, reaching no listener or consumer (its encoding has
 	// no id or type), and one past [EventFits] is refused with [ErrTooLarge].
 	// An event-topic repeat of an id published within [EventRepeatWindow] is
@@ -1435,16 +1445,17 @@ func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf fu
 }
 
 // OrderForDispatch is the one place BOTH levels of a drained batch's ordering
-// are decided. Between partitions: one holding a priority event
-// ([Prioritized]) first, so a person waiting on a seat is answered before
-// background work, then oldest event first (receive order alone starves a quiet
-// partition, whose requeued copies re-enter AFTER the hot one's). Within one:
-// event timestamp, not delivery order, so returned messages read correctly
-// beside newer ones. IT ORDERS ONE HANDLER CALL, NOTHING ACROSS TWO: a failed
-// delivery in its backoff misses the drain carrying newer events, and the
-// contract deliberately does not hold them back (a stall, a partition's one
-// outcome charging poison to healthy mail, no guarantee). Stable sorts that
-// fall back to arrival order: ordering must never block delivery.
+// are decided. Between partitions: one holding a priority event ([Prioritized])
+// first, so a person waiting is answered before background work, then oldest
+// first (receive order starves a quiet partition, its requeues behind the hot).
+// Within one: the event's instant, never the stream's order, as an inbox has
+// re-entry by design (a parked partition republished, a redelivery beside newer
+// mail). A wake's instant is its sequencer's, a vendor's or a domain log's, so a
+// thread orders as it did; only events minted on several nodes order within the
+// band ADR-0203 states ("An event's instant"). IT ORDERS ONE HANDLER CALL: a
+// failed delivery in backoff misses the drain carrying newer events, which
+// nothing holds back (a stall, poison charged to healthy mail). Stable sorts
+// that fall back to arrival order: ordering must never block delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
 	out := slices.Clone(parts)
 	oldest := make(map[string]time.Time, len(out))

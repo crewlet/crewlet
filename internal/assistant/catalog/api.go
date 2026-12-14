@@ -119,14 +119,11 @@ type Question struct {
 // QuestionRoute is the route any registered question is asked on by name.
 const QuestionRoute = "GET /query/{what}"
 
-// VerbApps are the apps a read decided by verb a draws on: its row's app, the
-// apps it admits on any one of, or admin for an administrator's verb.
+// VerbApps are the apps a read decided by verb a draws on: its row's app, or
+// admin for an administrator's verb.
 func VerbApps(a authz.Action) []iam.Grant {
 	if app, _ := authz.AppOf(a); app != "" {
 		return []iam.Grant{app}
-	}
-	if apps, _ := authz.AnyOf(a); len(apps) > 0 {
-		return slices.Clone(apps)
 	}
 	if class, _ := authz.ClassOf(a); class == authz.ClassAdmin {
 		return []iam.Grant{iam.GrantAdmin}

@@ -86,7 +86,7 @@ export type QueryErrorCode =
  * (`protocol/writeOutcome.ts`, `sentenceOf`): a refusal the engine answered
  * with a `detail`, which it writes only in a person's words (ADR-0060), is
  * shown in that `detail`, as an executor's question somebody already
- * answered names who did and a spent token budget names whose it was; and a
+ * answered names who did; and a
  * sentence below that asks for a wait (`unavailable`, `identity_unavailable`)
  * gives way to the engine's own sentence for the code where the answer
  * carries no `Retry-After`, since the engine said waiting won't change it.
@@ -143,8 +143,6 @@ export const ACT_ERRORS = {
   notes_spent:
     "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
   not_running: "It is not running any more.",
-  budget_exhausted:
-    "The token budget for this window is spent. Raise it, or wait for the window to reset.",
   company_held:
     "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",
   store_full:

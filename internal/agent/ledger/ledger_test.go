@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 func TestValuesThatFitKeepTheirNativeType(t *testing.T) {
@@ -396,15 +398,12 @@ func TestShownIndicesIsTheWalkShownCallGroupsDraws(t *testing.T) {
 	}
 }
 
-// THE GROUPS' PIECES ARE THOSE THEIR RENDER SHOWS. Fitted over the groups'
-// concatenation, every payload past its budget the groups show is named, so
-// none renders whole, and nothing is named that the one cap leaves out, so no
-// rewrite is spent on a read the brief never shows.
+// THE GROUPS SHOW NO PAYLOAD PAST ITS BUDGET. Every payload the groups show past
+// ValueLimit is drawn by its size and digest, the read the one cap leaves out of
+// the later group is not drawn at all, and no payload is drawn whole.
 //
-// Mutation: let the pieces ignore the read cap, as naming them group by group
-// under a cap each does, and the read the one cap leaves out of the later group
-// is named all the same.
-func TestTheGroupsPiecesAreThoseTheirRenderShows(t *testing.T) {
+// Mutation: draw a payload past its budget whole, and the 400-byte run shows.
+func TestTheGroupsShowNoPayloadPastItsBudget(t *testing.T) {
 	t.Parallel()
 	payload := func(n int) string { return fmt.Sprintf("%03d %s", n, strings.Repeat("p", 400)) }
 	opts := Format(nil, []string{"search"})
@@ -417,25 +416,17 @@ func TestTheGroupsPiecesAreThoseTheirRenderShows(t *testing.T) {
 		Call{Name: "post", Args: map[string]any{"text": payload(101)}},
 		Call{Name: "post", Failed: true, Result: payload(102)},
 	)
-	groups := [][]Call{first, second}
-
-	pieces := CallPieces(slices.Concat(groups...), opts)
-	opts.Fitted = Fitted{}
-	for i, p := range pieces {
-		opts.Fitted[p] = fmt.Sprintf("(rewrite %d)", i)
-	}
-	told := strings.Join(FormatCallGroups(groups, opts), "\n")
-	for i := range pieces {
-		if !strings.Contains(told, fmt.Sprintf("(rewrite %d)", i)) {
-			t.Errorf("piece %.12q is fitted and the groups never show it:\n%s", pieces[i].Text, told)
+	told := strings.Join(FormatCallGroups([][]Call{first, second}, opts), "\n")
+	for _, n := range []int{0, MaxReadCalls - 1, 101, 102} {
+		if !strings.Contains(told, textcut.Omitted(payload(n))) {
+			t.Errorf("payload %03d is shown and not omitted by its size:\n%s", n, told)
 		}
+	}
+	if strings.Contains(told, textcut.Omitted(payload(100))) {
+		t.Errorf("the read the cap leaves out is drawn:\n%s", told)
 	}
 	if strings.Contains(told, strings.Repeat("p", 400)) {
 		t.Errorf("the groups show a payload past its budget whole:\n%s", told)
-	}
-	if len(pieces) != MaxReadCalls+2 {
-		t.Errorf("%d pieces, want the %d shown reads' queries, the post's text and its error", len(pieces),
-			MaxReadCalls)
 	}
 }
 
@@ -556,7 +547,7 @@ func TestNoIterationsRendersNothing(t *testing.T) {
 	t.Parallel()
 	// The first round of every turn. Callers drop the whole section on an
 	// empty string rather than emit a heading with nothing under it.
-	if got := RenderIterations(nil, nil, nil); got != "" {
+	if got := RenderIterations(nil, nil); got != "" {
 		t.Errorf("an empty ledger rendered %q", got)
 	}
 }
@@ -570,7 +561,7 @@ func TestARenderedIterationCarriesWhatTheNextRoundActsOn(t *testing.T) {
 		Text:          "Posted the weekly summary.",
 		ReviewNotes:   "the link was wrong, repost with the corrected one",
 		CompletedWork: "the #eng post landed",
-	}}, []string{"activate_tool"}, nil)
+	}}, []string{"activate_tool"})
 
 	for _, want := range []string{
 		"### Iteration 1",
@@ -591,7 +582,7 @@ func TestARoundThatCalledNothingSaysSo(t *testing.T) {
 	t.Parallel()
 	// A round where the executor silently made no calls is
 	// indistinguishable from a rendering bug without an explicit "(none)".
-	got := RenderIterations([]Iteration{{Iteration: 1, Intent: "triage"}}, nil, nil)
+	got := RenderIterations([]Iteration{{Iteration: 1, Intent: "triage"}}, nil)
 	if !strings.Contains(got, "Called:\n(none)") {
 		t.Errorf("a round that called nothing left no trace:\n%s", got)
 	}
@@ -604,7 +595,7 @@ func TestMetaToolsAreFilteredFromTheCallList(t *testing.T) {
 	got := RenderIterations([]Iteration{{
 		Iteration: 1,
 		Calls:     []Call{{Name: "activate_tool"}, {Name: "slack_post"}},
-	}}, []string{"activate_tool"}, nil)
+	}}, []string{"activate_tool"})
 
 	if strings.Contains(got, "activate_tool") {
 		t.Errorf("a skipped meta-tool rendered:\n%s", got)
@@ -636,7 +627,7 @@ func TestAnIterationRoundTripsThroughJSON(t *testing.T) {
 	if err := json.Unmarshal(blob, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if RenderIterations([]Iteration{got}, nil, nil) != RenderIterations([]Iteration{want}, nil, nil) {
+	if RenderIterations([]Iteration{got}, nil) != RenderIterations([]Iteration{want}, nil) {
 		t.Errorf("round-trip changed what the ledger says:\n%s", blob)
 	}
 }
@@ -683,59 +674,55 @@ func TestRenderedArgumentsAreNotEscapedForHTML(t *testing.T) {
 }
 
 // AN OBJECT IS WEIGHED BY THE LINE'S OWN JSON, unescaped too. A value that is
-// not a string is judged by its JSON, and that JSON is what a rewrite is handed
-// and what the line shows when none can be had — so judged by `json.Marshal`'s,
-// an object of markup weighed six bytes for every `<`: one the line carries
-// whole in fewer bytes than its budget was fitted, and the rewrite was handed
-// `\u003c` escapes to decode. Mutation: weigh the value with `json.Marshal`
-// and the first half's object becomes a piece, the second half's text escaped.
+// not a string is judged by its JSON, so judged by `json.Marshal`'s, an object
+// of markup weighed six bytes for every `<`: one the line carries whole in fewer
+// bytes than its budget would be omitted. Mutation: weigh the value with
+// `json.Marshal` and the first half's object is omitted, the second half's text
+// escaped.
 func TestAnObjectArgumentIsWeighedByTheLinesOwnJSON(t *testing.T) {
 	t.Parallel()
 	markup := map[string]any{"html": strings.Repeat("<b>", 40)}
-	if p, ok := valuePiece(markup, 150); ok {
-		t.Errorf("an object whose line is %d bytes was fitted to a budget of 150: %q",
-			len(marshal(markup)), p.Text)
+	if text, omitted := valueOver(markup, 150); omitted {
+		t.Errorf("an object whose line is %d bytes was omitted at a budget of 150: %q",
+			len(marshal(markup)), text)
 	}
-	p, ok := valuePiece(map[string]any{"html": strings.Repeat("<b>", 100)}, 150)
-	if !ok {
+	text, omitted := valueOver(map[string]any{"html": strings.Repeat("<b>", 100)}, 150)
+	if !omitted {
 		t.Fatal("an object past its budget was carried whole")
 	}
-	if strings.Contains(p.Text, `\u003c`) || !strings.Contains(p.Text, "<b><b>") {
-		t.Errorf("the piece a rewrite is handed reads %.80q, want the markup as written",
-			p.Text)
+	if strings.Contains(text, `\u003c`) || !strings.Contains(text, "<b><b>") {
+		t.Errorf("the object was weighed as %.80q, want the markup as written", text)
 	}
 }
 
-// A PAYLOAD IS FITTED AND THE DISCRIMINATOR IS NOT. The bug the per-value
+// A PAYLOAD IS OMITTED AND THE DISCRIMINATOR IS NOT. The bug the per-value
 // design prevents is still the one that matters — a line that kept the body
 // but lost `channel` hides which of two posts happened — so the identifier is
-// never a piece, and the body the caller rewrote is what renders in its place.
-func TestAPayloadIsFittedAndTheDiscriminatorIsNot(t *testing.T) {
+// carried as itself, and the body is drawn by its size and digest in its place.
+func TestAPayloadIsOmittedAndTheDiscriminatorIsNot(t *testing.T) {
 	t.Parallel()
 	body := strings.Repeat("prose ", 400)
-	calls := []Call{{Name: "slack_post", Args: map[string]any{"channel": "C0ENGINEERING", "text": body}}}
-	opts := Format(nil, nil)
-	pieces := CallPieces(calls, opts)
-	if len(pieces) != 1 || pieces[0].Text != body || pieces[0].Kind != PieceArgument {
-		t.Fatalf("pieces = %+v, want the body alone", pieces)
-	}
-	opts.Fitted = Fitted{pieces[0]: "(condensed) a long note to the engineering channel"}
-	got := FormatCalls(calls, opts)
+	got := FormatCalls([]Call{{Name: "slack_post", Args: map[string]any{"channel": "C0ENGINEERING", "text": body}}},
+		Format(nil, nil))
 	if !strings.Contains(got, "C0ENGINEERING") {
 		t.Errorf("the discriminating argument was lost:\n%s", got)
 	}
-	if !strings.Contains(got, "(condensed) a long note to the engineering channel") {
-		t.Errorf("the rewrite did not render in the body's place:\n%s", got)
+	if !strings.Contains(got, textcut.Omitted(body)) {
+		t.Errorf("the body is not drawn by its size in its place:\n%s", got)
 	}
 	if strings.Contains(got, body) {
-		t.Error("the whole body rendered although a rewrite was supplied")
+		t.Error("the whole body rendered past its budget")
 	}
 }
 
-// AN UNFITTED PAYLOAD RENDERS WHOLE — NEVER CUT. A caller that could not have
-// a payload rewritten gets prompt weight, not a fragment reading as the
-// payload; this is the mutation that would quietly reinstate the old trim.
-func TestAnUnfittedPayloadRendersWholeNeverCut(t *testing.T) {
+// A PAYLOAD PAST ITS BUDGET IS NEVER CUT. A fragment reads as the payload — an
+// error document's opening keeps its gateway preamble and loses the line naming
+// the missing scope — so neither an argument nor an error past ValueLimit shows
+// any of its words: the line says how much is missing and which text it was.
+//
+// Mutation: render a payload past its budget by its opening (textcut.Ellipsis),
+// and its words show.
+func TestAPayloadPastItsBudgetIsNeverCut(t *testing.T) {
 	t.Parallel()
 	body := strings.Repeat("prose ", 400)
 	errDoc := "<html>" + strings.Repeat("gateway ", 200) + "missing scope chat:write</html>"
@@ -743,40 +730,38 @@ func TestAnUnfittedPayloadRendersWholeNeverCut(t *testing.T) {
 		{Name: "slack_post", Args: map[string]any{"text": body}},
 		{Name: "slack_post", Args: map[string]any{"text": "hi"}, Failed: true, Result: errDoc},
 	}, Format(nil, nil))
-	if !strings.Contains(got, body) {
-		t.Error("an unfitted argument was cut")
+	for _, fragment := range []string{"prose", "gateway", "<html>"} {
+		if strings.Contains(got, fragment) {
+			t.Errorf("a payload past its budget shows %q, a fragment of it:\n%s", fragment, got)
+		}
 	}
-	if !strings.Contains(got, "missing scope chat:write") {
-		t.Error("an unfitted error was cut — the line naming the cause is at its end")
-	}
-	if strings.Contains(got, "…") {
-		t.Errorf("a render with nothing fitted still marked a cut:\n%s", got)
+	if !strings.Contains(got, textcut.Omitted(errDoc)) {
+		t.Errorf("the error is not drawn by its size and digest:\n%s", got)
 	}
 }
 
 // AN IDENTIFIER IS JUDGED IN CHARACTERS, so a channel name in a script whose
-// characters are three bytes each is never handed to a model to paraphrase.
-func TestAMultiByteIdentifierIsNeverAPiece(t *testing.T) {
+// characters are three bytes each is carried as itself, never omitted for its
+// bytes.
+func TestAMultiByteIdentifierIsCarriedWhole(t *testing.T) {
 	t.Parallel()
 	channel := strings.Repeat("営", 150) // 150 runes, 450 bytes
-	pieces := CallPieces([]Call{{Name: "post", Args: map[string]any{"channel": channel}}}, Format(nil, nil))
-	if len(pieces) != 0 {
-		t.Fatalf("a %d-rune identifier became a piece: %+v", 150, pieces)
+	if got := FormatCalls([]Call{{Name: "post", Args: map[string]any{"channel": channel}}}, Format(nil, nil)); !strings.Contains(got, channel) {
+		t.Fatalf("a %d-rune identifier was not carried whole: %s", 150, got)
 	}
 }
 
 // A VALUE IS SHOWN WHOLE EXACTLY WHERE ITS LINE SHOWS IT. ShowsWhole is what
 // a caller comparing a told call with a held one reads to know which of the
-// told call's values a model can compare, so it must agree with the line itself on every side of the budget: a value
-// it calls whole that the line fits is a rewrite compared as the value, and a
-// value it calls a piece that the line shows is a difference nobody sees.
-// Each case renders one call under a Fitted that marks every piece CallPieces
-// names, and reads the value back off the line. Mutations: ShowsWhole always
+// told call's values a model can compare, so it must agree with the line
+// itself on every side of the budget: a value it calls whole that the line
+// omits is an omission compared as the value, and a value it calls omitted
+// that the line shows is a difference nobody sees. Each case renders one call
+// and reads the value back off the line. Mutations: ShowsWhole always
 // true, the long string and the long object red; always false, the short ones
 // red; judged in bytes rather than runes, the multi-byte string red.
 func TestAValueIsShownWholeExactlyWhereItsLineShowsIt(t *testing.T) {
 	t.Parallel()
-	const marker = "(a rewrite of the piece)"
 	cases := []struct {
 		name  string
 		value any
@@ -795,10 +780,6 @@ func TestAValueIsShownWholeExactlyWhereItsLineShowsIt(t *testing.T) {
 			t.Parallel()
 			calls := []Call{{Name: "put", Args: map[string]any{"v": tc.value}}}
 			opts := Format(nil, nil)
-			opts.Fitted = Fitted{}
-			for _, p := range CallPieces(calls, opts) {
-				opts.Fitted[p] = marker
-			}
 			line := FormatCalls(calls, opts)
 			args, ok := strings.CutPrefix(line, "- put(")
 			if !ok {
@@ -820,7 +801,7 @@ func TestAValueIsShownWholeExactlyWhereItsLineShowsIt(t *testing.T) {
 			if err := json.Unmarshal(encoded, &sent); err != nil {
 				t.Fatal(err)
 			}
-			lineShowsIt := reflect.DeepEqual(shown["v"], sent) && !strings.Contains(line, marker)
+			lineShowsIt := reflect.DeepEqual(shown["v"], sent)
 			if lineShowsIt != tc.whole {
 				t.Fatalf("the line shows the value whole: %v, want %v (the case is mislabelled or the render moved):\n%s",
 					lineShowsIt, tc.whole, line)
@@ -832,52 +813,44 @@ func TestAValueIsShownWholeExactlyWhereItsLineShowsIt(t *testing.T) {
 	}
 }
 
-// A FAILED CALL'S ERROR IS A PIECE; A SUCCESSFUL CALL'S RESULT IS NOT CARRIED
-// AT ALL, and a skipped meta-tool contributes nothing to fit.
-func TestCallPiecesNamesExactlyWhatARenderShows(t *testing.T) {
+// A FAILED CALL'S ERROR IS OMITTED PAST ITS BUDGET; A SUCCESSFUL CALL'S RESULT
+// IS NOT CARRIED AT ALL, and a skipped meta-tool draws nothing.
+func TestARenderOmitsAFailedCallsErrorAndCarriesNoReadResult(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("e", 900)
-	pieces := CallPieces([]Call{
+	got := FormatCalls([]Call{
 		{Name: "activate_tool", Args: map[string]any{"name": long}},
 		{Name: "get", Result: long},
 		{Name: "post", Failed: true, Result: long},
-		{Name: "post", Failed: true, Result: long},
 	}, Format([]string{"activate_tool"}, nil))
-	if len(pieces) != 1 || pieces[0].Kind != PieceError {
-		t.Fatalf("pieces = %+v, want the one failed result, once", pieces)
+	if strings.Contains(got, "activate_tool") {
+		t.Errorf("a skipped meta-tool is drawn:\n%s", got)
+	}
+	if strings.Count(got, textcut.Omitted(long)) != 1 || strings.Contains(got, long) {
+		t.Errorf("want the failed call's error alone, by its size:\n%s", got)
 	}
 }
 
-// A NON-STRING VALUE PAST THE BUDGET IS A PIECE OVER ITS JSON; under it, it
-// keeps its native type.
-func TestALargeObjectArgumentIsFittedAsItsJSON(t *testing.T) {
+// A NON-STRING VALUE PAST THE BUDGET IS OMITTED BY ITS JSON; under it, it keeps
+// its native type.
+func TestALargeObjectArgumentIsOmittedByItsJSON(t *testing.T) {
 	t.Parallel()
 	big := map[string]any{"rows": strings.Split(strings.Repeat("row,", 100), ",")}
-	pieces := CallPieces([]Call{{Name: "upsert", Args: map[string]any{"payload": big, "n": 3}}}, Format(nil, nil))
-	if len(pieces) != 1 || !strings.HasPrefix(pieces[0].Text, `{"rows":`) {
-		t.Fatalf("pieces = %+v", pieces)
+	got := FormatCalls([]Call{{Name: "upsert", Args: map[string]any{"payload": big, "n": 3}}}, Format(nil, nil))
+	if !strings.Contains(got, textcut.Omitted(marshal(big))) || !strings.Contains(got, `"n":3`) {
+		t.Fatalf("want the object by its JSON's size and the number as itself: %s", got)
 	}
 }
 
-// A PRIOR ROUND'S OUTPUT IS FITTED AS A WHOLE, deliverable included — and
-// with nothing fitted it renders whole rather than from either end.
-func TestAPriorRoundsOutputIsFittedNotCut(t *testing.T) {
+// A PRIOR ROUND'S OUTPUT RENDERS WHOLE, never from either end: it is the draft
+// the next round exists to revise, and a cut draft reads as the whole draft.
+//
+// Mutation: bound the produced text (textcut.Ellipsis), and the draft's end is
+// lost.
+func TestAPriorRoundsOutputRendersWhole(t *testing.T) {
 	t.Parallel()
 	produced := strings.Repeat("the draft goes on ", 2000) + "\nTHE DRAFT ENDS HERE."
-	records := []Iteration{{Iteration: 1, Text: produced}}
-	pieces := IterationPieces(records, nil)
-	if len(pieces) != 1 || pieces[0].Kind != PieceProduced || pieces[0].Limit != RenderedArtifactLimit {
-		t.Fatalf("pieces = %+v", pieces)
-	}
-	fitted := RenderIterations(records, nil, Fitted{pieces[0]: "the draft, condensed"})
-	if !strings.Contains(fitted, "Produced: the draft, condensed") {
-		t.Errorf("the rewrite did not render:\n%s", fitted)
-	}
-	whole := RenderIterations(records, nil, nil)
-	if !strings.Contains(whole, produced) {
-		t.Error("an unfitted round output was cut")
-	}
-	if short := RenderIterations([]Iteration{{Iteration: 1, Text: "short"}}, nil, nil); !strings.Contains(short, "Produced: short") {
-		t.Errorf("a short round was altered: %q", short)
+	if whole := RenderIterations([]Iteration{{Iteration: 1, Text: produced}}, nil); !strings.Contains(whole, "Produced: "+produced) {
+		t.Error("a round's output was cut")
 	}
 }

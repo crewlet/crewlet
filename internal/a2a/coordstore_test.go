@@ -51,7 +51,7 @@ func TestTheIdleSweepDoesNotReportACloseSomebodyElseMade(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	rec := &recorder{}
-	sweeper, err := a2a.NewSweeper(store, rec, owedTo{}, func() time.Time { return at.Add(2 * time.Hour) })
+	sweeper, err := a2a.NewSweeper(store, rec, owedTo{}, mintAt(at.Add(2*time.Hour)))
 	if err != nil {
 		t.Fatalf("NewSweeper: %v", err)
 	}

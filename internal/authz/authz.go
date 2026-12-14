@@ -41,10 +41,9 @@
 // A TURN SOMEBODY WOKE IS HELD TO THE APPS THEY USE: ADR-0109, whose authority
 // this package is. Inside such a turn every verb whose row names an app is
 // decided for the requester's app too ([DecideWithinApps]) — the app read off
-// the same row, any one of a [ClassAnyApp] row's set, the asked arm as the row
-// admits the requester, none for a stranger or a requester who may not act —
-// and [DecideWithin] asks it before the relation and before its steerable
-// spare. A refusal names the requester's missing app in
+// the same row, the asked arm as the row admits the requester, none for a
+// stranger or a requester who may not act — and [DecideWithin] asks it before
+// the relation and before its steerable spare. A refusal names the requester's missing app in
 // [Decision.RequesterGrants], never in the caller's Grants.
 //
 // REACHING A REPOSITORY TAKES THE GITLET PERMISSION: ADR-0110, whose authority
@@ -197,8 +196,7 @@
 // The vocabulary is admin and the apps ([iam.Grant]): `admin`, which runs the
 // company and the engine, and one permission per APP (`worklet`, `doclet`,
 // `artifacts` and `chatlet`), which uses it. Every row names at most one app
-// ([rule.app]) — the one gesture drawing on several names its set instead
-// ([rule.anyOf]) — and that decides three things at once: a [ClassApp] row
+// ([rule.app]), and that decides three things at once: a [ClassApp] row
 // admits whoever holds the app; a RELATION row — a person's own record, a
 // container's lead, a comment's author — admits its relation only beside the
 // app, so a lead who does not use the tracker does not reorder a report's
@@ -583,12 +581,12 @@ type Decision struct {
 	// Grants are the MINIMAL permissions that would have admitted THIS
 	// principal for THIS object: any ONE of them, added to what it holds,
 	// admits; one already covered through [iam.Expand] is left out. An app row
-	// names its app, never "the app or admin"; a relation refused names admin;
-	// [ClassAnyApp] names every app of its set ([rule.anyOf]). Empty where no
-	// permission could change the answer: the self rule, an object missing the
-	// field its rule reads first, and refusals not about permission (stage,
-	// human-only or seat-only verbs, presence, no rule, [Object.AgentsManageOthers],
-	// a requester's ceiling in [DecideWithin], [Decision.SeatGrant]).
+	// names its app, never "the app or admin"; a relation refused names admin.
+	// Empty where no permission could change the answer: the self rule, an
+	// object missing the field its rule reads first, and refusals not about
+	// permission (stage, human-only or seat-only verbs, presence, no rule,
+	// [Object.AgentsManageOthers], a requester's ceiling in [DecideWithin],
+	// [Decision.SeatGrant]).
 	// ON THE DECISION: a second "what does this verb need" function would copy
 	// [Decide]'s switch and drift; a test walk holds the two together.
 	Grants []iam.Grant
@@ -635,12 +633,11 @@ type Decision struct {
 	// RequesterGrants are the apps the turn's REQUESTER would need, any ONE
 	// of which admits them: set on a [ReasonCeiling] refusal of the app half
 	// of the requester ceiling ([DecideWithinApps], [DecideWithin]) and on
-	// nothing else — a row's app, or every app of a [ClassAnyApp] row's set.
-	// Never [Decision.Grants], which name what the CALLER lacks: the agent
-	// holds the app, and what changes the answer is an administrator giving
-	// the requester one. Never set where no app would: a stranger's refusal,
-	// and a requester's whose stage is what refuses them
-	// ([Decision.RequesterReason]).
+	// nothing else — the row's app. Never [Decision.Grants], which name what
+	// the CALLER lacks: the agent holds the app, and what changes the answer
+	// is an administrator giving the requester one. Never set where no app
+	// would: a stranger's refusal, and a requester's whose stage is what
+	// refuses them ([Decision.RequesterReason]).
 	RequesterGrants []iam.Grant
 
 	// RequesterReason is why the REQUESTER themselves would be refused, on a
