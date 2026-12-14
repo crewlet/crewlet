@@ -125,7 +125,7 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 				"its \"Your access\" section still states its access")
 		return &toldTurn{access: capability.YourAccess(snap)}
 	}
-	out := decideTold(snap, recent, handle, turnID, now, accessdomain.SnapshotMaxBytes)
+	out := decideTold(snap, recent, handle, turnID, accessdomain.SnapshotMaxBytes)
 	out.keyedTo = recent.KeyedTo
 	if out.changes != "" && out.review {
 		// THE TURN THAT TELLS A CHANGE ASKS FOR THE REVIEW, whatever woke
@@ -175,7 +175,7 @@ var toldWithheld = json.RawMessage(`{"v":1,"withheld":true}`)
 // the seat was last told, and the record its first launch writes; maxSnapshot
 // is the most of a snapshot a told record keeps.
 func decideTold(snap capability.Snapshot, recent accessdomain.Recent, handle, turn string,
-	now time.Time, maxSnapshot int) *toldTurn {
+	maxSnapshot int) *toldTurn {
 
 	out := &toldTurn{access: capability.YourAccess(snap)}
 	if !recent.Complete {

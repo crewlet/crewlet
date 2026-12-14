@@ -185,18 +185,3 @@ func (run helperRun) providers() []llm.Provider {
 	}
 	return out
 }
-
-// inFlightProvider is a provider whose every call is recorded in flight on
-// its entry while it runs ([fleet.Ledger.Begin]).
-type inFlightProvider struct {
-	inner llm.Provider
-	begin func() (end func())
-}
-
-func (p inFlightProvider) Model() string { return p.inner.Model() }
-
-func (p inFlightProvider) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
-	end := p.begin()
-	defer end()
-	return p.inner.Complete(ctx, req)
-}
