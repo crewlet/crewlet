@@ -39,7 +39,7 @@ func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
 		case row.Why == "":
 			t.Errorf("%s's plan store says nothing of what was measured", name)
 		}
-		if (row.Kind == planFiles) != (row.Root != nil && len(row.Paths) > 0) {
+		if files := row.Kind == planFiles; files != (row.Root != nil) || files != (len(row.Paths) > 0) {
 			t.Errorf("%s's %s row names root %v and %d paths: a files row names both, no other row either",
 				name, row.Kind, row.Root != nil, len(row.Paths))
 		}
