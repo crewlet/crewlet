@@ -680,7 +680,7 @@ func TestTheDiarySweepExpiresOnFleetTimeNotACutoff(t *testing.T) {
 // A missing store contributes no job rather than one that fails every tick:
 // a deployment without one is real, and its in-memory twins prune inline.
 func TestAbsentLedgersContributeNoJobs(t *testing.T) {
-	if jobs := maintenance.StoreJobs(nil); len(jobs) != 0 {
+	if jobs := maintenance.StoreJobs(nil, fleettime.New(nil, nil)); len(jobs) != 0 {
 		t.Fatalf("a nil database produced %d jobs", len(jobs))
 	}
 	if jobs := maintenance.ChannelJobs(nil); len(jobs) != 0 {
