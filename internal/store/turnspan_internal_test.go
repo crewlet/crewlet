@@ -75,7 +75,7 @@ func TestAPageReadSpanBySpanIsTheWholeWindowsPage(t *testing.T) {
 		{Limit: 2},
 		{Limit: 50},
 	} {
-		q.At = at
+		q.FloorAt, q.At = at, at
 		got, more, err := log.TurnPartials(t.Context(), q)
 		if err != nil {
 			t.Fatalf("%+v: %v", q, err)
@@ -95,7 +95,7 @@ func TestAPageReadSpanBySpanIsTheWholeWindowsPage(t *testing.T) {
 	// AND THE FIRST SPAN ALONE ANSWERS A PAGE IT FILLS, which is the read the
 	// span exists to save: the turn running since before it is not in it, and
 	// is listed from a wider span by its first row.
-	q := TurnQuery{AgentID: "id-a", At: at}
+	q := TurnQuery{FloorAt: at, AgentID: "id-a", At: at}
 	first, err := turnPartials(t.Context(), db.sql, q, readPage, 4, at.Add(-firstTurnSpan))
 	if err != nil {
 		t.Fatalf("the first span: %v", err)
@@ -103,7 +103,7 @@ func TestAPageReadSpanBySpanIsTheWholeWindowsPage(t *testing.T) {
 	if ids := turnIDs(first); !slices.Equal(ids, []string{"a-new", "a-lead", "a-mid2", "a-mid1"}) {
 		t.Errorf("the first span lists %v, want the four turns whose seat rows all lie in it", ids)
 	}
-	all, _, err := log.TurnPartials(t.Context(), TurnQuery{AgentID: "id-a", Limit: 50, At: at})
+	all, _, err := log.TurnPartials(t.Context(), TurnQuery{FloorAt: at, AgentID: "id-a", Limit: 50, At: at})
 	if err != nil {
 		t.Fatalf("the whole window: %v", err)
 	}
