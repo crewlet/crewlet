@@ -132,7 +132,8 @@ const (
 // executorread, of the archive the executor log names, as it reads the
 // transcript (internal/api/queries' executor_session), so it is the
 // transcript's page bound (sandbox/executor's TranscriptMaxBytes, which a
-// test holds it to). The pack carries them whole within [SessionMaxBytes];
+// test holds it to). The pack carries them whole within [SessionMaxBytes],
+// shedding the largest first only past it ([ShedPlans]);
 // a seat's read of plans pages or cuts to ToolAnswerBytes (64 KiB), as
 // builtin sessions.go does.
 const SessionPlansMaxBytes = 1 << 20
