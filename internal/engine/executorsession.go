@@ -221,6 +221,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
 	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
+	policy.ShedRead = media.shed
 	return policy, nil
 }
 
@@ -255,9 +256,10 @@ type mediaAnswer struct {
 	// plain says every log reader reads a capture stating its plaintext
 	// (executordomain.PlainCaptureVersion), and keptOn an end naming the node
 	// that kept its box (executordomain.KeptOnEndVersion), and boxArchive a
-	// sealed box's records (executordomain.BoxArchiveVersion), whatever the
-	// rest answer.
-	plain, keptOn, boxArchive bool
+	// sealed box's records (executordomain.BoxArchiveVersion), and shed a
+	// capture naming the plan files its pack shed
+	// (executordomain.ShedCaptureVersion), whatever the rest answer.
+	plain, keptOn, boxArchive, shed bool
 }
 
 // executorMediaRead says whether a take keeps its media apart: every node
@@ -325,8 +327,9 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	_, _, plainBelow := firstBelow(readers, 0, executordomain.PlainCaptureVersion)
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
+	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
 	answer := func(a mediaAnswer) mediaAnswer {
-		a.plain, a.keptOn, a.boxArchive = !plainBelow, !keptOnBelow, !boxArchiveBelow
+		a.plain, a.keptOn, a.boxArchive, a.shed = !plainBelow, !keptOnBelow, !boxArchiveBelow, !shedBelow
 		return a
 	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
