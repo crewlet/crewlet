@@ -43,10 +43,10 @@ const (
 	// unacknowledged: ack wait (jetstream.DefaultAckWait, 30 min), the next
 	// holder's lease (seat.SeatLeaseTTL, 45 s), then its dispatch, which
 	// writes the run's record before the first launch: about half an hour.
-	// Two hours: closing early drops an answer on its way, closing late only
-	// delays a2a_channel_closed.
+	// An hour doubles it for margin: closing early drops an answer on its
+	// way, closing late only delays a2a_channel_closed.
 	// TestAnIdleAskOutlastsTheSilenceOfOneStillOwed (internal/engine) holds it.
-	ChannelIdleTimeout = 2 * time.Hour
+	ChannelIdleTimeout = time.Hour
 
 	// RevisionRetention is how long a superseded company_config revision
 	// is kept.
