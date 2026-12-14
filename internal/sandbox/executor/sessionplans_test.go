@@ -258,3 +258,26 @@ func shedLogged(logs, session string, shed *executorkeep.ShedPlans) bool {
 	}
 	return false
 }
+
+// THE RESET REFUSES A RUNNER WITHOUT PLAN FILES. A person's reset is carried
+// out by the session gate dropping the files (executor.PlansResettable): a
+// runner keeping them in its record, or keeping none, is refused, saying why,
+// as is a harness no box runs.
+//
+// Mutation: accept a planInRecord runner, or a planNone one, and a case goes red.
+func TestTheResetRefusesARunnerWithoutPlanFiles(t *testing.T) {
+	t.Parallel()
+	for runner, want := range map[string]string{
+		executor.ClaudeCodeName: "",
+		executor.QwenCodeName:   "",
+		executor.HermesName:     "kept in the conversation record",
+		executor.GrokName:       "kept in the conversation record",
+		executor.PiName:         "keeps no plans",
+		"no-such-harness":       "runs no harness",
+	} {
+		ok, why := executor.PlansResettable(runner)
+		if ok != (want == "") || !strings.Contains(why, want) {
+			t.Errorf("PlansResettable(%s) = %v, %q; want %v, saying %q", runner, ok, why, want == "", want)
+		}
+	}
+}

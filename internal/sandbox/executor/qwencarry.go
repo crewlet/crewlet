@@ -142,6 +142,7 @@ func qwenGate(paths Paths, fresh []freshCopy) chatGate {
 		`node ` + q(paths.QwenHelper()) + ` restore ` + q(paths.QwenHelperConfig()) + ` "$s" "$rf"`,
 	}, " && ")
 	return chatGate{
+		runner:  QwenCodeName,
 		harness: "Qwen Code",
 		locate:  qwenHeld(paths),
 		restore: restore,
