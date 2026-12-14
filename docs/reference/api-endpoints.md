@@ -190,6 +190,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/agents/{id}` | Single agent: `handle`, `agent_id`, `role` (its name), the live overlay (incl. `live_calls`), and `llm_history`, the seat's finished phases newest first, capped at 50. `{id}` is the seat's **handle** (every roster row's `id`); a role name is NOT accepted (two seats may share one). A handle no agent seat answers to is `404` |
 | `GET` | `/agents/{id}/memory` | Durable memories (personal, episodic, counterparty, synthesized skills). `{id}` is the seat's handle, resolved to the derived agent id the diary is keyed by |
 | `GET` | `/agents/{id}/memory/episodes/{episode}` | One episode **whole**, ask and account complete (the memory listing carries only their openings; see [below](#get-agentsidmemoryepisodesepisode)) |
+| `GET` | `/agents/{id}/memory/harness` | The seat's **harness memory**: the files each of its harnesses keeps between turns, each with its entries, the turn that wrote each and what that turn had read; no contents. The seat's trail, `audit.seat.read` (see [below](#get-agentsidmemoryharness)) |
+| `GET` | `/agents/{id}/memory/harness/{harness}/file` | One harness file's **text**, by `?path=`, split into its entries by its format, redacted (see [below](#get-agentsidmemoryharnessharnessfile)) |
 | `GET` | `/agents/{id}/sessions` | The seat's **executor sessions**, latest begun first, paged: each turn whose executor captured its harness's session or read its conversation, how it ended, what it was asked, whether its session is still kept, and whether a relaunch of it (or, once ended, its conversation's next turn) would continue it. The seat's trail, `audit.seat.read` (see [below](#get-agentsidsessions)) |
 | `GET` | `/agents/{id}/sessions/{turn_id}` | One turn's session and a page of its **transcript**, read from its sealed object as its harness recorded it, redacted; an object that is gone or does not open is an answer saying so (see [below](#get-agentsidsessionsturn_id)) |
 | `GET` | `/org` | The company's charter and its seat and unit tree, in a public shape with no contact identity, email, credential or deployment setting (see [below](#get-org)). Human seats appear with `"kind": "human"` |
@@ -632,7 +634,7 @@ A request the node **cannot decide** (it holds no company yet) is `503 unavailab
 | `chatlet` | The reads under `/chatlet/*`, every `chat_*` question, the socket's eight `chat_*` pushes, and the chat tools of `/operator/mcp` and `/operator/act`, each made **as a seat**, so a principal acting as itself is refused them `unseated` whatever else it holds; which room it reaches is the chat domain's own rule, not a permission (see [Chatlet](#chatlet)). A room's horizon, an erase and a prune are `admin`'s instead, with a recent proof; see [A chat erase, prune or horizon](#a-chat-erase-prune-or-horizon) |
 | `gitlet` | Every door to the company's code ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): git under `/git/`, the reads under `/gitlet/*` and every `code_*` question but who read a repository and the Gitlet nodes' cache report, the inbox's code half, `code_mark_inbox`, `code_mark_viewed` and the socket's `inbox_changed` push for that half, a turn's `code_change` origin, and the code tools of `/operator/mcp` and `/operator/act`. A principal without it is refused `403 unauthorized` naming `gitlet` before any repository is read. Behind it, WHICH repository and what on it is the repository's grant ([Gitlet](#gitlet-git-and-gitlet)): a person maintains every one, a credential bound to no seat reads every one and pushes none. Who read a repository (`GET /gitlet/repos/{name}/readers`, `code_repo_readers`), a verify (`/gitlet/repos/{name}/verify`) and `code_status` are `admin`'s instead |
 | `admin` | Running the company and the engine, and **host access**, conferred like it: the configuration it writes runs commands on every engine host (an `mcp_servers` entry, a seat's `mcp_env`, a `providers.llm` model (a harness the host runs) and a `direct` cell, an entry's `run_in` or `providers.sandbox.default_run_in`, which runs agent seats' executors there as fully permissioned harnesses), so a holder can run anything there and read whatever a process there can, the keyring included (see [Identity and Access](../concepts/identity-and-access.md#what-admin-runs)). Every route under `/config*` (the org chart's leads may also read and write what is inside the units they lead: [A lead edits their own team](#a-lead-edits-their-own-team)), `/integrations`, the administrator's reading of `/mcp-servers`, `/mcp-servers/{name}` and `/mcp-catalogue` and a restart (`POST /mcp-servers/{name}/retry`), `/setup`, every `/secrets` route, every `/iam/*` route about anybody but the caller, the deployment's own controls (`/fleet`, `/fleet/broker*`, `/fleet/time`, every `/worklet/retention*` route, `/feeds/dead-letters*`, `/backup`, `/backups`), the company-wide trail (`/events*`, the socket's `event` push and the snapshot's `events` section, the turn, phase, trace and A2A-channel questions, `/iam/audit`, `/artifacts/trail`), a seat's resolved model chain and tool sources on `/org`, the workspace catalogue's writes, a page in the tool-skills container, the artifacts' quota counters (`GET /artifacts/usage`), the three purges (`/worklet/items/{key}/purge`, `/doclet/pages/{id}/purge`, `/artifacts/{id}/purge`) and chat's three destructions (`/chatlet/channels/{channel_id}/erase`, `/prune` and `/retention`). It **includes every app**, and it is the **admin path** of every relation rule: a holder is admitted where a lead or an owner would be |
-| `audit.seat.read` | One seat's own trail: `/agents/{id}/memory`, `/agents/{id}/memory/episodes/{episode}`, `memory_overview` (filtered to the seats the caller may read), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`). Decided per seat: **its lead**, or `admin` |
+| `audit.seat.read` | One seat's own trail: `/agents/{id}/memory`, `/agents/{id}/memory/episodes/{episode}`, the seat's harness memory (`/agents/{id}/memory/harness` and one file's text), `memory_overview` (filtered to the seats the caller may read), `turns?seat=` and `phases?seat=`, an executor's tail (`/executors/{turn_id}/tail`), and the seat's executor sessions with each one's transcript (`/agents/{id}/sessions`, `/agents/{id}/sessions/{turn_id}`). Decided per seat: **its lead**, or `admin` |
 | `executors.browser.watch` | One seat's browser: the state it is in (`/executors/{turn_id}/browser`, `executor_browser`) and its screen (`/executors/{turn_id}/browser/frames`). Decided per seat: **its lead**, or `admin`. A person's alone: an agent seat is refused it (`seat_refused`), and Ask Crewlet never takes it (`assist_refused`), since a page, a title or an address can show a credential in clear |
 | `executors.browser.control` | Taking one seat's browser from its agent, renewing, letting go of and handing back the hold, and acting in the browser while holding it (`PUT` and `DELETE /executors/{turn_id}/browser/control`, `POST /executors/{turn_id}/browser/control/hand-back`, `POST /executors/{turn_id}/browser/input`). Decided per seat at every take, renewal, hand-back and batch: **its lead**, or `admin`; letting go of one's own hold asks nothing more. Only a person at their own dashboard session takes it: a machine token and a credential acting as itself are refused (`token_refused`), an agent seat (`seat_refused`), a person's own token or a session exchanged from one `403 forbidden`, and Ask Crewlet never takes it (`assist_refused`), since the agent, its run's record and its reviewer are told a person held it |
 
@@ -4230,6 +4232,8 @@ REST route calls, so the two surfaces cannot diverge:
 | `live_call` | `{agent_id}` | `GET /query/live_call?agent_id=…`. `{agent_id, handle, live_calls, live_call_seq}`: the seat's calls in flight, one per turn it runs, each with every field and its `versions`, or `live_calls: []` while it has none (a seat the projection has never seen included, at `live_call_seq` 0), and the seat's `live_call_seq` beside it either way, which the tab orders the answer by against the pushes that may overtake it. Asked and answered by the seat's AGENT ID, the key every overlay is merged by, and never by its name, which two seats may share; `handle` is a label. From the projection alone, so it costs what a push does — the REPAIR a tab makes when an `agents` push names a version of a heavy field newer than the copy it holds: the push that carried the field was dropped (see [What the projection carries, and what the wire sends](#what-the-projection-carries-and-what-the-wire-sends)) |
 | `agent_memory` | `{id, limit, skills_order}` | `GET /agents/{id}/memory`. A seat's trail, so it takes `audit.seat.read` — the seat's lead, or `admin`. ANSWERED BY THE NODE HOLDING THE SEAT, which it names (`held_by`, or `none` with an empty answer for a seat no node holds; `unavailable` while the holder is silent or still taking the seat) — every node keeps a copy of a seat's memory and only the holder keeps it current. Four collections, each a page (`limit`, at most 50; the episodes, skills and profiles also end at 1 MiB of text each, so a page can be shorter) with its counted total beside it: the diary (`diary_total`), the episodes (`episodes_total`), the synthesized skills (`skills_total`, newest drafted first, or in `skills_order` — `uses`, the most used first, or `updated`, the most recently changed — which the holder applies to the whole set BEFORE it cuts the page, so the page is the top of the set and never the newest page re-sorted; any other value is `bad_params`) and the COUNTERPARTY PROFILES (`counterparties_total`) — what this seat has learned about the colleagues it works with, both instants carried because `last_updated_at` moves on every interaction and `last_corroborated_at` only when the traits changed. `traits` is a bag whose keys the model invents, never a fixed schema. Plus `latest_reflection` (the newest live diary entry, whatever the page) and `onboarded_at`. An episode's `ask` and `plan_summary` are their OPENINGS, at most 600 bytes each — the figure a seat is shown of a past turn's words before only their two ends are kept (`learning.EpisodeAccountBytes`) — with each whole text's size in `ask_bytes` and `plan_summary_bytes`. The diary is keyed on the derived agent id and the other three on the seat's handle; both are resolved from the one identifier a caller has, the handle. See [the route](#get-agentsidmemory) |
 | `agent_episode` | `{id, episode}` | `GET /agents/{id}/memory/episodes/{episode}`. A seat's trail, so it takes `audit.seat.read`, as `agent_memory` does. ONE EPISODE WHOLE — what the turn was asked and what it did, complete — answered by the seat's holder as `agent_memory` is (`held_by`); `episode: null` for one the seat no longer holds. See [the route](#get-agentsidmemoryepisodesepisode) |
+| `seat_harness_memory` | `{id, cursor, read_level, …}` | `GET /agents/{id}/memory/harness`. A seat's trail, so it takes `audit.seat.read`, as `agent_memory` does. The files each of the seat's harnesses keeps between turns, a page of whole harnesses in name order with `next_cursor`, read through the estate router at the caller's freshness. No contents. See [the route](#get-agentsidmemoryharness) |
+| `seat_harness_file` | `{id, harness, path, text_bytes, read_level, …}` | `GET /agents/{id}/memory/harness/{harness}/file`. Decided as `seat_harness_memory` is. One file's text, split into entries by its format and redacted, at most 1 MiB of text (`cut` past it). See [the route](#get-agentsidmemoryharnessharnessfile) |
 | `memory_overview` | `{}` | **Decided per seat by `audit.seat.read`**, as `agent_memory` is, and answered for exactly the seats the caller may read — every one for `admin`, a lead's own agents for a lead, none for anybody else; a seat this node cannot decide makes the whole answer `unavailable` rather than a shorter list. Each seat's memory totals — `diary_total`, `episodes_total`, `skills_total`, `last_reflection_at` and the `latest_reflection` itself — each counted by the node holding the seat, gathered in ONE scatter rather than a read per seat, with `held_by` per row (`none` for a seat no node holds, nothing counted), an `unavailable` reason on a row whose holder did not answer, and the fleet `coverage`. The seats the caller may read, handle order, no cap. See [the section](#memory_overview) |
 | `executor_sessions` | `{handle, cursor, limit, read_level, …}` | `GET /agents/{id}/sessions`. The seat's EXECUTOR SESSIONS, the latest begun first: a row per turn whose executor captured its harness's session or that read its conversation, naming the sealed object in the fleet's object store that holds the session its harness kept when its run ended — the whole record of what the run read, called and wrote — and how the turn ended. A seat's trail, so it takes `audit.seat.read` — the seat, its lead or `admin`, the verb an executor's tail is decided by — and an absent `handle` is the caller's own seat. Read through the estate router, so any node answers, at the caller's freshness (`read_level`; this surface's own when absent). A page of `limit` rows (25 when absent, 100 at most) with `next_cursor`, the cursor of the page after it, absent on the last; `read_level` and `position` say how it was read, and `complete: false` that the answering copy holds a record of the log it could not read. Each row says which launch would continue it (`continued_by`: `relaunch` while its turn is live, `next_turn` once it has ended, `next_fire` once a fire of a schedule has), whether it would (`continuable`, `null` where that cannot be said now), where (`continues_in`: `any_box` or `parked_box`) and where not, why (`not_continuable`), the session its turn's first launch was handed (`base_turn`), whether it is in progress (`in_progress`: its turn has not ended and its row names a kept session, with the engine's sentence for one, `in_progress_note`) and the engine's note on a session its turn went on past (`kept_note`: kept up to a session its turn went on past, or of a turn that was lost). See [the route](#get-agentsidsessions) |
 | `executor_session` | `{handle, turn_id, cursor, read_level, …}` | `GET /agents/{id}/sessions/{turn_id}`. One turn's session and a page of its TRANSCRIPT, its sealed object opened and read as its harness recorded it — entries of `brief`, `note`, `late_call`, `wake`, `model`, `tool_call`, `tool_result`, `summary` and `unread` — every entry's text redacted at this read. Decided as `executor_sessions` is, and it shows more than the run's live output did: every call's input and each result's text, to an entry's bound. A page holds at most 200 entries and 1 MiB of text, each entry at most 16 KiB, and `cut` says why it ends where it does, `next_cursor` the cursor of the page after it, absent on the last; `read_level`, `position` and `complete` say how the session's row was read. A node decodes at most two transcripts at once, and a question past them waits for a slot, nothing opened, for as long as its caller does. An object the store no longer holds, one that does not open, one that is no archive and one this build does not read are each an answer (`state`) with the engine's sentence (`why`), never a failure. Its first page says of the row whether a launch would continue the session, and a later page leaves `continuable` null. A turn the seat keeps no row of is `not_found`: it recorded none, or its row went with the end of a later turn of its conversation that was handed it, past the retention, or with the seat. A session released while it is read is said as released, from its row read again: `not_found`, or `state: none`, each saying nothing more of it can be read. See [the route](#get-agentsidsessionsturn_id) |
@@ -7516,6 +7520,80 @@ compacted row since it was listed, or another seat's), an ordinary absence. An
 episode's ask and account came in one turn's event, which the transport held to
 8 MiB, so a whole read fits; should one ever not, it is `unavailable`, with the
 holder saying how large the answer was, rather than cut.
+
+### `GET /agents/{id}/memory/harness`
+
+What the seat's harnesses keep between turns: the memory, skill and
+instruction files the engine restores into each run's box ([Where a seat's harness
+files are kept](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept)). Also the
+`seat_harness_memory` query, which takes `{id, cursor}`. A seat's trail, so it
+takes `audit.seat.read`, as `GET /agents/{id}/memory` does. Read through the
+estate router, so any node answers, at the caller's freshness (`read_level`).
+
+```json
+{
+  "handle": "swe",
+  "harnesses": [
+    { "harness": "claude-code",
+      "files": [
+        { "path": "memory/release.md", "kind": "memory", "format": "whole_file",
+          "size": 412, "written_by": "engine", "written_at": "2026-12-14T09:12:03Z",
+          "entries": [
+            { "key": "", "turn_id": "<turn>",
+              "read": { "authors": [ { "kind": "agent", "seat": "cto" } ],
+                        "more_authors": 0, "outside": false, "web": true } } ] } ] }
+  ],
+  "next_cursor": "claude-code",
+  "read_level": "follower"
+}
+```
+
+A page holds whole harnesses, in name order, as many as one answer of the
+estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
+next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
+how its harness's entries are split. Each entry names its `key` in that format
+(empty for a file kept whole), the turn that wrote it (`turn_id`, absent where
+a person or the engine wrote the file whole) and what that turn had read
+(`read`, `null` where the log names nothing): the authors of what it was served,
+the first eight named and the rest counted in `more_authors`, whether any is
+outside the company (`outside`), and whether it read web content nothing
+attributes (`web`). No text: one file's is the next route.
+
+### `GET /agents/{id}/memory/harness/{harness}/file`
+
+One harness file's text, its path in `?path=` (a path holds slashes no segment
+may). Also the `seat_harness_file` query, which takes `{id, harness, path, text_bytes}`.
+Decided as `GET /agents/{id}/memory/harness` is.
+
+```json
+{
+  "handle": "swe",
+  "harness": "claude-code",
+  "file": { "path": "memory/release.md", "…": "the listing's file row" },
+  "parts": [
+    { "key": "", "text": "The release window moved to Thursday.\n",
+      "turn_id": "<turn>", "read": { "…": "as the listing's" } }
+  ],
+  "cut": false,
+  "read_level": "follower"
+}
+```
+
+`parts` are the file's text in file order, split into its entries by its
+format, each with the turn its row names for that key and what that turn had
+read. Every text is redacted at this read. A format this build does not know,
+one that finds no entry in the text and one that fails to split it each show
+the file whole as one part, and `whole` says why in the engine's words (a
+format's failure can quote the file). The text is held to **1 MiB** after
+redaction, a transcript page's bound: past it the parts end on a character
+boundary and `cut` is `true`; the file's whole size is `file.size`. A reader
+may ask for less with `text_bytes` (never more): the assistant's read asks for
+8 KiB, the file's opening, so its answer fits one step. A file kept
+in the object store is opened on the node that answers; one that no longer
+opens (gone, or sealed under a key this node lacks) or a node with no object
+store answers `parts: []` and `unreadable`, the engine's sentence of why, never
+a failure. A file the seat does not keep is `not_found`; a read naming no
+`harness` or `path` is `bad_params`.
 
 ### `memory_overview`
 
