@@ -390,7 +390,9 @@ func TestAnAntigravityCallRefusesEveryBuiltinButItsServerTools(t *testing.T) {
 }
 
 // AN ANTIGRAVITY CALL'S SETTINGS DENY NAMES ITS FILE AND SHELL TOOLS, exactly:
-// read_file, write_file, edit_file and run_command.
+// read_file, write_file, edit_file and run_command, from three rules:
+// write_file(*) refuses edit_file and command(*) run_command (measured on
+// 1.5.30 with the hook failing).
 //
 // Mutation: drop one rule from the profile's --settings.
 func TestAnAntigravityCallsSettingsDenyNamesItsFileAndShellTools(t *testing.T) {
