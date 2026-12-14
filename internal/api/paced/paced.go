@@ -26,15 +26,16 @@
 // Three shapes, one pace: [Body] for a request read as the server needs it,
 // [Writer] for a response written as it is produced, and [Send] for a stored
 // file handed back whole — which is a Writer fed the file's pieces as the
-// store hands them over.
+// store hands them over, compressed first where [SendGzip] sends it.
 //
 // ONE PACKAGE for every surface that streams a body to or from a client — a
-// project's files, an artifact's uploads and downloads, Gitlet's git requests
-// and responses, and a seat's browser screen — so two surfaces cannot hold one
-// client to two paces, and two copies of the rule cannot drift (ADR-0008).
-// TestOnePacingImplementation refuses a deadline set on a client's connection
-// anywhere else under internal/api or internal/gitlet/host, the two places a
-// client's connection is served. The one other such deadline there is
+// project's files, an artifact's uploads and downloads and the artifact
+// origin's files, Gitlet's git requests and responses, and a seat's browser
+// screen — so two surfaces cannot hold one client to two paces, and two copies
+// of the rule cannot drift (ADR-0008). TestOnePacingImplementation refuses a
+// deadline set on a client's connection anywhere else under internal/api,
+// internal/gitlet/host or internal/artifactserve, the places a client's
+// connection is served. The one other such deadline there is
 // httpjson.ReadBody's, which bounds a small body as a whole and is not a pace.
 // The gate judges what a deadline is set on (a ResponseController, a
 // ResponseWriter asserted to a deadline interface, a hijacked connection
@@ -66,6 +67,8 @@
 package paced
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -326,10 +329,55 @@ func Send(w http.ResponseWriter, src io.Reader, now func() time.Time) error {
 	}
 }
 
+// SendGzip is [Send] for a stored file gzipped as it goes: [sendPiece] of src
+// at a time is compressed, and what that produced is sent as Send sends a
+// file, so a gzipped download holds what a plain one does beside the
+// compressor's state and the compressed bytes not yet written. The pace is
+// charged on the compressed bytes, the ones the client takes.
+func SendGzip(w http.ResponseWriter, src io.Reader, now func() time.Time) error {
+	piece, _ := sendPieces.Get().(*[]byte)
+	defer sendPieces.Put(piece)
+	g := &gzipping{src: src, in: *piece}
+	g.zw = gzip.NewWriter(&g.out)
+	return Send(w, g, now)
+}
+
+// gzipping is src compressed as it is read, a piece of src at a time,
+// answering io.EOF itself once the gzip is closed ([objstore.Fill]).
+type gzipping struct {
+	src  io.Reader
+	zw   *gzip.Writer
+	in   []byte
+	out  bytes.Buffer
+	done bool
+}
+
+func (g *gzipping) Read(p []byte) (int, error) {
+	for g.out.Len() == 0 {
+		if g.done {
+			return 0, io.EOF
+		}
+		n, end, err := objstore.Fill(g.src, g.in)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := g.zw.Write(g.in[:n]); err != nil {
+			return 0, err
+		}
+		if end {
+			if err := g.zw.Close(); err != nil {
+				return 0, err
+			}
+			g.done = true
+		}
+	}
+	return g.out.Read(p)
+}
+
 // sendPiece is how much of a stored file [Send] reads before it writes, and so
 // the memory every download in flight holds while it runs: a client at the
-// floor takes a mebibyte every thirty seconds, and nothing bounds how many
-// downloads run at once.
+// floor takes a mebibyte every thirty seconds, and the object store streams
+// objstore.ServedReads downloads at once per node, which its figures count.
 //
 // 64 KiB, the size of a git response's pieces (gitproc.CopyBuffer). Not a
 // mebibyte: the Writer carries each mebibyte's budget across writes of any

@@ -27,12 +27,10 @@ import {
   type HeadingLevel,
 } from "@crewlethq/ui";
 import { RotateCcwClockGlyph, type GlyphProps } from "@crewlethq/icons/glyphs";
-import { useOneReaderPerKey } from "~/app/frame/DataGrid.tsx";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import type { ObjectRef } from "~/app/frame/objects.ts";
 import { peekHref, usePeek, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { useKeymap } from "~/app/keymap.ts";
-import { useParam } from "~/app/router.tsx";
 import { PageFailed } from "~/components/common.tsx";
 import { useClock } from "~/lib/clock.ts";
 import { civilAt, readerDay } from "~/lib/format.ts";
@@ -145,13 +143,6 @@ export function useDayGroups<T>(
       return { key: `${run.day}#${index}`, heading: heading(day, run.rows[0]!), rows: run.rows };
     });
   }, [rows, today, at, heading]);
-}
-
-/** The list's sort in the address (`sort=`, or `sort.<name>=`), holding only the reader's choice. */
-export function useListSort(name?: string): [sort: string, setSort: (next: string) => void] {
-  const key = name ? `sort.${name}` : "sort";
-  useOneReaderPerKey([key]);
-  return useParam(key, "");
 }
 
 /** The row element a container draws under a key: any element, an `li` or a table's `tr`. */

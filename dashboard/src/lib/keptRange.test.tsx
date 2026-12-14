@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Router } from "~/app/router.tsx";
 import { noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
-import { useTimeRange, type Offer } from "./range.ts";
+import { useTimeRange } from "./useTimeRange.ts";
+import type { Offer } from "./range.ts";
 import { useKeptRange } from "./keptRange.ts";
 
 const NOW = Date.UTC(2026, 5, 10, 12);

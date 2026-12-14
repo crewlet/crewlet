@@ -26,7 +26,7 @@
  *     priorities — kept under its LOGIN, which is where its assistant writes
  *     it; what it lacks is the work the chart addresses to a seat. A screen
  *     shows its record and says what binding would add
- *     (`components/people.tsx`'s `UnboundRemedy`).
+ *     (`components/UnboundRemedy.tsx`).
  *   - ANONYMOUS — nobody resolved at all. Every guarded surface is locked, and
  *     the lock says what it needs.
  *

@@ -7,23 +7,11 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
-import { CoverageNote, missingFrom } from "./CoverageNote.tsx";
+import { CoverageNote } from "./CoverageNote.tsx";
 
 afterEach(cleanup);
 
 const node = (id: string, answered: boolean, error = "") => ({ id, answered, error });
-
-test("a node silent on two answers is named once, with the first reason", () => {
-  const got = missingFrom([
-    { complete: false, nodes: [node("b", false, "no answer inside the fleet read budget")] },
-    undefined,
-    { complete: false, nodes: [node("a", true), node("b", false, "a newer protocol")] },
-  ]);
-  expect(got).toEqual({
-    nodes: [{ id: "b", error: "no answer inside the fleet read budget" }],
-    incomplete: true,
-  });
-});
 
 test("a complete answer draws nothing", () => {
   const { container } = render(

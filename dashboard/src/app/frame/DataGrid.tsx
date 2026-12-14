@@ -32,7 +32,8 @@
  * it reads (`addressKeys`), and a second grid reading a key one already reads
  * is reported to `console.error` naming the key, which fails every dashboard
  * case that mounts the pair. Account's sessions and tokens were two unnamed
- * grids: sorting the tokens by Created re-sorted the sessions too.
+ * grids: sorting the tokens by Created re-sorted the sessions too. A list
+ * drawn without the grid takes its sort by the same rule ([useListSort]).
  *
  * # The row the peek is open on is marked
  *
@@ -153,6 +154,18 @@ export function useOneReaderPerKey(keys: readonly string[]): void {
       }
     };
   }, [joined]);
+}
+
+/**
+ * A list's sort in the address, by the grid's rule, for a list drawn without
+ * the grid (Gitlet's, `routes/gitlet/CodeList.tsx`): `sort=`, or
+ * `sort.<name>=`, holding only the reader's choice, and its key counted among
+ * the grids' so a list and a grid on one key are reported as two grids are.
+ */
+export function useListSort(name?: string): [sort: string, setSort: (next: string) => void] {
+  const key = name ? `sort.${name}` : "sort";
+  useOneReaderPerKey([key]);
+  return useParam(key, "");
 }
 
 export function DataGrid<T>({

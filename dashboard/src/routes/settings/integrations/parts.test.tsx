@@ -8,7 +8,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { SetupRequirement, SetupToolState } from "~/protocol/index.ts";
 import { BeforeYouStart, SettingsSummary } from "./parts.tsx";
-import { CATALOG } from "./catalogue.tsx";
+import { CATALOG } from "./entries.ts";
 import { deriveTool, type Tool } from "./model.ts";
 
 afterEach(cleanup);

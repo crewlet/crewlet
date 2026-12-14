@@ -36,7 +36,7 @@ import { FOLD_FROM_LINES } from "../FileStack.tsx";
 import { NOT_AUTHOR_RESOLVE } from "./Finding.tsx";
 import { CHECKS_POLL_MS } from "../checks/CheckList.tsx";
 import { NOT_KEPT_MEASURED } from "./Merge.tsx";
-import { CHANGE_POLL_MS } from "./reads.ts";
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 import { viewedDigests } from "./viewed.ts";
 
 beforeEach(() => sessionStorage.clear());
@@ -579,21 +579,21 @@ test("the Files tab asks for a diff again only when the change moves", async () 
 
   const before = details();
   for (let minute = 0; minute < 3; minute++) {
-    await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+    await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   }
   await waitFor(() => expect(details()).toBeGreaterThanOrEqual(before + 3));
   expect(askedFor("files")).toBe(2);
   expect(askedFor("diff")).toBe(2);
 
   version = 6;
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(askedFor("files")).toBe(4));
   await waitFor(() => expect(askedFor("diff")).toBe(4));
 
   // A RETARGET'S NEW FACTS land in a record of the home's own, after the one
   // that moved the version: the base they record moves the diff too.
   base = "fedcba9876543210fedcba9876543210fedcba98";
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(askedFor("files")).toBe(6));
   await waitFor(() => expect(askedFor("diff")).toBe(6));
 });
@@ -816,7 +816,7 @@ test("the conversation asks its reviews and comments again only when somebody wr
     version++;
     conversationVersion++;
     const before = details();
-    await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+    await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
     await waitFor(() => expect(details()).toBeGreaterThan(before));
   }
   expect(asked("reviews")).toBe(1);
@@ -827,7 +827,7 @@ test("the conversation asks its reviews and comments again only when somebody wr
   // page held is asked again.
   conversationVersion++;
   spokenAt = "2026-10-28T11:00:00Z";
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(asked("reviews")).toBe(2));
   await waitFor(() => expect(asked("reviews", "r1")).toBe(2));
   await waitFor(() => expect(asked("comments")).toBe(2));
@@ -1022,7 +1022,7 @@ test("the latest checks are asked again on their poll and when the head moves, n
   await act(async () => void vi.advanceTimersByTime(CHECKS_POLL_MS));
   await waitFor(() => expect(latestAsked()).toHaveLength(2));
   head = "fedcba9876543210fedcba9876543210fedcba98";
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS - CHECKS_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS - CHECKS_POLL_MS));
   // THE DETAIL'S MINUTE moved the head; the checks' own half minute came due beside it.
   await waitFor(() => expect(latestAsked()).toHaveLength(4));
   cleanup();
@@ -1169,13 +1169,13 @@ test("a moved base asks the tab row's counts again once", async () => {
   const details = () => changeAsked.filter((u) => !u.searchParams.get("part")).length;
   expect(files()).toBe(1);
   let before = details();
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(details()).toBeGreaterThan(before));
   await settled(() => changeAsked.length);
   expect(files()).toBe(1);
   base = "fedcba9876543210fedcba9876543210fedcba98";
   total = 7;
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(tab.textContent).toBe("Files changed7"));
   await settled(() => changeAsked.length);
   expect(files()).toBe(2);
@@ -1256,7 +1256,7 @@ test("Edit is held while nothing moved, without a title, and when the words chan
   version = 6;
   const details = () => changeAsked.filter((u) => !u.searchParams.get("part")).length;
   let before = details();
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(details()).toBeGreaterThan(before));
   await settled(() => changeAsked.length);
   expect(save.getAttribute("title")).toBeNull();
@@ -1264,7 +1264,7 @@ test("Edit is held while nothing moved, without a title, and when the words chan
   // A SEAT'S EDIT of the description, under the reader.
   body = "Retry three times.";
   before = details();
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(save.getAttribute("title")).toBe(EDIT_MOVED));
   fireEvent.click(save);
   expect(acted).toHaveLength(0);
@@ -1895,12 +1895,12 @@ test("the findings and their excerpts are asked again only when somebody reviews
   version = 6;
   conversation = { ...conversation, version: 2 };
   const before = details();
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(details()).toBeGreaterThan(before));
   await settled(() => changeAsked.length);
   expect([asked(), findings()]).toEqual([1, 1]);
   conversation = { reviews: 2, spoken_at: "2026-10-27T12:00:00Z", version: 3 };
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(asked()).toBe(2));
   await settled(() => changeAsked.length);
   expect(findings()).toBe(2);
@@ -3356,7 +3356,7 @@ test("a moved diff asks every held page of the walk again and forgets the lines 
   await waitFor(() => expect(routes.textContent).toContain("line 13"));
   expect(diffAsked().walk).toEqual(["", "w:1"]);
   version = 6;
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(diffAsked().walk).toEqual(["", "w:1", "", "w:1"]));
   await waitFor(() => expect(routes.textContent).not.toContain("line 13"));
   BIG_BLOBS.delete("n3");
@@ -4104,7 +4104,7 @@ test("a revision that moves a folded viewed file's blob unfolds it", async () =>
   await waitFor(() => expect(bodyOf(PAGE_GO)).toBeNull());
   files[0] = { ...files[0]!, new_oid: "n9" };
   version = 6;
-  await act(async () => void vi.advanceTimersByTime(CHANGE_POLL_MS));
+  await act(async () => void vi.advanceTimersByTime(CODE_LOG_POLL_MS));
   await waitFor(() => expect(page.getAttribute("aria-pressed")).toBe("false"));
   expect(bodyOf(PAGE_GO)).not.toBeNull();
 });

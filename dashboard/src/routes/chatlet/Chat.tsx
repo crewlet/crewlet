@@ -36,10 +36,10 @@
  * app sidebar is never covered), or is pinned as a column beside the
  * conversation. A pane (a thread, a room's details, a profile, a catch up)
  * stands beside the conversation on a wide screen and over it on a narrow
- * one. Where the reader is, which pane is open and how to move are
- * `nav.tsx`'s, all of it addresses. The frame's rules are
- * `styles/chatlet-frame.css`, imported here rather than by `main.tsx`, so
- * they ship beside Chatlet's chunk.
+ * one. Where the reader is and which pane is open are addresses
+ * (`places.ts`), and how to move between them is `nav.tsx`'s. The frame's
+ * rules are `styles/chatlet-frame.css`, imported here rather than by
+ * `main.tsx`, so they ship beside Chatlet's chunk.
  *
  * # Nothing here decides who may see what
  *
@@ -78,7 +78,7 @@ import {
   dockBesidePane,
   dockCap,
 } from "~/app/layout.ts";
-import { UnboundRemedy } from "~/components/people.tsx";
+import { UnboundRemedy } from "~/components/UnboundRemedy.tsx";
 import { useChatActivity, useChatRead, useCoalesced } from "~/lib/chatLive.ts";
 import { badgesAreMeasured, useChatRooms, useChatWaiting } from "~/lib/chatRooms.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
@@ -99,19 +99,21 @@ import {
   ChatNavProvider,
   MISSING_ROOM_TITLE,
   OpenRoomProvider,
+  roomMissing,
+  useChatNav,
+  useChatNavigation,
+  type ChatFrame,
+  type OpenRoom,
+} from "./nav.tsx";
+import {
   openRoomOf,
   PANE_PARAM,
   paneOf,
   placeOf,
   placePath,
   placeQuery,
-  roomMissing,
-  useChatNav,
-  useChatNavigation,
-  type ChatFrame,
   type ChatPlace,
-  type OpenRoom,
-} from "./nav.tsx";
+} from "./places.ts";
 import { useOutbox } from "./outbox.ts";
 import { DirectMessagesView } from "./DirectMessages.tsx";
 import { ChatPaneHost } from "./Pane.tsx";

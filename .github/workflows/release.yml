@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     # release-check.yml's snapshot does this job's work (goreleaser's four cold
     # builds and both images, arm64 under QEMU) in 15-29 minutes.
-    timeout-minutes: 45
+    timeout-minutes: 60 # slowest green 29, the snapshot's (ci.yml's THE TIMEOUTS)
     permissions:
       # The draft Release and its archives.
       contents: write
@@ -157,7 +157,7 @@ jobs:
     name: scan the release image (${{ matrix.platform }})
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 15 # 0.4 is main-image.yml's same scan, a proxy, so 15 stands (ci.yml's THE TIMEOUTS)
     permissions:
       contents: read
     strategy:
@@ -181,7 +181,7 @@ jobs:
     name: publish the release
     needs: [build, scan]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 10 # ~1.6 is inferred, so 10 stands (ci.yml's THE TIMEOUTS)
     permissions:
       # Publishing the draft Release.
       contents: write

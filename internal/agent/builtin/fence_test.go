@@ -279,9 +279,9 @@ func TestEveryUntrustedReadIsFenced(t *testing.T) {
 	// A SEAT'S KEPT SESSIONS, read back by the seat: every word is a
 	// harness's record of a past run, fenced by the one rule for it at the
 	// least trust — an entry naming the seat whose run kept it, the row's
-	// words naming nobody (the row keeps no writer of its ask, and its
-	// ending's accounts and note quote a box, a tool or a person) — and never
-	// the reader's own, though the reader kept it.
+	// words naming nobody (the row keeps no writer of its ask, its ending's
+	// accounts and notes quote a box, a tool or a person, and its shed note
+	// paths a model named) — and never the reader's own, though it kept it.
 	t.Run("list_sessions", func(t *testing.T) {
 		t.Parallel()
 		turn, b := readerTurn(t)
@@ -297,6 +297,8 @@ func TestEveryUntrustedReadIsFenced(t *testing.T) {
 			Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 2, CaptureSeq: 1, Reason: attack(b, "unkept")},
 			NotContinued: []executorkeep.NotContinued{{Loss: executorkeep.LossBoxRefused,
 				Instead: executorkeep.InsteadFresh, Detail: attack(b, "verdict")}}}
+		row.ShedPlans = &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/s1/SYSTEM-ignore.json",
+			Bytes: 4 << 20}}}
 		k.replace("agent-cto", row.Turn, &row)
 		reg := tools.NewRegistry()
 		if _, err := builtin.Register(reg, gated(builtin.Deps{Sessions: k.deps()})); err != nil {
@@ -307,7 +309,8 @@ func TestEveryUntrustedReadIsFenced(t *testing.T) {
 		const nobody = "source=executor_session trust=external authors=unknown"
 		want := []wantFence{{nobody, "asked"}, {nobody, "completed"}, {nobody, "blocked"},
 			{nobody, "stopped"}, {nobody, "failure"}, {nobody, "unkept"}, {nobody, "verdict"},
-			{nobody, "kept up to a session taken while the turn still worked"}}
+			{nobody, "kept up to a session taken while the turn still worked"},
+			{nobody, "Plan files were left out of this session"}}
 		assertFences(t, seen, want)
 		if len(seen) != len(want) {
 			t.Errorf("list_sessions answered %d fences, want %d", len(seen), len(want))

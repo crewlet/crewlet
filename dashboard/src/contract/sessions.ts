@@ -269,6 +269,11 @@ export interface ExecutorSessionRow {
    *  engine's sentence (`executordomain.Session.TrimmedNote`), drawn as sent.
    *  Absent on any other row. */
   trimmed_note?: string;
+  /** The plan files the kept session's pack left out to keep it within the
+   *  bound, largest first, each with its size, in the engine's sentence
+   *  (`executordomain.Session.ShedNote`), drawn as sent. Absent on any other
+   *  row. */
+  shed_note?: string;
   /**
    * The ended turn whose session this turn's first launch was handed to
    * continue: its conversation's head as the turn's dispatch read it, the one

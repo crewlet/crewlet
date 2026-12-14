@@ -58,7 +58,8 @@ import type {
   RetentionDomain,
 } from "~/protocol/index.ts";
 import { FLEET_POLL_MS } from "./Fleet.tsx";
-import { LogRow, useRetentionReport } from "./Retention.tsx";
+import { LogRow } from "./Retention.tsx";
+import { useRetentionReport } from "./retentionReport.ts";
 import "~/styles/gitlet.css";
 import { ago } from "~/lib/ago.ts";
 

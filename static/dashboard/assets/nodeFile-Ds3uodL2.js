@@ -1,0 +1,1 @@
+var e=`Node configuration file`,t=`changed by editing that file and restarting the node`;export{t as n,e as t};

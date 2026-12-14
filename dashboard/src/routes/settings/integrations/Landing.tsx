@@ -43,7 +43,8 @@ import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
-import { deliveryEvent, entryOfSurface, type Entry } from "./catalogue.tsx";
+import { deliveryEvent } from "./catalogue.tsx";
+import { entryOfSurface, type Entry } from "./entries.ts";
 import { SHOWN, entryOf, type Line } from "./categories.ts";
 import { BUCKET_WORDS, type BuiltInService, type Intent, type Model, type Tool } from "./model.ts";
 import {

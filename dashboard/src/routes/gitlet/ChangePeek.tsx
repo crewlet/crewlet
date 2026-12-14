@@ -22,20 +22,15 @@ import type { CodeChangeDetail, CodePrecondition, CodeReadiness } from "~/protoc
 import { ChangeStateTag } from "./ChangeRow.tsx";
 import { preconditionSentence, readinessCount, readinessNext } from "./readinessWords.ts";
 import { BranchChip, Face } from "./ui.tsx";
+import { CODE_LOG_POLL_MS } from "./logPoll.ts";
 import "~/styles/gitlet.css";
-
-/**
- * How often an open peek reads its change again: a MINUTE, the listing's own
- * cadence, so the peek and the row beside it move together.
- */
-const PEEK_POLL_MS = 60_000;
 
 export function ChangePeek({ reference }: { reference: string }) {
   const named = parseChangeRef(reference);
   const read = useCodeQuery(
     "code_change",
     named ? { name: named.repo, change: named.number } : {},
-    { enabled: named !== null, pollMs: PEEK_POLL_MS },
+    { enabled: named !== null, pollMs: CODE_LOG_POLL_MS },
   );
   if (!named) {
     return (

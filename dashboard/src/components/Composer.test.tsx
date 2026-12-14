@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { Composer } from "./Composer.tsx";
-import { AnswerAsk } from "./writes.tsx";
+import { AnswerAsk } from "./answers.tsx";
 import { indexOrg } from "~/lib/seats.ts";
 import { useConnection, useOrg } from "~/lib/store-hooks.ts";
 import { useViewer, type ViewerState } from "~/lib/viewer.ts";

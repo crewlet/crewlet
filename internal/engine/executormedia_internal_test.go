@@ -298,7 +298,27 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 // tie plain to the media answer, and a case goes red.
 func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
-	plain, stamp := executordomain.PlainCaptureVersion, sandbox.MediaStampVersion
+	logReaderGate(t, executordomain.PlainCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.PlainRead })
+}
+
+// A TAKE NAMES A SHED ONLY ONCE EVERY LOG READER READS IT: every node the
+// executor log counts at executordomain.ShedCaptureVersion, as the plaintext's
+// gate reads them; a reader below it, or one that has not said, keeps every
+// capture of a shed pack naming none, so no older applier defers the capture
+// and its seat's continuation with it.
+//
+// Mutation: answer shed whatever, read it off another version, or tie it to
+// the media answer, and a case goes red.
+func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	logReaderGate(t, executordomain.ShedCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.ShedRead })
+}
+
+// logReaderGate holds the policy's answer got to the executor log's readers
+// at plain, the version a gated field is stamped at, whatever the stamp
+// readers answer.
+func logReaderGate(t *testing.T, plain int, got func(sandbox.SessionPolicy) bool) {
+	stamp := sandbox.MediaStampVersion
 	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
 	for name, tc := range map[string]struct {
 		rows      []coord.NodePositions
@@ -327,8 +347,8 @@ func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 			sayStamp(t, leases, "seats-c", seats, tc.seatStamp)
 			e := mediaNode(t, fleet, leases)
 			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
-			if got := mediaPolicy(t, e); got.PlainRead != tc.want {
-				t.Errorf("the take counts its plaintext: %v, want %v (%+v)", got.PlainRead, tc.want, got)
+			if policy := mediaPolicy(t, e); got(policy) != tc.want {
+				t.Errorf("the gate answers %v at version %d, want %v (%+v)", got(policy), plain, tc.want, policy)
 			}
 		})
 	}

@@ -19,7 +19,7 @@ import {
   samePlace,
   type ChatPane,
   type ChatPlace,
-} from "./nav.tsx";
+} from "./places.ts";
 
 const ROOM = "0b0e9a8e-2f4c-4f7e-9d8a-5d1f0c6b7a10";
 const OTHER = "6a3c1e2b-8d4f-4a9e-b7c6-1f2e3d4c5b6a";

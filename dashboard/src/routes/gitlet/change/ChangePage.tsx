@@ -94,7 +94,8 @@ import { ChangeStateTag } from "../ChangeRow.tsx";
 import { Diffstat } from "../Diffstat.tsx";
 import { CodeNotFound } from "../NotFound.tsx";
 import { CHANGE_TABS, changesHref, repoHref, type ChangeTab } from "../paths.ts";
-import { BranchChip, Byline } from "../ui.tsx";
+import { BranchChip } from "../ui.tsx";
+import { Byline } from "../pageMarks.tsx";
 import { AskDialog } from "./AskDialog.tsx";
 import { Checks } from "./Checks.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -103,13 +104,13 @@ import { Files } from "./Files.tsx";
 import { Notified, Provenance, Revisions } from "./Facts.tsx";
 import { ReviewDialog, heldItem, verdictItems } from "./ReviewDialog.tsx";
 import {
-  CHANGE_POLL_MS,
   changePartParams,
   revisionInputs,
   useAskAgainWhenMoved,
   useLatestChecks,
   type LatestChecks,
 } from "./reads.ts";
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 import "~/styles/gitlet.css";
 
 /** Each tab's glyph: decorative, its label names it. */
@@ -159,7 +160,7 @@ export function ChangePage({ repo, number }: { repo: string; number: number }) {
   const read = useCodeQuery(
     "code_change",
     { name: repo, change: number },
-    { enabled: named, pollMs: CHANGE_POLL_MS },
+    { enabled: named, pollMs: CODE_LOG_POLL_MS },
   );
   const [tab, setTab] = useTab<ChangeTab>("tab", CHANGE_TABS);
   const panelId = useId();

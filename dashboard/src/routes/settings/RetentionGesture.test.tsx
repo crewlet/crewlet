@@ -16,7 +16,8 @@ import type {
   RetentionReport,
 } from "~/protocol/index.ts";
 import { Router } from "~/app/router.tsx";
-import { heldGestures, RetentionPanels, useRetentionReport } from "./Retention.tsx";
+import { heldGestures, RetentionPanels } from "./Retention.tsx";
+import { useRetentionReport } from "./retentionReport.ts";
 
 /** The panels as the page draws them: handed the one report it asked for. */
 function Panels() {

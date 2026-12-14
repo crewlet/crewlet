@@ -7638,6 +7638,11 @@ page handed out. Also served as the `executor_sessions` query.
   compaction was trimmed to keep it within the bound a kept session is held to:
   its transcript begins there." Absent on any other row, and on one whose
   session is no longer kept.
+- **`shed_note`** is the engine's own sentence, the one a seat's own
+  `list_sessions` and `read_session` carry, naming the plan files the pack of a
+  row's session [shed past the bound](../concepts/code-sandbox.md#a-sessions-plans-and-task-lists),
+  largest first, each with its size, eight at most and a count of the rest.
+  Absent on any other row, and on one whose session is no longer kept.
 - **`base_turn`** is the ended turn whose session this turn's first launch was
   handed to continue: its conversation's head as the dispatch read it (of the
   conversation's ended turns whose rows still name a session, the one that read
@@ -9913,7 +9918,7 @@ references](../concepts/object-store.md#live-retired-derived-and-expendable-refe
 
 It is **synchronous** and runs to its end even if the client gives up, for the backup's reason. It needs `admin` and a recent proof of identity, like every deployment control. Refusals:
 
-- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
+- **409 `objects_migration_refused`**, reason in `detail`: a target that is not an absolute path, does not load, names no bucket, names the store the fleet already uses, or fails the bucket's probe; a node whose memory could not keep its floors with the bucket's buffers (the shortfall and what to raise in `detail`); a node holding no copy of the company's records (run it against a data node); and for the final pass, a node not in `maintenance` mode, any node still admitted to publish, an estate this node has not applied to the end or holds incomplete, or rows it cannot read that may name a file (a data node the fleet counts running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot
   see](../concepts/object-store.md#what-a-build-cannot-see)). A final pass copies only what this build's tables name, and the store it leaves behind is deleted after it.
 - **503 `objects_migration_failed`**, with a `Retry-After`: the fleet's store or the bucket stopped answering. The body's `report` counts what was copied; the stores' own words are in this node's log. Run it again.
 

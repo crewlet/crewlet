@@ -582,6 +582,7 @@ test("no control resets a budget", async () => {
   expect(screen.queryByRole("button", { name: /reset/i })).toBeNull();
   for (const file of [
     "./Budgets.tsx",
+    "./CeilingEditor.tsx",
     "../../components/budgetWrite.tsx",
     "../../lib/useCeilingWrite.ts",
   ]) {

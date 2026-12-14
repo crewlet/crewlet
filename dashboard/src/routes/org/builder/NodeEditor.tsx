@@ -67,12 +67,8 @@ import {
 } from "~/lib/fleets.ts";
 import { sandboxWords } from "~/routes/agents/seat/profile.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import {
-  SeatHolding,
-  canManagePeople,
-  useHumanSeats,
-  useSeatGesture,
-} from "~/components/people.tsx";
+import { useHumanSeats } from "~/lib/directory.ts";
+import { SeatHolding, canManagePeople, useSeatGesture } from "~/components/people.tsx";
 import { TOOL_TONE, toolRollup } from "~/lib/toolState.ts";
 import type { IntegrationTool } from "~/contract/integrations.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";

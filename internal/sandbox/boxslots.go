@@ -27,17 +27,17 @@ const SealsAtOnce = 1
 // copies between. 2.0 MiB measured at full width (TestASealHoldsAtMostItsFigure,
 // its 34.0 MiB less the parts; gzip's window and tables, tar, the copies, the
 // sealer's chunk), rounded up to whole MiB with half again to spare for a home
-// of other shapes. The codec's alone: its caller adds the upload's part
-// buffers, the object store's figure, as internal/sandbox/executor does (its
-// SealHeldBytes), since the sandbox links no backend.
+// of other shapes. The codec's alone: the upload's part buffers are the
+// object store's, which the node counts in its backend's buffers
+// (internal/sandbox/executor's NodeWork.ObjectBuffers), never per seal.
 const SealCodecBytes = 3 << 20
 
 // RestoreCodecBytes is what one restore holds past its read's part buffers:
 // 0.9 MiB measured at full width over the test's home
 // (TestARestoreHoldsAtMostItsFigure), 2.5 MiB over a home of many small files,
 // whose headers and writes it holds more of; rounded up to whole MiB with
-// room, as [SealCodecBytes] is. The codec's alone: its caller adds the read's
-// part buffers, as internal/sandbox/executor does (its RestoreHeldBytes).
+// room, as [SealCodecBytes] is. The codec's alone: the read's part buffers
+// are the object store's, as a seal's are.
 const RestoreCodecBytes = 3 << 20
 
 // RestoresAtMost is the most sealed boxes a node running turns turns at once

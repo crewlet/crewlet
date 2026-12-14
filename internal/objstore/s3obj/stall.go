@@ -122,6 +122,19 @@ func watching(next s3.HTTPClient, bound *stallBound, now func() time.Time) *watc
 	return &watchedClient{next: next, bound: bound, now: now}
 }
 
+// queues says whether an attempt can wait for a connection: next is a
+// transport whose connections are capped, which reports the dial or the
+// connection that ends the wait. A transport over no socket (a test's) never
+// makes an attempt wait, and never reports one.
+func (c *watchedClient) queues() bool {
+	h, ok := c.next.(*http.Client)
+	if !ok {
+		return false
+	}
+	t, ok := h.Transport.(*http.Transport)
+	return ok && t.MaxConnsPerHost > 0
+}
+
 // Do implements [s3.HTTPClient]: one attempt, watched.
 func (c *watchedClient) Do(req *http.Request) (*http.Response, error) {
 	parent := req.Context()
@@ -149,6 +162,7 @@ func (c *watchedClient) Do(req *http.Request) (*http.Response, error) {
 		w.of = -1
 	}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		ConnectStart:   w.dialing,
 		GotConn:        w.gotConn,
 		Got100Continue: w.moved,
 	})
@@ -169,6 +183,12 @@ func (c *watchedClient) Do(req *http.Request) (*http.Response, error) {
 	}
 	c.live.Add(1)
 	w.mu.Lock()
+	// WAITING ITS TURN until the transport dials for it or hands it a
+	// connection: past the reach's cap ([bucketClient]) a request queues, and
+	// a queue is no bucket stopping ([objstore.WaitingTurn]).
+	if c.queues() {
+		w.queued, w.turn = true, objstore.WaitingTurn(parent)
+	}
 	w.timer = time.AfterFunc(w.sample, w.tick)
 	w.mu.Unlock()
 
@@ -253,6 +273,10 @@ type watch struct {
 	// ended is whether the watch has ended; fired the stall that ended it.
 	ended bool
 	fired *stalled
+	// queued is whether the attempt still waits for a connection, and turn
+	// ends its wait as the read's ([objstore.WaitingTurn]).
+	queued bool
+	turn   func()
 }
 
 // gotConn takes the connection the transport handed the attempt — a second
@@ -261,6 +285,7 @@ type watch struct {
 func (w *watch) gotConn(info httptrace.GotConnInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.dequeueLocked()
 	w.last = w.now()
 	w.conn, w.counted, w.blind = info.Conn, false, false
 	switch n, err := sockcount.Unacked(info.Conn); {
@@ -271,6 +296,24 @@ func (w *watch) gotConn(info httptrace.GotConnInfo) {
 	}
 }
 
+// dialing ends the attempt's wait for a turn once the transport dials for it:
+// from here the bucket's network is what it waits on.
+func (w *watch) dialing(string, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.dequeueLocked()
+}
+
+// dequeueLocked ends the attempt's wait for a connection, its quiet counted
+// from now.
+func (w *watch) dequeueLocked() {
+	if !w.queued {
+		return
+	}
+	w.queued, w.last = false, w.now()
+	w.turn()
+}
+
 // moved records a movement the transport saw.
 func (w *watch) moved() {
 	w.mu.Lock()
@@ -279,8 +322,9 @@ func (w *watch) moved() {
 }
 
 // tick samples the attempt's socket and ends an attempt that has not moved for
-// the bound — unless a read of its body is in progress, or its connection
-// cannot be counted — and otherwise samples again a sample later.
+// the bound — unless a read of its body is in progress, its connection cannot
+// be counted, or it still waits for a connection — and otherwise samples again
+// a sample later.
 func (w *watch) tick() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -291,6 +335,10 @@ func (w *watch) tick() {
 		// ITS OWN DEADLINE OR ITS CALLER ended the attempt, which the
 		// transport answers as that; a watch has nothing left to watch.
 		w.endLocked()
+		return
+	}
+	if w.queued {
+		w.timer.Reset(w.sample)
 		return
 	}
 	now := w.now()
@@ -314,7 +362,7 @@ func (w *watch) tick() {
 // endLocked ends the watch. Where the attempt's OWN CONTEXT ended it in flight
 // — its deadline or its caller, before the watch had — how long it had then
 // moved nothing is left in its request's record ([request.quiet]), measured
-// at the deadline itself where it has one, since the transport's error or a
+// at the deadline or the budget's end itself where it has one, since the transport's error or a
 // sample may notice the deadline a little after it came. An attempt that
 // ended any other way leaves nothing: one answered moved, and one the watch
 // ended is the stall.
@@ -323,6 +371,10 @@ func (w *watch) endLocked() {
 		return
 	}
 	w.ended = true
+	if w.queued {
+		w.queued = false
+		w.turn()
+	}
 	if w.timer != nil {
 		w.timer.Stop()
 	}
@@ -331,6 +383,9 @@ func (w *watch) endLocked() {
 		end := w.now()
 		if deadline, ok := w.parent.Deadline(); ok && deadline.Before(end) {
 			end = deadline
+		}
+		if spent, ok := objstore.SpentAt(w.parent); ok && spent.Before(end) {
+			end = spent
 		}
 		w.record.endedInFlight(max(end.Sub(w.last), 0))
 	}

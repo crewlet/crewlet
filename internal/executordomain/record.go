@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = boxArchiveVersion
+const RecordVersion = shedPlansVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -128,6 +128,17 @@ const HarnessRecordVersion = harnessVersion
 // a rolling upgrade defers no record.
 const boxArchiveVersion = 17
 
+// shedPlansVersion stamps a capture whose pack shed plan files to keep its
+// session within the bound ([Capture.ShedPlans]), which the apply keeps on the
+// turn's row. An older build retains it: applied without it, its row would show
+// the session's plans as whole, and its readers would not say which were left
+// out. Written only once every node applying the log reads it
+// (internal/sandbox's SessionPolicy.ShedRead, from statelog.Readers): a node
+// still reading 17 would hold the capture, and its seat's continuation with
+// it, so until then a shed pack is kept as a version 17 capture naming no
+// shed, and the node that took it logs the files.
+const shedPlansVersion = 18
+
 // BoxArchiveVersion is what a sealed box's every record is stamped at,
 // exported for the gate that archives a box only once every reader reads it.
 const BoxArchiveVersion = boxArchiveVersion
@@ -136,6 +147,11 @@ const BoxArchiveVersion = boxArchiveVersion
 // at, exported for the gate that writes the field only once every reader reads
 // it.
 const KeptOnEndVersion = keptOnVersion
+
+// ShedCaptureVersion is what a capture naming the plan files its pack shed is
+// stamped at, exported for the gate that keeps a shed only once every reader
+// reads it.
+const ShedCaptureVersion = shedPlansVersion
 
 // PlainCaptureVersion is what a capture stating its plaintext is stamped at,
 // exported for the gate that writes the field only once every reader reads it.
@@ -204,6 +220,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpHarnessRemoveEntry)},
 	{Name: "RecordEnvelope.Op box_archive", Since: boxArchiveVersion, Path: []string{"op"},
 		Equals: string(OpBoxArchive)},
+	{Name: "Capture.ShedPlans", Since: shedPlansVersion, Op: string(OpCapture),
+		Path: []string{"mutation", "shed_plans"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

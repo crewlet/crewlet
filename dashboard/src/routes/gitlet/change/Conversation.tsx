@@ -74,7 +74,8 @@ import type {
 } from "~/protocol/index.ts";
 import { namesSaid, ownedPathList } from "../owners.ts";
 import { changeHref, repoHref } from "../paths.ts";
-import { BranchChip, Byline, Face, GITLET, ShaChip, useWhoName } from "../ui.tsx";
+import { BranchChip, Face, GITLET, useWhoName } from "../ui.tsx";
+import { Byline, ShaChip } from "../pageMarks.tsx";
 import { Description } from "./Description.tsx";
 import { MergeBox, MergeDisc, type MergeFacts } from "./Merge.tsx";
 import { reRequestable, reviewerStandings } from "./mergeSections.ts";

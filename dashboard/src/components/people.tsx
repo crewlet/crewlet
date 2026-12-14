@@ -1,10 +1,11 @@
 /**
- * The identity directory as more than one screen offers it: who holds a human
- * seat, and the writes made about one — inviting a person onto a vacant seat,
- * creating one there, cancelling the invitation that holds it — plus minting a
- * token (a service account's on Service accounts, your own on the Account
- * page), the ACCESS a write confers (`lib/access.ts`: Admin, and one
- * permission per app), a value shown once, and what a write came to.
+ * The identity directory's writes as more than one screen offers them:
+ * inviting a person onto a vacant seat, creating one there, cancelling the
+ * invitation that holds it — plus minting a token (a service account's on
+ * Service accounts, your own on the Account page), the ACCESS a write confers
+ * (`lib/access.ts`: Admin, and one permission per app), a value shown once,
+ * and what a write came to. Who holds each seat is read through
+ * `lib/directory.ts`, which every write here announces itself to.
  *
  * # A person is invited or created ON A SEAT, and only there
  *
@@ -16,17 +17,6 @@
  * lists, edits, suspends and removes people; it no longer invites anybody, and
  * points at the chart instead.
  *
- * # Read where it is drawn, and heard everywhere it is
- *
- * The chart, the peek beside it and a seat's page each read the seat listing
- * for themselves ([useHumanSeats]), because each is drawn without the others;
- * a write made from any one of them is announced ([directoryMoved]) and every
- * listing on the page reads again. EVERY SIGNED-IN READER reads the listing —
- * who holds each human seat is part of the org chart, the overview — and the
- * engine masks it per reader: the holder's name and kind to everybody, their
- * login, account and stage to an admin and to the holder, an open invitation
- * to an admin alone.
- *
  * Every write goes through `lib/iamWrite.ts`, so the step-up, the operation key
  * a retry sends and the four answers are decided once. And they are offered to
  * an ADMIN only — the access every one of them is refused without
@@ -35,7 +25,7 @@
  * whatever reaches it all the same.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
   Button,
   Callout,
@@ -85,14 +75,14 @@ import {
 } from "~/lib/access.ts";
 import { asSentence, fmtDate, fmtDateCompact, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
-import { loginProblem, tierATokenOf } from "~/lib/login.ts";
+import { loginProblem } from "~/lib/login.ts";
 import { indexOrg } from "~/lib/seats.ts";
+import { directoryMoved } from "~/lib/directory.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useServicesRun } from "~/lib/services.ts";
-import { useViewer } from "~/lib/viewer.ts";
 import { useIamGesture, type IamAnswer, type IamGesture } from "~/lib/iamWrite.ts";
 import { useWaiting } from "~/lib/waiting.ts";
-import { useRest, type RestOptions, type RestResult } from "~/lib/useRest.ts";
+import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { pathSegment, rest } from "~/protocol/index.ts";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 
@@ -182,46 +172,6 @@ export function credentialTimeColumns<T extends CredentialTimes>(
  */
 export function canManagePeople(grants: readonly string[]): boolean {
   return holds(grants, ADMIN);
-}
-
-/**
- * How every read of the directory is kept current.
- *
- * The directory moves on an administrator's gesture and a node's Tier A at a
- * restart: a minute is soon enough to see a `crewlet iam` run in another
- * terminal land, and these surfaces are read, not watched. The tab coming back
- * asks at once, which is where somebody who just ran the command is looking;
- * a gesture made on this page is heard at once ([directoryMoved]).
- */
-export const DIRECTORY_READ: RestOptions = { pollMs: 60_000, refetchOnFocus: true };
-
-/**
- * Where a directory write is announced to every seat listing on the page.
- *
- * ONE ANSWER, SEVERAL READERS: the chart and the peek beside it each hold a
- * reading of `/iam/seats`, and an invitation sent from the peek re-read by the
- * peek alone said "Invited" beside a card still saying "Vacant" until the
- * chart's next poll.
- */
-const directoryWrites = new EventTarget();
-
-/** Tell every directory reading on the page that the directory may have moved. */
-export function directoryMoved(): void {
-  directoryWrites.dispatchEvent(new Event("moved"));
-}
-
-/**
- * Run `heard` whenever a write anywhere on the page may have moved the
- * directory ([directoryMoved]), while `enabled`. People and the
- * person peek beside it are two trees, and a removal made in the peek left
- * the list it was opened from naming the person until its next poll.
- */
-export function useDirectoryMoved(heard: () => void, enabled = true): void {
-  useEffect(() => {
-    if (!enabled) return;
-    directoryWrites.addEventListener("moved", heard);
-    return () => directoryWrites.removeEventListener("moved", heard);
-  }, [enabled, heard]);
 }
 
 /**
@@ -477,83 +427,6 @@ export function pressLabel(
 ): string {
   if (write.busy) return asked ? "Waiting for you" : busy;
   return write.answer?.kind === "unknown" ? "Try again" : idle;
-}
-
-/**
- * What a credential the directory binds to no seat lacks, and how it gets it.
- *
- * ONLY A CREDENTIAL IS EVER UNBOUND — a service account or a Tier A token's
- * session acting as itself, which is ordinary — since a person holds a human
- * seat for as long as they exist (ADR-0032). Binding its row to a human seat
- * is what would add the seat's work, and on Chatlet the seat's rooms — so `to`
- * says what the binding opens on the screen that draws it.
- *
- * THE COMMAND SAYS WHAT GOES IN IT. `bind` takes the account's person id,
- * which no screen holds, so its arguments are drawn as placeholders and the
- * line names the two commands that list them, the first already searching by
- * this reader's own login. Each command is one chip, never broken mid-line.
- */
-export function UnboundRemedy({ to = "get work here" }: { to?: string }) {
-  const { login } = useViewer();
-  // A TOKEN THE NODE'S CONFIG DECLARES is no directory record, so nothing can
-  // bind it: the way in is a person, or a service account bound to a seat.
-  //
-  // THE COMMAND ENDS THE SENTENCE, never inside parentheses: drawn whole, it
-  // wraps as one piece, and wrapped in a parenthetical it left the "(" alone
-  // at the end of one line and a space before the ")" on the next.
-  if (tierATokenOf(login)) {
-    return (
-      <>
-        A token from the node&rsquo;s config can&rsquo;t hold a seat. To {to}, sign in as yourself,
-        or use a service account bound to an open seat:{" "}
-        <InlineCode whole>{"crewlet iam bind <id> <seat>"}</InlineCode>
-      </>
-    );
-  }
-  return (
-    <>
-      To {to}, bind this account to an open seat with{" "}
-      <InlineCode close="." whole>
-        {"crewlet iam bind <id> <seat>"}
-      </InlineCode>{" "}
-      Its id is listed by{" "}
-      <InlineCode close="," whole>
-        {login ? `crewlet iam people -q ${login}` : "crewlet iam people"}
-      </InlineCode>{" "}
-      and the open seats by{" "}
-      <InlineCode close="." whole>
-        crewlet iam seats -unheld
-      </InlineCode>
-    </>
-  );
-}
-
-/**
- * Every human seat of the running company and what holds it (`GET /iam/seats`),
- * or — `enabled` false — nothing asked at all.
- *
- * EVERY SIGNED-IN READER may ask it (`iam.seats.read`): the engine masks each
- * holder per reader — a name and a kind to everybody, the account to an admin
- * and the holder — so a caller passes `enabled` as "somebody has answered"
- * (`!viewer.asking && !viewer.anonymous`), never a permission. Every listing
- * hears a write made anywhere on the page ([directoryMoved]) and reads again,
- * quietly.
- */
-export function useHumanSeats(enabled: boolean): RestResult<HumanSeat[]> {
-  const seats = useRest(
-    enabled ? "/iam/seats" : null,
-    async (signal) => {
-      const answer = (await rest.get("/iam/seats", signal)) as HumanSeatsAnswer | null;
-      return answer?.seats ?? [];
-    },
-    DIRECTORY_READ,
-  );
-  const { reload } = seats;
-  useDirectoryMoved(
-    useCallback(() => void reload({ quiet: true }), [reload]),
-    enabled,
-  );
-  return seats;
 }
 
 /**

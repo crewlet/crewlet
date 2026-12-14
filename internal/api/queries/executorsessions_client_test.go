@@ -28,8 +28,8 @@ import (
 // `contract/sessions.ts` types the Sessions view; every member it declares is
 // a key some row sends (a required one on every row) and every key sent is
 // declared. Fixtures cover a page with a page after it, every ending and
-// optional entry key, a cut and an unreadable transcript, a trimmed session,
-// and each launch kind the screen words beside a row in progress. The closed
+// optional entry key, a cut and an unreadable transcript, a trimmed session
+// and one whose pack shed plan files, and each launch kind the screen words beside a row in progress. The closed
 // sets and the words the screen says as the engine does are the engine's.
 //
 // Mutation: rename a JSON key on either answer, add one, add a state or a kind
@@ -74,8 +74,11 @@ func TestTheSessionsScreenReadsWhatTheAnswersSend(t *testing.T) {
 	fired := sealedSession(t, store, "ana", gzipText(t, openCodeExport("check the services")))
 	fired.ConversationKey = notify.ScheduleConversation(types.ScheduleScopeRole, "a-1", "health-check")
 	fired.EndedAtPosition = statelog.Position{Stream: stubAt.Stream, Generation: 1, Seq: 4}
-	// ITS SESSION TRIMMED past the bound, which alone sends the trim's note.
+	// ITS SESSION TRIMMED past the bound, and a plan file shed, which alone send
+	// the trim's note and the shed's.
 	fired.Trimmed = true
+	fired.ShedPlans = &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "todos/s1.json",
+		Bytes: 3 << 20}}}
 	live := executordomain.Session{Handle: "ana", Turn: uuid.NewString(), Harness: "custom"}
 	// A LIVE TURN A RELAUNCH WOULD CONTINUE, which alone sends where it would
 	// and is in progress, on the conversation whose head its first launch was

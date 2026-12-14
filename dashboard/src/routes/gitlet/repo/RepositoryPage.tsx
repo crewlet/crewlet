@@ -118,13 +118,7 @@ import {
 import { useDefaultChecks } from "./marks.ts";
 import "~/styles/gitlet.css";
 import { Face } from "../ui.tsx";
-
-/**
- * How often the repository's row is read again while its page is open: a
- * MINUTE, the Gitlet workspace's cadence on the code log, which has no push to
- * the dashboard — another person's push reaches the open page by this read.
- */
-const REPO_POLL_MS = 60_000;
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 
 /** Where a repository's settings are written: Settings › Configuration. */
 const CONFIG_PATH: readonly string[] = ["settings", "config"];
@@ -152,14 +146,18 @@ const REPO_TAB_GLYPHS: Readonly<Record<RepoTab, ReactNode>> = {
 
 export function RepositoryPage({ repo }: { repo: string }) {
   const named = isRepoName(repo);
-  const read = useCodeQuery("code_repo", { name: repo }, { enabled: named, pollMs: REPO_POLL_MS });
+  const read = useCodeQuery(
+    "code_repo",
+    { name: repo },
+    { enabled: named, pollMs: CODE_LOG_POLL_MS },
+  );
   const [tab, setTab] = useTab<RepoTab>("tab", REPO_TABS);
   const current = read.data?.repo?.name ?? "";
   // CHANGES' COUNT AND CHECKS' MARKER on every tab: the live changes, and the default head's verdict.
   const counts = useCodeQuery(
     "code_counts",
     { repo: current, parts: "changes" },
-    { enabled: current !== "", pollMs: REPO_POLL_MS },
+    { enabled: current !== "", pollMs: CODE_LOG_POLL_MS },
   );
   const live = counts.data?.counts?.changes?.live;
   const panelId = useId();
@@ -468,7 +466,7 @@ function Code({
       <AsideLayout
         fit="page"
         asideLabel="About this repository"
-        aside={<RepoRail repo={repo} counts={counts} docs={docs} pollMs={REPO_POLL_MS} />}
+        aside={<RepoRail repo={repo} counts={counts} docs={docs} pollMs={CODE_LOG_POLL_MS} />}
       >
         {files}
       </AsideLayout>

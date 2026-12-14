@@ -124,18 +124,16 @@ import {
   changeAuthor,
   changeWords,
   Face,
-  DocletBar,
-  NewPageButton,
   PageGlyph,
   changeNote,
   changedBy,
   PageTags,
-  SpacesRow,
   pagePath,
   usePeople,
   useSpaces,
   type Who,
 } from "./parts.tsx";
+import { DocletBar, NewPageButton, SpacesRow } from "./bar.tsx";
 import {
   byDay,
   changeSize,

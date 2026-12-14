@@ -77,7 +77,8 @@ import { usePaged } from "~/lib/usePaged.ts";
 import { useHeldGrants } from "~/lib/viewer.ts";
 import type { CodeRepoSummary, CodeReposAnswer, CodeReposTotal } from "~/protocol/index.ts";
 import { PushSpark, SPARK_DAYS, SPARK_WINDOW, boundsOf, useDayBounds } from "./activity.tsx";
-import { CodeList, useListSort } from "./CodeList.tsx";
+import { useListSort } from "~/app/frame/DataGrid.tsx";
+import { CodeList } from "./CodeList.tsx";
 import { ImportRepoButton } from "./ImportRepo.tsx";
 import { moverOf } from "./movers.ts";
 import { NewRepoButton } from "./NewRepo.tsx";
@@ -94,18 +95,10 @@ import {
   type RepoKind,
 } from "./repoListing.ts";
 import { useGitletSectionCounts } from "./sectionCounts.ts";
-import { CheckRollupMark, Face, useWhoName } from "./ui.tsx";
+import { Face, useWhoName } from "./ui.tsx";
+import { CheckRollupMark } from "./pageMarks.tsx";
+import { CODE_LOG_POLL_MS } from "./logPoll.ts";
 import "~/styles/gitlet.css";
-
-/**
- * How often the listing's first page is read again while it is open: a
- * MINUTE, the cadence a directory nothing pushes is polled at here (Worklet's
- * Projects). A
- * repository's own rows move at an activation and its counts at every push,
- * and the code log has no push to the dashboard, so another person's push
- * reaches the open listing by this read or not at all.
- */
-const REPOS_POLL_MS = 60_000;
 
 /** Where a repository's settings are written: Settings › Configuration. */
 const CONFIG_PATH: readonly string[] = ["settings", "config"];
@@ -129,7 +122,7 @@ export function Repositories() {
   // THE FIRST PAGE STAYS LIVE past Load more, and the pager joins it to the
   // pages after it (`lib/usePaged.ts`).
   const first = useCodeQuery("code_repos", params, {
-    pollMs: REPOS_POLL_MS,
+    pollMs: CODE_LOG_POLL_MS,
     enabled: bounds.length > 0,
     window: { name: SPARK_WINDOW, edges: { day_bounds: joinEdges(bounds) } },
   });
@@ -142,7 +135,7 @@ export function Repositories() {
     (answer: CodeReposAnswer) => answer.next ?? "",
   );
   // THE KIND COUNTS, the section figures' answer: its refusal costs only the figures.
-  const counts = useGitletSectionCounts({ pollMs: REPOS_POLL_MS });
+  const counts = useGitletSectionCounts({ pollMs: CODE_LOG_POLL_MS });
   const byKind = counts.data?.counts?.repos;
   const rows = paged.items;
   // THE DAYS THE ROWS DRAWN WERE COUNTED ON, which lag the reader's until the moved window lands.

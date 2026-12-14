@@ -1,0 +1,503 @@
+package executor
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// EVERY REGISTERED RUNNER DECLARES ITS PLAN STORE, as measured at the release
+// it drives: a row of [sessionPlans] of a valid kind, what was measured, and
+// a fixture of it under testdata at that release (the floor, or a release of
+// the series). A planFiles row names its root and files; no other row does.
+// Gemini CLI alone is unmeasured (#2621 removes it), and every row is a
+// registered runner's, so a runner added or removed moves the table with it.
+//
+// Mutations, each red: drop a row; leave a row's Why or Fixture empty; name a
+// fixture at another release; give a planNone row a path.
+func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for _, h := range Registered() {
+		name := h.Name()
+		seen[name] = true
+		row, ok := sessionPlans[name]
+		switch {
+		case !ok:
+			t.Errorf("%s declares no plan store: measure where its release keeps a session's plans and "+
+				"task lists, and add its row to sessionPlans", name)
+			continue
+		case !row.Kind.Valid():
+			t.Errorf("%s's plan store is of kind %q, want one of files, in_record, none", name, row.Kind)
+		case row.Why == "":
+			t.Errorf("%s's plan store says nothing of what was measured", name)
+		}
+		if files := row.Kind == planFiles; files != (row.Root != nil) || files != (len(row.Paths) > 0) {
+			t.Errorf("%s's %s row names root %v and %d paths: a files row names both, no other row either",
+				name, row.Kind, row.Root != nil, len(row.Paths))
+		}
+		if name == GeminiCLIName {
+			if row.Fixture != "" {
+				t.Errorf("Gemini CLI's row names fixture %s but says it was not measured", row.Fixture)
+			}
+			continue
+		}
+		runner, _ := harnessprofile.ExecutorOf(name)
+		dir, release := filepath.Split(filepath.Dir(row.Fixture))
+		if filepath.Base(row.Fixture) != "plans" || filepath.Dir(filepath.Dir(dir)) != "testdata" ||
+			(runner.Floor != "" && release != runner.Floor) ||
+			(runner.Series != "" && !strings.HasPrefix(release, runner.Series+".")) {
+			t.Errorf("%s's plan store was measured at %q, want testdata/<runner>/<release>/plans at its "+
+				"floor %q or of its series %q", name, row.Fixture, runner.Floor, runner.Series)
+			continue
+		}
+		if files, err := os.ReadDir(row.Fixture); err != nil || len(files) == 0 {
+			t.Errorf("%s's fixture %s holds nothing (%v): commit what the measurement found", name,
+				row.Fixture, err)
+		}
+	}
+	for name := range sessionPlans {
+		if !seen[name] {
+			t.Errorf("sessionPlans has a row for %s, which no runner registers", name)
+		}
+	}
+}
+
+// NO PLAN PATH IS A SETTINGS FILE, A HOOK, A LOGIN OR A MEMORY. A planFiles
+// row's files are packed into an archive another box restores, so none of
+// them may lie in or around what the engine writes for a run or keeps
+// apart: a run's settings, hooks and configs the engine writes (every Paths
+// file so named), a profile's login files, the harness's own settings, hooks
+// and instructions in its home, and Claude Code's memory, which is the
+// seat's and never the session's (projects/*/memory/).
+//
+// Mutations, each red: name Claude's projects/<key>/memory/, settings.json or
+// the whole of .claude as a plan path; name Qwen's settings.json.
+func TestNoPlanPathIsSettingsHooksLoginOrMemory(t *testing.T) {
+	t.Parallel()
+	const session = "11111111-2222-4333-8444-0000000000a1"
+	paths := Paths{Home: "/home/crewlet"}
+	kept := planKeptApart(t, paths)
+	if len(kept) < 20 {
+		t.Fatalf("found %d paths to keep apart; the sweep reads nothing", len(kept))
+	}
+	for name, row := range sessionPlans {
+		if row.Kind != planFiles {
+			continue
+		}
+		for _, p := range row.Paths {
+			got := path.Join(row.Root(paths), strings.ReplaceAll(p.Pattern, sessionToken, session))
+			for _, k := range kept {
+				if pathsOverlap(got, k) {
+					t.Errorf("%s's plan path %s lies in or around %s, which is a run's settings, a hook, "+
+						"a login or a memory", name, got, k)
+				}
+			}
+		}
+	}
+}
+
+// planKeptApart is every path (a glob) a plan path may not lie in or around.
+func planKeptApart(t *testing.T, paths Paths) []string {
+	t.Helper()
+	var kept []string
+	v := reflect.ValueOf(paths)
+	for i := range v.NumMethod() {
+		m, name := v.Method(i), v.Type().Method(i).Name
+		// A harness's own directory (ClaudeConfigDir) holds its plans: what
+		// lies in it is named below.
+		if m.Type().NumIn() != 0 || m.Type().NumOut() != 1 || m.Type().Out(0).Kind() != reflect.String ||
+			strings.HasSuffix(name, "Dir") {
+			continue
+		}
+		for _, word := range []string{"Settings", "Hook", "Config", "Credential", "Memory"} {
+			if strings.Contains(name, word) {
+				kept = append(kept, m.Call(nil)[0].String())
+				break
+			}
+		}
+	}
+	for _, name := range harnessprofile.ExecutorRunners() {
+		prof, ok := harnessprofile.Builtin(name)
+		if !ok {
+			t.Fatalf("no built-in profile %s", name)
+		}
+		for _, rel := range slices.Concat(prof.CredentialPaths, prof.HostCredentialPaths) {
+			kept = append(kept, path.Join(paths.Home, rel))
+		}
+	}
+	claude, qwen := paths.ClaudeConfigDir(), paths.QwenDir()
+	return append(kept,
+		claude+"/projects/*/memory", claude+"/settings.json", claude+"/settings.local.json",
+		claude+"/hooks", claude+"/CLAUDE.md", claude+"/.credentials.json", paths.Home+"/.claude.json",
+		qwen+"/settings.json", qwen+"/QWEN.md", qwen+"/oauth_creds.json")
+}
+
+// pathsOverlap reports whether a and b, either a glob, are one path or one
+// lies in the other.
+func pathsOverlap(a, b string) bool {
+	as, bs := strings.Split(path.Clean(a), "/"), strings.Split(path.Clean(b), "/")
+	for i := range min(len(as), len(bs)) {
+		ab, _ := path.Match(as[i], bs[i])
+		ba, _ := path.Match(bs[i], as[i])
+		if !ab && !ba {
+			return false
+		}
+	}
+	return true
+}
+
+// A PLAN FILE TRAVELS AS THE PLAIN FILE OR DIRECTORY THE SESSION NAMES, and
+// only that. Both of a planFiles runner's shell halves run with sh: the pack's
+// members ([planMembers]) are the session's own file or directory, never
+// another session's, nor a link; the restore ([planRestore]) moves the
+// archive's copy over the box's, removes the box's copy where the archive
+// holds none or holds a link, and leaves another session's alone.
+//
+// Mutations, each red: pack a link; pack by a glob; restore a link; keep the
+// box's copy where the archive holds none; remove every session's.
+func TestAPlanFileTravelsAsThePlainFileTheSessionNames(t *testing.T) {
+	t.Parallel()
+	const session, other = "11111111-2222-4333-8444-0000000000a2", "11111111-2222-4333-8444-0000000000a3"
+	for _, c := range []struct {
+		runner, file string
+		dir          bool
+	}{
+		{ClaudeCodeName, ".claude/tasks/%s/1.json", true},
+		{QwenCodeName, ".qwen/todos/%s.json", false},
+	} {
+		at := func(root, s string) string { return filepath.Join(root, strings.Replace(c.file, "%s", s, 1)) }
+		member := func(s string) string {
+			rel := strings.SplitN(strings.Replace(c.file, "%s", s, 1), "/", 3)[1:]
+			if c.dir {
+				return path.Dir(path.Join(rel...))
+			}
+			return path.Join(rel...)
+		}
+		t.Run(c.runner+" packs", func(t *testing.T) {
+			t.Parallel()
+			for _, link := range []bool{false, true} {
+				home := t.TempDir()
+				paths := Paths{Home: home}
+				planWrite(t, at(home, other), "the other session's")
+				if link {
+					planWrite(t, filepath.Join(home, "elsewhere", "1.json"), "a link's target")
+					target := filepath.Join(home, "elsewhere")
+					if !c.dir {
+						target = filepath.Join(target, "1.json")
+					}
+					linked := at(home, session)
+					if c.dir {
+						linked = filepath.Dir(linked)
+					}
+					if err := os.MkdirAll(filepath.Dir(linked), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, linked); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					planWrite(t, at(home, session), "the session's")
+				}
+				out, errText, code := codexShell(t, home, "s="+session+"\nset -- record\n"+
+					planMembers(c.runner, paths, "")+`printf '%s\n' "$@"`)
+				want := "record\n" + member(session) + "\n"
+				if link {
+					want = "record\n"
+				}
+				if code != 0 || out != want {
+					t.Errorf("a pack of a box holding %s link=%v tars %q (%d: %s), want %q", c.file, link, out,
+						code, errText, want)
+				}
+			}
+		})
+		for _, tc := range []struct {
+			name, archive, want string
+			link                bool
+		}{
+			{"the archive's copy replaces the box's", "carried", "carried", false},
+			{"the box's copy goes where the archive holds none", "", "", false},
+			{"a link in the archive is not restored", "carried", "", true},
+		} {
+			t.Run(c.runner+" restores: "+tc.name, func(t *testing.T) {
+				t.Parallel()
+				home := t.TempDir()
+				paths := Paths{Home: home}
+				in := filepath.Join(home, "in")
+				planWrite(t, at(home, session), "the box's own")
+				planWrite(t, at(home, other), "the other session's")
+				root := filepath.Join(in, filepath.Base(sessionPlans[c.runner].Root(paths)))
+				carried := filepath.Join(root, strings.SplitN(strings.Replace(c.file, "%s", session, 1), "/", 2)[1])
+				switch {
+				case tc.link:
+					planWrite(t, filepath.Join(home, "elsewhere", "1.json"), "carried")
+					target, linked := filepath.Join(home, "elsewhere"), filepath.Dir(carried)
+					if !c.dir {
+						target, linked = filepath.Join(target, "1.json"), carried
+					}
+					if err := os.MkdirAll(filepath.Dir(linked), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, linked); err != nil {
+						t.Fatal(err)
+					}
+				case tc.archive != "":
+					planWrite(t, carried, tc.archive)
+				}
+				_, errText, code := codexShell(t, home, "s="+session+" in="+shellword.Quote(root)+"\n"+
+					planRestore(c.runner, paths, `"$in"`))
+				if code != 0 {
+					t.Fatalf("the restore exited %d: %s", code, errText)
+				}
+				if got := planRead(t, at(home, session)); got != tc.want {
+					t.Errorf("the box holds %q of the session's plans, want %q", got, tc.want)
+				}
+				if got := planRead(t, at(home, other)); got != "the other session's" {
+					t.Errorf("the restore left the other session's plans as %q", got)
+				}
+			})
+		}
+	}
+}
+
+// planWrite writes body to name, its directories made.
+func planWrite(t *testing.T, name, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// planRead is the plain file at name, "" where there is none or a link is.
+func planRead(t *testing.T, name string) string {
+	t.Helper()
+	if fi, err := os.Lstat(name); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		return ""
+	}
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// A TRIMMED ARCHIVE KEEPS EVERY PLAN MEMBER: a pack past the point cuts its
+// record's lines, never a plan file, so the archive it trimmed (T) holds the
+// session's task list whole beside the cut chat file, and so does the uncut
+// archive kept beside it for a take at the kept bound (U, [wholeCheck]). The
+// record's lines go first: a plan file is shed only from a pack still past the
+// bound once they are cut ([TestAPlanPastTheBoundIsShedAndNamed]).
+//
+// Mutations, each red: tar the cut record alone; repack U without the plan
+// members.
+func TestATrimmedArchiveKeepsEveryPlanMember(t *testing.T) {
+	t.Parallel()
+	record := chatTrimFixture(t, qwenTrimHarness, "chat-compacted-thrice.jsonl")
+	todos := codexFile(t, filepath.Join("testdata", "qwen", "0.28.4", "plans", "todos.json"))
+	lines := strconv.Itoa(len(chatLinesOf(record)))
+	for _, c := range []struct {
+		name  string
+		at    trimPoints
+		whole bool
+	}{
+		{"trimmed alone", trimEverything, false},
+		{"trimmed at the packed point, the cut archive kept beside",
+			trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 1 << 40}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			p := Paths{Home: t.TempDir()}
+			h := qwenTrimHarness
+			planWrite(t, filepath.Join(h.cfg(p), h.member), string(record))
+			planWrite(t, filepath.Join(p.QwenDir(), "todos", "x.json"), string(todos))
+			q := shellword.Quote
+			staged, dest := p.SessionPackStaging("trim"), p.SessionPackHeld("trim")
+			script := "s=x cm=" + q(h.member) + " " + trimRelVar + "=" + q(qwenRelease()) + " " + trimStartVar +
+				"=" + lines + " packed=\n" + chatPackAt(p, packAt{staged: staged, dest: dest}, h.cfg(p), h.t, c.at) +
+				`[ -n "$packed" ] || exit 9`
+			if _, errText, code := codexShell(t, p.Home, script); code != 0 {
+				t.Fatalf("the pack exited %d: %s", code, errText)
+			}
+			archives := map[string]string{"T": dest}
+			if c.whole {
+				archives["U"] = wholeArchiveOf(dest)
+			}
+			for name, file := range archives {
+				members := codexMembers(t, codexFile(t, file))
+				if len(members) != 2 || members["todos/x.json"] != string(todos) {
+					t.Errorf("archive %s holds %d members, its task list %d of %d bytes; want the chat file "+
+						"and the whole list", name, len(members), len(members["todos/x.json"]), len(todos))
+				}
+				if got := members[h.member]; (name == "U") != (got == string(record)) || len(got) == 0 {
+					t.Errorf("archive %s holds %d of the record's %d bytes, want T's cut and U's whole", name,
+						len(got), len(record))
+				}
+			}
+		})
+	}
+}
+
+// A PLAN PAST THE BOUND IS SHED, NAMED, AND THE SESSION KEPT: a pack still past
+// the bound once its record is cut leaves out its largest plan file, keeping the
+// record and every other one, and names it and its size beside the archive
+// ([Runner.shedOf]); one still past with every plan file shed is put back as
+// tar made it, naming nothing, for the take to refuse whole. A path past the
+// bound, or a name no word can hold (a space, a newline), is shed and counted,
+// never named or printed. Claude Code's pack (tasks/<s>/) and Qwen Code's.
+//
+// Mutations, each red: shed without naming; never shed (the take refuses the
+// session whole); shed the smallest first; keep a pack shed while still past;
+// name a path past the bound; list a name no word can hold as a name.
+func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("0123456789abcdef", 16<<10)
+	small := `{"id":"1","subject":"keep"}`
+	record := `{"type":"user","message":"hello"}` + "\n"
+	fits := trimPoints{plain: 128 << 10, packed: 1 << 40, kept: 1 << 40, room: 1 << 40}
+	never := trimPoints{plain: 1, packed: 1 << 40, kept: 1 << 40, room: 1 << 40}
+	long := strings.Repeat("l", executorkeep.ShedPathMaxBytes) + ".json"
+	type pack struct {
+		runner string
+		plant  func(p Paths) (member string)
+		script func(p Paths, at packAt, points trimPoints) string
+		shed   string
+		kept   []string
+		// counted says the shed file's path is past the bound a capture
+		// names, or holds a byte no word can, so the word counts it rather
+		// than names it.
+		counted bool
+	}
+	// unnamedPack is Claude Code's pack whose largest plan file is name, one
+	// no word can hold.
+	unnamedPack := func(name string) pack {
+		return pack{ClaudeCodeName, func(p Paths) string {
+			member := "projects/" + claudeProjectDir + "/x.jsonl"
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", name), big)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "1.json"), small)
+			return member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			return "s=x packed=\n" + claudePack(p, at, points)
+		}, "tasks/x/" + name, []string{"tasks/x/1.json"}, true}
+	}
+	packs := map[string]pack{
+		"Claude Code": {ClaudeCodeName, func(p Paths) string {
+			member := "projects/" + claudeProjectDir + "/x.jsonl"
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "big.json"), big)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "1.json"), small)
+			return member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			return "s=x packed=\n" + claudePack(p, at, points)
+		}, "tasks/x/big.json", []string{"tasks/x/1.json"}, false},
+		"Claude Code, a long name": {ClaudeCodeName, func(p Paths) string {
+			member := "projects/" + claudeProjectDir + "/x.jsonl"
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", long), big)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "1.json"), small)
+			return member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			return "s=x packed=\n" + claudePack(p, at, points)
+		}, "tasks/x/" + long, []string{"tasks/x/1.json"}, true},
+		"Claude Code, a name no word holds":  unnamedPack("big plan.json"),
+		"Claude Code, a name with a newline": unnamedPack("big.json\n1 1.json"),
+		"Qwen Code": {QwenCodeName, func(p Paths) string {
+			h := qwenTrimHarness
+			planWrite(t, filepath.Join(h.cfg(p), h.member), record)
+			planWrite(t, filepath.Join(p.QwenDir(), "todos", "x.json"), big)
+			return h.member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			h := qwenTrimHarness
+			return "s=x cm=" + shellword.Quote(h.member) + " packed=\n" + chatPackAt(p, at, h.cfg(p), h.t, points)
+		}, "todos/x.json", nil, false},
+	}
+	for name, c := range packs {
+		for _, at := range []struct {
+			name   string
+			points trimPoints
+			shed   bool
+		}{{"within once shed", fits, true}, {"past with every plan shed", never, false}} {
+			t.Run(name+", "+at.name, func(t *testing.T) {
+				t.Parallel()
+				p := Paths{Home: t.TempDir()}
+				member := c.plant(p)
+				staged, dest := p.SessionPackStaging("shed"), p.SessionPackHeld("shed")
+				script := c.script(p, packAt{staged: staged, dest: dest}, at.points) + `[ -n "$packed" ] || exit 9`
+				if _, errText, code := codexShell(t, p.Home, script); code != 0 {
+					t.Fatalf("the pack exited %d: %s", code, errText)
+				}
+				archive := codexFile(t, dest)
+				members := codexMembers(t, archive)
+				if members[member] != record {
+					t.Errorf("the archive holds %q as its record, want it whole", members[member])
+				}
+				for _, kept := range c.kept {
+					if members[kept] != small {
+						t.Errorf("the archive holds %q as the plan file %s, which was never past the bound",
+							members[kept], kept)
+					}
+				}
+				if _, held := members[c.shed]; held == at.shed {
+					t.Errorf("the archive holds the largest plan file %s: %v, want it shed: %v", c.shed, held,
+						at.shed)
+				}
+				word := planRead(t, planShedMarkOf(dest))
+				got := parseShedMark(word, int64(len(archive)), sessionPlans[c.runner], "x")
+				want := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: c.shed,
+					Bytes: int64(len(big))}}}
+				if c.counted {
+					want = &executorkeep.ShedPlans{More: 1, MoreBytes: int64(len(big))}
+				}
+				if !at.shed {
+					want = nil
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("the pack's word %q names the shed %+v, want %+v", word, got, want)
+				}
+			})
+		}
+	}
+}
+
+// A SHED WORD HOLDS SIZES PAST 32 BITS: the pack's word ([planShedMarked]) is
+// written by awk, which sums the files it counts in doubles, never by the
+// shell's integers, so a shed file of 3 GB and a rest of 6 GB read back whole,
+// as the take reads them ([parseShedMark]).
+//
+// Mutation: keep only the last file's bytes, and the rest's read wrong.
+func TestAShedWordHoldsSizesPast32Bits(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "capture")
+	planWrite(t, dest, "archive")
+	const big = 3_000_000_000
+	want := &executorkeep.ShedPlans{More: 2, MoreBytes: 2 * big}
+	psw := ""
+	for i := range executorkeep.ShedPlansMaxNamed + 2 {
+		name := fmt.Sprintf("tasks/x/%d.json", i)
+		psw += fmt.Sprintf("%d %s;", big, name)
+		if i < executorkeep.ShedPlansMaxNamed {
+			want.Files = append(want.Files, executorkeep.ShedPlan{Path: name, Bytes: big})
+		}
+	}
+	if _, errText, code := codexShell(t, dir, "psw="+shellword.Quote(psw)+"\n"+planShedMarked(dest)); code != 0 {
+		t.Fatalf("the word's shell exited %d: %s", code, errText)
+	}
+	word := planRead(t, planShedMarkOf(dest))
+	if got := parseShedMark(word, int64(len("archive")), sessionPlans[ClaudeCodeName], "x"); !reflect.DeepEqual(got, want) {
+		t.Errorf("the word %q reads as %+v, want %+v", word, got, want)
+	}
+}

@@ -91,7 +91,8 @@ import {
   STATE_GLYPHS,
   waitingReason,
 } from "./ChangeRow.tsx";
-import { CodeList, useListSort } from "./CodeList.tsx";
+import { useListSort } from "~/app/frame/DataGrid.tsx";
+import { CodeList } from "./CodeList.tsx";
 import { REPO_PARAM, changeDiffHref, changeObject, compareHref } from "./paths.ts";
 import {
   DEFAULT_STATE,
@@ -104,11 +105,9 @@ import { QueryBar } from "./QueryBar.tsx";
 import { RepoPicker } from "./RepoPicker.tsx";
 import { useGitletSectionCounts } from "./sectionCounts.ts";
 import { Face } from "./ui.tsx";
+import { CODE_LOG_POLL_MS } from "./logPoll.ts";
 import "~/styles/gitlet.css";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
-
-/** How often the listing's first page is read again while open: a minute, the code log's cadence. */
-const CHANGES_POLL_MS = 60_000;
 
 /** How many changes Waiting on you lists: five, a glance above the list on a laptop's screen. */
 export const WAITING_ROWS = 5;
@@ -338,7 +337,7 @@ export function Changes() {
   // FILLED TO ONE ROW, so a sorted walk's short first page never reads as "none".
   const first = useCodeQuery("code_changes", params, {
     enabled: "params" in asked,
-    pollMs: CHANGES_POLL_MS,
+    pollMs: CODE_LOG_POLL_MS,
     fill: 1,
   });
   const paged = usePaged(
@@ -350,12 +349,12 @@ export function Changes() {
     changesAfter,
   );
   // THE STATE TOTALS: the section figures' answer for the company, a picked repository's its own.
-  const section = useGitletSectionCounts({ pollMs: CHANGES_POLL_MS });
+  const section = useGitletSectionCounts({ pollMs: CODE_LOG_POLL_MS });
   const picked = repo !== "" && isRepoName(repo);
   const own = useCodeQuery(
     "code_counts",
     { parts: "changes", repo },
-    { pollMs: CHANGES_POLL_MS, enabled: picked },
+    { pollMs: CODE_LOG_POLL_MS, enabled: picked },
   );
   const counts = picked ? own : section;
   const unread = "params" in asked ? ignoredKey(asked.params, first.data) : undefined;
@@ -747,7 +746,7 @@ function WaitingBox({
   );
   const box = useCodeQuery("code_changes", params, {
     enabled: repo === "" || isRepoName(repo),
-    pollMs: CHANGES_POLL_MS,
+    pollMs: CODE_LOG_POLL_MS,
     fill: WAITING_ROWS,
   });
   const rows = (box.data?.changes ?? []).slice(0, WAITING_ROWS);

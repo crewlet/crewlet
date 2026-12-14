@@ -54,7 +54,8 @@ import type {
 import { CodeList, useDayGroups, type ListDay } from "../CodeList.tsx";
 import { commitHref, repoHref } from "../paths.ts";
 import { ChangeRefPill } from "../ChangeRow.tsx";
-import { CheckRollupMark, Face, GITLET, ShaChip, TagChip, useWhoName, type Who } from "../ui.tsx";
+import { Face, GITLET, useWhoName, type Who } from "../ui.tsx";
+import { CheckRollupMark, ShaChip, TagChip } from "../pageMarks.tsx";
 import { REFUSED_CODES, useCommitMarks, type MarksFailure } from "./marks.ts";
 import { RefPicker, revisionWord } from "./refs.tsx";
 import { sinceOf, WHEN } from "../when.ts";

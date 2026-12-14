@@ -50,7 +50,7 @@ import type {
 } from "~/protocol/index.ts";
 import { changeHref } from "../paths.ts";
 import { useHunkTokens } from "../syntax.tsx";
-import { Byline } from "../ui.tsx";
+import { Byline } from "../pageMarks.tsx";
 import { CommentCard } from "./CommentCard.tsx";
 import { ReplyComposer } from "./Conversation.tsx";
 import { FindingAnswer, findingStands } from "./FindingAnswer.tsx";
