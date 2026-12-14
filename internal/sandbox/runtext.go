@@ -319,11 +319,12 @@ func carriedPart(part RunPart, text string, budget int, why string) string {
 // and the failure, each held to its bound by whole lines ([wholeLines]).
 //
 // Each is measured REDACTED, as the record carries it: a redaction can
-// lengthen text sevenfold (a password written in pieces becomes a marker per
-// piece) and the publish redacts again, so a piece measured unredacted could
-// ride the record at seven times its bound. Over redacted text the publish's
-// pass changes nothing, save the one shape internal/redact's package doc
-// names, so [MaxRunTextBytes]'s arithmetic holds whatever the runner did.
+// lengthen text sevenfold (a password written in a string, in pieces between
+// escaped breaks, becomes a marker per piece) and the publish redacts again,
+// so a piece measured unredacted could ride the record at seven times its
+// bound. Over redacted text the publish's pass changes nothing, save the one
+// shape internal/redact's package doc names, so [MaxRunTextBytes]'s
+// arithmetic holds whatever the runner did.
 func fitText(result Result) Result {
 	result.Text = fitPart(PartReport, redact.Secrets(result.Text), MaxRunTextBytes)
 	result.Error = fitPart(PartFailure, redact.Secrets(result.Error), MaxRunTextBytes)
