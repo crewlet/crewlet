@@ -641,7 +641,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 // executor's surface records it as the question its run parks on ([Holder]),
 // and every other phase is refused it.
 //
-// A reviewer, worker, onboarding or side pass runs inside one turn on the
+// A reviewer, worker or side pass runs inside one turn on the
 // engine host with no run whose row a question could ride, and parking the
 // turn would hold the seat as long as a person takes: so it is refused
 // FORBIDDEN, and the model is told the seat's own executor can ask.
