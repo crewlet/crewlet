@@ -7185,7 +7185,9 @@ as the plain file or directory its session names, never a link, under the
 session's bound (`SessionMaxBytes`): no display limit cuts a list. A pack
 past the bound cuts its record's lines first. One still past it sheds plan
 files, largest first, until it fits, keeping the record and every other
-member, and names each file it shed with its size beside the archive; the
+member, and names each file it shed with its size beside the archive, or
+counts one whose name no word holds safely (a byte outside
+`A-Za-z0-9._/-`, a newline among them, or past 192 bytes); the
 capture keeps them (`Capture.ShedPlans`, record version 18, the
 `shed_plans` column), and Sessions, `read_session` and the dashboard say
 them. A plan is worth less than its conversation: one runaway plan write
