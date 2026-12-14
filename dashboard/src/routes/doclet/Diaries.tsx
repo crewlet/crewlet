@@ -65,6 +65,7 @@ import { useNow } from "~/lib/clock.ts";
 import { plural, tsKey, fmtCount } from "~/lib/format.ts";
 import type { MemoryOverviewSeat } from "~/contract/memory.ts";
 import { ago } from "~/lib/ago.ts";
+import { uncounted } from "./diaryCounts.ts";
 
 /**
  * How often the list and a diary re-read: a minute, the Doclet workspace's
@@ -72,13 +73,6 @@ import { ago } from "~/lib/ago.ts";
  * an agent concluded, not watching it conclude.
  */
 const DIARY_POLL_MS = 60_000;
-
-/** Why a row carries no count: nobody holds the seat, or its holder did not say. */
-export function uncounted(row: MemoryOverviewSeat): string | null {
-  if (row.held_by === "none") return "Not running on any node";
-  if (row.unavailable) return `Not answered: ${row.unavailable}`;
-  return null;
-}
 
 function nameOf(index: OrgIndex, handle: string): string {
   return index.byHandle.get(handle)?.name || handle;
