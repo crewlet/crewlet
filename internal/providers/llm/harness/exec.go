@@ -465,6 +465,9 @@ type extracted struct {
 	// failed is the harness's own is_error flag, for a vendor that reports a
 	// failure inside a successful exit.
 	failed bool
+	// says is what the first [harnessprofile.ErrorMatch] the run met with
+	// words of its own says of the failure.
+	says string
 
 	// located reports that the profile FOUND where this harness puts its
 	// answer: a declared text path resolved to a string, empty or not, or the
@@ -519,7 +522,8 @@ func extractObject(p harnessprofile.Profile, stdout string) extracted {
 	}
 	text, located := firstString(doc, p.TextPaths)
 	out := extracted{text: text, located: located}
-	out.failed = firstBool(doc, p.ErrorPaths) || len(p.ErrorMatch) > 0 && matches(doc, p.ErrorMatch)
+	out.failed = firstBool(doc, p.ErrorPaths)
+	out.errorMatched(p, doc)
 	out.input, out.reported = firstInt(doc, p.Usage.Input)
 	if got, ok := firstInt(doc, p.Usage.Output); ok {
 		out.output, out.reported = got, true
@@ -588,9 +592,10 @@ func (e *streamExtractor) event(doc map[string]any) {
 			e.text.WriteString(chunk)
 		}
 	}
-	if firstBool(doc, p.ErrorPaths) || len(p.ErrorMatch) > 0 && matches(doc, p.ErrorMatch) {
+	if firstBool(doc, p.ErrorPaths) {
 		out.failed = true
 	}
+	out.errorMatched(p, doc)
 	if got, ok := firstInt(doc, p.Usage.Input); ok {
 		out.input, out.reported = got, true
 	}
@@ -952,4 +957,18 @@ func asCount(v any) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// errorMatched marks the run failed where doc is a line one of the profile's
+// [harnessprofile.Profile.ErrorMatch] picks out, keeping the first words one
+// of them says.
+func (e *extracted) errorMatched(p harnessprofile.Profile, doc map[string]any) {
+	for _, m := range p.ErrorMatch {
+		if matches(doc, m.Match) {
+			e.failed = true
+			if e.says == "" {
+				e.says = m.Says
+			}
+		}
+	}
 }

@@ -952,10 +952,7 @@ func (p *Provider) completion(
 	// because only it is known to last; a failure the next call may not meet
 	// must not hold every seat on the node off a working entry.
 	if failed {
-		what := fmt.Sprintf("the %s harness exited %d", p.harness, res.exitCode)
-		if res.exitCode == 0 {
-			what = fmt.Sprintf("the %s harness exited 0 and reported that the run failed", p.harness)
-		}
+		what := failedRun(p.harness, res.exitCode, out.says)
 		return nil, p.fail(llm.KindServer, fmt.Errorf("%s:\n%s", what,
 			tail(nonEmpty(res.stderr, out.text, res.stdout))))
 	}

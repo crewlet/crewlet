@@ -276,6 +276,17 @@ func (p *Profile) ReadsRecordEvents() bool {
 		slices.ContainsFunc(p.AuthEvents, func(e AuthEvent) bool { return e.In == EventsInRecord })
 }
 
+// ErrorMatch is one line a harness prints for a run that failed despite
+// exiting zero ([Profile.ErrorMatch]).
+type ErrorMatch struct {
+	// Match picks the line out — see [Match].
+	Match []Match `yaml:"match"`
+	// Says is what the run's error says of it, the profile's own words: a
+	// line a run with tools prints may carry the tools' words, which no
+	// error quotes. Empty says only that the harness reported a failure.
+	Says string `yaml:"says,omitempty"`
+}
+
 // MarkerScope says WHERE a harness's failure prose can appear, and therefore
 // where [LimitMarker] and [AuthMarker] sentinels may be matched.
 type MarkerScope string
@@ -900,12 +911,13 @@ type Profile struct {
 	// exiting zero.
 	ErrorPaths []Path `yaml:"error_paths,omitempty"`
 
-	// ErrorMatch is a line the harness prints when it failed despite exiting
-	// zero, for a harness that says so by a value rather than a boolean
-	// ErrorPaths could read: Antigravity CLI's `result` with `status: "ERROR"`,
-	// which a per-minute 429 ends on, exit 0 (measured on 1.5.30). A line
-	// meeting every condition marks the run failed.
-	ErrorMatch []Match `yaml:"error_match,omitempty"`
+	// ErrorMatch is each line the harness prints when the run failed despite
+	// exiting zero, for a harness that says so by a value rather than a
+	// boolean ErrorPaths could read: Antigravity CLI's `result` with `status:
+	// "ERROR"`, which a per-minute 429 ends on, exit 0 (measured on 1.5.30),
+	// or its step of a builtin the call refuses that ran to DONE anyway. A
+	// line meeting every condition of any one marks the run failed.
+	ErrorMatch []ErrorMatch `yaml:"error_match,omitempty"`
 
 	// Usage locates the token counts in stdout, or in the report
 	// [Profile.UsageFileArgs] or [Profile.UsageArgs] names.
@@ -1759,8 +1771,8 @@ func (p *Profile) problems() []string {
 			"only exists in a jsonl stream", p.EffectiveOutput())
 	}
 	p.validateEveryStep(add)
-	if len(p.ErrorMatch) > 0 {
-		validateMatches(add, "error_match", p.ErrorMatch)
+	for i, m := range p.ErrorMatch {
+		validateMatches(add, fmt.Sprintf("error_match[%d].match", i), m.Match)
 	}
 	for _, ch := range p.channels() {
 		ch.validate(add)

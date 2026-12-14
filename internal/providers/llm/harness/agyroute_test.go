@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // Antigravity CLI, as the fake plays it: the server from the call
@@ -210,5 +212,84 @@ func TestAnAntigravityDailyQuotaSitsTheEntryOut(t *testing.T) {
 				t.Errorf("err = %v, want the harness's own words", err)
 			}
 		})
+	}
+}
+
+// A BUILTIN THE CALL IS REFUSED THAT RAN ANYWAY FAILS IT, IN THE PROFILE'S
+// WORDS: the call's hook refuses every builtin (its step then ends ERROR,
+// measured on 1.5.30), and a step of one that ran to DONE means the hook did
+// not hold, its work unseen and, for a web search or a subagent, its model
+// requests in no stream. No word the run printed is quoted.
+//
+// Mutation: drop the profile's builtin error_match, and the run is an answer.
+func TestAnAntigravityRefusedBuiltinThatRanFailsTheCall(t *testing.T) {
+	t.Parallel()
+	p := fakeAs(t, "antigravity-cli", fakeScript{Responses: []fakeResponse{
+		{Text: "Searching.", Calls: []fakeCall{{Name: "search_web", Own: true, Args: map[string]any{"query": "the secret plan"}}},
+			Usage: fakeUsage{Input: 100, Output: 20}},
+		{Text: "Found it.", Usage: fakeUsage{Input: 140, Output: 9}},
+	}}, nil)
+	_, err := p.Complete(t.Context(), phase(newTestHost(t, "search")))
+	if err == nil {
+		t.Fatal("a run whose refused builtin ran came back as an answer")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "a builtin the call is refused ran") ||
+		!strings.Contains(msg, "spend recorded may miss") || strings.Contains(msg, "the secret plan") {
+		t.Errorf("err = %v, want the profile's words and none of the run's", err)
+	}
+}
+
+// A REFUSAL IS NOT A RUN: the hook's refusal ends the builtin's step ERROR,
+// which fails nothing; the same step DONE fails the call.
+//
+// Mutation: match a refused builtin's step in any state.
+func TestAnAntigravityRefusalFailsNothing(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	step := func(state string) string {
+		return `{"event":"step_update","step_update":{"step_index":2,"state":"` + state +
+			`","step_type":"tool","tool_name":"run_command"}}`
+	}
+	const result = `{"event":"result","result":{"status":"SUCCESS","response":"done"}}`
+	for state, want := range map[string]bool{"ERROR": false, "DONE": true} {
+		out := extract(profile, strings.Join([]string{step("ACTIVE"), step(state), result}, "\n"))
+		if out.failed != want || (out.says != "") != want {
+			t.Errorf("a step ending %s: failed %v (says %q), want %v", state, out.failed, out.says, want)
+		}
+	}
+}
+
+// EVERY BUILTIN THE CALL'S HOOK REFUSES FAILS THE CALL WHERE IT RAN: the
+// seeded hook's matcher and the error_match that is its backstop name the
+// same tools, search_web among them.
+//
+// Mutation: add a tool to the hook's matcher alone.
+func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	var hooks map[string]map[string][]struct {
+		Matcher string `json:"matcher"`
+	}
+	if len(profile.SeedFiles) != 1 || json.Unmarshal([]byte(profile.SeedFiles[0].Content), &hooks) != nil {
+		t.Fatalf("seed files %+v, want the call's hooks.json alone", profile.SeedFiles)
+	}
+	matcher := hooks["crewlet"]["PreToolUse"][0].Matcher
+	refused := strings.Split(strings.TrimSuffix(strings.TrimPrefix(matcher, "^("), ")$"), "|")
+	var backstop []string
+	for _, m := range profile.ErrorMatch {
+		for _, c := range m.Match {
+			backstop = append(backstop, c.OneOf...)
+		}
+	}
+	slices.Sort(refused)
+	slices.Sort(backstop)
+	if !slices.Equal(refused, backstop) || !slices.Contains(refused, "search_web") {
+		t.Errorf("the hook refuses %v, the backstop fails %v; want the same, search_web among them", refused, backstop)
 	}
 }

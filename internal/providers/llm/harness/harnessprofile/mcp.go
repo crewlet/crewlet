@@ -278,8 +278,8 @@ type FailureEvent struct {
 
 // Match is one condition an event must meet: the value at Path equals Equals,
 // compared as JSON values — a string with a string, a boolean with a boolean, a
-// number with a number — or, where Prefix is set in its place, is a string
-// that begins with Prefix.
+// number with a number — or, where Prefix or OneOf is set in its place, is a
+// string that begins with Prefix, or is one of OneOf.
 type Match struct {
 	Path   Path `yaml:"path,omitempty"`
 	Equals any  `yaml:"equals,omitempty"`
@@ -288,6 +288,9 @@ type Match struct {
 	// `tool:<the tool's name>` beside the `model.meta.response` of a model
 	// request, and no one value tells every tool's from the model's.
 	Prefix string `yaml:"prefix,omitempty"`
+	// OneOf is for a set of names one condition stands for: the builtins an
+	// Antigravity CLI call is refused, any of which ran fails it.
+	OneOf []string `yaml:"one_of,omitempty"`
 }
 
 // ToolTimeout is [MCP.ToolTimeoutSeconds] as a duration.
@@ -411,7 +414,7 @@ func cloneMatches(in []Match) []Match {
 	}
 	out := make([]Match, len(in))
 	for i, m := range in {
-		out[i] = Match{Path: slices.Clone(m.Path), Equals: m.Equals, Prefix: m.Prefix}
+		out[i] = Match{Path: slices.Clone(m.Path), Equals: m.Equals, Prefix: m.Prefix, OneOf: slices.Clone(m.OneOf)}
 	}
 	return out
 }
@@ -673,9 +676,22 @@ func validateMatches(add func(string, ...any), label string, matches []Match) {
 	}
 	for i, m := range matches {
 		validatePath(add, fmt.Sprintf("%s[%d].path", label, i), m.Path)
+		set := 0
+		for _, given := range []bool{m.Equals != nil, m.Prefix != "", len(m.OneOf) > 0} {
+			if given {
+				set++
+			}
+		}
+		if set > 1 {
+			add("%s[%d] sets more than one of equals, prefix and one_of — a condition is one of them", label, i)
+			continue
+		}
 		if m.Prefix != "" {
-			if m.Equals != nil {
-				add("%s[%d] sets both equals and prefix — a condition is one or the other", label, i)
+			continue
+		}
+		if len(m.OneOf) > 0 {
+			if slices.Contains(m.OneOf, "") {
+				add("%s[%d].one_of holds an empty string — name each value it stands for", label, i)
 			}
 			continue
 		}

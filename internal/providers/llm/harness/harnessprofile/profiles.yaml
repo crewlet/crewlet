@@ -4876,8 +4876,10 @@ pi:
 # twice: --settings `permissions.deny` refuses file and command tools in
 # every mode (measured to beat a home allow and --dangerously-skip-permissions),
 # and the call's own `.agents/hooks.json` refuses the builtins no permission
-# rule reaches (measured, each "denied by pre-tool hook"). search_web stays:
-# the doctor's web probe has not run against agy, so this profile serves no
+# rule reaches (measured, each "denied by pre-tool hook"), search_web among
+# them: its model request is in no stream (measured: 4 requests served for 3
+# responses), so it would go uncharged. A step of one that ran to DONE anyway
+# fails the call (error_match). With no tools_off, this profile serves no
 # Dashboard Assistant. Sign-in: GEMINI_API_KEY beside `modelProvider: gemini`
 # (the key home's settings), or Application Default Credentials under
 # AGY_ADC_AUTH; an account login lives in the OS keyring, which no box has.
@@ -4897,11 +4899,11 @@ antigravity-cli:
     - "--settings"
     - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
   local_tools: denied
-  web_tools_note: "no web denial: a PreToolUse hook refuses search_web (measured on 1.5.30), but the doctor's web probe has not been run against agy, so this profile cannot serve the assistant"
+  web_tools_note: "no web denial setting: a PreToolUse hook refuses search_web on every call, its model request being unmetered (measured on 1.5.30), but the profile has no tools_off and the doctor's web probe has not been run against agy, so this profile cannot serve the assistant"
   seed_files:
     - path: .agents/hooks.json
       in: work
-      content: '{"crewlet":{"PreToolUse":[{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|read_file|run_command|run_workflow|schedule|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":"printf ''%s'' ''{\"decision\":\"deny\",\"reason\":\"Crewlet offers this call no local tool: use the crewlet server''s tools\"}''","timeout":10}]}]}}'
+      content: '{"crewlet":{"PreToolUse":[{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|read_file|run_command|run_workflow|schedule|search_web|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":"printf ''%s'' ''{\"decision\":\"deny\",\"reason\":\"Crewlet offers this call no local tool: use the crewlet server''s tools\"}''","timeout":10}]}]}}'
   key_seed_files:
     - path: .gemini/antigravity-cli/settings.json
       content: '{"modelProvider":"gemini"}'
@@ -4927,8 +4929,18 @@ antigravity-cli:
   text_events: ["result"]
   text_paths: [["result", "response"]]
   # A per-minute 429 agy gave up on ends its result ERROR and exits 0
-  # (measured), so the run is failed by the result's status.
-  error_match: [{path: ["result", "status"], equals: "ERROR"}]
+  # (measured), so the run is failed by the result's status; and a refused
+  # builtin's step that ran to DONE, where the hook's refusal ends it ERROR
+  # (measured), fails it too.
+  error_match:
+    - match: [{path: ["result", "status"], equals: "ERROR"}]
+    - match:
+        - {path: ["event"], equals: "step_update"}
+        - {path: ["step_update", "state"], equals: "DONE"}
+        - path: ["step_update", "tool_name"]
+          one_of: [ask_question, define_subagent, edit_file, invoke_subagent, manage_subagents, manage_task, read_file,
+            run_command, run_workflow, schedule, search_web, send_message, swarm, update_steps, write_file]
+      says: "a builtin the call is refused ran, as the hook that refuses it did not hold: its work went unseen, and the spend recorded may miss the model requests a web search or a subagent makes, which are in no stream"
   usage:
     input: [["result", "usage", "input_tokens"]]
     output: [["result", "usage", "output_tokens"]]
