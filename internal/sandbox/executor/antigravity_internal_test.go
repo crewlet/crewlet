@@ -109,11 +109,15 @@ func TestARefusedToolThatRanFailsTheRun(t *testing.T) {
 		"never ending":   {[]string{step(2, "ACTIVE", "tool", "schedule"), response, result}, true},
 		"to the result":  {[]string{step(2, "ACTIVE", "tool", "swarm"), result}, true},
 		"the watch":      {[]string{response, `{"event":"crewlet_denied","tool":"manage_task"}`}, true},
-		"an allowed one": {[]string{step(2, "ACTIVE", "tool", "search_web"), step(2, "DONE", "tool", "search_web"), response, result}, false},
+		"a web search":   {[]string{step(2, "ACTIVE", "tool", "search_web"), step(2, "DONE", "tool", "search_web"), response, result}, true},
+		"an allowed one": {[]string{step(2, "ACTIVE", "tool", "read_file"), step(2, "DONE", "tool", "read_file"), response, result}, false},
 	} {
 		res := AntigravityCLI{}.Parse([]byte(init + "\n" + strings.Join(tc.lines, "\n") + "\n"))
 		if got := strings.Contains(res.Error, "a tool every run is refused"); got != tc.denied || got && res.Success {
 			t.Errorf("%s: error %q, success %v; want refused %v", name, res.Error, res.Success, tc.denied)
+		}
+		if web := strings.Contains(res.Error, "the model request it made"); web != (name == "a web search") {
+			t.Errorf("%s: error %q names the unmetered request: %v", name, res.Error, web)
 		}
 	}
 }
@@ -137,6 +141,8 @@ func TestTheWatchStopsARefusedToolThatRan(t *testing.T) {
 		"ran on":  {[]string{active, `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response"}}`, "{}"}, "schedule"},
 		"done": {[]string{strings.NewReplacer("schedule", "invoke_subagent", "ACTIVE", "DONE", `"tool"`, `"subagent"`).Replace(active),
 			"{}"}, "invoke_subagent"},
+		"a web search": {[]string{strings.NewReplacer("schedule", "search_web", "ACTIVE", "DONE").Replace(active), "{}"},
+			"search_web"},
 		"allowed":      {[]string{strings.Replace(active, "schedule", "read_file", 1), "{}", "{}"}, ""},
 		"partial last": {[]string{active, `{"event":"step_upd`}, ""},
 	} {
@@ -155,7 +161,7 @@ func TestTheWatchStopsARefusedToolThatRan(t *testing.T) {
 			}
 			// THE HARNESS IS A SLEEP the watch ends or outlives: a stop is
 			// read off the file it writes, never off the time taken.
-			script := agyWatch(paths, agyDenied) + `sleep 5 & harness=$!; ( sleep 1; kill "$harness" 2> /dev/null ) & agywatch; wait "$harness"`
+			script := agyWatch(paths) + `sleep 5 & harness=$!; ( sleep 1; kill "$harness" 2> /dev/null ) & agywatch; wait "$harness"`
 			_ = exec.Command("sh", "-c", script).Run()
 			got, _ := os.ReadFile(paths.AgyDenied())
 			if strings.TrimSpace(string(got)) != tc.denied {
@@ -219,8 +225,8 @@ func TestAnAntigravityTakeIsHeldOnceAResponseFollowsIt(t *testing.T) {
 	}
 }
 
-// THE HOOKS DENY EXACTLY THE REFUSED TOOLS, search_web among them only where
-// the entry denies the web, under the run's own hook name, and run the note
+// THE HOOKS DENY EXACTLY THE REFUSED TOOLS, search_web among them on every
+// run, the web denied or not, under the run's own hook name, and run the note
 // helper only where the box holds it: the cap's and the notes' hook where the
 // run has either, the clone hook always.
 //
@@ -229,16 +235,17 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/agent"}
 	for name, tc := range map[string]struct {
-		req                sandbox.RunRequest
-		notes, helper      bool
-		pre, stop, webDeny bool
+		req           sandbox.RunRequest
+		notes, helper bool
+		pre, stop     bool
 	}{
-		"bare":      {helper: true, pre: true},
-		"capped":    {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}, helper: true, pre: true},
-		"notes":     {notes: true, helper: true, pre: true, stop: true},
-		"no helper": {req: sandbox.RunRequest{WebDenied: true}, webDeny: true},
+		"bare":       {helper: true, pre: true},
+		"capped":     {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}, helper: true, pre: true},
+		"notes":      {notes: true, helper: true, pre: true, stop: true},
+		"web denied": {req: sandbox.RunRequest{WebDenied: true}, helper: true, pre: true},
+		"no helper":  {},
 	} {
-		raw, err := agyHooks(paths, "crewlet_ab12", agyRefused(tc.req), tc.req.Limits.MaxTurns, tc.notes, tc.helper)
+		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.Limits.MaxTurns, tc.notes, tc.helper)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,8 +266,7 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 		h := hooks["crewlet_ab12"]
 		match := regexp.MustCompile(h.PreToolUse[0].Matcher)
 		for _, tool := range append(slices.Clone(agyDenied), "search_web", "read_file", "call_mcp_tool", "xschedule") {
-			want := tool != "read_file" && tool != "call_mcp_tool" && tool != "xschedule" &&
-				(tool != "search_web" || tc.webDeny)
+			want := tool != "read_file" && tool != "call_mcp_tool" && tool != "xschedule"
 			if match.MatchString(tool) != want {
 				t.Errorf("%s: the deny matches %s: %v", name, tool, !want)
 			}

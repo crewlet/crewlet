@@ -103,24 +103,17 @@ func (AntigravityCLI) Command(req sandbox.RunRequest, session Session, paths Pat
 // agyDenied is every tool of Antigravity CLI 1.5.30 a run is refused, by the
 // name its stream and hooks give it: the subagent tools, whose requests ride
 // a conversation of their own the stream never shows; the background tools,
-// whose work outlives the turn; and ask_question, which nobody answers
-// headless. permissions.deny reaches none of them and no setting removes one
-// (measured), so a PreToolUse hook denies each ([agyHooks]), and the run's
-// watch stops a run where one ran anyway ([agyWatch]).
+// whose work outlives the turn; ask_question, which nobody answers headless;
+// and search_web, whose own model request no stream reports (measured: the
+// stand-in served 4 requests for 3 responses), so it would go uncharged and
+// past the cap. permissions.deny reaches none of them and no setting removes
+// one (measured), so a PreToolUse hook denies each ([agyHooks]), and the
+// run's watch stops a run where one ran anyway ([agyWatch]).
 var agyDenied = []string{"ask_question", "define_subagent", "invoke_subagent", "manage_subagents", "manage_task",
-	"run_workflow", "schedule", "swarm"}
+	"run_workflow", "schedule", "search_web", "swarm"}
 
-// agyWebSearch is 1.5.30's one web tool, refused as [agyDenied] are where the
-// entry denies its harness the web ([sandbox.RunRequest.WebDenied]).
+// agyWebSearch is 1.5.30's one web tool, among [agyDenied].
 const agyWebSearch = "search_web"
-
-// agyRefused is the tools req's run is refused ([agyDenied]).
-func agyRefused(req sandbox.RunRequest) []string {
-	if req.WebDenied {
-		return append(slices.Clone(agyDenied), agyWebSearch)
-	}
-	return agyDenied
-}
 
 // agyCallMCPTool is the tool a model calls a lazily loaded MCP tool through,
 // naming the server and tool (measured on 1.5.30).
@@ -175,7 +168,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	line(`wpid=; rm -f %s || exit 1`, q(paths.AgyDenied()))
 	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :; rm -rf "$rd"; exit "$1"; }`)
 	line(`trap 'rm -rf "$rd"' EXIT; trap 'agyquit 143' TERM; trap 'agyquit 130' INT; trap 'agyquit 129' HUP`)
-	b.WriteString(agyWatch(paths, agyRefused(req)))
+	b.WriteString(agyWatch(paths))
 	b.WriteString(launchWatched(agyCommand(req), `( agywatch ) & wpid=$!`, paths))
 	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
@@ -257,7 +250,7 @@ for c in %[3]s/*; do case ${c##*/} in .*) continue;; esac; [ -d "$c" ] && [ -e "
 }
 
 // agyWatch is the part of a run's script that defines agywatch, the fail-closed
-// stop behind the hook that refuses the run's tools ([agyRefused]): while the
+// stop behind the hook that refuses the run's tools ([agyDenied]): while the
 // harness runs, each
 // complete line of its stream read, it ends the harness at the first refused
 // tool that ran, its step going on past its start other than to the hook's
@@ -265,7 +258,7 @@ for c in %[3]s/*; do case ${c##*/} in .*) continue;; esac; [ -d "$c" ] && [ -e "
 // the tool in [Paths.AgyDenied]. A fifth of a second apart: the stream is
 // read whole each time, a few megabytes at most, and its tool's work ends
 // with the harness.
-func agyWatch(paths Paths, refused []string) string {
+func agyWatch(paths Paths) string {
 	q := shellword.Quote
 	prog := `BEGIN { n = split(names, a, "|"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
 { if (p != "") { if (index($0, "\"step_index\":" pi ",\"state\":\"ERROR\"") == 0) { print p; exit } p = "" }
@@ -275,7 +268,7 @@ func agyWatch(paths Paths, refused []string) string {
   if (f[6] == "ACTIVE") { p = f[14]; pi = i } else if (f[6] != "ERROR") { print f[14]; exit } }`
 	return fmt.Sprintf(`agywatch() { while kill -0 "$harness" 2> /dev/null; do t=$(sed '$d' %[1]s 2> /dev/null | awk -v names=%[2]s %[3]s); if [ -n "$t" ]; then printf '%%s
 ' "$t" > %[4]s; kill -TERM "$harness" 2> /dev/null; exit 0; fi; sleep 0.2; done; }
-`, q(paths.Result()), q(strings.Join(refused, "|")), q(prog), q(paths.AgyDenied()))
+`, q(paths.Result()), q(strings.Join(agyDenied, "|")), q(prog), q(paths.AgyDenied()))
 }
 
 // agyThread is the part of a run's script that defines agythread: the
@@ -475,12 +468,12 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 }
 
 // agyHooks is the run directory's `.agents/hooks.json`, every hook under the
-// run's hook name: PreToolUse denying the refused tools ([agyRefused]), a printf no failure of the
+// run's hook name: PreToolUse denying the refused tools ([agyDenied]), a printf no failure of the
 // helper's can switch off; and, where the box holds the note helper,
 // PreInvocation running its agy-hook, where the run is capped or wired to its
 // notes, and its agy-nested ([agyCheckouts]), and Stop its agy-hook, where
 // wired to its notes.
-func agyHooks(paths Paths, name string, refused []string, cap int, notes, helper bool) ([]byte, error) {
+func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
 		Type    string `json:"type"`
@@ -495,7 +488,7 @@ func agyHooks(paths Paths, name string, refused []string, cap int, notes, helper
 	if err != nil {
 		return nil, err
 	}
-	events := map[string]any{"PreToolUse": []group{{Matcher: "^(" + strings.Join(refused, "|") + ")$",
+	events := map[string]any{"PreToolUse": []group{{Matcher: "^(" + strings.Join(agyDenied, "|") + ")$",
 		Hooks: []command{{Type: "command", Command: "printf '%s' " + q(string(deny)), Timeout: agyHookTimeout}}}}}
 	if !helper {
 		return json.Marshal(map[string]any{name: events})
@@ -542,7 +535,7 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 		return nil, fmt.Errorf("executor: the run's standing instructions are %d bytes, past the %d "+
 			"Antigravity CLI keeps of AGENTS.md; shorten the seat's instructions", len(system), agyRuleMax)
 	}
-	hooks, err := agyHooks(paths, agyHookName(nonce), agyRefused(req), req.Limits.MaxTurns, steer.Set(), helper)
+	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), helper)
 	if err != nil {
 		return nil, err
 	}

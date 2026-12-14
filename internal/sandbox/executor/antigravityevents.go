@@ -370,6 +370,9 @@ func (d *agyEvents) Result() sandbox.Result {
 		res = spent.on(res)
 	}
 	switch {
+	case d.denied == agyWebSearch:
+		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
+			"did not hold: the spend recorded misses the model request it made, which no stream reports"
 	case d.denied != "":
 		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
 			"did not hold: its work may outlive the run, and the spend recorded may miss its model calls, " +
