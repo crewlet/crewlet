@@ -1015,7 +1015,7 @@ export const ASSISTANT_WORDS: RenderOptions = {
 /**
  * How words an agent wrote for a person to act on are read, in the Inbox (an
  * ask, its context, its conversation) and in an executor's Answer dialog
- * (its question's context, `components/writes.tsx`): a link is live only
+ * (its question's context, `components/answers.tsx`): a link is live only
  * where the dashboard built it (`links: "checked"`), as in the assistant's
  * answers and in the links a chat message carries
  * (`routes/chatlet/MessageLinks.tsx`).

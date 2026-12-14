@@ -40,7 +40,7 @@ import {
 } from "@crewlethq/ui";
 import { CheckGlyph, MessageSquareGlyph } from "@crewlethq/icons/glyphs";
 import { KIND_WORDS } from "~/lib/artifacts/words.ts";
-import type { AskAnswer } from "~/components/writes.tsx";
+import type { AskAnswer } from "~/components/answers.tsx";
 import { accessNote } from "~/lib/decisions.ts";
 import { TokenScope } from "~/components/InlineToken.tsx";
 import { renderQuoted, renderTokens, type RenderOptions } from "~/lib/markdown.ts";

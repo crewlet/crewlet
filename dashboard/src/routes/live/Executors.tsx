@@ -77,7 +77,7 @@ import { useRuns } from "~/lib/runs.ts";
 import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
-import { AnswerRunButton } from "~/components/writes.tsx";
+import { AnswerRunButton } from "~/components/answers.tsx";
 import { RunStatus, runTitle, taskTitle } from "./runStatus.tsx";
 import { LiveOutput } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";

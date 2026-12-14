@@ -23,6 +23,7 @@ import type { ComponentType } from "react";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import * as answers from "~/components/answers.tsx";
 import * as writes from "~/components/writes.tsx";
 import * as seatControls from "~/components/seatControls.tsx";
 import * as foldIn from "~/components/FoldInButtons.tsx";
@@ -52,6 +53,10 @@ vi.mock("~/lib/viewer.ts", () => ({ useViewer: vi.fn() }));
 const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null }>> = {
   "components/writes.tsx": {
     why: "the write controls every screen draws, each rendered below",
+    suite: null,
+  },
+  "components/answers.tsx": {
+    why: "the answers a decision row offers in place, Home's among them, each rendered below",
     suite: null,
   },
   "components/seatControls.tsx": {
@@ -114,7 +119,7 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
   "routes/inbox/InboxPane.tsx": {
     why:
       "a parked run's answer, made in the pane, and the read that marks an answered " +
-      "question's notices (an ask is answered through components/writes.tsx)",
+      "question's notices (an ask is answered through components/answers.tsx)",
     suite: "routes/inbox/Inbox.test.tsx",
   },
   "components/FoldInButtons.tsx": {
@@ -490,11 +495,6 @@ const CONTROLS: seatControls.SeatControls = {
 
 /** How each control of `components/writes.tsx` is mounted. */
 const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
-  AssignButton: {
-    props: { item: "ENG-1", version: 3, assignee: "" },
-    name: /^Assign$/,
-    tool: "update_work_item",
-  },
   RestoreButton: { props: { item: "ENG-1" }, name: /^Restore ENG-1$/, tool: "restore_work_item" },
   StopWatchButton: {
     props: { item: "ENG-1", watch: "w-1", label: "watching github workflow run of acme/web" },
@@ -516,30 +516,6 @@ const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
     props: { view: "v1", name: "Triage", pinned: false },
     name: /^Pin$/,
     tool: "set_pins",
-  },
-  AnswerAsk: {
-    props: {
-      item: "LEAD-12",
-      comment: "c-1",
-      asker: "CEO",
-      options: [{ id: "hold", label: "Hold release" }],
-      recommended: "hold",
-      open: false,
-      onOpenChange: () => {},
-      onAnswered: () => {},
-    },
-    name: /^Accept$/,
-    tool: "comment_on_work_item",
-  },
-  AnswerRunButton: {
-    props: {
-      run: { agent_handle: "swe", turn_id: "run-1", question: "Drop the fallback?" },
-      seat: "Frontend SWE",
-    },
-    name: /^Answer$/,
-    tool: "answer_executor",
-    notServed: ANSWER_SEAT_HELD,
-    seatRule: true,
   },
   EditViewButton: {
     props: {
@@ -591,6 +567,39 @@ const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
     handed: true,
     fill: () =>
       fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Ship it first." } }),
+  },
+};
+
+/** How each control of `components/answers.tsx` is mounted. */
+const ANSWERS: Readonly<Record<keyof typeof answers, Fixture>> = {
+  AssignButton: {
+    props: { item: "ENG-1", version: 3, assignee: "" },
+    name: /^Assign$/,
+    tool: "update_work_item",
+  },
+  AnswerAsk: {
+    props: {
+      item: "LEAD-12",
+      comment: "c-1",
+      asker: "CEO",
+      options: [{ id: "hold", label: "Hold release" }],
+      recommended: "hold",
+      open: false,
+      onOpenChange: () => {},
+      onAnswered: () => {},
+    },
+    name: /^Accept$/,
+    tool: "comment_on_work_item",
+  },
+  AnswerRunButton: {
+    props: {
+      run: { agent_handle: "swe", turn_id: "run-1", question: "Drop the fallback?" },
+      seat: "Frontend SWE",
+    },
+    name: /^Answer$/,
+    tool: "answer_executor",
+    notServed: ANSWER_SEAT_HELD,
+    seatRule: true,
   },
 };
 
@@ -668,6 +677,7 @@ const RENDERED: readonly {
   fixtures: Readonly<Record<string, Fixture>>;
 }[] = [
   { path: "components/writes.tsx", module: writes, fixtures: WRITES },
+  { path: "components/answers.tsx", module: answers, fixtures: ANSWERS },
   { path: "components/seatControls.tsx", module: seatControls, fixtures: SEAT_CONTROLS },
   { path: "components/FoldInButtons.tsx", module: foldIn, fixtures: FOLD_IN },
 ];

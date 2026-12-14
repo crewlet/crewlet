@@ -10,7 +10,7 @@
  * rather than a dozen fields each able to grow an error, and a second press
  * replaces the first one's answer the way a single control's does. The one
  * exception is the hand-off, which has a dialog of its own with its reason
- * and its budget (`components/writes.tsx`).
+ * and its budget (`components/answers.tsx`).
  *
  * # Conditional on the version the page is drawn from
  *

@@ -115,7 +115,8 @@ import {
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { useTab } from "~/app/frame/tabs.ts";
 import { usePageLabels, usePageMenu } from "~/app/Shell.tsx";
-import { AnswerRunButton, AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
+import { AnswerRunButton } from "~/components/answers.tsx";
+import { AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
 import { useSeatMessage } from "~/lib/seatMessage.ts";
 import {
   SeatControlButtons,

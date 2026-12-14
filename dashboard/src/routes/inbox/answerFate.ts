@@ -7,7 +7,7 @@
  * what the first screen draws.
  */
 
-import type { AskAnswer } from "~/components/writes.tsx";
+import type { AskAnswer } from "~/components/answers.tsx";
 import type { ExecutorRow } from "~/protocol/types.ts";
 import { moment } from "./model.ts";
 
