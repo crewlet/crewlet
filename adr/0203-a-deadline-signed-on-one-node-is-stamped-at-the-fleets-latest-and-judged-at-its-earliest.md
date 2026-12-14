@@ -154,6 +154,18 @@
   - `internal/datadog.TestEveryDatadogCopyIsSequencedOnDatadogsClock`
   - `internal/changefeed.TestADeliveryCarriesItsRecordsBrokerInstant`
   - `internal/engine.TestADomainsWakesAreReadAsItsLogStoredThem`
+  - `internal/fleettime.TestAStartsQueryBoundSelectsExactlyTheStartsOlderWould`
+  - `internal/fleettime.TestAReadAskedAtOneReadingBracketsTheFleetsTime`
+  - `internal/store.TestThePurgeKeepsARowExactlyARetentionOldOnTheFleetsTime`
+  - `internal/store.TestAMeasuredFastNodeNeverPurgesEarlierThanTheFleetsTime`
+  - `internal/store.TestASettledCustodyBatchAgesOnThisNodesOwnClock`
+  - `internal/store.TestEveryHistoryReadIsRefusedUnpinned`
+  - `internal/eventfan.TestAnUnpinnedQuestionIsAskedAtBothEdgesOfOneReading`
+  - `internal/eventfan.TestAQuestionMissingAnEdgeIsRefusedNamingIt`
+  - `internal/eventfan.TestARequestWithoutFloorAtIsDeclinedNamingIt`
+  - `internal/usage.TestTheFloorIsCountedOnTheFleetsTimeNotThisNodesClock`
+  - `internal/engine.TestASeatsPastCoversExactlyTheFloorItWasReadAt`
+  - `internal/api/queries.TestALivePauseStraddlingTheFloorStillStopsTheSeat`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -420,6 +432,23 @@ though a domain log's stamp a change feed relays is a wake's instant (above):
 - a live feed hands the handler the event without the message's metadata;
 - each re-publish of one value is stamped anew, and the instant is half the
   retry identity the store collapses on.
+
+**The event log's history is cut on the fleet's time too.** Its sweep deletes
+a row older than `store.EventRetention` before the earliest the fleet's time
+may be (`fleettime.Clock.StartsAgedAt`), strictly, so a node whose clock runs
+fast never sweeps early. A history read is asked at one reading's two edges
+(`fleettime.Clock.AskedAt`): it floors `store.EventHistory` back from the
+earliest, the edge the sweep counts from, so a read never reaches below any
+node's sweep while the day of slack between the two exceeds twice the
+measure's cap; it caps a window at the latest, which no row stamped at the
+true time passes (one its producer stamped ahead, by up to twice its error,
+comes in on a later read). The store reads no clock for either and refuses a
+read that pins neither (`store.ErrUnasked`); a peer refuses a question
+missing `floor_at`, or `at` where it caps a window, and is named in the
+asker's coverage. What this node alone stamped, a custody batch's settle, ages
+on its own clock. The usage publisher's floor, which a day must start after
+to be derived again, is the same earliest edge less `store.EventHistory`: on
+this node's clock, a fast one would skip a day the sweep still keeps whole.
 
 ## Why the obvious alternative is wrong
 

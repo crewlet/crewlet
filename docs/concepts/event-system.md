@@ -1318,7 +1318,7 @@ counts name)) is answered by **every live data node at query time**
 (`internal/eventfan`, ADR-0021). The same scatter seeds the live
 projection when a node starts: the feed and each seat's last turn,
 so a restarted node's screens show the company, and the 24-hour spend window (the `phase_tokens`
-question, cut to the asker's window and floored at the asker's instant, so
+question, cut to the asker's window and floored at the asker's edge, so
 every node answers the same one) behind the
 [`tokens` push](../reference/api-endpoints.md#pushes), which no screen draws:
 Home and Settings › Token spend read the replicated `usage` domain's company
@@ -1362,19 +1362,24 @@ sequenceDiagram
   question carries its asker's version; a node on any other build refuses by version and is
   named in the coverage, whatever it holds. No node answers
   around a field it cannot read (a dropped filter, a count summed as zero, or
-  the asker's instant (below) answered by its own clock), so nothing returned needs re-cutting. A fleet half way through an upgrade answers
+  the asker's edges (below) answered by its own clock), so nothing returned needs re-cutting. A fleet half way through an upgrade answers
   from the nodes on the asker's build, and says so. A question narrowed to one seat (a
   listing, the company's `phases`, a window's phase spend) names
   it by seat id, never by a role name two seats in different units can share.
-- **Every question is asked at one instant.** The asker reads its clock once
-  per question and sends the instant, and every node floors the
-  30-day history at it, not at its own clock (events
-  page and trace siblings, one event, a trace, a turn, phases, axis, a page of turns and the spend window alike), so a turn's count is never
-  floored later than the rows it counts and no late node
-  drops what it held at the edge. The instant is read to the
-  **microsecond**, the store's own resolution: finer, a row at the floor's own
-  microsecond is counted by one read and missing from the
-  listing beside it. A question with no instant is refused.
+- **Every question is asked at one reading of the fleet's time.** The asker
+  reads it once per question and sends both edges: `floor_at`, the earliest
+  the fleet's time may be, which every node floors the 30-day history at, not
+  at its own clock (events page and trace siblings, one event, a trace, a
+  turn, phases, axis, a page of turns and the spend window alike), and `at`,
+  the latest, which caps a window with an open top. So a turn's count is never
+  floored later than the rows it counts, no late node drops what it held at
+  the edge, and no read reaches below a row any node's sweep has taken: the
+  sweep counts its 31 days back from the same earliest edge
+  ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
+  Both are read to the **microsecond**, the store's own resolution: finer, a
+  row at the floor's own microsecond is counted by one read and missing from
+  the listing beside it. A question missing `floor_at`, or `at` where it caps a
+  window, is refused, naming it, and its node named in the coverage.
 - **A stateless node's row can sit on two data nodes for a moment.** A node
   without `data` hands its events to one data node in
   [custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data) batches, and a batch whose claim failed is
@@ -1394,7 +1399,7 @@ sequenceDiagram
   stateless node never asks it.
 - **The merges are exact.** A page is merged on `(timestamp, id)` and stops
   at the newest point any node's page stopped at, so paging with the cursor
-  visits every row once. A histogram's window is cut at the asker's instant
+  visits every row once. A histogram's window is cut at the asker's edges
   by every node alike (a window the 30-day history clips down to the bucket
   the horizon falls in, its first bar counting only what lies above the
   horizon), so every node cuts the same bars before they are summed; only
