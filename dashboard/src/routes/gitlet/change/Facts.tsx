@@ -24,9 +24,10 @@ import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useCodeQuery } from "~/lib/useCodeQuery.ts";
 import type { CodeChangeDetail, CodeRevisionRow } from "~/protocol/index.ts";
 import { changeHref, type ChangeAt } from "../paths.ts";
-import { Byline, Face, ShaChip } from "../ui.tsx";
+import { Face } from "../ui.tsx";
+import { Byline, ShaChip } from "../pageMarks.tsx";
 import { TimelineCard, TimelineList } from "./Timeline.tsx";
-import { CHANGE_POLL_MS } from "./reads.ts";
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 import "~/styles/gitlet.css";
 
 /**
@@ -250,7 +251,7 @@ export function Notified({ change }: { change: CodeChangeDetail }) {
   const read = useCodeQuery(
     "code_change_routing",
     { name: change.repo, change: change.number },
-    { pollMs: CHANGE_POLL_MS },
+    { pollMs: CODE_LOG_POLL_MS },
   );
   const routed = read.data?.routed;
   const records = routed?.records ?? [];

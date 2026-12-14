@@ -77,10 +77,8 @@ import { RepoPicker } from "./RepoPicker.tsx";
 import { useGitletSectionCounts } from "./sectionCounts.ts";
 import { BranchChip, Face, GITLET, useWhoName } from "./ui.tsx";
 import { WHEN, dayBoundsFor, sinceOf } from "./when.ts";
+import { CODE_LOG_POLL_MS } from "./logPoll.ts";
 import "~/styles/gitlet.css";
-
-/** How often the newest page is read again: the code log has no push to the dashboard. */
-const PUSHES_POLL_MS = 60_000;
 
 const pushesOf = (a: CodePushesAnswer) => a.pushes ?? [];
 const pushIdOf = (p: CodePushRow) => p.push_id;
@@ -178,11 +176,11 @@ export function PushHistory({
   // THE READER'S DAY, read again only when it turns, so the first page's key holds all day.
   const today = useClock((t) => readerDay(t));
   const inZone = zone();
-  const activity = usePushActivity(repo, PUSHES_POLL_MS);
+  const activity = usePushActivity(repo, CODE_LOG_POLL_MS);
   const rules = useCodeQuery(
     "code_repo",
     { name: repo, gates: true },
-    { enabled: rail, pollMs: PUSHES_POLL_MS },
+    { enabled: rail, pollMs: CODE_LOG_POLL_MS },
   );
   const total = rail ? rules.data?.repo?.pushes : undefined;
   const seats = usePusherChoices(activity.read.data?.repo?.pushers, by);
@@ -206,7 +204,7 @@ export function PushHistory({
     [by, when, today, inZone],
   );
   const first = useCodeQuery("code_pushes", params, {
-    pollMs: PUSHES_POLL_MS,
+    pollMs: CODE_LOG_POLL_MS,
     window: {
       name: `${when}/${by === "" ? "counted" : "uncounted"}`,
       edges: { since, ...(bounds.length > 0 ? { day_bounds: joinEdges(bounds) } : {}) },

@@ -52,7 +52,7 @@
  * ceiling, which is a change to the company's configuration: checked against
  * the whole company first (a seat ceiling above the company's never refuses
  * a turn, and the check says so before it is saved), stored as a revision,
- * and applied by every node (`components/budgetWrite.tsx`). The editor is
+ * and applied by every node (`CeilingEditor.tsx`). The editor is
  * drawn for every reader and disabled with the reason for one without
  * Admin.
  *
@@ -80,11 +80,7 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { plainSeat } from "~/app/frame/cells.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
-import {
-  CeilingEditor,
-  CeilingPrefillContext,
-  type CeilingPrefill,
-} from "~/components/budgetWrite.tsx";
+import { CeilingEditor, CeilingPrefillContext, type CeilingPrefill } from "./CeilingEditor.tsx";
 import { useAssistantContext } from "~/app/assistant/useAssistantContext.ts";
 import type { PageActionSpec } from "~/app/assistant/context.ts";
 import {

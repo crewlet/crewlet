@@ -41,7 +41,8 @@ import {
 } from "@crewlethq/ui";
 import { DatabaseGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
-import { CoverageNote, missingFrom } from "~/components/CoverageNote.tsx";
+import { CoverageNote } from "~/components/CoverageNote.tsx";
+import { missingFrom } from "~/lib/coverage.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
@@ -65,7 +66,8 @@ import {
 } from "~/lib/backups.ts";
 
 import type { BackupPointRow, BackupRunRow, BackupsAnswer } from "~/contract/backups.ts";
-import { RetentionPanels, RetentionStatus, useRetentionReport } from "./Retention.tsx";
+import { RetentionPanels, RetentionStatus } from "./Retention.tsx";
+import { useRetentionReport } from "./retentionReport.ts";
 import { DomainScreen } from "./Domain.tsx";
 import { TakeBackupDialog } from "./TakeBackupDialog.tsx";
 

@@ -69,7 +69,7 @@ import { accessNote, type SeatCondition } from "~/lib/decisions.ts";
 import { RaiseBudgetButton } from "~/components/budgetWrite.tsx";
 import { LimitRemedy } from "~/components/LimitRemedy.tsx";
 import { RedirectMovedClients } from "~/components/RedirectMoved.tsx";
-import { AnswerAsk, type AskAnswer } from "~/components/writes.tsx";
+import { AnswerAsk, type AskAnswer } from "~/components/answers.tsx";
 import { AnswerChoices, AnsweredChoices } from "~/components/AnswerChoices.tsx";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
 import { FOLD_IN_REFUSE, FoldInButtons } from "~/components/FoldInButtons.tsx";
@@ -158,7 +158,7 @@ import {
   type Who,
   titleBeside,
 } from "./model.ts";
-import { Badge } from "./InboxColumn.tsx";
+import { Badge } from "./Badge.tsx";
 import { NoticeActions } from "./NoticeActions.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";

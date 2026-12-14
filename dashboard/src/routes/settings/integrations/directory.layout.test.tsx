@@ -12,7 +12,7 @@ import { DirectoryList } from "@crewlethq/ui";
 import type { Vendor } from "@crewlethq/icons";
 import { overflowing } from "~/test/layout.tsx";
 import { Router } from "~/app/router.tsx";
-import { CATALOG, type Entry } from "./catalogue.tsx";
+import { CATALOG, type Entry } from "./entries.ts";
 import { shownDirectory } from "./categories.ts";
 import { directoryGroups } from "./Directory.tsx";
 import type { BuiltInService, Model } from "./model.ts";

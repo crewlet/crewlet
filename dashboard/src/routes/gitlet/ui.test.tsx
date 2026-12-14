@@ -14,7 +14,8 @@ import { LiveSocket, Store, type CodeCheckRollup } from "~/protocol/index.ts";
 import { CODE_ORG } from "~/test/codeScreens.tsx";
 import { ChangeRefPill } from "./ChangeRow.tsx";
 import { gitletWrote } from "./repo/History.tsx";
-import { BranchChip, CheckRollupMark, Face, GITLET, TagChip, useWhoName } from "./ui.tsx";
+import { BranchChip, Face, GITLET, useWhoName } from "./ui.tsx";
+import { CheckRollupMark, TagChip } from "./pageMarks.tsx";
 
 afterEach(cleanup);
 

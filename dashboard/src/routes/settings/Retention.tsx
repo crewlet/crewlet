@@ -86,7 +86,7 @@ import { bindingTerm, TERM_WORDS } from "~/lib/retention.ts";
 import { SNAPSHOT_DONORS_REQUIRED } from "~/contract/retention.ts";
 import { andList } from "~/lib/words.ts";
 import { reveal } from "~/lib/scroller.ts";
-import { useQuery, type QueryResult } from "~/lib/useQuery.ts";
+import type { QueryResult } from "~/lib/useQuery.ts";
 import { asSentence, fmtBytes, fmtDateTime, fmtDuration, fmtExact, plural } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -105,22 +105,6 @@ import type {
 import { finishable, GateDialog } from "./GateDialog.tsx";
 import type { GateGesture } from "./GateDialog.tsx";
 import { ago } from "~/lib/ago.ts";
-
-/** Sixty seconds: this document is assembled from coordination and three
- *  loops, and none of them moves faster than a tick. */
-export const RETENTION_POLL_MS = 60_000;
-
-/**
- * The retention report, asked the one way every reader of it asks: this
- * section's page, a log's own page and the tests that stand either up.
- *
- * ONE ANSWER PER PAGE, held by the page and handed to each panel, so the
- * alarms leading the page and the panels under them can never describe two
- * different reports, and a poll asks once rather than once per panel.
- */
-export function useRetentionReport(enabled: boolean): QueryResult<RetentionReport> {
-  return useQuery("retention", undefined, { pollMs: RETENTION_POLL_MS, enabled });
-}
 
 /** The alarm list's element, which `at=alarms` brings into view. */
 const ALARMS_ID = "retention-alarms";

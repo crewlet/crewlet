@@ -80,7 +80,8 @@ import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useCodeQuery } from "~/lib/useCodeQuery.ts";
 import { useServicesAsk } from "~/lib/services.ts";
 import { useTab } from "~/app/frame/tabs.ts";
-import { ChangeList, CODE_LIST_POLL_MS } from "~/routes/gitlet/ChangeList.tsx";
+import { ChangeList } from "~/routes/gitlet/ChangeList.tsx";
+import { CODE_LOG_POLL_MS } from "~/routes/gitlet/logPoll.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { useAgents, useOrg } from "~/lib/store-hooks.ts";
 import {
@@ -398,7 +399,7 @@ function useTaskHasChanges(itemId: string): boolean {
   const probe = useCodeQuery(
     "code_changes",
     { work: changeWorkRef(itemId), limit: 1 },
-    { enabled: ask.code && viewer.gitlet && itemId !== "", pollMs: CODE_LIST_POLL_MS, fill: 1 },
+    { enabled: ask.code && viewer.gitlet && itemId !== "", pollMs: CODE_LOG_POLL_MS, fill: 1 },
   );
   return (probe.data?.changes?.length ?? 0) > 0 || Boolean(probe.data?.next);
 }

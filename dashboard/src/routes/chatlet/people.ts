@@ -60,6 +60,7 @@ import {
 } from "~/lib/seats.ts";
 import { useAgents, useClient, useSliceValue } from "~/lib/store-hooks.ts";
 import type { AgentRow, ChatAuthorKind } from "~/protocol/index.ts";
+import { ENGINE_NAME } from "./speaker.ts";
 
 /** A seat as chat draws it. */
 export interface ChatPerson {
@@ -110,10 +111,6 @@ function fromSeat(seat: Seat): ChatPerson {
     known: true,
   };
 }
-
-/** Who the engine's own line in a room is said by: Crewlet, the product a
- *  person runs, whatever name the line is stored under. */
-export const ENGINE_NAME = "Crewlet";
 
 /**
  * A handle nobody in the chart answers to: drawn as itself.

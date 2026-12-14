@@ -20,7 +20,7 @@ import { CircleCheckGlyph, ListOrderedGlyph, XGlyph } from "@crewlethq/icons/gly
 import type { SetupStep } from "~/protocol/index.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
-import { entryOfSurface } from "./integrations/catalogue.tsx";
+import { entryOfSurface } from "./integrations/entries.ts";
 
 /** The steps, and the address a step's vendor link opens with the form's values filled in. */
 export interface StepsProps {

@@ -52,7 +52,8 @@ import { useWriteAccess, type WriteAccess } from "~/lib/useWriteAccess.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { RaiseBudgetButton } from "./budgetWrite.tsx";
 import { RefusalNote, WriteButton, pressable } from "./WriteButton.tsx";
-import { AnswerRunButton, SteerTurnDialog } from "./writes.tsx";
+import { AnswerRunButton } from "./answers.tsx";
+import { SteerTurnDialog } from "./writes.tsx";
 
 export type SeatControl = "pause" | "stop" | "resume";
 

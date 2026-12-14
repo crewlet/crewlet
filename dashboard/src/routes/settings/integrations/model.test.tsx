@@ -18,7 +18,8 @@ import type {
   ReconcileFinding,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
-import { CATALOG, FindingSubjects } from "./catalogue.tsx";
+import { FindingSubjects } from "./catalogue.tsx";
+import { CATALOG } from "./entries.ts";
 import { STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
 
