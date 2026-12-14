@@ -887,8 +887,8 @@ func TestARequestOfOneRunIsNeverReadAsAnotherRunsRequest(t *testing.T) {
 }
 
 // A HARNESS WHOSE RECORD SHOWS CALLS ONLY AFTER THEY RAN IS NEVER WAITED FOR, and
-// its calls still land on the request that asked for them. Gemini CLI and
-// OpenCode write a response down once its calls are answered, so holding a
+// its calls still land on the request that asked for them. OpenCode writes a
+// response down once its calls are answered, so holding a
 // call for its response's record held every call for the whole join wait.
 func TestAHarnessThatRecordsCallsLateIsNotWaitedFor(t *testing.T) {
 	t.Parallel()

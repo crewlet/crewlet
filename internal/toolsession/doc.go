@@ -50,8 +50,8 @@
 // sends. For a client that re-reads the list when told it changed (every harness
 // whose profile re-lists, and every box), the answer to a call that changed it is
 // held until the client has listed again, for two seconds at most
-// ([Server.HoldAnswersForRelist]): answered at once, Gemini CLI, Copilot and
-// OpenCode asked their model again first and offered an activated tool a request
+// ([Server.HoldAnswersForRelist]): answered at once, Copilot and OpenCode
+// asked their model again first and offered an activated tool a request
 // late.
 //
 // # A running call's answer, kept going where its transport needs it

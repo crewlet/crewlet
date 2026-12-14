@@ -247,12 +247,6 @@ func (h *testHost) waitRecorded(ctx context.Context, name string) bool {
 	})
 }
 
-// waitCharged waits until what the host has been charged in all is enough,
-// and reports false only when ctx ends first.
-func (h *testHost) waitCharged(ctx context.Context, enough func(llm.Usage) bool) bool {
-	return h.waitReported(ctx, func() bool { return enough(h.spentLocked()) })
-}
-
 // waitReported waits until holds, asked under the host's lock, is true, woken
 // by each report the backend makes rather than by a clock, and reports false
 // only when ctx ends first.

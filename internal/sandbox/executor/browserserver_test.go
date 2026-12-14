@@ -42,10 +42,6 @@ var browserReads = map[string]browserRead{
 		p executor.Paths, _ string) handedServer {
 		return codexServer(t, box, p.CodexConfig())
 	},
-	executor.GeminiCLIName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
-		p executor.Paths, _ string) handedServer {
-		return jsonServer(t, box, p.GeminiSettings(), "mcpServers", browser.ServerName)
-	},
 	executor.QwenCodeName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
 		p executor.Paths, _ string) handedServer {
 		return jsonServer(t, box, p.QwenSettings(), "mcpServers", browser.ServerName)
@@ -134,13 +130,12 @@ var browserReads = map[string]browserRead{
 // registered runner writes a ready browser's server as node running the shim,
 // its arguments (the helper and the workspace absolute), and no environment,
 // in its own vocabulary: Claude Code's --mcp-config file, Codex's
-// configuration, Gemini CLI's and Qwen Code's settings, OpenCode's as a local
-// command, Copilot's
-// --additional-mcp-config file as a local command offering every tool, Muse
-// Code's server file as stdio, Kimi's mcp.json beside its profile admitting
-// every server's tools, Grok Build's settings under the run's nonce, Hermes's
-// overlay and Pi's extension. A runner added later fails until it has a
-// reading. Mutations, each red: give the server an environment; make the
+// configuration, Qwen Code's settings, OpenCode's as a local command,
+// Copilot's --additional-mcp-config file as a local command offering every
+// tool, Muse Code's server file as stdio, Kimi's mcp.json beside its profile
+// admitting every server's tools, Grok Build's settings under the run's nonce,
+// Hermes's overlay and Pi's extension. A runner added later fails until it has
+// a reading. Mutations, each red: give the server an environment; make the
 // shim's path relative; offer Copilot fewer of its tools than all.
 func TestABrowserServerIsHandedToEachHarnessAsAPlainCommand(t *testing.T) {
 	t.Parallel()

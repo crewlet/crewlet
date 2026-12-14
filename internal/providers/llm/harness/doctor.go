@@ -775,10 +775,10 @@ func (p *Provider) noSignIn(hostLogin, unresolved []string) string {
 // machine already has, else run the harness's own login command — or, for a harness
 // that keeps no login at all, give it its key.
 //
-// NEVER A COMMAND THE HARNESS DOES NOT HAVE. Gemini CLI, Qwen Code and Grok declare
-// no login subcommand, and `crewlet llm login <key>` refuses for them, saying to
-// sign the harness in by hand and adopt that login — so a doctor that offered the
-// command sent the operator to a refusal whose remedy it could have named
+// NEVER A COMMAND THE HARNESS DOES NOT HAVE. Qwen Code and Grok declare no
+// login subcommand, and `crewlet llm login <key>` refuses for them, saying to
+// sign the harness in by hand and adopt that login — so a doctor that offered
+// the command sent the operator to a refusal whose remedy it could have named
 // itself ([Provider.BrokerLogin] words the same route). Qwen Code keeps no
 // login to adopt either, so its route is its key.
 func (p *Provider) loginRemedy(hostLogin []string) string {

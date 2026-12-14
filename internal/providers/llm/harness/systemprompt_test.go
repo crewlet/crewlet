@@ -161,11 +161,10 @@ func TestEveryProfileWithASystemPromptChannelNamesASubstitutionWeMake(t *testing
 		// checking the wrong one answers the wrong question.
 		"grok": "{system}",
 		// A FILE NAMED BY AN ENV VAR, which is the channel `--help` does
-		// not show: GEMINI_SYSTEM_MD / QWEN_SYSTEM_MD. Both were once
-		// recorded here as having no system-prompt channel at all,
-		// because only their flags had been read.
-		"gemini-cli": envChannel,
-		"qwen-code":  envChannel,
+		// not show: QWEN_SYSTEM_MD. It was once recorded here as having no
+		// system-prompt channel at all, because only its flags had been
+		// read.
+		"qwen-code": envChannel,
 		// 0.171.0: no flag, but a CONFIG KEY naming a file,
 		// `-c model_instructions_file=<path>`, which replaces the base
 		// instructions outright.

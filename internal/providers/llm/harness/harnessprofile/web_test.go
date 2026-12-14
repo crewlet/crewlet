@@ -67,7 +67,7 @@ func TestAWebDenialReplacesOnlyWhatItNames(t *testing.T) {
 // that saying.
 func TestWebDeniedIsRefusedOnAProfileWithNoDenial(t *testing.T) {
 	t.Parallel()
-	_, err := Load("gemini-cli", map[string]any{"web_tools": "denied"})
+	_, err := Load("qwen-code", map[string]any{"web_tools": "denied"})
 	if err == nil || !strings.Contains(err.Error(), "no web_denial") {
 		t.Fatalf("err = %v, want a refusal naming web_denial", err)
 	}

@@ -986,13 +986,10 @@
   - `internal/coord/memory.TestFleetContract`
   - `internal/coord/kv.TestFleetContract`
   - `internal/sandbox/executor.TestEveryHarnessThatContinuesASessionStatesHowItsFirstRequestIsJudged`
-  - `internal/sandbox/executor.TestAGeminiOrQwenSessionIsJudgedInItsBox`
-  - `internal/agent/runner.TestAGeminiOrQwenContinuationIsJudgedAtItsFirstRequest`
-  - `internal/sandbox/executor.TestAGeminiCountIsNeverBelowWhatItsResumeHands`
-  - `internal/sandbox/executor.TestAGeminiSessionThatCompressedAtItsFirstRequestCountsPastItsPoint`
-  - `internal/sandbox/executor.TestAGeminiSessionItsFirstRequestWouldMaskIsMarked`
+  - `internal/sandbox/executor.TestAQwenSessionIsJudgedInItsBox`
+  - `internal/agent/runner.TestAQwenContinuationIsJudgedAtItsFirstRequest`
   - `internal/sandbox/executor.TestAQwenCountIsItsNewestReplysUsageAndAllAfter`
-  - `internal/sandbox/executor.TestAGeminiOrQwenPointIsMarkedWhereABoxSettingMovesIt`
+  - `internal/sandbox/executor.TestAQwenPointIsMarkedWhereABoxSettingMovesIt`
   - `internal/sandbox/executor.TestTheChatPointIsTheThresholdOfItsWindow`
   - `internal/sandbox.TestAnUnanchoredPointIgnoresTheProvider`
   - `internal/sandbox/executor.TestARunStartIsKeptAsTheLinesItNamed`
@@ -1012,40 +1009,7 @@
   - `internal/sandbox/executor.TestAQwenChainItsLoadWouldNotWalkIsNotRead`
   - `internal/sandbox/executor.TestAMarkedChangeEndsTheQwenReading`
   - `internal/sandbox/executor.TestEachQwenReleasesBridgedCallsReadAsItsFileHoldsThem`
-  - `internal/sandbox/executor.TestEachGeminiReleasesBridgedCallsReadAsItsFileHoldsThem`
-  - `internal/sandbox/executor.TestAGeminiReadingReadsOnlyReleasesItWasMeasuredOn`
-  - `internal/sandbox/executor.TestAGeminiReadingsFloorIsItsOldestRelease`
-  - `internal/sandbox/executor.TestAGeminiReadingsReleasesAreTheReleasesMeasured`
-  - `internal/sandbox/executor.TestAGeminiAskIsValidatedBeforeAnyRead`
-  - `internal/sandbox/executor.TestAGeminiAskPastTheLogsBoundsIsNeverRead`
-  - `internal/sandbox/executor.TestAGeminiSessionIDIsACanonicalUUID`
-  - `internal/sandbox/executor.TestOnlyAGeminiPartAfterTheRunsStartCounts`
-  - `internal/sandbox/executor.TestAGeminiFileShorterThanItsStartIsNotRead`
-  - `internal/sandbox/executor.TestAGeminiPartBeforeTheNewestCompactionNeverCounts`
-  - `internal/sandbox/executor.TestAGeminiCompressionIsFoundByItsLinesNotItsWords`
-  - `internal/sandbox/executor.TestAGeminiCompressionsFormsHoldOnlyItsOwnLines`
-  - `internal/sandbox/executor.TestOnlyAPartGeminiHandsItsModelVerbatimCounts`
-  - `internal/sandbox/executor.TestAGeminiCallItsCutLeftUnansweredIsTold`
-  - `internal/sandbox/executor.TestAGeminiPartIsTheAnswerTheResumeHands`
-  - `internal/sandbox/executor.TestAGeminiFailureIsNeverHeld`
-  - `internal/sandbox/executor.TestAMaskedGeminiOutputIsNeverHeld`
-  - `internal/sandbox/executor.TestARewoundGeminiResponseNeverCounts`
-  - `internal/sandbox/executor.TestAMarkedChangeEndsTheGeminiReading`
-  - `internal/sandbox/executor.TestALineSeparatorLeavesAGeminiSessionUnread`
-  - `internal/sandbox/executor.TestATornLastGeminiLineIsReadAsTheResumeCutsIt`
-  - `internal/sandbox/executor.TestAGeminiPartsArgumentsAreReadByTheLogsOwnRule`
-  - `internal/sandbox/executor.TestAScrubbedTextNeverStandsForACutGeminiOutput`
-  - `internal/sandbox/executor.TestAGeminiSessionAnotherServerCouldNameIsNotRead`
-  - `internal/sandbox/executor.TestGeminiReadingIsHeldToItsBounds`
-  - `internal/sandbox/executor.TestGeminiReadingStopsBetweenLinesAndParts`
-  - `internal/sandbox/executor.TestGeminiReadingHoldsNoLine`
-  - `internal/sandbox/executor.TestGeminiReadingsCauseQuotesNothing`
-  - `internal/sandbox/executor.TestGeminiReadingTakesNoSlotOfItsOwn`
-  - `internal/sandbox/executor.TestASessionRecordReadsUnshadowedOnlyAsWritten`
-  - `internal/sandbox/executor.TestTheGeminiHelperFindsEveryServerThatSpellsTheBridgesTools`
-  - `internal/sandbox/executor.TestAGeminiRunRecordsItsGuardBeforeItsHarness`
-  - `internal/sandbox.TestACaptureKeepsWhetherItsRunWasUnshadowed`
-  - `internal/agent/runner.TestAGeminiCountThatMayMaskAsksNoReading`
+  - `internal/agent/runner.TestAQwenCountThatMayMaskAsksNoReading`
   - `internal/sandbox.TestARelaunchWaitsForTheCaptureOfTheJobItFollowsAsLongAsItsSizeNeeds`
   - `internal/sandbox.TestARelaunchWaitsAsLongAsTheLongestKeepItDependsOnNeeds`
   - `internal/sandbox.TestARelaunchsWaitForACaptureCountsWhatItsSizeStillNeeds`
@@ -1126,10 +1090,8 @@
   - `internal/sandbox/executor.TestOnlyTheMeasuredMuseReleaseIsTrimmed`
   - `internal/sandbox/executor.TestEveryMusePackTrimsAtTheTakesBounds`
   - `internal/sandbox/executor.TestATrimmedMuseSessionReadsFromItsNewestSummaryOn`
-  - `internal/sandbox/executor.TestATrimmedGeminiPackKeepsWhatItsResumeLoads`
   - `internal/sandbox/executor.TestATrimmedQwenPackKeepsWhatItsResumeLoads`
   - `internal/sandbox/executor.TestAChatPackIsNeverCutPastItsRunsStart`
-  - `internal/sandbox/executor.TestAGeminiSyncLeftOpenIsNoBoundary`
   - `internal/sandbox/executor.TestAChatPackWithNothingToTrimAtIsPackedWhole`
   - `internal/sandbox/executor.TestOnlyTheMeasuredChatReleasesAreTrimmed`
   - `internal/sandbox/executor.TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart`
@@ -1165,10 +1127,6 @@
   - `internal/agent/prompts.TestTheLostSessionSectionHandsTheSummaryFenced`
   - `internal/agent/runner.TestABriefTellsTheSessionItDoesNotContinue`
   - `internal/sandbox.TestTheFreshBriefARunMayReadNamesItsOwnLoss`
-  - `internal/sandbox/executor.TestAGeminiSummaryIsTheNewestStandingInItsHistory`
-  - `internal/sandbox/executor.TestEveryRecordedGeminiSummaryReadsAsBeforeTheCountsWalk`
-  - `internal/sandbox/executor.TestAGeminiSummaryOnTheCountsWalkIsItsWholeLineReplay`
-  - `internal/sandbox/executor.TestAGeminiSummaryAddsOnlyItsWordsToTheCount`
   - `internal/sandbox/executor.TestAQwenSummaryIsItsNewestCompactionsPrefix`
   - `internal/sandbox/executor.TestEveryRecordedQwenSummaryReadsAsBeforeTheCountsWalk`
   - `internal/sandbox/executor.TestAQwenSummaryOnEitherWalkIsItsWholeLineRead`
@@ -6192,67 +6150,51 @@ conversation, since neither decides anything from another's snapshot.
 **Mid-upgrade.** A build reading version 4 retains a version 5 end, and every
 later record of its seat, until it is upgraded.
 
-## Amendment: a Gemini CLI or Qwen Code continuation's first request is judged in its box, and its run's start is a counted prefix
+## Amendment: a Qwen Code continuation's first request is judged in its box, and its run's start is a counted prefix
 
-Both harnesses stated no session traits, so a continued session of either was
-held whatever its brief (`heldWhatever`), yet both compress at a continuation's
+The harness stated no session traits, so a continued session was held
+whatever its brief (`heldWhatever`), yet it compresses at a continuation's
 first request, before the brief: every call before the session's save point
 was counted as held and never told again.
 
-**Both are judged in their box** (`FirstRequestBox`, no call keying, a brief at
-a byte a token), as OpenCode is: a box's own settings, `.env` files,
-environment or sign-in can move either's point, and runs have full access. A
-sweep holds every harness that resumes a session to stating its first request;
+**It is judged in its box** (`FirstRequestBox`, no call keying, a brief at a
+byte a token), as OpenCode is: a box's own settings, `.env` files, environment
+or sign-in can move its point, and runs have full access. A sweep holds every
+harness that resumes a session to stating its first request;
 `FirstRequestNone` is now a harness that continues none.
 
-**The take counts each from above** off the kept chat file. Gemini CLI 0.70.0
-compresses where the floor of its estimate of the restored history is at least
-half the window, the brief not counted; the count is that estimate's bound
-(each record's and answer's largest copy, a call's id, thoughts, the synthetic
-answer a resume adds for each kept call no kept record answers), its masking
-of tool output past 50,000 estimated tokens or its collapse of more than three
-answers at 256 KiB marked `masked`, never bounded, and a line separator, raw
-or as the scrub escapes it, or a patch ordering the records (`orderIds`)
-`unread`. Qwen Code 0.28.4 compresses on a recorded figure (the newest reply's
-prompt and output, or a newer compression's size) beside a quarter of the
-brief and a dated reminder, at 85% of its window held 33,000 below it; the
-count is that figure's bound, every message after it a token a byte, twenty
-tool-answer images are `media`, and tool answers, an MCP tool's among them
-(their share not measured), reaching the 500,000 characters past which its
-first request clears the oldest are `masked`. A collection counts the box's own copy by the same rules once its
-harness ended its run (the job's `resumed_count`), so a copy continued there,
-and a capture taken whole in it, are judged by the worse of the two.
+**The take counts it from above** off the kept chat file. Qwen Code 0.28.4
+compresses on a recorded figure (the newest reply's prompt and output, or a
+newer compression's size) beside a quarter of the brief and a dated reminder,
+at 85% of its window held 33,000 below it; the count is that figure's bound,
+every message after it a token a byte, twenty tool-answer images are `media`,
+and tool answers, an MCP tool's among them (their share not measured),
+reaching the 500,000 characters past which its first request clears the
+oldest are `masked`. A collection counts the box's own copy by the same rules
+once its harness ended its run (the job's `resumed_count`), so a copy
+continued there, and a capture taken whole in it, are judged by the worse of
+the two.
 
-**The launch reads each box's point** in one exec: the threshold of the window
-its release states for the model, Gemini CLI's session context (its tree and
-`GEMINI.md` files) beside the brief, Qwen Code's reminder; a knob's name found
-in any source it loads, a Gemini CLI sign-in other than a key, or Qwen Code's
-subscription login, is `settings`, a `GEMINI.md` import or a context past 64
-KiB `boxsources`, a Gemini CLI launch naming no model `nomodel`.
-`BoxPoint.Anchored` keeps OpenCode's provider check to OpenCode's points: the
-other two count no provider.
+**The launch reads the box's point** in one exec: the threshold of the window
+its release states for the model, and Qwen Code's reminder beside the brief; a
+knob's name found in any source it loads, or Qwen Code's subscription login,
+is `settings`. `BoxPoint.Anchored` keeps OpenCode's provider check to
+OpenCode's points: Qwen Code counts no provider.
 
 **What the scrub took out is counted back.** The meter reads the scrub's
 output, but a box that resumes its own copy resumes it unscrubbed, and every
 value or redaction the scrub took out may have cost its harness more than the
-marker left in its place: a non-ASCII password shorter than its marker costs
-Gemini CLI more, so a length less its marker's is no bound. So the take tallies,
-for the members whose bytes its meter's count charges (`carrier.charges`; not
-Codex's, a figure its rollout states), what each text loses: its
-charge less that of the own words its kept text holds, each byte charged as
-JSON.stringify writes it, a credential's whole value and a loaded tool
-definition the cut takes out among it. The tally travels with the bytes through
-the scrub's spool and its ways, cut back with them, and is added once the scrub
-ends: to the bound and to the next request's estimate at a token a byte, above
-every charge these harnesses put on a byte of a file their JSON writer wrote,
-and for Gemini CLI and Qwen Code also to the sizes their masking, collapse and
-clearing read. A marker the text already held counts as taken, which only
-tells more. Gemini CLI's charge of a text is no sum of its characters: past
-100,000 UTF-16 units it falls to a quarter a unit, so a marker longer than its
-value could carry a kept text over that line at a sixth of what its box copy
-costs. A text holding a marker is therefore charged by the short rule
-whatever its length; every text the scrub changes holds one, and every other
-is kept as it was.
+marker left in its place, so a length less its marker's is no bound. So the
+take tallies, for the members whose bytes its meter's count charges
+(`carrier.charges`; not Codex's, a figure its rollout states), what each text
+loses: its charge less that of the own words its kept text holds, each byte
+charged as JSON.stringify writes it, a credential's whole value and a loaded
+tool definition the cut takes out among it. The tally travels with the bytes
+through the scrub's spool and its ways, cut back with them, and is added once
+the scrub ends: to the bound and to the next request's estimate at a token a
+byte, above every charge these harnesses put on a byte of a file their JSON
+writer wrote, and for Qwen Code also to the size its clearing reads. A marker
+the text already held counts as taken, which only tells more.
 
 **A run's start is a counted prefix** (`RunStart.Lines`): the script records
 the chat file's line count and the POSIX `cksum` of those lines once the gate
@@ -6261,18 +6203,11 @@ before its scrub, keeping the count (`run_after_lines`, stamped once the
 session is spooled) only where it matches, so a file rewritten, cut or rewound
 keeps no start and a reading of it is never asked.
 
-**Measured** (MEASURE-P2): Gemini CLI's rule to the quarter token at 524,288
-and Gemma 4's 128,000, its estimator, masking and collapse boundaries, the
-sources that move its point under a key sign-in, and 52 resumed runs
-append-only; Qwen Code's rule to the token at 167,000, 98,072 and 850,000, its
-window table, sources and image trigger, and 94 runs append-only. Not
-measured, and told as a summary where met: media in a Gemini CLI history, a
-Google login's server flags, a Vertex AI sign-in, a window `modelConfigs`
-sets, what the context keys `includeDirectoryTree`, `fileName` and
-`memoryBoundaryMarkers` do, a `.env` file naming the system settings' paths,
-the window of a launch naming no model, a patch ordering the records
-(`orderIds`), Qwen Code's subscription login, and a provider refusing a Qwen
-Code first request over its window.
+**Measured** (MEASURE-P2): Qwen Code's rule to the token at 167,000, 98,072
+and 850,000, its window table, sources and image trigger, and 94 runs
+append-only. Not measured, and told as a summary where met: Qwen Code's
+subscription login, and a provider refusing a Qwen Code first request over its
+window.
 
 **Mid-upgrade.** No record version moves. An older build carries
 `run_after_lines` among a capture's unknown keys, reads no start from it, and
@@ -6325,7 +6260,7 @@ declaration in internal/sandbox/executor), each on the release its runner
 supports. Measured so on 2026-11-23: Claude Code 2.1.310 (its carry floor and
 the box image's) and 2.1.330, Codex 0.171.0 (another provider id is refused
 before any request, and none is met: a run's config names no provider),
-OpenCode 2.3.2, Gemini CLI 0.70.0, Qwen Code 0.28.4 over ACP, and Pi 1.6.0.
+OpenCode 2.3.2, Qwen Code 0.28.4 over ACP, and Pi 1.6.0.
 Copilot, Grok Build, Muse Code, Kimi Code and Hermes Agent are not measured and
 continue a session only under the entry it ran under.
 
@@ -6399,9 +6334,7 @@ other prefix-keyed reader needs this rule: OpenCode's script refuses a
 colliding server, Claude Code's reading keys by the id the bridge got,
 `crewlet llm` admits only the server `crewlet`, and the rest (a subagent's
 name map, the profiles' and the MCP layer's validation, Codex's stream, the
-dashboard) hold nothing. Gemini CLI's `mcp_crewlet_<tool>` is ambiguous for
-every bridge tool holding `_` (a server `crewlet_get` and a tool `page` name
-`get_page`), so a Gemini CLI reading needs a rule of its own.
+dashboard) hold nothing.
 
 **Never counted, so told:** a part at or before the start or before the
 newest compaction; `compressedHistory`, `ui_telemetry` and `resultDisplay`;
@@ -6439,96 +6372,6 @@ case above, a file continued by another release, and a run call identical to
 an earlier job's. Toward a false hold, on the text-equality standard: a box
 that writes its run's records itself, a part with a logged output, as
 OpenCode's amendment leaves.
-
-## Amendment: a cut-off Gemini CLI session is read by content, from the lines its take verified
-
-Gemini CLI hands the bridge no call id, so a relaunch continuing a cut-off
-Gemini CLI capture was told every call after its save point. It is now read
-as an OpenCode session is (above): the ask keys each call by its place in the
-log (`CallKeyingByLogPlace`), and the executor's `contentVerdict` holds a
-class only where every call of it has a part of its own.
-
-A Gemini CLI session is read only where 0.70.0 wrote it, replayed as its
-loader replays it, and only from the records its run wrote after the lines
-its take verified. A call counts only where the resume hands its model the
-user record's answer, wrapped once, in exactly the log's text; failures and
-truncated, masked, interrupted or multi-part outputs are told. A line
-separator, an `orderIds` patch, a rewind to no record, an unread shape, or a
-box that could admit another server spelling the bridge's names (its record
-says so) leaves the session unread. Masking, collapse and compression at the
-first request are the count's verdict; a reading is asked only where it rules
-them out.
-
-**The replay** (the executor's `geminiHoldingsWalk`): line 1 the session's
-header; a record's latest copy keeps its first place, one that left the view
-takes the next; `$patch` updates replace a viewed record's content (results
-are never read) and its removals drop ids; `$rewindTo` drops its record and
-every later place, and one naming no viewed record (0.70.0 then clears the
-history) is no reading. Every key set is exact and no key is written twice.
-A record is the run's where its id first appears past the start's line count;
-the restart is the newest viewed person's record that is a compression's
-summary by its lines: after a `$set` of the session alone and before the
-harness's own "Got it" reply (`geminicompression.go`). A part counts only where its reply is the run's, after the
-restart, its content a string; the call succeeded as `mcp_crewlet_<tool>`, of
-a class's tool and arguments still at the end (`toolargs.Key`, at most 64 KiB);
-and the first answer of its id among the person's records before the next
-reply sits in a record of answers alone, exactly `{id,name,response:{output}}`
-with the call's name, its output `<untrusted_context>\n`, the log's text with
-no raw closing tag, and `\n</untrusted_context>`, matched by the text's digest
-(`matchedClass`; never blank, never past the scrub's marker for a cut class).
-A reply's calls whose ids are unread or repeated count none.
-
-**Why it never holds falsely**: the parts follow a start the take's `cksum`
-checked against the archive's own bytes; the answer is the one 0.70.0's
-converter hands (the first of its id in the reply's turn, from the person's
-record, never `toolCalls[].result`); the count rules out masking, collapse and
-compression, since a count that may mask has no bound and its first request
-compacts whatever the brief; the guard rules out another server; and a call
-has at most one part, never a failure.
-
-**The guard.** Before its harness starts, the run's script runs its helper's
-mode `unshadowed`, and the session record gets `unshadowed yes` before its
-release only where no source 0.70.0 loads a server from (both system files at
-their variables' paths, the user's, the workspace's unless it is the home,
-each extension in the home, a link's at its source) holds one whose sanitized
-name is `mcp`, `crewlet`, `mcp_crewlet` or opens `crewlet_` or `mcp_crewlet_`
-(the user file's own `crewlet` aside), none sets `mcp.serverCommand`, every
-source parses, and the user file (the override in its place) and every file
-read after it that names a sign-in name a key or Vertex AI: a login's remote
-admin controls add servers no box sees, and 0.70.0 skips a system file that is
-not root-owned (measured), so a later file's key cannot stand for a login
-beneath it. Measured on 0.70.0 in 24 runs, main's
-`--allowed-mcp-server-names crewlet` among them, which does not stop a
-workspace or system `crewlet` replacing the bridge. The take keeps the word
-on the capture (`run_unshadowed`), and the reader refuses a capture without
-it. The record is the box's word, and the settings are read once, at start.
-
-**Bounds, measured** (`BenchmarkAGeminiReadingAtItsBounds`, one run each on two
-cores, `GOGC=10`): the plaintext at the scrub's meter, 2^14 ids of at most 512
-bytes, 2^13 each of the run's records, calls and answers. One `$patch` line of
-255 MiB of `{}` parts reads in 7.5 s and 255 MiB of `$set` lines in 5.0 s,
-each holding at most 2 MiB live and 4 MiB of heap; a 64 MiB answer in 0.26 s
-within 2 MiB; 2^14 ids with the run's records, calls and answers at their
-bounds in 0.22 s, 4 MiB live and 5 MiB of heap; beside a person's read of the
-64 MiB file, which holds 68 MiB, the two hold 70 MiB.
-
-**Not measured, so told**: an `orderIds` patch, when a collapse runs, a U+2028
-decoded in a box's own copy, a login's admin servers, the single-record
-`$patch`, `$set.messages`, and `info`, `error` and `warning` records; each is no
-reading.
-
-**Other readers keyed on the prefix**: none is this reading's defect. The
-host's text phases (`internal/providers/llm/harness`'s `callOf`) are pinned by
-`--allowed-mcp-server-names crewlet --extensions none`, leaving the host's own
-system `crewlet`; a subagent's `engineName` cuts the prefix and then holds the
-name to the engine's tools; OpenCode's `bridgedToolName`, reused here, is
-guarded by `openCodeShadowCheck`; the record, the stream, the take script, the
-count, the helper's usage and the bridge log's accounting key on nothing a
-false hold could follow.
-
-**Mid-upgrade.** `run_unshadowed` is a new key an older build carries among a
-capture's unknown keys and reads nothing from, so its relaunch tells as
-before; a capture an older build took holds no word, and is never read.
 
 ## Amendment: a relaunch waits for a capture as long as its size needs, and an upload the store took none of is made again
 
@@ -6747,10 +6590,8 @@ compaction, and only where the next line is that compaction's checkpoint, the
 context its resume loads, needing nothing before it; a record with no
 checkpoint after its newest install is packed whole, since 1.4.25 refuses to
 resume a record with none (measured: the cut sent the requests the whole did).
-Gemini CLI 0.70.0 and Qwen Code 0.28.4 keep the chat file's
-first line and every line from their newest compaction's first on (Gemini
-CLI's the `$set` opening a closed compression sync, found by its three lines;
-Qwen Code's its newest `chat_compression` record), never cutting past the line
+Qwen Code 0.28.4 keeps the chat file's first line and every line from its
+newest `chat_compression` record on, never cutting past the line
 the session had reached as the run began (`trimStartVar`), so a session the
 run began is packed whole (measured: the cut, and cuts keeping more lines
 before the boundary, sent the request the whole did, byte for byte).

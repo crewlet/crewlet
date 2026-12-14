@@ -47,7 +47,7 @@ var bridgeToolName = regexp.MustCompile(`^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$`)
 // and Kimi Code cut a longer name to 55 characters, `_` and a hash, exactly
 // 64, which a 50-character name beside `mcp__crewlet__` would equal. Each
 // runner's docs section names its grammar; one joining with a single `_`
-// (Gemini CLI, OpenCode) is checked at run time.
+// (OpenCode) is checked at run time.
 func BridgeToolName(name string) bool {
 	return len(name) < ToolNameMax() && bridgeToolName.MatchString(name)
 }

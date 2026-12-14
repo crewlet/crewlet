@@ -1017,8 +1017,7 @@ type ModelAliasRow struct {
 
 // catalogueProviders is the catalogue provider each harness reads, where it reads
 // one fixed provider: the ids its vendor's harness takes as model arguments.
-var catalogueProviders = map[string]string{"claude-code": "anthropic", "codex": "openai",
-	"gemini-cli": "google", "grok": "xai"}
+var catalogueProviders = map[string]string{"claude-code": "anthropic", "codex": "openai", "grok": "xai"}
 
 // namedProvider is the harnesses that name their provider in the model, so a
 // caller names it: OpenCode and Pi as `<provider>/<model>`.

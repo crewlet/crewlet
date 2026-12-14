@@ -93,19 +93,6 @@ var standingRoutes = map[string]standingProbe{
 			t.Errorf("the renew config holds %q (%v), want this launch's text", c.Instructions, err)
 		}
 	}},
-	// Gemini CLI builds a resumed chat's system instruction afresh
-	// (startChat, read in 0.70.0's bundle) from GEMINI_SYSTEM_MD, which every
-	// run, a resumed one too, points at this launch's prompt.
-	GeminiCLIName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		box, p := standingWritten(t, h, req, session)
-		script := geminiScript(req, session, p)
-		if !strings.Contains(script, "--resume") || !strings.Contains(script, "GEMINI_SYSTEM_MD="+shellword.Quote(p.GeminiSystem())) {
-			t.Error("a continued run is not pointed at this launch's prompt")
-		}
-		if standingFile(t, box, p.System()) != req.System {
-			t.Error("the prompt it adds is not this launch's text")
-		}
-	}},
 	// Qwen Code rebuilds the system instruction as a session loads
 	// (startChat, read in 0.28.4's bundle), reading QWEN_SYSTEM_IDENTITY_MD.
 	QwenCodeName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
@@ -302,10 +289,9 @@ func section(t *testing.T) string {
 // read as current.
 //
 // Mutation: drop Claude Code's snapshot switch; Codex's, Kimi's, Grok Build's
-// or Hermes Agent's renew; the reload channel of Gemini CLI, Qwen Code,
-// Copilot or Muse Code; OpenCode's re-import or Pi's fixed section name; and
-// that runner's row goes red. Register a runner
-// with no row, and the table does.
+// or Hermes Agent's renew; the reload channel of Qwen Code, Copilot or Muse
+// Code; OpenCode's re-import or Pi's fixed section name; and that runner's row
+// goes red. Register a runner with no row, and the table does.
 func TestAContinuedRunHandsItsModelThisLaunchsStandingInstructions(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}

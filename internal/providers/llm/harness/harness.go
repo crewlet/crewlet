@@ -1026,10 +1026,8 @@ func (p *Provider) completion(
 		// whatever the cache did. CacheRead and CacheWrite break the same
 		// total down for cost reporting; adding them again double-counts,
 		// which is why a vendor whose input count already holds them says
-		// so ([harnessprofile.UsagePaths.InputIncludesCache]). A model-side
-		// tool's prompt a harness reports apart from its input is billed as
-		// input, so it is charged as input — see [harnessprofile.UsagePaths].
-		comp.InputTokens = p.profile.Usage.PromptTokens(out.input, out.cacheRead, out.cacheWrite) + out.toolPrompt
+		// so ([harnessprofile.UsagePaths.InputIncludesCache]).
+		comp.InputTokens = p.profile.Usage.PromptTokens(out.input, out.cacheRead, out.cacheWrite)
 		// Reasoning a harness reports apart from its output is billed as
 		// output, so it is charged as output — see [harnessprofile.UsagePaths].
 		comp.OutputTokens = out.output + out.reasoning

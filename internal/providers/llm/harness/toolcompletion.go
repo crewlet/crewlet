@@ -46,7 +46,7 @@ func (p *Provider) toolCompletion(
 	var total *llm.Usage
 	if out.reported {
 		u := llm.Usage{
-			Input:      p.profile.Usage.PromptTokens(out.input, out.cacheRead, out.cacheWrite) + out.toolPrompt,
+			Input:      p.profile.Usage.PromptTokens(out.input, out.cacheRead, out.cacheWrite),
 			Output:     out.output + out.reasoning,
 			CacheRead:  out.cacheRead,
 			CacheWrite: out.cacheWrite,

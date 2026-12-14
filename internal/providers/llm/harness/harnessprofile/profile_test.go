@@ -427,7 +427,6 @@ func TestEachProfileNamesTheVariablesItsHarnessReads(t *testing.T) {
 	want := map[string][2]string{ // agent: {api_key_env, token_env}
 		"claude-code": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
 		"codex":       {"CODEX_API_KEY", ""},
-		"gemini-cli":  {"GEMINI_API_KEY", ""},
 		"qwen-code":   {"OPENAI_API_KEY", ""},
 		"opencode":    {"", ""},
 		"copilot":     {"COPILOT_GITHUB_TOKEN", ""},
@@ -525,35 +524,32 @@ func TestASharedKeyVariableNeedsAVariable(t *testing.T) {
 // where the profile loads, not discovered on a call.
 func TestASubscriptionVariableIsRefusedWhereItWouldClash(t *testing.T) {
 	t.Parallel()
-	if _, err := Load("gemini-cli", nil); err != nil {
-		t.Fatalf("the shipped gemini-cli profile does not load: %v", err)
-	}
 	for name, tc := range map[string]struct {
 		overrides map[string]any
 		says      string
 	}{
-		"an empty value": {map[string]any{"subscription_env": map[string]any{"GOOGLE_GENAI_USE_GCA": ""}},
-			"subscription_env.GOOGLE_GENAI_USE_GCA is empty"},
+		"an empty value": {map[string]any{"subscription_env": map[string]any{"QWEN_LOGIN": ""}},
+			"subscription_env.QWEN_LOGIN is empty"},
 		"an isolation variable": {map[string]any{"subscription_env": map[string]any{"HOME": "/elsewhere"}},
 			"subscription_env names HOME, which the engine sets"},
-		"a variable env sets too": {map[string]any{"subscription_env": map[string]any{"NO_BROWSER": "1"}},
-			"subscription_env and env both name NO_BROWSER"},
+		"a variable env sets too": {map[string]any{"subscription_env": map[string]any{"QWEN_CODE_MODELS_DEV": "on"}},
+			"subscription_env and env both name QWEN_CODE_MODELS_DEV"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := Load("gemini-cli", tc.overrides)
+			_, err := Load("qwen-code", tc.overrides)
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("err = %v, want one saying %q", err, tc.says)
 			}
 		})
 	}
-	for _, variable := range []string{"GEMINI_API_KEY", "VENDOR_SECRET_TOKEN"} {
-		p, ok := Builtin("gemini-cli")
+	for _, variable := range []string{"OPENAI_API_KEY", "VENDOR_SECRET_TOKEN"} {
+		p, ok := Builtin("qwen-code")
 		if !ok {
-			t.Fatal("no built-in gemini-cli profile")
+			t.Fatal("no built-in qwen-code profile")
 		}
 		p.SubscriptionEnv = map[string]string{variable: "x"}
-		if err := p.ValidateCredentials("gemini-cli"); err == nil ||
+		if err := p.ValidateCredentials("qwen-code"); err == nil ||
 			!strings.Contains(err.Error(), "subscription_env names \""+variable+"\", which is a credential variable") {
 			t.Errorf("subscription_env naming %s: err = %v", variable, err)
 		}
@@ -598,17 +594,17 @@ func TestAKeyHomesOwnSettingsAreHeldToASeedsRules(t *testing.T) {
 		says      string // "": loads
 	}{
 		"the settings a seed writes, in a key home": {
-			overrides: key(file(".gemini/settings.json", "{}")),
+			overrides: key(file(".qwen/settings.json", "{}")),
 		},
 		"a file of a key home's own": {
-			overrides: key(file(".gemini/key.json", "{}")),
+			overrides: key(file(".qwen/key.json", "{}")),
 		},
 		"one meant for the call's directory": {
-			overrides: key(map[string]any{"path": ".gemini/settings.json", "in": "work", "content": "{}"}),
+			overrides: key(map[string]any{"path": ".qwen/settings.json", "in": "work", "content": "{}"}),
 			says:      `key_seed_files[0].in is "work"`,
 		},
 		"an empty one": {
-			overrides: key(file(".gemini/settings.json", "")),
+			overrides: key(file(".qwen/settings.json", "")),
 			says:      "key_seed_files[0].content is empty",
 		},
 		"one outside the home": {
@@ -616,17 +612,18 @@ func TestAKeyHomesOwnSettingsAreHeldToASeedsRules(t *testing.T) {
 			says:      `key_seed_files[0].path "../settings.json" must be relative`,
 		},
 		"two of one file": {
-			overrides: key(file(".gemini/settings.json", "{}"), file(".gemini/settings.json", "{}")),
-			says:      `key_seed_files[1].path ".gemini/settings.json" is the file seed_files[0].path names too`,
+			overrides: key(file(".qwen/settings.json", "{}"), file(".qwen/settings.json", "{}")),
+			says:      `key_seed_files[1].path ".qwen/settings.json" is the file seed_files[0].path names too`,
 		},
 		"one where the login lives": {
-			overrides: key(file(".gemini/oauth_creds.json", "{}")),
-			says:      `key_seed_files[0].path ".gemini/oauth_creds.json" is the file credential_paths[0] names too`,
+			overrides: key(file(".qwen/subscription_credentials.json", "{}")),
+			says: `key_seed_files[0].path ".qwen/subscription_credentials.json" is the file credential_paths[0] ` +
+				"names too",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := Load("gemini-cli", tc.overrides)
+			_, err := Load("qwen-code", tc.overrides)
 			switch {
 			case tc.says == "" && err != nil:
 				t.Errorf("refused: %v", err)

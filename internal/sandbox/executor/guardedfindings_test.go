@@ -13,9 +13,9 @@ import (
 // file the run left beside an ended stream and exit 0 reads as its success,
 // but a run whose guard stopped it (another server served, or could have
 // served, a call under a name of Crewlet's own server's) worked without its
-// seat's tools, so its report is no result: Gemini CLI's hook line, Claude
-// Code's guard line wrapping the harness's result, and Copilot's extension
-// that never ran beside the run's guard mark. The same streams without the
+// seat's tools, so its report is no result: Claude Code's guard line wrapping
+// the harness's result, and Copilot's extension that never ran beside the
+// run's guard mark. The same streams without the
 // guard's line succeed on the report.
 //
 // Mutation: let the findings file decide whatever the decoder said, or set
@@ -27,8 +27,6 @@ func TestARunItsBridgeGuardStoppedStaysFailedWhateverItReported(t *testing.T) {
 		harness       executor.Harness
 		stream, guard string
 	}{
-		{executor.GeminiCLI{}, streamLines[executor.GeminiCLIName].unended + "\n" + streamLines[executor.GeminiCLIName].ended,
-			`{"type":"crewlet_gemini_unbridged","message":"Gemini CLI would run \"mcp_crewlet_x\" on the server \"mcp\""}`},
 		{executor.ClaudeCode{}, streamLines[executor.ClaudeCodeName].unended + "\n" + claudeResult,
 			`{"type":"crewlet_claude_unbridged","source":"agent","agent":"shadow","result":` + claudeResult + `}`},
 		{executor.Copilot{}, streamLines[executor.CopilotName].unended + "\n" + streamLines[executor.CopilotName].ended,

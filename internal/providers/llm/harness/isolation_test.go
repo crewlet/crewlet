@@ -244,7 +244,7 @@ func TestEveryShippedProfileDeclaresItsLocalToolsStance(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"claude-code", "codex", "gemini-cli", "qwen-code", "opencode",
+		"claude-code", "codex", "qwen-code", "opencode",
 		"copilot", "grok", "muse-code", "kimi-code", "hermes", "pi",
 	} {
 		p, _ := harnessprofile.Builtin(name)
@@ -327,8 +327,6 @@ func TestSeededSettingsFilesAreValidJSONThatKeepsTheWebOn(t *testing.T) {
 		must  []string
 		never []string
 	}{
-		// gemini-cli's tool policy is a policy file, not JSON: see
-		// TestGeminiOffersTheWebToolsAndNothingElse.
 		// An allowlist of the web tools, every other tool denied by name, and
 		// the web tools allowed to run unprompted.
 		"qwen-code": {".qwen/settings.json", harnessprofile.SeedHome,

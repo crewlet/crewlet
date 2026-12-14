@@ -1565,7 +1565,6 @@ func TestEveryHarnessThisBuildDrivesCarriesItsSession(t *testing.T) {
 		executor.ClaudeCodeName: executor.ClaudeArchiveFormat,
 		executor.CodexName:      executor.Codex{}.ArchiveFormat(),
 		executor.OpenCodeName:   executor.OpenCodeArchiveFormat,
-		executor.GeminiCLIName:  executor.GeminiArchiveFormat,
 		executor.QwenCodeName:   executor.QwenArchiveFormat,
 		executor.CopilotName:    executor.CopilotArchiveFormat,
 		executor.GrokName:       executor.GrokArchiveFormat,

@@ -706,7 +706,7 @@ type Result struct {
 	// NoLimitExit says the run's exit status is not the one its harness ends
 	// a run with on its vendor's limit, so its ending reads as no limit
 	// whatever its words say: a box file the model can write could spell one.
-	// Set by a runner that knows that status (Gemini CLI's 173), never by one
+	// Set by a runner that knows that status (Qwen Code's 173), never by one
 	// that does not, whose endings read as they always have.
 	NoLimitExit bool
 

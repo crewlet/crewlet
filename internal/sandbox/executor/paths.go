@@ -157,16 +157,15 @@
 //
 // # A session's calls are read by what they were
 //
-// OpenCode, Qwen Code and Gemini CLI name no call to the engine, so a reading
-// (opencodeholdings.go, qwenholdings.go, geminiholdings.go, whose rules are
-// ADR-0073's; the verdict, contentverdict.go, shared) tells a relaunch which of
-// its round's calls a cut-off kept session holds by CLASS ([sandbox.CallClass]):
-// the tool, the arguments' key ([toolargs.Key], the log's rule), whether it
-// failed, the output's key. A class is held only where every call of it in the
-// pool has a part of its own after the run's start and the newest compaction,
-// handed to the model verbatim, and no call the log cannot state may be of it.
-// Which of two identical calls a part is goes undecided: a class is held or
-// told whole.
+// OpenCode and Qwen Code name no call to the engine, so a reading
+// (opencodeholdings.go, qwenholdings.go, whose rules are ADR-0073's; the
+// verdict, contentverdict.go, shared) tells a relaunch which of its round's
+// calls a cut-off kept session holds by CLASS ([sandbox.CallClass]): the tool,
+// the arguments' key ([toolargs.Key], the log's rule), whether it failed, the
+// output's key. A class is held only where every call of it in the pool has a
+// part of its own after the run's start and the newest compaction, handed to
+// the model verbatim, and no call the log cannot state may be of it. Which of
+// two identical calls a part is goes undecided: a class is held or told whole.
 //
 // OPENCODE'S: ONE WALK, THREE VISITORS. Its reading visits the one export walk
 // ([scanExport]), as the take's meter and a person's transcript are, on the
@@ -198,10 +197,6 @@
 // Anything else passes the part, which only lowers its class's parts, and so
 // can only tell a call.
 //
-// GEMINI CLI'S replays its chat file as 0.70.0's loader does
-// ([geminiHoldingsWalk]); a part counts by [geminiHoldingsWalk.countReply],
-// its text inside 0.70.0's one wrapper.
-//
 // THE OUTCOME: the text (a failure's message) is matched by its digest
 // ([matchedClass]): its size first, never a class's of size zero. A whole
 // output is matched every byte; a cut one by its size and all the opening the
@@ -229,15 +224,11 @@
 //
 // WHY IT NEVER HOLDS FALSELY: every counted part lies after the run's start,
 // so the run made it, and every call the run made is in the pool, in flight,
-// dropped, or a wildcard; no other server joins to `crewlet_`, since the
-// run's script refuses one that would ([openCodeShadowCheck]); and each call
-// leaves at most one part. So a held class's parts are its own calls' parts,
+// dropped, or a wildcard; no other server joins to `crewlet_`, since the run's
+// script refuses one that would ([openCodeShadowCheck]); and each call leaves
+// at most one part. So a held class's parts are its own calls' parts,
 // content-equal to the log's, but for a refusal in OpenCode's own words equal
 // to a logged output, which is the text-equality standard ADR-0073 states.
-// A Gemini CLI part lies past the lines the take's cksum checked, is the
-// first answer of its id the resume hands, under a count ruling out masking
-// and collapse, in a box whose guard ruled out another server
-// ([geminiShadowGuard]); a call has one part at most, a failed call none.
 // ADR-0073 lists what a box editing either file can make of a reading, as two
 // OpenCode messages given one id.
 //
@@ -246,8 +237,7 @@
 // toward telling), the ask at [sandbox.MaxBridgeCalls], its unlisted calls at
 // the log's own bounds. What it keeps: whether `info` matched, the start, the
 // step, per class at most Calls+1 step numbers and the parts the message it is
-// in counts; Gemini CLI's, 2^14 ids and 2^13 run records, calls and answers.
-// Each reads in a slot of its own ([HoldingsReadsAtOnce]).
+// in counts. Each reads in a slot of its own ([HoldingsReadsAtOnce]).
 //
 // TO ADD A RELEASE to either set, it must first be one the count reads; then
 // drive the engine's bridge with it, writer and box alike: empty, blank,
@@ -290,17 +280,16 @@
 //
 // HELD PER PIECE, KEPT ONLY WHERE A READING KEEPS RECORDS: a pass whose
 // readings keep records (the collection's chain, which may keep a line's
-// facts; [chatFileLines]'s Gemini CLI ids; a summary's words) keeps the slot
-// from its first hold to its end, so one keeping more than
-// [collectionBaseRecords] records holds it to its end whatever its lines;
-// every other reader, the take's scrub and meter, a collection's count alone,
-// holds it for its piece past the base and drops it once done (a walk's line,
-// at the next), the slot going back with the pass's last hold: kept to a
-// take's end, it would be held minutes while the takes behind waited.
-// The scrub and the meter share one budget: with
-// two, the scrub's write would wait on the meter and the meter on the slot the
-// scrub holds. A wait its reader's context ends is [errLargeWait], a failure
-// of the read, never a reading of it. A take's Close ends both readers' waits.
+// facts; a summary's words) keeps the slot from its first hold to its end, so
+// one keeping more than [collectionBaseRecords] records holds it to its end
+// whatever its lines; every other reader, the take's scrub and meter, a
+// collection's count alone, holds it for its piece past the base and drops it
+// once done (a walk's line, at the next), the slot going back with the pass's
+// last hold: kept to a take's end, it would be held minutes while the takes
+// behind waited. The scrub and the meter share one budget: with two, the
+// scrub's write would wait on the meter and the meter on the slot the scrub
+// holds. A wait its reader's context ends is [errLargeWait], a failure of the
+// read, never a reading of it. A take's Close ends both readers' waits.
 //
 // THE COEFFICIENTS are the layer's own worst over its own bounds. The chain
 // at both bounds holds 43 MiB at End's peak, 344 bytes a record of 2^17 with

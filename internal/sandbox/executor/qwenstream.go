@@ -380,7 +380,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 	}
 	success := d.endSaid && d.stop == qwenEndTurn
 	if !success {
-		// A FAILED RUN'S WORDS ARE ITS ERROR'S, as a Gemini CLI run's are.
+		// A FAILED RUN'S WORDS ARE ITS ERROR'S.
 		text = ""
 	}
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,

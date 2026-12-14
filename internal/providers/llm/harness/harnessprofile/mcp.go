@@ -122,8 +122,8 @@ type MCP struct {
 type Concurrency string
 
 const (
-	// ConcurrencyAtOnce is any call beside any other (Gemini CLI, OpenCode,
-	// Copilot, Grok, Pi).
+	// ConcurrencyAtOnce is any call beside any other (OpenCode, Copilot,
+	// Grok, Pi).
 	ConcurrencyAtOnce Concurrency = "at_once"
 	// ConcurrencyReadOnly is only calls to tools annotated read-only beside
 	// each other, and any other call alone (Claude Code, Qwen Code).
@@ -771,9 +771,9 @@ func (s RequestSource) Valid() bool { return s == SourceStdout || s == SourceFil
 // begins a request (an id joins the request of that id), closes ends the one
 // open, so a closing record marks where requests END (Codex, Qwen Code) and an
 // event read while none is open begins the next. Usage takes the LAST value
-// read; whole replaces prose and calls (Gemini CLI). The host is told a request
-// once it shows prose or a call, but with LateCalls only once the record has
-// moved past it, or it would hold a call about to run for a request told to have none.
+// read. The host is told a request once it
+// shows prose or a call, with LateCalls only once the record has moved past
+// it, or it would hold a call about to run for a request told to have none.
 type Requests struct {
 	// Source is stdout or file.
 	Source RequestSource `yaml:"source,omitempty"`
@@ -828,11 +828,10 @@ type Requests struct {
 	Owner *RecordOwner `yaml:"owner,omitempty"`
 
 	// LateCalls declares that the record shows a request before its calls —
-	// OpenCode prints a call as it completes, Gemini CLI 0.70 writes a
-	// response's entry once before its calls and again with them — so each
-	// request is told to the host once the record has moved past it (a rule
-	// closed it, another request began, or the run ended) rather than as it
-	// is read. Its usage is still charged as it is read.
+	// OpenCode prints a call as it completes — so each request is told to the
+	// host once the record has moved past it (a rule closed it, another request
+	// began, or the run ended) rather than as it is read. Its usage is still
+	// charged as it is read.
 	LateCalls bool `yaml:"late_calls,omitempty"`
 }
 
@@ -843,9 +842,8 @@ type Requests struct {
 //
 // For a harness that keeps every run's record side by side in the seat's home —
 // which every concurrent call of the seat shares — under a name the engine does
-// not choose: Codex names its rollout after a thread id it mints itself, and
-// Gemini CLI names its chat after the first eight characters of the session
-// id, which no glob can spell.
+// not choose: Codex names its rollout after a thread id it mints itself,
+// which no glob can spell.
 type RecordOwner struct {
 	// Match picks the line the value is read from: the first line of the
 	// file that matches every condition — for a harness whose record names its
@@ -865,7 +863,6 @@ type RequestEvent struct {
 	Match  []Match    `yaml:"match,omitempty"`
 	Opens  bool       `yaml:"opens,omitempty"`
 	Closes bool       `yaml:"closes,omitempty"`
-	Whole  bool       `yaml:"whole,omitempty"`
 	ID     Path       `yaml:"id,omitempty"`
 	Model  Path       `yaml:"model,omitempty"`
 	Text   Path       `yaml:"text,omitempty"`
@@ -913,7 +910,7 @@ type Blocks struct {
 
 // BlockRule reads one kind of content block: prose, or a call. An empty Match
 // holds of every block — for an array that holds one kind alone, such as the
-// list of calls Gemini CLI and Copilot record beside a response's prose.
+// list of calls Copilot records beside a response's prose.
 type BlockRule struct {
 	Match []Match    `yaml:"match,omitempty"`
 	Text  Path       `yaml:"text,omitempty"`
@@ -946,7 +943,7 @@ func (r *Requests) clone() *Requests {
 
 func (e RequestEvent) clone() RequestEvent {
 	out := RequestEvent{
-		Match: cloneMatches(e.Match), Opens: e.Opens, Closes: e.Closes, Whole: e.Whole,
+		Match: cloneMatches(e.Match), Opens: e.Opens, Closes: e.Closes,
 		ID: slices.Clone(e.ID), Model: slices.Clone(e.Model), Text: slices.Clone(e.Text),
 		Delta: slices.Clone(e.Delta), Stop: slices.Clone(e.Stop), Tools: slices.Clone(e.Tools),
 		Usage: e.Usage.clone(), Call: e.Call.clone(),
@@ -977,15 +974,14 @@ func (u UsagePaths) clone() UsagePaths {
 	return UsagePaths{
 		Input: clonePaths(u.Input), Output: clonePaths(u.Output),
 		CacheRead: clonePaths(u.CacheRead), CacheWrite: clonePaths(u.CacheWrite),
-		Reasoning: clonePaths(u.Reasoning), ToolPrompt: clonePaths(u.ToolPrompt),
-		InputIncludesCache: u.InputIncludesCache,
+		Reasoning: clonePaths(u.Reasoning), InputIncludesCache: u.InputIncludesCache,
 	}
 }
 
 // any reports whether the usage paths name any figure at all.
 func (u UsagePaths) any() bool {
 	return len(u.Input)+len(u.Output)+len(u.CacheRead)+len(u.CacheWrite)+
-		len(u.Reasoning)+len(u.ToolPrompt) > 0
+		len(u.Reasoning) > 0
 }
 
 // validateRequests holds the request record to the shapes in which it can be
@@ -1047,13 +1043,6 @@ func (p *Profile) validateRequests(add func(string, ...any)) {
 		if !e.Opens && !e.Closes && len(e.ID) == 0 && len(e.Tools) == 0 && !e.ReadsRequest() {
 			add("%s reads nothing — give it opens, closes, id, model, text, delta, call, blocks, "+
 				"stop, usage or tools", label)
-		}
-		if e.Whole && len(e.ID) == 0 {
-			// What a whole event replaces is its OWN request's, which only an
-			// id names: read into the request open now, it would wipe whichever
-			// request that happened to be.
-			add("%s is whole but names no id — a whole event replaces what its own request "+
-				"read, and only an id says which request that is", label)
 		}
 		opens = opens || e.Opens || len(e.ID) > 0
 		closes = closes || e.Closes

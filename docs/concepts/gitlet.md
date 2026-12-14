@@ -2120,7 +2120,7 @@ runs: each pool at its worst, half again for the heap's room under the
 engine's [memory limit](../guides/deployment.md#the-engines-memory-limit), over
 that limit's nine tenths: 107 MiB for the
 [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers,
-and on a node running seats too 2 215 MiB at the default `node.max_concurrent`
+and on a node running seats too 2 195 MiB at the default `node.max_concurrent`
 (its collections of runs and reads of its boxes for its peers, 8.5 MiB a
 turn, the sessions it takes from boxes, the
 [readings of its runs](../guides/deployment.md#the-boxes-line), a budget of
@@ -2148,7 +2148,7 @@ seats also holds its harness calls
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
 Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
-cores' shape, and its boxes 438 MiB.
+cores' shape, and its boxes 458 MiB.
 The rest is the budget of its background work, never less than its
 **floor**: one compaction of a repository of 100 000 objects at the default
 limits, 375 MiB, the repository its transfer lane is sized for, whose merges
@@ -2227,17 +2227,17 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 GiB, one core | no | 107 | 284 | 64 | 128 | 1 | none | 0 | 217 | refused at boot |
 | 2 GiB, one core | no | 107 | 284 | 128 | 128 | 2 | 4 | 578 | 375 | about 100 000 |
-| 2 GiB, one core | yes | 2 215 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
+| 2 GiB, one core | yes | 2 195 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
 | 4 GiB, two cores | no | 107 | 284 | 256 | 256 | 6 | 12 | 1 397 | 452 | about 201 000 |
-| 4 GiB, two cores | yes | 2 468 | 284 | 256 | 256 | 2 | 3 | 8 | 375 | about 100 000 |
+| 4 GiB, two cores | yes | 2 469 | 284 | 256 | 256 | 2 | 3 | 7 | 375 | about 100 000 |
 | 8 GiB, four cores | no | 107 | 284 | 512 | 512 | 13 | 28 | 2 965 | 900 | about 796 000 |
-| 8 GiB, four cores | yes | 2 937 | 284 | 512 | 512 | 9 | 19 | 1 555 | 375 | about 100 000 |
+| 8 GiB, four cores | yes | 2 917 | 284 | 512 | 512 | 9 | 19 | 1 575 | 375 | about 100 000 |
 | 16 GiB, eight cores | no | 107 | 284 | 1 024 | 1 024 | 27 | 60 | 6 101 | 1 796 | about 1 985 000 |
-| 16 GiB, eight cores | yes | 3 090 | 284 | 1 024 | 1 024 | 23 | 51 | 4 796 | 1 014 | about 947 000 |
+| 16 GiB, eight cores | yes | 3 071 | 284 | 1 024 | 1 024 | 23 | 51 | 4 804 | 1 025 | about 961 000 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
 least one transfer, so 2 GiB running seats beside Gitlet is refused at boot,
-1 307 MiB short of its lines, its one transfer and its background budget's floor,
+1 287 MiB short of its lines, its one transfer and its background budget's floor,
 and 1 GiB without seats, 158 MiB short:
 at the default `node.max_concurrent`, a node running seats beside Gitlet needs
 4 GiB of memory or more in all, or Gitlet on a node of its own.

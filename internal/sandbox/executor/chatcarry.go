@@ -12,19 +12,18 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A SESSION THAT IS ONE CHAT FILE, carried between boxes: Gemini CLI's and Qwen
-// Code's each keep a session as one append-only JSON-lines file
-// ([GeminiCLI], [QwenCode]), so one gate restores either, one pack packs
-// either, and one walk reads either's archive: a gzipped tar holding that file
-// alone, named relative to a directory of the harness's own. The package
-// doc's "A run's harness session, carried between boxes" has the protocol
-// (digests, a cut-off copy replaced, a session of the run's own where none is
-// held or restored); what each harness packs and how it restores is at its
-// own carry file (geminicarry.go, qwencarry.go).
+// A SESSION THAT IS ONE CHAT FILE, carried between boxes: Qwen Code keeps a
+// session as one append-only JSON-lines file ([QwenCode]), restored by one
+// gate, packed by one pack, and read off its archive by one walk: a gzipped
+// tar holding that file alone, named relative to a directory of the
+// harness's own. The package doc's "A run's harness session, carried between
+// boxes" has the protocol (digests, a cut-off copy replaced, a session of the
+// run's own where none is held or restored); what the harness packs and how
+// it restores is at its carry file (qwencarry.go).
 
 // chatGate is what one harness tells [chatSessionGate].
 type chatGate struct {
-	// harness is the harness's name in a person's words: "Gemini CLI".
+	// harness is the harness's name in a person's words: "Qwen Code".
 	harness string
 	// locate is shell that sets cf to the box's copy of the session the shell
 	// variable s names, a non-empty plain file the harness resumes from this

@@ -241,7 +241,7 @@ git merge -q --no-ff -m "merge side" side`,
 // git as its model's shell would, under the run's environment and the pinned
 // git. A commit is credited once through plain git, git by its absolute path,
 // `--no-verify`, `-c` settings of its own, and appended GIT_CONFIG_COUNT
-// entries blanking core.hooksPath (Gemini CLI's shell appends exactly these);
+// entries blanking core.hooksPath (as a harness's shell may append them);
 // the repository's own hooks are still handed on and still refuse.
 //
 // Mutations, each red: point git at the hook with a GIT_CONFIG_COUNT entry
@@ -333,7 +333,6 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 		writeBoxStandIn(t, b, path, strings.Replace(string(standIn), "\napp-server)\n", "\napp-server)\n  "+scenarioRun, 1))
 		return runner, b
 	},
-	executor.GeminiCLIName: geminiCreditBox,
 	// Its helper's stand-in runs the scenario: Qwen Code and its shell run
 	// under the helper's environment, which the wrapper gave it.
 	executor.QwenCodeName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
@@ -423,53 +422,6 @@ func standInBox(t *testing.T, runner *executor.Runner, standIns map[string]strin
 	for name, script := range standIns {
 		writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/"+name, script)
 	}
-	return runner, b
-}
-
-// geminiCreditBox is creditBoxes' Gemini CLI box ([geminiBox]): its stand-in
-// runs the scenario.
-func geminiCreditBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-	t.Helper()
-	return geminiBox(t, "sh \"$HOME/scenario.sh\" > \"$HOME/observed\" 2> \"$HOME/observed.err\"\n"+
-		"echo '{\"type\":\"result\",\"status\":\"success\"}'\n")
-}
-
-// geminiBox is a real box with a Gemini CLI runner's plumbing and a stand-in
-// `gemini` that prints its release when asked, writes a prompt when asked to
-// export one (`false` and `0` ask for none, as Gemini CLI reads them), and
-// otherwise runs run.
-func geminiBox(t *testing.T, run string) (*executor.Runner, sandbox.Sandbox) {
-	t.Helper()
-	return geminiBoxAt(t, geminiCapturedRelease, run)
-}
-
-// geminiCapturedRelease is the Gemini CLI release whose output the suite's
-// fixtures were captured from (testdata/gemini/0.70.0).
-const geminiCapturedRelease = "0.70.0"
-
-// geminiBoxAt is [geminiBox] whose Gemini CLI prints release to `--version`,
-// as the run's script reads it before its gate.
-func geminiBoxAt(t *testing.T, release, run string) (*executor.Runner, sandbox.Sandbox) {
-	t.Helper()
-	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
-	if err != nil {
-		t.Fatalf("NewLocal: %v", err)
-	}
-	b, err := local.Create(t.Context(), sandbox.Spec{})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	t.Cleanup(func() { b.Close(t.Context()) })
-	runner := executor.NewGeminiCLI()
-	if err = runner.Install(t.Context(), b); err != nil {
-		t.Fatalf("Install: %v", err)
-	}
-	// NODE ON THE BOX'S OWN PATH, as an image that runs Gemini CLI has it: a
-	// login shell's profile may reset PATH to the system's.
-	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/node", "#!/bin/sh\nexec "+shellword.Quote(geminiNode(t))+` "$@"`+"\n")
-	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/gemini",
-		"#!/bin/sh\ncase \"$1\" in --version) echo "+shellword.Quote(release)+"; exit 0;; esac\n"+
-			"case ${GEMINI_WRITE_SYSTEM_MD:-false} in false|0) ;; *) echo prompt > \"$GEMINI_WRITE_SYSTEM_MD\"; exit 42;; esac\n"+run)
 	return runner, b
 }
 

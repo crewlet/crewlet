@@ -68,11 +68,10 @@ const (
 // longest value it can hold, less the scrub's base, beside the most a meter
 // holds past its base: a Claude Code meter's line past the base's charge, at
 // 1.25 bytes a charged byte (the package doc's THE COEFFICIENTS), its reader
-// and the strings a charge covers its base whatever the line; or a Gemini CLI
-// count at its ids' bound ([geminiCountLargeHeldBytes]), less the base.
+// and the strings a charge covers its base whatever the line.
 func takeLargeHeldBytes() int64 {
 	return scrubHeldBytes(scrubPlainMax, scrubLongestMax) - scrubBaseHeldBytes +
-		max((threadLineMax-collectionBaseLineCharge)*5/4, geminiCountLargeHeldBytes-meterBaseHeldBytes)
+		(threadLineMax-collectionBaseLineCharge)*5/4
 }
 
 // The takes at their base hold no more than the box host's reads for its peers'

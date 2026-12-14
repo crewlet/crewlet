@@ -473,7 +473,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
-		"a chat's point":         chatPointScript(p, chatPointRead{context: true}),
+		"a chat's point":         chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture": openCodeCapture(p, openCodeTimes{})}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	for _, h := range Registered() {
@@ -507,7 +507,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
 		"chattrim.go": true, "claudecode.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
-		"geminicountkept.go": true, "grok.go": true, "hermes.go": true, "hermesrepo.go": true, "kimi.go": true,
+		"grok.go": true, "hermes.go": true, "hermesrepo.go": true, "kimi.go": true,
 		"kimicarry.go": true, "muse.go": true, "musetrim.go": true, "opencode.go": true, "pi.go": true,
 		"trim.go": true, "trimwhole.go": true}
 	files, err := os.ReadDir(".")

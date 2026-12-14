@@ -18,15 +18,14 @@ import (
 // sections read where they are written), the home's own held beside it (held),
 // the helper's sections (sections); the skills directory copies go into, each
 // built in state/staging ([checkoutHome.staging]), with the list the run's end
-// removes; roots, listing their roots for a harness the script points at them
-// ("" for none); for a gated spec, gateCmd, writing what checkout-launch reads,
-// and afterLaunch, run once it has claimed.
+// removes; for a gated spec, gateCmd, writing what checkout-launch reads, and
+// afterLaunch, run once it has claimed.
 type checkoutHome struct {
 	state, helper, launch string
 	agents                []string
 	agentsFrom            string
 	held, sections        string
-	skills, copied, roots string
+	skills, copied        string
 	gateCmd, afterLaunch  string
 	// fallback lists, a path a line, the files a harness loads in the home
 	// file's absence (Muse's foreign rules), the first opening the file the
@@ -81,12 +80,12 @@ func (h checkoutHome) removeSiblingStaging() string {
 // for none; SkillDirs ([checkoutSkillDir]); NestedSkillsOnly where the nested
 // adapter hands skills alone; ImportInstructions where the harness reads them
 // itself, each an `@<absolute path>` import, Limit not applying (Claude Code,
-// measured on 2.1.310 and 2.1.330; Gemini CLI and Qwen Code import no absolute
-// path from a home file, measured on 0.70.0 and 0.28.4); SkillSep, what joins
-// a copy's repository and skill, "" for `:`; FiringLimit, a firing's bound in
-// bytes, nil for none; Gated where the harness's own code answers
-// (internal/notehelper's checkoutGate); Budget, the bound the sections share
-// with the run's own text, nil for none.
+// measured on 2.1.310 and 2.1.330; Qwen Code imports no absolute path from a
+// home file, measured on 0.28.4); SkillSep, what joins a copy's repository and
+// skill, "" for `:`; FiringLimit, a firing's bound in bytes, nil for none;
+// Gated where the harness's own code answers (internal/notehelper's
+// checkoutGate); Budget, the bound the sections share with the run's own text,
+// nil for none.
 type checkoutSpec struct {
 	Instructions       []checkoutSlot
 	Limit              *int
@@ -121,8 +120,8 @@ type checkoutBudget struct {
 // skillSep).
 type checkoutSkillSep string
 
-// checkoutSkillSepHyphen joins them for Gemini CLI and Qwen Code, as Gemini
-// CLI 0.70.0 lists `a:b` as `a-b` and the runners name their own skills so.
+// checkoutSkillSepHyphen joins them for Qwen Code, whose runner names its own
+// skills so.
 const checkoutSkillSepHyphen checkoutSkillSep = "-"
 
 // checkoutSkillDir is a checkout's skill directory as the helper reads it:
@@ -234,7 +233,7 @@ func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 		"skillDirs": spec.SkillDirs, "skills": h.skills, "copied": h.copied,
 		"reserved":         append([]string{sandbox.SkillNamespace}, spec.Reserved...),
 		"nestedSkillsOnly": spec.NestedSkillsOnly, "importInstructions": spec.ImportInstructions,
-		"skillSep": spec.SkillSep, "roots": h.roots}
+		"skillSep": spec.SkillSep}
 	if spec.ListedAs != "" {
 		config["listedAs"] = spec.ListedAs
 	}
@@ -286,9 +285,6 @@ func (h checkoutHome) prepare() string {
 	line(`%s || exit 1`, h.removeCopies())
 	line(`%s`, h.removeSiblingStaging())
 	line(`: > "$rw" && rm -rf "$rr" "$rq" && mkdir -p "$rr" || exit 1`)
-	if h.roots != "" {
-		line(`: > %s || exit 1`, q(h.roots))
-	}
 	line(`if [ -f "$rh" ]; then`)
 	line(`  chmod 700 "$rh" || exit 1`)
 	launch := fmt.Sprintf(`"$rh" -adapter checkout-launch -config %s < %%s || { echo 'crewlet: the run could not hand its repositories their instructions' >&2; exit 1; }`,

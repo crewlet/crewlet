@@ -72,7 +72,7 @@ func (b *transcriptBuilder) qwenSessionWhole(ctx context.Context, r io.Reader) e
 		case "assistant":
 			return b.qwenRespondedWhole(at, message.Parts)
 		case "user", "tool_result":
-			return b.userPartsWhole(at, message.Parts, "")
+			return b.userPartsWhole(at, message.Parts)
 		}
 		return nil
 	}, b.chatPastWhole)

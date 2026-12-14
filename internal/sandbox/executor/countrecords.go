@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -118,104 +116,6 @@ func (c *copilotJournalCount) Skipped(line LongLine) {
 
 func (c *copilotJournalCount) requests() int  { return c.n + c.compactions }
 func (c *copilotJournalCount) undecided() int { return c.unread }
-
-// countedRecords implements [recordsCounted]: the chat file, beside the
-// telemetry's counter ([GeminiCLI.keptCounters]), each a lower bound of the
-// run's requests and neither the whole. The chat file shows each main-model
-// response at once (at most 0.14 s behind it, measured on 0.70.0) and never a
-// side call on the flash model; the telemetry shows the side calls too (41 for
-// 41), but a batch at a time, and an exit that skips Gemini CLI's flush (its
-// own turn limit's, exit 53, or an end the engine asks) loses its last
-// unflushed batch (8 of 20 at a cap of 20). So the count is their larger. NOT
-// COUNTED: side calls in that last batch before such an exit.
-func (GeminiCLI) countedRecords() []recordCounted {
-	return []recordCounted{geminiChatRecord{}}
-}
-
-// geminiChatRecord is a Gemini CLI run's chat file as a record its requests
-// are counted off ([GeminiCLI.countedRecords]): read live, its collection's
-// count being the helper's of the same file, which the script appends to the
-// stream ([geminiEvents.Requests]).
-type geminiChatRecord struct{}
-
-// geminiChatName is a session's chat file name, `session-<time>-<id8>.jsonl`.
-var geminiChatName = regexp.MustCompile(`^session-[0-9A-Za-z.:_-]+\.jsonl$`)
-
-// liveRecord implements [recordCounted]: the chat file the script found for
-// the run's session ([geminiPointer]).
-func (geminiChatRecord) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return recordPlace{root: paths.GeminiChats(), depth: 0, name: geminiChatName}.named(ctx, box, paths)
-}
-
-// recordTally implements [recordCounted]: the helper's own rule
-// (gemini_helper.mjs, usage): the distinct responses with tokens, but those the
-// session held as the run began ([Paths.GeminiUsageBefore]). Where that list
-// was never written the helper counts none, and the script names no record
-// ([geminiPointer]).
-func (geminiChatRecord) recordTally(ctx context.Context, box sandbox.Sandbox, paths Paths) (recordTally, error) {
-	raw, err := box.ReadFile(ctx, paths.GeminiUsageBefore())
-	if err != nil {
-		return nil, fmt.Errorf("executor: reading the responses the session held as the run began: %w", err)
-	}
-	before := map[string]bool{}
-	for _, id := range strings.Split(string(raw), "\n") {
-		before[id] = true
-	}
-	return &geminiChatCount{before: before, ids: map[string]bool{}}, nil
-}
-
-// geminiChatCount is a chat file's count. ONE ID A RESPONSE: the file appends a
-// response's entry again as it completes (measured on 0.70.0: 91 entries for
-// 31 responses). The ids held are the responses', one a request.
-type geminiChatCount struct {
-	before, ids map[string]bool
-	unread      int
-}
-
-func (g *geminiChatCount) Line(line []byte) {
-	var entry struct {
-		Type   string          `json:"type"`
-		ID     string          `json:"id"`
-		Tokens json.RawMessage `json:"tokens"`
-	}
-	if json.Unmarshal(line, &entry) != nil || entry.Type != "gemini" || entry.ID == "" ||
-		!jsTruthy(entry.Tokens) {
-		return
-	}
-	g.add(entry.ID)
-}
-
-// Skipped reads the entry's kind and id at its head, where the file writes
-// them; a line whose head names no kind may be a response the count cannot read.
-func (g *geminiChatCount) Skipped(line LongLine) {
-	switch t := windowField(line.Head, "type", false); {
-	case t == "gemini" && windowField(line.Head, "id", false) != "":
-		g.add(windowField(line.Head, "id", false))
-	case t == "":
-		g.unread++
-	}
-}
-
-func (g *geminiChatCount) add(id string) {
-	if !g.before[id] {
-		g.ids[id] = true
-	}
-}
-
-func (g *geminiChatCount) requests() int  { return len(g.ids) }
-func (g *geminiChatCount) undecided() int { return g.unread }
-
-// jsTruthy reports whether a JSON value reads as true where the helper tests
-// it: present, and neither null, false, a zero nor an empty string.
-func jsTruthy(v json.RawMessage) bool {
-	switch s := strings.TrimSpace(string(v)); s {
-	case "", "null", "false", `""`:
-		return false
-	default:
-		var n float64
-		return json.Unmarshal([]byte(s), &n) != nil || n != 0
-	}
-}
 
 // liveRecord implements [recordCounted]: the main thread's session.jsonl the
 // script found for the run's session, and its lines as the run began

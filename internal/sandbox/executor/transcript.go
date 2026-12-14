@@ -105,7 +105,7 @@ func (k EntryKind) Valid() bool { return slices.Contains(EntryKinds, k) }
 //
 // RAISED BY ANY CHANGE THAT MOVES AN ORDINAL: a kind added, a record read that
 // was not, one read as more entries or fewer, one no longer read. 12 reads a
-// Gemini CLI or Qwen Code line past its bound on its media's bytes, them
+// Qwen Code line past its bound on its media's bytes, them
 // passed, as its entries; what each earlier one moved is its commit's.
 const TranscriptVersion = 12
 

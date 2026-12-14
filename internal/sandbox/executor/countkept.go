@@ -38,8 +38,8 @@ type keptCounter interface {
 const keptCounterBytes = 256
 
 // keptCount is the line a counter's file holds, as its writers write it
-// (gemini_count.mjs, opencode_count.js): the requests it counted, and those it
-// knows were made but could not count, which may each be one more.
+// (opencode_count.js): the requests it counted, and those it knows were made
+// but could not count, which may each be one more.
 type keptCount struct {
 	Started   *bool `json:"started"`
 	Requests  *int  `json:"requests"`

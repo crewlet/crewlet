@@ -73,15 +73,6 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     login: "command",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
   },
-  "gemini-cli": {
-    binary: "gemini",
-    signIns: ["api-key", "host-login", "cloud"],
-    keyEnv: "GEMINI_API_KEY",
-    login: "adopt",
-    efforts: [],
-    effortNote:
-      "Gemini CLI reads a thinking level only from its own settings file, per model family, which the engine writes for each call",
-  },
   "qwen-code": {
     binary: "qwen",
     signIns: ["api-key", "host-login"],

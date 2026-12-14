@@ -195,7 +195,7 @@ type Script struct {
 
 	// LateRecord makes the harness one whose record shows a response — its prose,
 	// its calls, its cost — only once the response's calls have run, as
-	// Gemini CLI's and OpenCode's do, and says so to the host.
+	// OpenCode's does, and says so to the host.
 	LateRecord bool
 
 	// NumberedRequests makes the harness one whose requests are numbered from one

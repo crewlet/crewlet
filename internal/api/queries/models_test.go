@@ -604,9 +604,9 @@ func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	queries.Register(r, s)
 	// EVERY BUILT-IN HARNESS IS ANSWERED: its own page and aliases, a catalogue
 	// where one provider serves it, and Pi's provider's models in its grammar.
-	got = answer(t, s, "llm_models", map[string]any{"harness": "gemini-cli"}).(queries.ModelsAnswer)
-	if got.Provider != "google" || len(got.Models) != 1 {
-		t.Errorf("gemini-cli = %+v", got)
+	got = answer(t, s, "llm_models", map[string]any{"harness": "grok"}).(queries.ModelsAnswer)
+	if got.Provider != "xai" || len(got.Models) != 1 {
+		t.Errorf("grok = %+v", got)
 	}
 	got = answer(t, s, "llm_models", map[string]any{"harness": "copilot"}).(queries.ModelsAnswer)
 	if got.Source != "none" || got.Provider != "" || len(got.Models) != 0 || got.Reason == "" {

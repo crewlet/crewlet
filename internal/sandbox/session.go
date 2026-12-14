@@ -626,19 +626,12 @@ type SessionCapture struct {
 	RunBegan bool   `json:"run_began,omitempty"`
 	RunAfter string `json:"run_after,omitempty"`
 
-	// RunAfterLines is where a Gemini CLI or Qwen Code run began in its chat
-	// file: after its first RunAfterLines lines, as the take found the box's
+	// RunAfterLines is where a Qwen Code run began in its chat file: after its first RunAfterLines lines, as the take found the box's
 	// digest of them whole in the archive ([TakenSession.RunLines]); stamped
 	// once the session is spooled, as the count is, never off the box's word
 	// alone. Carried by an older build as RunBegan is, held to
 	// [MaxRunStartLines].
 	RunAfterLines int64 `json:"run_after_lines,omitempty"`
-
-	// RunUnshadowed is the box's word that its run's harness could load no
-	// other server spelling the engine's tools ([SessionArchive.Unshadowed]),
-	// as the take found it; a Gemini CLI reading reads nothing without it.
-	// Carried by an older build as RunBegan is.
-	RunUnshadowed bool `json:"run_unshadowed,omitempty"`
 
 	// Trimmed is the box's word that its pack cut the session to what its
 	// harness's resume loads, past the bound ([SessionArchive.Trim]): the
@@ -2175,8 +2168,7 @@ func captureStamp(row PendingRun, launch string, place int64, final, interrupted
 		Harness: taken.Archive.Harness, HarnessVersion: taken.Archive.Version, Entry: row.Launch.Entry,
 		SessionID: taken.Archive.SessionID, ArchiveFormat: taken.Archive.Format, ArchiveSize: taken.Archive.Size,
 		RunBegan: taken.Archive.RunStart.Began, RunAfter: taken.Archive.RunStart.After,
-		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(),
-		trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
+		Trimmed: taken.Archive.Trim.Trimmed(), trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
 		Workspace: path.Join(box.Home(), WorkspaceSubdir), SeatBudget: policy.SeatBudget,
 		// THE BOUND THE TAKE RAN UNDER (its MaxBytes and its take's budget,
 		// takeContext), so its life is counted at that bound, whatever its size.

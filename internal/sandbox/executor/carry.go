@@ -49,11 +49,10 @@ type sessionRecord struct {
 	// ([sandbox.RunStart]). A missing or other line is not known to have begun.
 	began bool
 	// from is where a run that continued its session began in it, as the
-	// record holds it, raw: an OpenCode run's cursor ([runStartOf]), a Gemini
-	// CLI or Qwen Code run's line count and digest ([chatRunStartOf]),
-	// decoded by the harness the record is read for ([Runner.archiveAt]); ""
-	// where none is recorded, it is past [recordFromMax], or the run did not
-	// continue.
+	// record holds it, raw: an OpenCode run's cursor ([runStartOf]), a Qwen
+	// Code run's line count and digest ([chatRunStartOf]), decoded by the
+	// harness the record is read for ([Runner.archiveAt]); "" where none is
+	// recorded, it is past [recordFromMax], or the run did not continue.
 	from string
 	// why is why a run asked to continue a session started a new one
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
@@ -63,19 +62,15 @@ type sessionRecord struct {
 	// started anew because its harness would not load the session's history
 	// ([sandbox.Result.FellBackRefused]). Any other line, or none, is not.
 	refused bool
-	// unshadowed says the record's `unshadowed` line reads exactly `yes`: the
-	// run's box found no other MCP server that could spell the bridge's tools
-	// ([shadowGuarded]). Any other line, or none, is not known to be so.
-	unshadowed bool
 	// release is the harness's `--version`, as it printed it.
 	release string
 }
 
 // parseSessionRecord reads a run's record of its session, a line each: `id`,
 // `continued <yes|no>`, `why` (why it started anew, else empty), `release`
-// (what --version printed), and before it `unshadowed yes` (a guarded box
-// passed its guard), `refused yes` (its harness would not load the session)
-// and, for a run that continued, `from`, kept raw within [recordFromMax]
+// (what --version printed), and before it `refused yes` (its harness would
+// not load the session) and, for a run that continued, `from`, kept raw
+// within [recordFromMax]
 // ([sessionRecord.runStart]). The first line of each key is the record's: the
 // release, written last, may run on into the harness's own lines, where an
 // `id` or a `from` is not the script's. An id no harness mints
@@ -87,7 +82,7 @@ func parseSessionRecord(text string) sessionRecord {
 	var (
 		rec                                         sessionRecord
 		readID, readContinued, readWhy, readRelease bool
-		readFrom, readUnshadowed, readRefused       bool
+		readFrom, readRefused                       bool
 		from                                        string
 	)
 	for text != "" && (!readID || !readContinued || !readWhy || !readRelease) {
@@ -111,9 +106,6 @@ func parseSessionRecord(text string) sessionRecord {
 		case key == "from" && !readFrom && !readRelease:
 			readFrom = true
 			from = value
-		case key == "unshadowed" && !readUnshadowed && !readRelease:
-			readUnshadowed = true
-			rec.unshadowed = line == "unshadowed yes"
 		case key == "refused" && !readRefused && !readRelease:
 			readRefused = true
 			rec.refused = line == "refused yes"
@@ -146,22 +138,8 @@ func (rec sessionRecord) runStart(h Harness) (sandbox.RunStart, sandbox.LinePref
 	return start, sandbox.LinePrefix{}
 }
 
-// unshadowedBy reports whether rec says its run's box passed h's guard: only
-// a guarded harness's record is read so ([shadowGuarded]).
-func (rec sessionRecord) unshadowedBy(h Harness) bool {
-	_, guarded := h.(shadowGuarded)
-	return guarded && rec.unshadowed
-}
-
-// shadowGuarded is a harness whose run's script checks, before its harness
-// starts, that no MCP server its box could load spells a tool as the harness
-// spells the bridge's, and records `unshadowed yes` where none does (Gemini
-// CLI's, [geminiScript]); only its archives are described so
-// ([sandbox.SessionArchive.Unshadowed]).
-type shadowGuarded interface{ guardsShadows() }
-
 // lineStarter is a harness whose run records where it began in its chat
-// file as a line count and the digest of those lines (Gemini CLI, Qwen Code;
+// file as a line count and the digest of those lines (Qwen Code;
 // [chatRunStartFrom]), never a message id.
 type lineStarter interface{ startsByLines() }
 
@@ -189,7 +167,7 @@ func chatRunStartFrom() string {
 // recorded one ([chatRunStartFrom]), between `why` and `release`.
 const chatRecordFrom = `[ -z "$from" ] || printf 'from %s\n' "$from"`
 
-// chatRunStartOf is the prefix a Gemini CLI or Qwen Code run's `from` names
+// chatRunStartOf is the prefix a Qwen Code run's `from` names
 // ([chatRunStartFrom]): exactly `<lines> <crc> <bytes>` in decimal, the lines
 // within [sandbox.MaxRunStartLines] and above zero, the CRC a uint32, the
 // bytes at least the lines (each line holds its break); zero for anything
@@ -378,7 +356,7 @@ func (r *Runner) archiveOf(rec sessionRecord, path string, size int64) *sandbox.
 		return nil
 	}
 	archive := r.recorded(rec)
-	archive.Size, archive.Path, archive.Unshadowed = size, path, rec.unshadowedBy(r.harness)
+	archive.Size, archive.Path = size, path
 	archive.RunStart, archive.Prefix = rec.runStart(r.harness)
 	return &archive
 }

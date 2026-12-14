@@ -85,8 +85,8 @@ type request struct {
 	// for each — and has says which were read at all. inputHoldsCache is the
 	// arithmetic of the rule that read them ([harnessprofile.UsagePaths]): a
 	// record's counts need not be in the arithmetic of the harness's final report
-	// (Gemini CLI's chat records each request's whole prompt, its final
-	// report the prompt less the cached part).
+	// (a chat record may hold each request's whole prompt where its final
+	// report gives the prompt less the cached part).
 	figures         map[string]int
 	has             map[string]bool
 	inputHoldsCache bool
@@ -118,7 +118,6 @@ const (
 	figCacheRead  = "cache_read"
 	figCacheWrite = "cache_write"
 	figReasoning  = "reasoning"
-	figToolPrompt = "tool_prompt"
 )
 
 func newRecordReader(p harnessprofile.Profile, req llm.Request, sent string, now func() time.Time) *recordReader {
@@ -144,7 +143,7 @@ func newRecordReader(p harnessprofile.Profile, req llm.Request, sent string, now
 
 func usageDeclared(u harnessprofile.UsagePaths) bool {
 	return len(u.Input)+len(u.Output)+len(u.CacheRead)+len(u.CacheWrite)+
-		len(u.Reasoning)+len(u.ToolPrompt) > 0
+		len(u.Reasoning) > 0
 }
 
 // observes reports whether this reader reports requests at all — the
@@ -304,11 +303,7 @@ func (r *recordReader) event(doc map[string]any) {
 				req.dirty = req.dirty || len(req.text) == 0
 			}
 		}
-		if e.Whole {
-			deltas = append(deltas, r.wholeLocked(doc, e, req)...)
-		} else {
-			deltas = append(deltas, r.readLocked(doc, e, req)...)
-		}
+		deltas = append(deltas, r.readLocked(doc, e, req)...)
 		r.figuresLocked(doc, e.Usage, req)
 		if e.Closes {
 			r.closeLocked()
@@ -338,34 +333,6 @@ func (r *recordReader) readLocked(doc map[string]any, e harnessprofile.RequestEv
 		deltas = append(deltas, r.blocksLocked(doc, e.Blocks, req)...)
 	}
 	return deltas
-}
-
-// wholeLocked reads an event that carries its request whole: what it reads of
-// the request's prose and calls replaces what earlier events read, and only
-// prose that extends what was streamed is streamed — an entry written again as
-// it grows repeats everything it held before.
-func (r *recordReader) wholeLocked(doc map[string]any, e harnessprofile.RequestEvent, req *request) []llm.Delta {
-	now := &request{}
-	r.readLocked(doc, e, now)
-	before, after := strings.Join(req.text, "\n"), strings.Join(now.text, "\n")
-	var deltas []llm.Delta
-	if !r.streams && len(after) > len(before) && strings.HasPrefix(after, before) {
-		deltas = append(deltas, llm.Delta{Content: after[len(before):], Request: req.id})
-	}
-	if before != after || !sameCalls(req.calls, now.calls) {
-		req.text, req.calls, req.dirty = now.text, now.calls, true
-	}
-	return deltas
-}
-
-// sameCalls reports whether two readings of a request's calls are the same
-// calls: by id, name and canonical arguments, in order.
-func sameCalls(a, b []llm.TurnCall) bool {
-	return slices.EqualFunc(a, b, func(x, y llm.TurnCall) bool {
-		ax, _ := json.Marshal(x.Arguments)
-		ay, _ := json.Marshal(y.Arguments)
-		return x.ID == y.ID && x.Name == y.Name && x.Host == y.Host && string(ax) == string(ay)
-	})
 }
 
 // closeLocked ends the request open now: the record has moved past it.
@@ -582,7 +549,7 @@ func (r *recordReader) figuresLocked(doc map[string]any, u harnessprofile.UsageP
 		paths []harnessprofile.Path
 	}{
 		{figInput, u.Input}, {figOutput, u.Output}, {figCacheRead, u.CacheRead},
-		{figCacheWrite, u.CacheWrite}, {figReasoning, u.Reasoning}, {figToolPrompt, u.ToolPrompt},
+		{figCacheWrite, u.CacheWrite}, {figReasoning, u.Reasoning},
 	} {
 		if n, ok := firstInt(doc, f.paths); ok {
 			if !req.has[f.name] || n > req.figures[f.name] {
@@ -604,7 +571,7 @@ func (r *recordReader) usageOf(req *request) llm.Usage {
 	f := req.figures
 	arithmetic := harnessprofile.UsagePaths{InputIncludesCache: req.inputHoldsCache}
 	return llm.Usage{
-		Input:      arithmetic.PromptTokens(f[figInput], f[figCacheRead], f[figCacheWrite]) + f[figToolPrompt],
+		Input:      arithmetic.PromptTokens(f[figInput], f[figCacheRead], f[figCacheWrite]),
 		Output:     f[figOutput] + f[figReasoning],
 		CacheRead:  f[figCacheRead],
 		CacheWrite: f[figCacheWrite],

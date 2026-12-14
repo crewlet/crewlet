@@ -14,16 +14,16 @@ import (
 	"unicode"
 )
 
-// THE WHOLE-LINE READS OF A CHAT FILE (Qwen Code's and Gemini CLI's) are the
-// oracles a person's read and a collection's read on the walk are held to,
-// each line held and decoded whole, with what the walk decides applied where
-// it decides it: a line is taken as every bounded walk takes one
-// (linewhole_internal_test.go); past the value bound, R1 and R6 hold; a run of
-// white space longer than the bound is kept, even where it ends its text
-// ([textTrim]); a compaction's summary past the bound is said in its place
-// ([qwenCompaction]); a failure's error of another kind than a string,
-// written past the bound, is said in its place ([chatReading.answer]); and the
-// collection reads match a key exactly (wireDecode, not encoding/json).
+// THE WHOLE-LINE READS OF A CHAT FILE (Qwen Code's) are the oracles a person's
+// read and a collection's read on the walk are held to, each line held and
+// decoded whole, with what the walk decides applied where it decides it: a
+// line is taken as every bounded walk takes one (linewhole_internal_test.go);
+// past the value bound, R1 and R6 hold; a run of white space longer than the
+// bound is kept, even where it ends its text ([textTrim]); a compaction's
+// summary past the bound is said in its place ([qwenCompaction]); a failure's
+// error of another kind than a string, written past the bound, is said in its
+// place ([chatReading.answer]); and the collection reads match a key exactly
+// (wireDecode, not encoding/json).
 
 // chatPartWhole is one part of a Gemini API content, each field raw where a
 // release may retype it and read loosely ([chatPartsWhole]).
@@ -63,9 +63,8 @@ type chatFunctionWire struct {
 }
 
 // chatPartsWhole is content's parts: a JSON array of parts, or a string, which
-// is one text part (Gemini CLI writes a model turn's words so). A part that
-// does not decode is passed over, as are content of any other kind and a part
-// that is no object.
+// is one text part. A part that does not decode is passed over, as are content
+// of any other kind and a part that is no object.
 func chatPartsWhole(content json.RawMessage) []chatPartWhole {
 	content = bytes.TrimSpace(content)
 	if s := looseString(content); s != "" {
@@ -143,11 +142,10 @@ func (b *transcriptBuilder) chatPastWhole(n int64) error {
 		"and was not read", humanSize(n), humanSize(maxLineBytes)))
 }
 
-// userPartsWhole adds one user entry's parts, as Gemini CLI and Qwen Code both
-// record them: the brief, or a note, a late call or a wake by its heading, and
-// each call's response, as the tool that answered it. A text opening with
-// ownContext is the harness's own words and never read; "" reads every text.
-func (b *transcriptBuilder) userPartsWhole(at time.Time, content json.RawMessage, ownContext string) error {
+// userPartsWhole adds one user entry's parts, as Qwen Code records them: the
+// brief, or a note, a late call or a wake by its heading, and each call's
+// response, as the tool that answered it.
+func (b *transcriptBuilder) userPartsWhole(at time.Time, content json.RawMessage) error {
 	for _, part := range chatPartsWhole(content) {
 		switch {
 		case part.Response != nil:
@@ -166,7 +164,7 @@ func (b *transcriptBuilder) userPartsWhole(at time.Time, content json.RawMessage
 			}
 		case part.Text != nil && !part.Thought:
 			text := chatTrim(*part.Text, b.valueMax)
-			if text == "" || (ownContext != "" && strings.HasPrefix(text, ownContext)) {
+			if text == "" {
 				continue
 			}
 			if len(text) > b.valueMax || !opensWithHeading(text) {

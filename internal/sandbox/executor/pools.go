@@ -154,9 +154,7 @@ func liveAdvanceHeldBytes() int64 { return int64(redact.StageSetBytes()) }
 // pass takes it through its own [passBudget] (readMainThread's, take.go's), so
 // one holds it at a time: a collection's, past both its bases
 // ([chainPassHeldBytes]), and a take's, its scrub and its meter at once,
-// counted past its base ([takeLargeHeldBytes]), reading no summary. A
-// collection's Gemini CLI count past its base holds less than a chain
-// ([geminiCountLargeHeldBytes]).
+// counted past its base ([takeLargeHeldBytes]), reading no summary.
 func largeReadHeldBytes() int64 {
 	return max(chainPassHeldBytes, takeLargeHeldBytes())
 }
