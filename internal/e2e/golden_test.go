@@ -357,22 +357,33 @@ func (c *capture) eventTypes(t *testing.T) []string {
 	return out
 }
 
-// settledTurns counts the `agent_turn_completed` frames that ended a turn
-// rather than parked one.
+// settledTurns counts the `agent_turn_completed` frames of the seat agentID
+// that ended a turn rather than parked one.
 //
 // A turn whose executor launched its run publishes a completion as it PARKS,
 // marked suspended, and another when the collected run's review ends it — so a
 // count of completions reaches two on one turn that has not finished.
-func (c *capture) settledTurns(t *testing.T) int {
+func (c *capture) settledTurns(t *testing.T, agentID string) int {
 	t.Helper()
 	n := 0
 	for _, f := range c.snapshot() {
 		if f.kind == "event" && f.decoded && f.eventType == "agent_turn_completed" &&
-			f.payload["suspended"] != true {
+			f.payload["agent_id"] == agentID && f.payload["suspended"] != true {
 			n++
 		}
 	}
 	return n
+}
+
+// refused reports whether a `budget_exhausted` frame names the seat agentID.
+func (c *capture) refused(t *testing.T, agentID string) bool {
+	t.Helper()
+	for _, p := range c.payloadsOf(t, "budget_exhausted") {
+		if p["agent_id"] == agentID {
+			return true
+		}
+	}
+	return false
 }
 
 // phaseRecords returns the payload of every `agent_phase_completed` frame.
@@ -1560,19 +1571,27 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("file the task that wakes the seat: %v", err)
 	}
-	// BOTH TURNS, the refused seat's and the company's — counted rather than
-	// matched on the item, so a live call that stopped naming it fails the
-	// assertion below by name instead of timing this wait out. SETTLED,
-	// not parked: the company's turn parks on its executor's run first.
-	waitFor(t, "both seats' turns to complete", func() bool {
-		return frames.settledTurns(t) >= 2
+	// BOTH TURNS, each where it stops — matched on the seat rather than the
+	// item, so a live call that stopped naming it fails the assertion below
+	// by name instead of timing this wait out. The company's SETTLED, not
+	// parked: it parks on its executor's run first. The refused seat's is
+	// HELD on its refusal: its ceiling refuses the review after its run,
+	// and a resumed segment that broke without ending its turn is published
+	// as suspended, its run held for the window (internal/engine's resume).
+	ceoID := seatAgentID(t, n, "ceo")
+	waitFor(t, "the company's turn to settle and the refused seat's to be held", func() bool {
+		return frames.settledTurns(t, ceoID) >= 1 && frames.refused(t, cfoID)
 	}, func() string {
 		var items []any
 		for _, call := range frames.liveCalls(t) {
 			items = append(items, call["work_item"])
 		}
-		return fmt.Sprintf("events %v; live calls' items %v; filed %s (%s); model saw %v",
-			frames.eventTypes(t), items, filed.Key, filed.Outcome, n.model.seen())
+		var ends []string
+		for _, p := range frames.payloadsOf(t, "agent_turn_completed") {
+			ends = append(ends, fmt.Sprintf("%v suspended=%v", p["role"], p["suspended"]))
+		}
+		return fmt.Sprintf("events %v; turn ends %v; live calls' items %v; filed %s (%s); model saw %v",
+			frames.eventTypes(t), ends, items, filed.Key, filed.Outcome, n.model.seen())
 	})
 	// AND THE COMPANY'S TURN DELIVERED, on its own submission citing the
 	// comment rather than on the rescue path.
@@ -1939,14 +1958,27 @@ func TestATurnsEventsJoinTheTriggersTrace(t *testing.T) {
 	n.wakeInTrace(t, "ceo", "How did the week go?",
 		events.TraceContext{TraceID: traceID, SpanID: triggerSpan})
 
-	waitFor(t, "the turn to complete", func() bool {
+	// SETTLED, not parked: the segment that parks on the executor's launch
+	// publishes its turn record before any phase has ended, so the phase
+	// records this test needs exist only once the collected run's review
+	// ends the turn.
+	waitFor(t, "the turn to settle", func() bool {
 		rows, err := n.engine.Backends().Store.Events().List(t.Context(),
 			store.ListQuery{FloorAt: time.Now(), Limit: 200})
 		if err != nil {
 			return false
 		}
 		for _, r := range rows {
-			if r.Type == "agent_turn_completed" {
+			if r.Type != "agent_turn_completed" {
+				continue
+			}
+			// A listing carries no payload ([store.EventRecord]); the row's
+			// own read does.
+			full, err := n.engine.Backends().Store.Events().ByID(t.Context(), r.ID, time.Now())
+			var rec struct {
+				Suspended bool `json:"suspended"`
+			}
+			if err == nil && json.Unmarshal(full.Payload, &rec) == nil && !rec.Suspended {
 				return true
 			}
 		}
