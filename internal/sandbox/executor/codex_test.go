@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,6 +110,45 @@ func TestACodexRunReportsTheThreadItsHarnessMintedAndIsChargedItsRollout(t *test
 		if !strings.Contains(cfg, want) {
 			t.Errorf("the configuration lacks %q:\n%s", want, cfg)
 		}
+	}
+}
+
+// A CODEX RUN IS CHARGED ITS SUB-AGENTS' THREADS: each is a thread of its own
+// whose spend is in its own rollout, naming the run's thread as its session and
+// the run's turn as its root (Codex 0.171.0's TokenUsageRecord), a sub-agent's
+// sub-agent too. So the run pays each such turn's last record once, beside its
+// own; never a turn under an earlier run's, nor another session's.
+//
+// Mutation: append no other rollout's records, read them as the run's own
+// turns, keep a turn's every record, or count one under another turn or
+// session, and this goes red.
+func TestACodexRunIsChargedItsSubAgentsThreads(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	rec := func(thread, turn, session, root string, in, out int) string {
+		return fmt.Sprintf(`%s|{"timestamp":"2026-11-22T09:00:05.000Z","ordinal":5,"type":"token_usage_record",`+
+			`"payload":{"thread_id":%q,"turn_id":%q,"session_id":%q,"root_turn_id":%q,"turn_token_usage":`+
+			`{"input_tokens":%d,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":%d,`+
+			`"reasoning_output_tokens":0,"total_tokens":%d}}}`, thread, thread, turn, session, root, in, out, in+out)
+	}
+	spawn := strings.Join([]string{
+		`c1|{"timestamp":"2026-11-22T09:00:04.000Z","ordinal":1,"type":"turn_context","payload":{"turn_id":"ct1","model":"gpt-test"}}`,
+		rec("c1", "ct0", "SESSION", "t0", 50000, 5000),
+		rec("c1", "ct1", "SESSION", "t9", 100, 10),
+		rec("c1", "ct1", "SESSION", "t9", 1000, 100),
+		rec("g1", "gt1", "SESSION", "t9", 2000, 200),
+		rec("o1", "ot1", "019a1f00-0000-7000-8000-00000000000f", "t9", 70000, 7000),
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(record, "spawn"), []byte(spawn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
+	if !res.Success {
+		t.Fatalf("the run failed: %s", res.Error)
+	}
+	if res.InputTokens != 300+1000+2000 || res.CacheReadTokens != 200 || res.OutputTokens != 40+100+200 {
+		t.Errorf("the run is charged %d in (%d cached), %d out; want its turn's and its sub-agents' last "+
+			"records, 3300 (200), 340", res.InputTokens, res.CacheReadTokens, res.OutputTokens)
 	}
 }
 

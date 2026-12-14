@@ -239,17 +239,17 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the launch's guard) records its argv, directory,
-// home and requests and prints record/config-read, else the run's own layers;
-// `app-server --listen` records its argv and runs this binary as the server;
-// `exec` records argv, stdin and environment, clones ([codexStandInClone]),
-// prints a turn answering `done` on its thread (or [codexStandInThread]) and
-// appends one turn's rollout lines (300 in, 200 cached, 40 out, a 258400
-// window, two plan windows), waiting first for a steer (record/wait-steer) or
-// a refused interrupt (record/final); record/block works until interrupted
-// (exit 1, turn_aborted), its server stops (exit 1) or SIGTERM (record/order);
-// record/own-group gives it a group of its own, only the script's `end`
-// reaching it, since a shell traps two SIGTERMs in one command once.
+// `app-server` over stdio (the launch's guard) records argv, directory, home
+// and requests and prints record/config-read, else the run's own layers;
+// `--listen` records argv and runs this binary as the server; `exec` records
+// argv, stdin and environment, clones ([codexStandInClone]), prints a turn
+// answering `done` on its thread (or [codexStandInThread]), appends one turn's
+// rollout (300 in, 200 cached, 40 out, a 258400 window, two plan windows) and
+// record/spawn's `thread|line` lines to each thread's (SESSION the run's),
+// waiting first for record/wait-steer's steer or record/final's refused
+// interrupt; record/block works until interrupted (exit 1, turn_aborted), its
+// server stops (exit 1) or SIGTERM (record/order); record/own-group: a group of
+// its own, only the script's `end` reaching it (a shell traps two SIGTERMs in one command once).
 func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 	t.Helper()
 	bin, err := os.Executable()
@@ -291,6 +291,8 @@ exec)
   cat >> "$f" <<'EOF'
 %[7]s
 EOF
+  [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
+  [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do printf '%%s\n' "$body" >> "$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-01-$name.jsonl"; done
   if [ -e "$rec/block" ]; then trap 'echo exec >> "$rec/order"; exit 143' TERM; : > "$rec/working"; until [ -s "$rec/interrupted" ] || grep -qx server "$rec/order" 2> /dev/null; do sleep 0.05; done; [ ! -s "$rec/interrupted" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:03.000Z","ordinal":93,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t9","reason":"interrupted"}}' >> "$f"; exit 1; fi
   printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}' '{"type":"turn.completed","usage":{"input_tokens":9999,"cached_input_tokens":0,"output_tokens":9999}}'
   exit 0;;

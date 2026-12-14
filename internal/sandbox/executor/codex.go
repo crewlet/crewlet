@@ -441,7 +441,8 @@ func codexAborted(paths Paths) string {
 // collection reads it ([Runner.ReportedSession]); the rollout lines the run
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
-// [codexRolloutKinds] matches it; and the session is packed ([codexCapture]).
+// [codexRolloutKinds] matches it, then its sub-agents' spend ([codexSpawned]);
+// and the session is packed ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
 	b.WriteString("finish() {\n")
@@ -450,6 +451,7 @@ func codexFinish(paths Paths) string {
 		shellword.Quote(paths.CodexSessions()))
 	fmt.Fprintf(&b, `[ -z "$r" ] || `+linesPast("before", `"$r"`)+` | grep -E '%s' | sed 's/^/{"type":"%s","line":/; s/$/}/'`+"\n",
 		codexRolloutKinds, codexRolloutEvent)
+	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
 	return b.String()
@@ -464,6 +466,27 @@ func codexFinish(paths Paths) string {
 // content names one runs past its bound beside an image.
 const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context|token_usage_record|` +
 	`event_msg","payload":[{]"type":"(token_count|turn_aborted))"`
+
+// codexSpawned is the part of `finish` that appends the spend of the run's
+// sub-agents: each a thread of its own (multi_agent, on by default) with its
+// own rollout, whose token_usage_record lines name the session's root thread
+// as `session_id` and the root thread's turn as `root_turn_id`, a sub-agent's
+// sub-agent's too (read from 0.171.0's source: ThreadManager::spawn_thread,
+// TokenUsageRecord). So every record naming the session, in every other
+// rollout written since the run's record was ([Paths.SessionRecord], before
+// the server starts), is appended, and the result counts those under the
+// run's own turns ([codexRollout.Usage]).
+func codexSpawned(paths Paths) string {
+	return fmt.Sprintf(`[ -z "$sid" ] || [ ! -e %[2]s ] || find %[1]s -type f -name 'rollout-*.jsonl' ! -name "rollout-*-$sid.jsonl" -newer %[2]s 2> /dev/null | LC_ALL=C sort | while IFS= read -r sf; do grep -E '^%[3]s'"$sid"'"' "$sf"; done | sed 's/^/{"type":"%[4]s","line":/; s/$/}/'`+"\n",
+		shellword.Quote(paths.CodexSessions()), shellword.Quote(paths.SessionRecord()), codexSpawnedRecord,
+		codexRolloutEvent)
+}
+
+// codexSpawnedRecord opens a token_usage_record line of the session whose root
+// thread's id follows it, as Codex 0.171.0 writes one: the envelope, then the
+// record's thread, turn and session, in that order.
+const codexSpawnedRecord = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"token_usage_record",` +
+	`"payload":[{]"thread_id":"[^"]*","turn_id":"[^"]*","session_id":"`
 
 // codexKept matches a rollout line the script appends ([codexRolloutKinds]).
 var codexKept = regexp.MustCompile(codexRolloutKinds)

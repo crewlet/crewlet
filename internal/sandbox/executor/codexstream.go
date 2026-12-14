@@ -15,7 +15,8 @@ import (
 // codexRolloutEvent is the type of the lines a Codex run's script appends to
 // its stream once the harness has exited: each one line of the session's
 // rollout the run appended, of a kind the result reads (usage, model, window,
-// limits), wrapped as `{"type":…,"line":<the rollout line>}` ([codexScript]).
+// limits), or a sub-agent's usage record ([codexSpawned]), wrapped as
+// `{"type":…,"line":<the rollout line>}` ([codexScript]).
 // `exec --json` carries none of them, and its turn.completed usage is the
 // thread's running total, not the run's (measured on 0.171.0).
 const codexRolloutEvent = "crewlet.rollout"
