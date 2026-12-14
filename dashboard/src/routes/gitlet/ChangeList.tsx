@@ -41,16 +41,8 @@ import type {
   CodeReviewsAnswer,
 } from "~/protocol/index.ts";
 import { ChangeRows, type ChangeFact } from "./ChangeRow.tsx";
+import { CODE_LOG_POLL_MS } from "./logPoll.ts";
 import { changesHref } from "./paths.ts";
-
-/**
- * How often a listing's first page is read again while it is open and
- * nothing past it is loaded: a MINUTE, the cadence every reader of the code
- * log keeps (Gitlet › Changes, Repositories, Pushes). The code log has no push
- * to the dashboard, so another seat's review reaches the screen by this read
- * or not at all.
- */
-export const CODE_LIST_POLL_MS = 60_000;
 
 const changesOf = (a: CodeChangesAnswer) => a.changes ?? [];
 const changeIdOf = (c: CodeChangeSummary) => c.id;
@@ -107,7 +99,7 @@ export function ChangeList({
   const asked: CodeParams = { ...params, cards: true, ...(limit ? { limit } : {}) };
   const first = useCodeQuery("code_changes", asked, {
     enabled: enabled && ask.code,
-    pollMs: CODE_LIST_POLL_MS,
+    pollMs: CODE_LOG_POLL_MS,
     fill: limit ?? 1,
     ...(refetchOnInboxOf ? { refetchOnInboxOf } : {}),
   });
@@ -162,7 +154,7 @@ export function ReviewList({ reviewer, empty }: { reviewer: string; empty: ListE
   const ask = useServicesAsk();
   const first = useCodeQuery("code_reviews", params, {
     enabled: reviewer !== "" && ask.code,
-    pollMs: CODE_LIST_POLL_MS,
+    pollMs: CODE_LOG_POLL_MS,
   });
   const paged = usePaged(
     first,

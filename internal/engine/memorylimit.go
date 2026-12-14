@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -67,7 +68,7 @@ var explicitLimitSaid sync.Once
 // limitMemory sets the runtime's memory limit for the runtime being built: by
 // what Gitlet holds and kept where it serves Gitlet, else by the node's memory
 // read now less its page cache and its boxes' line (nodebudget.Limit). A node
-// short of its boxes' floor is refused ([Engine.keepBoxes]), and a Gitlet node
+// short of its boxes' floor is refused ([Engine.floorsHold]), and a Gitlet node
 // short of its background's floor ([maintenanceFits]); an unreadable
 // memory sets none and says so. In a test binary it applies a limit only where its case
 // asks ([Options.setMemoryLimit], [SizedByTheMachine]): the suite runs many
@@ -87,18 +88,16 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 			e.keepRestores(boot, nil)
 			return nil
 		}
-		lines = e.budgetNode(boot).WithSets(m.Bytes, 0, 0)
+		lines, _, _ = e.linesOn(boot, e.budgetNode(boot), m, false)
 	}
 	e.readingsBudget.Store(lines.ReadingBudget)
 	outside = held + lines.Outside()
-	if err := e.keepBoxes(boot, m, lines); err != nil {
+	f, err := e.floorsHold(boot, e.budgetNode(boot), m, lines, git)
+	if err != nil {
 		return err
 	}
-	if git != nil {
-		if err := maintenanceFits(boot, git, e.profile.Roles.Has(placement.RoleSeats)); err != nil {
-			return err
-		}
-	}
+	e.boxMemory.Store(&boxMemory{memory: m.Bytes, engine: f.engine, line: lines.Boxes, from: m.From,
+		gitlet: git != nil})
 	e.keepLiveAdvances(boot, m, &lines)
 	e.keepRestores(boot, &lines)
 	limit := nodebudget.Limit(m.Bytes, outside)
@@ -125,6 +124,41 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	log.Info("engine_memory_limit", "limit", limit, "memory", m.Bytes, "memory_from", m.From,
 		"git_held", held, "outside", outside, "boxes", lines.Boxes)
 	return nil
+}
+
+// linesOn is the lines a node of boot whose work is budget keeps on memory m,
+// sized as it sizes them as it boots: beside Gitlet's lanes where it serves
+// Gitlet ([gitletSized], its lanes sized by m as its pool sizes them), else at
+// its live readings' first set. What it keeps beside Gitlet comes with them.
+func (e *Engine) linesOn(boot *config.Bootstrap, budget nodebudget.Node, m nodememory.Memory, gitlet bool) (
+	nodebudget.Lines, *gitletMemory, error) {
+	if !gitlet {
+		return budget.WithSets(m.Bytes, 0, 0), nil, nil
+	}
+	o := e.gitOptions(boot, budget)
+	o.ReadMemory = func() (nodememory.Memory, error) { return m, nil }
+	lanes, err := gitproc.SizeLanes(o)
+	if err != nil {
+		return nodebudget.Lines{}, nil, err
+	}
+	git := gitletSized(budget, lanes)
+	return git.lines, &git, nil
+}
+
+// floorsHold refuses a node of boot whose work is budget that memory m cannot
+// keep its floors on beside lines: its box line's ([floors.fit]) and, serving
+// Gitlet as git sizes it, its background work's ([maintenanceFits]). It
+// answers the floors.
+func (e *Engine) floorsHold(boot *config.Bootstrap, budget nodebudget.Node, m nodememory.Memory,
+	lines nodebudget.Lines, git *gitletMemory) (floors, error) {
+	f := floorsOf(budget, boot, m, lines)
+	if err := f.fit(boot); err != nil {
+		return f, err
+	}
+	if git != nil {
+		return f, maintenanceFits(boot, git, e.profile.Roles.Has(placement.RoleSeats))
+	}
+	return f, nil
 }
 
 // keepLiveAdvances makes the sets of stage buffers this node's live readings

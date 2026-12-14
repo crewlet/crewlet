@@ -12,6 +12,10 @@
  * A directory finding is drawn on the page of the principal it names
  * ([findingOn]).
  *
+ * The three pages and the person peek are a chunk of their own, loaded as this
+ * module beside Settings' chunk rather than through its index
+ * (`app/lazyScreen.ts` says why).
+ *
  * # One join, drawn from both ends
  *
  * A person acts in this company as themself once the identity directory holds
@@ -140,11 +144,15 @@ import {
 } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import {
+  DIRECTORY_READ,
+  directoryMoved,
+  useDirectoryMoved,
+  useHumanSeats,
+} from "~/lib/directory.ts";
+import {
   CancelInvitation,
   canManagePeople,
   ConfirmDialog,
-  DIRECTORY_READ,
-  directoryMoved,
   endedWord,
   holderName,
   credentialTimeColumns,
@@ -153,10 +161,8 @@ import {
   listsNoCompany,
   MintTokenDialog,
   ShownOnce,
-  useDirectoryMoved,
-  useHumanSeats,
 } from "~/components/people.tsx";
-import { DIRECTORY_PAGE_MAX, FINDING_KINDS, type HumanSeat } from "~/contract/identity.ts";
+import { DIRECTORY_PAGE_MAX, type HumanSeat } from "~/contract/identity.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
@@ -182,6 +188,7 @@ import { useViewer } from "~/lib/viewer.ts";
 import { pathSegment, rest } from "~/protocol/index.ts";
 import type { CompanyDocument, ConfigRole } from "~/protocol/index.ts";
 import { EditPersonDialog, InvitePersonDialog, ServiceAccountDialog } from "./AccessDialogs.tsx";
+import { findingWords } from "./findingWords.ts";
 
 // ---------------------------------------------------------------------------
 // The wire, as internal/api/iamapi writes it
@@ -393,27 +400,6 @@ export const TOKEN_ROW_WORDS: Record<string, Words> = {
   },
   held: { label: "Yes", tone: "success", hint: "A seat entry holds this login." },
 };
-
-/**
- * The directory report's kinds in words — KEYED ON THE ENGINE'S OWN LIST
- * (`FINDING_KINDS`, held against `iamapi.FindingKinds`), so a kind the engine
- * grew is a compile error here rather than a raw code on the screen. The
- * report arrives sorted in that list's order.
- */
-export const FINDING_WORDS: Record<(typeof FINDING_KINDS)[number], { label: string; tone: Tone }> =
-  {
-    no_admin_holder: { label: "No admin", tone: "danger" },
-    person_without_credential: { label: "Can’t sign in", tone: "warning" },
-    binding_dangling: { label: "Seat removed", tone: "warning" },
-    admin_clamped_by_node: { label: "Admin off on this node", tone: "neutral" },
-  };
-
-/** A finding's words, or none for a kind this build does not know. */
-function findingWords(kind: string): { label: string; tone: Tone } | undefined {
-  return (FINDING_KINDS as readonly string[]).includes(kind)
-    ? FINDING_WORDS[kind as (typeof FINDING_KINDS)[number]]
-    : undefined;
-}
 
 /** What a credential method is called. */
 const METHOD_WORDS: Record<string, string> = {

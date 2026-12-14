@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // WalkAhead is [walkAhead], for the case that stages a listing past what one
@@ -91,3 +92,16 @@ func LeaderTerm(b *Backend, filter string) time.Duration { return b.leaderFor(fi
 // MetaSubject and PieceSubject are [metaSubject] and [pieceSubject].
 func MetaSubject(name string) string  { return metaSubject(name) }
 func PieceSubject(nuid string) string { return pieceSubject(nuid) }
+
+// BuffersOf is b's budget of put buffers, and PutBuffersBytes its size, for
+// the case that holds it whole.
+func BuffersOf(b *Backend) *objstore.Buffers { return b.buffers }
+
+const PutBuffersBytes = putBuffersBytes
+
+// ServedBufferBytes is [servedBufferBytes], the served reads' part of
+// [BufferBytes], and ServedPlainBytes what it counts for reads sent plain.
+const (
+	ServedBufferBytes = servedBufferBytes
+	ServedPlainBytes  = objstore.ServedReads * servedGetHeldBytes
+)

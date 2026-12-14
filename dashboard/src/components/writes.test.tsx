@@ -11,8 +11,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
+import { AssignButton } from "./answers.tsx";
 import {
-  AssignButton,
   DeleteViewButton,
   EditProjectButton,
   PinButton,

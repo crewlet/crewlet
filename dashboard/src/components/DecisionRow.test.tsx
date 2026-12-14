@@ -18,7 +18,7 @@ import { healthFrame } from "~/test/health.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { DecisionRow, HeldCallRow, heldCallOf } from "./DecisionRow.tsx";
-import { AnswerRunButton } from "./writes.tsx";
+import { AnswerRunButton } from "./answers.tsx";
 
 const answerHeldCall = vi.fn<(id: string, answer: string) => Promise<McpApprovalAnswer>>();
 vi.mock("~/lib/heldCall.ts", async (actual) => ({

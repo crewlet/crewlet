@@ -594,9 +594,26 @@ func (p *pipeline) lastCall() artifactsdomain.Call {
 }
 
 // objects serves the files' bytes by digest and counts every open.
+// objects is the object store, counting its reads: every one, and how many
+// were served ([artifactsapi.Objects]).
 type objects struct {
 	mu     sync.Mutex
 	opened int
+	served int
+}
+
+func (o *objects) OpenServed(ctx context.Context, obj objstore.Object) (io.ReadCloser, error) {
+	o.mu.Lock()
+	o.served++
+	o.mu.Unlock()
+	return o.Open(ctx, obj)
+}
+
+// servedOpens is how many reads were served.
+func (o *objects) servedOpens() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.served
 }
 
 func (o *objects) Open(_ context.Context, obj objstore.Object) (io.ReadCloser, error) {

@@ -18,9 +18,7 @@ import {
   type CodeCommitMark,
   type CodeRepoDetail,
 } from "~/protocol/index.ts";
-
-/** How often a page holding a running or pending rollup is asked again: the code log's minute. */
-export const MARKS_POLL_MS = 60_000;
+import { CODE_LOG_POLL_MS } from "../logPoll.ts";
 
 /** What a page of marks answered: each commit's marks, or why none came. */
 interface PageMarks {
@@ -187,7 +185,7 @@ export function useCommitMarks(repo: string, pages: readonly (readonly string[])
     if (pollKey === "") return undefined;
     const tick = setInterval(() => {
       for (const { key, oids } of pollingNow.current) if (!waiting.current.has(key)) ask(key, oids);
-    }, MARKS_POLL_MS);
+    }, CODE_LOG_POLL_MS);
     return () => clearInterval(tick);
   }, [pollKey, ask]);
 

@@ -15,7 +15,8 @@ import type {
   CodePushCommand,
 } from "~/protocol/index.ts";
 import { ChangeStateTag } from "../ChangeRow.tsx";
-import { Face, GITLET, RefName, useWhoName, type Who } from "../ui.tsx";
+import { Face, GITLET, useWhoName, type Who } from "../ui.tsx";
+import { RefName } from "../pageMarks.tsx";
 import "~/styles/gitlet.css";
 
 /** Every way a push's commits came to be, in words (`gitlet.PushVias`). */

@@ -19,7 +19,7 @@ import { indexOrg } from "~/lib/seats.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import { Badge } from "~/routes/inbox/InboxColumn.tsx";
+import { Badge } from "~/routes/inbox/Badge.tsx";
 import {
   artifactWords,
   changeWords,

@@ -18,36 +18,7 @@
 import { Callout, InlineCode, NoticeList } from "@crewlethq/ui";
 import type { Coverage } from "~/contract/coverage.ts";
 import { href } from "~/app/router.tsx";
-
-/** One node an answer was assembled without, and why. */
-export interface MissingNode {
-  id: string;
-  error: string;
-}
-
-/**
- * The nodes absent from any of these answers, each once, in id order — and
- * whether the roster itself could not be read, which is incompleteness with
- * no node to name.
- */
-export function missingFrom(coverages: readonly (Coverage | null | undefined)[]): {
-  nodes: MissingNode[];
-  incomplete: boolean;
-} {
-  const byId = new Map<string, MissingNode>();
-  let incomplete = false;
-  for (const c of coverages) {
-    if (!c) continue;
-    if (!c.complete) incomplete = true;
-    for (const n of c.nodes ?? []) {
-      if (!n.answered && !byId.has(n.id)) byId.set(n.id, { id: n.id, error: n.error });
-    }
-  }
-  return {
-    nodes: [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-    incomplete,
-  };
-}
+import { missingFrom } from "~/lib/coverage.ts";
 
 /**
  * What the missing nodes cost an answer, as the sentence after the count. It

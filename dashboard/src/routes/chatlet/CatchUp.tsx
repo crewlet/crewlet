@@ -26,7 +26,8 @@ import type { AssistantBriefPoint } from "~/contract/assistant.ts";
 import { appRoute } from "~/lib/appRoute.ts";
 import { useNow } from "~/lib/clock.ts";
 
-import { useChatNav, useOpenRoom, type CatchUpMode } from "./nav.tsx";
+import { useChatNav, useOpenRoom } from "./nav.tsx";
+import type { CatchUpMode } from "./places.ts";
 import { ChatSidePanel } from "./PanePanel.tsx";
 import { ago } from "~/lib/ago.ts";
 

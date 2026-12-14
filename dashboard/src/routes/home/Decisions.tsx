@@ -32,7 +32,7 @@ import { useState } from "react";
 import { Tag } from "@crewlethq/ui";
 import { TriangleAlertGlyph } from "@crewlethq/icons/glyphs";
 import { DecisionList } from "~/components/DecisionRow.tsx";
-import { UnboundRemedy } from "~/components/people.tsx";
+import { UnboundRemedy } from "~/components/UnboundRemedy.tsx";
 import {
   decisionSubjects,
   splitDecisions,

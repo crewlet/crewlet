@@ -1,6 +1,7 @@
 /**
- * Gitlet's one list: the grid's keys, its peek, Load more, the reader's days and
- * the address, held before any screen leans on them.
+ * Gitlet's one list: the grid's keys, its peek, Load more and the reader's days,
+ * held before any screen leans on them; its sort in the address is the grid's
+ * (`app/frame/DataGrid.test.tsx`).
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -14,12 +15,10 @@ import { PeekHost, PeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import type { ObjectRef } from "~/app/frame/objects.ts";
 import { Router } from "~/app/router.tsx";
 import { pinZoneForTest } from "~/lib/prefs.ts";
-import { expectConsole } from "~/test/console.ts";
 import {
   CodeList,
   useDayGroups,
   useListKeys,
-  useListSort,
   type CodeListProps,
   type ListDay,
 } from "./CodeList.tsx";
@@ -557,50 +556,6 @@ describe("the reader's days", () => {
   test("a row whose time does not parse is grouped under no day", () => {
     mount(<Timeline list={[row(1, "not a time")]} />);
     expect(headings()).toEqual(["Undated"]);
-  });
-});
-
-describe("the address", () => {
-  function Sort({ name }: { name?: string }) {
-    const [sort, setSort] = useListSort(name);
-    return (
-      <>
-        <output aria-label={name ?? "sort"}>{sort}</output>
-        <button onClick={() => setSort("name")}>by name</button>
-        <button onClick={() => setSort("")}>default</button>
-      </>
-    );
-  }
-
-  // Mutation: read one key for every list, or write the default.
-  test("useListSort reads sort= or sort.<name>=, and the default writes no key", () => {
-    mount(
-      <>
-        <Sort />
-        <Sort name="repos" />
-      </>,
-      "#/x?sort=-at&sort.repos=size",
-    );
-    expect(screen.getByRole("status", { name: "sort" }).textContent).toBe("-at");
-    expect(screen.getByRole("status", { name: "repos" }).textContent).toBe("size");
-    fireEvent.click(screen.getAllByRole("button", { name: "default" })[0]!);
-    expect(location.hash).not.toMatch(/[?&]sort=/);
-    expect(location.hash).toContain("sort.repos=size");
-  });
-
-  // Mutation: let a list and a grid share a key unreported.
-  test("a list and a grid on one key are reported", () => {
-    expectConsole("error", /Two grids read the address key "sort"/);
-    mount(
-      <>
-        <Sort />
-        <DataGrid<Row>
-          rows={ROWS}
-          rowKey={(r) => r.id}
-          columns={[{ key: "title", header: "Title", cell: (r) => r.title }]}
-        />
-      </>,
-    );
   });
 });
 

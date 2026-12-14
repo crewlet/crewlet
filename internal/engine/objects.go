@@ -654,6 +654,15 @@ func (e *Engine) OpenObject(ctx context.Context, o objstore.Object) (io.ReadClos
 	return e.objects.store.Open(ctx, o)
 }
 
+// ServeObject is [Engine.OpenObject] for a client's download, read the way
+// kept apart from the engine's own work ([objstore.Store.OpenServed]).
+func (e *Engine) ServeObject(ctx context.Context, o objstore.Object) (io.ReadCloser, error) {
+	if e.objects == nil {
+		return nil, errNoObjectStore
+	}
+	return e.objects.store.OpenServed(ctx, o)
+}
+
 // StatObject asks the store what it holds under k — the backup's check of an
 // object a stream snapshot carries.
 func (e *Engine) StatObject(ctx context.Context, k objstore.Key) (objstore.Info, error) {

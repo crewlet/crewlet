@@ -1,0 +1,1 @@
+function e(e,t,n){return e===`role`?`Seat · ${n(t).name}`:`Unit · ${t}`}export{e as t};

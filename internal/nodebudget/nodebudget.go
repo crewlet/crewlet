@@ -15,10 +15,11 @@
 // git's processes (each admitted transfer, the background budget and the read
 // lane), the store's page cache, which lives in Turso's native engine, and its
 // boxes' harness runs. The tenth is the margin for what no line counts: native
-// fragmentation. So the runtime's line is the executor's pools, kept
-// with the heap's room under the limit (executor.NodeWork.MemoryPools), over
-// nine tenths: what keeps the limit at or above the pools wherever the node
-// holds what it keeps. The serving share (internal/gitlet/cache) is the rest of
+// fragmentation. So the runtime's line is the executor's pools, the object
+// store's transfer buffers among them on every node (internal/objstore's "The
+// buffers a put holds"), kept with the heap's room under the limit
+// (executor.NodeWork.MemoryPools), over nine tenths: what keeps the limit at
+// or above the pools wherever the node holds what it keeps. The serving share (internal/gitlet/cache) is the rest of
 // the runtime's limit: the broker, the engine's own heap and the store beyond
 // its page cache.
 //
@@ -106,15 +107,17 @@
 // evicted kept boxes to move and restores the sealed ones its launches find
 // (internal/sandbox's boxrestore.go; executor.NodeWork.Archives). Both stream
 // through the engine's heap, so they are terms of the runtime's line, each at
-// the live bytes its test measured (internal/sandbox/executor's pools.go):
+// the live bytes its test measured (internal/sandbox/executor's pools.go). A
+// term is the codec alone: the transfer's part buffers are the object
+// store's, counted once in its backend's buffers (executor.NodeWork's
+// ObjectBuffers).
 //
 //	term                            at once                     measured by
 //	a seal: SealHeldBytes, its      SealsAtOnce, one, held by   TestASealHoldsAtMostItsFigure
-//	  upload's parts at full width  a semaphore
-//	  and its codec
+//	  codec                         a semaphore
 //	a restore: RestoreHeldBytes,    Restores: one in the        TestARestoreHoldsAtMostItsFigure
-//	  its read's parts at full      floors, more of what is
-//	  width and its codec           past them, up to
+//	  its codec                     floors, more of what is
+//	                                past them, up to
 //	                                RestoresAtMost
 //
 // The seal and the first restore are a floor beside the readings' ([Node.Of]),

@@ -14,17 +14,16 @@ import { join } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import {
-  CATALOG,
   IN_FLIGHT,
   FindingSubjects,
   SetupPasses,
   disconnectOrder,
   docHref,
-  entryState,
   findingsNotShown,
   findingsSilence,
   phaseTone,
 } from "./catalogue.tsx";
+import { CATALOG, entryState } from "./entries.ts";
 import {
   INTEGRATION_TOOLS,
   type IntegrationRow,
@@ -252,7 +251,7 @@ import {
   sectionsFor,
   ROTATE_FINDINGS,
 } from "./catalogue.tsx";
-import type { Entry } from "./catalogue.tsx";
+import type { Entry } from "./entries.ts";
 import type { SetupToolState } from "~/protocol/types.ts";
 import type { ReconcileFinding } from "~/contract/integrations.ts";
 

@@ -92,7 +92,8 @@ import {
 } from "@crewlethq/ui";
 import { EllipsisGlyph, UserGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
-import { AnswerRunButton, AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
+import { AnswerRunButton } from "~/components/answers.tsx";
+import { AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
 import { useSeatMessage } from "~/lib/seatMessage.ts";
 import { SeatControlButtons, SeatRemedy, useSeatControls } from "~/components/seatControls.tsx";
 import { PAUSE_NOTE_WORDS, useLiveOrg, withWord } from "~/lib/seatLive.ts";
@@ -105,12 +106,12 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { WORKLET, accessNames } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
+import { useHumanSeats } from "~/lib/directory.ts";
 import {
   canManagePeople,
   SEAT_GESTURE_WORDS,
   useSeatGesture,
   seatGestures,
-  useHumanSeats,
 } from "~/components/people.tsx";
 import type { HumanSeat } from "~/contract/identity.ts";
 import {

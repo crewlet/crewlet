@@ -502,7 +502,7 @@ type Engine struct {
 	// the lines sized from them are ([Engine.holdBoxHarnesses]).
 	boxHarnesses atomic.Pointer[[]string]
 
-	// boxMemory is what the node sized its box line by ([Engine.keepBoxes]),
+	// boxMemory is what the node sized its box line by ([Engine.limitMemory]),
 	// nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
 	// readingsBudget is the most bytes the readings of its runs hold at

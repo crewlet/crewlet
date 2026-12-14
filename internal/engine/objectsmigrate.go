@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/migrate"
 	"github.com/crewlet/crewlet/internal/objstore/references"
@@ -113,6 +115,9 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.StoreObjects,
 	refs collect.References, report ObjectMigrationReport) (ObjectMigrationReport, error) {
 
+	if err := e.objectsFit(objects); err != nil {
+		return report, err
+	}
 	if final {
 		if err := e.fenced(ctx); err != nil {
 			return report, err
@@ -177,6 +182,49 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 		"derived_present", report.Pass.Derived.Present,
 		"derived_unreadable", report.Pass.Derived.Unreadable, "sealed", report.Sealed)
 	return report, nil
+}
+
+// objectsFit refuses a move to objects that this node could not keep its
+// floors through: its lines sized on the memory it read as it booted, as it
+// sizes them then ([Engine.linesOn]), its work the pass's
+// ([Engine.migrationBudget]), held to the floors it is refused at then
+// ([Engine.floorsHold]), before a byte is copied. A node that sized no lines
+// (its memory unread) is held to none, as it was at boot.
+func (e *Engine) objectsFit(objects config.StoreObjects) error {
+	sized := e.boxMemory.Load()
+	if sized == nil {
+		return nil
+	}
+	budget := e.migrationBudget(objects)
+	m := nodememory.Memory{Bytes: sized.memory, From: sized.from}
+	lines, git, err := e.linesOn(e.boot, budget, m, sized.gitlet)
+	if err == nil {
+		_, err = e.floorsHold(e.boot, budget, m, lines, git)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: this node's memory cannot keep its floors while it copies its files to %s, "+
+			"holding that store's buffers beside its own store's: %w", ErrMigrationRefused,
+			objects.Identity(), err)
+	}
+	return nil
+}
+
+// migrationBudget is this node's work through a pass to objects and once it
+// restarts on them, each term at the larger of the two: its own
+// ([Engine.budgetNode]) with the target's buffers beside its store's
+// ([objectBuffers]), since the pass reads through the one and writes through
+// the other, and a seal and its restores where either store is a bucket
+// ([executor.NodeWork.Archives]), since a node running seats seals there.
+// Neither the pass nor the moved node holds a term this leaves out, whatever
+// the figures: a check passed here is never refused at the restart, after
+// the final pass has sealed the old store.
+func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
+	budget := e.budgetNode(e.boot)
+	moved := *e.boot
+	moved.Store.Objects = objects
+	budget.Work.ObjectBuffers += objectBuffers(objects)
+	budget.Work.Archives = budget.Work.Archives || gitWork(e.profile, &moved).Archives
+	return budget
 }
 
 // migrationReferences is every declared table this node's estate holds, the

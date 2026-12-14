@@ -70,7 +70,7 @@ func (b *Backend) getWide(ctx context.Context, name string, off, n int64) (io.Re
 	// request of the read at once, the one being streamed too.
 	ranges, stop := context.WithCancel(ctx)
 	asked := time.Now()
-	out, err := b.client.GetObject(ranges, b.rangeInput(name, off, int64(b.partBytes), nil))
+	out, err := b.engine.client.GetObject(ranges, b.rangeInput(name, off, int64(b.partBytes), nil))
 	switch {
 	case missing(err):
 		stop()
@@ -226,7 +226,7 @@ type wideRead struct {
 	end    int64           // where the read ends
 	pos    int64           // the next byte the reader is handed
 
-	// held is buffers held, each one of the node's spares ([spareParts]).
+	// held is buffers held, each one of the engine's spares ([Backend.spares]).
 	//
 	// THE READ IS AS WIDE AS ITS READER: a buffer is taken only while one is
 	// free, never waited for, up to [partsInFlight]: one to begin with, then
@@ -488,9 +488,13 @@ func (w *wideRead) fit(spent, waited time.Duration) {
 		w.debt = 0
 		// ONLY WHILE A RANGE IS LEFT TO PUT IT TO: a buffer taken with
 		// none would go straight back.
-		for w.held < want && (w.next < w.end || w.waiting() != nil) && w.b.takeSpare() {
+		for w.held < want && (w.next < w.end || w.waiting() != nil) {
+			buf, ok := w.b.spares.take()
+			if !ok {
+				break
+			}
 			w.held++
-			w.give(w.b.parts.Get().(*[]byte))
+			w.give(buf)
 		}
 		return
 	}
@@ -568,9 +572,11 @@ func (w *wideRead) plan() {
 	if w.broken.Load() {
 		return
 	}
-	if w.held == 0 && (w.next < w.end || w.waiting() != nil) && w.b.takeSpare() {
-		w.held++
-		w.give(w.b.parts.Get().(*[]byte))
+	if w.held == 0 && (w.next < w.end || w.waiting() != nil) {
+		if buf, ok := w.b.spares.take(); ok {
+			w.held++
+			w.give(buf)
+		}
 	}
 	if w.debt > 0 {
 		return
@@ -680,13 +686,12 @@ func (w *wideRead) ask(buf *[]byte) {
 
 // release gives a buffer, and the spare it was taken as, back to the node.
 //
-// SAFE TO POOL, unlike a failed upload's part: a range's bytes are read into
+// SAFE TO KEEP, unlike a failed upload's part: a range's bytes are read into
 // its buffer by its own goroutine, which is gone by the time its buffer is
 // released — handed out whole, or waited for by Close — and a response body
 // hands nothing it reads to the transport.
 func (w *wideRead) release(buf *[]byte) {
-	w.b.parts.Put(buf)
-	w.b.returnSpares(1)
+	w.b.spares.give(buf)
 	w.held--
 }
 
@@ -712,7 +717,7 @@ func (w *wideRead) fetch(r *rangeRead) {
 
 func (w *wideRead) fetchRange(r *rangeRead) error {
 	asked := time.Now()
-	out, err := w.b.client.GetObject(r.ctx, w.b.rangeInput(w.name, r.off, int64(r.n), w.etag))
+	out, err := w.b.engine.client.GetObject(r.ctx, w.b.rangeInput(w.name, r.off, int64(r.n), w.etag))
 	if err != nil {
 		return w.rangeFailed(r.off, err)
 	}

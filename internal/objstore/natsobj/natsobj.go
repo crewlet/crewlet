@@ -314,6 +314,53 @@ const (
 // them.
 const MessageBytes = 128 << 10
 
+// putHeldBytes is what a put holds beside its buffer, its publisher and its
+// state, which its buffer is charged with: a put of a few bytes is a put all
+// the same.
+//
+// 2 KiB, the most measured rounded up to whole KiB: 256 puts at once in one
+// process, each waiting on its body, held 1.4 KiB each above the heap before
+// them (1.7 KiB at 64, the fixed part spread over fewer). Less margin than
+// s3's [requestHeldBytes] because nothing varies: every put is one publisher
+// and its state, on the node's one connection, which is not the put's. It is
+// the live set's, apart from the heap room the node's line adds to it
+// (internal/nodebudget).
+const putHeldBytes = 2 << 10
+
+// putBuffersBytes is the most the node's puts hold in their buffers at once:
+// [memberWindow] messages, each with its put, 2 MiB. Each put holds one, of a
+// message or of its body where that is shorter, for its whole life.
+//
+// AS MANY PUTS AS THE WINDOW HAS MESSAGES: a put sends one message at a time
+// and waits for its share of the window before each, so a put past the
+// window's count would only wait there, holding its buffer.
+const putBuffersBytes = memberWindow * (MessageBytes + putHeldBytes)
+
+// BufferBytes is the most a node's nats backend holds at once: its puts'
+// buffers ([putBuffersBytes]) and the copies of their messages the
+// connection holds until the broker acknowledges them, at most a window's,
+// [memberWindow] messages (a link's is smaller, [jsapi.LinkWindow]), and its
+// served reads' ([servedBufferBytes]). internal/nodebudget counts it.
+const BufferBytes = putBuffersBytes + memberWindow*MessageBytes + servedBufferBytes
+
+// servedGetHeldBytes is what a served read holds on the node while a slow
+// client drains it, the serving API's part included: its hand of messages
+// ([readAhead]), its consumer's subscription, paced.Send's 64 KiB piece and
+// the client's connection's buffers. The broker's side is the serving
+// share's (internal/nodebudget), not this.
+//
+// 903 KiB, half again the most measured, rounded up to the KiB: 616,247
+// bytes a download, the most of 32 served plain from a broker over loopback
+// to clients reading 160 KiB/s, in ten runs of each build.
+const servedGetHeldBytes = 903 << 10
+
+// servedBufferBytes is the most the node's served reads hold: one
+// [servedGetHeldBytes] for each of [objstore.ServedReads], and the
+// compressors of the downloads gzipped as they stream
+// ([objstore.StreamedGzips]).
+const servedBufferBytes = objstore.ServedReads*servedGetHeldBytes +
+	objstore.StreamedGzips*objstore.GzipHeldBytes
+
 // Config is how the bucket is created.
 type Config struct {
 	// Replicas is the copies the broker keeps: the stream's own
@@ -386,6 +433,9 @@ type Backend struct {
 	// window ([Config.Window]) where across reads, the puts' own
 	// [memberWindow] where it does not.
 	window *jsapi.Window
+	// buffers is the budget every put's one buffer is taken from, waited for
+	// in arrival order ([putBuffersBytes]).
+	buffers *objstore.Buffers
 	// across says the connection crosses a link ([Config.AcrossLink]):
 	// downloads and walks then read their consumers a pull at a time, each
 	// taken from the window ([reading.fill]).
@@ -557,7 +607,8 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	// the floor would hold a member's dropped piece read seven seconds
 	// before it is asked again, where the read term asks it at two.
 	b := &Backend{js: js, stream: stream, leader: leader, pieces: leader, stall: objstore.Stall,
-		beginPace: listBeginPace, window: newMemberWindow(), api: api, timing: timing}
+		beginPace: listBeginPace, window: newMemberWindow(), buffers: objstore.NewBuffers(putBuffersBytes),
+		api: api, timing: timing}
 	if cfg.AcrossLink {
 		b.across, b.window, b.link = true, cfg.Window, cfg.Link
 		b.pieces = leader.Carrying(MessageBytes, objstore.MiBPace)

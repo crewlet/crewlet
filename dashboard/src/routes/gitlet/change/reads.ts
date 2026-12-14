@@ -17,7 +17,7 @@
  * # A part is read again when the detail says it moved, never on a clock
  *
  * The page's detail read (`ChangePage`) is the one read on a clock
- * ({@link CHANGE_POLL_MS}), and it carries what every part is a function of:
+ * (`CODE_LOG_POLL_MS`), and it carries what every part is a function of:
  * the change's `version`, which every record that changes its row counts — a
  * pushed revision, a retarget, its life — and its conversation's, which every
  * record on its conversation counts (`gitlet.ConversationRow.Version`), and when
@@ -67,13 +67,6 @@ import {
   type QueryRefusal,
 } from "~/protocol/index.ts";
 
-/**
- * How often an open change's detail is read again: a MINUTE, the workspace's
- * cadence on the code log, which has no push to the dashboard — a seat's
- * review reaches the open page by this read or by the reader's own press,
- * which asks again at once. Every part follows the detail (the file's doc).
- */
-export const CHANGE_POLL_MS = 60_000;
 /** A part of a change, as the page asks for it. */
 export type ChangePartName =
   | "moves"
