@@ -321,10 +321,6 @@ func trimmedPrefix(trim sandbox.ArchiveTrim, recorded sandbox.LinePrefix) sandbo
 // counted them ([trimMarked]); and the plan files it shed, where it shed any
 // (executor_session_plans_shed).
 func logTrim(ctx context.Context, harness string, archive sandbox.SessionArchive) {
-	if shed := archive.Trim.Shed; shed != nil {
-		log.InfoContext(ctx, "executor_session_plans_shed", "harness", harness, "session", archive.SessionID,
-			"archive_bytes", archive.Size, "named", len(shed.Files), "more", shed.More)
-	}
 	if !archive.Trim.Trimmed() {
 		return
 	}

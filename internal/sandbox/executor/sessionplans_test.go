@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -113,20 +115,22 @@ func TestAQwenTaskListTravelsWithItsSession(t *testing.T) {
 	}
 }
 
-// A TAKE KEEPS THE SHED ITS PACK NAMED ONLY WHERE EVERY READER READS IT, AND
-// NEVER TRUSTS THE WORD PAST A PACK'S SHAPE. The box's word on the plan files
-// its pack shed (planshed.go) rides the taken archive where every log reader
-// reads it (sandbox.SessionTake.ShedRead); else a pack that shed is refused as
-// too large, as before plans were shed, and one that shed nothing is kept. The
-// box is the run's own: a word sized for another archive, naming no plan file
-// of the session's, or in a shape no pack writes, says nothing. A capture past
-// the take's bound is refused whole. Claude Code's and Qwen Code's packs both.
+// A TAKE KEEPS THE SHED ITS PACK NAMED WHERE EVERY READER READS IT, AND LOGS
+// IT WHERE NOT. The box's word on the plan files its pack shed (planshed.go)
+// rides the taken archive where every log reader reads it
+// (sandbox.SessionTake.ShedRead); else the pack is kept naming none, and the
+// node's log names them. The word is the run's own box's: one sized for another
+// archive, naming no plan file of the session's, or in a shape no pack writes,
+// says nothing. A capture past the take's bound is refused whole. Claude Code's
+// and Qwen Code's packs. NOT PARALLEL: it reads the process's log.
 //
-// Mutations, each red: read no shed word; hold it to no archive's size, path
-// or line shape; keep a shed with a reader below; refuse an unshed pack with
-// one below; drop a pack's plan members; take an archive past its bound.
+// Mutations, each red: read no shed word; hold it to no archive's size, path or
+// line shape; name a shed, refuse it or leave it unlogged with a reader below;
+// drop a pack's plan members; take an archive past its bound.
 func TestATakeKeepsTheShedItsPackNamed(t *testing.T) {
-	t.Parallel()
+	logs := &lockedBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
 	for name, c := range map[string]struct {
 		box  func(*testing.T) (*executor.Runner, sandbox.Sandbox)
 		plan func(session string) string
@@ -207,12 +211,18 @@ func TestATakeKeepsTheShedItsPackNamed(t *testing.T) {
 				}
 				below, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
 					MaxBytes: size})
-				if below.Body != nil {
-					_ = below.Body.Close()
+				if err != nil || below.Body == nil {
+					t.Fatalf("a pack beside %s word, with a reader below the shed: %+v, %v, want it kept",
+						w.name, below, err)
 				}
-				if !errors.Is(err, executorkeep.ErrSessionTooLarge) {
-					t.Errorf("a pack beside %s word, with a reader below the shed, came to %v, want it refused "+
-						"as too large", w.name, err)
+				_ = below.Body.Close()
+				if below.Archive.Trim.Shed != nil {
+					t.Errorf("a take beside %s word, with a reader below the shed, names it: %+v", w.name,
+						below.Archive.Trim.Shed)
+				}
+				if w.want != nil && !shedLogged(logs.String(), res.SessionID, w.want) {
+					t.Errorf("a take beside %s word, with a reader below the shed, logged no line naming %+v "+
+						"for session %s:\n%s", w.name, w.want, res.SessionID, logs.String())
 				}
 				taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t),
 					MaxBytes: size, ShedRead: true})
@@ -230,4 +240,21 @@ func TestATakeKeepsTheShedItsPackNamed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// shedLogged reports whether logs hold this node's line naming shed, unrecorded,
+// of session: each file named with its size, and the rest counted.
+func shedLogged(logs, session string, shed *executorkeep.ShedPlans) bool {
+	for _, line := range strings.Split(logs, "\n") {
+		held := strings.Contains(line, "executor_session_plans_shed") &&
+			strings.Contains(line, "session="+session+" ") && strings.Contains(line, "recorded=false") &&
+			strings.Contains(line, fmt.Sprintf("more=%d more_bytes=%d", shed.More, shed.MoreBytes))
+		for _, f := range shed.Files {
+			held = held && strings.Contains(line, fmt.Sprintf("%s (%d bytes)", f.Path, f.Bytes))
+		}
+		if held {
+			return true
+		}
+	}
+	return false
 }

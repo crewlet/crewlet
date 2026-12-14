@@ -206,18 +206,14 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// ([Runner.wholeRead]).
 	archive.Trim = r.trimOf(ctx, box, archive)
 	// AND THE PLAN FILES IT SHED to fit (planshed.go), which a whole archive
-	// read in its place holds and so sheds none; while a node applying the
-	// log would defer a capture naming them, a pack that shed any is refused
-	// as one past the bound, as before plans were shed.
-	shed, said := r.shedOf(ctx, box, archive)
-	if said && !take.ShedRead {
-		_ = body.Close()
-		release(ctx)
-		return sandbox.TakenSession{}, fmt.Errorf("executor: the session's pack shed plan files to fit the %d "+
-			"bytes a session is kept at, and a node applying the executor log does not yet read a capture "+
-			"naming them: %w", take.MaxBytes, executorkeep.ErrSessionTooLarge)
+	// read in its place holds and so sheds none. The capture names them only
+	// once every node applying the log reads it; until then it is kept naming
+	// none, as record version 17, and this node's log alone says them.
+	shed := r.shedOf(ctx, box, archive)
+	logShed(ctx, r.harness.Name(), archive, shed, take.ShedRead)
+	if take.ShedRead {
+		archive.Trim.Shed = shed
 	}
-	archive.Trim.Shed = shed
 	// AND THE TRIMMED ONE, which a scrub that finds the whole one's text past
 	// the bound may fall back to (carryfallback.go).
 	var cut *sandbox.SessionArchive

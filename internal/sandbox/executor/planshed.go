@@ -120,30 +120,47 @@ var planShedMarkMaxBytes = 20 + executorkeep.ShedPlansMaxNamed*(20+1+executorkee
 // the archive it names by its size and to the session's own plan paths, so a
 // word an earlier pack left beside another archive says nothing. Nil where it
 // says nothing this build reads.
-func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox,
-	archive sandbox.SessionArchive) (shed *executorkeep.ShedPlans, said bool) {
-
+func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox, archive sandbox.SessionArchive) *executorkeep.ShedPlans {
 	row := sessionPlans[r.harness.Name()]
 	if row.Kind != planFiles {
-		return nil, false
+		return nil
 	}
 	mark, err := box.ReadTail(ctx, planShedMarkOf(archive.Path), planShedMarkMaxBytes)
 	if err != nil {
 		log.WarnContext(ctx, "executor_session_shed_unread", "harness", r.harness.Name(),
 			"session", archive.SessionID, "error", err.Error(), "detail", "the box's word on the plan files "+
 				"its pack shed could not be read, so the capture is kept naming none")
-		return nil, false
+		return nil
 	}
 	if mark.Size == 0 {
-		return nil, false
+		return nil
 	}
+	var shed *executorkeep.ShedPlans
 	if mark.Size <= int64(planShedMarkMaxBytes) {
 		shed = parseShedMark(string(mark.Data), archive.Size, row, archive.SessionID)
 	}
 	if shed == nil {
 		shedMarkRefused(ctx, r.harness.Name(), archive)
 	}
-	return shed, true
+	return shed
+}
+
+// logShed says on this node the plan files archive's pack shed, held to the
+// capture's bounds ([executorkeep.ShedPlans.Within]: eight named, each path
+// within [executorkeep.ShedPathMaxBytes] of plain bytes, the rest counted).
+// recorded says the capture names them too; while a node applying the executor
+// log does not read a capture naming them (record version 18), this line is
+// the only word of them: no v17 field says a shed honestly, the capture's loss
+// being for a capture not kept, and its trim for the transcript's cut.
+func logShed(ctx context.Context, harness string, archive sandbox.SessionArchive, shed *executorkeep.ShedPlans,
+	recorded bool) {
+
+	if shed == nil {
+		return
+	}
+	log.InfoContext(ctx, "executor_session_plans_shed", "harness", harness, "session", archive.SessionID,
+		"archive_bytes", archive.Size, "recorded", recorded, "named", len(shed.Files), "more", shed.More,
+		"more_bytes", shed.MoreBytes, "shed", shed.Sentence())
 }
 
 // parseShedMark reads a pack's word on the plan files it shed
