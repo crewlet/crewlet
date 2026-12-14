@@ -8,7 +8,7 @@
  * here is read twice.
  *
  * THE OPEN CONVERSATION IS THE OPEN ROOM. Its address is `?room=` on this page
- * (`nav.tsx`'s `openRoomOf`), so its scope, its detail, its actions and a
+ * (`places.ts`'s `openRoomOf`), so its scope, its detail, its actions and a
  * thread opened from it are the room's own, and it is drawn by the room's own
  * component: one conversation, wherever it is read.
  *

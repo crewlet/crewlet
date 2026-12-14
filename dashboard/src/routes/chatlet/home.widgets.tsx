@@ -44,7 +44,7 @@ import { useChatActivity, useCoalesced } from "~/lib/chatLive.ts";
 import { badgesAreMeasured, useChatRooms } from "~/lib/chatRooms.ts";
 import type { ChatAuthorKind } from "~/protocol/index.ts";
 import { bodyExcerpt } from "./Body.tsx";
-import { placeHref } from "./nav.tsx";
+import { placeHref } from "./places.ts";
 import { ENGINE_NAME } from "./people.ts";
 import { roomMark, roomTitle, unreadLabel } from "./rooms.ts";
 
