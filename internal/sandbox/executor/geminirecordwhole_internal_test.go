@@ -47,7 +47,7 @@ func geminiSyncEnds(patch, rewind json.RawMessage) bool { return len(patch) > 0 
 // geminiSummary is the summary a compression's user entry content holds,
 // trimmed as the walk trims it: its first text part a thought is not.
 func geminiSummary(content json.RawMessage, valueMax int) string {
-	for _, part := range geminiParts(content) {
+	for _, part := range chatPartsWhole(content) {
 		if part.Text != nil && !part.Thought {
 			return chatTrim(*part.Text, valueMax)
 		}
@@ -183,7 +183,7 @@ func (b *transcriptBuilder) geminiRespondedWhole(r geminiResponseWhole) error {
 		return nil
 	}
 	for _, raw := range calls {
-		call := geminiFunctionOf(raw, false)
+		call := chatFunctionOf(raw, false)
 		switch {
 		case call == nil:
 			continue
@@ -234,7 +234,7 @@ func geminiConfirmedWhole(_ context.Context, r io.Reader, takes []geminiAskedTak
 			restating = true
 			return nil
 		}
-		for _, part := range geminiParts(entry.Content) {
+		for _, part := range chatPartsWhole(entry.Content) {
 			if part.Text == nil {
 				continue
 			}

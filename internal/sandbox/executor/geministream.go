@@ -86,21 +86,6 @@ type geminiStats struct {
 	Cached int `json:"cached"`
 }
 
-// geminiToolInput is the field each of Gemini CLI's own tools takes its
-// subject in: run_shell_command its command, the file tools their file, the
-// directory tools their directory, glob and grep their pattern, the web tools
-// their query or URL.
-type geminiToolInput struct {
-	Command     json.RawMessage `json:"command"`
-	FilePath    json.RawMessage `json:"file_path"`
-	DirPath     json.RawMessage `json:"dir_path"`
-	Path        json.RawMessage `json:"path"`
-	Pattern     json.RawMessage `json:"pattern"`
-	Query       json.RawMessage `json:"query"`
-	URL         json.RawMessage `json:"url"`
-	Description json.RawMessage `json:"description"`
-}
-
 // geminiTokens is the usage line's sums, as the chat file names them: input
 // is each request's WHOLE prompt (the cached part inside it), tool the prompt
 // a model-side tool built, billed as input, and thoughts the reasoning,
@@ -204,7 +189,7 @@ func (d *geminiEvents) Line(line []byte) {
 		d.dropped = 0
 		d.seq++
 		for _, l := range activityline.Call(d.seq, firstNonBlank(looseString(ev.ToolName), "tool"),
-			geminiToolSubject(ev.Parameters)) {
+			qwenInputSubject(ev.Parameters)) {
 			d.transcript.add(l)
 		}
 		if id := looseString(ev.ToolID); id != "" {
@@ -415,20 +400,4 @@ func geminiErrorType(raw json.RawMessage) string {
 		return looseString(e.Type)
 	}
 	return ""
-}
-
-// geminiToolSubject is what one call works on: its subject field
-// ([geminiToolInput]), or for a tool with none (an MCP server's) its input as
-// compact JSON.
-func geminiToolSubject(raw json.RawMessage) string {
-	var in geminiToolInput
-	if wireObject(raw) && wireAlias(raw, &in) != nil {
-		in = geminiToolInput{}
-	}
-	if subject := firstNonBlank(looseString(in.Command), looseString(in.FilePath), looseString(in.DirPath),
-		looseString(in.Path), looseString(in.Pattern), looseString(in.Query), looseString(in.URL),
-		looseString(in.Description)); subject != "" {
-		return subject
-	}
-	return compactInput(raw)
 }

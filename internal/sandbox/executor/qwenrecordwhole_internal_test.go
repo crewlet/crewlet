@@ -81,7 +81,7 @@ func (b *transcriptBuilder) qwenSessionWhole(ctx context.Context, r io.Reader) e
 // qwenRespondedWhole adds one response's words and calls; a call whose tool's
 // redaction is refused is said in its place (R6).
 func (b *transcriptBuilder) qwenRespondedWhole(at time.Time, parts json.RawMessage) error {
-	for _, part := range geminiParts(parts) {
+	for _, part := range chatPartsWhole(parts) {
 		switch {
 		case part.Call != nil && b.refusedName(part.Call.Name):
 			if err := b.add(TranscriptEntry{Kind: EntryUnread, Thread: b.thread}, unredactedText); err != nil {
@@ -143,7 +143,7 @@ func qwenCompactionWhole(payload json.RawMessage, valueMax int) (summary string,
 		if looseString(entry.Role) != "user" {
 			continue
 		}
-		for _, part := range geminiParts(entry.Parts) {
+		for _, part := range chatPartsWhole(entry.Parts) {
 			if part.Text != nil && !part.Thought && strings.TrimSpace(*part.Text) != "" {
 				texts = append(texts, chatTrim(*part.Text, valueMax))
 			}

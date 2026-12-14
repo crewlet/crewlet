@@ -596,11 +596,11 @@ func (w *lineWalk) geminiContent(k jsonscan.Kind, r *geminiCountRecord, words *g
 		words.partEnd(words.untrimmed() > 0, false)
 		return err
 	case jsonscan.ObjectStart:
-		return w.geminiPart(k, 0, r, nil, again)
+		return w.chatPartWhole(k, 0, r, nil, again)
 	case jsonscan.ArrayStart:
 		i := 0
 		return w.elements(func(k jsonscan.Kind) (bool, error) {
-			err := w.geminiPart(k, i, r, words, again)
+			err := w.chatPartWhole(k, i, r, words, again)
 			i++
 			return true, err
 		})
@@ -609,7 +609,7 @@ func (w *lineWalk) geminiContent(k jsonscan.Kind, r *geminiCountRecord, words *g
 	return w.skip(k)
 }
 
-// The members of a part [lineWalk.geminiPart] reads, a bit each for [twice].
+// The members of a part [lineWalk.chatPartWhole] reads, a bit each for [twice].
 const (
 	geminiCountPartText uint16 = 1 << iota
 	geminiCountPartAnswer
@@ -618,10 +618,10 @@ const (
 	geminiCountPartFile
 )
 
-// geminiPart reads the i'th part of a record's content, the value k begins,
+// chatPartWhole reads the i'th part of a record's content, the value k begins,
 // into r: a text, an answer, media, or anything else at its JSON's length,
 // its call kept; and its text into words where not nil ([geminiWords]).
-func (w *lineWalk) geminiPart(k jsonscan.Kind, i int, r *geminiCountRecord, words *geminiWords,
+func (w *lineWalk) chatPartWhole(k jsonscan.Kind, i int, r *geminiCountRecord, words *geminiWords,
 	again *bool) error {
 	if k != jsonscan.ObjectStart {
 		r.marks = r.marks.with(sandbox.CountUnread)

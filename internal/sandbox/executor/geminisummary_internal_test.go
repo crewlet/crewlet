@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,7 +87,7 @@ func geminiIDWhole(raw json.RawMessage) string {
 // geminiWordsOf is content's words as a summary's ([geminiWords]).
 func geminiWordsOf(content json.RawMessage) summaryText {
 	var words summaryText
-	for _, part := range geminiParts(content) {
+	for _, part := range chatPartsWhole(content) {
 		if part.Text != nil && !part.Thought {
 			words.set = true
 			if text := chatTrim(*part.Text, TranscriptValueMaxBytes); len(text) > summaryReadMaxBytes {
@@ -282,19 +281,6 @@ func geminiSummaryOnTheWalk(ctx context.Context, chat string) sandbox.ThreadSumm
 	return c.summary(chatFileLines(ctx, strings.NewReader(chat), c, &large))
 }
 
-// geminiSummaryString is a summary in a line: its size and digest, why it is
-// unread, or none.
-func geminiSummaryString(s sandbox.ThreadSummary) string {
-	switch {
-	case s.Unread != "":
-		return "unread: " + s.Unread
-	case s.Text == "":
-		return "none"
-	}
-	sum := sha256.Sum256([]byte(s.Text))
-	return fmt.Sprintf("text:%d:%x", len(s.Text), sum[:8])
-}
-
 // A GEMINI CLI SUMMARY ON THE COUNT'S WALK IS ITS WHOLE-LINE REPLAY: the
 // newest summary a box read finds on its count's walk ([geminiSummaryCapture])
 // is the whole-line replay's ([geminiSummaryWhole]) over every chat file the
@@ -309,8 +295,8 @@ func TestAGeminiSummaryOnTheCountsWalkIsItsWholeLineReplay(t *testing.T) {
 	eachChatCountRecord(t, chatCountHarnessOf(t, "gemini"), func(t *testing.T, name, record string) {
 		got, want := geminiSummaryOnTheWalk(t.Context(), record), geminiSummaryWholeOf(record)
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: the summary on the walk reads %s, want %s", name, geminiSummaryString(got),
-				geminiSummaryString(want))
+			t.Errorf("%s: the summary on the walk reads %s, want %s", name, summaryString(got),
+				summaryString(want))
 		}
 	})
 }
@@ -349,7 +335,7 @@ func TestAGeminiSummaryIsTheNewestStandingInItsHistory(t *testing.T) {
 		unread   = "unread: a compression's summary is on a line the count could not read"
 		regone   = "unread: a compression's summary is a record the chat file had let go of"
 	)
-	words := func(s string) string { return geminiSummaryString(sandbox.ThreadSummary{Text: s}) }
+	words := func(s string) string { return summaryString(sandbox.ThreadSummary{Text: s}) }
 	for _, c := range []struct {
 		name  string
 		lines []string
@@ -417,7 +403,7 @@ func TestAGeminiSummaryIsTheNewestStandingInItsHistory(t *testing.T) {
 		if !strings.HasSuffix(c.name, ", torn") {
 			chat += "\n"
 		}
-		if got := geminiSummaryString(geminiSummaryOnTheWalk(t.Context(), chat)); got != c.want {
+		if got := summaryString(geminiSummaryOnTheWalk(t.Context(), chat)); got != c.want {
 			t.Errorf("%s: the summary reads %s, want %s", c.name, got, c.want)
 		}
 	}
@@ -452,7 +438,7 @@ func TestEveryRecordedGeminiSummaryReadsAsBeforeTheCountsWalk(t *testing.T) {
 		} else {
 			want = "none"
 		}
-		got := geminiSummaryString(geminiSummaryOnTheWalk(t.Context(), strings.Join(f.lines, "\n")+"\n"))
+		got := summaryString(geminiSummaryOnTheWalk(t.Context(), strings.Join(f.lines, "\n")+"\n"))
 		if got != want {
 			t.Errorf("%s: the summary reads %s, want %s", name, got, want)
 		}

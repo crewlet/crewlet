@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -826,4 +828,17 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 			}
 		})
 	}
+}
+
+// summaryString is a summary in a line: its size and digest, why it is
+// unread, or none.
+func summaryString(s sandbox.ThreadSummary) string {
+	switch {
+	case s.Unread != "":
+		return "unread: " + s.Unread
+	case s.Text == "":
+		return "none"
+	}
+	sum := sha256.Sum256([]byte(s.Text))
+	return fmt.Sprintf("text:%d:%x", len(s.Text), sum[:8])
 }

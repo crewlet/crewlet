@@ -243,7 +243,7 @@ func geminiTextsIn(record string) []string {
 		if json.Unmarshal([]byte(line), &e) != nil || e.Type != "user" {
 			continue
 		}
-		for _, part := range geminiParts(e.Content) {
+		for _, part := range chatPartsWhole(e.Content) {
 			if part.Text != nil {
 				texts = append(texts, *part.Text)
 			}

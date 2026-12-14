@@ -326,8 +326,8 @@ func TestEveryRecordedClaudeSummaryReadsAsBeforeTheWalk(t *testing.T) {
 			want = "none"
 		}
 		read++
-		if got, _ := claudeSummaryOnTheWalk(t, string(raw), 0); geminiSummaryString(got) != want {
-			t.Errorf("%s: the summary reads %s, want %s", name, geminiSummaryString(got), want)
+		if got, _ := claudeSummaryOnTheWalk(t, string(raw), 0); summaryString(got) != want {
+			t.Errorf("%s: the summary reads %s, want %s", name, summaryString(got), want)
 		}
 		return nil
 	})
