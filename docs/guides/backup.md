@@ -29,7 +29,7 @@ Durable state lives in six places:
 
 | Estate | Where | What it holds |
 |---|---|---|
-| **The node's own store file** | `store.path`, with its `-wal` sidecar | The seat's memory (diary, episodes, counterparty profiles, synthesized skills, onboarding markers), also [replicated onto the stream](../concepts/seat-ownership.md#a-seats-memory-follows-it): this file is a cache of what the memory sync has carried there and the only copy of what it has not (see **Held twice** below). Held here **only**: the audit event log (30 days), scheduled-run history, the company-config revision history, the [secret store's](../concepts/secret-store.md) bootstrap rows, and this node's record of any snapshot it has adopted |
+| **The node's own store file** | `store.path`, with its `-wal` sidecar | The seat's memory (diary, episodes, onboarding markers), also [replicated onto the stream](../concepts/seat-ownership.md#a-seats-memory-follows-it): this file is a cache of what the memory sync has carried there and the only copy of what it has not (see **Held twice** below). Held here **only**: the audit event log (30 days), scheduled-run history, the company-config revision history, the [secret store's](../concepts/secret-store.md) bootstrap rows, and this node's record of any snapshot it has adopted |
 | **The replicated estate** | `store.replicated_path`, with its `-wal` sidecar | Everything a state log's applier derives from the fleet's records (Worklet, Doclet's pages, the embeddings that search them, the [identity directory](../concepts/identity-and-access.md), the company's [git repositories](../concepts/gitlet.md), every data node's [daily usage](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day), the artifacts and their datastores, Ask Crewlet's conversations, the engine's own chat and the rows naming each seat's executor sessions), plus the checkpoint of how far this node has applied. Derivable by replay **only while the log still holds the records**: past the trim floor, a node with no copy of this file adopts a peer's snapshot |
 | **The object store** | `store.objects`: the `OBJ_crewlet_files` stream on the broker's members (`nats`, the default), or an S3-compatible bucket (`s3`) | The bytes of the company's [files](../concepts/object-store.md), one object per upload, and of each seat's sealed executor sessions, one per capture. **One store the whole fleet shares**, not any node's directory. The rows naming the files are in the replicated estate |
 | **The stream estate** | `stream.store_dir` per embedded member, or the external NATS cluster | Agent mailboxes (unacked in-flight work), the shared event and config streams, one ordered **log per state-log domain** (the record of truth the replicated estate is derived from), and every [coordination](../concepts/coordination.md) KV bucket: seat, presence and duty leases and fencing epochs, the activation pointer and the current company document it names, the completion ledger, delivery dedupe, budget counters, scheduled-fire claims, the executors' records, each human seat's chat read state and Home board, the sealed credentials |
@@ -119,7 +119,7 @@ The same screen shows what the fleet has backed up ([`GET /backups`](../referenc
 
 `crewlet backup` runs against **one** node and copies what that node can reach, which is not what it owns.
 
-The **stream estate is the fleet's**, so any node's copy of it is the whole company's: the mailboxes, leases and epochs, activation pointer and the company document it names, completion ledger, budget counters, sealed credentials, and (since a seat's memory is [replicated onto it](../concepts/seat-ownership.md#a-seats-memory-follows-it)) every seat's diary, episodes, profiles and skills, whichever node wrote them. On a clustered embedded stream one member's snapshot carries what its peers hold.
+The **stream estate is the fleet's**, so any node's copy of it is the whole company's: the mailboxes, leases and epochs, activation pointer and the company document it names, completion ledger, budget counters, sealed credentials, and (since a seat's memory is [replicated onto it](../concepts/seat-ownership.md#a-seats-memory-follows-it)) every seat's diary, episodes and onboarding markers, whichever node wrote them. On a clustered embedded stream one member's snapshot carries what its peers hold.
 
 A node is **two** database files, and they answer differently.
 
@@ -499,7 +499,7 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   Lost: that node's audit log, scheduled-run history, config revision history
   and the seat memory the changelog had not acknowledged (see **Held twice**
   above). Start with an empty store; it migrates fresh and seats arrive
-  remembering what the changelog holds, a refined skill's versions included. A
+  remembering what the changelog holds. A
   lost replicated database is re-derived as [above](#what-state-exists-and-where)
   describes, and the node rebuilds each log's reader at the checkpoint its new
   rows hold, so records its old reader acknowledged are delivered again (see

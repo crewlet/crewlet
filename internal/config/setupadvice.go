@@ -24,9 +24,6 @@ const (
 	// ClassHealthUnheld is a company with agent seats none of which holds
 	// `health_tools`, so an alarm wakes nobody.
 	ClassHealthUnheld AdvisoryClass = "grant.health_unheld"
-	// ClassAuxiliaryModel is an agent seat whose reflection and summaries
-	// run on the very model its executor runs on.
-	ClassAuxiliaryModel AdvisoryClass = "learning.auxiliary_model"
 	// ClassScheduleFrequent is a schedule that fires
 	// [FrequentScheduleFires] or more times in a day.
 	ClassScheduleFrequent AdvisoryClass = "schedule.frequent"
@@ -37,8 +34,7 @@ const (
 )
 
 // AdvisoryClasses is every class, in the order the advisor lists them.
-var AdvisoryClasses = []AdvisoryClass{ClassHealthUnheld, ClassAuxiliaryModel, ClassScheduleFrequent,
-	ClassDirectBox}
+var AdvisoryClasses = []AdvisoryClass{ClassHealthUnheld, ClassScheduleFrequent, ClassDirectBox}
 
 // Valid reports whether c is one of [AdvisoryClasses].
 func (c AdvisoryClass) Valid() bool { return slices.Contains(AdvisoryClasses, c) }
@@ -62,14 +58,11 @@ func classed(class AdvisoryClass, a advice, path Path, message string) Warning {
 	return w
 }
 
-// The words of the four classed advisories ([AdvisoryClasses]).
+// The words of the three classed advisories ([AdvisoryClasses]).
 var (
 	healthAdvice = says("No agent watches the engine's own alarms",
 		"No agent is told when an alarm fires, so nobody hears of it until someone opens the "+
 			"dashboard. Let one agent watch the engine's health.")
-	auxiliaryAdvice = says("Agents that learn on their main model",
-		"Learning runs on the same model as the agent's own work, so it costs more than it "+
-			"needs to. Choose a smaller model for learning.")
 	scheduleAdvice = says(fmt.Sprintf("Schedules run %d or more times a day", FrequentScheduleFires),
 		"Each run starts a turn whether or not anything changed, and every turn costs. Run it "+
 			"less often, or date a task for when to check.")
@@ -105,47 +98,6 @@ func (c *Company) healthWarnings() []Warning {
 		"no agent seat holds health_tools, so an alarm that fires on a node wakes no "+
 			"agent and nobody hears it until a person opens the dashboard. Set "+
 			"health_tools on the seat that looks after operations")}
-}
-
-// auxiliaryWarnings advises every agent seat whose auxiliary chain starts on
-// the same model as its executor chain: reflection, summaries and the memory
-// writers run after the seat's turns, so on the executor's model they cost a
-// share of the seat's own spend for work a smaller model does.
-//
-// RESOLVED BY [phase.Resolve], the call a launch and every side pass resolve
-// their chain through, so the advice and the run cannot disagree about which
-// entry a phase lands on. The same model is the same entry, or two entries
-// driving one harness with one model id.
-func (c *Company) auxiliaryWarnings() []Warning {
-	models := c.Providers.PhaseModels()
-	if len(models.Order) == 0 {
-		return nil
-	}
-	var out []Warning
-	for role, path := range c.EachRole() {
-		if role.Kind == org.KindHuman {
-			continue
-		}
-		seat := role.Seat()
-		execRes, auxRes := phase.Resolve(seat, phase.Execute, models), phase.Resolve(seat, phase.Auxiliary, models)
-		if execRes.Fleet != "" || auxRes.Fleet != "" {
-			continue // the advice names one entry, and a fleet's work moves between its members
-		}
-		exec, aux := execRes.Keys, auxRes.Keys
-		if len(exec) == 0 || len(aux) == 0 || !c.SameModel(exec[0], aux[0]) {
-			continue
-		}
-		handle := seat.Handle()
-		w := classed(ClassAuxiliaryModel, auxiliaryAdvice, at(path, "llm_auxiliary"), fmt.Sprintf(
-			"%s's reflection and summaries run on providers.llm.%s, the model its "+
-				"executor runs on, so learning costs a share of the seat's own spend "+
-				"at that model's price. Point llm_auxiliary at an entry with a smaller model",
-			handle, aux[0]))
-		// NO ITEM: the seat is all that tells two apart, so several are named as a count.
-		w.Seat = handle
-		out = append(out, w)
-	}
-	return out
 }
 
 // ModelName is a providers.llm entry as a person reads it: its model, or its

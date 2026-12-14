@@ -97,11 +97,6 @@ var keptOutOfTurnBands = map[string]string{
 		"that no turn ran on it. Permanent",
 	"notification_skipped": "the notification routing gate dropping a delivery " +
 		"(internal/notify/service.go), before any seat is woken. Permanent",
-	"skill_promoted": "the curator duty promoting one unit's skill off a " +
-		"CLUSTER of many seats' turns (internal/learning/promote.go). It names " +
-		"no turn because there is no single right one to name — the same reason " +
-		"skill_synthesized carries an empty turn id on its clustered path. " +
-		"Permanent",
 }
 
 // TestTurnBandsNameOnlyTurnScopedEvents holds the Turn screen's four bands

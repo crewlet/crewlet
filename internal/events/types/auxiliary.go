@@ -9,13 +9,13 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 )
 
-// Auxiliary spend: what the cheap model a seat's `llm_auxiliary` names cost for
-// work that is not a phase of a turn (wake triage, reflection, background
-// learning, a person's Dashboard Assistant). Those calls reached
-// no event, so spend figures understated them. Not an `agent_phase_completed`
-// with `phase: auxiliary`: that type DRIVES the live seat state, so a late call
-// would reopen an ended turn and clear a held provider stop; this type is read
-// by no state machine.
+// Auxiliary spend: what a model call cost for work that is not a phase of a
+// turn: wake triage (`llm_triage`), the provider park's probe, the Advisor's
+// model pass (`advisor.model`) and a person's Dashboard Assistant
+// (`assistant.model`). Those calls reached no event, so spend figures
+// understated them. Not an `agent_phase_completed` with `phase: auxiliary`:
+// that type DRIVES the live seat state, so a late call would reopen an ended
+// turn and clear a held provider stop; this type is read by no state machine.
 //
 // COALESCED: one record per key (stage, seat or person, turn, purpose, model,
 // provider entry, company day) per ledger flush (internal/auxspend). ACCOUNTING,
@@ -34,22 +34,15 @@ func init() {
 type AuxStage string
 
 const (
-	// AuxStageTurn is spent INSIDE a turn, for that turn's work: its
-	// turn-start context, the rewrites its ledgers and its judge's
-	// evidence needed, a worker's answer condensed for it, its card.
-	// It is part of the turn's cost and is charged to the work item the
-	// turn is on (ADR-0022).
+	// AuxStageTurn is spent for a turn's work: a busy seat's wake triage,
+	// while the turn's run is parked. It is part of the turn's cost as the
+	// history reads it, filed under the run and its unit of work, and never
+	// charged to the work item the turn is on: no segment is open to pay it
+	// (ADR-0022).
 	AuxStageTurn AuxStage = "turn"
 
-	// AuxStageReflection is spent AFTER a turn, on the seat's behalf:
-	// the reflection workers. Drawn beside the turn and counted on the
-	// seat's day, and never in the turn's own total or on its work item —
-	// it is how much the seat had to remember, not what the work cost.
-	AuxStageReflection AuxStage = "reflection"
-
-	// AuxStageBackground is spent on no turn: the episode compaction,
-	// skill clustering and skill promotion passes, and the provider park's
-	// probe.
+	// AuxStageBackground is spent on no turn: the provider park's probe
+	// and the Advisor's model pass.
 	AuxStageBackground AuxStage = "background"
 
 	// AuxStageOperator is spent for a PERSON: every round of their Dashboard
@@ -59,7 +52,7 @@ const (
 )
 
 // AuxStages is every stage this build publishes.
-var AuxStages = []AuxStage{AuxStageTurn, AuxStageReflection, AuxStageBackground, AuxStageOperator}
+var AuxStages = []AuxStage{AuxStageTurn, AuxStageBackground, AuxStageOperator}
 
 // Valid reports whether this build knows the stage.
 func (s AuxStage) Valid() bool { return slices.Contains(AuxStages, s) }
@@ -73,21 +66,6 @@ type AuxPurpose string
 // The callers. Each is the one site that makes the call, so a purpose names a
 // line of code a reader can find.
 const (
-	// AuxPersistDecider classifies a finished turn for the diary.
-	AuxPersistDecider AuxPurpose = "persist_decider"
-	// AuxCounterpartyProfiler updates what a seat knows about a party.
-	AuxCounterpartyProfiler AuxPurpose = "counterparty_profiler"
-	// AuxSkillSynthesizer drafts a skill from one turn.
-	AuxSkillSynthesizer AuxPurpose = "skill_synthesizer"
-	// AuxSkillRefiner refines a skill a turn used.
-	AuxSkillRefiner AuxPurpose = "skill_refiner"
-
-	// AuxEpisodeCompaction summarises a cluster of a seat's old episodes.
-	AuxEpisodeCompaction AuxPurpose = "episode_compaction"
-	// AuxSkillClustering drafts a skill from a cluster of episodes.
-	AuxSkillClustering AuxPurpose = "skill_clustering"
-	// AuxSkillPromotion promotes sibling skills to a unit's skill.
-	AuxSkillPromotion AuxPurpose = "skill_promotion"
 	// AuxProviderProbe asks a limited chain whether its usage limit has
 	// lifted: one short call when the first of its entries is tried again,
 	// outside any delivery, for every seat parked on it
@@ -122,29 +100,12 @@ const (
 
 // auxPurposes is every purpose this build publishes.
 var auxPurposes = []AuxPurpose{
-	AuxPersistDecider, AuxCounterpartyProfiler, AuxSkillSynthesizer, AuxSkillRefiner,
-	AuxEpisodeCompaction, AuxSkillClustering, AuxSkillPromotion, AuxProviderProbe,
-	AuxAssistantTurn, AuxAssistantTitle,
-	AuxAssistantBrief, AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage,
+	AuxProviderProbe, AuxAssistantTurn, AuxAssistantTitle, AuxAssistantBrief,
+	AuxAssistantSummary, AuxAssistantSearch, AuxAdvisorModel, AuxWakeTriage,
 }
 
 // AuxPurposes is every purpose this build publishes.
 func AuxPurposes() []AuxPurpose { return slices.Clone(auxPurposes) }
-
-// HeldByShare reports a learning purpose the share may hold: every one but the
-// compaction the raw-episode cap asks for, which keeps the rows bounded.
-func (p AuxPurpose) HeldByShare() bool { return p.Learning() && p != AuxEpisodeCompaction }
-
-// Learning reports a purpose that is a seat's learning: remembering a turn and
-// curating what it learned, which learning.max_share holds to its share.
-func (p AuxPurpose) Learning() bool {
-	switch p {
-	case AuxPersistDecider, AuxCounterpartyProfiler, AuxSkillSynthesizer, AuxSkillRefiner,
-		AuxEpisodeCompaction, AuxSkillClustering, AuxSkillPromotion:
-		return true
-	}
-	return false
-}
 
 // Valid reports whether this build knows the purpose.
 func (p AuxPurpose) Valid() bool { return slices.Contains(auxPurposes, p) }
@@ -168,8 +129,7 @@ type AuxiliarySpend struct {
 	// ActorSeat and ActorRole are the PERSON the calls were made for,
 	// set instead of the three above: on [AuxStageOperator], the human seat
 	// the asking principal acts as (iam.RecordOwner; a principal bound to none
-	// charges the company and names nobody); on [AuxStageBackground], the human
-	// seat leading the unit whose pass ran. A SEAT HANDLE, never an identity
+	// charges the company and names nobody). A SEAT HANDLE, never an identity
 	// estate person id. NOT `agent_id` and `role`: a person has no agent id,
 	// and `role` fills the store's `agent_role` column, which every per-seat
 	// read prints as an AGENT seat's name. The live projection (keyed by
@@ -181,8 +141,8 @@ type AuxiliarySpend struct {
 	Purpose AuxPurpose `json:"purpose"`
 
 	// TurnID is the RUN the calls were made in or for, and WorkKey the
-	// unit of work behind it (ADR-0017). Set on [AuxStageTurn] and
-	// [AuxStageReflection]; empty on the other two, which serve no turn.
+	// unit of work behind it (ADR-0017). Set on [AuxStageTurn]; empty on
+	// the other two, which serve no turn.
 	TurnID  string `json:"turn_id,omitempty"`
 	WorkKey string `json:"work_key,omitempty"`
 

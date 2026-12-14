@@ -63,9 +63,9 @@ func owned(a advisor.Answer) []string {
 func TestTheLiveShapeRaisesExactlyTheStaticClasses(t *testing.T) {
 	t.Parallel()
 	got := owned(read(liveShape(t), "r1"))
-	// ONE FINDING PER CAUSE: every seat learning on its main model, and
-	// every schedule running too often, inside one finding each.
-	want := []string{"grant.health_unheld:", "learning.auxiliary_model:", "schedule.frequent:"}
+	// ONE FINDING PER CAUSE: every schedule running too often inside one
+	// finding.
+	want := []string{"grant.health_unheld:", "schedule.frequent:"}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings with a change =\n  %v\nwant\n  %v", got, want)
 	}
@@ -288,7 +288,7 @@ func TestAFindingFromAWarningIsListedInItsRulesWords(t *testing.T) {
 		}
 	}
 	for _, class := range []advisor.Class{advisor.ClassConfigAdvisory, advisor.ClassConfigReference,
-		advisor.ClassAuxiliaryModel, advisor.ClassScheduleFrequent, advisor.ClassHealthUnheld} {
+		advisor.ClassScheduleFrequent, advisor.ClassHealthUnheld} {
 		if !seen[class] {
 			t.Errorf("%s is never listed here, so its words are not checked", class)
 		}
@@ -368,26 +368,6 @@ func TestAHealthChangeIsOfferedForEveryAgentAndNoPerson(t *testing.T) {
 		return
 	}
 	t.Fatal("no health finding")
-}
-
-func TestALearningChangeIsNeverToTheModelItAlreadyRunsOn(t *testing.T) {
-	t.Parallel()
-	for _, f := range read(liveShape(t), "r1").Findings {
-		if f.Class != advisor.ClassAuxiliaryModel {
-			continue
-		}
-		if len(f.Fix.Options) != 1 || f.Fix.Options[0].Change.Set["llm_auxiliary"] == nil {
-			t.Fatalf("options = %+v, want the one smaller model", f.Fix.Options)
-		}
-	}
-	only := company(t, "name: Acme\nproviders:\n  llm:\n    default:\n      harness: claude-code\n"+
-		"      model: opus\nroles:\n  - name: PM\n    health_tools: true\n")
-	for _, f := range read(only, "r1").Findings {
-		if f.Class == advisor.ClassAuxiliaryModel &&
-			(f.Fix.Kind != advisor.FixOpenSetting || f.Fix.Setting != "providers.llm") {
-			t.Errorf("with one model the fix = %+v, want the models opened to add a smaller one", f.Fix)
-		}
-	}
 }
 
 func TestAUnitsScheduleIsChangedOnItsUnit(t *testing.T) {

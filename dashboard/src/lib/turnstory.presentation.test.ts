@@ -20,10 +20,10 @@ describe("a row on a page about one seat", () => {
   });
 
   test("leaves a name that is not at the front", () => {
-    // The counterparty profiler names its SUBJECT mid-sentence. That is not
-    // the seat talking about itself, and cutting it would change the fact.
-    expect(withoutActor("PM updated 1 trait(s) on Agent CEO", "Agent CEO")).toBe(
-      "PM updated 1 trait(s) on Agent CEO",
+    // A row about another seat's act names this seat mid-sentence. That is
+    // not the seat talking about itself, and cutting it would change the fact.
+    expect(withoutActor("PM asked Agent CEO for the weekly numbers", "Agent CEO")).toBe(
+      "PM asked Agent CEO for the weekly numbers",
     );
   });
 

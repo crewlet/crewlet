@@ -44,14 +44,17 @@ func (o JobOptions) check() error {
 
 // Poll is what a poll's answer carries of a person's control, as a job's
 // control states it: the hold the box is to keep, nil for none, ended, lapsed
-// or unread; and the commands queued for the box past the poll's after that
-// fit, with the cursor that passes them (the package doc's "The commands").
-// Each is the caller's own: Commands is a list apart from the queue, never
-// nil.
+// or unread; the commands queued for the box past the poll's after that fit,
+// with the cursor that passes them (the package doc's "The commands"); and
+// Fast, whether its box is asked for browser.ControlFPS frames a second, while
+// the hold is stated, the box plays batch and its relay named that rate (the
+// package doc's "How fast a person's input showed"). Each is the caller's own:
+// Commands is a list apart from the queue, never nil.
 type Poll struct {
 	Hold     *browser.Hold
 	Cursor   int64
 	Commands []browser.Command
+	Fast     bool
 }
 
 // holdTTL is a stated hold's ttl_ms, how long past a poll's answer its box
@@ -102,11 +105,12 @@ type Job struct {
 	unreadable bool
 	overdue    *time.Timer
 	// plays is every part of a person's control the box named in a
-	// check-in, kept for the job's life (view.go), helperIn whether one of
-	// its helper's has come, its supervisor answering, before which what it
-	// plays is unknown, and boxHeld the epoch the newest state says the box
-	// holds, 0 for none.
+	// check-in and rates every frame rate its relay did, each kept for the
+	// job's life (view.go), helperIn whether one of its helper's has come,
+	// its supervisor answering, before which what it plays is unknown, and
+	// boxHeld the epoch the newest state says the box holds, 0 for none.
 	plays    []browser.Play
+	rates    []int
 	helperIn bool
 	boxHeld  int64
 	// heldEpoch is the epoch the box last said it holds, heldSince when it
@@ -158,16 +162,20 @@ type Job struct {
 	// for, nil for none (batch.go).
 	batches map[int64]map[int64]*batchRecord
 	next    *landing
+	// latency is how fast each epoch's batches showed, kept and let go with
+	// its batches (latency.go).
+	latency map[int64]*holdLatency
 }
 
 // said is what a job's poll answer says, compared before and after a change:
-// whether it waits for the first read, the hold it states, and the newest
-// command it queued.
+// whether it waits for the first read, the hold it states, the newest command
+// it queued, and whether it asks the control rate.
 type said struct {
 	notRead bool
 	holds   bool
 	hold    browser.Hold
 	queued  int64
+	fast    bool
 }
 
 // Attach hands the job its hub's wake, which raises the hub's level and
@@ -184,9 +192,11 @@ func (j *Job) Attach(wake func()) {
 // Poll is what the hub's poll answer carries now: [browser.ErrHoldUnread]
 // until the job's first read of its lease lands, then the live tenure that
 // read found, restated on every answer while its word holds, and no hold once
-// it is none, ended, lapsed or unread; and the commands queued past after,
-// the cursor the poll names, which passes those up to it, as many as fit
-// room, the bytes the answer's bound leaves beside the hub's own fields.
+// it is none, ended, lapsed or unread; the commands queued past after, the
+// cursor the poll names, which passes those up to it, as many as fit room,
+// the bytes the answer's bound leaves beside the hub's own fields; and the
+// control rate while that hold is stated, its box plays batch and its relay
+// named that rate.
 func (j *Job) Poll(after int64, room int) (Poll, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -213,13 +223,14 @@ func (j *Job) answerLocked() (Poll, error) {
 	return Poll{Hold: &browser.Hold{Job: j.launchID, Epoch: t.Epoch, TTLMS: holdTTL.Milliseconds(),
 		Refusal: refusalWords(j.boundary, t.Holder.Seat, t.TakenAt),
 		Cut:     cutWords(j.boundary, t.Holder.Seat, t.TakenAt),
-		Lost:    lostWords(j.boundary, t.Holder.Seat, t.TakenAt)}}, nil
+		Lost:    lostWords(j.boundary, t.Holder.Seat, t.TakenAt)},
+		Fast: slices.Contains(j.plays, browser.PlayBatch) && slices.Contains(j.rates, browser.ControlFPS)}, nil
 }
 
 // saidLocked is what the poll answer says now; under mu.
 func (j *Job) saidLocked() said {
 	p, err := j.answerLocked()
-	s := said{notRead: err != nil, holds: p.Hold != nil, queued: j.commands.seq}
+	s := said{notRead: err != nil, holds: p.Hold != nil, queued: j.commands.seq, fast: p.Fast}
 	if s.holds {
 		s.hold = *p.Hold
 	}
@@ -285,16 +296,17 @@ func (j *Job) Close(runOver bool) {
 	stopTimer(&j.overdue)
 	stopTimer(&j.idle)
 	j.closeTracesLocked()
+	live := j.live
+	var held Held
+	if live != nil {
+		held = j.heldLocked(*live)
+		held.Latency = j.latency[live.Epoch].latency()
+	}
 	for epoch := range j.batches {
 		j.dropBatchesLocked(epoch)
 	}
 	j.settleLocked(false)
 	j.movedWaitsLocked()
-	live := j.live
-	var held Held
-	if live != nil {
-		held = j.heldLocked(*live)
-	}
 	j.mu.Unlock()
 	j.end()
 	j.controls.forget(j)

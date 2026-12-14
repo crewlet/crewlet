@@ -62,13 +62,14 @@ func (p *publishedHolds) Publish(_ context.Context, topic string, ev *events.Eve
 // traced is published as its turn's agent_turn_browser_held, its agent, role,
 // turn, work key and trace read from the run's record and never the job's own
 // names, its source the role, at the end's instant, under an id derived from
-// the turn, launch and epoch, so a repeat is one row; it carries the tenure
-// and the box's report, or no report where none came, and a hand-back's
-// result and note; a run whose record is gone is named by the job's turn and
-// seat; and a record the store could not read publishes nothing.
+// the turn, launch and epoch, so a repeat is one row; it carries the tenure,
+// the box's report, or no report where none came, how fast the person's input
+// showed, and a hand-back's result and note; a run whose record is gone is
+// named by the job's turn and seat; and a record the store could not read
+// publishes nothing.
 //
 // Mutations, each red: publish under the job's own names; draw a fresh id;
-// leave a hand-back's result or note off the trace.
+// leave a hand-back's result or note, or the latency, off the trace.
 func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 	t.Parallel()
 	run := sandbox.PendingRun{TurnID: "turn-9", AgentID: "agent-7", AgentHandle: "swe", Role: "Engineer",
@@ -80,7 +81,9 @@ func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 		Tenure: coord.BrowserControlTenure{Epoch: 3, Holder: coord.BrowserControlHolder{Seat: "jane"},
 			TakenAt: taken, EndedBy: coord.ControlReleased, EndedAt: ended},
 		Report: &browser.HoldReport{Epoch: 3, Origins: []string{"https://two.example"}, TabsOpened: tabs,
-			TabsClosed: tabs, More: 1, ModelRefused: 2, Cut: true, Hubs: 1}}
+			TabsClosed: tabs, More: 1, ModelRefused: 2, Cut: true, Hubs: 1},
+		Latency: &types.HoldLatency{KeyToPaint: &types.LatencyMeasure{Samples: 3, P50MS: 120, P95MS: 180},
+			Box: &types.LatencyMeasure{Samples: 4, P50MS: 90, P95MS: 140}}}
 	pub := &publishedHolds{}
 	book := browserHolds{records: traceRecords{run: run, found: true}, pub: pub}
 	for range 2 {
@@ -93,7 +96,9 @@ func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 		TurnID: "turn-9", WorkKey: "issue-4", LaunchID: launch.String(), Epoch: 3, Person: "jane", From: taken,
 		To: ended, EndedBy: coord.ControlReleased, ArmedAt: taken.Add(time.Second), AgentHeldOff: true,
 		BoxReport: true, ModelRefused: 2, Cut: true, Origins: []string{"https://two.example"}, TabsOpened: tabs,
-		TabsClosed: tabs, TabsMore: 1, Hubs: 1}
+		TabsClosed: tabs, TabsMore: 1, Hubs: 1,
+		Latency: &types.HoldLatency{KeyToPaint: &types.LatencyMeasure{Samples: 3, P50MS: 120, P95MS: 180},
+			Box: &types.LatencyMeasure{Samples: 4, P50MS: 90, P95MS: 140}}}
 	for i, ev := range pub.events {
 		if ev.ID != id || ev.Type != "agent_turn_browser_held" || pub.topics[i] != topics.Event(ev.Type) ||
 			ev.Source != "Engineer" || ev.TraceID != "trace-1" || !ev.Timestamp.Equal(ended) ||

@@ -202,7 +202,7 @@ describe("placeProblems", () => {
   // A WARNING IS SAID IN THE WORDS THE ENGINE WROTE FOR A PERSON, where it
   // wrote some, on every surface the builder draws it: the banner, the review
   // and the node's own editor. The operator's sentence named
-  // `providers.llm.default` and `llm_auxiliary` to a founder. A problem has no
+  // `providers.llm.default` and `llm_judge` to a founder. A problem has no
   // such words and keeps its own. Mutation: place `source.message` for a
   // warning, and the first expectation goes red.
   test("a warning reads in the engine's words for a person, beside the operator's on its source", () => {
@@ -211,10 +211,9 @@ describe("placeProblems", () => {
       problems: [problem(["units", 1, "roles", 0, "goal"])],
       warnings: [
         {
-          ...warning(["units", 1, "roles", 0, "llm_auxiliary"]),
-          message: "account-executive's reflection runs on providers.llm.default",
-          class: "learning.auxiliary_model",
-          person: "Reflection and summaries run on the same model as the agent's own work.",
+          ...warning(["units", 1, "roles", 0, "llm_judge"]),
+          message: "account-executive's round-cap judge runs on providers.llm.default",
+          person: "The round-cap judge runs on the same model as the agent's own work.",
         },
         warning(["units", 1]),
       ],
@@ -222,10 +221,10 @@ describe("placeProblems", () => {
     const seat = index.byNode.get("seat:account-executive")!;
     expect(seat.map((p) => p.message)).toEqual([
       'problem at ["units",1,"roles",0,"goal"]',
-      "Reflection and summaries run on the same model as the agent's own work.",
+      "The round-cap judge runs on the same model as the agent's own work.",
     ]);
     expect(seat[1]!.source.message).toBe(
-      "account-executive's reflection runs on providers.llm.default",
+      "account-executive's round-cap judge runs on providers.llm.default",
     );
     expect(index.byNode.get("unit:sales")!.map((p) => p.message)).toEqual(["a warning"]);
   });
@@ -238,7 +237,7 @@ describe("placeProblems", () => {
     const { sent } = sentFixture();
     const index = placeProblems(sent, {
       warnings: [
-        warning(["units", 1, "roles", 0, "llm_auxiliary"]),
+        warning(["units", 1, "roles", 0, "llm_judge"]),
         warning(["units", 1, "roles", 0, "llm_review"]),
         warning(["units", 1, "roles", 0, "llm"]),
       ],

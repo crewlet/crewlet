@@ -136,11 +136,6 @@ func CommitterOf(e *Engine) *gitlet.Committer {
 // rather than over a description of them a new field would leave behind.
 type ItemRanker = itemRanker
 
-// LearningDutyName is the duty every background learning pass claims, so a
-// test outside the package reads the key the engine claims rather than a copy
-// of it a rename would leave behind.
-const LearningDutyName = learningDutyName
-
 // WithUsageFlushEvery is opts with this node's usage publisher ticking every
 // every rather than every [usage.FlushInterval], for a test outside the
 // package that must see the engine keep a LIVE loop running.

@@ -917,8 +917,7 @@ func worstRow(t *testing.T) PendingRun {
 		// AND WHAT THE HARNESS ESTIMATES ITS NEXT REQUEST AT, nineteen digits
 		// at each rate ([LaunchRecord.NextRequestTokens]).
 		NextRequestTokens: math.MaxInt64, NextRequestOlderTokens: math.MaxInt64,
-		Bridged: EngineSpend{Aux: AuxTokens{Input: math.MaxInt, Output: math.MaxInt, CacheRead: math.MaxInt,
-			CacheWrite: math.MaxInt}, Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt}}
+		Bridged: EngineSpend{Workers: math.MaxInt, WorkerInput: math.MaxInt, WorkerOutput: math.MaxInt}}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —

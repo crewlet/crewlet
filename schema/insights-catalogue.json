@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "patterns": {
     "version": "^(v\\d+\\.\\d+\\.\\d+(-(rc|alpha|beta)\\.\\d+)?|main)$",
     "week": "^\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])$"
@@ -275,45 +275,6 @@
           "reads": [
             "words",
             "pickups"
-          ]
-        }
-      ]
-    },
-    {
-      "class": "spend.auxiliary_share",
-      "title": "An agent spent a large share of its tokens on auxiliary calls",
-      "summary": "The worst agent's auxiliary share of its tokens, and how many agents.",
-      "facts": [
-        {
-          "key": "share",
-          "values": [
-            "15-24",
-            "25-39",
-            "40-59",
-            "60+"
-          ],
-          "floors": [
-            15,
-            25,
-            40,
-            60
-          ],
-          "reads": [
-            "auxiliary",
-            "tokens"
-          ]
-        },
-        {
-          "key": "seats",
-          "values": [
-            "1",
-            "2-3",
-            "4+"
-          ],
-          "floors": [
-            1,
-            2,
-            4
           ]
         }
       ]

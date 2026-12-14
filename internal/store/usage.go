@@ -16,7 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
-// What one node's seats, its schedules and the people its auxiliary model spent
+// What one node's seats, its schedules and the people its auxiliary calls spent
 // for did in one company day, read from this node's own records — the INPUT to
 // the usage domain's publisher.
 //
@@ -102,9 +102,8 @@ type UsageDay struct {
 	// window, ordered by scope and name.
 	Schedules []UsageSchedule
 
-	// People are the PEOPLE the auxiliary model spent for in the window —
-	// a person's questions on the operator surface, a pass on a unit a
-	// person leads — ordered by handle. A person is no seat: no agent id,
+	// People are the PEOPLE auxiliary calls spent for in the window —
+	// a person's questions on the operator surface — ordered by handle. A person is no seat: no agent id,
 	// no turns, no reads, only spend.
 	People []UsagePerson
 
@@ -1028,7 +1027,7 @@ func (d *DB) usageTurns(ctx context.Context, w UsageWindow,
 			if err := rows.Scan(&e.id, &e.agent, &e.at, &e.handle, &e.role, &e.durationMS,
 				&e.failed, &e.reviews, &e.sentBack, &e.unaccepted, &e.tallied, &e.wake, &e.outcome,
 				&e.tokens.Input, &e.tokens.Output, &e.tokens.CacheRead, &e.tokens.CacheWrite,
-				&e.tokens.AuxInput, &e.tokens.AuxOutput, &e.refusals); err != nil {
+				&e.refusals); err != nil {
 				return nil, fmt.Errorf("store: scan the usage day's ended turns: %w", err)
 			}
 			out = append(out, e)
@@ -1216,8 +1215,6 @@ func usageEndedTurnsSQL(w UsageWindow) (string, []any) {
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.output'), 0)),
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.cache_read'), 0)),
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.cache_write'), 0)),
-		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.aux_input'), 0)),
-		       MAX(COALESCE(json_extract(e.payload, '$.turn.tokens.aux_output'), 0)),
 		       MAX(COALESCE(json_extract(e.payload, '$.turn.refusals'), ''))
 		  FROM crewlet_events AS e
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?

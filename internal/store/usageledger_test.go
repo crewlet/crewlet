@@ -21,7 +21,7 @@ func TestTheTurnLedgerIsReadOffTheRecordsThatEndTurns(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
 	at := func(min int) time.Time { return base.Add(time.Duration(min) * time.Minute) }
 	words := types.TurnTally{DurationMS: 1_000, Wake: "work_item:mention", Outcome: types.OutcomeWords,
-		Tokens: types.TurnTokens{Input: 100, Output: 10, AuxInput: 5}}
+		Tokens: types.TurnTokens{Input: 100, Output: 10, CacheWrite: 5}}
 	moved := types.TurnTally{DurationMS: 2_000, Wake: "work_pickup", Outcome: types.OutcomeMoved,
 		Tokens:   types.TurnTokens{Input: 900, Output: 90, CacheRead: 300},
 		Refusals: []types.RefusalTally{{Tool: "merge_change", Class: "forbidden", Calls: 2}}}
@@ -68,7 +68,7 @@ func TestTheTurnLedgerIsReadOffTheRecordsThatEndTurns(t *testing.T) {
 		{Wake: "work_item:mention", Disposition: "held", Turns: 2},
 		{Wake: "work_item:mention", Disposition: "joined", Turns: 1},
 		{Wake: "work_item:mention", Disposition: "started", Outcome: "words", Turns: 2,
-			Tokens: types.TurnTokens{Input: 200, Output: 20, AuxInput: 10}},
+			Tokens: types.TurnTokens{Input: 200, Output: 20, CacheWrite: 10}},
 		{Wake: "work_pickup", Disposition: "started", Outcome: "moved", Turns: 1,
 			Tokens: types.TurnTokens{Input: 900, Output: 90, CacheRead: 300}},
 	}

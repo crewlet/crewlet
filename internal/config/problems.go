@@ -682,9 +682,8 @@ var (
 // It gathers [Company.peoplelessWarnings], [Company.executorWarnings],
 // [Company.budgetWarnings], [Company.codeWarnings],
 // [Company.delegatedAdvisories], [Company.playwrightWarnings],
-// [Company.channelAdvisories] and the setup advisor's three
-// ([AdvisoryClass]): [Company.healthWarnings], [Company.auxiliaryWarnings],
-// [Company.scheduleWarnings]. A unit with no id is an ADMISSION rule, a
+// [Company.channelAdvisories] and the setup advisor's two
+// ([AdvisoryClass]): [Company.healthWarnings] and [Company.scheduleWarnings]. A unit with no id is an ADMISSION rule, a
 // warning only on a STORED revision ([Company.AdmissionWarnings]). EMPTY,
 // NEVER NIL, as [Company.ReferenceWarnings].
 func (c *Company) AdvisoryWarnings() []Warning {
@@ -715,7 +714,6 @@ func (c *Company) AdvisoryWarnings() []Warning {
 	out = append(out, c.accessAdvisories()...)
 	out = append(out, c.playwrightWarnings()...)
 	out = append(out, c.healthWarnings()...)
-	out = append(out, c.auxiliaryWarnings()...)
 	out = append(out, c.scheduleWarnings()...)
 	return append(out, c.channelAdvisories()...)
 }

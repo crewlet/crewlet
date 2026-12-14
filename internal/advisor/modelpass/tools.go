@@ -44,7 +44,7 @@ var tools = map[string]tool{
 		"entries it runs on, its round cap and token budgets, and its schedules; the model entries; " +
 		"the delegation rules.", outlineOf},
 	"seat_turns": {"Each agent's turns in the last 7 days by what woke it and what the turn did " +
-		"(moved, words, nothing), with tokens and auxiliary tokens.", seatTurnsOf},
+		"(moved, words, nothing), with tokens.", seatTurnsOf},
 	"executor_runs": {"Executor runs in the last 7 days that ended on their round cap or for " +
 		"memory, with the turn, tokens and rounds.", runsOf},
 	"budget_stops": {"Turns a token budget refused in the last 7 days: the seat, whether the " +
@@ -223,7 +223,6 @@ type outlineSeat struct {
 	Handle    string         `json:"handle"`
 	Kind      string         `json:"kind"`
 	Executor  string         `json:"executor_entry,omitempty"`
-	Auxiliary string         `json:"auxiliary_entry,omitempty"`
 	RoundCap  int            `json:"round_cap"`
 	Budget    map[string]int `json:"token_budget,omitempty"`
 	Schedules []outlineFires `json:"schedules,omitempty"`
@@ -246,9 +245,6 @@ func outlineOf(d Data) (any, []advisor.Record) {
 		}
 		if chain := c.ExecutorChain(role); len(chain) > 0 {
 			seat.Executor = chain[0]
-		}
-		if aux := role.LLMAuxiliary; len(aux) > 0 {
-			seat.Auxiliary = aux[0]
 		}
 		seat.RoundCap = roundCap(c, role)
 		seat.Budget = budgetOf(role.TokenBudget)
@@ -305,12 +301,12 @@ func budgetOf(b config.TokenBudget) map[string]int {
 func seatTurnsOf(d Data) (any, []advisor.Record) {
 	type row struct {
 		Seat, Wake, Disposition, Outcome string
-		Turns, Tokens, AuxiliaryTokens   int64
+		Turns, Tokens                    int64
 	}
 	rows := []row{}
 	for _, r := range d.Evidence.Ledger {
 		rows = append(rows, row{Seat: cmp.Or(r.Handle, r.AgentID), Wake: r.Wake, Disposition: r.Disposition,
-			Outcome: r.Outcome, Turns: r.Turns, Tokens: r.Tokens(), AuxiliaryTokens: r.AuxInput + r.AuxOutput})
+			Outcome: r.Outcome, Turns: r.Turns, Tokens: r.Tokens()})
 	}
 	return map[string]any{"rows": rows}, nil
 }

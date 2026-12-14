@@ -53,9 +53,15 @@ const (
 	MaxTextChars = 2_000
 )
 
-// Batch is a person's input as their panel sends it: its Seq, from 1 in each
-// epoch of their control, the Boot of the frames and state its ids were read
-// from, and its Events, 1 to MaxBatchEvents.
+// MaxBatchSeq is the highest seq a batch takes: 2^53 - 1, the most a
+// JavaScript number holds exactly (Number.MAX_SAFE_INTEGER). The box reads a
+// batch's seq as one, and its outcome and the tag of the frame showing it carry
+// that seq back, so a seq past it would come back naming another batch.
+const MaxBatchSeq = 1<<53 - 1
+
+// Batch is a person's input as their panel sends it: its Seq, from 1 to
+// MaxBatchSeq in each epoch of their control, the Boot of the frames and state
+// its ids were read from, and its Events, 1 to MaxBatchEvents.
 type Batch struct {
 	Seq    int64   `json:"seq"`
 	Boot   string  `json:"boot"`

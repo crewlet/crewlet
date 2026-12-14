@@ -145,7 +145,6 @@ var roleFields = map[string]classified{
 	"LLM":                  {exposureResolved, "provider keys, labels for the company's model entries, resolved per phase as a turn resolves them", "llm"},
 	"LLMReview":            {exposureResolved, "provider keys, resolved into the reviewer's chain", "llm"},
 	"LLMSubagent":          {exposureResolved, "provider keys, resolved into the worker chain", "llm"},
-	"LLMAuxiliary":         {exposureResolved, "provider keys, resolved into the auxiliary chain", "llm"},
 	"LLMJudge":             {exposureResolved, "provider keys, resolved into the judge's chain", "llm"},
 	"LLMTriage":            {exposureResolved, "provider keys, resolved into the busy seat's triage chain", "llm"},
 	"LearningEnabled":      {exposureGuarded, "an operational setting", ""},
@@ -585,7 +584,7 @@ func (f *filler) company() *config.Company {
 // not have to while the projection was copied out of the document; it does
 // now that the projection is DERIVED from the company the node runs.
 var agentOnlyRoleFields = map[string]bool{
-	"LLM": true, "LLMReview": true, "LLMSubagent": true, "LLMAuxiliary": true,
+	"LLM": true, "LLMReview": true, "LLMSubagent": true,
 	"LLMJudge": true, "LLMTriage": true, "Sandbox": true, "TokenBudget": true,
 	"Workers": true, "LearningEnabled": true, "Schedules": true,
 	"MCPEnv": true, "MCPLimits": true, "BehavioralGuidelines": true,
@@ -1201,8 +1200,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			llm: map[string][]string{
 				// The flat field wins over the mapping's own review.
 				"review":  {"big", "fast"},
-				"execute": {"fast"}, "subagent": {"fast"}, "auxiliary": {"fast"},
-				"judge": {"fast"}, "onboarding": {"fast"}, "triage": {"fast"},
+				"execute": {"fast"}, "subagent": {"fast"}, "judge": {"fast"}, "onboarding": {"fast"}, "triage": {"fast"},
 			},
 			// jira's grant names it; github's names a unit it does not
 			// sit in. Declaration order, builtins first.
@@ -1212,7 +1210,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			seat: "SRE",
 			llm: map[string][]string{
 				"execute": {"default"}, "review": {"default"}, "subagent": {"default"},
-				"auxiliary": {"default"}, "judge": {"default"},
+				"judge":      {"default"},
 				"onboarding": {"default"}, "triage": {"default"},
 			},
 			// Through its unit's grant.

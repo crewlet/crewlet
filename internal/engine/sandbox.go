@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -2939,8 +2938,6 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// leads, kept beside its record, for a later brief to tell again:
 		// see [Engine.leads].
 		Leads: e.leads,
-		// A report, a failure or a question past what the run's record
-		// carries is condensed by the seat's auxiliary model rather than cut.
 		// What a run given repositories pushed to Gitlet is read from
 		// its push rows when it is collected — see runpushes.go.
 		Pushes: e.codeRunPushes(),
@@ -3149,12 +3146,6 @@ func (e *Engine) answerWorked(ctx context.Context, handle string, ev *events.Eve
 		return false
 	}
 	return e.dispatch.AnswerWorked(ctx, handle, ev)
-}
-
-// auxTokensOf is an auxiliary tally in the shape a run's row carries.
-func auxTokensOf(s auxspend.Spent) sandbox.AuxTokens {
-	return sandbox.AuxTokens{Input: s.Input, Output: s.Output,
-		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite}
 }
 
 // startSandboxWaiter starts this node's completion poll, once the node exists

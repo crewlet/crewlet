@@ -86,10 +86,9 @@ func TestSearchKnowledgeRendersPointersNotPages(t *testing.T) {
 	}
 }
 
-// AUTO-DRAFTS ARE HIDDEN, the same exclusion the turn-start prefetch applies:
-// an agent cannot tell an unreviewed proposal from a ratified runbook, and
-// following one is how a draft becomes policy without anybody agreeing to it.
-func TestSearchKnowledgeExcludesAutoDrafts(t *testing.T) {
+// THE SEAT IS WHAT THE BACKEND AUTHENTICATES AS, or one seat could read what
+// its own account never could.
+func TestSearchKnowledgeSearchesAsTheCallingSeat(t *testing.T) {
 	t.Parallel()
 	backend := &stubSearcher{can: true, hits: []knowledge.Hit{{Title: "x"}}}
 	tool := &searchKnowledge{search: backend}
@@ -101,11 +100,6 @@ func TestSearchKnowledgeExcludesAutoDrafts(t *testing.T) {
 		t.Fatalf("the backend saw %d queries", len(backend.queries))
 	}
 	q := backend.queries[0]
-	if len(q.ExcludeAncestors) != 1 || q.ExcludeAncestors[0] != knowledge.AutoDraftedParent {
-		t.Errorf("exclusions = %v, want the auto-draft parent", q.ExcludeAncestors)
-	}
-	// And the SEAT is what the backend authenticates as, or one seat could
-	// read what its own account never could.
 	if q.Seat == nil || q.Seat.Handle() != "eng" {
 		t.Errorf("the search did not carry the calling seat: %+v", q.Seat)
 	}

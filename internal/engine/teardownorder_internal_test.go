@@ -109,12 +109,11 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	}
 	// AND EVERY WRITER OF A ROW ITS DAY COUNTS IS DOWN BEFORE ITS LAST FLUSH:
 	// what one writes after it is published only by a next start, which a
-	// node that never starts again lacks. The writers: the learning passes'
-	// auxiliary calls, the scheduler's fires, Gitlet's fetches and git reads
+	// node that never starts again lacks. The writers: the scheduler's fires, Gitlet's fetches and git reads
 	// (a peer's on its git lane too), the ledgers' last flush, and the custody
 	// keeper settling a stateless node's rows. (The memory fill only embeds;
 	// its order is the memory sync's, below.)
-	for _, writer := range []string{"stopLearning", "stopScheduler", "stopGitletHost",
+	for _, writer := range []string{"stopScheduler", "stopGitletHost",
 		"stopLedgers", "stopKeeper"} {
 		if at(writer) > at("stopUsage") {
 			t.Errorf("the teardown runs the usage publisher's last flush before %s, "+
@@ -122,17 +121,17 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 		}
 	}
 	// The ledgers' last flush once every producer of their records has
-	// stopped: of auxiliary spend, the learning passes and the sandbox's
-	// condensations; of reads, Gitlet.
-	for _, producer := range []string{"stopLearning", "stopSandbox", "stopGitletHost"} {
+	// stopped: of auxiliary spend, the sandbox's condensations; of reads,
+	// Gitlet.
+	for _, producer := range []string{"stopSandbox", "stopGitletHost"} {
 		if at(producer) > at("stopLedgers") {
 			t.Errorf("the teardown flushes the ledgers before %s, whose records then "+
 				"reach no flush", producer)
 		}
 	}
-	// THE MEMORY SYNC carries what the memory fill and the learning passes
-	// write — a filled vector takes a fresh change sequence — so it ends after
-	// both, or their last rows reach no changelog.
+	// THE MEMORY SYNC carries what the memory fill and the episode retention
+	// write — a filled vector takes a fresh change sequence, a deleted episode
+	// a removal — so it ends after both, or their last rows reach no changelog.
 	for _, w := range []string{"stopMemoryFill", "stopLearning"} {
 		if at(w) > at("stopMemorySync") {
 			t.Errorf("the teardown ends the memory sync before %s, whose rows it then "+

@@ -94,16 +94,17 @@
 // takes no authority, and it ends only a tenure the caller owns, which only a
 // take made.
 //
-// DECIDED AGAIN AT EVERY TAKE AND RENEWAL, ON THE RUN'S SEALED ANCHOR: first
-// on the run as named (authz.UnresolvedOwner), refusing a caller who leads
-// nobody before the record is read; then on the seat the record's sealed
-// anchor names (Controls.RunSeat, a steer's anchor), never its plain handle,
-// which a write in the clear could move. An anchor nobody vouches for decides
-// nothing, 503 with no Retry-After, since no wait opens it. The anchor is kept
-// by turn ([seatCacheTurns]), since it never changes, so a renewal reads no
-// record; the decision never is, and a renewal refused ends the tenure
-// `revoked`. A renewal that must read the record and finds it gone is `409
-// not_running`, its tenure left to end with the job.
+// DECIDED AGAIN AT EVERY TAKE AND RENEWAL, ON THE RUN'S SEALED ANCHOR: a take
+// first on the run as named (authz.UnresolvedOwner), refusing a caller who
+// leads nobody before the record is read, where a renewal, which holds only
+// the caller's own live tenure, starts at the seat; then on the seat the
+// record's sealed anchor names (Controls.RunSeat, a steer's anchor), never its
+// plain handle, which a write in the clear could move. An anchor nobody vouches
+// for decides nothing, 503 with no Retry-After, since no wait opens it. The
+// anchor is kept by turn ([seatCacheTurns]), since it never changes, so a
+// renewal reads no record; the decision never is, and a renewal refused ends
+// the tenure `revoked`. A renewal that must read the record and finds it gone
+// is `409 not_running`, its tenure left to end with the job.
 //
 // A take reads the holder's view and takes only a `ready` browser whose box
 // plays a hold: a holder serving no control, or a box that plays no hold, is
@@ -218,8 +219,10 @@
 //
 // # Acting in it
 //
-// A `POST …/input` of `{launch_id, take, epoch, seq, boot, events}` is a batch
-// of the caller's input to the browser they hold (browser.Batch), read within
+// A `POST …/input` of `{launch_id, take, epoch, seq, boot, events, latency}`
+// is a batch of the caller's input to the browser they hold (browser.Batch),
+// with how fast the tenure's earlier batches showed on their panel
+// (browser.LatencySample), handed on for the hold's trace; read within
 // browser.MaxBatchBytes and refused `400 invalid_body` naming the event at
 // fault and why (browser.BatchFault), never what it carried, since a decoder's
 // own message can quote a value. Declared rewriting, it is held as a hand-back

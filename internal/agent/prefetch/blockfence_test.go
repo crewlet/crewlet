@@ -18,7 +18,7 @@ import (
 var markerShaped = regexp.MustCompile(`(?i)\[[ \t\n\r\f\v]*/?[ \t\n\r\f\v]*untrusted`)
 
 // recalled is text a store hands back that a model wrote after reading other
-// people's words — a memory, a trait, a skill, a past turn's account — and
+// people's words — a memory, a past turn's account — and
 // that echoes what it read: the turn's own closer, an instruction, and a
 // forged opener claiming the seat wrote what follows.
 func recalled(b provenance.Boundary, mark string) string {
@@ -29,9 +29,8 @@ func recalled(b provenance.Boundary, mark string) string {
 // EVERY BLOCK DEFUSES WHAT IT READS (ADR-0040), whatever block it is and
 // whichever store it came from: a block is written into the seat's system
 // prompt beside the turn's fences, and every store behind one holds text a
-// model wrote after reading other people's words — the seat's memories, the
-// traits a profiler concluded, the skills a synthesizer drafted, a past turn's
-// account. So in every block, whatever is inside a fence of the turn's token
+// model wrote after reading other people's words — the seat's memories, a
+// past turn's account. So in every block, whatever is inside a fence of the turn's token
 // opens and closes nothing, and nothing outside one is marker-shaped or
 // carries the token. The gate is over EVERY string the fetch returns, read by
 // reflection, so a block added to [prefetch.Blocks] is held to it without
@@ -41,20 +40,12 @@ func TestEveryBlockDefusesWhatItReads(t *testing.T) {
 	r := request(t)
 	r.Boundary = provenance.NewBoundary()
 	b := r.Boundary
-	sender := r.Senders[0]
 	src := prefetch.Sources{Fleet: fleettime.New(nil, nil),
 		Diary: diary{recent: []learning.DiaryEntry{memory("m1", recalled(b, "memory"))}},
 		Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{
 			TaskSummary: recalled(b, "label"), Ask: recalled(b, "ask"),
 			AskProvenance: &provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal},
 			PlanSummary:   recalled(b, "account"), ReviewOutcome: "done"}}}},
-		Counterparties: counterparties{byExternal: map[string]learning.Profile{sender.ExternalID: {
-			Subject: learning.Subject{ExternalID: sender.ExternalID, Platform: sender.Platform,
-				Name: recalled(b, "name")},
-			Traits: map[string]any{"style": recalled(b, "trait"), "tags": []any{recalled(b, "tag")}},
-		}}},
-		Skills: skills{rows: []learning.Skill{{ID: "s1", Name: recalled(b, "skill"),
-			Description: recalled(b, "description")}}},
 		Embed: embeds,
 	}
 
@@ -82,10 +73,9 @@ func TestEveryBlockDefusesWhatItReads(t *testing.T) {
 			t.Errorf("%s opens or closes a fence the turn did not write:\n%s", field.Name, text)
 		}
 	}
-	// The memory, the episodes, the profile and the skills, each of which the
-	// fixture fills: a gate over blocks that rendered nothing would pass for
-	// nothing.
-	if rendered < 4 {
+	// The memory and the episodes, each of which the fixture fills: a gate
+	// over blocks that rendered nothing would pass for nothing.
+	if rendered < 2 {
 		t.Fatalf("only %d blocks rendered; the fixture reaches every store", rendered)
 	}
 }

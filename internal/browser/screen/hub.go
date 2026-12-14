@@ -91,22 +91,24 @@ type HubOptions struct {
 // JobControl is what a hub asks of its job's control of the browser, which
 // internal/browser/control's Job implements: what each poll's answer carries
 // of a person's control, what the hub's view shows of it, and what the box
-// said of it, in its states' hold, its check-ins and its hold reports. The
-// hub calls it holding its own lock; the control calls the hub back only
-// through the wake Attach hands it, from its own goroutines and timers,
-// holding no lock of its own, and never inside a call the hub made.
+// said of it, in its states' hold, its check-ins, its hold reports, its
+// batches' outcomes and its frames' tags. The hub calls it holding its own
+// lock; the control calls the hub back only through the wake Attach hands it,
+// from its own goroutines and timers, holding no lock of its own, and never
+// inside a call the hub made.
 type JobControl interface {
 	// Attach hands the control the hub's wake, which raises its level.
 	Attach(wake func())
 	// Poll is what a poll's answer carries of the hold and the commands past
 	// after, as many as fit room, the bytes the answer's bound leaves beside
-	// the hub's own fields; or browser.ErrHoldUnread until the control has
-	// read the job's lease.
+	// the hub's own fields, and whether the box is asked the control rate; or
+	// browser.ErrHoldUnread until the control has read the job's lease.
 	Poll(after int64, room int) (control.Poll, error)
 	// Box hands the control the box's word on its hold, from a state taken.
 	Box(hold *browser.StateHold)
-	// Checkin hands the control a check-in taken.
-	Checkin(c browser.Checkin)
+	// Checkin hands the control a check-in taken, answering whether what the
+	// poll's answer carries moved, which the hub's level then follows.
+	Checkin(c browser.Checkin) bool
 	// View is what the hub's view shows of a person's control, heard whether
 	// the hub heard its relay within RelaySilent: nil for none.
 	View(heard bool) *control.View
@@ -114,6 +116,8 @@ type JobControl interface {
 	Report(r browser.HoldReport)
 	// Outcome hands the control a batch's outcome its box posted.
 	Outcome(o browser.Outcome)
+	// Frame hands the control the batch tag of a frame taken as the newest.
+	Frame(tag *browser.BatchTag)
 	// Close ends the control with the hub, saying whether the run is over.
 	Close(runOver bool)
 }
@@ -246,8 +250,9 @@ func (h *Hub) Serve() {
 // hub keeps rather than copies. Charged first ([Hub.admit]), then read whole
 // (browser.ParseFrameMeta and browser.CheckJPEG), then held to the boot rule
 // (the package doc's "The newest only"), and kept only while a watch lease
-// lives, for the hub's sender to broadcast. nil for a frame taken or dropped
-// as stale alike.
+// lives, for the hub's sender to broadcast; one taken as the newest hands its
+// job's control the tag of the batch it shows. nil for a frame taken or
+// dropped as stale alike.
 func (h *Hub) Frame(ctx context.Context, meta string, read func() ([]byte, error)) error {
 	jpeg, err := h.admit(ctx, "frame", h.limits.Frames, read)
 	if err != nil {
@@ -269,6 +274,9 @@ func (h *Hub) Frame(ctx context.Context, meta string, read func() ([]byte, error
 		return nil
 	}
 	h.seq = m.Seq
+	if m.Batch != nil && h.control != nil {
+		h.control.Frame(m.Batch)
+	}
 	if len(h.leases) > 0 {
 		h.frame = &frame{Meta: m, JPEG: jpeg}
 		h.changedLocked()
@@ -307,7 +315,8 @@ func (h *Hub) State(ctx context.Context, read func() ([]byte, error)) error {
 // Checkin takes a check-in of its relay's, charged first ([Hub.admit]),
 // then read whole for the hub's own job (browser.ParseCheckin). The newest is
 // kept, dated by the hub's clock when it says another connection than the
-// last did.
+// last did, and handed to the job's control, the level rising where that
+// moved the poll's answer.
 func (h *Hub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
 	body, err := h.admit(ctx, "checkin", h.limits.Checkins, read)
 	if err != nil {
@@ -327,8 +336,8 @@ func (h *Hub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
 		since = last.since
 	}
 	h.checkin = &checkin{connected: c.Connected, supervisor: c.Supervisor, since: since, sinceMS: c.SinceMS}
-	if h.control != nil {
-		h.control.Checkin(c)
+	if h.control != nil && h.control.Checkin(c) {
+		h.moveLocked()
 	}
 	h.changedLocked()
 	return nil
@@ -471,8 +480,9 @@ func (h *Hub) Answer(q browser.PollQuery) (browser.PollAnswer, error) {
 // where q names another hub, since only this hub's cursor passes its
 // commands, and the room the answer's bound leaves beside the hub's own
 // fields; or no hold, no commands and a cursor of 0 with no control. Under
-// mu. The rate, the most frames a second a watched box sends, is set whether
-// or not anybody watches, since it says how fast, never whether.
+// mu. The rate, the slots a second a watched box's frames are paced to, is
+// browser.ControlFPS where the control says so and WatchFPS otherwise, set
+// whether or not anybody watches, since it says how fast, never whether.
 func (h *Hub) answerLocked(q browser.PollQuery) (browser.PollAnswer, error) {
 	answer := browser.PollAnswer{V: browser.WireVersion, Hub: h.id, Level: h.level,
 		Watch: browser.Watch{On: len(h.leases) > 0, FPS: browser.WatchFPS}, Commands: []browser.Command{}}
@@ -483,11 +493,18 @@ func (h *Hub) answerLocked(q browser.PollQuery) (browser.PollAnswer, error) {
 	if q.Hub != h.id {
 		after = 0
 	}
-	held, err := h.control.Poll(after, roomBeside(answer))
+	// THE ROOM IS MEASURED AT THE CONTROL RATE, the wider: whether the box is
+	// asked for it is the control's answer to the room.
+	widest := answer
+	widest.Watch.FPS = browser.ControlFPS
+	held, err := h.control.Poll(after, roomBeside(widest))
 	if err != nil {
 		return browser.PollAnswer{}, err
 	}
 	answer.Hold, answer.Cursor, answer.Commands = held.Hold, held.Cursor, held.Commands
+	if held.Fast {
+		answer.Watch.FPS = browser.ControlFPS
+	}
 	return answer, nil
 }
 

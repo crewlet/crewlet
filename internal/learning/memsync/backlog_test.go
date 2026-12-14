@@ -577,8 +577,8 @@ func TestARowLargerThanAPageIsNeverLeftBehind(t *testing.T) {
 	for i, ask := range []string{"a short ask", strings.Repeat("a", 2<<20), "another short ask"} {
 		exec(t, db, `INSERT INTO episodes (id, agent_handle, agent_role, turn_id,
 			started_at, ended_at, plan_summary, task_summary, tool_sequence,
-			review_outcome, duration_ms, kind, ask)
-			VALUES (?, ?, 'Engineer', 't1', 1, 1, 'p', 't', '[]', 'done', 1, 'raw', ?)`,
+			review_outcome, duration_ms, ask)
+			VALUES (?, ?, 'Engineer', 't1', 1, 1, 'p', 't', '[]', 'done', 1, ?)`,
 			fmt.Sprintf("e%d", i+1), seat.Handle, ask)
 	}
 	js := &roundTripJS{}
@@ -620,8 +620,8 @@ func TestARowLargerThanAPageIsNeverLeftBehind(t *testing.T) {
 // The answer is how the memory sync tells a draining backlog from a sync that
 // moves nothing: every row acknowledged, each of which moved a mark, and, for
 // a publish that stopped short, the table it stopped in. With one row in each
-// table, the first publish carries six, the second nothing, and the third,
-// refused at the profile changed since, stops in the profiles.
+// table, the first publish carries one per table, the second nothing, and the
+// third, refused at the marker changed since, stops in the markers.
 //
 // Mutation: count a row before it is acknowledged, or name no table a refused
 // publish stopped in, and this goes red.
@@ -649,11 +649,11 @@ func TestAPublishSaysWhatItCarriedAndWhereItStopped(t *testing.T) {
 		t.Fatalf("the second publish answered %+v (%v), want nothing: nothing changed",
 			second, err)
 	}
-	exec(t, db, `UPDATE counterparty_profiles SET traits = '{"prefers":"a call"}'
-		WHERE observer_handle = ?`, seat.Handle)
+	exec(t, db, `UPDATE agent_onboarding_markers SET summary = 'read the runbook too'
+		WHERE agent_id = ?`, seat.AgentID)
 	refuse = true
 	third, err := s.PublishOwn(t.Context(), seat.Handle)
-	if want := (Carried{StoppedIn: "counterparty_profiles"}); !errors.Is(err, refused) || third != want {
+	if want := (Carried{StoppedIn: "agent_onboarding_markers"}); !errors.Is(err, refused) || third != want {
 		t.Fatalf("the publish refused at its first row answered %+v (%v), want %+v and the "+
 			"refusal", third, err, want)
 	}

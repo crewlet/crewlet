@@ -2,8 +2,8 @@
 
 The knowledge system (`internal/knowledge`) is the read path agents use to find context not in their system prompt. It is two reads composed into the agent runtime:
 
-- **Shared knowledge**: the team knowledge base. **Exactly one backend per company**, chosen by `knowledge.backend`, behind a `knowledge.Searcher` seam every consumer reads through. A `Searcher` takes plain text (never a backend fragment or space key) and answers ranked hits. The turn-start prefetch turns the trigger into that text once per turn with the auxiliary LLM; the executor can re-run the search with `search_knowledge`.
-- **`agent_diary`** (a vector column, scanned per agent; no vector index): the agent's private observation log. One row per declarative fact the agent captured via `reflect_and_persist` (or the post-turn `PersistDecider` saved for it), scoped to the agent's id. Each row says what it is about (`company`, `preference`, `capability` or `platform`, named by its writer) and which engine build wrote it. Each row also says where on the access log its turn was told through: the turn's own told record, else what its dispatch read through. Held back from `## Personal memory` and from a memory refresh, with a line counting them, until the agent keeps the fact again: a `capability` note told through a place before the seat was last told its access (its newest told record, however old, or the turn itself where it tells a change), by the log's order and never by two nodes' clocks, so a note with no place on the log's current stream is held by nothing; and a `platform` note another build wrote. The hold is part of each read's query, so a held note never takes a current note's place. A note is marked the first time it is held; the retention sweep retires one held for thirty days (`agent_diary_held`). Rows are embedded on write, and the node holding the seat fills any note without a vector of the current model. The `## Personal memory` prefetch picks candidates by **hybrid selection**: a vector top-K (semantic matches) union a recency top-K (broadly applicable operational rules that may not match topically), deduped by row id (50 each, so the union is the bound), ranked in code, similarity hits first, and shows the first eight. A `preference` note names its person and is shown only on a turn that person is a sender of.
+- **Shared knowledge**: the team knowledge base. **Exactly one backend per company**, chosen by `knowledge.backend`, behind a `knowledge.Searcher` seam every consumer reads through. A `Searcher` takes plain text (never a backend fragment or space key) and answers ranked hits. The executor writes that text itself and searches with `search_knowledge`; no turn-start block carries pages.
+- **`agent_diary`** (a vector column, scanned per agent; no vector index): the agent's private observation log. One row per declarative fact the agent captured via `reflect_and_persist` scoped to the agent's id. Each row says what it is about (`company`, `preference`, `capability` or `platform`, named by its writer) and which engine build wrote it. Each row also says where on the access log its turn was told through: the turn's own told record, else what its dispatch read through. Held back from `## Personal memory` and from a memory refresh, with a line counting them, until the agent keeps the fact again: a `capability` note told through a place before the seat was last told its access (its newest told record, however old, or the turn itself where it tells a change), by the log's order and never by two nodes' clocks, so a note with no place on the log's current stream is held by nothing; and a `platform` note another build wrote. The hold is part of each read's query, so a held note never takes a current note's place. A note is marked the first time it is held; the retention sweep retires one held for thirty days (`agent_diary_held`). Rows are embedded on write, and the node holding the seat fills any note without a vector of the current model. The `## Personal memory` prefetch picks candidates by **hybrid selection**: a vector top-K (semantic matches) union a recency top-K (broadly applicable operational rules that may not match topically), deduped by row id (50 each, so the union is the bound), ranked in code, similarity hits first, and shows the first eight. A `preference` note names its person and is shown only on a turn that person is a sender of.
 
 **A diary is read where it is kept current.** It is written to the store of the node running the agent and follows the agent when placement moves it. The dashboard's **Doclet › Agent diaries** reads every diary from the node HOLDING its agent: the list (`memory_overview`) counts every agent in the chart at its holder in one round; one agent's page (`agent_memory`) is its holder's answer, naming that node. An agent no node holds shows nothing rather than a copy of unknown age. See [seat ownership](seat-ownership.md#a-seats-memory-follows-it).
 
@@ -207,7 +207,7 @@ There is no shared vector index and no scope ladder for shared docs on this back
 
 ```mermaid
 flowchart TD
-    RP["reflect_and_persist<br/>PersistDecider<br/>(post-turn, embeds on write)"]
+    RP["reflect_and_persist<br/>(the seat's own call, embeds on write)"]
     DIARY["agent_diary<br/>vector column + agent_id + kind/ttl"]
     SEL["hybrid candidate selection:<br/>vector top-50 ∪ recency top-50,<br/>deduped by row id,<br/>ranked in code, first eight shown"]
     PROMPT["Turn-start prefetch block<br/>'## Personal memory'"]
@@ -243,7 +243,7 @@ type Query struct {
     Seat             *org.Role         // whose credential the search runs as
     Org              *org.Organization // supplies the read scope, per call
     Limit            int               // 0 takes DefaultLimit (8)
-    ExcludeAncestors []string          // nil takes the auto-draft default
+    Mode             Mode              // hybrid (zero), keyword or semantic
 }
 
 type Searcher interface {
@@ -266,18 +266,17 @@ type Searcher interface {
 
 Contract semantics every backend honors:
 
-- **Scope lives behind the seam.** `Search` derives its container scope from the organization ([`knowledge.scope`](#accessible-containers)); callers pass a role, a plain-text query and ancestor-title exclusions, never CQL fragments, space keys or project lists. The organization is a per-call parameter, so live edits to `knowledge.scope` need no refresh hook.
+- **Scope lives behind the seam.** `Search` derives its container scope from the organization ([`knowledge.scope`](#accessible-containers)); callers pass a role and a plain-text query, never CQL fragments, space keys or project lists. The organization is a per-call parameter, so live edits to `knowledge.scope` need no refresh hook.
 - **Unscoped-vs-nothing is enforced inside `Search`**: empty scope + a self-authenticating role searches unscoped (the backend's ACLs bound the hits); empty scope + a credential-less role returns no results.
 - **`CanSearch` is a cheap, no-I/O pre-gate** ("could a search hit anything?"). It lets `search_knowledge` tell a seat that could hit nothing so without a round trip.
 - **Best-effort, never silent**: `Search` never reports an error; a failure returns no hits, and a search that did not run serves no mode, so `search_knowledge` says the knowledge base "could not be searched just now" instead of "no team documents match". The `Result` carries an `Outcome`: `ServedMode`, `Modes`, `Coverage{nodes, complete, buckets_missing}` and a `Degraded` reason, so a caller can tell "nothing matched" from "part of the corpus was not scanned" and from "this could not rank the way it was asked". `search_knowledge` says the second to the seat in words.
 - **`Query.Mode`** is `hybrid` (the zero value), `keyword` or `semantic` ([modes](#three-modes-and-the-querys-own-vector)). A backend that cannot rank that way says so in the outcome; Confluence answers `modes: [keyword]`.
-- **`Query.ExcludeAncestors`** drops hits whose ancestor chain matches any listed title. Nil takes the default `"Auto-Drafted Skills"` (`knowledge.AutoDraftedParent`), so unreviewed [promotion drafts](agent-learning.md) never surface before a lead publishes them; an empty, non-nil list disables the exclusion. Every draft title also carries the `[Auto-draft] ` prefix (`knowledge.AutoDraftTitlePrefix`) as a fail-closed backstop when a backend's parent lookup fails.
 
-**Selection is by `knowledge.backend`, and single-homed.** Engine start constructs exactly one searcher: Doclet's over this node's own page index, the Confluence one, or none. One home keeps the `search_knowledge` builtin and skill promotion agreeing about what the company knows. With `backend: none` no searcher is wired and `search_knowledge` is not offered. A live config change re-points the running turn engine at the new searcher (or none).
+**Selection is by `knowledge.backend`, and single-homed.** Engine start constructs exactly one searcher: Doclet's over this node's own page index, the Confluence one, or none. One home keeps every reader agreeing about what the company knows. With `backend: none` no searcher is wired and `search_knowledge` is not offered. A live config change re-points the running turn engine at the new searcher (or none).
 
 An empty `backend` **derives**: a company that declares `integrations.confluence` gets `confluence`, one that declares nothing gets `doclet`.
 
-The seam has two implementations because consumers (the prefetch, the `search_knowledge` builtin, the promotion pass) declare `knowledge.Searcher`, so a new backend is a new implementation, not a rewrite.
+The seam has two implementations because consumers (the `search_knowledge` builtin, the dashboard's knowledge queries) declare `knowledge.Searcher`, so a new backend is a new implementation, not a rewrite.
 
 ### Doclet backend: the engine's own pages
 
@@ -451,7 +450,7 @@ The trash on Confluence is Confluence's own: this duty empties Doclet's trash on
 
 ### Confluence backend — the Confluence searcher
 
-`internal/confluence` (`confluence.Searcher`). The query text is wrapped into a CQL `text ~ "..."` clause (`confluence.BuildCQL`), optionally narrowed by `space IN (...)` from the [read scope](#accessible-containers), and run against the Confluence REST API (`/rest/api/content/search`), so Confluence does the matching and ranking. Authentication is **as the agent's own Atlassian user**, using the seat's Confluence credential from its `mcp_env` (the `atlassian` or `confluence` server entry, read by `atlassian.CredentialOf`, which accepts `CONFLUENCE_API_TOKEN`, `CONFLUENCE_PERSONAL_TOKEN`, `CONFLUENCE_TOKEN` or `ATLASSIAN_API_TOKEN`, and a `JIRA_API_TOKEN` on the shared `atlassian` entry). Confluence enforces page permissions natively: a restricted page the agent's user cannot see does not come back, with no engine-side handling. Seats without their own credential fall back to the **org token** (`integrations.confluence.token`) and see whatever that account sees, subject to the empty-scope rule below. Hits carry the full ancestor-title chain, so the auto-draft exclusion filters at any depth.
+`internal/confluence` (`confluence.Searcher`). The query text is wrapped into a CQL `text ~ "..."` clause (`confluence.BuildCQL`), optionally narrowed by `space IN (...)` from the [read scope](#accessible-containers), and run against the Confluence REST API (`/rest/api/content/search`), so Confluence does the matching and ranking. Authentication is **as the agent's own Atlassian user**, using the seat's Confluence credential from its `mcp_env` (the `atlassian` or `confluence` server entry, read by `atlassian.CredentialOf`, which accepts `CONFLUENCE_API_TOKEN`, `CONFLUENCE_PERSONAL_TOKEN`, `CONFLUENCE_TOKEN` or `ATLASSIAN_API_TOKEN`, and a `JIRA_API_TOKEN` on the shared `atlassian` entry). Confluence enforces page permissions natively: a restricted page the agent's user cannot see does not come back, with no engine-side handling. Seats without their own credential fall back to the **org token** (`integrations.confluence.token`) and see whatever that account sees, subject to the empty-scope rule below.
 
 ---
 
@@ -488,7 +487,7 @@ Shared knowledge **is** the backend; there is no separate engine-managed store t
 |---|---|---|
 | Humans + agents via the backend's MCP tools (`confluence_create_page` / `confluence_update_page` / `confluence_add_comment`) | `knowledge.Searcher` (live query) | Whoever the page's backend permissions allow |
 | `crewlet confluence import` ([below](#publishing-knowledge-docs)) | `knowledge.Searcher` (live query) | Same |
-| Agents via `reflect_and_persist` (in-flight) and `PersistDecider` (post-turn) | `agent_diary` (hybrid vector ∪ recency selection → aux-LLM filter) | The writing agent only |
+| Agents via `reflect_and_persist` | `agent_diary` (hybrid vector ∪ recency selection, ranked in code) | The writing agent only |
 
 **The company's chat is not in this corpus, by design.** Chat has its own index and tool (`search_messages`); a knowledge query never reaches it. A work item's comment thread is not indexed either: a thread is a conversation *about* something, and one busy conversation would outrank every page written on purpose for any word said in passing. Also, chat has no semantic half: a year of it at the declared census needs several times the whole supported vector corpus. See [Chatlet § Search](chatlet.md#search) and [ADR-0071](../../adr/0071-chat-is-a-keyword-corpus-and-takes-no-vectors.md).
 

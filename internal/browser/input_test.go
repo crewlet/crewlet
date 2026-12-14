@@ -13,7 +13,8 @@ import (
 // list names it, and a gate reading the list reads what Valid does. Every
 // value of every list, the empty string and near misses are put to each: the
 // typing lists' keys, codes and sources among them, a batch's faults and
-// results and what a box plays, and a key a list's case or count misses.
+// results, what a box plays and the results a person hands the browser back
+// with, and a key or a result a list's case, count or spelling misses.
 //
 // Mutation: answer a value in a Valid that its list leaves out.
 func TestEveryInputListIsReadByItsValid(t *testing.T) {
@@ -37,9 +38,12 @@ func TestEveryInputListIsReadByItsValid(t *testing.T) {
 		"batch faults":    {strs(browser.BatchFaults()), func(s string) bool { return browser.BatchFault(s).Valid() }},
 		"batch results":   {strs(browser.BatchResults()), func(s string) bool { return browser.BatchResult(s).Valid() }},
 		"plays":           {strs(browser.Plays()), func(s string) bool { return browser.Play(s).Valid() }},
+		"hand-back results": {strs(browser.HandBackResults()),
+			func(s string) bool { return browser.HandBackResult(s).Valid() }},
 	}
 	candidates := []string{"", "Mouse", "shift", "alt", "told", "dblclick", "back ", "applied", "Space", "enter",
-		"F13", "F0", "KeyAA", "Keya", "Digit10", "Digit", "a", "1", "pasted", "IME", "hold", "Spacebar"}
+		"F13", "F0", "KeyAA", "Keya", "Digit10", "Digit", "a", "1", "pasted", "IME", "hold", "Spacebar", "Done",
+		"couldn't"}
 	for _, l := range lists {
 		candidates = append(candidates, l.list...)
 	}

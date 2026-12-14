@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/incarnation"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -41,7 +40,6 @@ type OverviewSeat struct {
 	// Unavailable (or HeldBy none) says.
 	DiaryTotal    int `json:"diary_total"`
 	EpisodesTotal int `json:"episodes_total"`
-	SkillsTotal   int `json:"skills_total"`
 
 	// LastReflectionAt is when the newest live diary entry was written, or
 	// "" when the diary holds none; LatestReflection is that entry, or null.
@@ -291,13 +289,6 @@ func (s *Stores) Overview(ctx context.Context, seats []Seat) ([]OverviewSeat, er
 				return nil, err
 			}
 			row.EpisodesTotal = n
-		}
-		if s.Skills != nil {
-			n, err := s.Skills.Count(ctx, seat.Handle, learning.ListOptions{})
-			if err != nil {
-				return nil, err
-			}
-			row.SkillsTotal = n
 		}
 		out = append(out, row)
 	}

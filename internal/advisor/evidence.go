@@ -31,7 +31,6 @@ const (
 	// catalogue shares it ([Shared]).
 	ClassNoopShare          Class = "wake.noop_share"
 	ClassPickupStillWaiting Class = "work.pickup_still_waiting"
-	ClassAuxiliaryShare     Class = "spend.auxiliary_share"
 	ClassRedeliveredSeen    Class = "wake.redelivered_seen"
 	// ClassNoVerifiedBackup is the owner's: no backup within the policy's age.
 	ClassNoVerifiedBackup Class = "durability.no_verified_backup"
@@ -227,7 +226,6 @@ var detectors = []detector{
 	{ClassNoticeLoad, sourceWork, noticeLoad},
 	{ClassNoopShare, sourceLedger, noopShare},
 	{ClassPickupStillWaiting, sourceLedger, pickupStillWaiting},
-	{ClassAuxiliaryShare, sourceLedger, auxiliaryShare},
 	{ClassRedeliveredSeen, sourceLedger, redeliveredSeen},
 	{ClassNoVerifiedBackup, sourceAlarms, noVerifiedBackup},
 	{ClassApprovalRubberStamp, sourceWork, approvalRubberStamp},
@@ -278,10 +276,9 @@ const (
 	// ending in words only, which says the work handed out could not move.
 	minPickups          = 10
 	stillWaitingPercent = 20
-	// minSeatTokens and auxiliaryPercent: a million tokens a week, more than
-	// 15% of them spent on in-turn auxiliary calls.
-	minSeatTokens    = 1_000_000
-	auxiliaryPercent = 15
+	// minSeatTokens is a million tokens a week: a seat spending that much
+	// is worth a finding about how it spends.
+	minSeatTokens = 1_000_000
 )
 
 // EvidenceClasses is every class a detector, a paused seat or a schedule's fires raise.
@@ -465,9 +462,6 @@ var engineWords = map[Class]said{
 	ClassFalseAlarm: {"A service-quality alarm kept firing and clearing within minutes.",
 		"These were not outages, and nobody needs to act on the next one like them. Each cleared " +
 			"within ten minutes: the node recovered from a short burst by itself."},
-	ClassAuxiliaryShare: {"An agent spent a large share of its tokens on learning.",
-		"Those tokens went to preparing memory and context, not to the work itself. More than 15% of " +
-			"these agents' turn tokens went to calls on their learning model."},
 }
 
 // reviewWords is each way a review waits: on the agent holding it, on a
@@ -493,7 +487,6 @@ var engineSentences = map[Class]string{
 	ClassNoticeLoad:               "Notices that ask something of a person lead their Inbox; the rest are context.",
 	ClassNoopShare:                "Turns that commit nothing are counted by what woke them, so those wakes can be reduced.",
 	ClassPickupStillWaiting:       "Work that waits on something else is better marked as waiting on it, so it is not handed out.",
-	ClassAuxiliaryShare:           "Auxiliary calls run on the seat's auxiliary model, and a smaller one costs less.",
 	ClassRedeliveredSeen:          "A wake for a change a completed turn already read starts no turn.",
 }
 
@@ -677,7 +670,7 @@ func noticeLoad(ev Evidence, _ func(string) SeatKind) []Finding {
 type seatTurns struct {
 	handle                string
 	turns, nothing        int64
-	tokens, auxiliary     int64
+	tokens                int64
 	pickups, pickupsWords int64
 	// started is every started turn, schedules' included, and absorbed the
 	// wakes a completed turn had already read past (ADR-0120).
@@ -706,7 +699,6 @@ func seatsOf(ledger []usage.TurnLedgerRow) []*seatTurns {
 		}
 		s.started += r.Turns
 		s.tokens += r.Tokens()
-		s.auxiliary += r.AuxInput + r.AuxOutput
 		outcome := types.TurnOutcome(r.Outcome)
 		// A SCHEDULE'S TURNS ARE THE OWNER'S CHOICE, and a check that finds
 		// nothing commits nothing: the schedule classes read them, not this one.
@@ -781,21 +773,6 @@ func redeliveredSeen(ev Evidence, _ func(string) SeatKind) []Finding {
 		out = append(out, engineFinding(ClassRedeliveredSeen, Subject{Kind: SubjectSeat, Seat: s.handle},
 			fmt.Sprintf("%d of %d wakes", s.absorbed, woke),
 			[]Fact{{Key: "woke", Value: woke}, {Key: "absorbed", Value: s.absorbed}}, nil))
-	}
-	return out
-}
-
-// auxiliaryShare is one finding per agent whose in-turn auxiliary calls took
-// a large share of its spend.
-func auxiliaryShare(ev Evidence, _ func(string) SeatKind) []Finding {
-	var out []Finding
-	for _, s := range seatsOf(ev.Ledger) {
-		if s.tokens < minSeatTokens || s.auxiliary*100 <= auxiliaryPercent*s.tokens {
-			continue
-		}
-		out = append(out, engineFinding(ClassAuxiliaryShare, Subject{Kind: SubjectSeat, Seat: s.handle},
-			fmt.Sprintf("%s of %s tokens", tokensSaid(s.auxiliary), tokensSaid(s.tokens)),
-			[]Fact{{Key: "tokens", Value: s.tokens}, {Key: "auxiliary", Value: s.auxiliary}}, nil))
 	}
 	return out
 }

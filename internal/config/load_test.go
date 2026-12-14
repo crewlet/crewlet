@@ -46,6 +46,30 @@ func TestUnknownFieldIsRejected(t *testing.T) {
 	}
 }
 
+// NO SEAT PASS RUNS ON A MODEL OF ITS OWN ANY MORE, so a chain written for
+// one is refused at the path it was written at, not loaded and ignored: a
+// document that still names `llm_auxiliary` (flat or in the `llm` mapping) or
+// a learning share has an author who believes the setting does something.
+func TestTheRetiredLearningSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, doc, path string }{
+		{"flat", "name: Acme\nroles:\n  - name: CEO\n    llm: fast\n    llm_auxiliary: cheap\n",
+			"roles[0].llm_auxiliary"},
+		{"in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n      default: fast\n" +
+			"      auxiliary: cheap\n", "roles[0].llm.auxiliary"},
+		{"the learning share", "name: Acme\nlearning:\n  max_share: 0.2\n", "learning.max_share"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ParseCompany([]byte(tc.doc))
+			problems := Problems(err)
+			if !errors.Is(err, ErrUnknownField) || len(problems) != 1 || problems[0].Path != tc.path {
+				t.Fatalf("err = %v, problems = %+v, want one unknown field at %s", err, problems, tc.path)
+			}
+		})
+	}
+}
+
 // Tier A rejects a typo for the same reason, and it also rejects the Tier B
 // keys that used to live beside it — a company config pointed at `crewlet
 // run` must not half-load.

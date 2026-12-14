@@ -214,13 +214,7 @@ export const EXPLAINED_BY: Readonly<Record<string, readonly string[]>> = {
     "wake.agent_mentions_without_ask",
     "schedule.unproductive",
   ],
-  tokens_per_turn: [
-    "cost.turn_outlier",
-    "run.round_cap",
-    "spend.auxiliary_share",
-    "learning.auxiliary_model",
-    "budget.stopped",
-  ],
+  tokens_per_turn: ["cost.turn_outlier", "run.round_cap", "budget.stopped"],
 };
 
 /** The open finding that explains a figure, or null. */

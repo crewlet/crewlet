@@ -687,10 +687,6 @@ type Role struct {
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero"`
 	// LLMSubagent runs ephemeral sub-agents spawned from this seat.
 	LLMSubagent ProviderKeys `yaml:"llm_subagent,omitempty" json:"llm_subagent,omitzero"`
-	// LLMAuxiliary runs the cheap work the learning subsystem drives —
-	// episode summarisation and post-turn reflection. Point it at a fast
-	// model so reflection does not inflate the cost of every turn.
-	LLMAuxiliary ProviderKeys `yaml:"llm_auxiliary,omitempty" json:"llm_auxiliary,omitzero"`
 	// LLMJudge runs the round-cap extension judge, which decides whether a
 	// phase that exhausted its tool rounds is making progress or thrashing.
 	// The decision is cheap and the prompt is bounded, so a small fast
@@ -911,7 +907,6 @@ func (r *Role) humanForbidden() []string {
 		{"llm", len(r.LLM) > 0},
 		{"llm_review", len(r.LLMReview) > 0},
 		{"llm_subagent", len(r.LLMSubagent) > 0},
-		{"llm_auxiliary", len(r.LLMAuxiliary) > 0},
 		{"llm_judge", len(r.LLMJudge) > 0},
 		{"llm_triage", len(r.LLMTriage) > 0},
 		{"sandbox", r.Sandbox != nil},

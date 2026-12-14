@@ -263,8 +263,8 @@ one is not.
 
 That room is never a window's whole ceiling. The turn that launches has charged
 its own way into the windows its launch is judged against before the launch
-reads them, a dispatch its context assembly on the seat's auxiliary chain and a
-resumed segment its review and its rewrites, and charges that again every time
+reads them, a dispatch its context assembly and a resumed segment its review,
+and charges that again every time
 it tries. So the room a window can leave a launch is its ceiling less what the
 launch's own turn charged in it, read off the meter the turn charges through
 (`meter.chargedIn`), and the floor is measured against the least such room of

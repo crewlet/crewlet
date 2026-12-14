@@ -108,13 +108,13 @@ Every agent seat's executor is its harness's own run in a [sandbox](code-sandbox
 doing the seat's work and code work alike; this build has a harness runner for
 `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` only, each listed by its built-in profile's
 `executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer,
-workers and side passes (`llm_review`, `llm_subagent`, `llm_auxiliary`,
+workers and side passes (`llm_review`, `llm_subagent`,
 `llm_judge`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
 its only working tools. A seat whose `llm` chain holds no entry on one of those
 eleven is refused on the write ([Where the harness runs](#where-the-harness-runs)).
 
-A seat can mix harnesses: executor on one entry, reviewer on another, auxiliary
-work on a third — see [Per-phase models](#per-phase-models).
+A seat can mix harnesses: executor on one entry, reviewer on another, side
+passes on a third — see [Per-phase models](#per-phase-models).
 
 ### Anthropic's models: Claude Code
 
@@ -587,7 +587,7 @@ check it against the version `crewlet llm doctor` reports.
 
 ## Per-phase models
 
-Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_subagent`, `llm_auxiliary`, `llm_judge` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
+Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_subagent`, `llm_judge` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
 
 The model goes on the harness's `--model`, so one entry is one model; per-phase models mean one entry per model:
 
@@ -611,8 +611,7 @@ roles:
   - name: Engineer
     llm: [opus, claude-key]         # the executor: the plan first, the key when it is spent
     llm_review: sonnet              # the reviewer, on a cheaper model
-    llm_auxiliary: haiku            # see the latency note below
-    llm_judge: haiku
+    llm_judge: haiku                # see the latency note below
     llm_triage: haiku               # a busy seat's wake triage
 ```
 
@@ -636,17 +635,16 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-`llm_auxiliary` serves the calls around a turn: every reflection and learning pass. No turn waits on it before it starts: the turn-start blocks ask no model. `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
+No turn waits on a side call before it starts: the turn-start blocks ask no model, and nothing after a turn asks one ([Agent Learning](agent-learning.md)). `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
 | The extension judge | 30 s |
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
-| Each reflection and learning pass — the persist decider, the counterparty profiler, skill synthesis, refinement and promotion, episode compaction | 60 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the judge runs on a phase already out of rounds, the triage holds the seat's router until it answers, and a hung learning pass holds up the company's reflection. A call cut off degrades rather than fails: the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own, the learning pass persists nothing. A slow auxiliary model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the judge runs on a phase already out of rounds and the triage holds the seat's router until it answers. A call cut off degrades rather than fails: the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own. A slow side model quietly does less.
 
-**Point `llm_auxiliary`, `llm_judge` and `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off at thirty seconds.
+**Point `llm_judge` and `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off at thirty seconds.
 
 ---
 
@@ -1027,7 +1025,7 @@ off from is announced against the turn as `provider_fallback`, as a call's is.
 
 **The run names the model exactly as the entry's other calls do.** An entry's
 `model` is in its harness's own grammar, and every call the entry makes on this
-host (reviewer, worker, auxiliary model, round-cap judge, fallback), like an
+host (reviewer, worker, round-cap judge, wake triage, fallback), like an
 executor run, hands it to the harness as written (`${VAR}` resolved, through the
 profile's `model_args`). For `opencode` the grammar is `<provider>/<model>`,
 split at the first slash, so one value serves both:
@@ -1264,8 +1262,7 @@ the **middle** dropped. That log is the whole record a resume has, since the
 process collecting a run may not be the one that launched it.
 
 Each append also carries what the run's bridged calls have cost the engine so
-far (the auxiliary rewrites the seat's tools asked for, and the workers the
-harness delegated to), because they happen after the launching part of the turn
+far (the workers the harness delegated to), because they happen after the launching part of the turn
 ended and charged what it spent. The part of the turn that resumes from the run
 pays them to the turn's [work item](../guides/worklet.md#spend-is-on-the-task),
 beside the run's own tokens. Each call is recorded under the run it was made for
@@ -1330,7 +1327,7 @@ A profile declares each of the two kinds its harness has:
 | Call | First | Then | Then |
 |---|---|---|---|
 | A seat's run — every harness run of a phase, the seat's tools served to it (an `llm.Request` with `Agent` set) | `append_system_prompt` | `system_prompt` | the transcript |
-| Every other call: a side pass the engine runs on the seat's behalf — the turn-start prefetch, the reflection and learning passes, episode compaction, the round-cap judge | `system_prompt` | `append_system_prompt` | the transcript |
+| Every other call: a side pass the engine runs on the seat's behalf — the round-cap judge, the wake triage | `system_prompt` | `append_system_prompt` | the transcript |
 
 **A seat keeps the vendor's prompt**: it is written for an agent and moves with
 every model the vendor ships, and the seat's prompt follows it. **A side pass
@@ -2948,8 +2945,8 @@ removes a field.
 | `subscription_args` | The same on a call that signs in with a login: Qwen Code's `--auth-type qwen-subscription`. Refused on a profile that keeps no login and mints no token. |
 | `model_args` | The model flag, with `{model}` substituted. Required in effect: every entry names a `model`, so a merged profile with no element carrying `{model}` — none at all, or a flag with a fixed value — is refused. |
 | `prompt_mode` | How the prompt travels: `stdin` (default), `argv` or `file`. |
-| `system_prompt` | `{args, env, file}`: the channel on which the engine's system prompt **replaces** the harness's own — taken by the auxiliary passes, and by a seat when the harness has no `append_system_prompt`. `args` carries `{file}` (preferred) or `{system}`; `env` names a variable the harness reads a file path from, exclusive with `args`; `file` is `{name, template, discovered}`: the file the channel writes and the text around `{system}`. `discovered: selected` is a file the harness finds by its location in the per-call directory (`name` may then carry a directory, and must name a file inside it) and `args` selects without `{file}` or `{system}`; `discovered: always` is one the harness reads on every run, which declares the channel by itself. See [The system prompt](#the-system-prompt-on-this-host). |
-| `append_system_prompt` | The same shape, for the channel on which the harness's own system prompt stays in force and the engine's is **added** — taken by a seat's phases, and by an auxiliary pass when the harness has no `system_prompt`. With neither, the system prompt rides the transcript. |
+| `system_prompt` | `{args, env, file}`: the channel on which the engine's system prompt **replaces** the harness's own — taken by the side passes, and by a seat when the harness has no `append_system_prompt`. `args` carries `{file}` (preferred) or `{system}`; `env` names a variable the harness reads a file path from, exclusive with `args`; `file` is `{name, template, discovered}`: the file the channel writes and the text around `{system}`. `discovered: selected` is a file the harness finds by its location in the per-call directory (`name` may then carry a directory, and must name a file inside it) and `args` selects without `{file}` or `{system}`; `discovered: always` is one the harness reads on every run, which declares the channel by itself. See [The system prompt](#the-system-prompt-on-this-host). |
+| `append_system_prompt` | The same shape, for the channel on which the harness's own system prompt stays in force and the engine's is **added** — taken by a seat's phases, and by a side pass when the harness has no `system_prompt`. With neither, the system prompt rides the transcript. |
 | `prompt_args` | The flag introducing the prompt in `argv` mode, or carrying `{file}` in `file` mode. |
 | `output` | How stdout is encoded: `json` (default), `jsonl` or `text`. A `jsonl` profile streams every call; a `json` one streams a call that asks to, through its `stream` variant. |
 | `text_paths` | Where the answer is in a `json`/`jsonl` document. |
@@ -3040,10 +3037,10 @@ ready, an admin's week of tokens, and the fleets), then **Models**, every model'
 sign-in; **Fleets**, every LLM fleet with its members, their status and usage, its utilization
 strategy and who it serves now; and **Who runs on which model**, Ask Crewlet, the Advisor and every
 seat by name, each with its picker and its status. A seat opens to a row per job the engine resolves
-for it (its executor, then `review`, `subagent`, `auxiliary`, `judge` and `triage`), each with its
+for it (its executor, then `review`, `subagent`, `judge` and `triage`), each with its
 own picker. Every picker lists **Fleets**, then **Models**, as the org editor's seat pickers do; a
 fleet with no members is an ordinary choice, and a seat on one reads *No members yet* until a member
-joins. A pick asks once, then writes: every job of a seat writes `llm` alone and clears the five
+joins. A pick asks once, then writes: every job of a seat writes `llm` alone and clears the four
 satellites, one job writes its own field, and a helper writes `assistant.model` or `advisor.model`.
 With no model, under any alarm, one card names the harnesses a model can run on and who waits for
 one, with Add model for an admin. A model is named by key and model ("sub-4 · Claude Opus 5.5"). A
@@ -3079,7 +3076,7 @@ of each harness is held to its profile by
 `internal/config.TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads`.
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,
-and the confirm names each one dropped. The jobs with a fixed deadline (the auxiliary work, the
+and the confirm names each one dropped. The jobs with a fixed deadline (the
 round-cap judge and the wake triage, [Auxiliary work and latency](#auxiliary-work-and-latency))
 mark a fast model in their pickers and never refuse another. A helper's model takes effect when a
 node applies the revision, with no restart: Ask Crewlet and the Advisor read it from the revision the
@@ -3407,7 +3404,7 @@ skips all three and says so on each line.
   process. It is not a remote service, and the container image ships no harness; see
   [Installation](../getting-started/installation.md#a-harness).
 - **Latency.** Every harness run is a process launch before its first model call; a phase pays it
-  once per run, a side call once per call. Point `llm_auxiliary`, `llm_judge` and `llm_triage` at a
+  once per run, a side call once per call. Point `llm_judge` and `llm_triage` at a
   fast, cheap model; their deadlines are fixed ([Auxiliary work and latency](#auxiliary-work-and-latency)).
 - **A seat's tools are separated from another user's, not from another seat's.** The session
   directory admits the engine's own user and every seat's harness runs as that user, so what keeps
