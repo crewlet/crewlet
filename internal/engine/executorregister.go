@@ -113,8 +113,9 @@ func executorRegistrations() []registration {
 
 // openExecutor builds the executor estate's reader and writer over its running
 // domain. A node whose executor domain did not come up is a boot failure
-// naming the domain.
-func (c *core) openExecutor(sl *stateLog) error {
+// naming the domain. The writer keeps a seat's larger harness files in the
+// session store ([Engine.ExecutorSessions]); a node with none refuses those.
+func (c *core) openExecutor(e *Engine, sl *stateLog) error {
 	running := sl.Domain(executordomain.Domain{}.Name())
 	if running == nil {
 		return fmt.Errorf("engine: this node runs no executor domain: the domain " +
@@ -126,9 +127,19 @@ func (c *core) openExecutor(sl *stateLog) error {
 	if err != nil {
 		return fmt.Errorf("engine: executor reader: %w", err)
 	}
-	writer, err := executordomain.NewWriter(executordomain.WriterDeps{
-		Publisher: running.publisher, DB: sl.estate().Reader(),
-	})
+	deps := executordomain.WriterDeps{Publisher: running.publisher, DB: sl.estate().Reader()}
+	switch sessions, err := e.ExecutorSessions(); {
+	case err != nil:
+		// NOT A BOOT FAILURE, as a session tool's isn't ([Engine.sessionDeps]):
+		// only this node's harness writes are refused, each naming why.
+		log.Warn("executor_harness_writes_off", "error", err.Error(), "detail", "this node's keyring "+
+			"cannot seal a stream, so it keeps no seat's harness files; the keyring's own error names "+
+			"what to fix")
+	case sessions != nil:
+		// NEVER A NIL POINTER IN THE INTERFACE: it would read as a store held.
+		deps.Objects = sessions
+	}
+	writer, err := executordomain.NewWriter(deps)
 	if err != nil {
 		return fmt.Errorf("engine: executor writer: %w", err)
 	}

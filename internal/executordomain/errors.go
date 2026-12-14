@@ -61,6 +61,12 @@ var (
 	ErrConflict = errors.New("executordomain: what this write decides from kept " +
 		"changing under it")
 
+	// ErrNoObjects reports a harness write on a node that runs no object
+	// store ([WriterDeps.Objects]): a file past its record's room is kept in
+	// one, and a merge reads a kept one back from it.
+	ErrNoObjects = errors.New("executordomain: this node runs no object store, which a seat's " +
+		"harness files are kept in past a record's room: configure store.objects")
+
 	// ErrInvalid reports a write whose input the domain refuses, naming the
 	// field and what to change.
 	ErrInvalid = errors.New("executordomain: invalid")

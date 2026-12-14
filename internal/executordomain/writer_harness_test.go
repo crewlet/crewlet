@@ -43,12 +43,12 @@ func (memoryIndex) Join(entries []executorkeep.Entry) string {
 func (memoryIndex) Refers(_ string, e executorkeep.Entry) (string, bool) { return e.Key, true }
 
 // harnessWriter is node n's writer, keeping a memory index as entries.
-func harnessWriter(t *testing.T, n *writeNode) *executordomain.Writer {
+func harnessWriter(t *testing.T, n *writeNode, objects executordomain.HarnessObjects) *executordomain.Writer {
 	t.Helper()
 	formats := executorkeep.BuiltinFormats()
 	formats[memoryIndex{}.Name()] = memoryIndex{}
 	w, err := executordomain.NewWriter(executordomain.WriterDeps{Publisher: n.pub, DB: n.db.Reader(),
-		Now: func() time.Time { return writerClock }, Formats: formats})
+		Now: func() time.Time { return writerClock }, Formats: formats, Objects: objects})
 	if err != nil {
 		t.Fatalf("build the harness writer: %v", err)
 	}
@@ -77,11 +77,10 @@ func turnOf(turn string, files ...executorkeep.FileChange) executordomain.Harnes
 }
 
 // applyTurn applies a turn on n and fails the test unless it is recorded.
-func applyTurn(t *testing.T, w *executordomain.Writer, objects executordomain.HarnessObjects,
-	ht executordomain.HarnessTurn) executordomain.HarnessResult {
+func applyTurn(t *testing.T, w *executordomain.Writer, ht executordomain.HarnessTurn) executordomain.HarnessResult {
 
 	t.Helper()
-	res, err := w.ApplyHarnessTurn(t.Context(), engineCall(), objects, ht)
+	res, err := w.ApplyHarnessTurn(t.Context(), engineCall(), ht)
 	if err != nil || res.Outcome != statelog.OutcomeApplied || !res.Recorded {
 		t.Fatalf("turn %s's apply answered (%+v, %v)", ht.Provenance.Turn, res, err)
 	}
@@ -119,10 +118,10 @@ func TestTwoRunsAppliesOnOneFileBothLand(t *testing.T) {
 	objects, _ := sessionStore(t, "k1")
 	seed := "- memory/a.md about a\n"
 	first, second, third := newTurnID(), newTurnID(), newTurnID()
-	applyTurn(t, harnessWriter(t, a), objects, turnOf(first, index(nil, some(seed))))
-	applyTurn(t, harnessWriter(t, a), objects, turnOf(second, index(some(seed), some(seed+"- memory/x.md about x\n"))))
+	applyTurn(t, harnessWriter(t, a, objects), turnOf(first, index(nil, some(seed))))
+	applyTurn(t, harnessWriter(t, a, objects), turnOf(second, index(some(seed), some(seed+"- memory/x.md about x\n"))))
 	// B HAS APPLIED NEITHER when its run's capture is planned.
-	applyTurn(t, harnessWriter(t, b), objects, turnOf(third, index(some(seed), some(seed+"- memory/y.md about y\n"))))
+	applyTurn(t, harnessWriter(t, b, objects), turnOf(third, index(some(seed), some(seed+"- memory/y.md about y\n"))))
 
 	f, ok := fileIn(harnessSet(t, b), "MEMORY.md")
 	if want := seed + "- memory/x.md about x\n- memory/y.md about y\n"; !ok || f.Content != want {
@@ -160,21 +159,21 @@ func mapsEqual(a, b map[string]string) bool {
 func TestADeleteDuringATurnSticksUnlessTheTurnRewroteIt(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
-	w := harnessWriter(t, n)
 	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
 	idx := "- memory/a.md about a\n- memory/b.md about b\n"
 	given := []executorkeep.FileChange{index(nil, some(idx)), memory("memory/a.md", nil, some("A")),
 		memory("memory/b.md", nil, some("B"))}
-	applyTurn(t, w, objects, turnOf(newTurnID(), given...))
+	applyTurn(t, w, turnOf(newTurnID(), given...))
 
-	removed, err := w.RemoveHarnessFile(t.Context(), engineCall(), objects, "ana", "claude-code", "memory/b.md")
+	removed, err := w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code", "memory/b.md")
 	if err != nil || !removed.Recorded {
 		t.Fatalf("the person's delete answered (%+v, %v)", removed, err)
 	}
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Content != "- memory/a.md about a\n" {
 		t.Fatalf("the delete left the index %q, still naming the file it removed", f.Content)
 	}
-	untouched := applyTurn(t, w, objects, turnOf(newTurnID(), index(some(idx), some(idx)),
+	untouched := applyTurn(t, w, turnOf(newTurnID(), index(some(idx), some(idx)),
 		memory("memory/b.md", some("B"), some("B"))))
 	set := harnessSet(t, n)
 	if _, ok := fileIn(set, "memory/b.md"); ok || untouched.Position.Seq != 0 {
@@ -185,7 +184,7 @@ func TestADeleteDuringATurnSticksUnlessTheTurnRewroteIt(t *testing.T) {
 	}
 
 	rewriting := newTurnID()
-	applyTurn(t, w, objects, turnOf(rewriting, memory("memory/b.md", some("B"), some("B, learned again"))))
+	applyTurn(t, w, turnOf(rewriting, memory("memory/b.md", some("B"), some("B, learned again"))))
 	f, ok := fileIn(harnessSet(t, n), "memory/b.md")
 	if !ok || f.Content != "B, learned again" || len(f.Entries) != 1 || f.Entries[0].Turn != rewriting {
 		t.Errorf("a turn that rewrote the deleted file left it %+v (held %v); want it back as written by %s",
@@ -203,7 +202,7 @@ func TestAFilePastTheInlineRoomIsAnObjectItsRowNames(t *testing.T) {
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
 	big := strings.Repeat("m", executordomain.HarnessInlineMaxBytes+1)
-	applyTurn(t, harnessWriter(t, n), objects, turnOf(newTurnID(), memory("memory/big.md", nil, some(big)),
+	applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), memory("memory/big.md", nil, some(big)),
 		memory("memory/small.md", nil, some("small"))))
 
 	set := harnessSet(t, n)
@@ -260,7 +259,7 @@ func TestPastABoundWhatAnApplyLeftOutIsNamed(t *testing.T) {
 	part := strings.Repeat("p", 900<<10)
 	idx := "- memory/big1.md one\n- memory/big2.md two\n- memory/big3.md three\n- memory/huge.md huge\n"
 	turn := newTurnID()
-	res := applyTurn(t, harnessWriter(t, n), objects, turnOf(turn, index(nil, some(idx)),
+	res := applyTurn(t, harnessWriter(t, n, objects), turnOf(turn, index(nil, some(idx)),
 		memory("memory/big1.md", nil, some(part)), memory("memory/big2.md", nil, some(part)),
 		memory("memory/big3.md", nil, some(part)),
 		memory("memory/huge.md", nil, some(strings.Repeat("h", executorkeep.HarnessFileMaxBytes+1))),
@@ -303,22 +302,22 @@ func TestPastABoundWhatAnApplyLeftOutIsNamed(t *testing.T) {
 func TestAnEntrysDeleteTakesThatEntryAlone(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
-	w := harnessWriter(t, n)
 	objects, _ := sessionStore(t, "k1")
-	applyTurn(t, w, objects, turnOf(newTurnID(), index(nil, some("- memory/a.md a\n- memory/b.md b\n"))))
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md a\n- memory/b.md b\n"))))
 
-	res, err := w.RemoveHarnessEntry(t.Context(), engineCall(), objects, "ana", "claude-code", "MEMORY.md", "memory/a.md")
+	res, err := w.RemoveHarnessEntry(t.Context(), engineCall(), "ana", "claude-code", "MEMORY.md", "memory/a.md")
 	if err != nil || !res.Recorded {
 		t.Fatalf("the entry's delete answered (%+v, %v)", res, err)
 	}
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Content != "- memory/b.md b\n" {
 		t.Errorf("after the entry's delete the index is %q", f.Content)
 	}
-	if _, err = w.RemoveHarnessEntry(t.Context(), engineCall(), objects, "ana", "claude-code", "MEMORY.md",
+	if _, err = w.RemoveHarnessEntry(t.Context(), engineCall(), "ana", "claude-code", "MEMORY.md",
 		"memory/a.md"); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("deleting an entry the file lacks answered %v; want ErrNotFound", err)
 	}
-	if _, err = w.RemoveHarnessFile(t.Context(), engineCall(), objects, "ana", "claude-code",
+	if _, err = w.RemoveHarnessFile(t.Context(), engineCall(), "ana", "claude-code",
 		"memory/none.md"); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("deleting a file the set lacks answered %v; want ErrNotFound", err)
 	}
@@ -331,7 +330,7 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
-	applyTurn(t, harnessWriter(t, n), objects, turnOf(newTurnID(), memory("memory/a.md", nil, some("A"))))
+	applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), memory("memory/a.md", nil, some("A"))))
 	handles, err := n.reader().Handles(t.Context(), statelog.Freshness{Level: statelog.ReadStale})
 	if err != nil || !slices.Equal(handles, []string{"ana"}) {
 		t.Fatalf("the seats holding rows are %q (%v); want the seat holding only harness files", handles, err)

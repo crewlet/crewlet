@@ -289,6 +289,7 @@ var sentinels = []sentinel{
 	{"executordomain.ErrConflict", executordomain.ErrConflict},
 	{"executordomain.ErrIncomplete", executordomain.ErrIncomplete},
 	{"executordomain.ErrInvalid", executordomain.ErrInvalid},
+	{"executordomain.ErrNoObjects", executordomain.ErrNoObjects},
 	{"executordomain.ErrNotDue", executordomain.ErrNotDue},
 	{"executordomain.ErrNotFound", executordomain.ErrNotFound},
 	{"executordomain.ErrOverBudget", executordomain.ErrOverBudget},

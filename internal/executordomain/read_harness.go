@@ -39,9 +39,9 @@ const (
 	// harnessBareColumns the same with the content left out, its presence
 	// alone told.
 	harnessColumns = `path, kind, format, digest, size, kept_bytes, content IS NOT NULL, content, object,
-		object_hash, object_size, content_key, written_by, written_at, version`
+		object_hash, object_size, content_key, written_by, written_at`
 	harnessBareColumns = `path, kind, format, digest, size, kept_bytes, content IS NOT NULL, '', object,
-		object_hash, object_size, content_key, written_by, written_at, version`
+		object_hash, object_size, content_key, written_by, written_at`
 
 	// harnessSetStatement is one harness's files of a seat, in path order;
 	// harnessBareSetStatement the same without their contents.
@@ -107,10 +107,6 @@ type HarnessFile struct {
 
 	// Entries is every entry the file holds, in key order.
 	Entries []HarnessEntry
-
-	// version is the packed position that last wrote the row: what a
-	// writer's plan is held to ([harnessBasis]).
-	version int64
 }
 
 // HarnessEntry is one entry of a harness file: its key ("" for a file kept
@@ -306,7 +302,7 @@ func scanHarnessFile(row rowScanner, handle, harness string) (HarnessFile, error
 		inline          bool
 	)
 	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.KeptBytes, &inline, &content,
-		&object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at, &f.version); err != nil {
+		&object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
 		return HarnessFile{}, err
 	}
 	f.Kind, f.Inline, f.Content, f.WrittenAt = executorkeep.FileKind(kind), inline, content.String, store.DecodeTime(at)

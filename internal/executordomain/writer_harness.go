@@ -26,7 +26,8 @@ import (
 
 // HarnessObjects is what a write of a seat's harness files keeps a file's
 // content in where its record has no room for it inline, and reads a kept one
-// back from: the engine's [SessionStore].
+// back from: the engine's [SessionStore], held by the writer
+// ([WriterDeps.Objects]) so a write crosses the estate router as plain data.
 type HarnessObjects interface {
 	PutHarnessFile(ctx context.Context, handle, harness, path, content string) (executorkeep.SealedObject, error)
 	OpenHarnessFile(ctx context.Context, f HarnessFile) (string, error)
@@ -82,8 +83,7 @@ var errHarnessReplan = errors.New("executordomain: the harness's files changed s
 // what fits, in path order, and names the rest on its record
 // ([HarnessResult.LeftOut]); a change that keeps nothing still records what it
 // left out. Refused [ErrInvalid] for a file of no known kind or format.
-func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, objects HarnessObjects,
-	t HarnessTurn) (HarnessResult, error) {
+func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (HarnessResult, error) {
 
 	if err := t.Provenance.Validate(); err != nil {
 		return HarnessResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -99,7 +99,7 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, objects HarnessOb
 		}
 	}
 	turn := t.Provenance
-	return w.writeHarness(ctx, c, objects, t.Handle, t.Harness, OpHarnessApply, &turn,
+	return w.writeHarness(ctx, c, t.Handle, t.Harness, OpHarnessApply, &turn,
 		func(p *harnessPlanner) error { return p.applyTurn(t) })
 }
 
@@ -107,7 +107,7 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, objects HarnessOb
 // attributed to the record's actor rather than a turn. Refused [ErrInvalid]
 // for a path, kind, format or content no set keeps, or a file its set's bounds
 // cannot hold.
-func (w *Writer) PutHarnessFile(ctx context.Context, c Call, objects HarnessObjects, handle, harness string,
+func (w *Writer) PutHarnessFile(ctx context.Context, c Call, handle, harness string,
 	f HarnessWrite) (HarnessResult, error) {
 
 	switch {
@@ -124,17 +124,17 @@ func (w *Writer) PutHarnessFile(ctx context.Context, c Call, objects HarnessObje
 		return HarnessResult{}, invalid("file %q is %d bytes, past the %d a harness file may hold: "+
 			"split it or shorten it", f.Path, len(f.Content), executorkeep.HarnessFileMaxBytes)
 	}
-	return w.writeHarness(ctx, c, objects, handle, harness, OpHarnessPut, nil,
+	return w.writeHarness(ctx, c, handle, harness, OpHarnessPut, nil,
 		func(p *harnessPlanner) error { return p.putWhole(f) })
 }
 
 // RemoveHarnessFile removes one of a seat's harness files, and every entry of
 // the set's indexes that names it. A file the set does not hold is
 // [ErrNotFound].
-func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call, objects HarnessObjects,
+func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call,
 	handle, harness, path string) (HarnessResult, error) {
 
-	return w.writeHarness(ctx, c, objects, handle, harness, OpHarnessRemove, nil,
+	return w.writeHarness(ctx, c, handle, harness, OpHarnessRemove, nil,
 		func(p *harnessPlanner) error { return p.removeFile(path) })
 }
 
@@ -142,17 +142,17 @@ func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call, objects HarnessO
 // file's format keys it; a file left with no entry goes, and with it every
 // index entry naming it. A file or an entry the set does not hold is
 // [ErrNotFound].
-func (w *Writer) RemoveHarnessEntry(ctx context.Context, c Call, objects HarnessObjects,
+func (w *Writer) RemoveHarnessEntry(ctx context.Context, c Call,
 	handle, harness, path, key string) (HarnessResult, error) {
 
-	return w.writeHarness(ctx, c, objects, handle, harness, OpHarnessRemoveEntry, nil,
+	return w.writeHarness(ctx, c, handle, harness, OpHarnessRemoveEntry, nil,
 		func(p *harnessPlanner) error { return p.removeEntry(path, key) })
 }
 
 // writeHarness is every harness write: plan from a snapshot, keep what the
 // record has no room for in objects, publish under a decide holding the
 // snapshot to the plan's, and plan again on a lost race.
-func (w *Writer) writeHarness(ctx context.Context, c Call, objects HarnessObjects, handle, harness string,
+func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness string,
 	op OpKind, turn *executorkeep.TurnProvenance, edit func(*harnessPlanner) error) (HarnessResult, error) {
 
 	if err := c.validate(); err != nil {
@@ -165,8 +165,9 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, objects HarnessObject
 		return HarnessResult{}, invalid("the actor %q is past the %d bytes a harness file's row names its "+
 			"writer in", c.By.Name, executorkeep.ActorMaxBytes)
 	}
+	objects := w.objects
 	if objects == nil {
-		return HarnessResult{}, invalid("a harness write needs the object store its larger files are kept in")
+		return HarnessResult{}, ErrNoObjects
 	}
 	subject, scope := HarnessSubject(handle, harness), harnessScope(handle)
 	uploaded := map[string]executorkeep.SealedObject{}
@@ -183,10 +184,10 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, objects HarnessObject
 		if err = planner.finish(); err != nil {
 			return HarnessResult{}, err
 		}
-		record, err := w.packHarness(ctx, c, objects, planner, uploaded)
-		for noRoom := (errNoRoom{}); errors.As(err, &noRoom); {
-			if err = planner.dropForRoom(noRoom.path); err == nil {
-				record, err = w.packHarness(ctx, c, objects, planner, uploaded)
+		record, crowded, err := w.packHarness(ctx, c, objects, planner, uploaded)
+		for err == nil && crowded != "" {
+			if err = planner.dropForRoom(crowded); err == nil {
+				record, crowded, err = w.packHarness(ctx, c, objects, planner, uploaded)
 			}
 		}
 		if err != nil {
@@ -333,10 +334,13 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 // past the bound, the largest inline content moved into an object; and where
 // every content is in one and it is still past, the largest change left out
 // ([executorkeep.LeftNoRoom]), or the write refused when it is no apply.
+//
+// CROWDED NAMES THAT CHANGE, not an error: the caller leaves it out
+// ([harnessPlanner.dropForRoom]) and packs again, so it never leaves the writer.
 func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects, p *harnessPlanner,
-	uploaded map[string]executorkeep.SealedObject) (HarnessFiles, error) {
+	uploaded map[string]executorkeep.SealedObject) (record HarnessFiles, crowded string, err error) {
 
-	record := HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
+	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
 		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, SeenRemoval: p.snap.basis.removal}
 	putObject := func(i int) error {
 		put := &record.Put[i]
@@ -359,40 +363,32 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 			Digest: executorkeep.FileDigest(planned.content), Size: int64(len(planned.content)),
 			Content: planned.content, Entries: planned.entries})
 		if encodedLen(planned.content) > HarnessInlineMaxBytes {
-			if err := putObject(len(record.Put) - 1); err != nil {
-				return HarnessFiles{}, err
+			if err = putObject(len(record.Put) - 1); err != nil {
+				return HarnessFiles{}, "", err
 			}
 		}
 	}
 	for {
-		size, err := w.harnessRecordSize(c, p.op, record)
-		if err != nil {
-			return HarnessFiles{}, err
+		var size int
+		if size, err = w.harnessRecordSize(c, p.op, record); err != nil {
+			return HarnessFiles{}, "", err
 		}
 		if size <= MaxRecordBytes {
-			return record, nil
+			return record, "", nil
 		}
 		if i := largestInline(record.Put); i >= 0 {
 			if err = putObject(i); err != nil {
-				return HarnessFiles{}, err
+				return HarnessFiles{}, "", err
 			}
 			continue
 		}
 		if p.op != OpHarnessApply || len(record.Put) == 0 {
-			return HarnessFiles{}, invalid("the change to %s's %s files is %d bytes as one record with every "+
-				"content in an object, past the log's %d", record.Handle, record.Harness, size, MaxRecordBytes)
+			return HarnessFiles{}, "", invalid("the change to %s's %s files is %d bytes as one record with "+
+				"every content in an object, past the log's %d", record.Handle, record.Harness, size,
+				MaxRecordBytes)
 		}
-		return HarnessFiles{}, errNoRoom{path: record.Put[largestPut(record.Put)].Path}
+		return HarnessFiles{}, record.Put[largestPut(record.Put)].Path, nil
 	}
-}
-
-// errNoRoom is a plan whose record is past [MaxRecordBytes] with every
-// content in an object: its largest put is left out and the plan finished
-// again ([harnessPlanner.dropForRoom]).
-type errNoRoom struct{ path string }
-
-func (e errNoRoom) Error() string {
-	return fmt.Sprintf("executordomain: no room in the record for %q", e.path)
 }
 
 // largestPut is the put whose path and entries take most of a record.

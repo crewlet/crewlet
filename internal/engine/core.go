@@ -183,7 +183,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	if err = c.openAssistant(e, sl); err != nil {
 		return err
 	}
-	if err = c.openExecutor(sl); err != nil {
+	if err = c.openExecutor(e, sl); err != nil {
 		return err
 	}
 	if err = c.openAccess(e, sl); err != nil {
