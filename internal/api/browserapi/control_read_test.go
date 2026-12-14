@@ -404,15 +404,15 @@ func takenAndHeard(t *testing.T, f *twoNodes) uuid.UUID {
 // EVERY CHANGE A GESTURE STORES IS TOLD TO THE NODE'S VIEWS, AND NOTHING ELSE
 // IS. A take answered taken or an end answered ended (a release, a revocation,
 // a take let go, a hand-back its holder or this node ended) tells its launch's
-// views once and last, the store holding it, every record published. A take
-// kept or held, a renewal, a batch whatever its holder says, a gesture refused
-// before it stores anything, a repeated release or hand-back, one found ended,
-// and one the store did not answer, answered 202 or not, tell nothing.
+// views once and last, the store holding it, every record published, whatever
+// the ask answers. A take kept, held or over, a renewal, a batch whatever its
+// holder says, a gesture refused before it stores anything, a repeated release
+// or hand-back, one found ended, and one the store did not answer tell nothing.
 //
 // Mutations, each red: tell before the store answers or the record; tell of a
-// take kept, a refusal, an unanswered end, a lost answer's 202 or 503, a
-// hand-back found handed back or a batch; tell nothing of an end, a take ended
-// before its mark, or a take let go only where the store answered its end.
+// take kept or over, a refusal, an unanswered end, a lost answer, a hand-back
+// found handed back or a batch; tell nothing of an end, a take ended before
+// its answer, or a take let go only where the store answered its end.
 func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -585,6 +585,55 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	status("a take whose tenure ends before its mark", statusOf(s.take(t, ana, turn, launch, uuid.New())),
 		http.StatusServiceUnavailable)
 	tells("a take whose tenure ends before its mark", ended(11, coord.ControlJobEnded))
+
+	// A TAKE WHOSE HOLD ANOTHER ASK OF IT MARKED HAS ENDED, answered 409: an ask
+	// that stored the take tells it, its mark refused or its record refused;
+	// an ask that stored nothing, its store answer read or lost, tells nothing.
+	seventh := uuid.New()
+	marking, mark := s.controls.pause("answer", false)
+	t.Cleanup(mark)
+	asked := make(chan int, 1)
+	go func() {
+		status, _, _, _ := s.send(context.WithoutCancel(t.Context()), ana, http.MethodPut, turn.String(), "control",
+			map[string]any{"launch_id": launch, "take": seventh})
+		asked <- status
+	}()
+	<-marking
+	status("the seventh take asked again as its first ask marks it",
+		statusOf(s.take(t, ana, turn, launch, seventh)), http.StatusAccepted)
+	tells("the seventh take asked again as its first ask marks it, kept and marked")
+	status("the seventh take's release", s.release(t, ana, turn, launch, seventh, 12), http.StatusNoContent)
+	tells("the seventh take's release", ended(12, coord.ControlReleased))
+	mark()
+	status("the seventh take's first ask, its mark refused", <-asked, http.StatusConflict)
+	tells("the seventh take's first ask, which stored it, its mark refused", ended(12, coord.ControlReleased))
+
+	eighth := uuid.New()
+	s.audit.whileRecording(func() {
+		status("the eighth take asked again as its first ask records it",
+			statusOf(s.take(t, ana, turn, launch, eighth)), http.StatusAccepted)
+		tells("the eighth take asked again as its first ask records it, kept and marked")
+		status("the eighth take's release", s.release(t, ana, turn, launch, eighth, 13), http.StatusNoContent)
+		tells("the eighth take's release", ended(13, coord.ControlReleased))
+		refusing(unrecorded)
+	})
+	status("the eighth take's first ask, its record refused", statusOf(s.take(t, ana, turn, launch, eighth)),
+		http.StatusConflict)
+	refusing(nil)
+	tells("the eighth take's first ask, which stored it, its record refused", ended(13, coord.ControlReleased))
+
+	ninth := uuid.New()
+	status("a ninth take", statusOf(s.take(t, ana, turn, launch, ninth)), http.StatusAccepted)
+	tells("a ninth take", taken(14))
+	status("the ninth take's release", s.release(t, ana, turn, launch, ninth, 14), http.StatusNoContent)
+	tells("the ninth take's release", ended(14, coord.ControlReleased))
+	status("the ninth take asked again", statusOf(s.take(t, ana, turn, launch, ninth)), http.StatusConflict)
+	tells("the ninth take asked again, its hold over")
+	s.controls.failing("take", lost)
+	status("the ninth take asked again, its store answer lost", statusOf(s.take(t, ana, turn, launch, ninth)),
+		http.StatusConflict)
+	s.controls.failing("take", answered)
+	tells("the ninth take asked again, its hold over, its store answer lost")
 
 	unadmitted := func(gesture string, run uuid.UUID, want int) {
 		t.Helper()

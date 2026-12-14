@@ -16,7 +16,12 @@ var _ coord.BrowserControls = (*Store)(nil)
 
 // TakeBrowserControl takes a launch's browser for t's owner: a claim of its
 // lease whose Meta is the take's record, and whose give-back keeps how the
-// tenure it covers ended ([coord.BrowserControlKeptEnd]).
+// tenure it covers ended ([coord.BrowserControlKeptEnd]). A record carrying
+// the owner's answered end refuses the claim's Meta before its round writes
+// anything ([coord.BrowserControlOver]), and is the answer, ended: a record
+// the claim read from the leader, since this store remembers none of the duty
+// lane's ([liveWhilePresent]), so the answer that writes nothing rests on no
+// copy older than the claim.
 func (s *Store) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTake,
 	ttl time.Duration) (coord.BrowserControl, coord.BrowserControlTaken, error) {
 
@@ -29,7 +34,10 @@ func (s *Store) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTa
 		// gesture holds none; it must work through a rolling upgrade.
 		Ungated: true,
 	}, takeMeta(t), keepEnd)
+	var over *coord.BrowserControlOver
 	switch {
+	case errors.As(err, &over):
+		return over.Control, coord.ControlEnded, nil
 	case err != nil:
 		return coord.BrowserControl{}, "", err
 	case c.lease != nil:
@@ -42,9 +50,11 @@ func (s *Store) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTa
 }
 
 // heldAgainst answers a take the store refused held from the record that
-// refused it, judged on the clock it was judged on. Only another owner's live
-// tenure is an answer: a claim of another owner still minting, or a record
-// superseded inside one round trip, is unknown, never held naming nobody.
+// refused it, judged on the clock it was judged on: held, or ended where that
+// record carries the owner's answered end ([coord.BrowserControlRefused]).
+// Only another owner's live tenure is an answer: a claim of another owner
+// still minting, or a record superseded inside one round trip, is unknown,
+// never held naming nobody.
 func (s *Store) heldAgainst(ctx context.Context, t coord.BrowserControlTake,
 	snap snapshot) (coord.BrowserControl, coord.BrowserControlTaken, error) {
 
@@ -63,7 +73,7 @@ func (s *Store) heldAgainst(ctx context.Context, t coord.BrowserControlTake,
 	if err != nil {
 		return coord.BrowserControl{}, "", err
 	}
-	return control, coord.ControlHeld, nil
+	return control, coord.BrowserControlRefused(t.Owner, control), nil
 }
 
 // heldByNobody is a take refused over a record that holds no other owner's
