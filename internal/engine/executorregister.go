@@ -128,11 +128,12 @@ func (c *core) openExecutor(e *Engine, sl *stateLog) error {
 		return fmt.Errorf("engine: executor reader: %w", err)
 	}
 	deps := executordomain.WriterDeps{Publisher: running.publisher, DB: sl.estate().Reader()}
-	switch sessions, err := e.ExecutorSessions(); {
-	case err != nil:
+	sessions, sessionsErr := e.ExecutorSessions()
+	switch {
+	case sessionsErr != nil:
 		// NOT A BOOT FAILURE, as a session tool's isn't ([Engine.sessionDeps]):
 		// only this node's harness writes are refused, each naming why.
-		log.Warn("executor_harness_writes_off", "error", err.Error(), "detail", "this node's keyring "+
+		log.Warn("executor_harness_writes_off", "error", sessionsErr.Error(), "detail", "this node's keyring "+
 			"cannot seal a stream, so it keeps no seat's harness files; the keyring's own error names "+
 			"what to fix")
 	case sessions != nil:

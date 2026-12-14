@@ -347,10 +347,10 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 		key := put.Path + "\x00" + put.Digest
 		sealed, ok := uploaded[key]
 		if !ok {
-			var err error
-			if sealed, err = objects.PutHarnessFile(ctx, record.Handle, record.Harness, put.Path,
-				put.Content); err != nil {
-				return err
+			var putErr error
+			if sealed, putErr = objects.PutHarnessFile(ctx, record.Handle, record.Harness, put.Path,
+				put.Content); putErr != nil {
+				return putErr
 			}
 			uploaded[key] = sealed
 		}
