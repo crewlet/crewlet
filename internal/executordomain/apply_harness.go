@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // log is the component logger. The applier holds nothing (rule 1); a line
@@ -379,7 +380,7 @@ func (f HarnessPut) wellFormed() (int, error) {
 	digest, err := hex.DecodeString(f.Digest)
 	switch {
 	case !f.Kind.Valid():
-		return 0, invalid("file %q is of kind %q, not one of %v", f.Path, f.Kind, executorkeep.FileKinds)
+		return 0, invalid("file %q is of kind %q, not one of %s", f.Path, f.Kind, words.Or(executorkeep.FileKinds))
 	case f.Format == "" || len(f.Format) > executorkeep.FormatNameMaxBytes:
 		return 0, invalid("file %q names format %q", f.Path, f.Format)
 	case err != nil || len(digest) != 32 || hex.EncodeToString(digest) != f.Digest:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE WRITE PATH OF A SEAT'S HARNESS FILES (package doc, "A seat's harness
@@ -89,8 +90,8 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, objects HarnessOb
 	}
 	for _, f := range t.Files {
 		if !f.Kind.Valid() {
-			return HarnessResult{}, invalid("file %q is of kind %q, not one of %v", f.Path, f.Kind,
-				executorkeep.FileKinds)
+			return HarnessResult{}, invalid("file %q is of kind %q, not one of %s", f.Path, f.Kind,
+				words.Or(executorkeep.FileKinds))
 		}
 		if _, ok := w.formats[f.Format]; !ok {
 			return HarnessResult{}, invalid("file %q names format %q, which this build does not keep", f.Path,
@@ -113,7 +114,7 @@ func (w *Writer) PutHarnessFile(ctx context.Context, c Call, objects HarnessObje
 	case !executorkeep.ValidHarnessPath(f.Path):
 		return HarnessResult{}, invalid("%q is not a harness file's path", f.Path)
 	case !f.Kind.Valid():
-		return HarnessResult{}, invalid("file %q is of kind %q, not one of %v", f.Path, f.Kind, executorkeep.FileKinds)
+		return HarnessResult{}, invalid("file %q is of kind %q, not one of %s", f.Path, f.Kind, words.Or(executorkeep.FileKinds))
 	case w.formats[f.Format] == nil:
 		return HarnessResult{}, invalid("file %q names format %q, which this build does not keep", f.Path, f.Format)
 	case !utf8.ValidString(f.Content):

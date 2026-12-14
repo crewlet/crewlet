@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A SEAT'S HARNESS FILES (package doc, "A seat's harness files"): the memory,
@@ -237,7 +238,7 @@ func (p TurnProvenance) Validate() error {
 	for _, a := range p.Authors {
 		switch {
 		case a.Kind != "" && !a.Kind.Valid():
-			return fmt.Errorf("executorkeep: author kind %q is not one of %v", a.Kind, iam.ActorKinds)
+			return fmt.Errorf("executorkeep: author kind %q is not one of %s", a.Kind, words.Or(iam.ActorKinds))
 		case a.Seat != "" && !iam.ValidSeatHandle(a.Seat):
 			return fmt.Errorf("executorkeep: author seat %q is not a seat's handle", a.Seat)
 		case a.Author().Outside() && !p.Outside:
