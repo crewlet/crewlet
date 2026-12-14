@@ -60,6 +60,12 @@ func TestHealthSaysTheSeedIsCompleteOnceALateSeedLands(t *testing.T) {
 // releasedHistory is one node whose feed read answers once released.
 type releasedHistory struct{ release chan struct{} }
 
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (*releasedHistory) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
+
 func (h *releasedHistory) List(ctx context.Context, _ store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	select {
 	case <-h.release:

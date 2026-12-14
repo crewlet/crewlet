@@ -98,11 +98,11 @@ func (s Sources) advisorStaffing(ctx context.Context, company *config.Company, n
 	if err != nil {
 		return nil, err
 	}
-	stops, err := s.seatStops(ctx, from, to, now)
+	stops, err := s.seatStops(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
-	unplaced, unplacedUnknown, err := s.seatPlacement(ctx, from, to, now)
+	unplaced, unplacedUnknown, err := s.seatPlacement(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func stoppedIn(spans []span, from, to time.Time) (time.Duration, bool) {
 // window cannot be told: a node that stopped without letting its seat go
 // leaves a gap whose start nobody recorded, and a seat with no record before
 // the window says nothing of its start.
-func (s Sources) seatPlacement(ctx context.Context, from, to, now time.Time) (map[string][]span, map[string]bool, error) {
+func (s Sources) seatPlacement(ctx context.Context, from, to time.Time) (map[string][]span, map[string]bool, error) {
 	if s.Coord == nil {
 		return nil, nil, errors.New("queries: this node reads no lease table to place the seats by")
 	}
@@ -218,13 +218,15 @@ func (s Sources) seatPlacement(ctx context.Context, from, to, now time.Time) (ma
 		placed bool
 	}
 	marks := map[string][]mark{}
-	floor := now.Add(-store.EventHistory)
+	// THE HISTORY'S FLOOR on the fleet's time, as [Sources.seatStops] reads it.
+	floorAt := s.FleetTime.StartsAgedAt()
+	floor := floorAt.Add(-store.EventHistory)
 	for _, kind := range []struct {
 		kind   string
 		placed bool
 	}{{types.SeatPlaced{}.EventType(), true}, {types.SeatReleased{}.EventType(), false}} {
 		// NO CEILING ON THE RECORDS: each is kept as its mark alone.
-		if err := s.eachOf(ctx, floor, to, kind.kind, func(r store.EventRecord) {
+		if err := s.eachOf(ctx, floorAt, floor, to, kind.kind, func(r store.EventRecord) {
 			marks[r.AgentID] = append(marks[r.AgentID], mark{at: r.Time.UTC(), placed: kind.placed})
 		}); err != nil {
 			return nil, nil, err

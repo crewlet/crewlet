@@ -44,7 +44,8 @@ func twoNodes(t *testing.T) (fleet *eventfan.Fleet, a, b *store.EventLog) {
 		Roster: func(context.Context) ([]string, error) {
 			return []string{"node-a", "node-b"}, nil
 		},
-		Budget: 5 * time.Second,
+		Budget:    5 * time.Second,
+		FleetTime: fleettime.New(nil, nil),
 	}, a, b
 }
 
@@ -178,7 +179,7 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	t.Parallel()
 	fleet, a, b := twoNodes(t)
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	fleet.Clock = func() time.Time { return at }
+	fleet.FleetTime = fleettime.New(func() time.Time { return at }, nil)
 	oldest := at
 	var onA, onB []store.EventRecord
 	for i := range queries.MaxEventPage {

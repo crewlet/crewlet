@@ -41,13 +41,13 @@ func TestASeatsStopsAreReadFromItsOwnRecords(t *testing.T) {
 	event := func(agent uuid.UUID, when time.Time) store.EventRecord {
 		return store.EventRecord{ID: uuid.NewString(), AgentID: agent.String(), Time: when}
 	}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Events: stopLog{rows: map[string][]store.EventRecord{
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Events: stopLog{rows: map[string][]store.EventRecord{
 		types.SeatPaused{}.EventType():           {event(a, at(time.Hour))},
 		types.SeatResumed{}.EventType():          {event(a, at(3*time.Hour))},
 		types.SeatProviderParked{}.EventType():   {event(a, at(5*24*time.Hour))},
 		types.SeatProviderReleased{}.EventType(): {event(b, at(-40*time.Hour))},
 	}}, Pauses: pauseList{pauses: []coord.SeatPause{{Seat: b, At: now.Add(-40 * 24 * time.Hour)}}}}
-	stops, err := s.seatStops(t.Context(), from, to, now)
+	stops, err := s.seatStops(t.Context(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}

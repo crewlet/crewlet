@@ -466,7 +466,7 @@ func withRequired(opts api.Options) api.Options {
 		opts.Sources.Holders = nobodyHolds{}
 	}
 	if opts.Sources.Events == nil {
-		opts.Sources.Events = eventfan.Solo(config.DefaultNodeID, sharedEvents)
+		opts.Sources.Events = eventfan.Solo(config.DefaultNodeID, sharedEvents, fleettime.New(nil, nil))
 	}
 	if opts.Sources.NodeID == "" {
 		opts.Sources.NodeID = config.DefaultNodeID

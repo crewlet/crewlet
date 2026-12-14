@@ -33,7 +33,7 @@ func TestTheTimeNoNodeHeldASeatIsReadFromItsPlacements(t *testing.T) {
 		Owner: "node-b:1", TTL: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, Events: stopLog{rows: map[string][]store.EventRecord{
+	s := Sources{FleetTime: fleettime.New(func() time.Time { return now }, nil), Coord: backend, Events: stopLog{rows: map[string][]store.EventRecord{
 		types.SeatPlaced{}.EventType(): {
 			at(moved, from.Add(-24*time.Hour)), at(moved, from.Add(26*time.Hour)),
 			at(crashed, from.Add(-48*time.Hour)), at(crashed, from.Add(72*time.Hour)),
@@ -48,7 +48,7 @@ func TestTheTimeNoNodeHeldASeatIsReadFromItsPlacements(t *testing.T) {
 			at(live, now.Add(-time.Hour)),
 		},
 	}}}
-	unplaced, unknown, err := s.seatPlacement(t.Context(), from, to, now)
+	unplaced, unknown, err := s.seatPlacement(t.Context(), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}

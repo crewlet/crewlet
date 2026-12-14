@@ -425,7 +425,7 @@ func parityWorldOf(t *testing.T, source string) paritySources {
 	state := livestate.New(livestate.WithClock(func() time.Time { return clock }))
 	estate := apiArtifacts{}
 	return paritySources{state: state, config: configs, plane: plane, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
-		State: state, Events: eventfan.Solo("node-a", db.Events()), Usage: usage.Reader{Estate: db.Replicated()},
+		State: state, Events: eventfan.Solo("node-a", db.Events(), fleettime.New(nil, nil)), Usage: usage.Reader{Estate: db.Replicated()},
 		Company: companySource(t, company), Coord: coordmemory.New(), NodeStatuses: plane, Atlas: atlasDepsOf(company, nil),
 		Work: stubWorkReader{}, Pages: posturePages{}, WorkSearch: noWorkHits{},
 		Sandbox: noExecutors{}, Config: configs,

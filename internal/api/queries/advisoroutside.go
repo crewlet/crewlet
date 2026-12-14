@@ -18,7 +18,8 @@ const maxAnswerPages = 50
 // still sent a person to a vendor in words, once per integration it named,
 // read off the turn records' tag.
 func (s Sources) outsideUnlinked(ctx context.Context, now time.Time) ([]advisor.OutsideUnlinked, error) {
-	stream := s.streamOf(now.Add(-advisor.Window), now, types.AssistantTurnCompleted{}.EventType(), nil)
+	stream := s.streamOf(s.FleetTime.StartsAgedAt(), now.Add(-advisor.Window), now,
+		types.AssistantTurnCompleted{}.EventType(), nil)
 	stream.maxPages = maxAnswerPages
 	var out []advisor.OutsideUnlinked
 	for {
