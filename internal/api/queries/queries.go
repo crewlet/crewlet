@@ -302,7 +302,7 @@ func FromQuery(q url.Values) Params {
 // The PATH WINS over the query string, which is what a caller means: in
 // GET /agents/{id} the id IS the route, so /agents/abc?id=xyz answers about
 // abc. Silently answering about xyz would make a stray query parameter
-// redirect a request to a different seat's memory.
+// redirect a request to a different seat.
 //
 // A copy rather than a mutation: Params is passed by value and a route that
 // wrote into the map it was handed would be editing the caller's request.

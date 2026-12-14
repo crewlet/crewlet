@@ -310,9 +310,9 @@ func TestTheWorkKeyOutlivesTheRoundsThatRebuildTheCall(t *testing.T) {
 	}
 }
 
-// A WORKER'S FAILURE IS NOT THE SEAT'S: a delegated worker's or a round-cap judge's record nests
-// under its phase, which reads its failure as an answer. Mutation: record every failed phase
-// completion as the seat's last error, and the worker's and the judge's failures land on the seat.
+// A WORKER'S FAILURE IS NOT THE SEAT'S: a delegated worker's record nests under its phase, which
+// reads its failure as an answer. Mutation: record every failed phase completion as the seat's
+// last error, and the worker's failure lands on the seat.
 func TestANestedRecordsFailureIsNotTheSeatsLastError(t *testing.T) {
 	t.Parallel()
 	for _, host := range []string{"execute", "review"} {

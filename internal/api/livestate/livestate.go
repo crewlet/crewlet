@@ -807,8 +807,8 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 	turnID := str(payload, "turn_id")
 	switch env.Type {
 	case "agent_phase_started", "agent_phase_completed":
-		// ONE OF THE TURN'S OWN PHASES MOVES IT; a worker's record or a
-		// judge's leaves its stage alone. See [phaseStage].
+		// ONE OF THE TURN'S OWN PHASES MOVES IT; a worker's record leaves
+		// its stage alone. See [phaseStage].
 		if stage, moves := phaseStage(payload); moves {
 			s.touchTurn(agent, env, payload, stage)
 		} else {
