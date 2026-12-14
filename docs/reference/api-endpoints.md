@@ -9644,8 +9644,8 @@ token_refused`, an agent seat `403 seat_refused`, Ask Crewlet `403
 assist_refused`, and a Tier A token or a session exchanged from one `403
 forbidden`, its `detail` saying why. The verb is decided again at every take
 and renewal, on the seat the run's record names under its seal, never the
-record's plain handle; a caller who leads nobody is refused before the record
-is read, and a record whose seal does not open is `503 unavailable` with no
+record's plain handle; a take refuses a caller who leads nobody before it reads
+the record, and a record whose seal does not open is `503 unavailable` with no
 `Retry-After`, since waiting does not open it: one sealed under a key the node
 does not hold opens once an administrator gives the fleet's nodes the same
 keys, which its `detail` says.
