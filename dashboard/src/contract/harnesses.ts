@@ -129,6 +129,13 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     login: "command",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
   },
+  "antigravity-cli": {
+    binary: "agy",
+    signIns: ["api-key", "host-login"],
+    keyEnv: "GEMINI_API_KEY",
+    login: "adopt",
+    efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+  },
   pi: {
     binary: "pi",
     webDeniable: true,

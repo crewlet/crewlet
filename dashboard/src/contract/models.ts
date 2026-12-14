@@ -38,6 +38,7 @@ export type HarnessAuthMode = "subscription" | "api-key" | "inherit-env" | "env"
  * harness of its own and is called by its key.
  */
 export const HARNESS_PRODUCTS: Readonly<Record<string, string>> = {
+  "antigravity-cli": "Antigravity CLI",
   "claude-code": "Claude Code",
   codex: "Codex",
   copilot: "GitHub Copilot",
