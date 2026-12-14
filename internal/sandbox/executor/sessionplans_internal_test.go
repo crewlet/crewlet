@@ -351,16 +351,15 @@ func TestATrimmedArchiveKeepsEveryPlanMember(t *testing.T) {
 
 // A PLAN PAST THE BOUND IS SHED, NAMED, AND THE SESSION KEPT: a pack still past
 // the bound once its record is cut leaves out its largest plan file, keeping the
-// record and every other plan file, and names the file and its size beside the
-// archive, as [Runner.shedOf] reads it; one still past the bound with every
-// plan file shed is put back as tar made it and names nothing, for the take to
-// refuse whole; a file whose path is past the bound a capture names is counted.
-// Both packs that carry plan files: Claude Code's (tasks/<session>/) and the
-// chat pack's (Qwen Code's todos/<session>.json).
+// record and every other one, and names it and its size beside the archive
+// ([Runner.shedOf]); one still past with every plan file shed is put back as
+// tar made it, naming nothing, for the take to refuse whole. A path past the
+// bound a capture names is counted; a name no word can hold is never shed, so
+// never shed unnamed. Claude Code's pack (tasks/<s>/) and Qwen Code's (todos/).
 //
 // Mutations, each red: shed without naming; never shed (the take refuses the
 // session whole); shed the smallest first; keep a pack shed while still past;
-// name a path past the bound.
+// name a path past the bound; shed a name no word can hold.
 func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 	t.Parallel()
 	big := strings.Repeat("0123456789abcdef", 16<<10)
@@ -376,8 +375,9 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 		shed   string
 		kept   []string
 		// counted says the shed file's path is past the bound a capture
-		// names, so the word counts it rather than names it.
-		counted bool
+		// names, so the word counts it rather than names it; kept, that its
+		// name is one no word can hold, so the pack sheds nothing.
+		counted, held bool
 	}
 	packs := map[string]pack{
 		"Claude Code": {ClaudeCodeName, func(p Paths) string {
@@ -388,7 +388,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 			return member
 		}, func(p Paths, at packAt, points trimPoints) string {
 			return "s=x packed=\n" + claudePack(p, at, points)
-		}, "tasks/x/big.json", []string{"tasks/x/1.json"}, false},
+		}, "tasks/x/big.json", []string{"tasks/x/1.json"}, false, false},
 		"Claude Code, a long name": {ClaudeCodeName, func(p Paths) string {
 			member := "projects/" + claudeProjectDir + "/x.jsonl"
 			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
@@ -397,7 +397,16 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 			return member
 		}, func(p Paths, at packAt, points trimPoints) string {
 			return "s=x packed=\n" + claudePack(p, at, points)
-		}, "tasks/x/" + long, []string{"tasks/x/1.json"}, true},
+		}, "tasks/x/" + long, []string{"tasks/x/1.json"}, true, false},
+		"Claude Code, a name no word holds": {ClaudeCodeName, func(p Paths) string {
+			member := "projects/" + claudeProjectDir + "/x.jsonl"
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "big plan.json"), big)
+			planWrite(t, filepath.Join(p.ClaudeConfigDir(), "tasks", "x", "1.json"), small)
+			return member
+		}, func(p Paths, at packAt, points trimPoints) string {
+			return "s=x packed=\n" + claudePack(p, at, points)
+		}, "tasks/x/big plan.json", []string{"tasks/x/1.json"}, false, true},
 		"Qwen Code": {QwenCodeName, func(p Paths) string {
 			h := qwenTrimHarness
 			planWrite(t, filepath.Join(h.cfg(p), h.member), record)
@@ -406,7 +415,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 		}, func(p Paths, at packAt, points trimPoints) string {
 			h := qwenTrimHarness
 			return "s=x cm=" + shellword.Quote(h.member) + " packed=\n" + chatPackAt(p, at, h.cfg(p), h.t, points)
-		}, "todos/x.json", nil, false},
+		}, "todos/x.json", nil, false, false},
 	}
 	for name, c := range packs {
 		for _, at := range []struct {
@@ -434,7 +443,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 							members[kept], kept)
 					}
 				}
-				if _, held := members[c.shed]; held == at.shed {
+				if _, held := members[c.shed]; held == (at.shed && !c.held) {
 					t.Errorf("the archive holds the largest plan file %s: %v, want it shed: %v", c.shed, held,
 						at.shed)
 				}
@@ -445,7 +454,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 				if c.counted {
 					want = &executorkeep.ShedPlans{More: 1, MoreBytes: int64(len(big))}
 				}
-				if !at.shed {
+				if !at.shed || c.held {
 					want = nil
 				}
 				if !reflect.DeepEqual(got, want) {
