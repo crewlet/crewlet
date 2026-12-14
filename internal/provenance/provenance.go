@@ -867,7 +867,7 @@ var FieldKinds = []string{FieldFence, FieldName}
 //
 // A VALUE, so the label travels with the text (a turn's record, a search hit
 // crossing nodes) and a later reader fences it under the label it was decided
-// with: a learning worker after the turn has no notification to ask. The
+// with: a reader of the record after the turn has no notification to ask. The
 // trust is the one earned from ITS READER, so a label is never handed to
 // another reader's records. The ZERO LABEL SAYS NOTHING (no surface, nobody
 // named, trust `external`): text nothing vouches for.
