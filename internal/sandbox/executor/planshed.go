@@ -32,10 +32,11 @@ func planShedMarkOf(archive string) string { return archive + ".shed" }
 // files is not repacked once for each of them.
 const planShedSteps = executorkeep.ShedPlansMaxNamed
 
-// planShedSafe is the shell `case` pattern of a path a pack never sheds: one
-// holding a byte [executorkeep.ShedPathWithin] refuses, which the word could
-// not name.
-const planShedSafe = `*[!A-Za-z0-9._/-]*`
+// planShedUnnamed is the shell `case` pattern of a path the word cannot name:
+// one holding a byte [executorkeep.ShedPathWithin] refuses, a newline among
+// them. Such a file is shed by its size like any other and counted, never
+// named; its name is never printed, so it cannot forge a line of the word.
+const planShedUnnamed = `*[!A-Za-z0-9._/-]*`
 
 // planShed is the shell a pack runs once its archive is at staged/capture, its
 // positional parameters its members as tar packed them, before it is digested
@@ -43,7 +44,8 @@ const planShedSafe = `*[!A-Za-z0-9._/-]*`
 // of the session's, and the archive is past at ([planShedNeed]), the archive
 // is unpacked under staged/shed, plan files are removed from there largest
 // first and every member left is tarred again, until it is within at. Each
-// shed file is said in psw as `<bytes> <path>;`. A pack still past at with
+// shed file is said in psw as `<bytes> <path>;`, or `<bytes> ?;` where its
+// name is [planShedUnnamed]'s. A pack still past at with
 // every plan file shed, or whose repack fails, is put back as tar made it and
 // psw emptied, for the take to refuse whole. Always true.
 func planShed(runner string, paths Paths, at trimPoints, staged string) string {
@@ -62,28 +64,45 @@ func planShed(runner string, paths Paths, at trimPoints, staged string) string {
 		present[i] = fmt.Sprintf(`[ %s %s/%s ]`, test, q(root), rel)
 		rels[i] = rel
 	}
-	// THE PLAN FILES LEFT IN THE UNPACKED COPY, largest first, as `<bytes> <path>`:
-	// run only inside a command substitution, whose subshell the cd leaves.
-	list := fmt.Sprintf(`cd %s && find %s -type f 2> /dev/null | while IFS= read -r f; do case $f in (%s) continue;; esac; `+
-		`printf '%%s %%s\n' "$(wc -c < "$f" | tr -d ' ')" "$f"; done | sort -rn`, shed, strings.Join(rels, " "), planShedSafe)
+	// THE PLAN FILES LEFT IN THE UNPACKED COPY, largest first, as `<bytes> <path>`,
+	// or `<bytes> ?` for a name the word cannot hold: each name reaches the
+	// shell as an argument, never split or globbed. Run only inside a command
+	// substitution, whose subshell the cd leaves.
+	files := func(script, arg0 string) string {
+		return fmt.Sprintf(`find %s -type f -exec sh -c '%s' %s {} + 2> /dev/null`, strings.Join(rels, " "), script, arg0)
+	}
+	size := `"$(wc -c < "$f" | tr -d " ")"`
+	list := fmt.Sprintf(`cd %s && %s | sort -rn`, shed, files(fmt.Sprintf(`for f do case $f in (%[1]s) `+
+		`printf "%%s ?\n" %[2]s;; (*) printf "%%s %%s\n" %[2]s "$f";; esac; done`, planShedUnnamed, size), "sh"))
+	// ONE UNNAMED FILE OF THE SIZE pf says, whichever: two of a size weigh the
+	// same. The first sh to remove one leaves the mark the rest stop at.
+	done := q(staged + "/shed.one")
+	one := fmt.Sprintf(`{ rm -f %[1]s; ( cd %[2]s && psv=${pf%%%% *} %[3]s ); [ -e %[1]s ]; }`, done, shed,
+		files(fmt.Sprintf(`for f do [ -e "$0" ] && exit 0; case $f in (%s) [ %s = "$psv" ] && rm -f -- "$f" && : > "$0";; esac; done`,
+			planShedUnnamed, size), done))
+	every := fmt.Sprintf(`( cd %s && %s )`, shed, files(fmt.Sprintf(`for f do case $f in (%s) rm -f -- "$f";; esac; done`,
+		planShedUnnamed), "sh"))
 	// "$@" HELD TO WHAT THE COPY STILL HOLDS: a plan file member shed whole goes.
 	keep := fmt.Sprintf(`psk=$#; for psa do if [ -e %[1]s/"$psa" ] || [ -L %[1]s/"$psa" ]; then set -- "$@" "$psa"; fi; done; shift $psk`, shed)
 	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, shed, errs)
 	need := planShedNeed(at, capture, mediaLowFound(shed, `"$@"`))
-	// A LINE NAMING NO FILE (a name the listing split) fails the shed whole.
-	drop := fmt.Sprintf(`[ -f %[1]s/"${pf#* }" ] && rm -f %[1]s/"${pf#* }" && psw="$psw$pf;"`, shed)
+	// A LINE NAMING NO FILE fails the shed whole. The rest's unnamed files go
+	// together, once every line is read (every).
+	named := fmt.Sprintf(`[ -f %[1]s/"${pf#* }" ] && rm -f %[1]s/"${pf#* }" && psw="$psw$pf;"`, shed)
+	drop := fmt.Sprintf(`case ${pf#* } in ('?') %s && psw="$psw$pf;";; (*) %s;; esac`, one, named)
+	dropListed := fmt.Sprintf(`case ${pf#* } in ('?') psw="$psw$pf;";; (*) %s;; esac`, named)
 	step := fmt.Sprintf(`psi=0; while [ -n "$psn" ] && [ "$psi" -lt %[1]d ]; do pf=$(%[2]s | head -n 1); [ -n "$pf" ] || break; `+
 		`%[3]s || { psg=1; break; }; %[4]s; %[5]s || { psg=1; break; }; %[6]s; psi=$((psi + 1)); done`,
 		planShedSteps, list, drop, keep, repack, need)
 	rest := fmt.Sprintf(`if [ -n "$psn" ] && [ -z "$psg" ]; then psl=$(%[1]s) && pso=$IFS && IFS=$(printf '\n.') && IFS=${IFS%%.} && set -f && `+
-		`for pf in $psl; do %[2]s || { psg=1; break; }; done; set +f; IFS=$pso; [ -n "$psg" ] || { %[3]s; %[4]s || psg=1; } && %[5]s; fi`,
-		list, drop, keep, repack, need)
+		`for pf in $psl; do %[2]s || { psg=1; break; }; done; set +f; IFS=$pso; [ -n "$psg" ] || { %[6]s; %[3]s; %[4]s || psg=1; } && %[5]s; fi`,
+		list, dropListed, keep, repack, need, every)
 	return fmt.Sprintf(`{ psw= psn= psg=; if { %[1]s; } && psz=$(wc -c < %[2]s | tr -d ' ') && psp=$(gzip -dc < %[2]s | wc -c | tr -d ' ') && `+
 		`{ %[3]s || %[4]s; } 2> /dev/null && rm -rf %[5]s %[6]s && mkdir %[5]s && tar -xzf %[2]s -C %[5]s < /dev/null > /dev/null 2>&1 && `+
 		`%[7]s && [ -n "$psn" ] && cp %[2]s %[6]s; then %[8]s; %[9]s; if [ -n "$psn" ] || [ -n "$psg" ]; then psw=; mv -f %[6]s %[2]s || :; fi; fi; `+
-		`rm -rf %[5]s %[6]s 2> /dev/null || :; }`,
+		`rm -rf %[5]s %[6]s %[10]s 2> /dev/null || :; }`,
 		strings.Join(present, " || "), capture, sizePast("psp", at.plain), sizePast("psz", at.packed), shed, unshed,
-		need, step, rest)
+		need, step, rest, done)
 }
 
 // planShedNeed is the shell that sets psn to 1 where the archive at the shell
@@ -100,13 +119,13 @@ func planShedNeed(at trimPoints, archive, count string) string {
 // planShedMarked is the shell a pack runs once its archive is at dest: where
 // it shed plan files (psw), the word beside it: the archive's bytes, then the
 // first [executorkeep.ShedPlansMaxNamed] shed, largest first, whose paths are
-// within [executorkeep.ShedPathMaxBytes], `<bytes> <path>` a line, then
-// `+ <files> <bytes>` of the rest. Best effort, as [trimMarked]: a shed with
+// named and within [executorkeep.ShedPathMaxBytes], `<bytes> <path>` a line,
+// then `+ <files> <bytes>` of the rest. Best effort, as [trimMarked]: a shed with
 // no word is a capture saying none.
 func planShedMarked(dest string) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`{ [ -z "$psw" ] || { printf '%%s\n' "$(wc -c < %[1]s | tr -d ' ')" && printf '%%s' "$psw" | tr ';' '\n' | `+
-		`awk 'n < %[3]d && length($2) <= %[4]d { print; n++; next } { m++; b += $1 } END { if (m) printf "+ %%d %%.0f\n", m, b }'; } > %[2]s 2> /dev/null || :; }`,
+		`awk 'n < %[3]d && $2 != "?" && length($2) <= %[4]d { print; n++; next } { m++; b += $1 } END { if (m) printf "+ %%d %%.0f\n", m, b }'; } > %[2]s 2> /dev/null || :; }`,
 		q(dest), q(planShedMarkOf(dest)), executorkeep.ShedPlansMaxNamed, executorkeep.ShedPathMaxBytes)
 }
 
