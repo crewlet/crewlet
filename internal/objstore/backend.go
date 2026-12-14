@@ -121,6 +121,14 @@ type Usage struct {
 // listed, an upload still in flight among them.
 var ErrUndated = errors.New("objstore: the backend listed an entry with no date")
 
+// ErrNoClock is a backend that answered without a time of its own
+// ([Backend.Clock]): an S3-compatible gateway whose answer carried no `Date`,
+// a broker whose stream info carried no timestamp. NO STAND-IN IS READ: a
+// node's clock may run hours ahead, and the newest LastModified stands still
+// on a quiet bucket, so whatever judges an age on the backend's clock judges
+// nothing and says so.
+var ErrNoClock = errors.New("objstore: the backend answered without a time of its own")
+
 // ErrUnordered is a ranged listing ([Ranged]) the backend cannot give in name
 // order: an S3 Express directory bucket, which lists its keys in no order at
 // all, or a store caught handing a name back out of order ([Store.ListKeys]).
@@ -307,6 +315,14 @@ type Backend interface {
 	// object it is about to complete). The collector abandons only an
 	// upload begun longer ago than any upload is allowed to take.
 	Abandon(ctx context.Context, p Pending) error
+
+	// Clock reads the clock the backend dates every [Info.Written] and
+	// [Pending.Started] on, now, so an age taken from either is judged on
+	// no node's clock (ADR-0210). A READING IS NEVER LATER than that clock
+	// stood when it answered (s3obj floors S3's `Date` to its second), so an
+	// age judged from it comes late, never early. An answer carrying no time
+	// fails with [ErrNoClock], never a stand-in.
+	Clock(ctx context.Context) (time.Time, error)
 }
 
 // Ranged is a [Backend] that can also list a RANGE of its names in order: an
