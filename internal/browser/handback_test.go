@@ -1,23 +1,32 @@
 package browser_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/browser"
 )
 
-// A HAND-BACK'S RESULT IS ONE OF TWO WORDS, EACH SAID ITS OWN WAY: a person
-// did what they took the browser for, or could not, each attributed to them
-// in words of its own; and a word off the wire that is neither, a later
-// build's or a near miss, is no result this build reads or says.
+// A HAND-BACK'S RESULT IS A WORD OF ITS LIST, EACH SAID ITS OWN WAY: a person
+// did what they took the browser for, or could not, and every word the list
+// the dashboard offers names is attributed to them in words of its own; a
+// word off the wire the list leaves out, a later build's or a near miss, is
+// no result this build reads or says.
 //
 // Mutations, each red: read every non-empty word as valid; say both results
-// alike; say a word this build does not know.
-func TestAHandBacksResultIsOneOfTwoWordsEachSaidItsOwnWay(t *testing.T) {
+// alike; say a word this build does not know; list a word with no words of
+// its own; leave a result off the list.
+func TestAHandBacksResultIsAWordOfItsListEachSaidItsOwnWay(t *testing.T) {
 	t.Parallel()
-	said := map[string]browser.HandBackResult{}
+	results := browser.HandBackResults()
 	for _, r := range []browser.HandBackResult{browser.HandBackDone, browser.HandBackCouldnt} {
+		if !slices.Contains(results, r) {
+			t.Errorf("result %q is missing from the results a person may hand back with, %q", r, results)
+		}
+	}
+	said := map[string]browser.HandBackResult{}
+	for _, r := range results {
 		if other, twice := said[r.Said()]; !r.Valid() || r.Said() == "" || twice {
 			t.Errorf("result %q reads as valid %v and is said %q, as %q is", r, r.Valid(), r.Said(), other)
 		}

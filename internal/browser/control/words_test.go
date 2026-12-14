@@ -49,7 +49,7 @@ func everySentence(b provenance.Boundary, holder string, from, to time.Time, not
 	for by, words := range endSentences(b, holder, from, to) {
 		out["ended "+by] = words
 	}
-	for _, r := range []browser.HandBackResult{browser.HandBackDone, browser.HandBackCouldnt} {
+	for _, r := range browser.HandBackResults() {
 		out["handed back "+string(r)] = handedWords(b, "swe", tenureEnded(holder, from, to, coord.ControlHandedBack),
 			r, note)
 	}
