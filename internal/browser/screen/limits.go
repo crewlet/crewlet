@@ -17,7 +17,7 @@ const (
 	// which a frame waits out its 429. Measured (ADR-0191), a held box sent at
 	// most 9 frames in any second with a batch about every second, and this
 	// bucket replayed over them kept at least 2.66 of its 4.
-	frameRate  = 20
+	frameRate  = 2 * browser.ControlFPS
 	frameBurst = 4
 	// reportBurst is a job's states' burst and its check-ins', each at
 	// browser.ReportRate: a relay meeting a hub lacking both restates them
@@ -34,8 +34,8 @@ const (
 	// the watch rate. Measured (ADR-0191), a watched box sent 1.8 frames a
 	// second and a held one at most 9, so it takes about 110 watched boxes or
 	// 22 held ones at that peak.
-	nodeRate  = 200
-	nodeBurst = 40
+	nodeRate  = 10 * frameRate
+	nodeBurst = 10 * frameBurst
 )
 
 // nodeScope is the one scope every hub charges on its limiters: the node's
