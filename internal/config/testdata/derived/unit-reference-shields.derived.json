@@ -12,10 +12,7 @@
         "engineering-manager"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Engineering"
-      ]
+      "auto_reports": null
     },
     {
       "path": "units[0].roles[1]",
@@ -31,10 +28,7 @@
         "developer-a",
         "developer-b"
       ],
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Engineering"
-      ]
+      "auto_reports": null
     },
     {
       "path": "units[0].roles[2]",
@@ -48,10 +42,7 @@
         "engineering-manager"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Engineering"
-      ]
+      "auto_reports": null
     },
     {
       "path": "units[0].roles[3]",
@@ -65,10 +56,7 @@
         "engineering-manager"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Engineering"
-      ]
+      "auto_reports": null
     },
     {
       "path": "units[1].roles[0]",
@@ -86,9 +74,6 @@
       "auto_reports": [
         "designer",
         "researcher"
-      ],
-      "onboarding_chain": [
-        "Design"
       ]
     },
     {
@@ -105,10 +90,7 @@
       "reports": [
         "illustrator"
       ],
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Design"
-      ]
+      "auto_reports": null
     },
     {
       "path": "units[1].roles[2]",
@@ -122,10 +104,7 @@
         "designer"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Design"
-      ]
+      "auto_reports": null
     },
     {
       "path": "units[1].roles[3]",
@@ -139,10 +118,7 @@
         "design-lead"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Design"
-      ]
+      "auto_reports": null
     }
   ],
   "units": [
