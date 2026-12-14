@@ -242,6 +242,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "components/writes.tsx": "modal: each write control's own dialog",
   "components/answers.tsx": "modal: an answer's reply, choice or assignee, in its dialog",
   "components/AskLater.tsx": "modal: a not yet's day and reason, in its dialog",
+  "components/budgetWrite.tsx": "modal: a scope's three ceilings, in the Raise budget dialog",
   "components/seatControls.tsx": "modal: a pause's reason, in the dialog a seat's Pause opens",
   "components/growth/SpendCaps.tsx":
     "modal: a product's spending caps, per account, in its Spending caps dialog",
