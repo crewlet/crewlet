@@ -301,15 +301,15 @@ func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	logReaderGate(t, executordomain.PlainCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.PlainRead })
 }
 
-// A TAKE KEEPS A SHED PACK ONLY ONCE EVERY LOG READER READS IT: every node the
+// A TAKE NAMES A SHED ONLY ONCE EVERY LOG READER READS IT: every node the
 // executor log counts at executordomain.ShedCaptureVersion, as the plaintext's
 // gate reads them; a reader below it, or one that has not said, keeps every
-// take refusing a pack that shed plan files, so no older applier defers the
-// capture and its seat's continuation with it.
+// capture of a shed pack naming none, so no older applier defers the capture
+// and its seat's continuation with it.
 //
 // Mutation: answer shed whatever, read it off another version, or tie it to
 // the media answer, and a case goes red.
-func TestATakeKeepsAShedPackOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+func TestATakeNamesAShedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 	t.Parallel()
 	logReaderGate(t, executordomain.ShedCaptureVersion, func(p sandbox.SessionPolicy) bool { return p.ShedRead })
 }
