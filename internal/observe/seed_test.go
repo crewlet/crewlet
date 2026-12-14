@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -68,7 +69,7 @@ func TestSeedingReadsTheFeedAndTheSpendWindowFromTheStore(t *testing.T) {
 	old := storePhase(t, log, "Lead", 900, now.Add(-72*time.Hour))
 
 	live := livestate.New()
-	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log), nil, live); err != nil {
+	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log, fleettime.New(nil, nil)), nil, live); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
 
@@ -119,7 +120,7 @@ func TestASeededRowKeepsItsFailureMark(t *testing.T) {
 	fine := storePhase(t, log, "Lead", 10, time.Now().UTC().Add(-2*time.Minute))
 
 	live := livestate.New()
-	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log), nil, live); err != nil {
+	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log, fleettime.New(nil, nil)), nil, live); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
 	marks := map[string]bool{}
@@ -149,7 +150,7 @@ func TestASeededWebhookRowCarriesTheTopicTheReceiverPushes(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 	live := livestate.New()
-	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log), nil, live); err != nil {
+	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log, fleettime.New(nil, nil)), nil, live); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
 	rows := live.RecentEvents(0)
@@ -241,6 +242,12 @@ type slowFeed struct {
 	spendCtxErr error
 }
 
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (*slowFeed) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
+
 func (h *slowFeed) List(ctx context.Context, _ store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	<-ctx.Done()
 	return eventfan.Listing{}, eventfan.Coverage{}, ctx.Err()
@@ -265,6 +272,12 @@ func (h *slowFeed) Turns(context.Context, store.TurnQuery) (eventfan.TurnPage, e
 
 // halfBroken answers one read and fails the other.
 type halfBroken struct{ feed, spend error }
+
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (halfBroken) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
 
 func (h halfBroken) List(_ context.Context, _ store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	if h.feed != nil {
@@ -345,6 +358,13 @@ type recordingHistory struct {
 	spendAt time.Time
 	turns   []store.TurnQuery
 	turnsAt []time.Time
+}
+
+// AskedAt is the wall clock, its two edges a second apart as a measured
+// fleet time's are, so a read that took the wrong edge is told apart.
+func (*recordingHistory) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now.Add(-time.Second), now
 }
 
 func (r *recordingHistory) List(_ context.Context, q store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
@@ -537,8 +557,9 @@ func TestARestartedNodesSeedIsTheFleets(t *testing.T) {
 
 	fan := &eventfan.Fleet{
 		Self: "node-a", Local: a, Queue: fanQueue(t, broker, a, "node-a"),
-		Roster: func(context.Context) ([]string, error) { return []string{"node-a", "node-b"}, nil },
-		Budget: 5 * time.Second,
+		Roster:    func(context.Context) ([]string, error) { return []string{"node-a", "node-b"}, nil },
+		Budget:    5 * time.Second,
+		FleetTime: fleettime.New(nil, nil),
 	}
 	_ = fanQueue(t, broker, b, "node-b")
 	live := livestate.New()
@@ -622,7 +643,7 @@ func TestOneSeatsFailedTurnReadKeepsTheOthersTurns(t *testing.T) {
 	storeTurnEnd(t, log, ada, "tn-ada", now.Add(-time.Hour))
 
 	live := livestate.New()
-	history := failingSeat{FleetHistory: eventfan.Solo("node-a", log), seat: ada}
+	history := failingSeat{FleetHistory: eventfan.Solo("node-a", log, fleettime.New(nil, nil)), seat: ada}
 	_, err := observe.Seed(t.Context(), history, o, live)
 	if err == nil {
 		t.Fatal("Seed reported no error for the seat whose read failed")
@@ -698,7 +719,7 @@ func TestALiveRowAndASeededRowNameTheSameSeat(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 	seeded := livestate.New()
-	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log), nil, seeded); err != nil {
+	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log, fleettime.New(nil, nil)), nil, seeded); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
 	rows := seeded.RecentEvents(0)
@@ -745,7 +766,7 @@ func TestALiveRowAndASeededRowNameTheSameChannel(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 	seeded := livestate.New()
-	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log), nil, seeded); err != nil {
+	if _, err := observe.Seed(t.Context(), eventfan.Solo("node-1", log, fleettime.New(nil, nil)), nil, seeded); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
 	rows := seeded.RecentEvents(0)
