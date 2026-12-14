@@ -31,18 +31,18 @@ func scheduleHistory(t *testing.T) *store.DB {
 	}
 	fires := standup("node-a", "2026-08-23")
 	fires.Fires = []usage.Fire{
-		{At: fireAt(7), ScheduledAt: fireAt(6), FireLabel: "20260823T0600",
+		{At: fleettime.StoredStarted(fireAt(7)), ScheduledAt: fireAt(6), FireLabel: "20260823T0600",
 			Outcome: "skipped_catchup"},
-		{At: fireAt(8), ScheduledAt: fireAt(8), FireLabel: "20260823T0800", Target: "ceo",
+		{At: fleettime.StoredStarted(fireAt(8)), ScheduledAt: fireAt(8), FireLabel: "20260823T0800", Target: "ceo",
 			Outcome: "fired", TraceID: "trace-8"},
-		{At: fireAt(9), ScheduledAt: fireAt(9), FireLabel: "20260823T0900", Target: "ceo",
+		{At: fleettime.StoredStarted(fireAt(9)), ScheduledAt: fireAt(9), FireLabel: "20260823T0900", Target: "ceo",
 			Outcome: "fired", TraceID: "trace-9"},
 	}
 	applyUsage(t, db, fires, 1)
 	unit := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: "node-a",
 		Subject: usage.Subject{Kind: usage.KindSchedule, Node: "node-a", Day: "2026-08-23",
 			ScopeType: "unit", ScopeID: "platform", Schedule: "standup"}},
-		Fires: []usage.Fire{{At: fireAt(9), ScheduledAt: fireAt(9), FireLabel: "20260823T0900",
+		Fires: []usage.Fire{{At: fleettime.StoredStarted(fireAt(9)), ScheduledAt: fireAt(9), FireLabel: "20260823T0900",
 			Target: "eng", Outcome: "fired", TraceID: "trace-unit"}}}
 	applyUsage(t, db, unit, 2)
 	setAside := standup("node-b", "2026-08-24")
@@ -163,7 +163,7 @@ func TestOneSchedulesHistorySaysWhenItWasCut(t *testing.T) {
 					Day: "2026-08-23", ScopeType: "role", ScopeID: "ceo", Schedule: "heartbeat"}}}
 			for i := range c.fires {
 				at := fireAt(0).Add(time.Duration(i) * time.Minute)
-				r.Fires = append(r.Fires, usage.Fire{At: at, ScheduledAt: at,
+				r.Fires = append(r.Fires, usage.Fire{At: fleettime.StoredStarted(at), ScheduledAt: at,
 					FireLabel: at.Format("20060102T1504"), Target: "ceo", Outcome: "fired",
 					TraceID: fmt.Sprintf("trace-%d", i)})
 			}

@@ -489,6 +489,10 @@ turn_engine:
     max_bytes_per_seat: 67108864  # object-store bytes one seat's sessions
                                   #   may hold, and again its saves'
                                   #   allowance (49 MiB..64 GiB)
+    max_box_archive_bytes_per_seat: 4294967296  # object-store bytes the
+                                  #   boxes one seat's turns left, sealed
+                                  #   to move, may hold (1280 MiB..1 TiB);
+                                  #   archived on s3 only
     save_interval_seconds: 600    # shortest time between saves of a running
                                   #   executor job's session (300..3600;
                                   #   0 takes 600), paced by size beyond it
@@ -542,6 +546,17 @@ smallest data volume crewlet-operator admits, five seats at both halves take a
 quarter of it, so a company of twenty seats or more belongs on S3
 (`store.objects.backend`): a full bucket refuses every upload, the company's
 files included.
+
+**`max_box_archive_bytes_per_seat`** is the most the boxes one seat's turns
+left may hold once sealed for their conversations' next turns
+([Code Sandbox](code-sandbox.md#a-box-sealed-to-move)): past it a new archive
+releases the seat's oldest first, and that conversation's next turn starts in a
+new box. The default, 4 GiB, holds three sealed Go-build boxes, or about twenty-two
+checkout boxes, against a seat's two concurrent runs by default; an archive is
+released once its next turn restores it, so few wait at once. The least it
+accepts, 1280 MiB, is one box at its bound. A released archive lingers about a
+day under the collector's grace, so a busy seat's boxes reach about twice it.
+Boxes are archived only on `store.objects.backend: s3`.
 
 **`save_interval_seconds`** is the shortest time between saves of a running
 executor job's session, 600 s by default, 300 to 3600 taken and anything

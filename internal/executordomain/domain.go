@@ -50,18 +50,16 @@ const MaxRecordBytes = 128 << 10
 // publisher's retry budget, and no longer.
 const ExecutorLogDuplicates = 2 * time.Minute
 
-// LinearizableReadsPerSeatDay is this log's READ MODEL: the linearizable reads
-// a day each agent seat's executor launches put on it, which `census_drift`
-// holds the log to and which sizes the barrier term in its ceiling. 150: thirty
+// LinearizableReadsPerSeatDay is this log's READ MODEL, which `census_drift`
+// holds the log to and which sizes its ceiling's barrier term. 150: thirty
 // turns a seat a day (the reference company's 3 000 over 100 seats) times five
-// reads a turn. A dispatch reads the head ([Reader.Head]); a first launch reads
-// the base's row ([Reader.Session]), to take it up only while it names the
-// object the read froze (its begin's read-back answers for the turn's own row);
-// a relaunch reads the turn's row twice (runner, then launch), at a mean of one
-// a turn; list_sessions and read_session
-// (internal/agent/builtin) average one read a turn, a judgment without
-// production data that this alarm's drift corrects. Past ten a turn, seats are
-// relaunching or reading sessions in a loop: the drift worth telling an operator.
+// reads a turn: a dispatch's head ([Reader.Head]); a first launch's base row
+// ([Reader.Session]), taken up only while it names the object the read froze;
+// a relaunch's turn row, twice (runner, then launch) at a mean of one a turn;
+// a first launch's sealed box, where no box of its last turn is on its node
+// ([Reader.BoxArchive]); and list_sessions and read_session's one a turn, a
+// judgment without production data that this alarm's drift corrects. Past ten
+// a turn, seats relaunch or read sessions in a loop: worth telling an operator.
 const LinearizableReadsPerSeatDay = 150
 
 // Stream is the executor log, at the domain's whole budget.

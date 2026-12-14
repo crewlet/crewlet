@@ -34,8 +34,8 @@ const BoxUser = "run"
 // seat's next holder settles sooner; a copied token is worthless past either.
 // It floors a keyring rotation's last step, as an old key dropped sooner
 // refuses running boxes' pushes (docs/concepts/secret-store.md), and is a
-// ceiling: with sandbox.KeptBoxMaxAge it may not pass gitlet.PruneGrace, held
-// at compile time in land.go ([Server.forged]).
+// ceiling: with sandbox.KeptBoxMaxAge and the clocks' error it may not pass
+// gitlet.PruneGrace, held at compile time in land.go ([Server.forged]).
 const RunTokenTTL = 7 * 24 * time.Hour
 
 // BoxRunRef names a run's ONE job: the row's key (the turn's run id) and the

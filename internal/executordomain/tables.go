@@ -22,6 +22,8 @@ var ReproducibleTables = []string{
 	"executor_session_media",
 	// The newest summary a turn's end named, which goes with its row.
 	"executor_session_summaries",
+	// The sealed box a turn left, which goes with its row's session.
+	"executor_box_archives",
 
 	// A seat's harness files, the turn that wrote each entry, what each
 	// such turn had read, and what a set's newest apply left out.

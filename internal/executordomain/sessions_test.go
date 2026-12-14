@@ -267,6 +267,25 @@ func TestTheSealedCapHoldsASessionAtItsBound(t *testing.T) {
 	}
 }
 
+// THE SEAT'S BOX ARCHIVE BUDGET'S FLOOR IS ONE BOX AT ITS BOUND: below it a
+// budget refuses outright an archive the bound admits, and above it the field
+// refuses a budget that holds one. internal/config cannot import
+// executorkeep, so they are held together here.
+//
+// Mutation: raise BoxArchiveMaxBytes without the config floor, or the floor
+// alone, and this fails.
+func TestTheBoxArchiveBudgetFloorIsOneBoxAtItsBound(t *testing.T) {
+	t.Parallel()
+	if config.BoxArchiveBytesPerSeatFloor != executorkeep.BoxArchiveMaxBytes {
+		t.Errorf("max_box_archive_bytes_per_seat's floor is %d bytes and one box at its bound %d",
+			config.BoxArchiveBytesPerSeatFloor, executorkeep.BoxArchiveMaxBytes)
+	}
+	if config.DefaultBoxArchiveBytesPerSeat < config.BoxArchiveBytesPerSeatFloor {
+		t.Errorf("the default of %d bytes is below the field's own floor of %d",
+			config.DefaultBoxArchiveBytesPerSeat, config.BoxArchiveBytesPerSeatFloor)
+	}
+}
+
 // THE SEAT BUDGET'S FLOOR HOLDS ONE SESSION AT ITS BOUND, AND NO MORE: a budget
 // Tier B accepts never refuses outright a capture the session bound admits, a
 // budget that holds one is never refused at boot (the floor is that session

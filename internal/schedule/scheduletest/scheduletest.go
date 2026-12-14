@@ -29,8 +29,8 @@
 //   - names carrying non-ASCII text, quotes, percent signs and newlines — a
 //     unit name comes out of YAML and is not sanitised anywhere;
 //   - a long name, past any column width a backend might have assumed;
-//   - a zero FiredAt (the production case, which asks the ledger to stamp it)
-//     and a supplied one (the test case, which must be kept verbatim);
+//   - a zero FiredAt, which the ledger refuses, and a stamped one, which it
+//     must keep verbatim;
 //   - a purge cutoff before, exactly at, and after a row's FiredAt.
 //
 // The LIFECYCLE axis — WHEN each operation is sent, which is the axis that has
@@ -88,6 +88,7 @@ package scheduletest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -96,6 +97,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 )
 
@@ -217,11 +219,18 @@ const qaSeatID = "49417a36-5606-59ed-a710-09b0b4212233"
 
 var scheduledAt = time.Date(2026, time.June, 8, 9, 0, 0, 0, time.UTC)
 
-// aRun is a fired run for the given key.
+// firedAt is a claim stamped at t, as a claimer whose fleet time reads t
+// stamps it.
+func firedAt(t time.Time) fleettime.Started {
+	return fleettime.New(func() time.Time { return t }, nil).Started()
+}
+
+// aRun is a fired run for the given key, claimed twelve seconds after it was due.
 func aRun(key schedule.FireKey) schedule.Run {
 	return schedule.Run{
 		FireKey:     key,
 		ScheduledAt: scheduledAt,
+		FiredAt:     firedAt(scheduledAt.Add(12 * time.Second)),
 		Outcome:     schedule.OutcomeFired,
 		TraceID:     "0af7651916cd43dd8448eb211c80319c",
 	}
@@ -473,7 +482,7 @@ var claimCases = []testCase{
 var recordCases = []testCase{
 	{"a_row_round_trips_every_field", func(h *harness) {
 		want := aRun(aKey())
-		want.FiredAt = time.Date(2026, time.June, 8, 9, 0, 12, 0, time.UTC)
+		want.FiredAt = firedAt(time.Date(2026, time.June, 8, 9, 0, 12, 0, time.UTC))
 		h.claimed(want)
 
 		rows := h.rows()
@@ -501,29 +510,20 @@ var recordCases = []testCase{
 		}
 	}},
 
-	{"a_supplied_fired_at_is_kept_and_a_zero_one_is_stamped", func(h *harness) {
-		stamped := aRun(aKey())
-		before := time.Now().Add(-time.Second)
-		h.claimed(stamped) // FiredAt zero — the production case
-
-		supplied := aRun(aKey())
-		supplied.ScheduleName = "supplied"
-		supplied.FiredAt = time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
-		h.claimed(supplied)
-
-		for _, row := range h.rows() {
-			if row.ScheduleName == "supplied" {
-				if !row.FiredAt.Equal(supplied.FiredAt) {
-					h.t.Fatalf("a supplied fired_at came back as %v, want %v", row.FiredAt, supplied.FiredAt)
-				}
-				continue
-			}
-			if row.FiredAt.Before(before) || row.FiredAt.After(time.Now().Add(time.Second)) {
-				h.t.Fatalf("a zero fired_at was stamped %v, want roughly now — a ledger that "+
-					"left it zero would put the row in year 1, below every retention cutoff "+
-					"and at the wrong end of every listing", row.FiredAt)
-			}
+	{"a_zero_fired_at_is_refused_and_claims_nothing", func(h *harness) {
+		// The claimer stamps every fire on the fleet's time; a ledger that
+		// let a zero through would put the row in year 1, below every
+		// retention cutoff and at the wrong end of every listing.
+		unstamped := aRun(aKey())
+		unstamped.FiredAt = fleettime.Started{}
+		ok, err := h.l.Claim(h.ctx, unstamped)
+		if !errors.Is(err, schedule.ErrUnstamped) || ok {
+			h.t.Fatalf("Claim of an unstamped run = %v, %v; want it refused with ErrUnstamped", ok, err)
 		}
+		if rows := h.rows(); len(rows) != 0 {
+			h.t.Fatalf("a refused claim left %d rows, want none", len(rows))
+		}
+		h.claimed(aRun(aKey()))
 	}},
 }
 
@@ -669,14 +669,14 @@ var purgeCases = []testCase{
 		// tick could still evaluate, and deleting it lets that fire run
 		// twice.
 		cutoff := scheduledAt
-		for name, firedAt := range map[string]time.Time{
+		for name, at := range map[string]time.Time{
 			"older": cutoff.Add(-time.Minute),
 			"exact": cutoff,
 			"newer": cutoff.Add(time.Minute),
 		} {
 			run := aRun(aKey())
 			run.ScheduleName = name
-			run.FiredAt = firedAt
+			run.FiredAt = firedAt(at)
 			h.claimed(run)
 		}
 		if n := h.purge(cutoff); n != 1 {
@@ -695,10 +695,10 @@ var purgeCases = []testCase{
 	{"purge_frees_the_claim_of_what_it_dropped_and_not_of_what_it_kept", func(h *harness) {
 		dropped := aRun(aKey())
 		dropped.ScheduleName = "dropped"
-		dropped.FiredAt = scheduledAt.Add(-time.Hour)
+		dropped.FiredAt = firedAt(scheduledAt.Add(-time.Hour))
 		kept := aRun(aKey())
 		kept.ScheduleName = "kept"
-		kept.FiredAt = scheduledAt.Add(time.Hour)
+		kept.FiredAt = firedAt(scheduledAt.Add(time.Hour))
 		h.claimed(dropped)
 		h.claimed(kept)
 
@@ -791,7 +791,7 @@ var valueCases = []testCase{
 		// that substituted a default here would make "nobody said" and
 		// "fired" the same row, and the dashboard would draw a dispatch
 		// that never happened.
-		run := schedule.Run{FireKey: aKey(), ScheduledAt: scheduledAt}
+		run := schedule.Run{FireKey: aKey(), ScheduledAt: scheduledAt, FiredAt: aRun(aKey()).FiredAt}
 		h.claimed(run)
 		rows := h.rows()
 		if len(rows) != 1 {

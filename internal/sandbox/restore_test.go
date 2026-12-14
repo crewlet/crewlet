@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -1556,9 +1557,9 @@ func TestWhatAReaderIsToldOfARelaunchIsTheRelaunchsOwnDecision(t *testing.T) {
 	parked := func() PendingRun {
 		return PendingRun{TurnID: "t1", Status: StatusAwaiting, SandboxID: "box-1", Placement: string(Direct),
 			LaunchNode: "node-a", Harness: "claude-code", SessionID: "s-1", LaunchSeq: 2, Capture: &kept,
-			Kept: &kept, BoxSince: now.Add(-time.Hour)}
+			Kept: &kept, BoxSince: coord.StoredOn[coord.InRuns](now.Add(-time.Hour))}
 	}
-	target := RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a", At: now, Restorer: fakeRestorer{}}
+	target := RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a", Restorer: fakeRestorer{}}
 	older := target
 	older.Restorer = fakeRestorer{why: "older than 2.1.300"}
 	moved := older
@@ -1610,10 +1611,10 @@ func TestWhatAReaderIsToldOfARelaunchIsTheRelaunchsOwnDecision(t *testing.T) {
 		"its box reclaimed": {target: older, decided: true, whyHolds: "is gone",
 			run: func(r *PendingRun) { r.SandboxID = "" }},
 		"a member elsewhere": {decided: true, whyHolds: "in the container cell",
-			target: RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Container, Node: "node-a", At: now,
+			target: RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Container, Node: "node-a",
 				Restorer: older.Restorer}},
 		"a member of another harness": {decided: true, whyHolds: "launched on opencode",
-			target: RelaunchTarget{Harness: "opencode", LaunchRouted: true, Placement: Direct, Node: "node-a", At: now,
+			target: RelaunchTarget{Harness: "opencode", LaunchRouted: true, Placement: Direct, Node: "node-a",
 				Restorer: older.Restorer}},
 		"a box on the host of a node that no longer holds the seat": {target: moved, decided: true,
 			whyHolds: "cannot continue in it"},
@@ -1751,7 +1752,7 @@ func TestWhatAReaderIsToldOfARelaunchIsTheRelaunchsOwnDecision(t *testing.T) {
 			}},
 		"a capture whose record awaits its answer, in a company that keeps no session": {decided: true,
 			in: ContinuesInParkedBox, whyHolds: "keeps no executor session",
-			target: RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a", At: now,
+			target: RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a",
 				Restorer: fakeRestorer{}, NoKept: NoKeptSession},
 			run: func(r *PendingRun) { r.Capture = unanswered(now.Add(-time.Minute)) }},
 		"a target that cannot be said": {whyHolds: "sitting out",
@@ -1762,7 +1763,7 @@ func TestWhatAReaderIsToldOfARelaunchIsTheRelaunchsOwnDecision(t *testing.T) {
 			run: func(r *PendingRun) { r.Ending = &RecordedEnding{ID: "ending-1"} }},
 		"a company that keeps no session": {decided: true, in: ContinuesInParkedBox,
 			whyHolds: "keeps no executor session",
-			target: RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a", At: now,
+			target: RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: Direct, Node: "node-a",
 				Restorer: fakeRestorer{}, NoKept: NoKeptSession}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1775,7 +1776,7 @@ func TestWhatAReaderIsToldOfARelaunchIsTheRelaunchsOwnDecision(t *testing.T) {
 			if tc.moved {
 				read.CaptureSeq = 2
 			}
-			got := ReadContinuityOf(read, "", &run, tc.target, ContinuedByNextTurn, now)
+			got := ReadContinuityOf(read, "", &run, coord.StoreNowOn[coord.InRuns](now), tc.target, ContinuedByNextTurn, now)
 			by := ContinuedByRelaunch
 			if tc.ending {
 				by = ""
@@ -1831,7 +1832,7 @@ func TestWhatAReaderIsToldOfARelaunchIsTheRelaunchsOwnDecision(t *testing.T) {
 			if past := ContinuityOf(row, &run, run.LaunchSeq, target.restorer()); !past.Continues {
 				t.Fatalf("ContinuityOf = %+v, want the capture the job kept continued past the wait", past)
 			}
-			if got := ReadContinuityOf(row, "", &run, target, ContinuedByNextTurn, now); got.Decided {
+			if got := ReadContinuityOf(row, "", &run, coord.StoreNowOn[coord.InRuns](now), target, ContinuedByNextTurn, now); got.Decided {
 				t.Fatalf("ReadContinuityOf = %+v, want undecided while the relaunch would still wait for or "+
 					"ask the newer one", got)
 			}

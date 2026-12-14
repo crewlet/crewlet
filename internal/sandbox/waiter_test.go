@@ -90,6 +90,10 @@ type waiterRig struct {
 	waiter   *Waiter
 	now      time.Time
 
+	// runsOff is how far the runs bucket's clock reads from now: zero but in
+	// a case that sets this node's clock apart from the bucket's.
+	runsOff time.Duration
+
 	// mint is the event mint the rig's waiter and coordinators seal with, set
 	// by a case before it drives anything; nil mints on now, unmeasured.
 	mint func() fleettime.Started
@@ -128,12 +132,15 @@ func newWaiterRigIn(t *testing.T, cell Placement) *waiterRig {
 		now:      time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC),
 	}
 	rig.runner.Thread = testThreadTraits["claude-code"]
-	// ONE CLOCK FOR THE WHOLE WORLD, the store's included. The row's own
-	// last write dates a pause nothing stamped ([PendingRun.HeldSince]), so
-	// a store left on the wall clock would date it years after the instant
-	// a test advances to and no age assertion below would mean anything.
+	// ONE CLOCK FOR THE WHOLE WORLD, the store's and its runs bucket's
+	// included. The row's own last write dates a pause nothing stamped
+	// ([PendingRun.HeldSince]) and the bucket a box ([PendingRun.BoxSince]),
+	// so a store left on the wall clock would date them years after the
+	// instant a test advances to and no age assertion would mean anything.
 	rigNow := func() time.Time { return rig.now }
-	rig.pending = NewCoordStore(memory.NewFleet(), fleetOf(rigNow)).WithClock(rigNow)
+	runs := memory.NewFleet()
+	runs.Clock = func() time.Time { return rig.now.Add(rig.runsOff) }
+	rig.pending = NewCoordStore(runs, fleetOf(rigNow)).WithClock(rigNow)
 	manager, err := NewManager(ManagerOptions{
 		Providers: map[Placement]Provider{cell: rig.provider},
 		Runners:   map[string]Runner{"claude-code": rig.runner},

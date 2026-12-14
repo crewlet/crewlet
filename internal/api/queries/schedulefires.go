@@ -24,7 +24,9 @@ const (
 )
 
 // fireSettles is how long a fire's turn is given to finish before its fire is
-// counted: a turn still running has not moved anything yet.
+// counted: a turn still running has not moved anything yet, so counting its
+// fire as moving nothing would be false advice. Aged on the fleet's time from
+// the claim's stamp ([schedule.Run.FiredAt]), so no node counts it early.
 const fireSettles = time.Hour
 
 // The tracker's, the pages' and the code host's reads of which turns moved
@@ -48,7 +50,8 @@ type movesOf func(ctx context.Context, turns []string) (map[string]bool, error)
 // known, by its schedule, and whether that turn moved work: read from what the
 // turn wrote to the tracker, the pages and the code host, never from the
 // turn's own account of itself. A company whose tracker is a vendor's is not
-// judged: its fires are none.
+// judged: its fires are none. Settled is judged on the run's fleet reading
+// ([advisor.FleetReading]), never on now.
 func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.ScheduleFire, error) {
 	if s.Usage == nil {
 		return nil, errors.New("queries: no usage half to read the schedules' fires from")
@@ -61,10 +64,11 @@ func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.Sc
 	if err != nil {
 		return nil, err
 	}
+	fleet := advisor.FleetReading(s.FleetTime)
 	var turns []string
 	settled := runs[:0]
 	for _, r := range runs {
-		if r.TurnID != "" && !r.FiredAt.After(now.Add(-fireSettles)) {
+		if r.TurnID != "" && r.FiredAt.Older(fleet, fireSettles) {
 			turns = append(turns, r.TurnID)
 			settled = append(settled, r)
 		}
@@ -203,6 +207,7 @@ func (s Sources) scheduleSkips(ctx context.Context, now time.Time) ([]advisor.Sc
 // window before now, newest first, read a page at a time back to the window's
 // start; past the bound it is an error.
 func (s Sources) weekOfRuns(ctx context.Context, now time.Time, outcome schedule.Outcome) ([]usage.ScheduleRun, error) {
+	//fleettime:local a display window: which week of fires the advisor reads, never an age it judges
 	since := now.Add(-advisor.Window)
 	q := usage.ScheduleRunsQuery{Outcome: string(outcome), Limit: firesPage}
 	var out []usage.ScheduleRun
@@ -212,10 +217,10 @@ func (s Sources) weekOfRuns(ctx context.Context, now time.Time, outcome schedule
 			return nil, fmt.Errorf("queries: read the week's schedule runs %s: %w", outcome, err)
 		}
 		for _, r := range runs {
-			if r.FiredAt.Before(since) {
+			if r.FiredAt.Shown().Before(since) {
 				return out, nil
 			}
-			if !r.FiredAt.After(now) {
+			if !r.FiredAt.Shown().After(now) {
 				out = append(out, r)
 			}
 		}
@@ -223,7 +228,7 @@ func (s Sources) weekOfRuns(ctx context.Context, now time.Time, outcome schedule
 			return out, nil
 		}
 		last := runs[len(runs)-1]
-		q.BeforeAt, q.BeforeKey = last.FiredAt, last.Key()
+		q.BeforeAt, q.BeforeKey = last.FiredAt.Shown(), last.Key()
 	}
 	return nil, fmt.Errorf("queries: the week holds more than %d schedule runs %s", firesPage*maxFirePages, outcome)
 }

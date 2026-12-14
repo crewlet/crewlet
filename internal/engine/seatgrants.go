@@ -107,7 +107,7 @@ func (a *SeatAccessAPI) GrantRequests(ctx context.Context, kind integration.Kind
 	if err != nil {
 		return nil, err
 	}
-	open, err := requests.Open(ctx, time.Now().UTC())
+	open, err := requests.Open(ctx)
 	if err != nil {
 		return nil, err
 	}

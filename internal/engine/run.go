@@ -1147,6 +1147,13 @@ type Engine struct {
 	// with its memory lines and as many as they count
 	// ([Engine.keepLiveAdvances]); nil until then.
 	stageSets atomic.Pointer[stageSets]
+	// restoresAtMost is sandbox.RestoresAtMost of turns, read once at boot,
+	// and restoresBy what bounds it; boxRestores is how many sealed boxes the
+	// node restores at once, its memory lines' figure, zero until they are
+	// sized ([Engine.keepRestores]).
+	restoresAtMost int
+	restoresBy     string
+	boxRestores    atomic.Int64
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1855,6 +1862,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
+	e.restoresAtMost, e.restoresBy = sandbox.RestoresAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)

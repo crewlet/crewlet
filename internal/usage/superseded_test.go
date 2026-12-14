@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
 	"github.com/crewlet/crewlet/internal/store"
@@ -54,7 +55,7 @@ func TestAFireItsSeatDidNotRunReadsAsSkipped(t *testing.T) {
 					FireKey: schedule.FireKey{Scope: types.ScheduleScopeRole, ScopeID: "Sre",
 						ScheduleName: "health-check", FireLabel: fired(f.hour).Format("20060102T1504"),
 						TargetHandle: "sre"},
-					ScheduledAt: fired(f.hour), FiredAt: fired(f.hour),
+					ScheduledAt: fired(f.hour), FiredAt: fleettime.StoredStarted(fired(f.hour)),
 					Outcome: schedule.OutcomeFired, TraceID: f.trace,
 				}); err != nil {
 					t.Fatalf("record a fire: %v", err)
@@ -144,7 +145,7 @@ func TestAFiresTickReachesTheHistory(t *testing.T) {
 	if _, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: types.ScheduleScopeRole, ScopeID: "Pm",
 			ScheduleName: "standup", FireLabel: "20260923T0900", TargetHandle: "pm"},
-		ScheduledAt: due, FiredAt: ran, Outcome: schedule.OutcomeFired, TraceID: "trace-standup",
+		ScheduledAt: due, FiredAt: fleettime.StoredStarted(ran), Outcome: schedule.OutcomeFired, TraceID: "trace-standup",
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
 	}
@@ -161,7 +162,7 @@ func TestAFiresTickReachesTheHistory(t *testing.T) {
 		t.Fatalf("%d runs, want the one fire", len(runs))
 	}
 	if !runs[0].ScheduledAt.Equal(due) || runs[0].FireLabel != "20260923T0900" ||
-		!runs[0].FiredAt.Equal(ran) {
+		!runs[0].FiredAt.Equal(fleettime.StoredStarted(ran)) {
 		t.Errorf("the fire reads due %v (%q), ran %v; want due %v (20260923T0900), ran %v",
 			runs[0].ScheduledAt, runs[0].FireLabel, runs[0].FiredAt, due, ran)
 	}
@@ -195,7 +196,7 @@ func TestARunAPersonAskedForReadsAsOneUntilALaterFireRanInItsPlace(t *testing.T)
 		if _, err := ledger.Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: types.ScheduleScopeRole, ScopeID: "Sre",
 				ScheduleName: "health-check", FireLabel: f.label, TargetHandle: "sre"},
-			ScheduledAt: at(f.hour), FiredAt: at(f.hour), Outcome: f.outcome, TraceID: f.trace,
+			ScheduledAt: at(f.hour), FiredAt: fleettime.StoredStarted(at(f.hour)), Outcome: f.outcome, TraceID: f.trace,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)
 		}

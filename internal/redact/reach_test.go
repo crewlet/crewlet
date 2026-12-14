@@ -346,7 +346,7 @@ func TestWhatFollowsAnEscapedBreakInAValueIsReadToMaxReach(t *testing.T) {
 			`pwd=x\n` + bangs(reach-1) + " next\n", "pwd=" + m + `\n` + bangs(reach-1) + " next\n",
 		},
 		"punctuation running past it": {
-			`pwd=x\n` + bangs(reach) + " next\n", "pwd=" + m + `\n` + m + " next\n",
+			`"pwd=x\n` + bangs(reach) + " next\n", `"pwd=` + m + `\n` + m + " next\n",
 		},
 		"a key and its separator within it": {
 			keyed(reach - 9), `"pwd=` + m + `\n` + strings.Repeat("Q", reach-9) + "password: " + m + "\n",

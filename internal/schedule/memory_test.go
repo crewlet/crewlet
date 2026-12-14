@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/scheduletest"
 )
@@ -27,7 +28,8 @@ func TestMemoryLedgerContract(t *testing.T) {
 func TestTheZeroMemoryLedgerIsUsable(t *testing.T) {
 	t.Parallel()
 	var l schedule.MemoryLedger
-	ok, err := l.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{ScopeID: "qa"}})
+	ok, err := l.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{ScopeID: "qa"},
+		FiredAt: fleettime.New(nil, nil).Started()})
 	if err != nil || !ok {
 		t.Fatalf("Claim on a zero MemoryLedger = %v, %v; want true, nil", ok, err)
 	}

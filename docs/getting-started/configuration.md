@@ -173,6 +173,11 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   sessions, which the store keeps a day once
                                         #   replaced, so a seat holds up to twice it:
                                         #   twenty seats or more belong on S3
+    max_box_archive_bytes_per_seat: 4294967296  # object-store bytes the boxes one
+                                        #   seat's turns left, sealed to move to the node
+                                        #   running their conversations' next turns, may
+                                        #   hold (1280 MiB..1 TiB); past it the seat's
+                                        #   oldest is released. Archived on s3 only
     save_interval_seconds: 600          # shortest time between saves of a running
                                         #   executor job's session (300..3600; 0 takes
                                         #   600, anything else refused): a run lost with
