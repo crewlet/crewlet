@@ -101,7 +101,7 @@ var groupWords = map[Group]struct{ label, description string }{
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
-		"The agent's own notes, past turns and sessions, and skills."},
+		"The agent's own sessions, and skills."},
 	GroupDiscovery: {"MCP discovery",
 		"How an agent reaches MCP tools: it lists a server's tools, then activates the ones it needs."},
 }
