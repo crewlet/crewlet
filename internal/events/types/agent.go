@@ -102,8 +102,8 @@ type ToolExecution = map[string]any
 // RoundNarration records one round's model turn: `round` and `content`, and
 // `declined: true` (absent otherwise, never `false`) on a round that answered
 // with prose and NO tool call in a phase that had to end in one (its loop
-// declares a finishing submission tool: `submit_work`, `submit_review`,
-// `mark_onboarded`, a worker's `submit_result`). Whether the engine asked again
+// declares a finishing submission tool: `submit_work`, `submit_review`, a
+// worker's `submit_result`). Whether the engine asked again
 // needs no key: a later round exists exactly when it did.
 //
 // It exists because `response` is the JOIN of the rounds' turns (a corrective's
@@ -465,10 +465,9 @@ func (e AgentTurnCompleted) SummaryFor(actor string) string {
 	return lead(actor, "completed a turn")
 }
 
-// TurnCompleted is the turn-shaped record the learning subsystem consumes to
-// build an episode. Distinct from
-// AgentTurnCompleted, which is the dashboard's single-phase summary of the same
-// turn.
+// TurnCompleted is the turn-shaped record of one whole turn, what its story
+// is told from. Distinct from AgentTurnCompleted, which is the dashboard's
+// single-phase summary of the same turn.
 type TurnCompleted struct {
 	Agent       string `json:"agent_id"`
 	AgentHandle string `json:"agent_handle"`
@@ -478,8 +477,7 @@ type TurnCompleted struct {
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey string `json:"work_key,omitempty"`
 	// WorkItem and WorkItemBasis are the item this turn is charged to and
-	// why — the same pair [AgentTurnCompleted] carries, so an episode is
-	// filed against the item its turn was on.
+	// why — the same pair [AgentTurnCompleted] carries.
 	//
 	// THERE IS NO task_id HERE ANY MORE. The field was declared and never
 	// assigned, so every turn row listed no item; a typed, backend-qualified
@@ -698,11 +696,10 @@ func SumToolTallies(lists ...[]ToolTally) []ToolTally {
 // record of one turn.
 func (TurnCompleted) EventType() string { return "turn_completed" }
 
-// Role is the seat whose episode this becomes.
+// Role is the seat whose turn this was.
 func (e TurnCompleted) Role() string { return e.RoleName }
 
-// AgentID is the instance whose diary and profiles the learning workers write
-// against — it keys every per-agent row.
+// AgentID is the seat's derived agent id, which keys every per-agent row.
 func (e TurnCompleted) AgentID() string { return e.Agent }
 
 // SummaryFor says how the turn ended, which is the one thing that tells two
@@ -733,8 +730,8 @@ func (e TurnCompleted) SummaryFor(actor string) string {
 // agent is in. Pair them — started sets the current phase, completed leaves it,
 // the next started overwrites it, and task completion clears it.
 //
-// Not emitted for subagent, judge or auxiliary phases: those nest under a host
-// phase that is already showing.
+// Not emitted for subagent or auxiliary phases: those nest under a host phase
+// that is already showing.
 type AgentPhaseStarted struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
@@ -804,15 +801,14 @@ type AgentPhaseCompleted struct {
 	WorkKey   string `json:"work_key,omitempty"`
 	Iteration int    `json:"iteration"`
 	Phase     Phase  `json:"phase"`
-	// HostPhase / HostIteration are set only on a NESTED phase — a judge or
-	// a delegated worker: the phase that fired it, so dashboards group it
+	// HostPhase / HostIteration are set only on a NESTED phase, a delegated
+	// worker: the phase that fired it, so dashboards group it
 	// under that phase instead of rendering a standalone sibling.
 	HostPhase     Phase `json:"host_phase"`
 	HostIteration int   `json:"host_iteration"`
 	// HostRound is the ROUND of the host phase a nested phase belongs to,
-	// on the host's `tool_executions[].round` scale: for a worker, the
-	// round whose `delegate` call spawned it; for a judge, the last round
-	// the host ran before it asked for more. HostIteration names the turn
+	// on the host's `tool_executions[].round` scale: the round whose
+	// `delegate` call spawned the worker. HostIteration names the turn
 	// iteration, which a phase of forty rounds spans whole, so it could
 	// place a worker under its phase but not under the call that made it.
 	// Absent on every other phase, and on a worker spawned outside a tool
@@ -914,7 +910,7 @@ type AgentPhaseCompleted struct {
 	// ON THE RECORD rather than reconstructed from the matching
 	// AgentPhaseStarted, which needs BOTH events in one reader's hands: a
 	// dashboard deep-linked into a running turn missed the start; a nested
-	// phase (a worker, a judge) publishes no start; and a phase started on one
+	// phase (a worker) publishes no start; and a phase started on one
 	// node and completed on another subtracts two unreconciled clocks.
 	//
 	// On a collected execute phase it is the phase's two SEGMENTS (launch and
@@ -941,8 +937,8 @@ type AgentPhaseCompleted struct {
 	// model: the executor's outcome is `incomplete`, the reviewer's is
 	// `self_iterate`. There is no rescue model call; the decision is a
 	// fixed one, and this flag is what tells it from one a model chose.
-	// The executor and the reviewer both can; the onboarding pass and
-	// sub-agent phases never set it.
+	// The executor and the reviewer both can; a sub-agent phase never sets
+	// it.
 	RescueFired bool `json:"rescue_fired"`
 	// Notes is free text kept short: review's notes, rejected sub-agent tools,
 	// missing tool names from Execute.
@@ -1082,7 +1078,7 @@ type PushedRefRecord struct {
 	Change string `json:"change,omitempty"`
 }
 
-// Role is the seat the phase ran for — including for a judge or auxiliary
+// Role is the seat the phase ran for — including for a worker or auxiliary
 // phase, which is nested work done on that seat's behalf.
 func (e AgentPhaseCompleted) Role() string { return e.RoleName }
 

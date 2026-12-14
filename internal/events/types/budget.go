@@ -131,7 +131,7 @@ type BudgetWindow struct {
 	// RefusedAt is when the window last turned a call away, RFC 3339 in UTC,
 	// absent while it has not: a charge it refused, or work turned away before
 	// any call because the window was already full (a turn's next call, a
-	// parked delivery, a person's question, a reflection pass). A refused round
+	// parked delivery, a person's question). A refused round
 	// has been billed and is in Used, so a window that refused one reads past
 	// its Limit. The shared counter's stamp (coord.WindowUsage.RefusedAt),
 	// cleared by the scope's next admitted charge and by the window turning
