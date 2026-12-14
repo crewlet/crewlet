@@ -161,9 +161,9 @@ const (
 // stateEvents are the events the seat's state machine below reads.
 //
 // agent_turn_progress is ABSENT: Apply returns on its own branch before
-// applyState. agent_turn_completed ENDS THE WORK; reflection_completed
-// only the learning pass after it, which the reflector skips publishing on five
-// paths, so a seat whose end was read off reflection stayed mid-phase for good.
+// applyState. agent_turn_completed ENDS THE WORK; turn_completed, the record
+// published after it, only moves the last turn's end to its own instant
+// ([LiveState.extendLastTurn]).
 //
 // auxiliary_spend is ABSENT: a spend record published after the turn ended
 // would reopen the turn it names.
@@ -177,7 +177,7 @@ var stateEvents = map[string]struct{}{
 	"agent_phase_completed": {},
 	launchType:              {},
 	"agent_turn_completed":  {},
-	"reflection_completed":  {},
+	"turn_completed":        {},
 	"llm_unavailable":       {},
 	"turn.guard_breach":     {},
 	"budget_exhausted":      {},
@@ -832,7 +832,7 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 		} else {
 			s.endTurnRecord(agent, env, turnID, env.Failed, flag(payload, "stopped"))
 		}
-	case "reflection_completed":
+	case "turn_completed":
 		s.extendLastTurn(agent, env, turnID)
 	case "agent_spawned", "agent_terminated":
 		// A NEW INSTANCE, or none: a turn the old one was running died
@@ -932,7 +932,7 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 			agent.lastError = failureOf(env, payload, string(types.PhaseExecute))
 		}
 
-	case env.Type == "agent_turn_completed" || env.Type == "reflection_completed":
+	case env.Type == "agent_turn_completed":
 		s.endTurn(agent, str(payload, "turn_id"))
 
 	case env.Type == "agent_terminated":
@@ -974,10 +974,9 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 
 // endTurn clears what a seat holds for the turn `turnID` when that turn ends.
 //
-// SCOPED TO THAT TURN, because both events that end one arrive asynchronously
-// against the seat's other work: reflection_completed comes from a separate
-// consumer seconds after the turn returned, and the seat may be running other
-// turns beside it. An unconditional clear wiped the live row and reported a
+// SCOPED TO THAT TURN, because the event that ends one arrives asynchronously
+// against the seat's other work: the seat may be running other turns beside
+// it. An unconditional clear wiped the live row and reported a
 // working seat as idle. An end naming no turn is the whole seat's.
 func (s *LiveState) endTurn(agent *agentLive, turnID string) {
 	// The current phase is the turn's that set it: another turn's is the

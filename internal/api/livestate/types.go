@@ -220,11 +220,9 @@ type LiveCall struct {
 	// entry's last. Empty until the first run ends.
 	Invocations []any `json:"invocations"`
 
-	// MaxRounds is the round cap currently GRANTED to this phase, which an
-	// extension raises mid-phase, and RoundCeiling the most any extension
-	// may raise it to. Zero on a frame that did not state them.
-	MaxRounds    int `json:"max_rounds,omitempty"`
-	RoundCeiling int `json:"round_ceiling,omitempty"`
+	// MaxRounds is the round cap this phase runs under. Zero on a frame that
+	// did not state it.
+	MaxRounds int `json:"max_rounds,omitempty"`
 
 	// RoundStartedAt is when the latest round began its provider call, so
 	// "how long has the model been thinking" is measured from the round
@@ -512,8 +510,8 @@ type LastTurn struct {
 	TurnID string `json:"turn_id"`
 
 	// EndedAt is the turn's newest event: its completion, or the
-	// reflection pass that publishes after it — the same instant the turn
-	// list's `ended_at` reads, so a seeded value and a live one agree.
+	// turn_completed record that publishes after it — the same instant the
+	// turn list's `ended_at` reads, so a seeded value and a live one agree.
 	EndedAt string `json:"ended_at"`
 
 	Outcome TurnOutcome `json:"outcome"`

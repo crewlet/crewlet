@@ -84,7 +84,7 @@ func TestAPhaseRecordsTimingSurvivesTheWire(t *testing.T) {
 	at := time.Date(2026, 9, 24, 10, 0, 0, 123_000_000, time.UTC)
 	rec := AgentPhaseCompleted{
 		TurnID: "t1", Phase: PhaseExecute, StartedAt: at,
-		CacheReadTokens: 800, CacheWriteTokens: 50, MaxRounds: 12, RoundCeiling: 48,
+		CacheReadTokens: 800, CacheWriteTokens: 50, MaxRounds: 12,
 		LaunchID: "launch-2",
 		WorkItem: &WorkItem{Backend: WorkWorklet, ID: "task-7", Key: "ENG-7"},
 		Rounds: []PhaseRound{{
@@ -108,7 +108,7 @@ func TestAPhaseRecordsTimingSurvivesTheWire(t *testing.T) {
 	}
 	if !back.StartedAt.Equal(at) || len(back.Rounds) != 1 || back.Rounds[0] != rec.Rounds[0] ||
 		len(back.Invocations) != 1 || back.Invocations[0] != rec.Invocations[0] ||
-		back.CacheReadTokens != 800 || back.MaxRounds != 12 || back.RoundCeiling != 48 ||
+		back.CacheReadTokens != 800 || back.MaxRounds != 12 ||
 		back.LaunchID != "launch-2" || back.WorkItem == nil || *back.WorkItem != *rec.WorkItem {
 		t.Errorf("the record came back as %+v", back)
 	}
