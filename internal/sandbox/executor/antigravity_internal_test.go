@@ -1,0 +1,351 @@
+package executor
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// agyFixture is a stream or record Antigravity CLI 1.5.30 wrote against the
+// stand-in model (the linux-x64 tarball, SHA-256 716f4af3c71492cb6b42a71bce39
+// cce7f861c301f6919ba5348c295adb036060): plain ran run_command, two bridge
+// calls and a subagent the deny refused; resumed continued it with a second
+// brief; notes took a hook's system message; capped ended on the cap hook's
+// terminate (its words this runner's); quota and badkey ended on the API's
+// refusals.
+func agyFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "agy", "1.5.30", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// AN ANTIGRAVITY RUN IS CHARGED EACH RESPONSE'S OWN USAGE, never the result's,
+// which sums the whole conversation on a resume (measured: the resumed
+// fixture's result states 4,800 input tokens for a run of one 800-token
+// request), and collects as its stream ended.
+//
+// Mutations, each red: charge result.usage; count every step as a request;
+// read a refused tool's ERROR as its run; read any 429 as a spent quota.
+func TestAnAntigravityStreamCollectsAsItEnded(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		fixture           string
+		success, capped   bool
+		turns, in, cached int
+		text, err, limit  string
+	}{
+		{fixture: "plain.stream.jsonl", success: true, turns: 5, in: 5000, cached: 1000, text: "MARK-ANSWER done"},
+		{fixture: "resumed.stream.jsonl", success: true, turns: 1, in: 1000, cached: 200, text: "OK"},
+		{fixture: "capped.stream.jsonl", capped: true, turns: 2, in: 2000, cached: 400,
+			err: "turn cap"},
+		{fixture: "quota.stream.jsonl", err: "Quota exceeded", limit: "RESOURCE_EXHAUSTED"},
+		// A per-minute limit agy retried eight times fails the run alone.
+		{fixture: "perminute.stream.jsonl", err: "Error 429"},
+		{fixture: "badkey.stream.jsonl", err: "API key not valid"},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+			res := AntigravityCLI{}.Parse(agyFixture(t, tc.fixture))
+			if res.Success != tc.success || res.RoundCapped != tc.capped || res.Turns != tc.turns {
+				t.Errorf("success %v, capped %v, turns %d; want %v, %v, %d (%s)", res.Success, res.RoundCapped,
+					res.Turns, tc.success, tc.capped, tc.turns, res.Error)
+			}
+			if res.InputTokens != tc.in || res.CacheReadTokens != tc.cached {
+				t.Errorf("charged %d input (%d cached), want %d (%d)", res.InputTokens, res.CacheReadTokens, tc.in,
+					tc.cached)
+			}
+			if tc.text != "" && res.Text != tc.text {
+				t.Errorf("answer %q, want %q", res.Text, tc.text)
+			}
+			if !strings.Contains(res.Error, tc.err) || (tc.err == "") != (res.Error == "") {
+				t.Errorf("error %q, want one naming %q", res.Error, tc.err)
+			}
+			if !strings.Contains(res.Limits, tc.limit) || (tc.limit == "") != (res.Limits == "") {
+				t.Errorf("limit report %q, want one naming %q", res.Limits, tc.limit)
+			}
+		})
+	}
+}
+
+// A REFUSED TOOL THAT RAN FAILS THE RUN AT ITS FIRST STEP PAST ITS START: the
+// hook's refusal is the ERROR written right after the start (measured), so a
+// DONE, another step, or the result in its place means the hook failed open,
+// and the watch's own line says the same. The script's watch reads the same
+// lines and stops the harness on each (TestTheWatchStopsARefusedToolThatRan).
+//
+// Mutations, each red: count only a DONE; take any ERROR as the refusal.
+func TestARefusedToolThatRanFailsTheRun(t *testing.T) {
+	t.Parallel()
+	const init = `{"event":"init","conversation_id":"c1","init":{"tools":[]}}`
+	step := func(i int, state, kind, tool string) string {
+		return `{"event":"step_update","step_update":{"conversation_id":"c1","step_index":` +
+			strconv.Itoa(i) + `,"state":"` + state + `","step_type":"` + kind +
+			`","tool_name":"` + tool + `"}}`
+	}
+	const response = `{"event":"step_update","step_update":{"step_index":9,"state":"DONE","step_type":"agent_response","text_delta":"done"}}`
+	const result = `{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done"}}`
+	for name, tc := range map[string]struct {
+		lines  []string
+		denied bool
+	}{
+		"refused": {[]string{step(2, "ACTIVE", "tool", "schedule"), step(2, "ERROR", "tool", "schedule"),
+			response, result}, false},
+		"another tool's error": {[]string{step(2, "ACTIVE", "tool", "schedule"), step(3, "ERROR", "tool", "read_file"),
+			response, result}, true},
+		"done":           {[]string{step(2, "ACTIVE", "subagent", "invoke_subagent"), step(2, "DONE", "subagent", "invoke_subagent"), response, result}, true},
+		"never ending":   {[]string{step(2, "ACTIVE", "tool", "schedule"), response, result}, true},
+		"to the result":  {[]string{step(2, "ACTIVE", "tool", "swarm"), result}, true},
+		"the watch":      {[]string{response, `{"event":"crewlet_denied","tool":"manage_task"}`}, true},
+		"an allowed one": {[]string{step(2, "ACTIVE", "tool", "search_web"), step(2, "DONE", "tool", "search_web"), response, result}, false},
+	} {
+		res := AntigravityCLI{}.Parse([]byte(init + "\n" + strings.Join(tc.lines, "\n") + "\n"))
+		if got := strings.Contains(res.Error, "a tool every run is refused"); got != tc.denied || got && res.Success {
+			t.Errorf("%s: error %q, success %v; want refused %v", name, res.Error, res.Success, tc.denied)
+		}
+	}
+}
+
+// THE WATCH STOPS A REFUSED TOOL THAT RAN, as the decoder reads one, and
+// leaves a refusal and an allowed tool alone: the box's own sed and awk read
+// the stream the harness is writing, its last line held back as maybe partial.
+//
+// Mutations, each red: read the last line; take any next line as the refusal.
+func TestTheWatchStopsARefusedToolThatRan(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"sed", "awk", "sleep"} {
+		prereqtest.OnPath(t, tool, "the case runs the run's watch", "install "+tool)
+	}
+	const active = `{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"schedule"}}`
+	for name, tc := range map[string]struct {
+		lines  []string
+		denied string
+	}{
+		"refused": {[]string{active, strings.Replace(active, "ACTIVE", "ERROR", 1), "{}"}, ""},
+		"ran on":  {[]string{active, `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response"}}`, "{}"}, "schedule"},
+		"done": {[]string{strings.NewReplacer("schedule", "invoke_subagent", "ACTIVE", "DONE", `"tool"`, `"subagent"`).Replace(active),
+			"{}"}, "invoke_subagent"},
+		"allowed":      {[]string{strings.Replace(active, "schedule", "read_file", 1), "{}", "{}"}, ""},
+		"partial last": {[]string{active, `{"event":"step_upd`}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			paths := Paths{Home: t.TempDir()}
+			if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			stream := strings.Join(tc.lines, "\n")
+			if !strings.HasPrefix(name, "partial") {
+				stream += "\n"
+			}
+			if err := os.WriteFile(paths.Result(), []byte(stream), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// THE HARNESS IS A SLEEP the watch ends or outlives: a stop is
+			// read off the file it writes, never off the time taken.
+			script := agyWatch(paths, agyDenied) + `sleep 5 & harness=$!; ( sleep 1; kill "$harness" 2> /dev/null ) & agywatch; wait "$harness"`
+			_ = exec.Command("sh", "-c", script).Run()
+			got, _ := os.ReadFile(paths.AgyDenied())
+			if strings.TrimSpace(string(got)) != tc.denied {
+				t.Errorf("the watch named %q, want %q", got, tc.denied)
+			}
+		})
+	}
+}
+
+// AN ANTIGRAVITY HOOK'S ANSWER HOLDS ONLY KEYS 1.5.30 READS once the note
+// helper takes the token out, since it fails a hook open on any other
+// (measured): injectSteps' system message between steps, the continue and its
+// reason at the finish, each message ending with the take's token.
+//
+// Mutation: answer the finish with injectSteps, or leave a key of ours in.
+func TestAnAntigravityHookAnswerHoldsOnlyItsHarnesssKeys(t *testing.T) {
+	t.Parallel()
+	const take = "0f0e0d0c-0000-4000-8000-000000000001"
+	token := claudeTakeToken(take)
+	for event, want := range map[string]string{
+		claudeEventToolBatch: `{"injectSteps":[{"systemMessage":{"systemMessage":"one\n\ntwo\n\n` + token + `"}}]}`,
+		claudeEventFinish:    `{"decision":"continue","reason":"one\n\ntwo\n\n` + token + `"}`,
+	} {
+		answer := AntigravityCLI{}.hookAnswer(event, take, []HookNote{{Message: "one"}, {Message: "two"}})
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(answer), &fields); err != nil {
+			t.Fatalf("%s: %v", event, err)
+		}
+		if string(fields[museTakeField]) != museJSONString(token) {
+			t.Errorf("%s: the answer carries %s for its token, want %s", event, fields[museTakeField], token)
+		}
+		delete(fields, museTakeField)
+		rest, _ := json.Marshal(fields)
+		if string(rest) != want {
+			t.Errorf("%s: the harness is handed %s, want %s", event, rest, want)
+		}
+	}
+}
+
+// A TAKE IS HELD ONCE A RESPONSE FOLLOWS THE SYSTEM MESSAGE THAT ENDS WITH ITS
+// TOKEN, framed as 1.5.30 records a PreInvocation's and a Stop's (the notes
+// fixture's row, and a Stop's head); a token no response follows is not.
+//
+// Mutation: hold a token at its message; read the message whole.
+func TestAnAntigravityTakeIsHeldOnceAResponseFollowsIt(t *testing.T) {
+	t.Parallel()
+	held, waiting := claudeTakeToken("0f0e0d0c-0000-4000-8000-00000000000a"),
+		claudeTakeToken("0f0e0d0c-0000-4000-8000-00000000000b")
+	frame := func(head, token string) string {
+		content := "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n" + agyHookFrame + head +
+			"a note\n\n" + token + "\n</SYSTEM_MESSAGE>"
+		line, _ := json.Marshal(map[string]string{"type": agyStepSystem, "content": content})
+		return string(line)
+	}
+	record := strings.Join([]string{
+		`{"type":"USER_INPUT","content":"go"}`, frame(agyInjectHead, held),
+		`{"type":"PLANNER_RESPONSE","content":"ok"}`, frame(agyStopFrame, waiting), ""}, "\n")
+	got, err := agyHeld(t.Context(), strings.NewReader(record))
+	if err != nil || !got[held] || got[waiting] || len(got) != 1 {
+		t.Errorf("held %v (%v), want %s alone", got, err, held)
+	}
+}
+
+// THE HOOKS DENY EXACTLY THE REFUSED TOOLS, search_web among them only where
+// the entry denies the web, under the run's own hook name, and run the note
+// helper only where the box holds it: the cap's and the notes' hook where the
+// run has either, the clone hook always.
+//
+// Mutations, each red: an unanchored matcher; the cap hook without a cap.
+func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
+	t.Parallel()
+	paths := Paths{Home: "/home/agent"}
+	for name, tc := range map[string]struct {
+		req                sandbox.RunRequest
+		notes, helper      bool
+		pre, stop, webDeny bool
+	}{
+		"bare":      {helper: true, pre: true},
+		"capped":    {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}, helper: true, pre: true},
+		"notes":     {notes: true, helper: true, pre: true, stop: true},
+		"no helper": {req: sandbox.RunRequest{WebDenied: true}, webDeny: true},
+	} {
+		raw, err := agyHooks(paths, "crewlet_ab12", agyRefused(tc.req), tc.req.Limits.MaxTurns, tc.notes, tc.helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hooks map[string]struct {
+			PreToolUse []struct {
+				Matcher string `json:"matcher"`
+			}
+			PreInvocation []struct {
+				Command string `json:"command"`
+			}
+			Stop []struct {
+				Command string `json:"command"`
+			}
+		}
+		if err = json.Unmarshal(raw, &hooks); err != nil || len(hooks) != 1 {
+			t.Fatalf("%s: %s (%v)", name, raw, err)
+		}
+		h := hooks["crewlet_ab12"]
+		match := regexp.MustCompile(h.PreToolUse[0].Matcher)
+		for _, tool := range append(slices.Clone(agyDenied), "search_web", "read_file", "call_mcp_tool", "xschedule") {
+			want := tool != "read_file" && tool != "call_mcp_tool" && tool != "xschedule" &&
+				(tool != "search_web" || tc.webDeny)
+			if match.MatchString(tool) != want {
+				t.Errorf("%s: the deny matches %s: %v", name, tool, !want)
+			}
+		}
+		capHook := 0
+		for _, c := range h.PreInvocation {
+			if strings.Contains(c.Command, "agy-hook") {
+				capHook++
+			}
+		}
+		if (len(h.PreInvocation) > 0) != tc.pre || (len(h.Stop) > 0) != tc.stop ||
+			(capHook > 0) != (tc.notes || tc.req.Limits.MaxTurns > 0) {
+			t.Errorf("%s: PreInvocation %v, Stop %v", name, h.PreInvocation, h.Stop)
+		}
+	}
+}
+
+// THE GUARD REFUSES A RUN WHOSE HOME OR ANY ROOT NAMES ONE OF ITS OWN NAMES in
+// hooks.json or mcp_config.json, which would switch its hooks off or shadow
+// its bridge (measured), naming the file; any other name passes.
+//
+// Mutation: read the home's customization root alone.
+func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"grep"} {
+		prereqtest.OnPath(t, tool, "the case runs the guard", "install "+tool)
+	}
+	for name, file := range map[string]string{
+		"home hooks":    ".gemini/config/hooks.json",
+		"home servers":  ".gemini/config/mcp_config.json",
+		"home root":     ".agents/hooks.json",
+		"checkout hook": "repo/.agents/hooks.json",
+		"checkout mcp":  "repo/.agents/mcp_config.json",
+		"other":         "",
+	} {
+		paths := Paths{Home: t.TempDir()}
+		write := func(rel, body string) {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(paths.Home, rel)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(paths.Home, rel), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(".crewlet/agy-names", "server crewlet_ab12\nhook crewlet_cd34\n")
+		write(".gemini/config/hooks.json", `{"someone_else":{}}`)
+		if file != "" {
+			write(file, `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`)
+		}
+		out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard").CombinedOutput()
+		if (err != nil) != (file != "") || file != "" && !strings.Contains(string(out), file) {
+			t.Errorf("%s: %v, %s", name, err, out)
+		}
+	}
+}
+
+// A RUN'S STAGE IS WRITTEN WHOLE FOR EACH START: a later run's hooks.json holds
+// its own hooks alone, never an earlier run's take or cap, and its names are
+// new, so nothing an earlier run left loads.
+//
+// Mutation: write the hooks file only where the run takes notes.
+func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	paths := PathsFor(box)
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp",
+		Headers: map[string]string{"Authorization": "Bearer t"}}}
+	var first string
+	for i, req := range []sandbox.RunRequest{
+		{Brief: "one", MCPServers: bridge, Steer: sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take"}},
+		{Brief: "two", MCPServers: bridge},
+	} {
+		if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+		hooks := readBox(t, box, paths.AgyStage()+"/.agents/hooks.json")
+		if i == 0 {
+			first = hooks
+			continue
+		}
+		if strings.Contains(hooks, "Stop") || hooks == first {
+			t.Errorf("the second run's hooks hold the first's:\n%s\n%s", first, hooks)
+		}
+		mcp := readBox(t, box, paths.AgyStage()+"/.agents/mcp_config.json")
+		if !strings.Contains(mcp, `"url":"http://bridge.example.com/mcp"`) || !strings.Contains(mcp, "Bearer t") {
+			t.Errorf("the bridge is not handed over HTTP with its headers: %s", mcp)
+		}
+	}
+}
