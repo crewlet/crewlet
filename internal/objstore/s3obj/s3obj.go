@@ -329,6 +329,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -1290,6 +1291,35 @@ func (b *Backend) Abandon(ctx context.Context, p objstore.Pending) error {
 		return fmt.Errorf("s3obj: abandon the upload %s of %s: %w", p.ID, p.Name, err)
 	}
 	return nil
+}
+
+// Clock implements [objstore.Backend]: the `Date` the bucket answers a listing
+// of one key under the prefix with, as the SDK reads it off the answer,
+// FLOORED TO THE SECOND, so a reading is never later than the bucket's clock
+// (a cached answer's `Age` only dates it earlier). It is the clock
+// LastModified and Initiated are dated on.
+//
+// A REQUEST OF ITS OWN, not the collector's listing: the reading comes before
+// any Written is judged, every listing of the contract stays as it is, and it
+// costs one request a pass on the one permission (s3:ListBucket under the
+// prefix) the listing needs anyway. No probe object, which would write into
+// the tenant's bucket, and no LastModified in its place: on a quiet bucket the
+// newest stands still, and nothing would ever age past it.
+func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
+	out, err := call(ctx, callBudget, func(ctx context.Context) (*s3.ListObjectsV2Output, error) {
+		return b.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket: aws.String(b.bucket), Prefix: aws.String(b.prefix), MaxKeys: aws.Int32(1),
+		})
+	})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("s3obj: read the bucket's clock: %w", err)
+	}
+	at, ok := awsmiddleware.GetServerTime(out.ResultMetadata)
+	if !ok {
+		return time.Time{}, fmt.Errorf("s3obj: read the bucket's clock: %w: its answer to a listing "+
+			"carried no Date header the client could read", objstore.ErrNoClock)
+	}
+	return at.UTC().Truncate(time.Second), nil
 }
 
 // bucketClient is the client the bucket is reached through: a clone of the
