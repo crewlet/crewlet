@@ -201,8 +201,8 @@ func TestADocumentThatSaysNothingIsHeldToTheDefaults(t *testing.T) {
 			t.Errorf("max_iterations answers %v, and the engine's default is %d",
 				row.Value, defaults.MaxIterations)
 		}
-		// The rate limit's default is 0, no limit; onboarding's is a
-		// positive budget.
+		// The rate limit's default is 0, no limit; every other default
+		// bounds something.
 		if wantOff := row.Key == "notification_rate_limit"; row.Off != wantOff ||
 			row.DefaultOff != wantOff {
 			t.Errorf("%s off = %v and default_off = %v, want both %v",
