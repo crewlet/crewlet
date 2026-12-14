@@ -38,6 +38,12 @@ var namedRoutes = []struct {
 	{method: "GET", pattern: "/agents/{id}/memory", what: "agent_memory", path: map[string]string{"id": "id"}},
 	// One episode WHOLE, under the memory that lists its opening.
 	{method: "GET", pattern: "/agents/{id}/memory/episodes/{episode}", what: "agent_episode", path: map[string]string{"id": "id", "episode": "episode"}},
+	// What its HARNESS keeps between turns, under the same memory: the
+	// files and their entries, then one file's text by `?path=`, since a
+	// path holds slashes no segment may.
+	{method: "GET", pattern: "/agents/{id}/memory/harness", what: "seat_harness_memory", path: map[string]string{"id": "id"}},
+	{method: "GET", pattern: "/agents/{id}/memory/harness/{harness}/file", what: "seat_harness_file",
+		path: map[string]string{"id": "id", "harness": "harness"}},
 	// One seat's EXECUTOR SESSIONS, under /agents/{id}/ beside its memory,
 	// because they are the same kind of fact — what this seat has said and
 	// remembered — rather than a company-wide listing: what its harness

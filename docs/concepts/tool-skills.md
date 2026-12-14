@@ -227,7 +227,7 @@ Every executor harness loads skills of its own: Claude Code with its `Skill` too
 
 ## Body loading
 
-Catalogue entries carry only the summary. The full body reaches the LLM via `load_tool_skill(key)`, a built-in tool registered alongside `lookup_colleague` / `use_skill` / etc.:
+Catalogue entries carry only the summary. The full body reaches the LLM via `load_tool_skill(key)`, a built-in tool registered alongside `lookup_colleague` / `query_episodes` / etc.:
 
 ```
 load_tool_skill(key="mcp:github") → returns the full body as a tool result
@@ -282,7 +282,7 @@ required: false
 
 Enforcement derives from the trigger, so an enforced skill's per-session cost has two knobs:
 
-- **Trigger width** decides *which calls wait*. Prefer **exact tool names**. The bundled `skill:platform_mentions` triggers on the write tools only (broken mention markup is visible to humans; *reads* never wait): its leaves name Chatlet's, Worklet's and Doclet's writes (`post_message`, `reply_in_thread`, `send_dm`, `comment_on_work_item`, `create_work_item`, `update_work_item`, `comment_on_page`, `write_page`, `save_page`, held to the domains' own lists by a test, so a new way to post fails the build until the skill names it), and the one posting tool of the pinned `slack-mcp-server@1.3.0` (`slack_conversations_add_message`, under the `slack_` prefix [Slack's entry](../integrations/slack.md#configure-in-yaml) gives it). That is why the Slack docs pin that server: an unpinned upgrade could rename a tool out from under the gate. `tool:refine_skill` triggers on the single `refine_skill` builtin.
+- **Trigger width** decides *which calls wait*. Prefer **exact tool names**. The bundled `skill:platform_mentions` triggers on the write tools only (broken mention markup is visible to humans; *reads* never wait): its leaves name Chatlet's, Worklet's and Doclet's writes (`post_message`, `reply_in_thread`, `send_dm`, `comment_on_work_item`, `create_work_item`, `update_work_item`, `comment_on_page`, `write_page`, `save_page`, held to the domains' own lists by a test, so a new way to post fails the build until the skill names it), and the one posting tool of the pinned `slack-mcp-server@1.3.0` (`slack_conversations_add_message`, under the `slack_` prefix [Slack's entry](../integrations/slack.md#configure-in-yaml) gives it). That is why the Slack docs pin that server: an unpinned upgrade could rename a tool out from under the gate.
 - **Body size** decides *what each wait costs*. An enforced `mcp_server` trigger gates every tool on that server, so its body must be a one-pager: the bundled `mcp:github` orientation is ~100 tokens, making the once-per-session load near-free. If a server-wide skill outgrows orientation size, keep the tiny server-wide overview and move detailed practices into a narrow tool-triggered skill.
 
 ### What a trigger covers

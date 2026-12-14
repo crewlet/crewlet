@@ -50,11 +50,11 @@ const (
 	PhaseExecute    Phase = "execute"
 	PhaseReview     Phase = "review"
 	PhaseSubagent   Phase = "subagent"
-	// PhaseAuxiliary is the band a seat's AUXILIARY model spend is drawn
-	// in, and NO AgentPhaseCompleted carries it: that spend is recorded as
+	// PhaseAuxiliary is the band AUXILIARY spend is drawn in, and NO
+	// AgentPhaseCompleted carries it: that spend is recorded as
 	// [AuxiliarySpend], a type no state machine reads, because a phase
-	// record drives the live seat state and a reflection call stamped after
-	// its turn ended would have reopened the turn. The value is what the
+	// record drives the live seat state and a call made beside or after a
+	// turn must not reopen it. The value is what the
 	// spend rollups file those records under (their purpose as the worker),
 	// so a reader written for the band reads them. PhaseJudge is the
 	// round-cap extension judge.
@@ -472,7 +472,7 @@ func (e AgentTurnCompleted) SummaryFor(actor string) string {
 }
 
 // TurnCompleted is the turn-shaped record the learning subsystem consumes to
-// build an episode and update counterparty profiles. Distinct from
+// build an episode. Distinct from
 // AgentTurnCompleted, which is the dashboard's single-phase summary of the same
 // turn.
 type TurnCompleted struct {
@@ -542,14 +542,6 @@ type TurnCompleted struct {
 	// the single-turn skill-synthesis trigger both reason about the work
 	// the agent stood behind, not the rounds it judged incomplete.
 	ToolSequence []string `json:"tool_sequence,omitempty"`
-	// AllToolNames is every tool called in every round of the turn.
-	//
-	// The whole-turn view ToolSequence deliberately is not: a builtin
-	// fired in round 1 is a fact about the turn, and the reflect engine
-	// reads this to skip the post-turn persist decision when the agent
-	// already self-persisted in flight.
-	AllToolNames []string `json:"all_tool_names,omitempty"`
-	SkillsUsed   []string `json:"skills_used,omitempty"`
 	// ReviewOutcome is the turn's decision: `done`, `failed`,
 	// `self_iterate`, or `skipped` for a turn that decided nobody was
 	// asking this seat to do anything — which learning reads as no
@@ -647,8 +639,7 @@ type TurnTally struct {
 	// Outcome what its writes committed, read from their records.
 	Wake    string      `json:"wake,omitempty"`
 	Outcome TurnOutcome `json:"outcome,omitempty"`
-	// Tokens is what the turn's model calls and its in-turn auxiliary calls
-	// spent, every segment's summed.
+	// Tokens is what the turn's model calls spent, every segment's summed.
 	Tokens TurnTokens `json:"tokens,omitzero"`
 	// Refusals is the turn's refused calls, the engine's own tools included,
 	// per (server, tool, refusal class).

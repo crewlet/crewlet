@@ -15,9 +15,10 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// liveRefs, retiredRefs and derivedRefs are one domain's declared tables, one
-// of each standing — what a domain that retires the objects it replaces, and
-// keeps objects the engine can build again, declares (ADR-0081) — in a
+// liveRefs, retiredRefs, derivedRefs and expendableRefs are one domain's
+// declared tables, one of each standing — what a domain that retires the
+// objects it replaces, keeps objects the engine can build again and keeps
+// objects a reader goes on without declares (ADR-0081) — in a
 // database of the test's own, read through [Sources] exactly as the engine
 // builds the collector's: the fake source the other cases use stands in for
 // the declarations, and so cannot say what a declaration's standing does.
@@ -28,6 +29,8 @@ var (
 		Hash: "hash", Size: "size", Owner: []string{"owner"}, Standing: objstore.Retired}
 	derivedRefs = objstore.ReferenceTable{Domain: "files", Table: "derived_refs", Key: "object",
 		Hash: "hash", Size: "size", Owner: []string{"owner"}, Standing: objstore.Derived}
+	expendableRefs = objstore.ReferenceTable{Domain: "files", Table: "expendable_refs", Key: "object",
+		Hash: "hash", Size: "size", Owner: []string{"owner"}, Standing: objstore.Expendable}
 )
 
 // sqlEstate is that domain: always current, always complete.
@@ -44,7 +47,7 @@ func (e sqlEstate) Read(ctx context.Context, _ statelog.Position, fn func(*sql.T
 }
 
 // standingHarness is [harness] with its collector built over liveRefs,
-// retiredRefs and derivedRefs rather than the fake source.
+// retiredRefs, derivedRefs and expendableRefs rather than the fake source.
 type standingHarness struct {
 	*harness
 	db *store.DB
@@ -62,7 +65,7 @@ func newStandingHarness(t *testing.T) *standingHarness {
 // lists ranges in order.
 func standingOver(t *testing.T, h *harness) *standingHarness {
 	t.Helper()
-	declared := []objstore.ReferenceTable{liveRefs, retiredRefs, derivedRefs}
+	declared := []objstore.ReferenceTable{liveRefs, retiredRefs, derivedRefs, expendableRefs}
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.Tx(t.Context(), func(tx *sql.Tx) error {
@@ -160,8 +163,9 @@ func TestARetiredReferenceKeepsItsObjectFromCollection(t *testing.T) {
 }
 
 // THE AUDIT ASKS ONLY AFTER REQUIRED REFERENCES (ADR-0081). An object a
-// retired row keeps is one the company has let go of, and one a derived row
-// names is one the engine builds again: a store that lost either, or holds it
+// retired row keeps is one the company has let go of, one a derived row names
+// is one the engine builds again, and one an expendable row names is one its
+// reader goes on without: a store that lost any of them, or holds it
 // wrong, has lost nothing anybody can miss, so it is never asked after, never
 // counted and never raises objects_missing — while a required table's lost
 // object still is.
@@ -179,7 +183,9 @@ func TestTheAuditAsksOnlyAfterRequiredReferences(t *testing.T) {
 	h.name(derivedRefs, rebuilt, "rebuilt")
 	warped := h.putObject("an index the store holds wrong")
 	h.name(derivedRefs, warped, "warped")
-	for _, k := range []objstore.Key{lost.Key, gone.Key, rebuilt.Key} {
+	vanished := h.putObject("a sealed box the store lost")
+	h.name(expendableRefs, vanished, "vanished")
+	for _, k := range []objstore.Key{lost.Key, gone.Key, rebuilt.Key, vanished.Key} {
 		if err := h.store.Delete(t.Context(), k); err != nil {
 			t.Fatal(err)
 		}
@@ -214,6 +220,8 @@ func TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone(t *testing.T) {
 	h.name(retiredRefs, replaced, "replaced.md")
 	index := h.putObject("an index the engine builds again")
 	h.name(derivedRefs, index, "index")
+	box := h.putObject("a sealed box a reader goes on without")
+	h.name(expendableRefs, box, "box")
 
 	walked := func(walks []objstore.Walk) map[objstore.Key]objstore.Standing {
 		t.Helper()
@@ -239,7 +247,7 @@ func TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone(t *testing.T) {
 		live.Key: objstore.Required, index.Key: objstore.Derived,
 	}; !maps.Equal(got, want) {
 		t.Errorf("a store move walked %v; want the live object and the derived one, each with "+
-			"its table's standing", got)
+			"its table's standing, and neither the retired nor the expendable one", got)
 	}
 	if got, want := walked(src.Required(statelog.Position{})), map[objstore.Key]objstore.Standing{
 		live.Key: objstore.Required,
@@ -328,5 +336,37 @@ func TestADerivedReferenceIsKeptAndNeverAudited(t *testing.T) {
 				t.Fatal("the live file's object was deleted")
 			}
 		})
+	}
+}
+
+// AN EXPENDABLE REFERENCE KEEPS ITS OBJECT WHILE IT STANDS, AND DOES NOTHING
+// ELSE (ADR-0081): a sealed box a conversation's next turn may restore is kept
+// from collection while its row names it, and goes at the next pass once the
+// row does, with no grace of its own. The audit never asks after it (covered
+// with the other standings in TestTheAuditAsksOnlyAfterRequiredReferences), a
+// store move never walks it (TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone),
+// and no backup carries it (internal/backup).
+func TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands(t *testing.T) {
+	t.Parallel()
+	h := newStandingHarness(t)
+	box := h.putObject("a box sealed for its conversation's next turn")
+	h.name(expendableRefs, box, "box")
+
+	h.clock.advance(2 * PendingGrace)
+	r, err := h.c.Collect(t.Context())
+	if err != nil || !r.Completed || r.Deleted != 0 || r.Referenced != 1 {
+		t.Fatalf("a pass past the grace = %+v, %v; want the named box kept", r, err)
+	}
+	if !h.held(box.Key) {
+		t.Fatal("an object an expendable row names was collected")
+	}
+
+	h.unname(expendableRefs, box.Key)
+	h.clock.advance(CollectInterval)
+	if r, err = h.c.Collect(t.Context()); err != nil || !r.Completed || r.Deleted != 1 {
+		t.Fatalf("the first pass after the expendable row went = %+v, %v; want its object deleted", r, err)
+	}
+	if h.held(box.Key) {
+		t.Fatal("an object only a removed expendable row named outlived it")
 	}
 }

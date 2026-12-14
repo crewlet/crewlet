@@ -79,8 +79,8 @@ func writeEpisodes(t *testing.T, db *store.DB, n int) []string {
 			ids[i] = fmt.Sprintf("e%04d", i)
 			if _, err := tx.ExecContext(t.Context(), `INSERT INTO episodes (id, agent_handle,
 				agent_role, turn_id, started_at, ended_at, plan_summary, task_summary,
-				tool_sequence, review_outcome, duration_ms, kind)
-				VALUES (?, ?, 'Engineer', ?, 1, 1, 'p', 't', '[]', 'done', 1, 'raw')`,
+				tool_sequence, review_outcome, duration_ms)
+				VALUES (?, ?, 'Engineer', ?, 1, 1, 'p', 't', '[]', 'done', 1)`,
 				ids[i], seat.Handle, "t-"+ids[i]); err != nil {
 				return err
 			}
@@ -214,8 +214,8 @@ func (n names) said(acked []string) string {
 // A hydration onto a fresh store stamps every row it inserts, so the seat's
 // next writes sort behind them; by the boundary a turn still carries what the
 // seat wrote or changed before any hydrated row. A peer's 300 notes, 200
-// episodes, skill, version, profile and marker hydrate; the seat writes a
-// note, an episode and a version and rewrites the profile.
+// episodes and marker hydrate; the seat writes a note and an episode and
+// re-marks its onboarding.
 //
 // Mutation: take the boundary as the hydration begins, read the own range from
 // the boundary's row (>= for >), share one mark between the ranges, carry a
@@ -228,40 +228,29 @@ func TestWhatAHoldingWritesGoesBeforeWhatItsHydrationBroughtIn(t *testing.T) {
 	peerNotes := writeNotes(t, peer, 299, 0)
 	peerEpisodes := writeEpisodes(t, peer, 199)
 	if carried, err := syncerOn(t, peer, conn).PublishOwn(t.Context(), seat.Handle); err != nil ||
-		carried.Rows != 504 {
-		t.Fatalf("the peer's publish answered %+v (%v), want its 300 notes, 200 episodes, its "+
-			"skill, its version, its profile and its marker", carried, err)
+		carried.Rows != 501 {
+		t.Fatalf("the peer's publish answered %+v (%v), want its 300 notes, 200 episodes and "+
+			"its marker", carried, err)
 	}
 
 	fresh := openStore(t)
 	s := syncerOn(t, fresh, conn)
-	if hydrated, err := s.Hydrate(t.Context(), seat.Handle); err != nil || hydrated != 504 {
-		t.Fatalf("Hydrate = (%d, %v), want the peer's 504 rows", hydrated, err)
+	if hydrated, err := s.Hydrate(t.Context(), seat.Handle); err != nil || hydrated != 501 {
+		t.Fatalf("Hydrate = (%d, %v), want the peer's 501 rows", hydrated, err)
 	}
-	// A skill version is what refining a skill archives.
 	exec(t, fresh, `INSERT INTO agent_diary (id, agent_id, kind, content, source, created_at)
 		VALUES ('N', ?, 'diary_long', 'written while held here', 'reflect', 2)`, seat.AgentID)
 	exec(t, fresh, `INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
-		ended_at, plan_summary, task_summary, tool_sequence, review_outcome, duration_ms, kind)
-		VALUES ('E', ?, 'Engineer', 't-E', 2, 2, 'p', 't', '[]', 'done', 1, 'raw')`, seat.Handle)
-	exec(t, fresh, `INSERT INTO synthesized_skill_versions (id, skill_id, agent_handle, name,
-		description, content, frontmatter, tool_sequence, source_episode_ids, version,
-		refinement_kind, archived_at)
-		VALUES ('V', 's1', ?, 'ship-it', 'how to ship', 'body', '{}', '[]', '[]', 2, 'refined', 2)`,
-		seat.Handle)
-	exec(t, fresh, `UPDATE counterparty_profiles SET traits = '{"prefers":"a call"}'
-		WHERE observer_handle = ?`, seat.Handle)
+		ended_at, plan_summary, task_summary, tool_sequence, review_outcome, duration_ms)
+		VALUES ('E', ?, 'Engineer', 't-E', 2, 2, 'p', 't', '[]', 'done', 1)`, seat.Handle)
+	exec(t, fresh, `UPDATE agent_onboarding_markers SET summary = 'read the runbook too'
+		WHERE agent_id = ?`, seat.AgentID)
 
 	diary, episodes := registered(t, "agent_diary"), registered(t, "episodes")
-	versions, skills := registered(t, "synthesized_skill_versions"), registered(t, "synthesized_skills")
-	profile := registered(t, "counterparty_profiles").subject(seat.AgentID, map[string]any{
-		"observer_handle": seat.Handle, "subject_handle": "pm", "subject_external_id": "U123",
-		"subject_platform": "slack"})
 	marker := subjectOf(registered(t, "agent_onboarding_markers"), seat.AgentID)
-	wantOwn := []string{subjectOf(diary, "N"), subjectOf(episodes, "E"), profile,
-		subjectOf(versions, "V")}
+	wantOwn := []string{subjectOf(diary, "N"), subjectOf(episodes, "E"), marker}
 	// THE BACKLOG in the registry's order and each table's stamp order, as a
-	// backlog sends it: notes, episodes, the skill, its version, the marker.
+	// backlog sends it: notes, then episodes.
 	var wantBacklog []string
 	for _, spec := range tables {
 		wantBacklog = append(wantBacklog, stamped(t, fresh, spec, 0, 1<<62)...)
@@ -273,10 +262,8 @@ func TestWhatAHoldingWritesGoesBeforeWhatItsHydrationBroughtIn(t *testing.T) {
 	for _, id := range append(slices.Clone(peerEpisodes), "e1") {
 		name[subjectOf(episodes, id)] = "episode " + id
 	}
-	name[subjectOf(versions, "v1")] = "the hydrated version v1"
 	name[subjectOf(diary, "N")], name[subjectOf(episodes, "E")] = "N", "E"
-	name[subjectOf(versions, "V")], name[profile] = "V", "the profile"
-	name[subjectOf(skills, "s1")], name[marker] = "the skill s1", "the marker"
+	name[marker] = "the marker"
 
 	js := &roundTripJS{}
 	stepping(s).js = js
@@ -286,8 +273,8 @@ func TestWhatAHoldingWritesGoesBeforeWhatItsHydrationBroughtIn(t *testing.T) {
 			"changed, and nothing its hydration brought in", name.said(turn.own),
 			turn.ownErr, name.said(wantOwn))
 	}
-	if want := (Carried{Rows: 4}); turn.ownCarried != want {
-		t.Errorf("the own pass answered %+v, want %+v: the 4 rows the seat wrote or changed",
+	if want := (Carried{Rows: 3}); turn.ownCarried != want {
+		t.Errorf("the own pass answered %+v, want %+v: the 3 rows the seat wrote or changed",
 			turn.ownCarried, want)
 	}
 	if !slices.Equal(turn.backlog, wantBacklog) || turn.backlogErr != nil {
@@ -295,9 +282,9 @@ func TestWhatAHoldingWritesGoesBeforeWhatItsHydrationBroughtIn(t *testing.T) {
 			"each once and as the store stamped them", name.said(turn.backlog), turn.backlogErr,
 			len(wantBacklog), name.said(wantBacklog))
 	}
-	if want := (Carried{Rows: 503}); turn.backlogCarried != want {
-		t.Errorf("the backlog answered %+v, want %+v: the 300 notes, the 200 episodes, the "+
-			"skill, its version and the marker", turn.backlogCarried, want)
+	if want := (Carried{Rows: 500}); turn.backlogCarried != want {
+		t.Errorf("the backlog answered %+v, want %+v: the 300 notes and the 200 episodes",
+			turn.backlogCarried, want)
 	}
 }
 
@@ -334,8 +321,8 @@ func TestARestartsFlushCarriesWhatTheSeatWroteBeforeWhatTheStoreKept(t *testing.
 			"every row found as it was, its stamp kept", before, after)
 	}
 	exec(t, kept, `INSERT INTO episodes (id, agent_handle, agent_role, turn_id, started_at,
-		ended_at, plan_summary, task_summary, tool_sequence, review_outcome, duration_ms, kind)
-		VALUES ('E', ?, 'Engineer', 't-E', 2, 2, 'p', 't', '[]', 'done', 1, 'raw')`, seat.Handle)
+		ended_at, plan_summary, task_summary, tool_sequence, review_outcome, duration_ms)
+		VALUES ('E', ?, 'Engineer', 't-E', 2, 2, 'p', 't', '[]', 'done', 1)`, seat.Handle)
 	written := subjectOf(registered(t, "episodes"), "E")
 	name := names{}.noted(t, notes)
 	name[written] = "E"
@@ -829,7 +816,7 @@ type cutInTheCountJS struct {
 func (j *cutInTheCountJS) CreateConsumer(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
 
-	if cfg.FilterSubject == tableFilter(seat.AgentID, retiredTables[0]) {
+	if slices.Contains(cfg.FilterSubjects, tableFilter(seat.AgentID, retiredTables[0])) {
 		j.end()
 		j.counted = true
 		return nil, ctx.Err()

@@ -1105,10 +1105,6 @@ function MemoryCard({
                   <dt>episodes</dt>
                   <dd>{data.episodes_total.toLocaleString()}</dd>
                 </div>
-                <div>
-                  <dt>learned skills</dt>
-                  <dd>{data.skills_total.toLocaleString()}</dd>
-                </div>
               </dl>
               {reflection ? (
                 <figure className="prof-reflection">

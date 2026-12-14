@@ -1124,8 +1124,8 @@ A window no ceiling caps still shows its spend, with `LIMIT` `unlimited`.
 since the refused round is counted), `near` at nine tenths of the ceiling, `ok`
 otherwise. `LAST REFUSED` is when the window last turned a call away: a round
 whose charge it refused, or work turned away unsent because the window was
-already full (a turn's next call, a parked delivery, a person's question, a
-reflection pass). It prints only while `STATE` is `refusing`, else `-`: a window
+already full (a turn's next call, a parked delivery, a person's question, the
+Advisor's pass). It prints only while `STATE` is `refusing`, else `-`: a window
 whose ceiling was raised after refusing reads `ok` or `near` with `-`, though it
 keeps the stamp (`refused_at` on `GET /budgets`) until its next admitted charge
 clears it. The window turning over clears it too. A refused round is counted
@@ -1359,7 +1359,7 @@ record the move ends with.
 
 - `-to s3` names where the files go; an S3-compatible bucket is the one other store.
 - `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
-- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-and-derived-references) row names (which the engine would otherwise rebuild on every node). Run it as often as you like; it copies only what is missing.
+- Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node). Run it as often as you like; it copies only what is missing.
 - `-final` runs the pass that moves the fleet. Every node must be running `crewlet run -mode maintenance`, so no record naming a new file can be written meanwhile. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
 
 It prints what the pass found: objects the files name, how many the bucket

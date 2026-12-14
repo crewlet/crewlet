@@ -12,8 +12,9 @@ import (
 
 // SchemaVersion is the record and catalogue format. A change to a published
 // class is a new class id or a bump here, which turns the changed classes off
-// until an administrator accepts them again.
-const SchemaVersion = 1
+// until an administrator accepts them again. 2 retired spend.auxiliary_share
+// with the learning passes it measured.
+const SchemaVersion = 2
 
 // MaxRecordBytes bounds one encoded record, which the relay enforces too.
 const MaxRecordBytes = 2048
@@ -149,7 +150,6 @@ func byCount(count string) func(a, b map[string]int64) bool {
 var (
 	findingsBucket = bucket{[]int64{1, 2, 4}, []Label{"1", "2-3", "4+"}}
 	noopBucket     = bucket{[]int64{25, 35, 50, 75}, []Label{"25-34", "35-49", "50-74", "75+"}}
-	auxBucket      = bucket{[]int64{15, 25, 40, 60}, []Label{"15-24", "25-39", "40-59", "60+"}}
 	waitingBucket  = bucket{[]int64{20, 30, 50}, []Label{"20-29", "30-49", "50+"}}
 	overtakenBkt   = bucket{[]int64{5, 10, 20, 40}, []Label{"5-9", "10-19", "20-39", "40+"}}
 	per100Bucket   = bucket{[]int64{1, 2, 5, 10, 25}, []Label{"1", "2-4", "5-9", "10-24", "25+"}}
@@ -211,11 +211,6 @@ var catalogue = []Entry{{
 	Summary: "The share of pickups that ended in words only.",
 	Facts:   []Fact{shareFact(FactShare, waitingBucket, "words", "pickups")},
 	worse:   byShare("words", "pickups"),
-}, {
-	Class: Class(advisor.ClassAuxiliaryShare), Title: "An agent spent a large share of its tokens on auxiliary calls",
-	Summary: "The worst agent's auxiliary share of its tokens, and how many agents.",
-	Facts:   []Fact{shareFact(FactShare, auxBucket, "auxiliary", "tokens"), foldedFact(FactSeats)},
-	worse:   byShare("auxiliary", "tokens"),
 }}
 
 // entryOf is class's catalogue entry.

@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -255,12 +254,11 @@ type stubMemory struct {
 	seat    memread.Seat
 	episode string
 	limit   int
-	skills  learning.SkillOrder
 	seats   []memread.Seat
 }
 
 func (s *stubMemory) Memory(_ context.Context, seat memread.Seat, q memread.MemoryQuery) (memread.Memory, error) {
-	s.seat, s.limit, s.skills = seat, q.Limit, q.Skills
+	s.seat, s.limit = seat, q.Limit
 	return s.memory, s.err
 }
 

@@ -47,15 +47,6 @@ const (
 	// TestAnIdleAskOutlastsTheSilenceOfOneStillOwed (internal/engine) holds it.
 	ChannelIdleTimeout = 2 * time.Hour
 
-	// CounterpartyRetention is how long a profile survives with no
-	// interaction.
-	//
-	// Republished to every peer each memory-sync cycle, so growth costs more
-	// than storage. A HUNDRED AND EIGHTY DAYS, twice FollowRetention above: a
-	// follow is stale after a quarter, a profile is a durable preference.
-	// Dropping one costs only the interaction COUNT.
-	CounterpartyRetention = 180 * 24 * time.Hour
-
 	// RevisionRetention is how long a superseded company_config revision
 	// is kept.
 	//
@@ -199,14 +190,6 @@ func StatelogJobs(domains map[string]OpsHorizon) []Job {
 	return jobs
 }
 
-// CounterpartyStore is the slice of the counterparty profiles this sweep
-// calls. Declared here, by the consumer, like every other seam in this tree.
-type CounterpartyStore interface {
-	// Purge drops profiles with no interaction since cutoff, reporting how
-	// many went.
-	Purge(ctx context.Context, cutoff time.Time) (int64, error)
-}
-
 // DiaryStore is the slice of the learning diary this sweep calls. Declared
 // here, by the consumer, like every other seam in this tree.
 type DiaryStore interface {
@@ -268,22 +251,6 @@ func LearningJobs(d DiaryStore, fleet fleettime.Clock) []Job {
 			},
 		},
 	}
-}
-
-// CounterpartyJobs is the sweep for what a seat has learned about other
-// people.
-//
-// Separate from LearningJobs because the seam is: this reads a different
-// store, and folding it in would make LearningJobs' one parameter two.
-//
-// [NodeLocal] for the same reason as the diary, and with more at stake: a
-// profile is republished to every peer on each memory-sync cycle, so a copy
-// that is never swept is a copy that is repeatedly sent.
-func CounterpartyJobs(c CounterpartyStore) []Job {
-	if c == nil {
-		return nil
-	}
-	return []Job{Purge("counterparty_profiles", NodeLocal, Fixed(CounterpartyRetention), c.Purge)}
 }
 
 // Channels is the half of the agent-to-agent surface this sweep drives.

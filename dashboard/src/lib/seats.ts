@@ -1067,7 +1067,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  */
 export function llmChain(
   llm: PhaseLLM | undefined,
-  phase?: "default" | "review" | "subagent" | "auxiliary" | "judge" | "triage",
+  phase?: "default" | "review" | "subagent" | "judge" | "triage",
 ): string[] {
   const keys = (value: ProviderKeys | undefined): string[] =>
     typeof value === "string"
@@ -1088,7 +1088,6 @@ export function llmChain(
     ...keys(mapping["default"]),
     ...keys(mapping["review"]),
     ...keys(mapping["subagent"]),
-    ...keys(mapping["auxiliary"]),
     ...keys(mapping["judge"]),
     ...keys(mapping["triage"]),
   ]);

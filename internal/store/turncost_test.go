@@ -10,15 +10,13 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// A TURN'S COST IS ITS PHASES AND ITS IN-TURN AUXILIARY SPEND, never the
-// reflection after it.
+// A TURN'S COST IS ITS PHASES AND ITS IN-TURN AUXILIARY SPEND, never a record
+// of another stage that names it.
 //
-// Both kinds of auxiliary record carry the turn's id — the turn's page draws
-// the reflection's in its Reflection lane — and only the first is what the
-// work cost. Summed whole, the list's tokens column and its `sort=-tokens`
-// would rank a turn by how much its seat had to remember, and name the
-// reflection's model as one the turn ran on.
-func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
+// Only the first is what the work cost. Summed whole, the list's tokens column
+// and its `sort=-tokens` would rank a turn by spend that served no turn, and
+// name that record's model as one the turn ran on.
+func TestATurnsCostLeavesOtherStagesOut(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
 	base := time.Now().UTC().Add(-time.Hour)
@@ -39,7 +37,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		total     int
 	}{
 		{"in-turn", "claude-haiku-4-5", types.AuxStageTurn, 500 * time.Millisecond, 300},
-		{"reflection", "a-reflection-model", types.AuxStageReflection, 10 * time.Second, 5000},
+		{"background", "a-background-model", types.AuxStageBackground, 10 * time.Second, 5000},
 	} {
 		payload, err := json.Marshal(types.AuxiliarySpend{
 			RoleName: "PM", Stage: aux.stage, Purpose: types.AuxWakeTriage,
@@ -69,13 +67,13 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 	one := got[0]
 	if one.TotalTokens != 220+300 || one.InputTokens != 200+300 {
 		t.Errorf("the turn costs %d (%d in), want 520 (500 in): its two phases and "+
-			"its in-turn call, without the 5000 its reflection spent", one.TotalTokens,
+			"its in-turn call, without the 5000 of the background record", one.TotalTokens,
 			one.InputTokens)
 	}
 	named := splitModels(one.Models)
 	slices.Sort(named)
 	if want := []string{"claude-haiku-4-5", "claude-opus-5"}; !slices.Equal(named, want) {
-		t.Errorf("models = %q, want exactly %q — the reflection's model is not one the "+
+		t.Errorf("models = %q, want exactly %q — the background record's model is not one the "+
 			"turn ran on", named, want)
 	}
 	if one.Phases != 2 {
@@ -83,7 +81,7 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 	}
 
 	// AND THE ORDER BY TOKENS IS THE SAME SUM: a second turn that cost more
-	// than this one's phases but less than its phases with the reflection
+	// than this one's phases but less than its phases with the background record
 	// added ranks above it.
 	seedTurn(t, log, "t-2", base.Add(time.Minute), "PM", func(rec *store.EventRecord, _ int) {
 		payload, err := json.Marshal(map[string]any{
@@ -100,19 +98,19 @@ func TestATurnsCostLeavesItsReflectionOut(t *testing.T) {
 		t.Fatalf("Turns by tokens: %v", err)
 	}
 	if len(ranked) != 2 || ranked[0].TurnID != "t-2" {
-		t.Errorf("by tokens = %v, want t-2 (820) above t-1 (520): the reflection's "+
+		t.Errorf("by tokens = %v, want t-2 (820) above t-1 (520): the background record's "+
 			"5000 is no part of t-1's cost", turnIDs(ranked))
 	}
 
 	// AND THE MODEL FILTER IS THE MODELS COLUMN'S OWN PREDICATE: a turn is
 	// listed for a model its row names, and for no model only its
-	// reflection used — the reader filtered for it would find a row saying
+	// background record used — the reader filtered for it would find a row saying
 	// it never ran on it.
 	for _, tc := range []struct {
 		model string
 		want  []string
 	}{
-		{"a-reflection-model", nil},
+		{"a-background-model", nil},
 		{"claude-haiku-4-5", []string{"t-1"}},
 		{"claude-opus-5", []string{"t-2", "t-1"}},
 	} {

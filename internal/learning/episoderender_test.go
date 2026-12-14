@@ -14,7 +14,7 @@ import (
 // concluded: a cut keeping only the opening drops the conclusion, and a cut
 // with no note reads as the whole. So each keeps its two ends with a note where
 // its middle was, the note names the read that shows it whole, and the turn's
-// rendering carries its id for that read. A compacted row has neither text.
+// rendering carries its id for that read.
 //
 // Mutation: keep only the opening, or drop the id line, and the case fails.
 func TestAPastTurnPastItsBoundKeepsBothEndsAndNamesItsID(t *testing.T) {
@@ -22,20 +22,18 @@ func TestAPastTurnPastItsBoundKeepsBothEndsAndNamesItsID(t *testing.T) {
 	long := strings.Repeat("the staging deploy keeps failing on the cache key ", 40)
 	episodes := make([]Episode, 3)
 	for i := range episodes {
-		episodes[i] = Episode{ID: "ep-" + strconv.Itoa(i), Kind: KindRaw,
+		episodes[i] = Episode{ID: "ep-" + strconv.Itoa(i),
 			TaskSummary: "Message from Ana: Slack message",
 			Ask:         strconv.Itoa(i) + " ask " + long + " END-ASK",
 			PlanSummary: strconv.Itoa(i) + " did " + long + " END-DID"}
 	}
-	episodes = append(episodes, Episode{Kind: KindCompacted, CommonTaskPattern: "Triaging a deploy",
-		PlanSummary: long})
 
 	turns := PastTurns(episodes, EpisodeAccountBytes)
 
 	if len(turns) != len(episodes) {
 		t.Fatalf("%d past turns for %d episodes", len(turns), len(episodes))
 	}
-	for i, turn := range turns[:3] {
+	for i, turn := range turns {
 		for _, text := range []string{turn.Ask, turn.Account} {
 			if len(text) > EpisodeAccountBytes+len(EpisodeReadWhole)+64 {
 				t.Fatalf("turn %d carries %d bytes past its bound %d", i, len(text), EpisodeAccountBytes)
@@ -54,9 +52,6 @@ func TestAPastTurnPastItsBoundKeepsBothEndsAndNamesItsID(t *testing.T) {
 			t.Fatalf("an elided turn's rendering names no id:\n%s", shown)
 		}
 	}
-	if compacted := turns[3]; compacted != (PastTurn{}) {
-		t.Fatalf("a compacted row rendered as a turn: %+v", compacted)
-	}
 }
 
 // A TEXT THAT FITS IS CARRIED WHOLE, and a turn asked nothing says nothing:
@@ -65,8 +60,8 @@ func TestAPastTurnPastItsBoundKeepsBothEndsAndNamesItsID(t *testing.T) {
 func TestPastTurnsCarriesAShortAskAndAccountWhole(t *testing.T) {
 	t.Parallel()
 	episodes := []Episode{
-		{ID: "a", Kind: KindRaw, Ask: "Why is\nstaging red?", PlanSummary: "Rolled back to v41."},
-		{ID: "b", Kind: KindRaw, PlanSummary: "answered"},
+		{ID: "a", Ask: "Why is\nstaging red?", PlanSummary: "Rolled back to v41."},
+		{ID: "b", PlanSummary: "answered"},
 	}
 	turns := PastTurns(episodes, EpisodeAccountBytes)
 
@@ -89,7 +84,7 @@ func TestAWholeReadCarriesEveryByteUnderItsLabel(t *testing.T) {
 	long := strings.Repeat("the staging deploy keeps failing on the cache key ", 400)
 	label := provenance.Label{Source: provenance.SourceWorkComment, Trust: provenance.TrustColleague,
 		Authors: []provenance.Author{{Kind: iam.ActorHuman, Seat: "ana"}}}
-	ep := Episode{ID: "x", Kind: KindRaw, TaskSummary: "a comment", Ask: "ask " + long,
+	ep := Episode{ID: "x", TaskSummary: "a comment", Ask: "ask " + long,
 		AskProvenance: &label, PlanSummary: "did " + long}
 	turns := PastTurns([]Episode{ep}, 0)
 	if turns[0].Ask != flatten(ep.Ask) || turns[0].Account != flatten(ep.PlanSummary) || turns[0].Elided {

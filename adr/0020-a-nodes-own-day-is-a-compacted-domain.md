@@ -19,7 +19,7 @@ seat's memory.
 **The node is part of the subject**, and that is the whole design. A node can
 only derive what its own event log holds, so each node publishes its own days
 and nothing else: one record per (node, day, seat), per (node, day, schedule)
-and per (node, day, person) — a human seat the auxiliary model spent for, which
+and per (node, day, person) — a human seat an auxiliary call spent for, which
 has no agent id to be a seat's — re-derived from that node's records and
 republished WHOLE every time it moves. Every object therefore has exactly one writer, so nothing arbitrates
 and nothing merges at write time; the reader sums across nodes. An apply

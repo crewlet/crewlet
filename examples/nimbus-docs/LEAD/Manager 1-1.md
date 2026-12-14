@@ -36,10 +36,10 @@ worse ending than agreeing on the action items and stopping.
    what you leave out does not get discussed.
 3. **Ask for feedback** on the work and on how you're operating — name the
    specific feedback you want in the same message.
-4. **Capture the outcome.** Note the action items you agree on. You do not
-   need to "save" the conversation — the engine persists durable facts from
-   the turn automatically — but do record concrete commitments (e.g. open or
-   update the work items for the action items).
+4. **Capture the outcome.** Note the action items you agree on, and record
+   concrete commitments (open or update the work items for the action items).
+   Keep what you learned about how you work with `reflect_and_persist`: the
+   engine remembers only what you choose to keep.
 
 ## If you are the manager
 
@@ -63,12 +63,10 @@ worse ending than agreeing on the action items and stopping.
 
 ## What happens to the conversation afterward
 
-You don't manage this — the engine does it for you:
-
-- **Facts** you surface ("my manager wants EOD updates on Fridays") are
-  written to your private memory automatically.
-- **Standing directives** are recognised as team policy and nudged toward the
-  team docs rather than your personal memory.
+- **Facts** you want to recall later ("my manager wants EOD updates on
+  Fridays") go in your private memory, with `reflect_and_persist`.
+- **Standing directives** are team policy: put them in the team docs rather
+  than your personal memory.
 - The conversation itself is private and ephemeral — nobody can browse it
   later; only the **outcomes** — your memory, the action items, any
   team page you updated — persist and are visible.

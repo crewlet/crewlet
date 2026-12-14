@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
@@ -720,12 +721,17 @@ func (e *invalidProposal) Unwrap() error { return e.err }
 
 // No box pushes past the grace a scheduled expunge keeps a deleted seat
 // branch's commits for, which [Server.forged] relies on: a job continues in a
-// kept box only while it is younger than sandbox.KeptBoxMaxAge, and pushes for
-// at most RunTokenTTL after its launch, so a box's last push is within their
-// sum of its first attach, before which no branch it checked out was deleted.
-// Were the sum past gitlet.PruneGrace this constant would overflow, and the
-// build fail.
-const _ = uint64(gitlet.PruneGrace - sandbox.KeptBoxMaxAge - RunTokenTTL)
+// box only while it is younger than sandbox.KeptBoxMaxAge from its launch's
+// write, which precedes every checkout in it, and pushes for at most
+// RunTokenTTL after its launch, so its last push is within their sum of a time
+// no branch it checked out was deleted before. Each span is judged on its own
+// clock: the box's age on the runs bucket's and the expunge on the code log's,
+// each late or early by at most twice objstore.AssumedClockSkew across a
+// failover (ADR-0210), and the token at most 4·fleettime.WindowClockErr late
+// (ADR-0203). Were the sum past gitlet.PruneGrace this constant would
+// overflow, and the build fail.
+const _ = uint64(gitlet.PruneGrace - sandbox.KeptBoxMaxAge - RunTokenTTL -
+	4*objstore.AssumedClockSkew - 4*fleettime.WindowClockErr)
 
 // forged is land's step 8 for a coding box's push: refused true, with the
 // forged_committer sentence, where the pack (commits, as step 3 spooled them)

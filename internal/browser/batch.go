@@ -20,6 +20,23 @@ const (
 	BatchBurst = 4
 )
 
+// The bounds on how fast a person's batches showed: as their panel measured
+// it, carried beside a later batch ([LatencySample]), and as the box tags a
+// frame ([BatchTag]).
+const (
+	// MaxLatencySamples is the most samples one batch carries: a panel hands
+	// each on with the next batch it sends, so a batch sent every window of
+	// BatchRate carries one or two, and sixteen leave room for a panel that
+	// held them through 800 ms of batches.
+	MaxLatencySamples = 16
+	// MaxLatencyMS bounds a sample and a tag's box_ms: a minute, past the
+	// five seconds a box waits to tag a batch's frame
+	// (internal/browser/boxhelper/live's TagDropMS), so a larger figure is a
+	// clock that jumped, refused rather than averaged. The largest measured
+	// (ADR-0191), a 64-event batch's, was 305 ms, under a hundredth of it.
+	MaxLatencyMS = 60_000
+)
+
 // BatchFault is why a batch is refused before any of it is played: a closed
 // word for its first fault, never what an event carried.
 type BatchFault string
@@ -47,12 +64,15 @@ const (
 	// FaultID is an id off its grammar, or a frame of another boot than its
 	// batch's.
 	FaultID BatchFault = "id"
+	// FaultLatency is more latency samples than MaxLatencySamples, or one
+	// of no earlier batch or past MaxLatencyMS.
+	FaultLatency BatchFault = "latency"
 )
 
 // BatchFaults is every fault a batch is refused for.
 func BatchFaults() []BatchFault {
 	return []BatchFault{FaultBody, FaultKeys, FaultCount, FaultKind, FaultMissing, FaultValue, FaultBounds,
-		FaultID}
+		FaultID, FaultLatency}
 }
 
 // Valid reports whether f is a fault a batch is refused for.
@@ -103,16 +123,18 @@ func (e Event) set() map[string]bool {
 }
 
 // CheckBatch holds b to the lists and bounds the box reads a batch against,
-// answering its first fault, nil for none: a seq of at least 1, a boot of 16
-// lower-case hex digits, 1 to MaxBatchEvents events, and each event to its
-// kind's members and bounds (Event). Both ends of the seat's holder's channel
-// run it: the node serving the person before it asks, the holder before it
-// queues.
-func CheckBatch(b Batch) *BatchRefusal {
+// and the samples beside it to theirs, answering its first fault, nil for
+// none: a seq from 1 to MaxBatchSeq, a boot of 16 lower-case hex digits, 1 to
+// MaxBatchEvents events, and each event to its kind's members and bounds
+// (Event); then at most MaxLatencySamples samples, each of an earlier batch
+// of the epoch, from 0 to MaxLatencyMS. Both ends of the seat's holder's
+// channel run it: the node serving the person before it asks, the holder
+// before it queues.
+func CheckBatch(b Batch, latency []LatencySample) *BatchRefusal {
 	switch {
 	case b.Seq == 0 || b.Boot == "":
 		return &BatchRefusal{Index: -1, Why: FaultMissing}
-	case b.Seq < 0:
+	case b.Seq < 0 || b.Seq > MaxBatchSeq:
 		return &BatchRefusal{Index: -1, Why: FaultBounds}
 	case !lowerHex(b.Boot, 16):
 		return &BatchRefusal{Index: -1, Why: FaultID}
@@ -122,6 +144,14 @@ func CheckBatch(b Batch) *BatchRefusal {
 	for i, e := range b.Events {
 		if why := checkEvent(e, b.Boot); why != "" {
 			return &BatchRefusal{Index: i, Why: why}
+		}
+	}
+	if len(latency) > MaxLatencySamples {
+		return &BatchRefusal{Index: -1, Why: FaultLatency}
+	}
+	for _, s := range latency {
+		if s.Seq < 1 || s.Seq >= b.Seq || s.KeyToPaintMS < 0 || s.KeyToPaintMS > MaxLatencyMS {
+			return &BatchRefusal{Index: -1, Why: FaultLatency}
 		}
 	}
 	return nil
@@ -298,9 +328,9 @@ func within(v, least, most float64) bool {
 }
 
 // LatencySample is how fast one earlier batch of a person's showed, as their
-// panel measured it and a newer node hands it on beside a later batch: the
+// panel measured it and hands it on beside a later batch of the epoch: the
 // Seq it measured, and KeyToPaintMS from its first event to the paint of the
-// frame that showed it, on the panel's clock at both ends.
+// frame tagged with it ([BatchTag]), on the panel's clock at both ends.
 type LatencySample struct {
 	Seq          int64 `json:"seq"`
 	KeyToPaintMS int64 `json:"key_to_paint_ms"`

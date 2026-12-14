@@ -442,9 +442,7 @@ var errNoIdentityEstate = errors.New("api: this node serves the API but has " +
 // ([operator] sets it per call): one implementation of every tool, not two
 // ([builtin.WorkDeps.Actor]). Seat controls (answering a parked executor,
 // pausing a seat, a note to a running turn) are served on every node whatever
-// the backends: each record is the fleet's, carried out by the seat's holder. A
-// person's knowledge question runs on their own seat's auxiliary model; answers
-// are cached once, here, since a per-call catalogue's cache would remember nothing.
+// the backends: each record is the fleet's, carried out by the seat's holder.
 func operatorSurface(e *engine.Engine, authority authz.Chart,
 	listeners *operator.Listeners) (*operator.Server, error) {
 	chart := func() *org.Organization {

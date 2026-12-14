@@ -8,47 +8,27 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
-// THE AUXILIARY SEAM: every completion made for a seat or a person outside a
-// turn's phases (a busy seat's wake triage, compaction rewrites, reflection
-// and learning passes, a person's operator question) resolves its model through [auxiliarySeam.Auxiliary],
-// which CHARGES it to the fleet's counters after the call (an agent seat's to
-// the seat and the company, anything else to the company alone) and RECORDS it
-// in the auxiliary-spend ledger (internal/auxspend) under the attribution its
-// caller must state, so every spend figure read from events holds what the
-// counters hold. One seam rather than a call per site, so a caller added later
-// cannot skip either. Charged elsewhere: the turn loop's rounds, the round-cap
-// judge and delegated workers through meterFor's meter, and an executor's
-// launch when its spend is collected (executor_collected).
-
-// phaseHeads is the phase registry's resolution as the seam reads it: a seat's
-// walk for a phase (an LLM fleet's picks). *phase.Registry satisfies it as
-// written, so which model answers a seat's cheap questions is still decided in
-// one place: the one the config validator checks.
-type phaseHeads interface {
-	Walk(role *org.Role, ph phase.Phase) (phase.Walk, error)
-	Begin(role *org.Role, ph phase.Phase, key string) (end func())
-}
-
-// auxiliaryModels is the seam's own method, which every consumer's Models
-// interface (learning, prefetch, compact, builtin's answer) is spelled as.
-// Declared here so [Engine.auxiliaryFor] can return a NIL interface for a
-// company with no models — a nil *auxiliarySeam inside a non-nil interface is
-// a seam its callers cannot tell from a working one.
-type auxiliaryModels interface {
-	Auxiliary(role *org.Role, use auxspend.Use) (chain.Member, error)
-}
+// THE AUXILIARY SEAM: every completion made for a seat outside a turn's phases
+// (a busy seat's wake triage, the provider park's probe, a retried model call)
+// is wrapped by [auxiliarySeam.recordedMembers] on the chain its caller
+// resolved, which CHARGES it to the fleet's counters after the call (an agent
+// seat's to the seat and the company, anything else to the company alone) and
+// RECORDS it in the auxiliary-spend ledger (internal/auxspend) under the
+// attribution its caller must state, so every spend figure read from events
+// holds what the counters hold. The Dashboard Assistant's and the Advisor's
+// models wrap [recordedProvider] on their own pick. Charged elsewhere: the turn
+// loop's rounds, the round-cap judge and delegated workers through meterFor's
+// meter, and an executor's launch when its spend is collected.
 
 // spendRecorder records tokens a completion has ALREADY spent, refusing
 // nothing, in the windows the fleet's time at, pinned when it returned, cuts
@@ -57,67 +37,30 @@ type spendRecorder interface {
 	Record(ctx context.Context, tokens int, at fleettime.Clock) error
 }
 
-// auxiliarySeam is one epoch's auxiliary seam: its registry, its org — for the
-// derived agent ids a record is filed under — and its clock, with this node's
-// ledger and the fleet's counters behind it.
+// auxiliarySeam is one epoch's auxiliary seam: its org — for the derived agent
+// ids a record is filed under — and its clock, with this node's ledger and the
+// fleet's counters behind it.
 type auxiliarySeam struct {
-	heads  phaseHeads
 	org    *org.Organization
 	zone   *time.Location
 	ledger *auxspend.Ledger
 	// charge is the counter one call is recorded in, or nil where there is
 	// none — no coordination store.
 	charge func(role *org.Role, stage types.AuxStage) spendRecorder
-	// share is the seat's learning share, or nil where none holds it.
-	share func(role *org.Role) *learningShare
-	now   func() time.Time
+	now    func() time.Time
 	// clock is the fleet's time a call's windows are cut on,
 	// [Engine.budgetClock].
 	clock func() fleettime.Clock
 }
 
-// Auxiliary resolves the seat's auxiliary chain head, wrapped so every
-// completion made through it is charged and recorded under use. On an LLM
-// fleet it is a chain over every member, the head first, so a limit before an
-// answer moves the call on; a pinned list keeps its head alone.
+// recordedMembers wraps members of a chain the caller resolved so every
+// completion made through them is charged and recorded under use: the provider
+// park's probe, which asks the very members that refused (providerpark.go),
+// the wake triage and a retried call.
 //
 // An attribution the record cannot be filed under (no stage or no purpose) is
-// refused before a model is resolved: every breakdown would show its spend as
-// nothing in particular.
-func (s auxiliarySeam) Auxiliary(role *org.Role, use auxspend.Use) (chain.Member, error) {
-	if err := use.Validate(); err != nil {
-		return chain.Member{}, err
-	}
-	walk, err := s.heads.Walk(role, phase.Auxiliary)
-	if err != nil {
-		return chain.Member{}, err
-	}
-	members := walk.Members
-	if len(walk.Picks) == 0 {
-		members = members[:1]
-	}
-	for i, m := range members {
-		member := s.recorded(role, m, use)
-		recorded := member.Provider.(recordedProvider)
-		key := member.Key
-		recorded.begin = func() func() { return s.heads.Begin(role, phase.Auxiliary, key) }
-		member.Provider = recorded
-		members[i] = member
-	}
-	if len(walk.Picks) == 0 {
-		return members[0], nil
-	}
-	walked, err := chain.New(members, chain.Options{Fleet: walk.Picks})
-	if err != nil {
-		return chain.Member{}, err
-	}
-	return chain.Member{Key: members[0].Key, Provider: walked}, nil
-}
-
-// recordedMembers wraps members of the seat's own chains as
-// [auxiliarySeam.Auxiliary] wraps the head, refusing the same attributions, for
-// a caller that asks a chain: the provider park's probe, which asks the very
-// members that refused (providerpark.go).
+// refused before any call: every breakdown would show its spend as nothing in
+// particular.
 func (s auxiliarySeam) recordedMembers(role *org.Role, members []chain.Member, use auxspend.Use) ([]chain.Member, error) {
 	if err := use.Validate(); err != nil {
 		return nil, err
@@ -141,21 +84,16 @@ func (s auxiliarySeam) recorded(role *org.Role, member chain.Member, use auxspen
 	case s.charge != nil:
 		meter = s.charge(role, use.Stage)
 	}
-	var share *learningShare
-	if s.share != nil && use.Purpose.Learning() {
-		share = s.share(role)
-	}
 	member.Provider = recordedProvider{
 		inner: member.Provider, key: member.Key, use: use, seat: s.seatOf(role, use.Stage),
-		meter: meter, ledger: s.ledger, zone: s.zone, now: s.now, clock: s.clock, share: share,
+		meter: meter, ledger: s.ledger, zone: s.zone, now: s.now, clock: s.clock,
 	}
 	return member
 }
 
 // seatOf is whose spend a call is, as its record names it: an agent seat's by
 // its derived id, except on the operator stage; anything else is a PERSON's
-// (the human seat a credential is bound to, or the lead of a unit whose
-// background pass runs on its chain), named on `actor_seat` and `actor_role`,
+// (the human seat a credential is bound to), named on `actor_seat` and `actor_role`,
 // because the record's `role` fills the store's `agent_role` column, which every
 // per-seat read prints as an agent's name.
 func (s auxiliarySeam) seatOf(role *org.Role, stage types.AuxStage) auxspend.Seat {
@@ -173,13 +111,12 @@ func (s auxiliarySeam) seatOf(role *org.Role, stage types.AuxStage) auxspend.Sea
 // recordedProvider charges and records every completion AFTER it returns, since
 // its size is known only from its answer, as a RECORD, NEVER A VERDICT: spent
 // tokens are recorded whole, past a ceiling included, so every gate then reads
-// "no room". The gate is asked BEFORE the call, by its caller
-// ([Engine.auxGate] for reflection and the background passes, the answer's own
-// for a person's question), except for a call a turn makes: the
-// turn's meter ([auxspend.Use.Budget]) is asked here, the one frame every
-// in-turn call passes. That meter holds every window the turn has seen full, so
-// a call it holds is a rewrite for a round that would be refused: it is not
-// made, nothing is charged or recorded, and the caller takes the error.
+// "no room". The gate is asked BEFORE the call, by its caller (the Advisor's
+// own, the answer's own for a person's question), except for a call that
+// carries a meter ([auxspend.Use.Budget]: a wake triage's, an assistant
+// turn's): that meter is asked here, the one frame every such call passes. It
+// holds every window it has seen full, so a call it holds would be refused: it
+// is not made, nothing is charged or recorded, and the caller takes the error.
 type recordedProvider struct {
 	inner  llm.Provider
 	key    string
@@ -192,7 +129,6 @@ type recordedProvider struct {
 	// (//fleettime:local); clock is the fleet's time its windows are cut on.
 	now   func() time.Time
 	clock func() fleettime.Clock
-	share *learningShare
 	// fleet is the LLM fleet's decision record where one picked inner.
 	fleet types.FleetDecision
 	// begin records each call in flight on key ([fleet.Ledger.Begin]), nil
@@ -212,9 +148,6 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 		}
 	}
 	started := p.now()
-	if p.use.Purpose.HeldByShare() && !p.share.room(ctx, p.clock()) {
-		return nil, fmt.Errorf("engine: auxiliary %s call not made: %w", p.use.Purpose, learning.ErrLearningShare)
-	}
 	end := func() {}
 	if p.begin != nil {
 		end = p.begin()
@@ -242,14 +175,13 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 			model = completion.Model
 		}
 	}
-	p.share.record(context.WithoutCancel(ctx), spent.Tokens(), endedOn)
 	if tokens := spent.Tokens(); tokens > 0 && p.meter != nil {
 		// context.WithoutCancel: the tokens are already spent at the vendor,
 		// and a caller's deadline expiring before the write must not hide them.
 		if spendErr := p.meter.Record(context.WithoutCancel(ctx), tokens, endedOn); spendErr != nil {
 			// Logged, never propagated: the completion succeeded, failing it
-			// turns a coordination blip into a reflection outage, the
-			// pre-flight gates are what stop spending, and the ledger below
+			// turns a coordination blip into an outage of whatever asked,
+			// the pre-flight gates are what stop spending, and the ledger below
 			// records the call regardless. The detail names WHICH counter is
 			// short: a coord.SeatUncountedError leaves the company exact and
 			// only the seat's own ceiling understating.
@@ -265,7 +197,6 @@ func (p recordedProvider) Complete(ctx context.Context, req llm.Request) (*llm.C
 					"the spend history still records it")
 		}
 	}
-	p.use.Tally.Add(spent)
 	day := coord.WindowsAt(endedOn, p.zone)[0].Label // period.Periods leads with the day
 	p.ledger.Add(auxspend.Call{
 		Seat: p.seat, Use: p.use, Model: model, ProviderKey: p.key,
@@ -347,7 +278,7 @@ func (s seatSpend) Record(ctx context.Context, tokens int, at fleettime.Clock) e
 }
 
 // orgSpend records auxiliary spend no seat budget can name — a person's
-// question, a pass on a unit a person leads — in the company's counter alone.
+// question — in the company's counter alone.
 type orgSpend struct {
 	budgets interface {
 		PostChargeOrg(ctx context.Context, tokens int, windows coord.Windows) (coord.Usage, error)
@@ -376,8 +307,7 @@ func (e *Engine) spendFor(c *Company, handle string) spendRecorder {
 // auxiliaryCharge is which counter one auxiliary call is recorded in, or nil
 // where there is no coordination store. It is the company's alone where no seat
 // budget names the call: a person's question (the operator stage), or a call on
-// a seat the epoch does not run as an agent, such as a unit's background pass on
-// the chain of the person who leads it, since a human seat has no meter.
+// a seat the epoch does not run as an agent, since a human seat has no meter.
 func (e *Engine) auxiliaryCharge(c *Company) func(*org.Role, types.AuxStage) spendRecorder {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil
@@ -393,18 +323,6 @@ func (e *Engine) auxiliaryCharge(c *Company) func(*org.Role, types.AuxStage) spe
 	}
 }
 
-// auxiliaryFor is the epoch's auxiliary seam — the ONE every learning worker,
-// the turn-start prefetch, every compaction and a person's answer resolve a
-// model through — or nil for a company with no models, which every caller
-// reads as a company whose auxiliary work waits for a provider.
-func (e *Engine) auxiliaryFor(c *Company) auxiliaryModels {
-	seam, ok := e.seamFor(c)
-	if !ok {
-		return nil
-	}
-	return seam
-}
-
 // seamFor is the epoch's auxiliary seam as its concrete type, and false for a
 // company with no models.
 func (e *Engine) seamFor(c *Company) (auxiliarySeam, bool) {
@@ -412,8 +330,15 @@ func (e *Engine) seamFor(c *Company) (auxiliarySeam, bool) {
 		return auxiliarySeam{}, false
 	}
 	return auxiliarySeam{
-		heads: c.Models, org: c.Org, zone: basisOf(c, nil).zone, ledger: e.auxSpend,
-		charge: e.auxiliaryCharge(c), share: e.learningShareFor(c), now: e.now,
-		clock: e.budgetClock,
+		org: c.Org, zone: basisOf(c, nil).zone, ledger: e.auxSpend,
+		charge: e.auxiliaryCharge(c), now: e.now, clock: e.budgetClock,
 	}, true
+}
+
+// seatHandle is a seat's handle, tolerating the nil a caller may be handed.
+func seatHandle(seat *org.Role) string {
+	if seat == nil {
+		return ""
+	}
+	return seat.Handle()
 }

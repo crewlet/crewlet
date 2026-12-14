@@ -289,12 +289,12 @@ func (a Applier) seat(ctx context.Context, tx *sql.Tx, r Record, at statelog.Pos
 	n, err = store.InsertRows(ctx, tx, maxVars, `
 		INSERT INTO usage_turn_ledger
 			(day, node, agent_id, wake, disposition, outcome, turns, input, output,
-			 cache_read, cache_write, aux_input, aux_output) VALUES `,
-		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Ledger),
+			 cache_read, cache_write) VALUES `,
+		`(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ``, len(r.Ledger),
 		func(i int) []any {
 			l := r.Ledger[i]
 			return []any{s.Day, s.Node, s.Seat, l.Wake, l.Disposition, l.Outcome, l.Turns, l.Input,
-				l.Output, l.CacheRead, l.CacheWrite, l.AuxInput, l.AuxOutput}
+				l.Output, l.CacheRead, l.CacheWrite}
 		})
 	if err != nil {
 		return 0, fmt.Errorf("usage: write the turn ledger of %s: %w", s, err)
@@ -344,7 +344,7 @@ func (a Applier) schedule(ctx context.Context, tx *sql.Tx, r Record, at statelog
 		func(i int) []any {
 			f := r.Fires[i]
 			return []any{s.Day, s.Node, s.ScopeType, s.ScopeID, s.Schedule,
-				store.EncodeTime(f.At), store.EncodeTime(f.ScheduledAt), f.FireLabel,
+				store.EncodeTime(f.At.Shown()), store.EncodeTime(f.ScheduledAt), f.FireLabel,
 				f.Target, f.Outcome, f.TraceID, f.TurnID, version}
 		})
 	if err != nil {

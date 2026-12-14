@@ -577,9 +577,8 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	// (measured: two rows instead of three, one run in three).
 	//
 	// EACH OF THE TURN'S PHASES BY NAME, never a count of rows: the rollup
-	// also draws the AUXILIARY model's spend under its own band, and a count
-	// that said "three" read the turn-start context's records — which the
-	// rollup now holds — as a turn with a phase too many.
+	// also draws AUXILIARY spend under its own band, and a count that said
+	// "three" would read an auxiliary record as a turn with a phase too many.
 	phasesOf := func() map[string]bool {
 		have := map[string]bool{}
 		r := frames.lastRollup(t)
@@ -609,18 +608,13 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 		}
 	}
 	// EACH ON ITS ROUTE: a seat's rounds keep the harness's own prompt and add
-	// the seat's after it, and an auxiliary pass replaces it, having no use
-	// for a harness's instructions.
+	// the seat's after it.
 	if bad := n.model.misrouted(); len(bad) > 0 {
 		t.Errorf("system prompts on the wrong channel: %s", strings.Join(bad, "; "))
 	}
 	// Onboarding runs BEFORE the executor and on its own budget, which is why
 	// it is a phase and not a hint in the executor's prompt, where reading
 	// could starve submit_work.
-	//
-	// THE FIRST PHASE, not the first model call: an auxiliary pass (an
-	// earlier turn's reflection) may reach the model between phases. Those
-	// passes are labelled `aux:` and are not this invariant's subject.
 	if first := firstPhase(got); first != "onboarding" {
 		t.Errorf("the first phase was %q, not the onboarding pass; calls = %v", first, got)
 	}
@@ -769,9 +763,7 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 			"phases", totals["total_tokens"])
 	}
 	// THE TURN'S PHASES, apart from the auxiliary band: the rollup also holds
-	// what the auxiliary model spent — the turn-start context, and the
-	// reflection's calls once the ledger flushes them — which no phase record
-	// carries, so every comparison with the phase records below is made over
+	// what auxiliary calls spent, which no phase record carries, so every comparison with the phase records below is made over
 	// the phases' own rows.
 	phaseTotals := map[string]float64{}
 	byPhase, _ := rollup["by_phase"].([]any)
@@ -1000,7 +992,7 @@ func TestAGoldenCompanyRunsATurnOntoTheDashboard(t *testing.T) {
 	var storedRead, storedWrite int
 	for _, r := range stored {
 		if r.Phase == tokens.PhaseAuxiliary {
-			// The auxiliary model's records, held to their own cases.
+			// Auxiliary records, held to their own cases.
 			continue
 		}
 		storedRead += r.CacheReadTokens
@@ -1730,8 +1722,6 @@ func TestTheSeatCanReachItsBuiltins(t *testing.T) {
 	for _, want := range []string{
 		builtin.LookupColleagueTool, // needs only the turn's org
 		builtin.A2AAskTool,          // needs the channel store and the queue
-		builtin.UseSkillTool,        // needs the skill store
-		builtin.RefineSkillTool,
 		builtin.QueryEpisodesTool,
 		builtin.RefreshMemoryTool,
 		builtin.ReflectAndPersistTool,
@@ -1815,7 +1805,7 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// pass's, and not for a second: the executor's run, charged whole when
 	// collected, crosses it and the review after it is refused. So the cap bites
 	// partway through the turn, the case a pre-flight check would miss.
-	aux, round := standintest.TextReplyUsage.Tokens(), standintest.ToolUseUsage.Tokens()
+	round := standintest.ToolUseUsage.Tokens()
 	limit := round + round/2
 	// ALL OF IT IN ONE COMPANY DAY, as the arithmetic assumes: the gate cuts
 	// each round's windows when the round is charged, so a midnight between the
@@ -1862,15 +1852,15 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	})
 
 	// EVERY COMPLETION THE MODEL ANSWERED IS ON THE COUNTER, ONCE, refused
-	// rounds included (coord.Budgets.Charge, PostCharge for auxiliary ones): the
+	// rounds included (coord.Budgets.Charge): the
 	// counter reads past the cap by every refused round, so `used <= limit` is
 	// not the engine's promise; that the counter is what the company was billed
 	// is. What the gate ADMITS is certified in coordtest's budget cases.
 	//
 	// WAITED FOR, re-reading the model's log and the counter together on every
-	// poll: a charge lands a moment after its answer. A loop round is a tool-use
-	// reply and an auxiliary pass a text reply, so each cost is known from its
-	// kind; none is billed and unread ([harnessRun.handleStop]).
+	// poll: a charge lands a moment after its answer. Every call is a loop
+	// round's tool-use reply, so each cost is known; none is billed and unread
+	// ([harnessRun.handleStop]).
 	var used, want int
 	var calls []string
 	waitFor(t, "the counter to hold every completion the model answered", func() bool {
@@ -1879,25 +1869,13 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		used, want = org.In(period.Day).Used, 0
-		for _, call := range calls {
-			if strings.HasPrefix(call, "aux:") {
-				want += aux
-			} else {
-				want += round
-			}
-		}
+		used, want = org.In(period.Day).Used, len(calls)*round
 		return used == want
 	}, func() string {
 		return fmt.Sprintf("the counter reads %d against a cap of %d, and the model "+
 			"answered %d tokens' worth: %v", used, limit, want, calls)
 	})
-	loop := 0
-	for _, call := range calls {
-		if !strings.HasPrefix(call, "aux:") {
-			loop++
-		}
-	}
+	loop := len(calls)
 	// PARTWAY THROUGH THE TURN: the loop ran at least the round that fitted
 	// and the round that did not, and the counter holds the second past the
 	// cap.
@@ -1915,8 +1893,8 @@ func TestATightBudgetStopsTheTurnAndCountsTheRoundItRefused(t *testing.T) {
 	// agree once the charge is through, not atomicity.
 	//
 	// BOTH READ ON EVERY POLL rather than the seat against the org figure read
-	// above: an auxiliary pass after the turn (a reflection) is recorded on both
-	// scopes too, and a seat chasing a frozen org figure would never catch it.
+	// above: a charge landing after that read is recorded on both scopes too,
+	// and a seat chasing a frozen org figure would never catch it.
 	company := n.engine.Company()
 	id, _ := company.Org.AgentIDFor(company.Org.AgentSeatByHandle("ceo"))
 	var seatUsed, orgUsed int
@@ -2122,12 +2100,10 @@ func TestATurnsEventsJoinTheTriggersTrace(t *testing.T) {
 	}
 }
 
-// firstPhase is the first non-auxiliary call the model saw, or "" for none.
+// firstPhase is the first call the model saw, or "" for none.
 func firstPhase(calls []string) string {
-	for _, call := range calls {
-		if !strings.HasPrefix(call, "aux:") {
-			return call
-		}
+	if len(calls) == 0 {
+		return ""
 	}
-	return ""
+	return calls[0]
 }

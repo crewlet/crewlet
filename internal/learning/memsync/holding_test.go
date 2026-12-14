@@ -343,7 +343,7 @@ func TestAPublishAForgetOvertakesStopsAtItsNextRowAndLeavesNoMark(t *testing.T) 
 // FLUSH BEGINS.
 //
 // A cycle that went on past the flush would land its copies of the seat's
-// profiles, skills and onboarding marker, read before the flush's, over them.
+// onboarding marker, read before the flush's, over them.
 // The cycle sends no more rows once the release begins, and the flush starts
 // past the row the cycle has out, once it is answered. Here 300 notes and a
 // row of every table, stepped, the release inside the cycle's hundredth row.
@@ -427,8 +427,7 @@ func TestACyclePartWayThroughASeatAtItsReleasePublishesNothingAfterTheFlushBegin
 
 // A SEAT WHOSE HYDRATION FAILED FLUSHES NOTHING ON ITS RELEASE.
 //
-// A failed hydration may not have read the seat's profiles, skills and
-// onboarding marker, so a flush would put this node's older copies over a
+// A failed hydration may not have read the seat's onboarding marker, so a flush would put this node's older copies over a
 // peer's newer ones. A failed hydration begins no holding, so Releasing
 // answers false and a flush carries nothing; one that completes does, and its
 // release flushes. Here the hydration fails as a replay opens, on a node new

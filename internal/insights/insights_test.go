@@ -39,9 +39,9 @@ func kindOf(handle string) advisor.SeatKind {
 	return advisor.SeatAgent
 }
 
-func started(seat, wake, outcome string, turns, input, aux int64) usage.TurnLedgerRow {
+func started(seat, wake, outcome string, turns, input int64) usage.TurnLedgerRow {
 	return usage.TurnLedgerRow{AgentID: "id-" + seat, Handle: seat, Wake: wake, Disposition: "started",
-		Outcome: outcome, Turns: turns, Input: input, AuxInput: aux}
+		Outcome: outcome, Turns: turns, Input: input}
 }
 
 // everyPattern is evidence on which every catalogue class's detector fires.
@@ -56,9 +56,9 @@ func everyPattern() advisor.Evidence {
 			IdleReviews: []worklet.IdleReview{{Task: "t-1", Key: "W-1", Holder: "qa"}},
 			Notices:     []worklet.NoticeLoad{{Handle: "owner", Notices: 800, Addressed: 40}}},
 		Ledger: []usage.TurnLedgerRow{
-			started("app", "work_item:pickup", "words", 10, 100_000, 0),
-			started("app", "work_item:pickup", "nothing", 10, 100_000, 0),
-			started("sre", "chat:message", "moved", 1, 600_000, 500_000)}}
+			started("app", "work_item:pickup", "words", 10, 100_000),
+			started("app", "work_item:pickup", "nothing", 10, 100_000),
+			started("sre", "chat:message", "moved", 1, 600_000)}}
 }
 
 // EVERY CATALOGUE CLASS IS READ OFF ITS OWN DETECTOR'S FINDINGS: the facts it
@@ -198,10 +198,10 @@ func FuzzNoFindingTextReachesARecord(f *testing.F) {
 // can join a record to its company or to another record.
 func TestTwoCompaniesWithOnePatternSendTheSameBytes(t *testing.T) {
 	t.Parallel()
-	one := []usage.TurnLedgerRow{started("app", "chat:message", "nothing", 12, 0, 0),
-		started("app", "chat:message", "moved", 18, 0, 0)}
-	other := []usage.TurnLedgerRow{started("payroll-agent", "chat:message", "nothing", 40, 0, 0),
-		started("payroll-agent", "chat:message", "moved", 60, 0, 0)}
+	one := []usage.TurnLedgerRow{started("app", "chat:message", "nothing", 12, 0),
+		started("app", "chat:message", "moved", 18, 0)}
+	other := []usage.TurnLedgerRow{started("payroll-agent", "chat:message", "nothing", 40, 0),
+		started("payroll-agent", "chat:message", "moved", 60, 0)}
 	a := insights.Records(advisor.Detect(advisor.Evidence{Ledger: one}, kindOf), monday, tagged)
 	b := insights.Records(advisor.Detect(advisor.Evidence{Ledger: other}, kindOf), monday.AddDate(0, 0, 6), tagged)
 	rawA, errA := json.Marshal(a)
@@ -209,7 +209,7 @@ func TestTwoCompaniesWithOnePatternSendTheSameBytes(t *testing.T) {
 	if errA != nil || errB != nil || len(a) != 1 || string(rawA) != string(rawB) {
 		t.Fatalf("one pattern in two companies sent\n%s\n%s", rawA, rawB)
 	}
-	if want := `[{"schema":1,"class":"wake.noop_share","week":"2030-W02","version":"v1.4.0",` +
+	if want := `[{"schema":2,"class":"wake.noop_share","week":"2030-W02","version":"v1.4.0",` +
 		`"facts":{"seats":"1","share":"35-49"}}]`; string(rawA) != want {
 		t.Errorf("the record is %s, want %s", rawA, want)
 	}
@@ -220,8 +220,8 @@ func TestTwoCompaniesWithOnePatternSendTheSameBytes(t *testing.T) {
 func TestEveryFindingOfAClassFoldsIntoOneRecord(t *testing.T) {
 	t.Parallel()
 	ledger := []usage.TurnLedgerRow{
-		started("app", "chat:message", "nothing", 6, 0, 0), started("app", "chat:message", "moved", 14, 0, 0),
-		started("qa", "chat:message", "nothing", 12, 0, 0), started("qa", "chat:message", "moved", 8, 0, 0)}
+		started("app", "chat:message", "nothing", 6, 0), started("app", "chat:message", "moved", 14, 0),
+		started("qa", "chat:message", "nothing", 12, 0), started("qa", "chat:message", "moved", 8, 0)}
 	records := insights.Records(advisor.Detect(advisor.Evidence{Ledger: ledger}, kindOf), monday, tagged)
 	if len(records) != 1 || !maps.Equal(records[0].Facts(), map[insights.FactKey]insights.Label{
 		insights.FactShare: "50-74", insights.FactSeats: "2-3"}) {

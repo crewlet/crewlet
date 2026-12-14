@@ -386,3 +386,148 @@ func TestARunsEndEndsItsControlAndASeatMoveDoesNot(t *testing.T) {
 		}
 	})
 }
+
+// holding is one person's hold of a job's browser, as a case ends it.
+type holding struct {
+	s      *store
+	j      *opened
+	launch uuid.UUID
+	owner  coord.BrowserControlOwner
+	epoch  int64
+}
+
+// heldAtTheControlRate opens a job whose box checks in playing plays, hold and
+// batch where nil, and naming both rates, and takes its browser for a person,
+// the box saying it holds it; rate fails the case named where the job's poll
+// does not state a hold as held or does not ask the control rate as fast. The
+// rate is asked of neither before the take. In the case's bubble.
+func heldAtTheControlRate(t *testing.T, name string, plays []browser.Play) (holding,
+	func(step string, held, fast bool)) {
+	t.Helper()
+	s := newStore()
+	c := controlsOn(t, s)
+	launch := uuid.New()
+	j := open(t, c, launch)
+	synctest.Wait()
+	rate := func(step string, held, fast bool) {
+		t.Helper()
+		p, err := j.Poll(0, browser.MaxPollAnswerBytes)
+		if err != nil || (p.Hold != nil) != held || p.Fast != fast {
+			t.Fatalf("%s, %s: the poll states %+v, fast %v, %v; want a hold %v, fast %v", name, step,
+				p.Hold, p.Fast, err, held, fast)
+		}
+	}
+	rate("before a take", false, false)
+	if plays == nil {
+		plays = []browser.Play{browser.PlayHold, browser.PlayBatch}
+	}
+	j.Checkin(browser.Checkin{V: 1, Job: launch.String(), Connected: true,
+		Supervisor: browser.SupervisorAnswering, Plays: plays,
+		Rates: []int{browser.WatchFPS, browser.ControlFPS}})
+	rate("checked in, before a take", false, false)
+	owner, epoch := take(t, s, launch, "jane")
+	synctest.Wait()
+	j.Box(&browser.StateHold{Job: launch.String(), Epoch: epoch, Phase: browser.HoldHeld})
+	return holding{s: s, j: j, launch: launch, owner: owner, epoch: epoch}, rate
+}
+
+// THE CONTROL RATE LIVES ONLY WITH A STATED HOLD: a job asks its box for
+// browser.ControlFPS only in an answer stating a live hold, its box having
+// named batch among what it plays and that rate among its relay's; never
+// before a take, nor of a box that plays no batch, and a wait answered at its
+// bound leaves it. The first answer stating no hold asks the watch rate again,
+// however the hold went, waking the hub where it was released, handed back,
+// revoked, idle, lapsed or unread; a job closed at a run's end or a seat's move
+// answers no hold without a wake, its hub closing it; and the next person's
+// take asks it afresh. On the memory twin, in a bubble.
+//
+// Mutations, each red: keep the rate past the hold; ask it of a box that plays
+// no batch; state the hold of a closed job.
+func TestTheControlRateLivesOnlyWithAStatedHold(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// end ends the hold, or the job's control, at once; quiet is how long
+		// the person renews the hold before going quiet, and wait how long the
+		// clock then runs, both waited out in the case's bubble.
+		end         func(t *testing.T, h holding)
+		quiet, wait time.Duration
+		// ended is how the store ends the hold, where the case holds it to one.
+		ended  coord.BrowserControlEnd
+		closes bool
+		next   bool
+	}{
+		{name: "released", next: true, end: func(t *testing.T, h holding) {
+			end(t, h.s, h.launch, h.owner, h.epoch, coord.ControlReleased)
+		}},
+		{name: "handed back", end: func(t *testing.T, h holding) {
+			if result, why := h.j.HandBack(t.Context(), h.owner, h.epoch,
+				HandBack{Result: browser.HandBackDone}); result != InputNone {
+				t.Fatalf("the hand-back was answered %s (%s), want it ended", result, why)
+			}
+		}},
+		{name: "revoked", end: func(t *testing.T, h holding) {
+			end(t, h.s, h.launch, h.owner, h.epoch, coord.ControlRevoked)
+		}},
+		{name: "idle", quiet: browser.IdleLimit - coord.BrowserControlTTL/3, wait: coord.BrowserControlTTL / 3,
+			ended: coord.ControlIdle},
+		{name: "lapsed", next: true, wait: coord.BrowserControlTTL + coord.BrowserControlRenewEvery},
+		{name: "unread", end: func(_ *testing.T, h holding) { h.s.fail(true) }, wait: coord.BrowserControlTTL},
+		{name: "a run's end", closes: true, end: func(_ *testing.T, h holding) { h.j.Close(true) }},
+		{name: "a seat's move", closes: true, end: func(_ *testing.T, h holding) { h.j.Close(false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				h, rate := heldAtTheControlRate(t, tc.name, nil)
+				rate("held", true, true)
+				wakes := h.j.wakes.Load()
+				if tc.quiet > 0 {
+					renewEvery(t, h.s, h.launch, h.owner, h.epoch, tc.quiet)
+				}
+				if tc.end != nil {
+					tc.end(t, h)
+				}
+				if tc.wait > 0 {
+					time.Sleep(tc.wait)
+				}
+				synctest.Wait()
+				if tc.ended != "" {
+					if tenure := tenureOf(t, h.s, h.launch, h.epoch); tenure.EndedBy != tc.ended {
+						t.Fatalf("%s: the hold is %q, want ended %s", tc.name, tenure.EndedBy, tc.ended)
+					}
+				}
+				rate("once it went", false, false)
+				if !tc.closes && h.j.wakes.Load() == wakes {
+					t.Errorf("%s: the hold going woke no hub", tc.name)
+				}
+				if tc.next {
+					take(t, h.s, h.launch, "ben")
+					synctest.Wait()
+					rate("the next person's take", true, true)
+				}
+			})
+		})
+	}
+	t.Run("a box that plays no batch", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, rate := heldAtTheControlRate(t, "a box that plays no batch", []browser.Play{browser.PlayHold})
+			rate("held", true, false)
+		})
+	})
+	t.Run("a wait at its bound", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			h, rate := heldAtTheControlRate(t, "a wait at its bound", nil)
+			rate("held", true, true)
+			w := waitOn(t, h.j.Job, time.Second)
+			time.Sleep(time.Second)
+			if got := w.answer(t, "a wait under a live hold"); got.Outcome != OutcomeStillHeld {
+				t.Fatalf("a wait under a live hold answered %s at its bound, want %s", got.Outcome,
+					OutcomeStillHeld)
+			}
+			rate("its wait answered", true, true)
+		})
+	})
+}

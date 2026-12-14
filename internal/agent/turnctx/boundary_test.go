@@ -19,7 +19,6 @@ func TestEveryFenceOfATurnCarriesItsOneBoundary(t *testing.T) {
 		"the turn":         turn,
 		"a phase":          turn.InPhase(types.PhaseExecute),
 		"a worker's calls": turn.WithCalls(turnctx.NewCallLog()),
-		"another's tally":  turn.WithAuxSpend(nil),
 	} {
 		if got := derived.FenceBoundary(); got != b {
 			t.Fatalf("%s fences with %q, want the turn's %q", name, got, b)

@@ -510,7 +510,7 @@ func TestAFreshFloorPastTheRoomIsHeldAtTheStaticFloorOrTheRoomBelowIt(t *testing
 			// THE TURN'S OWN METER, which its context assembly was charged
 			// through before the launch, as every dispatched turn's is.
 			m := e.meterFor(l.company, l.seat.Handle())
-			l.turn.Budget = m.auxiliary()
+			l.turn.Budget = m.carried()
 			if tc.own > 0 {
 				if err := m.Record(t.Context(), tc.own, fixedAt(time.Now())); err != nil {
 					t.Fatalf("Record: %v", err)
@@ -868,7 +868,7 @@ func TestATurnsOwnSpendNeverHoldsItsLaunchForEver(t *testing.T) {
 				// dispatch hands its launcher it.
 				l := &agentLauncher{engine: r.e, company: c, seat: seat,
 					delivery: deliveryOf(r.turning().Events),
-					turn:     &turnctx.Turn{RunID: "t1", Seat: seat, Budget: m.auxiliary()}}
+					turn:     &turnctx.Turn{RunID: "t1", Seat: seat, Budget: m.carried()}}
 				req := runner.AgentRunRequest{Brief: brief}
 				if tc.session > 0 {
 					req.Session = &runner.SessionContinuation{Brief: "carry on", Replaced: "carry on",
@@ -1051,7 +1051,7 @@ func TestAWaitedLaunchsTurnoverIsItsOwnDeliverys(t *testing.T) {
 				// THE DELIVERY THE TURN WAS DISPATCHED FOR, as the turn's
 				// dispatch hands its launcher it.
 				l := &agentLauncher{engine: r.e, company: c, seat: seat, delivery: deliveryOf(evs),
-					turn: &turnctx.Turn{RunID: newRunID(), Seat: seat, Budget: m.auxiliary()}}
+					turn: &turnctx.Turn{RunID: newRunID(), Seat: seat, Budget: m.carried()}}
 				_, floor := l.continuedFloor(ctx, runner.AgentRunRequest{Brief: strings.Repeat("a", 4*brief)},
 					nil, true)
 				err := executorHeadroom(ctx, r.e.remainingFor(c, "lead"), floor)

@@ -26,9 +26,9 @@ import (
 
 // overfetch is how many extra rows are asked for beyond the caller's limit.
 //
-// The ancestor filter drops rows AFTER the server has truncated, so without
-// headroom a search whose top hits are all auto-drafts comes back empty —
-// which reads as a knowledge base with nothing in it.
+// The skills-space filter drops rows AFTER the server has truncated, so
+// without headroom a search whose top hits are all tool skills comes back
+// empty — which reads as a knowledge base with nothing in it.
 const overfetch = 5
 
 // SeatClient resolves a seat's own Confluence client, reporting whether the
@@ -153,16 +153,12 @@ func (s *Searcher) Search(ctx context.Context, q knowledge.Query) knowledge.Resu
 
 // hits filters and renders what came back.
 func (s *Searcher) hits(pages []Page, q knowledge.Query) []knowledge.Hit {
-	excluded := q.Excluded()
 	out := make([]knowledge.Hit, 0, q.Hits())
 	for _, page := range pages {
 		if len(out) >= q.Hits() {
 			break
 		}
 		if s.skillsSpace != "" && strings.EqualFold(page.Space, s.skillsSpace) {
-			continue
-		}
-		if hidden(page, excluded) {
 			continue
 		}
 		out = append(out, knowledge.Hit{
@@ -188,28 +184,6 @@ func (s *Searcher) hits(pages []Page, q knowledge.Query) []knowledge.Hit {
 func HitLabel() provenance.Label {
 	return provenance.Label{Source: provenance.SourcePageBody,
 		Trust: provenance.TrustFor("", nil)}
-}
-
-// hidden reports a page the caller asked not to see.
-//
-// TWO TESTS, and the second is the backstop the first needs. The ancestor
-// chain is the real mechanism; the TITLE PREFIX covers the case where the
-// chain did not come back — a search that lost its `ancestors` expand, an
-// instance that answered without it — because an exclusion that silently
-// matches nothing looks exactly like a knowledge base with no drafts in it,
-// and the consequence is an agent following an unreviewed procedure.
-func hidden(page Page, excluded []string) bool {
-	for _, ancestor := range page.Ancestors {
-		for _, drop := range excluded {
-			if strings.EqualFold(strings.TrimSpace(ancestor), strings.TrimSpace(drop)) {
-				return true
-			}
-		}
-	}
-	if len(excluded) > 0 && strings.HasPrefix(page.Title, knowledge.AutoDraftTitlePrefix) {
-		return true
-	}
-	return false
 }
 
 // link is the address a person opens, or empty.

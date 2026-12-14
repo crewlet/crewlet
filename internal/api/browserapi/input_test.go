@@ -137,6 +137,28 @@ func TestEachHolderAnswerIsAnsweredAsTheContractSays(t *testing.T) {
 	}
 }
 
+// A BATCH HANDS ITS PANEL'S FIGURES ON TO THE SEAT'S HOLDER: the latency
+// samples a batch carries, how fast the tenure's earlier batches showed on the
+// person's panel, reach the holder beside the batch, as read, for the hold's
+// trace.
+//
+// Mutation: ask the holder without the samples.
+func TestABatchHandsItsPanelsFiguresOnToTheSeatsHolder(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch, take, epoch := s.taken(t)
+	samples := []browser.LatencySample{{Seq: 1, KeyToPaintMS: 140}, {Seq: 2, KeyToPaintMS: 95}}
+	status, _, body := s.answerAt(t, ana, http.MethodPost, turn.String(), "input", map[string]any{
+		"launch_id": launch, "take": take, "epoch": epoch, "seq": 3, "boot": boot,
+		"events": []map[string]any{typed("hello")}, "latency": samples})
+	if status != http.StatusOK {
+		t.Fatalf("a batch with its panel's figures answered %d %v, want 200", status, body)
+	}
+	if asked := s.holder.questions(); len(asked) != 1 || !reflect.DeepEqual(asked[0].Latency, samples) {
+		t.Errorf("the holder was asked %+v, want the batch with the samples %+v", asked, samples)
+	}
+}
+
 // owner is the owner of launch's live tenure as the store holds it.
 func (s *surface) owner(t *testing.T, launch uuid.UUID) coord.BrowserControlOwner {
 	t.Helper()
@@ -257,6 +279,9 @@ func TestABatchPastItsBoundsIsRefusedNamingTheEventNotItsWords(t *testing.T) {
 		{"an event of a kind this build does not read", raw(whole(typed("one"),
 			map[string]any{"kind": marker})), http.StatusBadRequest,
 			map[string]any{"error": "invalid_body", "index": 1.0, "why": "kind"}},
+		{"a latency sample of the batch itself", raw(with(whole(events...), "latency",
+			[]map[string]any{{"seq": 1, "key_to_paint_ms": 140}})), http.StatusBadRequest,
+			map[string]any{"error": "invalid_body", "why": "latency"}},
 	} {
 		reads := s.runs.reads.Load()
 		status, _, body := s.answerAt(t, ana, http.MethodPost, turn.String(), "input", c.body)

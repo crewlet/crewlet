@@ -332,38 +332,6 @@ func TestAConfiguredScopeNarrowsTheQuery(t *testing.T) {
 	}
 }
 
-// AN AUTO-DRAFTED SKILL MUST NOT REACH A SEAT'S SEARCH during its review
-// window, and the exclusion has TWO tests because the first can silently stop
-// matching.
-func TestAutoDraftsAreHiddenByAncestorAndByTitle(t *testing.T) {
-	t.Parallel()
-	inst := newInstance(t, func(string) (int, string) {
-		return 200, `{"results":[
-			{"id":"1","title":"Draft by ancestor","space":{"key":"ENG"},
-			 "ancestors":[{"title":"Auto-Drafted Skills"}],
-			 "body":{"storage":{"value":"<p>unreviewed</p>"}}},
-			{"id":"2","title":"[Auto-draft] Draft by title","space":{"key":"ENG"},
-			 "body":{"storage":{"value":"<p>unreviewed</p>"}}},
-			{"id":"3","title":"Real page","space":{"key":"ENG"},
-			 "body":{"storage":{"value":"<p>reviewed</p>"}}}]}`
-	})
-	searcher := confluence.NewSearcher(confluence.SearcherOptions{
-		Org: client(t, inst),
-		ForSeat: func(*org.Role) (*confluence.Client, bool) {
-			return client(t, inst), true
-		},
-	})
-	o := &org.Organization{Name: "nimbus"}
-	o.Normalize()
-
-	hits := searcher.Search(context.Background(), knowledge.Query{
-		Text: "deploy", Org: o, Seat: &org.Role{Name: "SWE"},
-	}).Hits
-	if len(hits) != 1 || hits[0].Title != "Real page" {
-		t.Fatalf("an unreviewed draft reached a seat's search: %+v", hits)
-	}
-}
-
 // THE SKILLS SPACE IS MACHINERY, not knowledge: a tool skill is injected into
 // a phase by the engine, and a seat handed one as a search hit would follow it
 // as an instruction.
@@ -510,8 +478,8 @@ func TestASkillPageDecodesFromEitherShape(t *testing.T) {
 	}
 }
 
-// THE ENCODE IS THE INVERSE OF THE DECODE. A skill promoted from a draft is
-// re-written, and a round trip that changed what the page means would change
+// THE ENCODE IS THE INVERSE OF THE DECODE. A published skill is read back by
+// the registry, and a round trip that changed what the page means would change
 // what every seat is told.
 //
 // THE ASSERTION THAT MATTERS IS THE PARSER'S, not a substring: a decode that

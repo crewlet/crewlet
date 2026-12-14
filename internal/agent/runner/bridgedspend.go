@@ -1,51 +1,41 @@
 package runner
 
-import (
-	"sync"
+import "sync"
 
-	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/auxspend"
-)
-
-// meter is where what a surface's own calls cost is counted: the turn its
-// tools act as, whose auxiliary tally an auxiliary call one of them makes adds
-// to; and the spend its delegated workers report into, under mu.
+// meter is where a surface's delegated workers report what they cost, under
+// mu.
 //
 // Every surface the runner builds names one, because which segment pays for a
-// tool call is decided where the surface is built and nowhere later. All but
-// the executor's use [Runner.ownMeter], charged when this segment ends; the
+// worker is decided where the surface is built and nowhere later. All but the
+// executor's use [Runner.ownMeter], charged when this segment ends; the
 // executor's uses [BridgedSpend].
 type meter struct {
-	turn  *turnctx.Turn
 	spend *Spend
 	mu    *sync.Mutex
 }
 
-// ownMeter is this segment's meter: its turn, its tally.
+// ownMeter is this segment's meter.
 func (r *Runner) ownMeter() meter {
-	return meter{turn: r.cfg.Turn.Context, spend: &r.spend, mu: &r.mu}
+	return meter{spend: &r.spend, mu: &r.mu}
 }
 
 // BridgedSpend is what an executor run's BRIDGED calls cost the engine: the
-// auxiliary calls the seat's tools made for the harness and the workers
-// it delegated to.
+// workers the harness delegated to through the seat's tools.
 //
 // Its own meter, because those calls happen after the launching segment has
 // parked and charged its spend, often on another node: on that segment's
-// tally they would go uncharged. Here, the bridge writes the running total to
+// spend they would go uncharged. Here, the bridge writes the running total to
 // the run's row with each call it records, and the segment that resumes from
 // the run pays it.
 //
 // Safe for concurrent use: a harness calls tools in parallel.
 type BridgedSpend struct {
-	aux *auxspend.Tally
-
 	mu    sync.Mutex
 	spend Spend
 }
 
 // NewBridgedSpend is an empty meter.
-func NewBridgedSpend() *BridgedSpend { return &BridgedSpend{aux: auxspend.NewTally()} }
+func NewBridgedSpend() *BridgedSpend { return &BridgedSpend{} }
 
 // NewBridgedSpendFrom is a meter that starts from what a run's bridged calls
 // have already cost: the meter of an executor run a node takes over while it
@@ -56,17 +46,14 @@ func NewBridgedSpend() *BridgedSpend { return &BridgedSpend{aux: auxspend.NewTal
 // uncharged until it had cost as much again as the run had before.
 func NewBridgedSpendFrom(so Bridged) *BridgedSpend {
 	b := NewBridgedSpend()
-	b.aux.Add(so.Aux)
 	b.spend.Workers, b.spend.WorkerInput, b.spend.WorkerOutput =
 		so.Workers, so.WorkerInput, so.WorkerOutput
 	return b
 }
 
-// Bridged is a [BridgedSpend]'s running total.
+// Bridged is a [BridgedSpend]'s running total: how many delegated workers
+// ran, and WorkerInput and WorkerOutput what they cost between them.
 type Bridged struct {
-	Aux auxspend.Spent
-	// Workers is how many delegated workers ran, and WorkerInput and
-	// WorkerOutput what they cost between them.
 	Workers      int
 	WorkerInput  int
 	WorkerOutput int
@@ -79,13 +66,13 @@ func (b *BridgedSpend) Total() Bridged {
 		return Bridged{}
 	}
 	b.mu.Lock()
-	workers, in, out := b.spend.Workers, b.spend.WorkerInput, b.spend.WorkerOutput
-	b.mu.Unlock()
-	return Bridged{Aux: b.aux.Total(), Workers: workers, WorkerInput: in, WorkerOutput: out}
+	defer b.mu.Unlock()
+	return Bridged{Workers: b.spend.Workers, WorkerInput: b.spend.WorkerInput,
+		WorkerOutput: b.spend.WorkerOutput}
 }
 
-// meterFor is the meter a bridged surface is built on: the turn this runner
-// has, tallied on b instead of on this segment.
+// meterFor is the meter a bridged surface is built on: its workers counted on
+// b instead of on this segment.
 func (r *Runner) meterFor(b *BridgedSpend) meter {
-	return meter{turn: r.cfg.Turn.Context.WithAuxSpend(b.aux), spend: &b.spend, mu: &b.mu}
+	return meter{spend: &b.spend, mu: &b.mu}
 }

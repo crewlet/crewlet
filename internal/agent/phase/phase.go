@@ -20,7 +20,7 @@ package phase
 type Phase string
 
 // The phases. Execute and Review are the turn's own two passes; Subagent,
-// Auxiliary, Judge and Triage are the scopes a seat's work spills into, each with its
+// Judge and Triage are the scopes a seat's work spills into, each with its
 // own provider chain so an operator can point cheap work at a cheap model.
 //
 // `execute` names the phase although it now decides as well as acts:
@@ -32,11 +32,10 @@ type Phase string
 // resolved for it, because the run IS the Execute chain's member that
 // launched it.
 const (
-	Execute   Phase = "execute"
-	Review    Phase = "review"
-	Subagent  Phase = "subagent"
-	Auxiliary Phase = "auxiliary"
-	Judge     Phase = "judge"
+	Execute  Phase = "execute"
+	Review   Phase = "review"
+	Subagent Phase = "subagent"
+	Judge    Phase = "judge"
 	// Onboarding is the dedicated first-turn pass, BEFORE the executor.
 	// Its own phase rather than a hint inside the executor's prompt,
 	// because on a genuine first turn reading the team's pages and

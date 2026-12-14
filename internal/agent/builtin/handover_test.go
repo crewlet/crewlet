@@ -410,13 +410,11 @@ func newSweepRig(t *testing.T) *sweepRig {
 	}
 	data.row("notes", "d1", founder, string(row))
 
-	store := &skillStore{skills: []learning.Skill{{AgentHandle: "agent-cto", Name: "deploys",
-		Content: "plain steps"}}}
 	// A PAST TURN ASKED BY SOMEBODY, as the turn recorded who: an ask with no
 	// label is the company's own instruction, which is read unfenced.
 	askedBy := provenance.LabelForHosted("agent-cto", provenance.SourceChatThread,
 		[]provenance.Author{{Kind: iam.ActorHuman, Seat: "founder"}}, true)
-	episodes := &episodeStore{episodes: []learning.Episode{{Handle: "agent-cto", Kind: learning.KindRaw,
+	episodes := &episodeStore{episodes: []learning.Episode{{Handle: "agent-cto",
 		Ask: words, AskProvenance: &askedBy}}}
 
 	// GITLET: the scratch repository [holdingCall] names, its change !7, and
@@ -441,8 +439,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	kept.replace("agent-cto", session.Turn, &session)
 
 	deps := builtin.Deps{Fleet: fleettime.New(nil, nil),
-		A2A: &asker{}, Skills: store, Refinable: store,
-		Episodes: episodes, Diary: &diaryStore{}, Onboarding: &onboardingStore{},
+		A2A: &asker{}, Episodes: episodes, Diary: &diaryStore{}, Onboarding: &onboardingStore{},
 		Sessions:   kept.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
@@ -612,7 +609,6 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.ReadArtifactDataTool:     {"artifact": artifact, "collection": "notes"},
 		builtin.ReadChannelTool:          {"channel": chatRoomID},
 		worklet.ReadProjectFileTool:      {"project": "ENG", "path": "notes.md"},
-		builtin.RefineSkillTool:          {"skill_name": "deploys", "content": "plain"},
 		builtin.RequestAccessTool: {"item": "ENG-1", "ask": "founder", "access": string(advisor.AccessHealth),
 			"why": "plain"},
 		builtin.ReflectAndPersistTool:   {"content": "a plain fact"},
@@ -628,7 +624,6 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.UnshareArtifactTool:     {"artifact": artifact, "from": "founder"},
 		builtin.UpdateArtifactTool:      {"artifact": artifact, "icon": "chart"},
 		builtin.UploadArtifactAssetTool: {"artifact": artifact, "name": "logo.png", "content": "iVBORw0KGgo=", "encoding": "base64"},
-		builtin.UseSkillTool:            {"skill_name": "deploys"},
 		worklet.WorkInboxTool:           {"handle": "agent-ceo"},
 		builtin.WriteArtifactDataTool: {"artifact": artifact, "ops": []any{map[string]any{"op": "insert",
 			"collection": "notes", "fields": map[string]any{"note": "plain"}}}},

@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/incarnation"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -72,8 +71,7 @@ func (q Question) Valid() bool {
 //
 // TWO NAMES, because a seat's memory is keyed two ways: ID is its derived
 // agent id (ADR-0013), which its lease and its diary and onboarding marker are
-// keyed by; Handle is its handle, which its episodes, skills and profiles are
-// keyed by.
+// keyed by; Handle is its handle, which its episodes are keyed by.
 type Seat struct {
 	ID     uuid.UUID `json:"id"`
 	Handle string    `json:"handle"`
@@ -133,7 +131,7 @@ func (r *Reader) budget() time.Duration {
 // Memory is one seat's memory, answered by its holder.
 func (r *Reader) Memory(ctx context.Context, seat Seat, q MemoryQuery) (Memory, error) {
 	req := request{Version: WireVersion, Question: QuestionMemory, Seat: seat,
-		Limit: q.Limit, SkillsOrder: q.Skills}
+		Limit: q.Limit}
 	var out Memory
 	holder, err := r.read(ctx, req, &out, func(ctx context.Context) (any, error) {
 		return r.Local.Memory(ctx, seat, q)
@@ -261,8 +259,6 @@ type request struct {
 	Seat     Seat     `json:"seat,omitzero"`
 	Owner    string   `json:"owner,omitempty"`
 	Limit    int      `json:"limit,omitempty"`
-	// SkillsOrder is the order a [QuestionMemory] read lists the skills in.
-	SkillsOrder learning.SkillOrder `json:"skills_order,omitempty"`
 	// Episode names the one episode a [QuestionEpisode] read is about.
 	Episode string            `json:"episode,omitempty"`
 	Seats   map[string][]Seat `json:"seats,omitempty"`
@@ -331,8 +327,7 @@ func Serve(ctx context.Context, q Server, owner string, attached func() []uuid.U
 				return refuse(holdErr.Error())
 			}
 			defer release()
-			answer, err = local.Memory(ctx, req.Seat,
-				MemoryQuery{Limit: req.Limit, Skills: req.SkillsOrder})
+			answer, err = local.Memory(ctx, req.Seat, MemoryQuery{Limit: req.Limit})
 		case QuestionEpisode:
 			answer, err = local.Episode(ctx, req.Seat, req.Episode)
 		}

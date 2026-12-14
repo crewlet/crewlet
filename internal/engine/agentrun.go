@@ -1010,9 +1010,9 @@ func signInOf(mode config.HarnessAuthMode) executor.SignIn {
 // [meter] wherever a counter counts the seat), nil where it has none.
 //
 // THAT METER, never one the launch builds: what reaches a window before the
-// launch reads it is the turn's own context assembly, its review and its
-// rewrites, every one charged through the turn's meter ([turnTelemetry.aux]),
-// and a meter of the launch's own has charged nothing.
+// launch reads it is the turn's own earlier rounds, its review among them,
+// each charged through the turn's meter, and a meter of the launch's own has
+// charged nothing.
 func turnCharged(t *turnctx.Turn, w coord.Windows) map[period.Period]int {
 	if t == nil {
 		return nil
@@ -1042,6 +1042,12 @@ func (l *agentLauncher) continuesInItsBox(ctx context.Context, pending sandbox.P
 	if err != nil || !found {
 		return true
 	}
+	// ITS AGE ON THE RUNS BUCKET'S CLOCK, read after the row as the launch reads
+	// it; unread, the floor holds as for an unread record.
+	runsNow, err := pending.RunsNow(ctx)
+	if err != nil {
+		return true
+	}
 	// DATED AS THE ROW DATES IT ([sandbox.PendingRun.BoxSince]): a box past
 	// [sandbox.KeptBoxMaxAge] is one the launch reclaims, and an undated one
 	// it never continues in, so the floor is the fresh session's there too.
@@ -1052,7 +1058,7 @@ func (l *agentLauncher) continuesInItsBox(ctx context.Context, pending sandbox.P
 	entry := sandbox.EntryContinues(run.Launch.Entry, agent.EntryID(), agent.Harness(),
 		executor.ResumesOnLaunchRoute(agent.Harness()))
 	return entry.Continues && prior.ReachableFrom(l.engine.id) &&
-		prior.ContinuesIn(sandbox.Spec{Placement: cell, Harness: agent.Harness()}, l.engine.now())
+		prior.ContinuesIn(sandbox.Spec{Placement: cell, Harness: agent.Harness()}, runsNow)
 }
 
 // parkOnCall is [mcpbridge.Session.Park] for job of run turnID: the job's

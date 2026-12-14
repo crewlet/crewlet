@@ -892,15 +892,13 @@ func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
 
-		ThreadContext:       r.cfg.Context.ThreadContext,
-		PersonalMemory:      r.cfg.Context.PersonalMemory,
-		EpisodeRecall:       r.cfg.Context.EpisodeRecall,
-		CounterpartyProfile: r.cfg.Context.CounterpartyProfile,
-		SynthesizedSkills:   r.cfg.Context.SynthesizedSkills,
-		OpenAsks:            r.cfg.Context.OpenAsks,
-		Systems:             r.cfg.Context.Systems,
-		Workers:             r.workerCatalogue(),
-		Access:              r.cfg.Access,
+		ThreadContext:  r.cfg.Context.ThreadContext,
+		PersonalMemory: r.cfg.Context.PersonalMemory,
+		EpisodeRecall:  r.cfg.Context.EpisodeRecall,
+		OpenAsks:       r.cfg.Context.OpenAsks,
+		Systems:        r.cfg.Context.Systems,
+		Workers:        r.workerCatalogue(),
+		Access:         r.cfg.Access,
 	})
 }
 
@@ -1822,7 +1820,7 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 	// seat travelling through the model's arguments, AS THIS PHASE so a tool can
 	// say which leg did it ([turnctx.Turn.InPhase]).
 	surface = tools.NewSurface(ph.String(), snapshot, active).
-		ForTurn(m.turn.InPhase(types.Phase(ph)))
+		ForTurn(r.cfg.Turn.Context.InPhase(types.Phase(ph)))
 	if hold := r.holderFor(ph); hold != nil {
 		surface = surface.WithHolder(hold)
 	}
@@ -1997,7 +1995,7 @@ func (r *Runner) boxServers() []string {
 // could mark itself from inside the executor would permanently skip
 // orientation, since the marker suppresses the pass for ever after.
 //
-// Everything else stays available on purpose: lookup_colleague, use_skill,
+// Everything else stays available on purpose: lookup_colleague,
 // query_episodes and refresh_memory are recon the executor does itself, and
 // reflect_and_persist lets an agent keep what it learns mid-turn.
 var phaseScoped = []string{toolname.MarkOnboarded}

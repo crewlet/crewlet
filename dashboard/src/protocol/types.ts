@@ -127,6 +127,7 @@ import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
+import type { HarnessFileAnswer, HarnessMemoryAnswer } from "../contract/harnessMemory.ts";
 import type {
   LinkedFromStatus,
   PageBacklinks,
@@ -1318,10 +1319,9 @@ export interface AgentSpendRow extends Bucket {
   role: string;
   handle: string;
   agent_id: string;
-  /** A PERSON's row rather than a seat's: what the auxiliary model spent for
+  /** A PERSON's row rather than a seat's: what auxiliary calls spent for
    *  the human seat `handle` names — a question answered on the operator
-   *  surface, or a background pass of a unit they lead. No `agent_id`, and on
-   *  a named window no `turns`. */
+   *  surface. No `agent_id`, and on a named window no `turns`. */
   person?: boolean;
   by_phase: Record<string, Bucket>;
   /** How many of the seat's turns ENDED in the window, and how many failed —
@@ -1628,7 +1628,6 @@ export interface ConfigRole {
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
   llm_subagent?: ProviderKeys;
-  llm_auxiliary?: ProviderKeys;
   llm_judge?: ProviderKeys;
   llm_triage?: ProviderKeys;
   /** Unset means the company default, so this is three-valued. */
@@ -1873,7 +1872,6 @@ export type PhaseLLM =
       default?: ProviderKeys;
       review?: ProviderKeys;
       subagent?: ProviderKeys;
-      auxiliary?: ProviderKeys;
       judge?: ProviderKeys;
       triage?: ProviderKeys;
     };
@@ -8907,6 +8905,11 @@ export interface QueryMap {
   executor_sessions: ExecutorSessionsAnswer;
   /** One turn's session and a page of its transcript. */
   executor_session: ExecutorSessionAnswer;
+  /** The files a seat's harnesses keep in its home, a page of harnesses at a
+   *  time, no contents — its trail, as its sessions are. */
+  seat_harness_memory: HarnessMemoryAnswer;
+  /** One harness file's text, part by part with the turn that wrote each. */
+  seat_harness_file: HarnessFileAnswer;
   retention: RetentionReport;
   sign_in_policy: SignInPolicyAnswer;
   limits: LimitsAnswer;

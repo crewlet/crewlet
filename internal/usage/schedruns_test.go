@@ -60,7 +60,7 @@ func TestScheduleRunsPageEveryNodesFiresNewestFirst(t *testing.T) {
 			break
 		}
 		last := runs[len(runs)-1]
-		q.BeforeAt, q.BeforeKey = last.FiredAt, last.Key()
+		q.BeforeAt, q.BeforeKey = last.FiredAt.Shown(), last.Key()
 	}
 	want := fmt.Sprint([]string{"turn-1", "turn-0", "turn-2", "turn-3", "turn-4"})
 	if got := fmt.Sprint(seen); got != want {
@@ -118,7 +118,7 @@ func TestScheduleRunsNarrowToOneOutcome(t *testing.T) {
 			break
 		}
 		last := runs[len(runs)-1]
-		q.BeforeAt, q.BeforeKey = last.FiredAt, last.Key()
+		q.BeforeAt, q.BeforeKey = last.FiredAt.Shown(), last.Key()
 	}
 	if got, want := fmt.Sprint(seen), fmt.Sprint([]string{"turn-0", "turn-2", "turn-4"}); got != want {
 		t.Errorf("the fired runs read %s, want %s", got, want)

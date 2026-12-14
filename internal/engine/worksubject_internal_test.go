@@ -456,7 +456,7 @@ func TestTheLedgerFiguresBeforeAParkCountAtTheEnd(t *testing.T) {
 	e, p := starting(t, refusingModels(t))
 	company := e.Company()
 	carried := execstate.TurnSoFar{Wake: "work_item:assignee",
-		Tokens:   types.TurnTokens{Input: 1_000, Output: 200, AuxInput: 50},
+		Tokens:   types.TurnTokens{Input: 1_000, Output: 200},
 		Refusals: []types.RefusalTally{{Tool: "merge_change", Class: "forbidden", Calls: 2}}}
 	if err := e.resumeTurn(t.Context(), resumeInput{
 		Company: company,
@@ -478,7 +478,7 @@ func TestTheLedgerFiguresBeforeAParkCountAtTheEnd(t *testing.T) {
 		t.Errorf("wake %q, want the first segment's %q", done.Turn.Wake, carried.Wake)
 	case done.Turn.Outcome != types.OutcomeWords:
 		t.Errorf("outcome %q, want words: the comment committed before the park", done.Turn.Outcome)
-	case done.Turn.Tokens.Input < carried.Tokens.Input || done.Turn.Tokens.AuxInput < carried.Tokens.AuxInput:
+	case done.Turn.Tokens.Input < carried.Tokens.Input || done.Turn.Tokens.Output < carried.Tokens.Output:
 		t.Errorf("tokens %+v, want at least the %+v spent before the park", done.Turn.Tokens, carried.Tokens)
 	case !reflect.DeepEqual(done.Turn.Refusals, carried.Refusals):
 		t.Errorf("refusals %+v, want the %+v refused before the park", done.Turn.Refusals, carried.Refusals)
@@ -729,9 +729,9 @@ func TestTheTurnContextCarriesWhoWokeIt(t *testing.T) {
 //
 // Every executor turn parks at launch and is settled by the segment that
 // collects the run, woken by the run's completion rather than the person who
-// asked. The post-turn workers read that segment's turn_completed, and the
-// persist decider attributes each fact to the interaction that stated it: a
-// settling event carrying none attributes nothing to anybody.
+// asked. The episode is written from that segment's turn_completed, and the
+// turn's senders are read off its interactions: a settling event carrying none
+// names nobody as having asked.
 //
 // Mutation: park no interactions, and the settling event carries none.
 func TestASettledTurnCarriesTheInteractionsItParkedWith(t *testing.T) {

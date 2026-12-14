@@ -157,19 +157,14 @@ func TestCompanyValidatorRejections(t *testing.T) {
 
 		// learning
 		{
-			"archiving before staling",
-			"name: Acme\nlearning:\n  skill_curator:\n    stale_after_days: 90\n    archive_after_days: 30\n",
-			"learning.skill_curator.archive_after_days", ErrOutOfRange,
-		},
-		{
 			"retrieval limit past the prompt budget",
 			"name: Acme\nlearning:\n  episodic:\n    retrieval_limit: 50\n",
 			"learning.episodic.retrieval_limit", ErrOutOfRange,
 		},
 		{
-			"compaction that keeps every row",
-			"name: Acme\nlearning:\n  episode_lifecycle:\n    compaction_min_cluster_size: 3\n    exemplar_count: 3\n",
-			"learning.episode_lifecycle.exemplar_count", ErrConflict,
+			"a seat that keeps no episodes",
+			"name: Acme\nlearning:\n  episode_lifecycle:\n    max_raw_episodes_per_agent: -1\n",
+			"learning.episode_lifecycle.max_raw_episodes_per_agent", ErrOutOfRange,
 		},
 
 		// the company's clock

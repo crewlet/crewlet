@@ -52,41 +52,6 @@ func TestACompanyWhoseAgentsHoldNoHealthGrantIsAdvised(t *testing.T) {
 	}
 }
 
-func TestLearningOnTheExecutorsModelIsAdvised(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		role string
-		want bool
-	}{
-		{"one entry for both", "    llm: big\n    llm_auxiliary: big\n", true},
-		{"auxiliary falls back to the executor's chain", "    llm: big\n", true},
-		{"two entries, one model", "    llm: big\n    llm_auxiliary: big-again\n", true},
-		{"a smaller model", "    llm: big\n    llm_auxiliary: small\n", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			c := parsed(t, "name: Acme\n"+setupModels+"roles:\n  - name: PM\n    health_tools: true\n"+tc.role)
-			got := classedWarnings(c, config.ClassAuxiliaryModel)
-			if (len(got) == 1) != tc.want || len(got) > 1 {
-				t.Fatalf("auxiliary advisories = %+v, want advised %v", got, tc.want)
-			}
-			if tc.want && (got[0].Seat != "pm" || got[0].Path != "roles[0].llm_auxiliary") {
-				t.Errorf("advisory = %+v, want it on pm's llm_auxiliary", got[0])
-			}
-		})
-	}
-}
-
-func TestAHumanSeatIsNeverAdvisedAboutLearning(t *testing.T) {
-	t.Parallel()
-	c := parsed(t, "name: Acme\n"+setupModels+"roles:\n  - name: PM\n    llm: big\n    llm_auxiliary: small\n"+
-		"  - name: Founder\n    kind: human\n    contact:\n      slack_user_id: U0FOUNDER\n")
-	if got := classedWarnings(c, config.ClassAuxiliaryModel); len(got) != 0 {
-		t.Errorf("auxiliary advisories = %+v, want none: a person runs no phase", got)
-	}
-}
-
 func TestAScheduleThatRunsTwelveTimesADayIsAdvised(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

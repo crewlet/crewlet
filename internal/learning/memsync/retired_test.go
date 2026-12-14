@@ -56,10 +56,12 @@ func rowsOf(t *testing.T, conn *nats.Conn, agent, table string) int {
 // ONLY THE SEAT'S. Nothing republishes or replaces them, so one hydration takes
 // them off the changelog for every node and the next finds none to replay or
 // warn about. Another seat's rows wait for its own hydration, and a newer
-// build's table is never read, and never purged.
+// build's table is never read, and never purged. Every table this build
+// retired is named: the conversations' sessions, and the counterparty profiles
+// and synthesized skills only the dropped learning passes wrote.
 //
-// Mutation: skip the purge, purge by the table alone, or purge a newer build's
-// table, and this goes red.
+// Mutation: skip the purge, purge by the table alone, purge a newer build's
+// table, or take one of the four off retiredTables, and this goes red.
 func TestARetiredTablesRowsArePurgedOnceForTheSeat(t *testing.T) {
 	t.Parallel()
 	conn := broker(t)
@@ -69,8 +71,12 @@ func TestARetiredTablesRowsArePurgedOnceForTheSeat(t *testing.T) {
 	if _, err := syncerOn(t, owner, conn).PublishOwn(ctx, seat.Handle); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
-	publishRows(t, conn, seat.AgentID, "conversation_sessions", 120)
-	publishRows(t, conn, otherSeat, "conversation_sessions", 7)
+	retired := []string{"conversation_sessions", "counterparty_profiles", "synthesized_skills",
+		"synthesized_skill_versions"}
+	for _, table := range retired {
+		publishRows(t, conn, seat.AgentID, table, 30)
+		publishRows(t, conn, otherSeat, table, 7)
+	}
 	publishRows(t, conn, seat.AgentID, "a_newer_builds_table", 3)
 
 	for node := range 2 {
@@ -78,12 +84,17 @@ func TestARetiredTablesRowsArePurgedOnceForTheSeat(t *testing.T) {
 		if err != nil || carried != len(tables) {
 			t.Fatalf("hydration %d carried %d rows (%v), want the seat's %d", node, carried, err, len(tables))
 		}
-		if got := rowsOf(t, conn, seat.AgentID, "conversation_sessions"); got != 0 {
-			t.Fatalf("after hydration %d the seat's retired rows are still %d", node, got)
+		for _, table := range retired {
+			if got := rowsOf(t, conn, seat.AgentID, table); got != 0 {
+				t.Fatalf("after hydration %d the seat's retired %s rows are still %d", node, table, got)
+			}
 		}
 	}
-	if got := rowsOf(t, conn, otherSeat, "conversation_sessions"); got != 7 {
-		t.Errorf("another seat's retired rows are %d after this seat's hydration, want its 7", got)
+	for _, table := range retired {
+		if got := rowsOf(t, conn, otherSeat, table); got != 7 {
+			t.Errorf("another seat's retired %s rows are %d after this seat's hydration, want "+
+				"its 7", table, got)
+		}
 	}
 	if got := rowsOf(t, conn, seat.AgentID, "a_newer_builds_table"); got != 3 {
 		t.Errorf("a newer build's rows are %d after the hydration, want all 3 kept", got)

@@ -34,6 +34,8 @@ func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
 type Reading struct {
 	llm.LimitReading
 	// Seen is when the call that reported it was read.
+	//fleettime:local this node's reading, or one restated on its clock when
+	// heard; decides only whether a window still steers this node's pick and page.
 	Seen time.Time
 }
 

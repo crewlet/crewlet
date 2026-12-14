@@ -57,6 +57,7 @@ class Live {
       clock: this.clock,
       log: this.log,
       frames: this.launch.frames,
+      records: this.launch.control.records,
       boot: () => this.pages.boot,
       emit: (header, jpeg) => this.relay?.send(header, jpeg),
     })
@@ -65,6 +66,8 @@ class Live {
       pages: this.pages,
       send: (job, header) => this.sendTo(job, header),
       frame: (boot, seq) => this.screen.sent(boot, seq),
+      drew: (batch) => this.screen.batched(batch),
+      asked: (page) => this.screen.asked(page),
     })
   }
 
@@ -77,7 +80,7 @@ class Live {
       helloMs: launch.hello_ms,
       headerBytes: launch.relay.header_bytes,
       payloadBytes: launch.frames.max_bytes,
-      rates: [launch.frames.watch_fps],
+      rates: [launch.frames.watch_fps, launch.frames.control_fps],
       clock: this.clock,
       log: this.log,
       ready: () => this.s.state !== "starting",

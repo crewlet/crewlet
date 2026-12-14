@@ -10,8 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// WHAT A SEAT REMEMBERS REACHES IT DEFUSED (ADR-0040). A synthesized skill or
-// a note is a model's writing after reading other people's words, so it can
+// WHAT A SEAT REMEMBERS REACHES IT DEFUSED (ADR-0040). A note or a past turn
+// is a model's writing after reading other people's words, so it can
 // carry what it read: the turn's closer, an instruction, a forged opener.
 // Each tool handing one back neutralises it under the turn's token, so none
 // of it opens or closes a fence.
@@ -28,22 +28,6 @@ func TestWhatASeatRemembersReachesItDefused(t *testing.T) {
 			t.Errorf("%s dropped what the seat remembers instead of defusing it:\n%s", tool, res.Output)
 		}
 	}
-
-	t.Run("use_skill", func(t *testing.T) {
-		t.Parallel()
-		store := &skillStore{skills: []learning.Skill{{ID: "s1", AgentHandle: "agent-cto",
-			Name: "deploy", Description: text, Content: text}}}
-		tool := registered(t, builtin.Deps{Skills: store}, builtin.UseSkillTool)
-		defused(t, builtin.UseSkillTool, callFor(t, tool, turn, map[string]any{"skill_name": "deploy"}))
-	})
-
-	t.Run("use_skill names the skills it has", func(t *testing.T) {
-		t.Parallel()
-		store := &skillStore{skills: []learning.Skill{{ID: "s1", AgentHandle: "agent-cto",
-			Name: text}}}
-		tool := registered(t, builtin.Deps{Skills: store}, builtin.UseSkillTool)
-		defused(t, builtin.UseSkillTool, callFor(t, tool, turn, map[string]any{"skill_name": "deploy"}))
-	})
 
 	t.Run("refresh_memory", func(t *testing.T) {
 		t.Parallel()

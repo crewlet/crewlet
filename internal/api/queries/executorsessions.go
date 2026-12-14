@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
@@ -150,6 +151,8 @@ type SessionObjects interface {
 type SessionRuns interface {
 	ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error)
 	Get(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error)
+	// RunsNow is the clock a run's box is aged on ([sandbox.PendingStore.RunsNow]).
+	RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns], error)
 }
 
 // RelaunchTargets is what a launch of each of a seat's sessions asked about
@@ -359,11 +362,13 @@ func (s Sources) executorSessions(ctx context.Context, p Params) (any, error) {
 		head := page.Heads[row.ConversationKey]
 		pending = append(pending, s.relaunchRow(ctx, row, head, run, runErr, fresh, now))
 	}
+	runsNow := s.runsNow(ctx)
 	targets := s.relaunchTargets(ctx, seat, pending)
 	rows := make([]SessionRow, 0, len(pending))
 	for i, c := range pending {
 		shown := sessionRowOf(c.row)
-		shown.ContinuedBy, shown.Continuable, shown.ContinuesIn, shown.NotContinuable = c.decide(targets[i], now)
+		shown.ContinuedBy, shown.Continuable, shown.ContinuesIn, shown.NotContinuable = c.decide(targets[i],
+			runsNow, now)
 		rows = append(rows, shown)
 	}
 	return SessionsAnswer{Handle: seat.Handle, Sessions: rows, Next: page.Next,
@@ -462,6 +467,21 @@ func (s Sources) liveRuns(ctx context.Context, handle string,
 	return runs, nil
 }
 
+// runsNow is the runs bucket's clock, read after the run records it judges,
+// on which a live row's box is aged ([sandbox.PriorBox.ContinuesIn]); zero
+// where it could not be read, which decides no box.
+func (s Sources) runsNow(ctx context.Context) coord.StoreNow[coord.InRuns] {
+	if s.SessionRuns == nil {
+		return coord.StoreNow[coord.InRuns]{}
+	}
+	now, err := s.SessionRuns.RunsNow(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "executor_session_runs_clock_unreadable", "error", err,
+			"detail", "whether a relaunch continues a session in the box its run ran in cannot be said now")
+	}
+	return now
+}
+
 // liveRun is the run record of row's turn: nil where its run is over, and
 // nothing read where it has ended, which the log's row alone decides — or why
 // it could not be read.
@@ -513,13 +533,13 @@ func (c rowContinuity) ask() (sandbox.RelaunchAsk, bool) {
 // the seat would launch it on, and which launch continues an ended turn of its
 // conversation ([nextLaunch]) — or undecided, where the run record or the row
 // could not be read as a relaunch reads it.
-func (c rowContinuity) decide(target sandbox.RelaunchTarget,
+func (c rowContinuity) decide(target sandbox.RelaunchTarget, runsNow coord.StoreNow[coord.InRuns],
 	now time.Time) (sandbox.ContinuedBy, *bool, sandbox.ContinuesIn, string) {
 
 	if c.undecided != "" {
 		return sandbox.ContinuedByRelaunch, nil, "", c.undecided
 	}
-	decided := sandbox.ReadContinuityOf(c.decideOn.Kept(), c.head, c.run, target,
+	decided := sandbox.ReadContinuityOf(c.decideOn.Kept(), c.head, c.run, runsNow, target,
 		nextLaunch(c.decideOn.ConversationKey), now)
 	// REDACTED, as every text of this surface is: a reason can quote a
 	// harness's release as its box printed it, and why a turn's newest
@@ -614,8 +634,9 @@ func (s Sources) executorSession(ctx context.Context, p Params) (any, error) {
 		now := s.clock()
 		run, unread := s.liveRun(ctx, read.Session)
 		c := s.relaunchRow(ctx, read.Session, read.Head, run, unread, level, now)
+		runsNow := s.runsNow(ctx)
 		shown.ContinuedBy, shown.Continuable, shown.ContinuesIn, shown.NotContinuable = c.decide(
-			s.relaunchTargets(ctx, seat, []rowContinuity{c})[0], now)
+			s.relaunchTargets(ctx, seat, []rowContinuity{c})[0], runsNow, now)
 	} else {
 		shown.NotContinuable = laterTranscriptPage
 	}

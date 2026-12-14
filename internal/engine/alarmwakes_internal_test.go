@@ -144,7 +144,7 @@ func TestAnAlarmsWakeIsNobodysErrand(t *testing.T) {
 			"stranger, and a turn a stranger woke reads no code", got)
 	}
 	if got := sendersOf(reg, evs); len(got) != 0 {
-		t.Errorf("the alarm's wake profiles %+v as a counterparty, want nobody", got)
+		t.Errorf("the alarm's wake names %+v as its senders, want nobody", got)
 	}
 }
 

@@ -155,9 +155,8 @@ var omittedInventory = map[string][]string{
 		"ToolSkillPageChanged.walk", "ToolTally.failed", "ToolTally.refused", "ToolTally.total_ms",
 		"ToolTally.unavailable", "TurnCompleted.acted", "TurnCompleted.suspended",
 		"TurnTally.failed", "TurnTally.reviews", "TurnTally.sent_back", "TurnTally.unaccepted",
-		"TurnTokens.aux_input", "TurnTokens.aux_output", "TurnTokens.cache_read",
-		"TurnTokens.cache_write", "TurnTokens.input", "TurnTokens.output", "WorkPickup.progressed",
-		"WorkPickup.ready_capped",
+		"TurnTokens.cache_read", "TurnTokens.cache_write", "TurnTokens.input", "TurnTokens.output",
+		"WorkPickup.progressed", "WorkPickup.ready_capped",
 	},
 	"internal/executorkeep": {
 		"Ending.delivered", "Ending.delivery_unknown", "Ending.went_on",

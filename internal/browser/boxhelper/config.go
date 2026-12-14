@@ -293,7 +293,8 @@ type configWords struct {
 }
 
 // configFrames is how the box captures its screen, the bounds a frame keeps,
-// and how many of the frames it sent the screen keeps.
+// how many of the frames it sent the screen keeps, and how long it waits to
+// tag the frame that shows a person's batch.
 type configFrames struct {
 	Quality         int     `json:"quality"`
 	MaxWidth        int     `json:"max_width"`
@@ -305,9 +306,12 @@ type configFrames struct {
 	ScaleMin        float64 `json:"scale_min"`
 	ScaleMax        float64 `json:"scale_max"`
 	WatchFPS        int     `json:"watch_fps"`
+	ControlFPS      int     `json:"control_fps"`
 	OversizeQuality int     `json:"oversize_quality"`
 	OversizeScale   float64 `json:"oversize_scale"`
 	Kept            int     `json:"kept"`
+	TagDropMS       int     `json:"tag_drop_ms"`
+	BoxMSMax        int     `json:"box_ms_max"`
 }
 
 // configState is the bounds of the box's state of its tabs, and how often
@@ -385,8 +389,9 @@ func configJSON(s Settings) ([]byte, error) {
 	c.Frames = configFrames{Quality: browser.FrameQuality, MaxWidth: browser.MaxFrameWidth,
 		MaxHeight: browser.MaxFrameHeight, MaxBytes: browser.MaxFrameBytes, MetaBytes: browser.MaxFrameMetaBytes,
 		JPEGHeaderBytes: browser.JPEGHeaderBytes, DeviceMax: browser.MaxDeviceSize, ScaleMin: browser.MinPageScale,
-		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, OversizeQuality: live.OversizeQuality,
-		OversizeScale: live.OversizeScale, Kept: live.FramesKept}
+		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, ControlFPS: browser.ControlFPS,
+		OversizeQuality: live.OversizeQuality, OversizeScale: live.OversizeScale, Kept: live.FramesKept,
+		TagDropMS: live.TagDropMS, BoxMSMax: browser.MaxLatencyMS}
 	c.State = configState{MaxBytes: browser.MaxStateBytes, MaxTabs: browser.MaxTabs, TitleChars: browser.MaxTitleChars,
 		URLBytes: browser.MaxURLBytes, TitleMS: live.TitleMS}
 	c.Relay = configRelay{WiringV: browser.RelayWiringVersion, HeaderBytes: live.MaxHeaderBytes,

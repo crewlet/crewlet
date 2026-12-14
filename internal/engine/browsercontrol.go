@@ -82,7 +82,7 @@ func (b browserHolds) Published(ctx context.Context, h control.Held) error {
 		LaunchID: h.Launch.String(), Epoch: t.Epoch, Person: t.Holder.Seat, From: t.TakenAt.UTC(),
 		To: t.EndedAt.UTC(), EndedBy: t.EndedBy, Result: h.Result, Note: h.Note, ArmedAt: h.ArmedAt,
 		AgentHeldOff: h.HeldOff, Origins: []string{}, TabsOpened: []browser.ReportedTab{},
-		TabsClosed: []browser.ReportedTab{}}
+		TabsClosed: []browser.ReportedTab{}, Latency: h.Latency}
 	if r := h.Report; r != nil {
 		held.BoxReport, held.ModelRefused, held.Cut, held.TabsMore, held.Hubs = true, r.ModelRefused, r.Cut, r.More,
 			r.Hubs

@@ -157,28 +157,6 @@ func (e episodes) Unsearchable(_ context.Context, _, model string) (int, error) 
 	return e.unsearched, nil
 }
 
-type counterparties struct {
-	byExternal map[string]learning.Profile
-	err        error
-}
-
-func (c counterparties) Get(_ context.Context, _ string, s learning.Subject) (learning.Profile, bool, error) {
-	if c.err != nil {
-		return learning.Profile{}, false, c.err
-	}
-	p, ok := c.byExternal[s.ExternalID]
-	return p, ok, nil
-}
-
-type skills struct {
-	rows []learning.Skill
-	err  error
-}
-
-func (s skills) List(context.Context, string, learning.ListOptions) ([]learning.Skill, error) {
-	return s.rows, s.err
-}
-
 // ── the fixture ──
 
 func company(t *testing.T) (*org.Organization, *org.Role) {
@@ -262,10 +240,8 @@ func TestEveryStoreFailureCostsOnlyItsOwnBlock(t *testing.T) {
 	t.Parallel()
 	failing := errors.New("the database is unhappy")
 	blocks := fetch(t, prefetch.Sources{Fleet: fleettime.New(nil, nil),
-		Diary:          diary{err: failing},
-		Episodes:       episodes{err: failing},
-		Counterparties: counterparties{err: failing},
-		Skills:         skills{err: failing},
+		Diary:    diary{err: failing},
+		Episodes: episodes{err: failing},
 		// A CHAT SURFACE THAT REFUSES is the same class of failure, and
 		// on a trigger with no thread it must render nothing at all
 		// rather than a hint: a seat woken by a webhook told its thread
@@ -294,40 +270,28 @@ func TestAPanickingSourceCostsOnlyItsOwnBlock(t *testing.T) {
 	// TWO healthy neighbours, so whichever one a case replaces there is
 	// still a sibling left to prove the turn kept the rest of its context.
 	healthy := func() prefetch.Sources {
-		return prefetch.Sources{
-			Skills: skills{rows: []learning.Skill{
-				{Name: "ship-a-fix", Description: "the release checklist"}}},
-			Counterparties: counterparties{byExternal: map[string]learning.Profile{
-				"U1": {Subject: learning.Subject{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"},
-					InteractionCount: 3, Traits: map[string]any{"tone": "terse"}},
-			}},
-			Embed: embeds,
+		return prefetch.Sources{Fleet: fleettime.New(nil, nil),
+			Diary:    diary{recent: []learning.DiaryEntry{{ID: "m1", Content: "the release checklist"}}},
+			Episodes: episodes{hits: []learning.Hit{{Episode: learning.Episode{TaskSummary: "a past turn"}}}},
+			Embed:    embeds,
 		}
 	}
 	cases := []struct {
 		name    string
 		install func(*prefetch.Sources, *reached)
 		block   func(prefetch.Blocks) string
-		// sibling is the neighbour that must have survived. Nil takes the
-		// skills block, which is every case but the skills one's own.
+		// sibling is the neighbour that must have survived.
 		sibling func(prefetch.Blocks) string
 	}{{
 		name:    "diary",
-		install: func(s *prefetch.Sources, r *reached) { s.Diary, s.Fleet = panickingDiary{r}, fleettime.New(nil, nil) },
+		install: func(s *prefetch.Sources, r *reached) { s.Diary = panickingDiary{r} },
 		block:   func(b prefetch.Blocks) string { return b.PersonalMemory },
+		sibling: func(b prefetch.Blocks) string { return b.EpisodeRecall },
 	}, {
 		name:    "episodes",
 		install: func(s *prefetch.Sources, r *reached) { s.Episodes = panickingEpisodes{r} },
 		block:   func(b prefetch.Blocks) string { return b.EpisodeRecall },
-	}, {
-		name:    "counterparties",
-		install: func(s *prefetch.Sources, r *reached) { s.Counterparties = panicking{r} },
-		block:   func(b prefetch.Blocks) string { return b.CounterpartyProfile },
-	}, {
-		name:    "skills",
-		install: func(s *prefetch.Sources, r *reached) { s.Skills = panickingSkills{r} },
-		block:   func(b prefetch.Blocks) string { return b.SynthesizedSkills },
-		sibling: func(b prefetch.Blocks) string { return b.CounterpartyProfile },
+		sibling: func(b prefetch.Blocks) string { return b.PersonalMemory },
 	}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -348,27 +312,11 @@ func TestAPanickingSourceCostsOnlyItsOwnBlock(t *testing.T) {
 			if got := tc.block(blocks); got != "" {
 				t.Fatalf("the panicking %s source rendered %q", tc.name, got)
 			}
-			sibling := blocks.SynthesizedSkills
-			if tc.sibling != nil {
-				sibling = tc.sibling(blocks)
-			}
-			if sibling == "" {
+			if tc.sibling(blocks) == "" {
 				t.Fatalf("a sibling block was lost to the panicking %s source: %+v",
 					tc.name, blocks)
 			}
 		})
-	}
-	// AND THE SKILLS BLOCK'S IDS GO WITH ITS PROSE, which is the one output
-	// besides the thread's that a recover has to clear as well: ids naming a
-	// menu that never rendered are reported to the curator as skills the
-	// turn used.
-	var asked reached
-	blocks := fetch(t, prefetch.Sources{Skills: panickingSkills{&asked}}, request(t))
-	if !asked.hit.Load() {
-		t.Fatal("the skills source was never asked, so no panic was recovered")
-	}
-	if len(blocks.SkillIDs) != 0 {
-		t.Errorf("the panicking skills source reported %v as offered", blocks.SkillIDs)
 	}
 }
 
@@ -384,12 +332,6 @@ type reached struct{ hit atomic.Bool }
 func (r *reached) mark(what string) string {
 	r.hit.Store(true)
 	return what
-}
-
-type panicking struct{ *reached }
-
-func (p panicking) Get(context.Context, string, learning.Subject) (learning.Profile, bool, error) {
-	panic(p.mark("a malformed profile"))
 }
 
 type panickingDiary struct{ *reached }
@@ -424,12 +366,6 @@ func (p panickingEpisodes) Recall(context.Context, learning.RecallQuery) ([]lear
 
 func (p panickingEpisodes) Unsearchable(context.Context, string, string) (int, error) {
 	panic(p.mark("a malformed episode count"))
-}
-
-type panickingSkills struct{ *reached }
-
-func (p panickingSkills) List(context.Context, string, learning.ListOptions) ([]learning.Skill, error) {
-	panic(p.mark("a malformed skill"))
 }
 
 // ── personal memory ──
@@ -753,167 +689,7 @@ func TestRecallWithNoEmbeddingSurfacesNothing(t *testing.T) {
 	}
 }
 
-// ── counterparty ──
-
-// ONE BLOCK PER DISTINCT SENDER: a coalesced trigger is several people
-// speaking, and profiling only the latest hands the executor a profile of
-// whoever spoke last while it answers all of them.
-func TestEverySenderWithAProfileIsRendered(t *testing.T) {
-	t.Parallel()
-	r := request(t)
-	r.Senders = []learning.Subject{
-		{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"},
-		{ExternalID: "U2", Platform: "chat", Name: "Morgan Okafor"},
-		{ExternalID: "U1", Platform: "chat", Name: "Ana Ruiz"},
-		{ExternalID: "U3", Platform: "chat", Name: "A Stranger"},
-	}
-	// TWENTY TRAITS EACH, not one. With one trait apiece both blocks fit
-	// inside any plausible character budget, so this guard passed for as
-	// long as the budget was silently rendering only the FIRST sender —
-	// a test that cannot fail on the bug it names.
-	traits := func(prefix string) map[string]any {
-		out := map[string]any{}
-		for i := range 20 {
-			out[prefix+"-trait-"+strconv.Itoa(i)] = strings.Repeat("a wordy observed value ", 4)
-		}
-		return out
-	}
-	u1 := traits("ana")
-	u1["tone"] = "terse"
-	u2 := traits("morgan")
-	u2["timezone"] = "CET"
-	got := fetch(t, prefetch.Sources{Counterparties: counterparties{
-		byExternal: map[string]learning.Profile{
-			"U1": {Subject: r.Senders[0], InteractionCount: 12, Traits: u1},
-			"U2": {Subject: r.Senders[1], InteractionCount: 3, Traits: u2},
-		}}}, r).CounterpartyProfile
-
-	for _, want := range []string{"Ana Ruiz", "Morgan Okafor", "tone: terse", "timezone: CET"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("the profile block is missing %q:\n%s", want, got)
-		}
-	}
-	// A sender with no profile is silent — a first interaction is the
-	// ordinary case and not worth a line saying so.
-	if strings.Contains(got, "A Stranger") {
-		t.Fatalf("an unprofiled sender rendered:\n%s", got)
-	}
-	// And a repeated sender is one block.
-	if strings.Count(got, "Ana Ruiz") != 1 {
-		t.Fatalf("a repeated sender rendered twice:\n%s", got)
-	}
-	// SEPARATED BY A BLANK LINE. Each profile is several lines, so joining
-	// on a single newline runs the second sender's opening straight onto
-	// the end of the first sender's last trait.
-	if !strings.Contains(got, "\n\n") {
-		t.Fatalf("two multi-line profiles were joined without a blank line:\n%s", got)
-	}
-}
-
-// THE SUBJECT HEADER IS NOT OPTIONAL: this block arrives with no
-// conversational context, so traits with no name attached invite applying
-// them to whoever is asking.
-func TestAProfileAlwaysNamesItsSubject(t *testing.T) {
-	t.Parallel()
-	r := request(t)
-	got := fetch(t, prefetch.Sources{Counterparties: counterparties{
-		byExternal: map[string]learning.Profile{
-			"U1": {Subject: r.Senders[0], Traits: map[string]any{"tone": "terse"}},
-		}}}, r).CounterpartyProfile
-
-	if !strings.HasPrefix(got, "Subject: Ana Ruiz") {
-		t.Fatalf("the profile does not lead with its subject:\n%s", got)
-	}
-}
-
-// Traits render in a STABLE order: a map's order is randomised, and a
-// profile that reorders itself between two otherwise-identical turns breaks
-// the provider's prompt cache for nothing.
-func TestTraitsRenderInAStableOrder(t *testing.T) {
-	t.Parallel()
-	r := request(t)
-	src := prefetch.Sources{Counterparties: counterparties{
-		byExternal: map[string]learning.Profile{
-			"U1": {Subject: r.Senders[0], Traits: map[string]any{
-				"tone": "terse", "timezone": "CET", "areas": []any{"auth", "billing"},
-				"prefers": "bullet points", "notes": "reviews on Fridays",
-			}},
-		}}}
-	first := fetch(t, src, r).CounterpartyProfile
-	for range 6 {
-		if got := fetch(t, src, r).CounterpartyProfile; got != first {
-			t.Fatalf("the profile reordered:\n%s\n---\n%s", first, got)
-		}
-	}
-	if !strings.Contains(first, "areas: auth, billing") {
-		t.Fatalf("a list trait did not render:\n%s", first)
-	}
-}
-
-// ── skills ──
-
-func TestTheSkillsBlockIsAMenuWithItsVerb(t *testing.T) {
-	t.Parallel()
-	got := fetch(t, prefetch.Sources{Skills: skills{rows: []learning.Skill{
-		{Name: "ship-a-fix", Description: "the release checklist", State: learning.SkillActive},
-		{Name: "triage-a-page", Description: "what to do when paged", State: learning.SkillStale},
-	}}}, request(t)).SynthesizedSkills
-
-	for _, want := range []string{"ship-a-fix", "the release checklist",
-		"triage-a-page", "Load any of these by name"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("the skills block is missing %q:\n%s", want, got)
-		}
-	}
-	// STALE IS MARKED, NOT HIDDEN: it still works and loading revives it,
-	// and knowing it has gone unused is the context for deciding whether
-	// to.
-	if !strings.Contains(got, "_(unused lately)_") {
-		t.Fatalf("a stale skill rendered without its marker:\n%s", got)
-	}
-}
-
 // ── block assembly ──
-
-// EVERY SKILL IS LISTED. The block is a menu of names and one-line
-// descriptions, and the ids it reports back are what reset a skill's
-// staleness clock — so a skill dropped from the menu is never offered, never
-// used, and ages out of the catalogue on its own. It used to be cut twice:
-// a 12-entry list cap and a character budget on top of it.
-func TestEverySynthesizedSkillReachesTheMenu(t *testing.T) {
-	t.Parallel()
-	var rows []learning.Skill
-	for i := range 40 {
-		rows = append(rows, learning.Skill{
-			ID:          "id-" + strconv.Itoa(i),
-			Name:        "skill-" + string(rune('a'+i%26)) + strconv.Itoa(i),
-			Description: strings.Repeat("a long description that used to eat budget ", 4),
-		})
-	}
-	blocks := fetch(t, prefetch.Sources{Skills: skills{rows: rows}}, request(t))
-	got := blocks.SynthesizedSkills
-	for _, row := range rows {
-		if !strings.Contains(got, row.Name) {
-			t.Fatalf("the menu dropped %q:\n%s", row.Name, got)
-		}
-	}
-	// The ids reported as OFFERED must match what actually rendered, or a
-	// skill the model never saw has its staleness clock reset.
-	if len(blocks.SkillIDs) != len(rows) {
-		t.Fatalf("offered ids = %d, want %d — the reported set and the rendered "+
-			"menu disagree", len(blocks.SkillIDs), len(rows))
-	}
-	if !strings.HasSuffix(strings.TrimSpace(got), "before doing the work it covers.") {
-		t.Fatalf("the block did not end on a whole line:\n%s", got[max(0, len(got)-200):])
-	}
-	// Every rendered line is a WHOLE bullet: entries are dropped or kept,
-	// never cut in half.
-	for line := range strings.SplitSeq(got, "\n") {
-		if strings.HasPrefix(line, "- ") && !strings.Contains(line, "**") {
-			t.Fatalf("a bullet was cut mid-render: %q", line)
-		}
-	}
-}
 
 // A SIMILARITY HIT SHOWN IS A USE, and it is recorded.
 //

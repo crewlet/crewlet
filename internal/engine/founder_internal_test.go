@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // aSeedOn is a founder seed onto seat, under a fresh link minted at at.
@@ -104,6 +105,32 @@ func TestAStaleFounderSeedIsNotIssued(t *testing.T) {
 		e.FleetTime(), &followRun{})
 	if _, ok := openInvitations(t, e)[ahead.InvitationID]; ok {
 		t.Error("a seed minted an hour ahead was issued")
+	}
+}
+
+// A FOUNDER SEED'S ID IS AN OUTSIDE INSTANT, JUDGED WITH ITS ALLOWANCES ON ONE
+// READING OF THIS NODE'S CLOCK (ADR-0203): minted up to founderSkew ahead (the
+// two hosts' clocks) or MintHorizon behind is fresh, and past either is not.
+//
+// Mutation: founderSkew to zero, and an id four minutes ahead is refused.
+func TestAFounderSeedsIDIsJudgedWithItsAllowancesOnThisNodesClock(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2030, 1, 9, 12, 0, 0, 0, time.UTC)
+	e := &Engine{}
+	for _, tc := range []struct {
+		name   string
+		minted time.Time
+		fresh  bool
+	}{
+		{"four minutes ahead", now.Add(4 * time.Minute), true},
+		{"six minutes ahead", now.Add(6 * time.Minute), false},
+		{"a minute inside the horizon behind", now.Add(-statelog.MintHorizon + time.Minute), true},
+		{"a minute past the horizon behind", now.Add(-statelog.MintHorizon - time.Minute), false},
+	} {
+		seed := aSeedOn(t, founderSeat, tc.minted)
+		if got := e.founderIDFresh(t.Context(), seed.InvitationID, now); got != tc.fresh {
+			t.Errorf("an id minted %s reads fresh %v, want %v", tc.name, got, tc.fresh)
+		}
 	}
 }
 

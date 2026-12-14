@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -614,8 +615,7 @@ type Read struct {
 
 // LedgerRow is a seat's wakes on its node's day under one wake and one
 // disposition: for `started`, the turns that ended under one outcome
-// ([types.TurnTally]) and what they spent, their in-turn auxiliary calls apart;
-// for `held`, how many notices told the seat and woke it not, with no outcome
+// ([types.TurnTally]) and what they spent; for `held`, how many notices told the seat and woke it not, with no outcome
 // and no spend. Each figure a lower bound on its own, as ToolCalls' are.
 type LedgerRow struct {
 	Wake        string `json:"wake"`
@@ -627,8 +627,6 @@ type LedgerRow struct {
 	Output     int64 `json:"output,omitempty"`
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
-	AuxInput   int64 `json:"aux_input,omitempty"`
-	AuxOutput  int64 `json:"aux_output,omitempty"`
 }
 
 // RefusalRow is a seat's calls to one tool the engine refused under one class
@@ -668,7 +666,9 @@ type ToolCalls struct {
 
 // Fire is one dispatch a schedule made.
 type Fire struct {
-	At time.Time `json:"at"`
+	// At is when the scheduler claimed it, on the fleet's time
+	// (schedule.Run.FiredAt): a time.Time on the wire.
+	At fleettime.Started `json:"at"`
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
 	// as the dispatch ledger keys it: the schedule's local wall-clock
@@ -965,8 +965,7 @@ func (r Record) validateLedger() error {
 	for _, l := range r.Ledger {
 		k := keyOfLedger(l)
 		started := types.WakeDisposition(l.Disposition) == types.DispositionStarted
-		spent := l.Input != 0 || l.Output != 0 || l.CacheRead != 0 || l.CacheWrite != 0 ||
-			l.AuxInput != 0 || l.AuxOutput != 0
+		spent := l.Input != 0 || l.Output != 0 || l.CacheRead != 0 || l.CacheWrite != 0
 		switch {
 		case strings.TrimSpace(l.Wake) == "" || !types.WakeDisposition(l.Disposition).Valid():
 			return fmt.Errorf("usage: the seat record on %s carries a ledger row with no wake "+
@@ -980,8 +979,7 @@ func (r Record) validateLedger() error {
 		case seen[k]:
 			return fmt.Errorf("usage: the seat record on %s carries the ledger row %s/%s/%s twice",
 				r.Subject, l.Wake, l.Disposition, l.Outcome)
-		case l.Turns < 0 || l.Input < 0 || l.Output < 0 || l.CacheRead < 0 || l.CacheWrite < 0 ||
-			l.AuxInput < 0 || l.AuxOutput < 0:
+		case l.Turns < 0 || l.Input < 0 || l.Output < 0 || l.CacheRead < 0 || l.CacheWrite < 0:
 			return fmt.Errorf("usage: the seat record on %s counts a negative figure for %s/%s/%s",
 				r.Subject, l.Wake, l.Disposition, l.Outcome)
 		}

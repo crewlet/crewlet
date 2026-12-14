@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -83,8 +84,7 @@ const (
 		  FROM usage_tool_calls
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatLedgerSQL = `
-		SELECT wake, disposition, outcome, turns, input, output, cache_read, cache_write,
-		       aux_input, aux_output
+		SELECT wake, disposition, outcome, turns, input, output, cache_read, cache_write
 		  FROM usage_turn_ledger
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatRefusalsSQL = `
@@ -346,7 +346,7 @@ func appliedLedger(ctx context.Context, tx *sql.Tx, s Subject) ([]LedgerRow, err
 	for rows.Next() {
 		var l LedgerRow
 		if err := rows.Scan(&l.Wake, &l.Disposition, &l.Outcome, &l.Turns, &l.Input, &l.Output,
-			&l.CacheRead, &l.CacheWrite, &l.AuxInput, &l.AuxOutput); err != nil {
+			&l.CacheRead, &l.CacheWrite); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -375,6 +375,8 @@ func appliedRefusals(ctx context.Context, tx *sql.Tx, s Subject) ([]RefusalRow, 
 }
 
 // appliedFires reads a schedule-day's fires, in fire order.
+//
+//fleettime:decode
 func appliedFires(ctx context.Context, tx *sql.Tx, s Subject) ([]Fire, error) {
 	rows, err := tx.QueryContext(ctx, appliedScheduleSQL, s.Day, s.Node, s.ScopeType,
 		s.ScopeID, s.Schedule)
@@ -392,7 +394,7 @@ func appliedFires(ctx context.Context, tx *sql.Tx, s Subject) ([]Fire, error) {
 			&f.TraceID, &f.TurnID); err != nil {
 			return nil, err
 		}
-		f.At, f.ScheduledAt = store.DecodeTime(fired), store.DecodeTime(due)
+		f.At, f.ScheduledAt = fleettime.StoredStarted(store.DecodeTime(fired)), store.DecodeTime(due)
 		out = append(out, f)
 	}
 	slices.SortFunc(out, compareFire)
@@ -714,7 +716,6 @@ func joinLedger(d []LedgerRow, dElided int, a []LedgerRow, aElided int) ([]Ledge
 		c := &all[i]
 		c.Turns, c.Input, c.Output = max(c.Turns, l.Turns), max(c.Input, l.Input), max(c.Output, l.Output)
 		c.CacheRead, c.CacheWrite = max(c.CacheRead, l.CacheRead), max(c.CacheWrite, l.CacheWrite)
-		c.AuxInput, c.AuxOutput = max(c.AuxInput, l.AuxInput), max(c.AuxOutput, l.AuxOutput)
 	}
 	held := max(len(d)+dElided, len(a)+aElided, len(all))
 	kept, _ := capLedger(all)
@@ -752,12 +753,12 @@ type fireKey struct {
 	target string
 }
 
-func keyOfFire(f Fire) fireKey { return fireKey{store.EncodeTime(f.At), f.Target} }
+func keyOfFire(f Fire) fireKey { return fireKey{store.EncodeTime(f.At.Shown()), f.Target} }
 
 // compareFire is a record's fire order: when it fired, then its target, as the
 // store derives them.
 func compareFire(a, b Fire) int {
-	return cmp.Or(compareInstant(a.At, b.At), cmp.Compare(a.Target, b.Target))
+	return cmp.Or(compareInstant(a.At.Shown(), b.At.Shown()), cmp.Compare(a.Target, b.Target))
 }
 
 func compareInstant(a, b time.Time) int {
