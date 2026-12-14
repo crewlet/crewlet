@@ -1481,7 +1481,7 @@ The dashboard draws it as rows of calls, results and narration. It holds **never
 
 It is published **once per launch**, however often the tail is retried: a resume that fails hands the completion back and the retry collects the same job again, so the run's coordination record says the launch's record already went out, in the same write that hands the claim back, exactly as the [charge](#budgets) is recorded. A publish the broker refused is not recorded and is offered again by a retry, if one comes; telemetry never fails the resume. Every spend reader folds these records (the spend rollup, each data node's daily usage and the turn list), so the executor run's tokens are counted where every phase's are, in the Execute band.
 
-**The whole record fits its event**: the broker refuses one over 8 MiB, and this record is the launch's only spend record, so a refusal would lose its tokens, cost, report and refs. Every piece of text a box wrote that rides it has a bound, in bytes, measured redacted (a redaction can lengthen a text: a password's value written in pieces between escaped breaks becomes a marker a piece, seven times its bytes):
+**The whole record fits its event**: the broker refuses one over 8 MiB, and this record is the launch's only spend record, so a refusal would lose its tokens, cost, report and refs. Every piece of text a box wrote that rides it has a bound, in bytes, measured redacted (a redaction can lengthen a text: a password's value written in a string, in pieces between escaped breaks, becomes a marker a piece, seven times its bytes):
 
 - the report, the failure's detail and the transcript: **256 KiB** each (`sandbox.MaxRunTextBytes`);
 - the question in `notes`: one sentence of at most 300 bytes;

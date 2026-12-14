@@ -347,11 +347,12 @@ func carriedPart(part RunPart, text string, budget int, why string) string {
 //
 // Each is measured REDACTED, as the record carries it, and a model's rewrite is
 // redacted before it is measured ([Coordinator.condensed]): a redaction can
-// lengthen text sevenfold (a password written in pieces becomes a marker per
-// piece) and the publish redacts again, so a piece measured unredacted could
-// ride the record at seven times its bound. Over redacted text the publish's
-// pass changes nothing, save the one shape internal/redact's package doc
-// names, so [MaxRunTextBytes]'s arithmetic holds whatever the runner did.
+// lengthen text sevenfold (a password's value written in a string, in pieces
+// between escaped breaks, becomes a marker a piece) and the publish redacts
+// again, so a piece measured unredacted could ride the record at seven times
+// its bound. Over redacted text the publish's pass changes nothing, save the
+// one shape internal/redact's package doc names, so [MaxRunTextBytes]'s
+// arithmetic holds whatever the runner did.
 func (c *Coordinator) fitText(ctx context.Context, run PendingRun, result Result) Result {
 	// THIS COLLECTION'S OWN, counted from nothing: a runner that set it would
 	// charge the turn for a rewrite nobody made.
