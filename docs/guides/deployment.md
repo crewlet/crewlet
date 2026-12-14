@@ -1291,14 +1291,14 @@ their 32 connections and 184 KiB for what each download holds as its client
 reads it, the API's own buffers included, and 1 893 KiB for the compressor of
 each of the two the node gzips as they stream at once (a third is sent
 uncompressed). On `nats` it is 35.9 MiB: sixteen 128 KiB messages being
-filled and sixteen awaiting the broker, 903 KiB for each of the 32 downloads
-(its hand of four messages and the API's own buffers) and the same two
-compressors. With the heap's room and the limit's tenth they are 293 MiB and
-60 MiB of the
-line. Both are engine constants, not settings. A node moving from `nats` to
-`s3` needs that room once it restarts on the bucket, where one short of its
-floors with it is refused, and `crewlet objects migrate` refuses a pass on such
-a node before it copies anything
+filled, each with what its put holds, and sixteen awaiting the broker, 903 KiB
+for each of the 32 downloads (its hand of four messages and the API's own
+buffers) and the same two compressors. With the heap's room and the limit's
+tenth they are 293 MiB and 60 MiB of the line. Both are engine constants, not
+settings. A node moving from `nats` to `s3` needs that room once it restarts
+on the bucket, where one short of its floors with it is refused, and
+`crewlet objects migrate` refuses a pass on such a node before it copies
+anything
 ([Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket)).
 
 ### The boxes' line
