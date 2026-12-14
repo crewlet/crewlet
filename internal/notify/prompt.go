@@ -15,10 +15,10 @@ import (
 
 // Prompt is everything the spine needs to know about ONE third-party app.
 //
-// Nine questions, each asked by a different part of the spine (Build,
-// Provenance, RequiresRecon, SubjectIsLabel, Addressed, PartitionKey,
-// ConversationIdentity, WakesActor, DigestBody), so one interface rather than
-// nine registries that could drift about what a source is. Each method's doc
+// Eight questions, each asked by a different part of the spine (Build,
+// Provenance, SubjectIsLabel, Addressed, PartitionKey, ConversationIdentity,
+// WakesActor, DigestBody), so one interface rather than eight registries that
+// could drift about what a source is. Each method's doc
 // names who asks and why its conservative answer is what it is.
 //
 // A third-party app implements it; nothing in the spine does. The generic
@@ -51,14 +51,6 @@ type Prompt interface {
 	// sender. An author nobody can name is no author, which the fence labels
 	// `external`.
 	Provenance(n Inbound, parties Parties) Provenance
-
-	// RequiresRecon reports that the body only says WHERE to look.
-	//
-	// A webhook saying "PR #42 got a comment" gives a seat no context until it
-	// fetches the thread. When true, the turn-start similarity searches skip
-	// their embedding: ranking against a bare pointer is worth nothing and
-	// the agent is told to re-query after it has looked.
-	RequiresRecon(n Inbound) bool
 
 	// SubjectIsLabel reports that the subject is the SURFACE's name for the
 	// event (the same words on every event) rather than part of what was sent.

@@ -120,13 +120,6 @@ type CoalescedMessage struct {
 	// sender identity (Slack user id, Jira account id, …) stays extractable
 	// after the merge.
 	Metadata map[string]string `json:"metadata,omitempty"`
-	// ContextRequiresRecon is this constituent's OWN recon flag. The merged
-	// event's flat flag is the conservative any() across constituents because
-	// it gates whole-turn prefetch logic, so without this per-message copy the
-	// original flags would be unrecoverable and a worker reasoning per message
-	// would silently inherit whole-turn semantics.
-	ContextRequiresRecon bool `json:"context_requires_recon"`
-
 	// Addressed is this constituent's OWN "somebody is waiting on this
 	// seat" flag, carried per message for the same reason the recon flag
 	// is: the merged event's flat flag is an any() across constituents, so
@@ -186,11 +179,6 @@ type ExternalNotification struct {
 	// a message at all, only boilerplate identical on every turn.
 	SalientBody *string           `json:"salient_body"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
-	// ContextRequiresRecon is true when Body is a POINTER (a webhook naming a
-	// thing-that-changed) rather than the context itself. The turn-start
-	// prefetch skips its similarity searches when it is set.
-	ContextRequiresRecon bool `json:"context_requires_recon"`
-
 	// SubjectIsLabel is true when Subject is the SURFACE's name for the
 	// event — "Slack message", the same on every message — rather than
 	// part of what was sent, as the source's own [notify.Prompt] says.

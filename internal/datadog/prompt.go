@@ -26,16 +26,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Backend }
 
-// RequiresRecon implements [notify.Prompt]: always.
-//
-// A monitor notification is a POINTER. It says a threshold was crossed and
-// carries a rendered title; it does not carry the query, the graph, the
-// recent deploys, or the other monitors that fired at the same moment, which
-// are what make the alert mean anything. The seat has to look before it can
-// act, so the turn-start similarity searches skip their embedding rather
-// than rank against a bare pointer.
-func (Prompt) RequiresRecon(notify.Inbound) bool { return true }
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject is the
 // monitor's rendered alert title, which names what crossed its threshold.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

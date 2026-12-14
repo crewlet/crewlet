@@ -485,7 +485,7 @@ func interactionsFor(registry *notify.Registry, prompts notify.Prompts, self str
 		if len(n.Messages) == 0 {
 			out = append(out, interaction(registry, n.NotificationSource,
 				n.SourceEventType, n.Sender, salientBody(n), n.Metadata,
-				n.ContextRequiresRecon, n.Writer, labels[0]))
+				n.Writer, labels[0]))
 			continue
 		}
 		// A COALESCED EVENT'S FLAT FIELDS MIRROR THE LATEST constituent:
@@ -493,7 +493,7 @@ func interactionsFor(registry *notify.Registry, prompts notify.Prompts, self str
 		for i, m := range n.Messages {
 			out = append(out, interaction(registry, n.NotificationSource,
 				m.SourceEventType, m.Sender, m.Body, m.Metadata,
-				m.ContextRequiresRecon, m.Writer, labels[i]))
+				m.Writer, labels[i]))
 		}
 	}
 	return out
@@ -501,7 +501,7 @@ func interactionsFor(registry *notify.Registry, prompts notify.Prompts, self str
 
 // interaction assembles one, resolving its sender the way a profile is keyed.
 func interaction(registry *notify.Registry, source, rawType, sender, body string,
-	metadata map[string]string, requiresRecon bool, writer *types.NotificationWriter,
+	metadata map[string]string, writer *types.NotificationWriter,
 	label provenance.Label,
 ) types.InboundInteraction {
 	subject := subjectOf(registry, source, sender, metadata, writer)
@@ -518,9 +518,8 @@ func interaction(registry *notify.Registry, source, rawType, sender, body string
 		// UNKNOWN when the source stamped nothing, which is the honest
 		// answer for a tracker or a code host rather than a gap — see
 		// notify.ChannelKindField.
-		ChannelKind:   channelKind(metadata),
-		RawEventType:  rawType,
-		RequiresRecon: requiresRecon,
+		ChannelKind:  channelKind(metadata),
+		RawEventType: rawType,
 	}
 }
 

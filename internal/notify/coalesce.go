@@ -44,17 +44,11 @@ func Coalesce(prompts Prompts, evs []types.ExternalNotification, at []time.Time)
 	merged.Body = digest(prompt, ordered, superseded)
 	merged.SalientBody = mergedSalient(prompt, ordered, superseded)
 	merged.Messages = constituents(ordered)
-	// CONSERVATIVE, both of them, and for the same reason: a merge must not
-	// be able to launder a constraint. Recon is required when ANY
-	// constituent required it — a digest containing one bare pointer is
-	// still a trigger the seat has to go and look behind.
-	merged.ContextRequiresRecon = slices.ContainsFunc(ordered, func(c constituent) bool {
-		return c.event.ContextRequiresRecon
-	})
-	// Addressed is the same any(), and conservative in the same direction:
-	// one direct mention inside a burst of broadcasts is still somebody
-	// waiting for an answer, and coalescing it away would let a merge turn
-	// an ask into traffic the seat may ignore.
+	// CONSERVATIVE: a merge must not be able to launder a constraint.
+	// Addressed is any() across the constituents: one direct mention inside
+	// a burst of broadcasts is still somebody waiting for an answer, and
+	// coalescing it away would let a merge turn an ask into traffic the seat
+	// may ignore.
 	merged.Addressed = slices.ContainsFunc(ordered, func(c constituent) bool {
 		return c.event.Addressed
 	})
@@ -287,15 +281,14 @@ func constituents(ordered []constituent) []types.CoalescedMessage {
 	out := make([]types.CoalescedMessage, 0, len(ordered))
 	for _, c := range ordered {
 		out = append(out, types.CoalescedMessage{
-			Sender:               c.event.Sender,
-			Body:                 rawBody(c.event),
-			Timestamp:            c.at,
-			SourceEventType:      c.event.SourceEventType,
-			Metadata:             c.event.Metadata,
-			ContextRequiresRecon: c.event.ContextRequiresRecon,
-			Addressed:            c.event.Addressed,
-			Writer:               c.event.Writer,
-			Origin:               c.event.Origin,
+			Sender:          c.event.Sender,
+			Body:            rawBody(c.event),
+			Timestamp:       c.at,
+			SourceEventType: c.event.SourceEventType,
+			Metadata:        c.event.Metadata,
+			Addressed:       c.event.Addressed,
+			Writer:          c.event.Writer,
+			Origin:          c.event.Origin,
 		})
 	}
 	return out

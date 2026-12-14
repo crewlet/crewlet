@@ -54,19 +54,6 @@ func TestThePromptNamesTheAgentsOwnID(t *testing.T) {
 	}
 }
 
-// A THREAD REPLY IS A POINTER: the triggering message is usually thin —
-// "yes", "+1" — and the thread is the context.
-func TestAThreadReplyRequiresRecon(t *testing.T) {
-	t.Parallel()
-	p := slack.Prompt()
-	if !p.RequiresRecon(trigger(map[string]string{"thread_ts": "1700000000.000000"})) {
-		t.Error("a thread reply was not treated as a pointer")
-	}
-	if p.RequiresRecon(trigger(nil)) {
-		t.Error("a top-level message was sent to fetch a thread it has no id for")
-	}
-}
-
 // THE PROMPT ANSWERS FOR ITS OWN SOURCE, and the spine dispatches to it.
 func TestThePromptIsRegisteredForItsSource(t *testing.T) {
 	t.Parallel()

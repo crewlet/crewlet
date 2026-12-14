@@ -1834,10 +1834,9 @@ func TestACoalescedConversationReachesTheTurnAsOneDigest(t *testing.T) {
 //
 // The merged event replaces the envelopes, so each fact that bounded the
 // partition is carried onto it: the deepest delegation (or an ask beside a
-// shallow mention resets the ping-pong guard's cap), the delivery obligation
-// (or one direct ask in a burst of broadcasts becomes ignorable traffic), and
-// the recon flag (or a bare pointer merged with a substantive message stops
-// telling the prefetch to go and look).
+// shallow mention resets the ping-pong guard's cap) and the delivery
+// obligation (or one direct ask in a burst of broadcasts becomes ignorable
+// traffic).
 func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	t.Parallel()
 	r := &recorder{result: turn.Result{Decision: phase.Done}}
@@ -1847,7 +1846,6 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	asked := said("bo", "can you review this?", clock.Add(time.Minute))
 	if n, ok := events.DataAs[*types.ExternalNotification](asked); ok {
 		n.Addressed = true
-		n.ContextRequiresRecon = true
 	}
 	passing.DelegationDepth, passing.DelegationChain = 3, []string{"a", "b", "c"}
 
@@ -1874,9 +1872,6 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	}
 	if !note.Addressed {
 		t.Error("the ask was laundered by the merge — the seat may now end in silence")
-	}
-	if !note.ContextRequiresRecon {
-		t.Error("the pointer was laundered by the merge — the prefetch will search on it")
 	}
 	if len(note.Messages) != 2 {
 		t.Errorf("the merged ask carries %d constituents, want both — the learning "+

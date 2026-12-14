@@ -71,10 +71,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: always; the task points at the
-// seat's own work, which it reads with its own tools.
-func (Prompt) RequiresRecon(notify.Inbound) bool { return true }
-
 // SubjectIsLabel implements [notify.Prompt]: always, the subject is [Subject].
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return true }
 

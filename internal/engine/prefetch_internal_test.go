@@ -22,11 +22,11 @@ import (
 // any a colleague. Each has a silent wrong answer: a forgotten speaker's open
 // asks go unread, and a colleague keyed on a platform id is two people.
 
-func notification(source, sender string, meta map[string]string, recon bool) *events.Event {
+func notification(source, sender string, meta map[string]string) *events.Event {
 	return events.New(types.ExternalNotification{
 		NotificationSource: source, SourceEventType: "message",
 		Sender: sender, Subject: "a message", Body: "hello",
-		Metadata: meta, ContextRequiresRecon: recon,
+		Metadata: meta,
 	}, events.NewTrace())
 }
 
@@ -78,7 +78,7 @@ func TestTheThreadComesOffTheTriggersOwnMetadata(t *testing.T) {
 		"a webhook":           {map[string]string{"issue_key": "ENG-42"}, notify.Thread{}},
 		"nothing at all":      {nil, notify.Thread{}},
 	} {
-		got := threadOf([]*events.Event{notification("chat", "U1", tc.metadata, false)})
+		got := threadOf([]*events.Event{notification("chat", "U1", tc.metadata)})
 		if got != tc.want {
 			t.Errorf("%s resolved to %+v, want %+v", name, got, tc.want)
 		}
@@ -150,9 +150,9 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 	}
 
 	onChat := notification("chat", "Tech Lead",
-		map[string]string{notify.ActorField: "U-lead"}, false)
+		map[string]string{notify.ActorField: "U-lead"})
 	onGitletHost := notification("gitlab", "lead-bot",
-		map[string]string{notify.ActorField: "lead-bot"}, false)
+		map[string]string{notify.ActorField: "lead-bot"})
 
 	for _, ev := range []*events.Event{onChat, onGitletHost} {
 		got := sendersOf(reg, []*events.Event{ev})
@@ -167,7 +167,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 	// A STRANGER keeps their platform identity: no handle here, so their
 	// profile is legitimately per-platform.
 	stranger := sendersOf(reg, []*events.Event{notification("chat", "Someone",
-		map[string]string{notify.ActorField: "U-outsider"}, false)})
+		map[string]string{notify.ActorField: "U-outsider"})})
 	if len(stranger) != 1 || stranger[0].Handle != "" {
 		t.Fatalf("a stranger resolved to %+v, want no handle", stranger)
 	}
@@ -180,7 +180,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 // sender's only identity.
 func TestASenderWithNoStampedActorStillIdentifies(t *testing.T) {
 	t.Parallel()
-	got := sendersOf(nil, []*events.Event{notification("chat", "U0FOUNDER", nil, false)})
+	got := sendersOf(nil, []*events.Event{notification("chat", "U0FOUNDER", nil)})
 	if len(got) != 1 || got[0].ExternalID != "U0FOUNDER" {
 		t.Fatalf("senders = %+v", got)
 	}
@@ -190,7 +190,7 @@ func TestASenderWithNoStampedActorStillIdentifies(t *testing.T) {
 // reach the profile store as a lookup for "".
 func TestAnAnonymousTriggerHasNoSenders(t *testing.T) {
 	t.Parallel()
-	got := sendersOf(nil, []*events.Event{notification("chat", "", nil, false)})
+	got := sendersOf(nil, []*events.Event{notification("chat", "", nil)})
 	for _, s := range got {
 		if !s.Valid() {
 			t.Fatalf("an invalid subject was kept: %+v", s)
@@ -238,7 +238,7 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		Handle:  "lead",
 		RunID:   "run-1",
 		WorkKey: "work-1",
-		Events:  []*events.Event{notification("gitlab", "dev", nil, true)},
+		Events:  []*events.Event{notification("gitlab", "dev", nil)},
 	}
 	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 
@@ -310,7 +310,7 @@ func TestTheThreadBlockReportsWhatItWasHanded(t *testing.T) {
 		Events: []*events.Event{notification("chat", "U1", map[string]string{
 			"transport": "slack", "channel": "C0ENG",
 			"ts": "1700000002.000100", "thread_ts": "1700000001.000100",
-		}, true)},
+		})},
 	}
 	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 
@@ -421,7 +421,7 @@ func TestPrefetchSummaryIsTimed(t *testing.T) {
 	before := time.Now().UTC()
 	req := Request{
 		Handle: "lead", RunID: "run-4", WorkKey: "work-4",
-		Events: []*events.Event{notification("gitlab", "dev", nil, true)},
+		Events: []*events.Event{notification("gitlab", "dev", nil)},
 	}
 	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 	after := time.Now().UTC()

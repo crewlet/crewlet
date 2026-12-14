@@ -134,8 +134,8 @@ roles:
 	}
 }
 
-// wakeWithPointer publishes a trigger that only NAMES what changed, which is
-// what the thin-trigger gate exists for — from the founder, by the Slack id the
+// wakeWithPointer publishes a trigger that only NAMES what changed, from the
+// founder, by the Slack id the
 // company document gives her seat, so the turn is worked for somebody the
 // company knows (a vendor's sender it cannot place is a stranger, for whom an
 // agent uses no app: ADR-0109).
@@ -150,9 +150,6 @@ func wakeWithPointer(t *testing.T, n *node, handle string) {
 			notify.ActorField:       "U0FOUNDER",
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
-		// THE FLAG the parser sets, and the only thing that tells the
-		// engine this body is a reference rather than the context.
-		ContextRequiresRecon: true,
 	}, events.TraceContext{})
 	if err := n.engine.Backends().Queue.Publish(t.Context(),
 		seatInbox(t, n, handle), ev); err != nil {

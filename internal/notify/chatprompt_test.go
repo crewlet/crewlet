@@ -202,22 +202,9 @@ func TestAThreadReplyGetsTheThreadBlock(t *testing.T) {
 	if !strings.Contains(got, "**Thread:** root-1 (existing thread)") {
 		t.Fatalf("the thread pointer is wrong:\n%s", got)
 	}
-	// THE RECON FLAG STAYS TRUE, and the engine handing the thread over does
-	// not change it. It describes the trigger BODY, and "+1" is exactly as
-	// useless a search query with the thread in the system prompt as it was
-	// without — so flipping it would turn two auxiliary LLM calls back on for
-	// every chat thread reply in the company. It is also stored on every past
-	// event and read by the dashboard, so its meaning cannot be changed
-	// retroactively.
-	if !chatPrompt.RequiresRecon(reply) {
-		t.Fatal("a thread reply does not ask for recon")
-	}
 
 	// A top-level message carries its own body and needs no such trip.
 	top := chatNote(nil)
-	if chatPrompt.RequiresRecon(top) {
-		t.Fatal("a top-level message asked for recon")
-	}
 	if strings.Contains(chatPrompt.Build(top, nil), "## Thread context") {
 		t.Fatal("a top-level message got the thread block")
 	}

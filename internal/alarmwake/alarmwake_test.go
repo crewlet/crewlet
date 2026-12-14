@@ -238,10 +238,9 @@ func TestAnAlarmWakeSendsItsSeatToTheFleetsCurrentState(t *testing.T) {
 		if change == statelog.TransitionCleared && strings.Contains(body, remedy) {
 			t.Errorf("the clear's prompt still asks for the remedy:\n%s", body)
 		}
-		if prompt.Addressed(n) || !prompt.RequiresRecon(n) || prompt.SubjectIsLabel(n) {
-			t.Errorf("%s: addressed %v, recon %v, label %v — want an unaddressed pointer whose "+
-				"subject is content", change, prompt.Addressed(n), prompt.RequiresRecon(n),
-				prompt.SubjectIsLabel(n))
+		if prompt.Addressed(n) || prompt.SubjectIsLabel(n) {
+			t.Errorf("%s: addressed %v, label %v — want an unaddressed wake whose "+
+				"subject is content", change, prompt.Addressed(n), prompt.SubjectIsLabel(n))
 		}
 	}
 
