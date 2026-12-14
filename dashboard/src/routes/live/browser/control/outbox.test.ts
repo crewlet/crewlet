@@ -218,12 +218,18 @@ const wheel = (dy: number, x = 5): BrowserInputEvent => ({
   dy,
   frame: FRAME,
 });
-const typed = (text: string, source = "typed"): BrowserInputEvent => ({
+/** An event of kind's. */
+type Of<K extends BrowserInputEvent["kind"]> = Extract<BrowserInputEvent, { kind: K }>;
+const typed = (text: string, source: Of<"text">["source"] = "typed"): BrowserInputEvent => ({
   kind: "text",
   text,
   source,
 });
-const key = (name: string): BrowserInputEvent => ({ kind: "key", action: "press", key: name });
+const key = (name: Of<"key">["key"]): BrowserInputEvent => ({
+  kind: "key",
+  action: "press",
+  key: name,
+});
 
 /** The person's word on id, as the box hears it. */
 const word = (id: string): BrowserInputEvent => ({ kind: "confirm_field", field: id });

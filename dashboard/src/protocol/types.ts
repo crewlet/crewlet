@@ -61,14 +61,24 @@ import type {
   BROWSER_CHROMIUM_BUILDS,
   BROWSER_CHROMIUM_SANDBOXES,
   BROWSER_CONTROL_PHASES,
+  BROWSER_DIALOG_ACTIONS,
   BROWSER_DIALOG_TYPES,
   BROWSER_ENSURE_VERDICTS,
   BROWSER_HAND_BACK_RESULTS,
+  BROWSER_INPUT_EVENT_KINDS,
   BROWSER_INPUT_REFUSALS,
+  BROWSER_KEY_ACTIONS,
+  BROWSER_KEY_CODES,
+  BROWSER_MODIFIERS,
+  BROWSER_MOUSE_ACTIONS,
+  BROWSER_MOUSE_BUTTONS,
+  BROWSER_NAMED_KEYS,
+  BROWSER_NAV_ACTIONS,
   BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
   BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
+  BROWSER_TEXT_SOURCES,
   BROWSER_VIEW_OUTCOMES,
   BROWSER_WITHHELD_CAUSES,
   BROWSER_WITHHELD_REASONS,
@@ -5894,41 +5904,57 @@ export interface BrowserFrameRef {
   seq: number;
 }
 
+/** A key held through a pointer or key event (`browser.Modifier`). */
+export type BrowserModifier = (typeof BROWSER_MODIFIERS)[number];
+
 /**
- * One event of a batch (`browser.Event`), each kind with its own members, as
- * the route's reference lists them: a member left out is one the kind does
- * not take, or whose absence the reference names (a prompt's own default, an
+ * The members each kind of event takes besides its kind (`browser.Event`), as
+ * the route's reference lists them: a member left out is one the kind does not
+ * take, or whose absence the reference names (a prompt's own default, an
  * option's empty value). A text is the person's words.
  */
-export type BrowserInputEvent =
-  | {
-      kind: "mouse";
-      action: string;
-      x: number;
-      y: number;
-      button?: string;
-      clicks?: number;
-      modifiers?: string[];
-      frame: BrowserFrameRef;
-    }
-  | {
-      kind: "wheel";
-      x: number;
-      y: number;
-      dx: number;
-      dy: number;
-      modifiers?: string[];
-      frame: BrowserFrameRef;
-    }
-  | { kind: "key"; action: string; key?: string; code?: string; modifiers?: string[] }
-  | { kind: "text"; text: string; source: string }
-  | { kind: "tab"; tab: string }
-  | { kind: "nav"; action: string }
-  | { kind: "dialog"; dialog: string; action: string; text?: string }
-  | { kind: "select"; select: string; value?: string }
-  | { kind: "confirm_field"; field: string }
-  | { kind: "copy" }
-  | { kind: "release" };
+interface BrowserInputEventMembers {
+  mouse: {
+    action: (typeof BROWSER_MOUSE_ACTIONS)[number];
+    x: number;
+    y: number;
+    button?: (typeof BROWSER_MOUSE_BUTTONS)[number];
+    clicks?: number;
+    modifiers?: BrowserModifier[];
+    frame: BrowserFrameRef;
+  };
+  wheel: {
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    modifiers?: BrowserModifier[];
+    frame: BrowserFrameRef;
+  };
+  key: {
+    action: (typeof BROWSER_KEY_ACTIONS)[number];
+    key?: (typeof BROWSER_NAMED_KEYS)[number];
+    code?: (typeof BROWSER_KEY_CODES)[number];
+    modifiers?: BrowserModifier[];
+  };
+  text: { text: string; source: (typeof BROWSER_TEXT_SOURCES)[number] };
+  tab: { tab: string };
+  nav: { action: (typeof BROWSER_NAV_ACTIONS)[number] };
+  dialog: { dialog: string; action: (typeof BROWSER_DIALOG_ACTIONS)[number]; text?: string };
+  select: { select: string; value?: string };
+  confirm_field: { field: string };
+  copy: object;
+  release: object;
+}
+
+/**
+ * One event of a batch: a kind of the engine's (`BROWSER_INPUT_EVENT_KINDS`)
+ * and that kind's members, so a kind the engine adds fails to typecheck here
+ * until its members are declared.
+ */
+export type BrowserInputEvent = {
+  [K in (typeof BROWSER_INPUT_EVENT_KINDS)[number]]: { kind: K } & BrowserInputEventMembers[K];
+}[(typeof BROWSER_INPUT_EVENT_KINDS)[number]];
 
 /**
  * A batch's `200` (`browserapi.played`): whether the box applied it whole or

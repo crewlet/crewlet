@@ -349,3 +349,129 @@ export const BROWSER_ASK_LETTERS = ["f", "p", "d"] as const;
  * answered `409 out_of_order`.
  */
 export const BROWSER_BATCH_RESULTS = ["applied", "refused", "out_of_order"] as const;
+
+/**
+ * What each event of a batch is — `browser.EventKinds()`: the union a batch's
+ * events are typed by (`protocol/types.ts`) has a kind for each and no other.
+ * HELD BY `internal/browser.TestTheDashboardBuildsEveryEventAsTheBoxReadsIt`,
+ * as are the lists and the bound below.
+ */
+export const BROWSER_INPUT_EVENT_KINDS = [
+  "mouse",
+  "wheel",
+  "key",
+  "text",
+  "tab",
+  "nav",
+  "dialog",
+  "select",
+  "confirm_field",
+  "copy",
+  "release",
+] as const;
+
+/** What a mouse event does — `browser.MouseActions()`. */
+export const BROWSER_MOUSE_ACTIONS = ["move", "down", "up", "click"] as const;
+
+/** The button a mouse event presses or lets go — `browser.MouseButtons()`. */
+export const BROWSER_MOUSE_BUTTONS = ["left", "middle", "right"] as const;
+
+/** The most clicks one press counts, a triple click's — `browser.MaxClicks`. */
+export const BROWSER_MAX_CLICKS = 3;
+
+/** What a key event does with its key — `browser.KeyActions()`. */
+export const BROWSER_KEY_ACTIONS = ["down", "up", "press"] as const;
+
+/**
+ * The keys a key event names, those that type no text — `browser.NamedKeys()`:
+ * the capture sends a key the person presses by its name only where it is one
+ * of these.
+ */
+export const BROWSER_NAMED_KEYS = [
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "Escape",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Insert",
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6",
+  "F7",
+  "F8",
+  "F9",
+  "F10",
+  "F11",
+  "F12",
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "ContextMenu",
+] as const;
+
+/**
+ * A letter's or digit's key by its place, which a key event names only under
+ * Alt, Control or Meta — `browser.KeyCodes()`: a shortcut's key.
+ */
+export const BROWSER_KEY_CODES = [
+  "KeyA",
+  "KeyB",
+  "KeyC",
+  "KeyD",
+  "KeyE",
+  "KeyF",
+  "KeyG",
+  "KeyH",
+  "KeyI",
+  "KeyJ",
+  "KeyK",
+  "KeyL",
+  "KeyM",
+  "KeyN",
+  "KeyO",
+  "KeyP",
+  "KeyQ",
+  "KeyR",
+  "KeyS",
+  "KeyT",
+  "KeyU",
+  "KeyV",
+  "KeyW",
+  "KeyX",
+  "KeyY",
+  "KeyZ",
+  "Digit0",
+  "Digit1",
+  "Digit2",
+  "Digit3",
+  "Digit4",
+  "Digit5",
+  "Digit6",
+  "Digit7",
+  "Digit8",
+  "Digit9",
+] as const;
+
+/** How a person's committed text came — `browser.TextSources()`. */
+export const BROWSER_TEXT_SOURCES = ["typed", "paste", "ime"] as const;
+
+/** The keys held through a pointer or key event — `browser.Modifiers()`. */
+export const BROWSER_MODIFIERS = ["Alt", "Control", "Meta", "Shift"] as const;
+
+/** Where a nav event takes the tab in view — `browser.NavActions()`. */
+export const BROWSER_NAV_ACTIONS = ["back", "forward", "reload"] as const;
+
+/** How a dialog event answers a page's dialog — `browser.DialogActions()`. */
+export const BROWSER_DIALOG_ACTIONS = ["accept", "dismiss"] as const;

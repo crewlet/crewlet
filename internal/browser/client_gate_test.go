@@ -261,3 +261,39 @@ func TestTheDashboardReadsEveryAnswerToABatch(t *testing.T) {
 			"BROWSER_BATCH_RESULTS to the engine's set", client, engine)
 	}
 }
+
+// THE DASHBOARD BUILDS EVERY EVENT AS THE BOX READS IT, both ways: a batch
+// holding an event of a kind, action, key, source or modifier the engine does
+// not declare is refused whole, the person's other events with it, and the
+// capture sends a key by its name or place only where the box takes one. A
+// copy the engine has outgrown leaves a key or a press it would play unsent.
+//
+// Mutation: drop `ContextMenu` from contract/browser.ts's BROWSER_NAMED_KEYS,
+// or put 2 in BROWSER_MAX_CLICKS, and this names it.
+func TestTheDashboardBuildsEveryEventAsTheBoxReadsIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		engine []string
+	}{
+		{"BROWSER_INPUT_EVENT_KINDS", sortedStrings(browser.EventKinds())},
+		{"BROWSER_MOUSE_ACTIONS", sortedStrings(browser.MouseActions())},
+		{"BROWSER_MOUSE_BUTTONS", sortedStrings(browser.MouseButtons())},
+		{"BROWSER_KEY_ACTIONS", sortedStrings(browser.KeyActions())},
+		{"BROWSER_NAMED_KEYS", sortedStrings(browser.NamedKeys())},
+		{"BROWSER_KEY_CODES", sortedStrings(browser.KeyCodes())},
+		{"BROWSER_TEXT_SOURCES", sortedStrings(browser.TextSources())},
+		{"BROWSER_MODIFIERS", sortedStrings(browser.Modifiers())},
+		{"BROWSER_NAV_ACTIONS", sortedStrings(browser.NavActions())},
+		{"BROWSER_DIALOG_ACTIONS", sortedStrings(browser.DialogActions())},
+	} {
+		if client := clientList(t, c.name); !slices.Equal(client, c.engine) {
+			t.Errorf("the dashboard builds %v and a box reads %v: change contract/browser.ts's %s to the "+
+				"engine's set", client, c.engine, c.name)
+		}
+	}
+	if client := clientNumber(t, "BROWSER_MAX_CLICKS"); client != browser.MaxClicks {
+		t.Errorf("contract/browser.ts's BROWSER_MAX_CLICKS is %d and the engine's bound %d: change it to the "+
+			"engine's", client, browser.MaxClicks)
+	}
+}

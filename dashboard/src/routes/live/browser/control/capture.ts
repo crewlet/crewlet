@@ -1,0 +1,523 @@
+/**
+ * A person's keys, pointer and text on a held seat's browser, made into the
+ * events its input route plays (docs/reference/api-endpoints.md,
+ * `POST /executors/{turn_id}/browser/input`) and queued to its outbox.
+ *
+ * # Where it listens
+ *
+ * On the picture, through its element's props: the mouse's presses, moves and
+ * let gos, each read on the frame drawn (`mapping.ts`), a press taking the
+ * pointer so its let go comes back wherever it lands. The wheel and the text
+ * an edit puts in are read by listeners of their own, since React's wheel
+ * listener is passive, so the dashboard would scroll too, and its
+ * `onBeforeInput` carries no `inputType`, so a phone's Backspace would read as
+ * nothing. Keys and text are read on a sink, a hidden text area a press on
+ * the picture focuses, so an input method composes in it; it brings up no
+ * keyboard on a phone, whose words go through the text-input mode's field.
+ * Every key it reads is claimed (`preventDefault`) but a character it types
+ * and a paste, so the dashboard's chords, which skip a claimed key, stand
+ * aside. It never joins the kit's layer stack, which would cover the page and
+ * close its stream.
+ *
+ * # Keys and text
+ *
+ * A named key goes as itself, with the modifiers held, again as it repeats. A
+ * bare modifier never goes alone, but rides the events it is held through,
+ * and the box keeps it down until a later event names others. A letter or
+ * digit held with Control or Meta, or with Alt off an Apple platform, goes by
+ * its place (`code`), a shortcut, AltGr's characters and a Mac's Option ones
+ * going as the text they type; Command goes as Control, the box being
+ * Chromium on Linux, whose shortcuts are Control's. A Mac's caret and
+ * deletion chords, which that Chromium binds otherwise, go as the Linux
+ * chords doing the same ([MAC_CHORDS]). A key an input method reports as 229
+ * goes by what it does to the text. Mod+C and Mod+X go through the outbox's
+ * copy, the cut's key in its batch; Mod+V is left to the browser, whose paste
+ * goes as text.
+ *
+ * Space and every other character go as the text the sink commits, an input
+ * method's once, at its commit, since the engine's keys name no Space, and a
+ * letter only as a shortcut. The box puts text into the field in focus; where
+ * the focus takes keys alone (a page, a button, a video) it presses each
+ * character as its key, once the outbox has the person's word for that page,
+ * so Space scrolls and a page's own `/` or `j` works. It presses no paste
+ * there, whose characters would be keys the person never pressed, so each text
+ * says how it came (`source`). The text-input mode's goes as typed only where
+ * all of it was ([edited]). A text names no modifiers, so Space under Shift is
+ * a plain one.
+ *
+ * # Leaving
+ *
+ * Escape held 2 s leaves capture, the browser's own way out of keyboard lock;
+ * let go sooner, or cut short by another key, it reaches the page. As the
+ * person's hands leave the browser (the sink losing focus, the leave hold,
+ * the panel leaving view, [Capture.leave]), what the box holds down, a button
+ * or a modifier an event played with, is let go ([CaptureOutbox.release]).
+ * The panel coming down sends nothing: the person's own end of the hold takes
+ * it down, and the box lets go of everything at every end.
+ *
+ * Nothing a person types, pastes or copies is logged here.
+ */
+
+import { isApplePlatform, isComposing } from "@crewlethq/ui";
+import {
+  useEffect,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type CompositionEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
+import {
+  BROWSER_KEY_CODES,
+  BROWSER_MAX_CLICKS,
+  BROWSER_MODIFIERS,
+  BROWSER_NAMED_KEYS,
+  BROWSER_WHEEL_MAX,
+} from "~/contract/browser.ts";
+import type {
+  BrowserFrameMeta,
+  BrowserFrameRef,
+  BrowserInputEvent,
+  BrowserModifier,
+} from "~/protocol/types.ts";
+import { contentBox, pagePoint } from "./mapping.ts";
+import type { CopyAnswer } from "./outbox.ts";
+
+/** Where the capture's events go: the launch's outbox ([outboxOf]), as the capture uses it. */
+export interface CaptureOutbox {
+  accepting(): boolean;
+  push(events: BrowserInputEvent[]): boolean;
+  copy(after?: BrowserInputEvent[]): Promise<CopyAnswer>;
+  /** Lets go of what the box holds down, sending nothing where it holds nothing. */
+  release(): void;
+}
+
+export interface CaptureOptions {
+  outbox: CaptureOutbox;
+  /** The frame drawn now, null with none: a point is read on its figures, and names it. */
+  frame: () => BrowserFrameMeta | null;
+  /** A copy asked, its answer to come: called within the person's key press, as a clipboard write must be. */
+  onCopy: (answer: Promise<CopyAnswer>) => void;
+  /** The leave hold ended capture: the panel takes focus. */
+  onLeave: () => void;
+}
+
+/**
+ * How long Escape is held to leave capture. TWO SECONDS: as long as Chrome has
+ * a person hold it to leave keyboard lock, so a person may know it already.
+ */
+const LEAVE_HOLD_MS = 2_000;
+
+/** A wheel's line, in CSS pixels: Blink's own step, so a mouse scrolling by lines (Firefox's) scrolls as far. */
+const WHEEL_LINE_PX = 40;
+
+type Kind<K extends BrowserInputEvent["kind"]> = Extract<BrowserInputEvent, { kind: K }>;
+type NamedKey = NonNullable<Kind<"key">["key"]>;
+type KeyCode = NonNullable<Kind<"key">["code"]>;
+type MouseButton = NonNullable<Kind<"mouse">["button"]>;
+
+const NAMED = new Set<string>(BROWSER_NAMED_KEYS);
+const CODES = new Set<string>(BROWSER_KEY_CODES);
+/** The modifiers as keys of their own, which go only as the modifiers of another event. */
+const BARE = new Set<string>(BROWSER_MODIFIERS);
+
+/** The mouse's buttons by a DOM event's `button`; its back and forward buttons are none of the box's. */
+const BUTTONS: Partial<Record<number, MouseButton>> = { 0: "left", 1: "middle", 2: "right" };
+
+/** How an edit's `inputType` says it only typed, corrected or took away words, bringing none in from elsewhere. */
+const TYPING =
+  /^(insert(Text|ReplacementText|LineBreak|Paragraph|Transpose|CompositionText|FromComposition)$|delete)/;
+
+/** What an edit reported by its `beforeinput` alone (a key an input method calls 229) does, as a named key. */
+const EDITS: Partial<Record<string, NamedKey>> = {
+  insertLineBreak: "Enter",
+  insertParagraph: "Enter",
+  deleteContentBackward: "Backspace",
+  deleteContentForward: "Delete",
+};
+
+/** The modifier keys a DOM event says are held. */
+interface Held {
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}
+
+/** The modifiers e holds as the box names them, in its order: Command as Control on an Apple platform. */
+function modifiersOf(e: Held): BrowserModifier[] {
+  const apple = isApplePlatform();
+  const held: Record<BrowserModifier, boolean> = {
+    Alt: e.altKey,
+    Control: e.ctrlKey || (apple && e.metaKey),
+    Meta: !apple && e.metaKey,
+    Shift: e.shiftKey,
+  };
+  return BROWSER_MODIFIERS.filter((m) => held[m]);
+}
+
+/**
+ * A Mac's caret and deletion chords, by the one modifier held (Command as
+ * `Meta`, Option as `Alt`) and the key, as the key and modifiers of the
+ * chord doing the same in the box's Chromium on Linux, as measured there:
+ * Command with left or right goes to the line's ends, with up or down to the
+ * text's; Option with left, right, Backspace or Delete goes by the word; and
+ * Command with Backspace deletes to the line's start. Any other chord goes as
+ * its keys, Command as Control.
+ */
+const MAC_CHORDS: Partial<Record<string, { key: NamedKey; modifiers: BrowserModifier[] }>> = {
+  "Meta ArrowLeft": { key: "Home", modifiers: [] },
+  "Meta ArrowRight": { key: "End", modifiers: [] },
+  "Meta ArrowUp": { key: "Home", modifiers: ["Control"] },
+  "Meta ArrowDown": { key: "End", modifiers: ["Control"] },
+  "Alt ArrowLeft": { key: "ArrowLeft", modifiers: ["Control"] },
+  "Alt ArrowRight": { key: "ArrowRight", modifiers: ["Control"] },
+  "Alt Backspace": { key: "Backspace", modifiers: ["Control"] },
+  "Alt Delete": { key: "Delete", modifiers: ["Control"] },
+  "Meta Backspace": { key: "Backspace", modifiers: ["Control", "Shift"] },
+};
+
+/**
+ * A named key's event as the box takes it: a Mac's caret or deletion chord
+ * ([MAC_CHORDS]) as Linux's, Shift beside an arrow kept, and any other key
+ * with the modifiers e holds.
+ */
+function namedKey(key: NamedKey, e: Held): { key: NamedKey; modifiers?: BrowserModifier[] } {
+  const one = e.metaKey !== e.altKey && !e.ctrlKey ? (e.metaKey ? "Meta" : "Alt") : null;
+  const arrow = key.startsWith("Arrow");
+  const mac =
+    one && isApplePlatform() && (arrow || !e.shiftKey) ? MAC_CHORDS[`${one} ${key}`] : null;
+  if (!mac) return { key, ...holding(modifiersOf(e)) };
+  const held = BROWSER_MODIFIERS.filter(
+    (m) => mac.modifiers.includes(m) || (m === "Shift" && e.shiftKey),
+  );
+  return { key: mac.key, ...holding(held) };
+}
+
+/** An event's modifiers member: left out with none held. */
+function holding(modifiers: BrowserModifier[]): { modifiers?: BrowserModifier[] } {
+  return modifiers.length > 0 ? { modifiers } : {};
+}
+
+/** The key a shortcut names by its place: the letter or digit typed, else the key's own place. */
+function codeOf(e: { key: string; code: string }): KeyCode | null {
+  const typed = e.key.length === 1 ? e.key.toUpperCase() : "";
+  let code = e.code;
+  if (/^[A-Z]$/.test(typed)) code = `Key${typed}`;
+  else if (/^\d$/.test(typed)) code = `Digit${typed}`;
+  return CODES.has(code) ? (code as KeyCode) : null;
+}
+
+/** text as the box takes it: its line ends as line feeds, and no control but those and the tab. */
+function committed(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+}
+
+/** A wheel's delta within the engine's bound. */
+function wheelDelta(delta: number): number {
+  return Math.max(-BROWSER_WHEEL_MAX, Math.min(BROWSER_WHEEL_MAX, delta));
+}
+
+/** A point read on the picture: where it lands on the page, and the frame it was read on. */
+interface Point {
+  x: number;
+  y: number;
+  frame: BrowserFrameRef;
+}
+
+/** One picture's and its sink's listeners, made once a panel ([useCapture]) and reading its newest options. */
+class Capturer {
+  options!: CaptureOptions;
+  private sinkEl: HTMLTextAreaElement | null = null;
+  /** The buttons the person holds down on the picture, as sent. */
+  private readonly buttons = new Set<MouseButton>();
+  /** Escape held: its modifiers, and whether another key cut its hold short and sent it. */
+  private escape: { modifiers: BrowserModifier[]; sent: boolean } | null = null;
+  private leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** An input method is composing in the sink, whose words stay there until it commits. */
+  private composing = false;
+
+  private point(el: Element, clientX: number, clientY: number): Point | null {
+    const frame = this.options.frame();
+    const p = frame && pagePoint(frame, contentBox(el), clientX, clientY);
+    return p ? { x: p.x, y: p.y, frame: { boot: frame.boot, seq: frame.seq } } : null;
+  }
+
+  /** Lets go of what the box holds down, as the person's hands leave the browser. */
+  private letGo(): void {
+    this.buttons.clear();
+    this.options.outbox.release();
+  }
+
+  private sendEscape(modifiers: BrowserModifier[]): void {
+    this.options.outbox.push([
+      { kind: "key", action: "press", key: "Escape", ...holding(modifiers) },
+    ]);
+  }
+
+  /** Ends the leave hold, sending nothing. */
+  readonly stop = (): void => {
+    clearTimeout(this.leaveTimer);
+    this.leaveTimer = undefined;
+    this.escape = null;
+  };
+
+  /** Capture ends: focus leaves the sink, and what the box holds down is let go. */
+  readonly leave = (): void => {
+    this.stop();
+    // The sink's blur lets go (its onBlur); one without focus lets go here.
+    if (this.sinkEl && this.sinkEl === document.activeElement) this.sinkEl.blur();
+    else this.letGo();
+  };
+
+  private readonly leftByHold = (): void => {
+    this.leave();
+    this.options.onLeave();
+  };
+
+  private readonly wheel = (e: WheelEvent): void => {
+    const frame = this.options.frame();
+    const el = e.currentTarget;
+    const at = el instanceof Element ? this.point(el, e.clientX, e.clientY) : null;
+    if (!frame || !at || !this.options.outbox.accepting()) return;
+    e.preventDefault();
+    // A page across is the viewport's width, a page down its height, in CSS pixels.
+    const unit = (page: number): number =>
+      e.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? WHEEL_LINE_PX
+        : e.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? page / frame.page_scale
+          : 1;
+    const dx = wheelDelta(e.deltaX * unit(frame.device_width));
+    const dy = wheelDelta(e.deltaY * unit(frame.device_height));
+    if (dx === 0 && dy === 0) return;
+    this.options.outbox.push([{ kind: "wheel", ...at, dx, dy, ...holding(modifiersOf(e)) }]);
+  };
+
+  private readonly beforeInput = (e: InputEvent): void => {
+    if (e.isComposing) return;
+    const key = EDITS[e.inputType];
+    const text = e.inputType === "insertText" && e.data ? committed(e.data) : "";
+    if (!key && !text) return;
+    e.preventDefault();
+    if (key) this.options.outbox.push([{ kind: "key", action: "press", key }]);
+    else this.options.outbox.push([{ kind: "text", text, source: "typed" }]);
+  };
+
+  readonly picture = {
+    ref: (el: HTMLElement | null) => {
+      el?.addEventListener("wheel", this.wheel, { passive: false });
+      return () => el?.removeEventListener("wheel", this.wheel);
+    },
+    onPointerDown: (e: PointerEvent<HTMLElement>): void => {
+      if (this.options.outbox.accepting()) e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    onMouseDown: (e: MouseEvent<HTMLElement>): void => {
+      const { outbox } = this.options;
+      if (!outbox.accepting()) return;
+      e.preventDefault();
+      this.sinkEl?.focus({ preventScroll: true });
+      const button = BUTTONS[e.button];
+      const at = this.point(e.currentTarget, e.clientX, e.clientY);
+      if (!button || !at) return;
+      const clicks = Math.min(Math.max(e.detail, 1), BROWSER_MAX_CLICKS);
+      const held = holding(modifiersOf(e));
+      if (outbox.push([{ kind: "mouse", action: "down", ...at, button, clicks, ...held }])) {
+        this.buttons.add(button);
+      }
+    },
+    onMouseMove: (e: MouseEvent<HTMLElement>): void => {
+      const at = this.point(e.currentTarget, e.clientX, e.clientY);
+      if (!at || !this.options.outbox.accepting()) return;
+      this.options.outbox.push([
+        { kind: "mouse", action: "move", ...at, ...holding(modifiersOf(e)) },
+      ]);
+    },
+    onMouseUp: (e: MouseEvent<HTMLElement>): void => {
+      const button = BUTTONS[e.button];
+      if (!button || !this.buttons.delete(button)) return;
+      const at = this.point(e.currentTarget, e.clientX, e.clientY);
+      const up: BrowserInputEvent | null = at && { kind: "mouse", action: "up", ...at, button };
+      // Let go off the page, or not taken, the press still ends.
+      if (!up || !this.options.outbox.push([{ ...up, ...holding(modifiersOf(e)) }])) {
+        this.options.outbox.release();
+      }
+    },
+    onContextMenu: (e: MouseEvent<HTMLElement>): void => {
+      if (this.options.outbox.accepting()) e.preventDefault();
+    },
+  };
+
+  readonly sink = {
+    ref: (el: HTMLTextAreaElement | null) => {
+      this.sinkEl = el;
+      el?.addEventListener("beforeinput", this.beforeInput);
+      return () => {
+        el?.removeEventListener("beforeinput", this.beforeInput);
+        if (this.sinkEl === el) this.sinkEl = null;
+      };
+    },
+    onKeyDownCapture: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+      if (isComposing(e)) return;
+      const { outbox } = this.options;
+      const held = modifiersOf(e);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (this.escape) return;
+        this.escape = { modifiers: held, sent: false };
+        this.leaveTimer = setTimeout(this.leftByHold, LEAVE_HOLD_MS);
+        return;
+      }
+      if (this.escape && !this.escape.sent) {
+        // Another key cuts the hold short: the person meant Escape, and it goes first.
+        clearTimeout(this.leaveTimer);
+        this.escape.sent = true;
+        this.sendEscape(this.escape.modifiers);
+      }
+      if (BARE.has(e.key)) {
+        e.preventDefault();
+        return;
+      }
+      if (NAMED.has(e.key)) {
+        e.preventDefault();
+        outbox.push([{ kind: "key", action: "press", ...namedKey(e.key as NamedKey, e) }]);
+        return;
+      }
+      const altGraph = e.getModifierState("AltGraph");
+      const shortcut = !altGraph && (e.ctrlKey || e.metaKey || (!isApplePlatform() && e.altKey));
+      // A character goes as the text the sink commits.
+      if (!shortcut) return;
+      const code = codeOf(e);
+      const chord = held.join("+");
+      // The browser's own paste, whose text the paste event reads.
+      if (code === "KeyV" && (chord === "Control" || chord === "Control+Shift")) return;
+      e.preventDefault();
+      if (!code) return;
+      if (chord === "Control" && (code === "KeyC" || code === "KeyX")) {
+        const cut: BrowserInputEvent = { kind: "key", action: "press", code, modifiers: held };
+        this.options.onCopy(outbox.copy(code === "KeyX" ? [cut] : []));
+        return;
+      }
+      outbox.push([{ kind: "key", action: "press", code, ...holding(held) }]);
+    },
+    onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+      const escape = this.escape;
+      if (e.key !== "Escape" || !escape) return;
+      e.preventDefault();
+      this.stop();
+      if (!escape.sent) this.sendEscape(escape.modifiers);
+    },
+    onCompositionStart: (): void => {
+      this.composing = true;
+    },
+    onCompositionEnd: (e: CompositionEvent<HTMLTextAreaElement>): void => {
+      this.composing = false;
+      e.currentTarget.value = "";
+      const text = committed(e.data);
+      if (text) this.options.outbox.push([{ kind: "text", text, source: "ime" }]);
+    },
+    // The sink holds no words but a composition's, which an input method reads back.
+    onInput: (e: FormEvent<HTMLTextAreaElement>): void => {
+      if (!this.composing) e.currentTarget.value = "";
+    },
+    onPaste: (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+      e.preventDefault();
+      const text = committed(e.clipboardData.getData("text/plain"));
+      if (text) this.options.outbox.push([{ kind: "text", text, source: "paste" }]);
+    },
+    onBlur: (): void => {
+      this.stop();
+      this.letGo();
+    },
+    inputMode: "none" as const,
+    autoCapitalize: "off",
+    autoComplete: "off",
+    autoCorrect: "off",
+    spellCheck: false,
+  };
+}
+
+/** The text-input mode's draft. */
+interface Draft {
+  words: string;
+  /** Whether any of words may have come in other than by typing. */
+  pasted: boolean;
+  /** Whether the field ever held such words, which an undo may bring back. */
+  pastedBefore: boolean;
+}
+
+/**
+ * The draft as an edit leaves it, holding words. An edit that is not typing (a
+ * paste, a drop, one that does not say) may have brought words in; an undo or
+ * a redo does not say whose words it brings back, so it may bring any the
+ * field held. Words typed over the whole draft leave nothing of it; an input
+ * method's may be a pasted word it took up again, so they clear nothing.
+ */
+function edited(draft: Draft, words: string, edit: Event): Draft {
+  const { inputType, data } = edit instanceof InputEvent ? edit : { inputType: "", data: null };
+  const undone = inputType === "historyUndo" || inputType === "historyRedo";
+  const broughtIn = !undone && !TYPING.test(inputType);
+  const pastedBefore = draft.pastedBefore || broughtIn;
+  const typedOver = inputType === "insertText" && data === words;
+  const pasted = undone ? pastedBefore : broughtIn || (draft.pasted && !typedOver);
+  return { words, pasted: pasted && words !== "", pastedBefore };
+}
+
+/** The capture's props for the picture, its sink and the text-input mode's field, and its end. */
+export interface Capture {
+  /** Spread on the frame's `<img>`. */
+  picture: Capturer["picture"];
+  /** Spread on a visually hidden `<textarea>` beside it, where keys and text are read. */
+  sink: Capturer["sink"];
+  /**
+   * The text-input mode's field, for input methods and phones: what it holds
+   * goes as one text at Enter or [send], a paste where any of it may have come
+   * in other than by typing, and stays where it is not taken.
+   */
+  field: {
+    value: string;
+    onChange: (e: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
+    onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => void;
+  };
+  send: () => void;
+  /** Capture ends while the hold goes on, as the panel leaves view: what is held is let go. */
+  leave: () => void;
+}
+
+/** A held browser's capture of a person's input: made once a panel, and reading its newest options. */
+export function useCapture(options: CaptureOptions): Capture {
+  const [capturer] = useState(() => new Capturer());
+  capturer.options = options;
+  const [draft, setDraft] = useState<Draft>({ words: "", pasted: false, pastedBefore: false });
+  // Coming down ends a leave hold, and sends nothing.
+  useEffect(() => capturer.stop, [capturer]);
+  const send = (): void => {
+    const text = committed(draft.words);
+    const source = draft.pasted ? "paste" : "typed";
+    if (text && options.outbox.push([{ kind: "text", text, source }])) {
+      setDraft({ ...draft, words: "", pasted: false });
+    }
+  };
+  return {
+    picture: capturer.picture,
+    sink: capturer.sink,
+    field: {
+      value: draft.words,
+      onChange: (e) => {
+        const words = e.target.value;
+        const edit = e.nativeEvent;
+        setDraft((d) => edited(d, words, edit));
+      },
+      onKeyDown: (e) => {
+        if (e.key !== "Enter" || e.shiftKey || isComposing(e)) return;
+        e.preventDefault();
+        send();
+      },
+    },
+    send,
+    leave: capturer.leave,
+  };
+}
