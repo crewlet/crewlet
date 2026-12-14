@@ -7190,9 +7190,15 @@ capture keeps them (`Capture.ShedPlans`, record version 18, the
 `shed_plans` column), and Sessions, `read_session` and the dashboard say
 them. A plan is worth less than its conversation: one runaway plan write
 would otherwise make the whole session `too_large`. Only a pack still past
-the bound with every plan file shed is refused whole, as `too_large`. An
-older applier retains a capture naming a shed until it is upgraded, as it
-does a trimmed one. A read of a session's plans is held to a transcript
+the bound with every plan file shed is refused whole, as `too_large`. The
+capture names a shed only once every node applying the executor log reads
+version 18 (`SessionPolicy.ShedRead`, from `statelog.Readers`): an older
+applier would retain the capture, and the seat's continuation with it, so
+until then a pack that shed is refused as `too_large`, as before plans were
+shed. The paths are the harness's, which its model may have named: a shed
+path is somebody's name (`untrusted:"name"`), its note fenced, and the box's
+word on it is held to the pack's shape and the archive's size, never
+trusted past them. A read of a session's plans is held to a transcript
 page's size (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
 transcript's).
 
