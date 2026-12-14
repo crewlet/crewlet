@@ -9,8 +9,9 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A QWEN CODE SESSION CARRIED BETWEEN BOXES is its one chat file
-// (chatcarry.go): `~/.qwen/projects/<key>/chats/<id>.jsonl`, the key the
+// A QWEN CODE SESSION CARRIED BETWEEN BOXES is its chat file (chatcarry.go),
+// with its task list beside it where it keeps one ([sessionPlans]):
+// `~/.qwen/projects/<key>/chats/<id>.jsonl`, the key the
 // working directory's realpath with every character but a letter or a digit a
 // dash, which nothing pins. A resume checks only the first line's `cwd`, so
 // the restore ([qwenHelperScript]'s `restore`) rewrites that field and files
@@ -26,10 +27,11 @@ import (
 
 // qwenArchiveFormat is the layout a Qwen Code run packs its session in: one
 // gzipped tar of the chat file, named `projects/<key>/chats/<id>.jsonl`
-// relative to [Paths.QwenDir], the key the packing box's own. A change to what
-// is packed, or where it is restored to, is a new format, which a box of this
-// build refuses.
-const qwenArchiveFormat = 1
+// relative to [Paths.QwenDir], the key the packing box's own, and its task
+// list, `todos/<id>.json`, where the box holds one ([sessionPlans]). A change
+// to what is packed, or where it is restored to, is a new format, which a box
+// of this build refuses.
+const qwenArchiveFormat = 2
 
 var (
 	_ resumer = QwenCode{}
@@ -132,6 +134,9 @@ func qwenGate(paths Paths, fresh []freshCopy) chatGate {
 		`rf=`,
 		`for f in "$in"/projects/*/chats/"$s".jsonl; do if [ -z "$rf" ] && [ -f "$f" ] && [ ! -L "$f" ]; then rf=$f; fi; done`,
 		`[ -n "$rf" ]`,
+		// ITS PLANS AND TASK LISTS ([sessionPlans]), before the chat file, so a
+		// box that holds the session holds what was restored with it.
+		planRestore(QwenCodeName, paths, `"$in"`),
 		// FILED UNDER THIS DIRECTORY'S KEY, its first line's cwd rewritten to
 		// the realpath, every other key's copy of it removed.
 		`node ` + q(paths.QwenHelper()) + ` restore ` + q(paths.QwenHelperConfig()) + ` "$s" "$rf"`,

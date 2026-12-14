@@ -28,8 +28,8 @@ import (
 // directory, task list) beside what a capture must never take: file-edit
 // snapshots, the harness's own state, a login, auto memory and another session.
 // It refuses to resume a session not filed in some project directory, as Claude
-// Code does from 2.1.223 ("No conversation found"), and ends on a success naming
-// its session.
+// Code does from 2.1.223 ("No conversation found"), copies the task list it
+// found to tasks-held in the home, and ends on a success naming its session.
 func sessionHarness(release string) string {
 	return `#!/bin/sh
 if [ "$1" = --version ]; then echo '` + release + ` (Claude Code)'; exit 0; fi
@@ -39,6 +39,7 @@ s= prev=; for a; do case "$prev" in --session-id|--resume) s=$a;; esac; prev=$a;
 cfg=$CLAUDE_CONFIG_DIR p=$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME
 found=; for f in "$cfg"/projects/*/"$s".jsonl; do [ -s "$f" ] && found=1; done
 case " $* " in *" --resume "*) [ -n "$found" ] || { echo "No conversation found with session ID: $s" >&2; exit 1; };; esac
+if [ -f "$cfg/tasks/$s/1.json" ]; then cp "$cfg/tasks/$s/1.json" "$HOME/tasks-held"; fi
 mkdir -p "$p/$s/subagents" "$p/$s/tool-results" "$cfg/tasks/$s" "$cfg/file-history/$s" "$p/memory"
 printf '{"type":"user","sessionId":"%s"}\n' "$s" >> "$p/$s.jsonl"
 echo subagent > "$p/$s/subagents/agent-1.jsonl"
@@ -448,7 +449,8 @@ func TestTheCapturePacksTheSessionAndNothingElse(t *testing.T) {
 //
 // Mutation: write the archive before the clear, restore it outside the pinned
 // project directory, or resume only a session the box already held, and the
-// second run starts a session of its own.
+// second run starts a session of its own; restore no task list, and the
+// harness finds none.
 func TestACarriedSessionIsRestoredIntoAFreshBoxAndResumed(t *testing.T) {
 	t.Parallel()
 	first, a := sessionBox(t, "2.1.310")
@@ -479,6 +481,9 @@ func TestACarriedSessionIsRestoredIntoAFreshBoxAndResumed(t *testing.T) {
 		if boxFile(t, b, restored) == "" {
 			t.Errorf("%s was not restored", restored)
 		}
+	}
+	if held := boxFile(t, b, b.Home()+"/tasks-held"); held != "task\n" {
+		t.Errorf("the resumed harness found the task list %q, want the carried one", held)
 	}
 	// Two lines: the carried run's, and the one the resumed harness appended.
 	if n := strings.Count(boxFile(t, b, transcriptOf(b, ran.SessionID)), "\n"); n != 2 {

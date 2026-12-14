@@ -117,6 +117,21 @@
 // path's run, `409 control_not_held` naming how it ended otherwise, so a
 // renewal through another run's path renews nothing.
 //
+// A TAKE IS ANSWERED 202 ONLY ONCE THE STORE HOLDS IT ANSWERED: recorded, then
+// marked (coord.BrowserControls' AnswerBrowserControl), a mark every later
+// write of the tenure keeps. The same take asked again keeps its tenure, so an
+// ask that fails once the store may hold it (its store answer lost, its record
+// refused, its mark unanswered) cannot tell its tenure from one another ask,
+// on any node, was answered for; only the mark can. The ask withdraws it,
+// which the store refuses for a marked tenure, the mark and the withdrawal
+// each one compare-and-set, and answers as it then finds it: the same 202
+// wherever it is held and marked, by another ask's mark or by its own whose
+// answer was lost, else 503. A tenure no ask marked is so let go at once, or
+// lapses unrenewed where the store does not answer. An ask whose tenure ended
+// before its mark, let go by another ask of the take or ended otherwise, finds
+// it so, records its end, and is 503 naming [retakeRetry]: asked again, the
+// take is answered afresh.
+//
 // OFFERED EXACTLY WHERE A TAKE WOULD REACH THE STORE: `may_control`, on the
 // browser's state and on a stream of it, is whether a take by the reader
 // would be admitted and find a browser it can hold, so it is offered nowhere
@@ -139,15 +154,15 @@
 //
 // EVERY TENURE IS AUDITED, `executor_browser_controlled`, each record under
 // an id and an instant its tenure fixes, so a gesture asked again after its
-// answer was lost records what the first did, once: `taken` before the 202;
-// a take whose record cannot be published 503 and let go, and one whose
-// store answer was lost read back, recorded and let go, either left to lapse
-// unrenewed where the store does not answer that too, the box having perhaps
-// begun to hold the agent off, which the hold's trace and the run's record
-// keep; `released` and `revoked` wherever the store holds the caller's tenure
-// so ended, a `DELETE` answering 204 whatever it found, or 503 where the
-// store did not answer. What the person did in the browser is the hold's
-// trace and the run's record's (internal/browser/control).
+// answer was lost records what the first did, once: `taken` before the mark
+// and the 202; for a take let go as above, the box having perhaps begun to
+// hold the agent off, which the hold's trace and the run's record keep,
+// `taken`, published again where its own publish failed, since that may have
+// landed with its answer lost, and then, where `taken` is published, how it
+// ended at their hand; `released` and `revoked` wherever the store holds the
+// caller's tenure so ended, a `DELETE` answering 204 whatever it found, or 503
+// where the store did not answer. What the person did in the browser is the
+// hold's trace and the run's record's (internal/browser/control).
 //
 // # Handing it back
 //
@@ -200,11 +215,11 @@
 // before, shared for ten seconds, the stream showing the change once the hub
 // reads it. Everything else keeps the sharing: a change a gesture on another
 // node stored, one the holder made on its own (`idle`, `job_ended`) or one
-// whose answer was lost, and the box's hold, reach a read within ten seconds
-// and a stream at once. A read names no change it must show: the holder answers
-// from memory, never waiting on the store, and a free browser names no epoch to
-// judge one by. A change costs the holder at most one ask more, as it costs the
-// store a write.
+// whose answer was lost, a take's among them whatever it is answered, and the
+// box's hold, reach a read within ten seconds and a stream at once. A read
+// names no change it must show: the holder answers from memory, never waiting
+// on the store, and a free browser names no epoch to judge one by. A change
+// costs the holder at most one ask more, as it costs the store a write.
 //
 // A hand-back stores its end through the seat's holder, whose compare-and-set
 // answered true (`delivered`, or `none` with no note), or, nobody heard

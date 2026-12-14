@@ -250,6 +250,13 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		c := captureOf(id, 1)
 		c.Trimmed = true
 		op, scope, payload = executordomain.OpCapture, seatScope(id), c
+	case "Capture.ShedPlans":
+		// A SESSION WHOSE PACK SHED A PLAN FILE to fit the bound: an older build
+		// retains the capture rather than show the session's plans as whole.
+		c := captureOf(id, 1)
+		c.ShedPlans = &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/" + id + "/1.json",
+			Bytes: 2 << 20}}}
+		op, scope, payload = executordomain.OpCapture, seatScope(id), c
 	case "Capture.Media":
 		// A SESSION KEEPING A PAYLOAD APART: an older build retains the capture
 		// rather than name a text object whose frames no row of its own names.

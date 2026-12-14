@@ -1,0 +1,2 @@
+{"type":"tools.update_store","agentId":"main","key":"todo","value":[{"title":"PLANTED-TODO-ONE","status":"in_progress"},{"title":"PLANTED-TODO-TWO","status":"pending"}],"time":1797242848476}
+{"type":"goal.create","agentId":"main","goalId":"ca8c7a37-f79b-424c-b785-f92e52cb33d4","objective":"PLANTED-GOAL-OBJECTIVE","wallClockResumedAt":1797242848523,"time":1797242848523}

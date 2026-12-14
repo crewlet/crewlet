@@ -104,6 +104,12 @@ type Capture struct {
 	// [trimmedVersion].
 	Trimmed bool `json:"trimmed,omitempty"`
 
+	// ShedPlans is the plan files the session's pack left out, largest first,
+	// to keep it within the bound once its record was cut
+	// ([executorkeep.ShedPlans]): every reader of the row names them. Nil
+	// where none were. Stamped [shedPlansVersion].
+	ShedPlans *executorkeep.ShedPlans `json:"shed_plans,omitempty"`
+
 	// ReadThrough is the packed log position the turn's first launch read
 	// its conversation's head at (zero where none), and Absorbs the turns
 	// that read handed out ([Head.Absorbs]): exactly what the turn's `end`

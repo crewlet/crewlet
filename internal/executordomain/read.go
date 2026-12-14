@@ -109,6 +109,11 @@ type Session struct {
 	// to what its harness's resume loads, said by [Session.TrimmedNote].
 	Trimmed bool
 
+	// ShedPlans is the newest capture's ([Capture.ShedPlans]): the plan files
+	// its pack left out to fit the bound, said by [Session.ShedNote]; nil for
+	// none.
+	ShedPlans *executorkeep.ShedPlans
+
 	// CapturedAt is the broker's instant for the newest capture, zero on a
 	// row nothing was captured into.
 	CapturedAt time.Time
@@ -286,6 +291,16 @@ func (s Session) TrimmedNote() string {
 	return TrimmedSentence
 }
 
+// ShedNote is a row whose kept session's pack shed plan files
+// ([Session.ShedPlans]) in a reader's words, "" of any other: the one sentence
+// of it, naming each file and its size ([executorkeep.ShedPlans.Sentence]).
+func (s Session) ShedNote() string {
+	if s.ShedPlans == nil || !s.HasObject() {
+		return ""
+	}
+	return s.ShedPlans.Sentence()
+}
+
 // TrimmedSentence is what [Session.TrimmedNote] says.
 const TrimmedSentence = "The history before this session's newest compaction was trimmed to keep it " +
 	"within the bound a kept session is held to: its transcript begins there."
@@ -426,7 +441,7 @@ const sessionColumns = `agent_handle, turn_id, conversation_key, work_key, harne
 	archive_format, launch_seq, capture_seq, home, workspace, captured_at,
 	read_through, absorbs, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
 	base_turn, context_tokens, interrupted, retired_by, retired_loss, entry, trimmed,
-	archive_bytes, plain_bytes`
+	archive_bytes, plain_bytes, shed_plans`
 
 // scanSession reads one row.
 func scanSession(row rowScanner) (Session, error) {
@@ -438,7 +453,7 @@ func scanSession(row rowScanner) (Session, error) {
 		captured, readThrough int64
 		endedAt, endSeq       sql.NullInt64
 		outcome, ending       string
-		absorbs               string
+		absorbs, shed         string
 		delivered             int
 		interrupted, trimmed  int
 	)
@@ -447,10 +462,18 @@ func scanSession(row rowScanner) (Session, error) {
 		&s.ArchiveFormat, &s.LaunchSeq, &s.CaptureSeq, &s.Home, &s.Workspace, &captured,
 		&readThrough, &absorbs, &endedAt, &endSeq, &outcome, &delivered, &ending,
 		&s.AskExcerpt, &s.BaseTurn, &s.ContextTokens, &interrupted, &s.RetiredBy, &s.RetiredLoss,
-		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes); err != nil {
+		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes, &shed); err != nil {
 		return Session{}, err
 	}
 	s.Absorbs, s.Interrupted, s.Trimmed = splitAbsorbs(absorbs), interrupted == 1, trimmed == 1
+	if shed != "" {
+		var plans executorkeep.ShedPlans
+		if err := json.Unmarshal([]byte(shed), &plans); err != nil || !plans.Within() {
+			return Session{}, fmt.Errorf("executordomain: %s's turn %s names shed plan files no "+
+				"capture names: %q", s.Handle, s.Turn, shed)
+		}
+		s.ShedPlans = &plans
+	}
 	stream := Domain{}.Stream().Name
 	if object.Valid {
 		key, err := objstore.ParseKey(object.String)

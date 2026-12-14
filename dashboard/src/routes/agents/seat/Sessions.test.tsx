@@ -584,6 +584,22 @@ test("a session kept trimmed says the history before its compaction is gone", ()
   expect(screen.getByText(said)).toBeTruthy();
 });
 
+// A SESSION WHOSE PACK SHED PLAN FILES NAMES THEM IN THE ENGINE'S WORDS, drawn
+// as sent: nothing else on the row says its plans are not all there.
+//
+// Mutation: drop the note's line, and the sentence is not found.
+test("a session whose pack shed plan files names each one", () => {
+  const said =
+    "Plan files were left out of this session to keep it within the bound a kept session is held to, " +
+    "largest first, after its transcript was cut: tasks/s1/7.json (3145728 bytes).";
+  render(
+    <Router>
+      <SessionAccount row={session({ shed_note: said })} />
+    </Router>,
+  );
+  expect(screen.getByText(said)).toBeTruthy();
+});
+
 // A SESSION ITS TURN WENT ON PAST SAYS SO BESIDE WHEN IT WAS CAPTURED, in the
 // engine's own words made a sentence of the screen's — its first letter
 // capitalised and closed once, the reason bringing its own full stop — so the

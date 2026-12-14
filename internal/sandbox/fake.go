@@ -1772,6 +1772,10 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 	if session.TakeErr != nil {
 		return TakenSession{}, session.TakeErr
 	}
+	// A SHED IS NAMED only where its take may name one, as a runner's is.
+	if !take.ShedRead {
+		archive.Trim.Shed = nil
+	}
 	framed := take.MediaApart && session.Framed != nil
 	if framed {
 		raw = session.Framed

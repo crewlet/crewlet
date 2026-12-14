@@ -33,9 +33,11 @@ func wholeArchiveOf(archive string) string { return archive + ".whole" }
 func wholeWordOf(archive string) string    { return archive + ".whole.word" }
 
 // packFiles is every file a pack leaves at archive: the archive, its trim's
-// word ([trimMarkOf]), the whole archive and its word.
+// word ([trimMarkOf]), its shed's ([planShedMarkOf]), the whole archive and its
+// word.
 func packFiles(archive string) []string {
-	return []string{trimMarkOf(archive), wholeArchiveOf(archive), wholeWordOf(archive), archive}
+	return []string{trimMarkOf(archive), planShedMarkOf(archive), wholeArchiveOf(archive), wholeWordOf(archive),
+		archive}
 }
 
 // packUnmark is the shell a pack runs right before it moves its archive over
@@ -43,8 +45,8 @@ func packFiles(archive string) []string {
 // so none describes this one. Always true.
 func packUnmark(dest string) string {
 	q := shellword.Quote
-	return fmt.Sprintf("{ rm -f %s %s %s 2> /dev/null || :; }", q(trimMarkOf(dest)), q(wholeArchiveOf(dest)),
-		q(wholeWordOf(dest)))
+	return fmt.Sprintf("{ rm -f %s %s %s %s 2> /dev/null || :; }", q(trimMarkOf(dest)), q(planShedMarkOf(dest)),
+		q(wholeArchiveOf(dest)), q(wholeWordOf(dest)))
 }
 
 // fraction is a ratio of two counts, num/den, held exact.

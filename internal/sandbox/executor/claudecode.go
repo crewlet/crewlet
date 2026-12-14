@@ -454,21 +454,20 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	digests := q(paths.SessionDigests())
 	in := staged + "/in"
 	from := in + "/projects/" + claudeProjectDir + "/" + session.ID
-	tasks := in + "/tasks/" + session.ID
 	restore := strings.Join([]string{
 		"rm -rf " + q(staged),
-		"mkdir -p " + q(in) + " " + q(project) + " " + q(cfg+"/tasks"),
+		"mkdir -p " + q(in) + " " + q(project),
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
 		"[ -f " + q(from+".jsonl") + " ]",
 		"[ ! -L " + q(from+".jsonl") + " ]",
 		// THE BOX'S OWN COPY GOES only now, once the archive is known to
-		// hold a transcript: wherever a release filed it, and its task list.
+		// hold a transcript: wherever a release filed it.
 		"rm -rf " + q(cfg) + "/projects/*/" + q(session.ID+".jsonl") + " " + q(cfg) + "/projects/*/" +
-			q(session.ID) + " " + q(cfg+"/tasks/"+session.ID),
+			q(session.ID),
 		"{ [ ! -d " + q(from) + " ] || [ -L " + q(from) + " ] || mv " + q(from) + " " +
 			q(project+"/"+session.ID) + "; }",
-		"{ [ ! -d " + q(tasks) + " ] || [ -L " + q(tasks) + " ] || mv " + q(tasks) + " " +
-			q(cfg+"/tasks/"+session.ID) + "; }",
+		// ITS PLANS AND TASK LISTS ([sessionPlans]), the box's copy replaced.
+		planRestore(ClaudeCodeName, paths, q(in)),
 		// THE TRANSCRIPT LAST, so a box that holds it holds the whole of
 		// what was restored with it.
 		"mv " + q(from+".jsonl") + " " + q(project+"/"+session.ID+".jsonl"),
@@ -575,7 +574,7 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 // run that crashed at its start. A failed pack is said on the error stream; the
 // run's status is never the pack's.
 func claudeCapture(paths Paths) string {
-	return claudePack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
+	return claudePack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()}, trimAt())
 }
 
 // packAt is where one of [claudePack]'s packs is made and kept, and which rule
@@ -606,7 +605,7 @@ type packAt struct {
 // as a whole archive: the only writer left outlived the harness. A pack of a job
 // that may still be working is held to [claudeHeldTar]'s rule instead, which
 // reads none of tar's words.
-func claudePack(paths Paths, at packAt) string {
+func claudePack(paths Paths, at packAt, shed trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
@@ -619,16 +618,16 @@ func claudePack(paths Paths, at packAt) string {
 	line(`    set -- %s/"$s".jsonl`, q(project))
 	line(`    if [ -d %s/"$s" ] && [ ! -L %s/"$s" ]; then set -- "$@" %s/"$s"; fi`,
 		q(cfg+"/"+project), q(cfg+"/"+project), q(project))
-	line(`    if [ -d %s/"$s" ] && [ ! -L %s/"$s" ]; then set -- "$@" tasks/"$s"; fi`,
-		q(cfg+"/tasks"), q(cfg+"/tasks"))
+	b.WriteString(planMembers(ClaudeCodeName, paths, "    "))
 	tar := fmt.Sprintf(`{ tar -czf %s -C %s "$@" < /dev/null > /dev/null 2> %s; t=$?; [ "$t" = 0 ] || { [ "$t" = 1 ] && grep -q 'changed as we read it' %s; }; }`,
 		q(at.staged+"/capture"), q(cfg), q(at.staged+"/error"), q(at.staged+"/error"))
 	if at.working {
 		tar = claudeHeldTar(cfg, at.staged)
 	}
-	line(`    rm -rf %s; if mkdir -p %s && %s && %s && mv -f %s %s; then packed=1; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), q(at.staged+"/capture"), q(at.dest),
-		q(at.staged+"/error"))
+	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
+		q(at.staged), q(at.staged), tar, planShed(ClaudeCodeName, paths, shed, at.staged),
+		packDigest(paths, "s", at.staged), packUnmark(at.dest), q(at.staged+"/capture"), q(at.dest),
+		planShedMarked(at.dest), q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
@@ -1217,7 +1216,7 @@ func claudeOnDemand(paths Paths, session string, at packAt) string {
 	transcript := paths.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + session + ".jsonl"
 	return "s=" + shellword.Quote(session) + " packed=\n" +
 		fmt.Sprintf("[ -s %s ] || exit %d\n", shellword.Quote(transcript), packNothing) +
-		claudePack(paths, at) +
+		claudePack(paths, at, trimAt()) +
 		fmt.Sprintf("[ -n \"$packed\" ] || exit %d\n", packFailed)
 }
 

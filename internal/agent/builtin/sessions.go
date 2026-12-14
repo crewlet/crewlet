@@ -117,8 +117,9 @@ const (
 	listedSessionsMax = 9
 
 	// listedProseBytes cuts each of a listed row's words (its ask, its
-	// ending's accounts, its went-on note), on a rune boundary and marked:
-	// THREE HUNDRED BYTES, about three lines, enough to tell sessions apart.
+	// ending's accounts, its went-on and shed notes), on a rune boundary and
+	// marked: THREE HUNDRED BYTES, about three lines, enough to tell sessions
+	// apart.
 	// A read's first page shows the row whole, and the in-progress sentence,
 	// the engine's and bounded by it, is always whole.
 	listedProseBytes = 300
@@ -180,6 +181,11 @@ type sessionRow struct {
 	// what its harness's resume loads: the engine's words alone, never fenced.
 	TrimmedNote string `json:"trimmed_note,omitempty"`
 
+	// ShedNote is executordomain.Session.ShedNote, on a session whose pack left
+	// plan files out to fit the bound: it quotes paths the harness's model may
+	// have named (executorkeep.ShedPlan), so it is somebody's words.
+	ShedNote string `json:"shed_note,omitempty" untrusted:"fence"`
+
 	// BaseTurn is the session the turn's first launch was handed to
 	// continue, where it was handed one.
 	BaseTurn string `json:"base_turn,omitempty"`
@@ -214,6 +220,7 @@ func shownRow(s executordomain.Session, turn *turnctx.Turn, cut int) sessionRow 
 		Kept: s.HasObject(), BaseTurn: s.BaseTurn, Asked: shorten(s.AskExcerpt),
 		InProgress: s.InProgress(), InProgressNote: s.InProgressNote(),
 		KeptNote: shorten(s.WentOnNote()), TrimmedNote: s.TrimmedNote(),
+		ShedNote: shorten(s.ShedNote()),
 	}
 	if row.Kept {
 		row.KeptBytes = s.Object.Size + s.MediaBytes()
@@ -257,13 +264,14 @@ func sessionInstant(at time.Time) *time.Time {
 }
 
 // fenceRow fences row's words at path in read's answer as a kept session's
-// naming nobody (the row keeps no writer, and its ending and note quote a box,
+// naming nobody (the row keeps no writer, and its ending and notes quote a box,
 // a tool or a person), and whoever stopped it as a name defused in place, on
 // the envelope. Never the in-progress sentence, which is the engine's own.
 func fenceRow(read *foreignRead, path fieldPath, row sessionRow) {
 	nobody := sessionLabel("")
 	fenceSession(read, path.key("asked"), nobody, row.Asked)
 	fenceSession(read, path.key("kept_note"), nobody, row.KeptNote)
+	fenceSession(read, path.key("shed_note"), nobody, row.ShedNote)
 	fenceSession(read, path.key("snippet"), nobody, row.Snippet)
 	e := row.Ending
 	if e == nil {
