@@ -407,12 +407,12 @@ func takenAndHeard(t *testing.T, f *twoNodes) uuid.UUID {
 // views once and last, the store holding it, every record published. A take
 // kept or held, a renewal, a batch whatever its holder says, a gesture refused
 // before it stores anything, a repeated release or hand-back, one found ended,
-// and one the store did not answer tell nothing.
+// and one the store did not answer, answered 202 or not, tell nothing.
 //
 // Mutations, each red: tell before the store answers or the record; tell of a
-// take kept, a refusal, an unanswered end, a hand-back found handed back or a
-// batch; tell nothing of a release, a revocation, a take let go or a hand-back,
-// or of a take let go only where the store answered its end.
+// take kept, a refusal, an unanswered end, a lost answer's 202 or 503, a
+// hand-back found handed back or a batch; tell nothing of an end, a take ended
+// before its mark, or a take let go only where the store answered its end.
 func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -494,10 +494,10 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 		http.StatusServiceUnavailable)
 	tells("a take whose record is refused", ended(3, coord.ControlReleased))
 	stuck := uuid.New()
-	s.controls.failing("end", down)
+	s.controls.failing("withdraw", down)
 	status("a take whose record is refused and whose end the store does not answer",
 		statusOf(s.take(t, ana, turn, launch, stuck)), http.StatusServiceUnavailable)
-	s.controls.failing("end", answered)
+	s.controls.failing("withdraw", answered)
 	refusing(nil)
 	tells("a take whose record is refused and whose end the store does not answer", taken(4))
 	status("that take's release", s.release(t, ana, turn, launch, stuck, 4), http.StatusNoContent)
@@ -534,9 +534,11 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	tells("a fourth take", taken(7))
 	refusing(unrecorded)
 	status("the fourth take again, its record refused", statusOf(s.take(t, ana, turn, launch, fourth)),
-		http.StatusServiceUnavailable)
+		http.StatusAccepted)
 	refusing(nil)
-	tells("the fourth take again, kept, its record refused and let go", ended(7, coord.ControlReleased))
+	tells("the fourth take again, kept, its record refused, an ask of it answered already")
+	status("the fourth take's release", s.release(t, ana, turn, launch, fourth, 7), http.StatusNoContent)
+	tells("the fourth take's release", ended(7, coord.ControlReleased))
 
 	fifth := uuid.New()
 	status("a fifth take", statusOf(s.take(t, ana, turn, launch, fifth)), http.StatusAccepted)
@@ -550,6 +552,39 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	tells("a renewal the verb refuses whose end the store does not answer")
 	status("the fifth take's release", s.release(t, ana, turn, launch, fifth, 8), http.StatusNoContent)
 	tells("the fifth take's release", ended(8, coord.ControlReleased))
+
+	sixth := uuid.New()
+	status("a sixth take", statusOf(s.take(t, ana, turn, launch, sixth)), http.StatusAccepted)
+	tells("a sixth take", taken(9))
+	s.controls.failing("take", lost)
+	status("the sixth take again, its answer lost", statusOf(s.take(t, ana, turn, launch, sixth)),
+		http.StatusAccepted)
+	s.controls.failing("take", answered)
+	tells("the sixth take again, its answer lost, found answered")
+	status("the sixth take's release", s.release(t, ana, turn, launch, sixth, 9), http.StatusNoContent)
+	tells("the sixth take's release", ended(9, coord.ControlReleased))
+
+	unended := uuid.New()
+	s.controls.failing("take", lost)
+	s.controls.failing("withdraw", down)
+	status("a take whose answer was lost and whose end the store does not answer",
+		statusOf(s.take(t, ana, turn, launch, unended)), http.StatusServiceUnavailable)
+	s.controls.failing("take", answered)
+	s.controls.failing("withdraw", answered)
+	tells("a take whose answer was lost and whose end the store does not answer")
+	status("that take's release", s.release(t, ana, turn, launch, unended, 10), http.StatusNoContent)
+	tells("that take's release", ended(10, coord.ControlReleased))
+
+	s.controls.meanwhile("answer", false, func() {
+		held, _ := s.tenure(t, launch)
+		if _, done, err := s.controls.Backend.EndBrowserControl(t.Context(), launch, held.Current.Owner, 11,
+			coord.ControlJobEnded); err != nil || !done {
+			t.Fatalf("the job's end of the take at epoch 11 answered %v, %v", done, err)
+		}
+	})
+	status("a take whose tenure ends before its mark", statusOf(s.take(t, ana, turn, launch, uuid.New())),
+		http.StatusServiceUnavailable)
+	tells("a take whose tenure ends before its mark", ended(11, coord.ControlJobEnded))
 
 	unadmitted := func(gesture string, run uuid.UUID, want int) {
 		t.Helper()
@@ -580,8 +615,7 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	elsewhere, job := s.run("swe")
 	record, _, _ := s.runs.Get(t.Context(), elsewhere.String())
 	stored, _ := s.tenure(t, launch)
-	hers, _ := stored.Of(8)
-	owner := hers.Owner
+	owner := stored.Current.Owner
 	owner.Take = uuid.New()
 	theirs, outcome, err := s.controls.Backend.TakeBrowserControl(t.Context(), coord.BrowserControlTake{
 		Launch: job, Turn: elsewhere, Seat: uuid.MustParse(record.AgentID), Owner: owner,

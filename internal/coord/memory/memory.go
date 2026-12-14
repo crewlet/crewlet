@@ -511,7 +511,7 @@ func (b *Backend) Release(ctx context.Context, resource, owner string, epoch int
 	if err := validate(resource, owner); err != nil {
 		return false, err
 	}
-	released, err := b.release(resource, owner, epoch, nil)
+	released, err := b.release(resource, owner, epoch, nil, nil)
 	if err != nil || released == nil {
 		return false, err
 	}
@@ -523,10 +523,16 @@ func (b *Backend) Release(ctx context.Context, resource, owner string, epoch int
 // keeping the keys it does not set; an error leaves the row as it was.
 type releaseMark func(row *record) error
 
+// spareRule reports a live row a release leaves as it is, judged under the
+// lock the release holds.
+type spareRule func(row *record) (bool, error)
+
 // release gives up a lease under the lock, mark, where set, editing the row
 // first, and answers the row as released, or nil where the lease was not the
-// caller's to give up.
-func (b *Backend) release(resource, owner string, epoch int64, mark releaseMark) (*record, error) {
+// caller's to give up, or spare, where set, spares the row.
+func (b *Backend) release(resource, owner string, epoch int64, mark releaseMark,
+	spare spareRule) (*record, error) {
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	row := b.rows[resource]
@@ -541,6 +547,11 @@ func (b *Backend) release(resource, owner string, epoch int64, mark releaseMark)
 	// sent the operation that would have shown it.
 	if row == nil || row.owner != owner || row.epoch != epoch || !row.live(b.now()) {
 		return nil, nil
+	}
+	if spare != nil {
+		if spared, err := spare(row); err != nil || spared {
+			return nil, err
+		}
 	}
 	if mark != nil {
 		if err := mark(row); err != nil {
