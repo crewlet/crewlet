@@ -31,8 +31,8 @@ func controlTake(launch uuid.UUID, seat string) coord.BrowserControlTake {
 // coord.MaxLeaseMetaBytes, so a record past it would refuse its own take. The
 // worst is five holders' seat handles at iam.MaxLogin bytes, the longest a
 // handle runs and none of it escaped, every epoch at the int64 maximum, every
-// instant to the nanosecond, the longest cause, four ends carried and the
-// newest ended with its instant.
+// instant to the nanosecond, every tenure marked answered, the longest cause,
+// four ends carried and the newest ended with its instant.
 //
 // Mutation: carry twenty-one ends (coord.MaxBrowserControlEnds = 21), and it
 // does not.
@@ -53,6 +53,9 @@ func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 		}
 		if meta, err = coord.BrowserControlTakeMeta(controlTake(launch, widest), meta, over); err != nil {
 			t.Fatalf("take %d: %v", i, err)
+		}
+		if meta, err = coord.BrowserControlAnswerMeta(meta); err != nil {
+			t.Fatalf("answer %d: %v", i, err)
 		}
 		if meta, err = coord.BrowserControlEndMeta(meta, coord.ControlHandedBack); err != nil {
 			t.Fatalf("end %d: %v", i, err)
@@ -359,6 +362,11 @@ func TestARecordTheClassDidNotWriteIsUnknown(t *testing.T) {
 		{"a tenure naming its holder by no seat handle", func() map[string]any {
 			m := copyMeta(t, good)
 			tenureOf(t, m)["holder_seat"] = "Ada Lovelace"
+			return m
+		}},
+		{"a tenure marked answered by no flag", func() map[string]any {
+			m := copyMeta(t, good)
+			tenureOf(t, m)["answered"] = "true"
 			return m
 		}},
 		{"an end at an epoch that is no number", func() map[string]any {

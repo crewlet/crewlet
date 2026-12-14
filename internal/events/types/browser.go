@@ -145,7 +145,7 @@ const (
 	// the take is asked again: a retry keeps the tenure and its record.
 	ControlPhaseTaken ControlPhase = "taken"
 	// ControlPhaseReleased is a tenure let go by its owner's gesture: their
-	// release, or their take whose answer was lost, let go for them.
+	// release, or their take that failed unanswered, let go for them.
 	ControlPhaseReleased ControlPhase = "released"
 	// ControlPhaseRevoked is a tenure a renewal, a hand-back or a batch of
 	// input ended because the person may no longer control the browser.

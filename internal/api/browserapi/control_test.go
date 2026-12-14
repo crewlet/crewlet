@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -35,10 +36,10 @@ import (
 
 // controls is a memory store's control class, counting renewals, ends and the
 // reports made of an anchor that names no seat, failing each call as a case
-// has it fail, and each run's sealed anchor by turn: a run no case anchored
-// opens unverified, as a record whose seal does not verify. Its clock stands
-// still, so no tenure lapses during a case however slowly a loaded machine
-// runs it.
+// has it fail, running what a case has happen at a call, and each run's sealed
+// anchor by turn: a run no case anchored opens unverified, as a record whose
+// seal does not verify. Its clock stands still, so no tenure lapses during a
+// case however slowly a loaded machine runs it.
 type controls struct {
 	*coordmemory.Backend
 	renewals atomic.Int64
@@ -48,11 +49,20 @@ type controls struct {
 	mu      sync.Mutex
 	anchors map[string]builtin.RunSeat
 	fail    map[string]failure
+	at      map[hook]func()
 }
 
-// failure is how the store fails a call a case names ("take", "renew", "end"
-// or "read"): lost applies it and answers an error, an answer lost on its way
-// back, and down answers one having applied nothing. Both are unknown.
+// hook is a point in a call a case names: before the store is asked, or,
+// where after is set, once it answered, before its answer goes back.
+type hook struct {
+	name  string
+	after bool
+}
+
+// failure is how the store fails a call a case names ("take", "answer",
+// "withdraw", "renew", "end" or "read"): lost applies it and answers an error,
+// an answer lost on its way back, and down answers one having applied nothing.
+// Both are unknown.
 type failure int
 
 const (
@@ -66,7 +76,7 @@ var errStore = errors.New("the coordination store did not answer")
 func newControls() *controls {
 	at := time.Now()
 	return &controls{Backend: &coordmemory.Backend{Clock: func() time.Time { return at }},
-		anchors: map[string]builtin.RunSeat{}, fail: map[string]failure{}}
+		anchors: map[string]builtin.RunSeat{}, fail: map[string]failure{}, at: map[hook]func(){}}
 }
 
 // failing has the store fail name as f from now on.
@@ -76,18 +86,50 @@ func (c *controls) failing(name string, f failure) {
 	c.fail[name] = f
 }
 
-// call is do as the store answers it under name's failure.
+// meanwhile has do happen once, on the asker's goroutine, at the next call of
+// name: before the store is asked, or, where after is set, once it answered,
+// before its answer goes back, a call failing down, which applies nothing,
+// included. The call fails as name failed when it was asked.
+func (c *controls) meanwhile(name string, after bool, do func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at[hook{name, after}] = do
+}
+
+// pause holds the next call of name at the point [controls.meanwhile] names
+// until the case lets it go: reached closes once it is held there.
+func (c *controls) pause(name string, after bool) (reached <-chan struct{}, letGo func()) {
+	held, gone := make(chan struct{}), make(chan struct{})
+	c.meanwhile(name, after, func() {
+		close(held)
+		<-gone
+	})
+	return held, sync.OnceFunc(func() { close(gone) })
+}
+
+// call is do as the store answers it under name's failure, each hook a case
+// set on it run at its point, whatever the failure applied.
 func call[T, U any](c *controls, name string, do func() (T, U, error)) (T, U, error) {
 	c.mu.Lock()
-	f := c.fail[name]
+	f, before, after := c.fail[name], c.at[hook{name, false}], c.at[hook{name, true}]
+	delete(c.at, hook{name, false})
+	delete(c.at, hook{name, true})
 	c.mu.Unlock()
-	var t T
-	var u U
-	if f == down {
-		return t, u, errStore
+	if before != nil {
+		before()
 	}
-	got, also, err := do()
-	if f == lost {
+	var got T
+	var also U
+	var err error
+	if f != down {
+		got, also, err = do()
+	}
+	if after != nil {
+		after()
+	}
+	if f != answered {
+		var t T
+		var u U
 		return t, u, errStore
 	}
 	return got, also, err
@@ -98,6 +140,23 @@ func (c *controls) TakeBrowserControl(ctx context.Context, t coord.BrowserContro
 
 	return call(c, "take", func() (coord.BrowserControl, coord.BrowserControlTaken, error) {
 		return c.Backend.TakeBrowserControl(ctx, t, ttl)
+	})
+}
+
+func (c *controls) AnswerBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64, ttl time.Duration) (coord.BrowserControl, bool, error) {
+
+	return call(c, "answer", func() (coord.BrowserControl, bool, error) {
+		return c.Backend.AnswerBrowserControl(ctx, launch, owner, epoch, ttl)
+	})
+}
+
+func (c *controls) WithdrawBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64) (coord.BrowserControl, bool, error) {
+
+	c.ends.Add(1)
+	return call(c, "withdraw", func() (coord.BrowserControl, bool, error) {
+		return c.Backend.WithdrawBrowserControl(ctx, launch, owner, epoch)
 	})
 }
 
@@ -242,6 +301,18 @@ func (s *surface) answerIn(ctx context.Context, t *testing.T, as iam.Principal, 
 	body any) (int, http.Header, map[string]any) {
 
 	t.Helper()
+	status, header, answer, err := s.send(ctx, as, method, turn, tail, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status, header, answer
+}
+
+// send is [surface.answerIn] failing nothing, so any goroutine may send it:
+// an error where the answer's body is no JSON object.
+func (s *surface) send(ctx context.Context, as iam.Principal, method, turn, tail string,
+	body any) (int, http.Header, map[string]any, error) {
+
 	raw, contentType := []byte(nil), "application/json"
 	if b, ok := body.(sent); ok {
 		raw, contentType = b.body, b.contentType
@@ -264,10 +335,10 @@ func (s *surface) answerIn(ctx context.Context, t *testing.T, as iam.Principal, 
 	var answer map[string]any
 	if rec.Body.Len() > 0 {
 		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
-			t.Fatalf("%s answered %d with no JSON object: %q", method, rec.Code, rec.Body)
+			return 0, nil, nil, fmt.Errorf("%s answered %d with no JSON object: %q", method, rec.Code, rec.Body)
 		}
 	}
-	return rec.Code, rec.Header(), answer
+	return rec.Code, rec.Header(), answer, nil
 }
 
 // take is a take of launch on turn under take, as `as`.
@@ -732,9 +803,9 @@ func TestEveryControlGestureIsAuditedOnceAndNeverWithItsWords(t *testing.T) {
 }
 
 // A TAKE THAT CANNOT BE RECORDED IS LET GO AT ONCE. Its record is published
-// before it is answered, so a take whose record the audit refuses ends at
-// once, `released`, and is 503 naming when to ask again: nobody is answered
-// a hold the audit does not keep.
+// before it is answered, so a take whose record the audit refuses, no ask of
+// it answered, ends at once, `released`, and is 503 naming when to ask again:
+// nobody is answered a hold the audit does not keep.
 //
 // Mutations, each red: answer 202 whatever the publish did; name no wait.
 func TestATakeThatCannotBeRecordedIsLetGoAtOnce(t *testing.T) {
@@ -807,12 +878,13 @@ func TestTheSeatCacheKeepsTheAnchorNeverTheDecision(t *testing.T) {
 }
 
 // A GESTURE ASKED AGAIN AFTER ITS ANSWER WAS LOST IS RECORDED ONCE. Every
-// error of the store is unknown: a take whose answer was lost is read back,
-// recorded and let go, and one that cannot be read back is recorded when it
-// is asked again and kept; a release whose answer was lost is 503 and
-// recorded wherever its end is next read, a renewal's answer, a batch's or the
-// release asked again; a revocation whose answer was lost is read back and
-// recorded. Each record is one row however often it is published.
+// error of the store is unknown: a take whose answer was lost, its hold read
+// back unmarked, is recorded and let go, and one that cannot be read back is
+// recorded when it is asked again and kept; a release whose answer was lost
+// is 503 and recorded wherever its end is next read, a renewal's answer, a
+// batch's or the release asked again; a revocation whose answer was lost is
+// read back and recorded. Each record is one row however often it is
+// published.
 //
 // Mutations, each red: leave a lost take as it is; record only a take that
 // began a tenure; record a release only as its own answer says; leave a lost
