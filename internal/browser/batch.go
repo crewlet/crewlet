@@ -32,7 +32,8 @@ const (
 	// MaxLatencyMS bounds a sample and a tag's box_ms: a minute, past the
 	// five seconds a box waits to tag a batch's frame
 	// (internal/browser/boxhelper/live's TagDropMS), so a larger figure is a
-	// clock that jumped, refused rather than averaged.
+	// clock that jumped, refused rather than averaged. The largest measured
+	// (ADR-0191), a 64-event batch's, was 305 ms, under a hundredth of it.
 	MaxLatencyMS = 60_000
 )
 

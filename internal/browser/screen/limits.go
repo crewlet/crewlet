@@ -14,7 +14,9 @@ const (
 	// person holds (browser.ControlFPS), as a bucket, since frames bunch in
 	// transit. The first frame showing a batch of theirs that draws takes no
 	// slot, so input at browser.BatchRate can bring a box to this rate, past
-	// which a frame waits out its 429.
+	// which a frame waits out its 429. Measured (ADR-0191), a held box sent at
+	// most 9 frames in any second with a batch about every second, and this
+	// bucket replayed over them kept at least 2.66 of its 4.
 	frameRate  = 20
 	frameBurst = 4
 	// reportBurst is a job's states' burst and its check-ins', each at
@@ -29,7 +31,9 @@ const (
 	outcomeBurst = 2 * browser.BatchBurst
 	// nodeRate and nodeBurst are a node's, each verb's: ten times a job's
 	// frames, which the browser jobs one node's memory holds never reach at
-	// the watch rate.
+	// the watch rate. Measured (ADR-0191), a watched box sent 1.8 frames a
+	// second and a held one at most 9, so it takes about 110 watched boxes or
+	// 22 held ones at that peak.
 	nodeRate  = 200
 	nodeBurst = 40
 )

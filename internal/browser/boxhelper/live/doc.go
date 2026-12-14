@@ -87,9 +87,10 @@
 // While the page changes the screen takes one capture a slot and runs no
 // screencast: Chromium's screencast copies every frame the compositor draws,
 // sixty a second on a page that moves, whatever its parameters ask, since
-// they act only on the copies. A capture that shows what the one before it
-// did, its bytes and the page's size and scale alike, is not sent, and a
-// screencast stands watch instead: on a still page the compositor draws
+// they act only on the copies; under a person's hold, captures sent a moving
+// page at 6.8 to 7.2 a second (ADR-0191). A capture that shows what the one
+// before it did, its bytes and the page's size and scale alike, is not sent,
+// and a screencast stands watch instead: on a still page the compositor draws
 // nothing, so it costs nothing there. It is started with every frame and
 // nothing else, at the quality of the capture that found the page still and
 // bounded by that capture's size, into which it fits the page as the capture
@@ -145,7 +146,7 @@
 // screen with the relay's handover instant (dispatched_ms) and the instant
 // its last event finished. The first frame asked at or after that, a capture
 // by when it was asked and a screencast's first frame by when it was drawn,
-// goes as soon as none is in flight, not waiting for its slot, and carries
+// goes once none is in flight, not waiting for its slot, and carries
 // the batch's tag (internal/browser's BatchTag), box_ms its at_ms less the
 // handover, within frames.box_ms_max, else sent untagged, logged. A frame
 // asked before waits its slot untagged: stamped as it is answered, it may

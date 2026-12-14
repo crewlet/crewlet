@@ -47,7 +47,11 @@ const (
 	// driving a page needs to see their own input follow it, five times the
 	// watch rate. The first frame showing a batch of theirs that draws takes
 	// no slot (internal/browser/boxhelper/live), so a box sends more while
-	// such batches come faster than its slots.
+	// such batches come faster than its slots. Measured (ADR-0191), a moving
+	// page went at 6.8 to 6.9 frames a second, each slot plus a 46 to 48 ms
+	// capture, and a batch's frame came at p50 108 ms, set by that first
+	// frame: a faster pace would capture more and show input no sooner, and
+	// half the pace would move a page at about four frames a second.
 	ControlFPS = 10
 	// MaxFrameMetaBytes bounds FrameHeader: its fourteen fields, a batch's
 	// tag among them, take under 400 bytes.
