@@ -1679,13 +1679,13 @@ A harness keeps the plan and task list of the work it is doing as part of the se
 | Runner | Kept as | Carried |
 |---|---|---|
 | Claude Code | `TaskCreate`'s `~/.claude/tasks/<session>/` (2.1.330 under `-p` offers no `TodoWrite` or plan mode, so it writes no plan file) | packed and restored beside the transcript |
-| Qwen Code | `todo_write`'s `~/.qwen/todos/<session>.json` (0.28.4 offers the tool only where a settings tier sets `tools.todoWrite.enabled`) | packed and restored beside the chat file |
+| Qwen Code | `todo_write`'s `~/.qwen/todos/<session>.json` (0.28.4 offers the tool only where a settings tier sets `tools.todoWrite.enabled`, which the run's own tier leaves to the home's and the repository's settings) | packed and restored beside the chat file |
 | Kimi Code, Hermes Agent, Muse Code's todos, Grok Build | records of the session the pack already carries (Kimi's `wire.jsonl`, Hermes's messages, Muse's `session.jsonl`, Grok's session store) | with the session |
 | Codex, Muse Code's goals | a goal in the harness's own SQLite (`goals_1.sqlite`; Muse's `goals.db`), which no pack carries: a resume elsewhere has no goal | no |
 | GitHub Copilot CLI | its `sql` tool's `todos` table in `session.db`, which the pack leaves out | no |
 | OpenCode, Pi | no todo or plan tool | nothing to carry |
 
-A plan file is carried only as the plain file or directory its session names, never a link, never another session's, and never a path that is a run's settings, a hook, a login or Claude Code's memory (`projects/*/memory/`), which belong to the seat. Grok Build's `CreatePlan` also writes `~/.cursor/plans/<name>.plan.md`, named by the plan, not the session; that copy stays in the box, its content travelling in the session store.
+A plan file is packed whole: a pack past the bound [trims](#each-launchs-session-kept) its record's lines, never a plan file, and one still past it is refused whole and recorded as too large, never kept without its plans. It is carried only as the plain file or directory its session names, never a link, never another session's, and never a path that is a run's settings, a hook, a login or Claude Code's memory (`projects/*/memory/`), which belong to the seat. Grok Build's `CreatePlan` also writes `~/.cursor/plans/<name>.plan.md`, named by the plan, not the session; that copy stays in the box, its content travelling in the session store.
 
 ### A session's large payloads, kept apart
 

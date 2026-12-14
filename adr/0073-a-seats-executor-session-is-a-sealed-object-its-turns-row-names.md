@@ -7183,7 +7183,9 @@ is measured before it ships.
 **Packed whole, read bounded.** A plan file is packed as the plain file or
 directory its session names, never a link, under the session's bound
 (`SessionMaxBytes`). Leaving part of a list out would hand the next box a
-session whose list is gone, for the sake of a display limit. A read of a
+session whose list is gone, for the sake of a display limit. The trim cuts
+a record's lines, never a plan member, and a pack still past the bound is
+refused whole, named as a loss, never kept without its plans. A read of a
 session's plans is held instead, to a transcript page's size
 (`executorkeep.SessionPlansMaxBytes`, 1 MiB, the read's path the
 transcript's).
