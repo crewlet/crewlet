@@ -180,6 +180,11 @@ type sessionRow struct {
 	// what its harness's resume loads: the engine's words alone, never fenced.
 	TrimmedNote string `json:"trimmed_note,omitempty"`
 
+	// ShedNote is executordomain.Session.ShedNote, on a session whose pack left
+	// plan files out to fit the bound: the engine's words around paths held to
+	// the plan store's pattern, never fenced; cut like the row's other words.
+	ShedNote string `json:"shed_note,omitempty"`
+
 	// BaseTurn is the session the turn's first launch was handed to
 	// continue, where it was handed one.
 	BaseTurn string `json:"base_turn,omitempty"`
@@ -214,6 +219,7 @@ func shownRow(s executordomain.Session, turn *turnctx.Turn, cut int) sessionRow 
 		Kept: s.HasObject(), BaseTurn: s.BaseTurn, Asked: shorten(s.AskExcerpt),
 		InProgress: s.InProgress(), InProgressNote: s.InProgressNote(),
 		KeptNote: shorten(s.WentOnNote()), TrimmedNote: s.TrimmedNote(),
+		ShedNote: shorten(s.ShedNote()),
 	}
 	if row.Kept {
 		row.KeptBytes = s.Object.Size + s.MediaBytes()

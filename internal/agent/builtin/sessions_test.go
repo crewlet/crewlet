@@ -592,6 +592,11 @@ func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 			Loss: executorkeep.Loss(letters(executorkeep.WordMaxBytes))}
 	}
 	turnOf := func(i int) string { return fmt.Sprintf("%0*d", executorkeep.TurnIDMaxBytes, i) }
+	shed := make([]executorkeep.ShedPlan, executorkeep.ShedPlansMaxNamed)
+	for i := range shed {
+		shed[i] = executorkeep.ShedPlan{Path: fmt.Sprintf("%0*d", executorkeep.ShedPathMaxBytes, i),
+			Bytes: math.MaxInt64}
+	}
 	worst := func(i int) executordomain.SearchHit {
 		row := executordomain.Session{Handle: "agent-cto", Turn: turnOf(i),
 			ConversationKey: key, Harness: letters(executorkeep.HarnessMaxBytes),
@@ -602,6 +607,7 @@ func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 				Object: objstore.Object{Key: objstore.KeyAt(at), Hash: objstore.Hash(strings.Repeat("b", 64)),
 					Size: executorkeep.KeptSealedMaxBytes - executorkeep.SealedMaxBytes}}},
 			LaunchSeq: 1, CaptureSeq: 1, CapturedAt: at, EndedAt: at.Add(time.Minute), Trimmed: true,
+			ShedPlans:  &executorkeep.ShedPlans{Files: shed, More: math.MaxInt64, MoreBytes: math.MaxInt64},
 			BaseTurn:   letters(executorkeep.TurnIDMaxBytes),
 			AskExcerpt: letters(executordomain.AskExcerptMaxBytes),
 			Summary:    &executorkeep.Summary{Bytes: math.MaxInt64, Kept: executorkeep.SummaryMaxBytes},
