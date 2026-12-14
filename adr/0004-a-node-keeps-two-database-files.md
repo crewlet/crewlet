@@ -12,7 +12,7 @@
 ## The decision
 
 A node keeps **two** databases: the NODE estate (the audit event log,
-learning memory, config revisions, the lexical search index, the bootstrap half
+config revisions, the lexical search index, the bootstrap half
 of the secret store), which `store.OpenNode` brings up, and the REPLICATED
 estate beside it, which is everything a state log's applier writes — opened on
 that node's handle by the engine on every data node, from boot and whatever its

@@ -1264,8 +1264,8 @@ mount every other's, and would be a second,
 Kubernetes-only store the object collector, its audit and the backup cannot
 see — the store per node ADR-0026 already refused.
 
-**The memory changelog.** A seat's memory is a compacted subject per row with
-no ordering across subjects, and the rules here are over a whole conversation
+**A compacted changelog** (ADR-0014). It keeps a subject per row with no
+ordering across subjects, and the rules here are over a whole conversation
 in log order: which ended turn is the head, which rows a turn's end absorbs,
 which attempt at one unit of work survives. A compacted log cannot decide
 those, and it declares no barrier, so a launch could not read the head at
@@ -1956,7 +1956,7 @@ carried. Another seat's turn id reads the calling seat's row of that turn, which
 does not exist, and is answered as a turn id nobody has. The reviewer's surface
 offers neither, no person's surface registers them, and their authority rows are
 an agent seat's own verbs of the self class. They read whoever the reading turn
-acts for, as a seat's diary and its past turns are read: a transcript keeps no
+acts for, as its past turns are read: a transcript keeps no
 record of which entry needed whose permission.
 
 **Rows at the seat's level, through the router; the search where the rows are.**

@@ -20,9 +20,8 @@ its launches is collected, so each segment charges what it spent under an
 operation id naming the segment — `turn/<run>/dispatch` or
 `turn/<run>/resume/<launch>` — which is also the id of the turn's row on the
 task. Only the dispatch segment counts a turn. A segment's tokens are its own
-phases as their records state them, its delegated workers, the round-cap judge
-and, on a resumed segment, the launch it collected; learning after the turn
-is not charged to the item. A parked segment charged to nothing hands what it
+phases as their records state them, its delegated workers and, on a resumed
+segment, the launch it collected. A parked segment charged to nothing hands what it
 spent on with the suspended conversation, and the segment that finishes the
 turn pays it when a sole write charges the turn.
 
@@ -52,7 +51,7 @@ keeps in custody for nodes without `data` (ADR-0025).
 ## Amendment — a segment pays for its auxiliary calls
 
 A segment's tokens also include the **auxiliary calls made inside it**: every
-rewrite its ledgers, its judge's evidence, its tools and its
+rewrite its ledgers, its tools and its
 delegated workers' answers needed, and its card's own rewrite. They are the
 turn's work, spent on its behalf mid-turn, and the history files them as the
 `turn` stage of `auxiliary_spend` under the turn's run, so a task that left them
@@ -65,10 +64,6 @@ process that ran the segment, at its end, before the ledger has flushed the
 segment's last calls, and the records are the fleet's, read at query time. The
 card is rewritten after that decision, so its call is tallied on its own and
 added as the charge is written.
-
-A seat's memory costs the item nothing: what a turn leaves (its episode, its
-notes) asks no model after the turn, so a task's cost does not depend on how
-much its seat had to remember.
 
 The turn's own spend while **no segment is running** is the segment that
 resumes from the executor's to pay, as it pays the executor's own tokens: its
@@ -93,8 +88,7 @@ collected: the segments above are every turn's, not only those of a turn that
 chose to detach one. What a parked segment charged to nothing hands on rides
 the turn's parked state (`internal/agent/execstate`, its `Uncharged`), which
 carries no conversation, where the decision above says the suspended
-conversation. And the round-cap judge a segment's tokens include is the
-onboarding pass's, the one pass a judge extends.
+conversation.
 
 ## Amendment: a call that outlives its job is listed in its round, and paid by nobody
 
