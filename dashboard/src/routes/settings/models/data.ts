@@ -24,6 +24,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { usesOf, type Uses } from "~/lib/modelUses.ts";
 import { nameKey, useModelNames } from "./modelNames.ts";
+import { MODELS_POLL_MS } from "./poll.ts";
 import type { AgentRow, CompanyDocument, LogRefusal, QueryRefusal } from "~/protocol/types.ts";
 import type { FleetsAnswer } from "~/protocol/fleets.ts";
 import type {
@@ -33,14 +34,6 @@ import type {
   ModelEntry,
   ModelNode,
 } from "~/protocol/models.ts";
-
-/**
- * How often an open page asks again. A sit-out lifts and a test passes on
- * another node without any event this page hears; 15 seconds keeps a lifted
- * limit from reading as current for longer than a person glances away, and is
- * one small query per open page.
- */
-export const MODELS_POLL_MS = 15_000;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
