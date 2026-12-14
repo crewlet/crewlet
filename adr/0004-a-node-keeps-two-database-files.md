@@ -31,8 +31,7 @@ The obvious alternative is one file. It is what every other single-node design
 does, and it is wrong here for one operational reason: **a snapshot is a copy
 of one estate.** A node too far behind to replay the log fetches a peer's
 replicated file and installs it wholesale, and that file must not carry the
-donor's audit log, its agents' diaries or the bootstrap half of its secret
-store.
+donor's audit log or the bootstrap half of its secret store.
 
 From a single file that snapshot is a copy of everything followed by a delete.
 There is no in-place `VACUUM` available here, so the deleted pages stay in the
