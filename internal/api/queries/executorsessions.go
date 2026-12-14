@@ -242,9 +242,10 @@ type SessionRow struct {
 
 	// ShedNote names the plan files the session's pack left out to keep it
 	// within the bound, each with its size, in the domain's one sentence of it
-	// (executordomain.Session.ShedNote): the engine's words around paths held
-	// to the plan store's pattern, absent on any other row.
-	ShedNote string `json:"shed_note,omitempty"`
+	// (executordomain.Session.ShedNote): the engine's words around paths the
+	// harness's model may have named (executorkeep.ShedPlan), so somebody's
+	// words in it. Absent on any other row.
+	ShedNote string `json:"shed_note,omitempty" untrusted:"fence"`
 
 	// BaseTurn is the ended turn whose session the turn's first launch was
 	// handed to continue — its conversation's head as the turn's dispatch
