@@ -521,6 +521,12 @@ func TestSeedReportsWhichNodesItCovered(t *testing.T) {
 // partialFleet answers every read, with node-2 silent on the spend.
 type partialFleet struct{}
 
+// AskedAt is the wall clock: this fake pins nothing of its own.
+func (partialFleet) AskedAt() (floorAt, at time.Time) {
+	now := time.Now().UTC()
+	return now, now
+}
+
 func (partialFleet) List(context.Context, store.ListQuery) (eventfan.Listing, eventfan.Coverage, error) {
 	return eventfan.Listing{}, answered("node-1", "node-2"), nil
 }
