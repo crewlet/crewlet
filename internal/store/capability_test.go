@@ -149,14 +149,10 @@ func exerciseVectorFunctions(t *testing.T, db *store.DB) {
 		`CREATE TABLE cap_vec (id TEXT PRIMARY KEY, e BLOB)`); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	// Written through the Go encoder, read back by the SQL function: if
-	// the two layouts ever disagree this is where it shows.
-	blob, err := db.EncodeVector([]float32{1, 0, 0, 0})
-	if err != nil {
-		t.Fatalf("encode: %v", err)
-	}
+	// Written in the Go layout search packs, read back by the SQL function:
+	// if the two layouts ever disagree this is where it shows.
 	if _, err := db.SQL().ExecContext(ctx,
-		`INSERT INTO cap_vec (id, e) VALUES ('a', ?)`, blob); err != nil {
+		`INSERT INTO cap_vec (id, e) VALUES ('a', ?)`, packRaw([]float32{1, 0, 0, 0})); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 	var same, orthogonal float64
@@ -415,9 +411,9 @@ func TestVectorDistanceSemanticsSearchDependsOn(t *testing.T) {
 	}
 }
 
-// packRaw is the vector layout the schema holds, built without a configured
-// width so a deliberately-wrong one can be written. store.DB.EncodeVector is
-// the production path and refuses both of the vectors this file needs.
+// packRaw is the vector layout the schema holds, as internal/search's pack
+// writes it, with no width or finiteness check so this file can write the
+// vectors search refuses.
 func packRaw(v []float32) []byte {
 	out := make([]byte, 4*len(v))
 	for i, f := range v {

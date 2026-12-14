@@ -94,60 +94,15 @@ func TestAConfiguredEmbedderIsBuiltAtItsDeclaredWidth(t *testing.T) {
 	}
 }
 
-// engineOverStore is an engine holding a store opened at width, the only part
-// of Backends any of this reads.
-func engineOverStore(t *testing.T, width int) *Engine {
+// engineOverStore is an engine holding a data node's store, the only part of
+// Backends any of this reads.
+func engineOverStore(t *testing.T) *Engine {
 	t.Helper()
 	// A data node's replicated estate, which every domain reader here reads.
 	db, _ := storetest.OpenEstate(t, t.TempDir()+"/index.db",
-		store.Options{EmbeddingDim: width}, estateLogs())
+		store.Options{}, estateLogs())
 	t.Cleanup(func() { db.Close() })
 	return &Engine{backends: &Backends{Store: db}}
-}
-
-// A WIDTH THAT MOVED IS REFUSED AT THE APPLY: the store's vector columns are
-// sized at open, and vectors the reader cannot match fail silently.
-func TestARevisionCannotResizeTheStoreItIsRunningOver(t *testing.T) {
-	t.Parallel()
-	e := engineOverStore(t, 1536)
-	_, err := e.buildEmbedder(companyWith(t, fmt.Sprintf(embeddingDoc, 768)))
-	if err == nil {
-		t.Fatal("a width change was accepted against a store opened at another")
-	}
-	for _, want := range []string{"768", "1536", "restart"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %q, which is what the "+
-				"operator needs to act on it", err, want)
-		}
-	}
-}
-
-// The same width is not a change, so re-activating the revision to rotate a
-// key is not refused.
-func TestTheDeclaredWidthMatchingTheStoreIsNotAChange(t *testing.T) {
-	t.Parallel()
-	e := engineOverStore(t, 768)
-	got, err := e.buildEmbedder(companyWith(t, fmt.Sprintf(embeddingDoc, 768)))
-	if err != nil {
-		t.Fatalf("buildEmbedder: %v", err)
-	}
-	if got == nil || got.Width() != 768 {
-		t.Fatalf("embedder = %v, want one at 768", got)
-	}
-}
-
-// A STORE WITH NO WIDTH vetoes nothing: the check protects written rows, and
-// it has none.
-func TestAStoreOpenedWithoutVectorsVetoesNothing(t *testing.T) {
-	t.Parallel()
-	e := engineOverStore(t, 0)
-	got, err := e.buildEmbedder(companyWith(t, fmt.Sprintf(embeddingDoc, 3072)))
-	if err != nil {
-		t.Fatalf("buildEmbedder: %v", err)
-	}
-	if got == nil || got.Width() != 3072 {
-		t.Fatalf("embedder = %v, want one at 3072", got)
-	}
 }
 
 // THE TWIN STARTS WHERE THE DEFAULT PROVIDER IS: the fake's default limits are

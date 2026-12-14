@@ -266,15 +266,11 @@ type backgroundCloser interface {
 //
 // It does NOT re-validate the topology (config.Bootstrap.Validate does), but
 // embedded-KV coordination rides the stream's broker, so the slots are not
-// independent at runtime. The COMPANY gives the embedding vector width.
-// A NIL COMPANY IS A REAL CASE: a node whose store activated no revision, and
-// `-import-company`, which reads none so an unrunnable stored revision does not
-// refuse the boot that replaces it. Both open at width 0 and learn it from the
-// first epoch ([store.DB.LearnEmbeddingDim]), immutable once non-zero
-// ([Engine.buildEmbedder]): a wrong width silently empties recall. rec counts
-// a backend's requests from the first (nil, none); opts set its queue client
-// beside its node id ([New]'s event mint).
-func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, rec *metrics.Recorder,
+// independent at runtime. No company: a node boots its backends before any
+// revision is read, and `-import-company` before the one it replaces. rec
+// counts a backend's requests from the first (nil, none); opts set its queue
+// client beside its node id ([New]'s event mint).
+func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder,
 	opts ...queue.Option,
 ) (*Backends, error) {
 	if b == nil {
@@ -298,7 +294,7 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, r
 	// LAST, because it is the only step with something to clean up behind
 	// it: the store is exclusive to one process, so a database left open by
 	// a failed broker step would block the next attempt in this process.
-	db, err := openStore(ctx, b, c)
+	db, err := openStore(ctx, b)
 	if err != nil {
 		return nil, out.abandon(ctx, err)
 	}
@@ -323,8 +319,8 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, r
 // openStore opens this node's own database. The replicated estate it holds is
 // opened on the handle this returns when the engine is built ([holdEstate]),
 // whichever caller opened the store.
-func openStore(ctx context.Context, b *config.Bootstrap, c *config.Company) (*store.DB, error) {
-	db, err := store.OpenNode(ctx, b.Store.Path, storeOptions(b, c, storeMemory()))
+func openStore(ctx context.Context, b *config.Bootstrap) (*store.DB, error) {
+	db, err := store.OpenNode(ctx, b.Store.Path, storeOptions(b, storeMemory()))
 	if err != nil {
 		return nil, fmt.Errorf("engine: store: %w", err)
 	}
@@ -358,7 +354,7 @@ func storeSizedBy(memory int64) int64 {
 func pageCacheSized() bool { return !testbinary.Running() }
 
 // storeOptions is what this node's own database is opened with, decided from
-// Tier A, the company and the node's memory (each connection's page cache, a
+// Tier A and the node's memory (each connection's page cache, a
 // share of memory across every connection of both files the node holds).
 //
 // APART FROM THE OPEN so that what the file is opened as can be asked of a
@@ -367,7 +363,7 @@ func pageCacheSized() bool { return !testbinary.Running() }
 // NO PINS: the writers the state log's apply loops pin are on the REPLICATED
 // estate's pool, which [holdEstate] sizes for the register ([estateLogs]) on a
 // node that holds it — never on this file, which no apply loop writes.
-func storeOptions(b *config.Bootstrap, c *config.Company, memory int64) store.Options {
+func storeOptions(b *config.Bootstrap, memory int64) store.Options {
 	opts := store.Options{
 		MaxOpenConns:   b.Store.MaxOpenConns,
 		ReplicatedPath: b.Store.ReplicatedPath,
@@ -384,20 +380,6 @@ func storeOptions(b *config.Bootstrap, c *config.Company, memory int64) store.Op
 	// what it writes asks the handle this opens ([store.DB.Scratch]).
 	if !HoldsEstate(b) {
 		opts.Scratch = b.Store.Scratch
-	}
-	// Nil embeddings means no vector recall is configured, which the store
-	// reads as width 0: no DECLARED width, so it checks nothing against it
-	// and a caller that has vectors anyway is not refused. That is the
-	// honest shape of "this company does not remember by similarity", and
-	// distinct from a configured width the store was never told about.
-	//
-	// A NIL COMPANY reads as the same 0, and is a real case rather than a
-	// caller's mistake: a node that boots on no revision has no company to be
-	// asked for. It learns its width from the first epoch that arrives — see
-	// [store.DB.LearnEmbeddingDim], and [OpenBackends] for the node started
-	// with -import-company, which may hold rows already.
-	if c != nil && c.Providers.Embeddings != nil {
-		opts.EmbeddingDim = c.Providers.Embeddings.Width()
 	}
 	opts.PageCacheKiB = store.PageCacheKiB(memory, opts.NodeConnections(heldLogs(b)))
 	return opts

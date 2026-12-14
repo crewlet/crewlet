@@ -46,7 +46,7 @@ func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 		harnesses = *held
 	}
 	return nodebudget.Node{Work: gitWork(e.profile, boot),
-		Conns: storeOptions(boot, nil, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
+		Conns: storeOptions(boot, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
 		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns,
 		LiveAdvancesAtMost: e.liveAdvancesAtMost, LiveAdvancesAtMostBy: e.liveAdvancesBy,
 		RestoresAtMost: e.restoresAtMost, RestoresAtMostBy: e.restoresBy}

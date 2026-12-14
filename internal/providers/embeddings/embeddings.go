@@ -55,11 +55,12 @@
 // be taken over the PREPARED text that was sent, or it answers a question
 // about bytes the provider never saw.
 //
-// # The width is a contract with the STORE, not with the model
+// # The width is a contract with SEARCH, not with the model
 //
-// The vector columns are sized once, at open, from providers.embeddings
-// .dimensions. A model that produces a different width does not degrade a
-// search — it writes rows that cannot be read back. So the width is checked
+// Search keeps each (model, providers.embeddings.dimensions) pair as a space
+// of its own and compares a query only with vectors of its width. A model that
+// produces a different width does not degrade a search — it writes vectors no
+// query compares. So the width is checked
 // against what the provider actually returns, on every call, and a mismatch
 // is refused loudly rather than stored. It is also ASKED FOR, in the request's
 // `dimensions`, wherever the endpoint takes that parameter; which endpoint

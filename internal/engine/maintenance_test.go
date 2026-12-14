@@ -221,7 +221,7 @@ func TestAStoppedEngineGivesItsDutiesBackAndKeepsItsHolds(t *testing.T) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	})
 	company := parsedCompany(t, companyDoc)
-	backends, err := engine.OpenBackends(t.Context(), boot, company, nil)
+	backends, err := engine.OpenBackends(t.Context(), boot, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

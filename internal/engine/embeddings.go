@@ -1,33 +1,23 @@
 package engine
 
 import (
-	"fmt"
-
 	"github.com/crewlet/crewlet/internal/providers/embeddings"
 )
 
 // The vector backend, wired. It is optional: with no providers.embeddings a
 // knowledge search serves its keyword half, a first-class state rather than a
-// failure. So nil is returned freely, but no
-// default is invented: the store's vector columns are sized from the
-// configured width at open, and an unrequested embedder would write rows at
-// whatever width its model produces.
+// failure. So nil is returned freely, but no default is invented.
 
 // buildEmbedder constructs the company's embedder, or nil.
 //
-// PER EPOCH, since an apply can change the model, but NOT the width: the store
-// was sized at open, so a revision that moves it is refused here, where an
-// operator is watching, rather than writing rows the reader cannot match.
+// PER EPOCH, model and width alike: search keeps each (model, width) pair as a
+// space of its own and refuses a vector of any other width at publish
+// (internal/search), so an apply that moves either re-embeds the corpus beside
+// the space it replaces.
 func (e *Engine) buildEmbedder(c *Company) (embeddings.Embedder, error) {
 	cfg := c.Config.Providers.Embeddings
 	if cfg == nil {
 		return nil, nil
-	}
-	if opened := e.storeWidth(); opened > 0 && cfg.Width() != opened {
-		return nil, fmt.Errorf("engine: providers.embeddings.dimensions is %d "+
-			"but this node's store was opened at %d; the vector columns are "+
-			"sized at open and an apply cannot resize them — restart the node "+
-			"to change the width", cfg.Width(), opened)
 	}
 	env := e.resolver()
 	// The provider refuses an input past these before sending it and packs
@@ -53,14 +43,6 @@ func (e *Engine) buildEmbedder(c *Company) (embeddings.Embedder, error) {
 		return nil, err
 	}
 	return provider, nil
-}
-
-// storeWidth is the width this node's store was opened at, or 0.
-func (e *Engine) storeWidth() int {
-	if e.backends == nil || e.backends.Store == nil {
-		return 0
-	}
-	return e.backends.Store.EmbeddingDim()
 }
 
 // embedConfiguration is what a provider's refusals are a fact about: the

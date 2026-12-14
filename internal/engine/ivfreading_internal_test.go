@@ -38,7 +38,7 @@ func TestTheIndexReadingDescribesOnlyTheSpaceTheCompanySearches(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := engineOverStore(t, 0)
+			e := engineOverStore(t)
 			if tc.configured {
 				e.epoch.current.Store(companyWith(t, fmt.Sprintf(embeddingDoc, width)))
 				var fake embeddings.Embedder = embeddings.NewFake(width)

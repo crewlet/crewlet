@@ -59,9 +59,8 @@ func (e *Engine) RecheckGitHub() {
 // Before the publish: the party registry, so no reader finds a company
 // [Engine.Registry] cannot resolve (an apply's earlier index is kept), and
 // what Gitlet reads off the current epoch alone, carried from the one being
-// replaced ([Engine.codeInForce], [Engine.codeRoster]). After: a store learns
-// a vector width only if it has none ([store.DB.LearnEmbeddingDim]); the
-// shared MCP catalogue is refiled, as mid-build changes were filed on the old
+// replaced ([Engine.codeInForce], [Engine.codeRoster]). After: the shared MCP
+// catalogue is refiled, as mid-build changes were filed on the old
 // epoch ([Engine.sharedCatalogueChanged]), before the skill audit reads it.
 // The activation is stamped at build ([stampActivation]).
 func (e *Engine) installEpoch(ctx context.Context, c *Company) {
@@ -91,11 +90,6 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 			"detail", "the company configures no model provider: its seats are "+
 				"placed and keep what arrives on their inboxes, but none takes a "+
 				"turn until a revision adds one under providers.llm")
-	}
-	// Backends are always present on a running engine; a `crewlet validate`
-	// engine applies to nothing and has no store to tell.
-	if e.backends != nil && e.backends.Store != nil {
-		e.backends.Store.LearnEmbeddingDim(embeddingWidth(c))
 	}
 	e.auditSkills()
 	// A revision can declare or drop the catalogue, or change its image or
@@ -129,16 +123,6 @@ func (e *Engine) indexes(c *Company) bool {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	return e.notify.registry != nil && e.notify.registryFor == c
-}
-
-// embeddingWidth is the vector width an epoch's embeddings provider produces,
-// or 0 for a company that configures none: "no declared width", against which
-// the store applies no dimension check ([store.DB.LearnEmbeddingDim]).
-func embeddingWidth(c *Company) int {
-	if c == nil || c.Config == nil || c.Config.Providers.Embeddings == nil {
-		return 0
-	}
-	return c.Config.Providers.Embeddings.Width()
 }
 
 // Apply publishes a new epoch, returning this node's outcome and the stages it

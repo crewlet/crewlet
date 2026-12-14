@@ -101,16 +101,14 @@ func running(e *engine.Engine) (string, []string) {
 
 // A STALE -company FILE NEVER BECOMES THE ENGINE'S COMPANY.
 //
-// The store's revision was changed live: a seat deleted, the embedding model
-// widened, Worklet and Doclet taken up. The node restarts with the old file on
-// its command line, which the seed ignores. Booting on it anyway built it once
-// per process, outliving the reconcile that replaced it: the store opened at the
-// FILE's embedding width, so every reconcile and restart was refused ("restart
-// the node to change the width") and the deleted seat was served for good, and
-// native halves started for a company that keeps neither.
+// The store's revision was changed live: a seat deleted, Worklet and Doclet
+// taken up. The node restarts with the old file on its command line, which the
+// seed ignores. Booting on it anyway built it once per process, outliving the
+// reconcile that replaced it: the deleted seat was served for good, and native
+// halves started for a company that keeps neither.
 //
 // Mutation: hand the engine the file whenever one is given, and the engine starts
-// on "Stale File" with its store at 1536.
+// on "Stale File".
 func TestAStaleSeedNeverBecomesTheEnginesCompany(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapForStore(t, brokertest.TempDir(t))
@@ -123,9 +121,6 @@ func TestAStaleSeedNeverBecomesTheEnginesCompany(t *testing.T) {
 	if name, seats := running(e); name != "Live" || !slices.Equal(seats, []string{"ceo"}) {
 		t.Errorf("the engine started on %q %v, want the store's Live with its one seat",
 			name, seats)
-	}
-	if width := e.Backends().Store.EmbeddingDim(); width != 3072 {
-		t.Errorf("the store opened at width %d, want the stored revision's 3072", width)
 	}
 
 	reconciler, err := startReconciler(t.Context(), e, boot, plan, e.Cipher(), quiet())

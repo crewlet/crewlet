@@ -47,7 +47,7 @@ func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
 		org: &org.Organization{Name: "Acme", Roles: []*org.Role{seat}},
 	}
 	models := runnable(t, []phase.Entry{{Key: "main", Provider: refusingProvider{}}}, seat)
-	db := storetest.OpenNode(t, t.TempDir()+"/n.db", store.Options{EmbeddingDim: 64})
+	db := storetest.OpenNode(t, t.TempDir()+"/n.db", store.Options{})
 	t.Cleanup(func() { _ = db.Close() })
 	r.e = withSessions(t, &Engine{backends: &Backends{Queue: r.pub, Fleet: r.fleet, Store: db}})
 	r.e.epoch.current.Store(&Company{

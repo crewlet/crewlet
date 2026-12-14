@@ -162,9 +162,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// runs once this one is ([Engine.installEpoch]).
 	e.refreshSkillVariables(c)
 
-	// THE EMBEDDER IS BUILT AT THE APPLY, so a width change fails where
-	// somebody is watching, not at the first recall. None configured is
-	// nil, which every consumer reads as "no similarity search".
+	// THE EMBEDDER IS BUILT AT THE APPLY, so a provider that cannot be built
+	// fails where somebody is watching, not at the first search. None
+	// configured is nil, which every consumer reads as "no similarity
+	// search".
 	embedder, err := e.buildEmbedder(c)
 	if err != nil {
 		return err

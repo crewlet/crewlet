@@ -275,13 +275,13 @@ func openRejoinNodeOver(t testing.TB, wrap func(driver.Driver) driver.Driver) *r
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	back, err := OpenBackends(t.Context(), &b, cfg, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
 	listened := back.Store
 	if wrap != nil {
-		opts := storeOptions(&b, cfg, 0)
+		opts := storeOptions(&b, 0)
 		opts.WrapDriver = wrap
 		wrapped, openErr := store.OpenNode(t.Context(), b.Store.Path, opts)
 		if openErr != nil {

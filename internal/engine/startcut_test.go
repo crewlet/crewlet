@@ -31,7 +31,7 @@ func TestAStartWhoseContextEndsBeginsTheDrain(t *testing.T) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 		b.Coordination.LeaseTTLSeconds = startedLeaseTTL.Seconds()
 	})
-	back, err := engine.OpenBackends(t.Context(), b, parsedCompany(t, companyDoc), nil)
+	back, err := engine.OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
