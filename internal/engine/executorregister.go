@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,9 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -144,7 +148,7 @@ func (c *core) openExecutor(e *Engine, sl *stateLog) error {
 	if err != nil {
 		return fmt.Errorf("engine: executor writer: %w", err)
 	}
-	c.executorReader, c.executorWriter = reader, writer
+	c.executorReader, c.executorWriter, c.executorClock = reader, writer, running.log
 	return nil
 }
 
@@ -242,18 +246,22 @@ func executorRetentionOf(c *Company) time.Duration {
 var seatRetirement = iam.Actor{Name: maintenanceDutyName, Kind: iam.ActorSystem}
 
 // The reaper's ids for what the executor source nominates beside a turn past
-// its retention ([expiryItem]): a turn whose end was lost, and a removed seat's
-// removal past the retention. A seat's handle never begins with either, since
+// its retention ([expiryItem]): a turn whose end was lost, a removed seat's
+// removal past the retention, and a sealed box past the age a box is continued
+// in ([sealedItem]). A seat's handle never begins with either, since
 // a handle holds no colon (iam.ValidSeatHandle).
 const (
 	lostItem    = "lost:"
 	removalItem = "removal:"
+	boxItem     = "box:"
 )
 
 // executorTrash is the executor sessions' retention as the trash reaper
 // reaches it: every turn whose row (or its tombstone, once absorbed) was last
 // touched before the term, never one whose run is live; every removed seat's
-// removal past the term; and, first, every turn whose end was lost. The reaper's
+// removal past the term; first, every turn whose end was lost; and then every
+// sealed box past the age a box is continued in (sandbox.KeptBoxMaxAge), which
+// no next turn restores. The reaper's
 // fleet lease, report and derived operation ids decide it, as every domain's trash.
 //
 // ONE SOURCE FOR ALL THREE, so a pass that cannot read this source's term (a
@@ -267,12 +275,17 @@ type executorTrash struct {
 	// hold ([liveTurns]), and now is the clock a lost end is judged on.
 	live func(context.Context) (map[string]bool, error)
 	now  func() time.Time
+
+	// logClock is the executor log's clock, which a sealed box's age is
+	// judged on ([executorTrash.agedArchives]).
+	logClock logClock
 }
 
 // executorRows is the slice of the executor's reader the source reads.
 type executorRows interface {
 	Expired(ctx context.Context, cutoff time.Time, limit int) ([]executordomain.Expiry, error)
 	Unended(ctx context.Context, before time.Time, limit int) ([]executordomain.Expiry, error)
+	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
 }
 
 // executorDeletes is the slice of the executor's writer it writes through.
@@ -283,6 +296,8 @@ type executorDeletes interface {
 		cutoff time.Time) (statelog.Result, error)
 	EndLost(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
 		before time.Time) (statelog.Result, error)
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 }
 
 var _ trashreap.Termed = executorTrash{}
@@ -295,8 +310,9 @@ func (x executorTrash) Term(ctx context.Context) (time.Duration, error) { return
 
 // TrashedBefore nominates, at most limit of them, the turns whose end was lost
 // first (each holds its session against the seat's budget until ended), then
-// what is past the retention, longest untouched first: turns and removed
-// seats' removals. It leaves out every turn whose run is live.
+// the sealed boxes past their age, oldest first, then what is past the
+// retention, longest untouched first: turns and removed seats' removals. It
+// leaves out every turn whose run is live.
 //
 // A RUN THE FLEET STILL HOLDS IS NEVER ENDED OR AGED OUT: a turn parked on a
 // person's answer past the retention resumes from the session its row names. A
@@ -325,6 +341,19 @@ func (x executorTrash) TrashedBefore(ctx context.Context, cutoff time.Time,
 			out = append(out, lostItem+expiryItem(e))
 		}
 	}
+	if len(out) == limit {
+		return out, nil
+	}
+	aged, err := x.agedArchives(ctx, limit-len(out))
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range aged {
+		out = append(out, sealedItem(row))
+	}
+	if len(out) == limit {
+		return out, nil
+	}
 	expired, err := x.reader.Expired(ctx, cutoff, limit-len(out)+len(live))
 	if err != nil {
 		return nil, err
@@ -343,6 +372,32 @@ func (x executorTrash) TrashedBefore(ctx context.Context, cutoff time.Time,
 	return out, nil
 }
 
+// agedArchives is at most limit sealed boxes the log named [sandbox.KeptBoxMaxAge]
+// before its clock reads now, read ONCE per pass: never this node's clock,
+// which running ahead would release a box a next turn may still restore
+// ([executordomain.Reader.AgedBoxArchives]). Never early, and late by at most
+// the box's seal less its launch: an overhang no restore takes, since a box
+// is continued only until KeptBoxMaxAge from its launch. A clock it cannot
+// read nominates none and says so; no other clock stands in, and the rest of
+// the pass goes on.
+func (x executorTrash) agedArchives(ctx context.Context, limit int) ([]executorkeep.BoxArchiveRow, error) {
+	if x.logClock == nil {
+		log.WarnContext(ctx, "executor_box_archives_unaged", "detail", "no executor log clock, "+
+			"so no sealed box's age is judged")
+		return nil, nil
+	}
+	now, err := readLog(ctx, x.logClock)
+	if err == nil && !now.Read() {
+		err = errors.New("it read no instant")
+	}
+	if err != nil {
+		log.WarnContext(ctx, "executor_box_archives_unaged", "error", err.Error(), "detail",
+			"the executor log's clock was not read, so no sealed box's age is judged this pass")
+		return nil, nil
+	}
+	return x.reader.AgedBoxArchives(ctx, now.At().Add(-sandbox.KeptBoxMaxAge), limit)
+}
+
 // PurgeTrashed ends one lost turn, forgets one removed seat's removal, or
 // deletes one turn past its retention, as the reaper, under the operation the
 // reaper derived from its slot and the item.
@@ -353,6 +408,15 @@ func (x executorTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.
 	if handle, ok := strings.CutPrefix(id, removalItem); ok {
 		res, err := x.writer.ExpireRemoval(ctx, call, handle, cutoff)
 		return reapAnswer(res, err, executordomain.ErrNotDue)
+	}
+	if rest, ok := strings.CutPrefix(id, boxItem); ok {
+		handle, turn, object, conversationKey, parsed := parseSealedItem(rest)
+		if !parsed {
+			return fmt.Errorf("%w: the reaper listed %q, which names no sealed box", trashreap.ErrNotEligible, id)
+		}
+		res, err := x.writer.ReleaseBoxArchive(ctx, call, handle, conversationKey, turn, object,
+			executorkeep.BoxReleaseAged)
+		return reapAnswer(res, err)
 	}
 	if rest, ok := strings.CutPrefix(id, lostItem); ok {
 		handle, turn, conversationKey, parsed := parseExpiryItem(rest)
@@ -381,6 +445,27 @@ func expiryItem(e executordomain.Expiry) string {
 	return e.Handle + "/" + e.Turn + "/" + e.ConversationKey
 }
 
+// sealedItem is the reaper's id for one sealed box: [boxItem], then its seat,
+// its turn, its object and its conversation's key, a slash apart, the key last
+// and taken whole: the release takes the row off only while it names that
+// object.
+func sealedItem(row executorkeep.BoxArchiveRow) string {
+	return boxItem + row.Handle + "/" + row.Turn + "/" + row.Object.Key.String() + "/" + row.ConversationKey
+}
+
+// parseSealedItem is [sealedItem]'s inverse, past its prefix.
+func parseSealedItem(id string) (handle, turn string, object objstore.Key, conversationKey string, ok bool) {
+	parts := strings.SplitN(id, "/", 4)
+	if len(parts) != 4 || parts[0] == "" || parts[1] == "" {
+		return "", "", objstore.Key{}, "", false
+	}
+	key, err := objstore.ParseKey(parts[2])
+	if err != nil {
+		return "", "", objstore.Key{}, "", false
+	}
+	return parts[0], parts[1], key, parts[3], true
+}
+
 // parseExpiryItem is [expiryItem]'s inverse.
 func parseExpiryItem(id string) (handle, turn, conversationKey string, ok bool) {
 	parts := strings.SplitN(id, "/", 3)
@@ -402,7 +487,7 @@ func (e *Engine) executorSource() (executorTrash, bool) {
 	}
 	return executorTrash{reader: c.executorReader, writer: c.executorWriter,
 		term: e.executorRetention, live: liveTurns(e.backends.Fleet),
-		now: func() time.Time { return time.Now().UTC() }}, true
+		now: func() time.Time { return time.Now().UTC() }, logClock: c.executorClock}, true
 }
 
 // liveTurns reads every turn the fleet's run records hold, off their standing

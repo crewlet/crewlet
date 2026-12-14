@@ -149,6 +149,9 @@ export class Relay {
     this.log = io.log
     this.hub = ""
     this.level = 0
+    // rates are the frame rates it takes a watch at, which every check-in it
+    // posts names, so a hub asks no other.
+    this.rates = [config.frames.watch_fps, config.frames.control_fps]
     this.watch = undefined
     this.toldWatch = undefined
     this.refusedRate = undefined
@@ -249,7 +252,8 @@ export class Relay {
     if (this.answering || this.checkin.newest === undefined) {
       this.answering = false
       this.absentSince = this.clock.now()
-      this.checkin.put({ v: VERSION, job: this.wiring.job, connected: false, since_ms: this.absentSince, supervisor: "absent" })
+      this.checkin.put({ v: VERSION, job: this.wiring.job, connected: false, since_ms: this.absentSince,
+        supervisor: "absent", rates: this.rates })
     }
     this.linkAttempt += 1
     this.clock.setTimeout(() => this.connect(), this.retryWait(this.linkAttempt, undefined))
@@ -264,7 +268,7 @@ export class Relay {
       )
     }
     if (t === "state") return this.state.put(rest)
-    if (t === "checkin") return this.checkin.put({ ...rest, supervisor: "answering" })
+    if (t === "checkin") return this.checkin.put({ ...rest, supervisor: "answering", rates: this.rates })
     if (t === "hold_report" || t === "outcome") {
       const failed = (err) => this.log("relay_failed", { verb: "outcome", error: errorCode(err) })
       return void this.postOutcome(header).catch(failed)
@@ -399,12 +403,11 @@ export class Relay {
     }
     this.hub = a.hub
     this.level = a.level
-    const rates = [this.config.frames.watch_fps]
-    if (w.on && !rates.includes(w.fps)) {
+    if (w.on && !this.rates.includes(w.fps)) {
       if (this.refusedRate !== a.hub) this.log("watch_rate_unknown", { fps: w.fps })
       this.refusedRate = a.hub
     } else {
-      const watch = { on: w.on, fps: w.on ? w.fps : rates[0] }
+      const watch = { on: w.on, fps: w.on ? w.fps : this.rates[0] }
       this.watch = watch
       if (this.toldWatch?.on !== watch.on || this.toldWatch?.fps !== watch.fps) this.tellWatch(watch)
     }
@@ -425,14 +428,15 @@ export class Relay {
 
   // hand hands the supervisor the newest hold and records, on a link that
   // answered its hello, at now: a hold that places or renews one first, then
-  // the records in order, then a hold of epoch 0 where the newest answer
-  // states none, so an end reaches the box in the engine's words before the
-  // hold that carried none is let go; then the cursor moves to cursor, if
-  // given.
+  // the records in order, each batch stamped dispatched_ms now, from which
+  // the box times the frame that shows it, then a hold of epoch 0 where the
+  // newest answer states none, so an end reaches the box in the engine's
+  // words before the hold that carried none is let go; then the cursor moves
+  // to cursor, if given.
   hand(records, cursor, now = this.clock.now()) {
     const releases = this.held?.epoch === 0
     if (!releases) this.tellHold(now)
-    for (const r of records) this.link.send(r)
+    for (const r of records) this.link.send(r.t === "batch" ? { ...r, dispatched_ms: now } : r)
     if (releases) this.tellHold(now)
     if (cursor !== undefined) this.cursor = Math.max(this.cursor ?? 0, cursor)
   }

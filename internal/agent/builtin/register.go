@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -36,12 +37,10 @@ type Deps struct {
 	// so a person a notification mentions is also found by a lookup.
 	Env org.EnvLookup
 
-	// Skills, Episodes, Diary and Onboarding are the learning stores. Each
-	// nil omits the tools that need it; the diary's need Fleet too.
-	Skills    SkillStore
-	Refinable RefinableSkills
-	Episodes  EpisodeStore
-	Diary     DiaryStore
+	// Episodes, Diary and Onboarding are the learning stores. Each nil omits
+	// the tools that need it; the diary's need Fleet too.
+	Episodes EpisodeStore
+	Diary    DiaryStore
 
 	// Fleet is the fleet's time a note is stamped and a short note's lapse
 	// judged at: the engine's FleetTime(). Zero omits the diary's tools.
@@ -58,24 +57,18 @@ type Deps struct {
 	// [DefaultEpisodeLimit].
 	EpisodeLimit int
 
-	// SkillBodyMax caps a refined skill's body:
-	// learning.skill_refinement.max_body_chars. Zero takes
-	// [DefaultSkillBodyMax].
-	SkillBodyMax int
-
-	// SkillVersionsKept caps a skill's archived history:
-	// learning.skill_refinement.max_versions_kept. Zero lets the store
-	// apply its own default.
-	SkillVersionsKept int
+	// Retention is the seat's episode retention (learning.episode_lifecycle),
+	// which query_episodes states so a seat knows what it can still recall.
+	// Zero fields take the shipped defaults ([learning.Options.WithDefaults]).
+	Retention learning.Options
 
 	// Recall is the turn-start prefetch's semantic search, re-run on demand.
 	// Nil leaves query_episodes on recency and conversation and refresh_memory
 	// on recency, as a company with no embeddings has.
 	Recall Recaller
 
-	// Events is where the skill lifecycle's telemetry (skill_used,
-	// skill_refined, skill_promoted) goes. Nil publishes nothing, as a
-	// registry built outside an engine has.
+	// Events is where a tool skill load's skill_used goes. Nil publishes
+	// nothing, as a registry built outside an engine has.
 	Events Telemetry
 
 	// Knowledge searches the team knowledge base on demand. Nil omits
@@ -217,17 +210,11 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	candidates := []candidate{
 		{&lookupColleague{env: deps.Env}, true},
 		{&a2aAsk{svc: deps.A2A, env: deps.Env, requesters: deps.Requesters}, deps.A2A != nil},
-		{&useSkill{skills: deps.Skills, events: deps.Events}, deps.Skills != nil},
-		{&refineSkill{
-			skills:   deps.Refinable,
-			events:   deps.Events,
-			bodyMax:  orDefault(deps.SkillBodyMax, DefaultSkillBodyMax),
-			versions: deps.SkillVersionsKept,
-		}, deps.Refinable != nil},
 		{&queryEpisodes{
 			episodes: deps.Episodes,
 			recall:   deps.Recall,
 			limit:    orDefault(deps.EpisodeLimit, DefaultEpisodeLimit),
+			kept:     deps.Retention.WithDefaults(),
 		}, deps.Episodes != nil},
 		{&refreshMemory{
 			diary:  deps.Diary,
@@ -437,7 +424,7 @@ func annotationsFor(name string) tools.Annotations {
 		return reviewAnnotations()
 	}
 	switch name {
-	case LookupColleagueTool, UseSkillTool, QueryEpisodesTool, RefreshMemoryTool,
+	case LookupColleagueTool, QueryEpisodesTool, RefreshMemoryTool,
 		LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
 		AtlasTraceTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
@@ -684,11 +671,6 @@ func annotationsFor(name string) tools.Annotations {
 		// Idempotent: resuming a seat that is not paused changes nothing.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
-	case RefineSkillTool:
-		// Not destructive: the replaced body is archived. It lives in the agent's
-		// own learning store, not the knowledge base load_tool_skill reads, so
-		// OpenWorld is No.
-		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
 	default:
 		// NO MEMBERS, deliberately: an unclassified builtin is a shared write
 		// until somebody says which it is, the fail-closed direction.
@@ -704,10 +686,6 @@ func annotationsFor(name string) tools.Annotations {
 const (
 	// DefaultEpisodeLimit is learning.episodic.retrieval_limit's default.
 	DefaultEpisodeLimit = 5
-
-	// DefaultSkillBodyMax is learning.skill_refinement.max_body_chars's
-	// default: the ceiling on a refined skill's whole body.
-	DefaultSkillBodyMax = 20000
 )
 
 func orDefault(value, fallback int) int {

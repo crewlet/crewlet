@@ -103,7 +103,7 @@ func scheduleRunRows(names scopeNames, runs []usage.ScheduleRun) []map[string]an
 			"fire_label":    run.FireLabel,
 			"target_handle": run.Target,
 			"scheduled_at":  isoOrEmpty(run.ScheduledAt),
-			"fired_at":      isoOrEmpty(run.FiredAt),
+			"fired_at":      isoOrEmpty(run.FiredAt.Shown()),
 			// WHAT BECAME OF THE FIRE, not only what the scheduler did:
 			// `skipped_superseded` is a fire its seat did not run because
 			// a later fire of the schedule ran in its place.

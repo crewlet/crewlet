@@ -1342,7 +1342,7 @@ func TestARelaunchWhoseBoxIsGoneStartsInAFreshOne(t *testing.T) {
 	}
 }
 
-// A RELAUNCH DOES NOT CONTINUE IN A BOX A WEEK OLD. A box's checkouts are as
+// A RELAUNCH DOES NOT CONTINUE IN A BOX AT ITS BOUND. A box's checkouts are as
 // old as the box, and every job continued in it is a fresh launch with a fresh
 // credential, so send-backs and answered parks could keep one checkout pushing
 // for as long as the turn lasts — past the two weeks Gitlet keeps a
@@ -1369,24 +1369,24 @@ func TestARelaunchOfABoxPastItsKeptAgeStartsFresh(t *testing.T) {
 		t.Fatalf("OnCompleted: %v", err)
 	}
 	if relaunch.Reused || relaunch.SandboxID == "" || relaunch.SandboxID == run.SandboxID {
-		t.Fatalf("relaunch = %+v, want a fresh box in place of the week-old %q", relaunch, run.SandboxID)
+		t.Fatalf("relaunch = %+v, want a fresh box in place of the aged %q", relaunch, run.SandboxID)
 	}
 	if killed := rig.provider.KilledIDs(); !slices.Contains(killed, run.SandboxID) {
-		t.Fatalf("killed %v, want the week-old box %q reclaimed before it was replaced",
+		t.Fatalf("killed %v, want the aged box %q reclaimed before it was replaced",
 			killed, run.SandboxID)
 	}
 	got := rig.get("t1")
-	if got.SandboxID != relaunch.SandboxID || !got.BoxSince.Equal(rig.now) {
+	if got.SandboxID != relaunch.SandboxID || !got.BoxSince.Shown().Equal(rig.now) {
 		t.Fatalf("row names %q dated %v, want the fresh box %q dated %v",
 			got.SandboxID, got.BoxSince, relaunch.SandboxID, rig.now)
 	}
 }
 
-// A KEPT BOX IS DATED FROM ITS FIRST ATTACH, NOT ITS LATEST. A job continued
+// A KEPT BOX IS DATED FROM ITS FIRST LAUNCH, NOT ITS LATEST. A job continued
 // in the turn's box attaches it again, and a box re-dated by each of those
 // would never reach [KeptBoxMaxAge]: one a second short of it is continued
-// in, and its date stays the one its first job's attach wrote.
-func TestAKeptBoxIsDatedFromItsFirstAttach(t *testing.T) {
+// in, and its date stays the one its first launch's write stamped.
+func TestAKeptBoxIsDatedFromItsFirstLaunch(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
@@ -1407,11 +1407,56 @@ func TestAKeptBoxIsDatedFromItsFirstAttach(t *testing.T) {
 		t.Fatalf("OnCompleted: %v", err)
 	}
 	if !relaunch.Reused || relaunch.SandboxID != run.SandboxID {
-		t.Fatalf("relaunch = %+v, want it continued in the turn's box %q, short of a week old",
+		t.Fatalf("relaunch = %+v, want it continued in the turn's box %q, short of its bound",
 			relaunch, run.SandboxID)
 	}
-	if got := rig.get("t1"); !got.BoxSince.Equal(first) {
-		t.Fatalf("the continued box is dated %v, want its first attach's %v", got.BoxSince, first)
+	if got := rig.get("t1"); !got.BoxSince.Shown().Equal(first) {
+		t.Fatalf("the continued box is dated %v, want its first launch's %v", got.BoxSince, first)
+	}
+}
+
+// A NODE A DAY OFF JUDGES A BOX'S AGE ON THE RUNS BUCKET'S CLOCK: the box is
+// dated by that bucket's stamp, so a node a day ahead still continues in a box
+// an hour short of [KeptBoxMaxAge] there, and one a day behind starts fresh
+// past a box at the bound there.
+//
+// Mutation: judge the age on this node's clock, and both go the other way.
+func TestANodeADayOffJudgesABoxsAgeOnTheRunsBucketsClock(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		age   time.Duration
+		off   time.Duration
+		fresh bool
+	}{
+		{"a day ahead, an hour short of the bound", KeptBoxMaxAge - time.Hour, -24 * time.Hour, false},
+		{"a day behind, at the bound", KeptBoxMaxAge, 24 * time.Hour, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			run := rig.launch("t1")
+			dated := rig.get("t1").BoxSince
+			rig.now = rig.now.Add(c.age - c.off)
+			rig.runsOff = c.off
+			var relaunch LaunchResult
+			rig.resumer.during = func(ctx context.Context, r PendingRun) {
+				res, err := rig.launchVia(ctx, rig.manager, launchReq(r.TurnID))
+				if err != nil {
+					t.Errorf("relaunch: %v", err)
+				}
+				relaunch = res
+			}
+			rig.runner.Finish(Result{Success: true, Text: "first pass"})
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			if fresh := !relaunch.Reused || relaunch.SandboxID != run.SandboxID; fresh != c.fresh {
+				t.Fatalf("relaunch = %+v of the box %q dated %v, want fresh %v", relaunch, run.SandboxID,
+					dated, c.fresh)
+			}
+		})
 	}
 }
 

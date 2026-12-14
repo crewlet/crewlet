@@ -244,6 +244,9 @@
 //   {"op":"cdp_hold","on":O}               with O, every session holds its
 //                                          answer to each stop of its
 //                                          screencast until O is false
+//   {"op":"cdp_hold_captures","on":O}      with O, every session holds its
+//                                          answer to each capture until O is
+//                                          false
 //   {"op":"cdp_resized","times":N}         the page in view's session says, N
 //                                          times at once, the page resized
 //   {"op":"cdp_hang","on":O}               with O, the page in view's session
@@ -255,11 +258,20 @@
 //                                          inside the page with B, else in its
 //                                          main frame
 //   {"op":"frame_ack","seq":N}             the relay acknowledges frame N
+//   {"op":"batched","epoch":E,"seq":S,"dispatched_ms":D,"applied_ms":A}
+//                                          the screen is told batch S of
+//                                          epoch E drew, handed over at D and
+//                                          applied at A, as a person's input
+//                                          tells it; answering the clock too
+//   {"op":"asked","id":I}                  page I, opened as show opens it,
+//                                          opens a dialog, as the control tells
+//                                          the screen
 //   {"op":"sent","boot":B,"seqs":S}        only what the screen keeps of each
 //                                          of S's frames of boot B it sent:
 //                                          its tab and viewport, or null
-//   {"op":"cdp_fail"}                      every later call of the page in
-//                                          view's session fails
+//   {"op":"cdp_fail","times":N}            every later call of the page in
+//                                          view's session fails, or with N
+//                                          only the next N
 //   {"op":"page_closed"}                   no page is in view
 //   {"op":"watch","on":O,"fps":F}          the relay's watch moves
 //   {"op":"relay_gone"}                    the screen is told the relay went,
@@ -449,6 +461,13 @@
 //                                          confirm, the hold's epoch, the
 //                                          dialogs' types, the file chooser
 //                                          and how many listen for one on t1
+//   {"op":"dialog_asked"}                  the control over a stand-in browser
+//                                          as hold_over's, its page t1 opening
+//                                          an alert before any hold and a
+//                                          confirm during one of epoch 1: the
+//                                          tab of each dialog it told its
+//                                          view's screen of, what was done to
+//                                          each dialog, and the dialogs listed
 //   {"op":"input","call":C,"args":A}       C "new" makes a person's input
 //                                          (input.mjs) on the probe's clock
 //                                          under the box's control bounds,
@@ -457,7 +476,8 @@
 //                                          0123456789abcdef, every frame named
 //                                          one of t1 at 1280 by 800, a select
 //                                          s1 offered on it and an alert d1 its
-//                                          dialog events answer; "batch" [J, B]
+//                                          dialog events answer, closing any
+//                                          dialog open; "batch" [J, B]
 //                                          hands it job J's batch B, a tab
 //                                          event's see logged as a call; "held"
 //                                          [J, E, P] sets the hold it reads,
@@ -472,7 +492,8 @@
 //                                          detach each a call on the page);
 //                                          "frame" [F] sets F's fields
 //                                          over every frame; "dialog" [D] has a
-//                                          dialog open on it or not; "found"
+//                                          dialog open on t1 or not, its page
+//                                          alone named open; "found"
 //                                          [F...] has the guard's checks find
 //                                          each F in turn, the last for the
 //                                          rest, each check a call "check" on
@@ -484,6 +505,7 @@
 //                                          and "advance" [N] moves the clock:
 //                                          what it answered, the records it
 //                                          sent, each call on the page, each
+//                                          batch it told the screen drew, each
 //                                          event's word to the prompts that it
 //                                          touched the page, true where it
 //                                          closes a popup, and every log entry
@@ -1016,8 +1038,9 @@ function countUnhandled() {
 // in turn, the last of them every later one; each start of its screencast
 // is answered, then followed by a frame of its page, start1, start2 and on,
 // as Chromium's every start is, of what the last capture showed or of cast
-// where a case set one; while stops are held it answers none; and a capture
-// asked while it hangs is never answered.
+// where a case set one, stamped as drawn then; while stops or captures are
+// held it answers none of them; and a capture asked while it hangs is never
+// answered.
 class Session {
   constructor(tab, shot, viewport) {
     this.tab = tab
@@ -1044,7 +1067,10 @@ class Session {
       await stopsHeld?.promise
       screened.push({ kind: "stop_answered", tab: this.tab, at: clock.now() })
     }
-    if (this.failing) throw new Error(`the probe fails ${method}`)
+    if (this.failing === true || this.failing > 0) {
+      if (this.failing !== true) this.failing -= 1
+      throw new Error(`the probe fails ${method}`)
+    }
     if (method === "Page.captureScreenshot" && this.hanging) return new Promise(() => {})
     if (method === "Target.getTargetInfo") return { targetInfo: { targetId: this.tab, type: "page", title: "" } }
     if (method === "Page.getLayoutMetrics") {
@@ -1055,13 +1081,14 @@ class Session {
       }
     }
     if (method === "Page.captureScreenshot") {
+      await capturesHeld?.promise
       this.page = this.shots.length > 1 ? this.shots.shift() : this.shots[0]
       return { data: this.page }
     }
     if (method === "Page.startScreencast") {
       this.starts += 1
       const metadata = { deviceWidth: this.viewport.width, deviceHeight: this.viewport.height, offsetTop: 0,
-        pageScaleFactor: this.scale, timestamp: 1764000000.25 }
+        pageScaleFactor: this.scale, timestamp: clock.now() / 1000 }
       const frame = { data: this.cast ?? this.page, metadata, sessionId: `start${this.starts}` }
       setImmediate(() => this.emit("Page.screencastFrame", frame))
     }
@@ -1095,6 +1122,23 @@ function holdStops(on) {
   stopsHeld = undefined
 }
 
+// capturesHeld, while a case holds them, keeps every session's answer to a
+// capture until the case lets them go: a capture asked before a batch of a
+// person's input applied and answered after it.
+let capturesHeld
+
+// holdCaptures holds the sessions' answers to their captures, or with on
+// false lets every one held go.
+function holdCaptures(on) {
+  if (on) {
+    let open
+    capturesHeld ??= { promise: new Promise((resolve) => (open = resolve)), open }
+    return
+  }
+  capturesHeld?.open()
+  capturesHeld = undefined
+}
+
 // screened is everything the probe's screen, or the live op's, did, in
 // order; screen is the probe's; staged every page it was shown, by tab, each
 // on its session, opened at its first show with opening's shot and viewport;
@@ -1105,9 +1149,12 @@ const staged = new Map()
 let opening
 let stage
 
-// stageOf is page tab, opened at its first asking.
+// stageOf is page tab, opened at its first asking: its page, which only a
+// dialog it opens names, and its session.
 const stageOf = (tab) => {
-  if (!staged.has(tab)) staged.set(tab, { id: tab, session: new Session(tab, opening.shot, opening.viewport) })
+  if (!staged.has(tab)) {
+    staged.set(tab, { id: tab, page: {}, session: new Session(tab, opening.shot, opening.viewport) })
+  }
   return staged.get(tab)
 }
 
@@ -1347,6 +1394,7 @@ const commands = {
       clock,
       log: screenLog,
       frames: config.frames,
+      records: config.control.records,
       boot: () => "0123456789abcdef",
       emit: (header, jpeg) =>
         screened.push({ kind: "forwarded", ...header, bytes: jpeg.length, sha256: sha256(jpeg), at: clock.now() }),
@@ -1374,6 +1422,10 @@ const commands = {
     holdStops(on)
     return screenAnswer()
   },
+  cdp_hold_captures({ on }) {
+    holdCaptures(on)
+    return screenAnswer()
+  },
   cdp_frame({ jpeg_b64: jpeg, metadata, session_id: sessionId }) {
     stage.session.emit("Page.screencastFrame", { data: jpeg, metadata, sessionId })
     return screenAnswer()
@@ -1396,12 +1448,20 @@ const commands = {
     screen.acked("0123456789abcdef", seq)
     return screenAnswer()
   },
+  async batched({ epoch, seq, dispatched_ms, applied_ms }) {
+    screen.batched({ epoch, seq, dispatched_ms, applied_ms })
+    return { now: clock.now(), ...(await screenAnswer()) }
+  },
+  asked({ id }) {
+    screen.asked(stageOf(id).page)
+    return screenAnswer()
+  },
   // sent is what the screen kept of each frame of boot it sent, by seq.
   sent({ boot, seqs }) {
     return { kept: seqs.map((seq) => screen.sent(boot, seq) ?? null) }
   },
-  cdp_fail() {
-    stage.session.failing = true
+  cdp_fail({ times }) {
+    stage.session.failing = times ?? true
     return screenAnswer()
   },
   page_closed() {
@@ -1436,6 +1496,7 @@ const commands = {
         frames: config.frames,
         state: config.state,
         relay: { header_bytes: config.relay.header_bytes },
+        control: config.control,
         sockets: { relay: socket },
         chromium: { build: "expected", version: expected },
       },
@@ -1988,6 +2049,8 @@ const commands = {
         pages: registry,
         send: (job, header) => job === c.linked && c.sent.push({ job, header, at: clock.now() }) > 0,
         frame: () => undefined,
+        drew: () => {},
+        asked: () => {},
       }
       c.control = control(s, view)
       c.observer = registry.observer
@@ -2050,6 +2113,7 @@ const commands = {
         sent: [],
         logged: [],
         applied: [],
+        drew: [],
         touched: [],
         stalled: [],
         stall: false,
@@ -2121,19 +2185,24 @@ const commands = {
         deviceMax: config.frames.device_max,
         pages,
         prompts: {
-          dialogOn: () => n.dialog,
+          dialogOn: (page) => n.dialog && page !== undefined && page === n.view?.page,
           touched: (page, closes = true) => void n.touched.push(closes),
           opening: () => ({ opened: new Promise(() => {}), stop() {} }),
           offer: () => {},
           offerOn: (id) => (id === "s1" ? n.view?.page : undefined),
           choose: async () => undefined,
           typeOf: (id) => (id === "d1" ? "alert" : undefined),
-          answer: async () => undefined,
+          // An answer closes the dialog, as Playwright tells it closed before
+          // the answer settles.
+          answer: async () => {
+            n.dialog = false
+          },
         },
         guard: guarding,
         frame: (boot, seq) => {
           return { boot, seq, tab: "t1", device_width: 1280, device_height: 800, page_scale: 1, ...n.frame }
         },
+        drew: (batch) => void n.drew.push(batch),
         hold: () => n.hold,
         send: (job, header) => n.sent.push({ job, header, at: clock.now() }),
         see: (job, record) => void n.applied.push({ kind: "see", args: [record.id], at: clock.now() }),
@@ -2171,8 +2240,8 @@ const commands = {
     }
     const answered = call === "new" ? undefined : calls[call](...args)
     await settledChains()
-    const { sent, applied, touched, logged } = n
-    return { answered: answered ?? null, sent, applied, touched, logged, now: clock.now() }
+    const { sent, applied, drew, touched, logged } = n
+    return { answered: answered ?? null, sent, applied, drew, touched, logged, now: clock.now() }
   },
   // input_lists is every kind of event, and every value of each closed list,
   // the box reads a batch's events against, and every reason it refuses one
@@ -2242,7 +2311,7 @@ const commands = {
     const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log, onChange: () => {} })
     pages.next = from
     for (let i = 0; i < tabs; i++) pages.records.push({ id: pages.nextID() })
-    const prompts = new Prompts({ pages, log, changed: () => {} })
+    const prompts = new Prompts({ pages, log, changed: () => {}, asked: () => {} })
     prompts.next = next
     const before = pages.boot
     for (let i = 0; i < open; i++) prompts.open.push({ id: prompts.nextID() })
@@ -2258,7 +2327,7 @@ const commands = {
     const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log: () => {}, onChange: () => {} })
     const { page } = standIn()
     pages.records.push({ id: pages.nextID(), page })
-    const prompts = new Prompts({ pages, log: () => {}, changed: () => {} })
+    const prompts = new Prompts({ pages, log: () => {}, changed: () => {}, asked: () => {} })
     prompts.selects = next
     const offered = []
     for (let i = 0; i < 2; i++) {
@@ -2270,7 +2339,7 @@ const commands = {
   chooser_reads() {
     const reads = []
     const { frame, page, ctx, pages } = standIn()
-    const prompts = new Prompts({ pages, log: () => {}, changed: () => {} })
+    const prompts = new Prompts({ pages, log: () => {}, changed: () => {}, asked: () => {} })
     prompts.launched(ctx)
     // chooser is a file chooser that records every member read of it, each
     // other than isMultiple a function doing nothing.
@@ -2306,7 +2375,8 @@ const commands = {
     const { page, ctx, pages } = standIn({ inView: true })
     const launch = { control: config.control, state: config.state, words: config.words, frames: config.frames }
     const s = { clock, io: { log: () => {} }, launch, cut: () => {} }
-    const c = control(s, { pages, changed: () => {}, send: () => true, frame: () => undefined })
+    const c = control(s, { pages, changed: () => {}, send: () => true, frame: () => undefined, drew: () => {},
+      asked: () => {} })
     c.launched(ctx)
     // confirm closes as Playwright's dialog does once answered.
     const done = []
@@ -2342,6 +2412,31 @@ const commands = {
     c.record(job, { t: "hold", v: 1, epoch: 0 })
     step("released")
     return { seen }
+  },
+  // dialog_asked is the tabs the control tells its view's screen of as the
+  // page in view of a stand-in browser opens dialogs: an alert before any
+  // hold, which nobody would answer, so closed, and a confirm during one,
+  // kept; with what was done to each and the dialogs the state lists.
+  async dialog_asked() {
+    const config = await readConfig(folder)
+    const { page, ctx, pages } = standIn({ inView: true })
+    const launch = { control: config.control, state: config.state, words: config.words, frames: config.frames }
+    const s = { clock, io: { log: () => {} }, launch, cut: () => {} }
+    const asked = []
+    const c = control(s, { pages, changed: () => {}, send: () => true, frame: () => undefined, drew: () => {},
+      asked: (p) => asked.push(pages.tabOf(p) ?? null) })
+    c.launched(ctx)
+    const done = []
+    const dialogOf = (type) => ({ type: () => type, message: () => "Go on?", defaultValue: () => "",
+      page: () => page, accept: async () => done.push(`${type} accepted`),
+      dismiss: async () => done.push(`${type} dismissed`) })
+    ctx.emit("dialog", dialogOf("alert"))
+    const job = aCheckin.job
+    c.record(job, { t: "hold", v: 1, job, epoch: 1, ttl_ms: config.control.ttl_max_ms, refusal: "r", cut: "c",
+      lost: "l" })
+    ctx.emit("dialog", dialogOf("confirm"))
+    await settledChains()
+    return { asked, done, dialogs: c.fields().dialogs.map((d) => d.type) }
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = harnessVersion
+const RecordVersion = boxArchiveVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -120,6 +120,18 @@ const harnessVersion = 16
 // none of a seat's records behind one.
 const HarnessRecordVersion = harnessVersion
 
+// boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
+// [BoxArchive]). An older build retains it: applied without it, its estate
+// would name no archive, and its collector would delete the object a next
+// turn restores from. Written only once every node applying the log reads it
+// (internal/sandbox's SessionPolicy.BoxArchiveRead, from statelog.Readers), so
+// a rolling upgrade defers no record.
+const boxArchiveVersion = 17
+
+// BoxArchiveVersion is what a sealed box's every record is stamped at,
+// exported for the gate that archives a box only once every reader reads it.
+const BoxArchiveVersion = boxArchiveVersion
+
 // KeptOnEndVersion is what an end naming the node that kept its box is stamped
 // at, exported for the gate that writes the field only once every reader reads
 // it.
@@ -190,6 +202,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpHarnessRemove)},
 	{Name: "RecordEnvelope.Op harness_remove_entry", Since: harnessVersion, Path: []string{"op"},
 		Equals: string(OpHarnessRemoveEntry)},
+	{Name: "RecordEnvelope.Op box_archive", Since: boxArchiveVersion, Path: []string{"op"},
+		Equals: string(OpBoxArchive)},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -252,12 +266,17 @@ const (
 	// the entries of its harness's indexes that name the file where none of
 	// its entries is left.
 	OpHarnessRemoveEntry OpKind = "harness_remove_entry"
+
+	// OpBoxArchive names, takes or releases the sealed box a turn left
+	// ([BoxArchive]), on its conversation's subject.
+	OpBoxArchive OpKind = "box_archive"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
 	OpTrimmed, OpHarnessApply, OpHarnessPut, OpHarnessRemove, OpHarnessRemoveEntry,
+	OpBoxArchive,
 }
 
 // Valid reports whether an op off the wire is one this build knows.

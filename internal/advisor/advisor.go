@@ -82,7 +82,6 @@ type Class string
 // [config.AdvisoryClass], and one per kind of warning that carries none.
 const (
 	ClassHealthUnheld           = Class(config.ClassHealthUnheld)
-	ClassAuxiliaryModel         = Class(config.ClassAuxiliaryModel)
 	ClassScheduleFrequent       = Class(config.ClassScheduleFrequent)
 	ClassDirectBox              = Class(config.ClassDirectBox)
 	ClassConfigAdvisory   Class = "config.advisory"
@@ -140,7 +139,6 @@ type Area string
 const (
 	AreaAccess       Area = "access"
 	AreaIntegrations Area = "integrations"
-	AreaLearning     Area = "learning"
 	AreaSchedules    Area = "schedules"
 	AreaSetup        Area = "setup"
 )

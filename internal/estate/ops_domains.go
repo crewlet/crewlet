@@ -321,25 +321,12 @@ type knowledgeArgs struct {
 	// Scoped says the caller searched with an org, which is what supplies
 	// the read scope; false searches as nobody.
 	Scoped bool
-
-	// ExcludeAncestors keeps nil and empty APART, which the query tells
-	// apart on purpose: nil takes the default exclusion, and an empty list
-	// is a caller deliberately searching drafts. Omitted-if-empty would
-	// collapse the second into the first.
-	ExcludeAncestors []string
-	Exclusion        bool
 }
 
 // query is the search a request names, against the serving node's own chart:
 // the seat's role and the org whose read scope applies.
 func (a knowledgeArgs) query(b Backend) knowledge.Query {
 	q := knowledge.Query{Text: a.Text, Limit: a.Limit, Mode: a.Mode}
-	if a.Exclusion {
-		q.ExcludeAncestors = a.ExcludeAncestors
-		if q.ExcludeAncestors == nil {
-			q.ExcludeAncestors = []string{}
-		}
-	}
 	if b.Seat != nil {
 		seat, o := b.Seat(a.Seat)
 		if a.Seat != "" {

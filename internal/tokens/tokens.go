@@ -107,7 +107,7 @@ type Record struct {
 	// or the round-cap extension judge.
 	HostPhase string `json:"host_phase"`
 	// Worker names what an auxiliary record's calls were FOR — its
-	// purpose, `wake_triage` or `persist_decider` — and is set only when
+	// purpose, `wake_triage` or `provider_probe` — and is set only when
 	// Phase is "auxiliary", which is why the worker rollup keys on the
 	// pair. A delegated worker's template rides the same field on its
 	// `subagent` phase, and is kept out of that rollup by the pair.
@@ -130,8 +130,8 @@ type Record struct {
 	WorkKey   string `json:"work_key,omitempty"`
 	Iteration int    `json:"iteration"`
 
-	// Stage is WHOSE COST an auxiliary record is — `turn`, `reflection`,
-	// `background` or `operator` — and empty on a phase's record and a
+	// Stage is WHOSE COST an auxiliary record is — `turn`, `background` or
+	// `operator` — and empty on a phase's record and a
 	// launch's, which are always their turn's. It decides one thing here:
 	// whether the record is part of its turn's cost ([Record.InTurn]).
 	Stage string `json:"stage,omitempty"`
@@ -178,9 +178,8 @@ const StageTurn = "turn"
 // every launch of its executor's run, and an auxiliary record of the
 // [StageTurn] stage. A TURN'S COST IS DEFINED
 // HERE, ONCE — the turn list, the live window's per-turn rows and the Turn
-// screen all count what this admits — and the reflection after a turn is not in
-// it: it carries the turn's id so the turn's page can draw it, and it is the
-// seat's learning rather than what the work cost.
+// screen all count what this admits. A record of another stage that names a
+// turn (a newer peer's) is that stage's cost, not the turn's.
 func (r Record) InTurn() bool { return r.Stage == "" || r.Stage == StageTurn }
 
 // PhaseCounts is what a phase record says about the provider calls it covers,
@@ -361,10 +360,9 @@ type ProviderRow struct {
 // per-seat breakdown already is.
 const TopProviderSeats = 3
 
-// WorkerRow is the per-purpose breakdown of the AUXILIARY MODEL's spend: what
-// the seats' cheap model was spent on — the turn-start context, each kind of
-// compaction, the reflection workers, the background passes, a person's
-// answered question. Its rows sum to the records of the `auxiliary` phase
+// WorkerRow is the per-purpose breakdown of AUXILIARY spend: what the model
+// calls outside a phase were for — a busy seat's wake triage, a parked model's
+// probe, Ask Crewlet, the Advisor. Its rows sum to the records of the `auxiliary` phase
 // ([PhaseAuxiliary]), which is PART of the Auxiliary band and not the whole of
 // it: [PhaseBand] also files the round-cap judge's phase, the first-turn
 // onboarding and any phase this build does not know there, and none of those
@@ -749,8 +747,8 @@ func Aggregate(records []Record, opts Options) Rollup {
 			// A phase with no turn still counts toward every other
 			// rollup — it is real spend — but it cannot be attributed to
 			// a turn, and inventing a key would make one row per phase.
-			// Nor can a reflection's spend, which names the turn it
-			// learned from and is not that turn's cost ([Record.InTurn]).
+			// Nor can a record of a stage that is not the turn's
+			// ([Record.InTurn]).
 			continue
 		}
 		turn := byTurn[r.TurnID]

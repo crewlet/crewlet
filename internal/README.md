@@ -168,7 +168,7 @@
 | `deployfiles` | The closed list of a repository's deploy and dependency files the atlas may be told about, decided by path alone, shared by Gitlet's listing and the atlas scan. |
 | `codeindex` | Gitlet's trigram index as pure functions over bytes: per-blob segments, tip maps, the plan of a regexp over them, and the query syntax, so a code search reads only the few files that can match. |
 | `codesearch` | Code search of every repository an asker may read, on the Gitlet nodes that hold them: one repository a git read, more one signed scatter with an exact merge and a coverage of what was not searched (M6-D14). |
-| `learning` | What a seat remembers: episodes, diary, counterparty profiles and self-taught skills, all best effort. `memsync` carries the rows across a fleet; `memread` answers a screen from the holder. |
+| `learning` | What a seat remembers: episodes and its diary, all best effort. `memsync` carries the rows across a fleet; `memread` answers a screen from the holder. |
 | `schedule` | Role- and unit-scoped cron work: at-most-once delivery, missed-tick catchup, manual runs, and a conversation per schedule per seat. |
 
 ## The edges

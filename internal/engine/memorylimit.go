@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/testbinary"
 )
@@ -47,7 +48,8 @@ func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 	return nodebudget.Node{Work: gitWork(e.profile, boot),
 		Conns: storeOptions(boot, nil, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
 		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns,
-		LiveAdvancesAtMost: e.liveAdvancesAtMost, LiveAdvancesAtMostBy: e.liveAdvancesBy}
+		LiveAdvancesAtMost: e.liveAdvancesAtMost, LiveAdvancesAtMostBy: e.liveAdvancesBy,
+		RestoresAtMost: e.restoresAtMost, RestoresAtMostBy: e.restoresBy}
 }
 
 // holdBoxHarnesses keeps the harnesses c runs in boxes on this node's host as
@@ -82,6 +84,7 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 			log.Warn("engine_memory_limit_unset", "error", err)
 			e.readingsBudget.Store(e.budgetNode(boot).UnsizedReadingBudget())
 			e.keepLiveAdvances(boot, nodememory.Memory{}, nil)
+			e.keepRestores(boot, nil)
 			return nil
 		}
 		lines = e.budgetNode(boot).WithSets(m.Bytes, 0, 0)
@@ -97,6 +100,7 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 		}
 	}
 	e.keepLiveAdvances(boot, m, &lines)
+	e.keepRestores(boot, &lines)
 	limit := nodebudget.Limit(m.Bytes, outside)
 	if v, ok := os.LookupEnv("GOMEMLIMIT"); ok {
 		explicitLimitSaid.Do(func() {
@@ -135,6 +139,29 @@ func (e *Engine) keepLiveAdvances(boot *config.Bootstrap, m nodememory.Memory, l
 		log.Info("engine_live_advances", attrs...)
 	}
 }
+
+// keepRestores holds the sealed boxes this node restores at once to its lines'
+// figure ([nodebudget.Lines.Restores]), once a process, or to one, its floor,
+// where its memory was not read (no lines), and logs it. Nothing on a node
+// sealing none.
+func (e *Engine) keepRestores(boot *config.Bootstrap, lines *nodebudget.Lines) {
+	if !gitWork(e.profile, boot).Archives {
+		return
+	}
+	n, by := 1, "memory"
+	if lines != nil {
+		n, by = lines.Restores, lines.RestoresBy
+	}
+	if e.boxRestores.CompareAndSwap(0, int64(n)) {
+		log.Info("engine_box_restores", "restores", n, "bounded_by", by, "at_most", e.restoresAtMost,
+			"at_most_by", e.restoresBy, "restore_bytes", executor.RestoreHeldBytes)
+	}
+}
+
+// restoresAtOnce is how many sealed boxes this node restores at once
+// (internal/sandbox's CoordinatorOptions.Restores): its lines' figure, one before
+// they are sized.
+func (e *Engine) restoresAtOnce() int { return int(max(1, e.boxRestores.Load())) }
 
 // stageSets is the free list of a node's sets of stage buffers and how many
 // it holds, the figure its memory lines counted.

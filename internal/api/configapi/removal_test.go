@@ -253,13 +253,13 @@ func TestARemovalSaysWhereAnUnwrittenJobMoves(t *testing.T) {
 		if row["introduced"] != true {
 			t.Errorf("%v is not marked introduced", row)
 		}
-		if row["seat"] == "pm" && row["ref"] == "auxiliary" &&
-			row["message"] != "pm's memory and summaries will run on sonnet" {
+		if row["seat"] == "pm" && row["ref"] == "triage" &&
+			row["message"] != "pm's sorting messages to a busy seat will run on sonnet" {
 			t.Errorf("message = %q", row["message"])
 		}
 	}
 	slices.Sort(moved)
-	want := []string{"pm/auxiliary:default>sonnet", "pm/executor:default>sonnet",
+	want := []string{"pm/executor:default>sonnet",
 		"pm/judge:default>sonnet", "pm/review:default>sonnet", "pm/subagent:default>sonnet",
 		"pm/triage:default>sonnet"}
 	if !slices.Equal(moved, want) {

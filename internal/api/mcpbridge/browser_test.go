@@ -685,13 +685,14 @@ func TestAnOpeningsEndTellsItsBrowserWhetherTheRunIsOver(t *testing.T) {
 // controls it, and never does.
 type unreadControl struct{}
 
-func (unreadControl) Attach(func())             { /* it never wakes the hub */ }
-func (unreadControl) Box(*browser.StateHold)    { /* it counts nothing of the box */ }
-func (unreadControl) Close(bool)                { /* it holds nothing to end */ }
-func (unreadControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
-func (unreadControl) Report(browser.HoldReport) { /* it traces nothing */ }
-func (unreadControl) Outcome(browser.Outcome)   { /* it queues no batch */ }
-func (unreadControl) View(bool) *control.View   { return nil }
+func (unreadControl) Attach(func())                { /* it never wakes the hub */ }
+func (unreadControl) Box(*browser.StateHold)       { /* it counts nothing of the box */ }
+func (unreadControl) Close(bool)                   { /* it holds nothing to end */ }
+func (unreadControl) Checkin(browser.Checkin) bool { return false }
+func (unreadControl) Report(browser.HoldReport)    { /* it traces nothing */ }
+func (unreadControl) Outcome(browser.Outcome)      { /* it queues no batch */ }
+func (unreadControl) Frame(*browser.BatchTag)      { /* it measures nothing */ }
+func (unreadControl) View(bool) *control.View      { return nil }
 func (unreadControl) Poll(int64, int) (control.Poll, error) {
 	return control.Poll{}, browser.ErrHoldUnread
 }
@@ -706,12 +707,13 @@ func (heldControl) Poll(int64, int) (control.Poll, error) {
 		Refusal: "A person holds the browser.", Cut: "A person took the browser.",
 		Lost: "A person held the browser."}, Commands: []browser.Command{}}, nil
 }
-func (heldControl) Box(*browser.StateHold)    { /* it counts nothing of the box */ }
-func (heldControl) Close(bool)                { /* it holds nothing to end */ }
-func (heldControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
-func (heldControl) Report(browser.HoldReport) { /* it traces nothing */ }
-func (heldControl) Outcome(browser.Outcome)   { /* it queues no batch */ }
-func (heldControl) View(bool) *control.View   { return nil }
+func (heldControl) Box(*browser.StateHold)       { /* it counts nothing of the box */ }
+func (heldControl) Close(bool)                   { /* it holds nothing to end */ }
+func (heldControl) Checkin(browser.Checkin) bool { return false }
+func (heldControl) Report(browser.HoldReport)    { /* it traces nothing */ }
+func (heldControl) Outcome(browser.Outcome)      { /* it queues no batch */ }
+func (heldControl) Frame(*browser.BatchTag)      { /* it measures nothing */ }
+func (heldControl) View(bool) *control.View      { return nil }
 
 // newControlledHub is a serving hub of the fixture's job on limits of its
 // own, whose job's control is c.

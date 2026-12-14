@@ -2939,8 +2939,6 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// leads, kept beside its record, for a later brief to tell again:
 		// see [Engine.leads].
 		Leads: e.leads,
-		// A report, a failure or a question past what the run's record
-		// carries is condensed by the seat's auxiliary model rather than cut.
 		// What a run given repositories pushed to Gitlet is read from
 		// its push rows when it is collected — see runpushes.go.
 		Pushes: e.codeRunPushes(),
@@ -3088,6 +3086,12 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// held to the conversation's head (keptboxes.go, ADR-0204).
 		KeptBoxes: keptBoxes{db: e.backends.Store},
 		KeptMeter: keptMeter{metrics: e.metrics},
+		// And a kept box the budget evicts is sealed to move with its
+		// conversation's next turn to whichever node runs it, where the
+		// company's objects live in a bucket (boxarchives.go, ADR-0204).
+		BoxArchives: boxArchives{engine: e},
+		// As many restores at once as the node's memory lines count.
+		Restores: e.restoresAtOnce,
 	}
 	if e.executorHeads != nil {
 		opts.Heads = keptHeads{heads: e.executorHeads}

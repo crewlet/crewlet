@@ -112,7 +112,7 @@ func newScheduleRigAs(t *testing.T,
 	o := qualityTeam()
 	runner := &manualRunner{pub: &announced{}, paused: map[uuid.UUID]bool{}}
 	m, err := schedule.NewManual(schedule.ManualOptions{
-		Publisher: runner.pub, Ledger: schedule.NewMemoryLedger(),
+		Publisher: runner.pub, Ledger: schedule.NewMemoryLedger(), Fleet: fleettime.New(nil, nil),
 		Paused: func(seat uuid.UUID) (bool, error) { return runner.paused[seat], nil },
 		Held:   func() (bool, error) { return runner.held, nil },
 	})

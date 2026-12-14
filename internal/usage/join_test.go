@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/sqlledger"
@@ -185,15 +186,15 @@ func TestAJoinRaisesEveryFigureTheFleetHoldsMoreOf(t *testing.T) {
 	t.Run("a schedule", func(t *testing.T) {
 		t.Parallel()
 		derived := record(usage.KindSchedule)
-		derived.Fires = []usage.Fire{{At: at(8), Target: "dev", Outcome: "fired", TraceID: "tr-8"}}
+		derived.Fires = []usage.Fire{{At: fleettime.StoredStarted(at(8)), Target: "dev", Outcome: "fired", TraceID: "tr-8"}}
 		held := record(usage.KindSchedule)
 		held.Fires = []usage.Fire{
-			{At: at(9), Target: "dev", Outcome: "fired", TraceID: "tr-9"},
-			{At: at(8), Target: "dev", Outcome: "fired", TraceID: "tr-8", TurnID: "t-gone"},
+			{At: fleettime.StoredStarted(at(9)), Target: "dev", Outcome: "fired", TraceID: "tr-9"},
+			{At: fleettime.StoredStarted(at(8)), Target: "dev", Outcome: "fired", TraceID: "tr-8", TurnID: "t-gone"},
 		}
 		got := usage.Join(derived, held)
-		if len(got.Fires) != 2 || !got.Fires[0].At.Equal(at(8)) || got.Fires[0].TurnID != "" ||
-			!got.Fires[1].At.Equal(at(9)) {
+		if len(got.Fires) != 2 || !got.Fires[0].At.Equal(fleettime.StoredStarted(at(8))) || got.Fires[0].TurnID != "" ||
+			!got.Fires[1].At.Equal(fleettime.StoredStarted(at(9))) {
 			t.Errorf("the joined fires are %+v, want the 08:00 fire under the derivation's "+
 				"label — a not-kept settle can clear it — and the 09:00 fire the fleet holds", got.Fires)
 		}
@@ -222,7 +223,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
 				FireLabel: at.Format("20060102T1504"), TargetHandle: "dev"},
-			ScheduledAt: at, FiredAt: at, Outcome: schedule.OutcomeFired, TraceID: trace,
+			ScheduledAt: at, FiredAt: fleettime.StoredStarted(at), Outcome: schedule.OutcomeFired, TraceID: trace,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)
 		}

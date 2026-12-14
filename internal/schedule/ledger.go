@@ -2,9 +2,11 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // The dispatch ledger — what makes a fire at-most-once.
@@ -110,10 +112,11 @@ type Run struct {
 	// the tick being made up rather than the moment it ran.
 	ScheduledAt time.Time
 
-	// FiredAt is when the row was written. A zero value asks the ledger to
-	// stamp it, which is what every production caller wants; supplying one
-	// is for tests that need a deterministic ordering to assert against.
-	FiredAt time.Time
+	// FiredAt is when the fire was claimed, stamped by the claimer on the
+	// fleet's time ([Options.Fleet]), so a reader on any node never ages it
+	// early: whether its turn has had time to finish is judged on it
+	// (internal/api/queries). A ledger refuses a zero one ([Unstamped]).
+	FiredAt fleettime.Started
 
 	// Outcome is [OutcomeFired], [OutcomeFiredManually],
 	// [OutcomeSkippedCatchup], [OutcomeSkippedPaused] or [OutcomeSkippedHeld]. A sent run its seat
@@ -180,8 +183,8 @@ type Claimer interface {
 type Ledger interface {
 	Claimer
 
-	// Purge drops rows whose FiredAt is strictly before `before`, returning
-	// how many went.
+	// Purge drops rows whose FiredAt, as shown, is strictly before `before`,
+	// returning how many went.
 	//
 	// The cutoff is an INSTANT because the caller owns the policy, which has a
 	// floor: the ledger is a claim table first and an audit record second, so
@@ -209,25 +212,26 @@ func FireLabel(fireUTC time.Time, loc *time.Location) string {
 	return fireUTC.In(loc).Format("20060102T1504")
 }
 
-// Stamped fills in a Run's FiredAt when the caller left it zero, and is what
-// every [Ledger] backend calls before writing.
-//
-// The rule lives here rather than in each backend so the twin and the SQL
-// ledger cannot disagree about it — a backend that stamped a local-zone time,
-// or one that left a zero through, would put its rows at the wrong end of
-// every listing and below every retention cutoff. It also keeps the wall-clock
-// read in one place; see [now].
-func Stamped(run Run) Run {
+// ErrUnstamped is a [Run] handed to a ledger with no FiredAt.
+var ErrUnstamped = errors.New("schedule: a fire reached the dispatch ledger with no fired_at; " +
+	"the claimer stamps it on the fleet's time (Options.Fleet)")
+
+// Unstamped refuses a Run with no FiredAt, and is what every [Ledger] backend
+// calls before writing, so the twin and the SQL ledger cannot disagree: a
+// zero let through would put its row in year 1, below every retention cutoff
+// and at the wrong end of every listing.
+func Unstamped(run Run) error {
 	if run.FiredAt.IsZero() {
-		run.FiredAt = now()
+		return ErrUnstamped
 	}
-	return run
+	return nil
 }
 
 // now is the ONE place this package reads the wall clock.
 //
 // Everything else takes its time as a parameter — the tick takes `now`, a Run
-// carries its own FiredAt — so a test that injects an instant is not quietly
-// racing a second clock somewhere below it. TestOnlyOneClockReadsTheWallTime
-// holds that on the syntax tree.
+// carries its own FiredAt, stamped on the fleet's time the claimer was handed
+// — so a test that injects an instant is not quietly racing a second clock
+// somewhere below it. TestOnlyOneClockReadsTheWallTime holds that on the
+// syntax tree.
 func now() time.Time { return time.Now().UTC() }

@@ -899,10 +899,9 @@ type Engine struct {
 	// every claim (duty.go).
 	profile placement.NodeProfile
 
-	// learning is the loops of the background passes no turn drives: episode
-	// compaction, skill ageing, clustered synthesis and promotion. On the
-	// engine like the sandbox waiter: a rebuild on an apply would restart
-	// their clocks. Every apply hands over the revision's work
+	// learning is the hourly episode retention loop over the seats this node
+	// holds. On the engine like the sandbox waiter: a rebuild on an apply
+	// would restart its clock. Every apply hands over the revision's pass
 	// ([Engine.startLearningBackground]).
 	learning *learning.Background
 
@@ -1147,6 +1146,13 @@ type Engine struct {
 	// with its memory lines and as many as they count
 	// ([Engine.keepLiveAdvances]); nil until then.
 	stageSets atomic.Pointer[stageSets]
+	// restoresAtMost is sandbox.RestoresAtMost of turns, read once at boot,
+	// and restoresBy what bounds it; boxRestores is how many sealed boxes the
+	// node restores at once, its memory lines' figure, zero until they are
+	// sized ([Engine.keepRestores]).
+	restoresAtMost int
+	restoresBy     string
+	boxRestores    atomic.Int64
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1855,6 +1861,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
+	e.restoresAtMost, e.restoresBy = sandbox.RestoresAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
@@ -3184,14 +3191,14 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Every writer of a row this node's usage day counts, before the usage
 	// publisher's last flush, or what they write after it waits for a next start
 	// and is dropped from the fleet's history on a node that never restarts: the
-	// learning passes, the scheduler (a late fire records a dispatch), Gitlet
+	// scheduler (a late fire records a dispatch), Gitlet
 	// (files each git read of a `visibility: unit` repository in the reads
 	// ledger), the two ledgers' last flush once their producers stopped, and the
 	// custody keeper (its settles make a stateless node's rows count). The
-	// memory fill stops beside them though it writes no such row: it and the
-	// learning passes query the store backends.Close closes and tick on a
+	// memory fill and the episode retention stop beside them though they write
+	// no such row: they query the store backends.Close closes and tick on a
 	// detached context on purpose (they must not stop at SIGTERM), so a late
-	// tick would run compaction and paid summarisation on a closed one.
+	// tick would run its writes on a closed one.
 	e.stopMemoryFill()
 	e.stopLearning()
 	e.stopScheduler()
@@ -3305,8 +3312,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.republish.stop()
 	// After the drain, which released every seat and flushed each one's memory;
 	// stopping before would leave the releases to the bounded flush alone. And
-	// after the memory fill and learning passes, which write the memory it
-	// carries.
+	// after the memory fill and the episode retention, which write the memory
+	// it carries.
 	e.stopMemorySync()
 	// After every duty loop above stopped and waited out its tick, so no tick of
 	// this node runs once a peer can take the duty and no turn can claim one once
@@ -3732,10 +3739,6 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	tel.told = told.told
 	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary, told,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
-	// The skills offered to this turn, carried onto its completion so the curator
-	// ages a skill on when it was last put before a model, not archiving ones a
-	// seat reads every turn.
-	tel.skills = blocks.SkillIDs
 
 	reply := ReplyFor(req.Events)
 	turnIdentity := tel.runnerTurn(company, req.Depth, req.DelegationChain,

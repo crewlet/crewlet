@@ -223,7 +223,6 @@ type outlineSeat struct {
 	Handle    string         `json:"handle"`
 	Kind      string         `json:"kind"`
 	Executor  string         `json:"executor_entry,omitempty"`
-	Auxiliary string         `json:"auxiliary_entry,omitempty"`
 	RoundCap  int            `json:"round_cap"`
 	Budget    map[string]int `json:"token_budget,omitempty"`
 	Schedules []outlineFires `json:"schedules,omitempty"`
@@ -246,9 +245,6 @@ func outlineOf(d Data) (any, []advisor.Record) {
 		}
 		if chain := c.ExecutorChain(role); len(chain) > 0 {
 			seat.Executor = chain[0]
-		}
-		if aux := role.LLMAuxiliary; len(aux) > 0 {
-			seat.Auxiliary = aux[0]
 		}
 		seat.RoundCap = roundCap(c, role)
 		seat.Budget = budgetOf(role.TokenBudget)

@@ -33,8 +33,8 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 	})
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
 		"executor_session_serves", "executor_session_media", "executor_session_summaries",
-		"executor_harness_files", "executor_harness_entries", "executor_harness_turns",
-		"executor_harness_left_out"}
+		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
+		"executor_harness_turns", "executor_harness_left_out"}
 
 	used := map[string]bool{}
 	var planned []string
@@ -139,6 +139,7 @@ const (
 	tombsAtIdx    = "executor_session_tombs_at_idx"
 	removalsAtIdx = "executor_seat_removals_at_idx"
 	mediaObject   = "executor_session_media_object_idx"
+	archiveObject = "executor_box_archives_object_idx"
 	summaryObjIdx = "executor_session_summaries_object_idx"
 	harnessObjIdx = "executor_harness_files_object_idx"
 )
@@ -231,6 +232,16 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"the media a seat's other turns name": seek(mediaKey, seatMediaStatement, seat, turn),
 		"the turns a retirement takes":        seek(conversationIdx, retiringStatement, seat, key, "s-1"),
 
+		// A TURN'S SEALED BOX, by its key: read, taken, released, dropped
+		// with its session; a seat's, oldest first, for its budget; every one
+		// past its age, oldest first.
+		"a turn's box archive":            seek(archiveKey, boxArchiveStatement, seat, turn),
+		"a turn's box archive taken":      seek(archiveKey, takeArchiveStatement, "taker", 1, seat, turn, "k1"),
+		"a turn's box archive released":   seek(archiveKey, releaseArchiveStatement, seat, turn, "k1"),
+		"a turn's box archive dropped":    seek(archiveKey, turnArchiveStatement, seat, turn),
+		"a seat's box archives by size":   inOrder(archiveMadeIdx, seatArchivesOldestStatement, seat),
+		"the box archives past their age": inOrder(archiveAgedIdx, agedBoxArchivesStatement, 1, 10),
+
 		// WHETHER A MINTED SESSION IS FRESH: any row naming its id.
 		"whether a session is held": seek(sessionIdx, sessionHeldStatement, "s-1"),
 
@@ -306,6 +317,11 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		t.Fatalf("the audit's page of the harness files: %v", err)
 	}
 	out["the audit's page of the harness files"] = inOrder(harnessObjIdx, page, "")
+	among, err = BoxArchiveReferences.ObjectsAmong(2)
+	if err != nil {
+		t.Fatalf("the collector's question of the box archives: %v", err)
+	}
+	out["the collector's question of the box archives"] = seek(archiveObject, among, "k1", "k2")
 	return out
 }
 
@@ -345,6 +361,7 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness entries":     {seatHarnessEntriesStatement, []any{"ana"}},
 		"a removed seat's harness turns":       {seatHarnessTurnsStatement, []any{"ana"}},
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
+		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
 	}
 }
 

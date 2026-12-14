@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -344,7 +342,7 @@ func (s *Syncer) PublishBacklog(ctx context.Context, handle string) (Carried, er
 // ([Syncer.FlushOwn], [Syncer.FlushBacklog]), and a cycle sends no more rows.
 // The release flushes only on true, so a seat whose hydration here failed or
 // never ran flushes nothing, rather than put this node's possibly older
-// profiles, skills and onboarding marker over the changelog's. A taking that
+// onboarding marker over the changelog's. A taking that
 // fails after its hydration completed is live, and flushes back the
 // changelog's own copies, which puts nothing older over them.
 //
@@ -639,13 +637,8 @@ func (s *Syncer) Hydrate(ctx context.Context, handle string) (int, error) {
 	}
 
 	carried := 0
-	// Rows left out for want of a parent ([table.parent]), by table, rather
-	// than refusing the seat: a skill version whose skill the changelog does
-	// not hold, or one this store skipped as a same-named duplicate. Said once
-	// every table is replayed, never written.
-	orphaned := map[string]int{}
 	for _, spec := range tables {
-		wrote, err := s.replay(ctx, run, handle, ref, spec, barrier, orphaned)
+		wrote, err := s.replay(ctx, run, handle, ref, spec, barrier)
 		carried += wrote
 		if err != nil {
 			return carried, err
@@ -667,7 +660,7 @@ func (s *Syncer) Hydrate(ctx context.Context, handle string) (int, error) {
 	if err := s.recordBoundary(ctx, handle); err != nil {
 		return carried, err
 	}
-	s.settleNotCarried(ctx, handle, ref.AgentID, orphaned)
+	s.settleNotCarried(ctx, handle, ref.AgentID)
 	if carried > 0 {
 		s.info(ctx, "memory_hydrated", "seat", handle, "rows", carried, "took", time.Since(run.start),
 			"pulls", run.pulls, "placements", run.placements)
@@ -676,9 +669,8 @@ func (s *Syncer) Hydrate(ctx context.Context, handle string) (int, error) {
 }
 
 // settleNotCarried says in one memory_rows_not_carried line what a hydration
-// did not carry: rows left out for want of a parent, by table, and the retired
-// tables the changelog still held the seat's rows of, which it purges for
-// every node (purged=false where one failed). A failed count or purge is said
+// did not carry: the retired tables the changelog still held the seat's rows
+// of, which it purges for every node (purged=false where one failed). A failed count or purge is said
 // (memory_retired_rows_not_purged) and tried again by the next hydration.
 //
 // A retired table is counted, never replayed: its rows are ones nobody bounded,
@@ -687,8 +679,23 @@ func (s *Syncer) Hydrate(ctx context.Context, handle string) (int, error) {
 // a build that still carried the table publishes its rows, and the next
 // hydration purges what this one missed. A table only a newer build carries is
 // not read at all, and its rows stay on the changelog for that build.
-func (s *Syncer) settleNotCarried(ctx context.Context, handle, agentID string, orphaned map[string]int) {
-	said := notCarried{purged: true, orphaned: orphaned}
+func (s *Syncer) settleNotCarried(ctx context.Context, handle, agentID string) {
+	// ONE COUNT OVER EVERY RETIRED TABLE FIRST: a seat holds none once purged,
+	// and a count per table would hold a hydration whose counts go unanswered
+	// a create budget per table rather than one.
+	filters := make([]string, len(retiredTables))
+	for i, name := range retiredTables {
+		filters[i] = tableFilter(agentID, name)
+	}
+	if n, err := s.held(ctx, filters...); err != nil || n == 0 {
+		if err != nil {
+			log.WarnContext(ctx, "memory_retired_rows_not_purged", "seat", handle,
+				"table", strings.Join(retiredTables, ","), "error", err.Error(),
+				"detail", "the next hydration of the seat tries again")
+		}
+		return
+	}
+	said := notCarried{purged: true}
 	for _, name := range retiredTables {
 		filter := tableFilter(agentID, name)
 		n, err := s.held(ctx, filter)
@@ -705,50 +712,48 @@ func (s *Syncer) settleNotCarried(ctx context.Context, handle, agentID string, o
 				"error", err.Error(), "detail", "the next hydration of the seat tries again")
 		}
 	}
-	if len(said.retired) == 0 && len(orphaned) == 0 {
+	if len(said.retired) == 0 {
 		return
 	}
-	left := make([]string, 0, len(orphaned))
-	for _, name := range slices.Sorted(maps.Keys(orphaned)) {
-		left = append(left, fmt.Sprintf("%s:%d", name, orphaned[name]))
-	}
 	log.InfoContext(ctx, "memory_rows_not_carried", "seat", handle,
-		"retired", strings.Join(said.retired, ","), "purged", said.purged && len(said.retired) > 0,
-		"orphaned", strings.Join(left, ","))
+		"retired", strings.Join(said.retired, ","), "purged", said.purged)
 	if s.leftOut != nil {
 		s.leftOut(said)
 	}
 }
 
 // notCarried is what one hydration did not carry, as its memory_rows_not_carried
-// line says it: the retired tables the changelog held the seat's rows of,
-// whether every count and purge of them went through, and the rows left out
-// for want of a parent, by table.
+// line says it: the retired tables the changelog held the seat's rows of, and
+// whether every count and purge of them went through.
 type notCarried struct {
-	retired  []string
-	purged   bool
-	orphaned map[string]int
+	retired []string
+	purged  bool
 }
 
-// held is how many rows the changelog holds on filter's subjects, as counted by
+// held is how many rows the changelog holds on filters' subjects, as counted by
 // the reply that creates a consumer over them, with no row delivered. Made as a
 // replay's consumer is ([Syncer.createConsumer]), deleted as the count ends.
-func (s *Syncer) held(ctx context.Context, filter string) (int, error) {
+func (s *Syncer) held(ctx context.Context, filters ...string) (int, error) {
 	name := nuid.Next()
+	said := strings.Join(filters, ", ")
 	consumer, err := s.createConsumer(ctx, jetstream.ConsumerConfig{
 		Name:              name,
-		Description:       "memsync: a count of " + filter,
-		FilterSubject:     filter,
+		Description:       countDescription + said,
+		FilterSubjects:    filters,
 		DeliverPolicy:     jetstream.DeliverAllPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
 		InactiveThreshold: s.reapAfter(),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("memsync: open a count of %s: %w", filter, err)
+		return 0, fmt.Errorf("memsync: open a count of %s: %w", said, err)
 	}
 	defer s.deleteConsumer(ctx, name)
 	return int(consumer.CachedInfo().NumPending), nil
 }
+
+// countDescription begins every count consumer's description: what tells a
+// count from a replay in a listing of the changelog's consumers.
+const countDescription = "memsync: a count of "
 
 // purge removes every row on filter's subjects from the changelog, for every
 // node. Asked as a consumer's create is ([Syncer.createConsumer]), a metadata

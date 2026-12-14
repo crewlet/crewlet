@@ -369,7 +369,7 @@ type Config struct {
 	//
 	// Without it every seat-bound tool in the grant fails at call time
 	// rather than at grant time: lookup_colleague answers "no organization
-	// is in scope", use_skill answers "can only be called during a turn".
+	// is in scope", query_episodes answers "can only be called during a turn".
 	// A child handed tools that always fail is worse than a child that was
 	// not granted them — it spends rounds discovering the refusal.
 	//

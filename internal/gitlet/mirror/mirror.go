@@ -212,7 +212,7 @@ type listed struct {
 // memory is what this node remembers of one repository's attempts: when the
 // last one ended, and how many in a row failed.
 type memory struct {
-	ended    time.Time
+	ended    time.Time //fleettime:local this node's own attempt, aged only by its waiting
 	failures int
 }
 

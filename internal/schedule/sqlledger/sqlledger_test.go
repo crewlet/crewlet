@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/schedule/scheduletest"
@@ -69,7 +70,8 @@ func rows(ctx context.Context, db *store.DB) ([]schedule.Run, error) {
 			return nil, err
 		}
 		run.Scope, run.Outcome = types.ScheduleScope(scope), schedule.Outcome(outcome)
-		run.ScheduledAt, run.FiredAt = store.DecodeTime(scheduledAt), store.DecodeTime(firedAt)
+		run.ScheduledAt = store.DecodeTime(scheduledAt)
+		run.FiredAt = fleettime.StoredStarted(store.DecodeTime(firedAt))
 		out = append(out, run)
 	}
 	return out, rs.Err()
@@ -129,7 +131,8 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 
 	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900"}
 	ledger := sqlledger.New(db.SQL())
-	ok, err := ledger.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{FireMinute: minute}})
+	ok, err := ledger.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{FireMinute: minute},
+		FiredAt: fleettime.New(nil, nil).Started()})
 	if err == nil {
 		t.Fatal("Claim against a schemaless database succeeded, want an error")
 	}

@@ -853,9 +853,8 @@ func launchWithoutBrief() LaunchRequest {
 
 // launchVia launches through a coordinator of its own over the rig's store and
 // queue, leaving the rig's coordinator untouched, with the seat held under
-// [rigLease]. It runs on the rig's clock: a launch reads a kept box's age off
-// the store's date ([KeptBoxMaxAge]), and a wall clock against the rig's fixed
-// instant would find every box months old.
+// [rigLease]. It runs on the rig's clock, as the rig's store and runs bucket
+// do, so what it dates and waits on reads as the rig's other launches do.
 func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest) (LaunchResult, error) {
 	r.t.Helper()
 	c, err := NewCoordinator(CoordinatorOptions{

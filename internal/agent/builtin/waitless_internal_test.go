@@ -99,7 +99,7 @@ func TestEveryUnavailableRefusalSaysWhetherAWaitClearsIt(t *testing.T) {
 	}
 
 	// AND THE MARK IS WHAT TAKES THE WAIT AWAY, where the other keeps it.
-	marked := refusedBy(tools.RefusalUnavailable, waitless(), "Skill synthesis is not configured.")
+	marked := refusedBy(tools.RefusalUnavailable, waitless(), "Durable memory is not configured on this deployment.")
 	if RetryAfter(marked.Cause, time.Second) != 0 {
 		t.Error("a waitless refusal still carries a wait")
 	}

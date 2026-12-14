@@ -1022,8 +1022,8 @@ How each finding is checked before anyone sees it:
   {"from": "read_N.<path>", "op": "ge", "value": 3} (op is eq, ne, ge, gt, le or lt), which must hold now. The
   engine asks that read again every hour and resolves the finding once its premise no longer holds.
 - One finding per cause: put every affected seat in one finding rather than one finding per seat.
-- Offer only a fix the engine builds: round_cap or token_budget for an agent seat, auxiliary_model with a
-  providers.llm entry, open_item with an item key you cite, open_seat with an agent's handle, or none.
+- Offer only a fix the engine builds: round_cap or token_budget for an agent seat, open_item with an item
+  key you cite, open_seat with an agent's handle, or none.
 - Title at most 120 characters, why at most 600, plain sentences, no links or markup. Severity is costs or note.`
 
 // deepOpening is a deep run's first messages: its bounds and its agenda,

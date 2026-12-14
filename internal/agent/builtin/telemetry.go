@@ -45,13 +45,10 @@ func note(ctx context.Context, out Telemetry, turn *turnctx.Turn, payload events
 	}
 }
 
-// skillUsed builds the load event, or nil when the turn cannot identify its
-// seat (a tool surface built outside a turn, not a failure). page is the
-// knowledge-base page a registry skill was read from; zero for a synthesized
-// skill.
-func skillUsed(turn *turnctx.Turn, name, skillID string,
-	kind types.SkillSourceKind, page types.KnowledgeReadPage,
-) events.Payload {
+// skillUsed builds a tool skill's load event, or nil when the turn cannot
+// identify its seat (a tool surface built outside a turn, not a failure). page
+// is the knowledge-base page the skill was read from.
+func skillUsed(turn *turnctx.Turn, name string, page types.KnowledgeReadPage) events.Payload {
 	agentID, why := seatAgentID(turn)
 	if why != "" {
 		return nil
@@ -59,9 +56,7 @@ func skillUsed(turn *turnctx.Turn, name, skillID string,
 	return types.SkillUsed{
 		Agent: agentID, AgentHandle: turn.Handle(), RoleName: turn.Role(),
 		TurnID: turn.RunID, WorkKey: turn.WorkKey,
-		SkillName: name, SkillID: skillID,
-		SourceKind:   kind,
-		SourcePageID: page.ID, SourceContainer: page.Container,
+		SkillName: name, SourcePageID: page.ID, SourceContainer: page.Container,
 	}
 }
 

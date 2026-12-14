@@ -19,8 +19,8 @@ How each finding is checked before anyone sees it, so write it to pass:
   saying in a few plain words what it counts, such as "Items it blocks". A record or a number no tool answered,
   or a number with no label, drops the finding.
 - Never repeat a rule finding: one about the same subject citing only its records is dropped.
-- Offer only a fix the engine builds: round_cap or token_budget for an agent seat, auxiliary_model with a
-  providers.llm entry, open_item with an item key you cite, open_seat with an agent's handle, or none.
+- Offer only a fix the engine builds: round_cap or token_budget for an agent seat, open_item with an item
+  key you cite, open_seat with an agent's handle, or none.
 - Title at most 120 characters, why at most 600, plain sentences, no links or markup. Severity is costs or note.
 - Leave out what people dismissed in past_answers. Submit an empty list if you find nothing.
 
@@ -106,8 +106,7 @@ var submitSchema = sync.OnceValue(func() map[string]any {
 						"properties": map[string]any{
 							"builder": map[string]any{"enum": builderNames()},
 							"seat":    map[string]any{"type": "string"}, "period": map[string]any{"enum": []string{"day", "week", "month"}},
-							"value": map[string]any{"type": "integer"}, "entry": map[string]any{"type": "string"},
-							"target": map[string]any{"type": "string"}}},
+							"value": map[string]any{"type": "integer"}, "target": map[string]any{"type": "string"}}},
 				},
 			},
 		}},

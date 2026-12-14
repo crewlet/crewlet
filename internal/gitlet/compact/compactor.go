@@ -312,6 +312,7 @@ type Compactor struct {
 	// tails is when this node's publication loop first listed each
 	// repository's current tail: what [Due]'s ceiling runs from
 	// ([Compactor.sightTails]).
+	//fleettime:local this node's own sighting, aged only by this node's loop
 	tails map[string]time.Time
 	// caps is every repository whose build wrote more outputs than one
 	// compaction records, or an output past the bundle rule twice: the pack

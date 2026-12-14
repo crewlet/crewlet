@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,12 +36,58 @@ const (
 // Two thousand characters is a long paragraph; past that the model is writing
 // a document, which belongs in the knowledge base where colleagues can read it.
 //
-// HERE rather than beside either writer (the reflect_and_persist tool and the
-// post-turn PersistDecider): one store, one rule, stated where the store is.
-// The writers differ in what they DO about it, deliberately: a model holding
-// the text can tighten it and retry, so the tool refuses; the decider has no
-// one to ask, so it skips and says so.
+// Here rather than beside a writer: one store, one rule, stated where the
+// store is. A writer holding the text can tighten it and retry, so the
+// reflect_and_persist tool refuses a longer note.
 const MaxContentChars = 2000
+
+const (
+	// ShortTTLDefaultDays is what a SHORT note gets when its writer proposes
+	// no usable duration. A month outlives the operational context the tier
+	// is for — a sprint, an incident, someone's leave — without pinning a
+	// fact into the prompt for a quarter.
+	ShortTTLDefaultDays = 30
+
+	// ShortTTLMaxDays caps what a writer may propose. Beyond half a year a
+	// fact is not "short-lived with a known expiry", it is a LONG note
+	// mislabelled, and an uncapped proposal turns one misclassification
+	// into a row that sits in the prompt effectively for ever.
+	ShortTTLMaxDays = 180
+)
+
+// CoerceTTLDays clamps a proposed duration into the supported band of a SHORT
+// note. A JSON number arrives as a float64 and a model that answers "45"
+// arrives as a string; both are honoured, because refusing the string form
+// would demote a SHORT note to the default month for a formatting choice.
+// Anything else — null, a word, a negative — takes the default: the tier was
+// chosen, only its duration was not.
+func CoerceTTLDays(v any) int {
+	var days int
+	switch n := v.(type) {
+	case float64:
+		days = int(n)
+	case int:
+		days = n
+	case json.Number:
+		parsed, err := n.Int64()
+		if err != nil {
+			return ShortTTLDefaultDays
+		}
+		days = int(parsed)
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(n))
+		if err != nil {
+			return ShortTTLDefaultDays
+		}
+		days = parsed
+	default:
+		return ShortTTLDefaultDays
+	}
+	if days < 1 {
+		return ShortTTLDefaultDays
+	}
+	return min(days, ShortTTLMaxDays)
+}
 
 // DiaryEntry is one private observation a seat made about its own work.
 //
@@ -77,8 +124,8 @@ type DiaryEntry struct {
 	Metadata map[string]any
 
 	// RetrievalCount and LastRetrievedAt are how often the entry has been
-	// recalled. They are what lets a compaction pass tell a memory that
-	// keeps proving useful from one written once and never read.
+	// recalled: what tells a memory that keeps proving useful from one
+	// written once and never read.
 	RetrievalCount  int
 	LastRetrievedAt fleettime.Started
 
@@ -125,8 +172,7 @@ type DiaryOption func(*Diary)
 // A WRITER'S OPTION, and only a writer's: the turn-start prefetch, the memory
 // screen and the retention sweep read the diary and embed nothing, and a
 // handle built for them that embedded on Write would be a second writer
-// nobody declared. The two writers — reflect_and_persist and the post-turn
-// persist decider — are built with it.
+// nobody declared. The one writer, reflect_and_persist, is built with it.
 func WithEmbed(embed Embed) DiaryOption {
 	return func(d *Diary) { d.embed = embed }
 }
@@ -148,10 +194,10 @@ func NewDiary(db *store.DB, opts ...DiaryOption) *Diary {
 // vector not had inside [DiaryEmbedBudget] costs the vector, never the note;
 // the holder's fill adds it later ([Diary.Unfilled]).
 //
-// THERE IS NO DUPLICATE GUARD HERE; a note is stored verbatim. Paraphrases are
-// kept out upstream: the reflect dispatcher's redelivery guard on the work key
-// and the persist decider's prompt, which shows recent notes. A byte-exact
-// guard here would catch only copies already caught.
+// THERE IS NO DUPLICATE GUARD HERE; a note is stored verbatim. The writer is
+// the seat itself, whose turn-start prompt shows its recent notes, and a
+// byte-exact guard here would catch only the copies that prompt already
+// makes visible.
 func (d *Diary) Write(ctx context.Context, e DiaryEntry) error {
 	switch {
 	case e.ID == "" || e.AgentID == "":
@@ -294,8 +340,8 @@ func scanDiary(rows interface{ Scan(...any) error }) (DiaryEntry, error) {
 const defaultDiaryListing = 10
 
 // Recent returns a seat's most recent LIVE entries, newest first, every one of
-// them: the operator's read of a diary and the persist decider's, never a
-// seat's, which [Diary.RecentHeldTo] is.
+// them: the operator's read of a diary, never a seat's, which
+// [Diary.RecentHeldTo] is.
 //
 // Live means unexpired. An expired short entry is filtered on READ as well as
 // swept in the background, because the sweep runs on a timer and a memory that

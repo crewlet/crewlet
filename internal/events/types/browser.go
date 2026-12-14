@@ -234,11 +234,11 @@ func (e ExecutorBrowserControlled) SummaryFor(actor string) string {
 // whose turn and which job, who held it, by their seat's handle, from when to
 // when, both the store's instants, and how it ended; when the box first told
 // that node it held the agent off, by its clock, and whether the job's model
-// connection was there throughout; and the box's report of the hold, where it
+// connection was there throughout; the box's report of the hold, where it
 // came: the calls it refused, whether it cut one off, the origins the tabs
-// went to and the tabs opened and closed, and how many hubs stated it. Every
-// word of the box's is its claim, bounded as its wire bounds it, and shown as
-// plain text.
+// went to and the tabs opened and closed, and how many hubs stated it; and how
+// fast the person's input showed. Every word of the box's is its claim,
+// bounded as its wire bounds it, and shown as plain text.
 type AgentTurnBrowserHeld struct {
 	Agent       string `json:"agent_id"`
 	AgentHandle string `json:"agent_handle"`
@@ -280,6 +280,29 @@ type AgentTurnBrowserHeld struct {
 	TabsClosed   []browser.ReportedTab `json:"tabs_closed"`
 	TabsMore     int64                 `json:"tabs_more"`
 	Hubs         int64                 `json:"hubs"`
+
+	// Latency is how fast the person's input showed, from the samples the
+	// node tracing the hold took of it: null where it took none.
+	Latency *HoldLatency `json:"latency"`
+}
+
+// HoldLatency is how fast a person's input to a seat's browser showed during
+// one hold, by two measures on two clocks, never compared: KeyToPaint, their
+// panel's, from a batch's first event to its paint of the frame showing it;
+// and Box, the box's, from its relay handing the batch over to that frame.
+// Each is null without a sample.
+type HoldLatency struct {
+	KeyToPaint *LatencyMeasure `json:"key_to_paint"`
+	Box        *LatencyMeasure `json:"box"`
+}
+
+// LatencyMeasure is one measure's figures in milliseconds over its newest
+// samples, at most internal/browser/control's MaxHoldSamples: how many, and
+// their p50 and p95 by nearest rank, each a sample.
+type LatencyMeasure struct {
+	Samples int   `json:"samples"`
+	P50MS   int64 `json:"p50_ms"`
+	P95MS   int64 `json:"p95_ms"`
 }
 
 // EventType is the "agent_turn_browser_held" wire type.

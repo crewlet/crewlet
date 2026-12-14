@@ -6,7 +6,7 @@ A **1:1** is the in-life management tier: a recurring or on-demand coaching conv
 |---|---|---|
 | **Scheduler** | fires the recurring 1:1 (the trigger) | [Scheduling](scheduling.md) |
 | **A2A channels** | the private manager↔report exchange | [Agent Runtime](agent-runtime.md#built-in-tools) (`a2a_ask`) |
-| **Learning loop** | turns the conversation into durable memory | [Agent Learning](agent-learning.md) (`PersistDecider`) |
+| **Personal memory** | keeps what the report chose to learn | [Agent Learning](agent-learning.md) (`reflect_and_persist`) |
 
 The engine ships **no 1:1 code**. An operator provides a schedule and a [playbook](#the-11-playbook).
 
@@ -50,8 +50,8 @@ units:
           stuck, and put the whole review in the one brief — what you shipped,
           where you are blocked, and the specific feedback you want — because
           your manager answers it in one reply. Note the action items you
-          agree on. Follow the "Manager 1:1" playbook page in the team
-          knowledge base.
+          agree on, and keep what you learned with reflect_and_persist.
+          Follow the "Manager 1:1" playbook page in the team knowledge base.
     roles:
       - name: Engineer A
       - name: Engineer B
@@ -76,12 +76,10 @@ A manager who wants a 1:1 *now* calls `a2a_ask` against the report (usually one,
 
 ## Durability — nothing new to build
 
-Every round of the report's 1:1 is a normal turn, so the post-turn
-[`PersistDecider`](agent-learning.md#1-persistdecider-post-turn-personal-memory) runs on each, seeing who spoke and what they said (inbound message and sender are in its prompt). Residue lands on its own:
+Every round of the report's 1:1 is a normal turn, so it leaves what any turn leaves: an [episode](agent-learning.md#episodes-and-query_episodes-search-own-past) next week's 1:1 recalls with `query_episodes`, and whatever the report chose to keep. Nothing decides that for it after the turn:
 
-- **Facts** ("my manager wants EOD updates") are written to the report's private `agent_diary` as `LONG` / `SHORT`.
-- **Standing directives** ("always get review before merging") are classified `DOC` and deliberately **not** memorised: the decider writes nothing and logs `persist_decider_doc_observed` with the model's hint for where it belongs; the rule's own words are logged at `debug` alone (`persist_decider_doc_text`), as every line carrying company content is. A standing rule reaches the team when somebody puts it in the **team docs** (Confluence), which every member reaches with
-  [`search_knowledge`](agent-learning.md#relevant-knowledge-prefetch); the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface. Memory holds declarative facts, not instructions (the PersistDecider writing-style rule).
+- **Facts** ("my manager wants EOD updates") the report keeps in its private `agent_diary` with [`reflect_and_persist`](agent-learning.md#diary-and-reflect_and_persist-in-flight-personal-memory), the kickoff task and the playbook telling it to.
+- **Standing directives** ("always get review before merging") are team policy, not memory. A standing rule reaches the team when somebody puts it in the **team docs**, which every member reaches with `search_knowledge`; the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface. Memory holds declarative facts, not instructions (the `reflect-and-persist` tool skill's writing rule).
 
 The conversation stays private and ephemeral: the channel is a row saying who spoke to whom and that it is closed, never a browsable transcript. What persists is its *outcomes*: diary facts, Jira action items, Confluence policy.
 
@@ -127,7 +125,7 @@ A ready-to-publish playbook ships at
   (`query_episodes`).
 - [Event System](event-system.md#ephemeral-a2a-channels-internala2a): what an
   A2A channel is, and why one exchange is one channel.
-- [Agent Learning](agent-learning.md): the `PersistDecider` tiers and the
-  `search_knowledge` builtin that finds the playbook.
+- [Agent Learning](agent-learning.md): `reflect_and_persist`, episodes, and
+  the `search_knowledge` builtin that finds the playbook.
 - [Humans in the Org Chart](humans-in-the-org.md): why a human manager's
   1:1 runs over Slack, not A2A.

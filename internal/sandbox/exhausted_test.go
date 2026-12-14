@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -364,14 +365,14 @@ func TestAReaderIsToldASessionThatRanOutIsNotContinued(t *testing.T) {
 		Object: keptRow(t, landedAt(t)).Object}
 	target := RelaunchTarget{Harness: "claude-code", LaunchRouted: true, Placement: "local", Node: "node-a", Restorer: allRestores{}}
 	run := PendingRun{TurnID: "t1", Status: StatusAwaiting, LaunchSeq: 1, SessionID: "s-1", SandboxID: "box-1",
-		Placement: "local", Harness: "claude-code", LaunchNode: "node-a", BoxSince: now,
+		Placement: "local", Harness: "claude-code", LaunchNode: "node-a", BoxSince: coord.StoredOn[coord.InRuns](now),
 		Capture: &kept, Kept: &kept, SpentSessions: spentAs("s-1", executorkeep.LossContextExhausted)}
 
-	got := ReadContinuityOf(row, "", &run, target, ContinuedByNextTurn, now)
+	got := ReadContinuityOf(row, "", &run, coord.StoreNowOn[coord.InRuns](now), target, ContinuedByNextTurn, now)
 	if got.Continues || !got.Decided || !strings.Contains(got.Why, ranOutWords) {
 		t.Fatalf("a reader is told %+v, want it decided, not continued, saying the session ran out", got)
 	}
-	if box, why := inParkedBox(run, row, target); box != boxNot || !strings.Contains(why, ranOutWords) {
+	if box, why := inParkedBox(run, row, coord.StoreNowOn[coord.InRuns](now), target); box != boxNot || !strings.Contains(why, ranOutWords) {
 		t.Fatalf("the parked box is answered (%v, %q), want it not continued, saying why", box, why)
 	}
 }

@@ -34,15 +34,27 @@ const (
 	MaxFrameWidth  = 1280
 	MaxFrameHeight = 800
 	FrameQuality   = 70
-	// WatchFPS is the most frames a second a watched box sends: enough to
-	// follow what a model does to a page, at the cost of one capture a slot
-	// while it changes, two where the first passes MaxFrameBytes and is
-	// taken again smaller, and none while it is still. A slot opens
-	// 1000/WatchFPS ms after the last frame sent, and its capture's own time
-	// comes on top.
+	// WatchFPS is how many slots a second a watched box's frames are paced
+	// to unless it is asked ControlFPS: enough to follow what a model does
+	// to a page, at the cost of one capture a slot while it changes, two
+	// where the first passes MaxFrameBytes and is taken again smaller, and
+	// none while it is still. A slot opens 1000/WatchFPS ms after the last
+	// frame sent, and its capture's own time comes on top.
 	WatchFPS = 2
-	// MaxFrameMetaBytes bounds FrameHeader: its thirteen fields take under
-	// 300 bytes.
+	// ControlFPS is how many slots a second a watched box's frames are paced
+	// to while a person holds its browser, its box plays their input and its
+	// check-in names this rate (internal/browser/control): what a person
+	// driving a page needs to see their own input follow it, five times the
+	// watch rate. The first frame showing a batch of theirs that draws takes
+	// no slot (internal/browser/boxhelper/live), so a box sends more while
+	// such batches come faster than its slots. Measured (ADR-0191), a moving
+	// page went at 6.8 to 6.9 frames a second, each slot plus a 46 to 48 ms
+	// capture, and a batch's frame came at p50 108 ms, set by that first
+	// frame: a faster pace would capture more and show input no sooner, and
+	// half the pace would move a page at about four frames a second.
+	ControlFPS = 10
+	// MaxFrameMetaBytes bounds FrameHeader: its fourteen fields, a batch's
+	// tag among them, take under 400 bytes.
 	MaxFrameMetaBytes = 1 << 10
 	// MaxDeviceSize bounds a frame's device width and height and its offset
 	// from the top, and a person's point in CSS pixels ([Event]), and
@@ -232,7 +244,8 @@ func (c FrameCapture) Valid() bool { return c == CaptureScreencast || c == Captu
 
 // FrameMeta is a frame's metadata, as [FrameHeader] carries it: the boot and
 // number it was made under, the tab it shows, how and when it was taken, its
-// JPEG's size, the page's layout it maps clicks through, and its bytes.
+// JPEG's size, the page's layout it maps clicks through, its bytes, and the
+// newest batch of a person's input it is the first to show, nil for none.
 type FrameMeta struct {
 	V            int          `json:"v"`
 	Boot         string       `json:"boot"`
@@ -247,6 +260,17 @@ type FrameMeta struct {
 	OffsetTop    int          `json:"offset_top"`
 	PageScale    float64      `json:"page_scale"`
 	Bytes        int          `json:"bytes"`
+	Batch        *BatchTag    `json:"batch,omitempty"`
+}
+
+// BatchTag names the newest batch of a person's input a frame is the first the
+// box took after applying (the package doc's "The box's screen on the wire"):
+// the batch's epoch and seq, and BoxMS from the relay's handing it over to the
+// frame, both instants the box's clock, which nothing compares with another.
+type BatchTag struct {
+	Epoch int64 `json:"epoch"`
+	Seq   int64 `json:"seq"`
+	BoxMS int64 `json:"box_ms"`
 }
 
 // ParseFrameMeta reads header, a frame's [FrameHeader], for a body of body
@@ -288,6 +312,12 @@ func ParseFrameMeta(header string, body int) (FrameMeta, error) {
 	case m.Bytes != body || body < 1 || body > MaxFrameBytes:
 		return FrameMeta{}, refuse(WhyMetadata, "bytes is %d, and the body %d, at most %d", m.Bytes, body,
 			MaxFrameBytes)
+	case m.Batch != nil && (m.Batch.Epoch < 1 || m.Batch.Seq < 1 || m.Batch.Seq > MaxBatchSeq):
+		return FrameMeta{}, refuse(WhyMetadata, "the batch tag's epoch is %d and seq %d, each from 1, the seq to %d",
+			m.Batch.Epoch, m.Batch.Seq, MaxBatchSeq)
+	case m.Batch != nil && (m.Batch.BoxMS < 0 || m.Batch.BoxMS > MaxLatencyMS):
+		return FrameMeta{}, refuse(WhyMetadata, "the batch tag's box_ms is %d, outside 0 to %d", m.Batch.BoxMS,
+			MaxLatencyMS)
 	}
 	return m, nil
 }
@@ -701,9 +731,10 @@ func (p Play) Valid() bool { return slices.Contains(Plays(), p) }
 
 // Checkin is whether a job's model connection holds its box's browser, and
 // since when by the box's clock, as the relay reports it; Supervisor says
-// whether the supervisor that would know answers the relay at all, and Plays
+// whether the supervisor that would know answers the relay at all, Plays
 // what of a person's control its helper plays, as that supervisor says, none
-// on the relay's own check-in.
+// on the relay's own check-in, and Rates the frame rates a second its relay
+// takes a watch at, none from a relay that takes WatchFPS alone.
 type Checkin struct {
 	V          int                `json:"v"`
 	Job        string             `json:"job"`
@@ -711,13 +742,15 @@ type Checkin struct {
 	SinceMS    int64              `json:"since_ms"`
 	Supervisor SupervisorPresence `json:"supervisor"`
 	Plays      []Play             `json:"plays"`
+	Rates      []int              `json:"rates"`
 }
 
 // ParseCheckin reads a check-in for job, the hub's launch, refusing it whole,
 // why checkin, past MaxCheckinBytes, of another job, or saying neither that
 // a supervisor answers nor that none does. Its plays are read as this build
 // knows them, each once: a part a later build plays is dropped, as a report's
-// key this build does not declare is, and the rest kept.
+// key this build does not declare is, and the rest kept; and its rates as
+// this build asks them, WatchFPS and ControlFPS, each once, any other dropped.
 func ParseCheckin(body []byte, job string) (Checkin, error) {
 	if len(body) > MaxCheckinBytes {
 		return Checkin{}, refuse(WhyCheckin, "the check-in is %d bytes, past %d", len(body), MaxCheckinBytes)
@@ -743,6 +776,13 @@ func ParseCheckin(body []byte, job string) (Checkin, error) {
 		}
 	}
 	c.Plays = known
+	var rates []int
+	for _, fps := range c.Rates {
+		if (fps == WatchFPS || fps == ControlFPS) && !slices.Contains(rates, fps) {
+			rates = append(rates, fps)
+		}
+	}
+	c.Rates = rates
 	return c, nil
 }
 

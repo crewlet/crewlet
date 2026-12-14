@@ -51,12 +51,10 @@ func parked() execstate.State {
 				Failed: 1, Unavailable: 1, TotalMS: 900,
 				LastAt: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}}},
 		Context: execstate.Frozen{
-			ThreadContext:       "- **Ana (ana)**: the login test flakes on main",
-			PersonalMemory:      "- always run the suite twice",
-			EpisodeRecall:       "- fixed a timing flake before",
-			CounterpartyProfile: "Subject: Ana",
-			SynthesizedSkills:   "- **deflake**: the checklist",
-			Endings:             "## How this conversation's earlier turns ended\n### Turn t0",
+			ThreadContext:  "- **Ana (ana)**: the login test flakes on main",
+			PersonalMemory: "- always run the suite twice",
+			EpisodeRecall:  "- fixed a timing flake before",
+			Endings:        "## How this conversation's earlier turns ended\n### Turn t0",
 		},
 	}
 }

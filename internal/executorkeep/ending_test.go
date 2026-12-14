@@ -209,7 +209,9 @@ func excerptOfTheWhole(text string, bound int) string {
 // straddling where the cut falls, and past the length up to which the
 // redaction reads a text whole (32 MiB). A literal [REDACTED: run in the
 // text's own words longer than any marker the pass writes is not one of its
-// markers; an excerpt there shows the text's own words and nothing else.
+// markers; an excerpt there shows the text's own words and nothing else. The
+// run of markers is a password's value in pieces opening a string: only in one
+// is a value written apart at its escaped breaks, a marker a piece.
 //
 // Mutation: read the opening only one byte past the bound, and a marker the
 // cut falls in is kept in part.
@@ -219,7 +221,7 @@ func TestAnExcerptIsTheWholeRedactedThenCut(t *testing.T) {
 	// longest a rule writes, and longer than the token it replaces.
 	do := "dop_v1_" + strings.Repeat("0a", 16)
 	words := func(n int) string { return strings.Repeat("work went on ", n/13+1)[:n] }
-	runs := []string{do, do + " " + githubToken, githubToken + do, "pwd=" + strings.Repeat(`x\n`, 6) + "\n" + do}
+	runs := []string{do, do + " " + githubToken, githubToken + do, `"pwd=` + strings.Repeat(`x\n`, 6) + "\n" + do}
 	for _, bound := range []int{64, 1 << 10} {
 		for _, run := range runs {
 			for at := bound - 3 - 2*len(redact.Secrets(run)); at <= bound+1; at++ {

@@ -40,8 +40,6 @@ func newNode(t *testing.T, owner string) *node {
 	return &node{owner: owner, db: db, stores: &memread.Stores{
 		Diary:      learning.NewDiary(db),
 		Episodes:   learning.NewEpisodes(db),
-		Skills:     learning.NewSkills(db),
-		Profiles:   learning.NewCounterparties(db),
 		Onboarding: learning.NewOnboarding(db),
 		Fleet:      fleettime.New(func() time.Time { return pinned.Add(time.Hour) }, nil),
 	}}
@@ -78,7 +76,7 @@ func (n *node) remember(t *testing.T, handle, whose string, count int) {
 		if err := n.stores.Diary.Write(t.Context(), learning.DiaryEntry{
 			ID: whose + "-d-" + strconv.Itoa(i), AgentID: seatID(handle).String(),
 			Kind: learning.DiaryLong, Content: whose + " note " + strconv.Itoa(i),
-			Source: learning.PersistSource, CreatedAt: startedAt(at),
+			Source: "reflect", CreatedAt: startedAt(at),
 		}); err != nil {
 			t.Fatalf("diary: %v", err)
 		}
@@ -145,42 +143,6 @@ type counting struct {
 func (c *counting) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
 	c.asked++
 	return c.Asker.Ask(ctx, subject, request, want)
-}
-
-// THE SKILLS' ORDER CROSSES THE WIRE TO THE HOLDER, which cuts the page. The
-// holder drafted three skills, the oldest used most; a non-holder asking for
-// a page of one in use order is handed that oldest skill, which a page cut
-// newest first and sorted by the asker could never contain.
-//
-// Mutation: leave the order off the request, and the page is the newest.
-func TestTheSkillsOrderIsTheHoldersToApply(t *testing.T) {
-	t.Parallel()
-	f := newFleet()
-	a, b := newNode(t, "node-a:1"), newNode(t, "node-b:1")
-	for i, name := range []string{"oldest", "middle", "newest"} {
-		at := pinned.Add(time.Duration(i) * time.Hour)
-		if err := a.stores.Skills.Insert(t.Context(), learning.Skill{
-			ID: "sk-" + name, AgentHandle: "swe", Name: name, Content: "# " + name,
-			CreatedAt: at, UpdatedAt: at,
-		}); err != nil {
-			t.Fatalf("skill: %v", err)
-		}
-	}
-	a.stores.Skills.MarkUsed(t.Context(), "sk-oldest", pinned.Add(4*time.Hour))
-	f.hold(t, "swe", a.owner)
-	f.reader(t, a, "swe")
-	readB := f.reader(t, b)
-
-	got, err := readB.Memory(t.Context(), seatOf("swe"),
-		memread.MemoryQuery{Limit: 1, Skills: learning.SkillsMostUsed})
-	if err != nil {
-		t.Fatalf("Memory: %v", err)
-	}
-	if got.HeldBy != "node-a" || got.SkillsTotal != 3 || len(got.Skills) != 1 ||
-		got.Skills[0].ID != "sk-oldest" {
-		t.Errorf("a page of one in use order, from node-b, is %+v of %d held by %q, "+
-			"want sk-oldest of 3 held by node-a", got.Skills, got.SkillsTotal, got.HeldBy)
-	}
 }
 
 // A NON-HOLDER READS THE HOLDER'S MEMORY, NOT ITS OWN COPY.
@@ -275,7 +237,7 @@ func TestASeatNobodyHoldsIsAnsweredEmptyAndSaysSo(t *testing.T) {
 		t.Errorf("an unheld seat answered %d diary rows (total %d) from a copy nobody "+
 			"keeps current", len(got.Diary), got.DiaryTotal)
 	}
-	if got.Diary == nil || got.Episodes == nil || got.Skills == nil || got.Counterparties == nil {
+	if got.Diary == nil || got.Episodes == nil {
 		t.Error("an empty answer omits a list rather than sending it empty")
 	}
 }
@@ -374,21 +336,6 @@ func TestEveryCollectionCarriesItsTotalBesideItsPage(t *testing.T) {
 	n := newNode(t, "solo:1")
 	held := memread.PageLimit + 7
 	n.remember(t, "swe", "seat", held)
-	for i := range held {
-		name := "skill-" + strconv.Itoa(i)
-		if err := n.stores.Skills.Insert(t.Context(), learning.Skill{
-			ID: name, AgentHandle: "swe", Name: name, Description: "drafted",
-			CreatedAt: pinned, UpdatedAt: pinned,
-		}); err != nil {
-			t.Fatalf("skill: %v", err)
-		}
-		if _, err := n.stores.Profiles.(*learning.Counterparties).Record(t.Context(), learning.Observation{
-			Observer: "swe", Subject: learning.Subject{Handle: "peer-" + strconv.Itoa(i), Name: name},
-			At: pinned.Add(time.Duration(i) * time.Second),
-		}); err != nil {
-			t.Fatalf("profile: %v", err)
-		}
-	}
 	read := &memread.Reader{Owner: n.owner, Local: n.stores}
 
 	page, err := read.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{})
@@ -396,10 +343,8 @@ func TestEveryCollectionCarriesItsTotalBesideItsPage(t *testing.T) {
 		t.Fatalf("Memory: %v", err)
 	}
 	for name, got := range map[string][2]int{
-		"diary":          {len(page.Diary), page.DiaryTotal},
-		"episodes":       {len(page.Episodes), page.EpisodesTotal},
-		"skills":         {len(page.Skills), page.SkillsTotal},
-		"counterparties": {len(page.Counterparties), page.CounterpartiesTotal},
+		"diary":    {len(page.Diary), page.DiaryTotal},
+		"episodes": {len(page.Episodes), page.EpisodesTotal},
 	} {
 		if got[0] != memread.PageLimit || got[1] != held {
 			t.Errorf("%s: a page of %d with a total of %d, want %d of %d",
@@ -476,13 +421,12 @@ func TestAnEmptyMemoryCarriesEveryKey(t *testing.T) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	for _, key := range []string{"diary", "episodes", "skills", "counterparties"} {
+	for _, key := range []string{"diary", "episodes"} {
 		if list, ok := body[key].([]any); !ok || len(list) != 0 {
 			t.Errorf("%s = %#v, want an empty list", key, body[key])
 		}
 	}
-	for _, key := range []string{"diary_total", "episodes_total", "skills_total",
-		"counterparties_total", "onboarded_at", "held_by"} {
+	for _, key := range []string{"diary_total", "episodes_total", "onboarded_at", "held_by"} {
 		if _, ok := body[key]; !ok {
 			t.Errorf("the answer omits %s", key)
 		}
@@ -492,101 +436,22 @@ func TestAnEmptyMemoryCarriesEveryKey(t *testing.T) {
 	}
 }
 
-// THE PROFILES ARE READ A PAGE AT A TIME, in the store. The half-page this
-// read draws was cut from the store's whole listing — two hundred trait bags
-// read to keep the Overview's one row, on a poll.
-func TestTheProfilesAreAskedForThePageAndNoMore(t *testing.T) {
-	t.Parallel()
-	asked := &askedProfiles{}
-	local := &memread.Stores{Profiles: asked}
-	for _, c := range []struct{ page, want int }{{1, 1}, {0, memread.PageLimit}, {500, memread.PageLimit}} {
-		if _, err := local.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{Limit: c.page}); err != nil {
-			t.Fatalf("Memory: %v", err)
-		}
-		if asked.limit != c.want {
-			t.Errorf("a memory page of %d asked the profiles for %d, want %d", c.page, asked.limit, c.want)
-		}
-	}
-}
-
-// askedProfiles records the page it was asked for.
-type askedProfiles struct{ limit int }
-
-func (a *askedProfiles) List(_ context.Context, _ string, limit, _ int) ([]learning.Profile, error) {
-	a.limit = limit
-	return nil, nil
-}
-
-func (a *askedProfiles) Count(context.Context, string) (int, error) { return 0, nil }
-
-// stubProfiles answers fixtures, or fails.
-type stubProfiles struct {
-	profiles []learning.Profile
-	err      error
-}
-
-func (s stubProfiles) List(_ context.Context, _ string, limit, _ int) ([]learning.Profile, error) {
-	return s.profiles[:min(limit, len(s.profiles))], s.err
-}
-
-func (s stubProfiles) Count(context.Context, string) (int, error) { return len(s.profiles), s.err }
-
-// WHAT A SEAT LEARNED ABOUT A COLLEAGUE, as a screen reads it: both instants —
-// they measure different cadences, and the gap between them is what says this
-// seat has stopped learning about somebody it still works with — whether the
-// subject is a seat of this company, and each identity only for its own kind.
-func TestAProfileCarriesBothInstantsAndOneIdentity(t *testing.T) {
-	t.Parallel()
-	n := newNode(t, "solo:1")
-	seen := pinned.Add(-24 * time.Hour)
-	n.stores.Profiles = stubProfiles{profiles: []learning.Profile{
-		{
-			Observer: "swe", Subject: learning.Subject{Handle: "cto", Name: "Cy"},
-			Traits: map[string]any{"prefers": "async"}, InteractionCount: 7,
-			FirstSeenAt: seen, LastUpdatedAt: pinned, LastCorroboratedAt: seen,
-		},
-		{
-			Observer: "swe", InteractionCount: 1,
-			Subject:     learning.Subject{ExternalID: "U0FOUNDER", Platform: "slack", Name: "Ada"},
-			FirstSeenAt: seen, LastUpdatedAt: seen, LastCorroboratedAt: seen,
-		},
-	}}
-	read := &memread.Reader{Owner: n.owner, Local: n.stores}
-	got, err := read.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{})
-	if err != nil {
-		t.Fatalf("Memory: %v", err)
-	}
-	if len(got.Counterparties) != 2 || got.CounterpartiesTotal != 2 {
-		t.Fatalf("%d profiles of %d, want 2 of 2", len(got.Counterparties), got.CounterpartiesTotal)
-	}
-	seat, person := got.Counterparties[0], got.Counterparties[1]
-	if !seat.Resolved || seat.Subject.Handle != "cto" || seat.Subject.ExternalID != "" {
-		t.Errorf("a seat subject = %+v, want resolved with only its handle", seat)
-	}
-	if person.Resolved || person.Subject.ExternalID != "U0FOUNDER" || person.Subject.Platform != "slack" {
-		t.Errorf("a person on a surface = %+v, want unresolved with its platform identity", person)
-	}
-	if !seat.LastUpdatedAt.Equal(pinned) || !seat.LastCorroboratedAt.Equal(seen) ||
-		seat.Interactions != 7 {
-		t.Errorf("a profile's instants = %+v, want both carried as recorded", seat)
-	}
-	if person.Traits == nil {
-		t.Error("a profile with no traits carries null rather than an empty map")
-	}
-}
-
-// AN ERROR IS NOT AN EMPTY LIST. Everything in `learning` is best effort for a
-// TURN, which must not die because a store was slow; a screen reporting "this
-// seat has worked with nobody" when the store could not be reached is the
+// AN ERROR IS NOT AN EMPTY MEMORY. Everything in `learning` is best effort for
+// a TURN, which must not die because a store was slow; a screen reporting
+// "this seat remembers nothing" when the store could not be read is the
 // collapse the three-valued answers exist to prevent.
-func TestAFailedProfileReadIsNotAnEmptyList(t *testing.T) {
+//
+// Mutation: answer a failed read with the empty memory, and this goes red.
+func TestAFailedStoreReadIsNotAnEmptyMemory(t *testing.T) {
 	t.Parallel()
 	n := newNode(t, "solo:1")
-	sentinel := errors.New("the store could not be reached")
-	n.stores.Profiles = stubProfiles{err: sentinel}
+	n.remember(t, "swe", "seat", 2)
 	read := &memread.Reader{Owner: n.owner, Local: n.stores}
-	if _, err := read.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{}); !errors.Is(err, sentinel) {
-		t.Errorf("a failed profile read answered %v, want the failure", err)
+	if err := n.db.Close(); err != nil {
+		t.Fatalf("close the store: %v", err)
+	}
+	if got, err := read.Memory(t.Context(), seatOf("swe"), memread.MemoryQuery{}); err == nil {
+		t.Errorf("a read of a closed store answered %+v and no failure", got)
 	}
 }
 
@@ -614,62 +479,16 @@ func TestThePagesAreBoundedInBothDirections(t *testing.T) {
 	}
 }
 
-// THE SKILL PAGE IS TAKEN IN THE STORE rather than out of a fully read library.
-//
-// The page's bound is [learning.ListOptions.Limit], which the listing's SQL
-// honours — and its zero value is the unbounded setting every non-paging
-// caller of a whole read (the prefetch's offer, the refiner) relies on, so a
-// bound that leaked into the default would silently truncate all of them. Both
-// are asserted.
-func TestTheSkillPageIsBoundedInTheStore(t *testing.T) {
-	t.Parallel()
-	n := newNode(t, "solo:1")
-	held := memread.PageLimit + 7
-	for i := range held {
-		name := "skill-" + strconv.Itoa(i)
-		if err := n.stores.Skills.Insert(t.Context(), learning.Skill{
-			ID: name, AgentHandle: "swe", Name: name, Description: "drafted",
-			Content:   strings.Repeat("a body a page never renders. ", 64),
-			CreatedAt: pinned, UpdatedAt: pinned,
-		}); err != nil {
-			t.Fatalf("insert %s: %v", name, err)
-		}
-	}
-	page, err := n.stores.Skills.Listing(t.Context(), "swe",
-		learning.ListOptions{Limit: memread.PageLimit}, memread.CollectionBytes)
-	if err != nil {
-		t.Fatalf("bounded listing: %v", err)
-	}
-	if len(page) != memread.PageLimit {
-		t.Errorf("a listing bounded to %d read %d", memread.PageLimit, len(page))
-	}
-	whole, err := n.stores.Skills.List(t.Context(), "swe", learning.ListOptions{})
-	if err != nil {
-		t.Fatalf("unbounded listing: %v", err)
-	}
-	if len(whole) != held {
-		t.Errorf("the zero Limit read %d of %d: it is the unbounded setting", len(whole), held)
-	}
-}
-
-// AN EPISODE ROW SAYS WHAT IT IS. A raw row carries what woke the turn, what it
-// was asked and what it did under their own names; a compacted row carries its
-// pattern, how many of its turns ended done and what varied — the three things
-// query_episodes answers a seat with, so the screen is not left drawing a
-// compacted row as a turn with no summary.
+// AN EPISODE ROW SAYS WHAT IT IS: what woke the turn, what it was asked and
+// what it did, each under its own name.
 func TestAnEpisodeRowSaysWhatItIs(t *testing.T) {
 	t.Parallel()
 	n := newNode(t, "solo:1")
 	for _, ep := range []learning.Episode{{
-		ID: "raw", Handle: "swe", TurnID: "turn-1", WorkKey: "wk-raw", Kind: learning.KindRaw,
+		ID: "raw", Handle: "swe", TurnID: "turn-1", WorkKey: "wk-raw",
 		TaskSummary: "Message from Ana: Slack message", Ask: "The staging deploy keeps failing.",
 		PlanSummary: "Rolled staging back to v41.", ReviewOutcome: "done",
 		StartedAt: pinned, EndedAt: pinned.Add(time.Minute),
-	}, {
-		ID: "folded", Handle: "swe", WorkKey: "wk-folded", Kind: learning.KindCompacted, Count: 12,
-		CommonTaskPattern: "Triaging a failed staging deploy", SuccessRate: 0.75,
-		NotablePatterns: "Two went to the SRE lead.", ReviewOutcome: "done",
-		StartedAt: pinned.Add(-time.Hour), EndedAt: pinned,
 	}} {
 		if _, err := n.stores.Episodes.Append(t.Context(), ep); err != nil {
 			t.Fatalf("episode %s: %v", ep.ID, err)
@@ -683,16 +502,10 @@ func TestAnEpisodeRowSaysWhatItIs(t *testing.T) {
 	for _, row := range got.Episodes {
 		rows[row.ID] = row
 	}
-	raw, folded := rows["raw"], rows["folded"]
+	raw := rows["raw"]
 	if raw.TaskSummary != "Message from Ana: Slack message" || raw.Ask != "The staging deploy keeps failing." ||
-		raw.PlanSummary != "Rolled staging back to v41." || raw.Compaction != nil {
-		t.Errorf("the raw row = %+v, want its label, its ask and what it did, and no compaction", raw)
-	}
-	if c := folded.Compaction; !folded.Compacted || folded.Count != 12 || c == nil ||
-		c.CommonTaskPattern != "Triaging a failed staging deploy" || c.Done != 9 ||
-		c.NotablePatterns != "Two went to the SRE lead." {
-		t.Errorf("the compacted row = %+v (%+v), want its pattern, 9 of 12 done and what varied",
-			folded, folded.Compaction)
+		raw.PlanSummary != "Rolled staging back to v41." {
+		t.Errorf("the row = %+v, want its label, its ask and what it did", raw)
 	}
 }
 
@@ -708,11 +521,11 @@ func TestAListedEpisodeCarriesItsOpeningsAndOneReadHasItWhole(t *testing.T) {
 	ask := strings.Repeat("ünïcode in a pasted log line; ", 200)
 	account := strings.Repeat("rolled back and filed the regression. ", 80)
 	for _, ep := range []learning.Episode{{
-		ID: "long", Handle: "swe", TurnID: "turn-1", WorkKey: "wk-long", Kind: learning.KindRaw,
+		ID: "long", Handle: "swe", TurnID: "turn-1", WorkKey: "wk-long",
 		TaskSummary: "Message from Ana: Slack message", Ask: ask, PlanSummary: account,
 		ReviewOutcome: "done", StartedAt: pinned, EndedAt: pinned.Add(time.Minute),
 	}, {
-		ID: "theirs", Handle: "cto", TurnID: "turn-2", WorkKey: "wk-theirs", Kind: learning.KindRaw,
+		ID: "theirs", Handle: "cto", TurnID: "turn-2", WorkKey: "wk-theirs",
 		TaskSummary: "another seat's turn", StartedAt: pinned, EndedAt: pinned.Add(time.Minute),
 	}} {
 		if _, err := n.stores.Episodes.Append(t.Context(), ep); err != nil {
@@ -764,10 +577,10 @@ func TestWhatASeatIsShownWholeIsListedWhole(t *testing.T) {
 	at := learning.EpisodeAccountBytes
 	shown := strings.Repeat("x", at)
 	turns := []learning.Episode{{
-		ID: "shown", Handle: "swe", TurnID: "turn-1", WorkKey: "wk-shown", Kind: learning.KindRaw,
+		ID: "shown", Handle: "swe", TurnID: "turn-1", WorkKey: "wk-shown",
 		TaskSummary: "a message", Ask: shown, StartedAt: pinned, EndedAt: pinned.Add(time.Minute),
 	}, {
-		ID: "condensed", Handle: "swe", TurnID: "turn-2", WorkKey: "wk-condensed", Kind: learning.KindRaw,
+		ID: "condensed", Handle: "swe", TurnID: "turn-2", WorkKey: "wk-condensed",
 		TaskSummary: "a message", Ask: shown + "y", StartedAt: pinned, EndedAt: pinned.Add(2 * time.Minute),
 	}}
 	for _, ep := range turns {
@@ -842,23 +655,20 @@ func TestAPageOfLongAsksIsAnsweredByItsHolder(t *testing.T) {
 	}
 }
 
-// A MEMORY PAGE IS HELD TO ITS BYTES, EACH COLLECTION TO ITS SHARE. The answer
-// is one reply, and fifty rows bound nothing when an episode's label, a skill's
-// description and a profile's traits are unbounded: so each is read to a fixed
-// share of the reply, ending before the row that would pass it. A cut page
-// still says how many there are, a seat whose one row alone is past its share
-// is still shown it, and a skill's body, which a page never draws, is never
-// read, so a library of large bodies still lists. The diary takes no share: a
-// note is bounded where it is written.
+// A MEMORY PAGE IS HELD TO ITS BYTES, THE EPISODES TO THEIR SHARE. The answer
+// is one reply, and fifty rows bound nothing when an episode's label is
+// unbounded: so the episodes are read to a fixed share of the reply, ending
+// before the row that would pass it. A cut page still says how many there
+// are, and a seat whose one row alone is past the share is still shown it.
+// The diary takes no share: a note is bounded where it is written.
 //
-// Mutations, each red: read the collections to the whole of pageBytes; ignore
-// any one collection's bound; drop the first-row rule; list skills through the
-// whole read, body counted.
-func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
+// Mutations, each red: read the episodes to the whole of pageBytes; ignore
+// their bound; drop the first-row rule.
+func TestAMemoryPageIsHeldToItsBytesTheEpisodesToTheirShare(t *testing.T) {
 	t.Parallel()
 	n := newNode(t, "solo:1")
-	third := strings.Repeat("x", memread.CollectionBytes/3)
-	whole := strings.Repeat("y", memread.CollectionBytes+1)
+	third := strings.Repeat("x", memread.EpisodeBytes/3)
+	whole := strings.Repeat("y", memread.EpisodeBytes+1)
 	seed := func(handle, text string, count int) {
 		t.Helper()
 		for i := range count {
@@ -870,19 +680,6 @@ func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("episode: %v", err)
 			}
-			if err := n.stores.Skills.Insert(t.Context(), learning.Skill{
-				ID: name, AgentHandle: handle, Name: name, Description: text,
-				Content: whole, CreatedAt: at, UpdatedAt: at,
-			}); err != nil {
-				t.Fatalf("skill: %v", err)
-			}
-			if _, err := n.stores.Profiles.(*learning.Counterparties).Record(t.Context(),
-				learning.Observation{
-					Observer: handle, Subject: learning.Subject{Handle: "colleague-" + strconv.Itoa(i)},
-					Traits: map[string]any{"notes": text}, At: at,
-				}); err != nil {
-				t.Fatalf("profile: %v", err)
-			}
 		}
 	}
 	seed("swe", third, 4)
@@ -891,7 +688,7 @@ func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
 		if err := n.stores.Diary.Write(t.Context(), learning.DiaryEntry{
 			ID: "note-" + strconv.Itoa(i), AgentID: seatID("swe").String(),
 			Kind: learning.DiaryLong, Content: strings.Repeat("n", learning.MaxContentChars),
-			Source: learning.PersistSource, CreatedAt: startedAt(pinned.Add(time.Duration(i) * time.Second)),
+			Source: "reflect", CreatedAt: startedAt(pinned.Add(time.Duration(i) * time.Second)),
 		}); err != nil {
 			t.Fatalf("diary: %v", err)
 		}
@@ -902,18 +699,9 @@ func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Memory: %v", err)
 	}
-	for _, c := range []struct {
-		name          string
-		listed, total int
-	}{
-		{"episodes", len(got.Episodes), got.EpisodesTotal},
-		{"skills", len(got.Skills), got.SkillsTotal},
-		{"counterparties", len(got.Counterparties), got.CounterpartiesTotal},
-	} {
-		if c.listed != 2 || c.total != 4 {
-			t.Errorf("%s: %d listed of %d, want the 2 rows of a third each that a share "+
-				"of %d bytes holds, of 4", c.name, c.listed, c.total, memread.CollectionBytes)
-		}
+	if len(got.Episodes) != 2 || got.EpisodesTotal != 4 {
+		t.Errorf("episodes: %d listed of %d, want the 2 rows of a third each that a share "+
+			"of %d bytes holds, of 4", len(got.Episodes), got.EpisodesTotal, memread.EpisodeBytes)
 	}
 	if len(got.Diary) != 5 || got.DiaryTotal != 5 {
 		t.Errorf("the diary listed %d of %d, want all 5: it takes no share", len(got.Diary), got.DiaryTotal)
@@ -923,27 +711,25 @@ func TestAMemoryPageIsHeldToItsBytesEachCollectionToItsShare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Memory: %v", err)
 	}
-	if len(big.Episodes) != 1 || len(big.Skills) != 1 || len(big.Counterparties) != 1 {
-		t.Errorf("a seat whose one row of each is past its share listed %d episodes, %d "+
-			"skills, %d profiles; want each row shown", len(big.Episodes), len(big.Skills),
-			len(big.Counterparties))
+	if len(big.Episodes) != 1 {
+		t.Errorf("a seat whose one episode is past the share listed %d; want it shown",
+			len(big.Episodes))
 	}
 }
 
-// THE SHARES FIT THE REPLY. The memory answer is one reply, so the most its
-// rows can hold — three collections at their shares and a page of diary notes
-// at the length a note is written to — is held inside pageBytes, and pageBytes
-// inside half the reply, the other half the envelope's and the encoding's.
-// A share read as a figure of its own grows the page past the transport.
+// THE SHARE FITS THE REPLY. The memory answer is one reply, so the most its
+// rows can hold — the episodes at their share and a page of diary notes at the
+// length a note is written to — is held inside pageBytes, and pageBytes inside
+// half the reply, the other half the envelope's and the encoding's.
 //
-// Mutations, each red: read each collection to the whole of pageBytes; take
-// the whole reply as pageBytes.
-func TestTheCollectionsSharesFitTheReply(t *testing.T) {
+// Mutations, each red: read the episodes to more than pageBytes leaves the
+// diary; take the whole reply as pageBytes.
+func TestTheEpisodesShareFitsTheReply(t *testing.T) {
 	t.Parallel()
-	rows := 3*memread.CollectionBytes + memread.PageLimit*learning.MaxContentChars
+	rows := memread.EpisodeBytes + memread.PageLimit*learning.MaxContentChars
 	if rows > memread.PageBytes {
-		t.Errorf("three shares of %d and a page of diary notes are %d bytes, past the page's %d",
-			memread.CollectionBytes, rows, memread.PageBytes)
+		t.Errorf("the episodes' share of %d and a page of diary notes are %d bytes, past the "+
+			"page's %d", memread.EpisodeBytes, rows, memread.PageBytes)
 	}
 	if 2*memread.PageBytes > queue.MaxPayloadBytes {
 		t.Errorf("a page of %d bytes leaves the reply of %d less than half for its envelope",

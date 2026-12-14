@@ -52,8 +52,6 @@ func (e *Engine) prefetchSources(company *Company) prefetch.Sources {
 	if db := e.backends.Store; db != nil {
 		src.Diary = learning.NewDiary(db)
 		src.Episodes = learning.NewEpisodes(db)
-		src.Counterparties = learning.NewCounterparties(db)
-		src.Skills = learning.NewSkills(db)
 	}
 	// THE SEAT'S OWN OPEN ASKS, on Worklet's tracker alone: a vendor tracker
 	// holds no asks this engine can read.
@@ -222,26 +220,22 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 	}
 	ev := events.NewFrom(types.PrefetchSummary{
 		Agent: agentID, AgentHandle: seat.Handle(), RoleName: seat.Name,
-		TurnID:                 runID,
-		WorkKey:                workKey,
-		StartedAt:              startedAt,
-		DurationMS:             int(took / time.Millisecond),
-		CounterpartyHit:        b.CounterpartyProfile != "",
-		CounterpartyBytes:      len(b.CounterpartyProfile),
-		OpenAsksHit:            b.OpenAsks != "",
-		OpenAsksBytes:          len(b.OpenAsks),
-		SystemsHit:             b.Systems != "",
-		SystemsNamed:           b.SystemsNamed,
-		SystemsBytes:           len(b.Systems),
-		SynthesizedSkillsHit:   b.SynthesizedSkills != "",
-		SynthesizedSkillsBytes: len(b.SynthesizedSkills),
-		EpisodeRecallHit:       b.EpisodeRecall != "",
-		EpisodeRecallBytes:     len(b.EpisodeRecall),
-		PersonalMemoryHit:      b.PersonalMemory != "",
-		PersonalMemoryBytes:    len(b.PersonalMemory),
-		ThreadContextHit:       b.ThreadContext != "",
-		ThreadContextBytes:     len(b.ThreadContext),
-		ThreadContextPosts:     b.ThreadContextPosts,
+		TurnID:              runID,
+		WorkKey:             workKey,
+		StartedAt:           startedAt,
+		DurationMS:          int(took / time.Millisecond),
+		OpenAsksHit:         b.OpenAsks != "",
+		OpenAsksBytes:       len(b.OpenAsks),
+		SystemsHit:          b.Systems != "",
+		SystemsNamed:        b.SystemsNamed,
+		SystemsBytes:        len(b.Systems),
+		EpisodeRecallHit:    b.EpisodeRecall != "",
+		EpisodeRecallBytes:  len(b.EpisodeRecall),
+		PersonalMemoryHit:   b.PersonalMemory != "",
+		PersonalMemoryBytes: len(b.PersonalMemory),
+		ThreadContextHit:    b.ThreadContext != "",
+		ThreadContextBytes:  len(b.ThreadContext),
+		ThreadContextPosts:  b.ThreadContextPosts,
 		// THE TWO FACTS THE PROSE CANNOT CARRY: both zero-message paths
 		// render a non-empty hint, so hit, bytes and count cannot say whether
 		// a backend answered, and a thread read to a bound stops short of the
@@ -404,8 +398,9 @@ func notificationsIn(evs []*events.Event) []*types.ExternalNotification {
 
 // sendersOf resolves every distinct party who triggered the turn, in the order
 // they spoke: a turn woken by four people is not about the last. Through the
-// party registry, so a sender who IS a seat here is profiled under their
-// handle, not a platform id nobody else uses.
+// party registry, so a sender who IS a seat here is named by their handle, not
+// a platform id nobody else uses: the memory block's preference notes are
+// shown by it.
 func sendersOf(registry *notify.Registry, evs []*events.Event) []learning.Subject {
 	var (
 		out  []learning.Subject

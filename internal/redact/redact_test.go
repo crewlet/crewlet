@@ -392,8 +392,8 @@ func TestTwoPrivateKeysDoNotSwallowWhatIsBetweenThem(t *testing.T) {
 // ends where no password goes on: at an armour line's armour, a marker, and an
 // escaped line break that only punctuation follows to the next space (the
 // string's closing quote). An escaped break followed by a letter or digit stays
-// in the value, redacted on either side, so a password holding a backslash and
-// an `n` or `r` is not published past them. A token's match stops at an armour.
+// in the value, redacted on either side in a string and with it outside one, so
+// a password holding a backslash and an `n` or `r` is not published past them. A token's match stops at an armour.
 // Each is stable under a second pass.
 //
 // Mutation: replace the whole match, end at every escaped break or at none,
@@ -405,11 +405,12 @@ func TestAPasswordsValueIsAllItsRuleReplaces(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
 		"on its line":             {"password: hunter2 rest", "password: " + m + " rest"},
 		"on the next line":        {"login\npassword:\n  hunter2\nnext\n", "login\npassword:\n  " + m + "\nnext\n"},
-		"after an escaped break":  {`{"k": "password:\n  hunter2 x"}`, `{"k": "password:\n  ` + m + ` x"}`},
+		"after an escaped break":  {`{"k": "password:\n  hunter2 x"}`, `{"k": "password:\n  ` + m + `"}`},
 		"after an escaped CRLF":   {`"pwd=\r\nhunter2 x"`, `"pwd=\r\n` + m + ` x"`},
 		"across an escaped break": {`"pwd=hunter2\nnext" x`, `"pwd=` + m + `\n` + m + ` x`},
-		"across an escaped CRLF":  {`pwd=Xk9\r\nQ2#vL8 x`, `pwd=` + m + `\r\n` + m + ` x`},
-		"holding a backslash-n":   {`export DB_PASSWORD=Xk9\nQ2#vL8pZ`, `export DB_PASSWORD=` + m + `\n` + m},
+		"across an escaped CRLF":  {`"pwd=Xk9\r\nQ2#vL8" x`, `"pwd=` + m + `\r\n` + m + ` x`},
+		"holding a backslash-n":   {`export DB_PASSWORD=Xk9\nQ2#vL8pZ`, `export DB_PASSWORD=` + m},
+		"holding a backslash-r-n": {`pwd=Xk9\r\nQ2#vL8 x`, `pwd=` + m + ` x`},
 		"holding a backslash-r":   {`mysql -u root --password=r00t\rT0ps3cret -e x`, `mysql -u root --password=` + m + ` -e x`},
 		"in a string escaped twice, its break straight after the key": {
 			`{"v": "pwd=\\nabc"}`, `{"v": "pwd=\\n` + m,
@@ -470,7 +471,7 @@ func TestAPasswordsKeyIsReadAsTheTextWritesIt(t *testing.T) {
 		"a bold label":                  {"**Password:** hunter2x9\n", "**Password:** " + m + "\n"},
 		"a code span":                   {"`password:` hunter2x9\n", "`password:` " + m + "\n"},
 		"a table's cell":                {"| Password: | hunter2x9 |\n", "| Password: | " + m + " |\n"},
-		"a quoted key on the next line": {"{\n  \"password\":\n    \"hunter2x9\"\n}\n", "{\n  \"password\":\n    \"" + m + "\n}\n"},
+		"a quoted key on the next line": {"{\n  \"password\":\n    \"hunter2x9\"\n}\n", "{\n  \"password\":\n    " + m + "\n}\n"},
 		"a quoted key and its arrow on the next line": {
 			"    'password'\n        => 'hunter2x9',\n", "    'password'\n        => " + m + "\n",
 		},
@@ -753,7 +754,7 @@ func TestAPasswordsValueIsReadWhereItsWrappingPutsIt(t *testing.T) {
 			"\"{\\\"k\\\": \\\"password:\\\\n" + m + "\\\\n\\\"}\"\n",
 		},
 		"a value on a later line with an escaped break in it, run on across it as on the key's line": {
-			"Password:\nXk9\\nQ2#vL8\n", "Password:\n" + m + "\\n" + m + "\n",
+			"Password:\nXk9\\nQ2#vL8\n", "Password:\n" + m + "\n",
 		},
 		"under a key beside another's value, its quote the value's": {
 			"    change_password(old_password=\"hunter2\", new_password=\n                    \"hunter3x9\")\n",
@@ -770,8 +771,8 @@ func TestAPasswordsValueIsReadWhereItsWrappingPutsIt(t *testing.T) {
 			"prompt: Password:\\n- Confirm password:\nhunter2 ok\n", "prompt: Password:\\n" + m + " Confirm password:\n" + m + " ok\n",
 		},
 		"under a key beside a quote that is its own value": {"Pwd:\" pwd=\n\"\n", "Pwd:" + m + " pwd=\n" + m + "\n"},
-		"a key whose line opens with the value a key above it named": {
-			"Password:\n{\"log\": \"password:\\n\"}\nnext\n", "Password:\n" + m + " \"password:\\n" + m + "\nnext\n",
+		"a map's line under a key, holding a key of its own": {
+			"Password:\n{\"log\": \"password:\\n\"}\nnext\n", "Password:\n{\"log\": \"password:\\n" + m + "\nnext\n",
 		},
 		"under timestamps, after a key's END on its line": {
 			"2026-10-06T09:00:00.120Z -----BEGIN RSA PRIVATE KEY-----\n2026-10-06T09:00:00.121Z " + keyLine +
@@ -806,8 +807,9 @@ func TestAPasswordsValueIsReadWhereItsWrappingPutsIt(t *testing.T) {
 // shape alone; a line ends as the key's did only by the same suffix.
 // Still published: a gutter holding an escaped break of its own, a blank line
 // that lost the space after its gutter, a value shaped like the word the key's
-// line opens with, a YAML block scalar's first word, and punctuation alone
-// after an escaped break inside a value (`pwd=abc\n!!`).
+// line opens with, and punctuation alone after an escaped break inside a
+// value (`pwd=abc\n!!`). A value written over several lines, a block's, is
+// read a line at a time (TestEveryLineOfAValueWrittenOverSeveralLinesIsHidden).
 func TestAPasswordsValueIsReadNoFurtherThanAValueIs(t *testing.T) {
 	t.Parallel()
 	m := redact.Marker + "password]"
@@ -851,10 +853,10 @@ func TestAPasswordsValueIsReadNoFurtherThanAValueIs(t *testing.T) {
 		},
 		"punctuation before another key on its line": {"password: \" pwd: x\n\"y\"\n", "password: " + m + " pwd: " + m + "\n\"y\"\n"},
 		"an escaped break in a value, a key with its own value after it": {
-			"export PASSWORD=Xk9\\nQ2#vL8 pwd=abc\n", "export PASSWORD=" + m + "\\n" + m + " pwd=" + m + "\n",
+			"export PASSWORD=Xk9\\nQ2#vL8 pwd=abc\n", "export PASSWORD=" + m + " pwd=" + m + "\n",
 		},
 		"an escaped break in a value, a key with punctuation after it": {
-			"pwd=ab\\ncd pwd=\" next\n", "pwd=" + m + "\\n" + m + " pwd=" + m + " next\n",
+			"pwd=ab\\ncd pwd=\" next\n", "pwd=" + m + " pwd=" + m + " next\n",
 		},
 		"an escaped break in a value, a key straight after it": {
 			"\"pwd=hunter2\\npassword: x\"\n", "\"pwd=" + m + "\\npassword: " + m + "\n",
@@ -907,7 +909,7 @@ func TestAPasswordsValueIsReadNoFurtherThanAValueIs(t *testing.T) {
 		"still published: the wrapping's blank line holding a key in its gutter": {
 			"pwd=x password:\npwd=x\nhunter2x9\n", "pwd=" + m + " password:\npwd=" + m + "\nhunter2x9\n",
 		},
-		"still published: a YAML block scalar": {"password: |\n  hunter2x9\n", "password: " + m + "\n  hunter2x9\n"},
+		"a YAML block scalar": {"password: |\n  hunter2x9\n", "password: |\n  " + m + "\n"},
 		"still published: under an echo's suffix, a value beside a key of its own": {
 			"echo \"Password:\" >> f\necho \"hunter2 password: x\" >> f\n",
 			"echo \"Password:" + m + " >> f\necho \"hunter2 password: " + m + " >> f\n",

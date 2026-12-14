@@ -591,6 +591,32 @@ func TestALaterHoldPlacedOverAnotherKeepsItsDialogsForItsPerson(t *testing.T) {
 	})
 }
 
+// EVERY DIALOG A PAGE OPENS IS TOLD TO THE SCREEN: the control tells its
+// view's screen of each dialog as the page in view opens it, by that page,
+// whether nobody would answer it, so it is closed, or it is kept for the
+// person holding the browser, so the screen tags no batch across it
+// (internal/browser/boxhelper/live's package doc). On the probe, over a
+// stand-in browser, on each Node.
+//
+// Mutations, each red: tell the screen of no dialog; tell it only of one kept.
+func TestEveryDialogAPageOpensIsToldToTheScreen(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		var got struct {
+			Asked   []string             `json:"asked"`
+			Done    []string             `json:"done"`
+			Dialogs []browser.DialogType `json:"dialogs"`
+		}
+		boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t).Do(
+			map[string]any{"op": "dialog_asked"}, &got)
+		if !slices.Equal(got.Asked, []string{"t1", "t1"}) || !slices.Equal(got.Done, []string{"alert dismissed"}) ||
+			!slices.Equal(got.Dialogs, []browser.DialogType{browser.DialogConfirm}) {
+			t.Errorf("an alert before any hold and a confirm during one told the screen of dialogs on %q, were "+
+				"answered %q and left %q listed, want both told on t1, the alert dismissed and the confirm listed",
+				got.Asked, got.Done, got.Dialogs)
+		}
+	})
+}
+
 // frontURL is the address of s's tab in front, "" where none is.
 func frontURL(s browser.State) string {
 	for _, tab := range s.Tabs {

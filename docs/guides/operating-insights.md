@@ -10,7 +10,7 @@ An administrator's setting, off by default:
 diagnostics:
   insights:
     share: review   # off (the default), review or auto
-    accepted: 1     # the catalogue schema you accepted
+    accepted: 2     # the catalogue schema you accepted
     always: []      # classes sent without review, in review mode
 ```
 
@@ -27,7 +27,7 @@ In the dashboard, **Settings › Diagnostics › Usage insights to Crewlet** wri
 One record per class per ISO week, for the patterns the [advisor](advisor.md) finds in the company's own records. A class is eligible once its finding holds on two days in a row of one week; each record leaves at its own random time within a day of being sent. A record is the class, the ISO week, the release tag (`main` for any other public build) and at most four facts, each a bucket of a share or a count:
 
 ```json
-{"schema":1,"class":"wake.noop_share","week":"2030-W02","version":"v1.4.0","facts":{"seats":"1","share":"35-49"}}
+{"schema":2,"class":"wake.noop_share","week":"2030-W02","version":"v1.4.0","facts":{"seats":"1","share":"35-49"}}
 ```
 
 The full catalogue of classes, facts and buckets is [`schema/insights-catalogue.json`](../../schema/insights-catalogue.json); `GET /diagnostics/insights` answers it with every record the company keeps.

@@ -105,7 +105,7 @@ func TestABatchIsQueuedOnceAndARetryJoinsItsOutcome(t *testing.T) {
 		var asks sync.WaitGroup
 		answers := make([]batchAnswer, 2)
 		for i := range answers {
-			asks.Go(func() { answers[i] = j.Batch(t.Context(), owner, epoch, clickOf(1)) })
+			asks.Go(func() { answers[i] = j.Batch(t.Context(), owner, epoch, clickOf(1), nil) })
 			synctest.Wait()
 		}
 		if got := queued(t, j, 0); !slices.Equal(got, []int64{1}) {
@@ -118,7 +118,7 @@ func TestABatchIsQueuedOnceAndARetryJoinsItsOutcome(t *testing.T) {
 				t.Errorf("ask %d was answered %+v, want the box's outcome", i, a)
 			}
 		}
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputApplied ||
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputApplied ||
 			len(queued(t, j, 0)) != 0 {
 			t.Errorf("an ask once the outcome came was answered %+v, queuing %v; want the record's outcome "+
 				"and nothing queued", a, queued(t, j, 0))
@@ -143,20 +143,20 @@ func TestARetryPaysTheBucketButIsAnsweredFromTheRecord(t *testing.T) {
 			synctest.Wait() // the box answers once the batch waits
 			j.Outcome(appliedOf(epoch, 1))
 		}()
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputApplied {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputApplied {
 			t.Fatalf("the batch was answered %+v", a)
 		}
 		j.Box(&browser.StateHold{Job: launch.String(), Epoch: epoch, Phase: browser.HoldArming})
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputApplied {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputApplied {
 			t.Errorf("a retry while the box arms was answered %+v, want the record's outcome", a)
 		}
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(2)); a.result != InputArming {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(2), nil); a.result != InputArming {
 			t.Errorf("a new batch while the box arms was answered %+v, want %s", a, InputArming)
 		}
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputApplied {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputApplied {
 			t.Errorf("the burst's last retry was answered %+v, want the record's outcome", a)
 		}
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputTooFast || a.wait <= 0 {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputTooFast || a.wait <= 0 {
 			t.Errorf("a retry past the burst was answered %+v, want %s with a wait", a, InputTooFast)
 		}
 	})
@@ -182,12 +182,12 @@ func TestABatchOfAnotherOwnerCredentialOrTakeIsRefusedAtTheHolder(t *testing.T) 
 		} {
 			o := owner
 			other(&o)
-			if a := j.Batch(t.Context(), o, epoch, clickOf(1)); a.result != InputControlNotHeld {
+			if a := j.Batch(t.Context(), o, epoch, clickOf(1), nil); a.result != InputControlNotHeld {
 				t.Errorf("a batch of %s was answered %+v, want %s", name, a, InputControlNotHeld)
 			}
 		}
 		j.Box(&browser.StateHold{Job: launch.String(), Epoch: epoch, Phase: browser.HoldArming})
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputArming {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputArming {
 			t.Errorf("the owner's batch while the box arms was answered %+v, want %s", a, InputArming)
 		}
 		if got := queued(t, j, 0); len(got) != 0 {
@@ -211,7 +211,7 @@ func TestBatchesPastTheBucketAreRefusedTooFast(t *testing.T) {
 		seq := int64(0)
 		next := func() batchAnswer {
 			seq++
-			return j.Batch(gone(t), owner, epoch, clickOf(seq))
+			return j.Batch(gone(t), owner, epoch, clickOf(seq), nil)
 		}
 		for range browser.BatchBurst {
 			if a := next(); a.result != InputPending {
@@ -262,13 +262,13 @@ func TestABatchPastTheBoxsRecordIsBusyAndQueuesNothing(t *testing.T) {
 		j, owner, epoch := armed(t, s, c, launch)
 		for seq := int64(1); seq <= browser.MaxOutcomeRecords; seq++ {
 			time.Sleep(time.Second / browser.BatchRate)
-			if a := j.Batch(gone(t), owner, epoch, clickOf(seq)); a.result != InputPending {
+			if a := j.Batch(gone(t), owner, epoch, clickOf(seq), nil); a.result != InputPending {
 				t.Fatalf("batch %d was answered %+v, want it queued", seq, a)
 			}
 		}
 		time.Sleep(time.Second / browser.BatchRate)
 		idleFrom := j.idleFrom
-		if a := j.Batch(gone(t), owner, epoch, clickOf(browser.MaxOutcomeRecords+1)); a.result != InputBusy {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(browser.MaxOutcomeRecords+1), nil); a.result != InputBusy {
 			t.Errorf("the batch past the box's record was answered %+v, want %s", a, InputBusy)
 		}
 		if got := queued(t, j, 0); len(got) != browser.MaxOutcomeRecords || j.idleFrom != idleFrom {
@@ -277,7 +277,7 @@ func TestABatchPastTheBoxsRecordIsBusyAndQueuesNothing(t *testing.T) {
 		}
 		j.Outcome(appliedOf(epoch, 1))
 		time.Sleep(time.Second / browser.BatchRate)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(browser.MaxOutcomeRecords+1)); a.result != InputPending {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(browser.MaxOutcomeRecords+1), nil); a.result != InputPending {
 			t.Errorf("a batch once one was answered was answered %+v, want it queued", a)
 		}
 	})
@@ -333,7 +333,7 @@ func TestAJobClosedUnderAWaitingBatchAnswersItsOutcomeUnknown(t *testing.T) {
 		var asks sync.WaitGroup
 		answers := make([]batchAnswer, 2)
 		for i := range answers {
-			asks.Go(func() { answers[i] = j.Batch(t.Context(), owner, epoch, clickOf(int64(i+1))) })
+			asks.Go(func() { answers[i] = j.Batch(t.Context(), owner, epoch, clickOf(int64(i+1)), nil) })
 		}
 		synctest.Wait()
 		j.Close(false)
@@ -372,11 +372,11 @@ func TestAnEndedHoldsBatchesAreLetGoWithIt(t *testing.T) {
 			j, owner, epoch := armed(t, s, c, launch)
 			var asks sync.WaitGroup
 			var applied, waiting batchAnswer
-			asks.Go(func() { applied = j.Batch(t.Context(), owner, epoch, clickOf(1)) })
+			asks.Go(func() { applied = j.Batch(t.Context(), owner, epoch, clickOf(1), nil) })
 			synctest.Wait()
 			j.Outcome(appliedOf(epoch, 1))
 			asks.Wait()
-			asks.Go(func() { waiting = j.Batch(t.Context(), owner, epoch, clickOf(2)) })
+			asks.Go(func() { waiting = j.Batch(t.Context(), owner, epoch, clickOf(2), nil) })
 			synctest.Wait()
 			start := time.Now()
 			end(t, s, launch, owner, epoch, coord.ControlReleased)
@@ -400,7 +400,7 @@ func TestAnEndedHoldsBatchesAreLetGoWithIt(t *testing.T) {
 			c := controlsOn(t, s)
 			launch := uuid.New()
 			j, owner, epoch := armed(t, s, c, launch)
-			if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputPending {
+			if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputPending {
 				t.Fatalf("the batch was answered %+v, want it queued", a)
 			}
 			s.deafen()
@@ -451,14 +451,14 @@ func TestEveryQueuedBatchRestartsTheIdleClock(t *testing.T) {
 			}
 		})
 		time.Sleep(4 * time.Minute)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputPending {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputPending {
 			t.Fatalf("the batch was answered %+v, want it queued", a)
 		}
 		time.Sleep(2 * time.Minute)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputPending {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputPending {
 			t.Fatalf("the retry was answered %+v, want it joined", a)
 		}
-		if a := j.Batch(gone(t), uuidOwner(owner), epoch, clickOf(2)); a.result != InputControlNotHeld {
+		if a := j.Batch(gone(t), uuidOwner(owner), epoch, clickOf(2), nil); a.result != InputControlNotHeld {
 			t.Fatalf("another's batch was answered %+v", a)
 		}
 		synctest.Wait()
@@ -503,19 +503,19 @@ func TestABatchIsNeverQueuedForABoxThatPlaysNoInput(t *testing.T) {
 		owner, epoch := take(t, s, launch, "jane")
 		synctest.Wait()
 		j.Box(&browser.StateHold{Job: launch.String(), Epoch: epoch, Phase: browser.HoldHeld})
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputUnavailable ||
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputUnavailable ||
 			len(queued(t, j, 0)) != 0 {
 			t.Errorf("a batch before any check-in was answered %+v, queuing %v; want %s and nothing", a,
 				queued(t, j, 0), InputUnavailable)
 		}
 		j.Checkin(browser.Checkin{V: 1, Job: launch.String(), Supervisor: browser.SupervisorAbsent})
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputUnavailable {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputUnavailable {
 			t.Errorf("a batch after the relay's own check-in was answered %+v, want %s", a, InputUnavailable)
 		}
 		checkin := browser.Checkin{V: 1, Job: launch.String(), Connected: true,
 			Supervisor: browser.SupervisorAnswering, Plays: []browser.Play{browser.PlayHold}}
 		j.Checkin(checkin)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputControlUnavailable ||
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputControlUnavailable ||
 			len(queued(t, j, 0)) != 0 {
 			t.Errorf("a batch for a box playing hold alone was answered %+v, queuing %v; want %s and nothing", a,
 				queued(t, j, 0), InputControlUnavailable)
@@ -523,7 +523,7 @@ func TestABatchIsNeverQueuedForABoxThatPlaysNoInput(t *testing.T) {
 		time.Sleep(time.Second / browser.BatchRate)
 		checkin.Plays = append(checkin.Plays, browser.PlayBatch)
 		j.Checkin(checkin)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputPending {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputPending {
 			t.Errorf("a batch once the box plays batch was answered %+v, want it queued", a)
 		}
 	})
@@ -587,9 +587,9 @@ func widestBatch(t *testing.T) browser.Batch {
 			break
 		}
 	}
-	if n := panelLen(t, b); n != browser.MaxBatchBytes || browser.CheckBatch(b) != nil {
+	if n := panelLen(t, b); n != browser.MaxBatchBytes || browser.CheckBatch(b, nil) != nil {
 		t.Fatalf("the widest batch takes %d bytes as a panel writes it, refused %v; want %d, read whole", n,
-			browser.CheckBatch(b), browser.MaxBatchBytes)
+			browser.CheckBatch(b, nil), browser.MaxBatchBytes)
 	}
 	return b
 }
@@ -623,7 +623,7 @@ func TestABatchWhoseOutcomeNeverCameIsQueuedAgainOnItsRetry(t *testing.T) {
 		c := controlsOn(t, s)
 		launch := uuid.New()
 		j, owner, epoch := armed(t, s, c, launch)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputPending {
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputPending {
 			t.Fatalf("the batch was answered %+v", a)
 		}
 		p := pollOf(t, j)
@@ -632,7 +632,7 @@ func TestABatchWhoseOutcomeNeverCameIsQueuedAgainOnItsRetry(t *testing.T) {
 		}
 		j.Box(&browser.StateHold{Job: launch.String(), Epoch: epoch, Phase: browser.HoldArming})
 		time.Sleep(time.Second / browser.BatchRate)
-		if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputArming ||
+		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputArming ||
 			len(queued(t, j, p.Cursor)) != 0 {
 			t.Fatalf("a retry while the box arms was answered %+v, queuing %v; want %s and nothing", a,
 				queued(t, j, p.Cursor), InputArming)
@@ -642,7 +642,7 @@ func TestABatchWhoseOutcomeNeverCameIsQueuedAgainOnItsRetry(t *testing.T) {
 		answers := make([]batchAnswer, 2)
 		for i := range answers {
 			time.Sleep(time.Second / browser.BatchRate)
-			asks.Go(func() { answers[i] = j.Batch(t.Context(), owner, epoch, clickOf(1)) })
+			asks.Go(func() { answers[i] = j.Batch(t.Context(), owner, epoch, clickOf(1), nil) })
 			synctest.Wait()
 		}
 		if got := queued(t, j, p.Cursor); !slices.Equal(got, []int64{1}) {
@@ -768,12 +768,12 @@ func TestAnAnsweredBatchIsAnsweredFromItsRecordHoweverLittleWaitIsLeft(t *testin
 			synctest.Wait()
 			j.Outcome(appliedOf(epoch, 1))
 		}()
-		if a := j.Batch(t.Context(), owner, epoch, clickOf(1)); a.result != InputApplied {
+		if a := j.Batch(t.Context(), owner, epoch, clickOf(1), nil); a.result != InputApplied {
 			t.Fatalf("the batch was answered %+v", a)
 		}
 		for i := range 32 {
 			time.Sleep(time.Second / browser.BatchRate)
-			if a := j.Batch(gone(t), owner, epoch, clickOf(1)); a.result != InputApplied {
+			if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputApplied {
 				t.Fatalf("retry %d, its wait spent, was answered %+v, want the record's outcome", i+1, a)
 			}
 		}
@@ -804,7 +804,7 @@ func TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead(t *testin
 		var asks sync.WaitGroup
 		answers := make([]batchAnswer, 2)
 		for i := range answers {
-			asks.Go(func() { answers[i] = j.Batch(share, owner, epoch, clickOf(int64(i+1))) })
+			asks.Go(func() { answers[i] = j.Batch(share, owner, epoch, clickOf(int64(i+1)), nil) })
 		}
 		synctest.Wait()
 		if got := queued(t, j, 0); len(got) != 0 || s.readsOf(launch) != reads+1 {
@@ -834,7 +834,7 @@ func TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead(t *testin
 		time.Sleep(coord.BrowserControlRenewEvery + time.Second)
 		reads = s.readsOf(launch)
 		for _, b := range []browser.Batch{clickOf(1), clickOf(3)} {
-			if a := j.Batch(within(t), owner, epoch, b); a.result != InputControlNotHeld {
+			if a := j.Batch(within(t), owner, epoch, b, nil); a.result != InputControlNotHeld {
 				t.Errorf("batch %d on a tenure ended unheard was answered %+v, want %s", b.Seq, a,
 					InputControlNotHeld)
 			}
@@ -850,14 +850,14 @@ func TestABatchOnALeaseReadLongerAgoThanARenewalIsQueuedOnlyAfterARead(t *testin
 		j2, owner2, epoch2 := armed(t, s2, c2, launch2)
 		time.Sleep(coord.BrowserControlRenewEvery + time.Second)
 		s2.fail(true)
-		if a := j2.Batch(within(t), owner2, epoch2, clickOf(1)); a.result != InputUnavailable ||
+		if a := j2.Batch(within(t), owner2, epoch2, clickOf(1), nil); a.result != InputUnavailable ||
 			len(queued(t, j2, 0)) != 0 {
 			t.Errorf("a batch whose read failed was answered %+v, queuing %v; want %s and nothing", a,
 				queued(t, j2, 0), InputUnavailable)
 		}
 		time.Sleep(coord.BrowserControlTTL)
 		synctest.Wait()
-		if a := j2.Batch(gone(t), owner2, epoch2, clickOf(1)); a.result != InputUnavailable {
+		if a := j2.Batch(gone(t), owner2, epoch2, clickOf(1), nil); a.result != InputUnavailable {
 			t.Errorf("a batch while the lease is unread was answered %+v, want %s", a, InputUnavailable)
 		}
 	})

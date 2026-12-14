@@ -242,24 +242,6 @@ var nodeEstatePlacements = []placement{
 			"lifecycle as the diary.",
 	},
 	{
-		Table: "synthesized_skills",
-		Why: "Skills a seat drafted for itself. Loaded on demand by that seat " +
-			"alone; cross-agent promotion goes through the knowledge base, " +
-			"which is replicated, rather than through this table.",
-	},
-	{
-		Table: "synthesized_skill_versions",
-		Why: "The refinement history behind the row above, and it goes where " +
-			"that row goes.",
-	},
-	{
-		Table: "counterparty_profiles",
-		Why: "What one seat has observed about one other party. Keyed on the " +
-			"OBSERVER, so it is that seat's opinion rather than a company " +
-			"fact — two seats holding different impressions of the same " +
-			"person is the correct state, not a divergence.",
-	},
-	{
 		Table: "agent_onboarding_markers",
 		Why: "Whether a seat has read its unit's onboarding pages, keyed on " +
 			"the derived agent id. Re-onboarding is cheap and the marker " +
@@ -519,7 +501,7 @@ func backtickedTableNames(page string) []string {
 func isTableish(s string) bool {
 	for _, prefix := range []string{
 		"crewlet_", "agent_", "tracker_", "pages_", "kb_", "statelog_",
-		"synthesized_", "counterparty_", "conversation_", "scheduled_",
+		"conversation_", "scheduled_",
 		"chat_", "company_", "secret_", "stream_", "episodes",
 	} {
 		if strings.HasPrefix(s, prefix) {
