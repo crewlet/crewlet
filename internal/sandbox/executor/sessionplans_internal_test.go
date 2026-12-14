@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -289,4 +290,60 @@ func planRead(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// A TRIMMED ARCHIVE KEEPS EVERY PLAN MEMBER: a pack past the point cuts its
+// record's lines, never a plan file, so the archive it trimmed (T) holds the
+// session's task list whole beside the cut chat file, and so does the uncut
+// archive kept beside it for a take at the kept bound (U, [wholeCheck]). A
+// pack still past the bound once trimmed is refused whole by the take, named
+// as a loss (sandbox's takeRefusal), never kept without its plans.
+//
+// Mutations, each red: tar the cut record alone; repack U without the plan
+// members.
+func TestATrimmedArchiveKeepsEveryPlanMember(t *testing.T) {
+	t.Parallel()
+	record := chatTrimFixture(t, qwenTrimHarness, "chat-compacted-thrice.jsonl")
+	todos := codexFile(t, filepath.Join("testdata", "qwen", "0.28.4", "plans", "todos.json"))
+	lines := strconv.Itoa(len(chatLinesOf(record)))
+	for _, c := range []struct {
+		name  string
+		at    trimPoints
+		whole bool
+	}{
+		{"trimmed alone", trimEverything, false},
+		{"trimmed at the packed point, the cut archive kept beside",
+			trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 1 << 40}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			p := Paths{Home: t.TempDir()}
+			h := qwenTrimHarness
+			planWrite(t, filepath.Join(h.cfg(p), h.member), string(record))
+			planWrite(t, filepath.Join(p.QwenDir(), "todos", "x.json"), string(todos))
+			q := shellword.Quote
+			staged, dest := p.SessionPackStaging("trim"), p.SessionPackHeld("trim")
+			script := "s=x cm=" + q(h.member) + " " + trimRelVar + "=" + q(qwenRelease()) + " " + trimStartVar +
+				"=" + lines + " packed=\n" + chatPackAt(p, packAt{staged: staged, dest: dest}, h.cfg(p), h.t, c.at) +
+				`[ -n "$packed" ] || exit 9`
+			if _, errText, code := codexShell(t, p.Home, script); code != 0 {
+				t.Fatalf("the pack exited %d: %s", code, errText)
+			}
+			archives := map[string]string{"T": dest}
+			if c.whole {
+				archives["U"] = wholeArchiveOf(dest)
+			}
+			for name, file := range archives {
+				members := codexMembers(t, codexFile(t, file))
+				if len(members) != 2 || members["todos/x.json"] != string(todos) {
+					t.Errorf("archive %s holds %d members, its task list %d of %d bytes; want the chat file "+
+						"and the whole list", name, len(members), len(members["todos/x.json"]), len(todos))
+				}
+				if got := members[h.member]; (name == "U") != (got == string(record)) || len(got) == 0 {
+					t.Errorf("archive %s holds %d of the record's %d bytes, want T's cut and U's whole", name,
+						len(got), len(record))
+				}
+			}
+		})
+	}
 }
