@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -163,7 +164,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	b.WriteString(agySessionGate(session, paths, req.FreshWiring != nil))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$rv" > %s`, q(paths.SessionRecord()))
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
-	b.WriteString(agyRunDir(paths))
+	b.WriteString(agyRunDir())
 	b.WriteString(agyGuard(paths))
 	line(`agyguard || exit 1`)
 	b.WriteString(agyRoots(paths))
@@ -216,16 +217,18 @@ const (
 // agyRunDir is the part of a run's script that makes its run directory, rd: a
 // new directory under the box's temporary directory, outside the home and
 // every checkout, made for this start alone and removed at its end. It holds
-// the engine's `.git` file, which ends 1.5.30's walk for rules and hooks there
-// (measured: an AGENTS.md or .agents/hooks.json above it neither loads nor
-// runs), and the staged files ([Paths.AgyStage]), copied fresh so nothing a
-// model wrote there before reaches this start. The sign-in's settings, ag,
-// are chosen here ([agySettings]).
-func agyRunDir(paths Paths) string {
+// the engine's `.git` file (harnessprofile.ProjectRootGitdir), which ends
+// 1.5.30's walk for rules and hooks there (measured: an AGENTS.md or
+// .agents/hooks.json above it neither loads nor runs), and the staged files
+// ([Paths.AgyStage]), copied fresh so nothing a model wrote there before
+// reaches this start. The sign-in's settings, ag, are chosen here
+// ([agySettings]).
+func agyRunDir() string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`rd=$(mktemp -d "${TMPDIR:-/tmp}/crewlet-agy.XXXXXX") || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`)
-	line(`{ cp -R "$st"/. "$rd"/ && printf 'gitdir: .crewlet-not-a-repository\n' > "$rd/.git"; } || { rm -rf "$rd"; echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`)
+	line(`{ cp -R "$st"/. "$rd"/ && printf '%%s\n' %s > "$rd/.git"; } || { rm -rf "$rd"; echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`,
+		shellword.Quote(strings.TrimSuffix(harnessprofile.ProjectRootGitdir, "\n")))
 	line(`ag=%s; [ -n "${AGY_ADC_AUTH:-}" ] && ag=%s`, shellword.Quote(agyKeySettings), shellword.Quote(agyADCSettings))
 	return b.String()
 }
@@ -353,7 +356,7 @@ func agyServerName(name, nonce string) (string, bool) {
 		return "", false
 	}
 	for _, r := range full {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return "", false
 		}
 	}

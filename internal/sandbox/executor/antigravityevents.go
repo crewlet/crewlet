@@ -193,7 +193,7 @@ func (d *agyEvents) Line(line []byte) {
 // calls in turn, measured), so any other next step means the tool ran.
 func (d *agyEvents) refused(s *agyStep) {
 	name := firstNonBlank(s.Tool.Name, s.ToolName)
-	if d.starting != "" && !(s.Index == d.startedAt && s.State == agyFailed) && d.denied == "" {
+	if d.starting != "" && (s.Index != d.startedAt || s.State != agyFailed) && d.denied == "" {
 		d.denied = d.starting
 	}
 	d.starting = ""
