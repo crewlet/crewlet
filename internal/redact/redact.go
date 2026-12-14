@@ -1727,8 +1727,8 @@ func keyLayer[T textual](text T, start int, prior [][2]int) int {
 // opens or closes: one past the layers [escapeStep] finds it escaped at, so
 // `"` is a string's at layer 1, `\"` its string's at layer 2.
 func quoteLayer(k int) int {
-	layer := 1
-	for escapes := true; ; layer++ {
+	for layer := 1; ; layer++ {
+		var escapes bool
 		if k, escapes = escapeStep(k); !escapes {
 			return layer
 		}
