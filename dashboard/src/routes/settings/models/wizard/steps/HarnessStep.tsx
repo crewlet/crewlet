@@ -33,7 +33,6 @@ const HARNESS_WORDS: Readonly<Record<string, { description: string; methods: str
     methods: "A provider's key or login",
   },
   copilot: { description: "GitHub's harness.", methods: "GitHub token or login" },
-  "gemini-cli": { description: "Google's harness.", methods: "API key or login" },
   grok: { description: "xAI's harness.", methods: "API key or login" },
   hermes: {
     description: "Nous Research's harness for many providers.",

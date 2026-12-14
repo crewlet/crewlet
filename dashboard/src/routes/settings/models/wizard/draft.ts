@@ -45,7 +45,7 @@ export type Harness = string;
  * environment): an edit keeps it exactly as Configuration wrote it.
  */
 export type Method = "api-key" | "cloud" | "host-login" | "token" | "device" | "unchanged";
-export type Cloud = "bedrock" | "vertex" | "foundry" | "gateway" | "gemini-vertex";
+export type Cloud = "bedrock" | "vertex" | "foundry" | "gateway";
 export type RunIn = "" | RunnerCellName;
 
 export interface Draft {
@@ -87,7 +87,6 @@ export const HARNESSES: readonly Harness[] = [
   "codex",
   "opencode",
   "copilot",
-  "gemini-cli",
   "grok",
   "hermes",
   "kimi-code",
@@ -212,19 +211,6 @@ export const CLOUD_FIELDS: Readonly<Record<Cloud, { label: string; fields: Cloud
       },
     ],
   },
-  "gemini-vertex": {
-    label: "Google Vertex AI",
-    fields: [
-      { name: "GOOGLE_CLOUD_PROJECT", label: "Project ID", placeholder: "my-project" },
-      { name: "GOOGLE_CLOUD_LOCATION", label: "Region", placeholder: "us-central1" },
-      {
-        name: "GOOGLE_API_KEY",
-        label: "Vertex AI API key",
-        secret: true,
-        placeholder: "Paste the key",
-      },
-    ],
-  },
   gateway: {
     label: "LLM gateway",
     fields: [
@@ -251,13 +237,11 @@ const CLOUD_FLAG: Readonly<Partial<Record<Cloud, readonly [string, string]>>> = 
   bedrock: ["CLAUDE_CODE_USE_BEDROCK", "1"],
   vertex: ["CLAUDE_CODE_USE_VERTEX", "1"],
   foundry: ["CLAUDE_CODE_USE_FOUNDRY", "1"],
-  "gemini-vertex": ["GOOGLE_GENAI_USE_VERTEXAI", "true"],
 };
 
 /** The clouds each harness that signs in from its env (`cloud`) is offered, in order. */
 const HARNESS_CLOUDS: Readonly<Record<string, readonly Cloud[]>> = {
   "claude-code": ["bedrock", "vertex", "foundry", "gateway"],
-  "gemini-cli": ["gemini-vertex"],
 };
 
 /** The clouds harness is offered, none for a harness with no `cloud` sign-in. */
@@ -498,12 +482,6 @@ export function withChoices(
   if (!("variable" in patch) && pastesCredential(next)) {
     if (moved && stays && original) next.variable = original.variable;
     else if (!stays) next.variable = suggestedVariable(next, taken);
-  }
-  // A CLOUD IS THE HARNESS'S: Claude Code's Bedrock is no Gemini CLI provider.
-  const clouds = cloudsOf(next.harness);
-  if (!("cloud" in patch) && clouds.length > 0 && !clouds.includes(next.cloud)) {
-    next.cloud = clouds[0] ?? next.cloud;
-    next.cloudFields = {};
   }
   if (next.harness !== d.harness) {
     const coding = canExecute(next);
