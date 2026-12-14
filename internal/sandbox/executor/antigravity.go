@@ -125,6 +125,10 @@ func agyRefused(req sandbox.RunRequest) []string {
 // naming the server and tool (measured on 1.5.30).
 const agyCallMCPTool = "call_mcp_tool"
 
+// agyEagerPrefix opens the name 1.5.30 declares an always-loaded MCP tool by,
+// `mcp_<server>_<tool>`, and calls it under (measured).
+const agyEagerPrefix = "mcp_"
+
 // agyCapWords is the error the cap's hook stops a run with, which 1.5.30
 // writes as its result's error (internal/notehelper's agy-hook).
 const agyCapWords = "crewlet: the run reached its turn cap"
@@ -356,6 +360,13 @@ func agyServerName(name, nonce string) (string, bool) {
 	return full, true
 }
 
+// agyOwnServer is the engine's own server's name in a run, always loaded:
+// `c` and the run's nonce, so the names its tools are declared by,
+// `mcp_c<nonce>_<tool>` ([agyEagerPrefix]), keep 12 characters before the
+// tool's, the host route's `mcp_crewlet_`, within the room
+// harnessprofile.ToolNameMax leaves of a model's 64.
+func agyOwnServer(nonce string) string { return "c" + nonce }
+
 // agyMCPConfig is the run directory's `.agents/mcp_config.json`: each of the
 // run's MCP servers under its name with nonce, its call bound in whole
 // seconds, rounded up, so the harness never cancels a call the engine still
@@ -373,6 +384,9 @@ func agyMCPConfig(servers map[string]sandbox.MCPServer, nonce string) ([]byte, [
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		full, ok := agyServerName(name, nonce)
+		if servers[name].AlwaysLoaded {
+			full = agyOwnServer(nonce)
+		}
 		if !ok {
 			return nil, nil, fmt.Errorf("executor: the MCP server %q is not named as Antigravity CLI reads a "+
 				"server's name: letters, digits, '-' and '_' (rename it in the seat's MCP servers)", name)

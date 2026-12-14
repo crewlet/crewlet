@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -55,8 +56,8 @@ func agyLoads(t *testing.T) {
 		t.Errorf("the run directory's servers are %v (%v), want the run's bridge alone", servers.MCPServers, err)
 	}
 	for name := range servers.MCPServers {
-		if !strings.HasPrefix(name, "crewlet_") {
-			t.Errorf("the run's bridge is named %q, want crewlet under the run's nonce", name)
+		if !agyOwnServerName.MatchString(name) {
+			t.Errorf("the run's bridge is named %q, want c and the run's nonce", name)
 		}
 	}
 	if hooks := boxFile(t, box, box.Home()+"/observed.hooks.json"); !strings.Contains(hooks, "PreToolUse") {
@@ -68,3 +69,7 @@ func agyLoads(t *testing.T) {
 			"box's own", env["AGY_CLI_DISABLE_AUTO_UPDATE"], env["GOOGLE_CLOUD_PROJECT"])
 	}
 }
+
+// agyOwnServerName is the engine's own server's name in a run: c and the
+// run's nonce.
+var agyOwnServerName = regexp.MustCompile(`^c[0-9a-f]{6}$`)

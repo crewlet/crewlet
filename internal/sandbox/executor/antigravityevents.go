@@ -230,7 +230,8 @@ func (d *agyEvents) step(s *agyStep) {
 }
 
 // tool adds a call's start and end to the transcript: the tool the model
-// asked for, call_mcp_tool's by the server's tool it names.
+// asked for, an MCP tool's as `<server>/<tool>`, whether declared by name or
+// called through call_mcp_tool.
 func (d *agyEvents) tool(s *agyStep) {
 	name := firstNonBlank(s.Tool.Name, s.ToolName, "tool")
 	switch s.State {
@@ -261,14 +262,25 @@ func (d *agyEvents) started(index int, name string, params json.RawMessage) muse
 	d.seq++
 	tool, subject := name, compactInput(params)
 	var lazy struct {
-		ServerName string `json:"ServerName"`
-		ToolName   string `json:"ToolName"`
-		Arguments  string `json:"Arguments"`
+		ServerName string          `json:"ServerName"`
+		ToolName   string          `json:"ToolName"`
+		Arguments  json.RawMessage `json:"Arguments"`
 	}
-	if name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "" {
-		tool, subject = lazy.ServerName+"/"+lazy.ToolName, lazy.Arguments
-	} else if s := kimiSubject(params); s != "" {
-		subject = s
+	server, eager, isEager := strings.Cut(strings.TrimPrefix(name, agyEagerPrefix), "_")
+	switch {
+	case name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "":
+		// Arguments as the model wrote them: an object, or a string (measured).
+		tool, subject = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments)
+		var written string
+		if json.Unmarshal(lazy.Arguments, &written) == nil {
+			subject = written
+		}
+	case strings.HasPrefix(name, agyEagerPrefix) && isEager:
+		tool = server + "/" + eager
+	default:
+		if s := kimiSubject(params); s != "" {
+			subject = s
+		}
 	}
 	call := museCall{seq: d.seq, tool: tool}
 	if d.calls.len() < maxPendingCalls {
