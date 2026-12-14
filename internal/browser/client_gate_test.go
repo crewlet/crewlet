@@ -180,3 +180,19 @@ func TestTheDashboardBoundsAFrameAtTheBoxsViewportAndBytes(t *testing.T) {
 		}
 	}
 }
+
+// THE DASHBOARD MAPS A POINT WITHIN THE ENGINE'S BOUND ON ONE: a batch holding
+// a point past it is refused whole, the person's other events with it, so the
+// panel maps no point past its copy. A copy above the engine's would send
+// points that sink their batch, and one below would drop points the box acts
+// on, on a page zoomed out.
+//
+// Mutation: put 4_096 in contract/browser.ts's BROWSER_MAX_DEVICE_SIZE, and
+// this names it.
+func TestTheDashboardMapsAPointWithinTheEnginesBound(t *testing.T) {
+	t.Parallel()
+	if client := clientNumber(t, "BROWSER_MAX_DEVICE_SIZE"); client != browser.MaxDeviceSize {
+		t.Errorf("contract/browser.ts's BROWSER_MAX_DEVICE_SIZE is %d and the engine's bound on a point %d: "+
+			"change it to the engine's", client, browser.MaxDeviceSize)
+	}
+}

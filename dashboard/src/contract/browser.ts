@@ -271,3 +271,11 @@ export const BROWSER_FRAME_MAX_WIDTH = 1280;
 
 /** That viewport's height — `browser.MaxFrameHeight`. */
 export const BROWSER_FRAME_MAX_HEIGHT = 800;
+
+/**
+ * The most a point an event names may be, in CSS pixels, as a frame's device
+ * size and top offset are bounded — `browser.MaxDeviceSize`: a batch holding a
+ * point past it is refused whole. HELD BY
+ * `internal/browser.TestTheDashboardMapsAPointWithinTheEnginesBound`.
+ */
+export const BROWSER_MAX_DEVICE_SIZE = 8_192;

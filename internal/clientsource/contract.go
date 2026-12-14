@@ -720,6 +720,8 @@ var contract = []Entry{
 		"internal/browser.TestTheDashboardBoundsAFrameAtTheBoxsViewportAndBytes"},
 	{"BROWSER_FRAME_MAX_HEIGHT", ReadScalar,
 		"internal/browser.TestTheDashboardBoundsAFrameAtTheBoxsViewportAndBytes"},
+	{"BROWSER_MAX_DEVICE_SIZE", ReadScalar,
+		"internal/browser.TestTheDashboardMapsAPointWithinTheEnginesBound"},
 
 	// assistant.ts
 	{"AssistantEventKind", ReadUnion, "internal/assistant/wire.TestTheDashboardKnowsEveryAssistantClosedSet"},
