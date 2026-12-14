@@ -61,6 +61,7 @@ jobs:
     name: approve + queue merge
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
+    timeout-minutes: 5 # slowest green 0.1 (ci.yml's THE TIMEOUTS)
 
     # BOTH halves are load-bearing and neither implies the other. The author
     # check is what limits this to a bump. The ACTOR check is what stops it
