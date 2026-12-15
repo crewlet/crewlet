@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"encoding/json"
+	"fmt"
 	"path"
 	"reflect"
 	"strings"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE: a row of [harnessMemory]
@@ -15,11 +18,13 @@ import (
 // names its root, its scopes and how the box turns it on, and every format it
 // names is one the log's writer keeps ([executorkeep.BuiltinFormats]); a row
 // that is not on names no root, no scope and no format, and an off or open row
-// names why or the piece of #2612 that turns it on. Every row is a registered
-// runner's, so a runner added or removed moves the table with it.
+// names why or the piece of #2612 that turns it on. Every row says whether its
+// harness's memory makes calls of its own, an off row pinning what switches
+// them off and a counted one naming its spend reader, and every pin names its
+// layer and what is above it. Every row is a registered runner's.
 //
 // Mutations, each red: drop a row; leave a row's Why empty; name a format no
-// build keeps; give a memoryNone row a scope.
+// build keeps; give a memoryNone row a scope; leave a row's background unsaid.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -47,9 +52,24 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's %s row names root %v, %d scopes and %d formats: an on row names a root and its "+
 				"scopes, no other row any", name, row.State, row.Root != nil, len(row.Scopes), len(row.Formats))
 		}
-		if on && (row.Switch == "" || row.Loader == "") {
-			t.Errorf("%s's memory is on and its row says not how it is turned on (%q) or what its loader reads "+
-				"(%q)", name, row.Switch, row.Loader)
+		if on && (len(row.Pins) == 0 || row.Loader == "") {
+			t.Errorf("%s's memory is on and its row pins no switch (%d) or says not what its loader reads (%q)",
+				name, len(row.Pins), row.Loader)
+		}
+		switch {
+		case !row.Background.Valid():
+			t.Errorf("%s's row says background calls %q, want none, off or counted", name, row.Background)
+		case row.Background == backgroundOff && len(row.Pins) == 0:
+			t.Errorf("%s's background memory calls are off and its row pins no switch that turns them off", name)
+		case (row.Background == backgroundCounted) != (row.CountedBy != ""):
+			t.Errorf("%s's background memory calls are %s and its row names %q as their spend reader: counted "+
+				"calls name theirs, no other row any", name, row.Background, row.CountedBy)
+		}
+		for _, p := range row.Pins {
+			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
+				t.Errorf("%s pins %q at layer %q, saying %q of what is above it: a pin names its setting, its "+
+					"layer and why no layer above flips it", name, p.Setting, p.Layer, p.Above)
+			}
 		}
 		for file, format := range row.Formats {
 			if _, kept := formats[format]; !kept {
@@ -153,4 +173,99 @@ func memoryScopePaths(paths Paths) []string {
 		}
 	}
 	return out
+}
+
+// EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
+// [harnessMemory] pins is in what its runner's launch writes at that layer,
+// at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
+// system-tier settings, Codex's `-c` command line and Hermes's managed overlay. A row's word for its
+// layer is thus the launch's, not a claim beside it.
+//
+// Mutations, each red: drop `features.memories=false` from codexPosture;
+// leave autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch
+// at a layer its launch does not write.
+func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
+	t.Parallel()
+	paths := Paths{Home: "/home/crewlet"}
+	req := sandbox.RunRequest{Brief: "x", Model: "m"}
+	written := map[string]map[memoryLayer]map[string]string{
+		ClaudeCodeName: {layerSettingsFile: flatSettings(t,
+			newClaudePinnedSettings(claudeSettingsPin(sandbox.ExecutorWindow{Tokens: 200_000})))},
+		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false))},
+		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
+		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
+	}
+	pins := 0
+	for name, row := range harnessMemory {
+		for _, p := range row.Pins {
+			pins++
+			at, read := written[name][p.Layer]
+			if !read {
+				t.Errorf("%s pins %s at %s, a layer this case reads nothing of its launch at: read it here",
+					name, p.Setting, p.Layer)
+				continue
+			}
+			if got, set := at[p.Setting]; !set || got != p.Value {
+				t.Errorf("%s pins %s=%q at %s, and its launch writes %q there (set: %v)", name, p.Setting,
+					p.Value, p.Layer, got, set)
+			}
+		}
+	}
+	if pins == 0 {
+		t.Fatal("no row pins a switch; the sweep reads nothing")
+	}
+}
+
+// flatSettings is v as JSON, each leaf by its dotted key and its value as
+// text: a string as itself, anything else as JSON writes it.
+func flatSettings(t *testing.T, v any) map[string]string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, child := range v {
+				walk(strings.TrimPrefix(prefix+"."+k, "."), child)
+			}
+		case string:
+			out[prefix] = v
+		default:
+			out[prefix] = fmt.Sprint(v)
+		}
+	}
+	walk("", tree)
+	return out
+}
+
+// codexOverrides is each `-c` key of a Codex command line and its value,
+// unquoted.
+func codexOverrides(argv []string) map[string]string {
+	out := map[string]string{}
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] != "-c" {
+			continue
+		}
+		k, v, _ := strings.Cut(strings.Trim(argv[i+1], "'"), "=")
+		out[k] = strings.Trim(v, `"`)
+	}
+	return out
+}
+
+// hermesOverlayOf is a Hermes run's overlay with no server, as JSON.
+func hermesOverlayOf(t *testing.T) json.RawMessage {
+	t.Helper()
+	raw, err := hermesOverlay(nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

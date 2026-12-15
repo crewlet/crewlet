@@ -39,6 +39,69 @@ func (s memoryState) Valid() bool {
 	return false
 }
 
+// memoryLayer is where a launch pins one of a runner's memory switches.
+type memoryLayer string
+
+const (
+	// layerEnv is the harness's environment.
+	layerEnv memoryLayer = "env"
+	// layerSettingsFile is a settings file the launch writes and names.
+	layerSettingsFile memoryLayer = "settings_file"
+	// layerCLIFlag is the harness's command line.
+	layerCLIFlag memoryLayer = "cli_flag"
+	// layerManaged is a managed settings source.
+	layerManaged memoryLayer = "managed_settings"
+)
+
+// Valid reports whether l is one of the layers.
+func (l memoryLayer) Valid() bool {
+	switch l {
+	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged:
+		return true
+	}
+	return false
+}
+
+// memoryPin is one switch a launch pins for a runner's memory. A SWITCH IS
+// PINNED AT THE LAYER THAT WINS: the pin names the layer the launch sets it at
+// and why no layer above it, a checkout's own settings least of all, can flip
+// it; a repository turning a background pass on would be spend no run's
+// stream counts ([memoryBackground]).
+type memoryPin struct {
+	// Setting is the switch as the launch writes it: a dotted key of the
+	// settings file or command line its layer names (`env.` for a settings
+	// file's environment block), or a variable's name.
+	Setting string
+	Value   string
+	Layer   memoryLayer
+	// Above is why no layer above Layer flips it: what outranks it, and why
+	// that is no checkout's.
+	Above string
+}
+
+// memoryBackground is whether a runner's harness makes model calls of its
+// own for its memory, outside the run's turns.
+type memoryBackground string
+
+const (
+	// backgroundNone is a harness that makes none.
+	backgroundNone memoryBackground = "none"
+	// backgroundOff is calls that exist and that the row's pins switch off.
+	backgroundOff memoryBackground = "off"
+	// backgroundCounted is calls that run and are charged, the row naming
+	// the spend reader that counts them.
+	backgroundCounted memoryBackground = "counted"
+)
+
+// Valid reports whether b is one of the answers.
+func (b memoryBackground) Valid() bool {
+	switch b {
+	case backgroundNone, backgroundOff, backgroundCounted:
+		return true
+	}
+	return false
+}
+
 // memoryStore is one runner's row of [harnessMemory].
 type memoryStore struct {
 	State memoryState
@@ -59,8 +122,14 @@ type memoryStore struct {
 	// them: a lock, a harness's own state beside the memory.
 	Never []string
 
-	// Switch is how the box turns the store on, or keeps it off.
-	Switch string
+	// Pins are the switches the launch sets to turn the store on, or keep it
+	// or its background calls off.
+	Pins []memoryPin
+
+	// Background is whether the harness's memory makes calls of its own, and
+	// CountedBy the spend reader that counts them where they run.
+	Background memoryBackground
+	CountedBy  string
 
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
@@ -89,6 +158,21 @@ func (p Paths) claudeMemoryDir() string {
 	return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/memory"
 }
 
+// claudeFlagAbove is why nothing but managed settings flips a switch the run's
+// `--settings` pins, Claude Code's flagSettings (2.1.330, read): its settings
+// merge user, project, local, flag and policy, the later winning, and its
+// environment applies flagSettings' `env` after the process's and every file's
+// but policy's (envAboveProjectSettings), so a checkout's .claude/settings.json
+// and settings.local.json lose to it. Policy, above it, is server-managed (the
+// login's organization), MDM or a managed-settings.json: never a checkout's.
+const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, a checkout's project and local " +
+	"settings and their env; only policy settings (server-managed, MDM, managed-settings.json) are above"
+
+// qwenSystemAbove is why nothing flips a switch the run's settings pin: they
+// are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
+const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
+	"overriding them key by key; no tier is above it (0.28.4, read)"
+
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
 
@@ -98,49 +182,87 @@ var harnessMemory = map[string]memoryStore{
 	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
-		Switch: "the pinned settings' env sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 (forced on, outranking every " +
-			"setting, so autoMemoryEnabled is not set: the env outranks it, read from 2.1.330) and blanks " +
-			"CLAUDE_CODE_POST_TURN_MEMORY*, and autoDreamEnabled is false: both passes are background model " +
-			"calls whose spend no run's stream counts; below 2.1.310 memory stays off",
-		Loader:   "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
-		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
+		// CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 is forced on, outranking every
+		// setting, so autoMemoryEnabled is not set: the env outranks it (read
+		// from 2.1.330). Below 2.1.310, handed no pinned copy, memory stays off.
+		Pins: []memoryPin{
+			{Setting: "env.CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "0", Layer: layerSettingsFile, Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY", Value: "", Layer: layerSettingsFile, Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_CONFIG", Value: "", Layer: layerSettingsFile,
+				Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_SYNC", Value: "", Layer: layerSettingsFile,
+				Above: claudeFlagAbove},
+			{Setting: "autoDreamEnabled", Value: "false", Layer: layerSettingsFile, Above: claudeFlagAbove},
+		},
+		// The consolidation pass (autoDream) and the post-turn pass are model
+		// calls on the server's default, whose spend no run's stream counts.
+		Background: backgroundOff,
+		Loader:     "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
+		WebMarks:   []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "read, not measured (a run needs a login), from the 2.1.330 linux-x64 binary: the directory " +
 			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME), the " +
 			"index's `- [Title](file.md)` lines, the loader's 200 lines and 25,000 characters, the env switch's " +
-			"forced_on and the dream setting (both also read in 2.1.310 and 2.1.322), and the post-turn pass " +
-			"running only when CLAUDE_CODE_POST_TURN_MEMORY is set"},
+			"forced_on and the dream setting (both also read in 2.1.310 and 2.1.322), the post-turn pass " +
+			"running only when CLAUDE_CODE_POST_TURN_MEMORY is set, no variable switching the dream pass, and " +
+			"the settings' precedence (claudeFlagAbove)"},
 	CodexName: {State: memoryOff,
-		Switch: "features.memories false, Codex's default (0.171.0 sets nothing in the box)",
+		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
+			Above: "a `-c` on the app-server's command line (codexPosture), Codex's top configuration layer, " +
+				"over the home's config.toml and a trusted repository's .codex/config.toml, which may turn the " +
+				"feature on; only a managed layer (requirements.toml, MDM) is above, the box image's and the " +
+				"login's organization's, never a checkout's (0.171.0, read)"}},
+		// The pipeline's two phases are model calls of their own.
+		Background: backgroundOff,
 		Why: "not carried: derived from an uncarried database. memories/ is regenerated by a background pipeline " +
 			"from a SQLite database of rollouts and a .git baseline, so the files alone would be overwritten " +
-			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0)"},
+			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0); features.memories and the " +
+			"pipeline's phases read from the 0.171.0 binary"},
 	CopilotName: {State: memoryNone,
+		Background: backgroundNone,
 		Why: "none in the box; no memory tool offered in prompt mode (measured, " +
 			"testdata/copilot/1.0.114/plans/measured.txt); Copilot Memory is server-side, written only " +
 			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
 			"--enable-memory is passed, which the box never passes (read, " +
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GeminiCLIName: {State: memoryNone,
-		Why: "not measured: #2621 removes this runner"},
+		Background: backgroundNone,
+		Why:        "not measured: #2621 removes this runner"},
 	GrokName: {State: memoryOpen,
+		Background: backgroundNone,
 		Why: "2.0.15 offers no memory tool any fixture records, and no store was found reading it; " +
 			"#2612 P2b measures it (memtrace/ is written, and is not memory)"},
 	HermesName: {State: memoryOff,
+		Pins: []memoryPin{{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged,
+			Above: "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), merged per leaf over the box's " +
+				"config.yaml (measured on 0.23.3), its top layer; the configuration is the home's, which a " +
+				"checkout does not name"}},
+		// The memory review, a fork of its own every nudge_interval turns.
+		Background: backgroundOff,
 		Why: "turned on in #2612 P2b: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
-			"by \\n§\\n, which no format here keys yet (read, tools/memory_tool.py at v0.23.3)"},
+			"by \\n§\\n, which no format here keys yet (read, tools/memory_tool.py at v0.23.3); its memory review " +
+			"(agent/turn_context.py, background_review.py at v0.23.3, read)"},
 	KimiName: {State: memoryNone,
+		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
 			"MEMORY.md (read)"},
 	MuseName: {State: memoryOff,
+		Background: backgroundNone,
 		Why: "turned on in #2612 P2b: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
 			"brief (measured, testdata/muse/1.4.25), whose path and format under ~/.local/share/muse are not " +
 			"measured yet"},
 	OpenCodeName: {State: memoryNone,
-		Why: "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
+		Background: backgroundNone,
+		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
 	PiName: {State: memoryNone,
-		Why: "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
+		Background: backgroundNone,
+		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
 	QwenCodeName: {State: memoryOff,
-		Switch: "memory.enableManagedAutoMemory and enableManagedAutoDream false in the run's settings",
+		Pins: []memoryPin{
+			{Setting: "memory.enableManagedAutoMemory", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+		},
+		// Its managed memory's extraction and dream are model calls of their own.
+		Background: backgroundOff,
 		Why: "turned on in #2612 P2b: 0.28.4 keys its project memory by the box's absolute path, which a " +
 			"carry must re-key, and rebuilds MEMORY.md from its topic files (read, core/src/memory at v0.28.4)"},
 }

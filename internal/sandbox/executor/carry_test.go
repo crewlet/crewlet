@@ -225,6 +225,51 @@ func TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff(t *testing.T) {
 	}
 }
 
+// A CHECKOUT'S OWN SETTINGS DO NOT MOVE WHAT A CLAUDE LAUNCH PINS: a
+// repository's .claude/settings.json and settings.local.json turning the
+// dream pass and the post-turn pass on and the seat's memory off leave the
+// run's --settings copy as a launch without them writes it, every memory pin
+// at its value. 2.1.330 reads that copy above both, its env applied after
+// theirs (claudeFlagAbove in harnessmemory.go).
+//
+// Mutation: start the harness on the checkout's settings in the copy's
+// place, and a pin reads the checkout's value.
+func TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins(t *testing.T) {
+	t.Parallel()
+	const opposite = `{"autoDreamEnabled":true,"autoMemoryEnabled":false,"env":{` +
+		`"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1","CLAUDE_CODE_POST_TURN_MEMORY":"1"}}`
+	launch := func(checkout bool) string {
+		runner, b := sessionBox(t, "2.1.330")
+		if checkout {
+			plant(t, b, map[string]string{".claude/settings.json": opposite, ".claude/settings.local.json": opposite})
+		}
+		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
+		return boxFile(t, b, after(argvOf(t, b), "--settings"))
+	}
+	plain, beside := launch(false), launch(true)
+	if beside != plain {
+		t.Errorf("a checkout's settings moved the run's pinned copy:\n%s\nwant\n%s", beside, plain)
+	}
+	var pinned struct {
+		Env   map[string]string `json:"env"`
+		Dream *bool             `json:"autoDreamEnabled"`
+	}
+	if err := json.Unmarshal([]byte(beside), &pinned); err != nil {
+		t.Fatalf("the pinned copy does not read: %v", err)
+	}
+	if pinned.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "0" || pinned.Dream == nil || *pinned.Dream {
+		t.Errorf("beside a checkout's opposite settings the copy pins memory %q and dream %v, want 0 and false",
+			pinned.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], pinned.Dream)
+	}
+	for _, name := range []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
+		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"} {
+		if got, set := pinned.Env[name]; !set || got != "" {
+			t.Errorf("beside a checkout's opposite settings the copy leaves %s at %q (set %v), want it blank",
+				name, got, set)
+		}
+	}
+}
+
 // THE PROJECT DIRECTORY'S NAME IS ONE CLAUDE CODE TAKES: it holds the name to
 // `^[A-Za-z0-9_-]{1,64}$` (2.1.316) and ignores one past it, filing every
 // session under the box's working directory instead.

@@ -12,6 +12,8 @@
   - `internal/sandbox/executor.TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats`
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
   - `internal/sandbox/executor.TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff`
+  - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
+  - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
   - `internal/sandbox.TestAnApplyNoDataNodeTookIsNamedOnTheRun`
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
@@ -43,7 +45,9 @@ taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
 two turns' memories merge and a person's delete during a turn sticks. A store
 that rests on state the box does not carry stays off, and a background memory
-pass whose spend no run's stream counts stays off.
+pass whose spend no run's stream counts stays off. Each switch is pinned at the
+layer that wins, one no checkout's own settings outrank, and each runner says
+whether its memory makes model calls of its own: none, off, or counted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
