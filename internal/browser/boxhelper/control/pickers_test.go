@@ -340,12 +340,12 @@ func TestAPressInAColourInputsLabelInAnotherProcesssFrameOpensNoPicker(t *testin
 
 // A KEY THAT WOULD OPEN A HIDDEN PICKER IS REFUSED, AND NO OTHER: on a date or
 // time input's segments Alt+ArrowDown, F4 and a typed space; on its indicator
-// and the colour input Enter but under Alt, Control or Meta, and a space on
-// the indicator; on a popup select, Tabbed to or offered, Alt+ArrowDown or
-// ArrowUp, F4 but under Alt or Control, and Enter as on the indicator, held
-// down too: each, others held too, is refused picker_hidden. The near misses,
-// a read-only date's keys and #name's are applied, an ArrowLeft after each
-// finding no picker open and no value set. On each pin with its Node.
+// and the colour input Enter but under Alt, Control or Meta, and a space; on a
+// popup select, Tabbed to or offered, Alt+ArrowDown or ArrowUp, F4 but under
+// Alt or Control, Enter as on the indicator, held down too, and a space: each,
+// others held too, is refused picker_hidden. The near misses, a read-only
+// date's keys and #name's are applied, an ArrowLeft after each finding no
+// picker open and no value set. On each pin with its Node.
 //
 // Mutations, each red: apply every key; read the focus as on the segments
 // anywhere in the input; refuse #name's keys, a near miss, or F4 on a select
@@ -356,14 +356,15 @@ func TestAKeyThatWouldOpenAHiddenPickerIsRefused(t *testing.T) {
 	onSegments := []browser.Event{pressed(browser.KeyArrowDown, alt), pressed(browser.KeyArrowDown, alt, shift),
 		pressed(browser.KeyF4), pressed(browser.KeyF4, control), typed(" ")}
 	onIndicator := []browser.Event{pressed(browser.KeyEnter), pressed(browser.KeyEnter, shift), typed(" ")}
-	onColour := []browser.Event{pressed(browser.KeyEnter), pressed(browser.KeyEnter, shift)}
+	onColour := []browser.Event{pressed(browser.KeyEnter), pressed(browser.KeyEnter, shift), typed(" ")}
 	onMenu := []browser.Event{pressed(browser.KeyArrowDown, alt), pressed(browser.KeyArrowUp, alt, control),
 		pressed(browser.KeyF4), pressed(browser.KeyF4, shift, meta), pressed(browser.KeyEnter),
-		pressed(browser.KeyEnter, shift), {Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyEnter}}
+		pressed(browser.KeyEnter, shift), {Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyEnter},
+		typed(" ")}
 	nearSegments := []browser.Event{pressed(browser.KeyEnter), pressed(browser.KeyArrowDown, control)}
 	near := []browser.Event{pressed(browser.KeyArrowDown, alt), pressed(browser.KeyF4), pressed(browser.KeyEnter, control)}
 	nearMenu := []browser.Event{pressed(browser.KeyArrowDown), pressed(browser.KeyArrowUp, meta),
-		pressed(browser.KeyF4, control), pressed(browser.KeyEnter, control), pressed(browser.KeyEnter, meta), typed(" ")}
+		pressed(browser.KeyF4, control), pressed(browser.KeyEnter, control), pressed(browser.KeyEnter, meta)}
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := pickersOn(t, env)
 		var f browser.FrameMeta
@@ -448,16 +449,16 @@ func TestADateOrTimeIsTypedWhereItsPickerIsNotDrawn(t *testing.T) {
 
 // A KEY THAT OPENS A HIDDEN PICKER IS REFUSED BEFORE ANYTHING IS PRESSED:
 // where the guard names the focused field's picker, each key that opens it,
-// pressed or held down, others held too, and text holding a space where a
-// space opens it, is refused picker_hidden, the page called for nothing but
-// the guard's check, not even a modifier. The same keys let go, the near
-// misses, a space on a colour input or a select and every key on a field with
-// no picker are applied. On the probe, over stand-ins, on each Node.
+// pressed or held down, others held too, and text holding a space, is refused
+// picker_hidden, the page called for nothing but the guard's check, not even
+// a modifier, nor the person's word asked on a colour input's or a select's
+// document. The same keys let go, the near misses and every key and a space
+// in a text field are applied. On the probe, over stand-ins, on each Node.
 //
 // Mutations, each red: apply every key; refuse a key let go; refuse Enter
-// under Alt, Control or Meta; press the modifiers before the refusal; refuse a
-// space on a colour input or a select; refuse F4 on a select under Alt or
-// Control.
+// under Alt, Control or Meta; press the modifiers before the refusal; ask for
+// the word on a colour input's or a select's space first; refuse a space in a
+// text field; refuse F4 on a select under Alt or Control.
 func TestAKeyThatOpensAHiddenPickerIsRefusedBeforeAnythingIsPressed(t *testing.T) {
 	alt, shift, control, meta := browser.ModifierAlt, browser.ModifierShift, browser.ModifierControl,
 		browser.ModifierMeta
@@ -481,12 +482,14 @@ func TestAKeyThatOpensAHiddenPickerIsRefusedBeforeAnythingIsPressed(t *testing.T
 		{"indicator", typed("12 25")},
 		{"colour", pressed(browser.KeyEnter)},
 		{"colour", key(browser.KeyDown, browser.KeyEnter, shift)},
+		{"colour", typed(" ")},
 		{"menu", pressed(browser.KeyArrowDown, alt)},
 		{"menu", key(browser.KeyDown, browser.KeyArrowUp, alt, control)},
 		{"menu", pressed(browser.KeyF4)},
 		{"menu", pressed(browser.KeyF4, shift, meta)},
 		{"menu", pressed(browser.KeyEnter)},
 		{"menu", key(browser.KeyDown, browser.KeyEnter, shift)},
+		{"menu", typed("a b")},
 	}
 	applied := []on{
 		{"calendar", key(browser.KeyUp, browser.KeyArrowDown, alt)},
@@ -503,7 +506,6 @@ func TestAKeyThatOpensAHiddenPickerIsRefusedBeforeAnythingIsPressed(t *testing.T
 		{"indicator", pressed(browser.KeyEnter, meta)},
 		{"indicator", key(browser.KeyUp, browser.KeyEnter)},
 		{"indicator", typed("1225")},
-		{"colour", typed(" ")},
 		{"colour", key(browser.KeyUp, browser.KeyEnter)},
 		{"colour", pressed(browser.KeyEnter, meta)},
 		{"colour", pressed(browser.KeyArrowDown, alt)},
@@ -514,7 +516,6 @@ func TestAKeyThatOpensAHiddenPickerIsRefusedBeforeAnythingIsPressed(t *testing.T
 		{"menu", pressed(browser.KeyF4, control, shift)},
 		{"menu", pressed(browser.KeyEnter, control)},
 		{"menu", key(browser.KeyUp, browser.KeyArrowDown, alt)},
-		{"menu", typed(" ")},
 		{"", pressed(browser.KeyArrowDown, alt)},
 		{"", pressed(browser.KeyF4)},
 		{"", pressed(browser.KeyEnter)},
@@ -523,9 +524,16 @@ func TestAKeyThatOpensAHiddenPickerIsRefusedBeforeAnythingIsPressed(t *testing.T
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
 		seq := int64(0)
+		// find has the guard find a field of picker: a date's segments or
+		// indicator, typed key by key; a colour input or a select, taking keys
+		// alone, under its document's id; or, with none, a text field.
 		find := func(picker string) {
-			p.do("found", map[string]any{"class": "safe", "typed": picker == "calendar" || picker == "indicator",
-				"picker": picker})
+			typed := picker == "calendar" || picker == "indicator"
+			found := map[string]any{"class": "safe", "typed": typed, "inserts": picker == "", "picker": picker}
+			if !typed && picker != "" {
+				found["field"] = "p9"
+			}
+			p.do("found", found)
 		}
 		for _, c := range refused {
 			seq++

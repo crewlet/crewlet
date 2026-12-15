@@ -258,13 +258,13 @@
 // which the holder keeps beside the box's tags for the hold's trace.
 //
 // The box answers each batch once through the bridge's outcome verb
-// ([Outcome]): applied, refused at one event, those before it applied, or out
-// of order, none of it applied and the seq it expected named; with the text a
-// copy read, at most [MaxTextChars] code points, the person's to see, which
-// only a batch that applied something carries. It is a report, the box's
-// word: a key this build does not declare is ignored, and one past any bound
-// is refused whole ([ParseOutcome]). A box that does not play batch is sent
-// none.
+// ([Outcome]): applied, refused at one event, those before it applied and a
+// text refused part way saying how many of its characters it typed first, or
+// out of order, none of it applied and the seq it expected named; with the text
+// a copy read, at most [MaxTextChars] code points, the person's to see, which
+// only a batch that applied something carries. It is a report, the box's word:
+// a key this build does not declare is ignored, and one past any bound is
+// refused whole ([ParseOutcome]). A box that does not play batch is sent none.
 //
 // # DevTools only through the artifact render's client
 //

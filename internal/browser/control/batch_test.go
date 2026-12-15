@@ -310,6 +310,39 @@ func TestAnOutcomeNotInWithinTheHoldersShareIsPending(t *testing.T) {
 	})
 }
 
+// A BOX'S REFUSAL REACHES ITS ASKER AS THE BOX SAID IT: the index, the
+// reason, the field or document it names and how many characters of a text
+// it typed before it come back in the signed reply member for member, so a
+// person's panel can name what to confirm and send again only the rest.
+//
+// Mutation: hand back the refusal without the characters typed.
+func TestABoxsRefusalReachesItsAskerAsTheBoxSaidIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newStore()
+		c := controlsOn(t, s)
+		launch := uuid.New()
+		j, owner, epoch := armed(t, s, c, launch)
+		srv := newInputServer(t, jobOpenings{verdict: httprelay.Serve, job: j.Job})
+		at := 0
+		var rep inputReply
+		var asked sync.WaitGroup
+		asked.Go(func() {
+			rep, _ = askInput(t, srv, caseWires().inputs, batchRequestOf(launch, owner, epoch, clickOf(1)))
+		})
+		synctest.Wait()
+		j.Outcome(browser.Outcome{V: 1, T: browser.OutcomeBatch, Epoch: epoch, Seq: 1, Result: browser.BatchRefused,
+			Index: &at, Reason: browser.RefusedUnknownField, Field: "p4", Typed: 3})
+		asked.Wait()
+		p := rep.Played
+		if rep.Result != InputRefused || p.Applied != 0 || p.Index == nil || *p.Index != 0 ||
+			p.Reason != browser.RefusedUnknownField || p.Field != "p4" || p.Typed != 3 {
+			t.Errorf("the refusal reached its asker as %s %+v, want unknown_field at 0 naming p4, 3 typed",
+				rep.Result, p)
+		}
+	})
+}
+
 // batchRequestOf is owner's batch b of launch's browser under their tenure at
 // epoch, as the node serving them asks inputOwner.
 func batchRequestOf(launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64, b browser.Batch) inputRequest {
