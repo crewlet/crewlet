@@ -419,14 +419,13 @@ func copilotJournalAtLaunch() string {
 // ([copilotUsageMark]), then every `session.usage_record` and compaction's
 // usage ([copilotCompactionMark]) this process wrote. Copilot prints neither to
 // its stream, and its result states no tokens, so these are the run's spend
-// ([copilotEvents.runSpend]). ONLY THIS PROCESS'S:
-// the records past the el lines events.jsonl held at launch, in the files a
-// rotation moved them to as well ([copilotLastRotated]), so a run whose harness
-// wrote none spent nothing rather than a run before it. The el lines are
-// skipped in the file named as the launch's head (uh), never in whichever file
-// opens the list. A file of them that is there and cannot be read is said
-// ([unreadRecordShell]). A box with no awk adds no mark, and says so: its spend
-// is not stated.
+// ([copilotEvents.runSpend]). ONLY THIS PROCESS'S: the records past the el
+// lines events.jsonl held at launch, in the files a rotation moved them to as
+// well ([copilotLastRotated]), so a run whose harness wrote none spent nothing
+// rather than a run before it. The el lines are skipped in the file named as
+// the launch's head (uh), never in whichever file opens the list. A file of
+// them that is there and cannot be read is said ([unreadRecordShell]). A box
+// with no awk adds no mark, and says so: its spend is not stated.
 func copilotUsage() string {
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + copilotUsageMark + `"}'
