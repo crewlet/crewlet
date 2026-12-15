@@ -768,6 +768,10 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 		Removed: removed}, nil
 }
 
+// KeepsHomeOnly marks a kept home's take as keeping the home alone
+// ([homeKeeper]): the old pod's /tmp and /var/lib/crewlet went with it.
+func (h *KubeHomes) KeepsHomeOnly() {}
+
 // TakeBox takes kept's home into a new box for spec: a new pod mounting its
 // claim, which the caller already took ([kubeClaims.Take]). A home no pod
 // reaches, or whose claim went since the take, is [claimUnreachable]: never

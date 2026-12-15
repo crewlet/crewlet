@@ -43,7 +43,8 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 			t.Errorf("the recreated box's lead lacks %q:\n%s", want, recreated)
 		}
 	}
-	for _, never := range []string{"new box", "tools and uncommitted"} {
+	// "container" is false of a kubernetes home's new pod, which this lead serves too.
+	for _, never := range []string{"new box", "tools and uncommitted", "container"} {
 		if strings.Contains(recreated, never) {
 			t.Errorf("the recreated box's lead says %q:\n%s", never, recreated)
 		}

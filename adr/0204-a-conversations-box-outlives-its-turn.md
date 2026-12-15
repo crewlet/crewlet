@@ -58,6 +58,7 @@
   - `internal/sandbox.TestAKeptHomeNoNodeReachesIsToldItsStorageWasUnreachable`
   - `internal/sandbox.TestAKeptHomeIsMountedOnlyByTheTurnThatTookIt`
   - `internal/sandbox.TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake`
+  - `internal/sandbox.TestAKeptHomeTakenIntoANewBoxIsToldWhatWentWithTheOldOne`
   - `internal/sandbox.TestATakeWhoseStartFailsLeavesNoPodOnItsHome`
   - `internal/sandbox.TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo`
   - `internal/sandbox.TestANewHomeTheSchedulerRefusesForItsClaimGivesWayToThePodsOwnHome`

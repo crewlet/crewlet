@@ -150,6 +150,15 @@ type boxKeeper interface {
 	SetupKey(ctx context.Context, spec Spec, steps []SetupStep) (string, int, error)
 }
 
+// homeKeeper is a [boxKeeper] whose take keeps only the box's home: the box is
+// made again over it, so what its last turn wrote outside `$HOME` is gone (a
+// kubernetes home's new pod, [KubeHomes]). Its next turn is told so, and the
+// take is counted in place all the same: the home is the box it kept.
+type homeKeeper interface {
+	boxKeeper
+	KeepsHomeOnly()
+}
+
 // diskKeeper is a [boxKeeper] keeping its boxes on the node's box disk, which
 // the node's kept-box budget and free-space floor hold ([Coordinator.roomFor]).
 type diskKeeper interface {
@@ -607,6 +616,8 @@ type keptTake struct {
 	outcome executorkeep.BoxOutcome
 	reason  executorkeep.BoxLoss
 	sealed  *executorkeep.BoxArchiveRow
+	// homeOnly says the take kept the box's home alone ([homeKeeper]).
+	homeOnly bool
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
 	// row keeps ([BoxRef.Since]).
 	since coord.Stored[coord.InRuns]
@@ -770,7 +781,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
-	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince}
+	_, homeOnly := keeper.(homeKeeper)
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, homeOnly: homeOnly}
 }
 
 // keptOf is the record of the box turn left, false for none: in the node's

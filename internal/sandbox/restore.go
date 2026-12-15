@@ -1317,8 +1317,9 @@ type SessionContinuation struct {
 	// hands Replaced.
 	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable string
 
-	// Recreated is Brief where the box's container was made again over its
-	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
+	// Recreated is Brief where the box was made again over its home (a
+	// container made again, [executorkeep.BoxRecreated], or a kubernetes
+	// home's new pod, [homeKeeper]), saying what went with the old one,
 	// and Restored where its home was restored into a new box from its sealed
 	// archive ([executorkeep.BoxRestored]). "" hands Brief, and for Restored,
 	// whose launch the caller wrote no lead for, the take restores nothing.
@@ -1471,7 +1472,7 @@ type LaunchDecision struct {
 	// Base says that session is the one the conversation's last turn left
 	// ([SessionContinuation.Base]); InPlace that the run continues it in the
 	// box that turn left, handed [SessionContinuation.Brief], or Recreated,
-	// that box's container made again, [SessionContinuation.Recreated], or
+	// that box made again over its home, [SessionContinuation.Recreated], or
 	// Restored, its home in a new box, [SessionContinuation.Restored].
 	Base, InPlace, Recreated, Restored bool
 
@@ -2230,7 +2231,7 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 	switch {
 	case req.inKept && req.keptOutcome == executorkeep.BoxRestored:
 		brief, replace, inPlace, restored = want.Restored, true, true, true
-	case req.inKept && req.keptOutcome == executorkeep.BoxRecreated && want.Recreated != "":
+	case req.inKept && (req.keptOutcome == executorkeep.BoxRecreated || req.keptHomeOnly) && want.Recreated != "":
 		brief, replace, inPlace, recreated = want.Recreated, true, true, true
 	case req.inKept:
 		brief, replace, inPlace = want.Brief, true, true

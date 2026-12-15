@@ -125,3 +125,48 @@ func TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake(t *testing.T) {
 		}
 	})
 }
+
+// homeOnlyCell is a cell recording its kept boxes itself whose take keeps the
+// home alone, as a kept kubernetes home's new pod does ([homeKeeper]).
+type homeOnlyCell struct {
+	*selfRecordingProvider
+}
+
+func (*homeOnlyCell) KeepsHomeOnly() {}
+
+// A KEPT HOME TAKEN INTO A NEW BOX IS TOLD WHAT WENT WITH THE OLD ONE: the next
+// turn of a cell keeping only the home continues in it, handed the lead of a
+// box made again over its home (what it wrote outside `$HOME` is gone), never
+// the in-place lead's "tools as left", and counted `in_place`, the home being
+// the box kept.
+//
+// Mutation: hand a home-only take the in-place lead, or count it otherwise,
+// and this goes red.
+func TestAKeptHomeTakenIntoANewBoxIsToldWhatWentWithTheOldOne(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		own := newKeptStore()
+		rig, logbook, _, _, meter, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+			return &homeOnlyCell{&selfRecordingProvider{keepingProvider: p, own: own}}
+		})
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		finish(t, rig, "t2")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		var decided []LaunchDecision
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), &decided)
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != leadWords["Recreated"] {
+			t.Errorf("the next turn was handed %q, want the lead of a box made again over its home", last.Brief)
+		}
+		if len(decided) != 1 || !decided[0].InPlace || !decided[0].Recreated {
+			t.Errorf("the next turn's caller was told %+v, want its home, made again", decided)
+		}
+		if got := meter.said(); !slices.Contains(got, "in_place/") {
+			t.Errorf("the next turns' boxes were counted %v, want in_place", got)
+		}
+	})
+}

@@ -359,8 +359,8 @@ type SessionDecision struct {
 	// Base says the session is the one the conversation's last turn left
 	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
 	// so the guard is armed empty; InPlace that it is continued in the box
-	// that turn left ([SessionContinuation.Brief]), Recreated that box's
-	// container made again ([SessionContinuation.Recreated]), Restored its home
+	// that turn left ([SessionContinuation.Brief]), Recreated that box made
+	// again over its home ([SessionContinuation.Recreated]), Restored its home
 	// restored into a new box ([SessionContinuation.Restored]); and Moved why it
 	// is not, where the brief handed says so ([SessionContinuation.Taken],
 	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone],
@@ -410,7 +410,7 @@ type SessionContinuation struct {
 	// one changes (continued.go). Of a session the conversation's last turn
 	// left, Brief is for the box that turn left, kept where it ran, "" where
 	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
-	// its container made again; Restored for its home restored into a new box,
+	// it made again over its home; Restored for its home restored into a new box,
 	// "" where the log names no sealed box of it ([BaseBasis.Sealed]); Taken
 	// for a new box where another turn took that one first, Gone where its
 	// home is gone, Unsealed where its sealed home could not be read back,

@@ -1068,7 +1068,7 @@ func checkoutsAgain(checkout string) string {
 // keptBox is what a run continuing its conversation's last turn's session in
 // the box that turn left is told, in turn's word for a turn (internal/sandbox's
 // keptbox.go): that its checkout and uncommitted changes are as that turn left
-// them, its tools too unless its container was made again (recreated) or its
+// them, its tools too unless the box was made again over its home (recreated) or its
 // home restored into a new box (restored), both of which keep only its home;
 // that nothing it left running runs, the box having been stopped; that the
 // files written from credentials were written again; and each file the engine
@@ -1079,7 +1079,7 @@ func keptBox(turn string, box NextBox, removed []string, more int) string {
 		turn + " left:")
 	switch box {
 	case NextBoxRecreated:
-		w.WriteString(" its checkout and uncommitted changes are as it left them, but its container was made" +
+		w.WriteString(" its checkout and uncommitted changes are as it left them, but the box was made" +
 			" again from the same image over its home, so anything it installed or wrote outside `$HOME`" +
 			" is gone.")
 	case NextBoxRestored:
@@ -1222,8 +1222,8 @@ const (
 	NextBoxNew NextBox = ""
 	// NextBoxKept is the box the last turn left, kept where it ran.
 	NextBoxKept NextBox = "kept"
-	// NextBoxRecreated is the box the last turn left, its container made again
-	// over its home.
+	// NextBoxRecreated is the box the last turn left, made again over its home:
+	// its container made again, or a kubernetes home's new pod.
 	NextBoxRecreated NextBox = "recreated"
 	// NextBoxRestored is the box the last turn left, its home sealed and
 	// restored into a new box of the same setup.

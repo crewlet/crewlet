@@ -618,8 +618,8 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	fresh = strings.TrimSpace(fresh)
 	out := &SessionContinuation{Basis: basis, Replaced: prompts.BuildNextTurn(next) + "\n\n" + fresh, Told: told}
 	if kept := base.Box; kept != nil {
-		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or its
-		// container made again, the paths its scan removed defused as the box's
+		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or made
+		// again over its home, the paths its scan removed defused as the box's
 		// own code named them.
 		inPlace := next
 		inPlace.Box = prompts.NextBoxKept
