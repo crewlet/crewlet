@@ -33,7 +33,13 @@ import { overflowing } from "~/testing.tsx";
 /** The host a link names, parsed as the browser parses it, never read off its text. */
 const hostOf = (href: string | null) =>
   href === null ? null : new URL(href, location.href).hostname;
-import { BridgeLog, BridgeSummary, ExecutorScreen, doingLine } from "./Executors.tsx";
+import {
+  BridgeLog,
+  BridgeSummary,
+  ExecutorScreen,
+  MemoryLeftOutSummary,
+  doingLine,
+} from "./Executors.tsx";
 import { runTitle, taskTitle } from "./runStatus.tsx";
 import type { ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
 import { notRunningWords } from "./browser/words.ts";
@@ -2347,4 +2353,24 @@ test("a push naming the next launch before the stream ends closes it and says th
     uninstall();
     restore();
   }
+});
+
+/**
+ * WHAT A RUN'S MEMORY TAKE LEFT OUT IS NAMED ON ITS RAIL, file by file in
+ * words, and a take that left nothing out draws nothing.
+ *
+ * Mutation: render nothing for a named file, and an apply no data node took
+ * is read only in a node's log.
+ */
+test("a run's rail names what the take of its memory left out", () => {
+  const { container } = render(
+    <MemoryLeftOutSummary
+      run={run({ memory_left_out: { files: [{ path: "notes.md", why: "unapplied" }], more: 2 } })}
+    />,
+  );
+  expect(container.textContent).toContain("notes.md: no data node could apply it yet");
+  expect(screen.getByText("and 2 files more")).toBeTruthy();
+  cleanup();
+  render(<MemoryLeftOutSummary run={run({ memory_left_out: null })} />);
+  expect(screen.queryByText("Memory left out")).toBeNull();
 });

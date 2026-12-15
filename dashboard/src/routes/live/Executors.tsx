@@ -401,6 +401,41 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
   );
 }
 
+/** Each reason a take of a run's harness memory leaves a file out, in words. */
+const memoryLeftOutWhy: Record<string, string> = {
+  too_large: "past the size a file may be",
+  not_text: "not text",
+  bad_path: "a path the memory cannot hold",
+  over_set: "past what the seat's memory holds",
+  no_room: "the object store had no room",
+  delivered: "the launch's own file, not the seat's",
+  unbased: "its box no longer said what it was given",
+  unapplied: "no data node could apply it yet",
+};
+
+/**
+ * What the take of a run's harness memory left out, file by file: an apply no
+ * data node took is otherwise read only in a node's log. Nothing where the
+ * take left nothing out.
+ */
+export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
+  const left = run.memory_left_out;
+  const files = left?.files ?? [];
+  const more = left?.more ?? 0;
+  if (files.length === 0 && more === 0) return null;
+  return (
+    <section className="col gap-2">
+      <div className="t-label">Memory left out</div>
+      {files.map((f) => (
+        <span key={f.path} className="t-caption">
+          <InlineCode>{f.path}</InlineCode>: {memoryLeftOutWhy[f.why] ?? f.why}
+        </span>
+      ))}
+      {more > 0 && <span className="t-caption">and {plural(more, "file")} more</span>}
+    </section>
+  );
+}
+
 /**
  * One executor, beside the list it was found in.
  *
@@ -501,6 +536,7 @@ export function RunPeek({ turnId }: { turnId: string }) {
               </section>
 
               <BridgeSummary run={run} />
+              <MemoryLeftOutSummary run={run} />
             </div>
           </>
         )}
