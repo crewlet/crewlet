@@ -1088,30 +1088,31 @@ type EventQueue interface {
 	AddPublishListener(l PublishListener)
 
 	// Ask scatters one request to every process serving subject and collects
-	// replies until want arrive or ctx is done; want of 0 waits out the deadline.
+	// replies until want arrive or ctx is done; want of 0 waits out the deadline
+	// UNLESS NOBODY SERVES subject: then it returns at once, no reply, no error.
 	// EPHEMERAL, hence a verb of its own: nothing is retained, redelivered or
 	// recorded (durable verbs would make the audit log a function of typing).
 	// FEWER REPLIES THAN want IS NOT AN ERROR: a slow or absent peer is
 	// ordinary. An error means the ask could not be made, never an unconfirmed
-	// delivery: a caller reads an error as "nobody received it". A BROKER THIS NODE CANNOT REACH IS REFUSED BEFORE ANYTHING IS SENT
-	// (ErrUnavailable), never buffered for reconnect: a retained request would
-	// reach servers after its asker was told it failed, so a request must still
-	// be safe to receive after its asker left. REPLIES ARE UNORDERED and carry
-	// no sender: only the payload can say who did not answer.
+	// delivery ("nobody received it"). A BROKER THIS NODE CANNOT REACH IS
+	// REFUSED BEFORE ANYTHING IS SENT (ErrUnavailable), never buffered for
+	// reconnect, which would deliver it after its asker was told it failed.
+	// REPLIES ARE UNORDERED and carry no sender: only the payload can say who
+	// did not answer.
 	Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error)
 
 	// AskEach is [EventQueue.Ask] with each reply handed to each AS IT
-	// ARRIVES rather than collected for the end, until ctx is done or
-	// each answers false. Everything Ask promises holds: nothing is
-	// retained, fewer replies than hoped for is not an error, a broker
-	// this node cannot reach is refused before anything is sent, and the
-	// replies are unordered and carry no sender.
+	// ARRIVES rather than collected for the end, until ctx is done or each
+	// answers false. Everything Ask promises holds: an ask nobody serves
+	// returns at once, nothing is retained, fewer replies than hoped for is not
+	// an error, a broker this node cannot reach is refused before anything is
+	// sent, and the replies are unordered and carry no sender.
 	//
-	// IT EXISTS FOR A CALLER THAT ACTS ON EACH ANSWER: one that waits for
-	// none in particular (a scatter with no roster) would otherwise wait
-	// out its whole budget before it could act on the fastest reply. each
-	// runs on the asker's goroutine, one reply at a time, and an ask lasts
-	// no longer than each lets it.
+	// IT EXISTS FOR A CALLER THAT ACTS ON EACH ANSWER: one that waits for none
+	// in particular (a scatter with no roster) would otherwise wait out its
+	// whole budget before it could act on the fastest reply. each runs on the
+	// asker's goroutine, one reply at a time, and an ask lasts no longer than
+	// each lets it.
 	AskEach(ctx context.Context, subject string, request []byte, each func(reply []byte) bool) error
 
 	// Serve makes this process one of subject's answerers. EVERY SERVER SEES EVERY

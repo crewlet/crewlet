@@ -18,8 +18,8 @@ import (
 // first message's while its sender is the second's.
 func TestAMergeOfTiedInstantsTakesItsLastConstituentWhole(t *testing.T) {
 	t.Parallel()
-	first := notification("chat", "Ana", nil, false)
-	second := notification("chat", "Bo", nil, false)
+	first := notification("chat", "Ana", nil)
+	second := notification("chat", "Bo", nil)
 	first.Source, second.Source = "notify.first", "notify.second"
 	at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	first.Timestamp, second.Timestamp = at, at

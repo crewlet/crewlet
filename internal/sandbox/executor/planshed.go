@@ -41,7 +41,7 @@ const planShedUnnamed = `*[!A-Za-z0-9._/-]*`
 
 // planShed is the shell a pack runs once its archive is at staged/capture, its
 // positional parameters its members as tar packed them, before it is digested
-// and moved: where runner keeps plan files ([planFiles]) and the box holds one
+// and moved: where runner keeps plan files ([PlanFiles]) and the box holds one
 // of the session's, and the archive is past at ([planShedNeed]), the archive
 // is unpacked under staged/shed, plan files are removed from there largest
 // first and every member left is tarred again, until it is within at. Each
@@ -51,7 +51,7 @@ const planShedUnnamed = `*[!A-Za-z0-9._/-]*`
 // psw emptied, for the take to refuse whole. Always true.
 func planShed(runner string, paths Paths, at trimPoints, staged string) string {
 	row := sessionPlans[runner]
-	if row.Kind != planFiles {
+	if row.Kind != PlanFiles {
 		return `{ psw=; }`
 	}
 	q := shellword.Quote
@@ -142,7 +142,7 @@ var planShedMarkMaxBytes = 20 + executorkeep.ShedPlansMaxNamed*(20+1+executorkee
 // says nothing this build reads.
 func (r *Runner) shedOf(ctx context.Context, box sandbox.Sandbox, archive sandbox.SessionArchive) *executorkeep.ShedPlans {
 	row := sessionPlans[r.harness.Name()]
-	if row.Kind != planFiles {
+	if row.Kind != PlanFiles {
 		return nil
 	}
 	mark, err := box.ReadTail(ctx, planShedMarkOf(archive.Path), planShedMarkMaxBytes)

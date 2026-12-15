@@ -152,6 +152,34 @@ func TestALaterSandboxRevisionReconfiguresTheRunningRuntime(t *testing.T) {
 	})
 }
 
+// A BOX OUTLIVES AN APPLY ON THE DOUBLE, as it does on every real backend (a
+// local box is a directory, a container or pod lives outside the process). A
+// double minted per catalogue forgot every box a live run was in, so a revision
+// applied mid-run made the run's box "gone" and the run was lost with it.
+func TestAFakeBoxOutlivesAnApply(t *testing.T) {
+	t.Parallel()
+	e := sandboxNode(t, parseCompany(t, sandboxDoc("")))
+	rt := e.sandbox.Load()
+	if rt == nil {
+		t.Fatal("the booted company brought no sandbox runtime up")
+	}
+	box := createFakeBox(t, rt)
+	before := rt.coordinator.Manager()
+
+	applyOK(t, e, sandboxDoc("    host_grace_seconds: 7200"))
+	after := rt.coordinator.Manager()
+	if after == before {
+		t.Fatal("the revision swapped no catalogue in, so it decides nothing here")
+	}
+	provider, err := after.Provider(sandbox.Direct)
+	if err != nil {
+		t.Fatalf("the revision's direct cell: %v", err)
+	}
+	if _, err := provider.Connect(t.Context(), box.ID()); err != nil {
+		t.Errorf("the revision's catalogue lost box %s, launched under the one before: %v", box.ID(), err)
+	}
+}
+
 // A NODE ALREADY HOLDING SEATS WHEN A REVISION FIRST ADDS providers.sandbox
 // PREPARES THOSE SEATS — their control topics, their runs — rather than only the
 // seats it takes afterwards: otherwise a run launched under the new revision

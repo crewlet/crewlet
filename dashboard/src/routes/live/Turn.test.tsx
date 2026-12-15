@@ -165,7 +165,7 @@ describe("outcomeOf", () => {
     // dash with no tone, captioned "no turn record".
     const out = outcomeOf({
       summary: record({ failed: true, error_kind: "guard_breach" }),
-      learning: undefined,
+      completed: undefined,
     });
     expect(out.word).toBe("failed");
     expect(out.tone).toBe("critical");
@@ -178,7 +178,7 @@ describe("outcomeOf", () => {
     // drawn as: the two call sites that read this compared against the glyph,
     // so the day the product settled on one absent mark the comparison would
     // have gone false and a running turn would have grown an Outcome fact.
-    expect(outcomeOf({ summary: undefined, learning: undefined })).toEqual({
+    expect(outcomeOf({ summary: undefined, completed: undefined })).toEqual({
       word: "",
       tone: undefined,
       sub: "",
@@ -187,9 +187,9 @@ describe("outcomeOf", () => {
 
   test("the reviewer's own `failed` is read even with no summary at all", () => {
     // The other half of the branch: a turn whose summary fell out of the
-    // store's window but whose learning record survived. Nothing else in the
+    // store's window but whose closing record survived. Nothing else in the
     // function can produce the critical tone from this input.
-    const out = outcomeOf({ summary: undefined, learning: record({ review_outcome: "failed" }) });
+    const out = outcomeOf({ summary: undefined, completed: record({ review_outcome: "failed" }) });
     expect(out.word).toBe("failed");
     expect(out.tone).toBe("critical");
     expect(out.sub).toBe("the turn will not retry");
@@ -198,7 +198,7 @@ describe("outcomeOf", () => {
   test("a turn that delivered reads as the executor's own word", () => {
     const out = outcomeOf({
       summary: record({ failed: false, decision: "done" }),
-      learning: record({ review_outcome: "done", outcome: "delivered" }),
+      completed: record({ review_outcome: "done", outcome: "delivered" }),
     });
     expect(out.word).toBe("done");
     expect(out.tone).toBe("positive");

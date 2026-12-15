@@ -225,30 +225,18 @@ func TestSummaries(t *testing.T) {
 		want:    "Dev guard stall: unchanged artifact",
 	}, {
 		name:    "a prefetch summary counts its blocks",
-		payload: PrefetchSummary{RoleName: "Dev", EpisodeRecallHit: true, PersonalMemoryHit: true},
-		want:    "Dev prefetch: 2/5 hits",
+		payload: PrefetchSummary{RoleName: "Dev", ThreadContextHit: true, SystemsHit: true},
+		want:    "Dev prefetch: 2/3 hits",
 	}, {
 		// THE DENOMINATOR IS THE NUMBER OF BLOCKS, and it was a literal
 		// beside a hand-written list with nothing holding the two
 		// together. A count that goes on saying one number after a block
 		// lands or leaves reads to an operator as a turn that hit
-		// everything — or, on a turn that hit them all, as "6/5".
+		// everything — or, on a turn that hit them all, as "4/3".
 		name: "every block hit counts, and the denominator follows",
 		payload: PrefetchSummary{RoleName: "Dev",
-			EpisodeRecallHit: true, PersonalMemoryHit: true, ThreadContextHit: true,
-			OpenAsksHit: true, SystemsHit: true},
-		want: "Dev prefetch: 5/5 hits",
-	}, {
-		name:    "a gated prefetch says it was gated",
-		payload: PrefetchSummary{RoleName: "Dev", TriggerRequiresRecon: true},
-		want:    "Dev prefetch: 0/5 hits (thin trigger, searches gated)",
-	}, {
-		// THE THREAD BLOCK IS NOT GATED: it is what makes a thin trigger
-		// thick, so a turn whose searches were all skipped still counts it.
-		name: "a gated turn still counts the thread it was handed",
-		payload: PrefetchSummary{RoleName: "Dev",
-			TriggerRequiresRecon: true, ThreadContextHit: true},
-		want: "Dev prefetch: 1/5 hits (thin trigger, searches gated)",
+			ThreadContextHit: true, OpenAsksHit: true, SystemsHit: true},
+		want: "Dev prefetch: 3/3 hits",
 	}, {
 		name:    "a config revision names its summary",
 		payload: ConfigRevisionActivated{RevisionID: "r-2", RevisionSummary: "add engineer"},

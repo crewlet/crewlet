@@ -67,7 +67,7 @@ func custodyTurn(t *testing.T, id string, at time.Time, agent string) store.Even
 		t.Fatal(err)
 	}
 	return store.EventRecord{ID: id, Type: "turn_completed", Source: "Dev",
-		Category: "learning", Time: at, Actor: "Dev", Payload: body,
+		Category: "turn", Time: at, Actor: "Dev", Payload: body,
 		Tags: map[string]string{"agent_id": agent, "agent_role": "Dev", "turn_id": "t-" + id}}
 }
 

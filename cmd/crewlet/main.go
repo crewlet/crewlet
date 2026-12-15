@@ -2048,10 +2048,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// agreed with the fleet, through the reader the collector's duty
 			// resumes from, so one left by a move of the files is none here.
 			Objects: e.Backends(),
-			// A seat's memory, answered by the node holding the seat: the
-			// engine's reader, since the registered answerer on every node is
-			// the protocol's other half and a node without an API may hold it.
-			Memory: memoryReads(e),
 			// The fleet's agent-to-agent authorization record, not this node's:
 			// a channel is opened by the node owning the requester's seat, so
 			// a per-node read would differ by answerer.
@@ -3069,16 +3065,6 @@ func nodeGate(e *engine.Engine) api.NodeGate {
 func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 	if d := e.FeedDeadLetters(); d != nil {
 		return d
-	}
-	return nil
-}
-
-// memoryReads is the engine's memory reader as the read surface's seam, or
-// nil when none: a typed nil would register `agent_memory` over a reader
-// that cannot answer.
-func memoryReads(e *engine.Engine) queries.SeatMemory {
-	if r := e.MemoryReads(); r != nil {
-		return r
 	}
 	return nil
 }

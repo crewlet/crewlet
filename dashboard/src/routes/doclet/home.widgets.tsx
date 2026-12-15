@@ -1,30 +1,23 @@
 /**
  * Doclet's widgets: what was written lately, in the company or in one space,
- * the pages the reader follows, and what the agents use and keep.
+ * the pages the reader follows, and the skills the agents use.
  *
  * DOCLET'S OWN QUESTIONS AND ROWS. Each widget asks what the matching tile on
- * the Doclet landing asks (`page_activity`, `pages`, `memory_overview`) and
+ * the Doclet landing asks (`page_activity`, `pages`) and
  * draws its rows with the landing's parts (`Face`, `PageGlyph`, the run
  * phrases), so a change reads the same on Home as in Doclet.
  */
 
 import { useMemo, type ReactNode } from "react";
 import { ListItem, Skeleton } from "@crewlethq/ui";
-import {
-  BrainGlyph,
-  EyeGlyph,
-  FolderGlyph,
-  ListGlyph,
-  WandSparklesGlyph,
-} from "@crewlethq/icons/glyphs";
+import { EyeGlyph, FolderGlyph, ListGlyph, WandSparklesGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
-import { plural, relTime, tsKey } from "~/lib/format.ts";
+import { relTime, tsKey } from "~/lib/format.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import type { PAGE_LIST_ORDERS } from "~/contract/pages.ts";
-import { uncounted } from "~/routes/doclet/diaryCounts.ts";
 import { foldRuns, pageRows, runPhrase } from "~/routes/doclet/landing.ts";
 import {
   changeAuthor,
@@ -298,70 +291,6 @@ function Skills() {
   );
 }
 
-function Diaries() {
-  const now = useNow();
-  const who = usePeople();
-  const overview = useQuery("memory_overview", undefined, { pollMs: SPACES_POLL_MS });
-  const seats = useMemo(
-    () =>
-      [...(overview.data?.seats ?? [])]
-        .filter((s) => !uncounted(s) && s.last_reflection_at)
-        .sort((a, b) => tsKey(b.last_reflection_at) - tsKey(a.last_reflection_at)),
-    [overview.data],
-  );
-  const total = overview.data?.seats.length ?? 0;
-  // A SEAT WHOSE HOLDER DID NOT ANSWER HAS NO COUNT, which is not a seat with
-  // nothing written: it is said beside the list, as the Diaries page lists
-  // it without a count, rather than dropped from it in silence.
-  const unread = (overview.data?.seats ?? []).filter((s) => uncounted(s)).length;
-  const gaps = [
-    ...gapsOf([overview.data]),
-    ...(unread === 1
-      ? ["1 agent’s diary couldn’t be read, so it isn’t listed."]
-      : unread > 1
-        ? [`${unread} agents’ diaries couldn’t be read, so they aren’t listed.`]
-        : []),
-  ];
-  return (
-    <WidgetCard title="Agent diaries" from="doclet-diaries">
-      <WidgetQuery
-        error={overview.error}
-        refusal={overview.refusal}
-        loading={overview.loading && !overview.data}
-        gaps={gaps}
-        empty={
-          overview.data && seats.length === 0
-            ? {
-                title: "Nothing written yet",
-                hint: `${plural(total, "agent")} in the chart, none with a diary entry.`,
-              }
-            : undefined
-        }
-      >
-        <Rows>
-          {seats.map((s) => (
-            <ListItem
-              key={s.agent_id}
-              href={href(["doclet", "diaries", s.handle])}
-              leading={<Face handle={s.handle} who={who} />}
-              trailing={
-                <span className="knowledge-tile-meta">{relTime(s.last_reflection_at, now)}</span>
-              }
-            >
-              <span className="knowledge-tile-text">
-                <span className="truncate">{who(s.handle).name}</span>
-                <span className="knowledge-tile-meta truncate">
-                  {s.latest_reflection?.content ?? plural(s.diary_total, "entry", "entries")}
-                </span>
-              </span>
-            </ListItem>
-          ))}
-        </Rows>
-      </WidgetQuery>
-    </WidgetCard>
-  );
-}
-
 export const widgets = defineWidgets([
   {
     key: "doclet.recent",
@@ -413,16 +342,5 @@ export const widgets = defineWidgets([
     size: { w: 4, minW: 3, minH: 6, vertical: true },
     once: true,
     Component: Skills,
-  },
-  {
-    key: "doclet.diaries",
-    from: "doclet-diaries",
-    label: "Agent diaries",
-    description: "What each agent chose to remember",
-    icon: BrainGlyph,
-    hue: "rose",
-    size: { w: 4, minW: 3, minH: 6, vertical: true },
-    once: true,
-    Component: Diaries,
   },
 ]);

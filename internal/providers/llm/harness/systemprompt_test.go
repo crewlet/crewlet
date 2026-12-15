@@ -100,7 +100,7 @@ func TestTheClaudeProfileKeepsTheSystemPromptOffArgv(t *testing.T) {
 		joined := strings.Join(tc.args, " ")
 		if !strings.Contains(joined, "{file}") {
 			t.Errorf("%s.args = %v, want a {file} substitution: {system} puts the "+
-				"company's org chart and the seat's memory on argv", tc.field, tc.args)
+				"company's org chart and its policies on argv", tc.field, tc.args)
 		}
 		if strings.Contains(joined, "{system}") {
 			t.Errorf("%s.args = %v puts the prompt text on argv", tc.field, tc.args)

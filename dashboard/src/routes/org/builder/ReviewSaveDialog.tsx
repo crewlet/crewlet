@@ -2,8 +2,7 @@
  * Review and save: what the save changes, what follows from it, and the
  * write itself.
  *
- * CONSEQUENCES BEFORE THE BUTTON. A rename re-onboards seats, a reorder can
- * change who a seat reports to, a removal clears references and leaves vendor
+ * CONSEQUENCES BEFORE THE BUTTON. A reorder can change who a seat reports to, a removal clears references and leaves vendor
  * accounts behind. `model/changes.ts` derives all of it from the base and the
  * draft as the engine derived them, and this dialog draws each value that
  * moves as a row on its seat or unit (`ChangeGroups`) and the rest as facts
@@ -28,7 +27,7 @@ import { plural } from "~/lib/format.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { ConfigField } from "~/components/ConfigField.tsx";
 import { acknowledgementChoice, BuilderWarnings } from "./dialogParts.tsx";
-import type { Acknowledgement, ChangeSet, EntityRef, OnboardingCause } from "./model/changes.ts";
+import type { Acknowledgement, ChangeSet, EntityRef } from "./model/changes.ts";
 import { COMPANY_KEY } from "./model/keys.ts";
 import type { PlacedProblem } from "./model/problems.ts";
 import type { DraftWarnings } from "./model/warnings.ts";
@@ -52,16 +51,6 @@ import {
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 
-/** Why a group of seats onboards again, agreeing with how many there are. */
-const ONBOARDING_CAUSE: Record<OnboardingCause, (one: boolean) => string> = {
-  company_rename: () => "because the company is renamed",
-  seat_rename: (one) => (one ? "because it is renamed" : "because they are renamed"),
-  unit_rename: (one) =>
-    one ? "because a unit it belongs to is renamed" : "because a unit they belong to is renamed",
-  move: (one) => (one ? "because it moves to another unit" : "because they move to another unit"),
-};
-
-const names = (refs: readonly EntityRef[]) => refs.map((r) => r.name).join(", ");
 const place = (ref: EntityRef) => (ref.kind === "company" ? "Top level" : ref.name);
 const who = (ref: EntityRef | null) => (ref ? ref.name : "Nobody");
 const inherited = (flag: boolean) => (flag ? " (inherited)" : "");
@@ -182,19 +171,6 @@ export function reviewParts(changes: ChangeSet): {
   const follows: ConsequenceFact[] = [];
   const fact = (key: string, text: string, tone: ConsequenceFact["tone"] = "follows") =>
     follows.push({ kind: "fact", key, text, tone });
-  for (const group of changes.onboarding) {
-    const one = group.seats.length === 1;
-    fact(
-      `onboard-${group.cause}`,
-      `${plural(group.seats.length, "seat")} ${one ? "onboards" : "onboard"} again ${ONBOARDING_CAUSE[group.cause](one)}: ${names(group.seats)}.`,
-    );
-  }
-  for (const u of changes.unitRenames) {
-    fact(
-      `pages-${u.ref.key}`,
-      `Onboarding pages for ${u.before} are looked up under its new name, ${u.after}.`,
-    );
-  }
   for (const u of changes.uncarriedCredentials) {
     fact(
       `uncarried-${u.ref.key}`,

@@ -31,7 +31,7 @@ import (
 // entries and a Split that fails each show the file whole, the failure named.
 
 // Both are a seat's TRAIL, decided per seat by [authz.ActionSeatTrailRead]
-// through [Sources.trailSeat], as its diary and transcripts are: what a
+// through [Sources.trailSeat], as its transcripts are: what a
 // harness kept is what its runs read and wrote. Rows come through the estate
 // router, so any node answers; a file past its record's room opens out of its
 // sealed object on this node. Text passes [redact.Secrets] at this read and is

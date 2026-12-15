@@ -264,7 +264,7 @@ func shedLogged(logs, session string, shed *executorkeep.ShedPlans) bool {
 // runner keeping them in its record, or keeping none, is refused, saying why,
 // as is a harness no box runs.
 //
-// Mutation: accept a planInRecord runner, or a planNone one, and a case goes red.
+// Mutation: accept a PlanInRecord runner, or a PlanNone one, and a case goes red.
 func TestTheResetRefusesARunnerWithoutPlanFiles(t *testing.T) {
 	t.Parallel()
 	for runner, want := range map[string]string{

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
@@ -342,15 +341,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		// configuration.
 		Sessions: in.Sessions,
 		Metrics:  in.Metrics,
-		// The onboarding pass's extension policy, the only engine loop a cap
-		// is extended in: the executor's rounds are its harness's own and the
-		// reviewer's budget is structural.
-		Caps: runner.Caps{
-			ExtensionStep: te.ExtensionRoundStep,
-			ExtensionOn:   te.ExtensionEnabled.Or(true),
-		},
-		Budget: in.Budget,
-		Judge:  in.Judge,
+		Budget:   in.Budget,
 		// From the caller, for reg's reason: a fact about this node's leases.
 		Fence: in.Fence,
 		// Delegation caps and worker templates from the same pinned epoch,
@@ -384,12 +375,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Publisher:         in.Publisher,
 		Turn:              in.Turn,
 		OnPhase:           in.OnPhase,
-		Onboarding: runner.Onboarding{
-			Markers: in.Markers, Latch: in.Latch,
-			Rounds:  te.OnboardingRounds(),
-			Ceiling: te.OnboardingMaxToolRoundsCeiling,
-		},
-		Resume: in.Resume,
+		Resume:            in.Resume,
 		// From the caller: building it needs the engine and the turn, and
 		// one helper serves dispatch and resume alike ([Engine.agentRunFor]).
 		Launcher: in.Launcher,
@@ -451,10 +437,6 @@ type RunnerInput struct {
 	// embedded single-node case, where no counter is shared with anyone.
 	Budget toolloop.BudgetMeter
 
-	// Judge decides round-cap extensions. Nil sends every exhaustion
-	// straight to the rescue path.
-	Judge extension.Judge
-
 	// Fence stops the turn's tool loop the moment this node stops holding
 	// the seat's grant, or a person's pause asks the running turn to stop.
 	// Built by [Engine.seatFence]; nil is an open fence, which is every
@@ -486,13 +468,6 @@ type RunnerInput struct {
 	// built by [Engine.agentRunFor] for both RunnerFor call sites. Required:
 	// the runner refuses to be built without one.
 	Launcher runner.AgentLauncher
-
-	// Markers and Latch drive the first-turn onboarding pass. Nil markers
-	// disable it, or it would run every turn. The latch is the PROCESS's, so
-	// a transient marker-read failure cannot re-onboard a seat this process
-	// has already seen marked.
-	Markers runner.Markers
-	Latch   *runner.Latch
 
 	// Resume makes this runner's turn the COLLECTION of the executor run it
 	// parked on rather than a fresh turn. Nil is the ordinary case.

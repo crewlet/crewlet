@@ -271,8 +271,7 @@ func TestNoDetectorCallsAModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, imp := range pkg.Imports {
-		for _, banned := range []string{"internal/providers", "internal/assistant", "internal/agent",
-			"internal/learning"} {
+		for _, banned := range []string{"internal/providers", "internal/assistant", "internal/agent"} {
 			if strings.Contains(imp, banned) {
 				t.Errorf("internal/advisor imports %s: a detector reads records and calls no model", imp)
 			}

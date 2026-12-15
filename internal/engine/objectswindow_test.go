@@ -13,21 +13,19 @@ import (
 // A NODE'S TRANSFERS SHARE ONE WINDOW ACROSS ITS LINK.
 //
 // Across a link (a dial to an external cluster here, a leaf's alike) the
-// object store's transfers and the memory sync's replay pulls take from the
-// ONE window the link's queue owns (ADR-0161); a leaf's wiring is held by
-// TestANodesHydrationReadsItsLinksMeter. A member crosses no link: its puts
-// share a window of their own, and a replay pulls the connection's whole bound.
+// object store's transfers take from the ONE window the link's queue owns
+// (ADR-0161). A member crosses no link: its puts share a window of their own.
 //
-// Mutation: hand the object store or the memory sync a window of its own, or
-// none, or both one the queue does not own, and the client's half goes red.
+// Mutation: hand the object store a window of its own, or none, or one the
+// queue does not own, and the client's half goes red.
 func TestANodesTransfersShareOneWindowAcrossItsLink(t *testing.T) {
 	t.Parallel()
 	t.Run("a member", func(t *testing.T) {
 		t.Parallel()
-		link, objects, memory := engine.TransferWindows(newEngine(t, engine.Options{}))
-		if link != nil || memory != nil {
-			t.Fatalf("a member's queue has a link window %v and its memory sync %v; want none: its "+
-				"own process crosses no link", link, memory)
+		link, objects := engine.TransferWindows(newEngine(t, engine.Options{}))
+		if link != nil {
+			t.Fatalf("a member's queue has a link window %v; want none: its own process crosses "+
+				"no link", link)
 		}
 		if objects == nil || objects.Size() == jsapi.LinkWindow {
 			t.Fatalf("a member's object store transfers inside %v, want its puts' own window", objects)
@@ -41,14 +39,14 @@ func TestANodesTransfersShareOneWindowAcrossItsLink(t *testing.T) {
 			b.Stream.Token = externaltest.Token
 			b.Coordination.Type = config.CoordinationEmbeddedKV
 		})
-		link, objects, memory := engine.TransferWindows(newEngine(t, engine.Options{Bootstrap: b}))
+		link, objects := engine.TransferWindows(newEngine(t, engine.Options{Bootstrap: b}))
 		if link == nil || link.Size() != jsapi.LinkWindow {
 			t.Fatalf("a node dialling an external cluster has a link window %v, want one of %d bytes",
 				link, jsapi.LinkWindow)
 		}
-		if objects != link || memory != link {
-			t.Fatalf("a node dialling an external cluster transfers objects inside %p and replays "+
-				"inside %p, want both inside its link's one window %p", objects, memory, link)
+		if objects != link {
+			t.Fatalf("a node dialling an external cluster transfers objects inside %p, want its "+
+				"link's one window %p", objects, link)
 		}
 	})
 }

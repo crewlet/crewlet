@@ -227,10 +227,9 @@ func (p turnPart) keep(n int) any {
 // beside its opening.
 //
 // Thirty-two, because the rows a reader came for are not reliably the last two:
-// the review phase is followed by the stop record, two completions, a
-// colleague's audit, the reflection pass's 2 rows, and a wake triage record
-// per message's model and entry, which a busy conversation runs into the
-// dozens. A smaller budget pushed the review phase out of the recovered rows, while
+// the review phase is followed by the card's rewrite, the stop record, two
+// completions, a colleague's audit, and a wake triage record per message's
+// model and entry, which a busy conversation runs into the dozens. A smaller budget pushed the review phase out of the recovered rows, while
 // 32 keeps the second read a seek, not a scan. The rows replace nothing: a
 // cut view holds [store.MaxTurnEvents] opening rows plus at most this many
 // closing ones, fleet-wide and per node.

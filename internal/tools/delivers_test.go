@@ -30,7 +30,7 @@ func (t deliverStub) Call(context.Context, map[string]any) (tools.Result, error)
 // asked, and it is a builtin, so a gate keyed on origin judged that turn to
 // have answered nobody and looped it to failure. Registering the write with
 // [tools.DeliversTo] is what says otherwise, one tool at a time — never an
-// annotation, which cannot tell a diary from a comment.
+// annotation, which cannot tell a seat's own pins from a comment.
 func TestDeliveriesIsDeclaredNotDerived(t *testing.T) {
 	t.Parallel()
 	r := tools.NewRegistry()
@@ -42,9 +42,9 @@ func TestDeliveriesIsDeclaredNotDerived(t *testing.T) {
 		t.Fatal(err)
 	}
 	// First-party, NOT declared, and annotated exactly like a write. This is
-	// reflect_and_persist's shape, and the case a derived rule got wrong: a
-	// turn must not satisfy "did this reach anybody" by writing its own diary.
-	if err := r.RegisterWith(deliverStub{"reflect_and_persist"}, tools.OriginBuiltin,
+	// set_pins's shape, and the case a derived rule got wrong: a turn must
+	// not satisfy "did this reach anybody" by writing its own state.
+	if err := r.RegisterWith(deliverStub{"set_pins"}, tools.OriginBuiltin,
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}); err != nil {
 		t.Fatal(err)
 	}

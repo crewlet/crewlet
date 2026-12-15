@@ -11,9 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
-// A text that must be represented WHOLE (a turn's ask whose newest message is
-// at the end, a task whose acceptance criteria close it; an opening keeps the
-// wrong half) is split into pieces that each fit one input ([Chunks]), embedded
+// A text that must be represented WHOLE (a search's query, whose opening alone
+// ranks the answers to another question) is split into pieces that each fit one input ([Chunks]), embedded
 // in one call, and pooled into one vector ([Pool]).
 //
 // THE POOL IS A LENGTH-WEIGHTED MEAN, L2-normalised: each piece's DIRECTION
@@ -107,12 +106,8 @@ func Pool(vectors [][]float32, weights []int, width int) ([]float32, error) {
 	return sum.vector()
 }
 
-// pooling is a [Pool] kept open: the pieces' weighted unit vectors summed one
-// piece at a time, in order, so a text whose pieces are sent across several
-// calls — a [Pass] sends a long one a request at a time, and across passes — is
-// pooled to the bit as one sent in one call is. [Pool] is this, run over every
-// piece at once, which is what holds the two to one arithmetic rather than to
-// two copies of it that agree.
+// pooling is the sum [Pool] keeps: the pieces' weighted unit vectors summed
+// one piece at a time, in order.
 type pooling struct {
 	width int
 	sum   []float64
@@ -173,16 +168,8 @@ func (p *pooling) vector() ([]float32, error) {
 	return out, nil
 }
 
-// clone is a copy that shares nothing with p, so a sum handed between a pass
-// and the memory it keeps progress in is never written by two holders.
-func (p *pooling) clone() *pooling {
-	return &pooling{width: p.width, sum: append([]float64(nil), p.sum...), pieces: p.pieces}
-}
-
 // errNoDirection is a vector with no direction: all zeros, or a component that
-// is not finite. It is the one rule a pool weighs a piece by and a [Pass]
-// judges a single input's answer by, so the two can never disagree about what
-// an answer must carry.
+// is not finite, which a pool cannot weigh a piece by.
 var errNoDirection = errors.New("has no direction")
 
 // directionOf is a vector's magnitude, or [errNoDirection] for one with none —

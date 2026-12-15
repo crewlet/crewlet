@@ -124,7 +124,7 @@ roles:
 	// THE RECONCILER THE ENGINE BUILDS is the one the roster reads, or the
 	// sweep could never judge a seat on a real node.
 	r, err := e.NewReconciler(t.Context(), ReconcilerOptions{
-		Store: refinementStore(t), Fleet: fleet, Queue: qmem.New(), NodeID: "node-a",
+		Store: nodeStore(t), Fleet: fleet, Queue: qmem.New(), NodeID: "node-a",
 	})
 	if err != nil {
 		t.Fatalf("NewReconciler: %v", err)

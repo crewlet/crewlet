@@ -7,49 +7,25 @@
 // trigger events the turn was dispatched for — the same identity the
 // completion ledger keys on, derived here so the two cannot disagree.
 //
-// The episode row carries it (exactly one per turn, so a unique index makes a
-// second writer's insert a no-op). It is written by the REFLECTION pass, a
-// later wake than the one that took the turn, so it reads the key off the
-// completed-turn event's own payload (see learning.Turn.WorkKey). This package derives it; it does not carry it.
-//
-// It was carried, on the turn's context, by a With/From pair that nothing in
-// production ever read: the two writers above are on the far side of a broker
-// from the frame that bound it, so the channel could not reach them and two
-// package docs asserted it did. A third carrier of an identity that can
-// disagree with the two real ones is worse than none, so there is no ambient
-// work key.
-//
-// # Why a key rather than an epoch fence
-//
-// The instinct is to guard these writes the way an executor's pending run is
-// guarded, with a fencing predicate. That works for mutating an existing row
-// and fails for an insert, which has no row to attach the condition to — and
-// even done atomically it loses data in the case where nothing went wrong. A
-// node that completes a turn, acks the delivery and THEN lapses would have
-// its episode fenced out: the turn happened, the memory of it is gone.
-// Keying on the work keeps that row and still collapses the duplicate:
-//
-//	scenario                                     fence      work key
-//	zombie and owner both complete               one row    one row
-//	owner completes, acks, then lapses           ROW LOST   one row
-//	ledger fails open, turn legitimately re-runs two rows    one row
+// The turn's events and its executor-log rows carry it, so a reader can tell
+// one unit of work run twice from two units of work. This package derives it;
+// it does not carry it. There is no ambient work key on the turn's context: a
+// third carrier of an identity that can disagree with the real ones is worse
+// than none.
 //
 // # The empty key is the honest default
 //
-// A turn with no ledgerable trigger — a sub-agent, a sandbox resume running
-// in a later task than the dispatch that bound the key — has no cross-node
+// A turn with no ledgerable trigger (a sub-agent, a sandbox resume running in
+// a later task than the dispatch that bound the key) has no cross-node
 // duplicate to collapse. (A scheduled fire is not one: it is a task
 // assignment, which the completion ledger records, so its key is derived from
-// its fire.) Those rows are
-// unconstrained by design: the store maps an empty key to NULL, and SQL
-// treats NULLs as distinct, so only the case the key can actually speak for
-// is constrained by it.
+// its fire.)
 //
 // # It is not the turn id, and the difference is load-bearing
 //
 // A turn id names ONE RUN. A trigger whose turn fails without acting is naked
-// and redelivered, so one work key legitimately produces several runs — which
-// is exactly why a write that must happen once per unit of work keys on this
+// and redelivered, so one work key legitimately produces several runs, which
+// is exactly why a record that must speak for the unit of work keys on this
 // and not on the run. The two were one value once; ADR-0017 records what that
 // cost.
 //

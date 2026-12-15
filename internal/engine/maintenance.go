@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/incarnation"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
@@ -71,7 +70,6 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// so an operator reading the job list sees that company_config,
 		// the one table of configuration rows, is swept.
 		jobs = append(jobs, maintenance.ConfigJobs(db)...)
-		jobs = append(jobs, maintenance.LearningJobs(learning.NewDiary(db), e.FleetTime())...)
 		jobs = append(jobs, maintenance.ScheduleJobs(sqlledger.New(db.SQL()))...)
 	}
 	// THE FLEET'S MCP LISTINGS, which no age may forget: what a node that

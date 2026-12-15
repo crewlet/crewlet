@@ -435,7 +435,7 @@ func checkBlock(path Path, block, everyone string) error {
 // There is no `allow_anonymous_read`, `disabled`, `backend`/`local` or
 // `bootstrap` key; each is refused as unknown, so a file carrying one fails
 // rather than running a posture it no longer describes. Reads need a
-// credential (they carry transcripts, diary entries and the event stream); a
+// credential (they carry transcripts, pages and the event stream); a
 // public reader is a named token holding only the apps it reads. The dev
 // principal is the `crewlet run -dev-principal` flag, not a field (a field is
 // copied into an image), refused unless `api.host` BINDS loopback: the bind,
@@ -959,8 +959,8 @@ func checkDurationRange(p *problems, path Path, raw string, lo, hi time.Duration
 // `https://ops.example.com/dashboard` would admit every page of that host.
 //
 // `*` is refused, not honoured: any site a logged-in operator visits could
-// read every unauthenticated endpoint (LLM transcripts, diary entries, the
-// whole event stream).
+// read every unauthenticated endpoint (LLM transcripts, pages, the whole
+// event stream).
 func checkOrigin(path Path, origin string) error {
 	var p problems
 	switch {

@@ -164,7 +164,7 @@ test("each hidden place says why it is not here", () => {
   expect(noticeText("tracker", ["settings", "spend", "tasks"])).toBe(
     "Expensive tasks is part of Worklet, which is not in use here.",
   );
-  expect(noticeText("knowledge", ["doclet"])).toMatch(/^Doclet is not in use here\..*Memory tab/);
+  expect(noticeText("knowledge", ["doclet"])).toBe("Doclet is not in use here.");
   expect(
     noticeTitle("tracker", {
       tracker: "none",

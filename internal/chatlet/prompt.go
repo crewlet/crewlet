@@ -77,20 +77,6 @@ func messageAuthor(meta map[string]string, parties notify.Parties) provenance.Au
 // symptom anywhere. The package constant cannot be empty.
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: never, the inverse of the vendor
-// rule and deliberate. A vendor's thread reply is a pointer (a fragment like
-// "yes"), so the seat must fetch the conversation first. A CHATLET WAKE carries
-// the message WHOLE (not the card's [Notify.Excerpt]), author, room, thread
-// and routing reason, copied at write time from the routing's snapshot.
-//
-// The flag ALSO suppresses the turn-start similarity searches, which a chat
-// turn needs most (what this colleague asked last week).
-//
-// THE THREAD IS READ, NOT CARRIED: the turn-start prefetch hands it over
-// through [ThreadReader], linearizably so it includes the waking message; a
-// copy on the record would cost double every round and could disagree.
-func (Prompt) RequiresRecon(notify.Inbound) bool { return false }
-
 // Addressed implements [notify.Prompt]: the verdict the routing stamped.
 //
 // READ RATHER THAN RE-DERIVED. Whether a wake obliges an answer is a property

@@ -344,14 +344,10 @@ func (e TaskAssigned) missedLine() string {
 // PhraseFor names the SCHEDULE a fire came from, never the fire's id.
 //
 // The summary is not only a feed line: it is the trigger's label
-// ([Trigger.Summary]), so it becomes the turn's task_summary and the recalled
-// episode's "woken by" line, and it is the first paragraph of the text the
-// episode's vector is made of. It led with the task id, which is [Brief]'s
-// mistake over again: the one producer's id is a readable name for one fire,
-// so every recall of a scheduled turn handed the seat something that reads as
-// a tracker key and names no item, and every fire of one schedule was unalike
-// to a similarity search by the one part that differs on every fire. The id
-// stays on the payload, where telemetry and the feed's detail read it.
+// ([Trigger.Summary]), so it becomes the turn's task_summary, the line its
+// record shows for what woke it. Led by the task id, which is [Brief]'s
+// mistake over again, every scheduled turn's record named something that reads
+// as a tracker key and names no item. The id stays on the payload, where telemetry and the feed's detail read it.
 func (e TaskAssigned) PhraseFor(actor string) named.Line {
 	if e.Schedule != "" {
 		schedule := named.ScheduleRef(string(e.ScopeType), e.ScopeID, e.Schedule, e.Schedule)

@@ -1,27 +1,23 @@
 // Package prefetch renders the context blocks an executor's prompt is built
-// with: what this seat remembers, what it has done before, who it is talking
-// to, and the chat thread it was woken in. No block asks a model: each is
+// with: the seat's open asks to who it is talking to, the systems the work
+// names, and the chat thread it was woken in. No block asks a model: each is
 // ranked and bounded in code, and says what it left for the seat's own tools.
 package prefetch
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/search"
 )
 
 var log = logging.Get("agent.prefetch")
@@ -35,20 +31,18 @@ var log = logging.Get("agent.prefetch")
 // freeze is structural: blocks are rendered before the turn and handed to the
 // runner as fixed strings, so there is nowhere for a second fetch.
 
-// # Every block neutralises what a store hands it
+// # Every block neutralises what a source hands it
 //
-// Memories and a past turn's account are what a model wrote after reading
-// other people's words, so each is neutralised under the turn's
-// token before it enters the prompt, not only the thread and the ask. A gate
-// reads every string of [Blocks] by reflection (blockfence_test.go), so a new
-// block cannot skip it by being left off a list.
+// A thread, an ask's title and an atlas entry are other people's words, so
+// each is neutralised under the turn's token before it enters the prompt. A
+// gate reads every string of [Blocks] by reflection (blockfence_test.go), so a
+// new block cannot skip it by being left off a list.
 
 // # Every block degrades, and most of them to nothing
 //
-// No block fails the turn: an unreachable store or an unconfigured embedder
-// costs its own block only, rendering what finding nothing would. Every block
-// reports its hit and size on prefetch_summary, so an operator can tell empty
-// stores from unreachable ones.
+// No block fails the turn: an unreachable source costs its own block only,
+// rendering what finding nothing would. Every block reports its hit and size
+// on prefetch_summary.
 
 // Two blocks say in words when their source could not be read: the chat thread
 // ([UnreadableThreadHint]) and the systems the work names, past their deadline
@@ -61,15 +55,8 @@ var log = logging.Get("agent.prefetch")
 //
 // Strings rather than structures because that is exactly what the prompt
 // takes, and a caller that received data would have to render it — which is
-// how two callers come to render the same memory two different ways.
+// how two callers come to render the same block two different ways.
 type Blocks struct {
-	// PersonalMemory is what this seat has learned and kept, ranked by
-	// similarity to this task, then by recency ([Fetcher.personalMemory]).
-	PersonalMemory string
-
-	// EpisodeRecall is similar work this seat has done before.
-	EpisodeRecall string
-
 	// OpenAsks is the seat's own open questions to the people who triggered
 	// the turn, with the call that withdraws each ([Fetcher.openAsks]).
 	OpenAsks string
@@ -84,13 +71,6 @@ type Blocks struct {
 	// is [UnreadSystemsHint]: counted, since a deadline missed on every turn
 	// is a fleet whose atlas the seats never see.
 	SystemsLate bool
-
-	// TurnEmbedding is what became of the turn's one vector: embedded,
-	// failed, or a company with no embeddings — "" where no search asked for
-	// it. Carried out for the reason [Blocks.ThreadContextRead] is: an
-	// episode block that is empty because the embedder failed and one that
-	// is empty because nothing was similar are the same empty string.
-	TurnEmbedding types.EmbedOutcome
 
 	// ThreadContext is the chat thread this turn was woken in, as it stood
 	// at turn start. Empty for every trigger that is not a chat thread
@@ -153,19 +133,13 @@ type Answered struct {
 
 // Empty reports that nothing was surfaced at all.
 func (b Blocks) Empty() bool {
-	return b.PersonalMemory == "" && b.EpisodeRecall == "" && b.ThreadContext == "" &&
-		b.OpenAsks == "" && b.Systems == ""
+	return b.ThreadContext == "" && b.OpenAsks == "" && b.Systems == ""
 }
 
 // Request is one turn's worth of context to prefetch against.
 type Request struct {
-	// Seat is the agent whose prompt this is. Its handle is what its
-	// episodes are keyed on (see internal/learning's package doc).
+	// Seat is the agent whose prompt this is.
 	Seat *org.Role
-
-	// AgentID is the seat's derived runtime id, which is what the diary is
-	// keyed on.
-	AgentID string
 
 	// Org is the company, which the asks block finds a sender's seat in.
 	Org *org.Organization
@@ -178,27 +152,18 @@ type Request struct {
 
 	// Ask is what the turn was asked, without the task's wrapping: each
 	// notification's subject and salient body, a colleague's question, a
-	// schedule's task. Every relevance judgement is made against it: the one
-	// vector for the memory and episode searches ([Ask.Text]).
+	// schedule's task. The systems block matches the names it holds.
 	//
 	// Not the task: triage scaffolding is byte-identical every turn of a
-	// surface, so embedded it would make every chat turn alike, and its
-	// names and examples would become search terms. An empty Ask is a thin
-	// trigger to the searches.
+	// surface, and its names and examples would match as if the work named
+	// them.
 	Ask Ask
 
 	// Senders are the parties who triggered this turn, in the order they
 	// spoke. Several on a coalesced trigger, and every one of them gets a
 	// profile: a turn woken by four people is not a turn about the last
-	// of them. A colleague is named by their handle. A preference note is
-	// shown only where its person is one of them.
-	Senders []learning.Subject
-
-	// RequiresRecon says the trigger is a POINTER rather than the
-	// context — a webhook naming a thing that changed. It gates the two
-	// similarity searches, because a vector of a bare pointer ranks noise
-	// as if it were relevant.
-	RequiresRecon bool
+	// of them. A colleague is named by their handle.
+	Senders []Subject
 
 	// Thread is the chat thread this turn was woken in, when it was woken
 	// in one. The zero value is the ordinary case — a webhook, a scheduled
@@ -236,17 +201,6 @@ type Request struct {
 	// the systems block lists them before what the ask names.
 	Linked []uuid.UUID
 
-	// Told is the changes to the seat's access it was told of recently, for
-	// marking the selected notes each may contradict ([ToldChange]). Nil marks
-	// nothing.
-	Told []ToldChange
-
-	// AccessChanged is where on the access log the seat's access last
-	// changed: its newest told record, or the first place this turn's own
-	// can land where it tells a change. A capability note whose turn was told
-	// through a position before it is held back; zero holds none back.
-	AccessChanged types.ToldPosition
-
 	// Boundary is the turn's fence token ([turnctx.Turn.Boundary]): the
 	// thread block is other people's words handed over in the prompt, so it
 	// is fenced with the token the turn's tools fence their reads with. An
@@ -255,27 +209,17 @@ type Request struct {
 	Boundary provenance.Boundary
 }
 
-// judgeable says there is something to judge relevance against: the trigger
-// is not a pointer, and it asked something.
-//
-// THE THIN-TRIGGER GATE, in one place, so the two searches behind it — the
-// memory block's similarity half and episode recall — can never disagree about
-// which turns they skip.
-func (r Request) judgeable() bool {
-	return !r.RequiresRecon && r.Ask.Text() != ""
-}
-
-// Ask is what a turn was asked, a part per trigger event, in order: embedded
-// for the similarity searches and recorded as the turn's ask ([Ask.Text]),
-// under the label of everybody whose words it holds ([Ask.Label]).
+// Ask is what a turn was asked, a part per trigger event, in order: matched
+// for the systems it names and recorded as the turn's ask ([Ask.Text]), under
+// the label of everybody whose words it holds ([Ask.Label]).
 type Ask []AskPart
 
 // AskPart is one trigger event's part of a turn's [Ask].
 //
 // DATA, NOT A RENDERING: the part says what stands before somebody else's
-// words, the words, and who wrote them, so the same part can be embedded and
+// words, the words, and who wrote them, so the same part can be matched and
 // recorded as plain text, and carried — its label with it — onto the turn's
-// record of what it was asked, which a learning worker reads long after any
+// record of what it was asked, which a reader reads long after any
 // notification could be asked again and fences under that label.
 type AskPart struct {
 	// Lead is what the engine or the company says before somebody else's
@@ -308,7 +252,7 @@ func PlainAsk(text string) Ask {
 	return Ask{{Text: text}}
 }
 
-// Text is the ask as it reads, a paragraph per part: what the turn embeds and
+// Text is the ask as it reads, a paragraph per part: what the turn matches and
 // what it records as asked.
 func (a Ask) Text() string {
 	parts := make([]string, 0, len(a))
@@ -349,81 +293,6 @@ func joinParas(texts ...string) string {
 	return strings.Join(kept, "\n\n")
 }
 
-// EmbedBudget bounds embedding the text a similarity search is run against:
-// a turn's ask at turn start, and the hint or query a pull tool passes.
-//
-// [search.QueryEmbedBudget], BY REFERENCE rather than a copy of its figure,
-// because that budget is stated for exactly these readers — "a person typing
-// or a turn starting" — and a tool call has a model waiting on it the same
-// way. What it costs on a slow provider is the similarity half of one turn;
-// what it buys is a turn start that a provider having a bad minute does not
-// hold up by the provider's own fifteen seconds. One text is ONE call at most, however long:
-// a long ask is pooled from pieces sent in one batch.
-const EmbedBudget = search.QueryEmbedBudget
-
-// turnVector is the turn's one vector, computed at most once and only when a
-// search asks for it.
-type turnVector func() (learning.Vector, bool)
-
-// vectorFor embeds r's ask once, for every search in the turn that wants it,
-// and writes what became of it to outcome (nil for a caller that has no
-// summary to report it on) — see [Blocks.TurnEmbedding].
-//
-// ONCE, because the memory and episode searches are judged against the same
-// text: embedding it for each was two billed round trips for one vector. And
-// LAZILY, so a turn whose searches are all gated — a thin trigger, an empty
-// ask, a seat with no diary and no episode store — embeds nothing at all, and
-// its outcome stays unset.
-func (f *Fetcher) vectorFor(ctx context.Context, r Request, outcome *types.EmbedOutcome) turnVector {
-	return sync.OnceValues(func() (learning.Vector, bool) {
-		if !r.judgeable() {
-			return learning.Vector{}, false
-		}
-		bounded, cancel := context.WithTimeout(ctx, EmbedBudget)
-		defer cancel()
-		vector, err := f.embed(bounded, r.Ask.Text())
-		if outcome != nil {
-			switch {
-			case err == nil:
-				*outcome = types.EmbedEmbedded
-			case errors.Is(err, learning.ErrNoEmbeddings):
-				*outcome = types.EmbedUnconfigured
-			default:
-				*outcome = types.EmbedFailed
-			}
-		}
-		return vector, err == nil
-	})
-}
-
-// Diary is the seat's own memory, as much of it as this package reads.
-//
-// MarkRetrieved is a WRITE, and it is here rather than on the learning side's
-// own schedule because this package is the only one that knows which entries
-// were actually USED: the trim that bounds a seat's durable memory evicts by
-// retrieval count, so an unmarked recall makes it evict by age instead —
-// exactly what the cap exists not to do.
-type Diary interface {
-	Recall(ctx context.Context, agentID string, q learning.RecallQuery,
-		fleet fleettime.Clock) ([]learning.DiaryHit, error)
-	RecentHeldTo(ctx context.Context, agentID string, c learning.Currency, fleet fleettime.Clock,
-		limit int) ([]learning.DiaryEntry, error)
-	CountHeldTo(ctx context.Context, agentID string, c learning.Currency, fleet fleettime.Clock) (int, error)
-	Hold(ctx context.Context, agentID string, c learning.Currency, fleet fleettime.Clock,
-		now time.Time) (int, error)
-	MarkRetrieved(ctx context.Context, ids []string, at fleettime.Started)
-}
-
-// Episodes is the seat's record of past turns.
-//
-// Unsearchable is what a pulled search did not reach — the seat's raw turns
-// with no vector of the query's model — so an empty answer can say so rather
-// than tell the seat it has never done the work.
-type Episodes interface {
-	Recall(ctx context.Context, q learning.RecallQuery) ([]learning.Hit, error)
-	Unsearchable(ctx context.Context, handle, model string) (int, error)
-}
-
 // Threads reads back the chat thread a turn was woken in.
 //
 // Satisfied by *notify.ThreadReaders, whose fan-out reads a thread only from
@@ -447,27 +316,16 @@ type Parties interface {
 // Sources are the stores the blocks are rendered from.
 //
 // EVERY ONE IS OPTIONAL. A nil source renders an empty block, which is what
-// a company with reflection off or no knowledge backend actually has, and each
-// of those is a supported configuration rather than a degraded one.
+// a company with no Worklet tracker or no chat transport actually has, and
+// each of those is a supported configuration rather than a degraded one.
 type Sources struct {
-	// Build is the engine build running the turn, and AccessChanged where on
-	// the access log a seat's access last changed (zero where unread):
-	// together they decide which notes a memory refresh holds back
-	// ([learning.DiaryEntry.HeldBack]).
-	Build         string
-	AccessChanged func(ctx context.Context, handle string) types.ToldPosition
-
-	Diary    Diary
-	Episodes Episodes
-
 	// Asks reads the seat's open asks to a person who triggered the turn.
 	// Nil on a company whose tracker is not Worklet's, which renders none.
 	Asks Asks
 
-	// Fleet is the fleet's time the asks are read at ([worklet.TrackerNow])
-	// and a short note's lapse is judged at: the engine's FleetTime().
-	// Required beside Asks and Diary; without it the asks block is left out
-	// and the reason logged, and no note is offered.
+	// Fleet is the fleet's time the asks are read at ([worklet.TrackerNow]):
+	// the engine's FleetTime(). Required beside Asks; without it the asks
+	// block is left out and the reason logged.
 	Fleet fleettime.Clock
 
 	// Systems is the company's atlas as a turn may read it, for the
@@ -486,26 +344,15 @@ type Sources struct {
 	// raw platform id the backend sent, which is legible but not
 	// recognisable.
 	Parties Parties
-
-	// Embed turns text into a vector for the similarity searches, with
-	// the company's CURRENT embedder — read when it is called, never when
-	// the fetcher was built (see [learning.Embed]). Nil, or an answer of
-	// [learning.ErrNoEmbeddings], leaves personal memory its recency half
-	// alone, which is a real degradation rather than a failure — recent
-	// memories are still this seat's memories — and episode recall nothing
-	// at all, because recent turns are not similar work
-	// ([Fetcher.episodeRecall]).
-	Embed learning.Embed
 }
 
 // Fetcher renders the blocks for a turn.
 type Fetcher struct {
 	src Sources
-	now func() time.Time
 }
 
 // New builds a fetcher. The zero Sources is valid and renders nothing.
-func New(src Sources) *Fetcher { return &Fetcher{src: src, now: time.Now} }
+func New(src Sources) *Fetcher { return &Fetcher{src: src} }
 
 // Fetch renders every block, concurrently.
 //
@@ -533,13 +380,6 @@ func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 			*into = render()
 		})
 	}
-	// ONE VECTOR FOR THE TURN, shared by the two searches that rank by it,
-	// and what became of it — written by whichever search asked first, read
-	// once both have finished.
-	var embedded types.EmbedOutcome
-	vector := f.vectorFor(ctx, r, &embedded)
-	run(&blocks.PersonalMemory, func() string { return f.personalMemory(ctx, r, vector) })
-	run(&blocks.EpisodeRecall, func() string { return f.episodeRecall(ctx, r, vector) })
 	run(&blocks.OpenAsks, func() string { return f.openAsks(ctx, r) })
 	// The systems run in their own goroutine rather than a run(), because
 	// they report something back besides their prose.
@@ -559,7 +399,6 @@ func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 		blocks.ThreadContextAnswered = block.answered
 	})
 	wg.Wait()
-	blocks.TurnEmbedding = embedded
 	return blocks
 }
 
@@ -597,24 +436,4 @@ func recoverThread(b *Blocks) {
 		// saw it would be dropped unanswered.
 		b.ThreadContextAnswered = nil
 	}
-}
-
-// joinBullets renders a block's bullets, dropping the empty ones.
-//
-// No character budget: one admits the first bullet whatever its size and
-// silently drops every later one.
-// Each block is bounded by its own item cap (memories shown, episodes
-// recalled), which lands on whole entries.
-//
-// The empty-drop is load-bearing: learning.RenderPastTurn returns "" for an
-// entry with nothing to say, and joining those blindly leaves
-// blank bullets in the prompt.
-func joinBullets(bullets []string) string {
-	kept := make([]string, 0, len(bullets))
-	for _, bullet := range bullets {
-		if bullet != "" {
-			kept = append(kept, bullet)
-		}
-	}
-	return strings.Join(kept, "\n")
 }

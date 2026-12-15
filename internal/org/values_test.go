@@ -101,8 +101,7 @@ func TestProviderKeysRoundTrip(t *testing.T) {
 }
 
 // TestToggleIsThreeValued is the whole reason the type exists: unset is not
-// false. A schedule nobody annotated is enabled; a seat nobody annotated
-// inherits the system learning setting.
+// false. A schedule nobody annotated is enabled.
 func TestToggleIsThreeValued(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -113,21 +112,21 @@ func TestToggleIsThreeValued(t *testing.T) {
 		wantOn  bool // resolved with a true default
 	}{
 		{"unset", "name: x", `{"name":"x"}`, false, true},
-		{"null", "learning_enabled:", `{"learning_enabled":null}`, false, true},
-		{"true", "learning_enabled: true", `{"learning_enabled":true}`, true, true},
-		{"false", "learning_enabled: false", `{"learning_enabled":false}`, true, false},
+		{"null", "enabled:", `{"enabled":null}`, false, true},
+		{"true", "enabled: true", `{"enabled":true}`, true, true},
+		{"false", "enabled: false", `{"enabled":false}`, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var fromYAML Role
+			var fromYAML Schedule
 			if err := yaml.Unmarshal([]byte(tc.yaml), &fromYAML); err != nil {
 				t.Fatalf("yaml: %v", err)
 			}
-			var fromJSON Role
+			var fromJSON Schedule
 			if err := json.Unmarshal([]byte(tc.json), &fromJSON); err != nil {
 				t.Fatalf("json: %v", err)
 			}
-			for source, got := range map[string]Toggle{"yaml": fromYAML.LearningEnabled, "json": fromJSON.LearningEnabled} {
+			for source, got := range map[string]Toggle{"yaml": fromYAML.Enabled, "json": fromJSON.Enabled} {
 				if got.IsSet() != tc.wantSet {
 					t.Errorf("%s IsSet = %v, want %v", source, got.IsSet(), tc.wantSet)
 				}
@@ -180,11 +179,12 @@ func TestAnchoredValuesDecode(t *testing.T) {
 	const doc = `
 defaults:
   chain: &chain [claude-sonnet, gpt-4o]
-  learning: &learning false
+  enabled: &enabled false
 roles:
   - name: Engineer
     llm: *chain
-    learning_enabled: *learning
+    schedules:
+      - {name: digest, cron: "0 9 * * *", task: post, enabled: *enabled}
 `
 	var parsed struct {
 		Roles []*Role `yaml:"roles"`
@@ -198,8 +198,8 @@ roles:
 	if got := parsed.Roles[0].LLM; !slices.Equal(got, ProviderKeys{"claude-sonnet", "gpt-4o"}) {
 		t.Errorf("llm = %v", got)
 	}
-	if got := parsed.Roles[0].LearningEnabled; !got.IsSet() || got.Or(true) {
-		t.Errorf("learning_enabled = %+v, want an explicit false", got)
+	if got := parsed.Roles[0].Schedules[0].Enabled; !got.IsSet() || got.Or(true) {
+		t.Errorf("enabled = %+v, want an explicit false", got)
 	}
 }
 

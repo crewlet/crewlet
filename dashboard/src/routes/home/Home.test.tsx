@@ -64,7 +64,6 @@ const seat = (name: string, handle: string, kind: string, managers: string[] = [
   managers,
   reports: handle === "jane" ? ["cto"] : [],
   auto_reports: [],
-  onboarding_chain: [],
 });
 
 const ORG = {

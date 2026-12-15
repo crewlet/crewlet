@@ -26,10 +26,6 @@ var _ Prompt = Generic{}
 // third-party app whose name somebody left blank.
 func (Generic) Source() string { return "" }
 
-// RequiresRecon is false: an unrecognised source has no API to read a
-// conversation's membership from, so the text has to decide alone.
-func (Generic) RequiresRecon(Inbound) bool { return false }
-
 // SubjectIsLabel is false: for a source the spine knows nothing about, the
 // subject is part of what it sent, and dropping it could drop the topic — the
 // conservative half, see [Prompt.SubjectIsLabel].

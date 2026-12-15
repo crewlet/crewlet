@@ -335,7 +335,6 @@ test("j and k move the chosen result, and the preview reads the chosen page", as
         },
         revision: 9,
         skill: false,
-        onboarding: false,
         history: [
           { version: 3, author: "swe", created_at: "2026-09-24T22:00:00Z", message: "Fix step 2" },
         ],
@@ -504,7 +503,6 @@ function detailOf(id: string, title: string, body: string, history: unknown[] = 
     },
     revision: 9,
     skill: false,
-    onboarding: false,
     history,
   };
 }

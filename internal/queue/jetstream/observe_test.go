@@ -325,8 +325,8 @@ func TestACreatedStreamCarriesEveryFieldTheSpecAsked(t *testing.T) {
 func TestTheEngineStreamsAreUnchanged(t *testing.T) {
 	t.Parallel()
 	specs := engineStreams(0)
-	if len(specs) != 8 {
-		t.Fatalf("the engine defines %d streams, want 8", len(specs))
+	if len(specs) != 7 {
+		t.Fatalf("the engine defines %d streams, want 7", len(specs))
 	}
 	for _, spec := range specs {
 		t.Run(spec.name, func(t *testing.T) {

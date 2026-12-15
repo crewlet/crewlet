@@ -8,40 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
-// -- Onboarding ----------------------------------------------------------
-
-// The one-time pass points at the team's knowledge-base tools by capability,
-// not by product or tool name: on Doclet they are first-party tools to
-// activate, on Confluence an MCP server's, and the header must read right on
-// either. Nor does it say how the pass ends: the hint and `mark_onboarded`'s
-// description already do.
-func TestOnboardingHeaderIsBackendNeutral(t *testing.T) {
-	t.Parallel()
-	contains(t, OnboardingHeader,
-		"knowledge-base tools",
-		"`activate_tool` makes one callable",
-		"`list_mcp_server_tools`")
-	lowered := strings.ToLower(OnboardingHeader)
-	excludes(t, lowered, "confluence", "atlassian", "jira",
-		"are mcp tools", "search_knowledge", "get_page", "tools=[", "mark_onboarded")
-}
-
-func TestOnboardingPromptRendersHintAndTheToolsToDiscover(t *testing.T) {
-	t.Parallel()
-	p := BuildOnboarding(engineer(), OnboardingInput{
-		Hint:         "Read the 'Onboarding' pages on your chain.",
-		Discoverable: "- search_knowledge: Search team pages.",
-	}).Text
-	contains(t, p, "ONBOARDING phase", "## What to do",
-		"Read the 'Onboarding' pages on your chain.",
-		"## Tools to discover", "search_knowledge: Search team pages.")
-
-	// A whitespace-only list is nothing to discover: it would leave a
-	// heading over nothing.
-	bare := BuildOnboarding(engineer(), OnboardingInput{Discoverable: "  \n"}).Text
-	excludes(t, bare, "## What to do", "## Tools to discover")
-}
-
 // -- Sub-agent -----------------------------------------------------------
 
 func TestSubagentPromptAppendsTheMandatedPreamble(t *testing.T) {

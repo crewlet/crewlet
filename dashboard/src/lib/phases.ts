@@ -158,8 +158,8 @@ export interface Narration {
   /**
    * The round ANSWERED IN PROSE where the phase had to end in a tool call —
    * `round_narration[].declined`, set by the engine when a phase that finishes
-   * only by its submission (`submit_work`, `submit_review`, `mark_onboarded`,
-   * a worker's `submit_result`) got words and no call. False on every other
+   * only by its submission (`submit_work`, `submit_review`, a worker's
+   * `submit_result`) got words and no call. False on every other
    * round: the field is absent there, since the engine writes only `true`.
    */
   declined: boolean;
@@ -295,7 +295,7 @@ export interface PhaseRecord {
   worker: string;
   /** A delegated task's own id, as the executor wrote it. `subagent` only. */
   taskId: string;
-  /** The phase this one ran UNDER — `execute` for a worker or a judge.
+  /** The phase this one ran UNDER — `execute` for a worker.
       Empty on a turn's own phases. */
   hostPhase: string;
   /** The iteration of that host phase. */
@@ -415,7 +415,7 @@ export interface PhaseRecord {
    */
   invocations: Invocation[];
   /**
-   * The round of the host phase a worker or a judge ran in (`host_round`),
+   * The round of the host phase a worker ran in (`host_round`),
    * 0 where the record does not say — which nests a delegate's workers
    * under the round that spawned them rather than beside it.
    */
@@ -423,8 +423,7 @@ export interface PhaseRecord {
   /** The share of `inputTokens` the provider's prompt cache served. */
   cacheReadTokens: number;
   /**
-   * The round cap currently granted, which an extension raises mid-phase;
-   * 0 where the record does not say.
+   * The round cap this phase runs under; 0 where the record does not say.
    */
   maxRounds: number;
   /**
@@ -1269,7 +1268,7 @@ export type Timed = Pick<PhaseRecord, "live" | "at" | "startedAt" | "durationMs"
  *    `agent_phase_completed` ones. So the map was built from a slice that
  *    could not contain a single start, and every phase on the screen this
  *    exists for reported no duration at all.
- *  - A NESTED phase — a delegate's worker, the round-cap judge — publishes no
+ *  - A NESTED phase — a delegate's worker — publishes no
  *    start by design, so no worker of a fan-out ever had a duration and
  *    "which one was slow" had no answer anywhere.
  *  - A phase started on one node and completed on another subtracts two
@@ -1403,8 +1402,7 @@ export interface TurnGroup {
       `launches`. */
   phases: PhaseRecord[];
   /** Nested calls keyed by the key of the phase that made them: the
-      workers a `delegate` call ran, the round-cap judge, a learning
-      worker. `host_phase` and `host_iteration` have always been on the
+      workers a `delegate` call ran. `host_phase` and `host_iteration` have always been on the
       wire and nothing read them, so a fan-out of eight rendered as eight
       siblings of the turn's own two phases and the reader had to work out
       which round each belonged to. */
@@ -1492,14 +1490,13 @@ export function attempts(groups: readonly TurnGroup[]): Map<string, Attempt> {
 /**
  * Where a launch with no round of its own in hand goes among a turn's own
  * records: after every record of an earlier round, and after its round's
- * onboarding and execute records — the place its round's card would have
+ * execute record — the place its round's card would have
  * stood.
  */
 function ownSlot(own: readonly PhaseRecord[], launch: PhaseRecord): number {
   const at = own.findIndex(
     (r) =>
-      r.iteration > launch.iteration ||
-      (r.iteration === launch.iteration && r.phase !== "onboarding" && r.phase !== "execute"),
+      r.iteration > launch.iteration || (r.iteration === launch.iteration && r.phase !== "execute"),
   );
   return at < 0 ? own.length : at;
 }
@@ -1510,16 +1507,15 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
   for (const rec of phases) byTurn.set(rec.turnId, [...(byTurn.get(rec.turnId) ?? []), rec]);
   return [...byTurn.entries()]
     .map(([turnId, list]) => {
-      // Within a turn, OLDEST first: a turn is read forwards — onboarding
-      // (first turn only), then execute, then review — which is the opposite
-      // of a feed. A phase not on this list sorts after the ones that are and
-      // then by time, which is right for the nested calls (subagent, judge)
-      // that hang off a host phase; a launch sorts as the `execute` it
+      // Within a turn, OLDEST first: a turn is read forwards — execute, then
+      // review — which is the opposite of a feed. A phase not on this list
+      // sorts after the ones that are and then by time, which is right for
+      // the nested calls (subagent) that hang off a host phase; a launch sorts as the `execute` it
       // belongs to, after its round's own record, the launches in the order
       // they were collected.
       const ordered = [...list].sort((a, b) => {
         if (a.iteration !== b.iteration) return a.iteration - b.iteration;
-        const order = ["onboarding", "execute", "review"];
+        const order = ["execute", "review"];
         const ai = order.indexOf(a.phase);
         const bi = order.indexOf(b.phase);
         if (ai !== bi) return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
@@ -1665,13 +1661,6 @@ const DECISIONS: Record<string, Record<string, Meaning>> = {
     },
     failed: { label: "failed, no retry", tone: "critical", word: "failed" },
   },
-  onboarding: {
-    done: {
-      label: "read its team's pages and marked itself onboarded",
-      tone: "positive",
-      word: "onboarded",
-    },
-  },
 };
 
 /**
@@ -1702,8 +1691,8 @@ const RESCUED: Record<string, Record<string, Meaning>> = {
  * <word>" for a word it cannot gloss, which a label falling through verbatim
  * could not tell it.
  *
- * `rescued` is the record's `rescue_fired`. A caller that has no record (an
- * episode's stored review outcome) leaves it off and gets the model's reading.
+ * `rescued` is the record's `rescue_fired`. A caller that has no record (a
+ * turn's stored review outcome) leaves it off and gets the model's reading.
  */
 export function decisionMeaning(
   phase: string,
@@ -1769,8 +1758,8 @@ export function triggerKind(
  * label keeps and covers two real cases rather than one. A rolling upgrade puts
  * a later build's decision on the wire, and a hue invented for a word this build
  * cannot read is a claim about a fact it does not have. And the phases the table
- * deliberately omits — `subagent`, `judge` — already draw a `danger` pill of
- * their own off the record's `failed` flag, so toning their decision too would
+ * deliberately omits — `subagent` — already draws a `danger` pill of
+ * its own off the record's `failed` flag, so toning its decision too would
  * report one stop twice, side by side.
  */
 export function decisionTone(phase: string, decision: string, rescued = false): Tone {

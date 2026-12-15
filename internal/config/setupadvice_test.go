@@ -117,8 +117,8 @@ func TestAScheduleIsCountedOnItsBusiestDay(t *testing.T) {
 	}
 }
 
-// everyClass is a company that raises every advisory class: two agents
-// learning on their own model, neither holding the health grant, one
+// everyClass is a company that raises every advisory class: two agents on
+// their own model, neither holding the health grant, one
 // schedule firing hourly, and the company hosting code with its boxes in the
 // `direct` cell by default.
 func everyClass(t *testing.T) *config.Company {

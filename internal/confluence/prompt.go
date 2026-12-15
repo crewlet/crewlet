@@ -21,16 +21,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Backend }
 
-// RequiresRecon implements [notify.Prompt]: whenever the event names a page.
-//
-// The notification carries a SNIPPET, deliberately — a wiki page can be tens
-// of kilobytes and putting one into every recipient's prompt for an event
-// most of them will read and drop is the wrong trade. So the trigger is a
-// pointer by construction, and the seat fetches the page if it means to act.
-func (Prompt) RequiresRecon(n notify.Inbound) bool {
-	return n.Metadata["page_id"] != ""
-}
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject is the
 // page's title, which is what the change is about.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }
@@ -209,11 +199,8 @@ func header(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	b.WriteString("\n**By:** " + senderLabel(n, parties) + "\n")
 }
 
-// getFullContext is the recon pointer, on the same condition
-// [Prompt.RequiresRecon] answers.
-//
-// The two must agree: the flag tells the prefetch not to bother filtering
-// against a pointer, and this block is what makes the pointer followable.
+// getFullContext is the recon pointer: the notification carries a snippet,
+// so a seat that means to act fetches the page it names.
 func getFullContext(b *strings.Builder, meta map[string]string) {
 	id := meta["page_id"]
 	if id == "" {

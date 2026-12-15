@@ -173,7 +173,7 @@ func TestADiscoveredAgentFileIsWhereTheHarnessLooks(t *testing.T) {
 		t.Errorf("the agent file holds %q", body)
 	}
 	if mode != "600" {
-		t.Errorf("mode = %s, want 600: the file is the org chart and the seat's memory", mode)
+		t.Errorf("mode = %s, want 600: the file is the org chart and the company's policies", mode)
 	}
 	if !strings.Contains(argv, "--agent crewlet-seat") {
 		t.Errorf("argv = %q, want the agent selected", argv)
@@ -301,7 +301,7 @@ func TestAFileTheHarnessAlwaysReadsIsWrittenAndAsksNothingOfArgv(t *testing.T) {
 		t.Errorf("the file holds %q, want %q", body, want)
 	}
 	if mode != "600" {
-		t.Errorf("mode = %s, want 600: the file is the org chart and the seat's memory", mode)
+		t.Errorf("mode = %s, want 600: the file is the org chart and the company's policies", mode)
 	}
 	if want := "-test.run=TestFakeHarness"; argv != want {
 		t.Errorf("argv = %q, want the profile's own %q and nothing for the channel", argv, want)

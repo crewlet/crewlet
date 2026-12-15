@@ -15,11 +15,12 @@ import (
 // SealsAtOnce is how many kept boxes a node seals at once
 // ([Coordinator.runSealer]), held to it by [Coordinator.holdSeal].
 //
-// ONE: a seal holds a 2-core node's cores for minutes (a real Go box's
-// 3.65 GB home in about 200 s, one run; a synthetic home at the bound in a
-// median 29 s; ADR-0204), and a second at once would only halve each's pace
-// while the node's own runs wait on the same cores. A box waiting its turn has
-// left the budget already, so the queue costs disk, never a kept box's room.
+// ONE: a seal holds a 2-core node's cores for a minute or more, bound by its
+// gzip (a real Go box's 3,390 MiB home in 47-50 s unpaced, a synthetic home
+// at the bound in 64-168 s cold; ADR-0204), and a second at once would only
+// halve each's pace while the node's own runs wait on the same cores. A box
+// waiting its turn has left the budget already, so the queue costs disk, never
+// a kept box's room.
 const SealsAtOnce = 1
 
 // SealCodecBytes is what one seal holds of the engine's heap past its

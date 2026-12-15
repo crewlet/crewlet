@@ -308,7 +308,6 @@ Each phase draws one line from its own pool:
 
 | Turn phase | Drawn from |
 |---|---|
-| First-turn onboarding | *is getting crewleted in…* · *is settling in…* · *is finding the coffee machine…* · … |
 | Execute | *is crewleting…* · *is thinking it through…* · *is cracking on…* · … |
 | Review | *is re-crewleting…* · *is double-checking…* · *is marking its own homework…* · … |
 
@@ -352,7 +351,6 @@ integrations:
   slack:
     typing_status: addressed
     status_phrases:
-      onboarding: ["is getting nimbused in...", "is settling in..."]
       execute:    ["is nimbusing...", "is on the case...", "is cracking on..."]
       review:     ["is re-nimbusing...", "is double-checking..."]
 ```

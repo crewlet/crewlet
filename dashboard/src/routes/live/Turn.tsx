@@ -4,9 +4,8 @@
  * A long self-iterating turn pushes its own earlier phases out of any per-seat
  * window, so "show me everything that happened in THIS turn" needs to be a
  * question of its own, which is what the `turn` query answers. It carries more
- * than the phases: the fallbacks, the guard breaches, the prefetch and the
- * learning the turn left behind all name the same turn id and render as
- * anonymous rows in the log otherwise.
+ * than the phases: the fallbacks, the guard breaches and the prefetch all
+ * name the same turn id and render as anonymous rows in the log otherwise.
  *
  * That last sentence used to describe a single panel called "Everything else
  * this turn published", and it was wrong three ways at once.
@@ -28,19 +27,17 @@
  *     deep-linked WHILE IT RUNS does not have, and it is the screen this
  *     panel exists for. See `phaseDuration` in ./lib/phases.ts.
  *
- *  2. **Everything left had the same weight.** `reflection_completed` is a
- *     sentinel whose own payload doc says it deliberately carries no outcome.
- *     A guard breach is a turn the engine stopped. As two identical feed rows,
- *     an operator scanning for the second reads past it. So what went wrong is
- *     a banner ABOVE the phases now, and the bookkeeping is grouped under the
- *     question it answers.
+ *  2. **Everything left had the same weight.** A guard breach is a turn the
+ *     engine stopped. As a feed row like any other, an operator scanning for
+ *     it reads past it. So what went wrong is a banner ABOVE the phases now,
+ *     and the bookkeeping is grouped under the question it answers.
  *
  *  3. **A healthy turn could not say so.** The panel was never empty, so
  *     "nothing went wrong here" was not a state this screen could reach.
  *
  * And the header lied. `duration_ms` and `review_outcome` were read off
  * `agent_turn_completed`, which has neither field — they are on `turn_completed`,
- * the learning subsystem's record of the same turn, published in the same
+ * the engine's closing record of the same turn, published in the same
  * breath and sitting in the same query answer. So "Took" silently fell back to
  * the event span on every turn that ever ran, and "Review outcome" showed an
  * em dash while asserting underneath it that the value came from the turn's
@@ -100,7 +97,6 @@ import {
   BookOpenGlyph,
   ZapGlyph,
   CheckGlyph,
-  DatabaseGlyph,
   FileTextGlyph,
   CircleAlertGlyph,
   SplitGlyph,
@@ -164,14 +160,12 @@ import {
 import { DelegatedMark } from "~/components/Delegation.tsx";
 import { delegatedRuleOf } from "~/lib/delegation.ts";
 import { TURN_STOP } from "~/contract/turnbands.ts";
-import { useAgents, useConnection, useEvents, usePhaseEvents } from "~/lib/store-hooks.ts";
+import { useAgents, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
 import { callOfTurn, turnById } from "~/lib/seatturn.ts";
 import { seatOnTurn, UNSETTLED, WATCH_TAB } from "~/lib/turns.ts";
 import { itemAddress, turnItem } from "~/lib/work.ts";
 import type {
-  EventEnvelope,
   EventRecord,
-  FeedRow,
   LiveCall,
   LogRefusal,
   QueryRefusal,
@@ -191,8 +185,8 @@ import { EngineLine } from "~/components/InlineToken.tsx";
 interface TurnRecord {
   /** `agent_turn_completed` — the dashboard's summary: tokens, models, trigger. */
   summary: EventRecord | undefined;
-  /** `turn_completed` — the learning record: the clock, the outcome, the words. */
-  learning: EventRecord | undefined;
+  /** `turn_completed` — the closing record: the clock, the outcome, the words. */
+  completed: EventRecord | undefined;
 }
 
 /** The turn's length: its ending record's whole tally, else each segment's `duration_ms` summed. */
@@ -217,23 +211,6 @@ function str(event: EventRecord | undefined, key: string): string {
 }
 
 /**
- * The id of the newest `reflection_completed` for this turn the feed holds, or
- * "" for none — the push that says the turn's reflection pass is over.
- *
- * OFF THE PUSHED ENVELOPE'S PAYLOAD: a feed row the snapshot seeded carries
- * none, and that is the right answer for it — a sentinel that landed before
- * this page asked is already in the answer it got.
- */
-export function reflectionSentinel(feed: readonly FeedRow[], turnId: string): string {
-  if (turnId === "") return "";
-  for (const row of feed) {
-    if (row.type !== "reflection_completed") continue;
-    if ((row as EventEnvelope).payload?.turn_id === turnId) return row.id;
-  }
-  return "";
-}
-
-/**
  * How a turn ended, in the two words that mean different things.
  *
  * `outcome` is the EXECUTOR's own last word — delivered / no_action / blocked,
@@ -249,8 +226,8 @@ export function outcomeOf(rec: TurnRecord): {
   sub: string;
 } {
   const failed = field(rec.summary, "failed") === true;
-  const review = str(rec.learning, "review_outcome") || str(rec.summary, "decision");
-  const executor = str(rec.learning, "outcome");
+  const review = str(rec.completed, "review_outcome") || str(rec.summary, "decision");
+  const executor = str(rec.completed, "outcome");
   // THE FLAG IS AN ANSWER, so it is read BEFORE an absence of words is taken
   // for an absence of record. A turn the engine stopped before any phase
   // decided anything carries `failed: true` and no word at all — `decision`
@@ -486,12 +463,9 @@ export function useTurnView(turnId: string): TurnView {
   const liveCall = callOfTurn(seatRow, turnId);
 
   // THE ANSWER IS ASKED AGAIN when this turn moves on the stream: a phase of
-  // it lands, its seat's stage changes, or its reflection pass's sentinel
-  // lands. The `turn` query is answered once, and what the phases do not
-  // carry — a launch's announcement, a note's `agent_turn_steered`, what
-  // auxiliary calls spent, the reflection pass — arrives only in its
-  // answer. The engine publishes a turn's in-turn spend before its end, so
-  // that moment reads it whole.
+  // it lands or its seat's stage changes. The `turn` query is answered once,
+  // and what the phases do not carry — a launch's announcement, a note's
+  // `agent_turn_steered` — arrives only in its answer.
   // Each is a MOVE of the question (`moved`): the moves while a read is out
   // are answered by one read after it, never by giving it up, which left a
   // turn whose phases land faster than its read's round trip unread.
@@ -499,17 +473,13 @@ export function useTurnView(turnId: string): TurnView {
     () => phaseEvents.filter((ev) => fromPhaseEvent(ev)?.turnId === turnId).length,
     [phaseEvents, turnId],
   );
-  const feed = useEvents();
-  const reflected = useMemo(() => reflectionSentinel(feed, turnId), [feed, turnId]);
-  const moved = useRef({ landed, stage, reflected });
+  const moved = useRef({ landed, stage });
   useEffect(() => {
     const was = moved.current;
-    moved.current = { landed, stage, reflected };
-    // A sentinel that LEFT the feed's ring is no news about this turn.
-    const sentinel = reflected !== "" && reflected !== was.reflected;
-    if (was.landed === landed && was.stage === stage && !sentinel) return;
+    moved.current = { landed, stage };
+    if (was.landed === landed && was.stage === stage) return;
     turnMoved();
-  }, [landed, stage, reflected, turnMoved]);
+  }, [landed, stage, turnMoved]);
 
   const events = useMemo(() => [...(data?.events ?? [])].sort(oldestFirst), [data]);
 
@@ -641,13 +611,13 @@ export function useTurnView(turnId: string): TurnView {
   const rec: TurnRecord = useMemo(
     () => ({
       summary: events.findLast((e) => e.type === "agent_turn_completed"),
-      learning: events.findLast((e) => e.type === "turn_completed"),
+      completed: events.findLast((e) => e.type === "turn_completed"),
     }),
     [events],
   );
 
   // THE ENGINE'S OWN WALL CLOCK, off `turn_completed`, which carries it.
-  const measured = useMemo(() => turnDuration(events, rec.learning), [events, rec.learning]);
+  const measured = useMemo(() => turnDuration(events, rec.completed), [events, rec.completed]);
 
   // WHAT WENT WRONG, and whether this turn may say nothing did. Both are read
   // by the header, which is one component in two frames, so they are derived
@@ -750,7 +720,7 @@ export function useTurnView(turnId: string): TurnView {
     iterations: own.reduce((n, p) => Math.max(n, p.iteration), 0),
     story,
     trouble,
-    clean: trouble === 0 && !running && !cut && Boolean(rec.summary || rec.learning),
+    clean: trouble === 0 && !running && !cut && Boolean(rec.summary || rec.completed),
   };
 }
 
@@ -814,7 +784,7 @@ export function lead(prose: string): string {
  * replaced, which at least told them apart.
  */
 export function turnName(view: TurnView): string {
-  return lead(str(view.rec.learning, "plan_summary") || wokeBy(view));
+  return lead(str(view.rec.completed, "plan_summary") || wokeBy(view));
 }
 
 /**
@@ -839,9 +809,8 @@ function ownWork(view: Pick<TurnView, "own" | "launches">): PhaseRecord[] {
 }
 
 /**
- * What the Tokens fact's figure leaves out, said beside it: the workers' and
- * the judge's calls, nested under a phase, and the auxiliary spend inside the
- * turn. The figure and its note together are what the turn list counts for the
+ * What the Tokens fact's figure leaves out, said beside it: the workers'
+ * calls, nested under a phase, and the auxiliary spend inside the turn. The figure and its note together are what the turn list counts for the
  * same turn.
  */
 function tokenNote(view: TurnView): string | undefined {
@@ -1157,7 +1126,7 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
   // What the title could not take. Compared against the WHOLE summary rather
   // than recomputing the lead, so the two can never disagree about where the
   // sentence ended.
-  const summary = str(view.rec.learning, "plan_summary");
+  const summary = str(view.rec.completed, "plan_summary");
   const rest = summary !== "" && summary !== omit ? summary : "";
   if (!woke && !rest) return null;
   if (!rest && repeated && !trigger?.integration && !triggerId) return null;
@@ -1223,24 +1192,16 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
  * A BLOCK THAT FOUND NOTHING DID NOT FAIL, and the first version of this panel
  * said it did: a ✓/✗ column, four crosses down the left, reading as four
  * things that went wrong on a turn where nothing had. ✗ is a pass/fail
- * vocabulary and this is not a pass/fail question — a seat with no prior
- * episodes on this topic and nothing in its diary yet has empty blocks and a
+ * vocabulary and this is not a pass/fail question — a turn woken outside a
+ * thread, with no open asks and no system named, has empty blocks and a
  * perfectly healthy prompt.
  *
  * So it leads with what the prompt actually GOT, sized, and the rest is one
  * quiet line naming them. Absence is rendered as absence.
- *
- * The one genuinely diagnostic state stays called out: a GATED block is not
- * empty, it was never searched — the trigger was a bare pointer, so the
- * aux-LLM call was skipped and the executor searches later with
- * `search_knowledge` instead. That distinction is a configuration problem
- * versus a quiet turn, and it is the whole reason the engine puts
- * `trigger_requires_recon` on the wire.
  */
 function Given({ blocks, weights }: { blocks: PrefetchBlock[]; weights: PromptWeight[] }) {
   const got = blocks.filter((b) => b.hit);
-  const gated = blocks.filter((b) => !b.hit && b.gated);
-  const empty = blocks.filter((b) => !b.hit && !b.gated);
+  const empty = blocks.filter((b) => !b.hit);
   return (
     <Card padding="sm">
       <Card.Header icon={<BookOpenGlyph size="sm" />} subtitle="What each prompt was built from">
@@ -1306,12 +1267,6 @@ function Given({ blocks, weights }: { blocks: PrefetchBlock[]; weights: PromptWe
               Built from the seat&rsquo;s identity and the trigger only.
             </span>
           )
-        )}
-        {gated.length > 0 && (
-          <Callout variant="neutral">
-            Not searched: {list(gated.map((b) => b.label))}. The agent searches later when it needs
-            to.
-          </Callout>
         )}
         {empty.length > 0 && (
           <span className="t-caption measure">
@@ -1855,7 +1810,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
           nodes: view.nodes,
           record: {
             agent_turn_completed: rec.summary?.payload ?? null,
-            turn_completed: rec.learning?.payload ?? null,
+            turn_completed: rec.completed?.payload ?? null,
           },
           phases,
           events,
@@ -1976,9 +1931,9 @@ export function TurnScreen({ turnId }: { turnId: string }) {
     () => JSON.stringify(rec.summary?.payload ?? {}, null, 2),
     [rec.summary],
   );
-  const learningJSON = useMemo(
-    () => JSON.stringify(rec.learning?.payload ?? {}, null, 2),
-    [rec.learning],
+  const completedJSON = useMemo(
+    () => JSON.stringify(rec.completed?.payload ?? {}, null, 2),
+    [rec.completed],
   );
 
   return (
@@ -2182,19 +2137,6 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                     </Card>
                   )}
 
-                  {story.leftBehind.length > 0 && (
-                    <Card padding="none">
-                      <Card.Header
-                        icon={<DatabaseGlyph size="sm" />}
-                        count={story.leftBehind.length}
-                        subtitle="the reflection pass, once the phases were done"
-                      >
-                        <Card.Title>What the seat learned</Card.Title>
-                      </Card.Header>
-                      <EventList events={story.leftBehind} actor={role} />
-                    </Card>
-                  )}
-
                   {story.rest.length > 0 && (
                     <Card padding="none">
                       <Card.Header
@@ -2210,7 +2152,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
 
                   <Absorbed groups={absorbed} />
 
-                  {(rec.summary || rec.learning) && (
+                  {(rec.summary || rec.completed) && (
                     <Card padding="sm">
                       <Card.Header icon={<FileTextGlyph size="sm" />} subtitle="closing events">
                         <Card.Title>The turn&rsquo;s own record</Card.Title>
@@ -2262,10 +2204,10 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                             />
                           </Disclosure>
                         )}
-                        {rec.learning && (
+                        {rec.completed && (
                           <Disclosure
-                            title="Learning record"
-                            actions={<CopyButton text={learningJSON} title="copy this record" />}
+                            title="Turn completed event"
+                            actions={<CopyButton text={completedJSON} title="copy this record" />}
                           >
                             <CodeBlock
                               plain
@@ -2273,7 +2215,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                               selectable
                               language="json"
                               label="turn_completed, as JSON"
-                              code={learningJSON}
+                              code={completedJSON}
                             />
                           </Disclosure>
                         )}

@@ -474,7 +474,7 @@ export function PagePeek({ id }: { id: string }) {
               title={page.title}
               status={
                 <span className="row gap-1">
-                  <PageTags status={page.status} skill={data.skill} onboarding={data.onboarding} />
+                  <PageTags status={page.status} skill={data.skill} />
                 </span>
               }
               facts={pageFacts(data, who, now)}

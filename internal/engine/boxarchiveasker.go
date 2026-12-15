@@ -1,0 +1,220 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
+)
+
+// A conversation's next turn launched on another node asks the node keeping
+// its last turn's box to seal it now (internal/sandbox, boxask.go): this file
+// is the asker's half, run by the launch's probe before its lead is written
+// ([keptBoxBasis]). It asks the keeper's boot its presence names, once more at
+// the boot a `restarted` answer names, and waits [boxArchiveWait] at most; an
+// ask nobody serves (an older build, a node gone) returns at once
+// (internal/queue's Ask), so only a keeper that is there costs a wait.
+
+// boxArchiveWait is how long a launch waits for the keeper's answer: two seals
+// at the 1,280 MiB bound (the one running there and this one), each at the
+// slowest measured, 168 s, plus [sandbox.BoxArchiveCrossings], rounded up to
+// the minute: 2 × 168 s + 20 s = 356 s. That 168 s seal was unpaced and cold,
+// under a disk spike (25% iowait, 75 s of full I/O pressure); uncontended the
+// same rule gives 162 s (66-71 s each at 22 MB/s, the slowest store pace the
+// docs assume). The headroom also covers a keeper whose cores are busy with
+// its boxes (inferred, not measured). A wait that runs out starts the turn in
+// a new box (`archive_slow`), never in a wrong one. Figures and runs:
+// docs/concepts/code-sandbox.md, "A box asked for".
+const boxArchiveWait = 6 * time.Minute
+
+// boxAsker is the launch a box kept on another node is asked for: its seat,
+// its turn and the conversation the turn serves.
+type boxAsker struct{ handle, turn, conversation string }
+
+// boxAsker is the launch's asker of a box kept on another node.
+func (l *agentLauncher) boxAsker() boxAsker {
+	return boxAsker{handle: l.seat.Handle(), turn: l.turn.RunID, conversation: l.turn.ConversationKey}
+}
+
+// keptAsk is one ask: keptOn is the node keeping baseTurn's box, as the base's
+// end names it.
+type keptAsk struct {
+	keptOn, baseTurn string
+	asker            boxAsker
+}
+
+// movedBox is how an ask ended: object, the sealed box's object as the keeper
+// named it, or loss, why the launch starts in a new box; zero where nothing
+// was asked.
+type movedBox struct {
+	object string
+	loss   executorkeep.BoxLoss
+}
+
+// boxMover asks the node keeping a box to seal it to move here
+// ([Engine.moveKept]).
+type boxMover interface {
+	moveKept(ctx context.Context, ask keptAsk) movedBox
+}
+
+// boxArchiveAnswer is how an ask ended, as the wait is counted
+// ([metrics.ExecutorBoxArchiveWait]).
+type boxArchiveAnswer string
+
+const (
+	answerSealed    boxArchiveAnswer = "sealed"
+	answerUnsealed  boxArchiveAnswer = "unsealed"
+	answerBusy      boxArchiveAnswer = "busy"
+	answerRefused   boxArchiveAnswer = "refused"
+	answerWithdrawn boxArchiveAnswer = "withdrawn"
+	// answerNone is no answer within the wait; answerUnserved an ask nobody
+	// serves, answered by nobody at once; answerUnsent one never sent.
+	answerNone     boxArchiveAnswer = "none"
+	answerUnserved boxArchiveAnswer = "unserved"
+	answerUnsent   boxArchiveAnswer = "unsent"
+)
+
+// moveKept asks the node keeping ask's box, as its presence names it running,
+// to seal it to move here: nothing where it is kept here or nowhere, or this
+// node has no channel to ask on.
+func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
+	if ask.keptOn == "" || ask.keptOn == e.id || e.archiveAsks == nil || e.backends == nil ||
+		e.backends.Queue == nil || e.backends.Coord == nil {
+		return movedBox{}
+	}
+	// THE KEEPER'S PROCESS, `{node}:{boot}`: its presence lease is held under
+	// the incarnation New mints (internal/seat's renewNodePresence), the one
+	// its replies name and its serve admits asks to.
+	keeper, err := coord.Holder(ctx, e.backends.Coord, coord.NodeResource(ask.keptOn))
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "executor_box_keeper_unread", "turn_id", ask.asker.turn, "base_turn", ask.baseTurn,
+			"node", ask.keptOn, "error", err.Error(), "detail", "the launch starts in a new box")
+		return movedBox{loss: executorkeep.BoxFailed}
+	case keeper == "":
+		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
+			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box holds no presence, so the "+
+				"launch starts in a new box")
+		return movedBox{loss: executorkeep.BoxKeeperGone}
+	}
+	began := time.Now()
+	reply, answer := e.askKeeper(ctx, keeper, ask)
+	waited := time.Since(began)
+	e.metrics.Observe(metrics.ExecutorBoxArchiveWait, waited, metrics.Attrs{"answer": string(answer)})
+	moved := movedOf(reply, answer)
+	log.InfoContext(ctx, "executor_box_archive_asked", "turn_id", ask.asker.turn, "base_turn", ask.baseTurn,
+		"keeper", keeper, "answer", string(answer), "waited", waited.String(), "object", moved.object,
+		"loss", string(moved.loss), "detail", reply.Detail)
+	return moved
+}
+
+// askKeeper puts the ask to process keeper and reads its answer within
+// [boxArchiveWait], asking ONCE more, at once, the boot a `restarted` answer
+// names: after a crash the presence names the old boot until its lease lapses.
+// A second `restarted`, an answer from another node, or one this node cannot
+// open, is refused: two boots answering as one node, or not the fleet's.
+func (e *Engine) askKeeper(ctx context.Context, keeper string, ask keptAsk) (sandbox.BoxArchiveReply,
+	boxArchiveAnswer) {
+
+	wire := e.archiveAsks.wire
+	waiting, cancel := context.WithTimeout(ctx, boxArchiveWait)
+	defer cancel()
+	deadline, _ := waiting.Deadline()
+	req := sandbox.BoxArchiveRequest{Version: sandbox.BoxArchiveWireVersion, Deadline: deadline,
+		From: e.incarnation, Handle: ask.asker.handle, BaseTurn: ask.baseTurn, Turn: ask.asker.turn,
+		ConversationKey: ask.asker.conversation}
+	refused := func(detail string) (sandbox.BoxArchiveReply, boxArchiveAnswer) {
+		return sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveRefused, Detail: detail}, answerRefused
+	}
+	for followed := false; ; followed = true {
+		req.Node, req.ID, req.WaitMS = keeper, signedask.NewID(), signedask.WaitMS(time.Until(deadline))
+		body, err := wire.SealRequest(req)
+		if err != nil {
+			return sandbox.BoxArchiveReply{Detail: err.Error()}, answerUnsent
+		}
+		replies, err := e.backends.Queue.Ask(waiting, boxArchiveSubject(ask.keptOn), body, 1)
+		switch {
+		case err != nil:
+			return sandbox.BoxArchiveReply{Detail: err.Error()}, answerUnsent
+		case len(replies) == 0 && ctx.Err() != nil:
+			// THE LAUNCH ENDED, not the wait: a launch cancelled or its seat
+			// lost says nothing of how slow its keeper is.
+			return sandbox.BoxArchiveReply{Detail: "the launch ended while it waited: " + ctx.Err().Error()},
+				answerUnsent
+		case len(replies) == 0 && waiting.Err() == nil:
+			return sandbox.BoxArchiveReply{Detail: "no process of " + ask.keptOn + " serves the ask"},
+				answerUnserved
+		case len(replies) == 0:
+			return sandbox.BoxArchiveReply{Detail: fmt.Sprintf("no answer within %s", boxArchiveWait)},
+				answerNone
+		}
+		reply, why, err := wire.OpenReply(replies[0], req.ID)
+		switch node, _, ok := incarnation.Split(reply.Node); {
+		case err != nil:
+			return refused("an answer this node cannot open: " + err.Error())
+		case why != "":
+			return refused(why)
+		case !ok || node != ask.keptOn:
+			return refused(fmt.Sprintf("an answer from %q, for an ask of %s", reply.Node, ask.keptOn))
+		case reply.Code != sandbox.BoxArchiveRestarted:
+			return reply, answerOf(reply.Code)
+		case followed:
+			return refused(fmt.Sprintf("two processes answer as %s (%s and %s)", ask.keptOn, keeper, reply.Boot))
+		}
+		if of, _, ok := incarnation.Split(reply.Boot); !ok || of != ask.keptOn || reply.Boot == keeper {
+			return refused(fmt.Sprintf("a restart naming the boot %q, not another boot of %s", reply.Boot,
+				ask.keptOn))
+		}
+		keeper = reply.Boot
+	}
+}
+
+// answerOf is how the wait counts a keeper's answer; a code this build does
+// not know, a later build's, is refused.
+func answerOf(code sandbox.BoxArchiveCode) boxArchiveAnswer {
+	switch code {
+	case sandbox.BoxArchiveSealed:
+		return answerSealed
+	case sandbox.BoxArchiveUnsealed:
+		return answerUnsealed
+	case sandbox.BoxArchiveBusy:
+		return answerBusy
+	case sandbox.BoxArchiveWithdrawn:
+		return answerWithdrawn
+	}
+	return answerRefused
+}
+
+// movedOf is what the launch makes of the keeper's answer: the object to
+// restore, or why it starts in a new box.
+func movedOf(reply sandbox.BoxArchiveReply, answer boxArchiveAnswer) movedBox {
+	switch answer {
+	case answerSealed:
+		if reply.Object == "" {
+			return movedBox{loss: executorkeep.BoxArchiveMissing}
+		}
+		return movedBox{object: reply.Object}
+	case answerUnsealed:
+		if reply.Loss == "" || !reply.Loss.Valid() {
+			return movedBox{loss: executorkeep.BoxFailed}
+		}
+		return movedBox{loss: reply.Loss}
+	case answerBusy:
+		return movedBox{loss: executorkeep.BoxKeeperBusy}
+	case answerWithdrawn:
+		return movedBox{loss: executorkeep.BoxKeeperWithdrawn}
+	case answerNone:
+		return movedBox{loss: executorkeep.BoxArchiveSlow}
+	case answerUnserved:
+		return movedBox{loss: executorkeep.BoxKeeperGone}
+	case answerUnsent:
+		return movedBox{loss: executorkeep.BoxFailed}
+	}
+	return movedBox{loss: executorkeep.BoxKeeperRefused}
+}

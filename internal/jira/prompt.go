@@ -26,19 +26,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Backend }
 
-// RequiresRecon implements [notify.Prompt]: always, because a Jira webhook
-// is a POINTER.
-//
-// It says an issue changed and carries one field's before and after; it does
-// not carry the status, the priority, the acceptance criteria or the comment
-// thread that make the change mean anything. The seat has to fetch the issue
-// before it can act, which is what the "Get full context" block below tells
-// it to do — so the two answer on the same condition, and a payload naming
-// no issue is one the parser never routed.
-func (Prompt) RequiresRecon(n notify.Inbound) bool {
-	return n.Metadata["issue_key"] != ""
-}
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject is the
 // issue's key and summary, which on a comment is the only place the topic is
 // named at all.
@@ -264,12 +251,8 @@ func whatChanged(b *strings.Builder, meta map[string]string) {
 	}
 }
 
-// getFullContext is the recon pointer, on the same condition
-// [Prompt.RequiresRecon] answers.
-//
-// The two must agree: the flag tells the turn-start prefetch not to bother filtering
-// against a pointer, and this block is what makes the pointer followable. A
-// flag set without the block sends a seat looking with nothing to look for.
+// getFullContext is the recon pointer: a Jira webhook carries one field's
+// before and after, so the seat fetches the issue it names before it acts.
 func getFullContext(b *strings.Builder, meta map[string]string) {
 	key := meta["issue_key"]
 	if key == "" {

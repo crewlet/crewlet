@@ -45,7 +45,7 @@ seat's copy of the harness can see, and how its answer is read back.
 > ([Check the vendor's terms](#check-the-vendors-terms)). In return you
 > get the vendor's own harness for every model it ships, the day it ships:
 > its loop, tool calling and cache. A seat's phase runs in that loop, which calls
-> the seat's tools over MCP; a cheap side call (a summary, a judge) is a launch of
+> the seat's tools over MCP; a cheap side call (a summary, a triage) is a launch of
 > its own. See [Auxiliary work and latency](#auxiliary-work-and-latency).
 
 ---
@@ -110,7 +110,7 @@ doing the seat's work and code work alike; this build has a harness runner for
 `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` only, each listed by its built-in profile's
 `executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer,
 workers and side passes (`llm_review`, `llm_subagent`,
-`llm_judge`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
+`llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
 its only working tools. A seat whose `llm` chain holds no entry on one of those
 twelve is refused on the write ([Where the harness runs](#where-the-harness-runs)).
 
@@ -398,14 +398,14 @@ tool call or exit — process launch, model answers and the harness's own retrie
 and backoff. The seat's tools are not on the clock (each has its own deadline), so
 a run driving a phase through many requests and calls is never cut for length, only
 for a stretch with no progress the engine could see. A text function (a summary, a
-judge) is one stretch from launch to exit. Ten minutes because a stretch is at
+triage) is one stretch from launch to exit. Ten minutes because a stretch is at
 least one answer of a current model, thinking against a 128K-token output cap,
 which runs that long at the tail; two minutes was measured cutting off the calls
 doing the most work. The launch comes on top of the first stretch. On breach the
 process *group* is terminated (helpers go too) and the call is reported as
 `timeout`, which the seat's fallback chain carries to its next entry. `0` takes the
 default; a negative value is refused. It bounds the **phases on this host** only
-(reviewer, worker, onboarding pass, side pass): an executor run is its harness's
+(reviewer, worker, side pass): an executor run is its harness's
 own detached run in a box, never stopped on a clock, its rounds capped only where
 the seat or company sets a turn cap (`role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`).
@@ -531,7 +531,7 @@ store, not on the profile.
 `effort` sets how hard the entry's model reasons, in the harness's own words.
 Absent, the engine passes nothing and the harness runs at its default. Set, it
 reaches every run on the entry: the phases on this host (reviewer, workers,
-onboarding, side passes, Ask Crewlet's questions, a model check) and an executor
+side passes, Ask Crewlet's questions, a model check) and an executor
 run in a box.
 
 Levels are each harness's own, not one vocabulary: Claude Code has no `none` or
@@ -581,7 +581,7 @@ for it:
 - **No effort and no thinking switch.** Thinking is the harness's configuration of
   the model, or the model you pick; change a model that spends its whole answer
   thinking with `model`.
-- **No output cap.** A caller needing a short answer (the round-cap judge, a
+- **No output cap.** A caller needing a short answer (a wake triage, a
   summary) asks in its prompt, the one channel every harness reads, and
   [token budgets](../getting-started/quickstart.md#token-budgets-optional) bound
   what a seat spends.
@@ -601,7 +601,7 @@ check it against the version `crewlet llm doctor` reports.
 
 ## Per-phase models
 
-Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_subagent`, `llm_judge` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
+Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_subagent` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
 
 The model goes on the harness's `--model`, so one entry is one model; per-phase models mean one entry per model:
 
@@ -625,7 +625,6 @@ roles:
   - name: Engineer
     llm: [opus, claude-key]         # the executor: the plan first, the key when it is spent
     llm_review: sonnet              # the reviewer, on a cheaper model
-    llm_judge: haiku                # see the latency note below
     llm_triage: haiku               # a busy seat's wake triage
 ```
 
@@ -649,16 +648,15 @@ does for another harness's bundle, until it is replaced: sign the new harness in
 
 ### Auxiliary work and latency
 
-No turn waits on a side call before it starts: the turn-start blocks ask no model, and nothing after a turn asks one ([Agent Learning](agent-learning.md)). `llm_judge` serves the onboarding pass's round-cap [extension judge](turn-engine.md#round-cap-extension-judge), the one pass the engine extends; the executor is its harness's own run, capped by its `max_turns`. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so each pays a launch, and each has a **fixed deadline** no entry setting widens:
+No turn waits on a side call before it starts: the turn-start blocks ask no model, and nothing after a turn asks one. `llm_triage` serves the [triage](turn-engine.md#per-phase-llm-models) of a wake that reaches a seat while its run works, from somebody other than the run's requester. Each call is one harness process, so it pays a launch, and it has a **fixed deadline** no entry setting widens:
 
 | Calls | Deadline |
 |---|---|
-| The extension judge | 30 s |
 | A busy seat's wake triage (`llm_triage`, [ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)), the whole decision | 90 s |
 
-The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. They are fixed because the judge runs on a phase already out of rounds and the triage holds the seat's router until it answers. A call cut off degrades rather than fails: the judge falls through to the rescue it was there to avoid, the triage leaves the wake for a turn of its own. A slow side model quietly does less.
+The entry's `timeout_seconds` caps the process; these cap the *call*; whichever ends first ends it. It is fixed because the triage holds the seat's router until it answers. A call cut off degrades rather than fails: the triage leaves the wake for a turn of its own. A slow side model quietly does less.
 
-**Point `llm_judge` and `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off at thirty seconds.
+**Point `llm_triage` at a fast, cheap model** (`haiku` on Claude Code, a small open model on OpenCode), not the seat's own: a frontier model thinking at length behind a Node launch is the shape most likely to be cut off.
 
 ---
 
@@ -835,11 +833,10 @@ home that the profile does not write: instructions, skills, commands, agents,
 hooks, shell start files and a model settings cache (`grok`'s). They are deleted whenever none of the seat's
 calls is in flight: as its first call opens a generation and as its last closes
 it ([Concurrency within a seat](#concurrency-within-a-seat)). This covers the
-engine-host calls (reviewer, delegated workers, onboarding, side passes); a
+engine-host calls (reviewer, delegated workers, side passes); a
 kept session would be a second, invisible memory, making calls non-reproducible
-and carrying one task's context into the next. Crewlet's memory is the
-[agent diary](agent-learning.md), the episode store and, for a seat's executor,
-its **sessions, kept per conversation**: taken out of the executor's box when
+and carrying one task's context into the next. What a seat's executor carries
+is its **sessions, kept per conversation**: taken out of the executor's box when
 its run ends, sealed into the object store under the turn's row of the executor
 log, and continued by the turn's relaunches and its conversation's next turn,
 whose brief says which session it continues and how earlier turns ended
@@ -968,7 +965,7 @@ tool rides a prompt and no call is read out of a model's prose
 Where the loop runs, what else it may touch and how long it lives are the
 **phase's** to decide, never the entry's; there is no setting for it:
 
-| | A seat's executor | Every other phase — the reviewer, a delegated worker, the onboarding pass, a side pass |
+| | A seat's executor | Every other phase — the reviewer, a delegated worker, a side pass |
 |---|---|---|
 | Where it runs | a sandbox box: the launching entry's `run_in`, else `providers.sandbox.default_run_in` | a subprocess of this engine |
 | The harness's shell and editor | **enabled** — the run is a fully permissioned harness | denied — the seat's tools are its only working tools |
@@ -1041,7 +1038,7 @@ off from is announced against the turn as `provider_fallback`, as a call's is.
 
 **The run names the model exactly as the entry's other calls do.** An entry's
 `model` is in its harness's own grammar, and every call the entry makes on this
-host (reviewer, worker, round-cap judge, wake triage, fallback), like an
+host (reviewer, worker, wake triage, fallback), like an
 executor run, hands it to the harness as written (`${VAR}` resolved, through the
 profile's `model_args`). For `opencode` the grammar is `<provider>/<model>`,
 split at the first slash, so one value serves both:
@@ -1149,10 +1146,9 @@ own, so the engine's tool loop cannot see one end in prose or ask the model
 again: a run whose model writes its report as text instead of calling
 `submit_work` over the bridge comes back with no submission, and the phase is
 rescued as `incomplete` straight away. On this host a phase that finishes by a
-call — the reviewer by `submit_review`, a worker by `submit_result`, the
-onboarding pass by `mark_onboarded` — follows the same ending with another run,
-opened by a corrective naming its tool, up to twice (see
-[Turn Engine](turn-engine.md#round-cap-extension-judge)). The executor's run has
+call — the reviewer by `submit_review`, a worker by `submit_result` — follows
+the same ending with another run, opened by a corrective naming its tool, up to
+twice (see [Turn Engine](turn-engine.md#finishing-correctives)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
 Its requests are uncapped unless the seat's `role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`, sets a turn cap, which its harness's own
@@ -1343,7 +1339,7 @@ A profile declares each of the two kinds its harness has:
 | Call | First | Then | Then |
 |---|---|---|---|
 | A seat's run — every harness run of a phase, the seat's tools served to it (an `llm.Request` with `Agent` set) | `append_system_prompt` | `system_prompt` | the transcript |
-| Every other call: a side pass the engine runs on the seat's behalf — the round-cap judge, the wake triage | `system_prompt` | `append_system_prompt` | the transcript |
+| Every other call: a side pass the engine runs on the seat's behalf — the wake triage | `system_prompt` | `append_system_prompt` | the transcript |
 
 **A seat keeps the vendor's prompt**: it is written for an agent and moves with
 every model the vendor ships, and the seat's prompt follows it. **A side pass
@@ -1525,8 +1521,8 @@ append_system_prompt:
   next.
 - `{system}` substitutes the text itself into argv, for a harness with no file
   variant. A seat's system prompt carries the org chart, policies, the seat's
-  backstory and roster, and its `## Personal memory` and `## Similar prior work`
-  prefetches; on argv all of it is readable by every account on the machine
+  backstory and roster, and its prefetched blocks (the chat thread it was woken
+  in, among them); on argv all of it is readable by every account on the machine
   through `/proc/<pid>/cmdline`, and bounded by `ARG_MAX` (256 KB on macOS, the
   limit `grok`'s channels live under).
 
@@ -1898,7 +1894,7 @@ For one harness run, the phase's tools are served as an MCP server named `crewle
 
 **Each listed tool's schema is also a resource**, `crewlet-tool:///<tool>`, for a harness that names a tool to its model alone and has the model read its schema: Antigravity CLI, whose model reads it with `read_resource` on a phase with no file tool. A read answers only a tool the run lists at that moment, so a tool activated mid-run is read at once and a model reads nothing it could not call.
 
-**A profile with no `mcp` block cannot be handed tools.** Its entry still answers a text function (a judge, classifier, summary), and a seat's phase on it is refused, naming `overrides.mcp`. Every built-in profile has one; `custom` starts without.
+**A profile with no `mcp` block cannot be handed tools.** Its entry still answers a text function (a triage, classifier, summary), and a seat's phase on it is refused, naming `overrides.mcp`. Every built-in profile has one; `custom` starts without.
 
 ### Every call passes the phase's gates
 
@@ -1907,7 +1903,7 @@ The harness decides *when* to call; the phase decides *whether*. Every call reac
 - **The grant and the skill guard** are the phase's tool surface. A call naming a tool the phase does not offer now is answered and runs nothing, as is a call made under another name than the model asked for: Hermes rewrites a name its list does not hold to a close one that it does, and runs that with the model's arguments.
 - **The seat fence** before every run and before and after every call, because calls are what reach outside the engine. A node whose lease on the seat moved stops there.
 - **The budget.** Each model request is charged as the harness's record shows it, before any call it asked for runs; a charge the counter refuses cuts the phase and none of that request's calls run. A full window is asked about only where the harness would ask its model again (once every call of a response is answered), never as a call is admitted, so the calls of the request that filled it still run, and a submission among them still finishes the phase.
-- **The round cap.** A round is one model request. The last allowed round's calls run, their answers are withheld, and the run ends with the phase out of rounds (`exhausted_rounds`), where the [round-cap judge](turn-engine.md#round-cap-extension-judge) takes over. A window the last round filled is a phase out of rounds, not one the budget refused.
+- **The round cap.** A round is one model request. The last allowed round's calls run, their answers are withheld, and the run ends with the phase out of rounds (`exhausted_rounds`), which is [rescued](turn-engine.md#finishing-correctives). A window the last round filled is a phase out of rounds, not one the budget refused.
 - **A call that ends or parks the phase runs alone**, a terminator (`submit_work`, `submit_review`, …) or a detached call (a proposal Ask Crewlet parks its turn on), after every other call of its response has run, so a delivery made beside a submission is recorded before the submission is judged. It waits only for calls the harness could be making beside it (the profile's `concurrency`), and at most two seconds.
 - **A call too long to hold the harness for**, still running a tenth of the harness's tool timeout (at least five seconds) before it would fire, is answered "still running". The run ends, the call goes on, and the next run is handed its result. (A harness giving up on a call the engine still ran would send its model to make it again.)
 - **A person's note** ends the run once the calls of the response it arrived during are answered, and the next run reads it as a **user message**, never inside a tool's result, which any tool's output could imitate (see [Steering a running turn](turn-engine.md#steering-a-running-turn)).
@@ -2026,7 +2022,7 @@ Output that is not JSON is still an answer: a banner, a warning, or the vendor's
 A model that spends its whole output budget on hidden reasoning exits 0, reports success, bills output tokens and leaves the answer field **empty**. That is a *model* outcome, so the backend hands it back as an answer of nothing rather than an outage:
 
 - **The round is charged.** An empty answer costs tokens and reaches the budget.
-- **The tool loop asks again.** A run whose model stopped with nothing, or, in a phase that finishes by a call, with prose and no call, is followed by another run opened by a corrective. In every phase that finishes by a call (the reviewer, onboarding, a worker) it is the finishing corrective naming the phase's submission, up to twice in a row on one allowance with a round that answered in prose: a round without the call ends the phase only into its rescue, so a second identical send is worth its round. A loop that does not finish by a call gets a single corrective naming what went wrong: a prose answer is a legitimate finish there, and there is no rescue for a second nudge to beat.
+- **The tool loop asks again.** A run whose model stopped with nothing, or, in a phase that finishes by a call, with prose and no call, is followed by another run opened by a corrective. In every phase that finishes by a call (the reviewer, a worker) it is the finishing corrective naming the phase's submission, up to twice in a row on one allowance with a round that answered in prose: a round without the call ends the phase only into its rescue, so a second identical send is worth its round. A loop that does not finish by a call gets a single corrective naming what went wrong: a prose answer is a legitimate finish there, and there is no rescue for a second nudge to beat.
 - **It is counted.** `empty_answer_rounds` on the phase record is the number of rounds that reached nobody. It shows in `crewlet llm doctor`, which names an empty answer as such rather than `it said: ""`.
 
 If it repeats, change the entry's **`model`**. There is no per-call effort or thinking budget to turn down: a headless harness takes neither, and its own configuration of the model is the harness's (see [What an entry does not set](#what-an-entry-does-not-set)).
@@ -3072,7 +3068,7 @@ ready, an admin's week of tokens, and the fleets), then **Models**, every model'
 sign-in; **Fleets**, every LLM fleet with its members, their status and usage, its utilization
 strategy and who it serves now; and **Who runs on which model**, Ask Crewlet, the Advisor and every
 seat by name, each with its picker and its status. A seat opens to a row per job the engine resolves
-for it (its executor, then `review`, `subagent`, `judge` and `triage`), each with its
+for it (its executor, then `review`, `subagent` and `triage`), each with its
 own picker. Every picker lists **Fleets**, then **Models**, as the org editor's seat pickers do; a
 fleet with no members is an ordinary choice, and a seat on one reads *No members yet* until a member
 joins. A pick asks once, then writes: every job of a seat writes `llm` alone and clears the four
@@ -3111,9 +3107,9 @@ of each harness is held to its profile by
 `internal/config.TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads`.
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,
-and the confirm names each one dropped. The jobs with a fixed deadline (the
-round-cap judge and the wake triage, [Auxiliary work and latency](#auxiliary-work-and-latency))
-mark a fast model in their pickers and never refuse another. A helper's model takes effect when a
+and the confirm names each one dropped. The job with a fixed deadline (the wake
+triage, [Auxiliary work and latency](#auxiliary-work-and-latency)) marks a fast
+model in its picker and never refuses another. A helper's model takes effect when a
 node applies the revision, with no restart: Ask Crewlet and the Advisor read it from the revision the
 node runs on every call, and the dashboard asks again when the node applies one.
 
@@ -3439,8 +3435,8 @@ skips all three and says so on each line.
   process. It is not a remote service, and the container image ships no harness; see
   [Installation](../getting-started/installation.md#a-harness).
 - **Latency.** Every harness run is a process launch before its first model call; a phase pays it
-  once per run, a side call once per call. Point `llm_judge` and `llm_triage` at a
-  fast, cheap model; their deadlines are fixed ([Auxiliary work and latency](#auxiliary-work-and-latency)).
+  once per run, a side call once per call. Point `llm_triage` at a fast, cheap
+  model; its deadline is fixed ([Auxiliary work and latency](#auxiliary-work-and-latency)).
 - **A seat's tools are separated from another user's, not from another seat's.** The session
   directory admits the engine's own user and every seat's harness runs as that user, so what keeps
   one seat's model off another's tools is its harness's tool confinement (no shell). A profile whose

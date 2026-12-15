@@ -100,8 +100,7 @@ type Reserved struct {
 	Skills string
 
 	// Root is the organisation's own container — what is true of the
-	// whole company, starting with the Onboarding page every seat reads
-	// first — and an agent may not ADD a page there. A new page at the top
+	// whole company — and an agent may not ADD a page there. A new page at the top
 	// of the company is a person's decision; a seat publishes into its own
 	// team's space. The pages already there are ordinary pages, searched
 	// and routed like any other, so a seat keeping one current, renaming
@@ -672,8 +671,7 @@ func (s *Store) refuseReserved(actor Actor, container string, creating bool) err
 	}
 	if root := ContainerKey(held.Root); creating && root != "" && root == key {
 		return fmt.Errorf("%w: %s is the organisation's own container — what "+
-			"is true of the whole company, starting with the Onboarding page "+
-			"every seat reads first — and a new page there is a person's "+
+			"is true of the whole company — and a new page there is a person's "+
 			"decision. Write this in your team's space, or ask a person to "+
 			"publish it at the top of the company; the pages already there "+
 			"can be edited and commented on as usual", ErrReserved, key)

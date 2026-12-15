@@ -1063,16 +1063,6 @@ export const WORKSPACES: WorkspaceRow[] = [
         path: ["doclet", "skills"],
         hint: "Skills agents use and learn",
       },
-      {
-        key: "diaries",
-        label: "Agent diaries",
-        icon: "brain",
-        path: ["doclet", "diaries"],
-        hint: "What each agent remembers",
-        // EVERY SEAT'S MEMORY AT ONCE is admin's; a lead reads their own
-        // seats' memory on each seat's page.
-        grants: ["admin"],
-      },
     ],
   },
   {
