@@ -488,6 +488,47 @@ func TestASetupsTreeIsPutBackWhateverAJobPutInItsPlace(t *testing.T) {
 	}
 }
 
+// A SETUP FILE STILL AS THE SETUP LEFT IT STAYS, never removed for the
+// put-back to make again: its copy changed or gone, the file is the setup's
+// all the same and its scope not lost. Nor does a file that is put back take
+// its skill's unlisted state with it, which no copy holds.
+//
+// Mutations, each red: keep nothing the judge names; judge by the copy before
+// the file; leave a file to put back out of what is kept.
+func TestASetupFileStillInPlaceOutlivesItsCopy(t *testing.T) {
+	t.Parallel()
+	const rel = "skills/from-setup/ref.md"
+	for name, change := range map[string]func(file, copied string) error{
+		"its copy rewritten": func(_, copied string) error { return os.WriteFile(copied, []byte("changed\n"), 0o600) },
+		"its copy gone":      func(_, copied string) error { return os.Remove(copied) },
+		"the file rewritten": func(file, _ string) error { return os.WriteFile(file, []byte("changed\n"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			paths := PathsFor(box)
+			put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+			put(t, home, "skills/from-setup/.git/HEAD", "ref: refs/heads/main\n")
+			put(t, home, rel, "reference\n")
+			want := treeOf(t, filepath.Join(home, "skills/from-setup"))
+			first := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			copies := filepath.Join(paths.memorySetupCopy(), strings.TrimPrefix(home, paths.Home+"/"))
+			for _, p := range []string{rel, "skills/from-setup/SKILL.md"} {
+				if err := change(filepath.Join(home, p), filepath.Join(copies, p)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{From: first})
+			if got := treeOf(t, filepath.Join(home, "skills/from-setup")); !maps.Equal(got, want) {
+				t.Errorf("after the next clear the setup's skill is %v, want %v", got, want)
+			}
+			if take, err := r.TakeMemory(t.Context(), box, nil); err != nil || leftByPath(take)[hermesSkillsDir] != "" {
+				t.Errorf("the next take names the skills %q (%v), want nothing lost", leftByPath(take)[hermesSkillsDir], err)
+			}
+		})
+	}
+}
+
 // A COPY WHOSE MODE A JOB CHANGED TOO VOUCHES FOR NOTHING, its content the
 // setup's still: a script put back from it would not run, so it is removed and
 // its scope named, as for a copy rewritten.
