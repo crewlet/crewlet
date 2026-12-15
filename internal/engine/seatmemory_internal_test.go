@@ -209,3 +209,35 @@ func TestDeletingWhatIsGoneSaysSo(t *testing.T) {
 			"refused before any", err, len(log.calls))
 	}
 }
+
+// A SKILL IS DELETED BY ITS DIRECTORY, AND A FILE OF IT IS REFUSED AS ITSELF:
+// the directory's delete is announced under the directory, and the writer's
+// refusal of one file reaches the tool unchanged, naming the skill to delete
+// instead, with nothing announced.
+//
+// Mutation: answer the refusal as "not held", or announce it.
+func TestASkillIsDeletedByItsDirectory(t *testing.T) {
+	t.Parallel()
+	var announced []types.SeatMemoryDeleted
+	target := builtin.SeatMemoryTarget{Handle: "ana", Harness: "claude-code", Path: "skills/deploy", Ask: "key-1",
+		AskedAt: time.Date(2031, 4, 7, 8, 0, 0, 0, time.UTC)}
+	if _, err := memoryDelete(&memoryLog{}, &announced).remove(t.Context(), memoryAsker, target); err != nil {
+		t.Fatal(err)
+	}
+	if len(announced) != 1 || announced[0].Path != "skills/deploy" {
+		t.Errorf("a skill's delete announced %+v, want once, under its directory", announced)
+	}
+
+	announced = nil
+	part := &executordomain.PartOfSkillError{Path: "skills/deploy/go.sh", Skill: "skills/deploy"}
+	log := &memoryLog{err: fmt.Errorf("remove: %w", part), files: []string{"skills/deploy/go.sh"}}
+	target.Path = part.Path
+	_, err := memoryDelete(log, &announced).remove(t.Context(), memoryAsker, target)
+	var refused *executordomain.PartOfSkillError
+	var notHeld *builtin.SeatMemoryNotHeld
+	if !errors.As(err, &refused) || refused.Skill != "skills/deploy" || errors.As(err, &notHeld) ||
+		len(announced) != 0 {
+		t.Errorf("a file of a skill answered %v and announced %+v, want its skill named and nothing announced",
+			err, announced)
+	}
+}

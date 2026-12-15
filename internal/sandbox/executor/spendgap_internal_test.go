@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -304,7 +305,7 @@ var spendGapRows = map[string]spendGapRow{
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter}},
 	CopilotName: {Cases: usageLines},
-	GrokName:    {Cases: usageLines},
+	GrokName:    {Cases: slices.Concat(usageLines, []types.SpendGapWhy{types.SpendWhyMemoryUncounted})},
 	MuseName:    {Cases: usageLines},
 	KimiName:    {Cases: usageLines},
 	HermesName:  {Cases: usageLines},

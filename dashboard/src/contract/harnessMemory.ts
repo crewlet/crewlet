@@ -62,6 +62,9 @@ interface HarnessFileRow {
 
 /** One harness file as a listing shows it: its row and its entries. */
 export interface HarnessMemoryFile extends HarnessFileRow {
+  /** The skill directory the file belongs to (`skills/deploy`), absent for a
+   *  file of none: a skill is one entry, deleted by its directory alone. */
+  skill?: string;
   entries: HarnessMemoryEntry[];
 }
 

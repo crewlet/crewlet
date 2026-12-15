@@ -232,6 +232,43 @@ func TestAPersonSeesEverySeatHarnessFileAndItsEntries(t *testing.T) {
 	}
 }
 
+// A SKILL'S FILES ARE LISTED UNDER THEIR SKILL: each file of a skill names the
+// nearest directory above it holding a SKILL.md, which a delete takes whole,
+// and a file of no skill names none, so the listing offers one delete per
+// skill and none on a file inside it.
+//
+// Mutation: name the farthest skill, or a memory file's directory.
+func TestASkillsFilesAreListedUnderTheirSkill(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	whole := executorkeep.WholeFile.Name()
+	skill := func(path string) executordomain.HarnessPut {
+		put := inline(path, whole, path, wholeBy(""))
+		put.Kind = executorkeep.FileSkill
+		return put
+	}
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana",
+		Harness: "claude-code", Put: []executordomain.HarnessPut{skill("skills/ops/SKILL.md"),
+			skill("skills/ops/release/SKILL.md"), skill("skills/ops/release/go.sh"), skill("skills/ops/a.md"),
+			skill("skills/loose/b.md"), inline("memory/SKILL.md", whole, "x", wholeBy("")),
+			inline("memory/c.md", whole, "c", wholeBy(""))}})
+
+	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list ana's harness memory: %v", err)
+	}
+	skills := map[string]string{}
+	for _, f := range got.(queries.HarnessMemoryAnswer).Harnesses[0].Files {
+		skills[f.Path] = f.Skill
+	}
+	want := map[string]string{"skills/ops/SKILL.md": "skills/ops", "skills/ops/release/SKILL.md": "skills/ops/release",
+		"skills/ops/release/go.sh": "skills/ops/release", "skills/ops/a.md": "skills/ops", "skills/loose/b.md": "",
+		"memory/SKILL.md": "", "memory/c.md": ""}
+	if !maps.Equal(skills, want) {
+		t.Errorf("the files are listed under skills %v, want %v", skills, want)
+	}
+}
+
 // WHAT A SET'S NEWEST APPLY LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
 // run whose take it was: a take whose launch delivered a file the run then
 // changed applies no file and names it delivered, and the listing shows that
@@ -536,7 +573,7 @@ func TestAHarnessFileTheSeatDoesNotKeepIsNotFound(t *testing.T) {
 }
 
 // THE HARNESS MEMORY VIEW DECLARES EVERY FIELD A HARNESS WROTE (ADR-0040):
-// a path, an entry's key and an author's seat are names; an entry's text and
+// a path, a skill's directory, an entry's key and an author's seat are names; an entry's text and
 // the engine's sentences that can quote the file are fenced. Every other text
 // field of the answers is the engine's own. A read tool handing these answers
 // to a model fences or names them by these declarations alone.
@@ -550,7 +587,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessMemoryEntry.Key": provenance.FieldName, "HarnessAuthor.Seat": provenance.FieldName,
 		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
-		"HarnessLeftOutFile.Path": provenance.FieldName,
+		"HarnessLeftOutFile.Path": provenance.FieldName, "HarnessMemoryFile.Skill": provenance.FieldName,
 	}
 	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
 	// format it registered, the turn id it minted, the reason it named.
@@ -591,7 +628,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 // contractHarness is a seat whose harness files fill every half of both
 // answers: a later page, an entry a turn wrote and one a record's actor wrote,
 // an author with a seat and one without, a file of a format this build does
-// not know, and a file whose content no object store opens.
+// not know, a file whose content no object store opens, and a skill's file.
 type contractHarness struct {
 	files map[string]executordomain.HarnessFile
 }
@@ -609,11 +646,14 @@ func newContractHarness() *contractHarness {
 	}
 	whole := executorkeep.WholeFile.Name()
 	byTurn := executordomain.HarnessEntry{Turn: turn, Provenance: read}
+	skill := file("skills/deploy/SKILL.md", whole, "deploy with make", true, byTurn)
+	skill.Kind = executorkeep.FileSkill
 	return &contractHarness{files: map[string]executordomain.HarnessFile{
-		"CLAUDE.md": file("CLAUDE.md", whole, "answer in English", true, byTurn),
-		"AGENTS.md": file("AGENTS.md", whole, "run the tests first", true, executordomain.HarnessEntry{}),
-		"lines.md":  file("lines.md", "line_list", "one\ntwo", true, byTurn),
-		"sealed.md": file("sealed.md", whole, "", false, executordomain.HarnessEntry{}),
+		"CLAUDE.md":              file("CLAUDE.md", whole, "answer in English", true, byTurn),
+		"AGENTS.md":              file("AGENTS.md", whole, "run the tests first", true, executordomain.HarnessEntry{}),
+		"lines.md":               file("lines.md", "line_list", "one\ntwo", true, byTurn),
+		"sealed.md":              file("sealed.md", whole, "", false, executordomain.HarnessEntry{}),
+		"skills/deploy/SKILL.md": skill,
 	}}
 }
 
