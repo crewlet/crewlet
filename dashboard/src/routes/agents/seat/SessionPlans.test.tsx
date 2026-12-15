@@ -83,16 +83,21 @@ test("a files session shows each file and resets its conversation's plans from t
   expect(reset.run).toHaveBeenCalledWith({ handle: "swe", turn_id: TURN }, expect.anything());
 });
 
-test("a reader who may not reset sees the control held with the reason", () => {
-  const reset = act({
-    access: { can: false, block: "anonymous", reason: WRITE_REASONS.anonymous },
-  });
+// RESET PLANS IS DRAWN FOR A READER WHO CANNOT RESET, held with the sentence
+// that says why: it makes a change through the act gate
+// (`reset_session_plans`), so the write gate (`app/writeGate.test.tsx`) holds
+// this suite to drawing it for each reader the gate refuses.
+test.each([
+  ["an anonymous reader", "anonymous", WRITE_REASONS.anonymous],
+  ["a person the engine does not serve", "not_served", WRITE_REASONS.not_served],
+] as const)("Reset plans is drawn for %s, held with the reason", (_who, block, reason) => {
+  const reset = act({ access: { can: false, block, reason } });
   render(<SessionPlansView answer={answer()} handle="swe" turn={TURN} reset={reset} />);
   const button = screen.getByRole("button", { name: "Reset plans" });
   expect(button.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(button);
   expect(reset.run).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain(WRITE_REASONS.anonymous);
+  expect(document.body.textContent).toContain(reason);
 });
 
 test("a session whose harness keeps its plans in the record shows its plan read-only, with no reset", () => {
