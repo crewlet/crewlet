@@ -97,6 +97,21 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 			t.Errorf("the lead of a run on another node than its box lacks %q:\n%s", want, elsewhere)
 		}
 	}
+	if strings.Contains(elsewhere, "asked that node") {
+		t.Errorf("the lead of a run that asked nobody says it asked:\n%s", elsewhere)
+	}
+	told := map[string]NextUnmoved{}
+	for _, u := range NextUnmovedAll {
+		lead := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxElsewhere, Unmoved: u})
+		if !strings.Contains(lead, "asked that node to move it here, but ") ||
+			!strings.Contains(lead, "You are in a new box") {
+			t.Errorf("the lead of a run whose box was not moved (%s) does not say so:\n%s", u, lead)
+		}
+		if was, said := told[lead]; said {
+			t.Errorf("the box not moved for %s and for %s are told alike", was, u)
+		}
+		told[lead] = u
+	}
 	if fresh := BuildNextTurn(NextTurn{BaseTurn: "t-1"}); strings.Contains(fresh, "went on with") ||
 		strings.Contains(fresh, "kept on the node") {
 		t.Errorf("a new box nobody took is told its box went on:\n%s", fresh)

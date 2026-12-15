@@ -28,28 +28,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Backend }
 
-// reconEvents are the reasons whose body is a POINTER rather than the content.
-//
-// A review request or assignment carries a description, but what must be read
-// is the DIFF; a failed workflow run carries only a conclusion, its log being
-// the content. A COMMENT IS NOT IN HERE: its body IS what was said, so the
-// trigger is the content and the turn-start filters have something to filter.
-// A CHANGES-REQUESTED REVIEW is, though it usually has a body: the body says
-// WHAT is wrong and the diff comments WHERE, and acting on the summary alone
-// yields a change that answers none of the line comments.
-var reconEvents = map[string]bool{
-	PRReviewRequested:  true,
-	PRAssigned:         true,
-	IssueAssigned:      true,
-	PRChangesRequested: true,
-	WorkflowFailed:     true,
-}
-
-// RequiresRecon implements [notify.Prompt].
-func (Prompt) RequiresRecon(n notify.Inbound) bool {
-	return reconEvents[n.Metadata["event_type"]]
-}
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject names the
 // issue, pull request or workflow the event is about.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

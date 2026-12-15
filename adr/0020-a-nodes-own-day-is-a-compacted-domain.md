@@ -13,8 +13,8 @@ What each node's seats and schedules did each company day is the state-log
 framework's **fifth domain**, `usage`, and its second **compacted** one: stream
 `CREWLET_USAGE_LOG`, one message per subject, a 181-day age bound. Its answer to
 "who has to agree on it?" is *every node, and only the current value* — the
-compacted-changelog answer of ADR-0014, applied to aggregates rather than to a
-seat's memory.
+compacted-changelog answer of ADR-0014: one writer's current value, replayed
+where it is read.
 
 **The node is part of the subject**, and that is the whole design. A node can
 only derive what its own event log holds, so each node publishes its own days

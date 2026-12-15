@@ -116,6 +116,9 @@ func decodeKimiFrame(line []byte) (kimiFrame, bool) {
 // steps; its window; and, after the script's mark ([kimiUsageMark]), the
 // run's own usage.
 type kimiEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	undecidedLines
 
 	sawLine, sawEvent bool
@@ -187,6 +190,10 @@ func (d *kimiEvents) Skipped(line LongLine) {
 			d.stepped(turn, kimiStep{Index: index})
 		} else {
 			d.undecided++
+		}
+	case "usage.record":
+		if d.marked {
+			d.skips.skip()
 		}
 	case "":
 		d.undecided++

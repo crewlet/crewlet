@@ -280,9 +280,8 @@ func TestNoToolNameIsSpelledTwice(t *testing.T) {
 
 // structTags is every struct tag in a file. A tag is no literal a constant
 // could replace — the language takes a literal there — so a tag may not spell
-// a tool name at all: a config field's `desc` tag named `query_episodes`, and
-// a rename would have left the published schema naming a tool that no longer
-// exists. Whoever reads the tag derives that text from the constant instead
+// a tool name at all: a config field's `desc` tag naming a tool would leave
+// the published schema naming one that no longer exists after a rename. Whoever reads the tag derives that text from the constant instead
 // (internal/config's fieldDescriptions).
 func structTags(file *ast.File) map[*ast.BasicLit]bool {
 	out := map[*ast.BasicLit]bool{}

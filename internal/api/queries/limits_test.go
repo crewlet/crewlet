@@ -45,9 +45,7 @@ func TestEveryLimitIsReadFromTheKeyItNames(t *testing.T) {
 	// so a row answering its default rather than the document fails.
 	written := map[string]string{
 		"turn_engine.max_iterations":             "5",
-		"turn_engine.onboarding_max_tool_rounds": "7",
 		"turn_engine.delegation_depth_limit":     "4",
-		"turn_engine.extension_round_step":       "6",
 		"turn_engine.executor_min_budget_tokens": "30000",
 		"notification_rate_limit":                "9",
 		"notification_coalesce_max_batch":        "33",
@@ -195,8 +193,8 @@ func TestADocumentThatSaysNothingIsHeldToTheDefaults(t *testing.T) {
 			t.Errorf("max_iterations answers %v, and the engine's default is %d",
 				row.Value, defaults.MaxIterations)
 		}
-		// The rate limit's default is 0, no limit; onboarding's is a
-		// positive budget.
+		// The rate limit's default is 0, no limit; every other default
+		// bounds something.
 		if wantOff := row.Key == "notification_rate_limit"; row.Off != wantOff ||
 			row.DefaultOff != wantOff {
 			t.Errorf("%s off = %v and default_off = %v, want both %v",

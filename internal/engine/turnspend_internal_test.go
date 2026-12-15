@@ -27,17 +27,16 @@ func segmentSpend(scale int) runner.Spend {
 	return runner.Spend{
 		InputTokens: 1000 * scale, OutputTokens: 200 * scale,
 		CacheRead: 300 * scale, CacheWrite: 40 * scale,
-		Judged: 1, JudgeInput: 70 * scale, JudgeOutput: 9 * scale,
 		Rounds: 4, SentBack: 1, Phases: []string{"execute", "review"},
 	}
 }
 
 // rollupOf is what a segment's own published records add up to: its phases',
-// phases' and judge's tokens and the job it collected. The seat history and
-// every screen's turn cost are built from these records, so no charge to a
-// task may exceed them.
+// phases' tokens and the job it collected. The seat history and every
+// screen's turn cost are built from these records, so no charge to a task may
+// exceed them.
 func rollupOf(s runner.Spend, jobIn, jobOut int) int {
-	return s.Total() + s.JudgeTokens() + jobIn + jobOut
+	return s.Total() + jobIn + jobOut
 }
 
 // fixtureRun is the run every case here charges for: a run id as the engine
@@ -69,9 +68,9 @@ func resumeTel(item *types.WorkItem, carried *execstate.Uncharged, jobIn, jobOut
 // A TASK'S SPEND NEVER EXCEEDS THE ROLLUP.
 //
 // Across every segment of a turn, what it charges its work item never exceeds
-// what its records state it spent (phases, judge, collected launches).
-// Folding anything in twice (a resumed phase's pre-park half, a job's spend in
-// its segment and beside it) would show a task costing more than the company
+// what its records state it spent (phases, collected launches). Folding
+// anything in twice (a resumed phase's pre-park half, a job's spend in its
+// segment and beside it) would show a task costing more than the company
 // paid.
 func TestTaskSpendNeverExceedsTheRollup(t *testing.T) {
 	t.Parallel()
@@ -157,9 +156,9 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 			t.Errorf("both segments recorded under %q, so the second is dropped as "+
 				"a redelivery of the first", parked.opID)
 		}
-		if got, want := finished.record.Spend.Input, 1000+70+4000; got != want {
-			t.Errorf("the resumed segment's input is %d, want its phases, "+
-				"judge and the collected job: %d", got, want)
+		if got, want := finished.record.Spend.Input, 1000+4000; got != want {
+			t.Errorf("the resumed segment's input is %d, want its phases "+
+				"and the collected job: %d", got, want)
 		}
 	})
 
@@ -180,10 +179,40 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 			t.Errorf("the turn counted %d times, want the dispatch's one carried",
 				finished.record.Spend.Turns)
 		}
-		if got, want := finished.record.Spend.Input, 2*(1000+70)+4000; got != want {
+		if got, want := finished.record.Spend.Input, 2*1000+4000; got != want {
 			t.Errorf("the turn's input charged is %d, want both halves and the job: %d", got, want)
 		}
 	})
+}
+
+// A RUN NOT READ WHOLE MARKS ITS SEGMENT'S CHARGE, AND WHAT IT HANDS ON: the
+// resumed segment's charge counts the job as gapped, a segment charged to
+// nothing hands the count on with its spend, and the segment that pays carries
+// it to the item; a job read whole marks nothing.
+//
+// Mutation: leave the job's gap out of segmentTokens, or out of the carry
+// across a park, and a check goes red.
+func TestARunNotReadWholeMarksItsSegmentsCharge(t *testing.T) {
+	t.Parallel()
+	ended := time.Unix(1_700_000_060, 0).UTC()
+	resume := resumeTel(&workletItem, nil, 4000, 700)
+	if got := resume.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil, ended); got.record.Spend.Gapped != 0 {
+		t.Errorf("a job read whole charged %d unread runs", got.record.Spend.Gapped)
+	}
+	resume.jobGap = types.SpendCut
+	if got := resume.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil, ended); got.record.Spend.Gapped != 1 {
+		t.Errorf("a job cut short charged %d unread runs, want 1", got.record.Spend.Gapped)
+	}
+	onNothing := resumeTel(nil, nil, 4000, 700)
+	onNothing.jobGap = types.SpendUnknown
+	parked := onNothing.chargeFor(segmentSpend(1), turn.Result{Suspended: true}, nil, ended)
+	if parked.carry == nil || parked.carry.Gapped != 1 {
+		t.Fatalf("a segment on nothing handed on %+v, want its unread run with its spend", parked.carry)
+	}
+	paying := resumeTel(&workletItem, parked.carry, 0, 0)
+	if got := paying.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil, ended); got.record.Spend.Gapped != 1 {
+		t.Errorf("the paying segment charged %d unread runs, want the one handed on", got.record.Spend.Gapped)
+	}
 }
 
 // AN UNATTRIBUTED TURN CHARGES NOTHING.

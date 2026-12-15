@@ -1620,56 +1620,6 @@ a.prof-row:hover {
   align-items: center;
   gap: var(--spacing-1);
 }
-.prof-memory {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-.prof-memory-totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-5);
-  margin: 0;
-}
-/* THE FIGURE OVER ITS NOUN, which is how the artboard reads the totals: the
-   `dt` follows the number in the reading order a screen reader takes too. */
-.prof-memory-totals > div {
-  display: flex;
-  flex-direction: column-reverse;
-}
-.prof-memory-totals dt {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-.prof-memory-totals dd {
-  margin: 0;
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  font-variant-numeric: tabular-nums;
-}
-.prof-reflection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin: 0;
-  padding: var(--spacing-3);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-inset);
-}
-.prof-reflection figcaption {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-}
-.prof-reflection blockquote {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-}
 .prof-sched {
   display: flex;
   flex-direction: column;
@@ -3313,16 +3263,6 @@ a.prof-row:hover {
   color: var(--color-text-tertiary);
 }
 
-/* A DIARY'S NEWEST NOTE: one line in a row, three on a phone's card, whose
-   stacking lifts every cell's cut. The whole note is on the diary's own page. */
-.diary-latest {
-  --clamp-lines: 1;
-  white-space: normal;
-}
-.crewlet-data-grid[data-stacked] .diary-latest {
-  --clamp-lines: 3;
-}
-
 /* A SPACE'S TRASH, under its outline: a heading and the trashed pages as
    links, set apart from the outline by the same gap the outline keeps. */
 .knowledge-trash {
@@ -3616,7 +3556,7 @@ a.knowledge-reader-how:hover {
   margin-top: var(--spacing-2);
 }
 
-/* The calls a phase made a phase of their own (the judge), rendered INSIDE it.
+/* The calls a phase made a phase of their own, rendered INSIDE it.
    Indented and rail-marked rather than merely stacked: flush against its
    parent's edge, a nested call reads as another phase of the turn, which is
    the thing nesting it was supposed to stop. The rail is the
@@ -8182,16 +8122,9 @@ ul.md-tasks > li > input[type="checkbox"] {
   font-family: var(--font-family-mono);
   font-size: var(--font-size-2xs);
 }
-/* A CONTAINER'S NAME IS WEIGHTED, its parts are not: a phase, a harness run, a
-   launch and the reflection pass read as the headings the rows under them
-   belong to. */
-.wf-row:is(
-    [data-kind="turn"],
-    [data-kind="phase"],
-    [data-kind="invocation"],
-    [data-kind="run"],
-    [data-kind="reflection"]
-  )
+/* A CONTAINER'S NAME IS WEIGHTED, its parts are not: a phase, a harness run
+   and a launch read as the headings the rows under them belong to. */
+.wf-row:is([data-kind="turn"], [data-kind="phase"], [data-kind="invocation"], [data-kind="run"])
   .wf-name {
   font-weight: var(--font-weight-medium);
 }
@@ -8287,10 +8220,10 @@ ul.md-tasks > li > input[type="checkbox"] {
   border-radius: var(--radius-xs);
   background: var(--color-text-secondary);
 }
-/* A TOOL CALL AND THE JUDGE are the lighter ink at a lower height —
-   the ink every chart here draws a secondary series in, which clears the
+/* A TOOL CALL is the lighter ink at a lower height — the ink every chart
+   here draws a secondary series in, which clears the
    graphic-contrast floor on both themes where a border colour did not. */
-.span-bar:is([data-kind="tool"], [data-kind="judge"]) {
+.span-bar[data-kind="tool"] {
   height: 8px;
   background: var(--color-text-tertiary);
 }
@@ -8299,7 +8232,6 @@ ul.md-tasks > li > input[type="checkbox"] {
   [data-kind="phase"],
   [data-kind="invocation"],
   [data-kind="run"],
-  [data-kind="reflection"],
   [data-kind="context"]
 ) {
   height: 3px;

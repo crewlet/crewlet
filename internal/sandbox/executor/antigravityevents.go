@@ -1,0 +1,440 @@
+package executor
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// agyEvent is the part of one line of Antigravity CLI's `stream-json` output
+// (1.5.30) this runner reads: `init {init.tools}`, one `step_update` per step
+// as it changes state, and one `result` per input line. DECODED LOOSELY: a
+// field a release retyped reads as zero, and the rest still read.
+type agyEvent struct {
+	Event          string `json:"event"`
+	ConversationID string `json:"conversation_id"`
+	Init           *struct {
+		Tools []string `json:"tools"`
+	} `json:"init"`
+	Step   *agyStep   `json:"step_update"`
+	Result *agyResult `json:"result"`
+	// Tool is [agyDeniedEvent]'s: the refused tool the run's watch saw run.
+	Tool string `json:"tool"`
+}
+
+// agyDeniedEvent is the line the run's script appends to the stream once
+// Antigravity CLI is over, where its watch ended the run on a refused tool
+// that ran ([agyWatch]).
+const agyDeniedEvent = "crewlet_denied"
+
+// agyStep is one `step_update`: a model response (`agent_response`, written
+// once, DONE, with the response's whole words and that request's own usage),
+// a checkpoint (written once, DONE, with the summed usage of the summary
+// requests that compacted the conversation), a tool step (ACTIVE as it starts,
+// then DONE or ERROR), or the run's input (`user_input`). Measured on 1.5.30
+// against a stand-in streaming each response in several chunks: no partial
+// response step is written.
+type agyStep struct {
+	ConversationID string   `json:"conversation_id"`
+	Index          int      `json:"step_index"`
+	State          string   `json:"state"`
+	Type           string   `json:"step_type"`
+	Text           string   `json:"text_delta"`
+	ToolName       string   `json:"tool_name"`
+	Usage          agyUsage `json:"usage"`
+	Tool           struct {
+		Name       string          `json:"name"`
+		Parameters json.RawMessage `json:"parameters"`
+		Error      *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	} `json:"tool_info"`
+}
+
+// agyUsage is a response's counts: InputTokens the prompt WITHOUT its cached
+// part, which CacheRead counts, and OutputTokens the reply with its thinking
+// in it (measured on 1.5.30: a 1,000-token prompt with 200 cached read as 800
+// and 200).
+type agyUsage struct {
+	InputTokens int `json:"input_tokens"`
+	Output      int `json:"output_tokens"`
+	CacheRead   int `json:"cache_read_tokens"`
+}
+
+// agyResult is a `result`: how the input line it answers ended, its error
+// the harness's own words of a failure (an API error after its retries, a
+// spent quota, a hook's termination, an interrupt).
+type agyResult struct {
+	ConversationID string `json:"conversation_id"`
+	Status         string `json:"status"`
+	Error          string `json:"error"`
+	Finished       string `json:"finished_reason"`
+}
+
+// The step states and types a run's stream is read by (measured on 1.5.30).
+const (
+	agyDone        = "DONE"
+	agyFailed      = "ERROR"
+	agyActive      = "ACTIVE"
+	agyResponse    = "agent_response"
+	agyCheckpoint  = "checkpoint"
+	agyToolStep    = "tool"
+	agySubagent    = "subagent"
+	agyUserInput   = "user_input"
+	agySucceeded   = "SUCCESS"
+	agyInterrupted = "interrupted"
+)
+
+// agyUnknownAgent opens the error of a run whose --agent agy found no
+// definition for, before any request (measured on 1.5.30).
+const agyUnknownAgent = "unknown agent"
+
+// agyLimitWords are the words of a spent daily quota in a failed `result`: the
+// API's QuotaFailure, whose quota ids name the day ("…PerDay…"), failed at
+// once with exit 3 (measured on 1.5.30). A per-minute 429 is retried and,
+// still refused after nine requests over some 140 s, fails "Error 429 …
+// Details: []" with exit 3 too: a passing limit, which sits nothing out.
+var agyLimitWords = []string{"QuotaFailure", "PerDay"}
+
+// agyEvents decodes an Antigravity CLI run's stream ([Decoder]): its answer,
+// the words of the last response that made no call; how it ended, off its
+// last `result`; the calls for its transcript; its spend, off every
+// response's and checkpoint's own usage, never a result's, which sums the
+// whole conversation a resumed run continues.
+type agyEvents struct {
+	undecidedLines
+
+	sawLine, sawEvent bool
+	sessionID         string
+
+	// answer is the newest response's words, taken back by a call after it.
+	answer string
+
+	results int
+	status  string
+	failure string
+	finish  string
+	limit   string
+
+	// denied is the first of [agyDenied] that ran: one whose step went on
+	// past its start other than to the hook's refusal, the step right after
+	// it ([agyEvents.refused]); the hook that refuses each failed open, so
+	// the run is failed, never collected. starting is such a tool's start,
+	// at its step index, until the next step decides it.
+	denied, starting string
+	startedAt        int
+
+	calls peakMap[int, museCall]
+	seq   int
+
+	requests   int
+	spent      agyUsage
+	spentLines bool
+	skips      usageSkips
+
+	transcript transcriptLines
+	following  bool
+}
+
+var (
+	_ runSpender    = (*agyEvents)(nil)
+	_ limitReporter = (*agyEvents)(nil)
+	_ spendGapper   = (*agyEvents)(nil)
+)
+
+// Entries implements [Decoder].
+func (d *agyEvents) Entries(end bool) []string {
+	d.following = true
+	return d.transcript.take(end)
+}
+
+// Skipped implements [Decoder]. A response or a checkpoint past the bound is
+// still a request: its head names its type and its tail its usage (both
+// measured within the windows on 1.5.30), so it is counted and charged, its
+// words lost; one whose tail shows no usage is counted, its tokens unread.
+func (d *agyEvents) Skipped(line LongLine) {
+	response := inEither(line, `"step_type":"`+agyResponse+`"`)
+	if response || inEither(line, `"step_type":"`+agyCheckpoint+`"`) {
+		d.requests++
+		if response {
+			d.answer = ""
+		}
+		in, ok1 := windowInt(line.Tail, "input_tokens", true)
+		out, ok2 := windowInt(line.Tail, "output_tokens", true)
+		cached, _ := windowInt(line.Tail, "cache_read_tokens", true)
+		if ok1 && ok2 {
+			d.spend(agyUsage{InputTokens: in, Output: out, CacheRead: cached})
+		} else {
+			d.skips.skip()
+		}
+	} else if windowField(line.Head, "event", false) == "" {
+		d.undecided++
+	}
+	d.transcript.skip(line.Size, line.Bound)
+}
+
+// Line implements [Decoder].
+func (d *agyEvents) Line(line []byte) {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return
+	}
+	d.sawLine = true
+	var e agyEvent
+	if json.Unmarshal(line, &e) != nil || e.Event == "" {
+		return
+	}
+	d.sawEvent = true
+	switch {
+	case e.Event == "init" && e.ConversationID != "":
+		d.sessionID = e.ConversationID
+	case e.Event == "step_update" && e.Step != nil:
+		d.step(e.Step)
+	case e.Event == "result" && e.Result != nil:
+		if d.starting != "" {
+			d.denied = firstNonBlank(d.denied, d.starting)
+		}
+		d.result(e.Result, line)
+	case e.Event == agyDeniedEvent:
+		d.denied = firstNonBlank(d.denied, e.Tool, "a refused tool")
+	}
+}
+
+// refused follows a refused tool's start to the next step: the hook's
+// refusal is that step's ERROR, written next (1.5.30 runs one response's
+// calls in turn, measured), so any other next step means the tool ran.
+func (d *agyEvents) refused(s *agyStep) {
+	name := firstNonBlank(s.Tool.Name, s.ToolName)
+	if d.starting != "" && (s.Index != d.startedAt || s.State != agyFailed) && d.denied == "" {
+		d.denied = d.starting
+	}
+	d.starting = ""
+	if (s.Type == agyToolStep || s.Type == agySubagent) && slices.Contains(agyDenied, name) {
+		switch s.State {
+		case agyActive:
+			d.starting, d.startedAt = name, s.Index
+		case agyFailed:
+		default:
+			d.denied = firstNonBlank(d.denied, name)
+		}
+	}
+}
+
+// step reads one step_update.
+func (d *agyEvents) step(s *agyStep) {
+	d.refused(s)
+	switch {
+	case s.Type == agyResponse && s.State == agyDone:
+		d.requests++
+		d.spend(s.Usage)
+		text := strings.TrimSpace(s.Text)
+		if text != "" {
+			d.transcript.add(text)
+		}
+		if !d.following {
+			d.answer = text
+		}
+	case s.Type == agyCheckpoint && s.State == agyDone:
+		d.requests++
+		d.spend(s.Usage)
+	case s.Type == agyUserInput:
+		d.answer = ""
+	case s.Type == agyToolStep || s.Type == agySubagent:
+		d.tool(s)
+	}
+}
+
+// tool adds a call's start and end to the transcript: the tool the model
+// asked for, an MCP tool's as `<server>/<tool>`, whether declared by name or
+// called through call_mcp_tool.
+func (d *agyEvents) tool(s *agyStep) {
+	name := firstNonBlank(s.Tool.Name, s.ToolName, "tool")
+	switch s.State {
+	case agyActive:
+		d.answer = ""
+		d.started(s.Index, name, s.Tool.Parameters)
+	case agyDone, agyFailed:
+		d.answer = ""
+		call, ok := d.calls.take(s.Index)
+		if !ok {
+			call = d.started(s.Index, name, s.Tool.Parameters)
+			d.calls.take(s.Index)
+		}
+		if s.State == agyDone {
+			d.transcript.add(activityline.OK(call.seq, activityline.Took{}))
+			return
+		}
+		why := "the call failed"
+		if s.Tool.Error != nil {
+			why = firstNonBlank(s.Tool.Error.Message, why)
+		}
+		d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
+	}
+}
+
+// started notes a call's start and adds its line.
+func (d *agyEvents) started(index int, name string, params json.RawMessage) museCall {
+	d.seq++
+	tool, subject := name, compactInput(params)
+	var lazy struct {
+		ServerName string          `json:"ServerName"`
+		ToolName   string          `json:"ToolName"`
+		Arguments  json.RawMessage `json:"Arguments"`
+	}
+	switch {
+	case name == agyCallMCPTool && json.Unmarshal(params, &lazy) == nil && lazy.ToolName != "":
+		// Arguments as the model wrote them: an object, or a string (measured).
+		tool, subject = lazy.ServerName+"/"+lazy.ToolName, compactInput(lazy.Arguments)
+		var written string
+		if json.Unmarshal(lazy.Arguments, &written) == nil {
+			subject = written
+		}
+	default:
+		if s := kimiSubject(params); s != "" {
+			subject = s
+		}
+	}
+	call := museCall{seq: d.seq, tool: tool}
+	if d.calls.len() < maxPendingCalls {
+		d.calls.put(index, call)
+	}
+	for _, l := range activityline.Call(d.seq, tool, subject) {
+		d.transcript.add(l)
+	}
+	return call
+}
+
+// result reads a `result`: the last one is how the run ended.
+func (d *agyEvents) result(r *agyResult, line []byte) {
+	d.results++
+	if r.ConversationID != "" {
+		d.sessionID = r.ConversationID
+	}
+	d.status, d.finish = r.Status, r.Finished
+	d.failure, d.limit = "", ""
+	if r.Status == agySucceeded {
+		return
+	}
+	d.failure = firstNonBlank(r.Error, "the run failed")
+	d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+	if agyQuotaSpent(r.Error) {
+		d.limit = boundedEvent(line)
+	}
+}
+
+// agyQuotaSpent reports whether a failed result's words are a spent daily
+// quota's ([agyLimitWords]): every word, so a per-minute limit is not one.
+func agyQuotaSpent(words string) bool {
+	for _, w := range agyLimitWords {
+		if !strings.Contains(words, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// spend adds u to the run's spend.
+func (d *agyEvents) spend(u agyUsage) {
+	d.spentLines = true
+	d.spent.InputTokens += u.InputTokens
+	d.spent.CacheRead += u.CacheRead
+	d.spent.Output += u.Output
+}
+
+// runSpend is the run's own spend ([runSpender]): every response's and every
+// checkpoint's own usage, which together are each request's once (measured on
+// 1.5.30: a response is one main-loop request, a checkpoint the summary
+// requests no response shows). A `result` states the whole conversation's, a
+// continued session's earlier runs included, so it is never read.
+func (d *agyEvents) runSpend() (runSpend, bool) {
+	if !d.spentLines {
+		return runSpend{}, false
+	}
+	return runSpend{input: d.spent.InputTokens, cacheRead: d.spent.CacheRead, output: d.spent.Output}, true
+}
+
+// spendGap implements [spendGapper]: unknown where the stream holds no event,
+// so nothing states what the run spent; a figure short by a skipped line's
+// tokens ([usageSkips]); and one short by whatever was in flight where the
+// stream ended with no result, a run killed inside a checkpoint or a response,
+// whose step agy writes only once it is done: cut, or unknown where the rest
+// stated nothing.
+func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
+	spent, _ := d.runSpend()
+	switch {
+	case !d.sawEvent:
+		return types.SpendUnknown, types.SpendWhyStreamMissing
+	case d.skips.skipped:
+		return d.skips.gap(spent)
+	case d.results == 0:
+		return shortBy(spent, types.SpendWhyEndedUnsaid)
+	}
+	return "", ""
+}
+
+// limitReport is the run's spent quota line ([limitReporter]).
+func (d *agyEvents) limitReport() string { return d.limit }
+
+// Ended implements [Decoder]: a `result`.
+func (d *agyEvents) Ended() bool { return d.results > 0 }
+
+// Requests implements [Decoder]: one for each `agent_response` step and one
+// for each checkpoint, whose summary requests the stream sums: agy asks again
+// while the model answers with no summary (five times, measured on 1.5.30), so
+// one is the fewest it made. A subagent's are in its own conversation, not
+// this stream, and every subagent tool is refused ([agyDenied]).
+func (d *agyEvents) Requests() int { return d.requests }
+
+// InFlight implements [Decoder]: none, as the cap's hook stops the run before
+// a main-loop request past it is sent (internal/notehelper's agy-hook), and a
+// checkpoint's requests show only once it is done.
+func (d *agyEvents) InFlight() int { return 0 }
+
+// Result implements [Decoder]: the answer, and how the run ended.
+func (d *agyEvents) Result() sandbox.Result {
+	if !d.sawLine {
+		return sandbox.Result{Error: "the harness produced no output"}
+	}
+	if !d.sawEvent {
+		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
+	}
+	text := d.answer
+	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
+	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	if spent, stated := d.runSpend(); stated {
+		res = spent.on(res)
+	}
+	switch {
+	case d.denied == agyWebSearch:
+		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
+			"did not hold: the spend recorded misses the model request it made, which no stream reports"
+	case d.denied != "":
+		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
+			"did not hold: its work may outlive the run, and the spend recorded may miss its model calls, " +
+			"which a subagent's are in no stream"
+	case d.failure == agyCapWords:
+		res.Error = "the run reached its turn cap before it answered"
+		res.RoundCapped = true
+	case strings.HasPrefix(d.failure, agyUnknownAgent):
+		res.Error = "Antigravity CLI found no agent to start the run as: the run writes it to " +
+			".agents/agents/<its agent>.md in its run directory (" + agyRunName + " under the box's " +
+			"temporary directory), and agy drops a definition that does not parse or that an agents.json " +
+			"excludes (" + d.failure + ")"
+	case d.failure != "":
+		res.Error = d.failure
+	case d.results == 0:
+		res.Error = "the harness stopped before it reported how its run ended"
+	case d.status != agySucceeded:
+		res.Error = "the harness ended its run on " + firstNonBlank(d.status, "no status")
+	case text == "":
+		res.Error = "the harness produced no answer"
+	default:
+		res.Success = true
+	}
+	res.Limits = d.limit
+	return res
+}

@@ -467,7 +467,7 @@ func TestARunningPhasesFrameAtEveryBoundStaysUnderAMiB(t *testing.T) {
 	t.Parallel()
 	pub := &collector{}
 	worstEmitter(pub).progress(context.Background(), phase.Review, 1, new(liveWords), worstRunning(),
-		roundCaps{max: worstRounds, ceiling: worstRounds})
+		roundCaps{max: worstRounds})
 	ev, size := published(t, pub)
 	if size > liveFrameBytes {
 		t.Fatalf("the frame weighs %d bytes, past its %d", size, liveFrameBytes)

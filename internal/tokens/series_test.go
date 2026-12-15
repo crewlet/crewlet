@@ -119,8 +119,7 @@ func TestTheThreePhaseBandsFoldEveryPhase(t *testing.T) {
 	for phase, want := range map[string]tokens.Band{
 		"execute":   tokens.BandExecute,
 		"review":    tokens.BandReview,
-		"auxiliary": tokens.BandAuxiliary, "judge": tokens.BandAuxiliary,
-		"onboarding": tokens.BandAuxiliary, "": tokens.BandAuxiliary,
+		"auxiliary": tokens.BandAuxiliary, "": tokens.BandAuxiliary,
 		"a-phase-from-a-newer-peer": tokens.BandAuxiliary,
 	} {
 		if got := tokens.PhaseBand(phase); got != want {
@@ -132,7 +131,7 @@ func TestTheThreePhaseBandsFoldEveryPhase(t *testing.T) {
 		// on the executor's entry, the other on the harness the run spent on.
 		cell("2026-06-14", "ceo", "execute", "sonnet", 10),
 		cell("2026-06-14", "ceo", tokens.PhaseExecute, "cli", 30),
-		cell("2026-06-14", "ceo", "judge", "haiku", 1),
+		cell("2026-06-14", "ceo", "auxiliary", "haiku", 1),
 	}, tokens.SeriesOptions{
 		Group: tokens.GroupPhase, Range: days(t, "2026-06-14", "2026-06-14", time.UTC),
 	})
@@ -154,11 +153,9 @@ func TestTheThreePhaseBandsFoldEveryPhase(t *testing.T) {
 func TestEveryPhaseThisBuildWritesHasABandChosenForIt(t *testing.T) {
 	t.Parallel()
 	chosen := map[types.Phase]tokens.Band{
-		types.PhaseOnboarding: tokens.BandAuxiliary,
-		types.PhaseExecute:    tokens.BandExecute,
-		types.PhaseReview:     tokens.BandReview,
-		types.PhaseAuxiliary:  tokens.BandAuxiliary,
-		types.PhaseJudge:      tokens.BandAuxiliary,
+		types.PhaseExecute:   tokens.BandExecute,
+		types.PhaseReview:    tokens.BandReview,
+		types.PhaseAuxiliary: tokens.BandAuxiliary,
 	}
 	for phase, band := range chosen {
 		if got := tokens.PhaseBand(string(phase)); got != band {

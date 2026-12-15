@@ -612,71 +612,6 @@ func TestAHorizonThatAnswersZeroSkipsItsJob(t *testing.T) {
 	}
 }
 
-// stubDiary remembers the clock it was swept on.
-type stubDiary struct {
-	nows    []time.Time
-	caps    []int
-	retired []time.Time
-}
-
-func (d *stubDiary) RetireHeld(_ context.Context, now time.Time) (int64, error) {
-	d.retired = append(d.retired, now)
-	return 1, nil
-}
-
-func (d *stubDiary) Expire(_ context.Context, fleet fleettime.Clock) (int64, error) {
-	d.nows = append(d.nows, fleet.LapsesPassedBy())
-	return 3, nil
-}
-
-func (d *stubDiary) TrimLong(_ context.Context, cap int) (int64, error) {
-	d.caps = append(d.caps, cap)
-	return 2, nil
-}
-
-// The diary sweep expires on the fleet's time, not a cutoff and not the
-// tick's own clock: each short-term entry carries the lapse another node
-// minted in the row, so there is no horizon to derive one from, and a sweep
-// on this node's raw clock would keep a note past its time.
-func TestTheDiarySweepExpiresOnFleetTimeNotACutoff(t *testing.T) {
-	d := &stubDiary{}
-	fleetNow := base.Add(90 * time.Minute)
-	jobs := maintenance.LearningJobs(d, fleettime.New(func() time.Time { return fleetNow }, nil))
-	if len(jobs) != 3 || jobs[0].Name != "agent_diary" || jobs[1].Name != "agent_diary_long" ||
-		jobs[2].Name != "agent_diary_held" {
-		t.Fatalf("jobs = %+v, want the diary's expiry, its durable trim and its held retirement", jobs)
-	}
-	// THE HELD HALF retires on the tick's now, as the expiry does: each
-	// note carries the instant it was first held.
-	if n, err := jobs[2].Run(context.Background(), base, base.Add(-time.Hour)); err != nil || n != 1 ||
-		len(d.retired) != 1 || !d.retired[0].Equal(base) {
-		t.Fatalf("retire Run = (%d, %v) at %v, want (1, nil) at the tick's now %v", n, err, d.retired, base)
-	}
-	// The durable half is bounded by a COUNT, so it has no horizon and
-	// ignores both clocks: a fact the agent marked durable has no deadline
-	// to pass.
-	if jobs[1].Horizon != nil {
-		t.Errorf("the trim declares a horizon (%v); it is capped, not aged", jobs[1].Horizon())
-	}
-	if n, err := jobs[1].Run(context.Background(), base, base); err != nil || n != 2 {
-		t.Fatalf("trim Run = (%d, %v), want (2, nil)", n, err)
-	}
-	// Zero means "the shipped cap", decided by the diary rather than here.
-	if len(d.caps) != 1 || d.caps[0] != 0 {
-		t.Errorf("the trim passed caps %v, want the store's own default", d.caps)
-	}
-	if jobs[0].Horizon != nil {
-		t.Fatalf("Horizon = %v, want none: each entry carries its own deadline", jobs[0].Horizon())
-	}
-	n, err := jobs[0].Run(context.Background(), base, base.Add(-time.Hour))
-	if err != nil || n != 3 {
-		t.Fatalf("Run = (%d, %v), want (3, nil)", n, err)
-	}
-	if len(d.nows) != 1 || !d.nows[0].Equal(fleetNow) {
-		t.Fatalf("Expire judged at %v, want the fleet clock's %v", d.nows, fleetNow)
-	}
-}
-
 // A missing store contributes no job rather than one that fails every tick:
 // a deployment without one is real, and its in-memory twins prune inline.
 func TestAbsentLedgersContributeNoJobs(t *testing.T) {
@@ -688,9 +623,6 @@ func TestAbsentLedgersContributeNoJobs(t *testing.T) {
 	}
 	if jobs := maintenance.ScheduleJobs(nil); len(jobs) != 0 {
 		t.Fatalf("a nil schedule ledger produced %d jobs", len(jobs))
-	}
-	if jobs := maintenance.LearningJobs(nil, fleettime.New(nil, nil)); len(jobs) != 0 {
-		t.Fatalf("a nil diary produced %d jobs", len(jobs))
 	}
 }
 

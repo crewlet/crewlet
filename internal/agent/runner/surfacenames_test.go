@@ -49,16 +49,6 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 		t.Fatal("the reviewer made no model request, so its surface was never read")
 	}
 
-	onboarding := marking()
-	onboarded := onboardingRunner(t, &markers{claimHeld: true}, runner.NewLatch(), onboarding)
-	if _, err := onboarded.Onboard(context.Background()); err != nil {
-		t.Fatalf("Onboard: %v", err)
-	}
-	onboard := onboarding.offeredFor("onboarding")
-	if len(onboard) == 0 {
-		t.Fatal("the onboarding pass made no model request, so its surface was never read")
-	}
-
 	for _, surface := range []struct {
 		phase    string
 		offered  []string
@@ -66,7 +56,6 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 	}{
 		{"the executor's run", toolNames(launcher.last(t).Surface.ToolDefs()), reg.Names()},
 		{"the reviewer", reviewed[0], reg.Names()},
-		{"the onboarding pass", onboard[0], []string{"reflect_and_persist", "mark_onboarded"}},
 	} {
 		var own []string
 		for _, name := range surface.offered {

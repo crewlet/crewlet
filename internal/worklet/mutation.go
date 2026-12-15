@@ -26,7 +26,7 @@ import (
 // It moves ONLY with [versionedFields], whose rows name each version's fields,
 // to that table's highest version: statelogtest refuses a build reading a
 // version no field introduced, which would drop the field it was minted for.
-const RecordVersion = WatchRecordVersion
+const RecordVersion = SpendGapVersion
 
 // AppsKeptVersion is the version from which the applier keeps a record's
 // apps on its history row; every older record keeps an empty column.
@@ -107,7 +107,13 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(KindWatch)},
 	{Name: "TaskPatch.Verified", Since: WatchRecordVersion, Op: string(OpPatch),
 		Path: []string{"mutation", "verified"}},
+	{Name: "TurnSpend.Gapped", Since: SpendGapVersion, Op: string(OpTurn),
+		Path: []string{"mutation", "spend", "gapped"}},
 }
+
+// SpendGapVersion is the version from which a turn's spend counts the runs
+// Crewlet could not read whole ([TurnSpend.Gapped]).
+const SpendGapVersion = 25
 
 // WatchRecordVersion is the version from which a record carries a watch
 // (`watch` records) and a seat's verified answer on an item.
@@ -1540,9 +1546,9 @@ func (n *Notify) checkSnapshot() error {
 // that stops the loop.
 //
 // WHAT A TURN'S TOKENS ARE is the engine's to decide (ADR-0022): its own
-// phases and the extension judge, plus a collected executor's tokens on the
-// segment that resumed from it. SentBack is a COUNT (reviews that sent work
-// back), not tokens, and like every counter here is omitted at zero.
+// phases, plus a collected executor's tokens on the segment that resumed from
+// it. SentBack is a COUNT (reviews that sent work back), not tokens, and like
+// every counter here is omitted at zero.
 type TurnSpend struct {
 	Turns      int `json:"turns,omitempty"`
 	Rounds     int `json:"rounds,omitempty"`
@@ -1552,6 +1558,9 @@ type TurnSpend struct {
 	CacheWrite int `json:"cache_write,omitempty"`
 	WallMs     int `json:"wall_ms,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
+	// Gapped is how many of the turn's runs Crewlet could not read whole
+	// ([types.SpendGap]): with any, the figures above are a lower bound.
+	Gapped int `json:"gapped,omitempty"`
 }
 
 // Tokens is the derived eighth counter, so nothing else adds the two halves.

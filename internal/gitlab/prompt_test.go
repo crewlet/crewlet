@@ -165,28 +165,6 @@ func TestThePipelinePromptExplainsWhyItReachedItsOwnActor(t *testing.T) {
 		"you are the one who can fix it")
 }
 
-// THE RECON FLAG SPLITS POINTERS FROM CONTENT. A review request carries a
-// description while the thing to read is the diff; a comment's body IS what
-// was said, so the trigger is the context.
-func TestOnlyPointerEventsRequireRecon(t *testing.T) {
-	t.Parallel()
-	for _, reason := range []string{
-		gitlab.MRReview, gitlab.MRAssigned, gitlab.IssueAssigned, gitlab.PipelineFailed,
-	} {
-		if !(gitlab.Prompt{}).RequiresRecon(note(reason, nil)) {
-			t.Fatalf("%q does not require recon", reason)
-		}
-	}
-	for _, reason := range []string{
-		gitlab.NoteMention, gitlab.NoteComment, gitlab.MRMention,
-		gitlab.IssueMention, gitlab.IssueClosed, "merge_request.merge",
-	} {
-		if (gitlab.Prompt{}).RequiresRecon(note(reason, nil)) {
-			t.Fatalf("%q requires recon and carries its own content", reason)
-		}
-	}
-}
-
 // THE ADDRESSED FLAG SPLITS AN ASK FROM NEWS. Leaving an assignment or a
 // mention unanswered looks to the person who wrote it exactly like the
 // webhook never arrived; a seat obliged to reply to every state change of

@@ -53,10 +53,9 @@ type Providers struct {
 	LLMFleets map[string]LLMFleet `yaml:"llm_fleets,omitempty" json:"llm_fleets,omitempty" desc:"Named sets of providers.llm entries of one model class; a seat job or helper set to fleet:<key> runs on whichever member has room. default-fleet always exists, empty until written."`
 
 	// Embeddings powers every vector this engine computes: the semantic half
-	// of a Doclet knowledge search and the similarity halves of diary and
-	// episode recall. Nil disables them — a search is keyword only, and
-	// episodes are still written, but nothing searches them by similarity.
-	Embeddings *EmbeddingProvider `yaml:"embeddings,omitempty" json:"embeddings,omitempty" desc:"Embedding provider for semantic knowledge search and for diary and episode recall."`
+	// of a Doclet knowledge search and Worklet's item search. Nil disables
+	// them, and a search is keyword only.
+	Embeddings *EmbeddingProvider `yaml:"embeddings,omitempty" json:"embeddings,omitempty" desc:"Embedding provider for semantic knowledge and work search."`
 
 	// Sandbox is the catalogue of cells every agent seat's executor runs
 	// in: each executor is its harness's own run, in a box. Required as
@@ -217,7 +216,7 @@ func (p *Providers) validate(path Path) error {
 // `crewlet` MCP server ([ToolServerName]); any harness can serve one.
 type LLMProvider struct {
 	// Harness is which harness to drive. Empty drives Claude Code.
-	Harness Harness `yaml:"harness,omitempty" json:"harness,omitempty" js:"enum=claude-code|codex|gemini-cli|qwen-code|opencode|copilot|grok|muse-code|kimi-code|hermes|pi|custom" desc:"Which harness to drive (default claude-code)."`
+	Harness Harness `yaml:"harness,omitempty" json:"harness,omitempty" js:"enum=claude-code|codex|gemini-cli|antigravity-cli|qwen-code|opencode|copilot|grok|muse-code|kimi-code|hermes|pi|custom" desc:"Which harness to drive (default claude-code)."`
 
 	// Model is handed to the harness's model flag, in that harness's own grammar:
 	// an alias or id for Claude Code (`sonnet`, `claude-opus-5-5`), an
@@ -318,23 +317,24 @@ type Harness string
 // The harnesses the engine knows how to drive. `custom` ships no defaults
 // at all — supply everything under Overrides.
 const (
-	HarnessClaudeCode Harness = "claude-code"
-	HarnessCodex      Harness = "codex"
-	HarnessGeminiCLI  Harness = "gemini-cli"
-	HarnessQwenCode   Harness = "qwen-code"
-	HarnessOpenCode   Harness = "opencode"
-	HarnessCopilot    Harness = "copilot"
-	HarnessGrok       Harness = "grok"
-	HarnessMuseCode   Harness = "muse-code"
-	HarnessKimiCode   Harness = "kimi-code"
-	HarnessHermes     Harness = "hermes"
-	HarnessPi         Harness = "pi"
-	HarnessCustom     Harness = "custom"
+	HarnessClaudeCode     Harness = "claude-code"
+	HarnessCodex          Harness = "codex"
+	HarnessGeminiCLI      Harness = "gemini-cli"
+	HarnessAntigravityCLI Harness = "antigravity-cli"
+	HarnessQwenCode       Harness = "qwen-code"
+	HarnessOpenCode       Harness = "opencode"
+	HarnessCopilot        Harness = "copilot"
+	HarnessGrok           Harness = "grok"
+	HarnessMuseCode       Harness = "muse-code"
+	HarnessKimiCode       Harness = "kimi-code"
+	HarnessHermes         Harness = "hermes"
+	HarnessPi             Harness = "pi"
+	HarnessCustom         Harness = "custom"
 )
 
 // Harnesses is the closed set.
 var Harnesses = []Harness{
-	HarnessClaudeCode, HarnessCodex, HarnessGeminiCLI, HarnessQwenCode,
+	HarnessClaudeCode, HarnessCodex, HarnessGeminiCLI, HarnessAntigravityCLI, HarnessQwenCode,
 	HarnessOpenCode, HarnessCopilot, HarnessGrok, HarnessMuseCode,
 	HarnessKimiCode, HarnessHermes, HarnessPi, HarnessCustom,
 }
@@ -1287,10 +1287,9 @@ const (
 // EmbeddingProviderTypes is the closed set.
 var EmbeddingProviderTypes = []EmbeddingProviderType{EmbeddingOpenAI, EmbeddingOpenAICompatible}
 
-// EmbeddingProvider is the vector backend, and it has four callers: the
+// EmbeddingProvider is the vector backend, and it has two callers: the
 // fleet-singleton duty that embeds the company's own pages and work items for
-// the semantic half of a Doclet knowledge search, each such search's query
-// vector, and the similarity halves of diary and episode recall.
+// the semantic half of a search, and each such search's query vector.
 type EmbeddingProvider struct {
 	Type    EmbeddingProviderType `yaml:"type,omitempty" json:"type,omitempty" js:"enum=openai|openai-compatible" desc:"openai (default) or openai-compatible."`
 	Model   string                `yaml:"model,omitempty" json:"model,omitempty" desc:"Embedding model id."`

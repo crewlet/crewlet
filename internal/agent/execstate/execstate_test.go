@@ -45,16 +45,15 @@ func parked() execstate.State {
 		}},
 		Written:     []types.WorkItem{{Backend: types.WorkWorklet, ID: "T-1"}},
 		WrittenMany: true,
-		Uncharged:   &execstate.Uncharged{Turns: 1, Input: 900, Output: 120},
+		Uncharged:   &execstate.Uncharged{Turns: 1, Input: 900, Output: 120, Gapped: 1},
 		SoFar: &execstate.TurnSoFar{DurationMS: 42_000, Reviews: 2, SentBack: 1, Unaccepted: 1,
+			Tokens: types.TurnTokens{Input: 900, Output: 120, Gapped: 1},
 			Tools: []types.ToolTally{{Server: "github", Tool: "github_get_issue", Calls: 3,
 				Failed: 1, Unavailable: 1, TotalMS: 900,
 				LastAt: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)}}},
 		Context: execstate.Frozen{
-			ThreadContext:  "- **Ana (ana)**: the login test flakes on main",
-			PersonalMemory: "- always run the suite twice",
-			EpisodeRecall:  "- fixed a timing flake before",
-			Endings:        "## How this conversation's earlier turns ended\n### Turn t0",
+			ThreadContext: "- **Ana (ana)**: the login test flakes on main",
+			Endings:       "## How this conversation's earlier turns ended\n### Turn t0",
 		},
 	}
 }

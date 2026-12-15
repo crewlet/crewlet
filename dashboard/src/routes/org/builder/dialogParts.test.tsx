@@ -94,14 +94,14 @@ describe("NodeProblems", () => {
 
   test("a titled warning is its short title, with the engine's sentence opened under it", () => {
     const warning = {
-      ...placed("warning", "Learning runs on the same model as the agent's own work."),
-      source: { title: "Agents that learn on their main model" },
+      ...placed("warning", "Review runs on the same model as the agent's own work."),
+      source: { title: "Agents reviewed by their main model" },
     } as unknown as PlacedProblem;
     const { getByRole, getByText } = render(<NodeProblems problems={[warning]} />);
-    const row = getByRole("button", { name: "Agents that learn on their main model" });
-    expect(getByText(/Learning runs on/).closest("[hidden]")).not.toBeNull();
+    const row = getByRole("button", { name: "Agents reviewed by their main model" });
+    expect(getByText(/Review runs on/).closest("[hidden]")).not.toBeNull();
     fireEvent.click(row);
-    expect(getByText(/Learning runs on/).closest("[hidden]")).toBeNull();
+    expect(getByText(/Review runs on/).closest("[hidden]")).toBeNull();
   });
 
   test("a refusal stays loud: tinted, announced and in full", () => {
@@ -130,7 +130,7 @@ describe("acknowledgementChoice", () => {
       tone: "danger",
       label: "I understand what renaming the company does",
       description:
-        "Every agent onboards again and loses its diary. Handles, mailboxes and episodes stay.",
+        "Each agent's mailbox, with the mail waiting in it, and its budget counters stay under the old name. Handles and executor sessions stay.",
     });
     expect(ask("mass_removal")).toMatchObject({
       required: true,

@@ -2,9 +2,9 @@
 // subscription for, headless, behind [llm.Provider]: a seat's phase as the
 // harness's own loop over the seat's tools, and a text function as one answer.
 //
-// It is the backend of every phase but one: the reviewer, onboarding and the
-// side passes call [Provider.Complete] on this host, with
-// the harness's own shell and file tools denied by its profile. A seat's EXECUTOR
+// It is the backend of every phase but one: the reviewer and the side passes
+// call [Provider.Complete] on this host, with the harness's own shell and
+// file tools denied by its profile. A seat's EXECUTOR
 // is not a call through it — it is the same harness's own agentic run in a box
 // (internal/sandbox/executor), which reads this entry's identity from here
 // ([Provider.Harness], [Provider.ModelArgument], the Sandbox* environment and
@@ -384,6 +384,15 @@ func (p *Provider) routeFor(req llm.Request) harnessprofile.Route {
 	return p.profile.RouteFor(req.Agent)
 }
 
+// toolsLine is the profile's sentence after the engine's tools note
+// ([harnessprofile.MCP.PromptLine]), "" for a profile that states none.
+func (p *Provider) toolsLine() string {
+	if p.profile.MCP == nil {
+		return ""
+	}
+	return p.profile.MCP.PromptLine
+}
+
 // Complete runs one harness invocation and reads its answer. An entry its
 // harness last reported spent is NOT called while it sits out
 // ([Provider.SittingOut]): the call fails at once as a rate limit, naming the
@@ -435,11 +444,19 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	// it is never both.
 	route := p.routeFor(req)
 	if route.KeepsDefault {
-		req = withHarnessNote(req)
+		req = withHarnessNote(req, p.toolsLine())
 	}
 	var system string
 	if route.Channel.Declared() {
 		system, req = SplitSystem(req)
+	}
+	if bound := route.Channel.File; bound != nil && bound.MaxBytes > 0 && system != "" {
+		if n := len(bound.Render(system)); n > bound.MaxBytes {
+			return nil, p.fail(llm.KindOversize, fmt.Errorf("the call's standing instructions are %d bytes "+
+				"in %s, past the %d the %s harness keeps whole (%s.file.max_bytes); shorten the seat's "+
+				"prompt or policies, or put this phase on an entry with another harness",
+				n, bound.FileName(), bound.MaxBytes, p.harness, route.Field))
+		}
 	}
 	prompt, err := RenderPrompt(req)
 	if err != nil {
@@ -952,10 +969,7 @@ func (p *Provider) completion(
 	// because only it is known to last; a failure the next call may not meet
 	// must not hold every seat on the node off a working entry.
 	if failed {
-		what := fmt.Sprintf("the %s harness exited %d", p.harness, res.exitCode)
-		if res.exitCode == 0 {
-			what = fmt.Sprintf("the %s harness exited 0 and reported that the run failed", p.harness)
-		}
+		what := failedRun(p.harness, res.exitCode, out.says)
 		return nil, p.fail(llm.KindServer, fmt.Errorf("%s:\n%s", what,
 			tail(nonEmpty(res.stderr, out.text, res.stdout))))
 	}

@@ -1,0 +1,26 @@
+/**
+ * Why a take of a seat's harness memory left a file out, in a reader's words:
+ * shared by a run's rail (what its take left out) and the seat's Memory tab
+ * (what the set's newest apply left out, kept on the log).
+ */
+
+import type { HarnessLeftOutWhy } from "~/contract/harnessMemory.ts";
+
+/** Each reason this build knows, in words. */
+export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
+  too_large: "past the size a file may be",
+  not_text: "not text",
+  bad_path: "a path the memory cannot hold",
+  over_set: "past what the seat's memory holds",
+  no_room: "the object store had no room",
+  delivered: "the launch's own file, not the seat's",
+  unbased: "its box no longer said what it was given",
+  unapplied: "no data node could apply it yet",
+  readers_unknown: "which version every data node reads could not be told",
+  still_running: "the harness was still running when it was read",
+};
+
+/** A reason in words, or as it came where a newer build named it. */
+export function leftOutWords(why: string): string {
+  return (LEFT_OUT_WHY as Record<string, string>)[why] ?? why;
+}

@@ -82,9 +82,8 @@ type LimitRow struct {
 	// Default is what it enforces when the document says nothing.
 	Default float64 `json:"default"`
 	// Off is whether Value switches the limit off rather than bounding
-	// anything: a `notification_rate_limit` of 0 is no rate limit, an
-	// `onboarding_max_tool_rounds` of 0 is no onboarding pass, and a token
-	// floor of 0 is no floor.
+	// anything: a `notification_rate_limit` of 0 is no rate limit, and a
+	// token floor of 0 is no floor.
 	Off bool `json:"off"`
 	// DefaultOff is the same question asked of Default, so a screen that
 	// says which default a set value replaced says Off where the default is
@@ -133,13 +132,6 @@ type limit struct {
 var limits = []limit{
 	{key: "turn_engine.max_iterations", group: LimitTurn, unit: LimitCount,
 		read: func(c *config.Company) float64 { return float64(c.TurnEngine.MaxIterations) }},
-	{key: "turn_engine.onboarding_max_tool_rounds", group: LimitTurn, unit: LimitCount,
-		zeroIsOff: true,
-		read: func(c *config.Company) float64 {
-			return float64(c.TurnEngine.OnboardingRounds())
-		}},
-	{key: "turn_engine.extension_round_step", group: LimitTurn, unit: LimitCount,
-		read: func(c *config.Company) float64 { return float64(c.TurnEngine.ExtensionRoundStep) }},
 	{key: "turn_engine.delegation_depth_limit", group: LimitTurn, unit: LimitCount,
 		read: func(c *config.Company) float64 { return float64(c.TurnEngine.DelegationDepthLimit) }},
 	{key: "turn_engine.executor_min_budget_tokens", group: LimitTurn, unit: LimitCount,

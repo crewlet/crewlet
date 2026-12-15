@@ -161,14 +161,13 @@ providers:
   llm:
     zulu: {model: claude-sonnet-5, auth: {mode: api-key, api_key: sk-literal-key}}
 turn_engine:
-  extension_enabled: false
+  conversation_session: {enabled: false}
 mcp_servers:
   - {name: tracker, command: tracker-mcp, shared: false}
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    learning_enabled: false
     schedules:
       - {name: standup, cron: "0 9 * * 1-5", task: "Post the standup", enabled: false, catchup: false}
 `))
@@ -178,11 +177,10 @@ roles:
 	redacted := original.Redact()
 
 	for name, toggle := range map[string]Toggle{
-		"turn_engine.extension_enabled": redacted.TurnEngine.ExtensionEnabled,
-		"mcp_servers[0].shared":         redacted.MCPServers[0].Shared,
-		"roles[0].learning_enabled":     redacted.Roles[0].LearningEnabled,
-		"roles[0].schedules[0].enabled": redacted.Roles[0].Schedules[0].Enabled,
-		"roles[0].schedules[0].catchup": redacted.Roles[0].Schedules[0].Catchup,
+		"turn_engine.conversation_session.enabled": redacted.TurnEngine.ConversationSession.Enabled,
+		"mcp_servers[0].shared":                    redacted.MCPServers[0].Shared,
+		"roles[0].schedules[0].enabled":            redacted.Roles[0].Schedules[0].Enabled,
+		"roles[0].schedules[0].catchup":            redacted.Roles[0].Schedules[0].Catchup,
 	} {
 		if !toggle.IsSet() || toggle.Or(true) {
 			t.Errorf("%s read as %+v after redaction, want explicitly false", name, toggle)

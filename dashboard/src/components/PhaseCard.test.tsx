@@ -1192,7 +1192,6 @@ describe("a phase whose body was withheld", () => {
           managers: manager ? [manager] : null,
           reports: null,
           auto_reports: null,
-          onboarding_chain: null,
         });
         store.applyOrg({
           roles: [

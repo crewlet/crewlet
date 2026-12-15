@@ -81,7 +81,7 @@ A walk or page read that finds the container as the registry was built from it c
 
 ## Skill file format
 
-Skills are markdown files with YAML frontmatter, the format backend pages round-trip to via the per-backend codec ([below](#page-representation)). The repository ships ten bundled examples under `examples/tool-skills/`.
+Skills are markdown files with YAML frontmatter, the format backend pages round-trip to via the per-backend codec ([below](#page-representation)). The repository ships eight bundled examples under `examples/tool-skills/`.
 
 ```markdown
 ---
@@ -133,9 +133,8 @@ trigger:
 # Several tools that share guidance
 trigger:
   any_of:
-    - tool: query_episodes
+    - tool: search_knowledge
     - tool: confluence_search
-    - tool: refresh_memory
 
 # Composite: only when an agent has both atlassian AND slack
 trigger:
@@ -226,7 +225,7 @@ Every executor harness loads skills of its own: Claude Code with its `Skill` too
 
 ## Body loading
 
-Catalogue entries carry only the summary. The full body reaches the LLM via `load_tool_skill(key)`, a built-in tool registered alongside `lookup_colleague` / `query_episodes` / etc.:
+Catalogue entries carry only the summary. The full body reaches the LLM via `load_tool_skill(key)`, a built-in tool registered alongside `lookup_colleague` / `search_knowledge` / etc.:
 
 ```
 load_tool_skill(key="mcp:github") → returns the full body as a tool result
@@ -296,7 +295,7 @@ Enforcement gates exactly the tools the trigger names:
 
 "Loaded" is tracked per **LLM session**, one phase's message history. The practices must be in the context of the model making the call.
 
-- **Kept:** a round-cap extension continues the same history. So does a `self_iterate` whose executor run continues the turn's session, and a relaunch (a person's answer, a loss, a replaced sign-in, a session its provider refused, a reviewer's send-back) that [continues the turn's harness session](code-sandbox.md#a-relaunch-continues-the-turns-session), from the job's kept capture in whatever box: its guard holds the keys that job's launch was armed with and the job's own loads, never another session's ([Runtime invariants](turn-engine.md#runtime-invariants), 8). Where the capture is what is restored, loads count through the point it was saved at; where its own box's copy is, only if the job's harness ended its own run, since a cut-off copy may lack a load it never wrote.
+- **Kept:** a `self_iterate` whose executor run continues the turn's session keeps the same history, and so does a relaunch (a person's answer, a loss, a replaced sign-in, a session its provider refused, a reviewer's send-back) that [continues the turn's harness session](code-sandbox.md#a-relaunch-continues-the-turns-session), from the job's kept capture in whatever box: its guard holds the keys that job's launch was armed with and the job's own loads, never another session's ([Runtime invariants](turn-engine.md#runtime-invariants), 8). Where the capture is what is restored, loads count through the point it was saved at; where its own box's copy is, only if the job's harness ended its own run, since a cut-off copy may lack a load it never wrote.
 - **Fresh (empty guard):** a `self_iterate` iteration whose executor run starts a harness session of its own, and a relaunch that starts one. A launch that cannot continue the session after all arms an empty guard. A run whose box finds only as it starts that it cannot restore the session (an archive that does not unpack, an import OpenCode refuses) starts its own and says so by the bridge token its harness dials, before its first call, so the guard is put back to empty. The run's record keeps what the box said, so later rebuilds hold the launch's skills only where the box took the session up ([Which session the box started](code-sandbox.md#which-session-the-box-started)).
 - **Parked executor run:** the guard outlives its launching segment. The parked turn's state carries the keys the launch armed it with, as armed before the run started (never a load the harness reported while the launch was still returning). The run's own job's loads (every load its harness reported, recorded as a bridged call on its row) are replayed by every rebuild, never an earlier job's of the round, beside the names the harness was handed them under, so a refusal after a restart names the skill as the harness lists it. Rebuilds happen when a node reopens a working run's session after a restart or seat move and when the run is collected, possibly on another node; collection makes no gated call so it refuses nothing, but is rebuilt the same way so segments cannot drift.
 
@@ -309,7 +308,7 @@ The guard is armed once the launch has decided which session its run takes up, b
 - The guard only arms when the session can satisfy it: `load_tool_skill` is always on the executor's surface (a load its harness reports is recorded as that call). A surface without it (e.g. a custom always-on override that removed the loader) disables enforcement for that session rather than soft-locking the LLM, with a `skill_guard_disabled_no_loader` warning.
 - A failed `load_tool_skill` call (wrong key, registry error) does **not** unlock anything.
 
-An enforced skill costs one extra tool round plus the body tokens, only in sessions that use a covered tool. When several enforced skills cover the same tool, the block message lists every missing key and the LLM can load them all in one round of parallel `load_tool_skill` calls. **Most bundled examples ship enforced**: narrow practices like `skill:platform_mentions` gate only their exact tools (and `skill:artifacts`, the artifact design contract, gates only `create_artifact`, `publish_artifact` and `upload_artifact_asset`, never the reads), and the server-wide enforced skills (`mcp:github` / `mcp:gitlab`) keep ~100-token one-pager bodies. Two bundled skills are advisory (`required: false`): `skill:getting_unstuck` and `skill:retrieval_research`, practice prose triggered on the commonest calls a seat makes (every post on the company's own chat or Slack, work-item and page comment and `a2a_ask` for the first; every knowledge search, work-item read, episode query and memory refresh for the second). Enforcing either would make those calls wait on judgement rather than on markup a call can get wrong, inverting the trigger-width rule above.
+An enforced skill costs one extra tool round plus the body tokens, only in sessions that use a covered tool. When several enforced skills cover the same tool, the block message lists every missing key and the LLM can load them all in one round of parallel `load_tool_skill` calls. **Most bundled examples ship enforced**: narrow practices like `skill:platform_mentions` gate only their exact tools (and `skill:artifacts`, the artifact design contract, gates only `create_artifact`, `publish_artifact` and `upload_artifact_asset`, never the reads), and the server-wide enforced skills (`mcp:github` / `mcp:gitlab`) keep ~100-token one-pager bodies. Two bundled skills are advisory (`required: false`): `skill:getting_unstuck` and `skill:retrieval_research`, practice prose triggered on the commonest calls a seat makes (every post on the company's own chat or Slack, work-item and page comment and `a2a_ask` for the first; every knowledge search and work-item read for the second). Enforcing either would make those calls wait on judgement rather than on markup a call can get wrong, inverting the trigger-width rule above.
 
 ---
 

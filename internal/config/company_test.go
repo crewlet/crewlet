@@ -123,11 +123,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"turn_engine.max_iterations", ErrOutOfRange,
 		},
 		{
-			"a ceiling below its own base",
-			"name: Acme\nturn_engine:\n  onboarding_max_tool_rounds: 20\n  onboarding_max_tool_rounds_ceiling: 10\n",
-			"turn_engine.onboarding_max_tool_rounds_ceiling", ErrOutOfRange,
-		},
-		{
 			"a negative launch floor",
 			"name: Acme\nturn_engine:\n  executor_min_budget_tokens: -1\n",
 			"turn_engine.executor_min_budget_tokens", ErrOutOfRange,
@@ -148,18 +143,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"a seat's session budget of nothing",
 			"name: Acme\nturn_engine:\n  conversation_session:\n    max_bytes_per_seat: 0\n",
 			"turn_engine.conversation_session.max_bytes_per_seat", ErrOutOfRange,
-		},
-
-		// learning
-		{
-			"retrieval limit past the prompt budget",
-			"name: Acme\nlearning:\n  episodic:\n    retrieval_limit: 50\n",
-			"learning.episodic.retrieval_limit", ErrOutOfRange,
-		},
-		{
-			"a seat that keeps no episodes",
-			"name: Acme\nlearning:\n  episode_lifecycle:\n    max_raw_episodes_per_agent: -1\n",
-			"learning.episode_lifecycle.max_raw_episodes_per_agent", ErrOutOfRange,
 		},
 
 		// the company's clock

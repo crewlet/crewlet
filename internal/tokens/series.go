@@ -99,8 +99,8 @@ const (
 	BandReview Band = "review"
 	// BandAuxiliary is everything that is not the turn's own work: an
 	// `auxiliary_spend` record's calls (a busy seat's wake triage, a
-	// person's Dashboard Assistant — its `auxiliary` phase), the round-cap
-	// judge and the first-turn onboarding.
+	// person's Dashboard Assistant — its `auxiliary` phase) and any phase
+	// this build does not know.
 	BandAuxiliary Band = "auxiliary"
 )
 

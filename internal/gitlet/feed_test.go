@@ -560,9 +560,6 @@ func TestACodeWakeIsAboutItsChange(t *testing.T) {
 		if p.Addressed(n) != r.Addressed() {
 			t.Errorf("a wake under %s is addressed %v, want %v", r, p.Addressed(n), r.Addressed())
 		}
-		if !p.RequiresRecon(n) {
-			t.Errorf("a wake under %s is not a pointer at the change", r)
-		}
 		if text := p.Build(n, nil); !strings.Contains(text, "web!42") ||
 			!strings.Contains(text, "`code_get_change`") {
 			t.Errorf("a wake under %s does not send its seat to the change:\n%s", r, text)

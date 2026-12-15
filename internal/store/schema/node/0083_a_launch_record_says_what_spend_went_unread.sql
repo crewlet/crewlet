@@ -1,0 +1,11 @@
+-- A launch record says what of its spend went unread.
+--
+-- `spend_gap` is the launch record's `spend_gap` (`unknown` or `cut`, '' for
+-- none), promoted like the counts beside it (0015) so the live window, the
+-- usage day and the `spend_unread` alarm read a column, never the payload.
+-- Every other row holds ''.
+--
+-- NO BACKFILL: no record written before this build carries the key.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as every column of its event log.
+ALTER TABLE crewlet_events ADD COLUMN spend_gap TEXT NOT NULL DEFAULT '';

@@ -5,7 +5,7 @@
  * the seat's next run starts knowing (docs/concepts/code-sandbox.md, "Where a
  * seat's harness files are kept").
  *
- * # Read only, and part by part
+ * # Read part by part, deleted by a person
  *
  * One panel per harness, its files in path order with no contents; a file
  * opens into its text, asked for then (`seat_harness_file`), a part at a time
@@ -14,6 +14,11 @@
  * many more, whether any came from outside the company and whether it read
  * the web. Those marks are why a part is worth reading: a note a turn wrote
  * after reading an outsider's words is one a reader checks before trusting.
+ * What a harness's newest apply left out (a file its launch delivered, one
+ * past a bound, one the harness was still writing) heads its panel, read off
+ * the log, so it outlives the run whose take it was.
+ * The seat's lead deletes a file, or one keyed entry of it, from here, asked
+ * first (`HarnessMemoryDelete.tsx`).
  *
  * # Plain text, never markup
  *
@@ -33,9 +38,11 @@ import { href, useRoute } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { fmtBytes, fmtDateTime, plural, relTime } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
+import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
+import { DeleteMemoryButton } from "./HarnessMemoryDelete.tsx";
 import type {
   HarnessAuthorKind,
   HarnessFileAnswer,
@@ -43,6 +50,7 @@ import type {
   HarnessFilePart,
   HarnessMemoryAnswer,
   HarnessMemoryFile,
+  HarnessMemoryLeftOut,
   HarnessMemorySet,
   HarnessTurnRead,
 } from "~/contract/harnessMemory.ts";
@@ -140,6 +148,7 @@ export function HarnessSets({
             <h4 className="mono">{set.harness}</h4>
             <span className="t-caption">{plural(set.files.length, "file")}</span>
           </div>
+          {set.left_out && <SetLeftOut left={set.left_out} now={now} />}
           <div className="list">
             {set.files.map((file) => (
               <HarnessFileRow
@@ -154,6 +163,28 @@ export function HarnessSets({
         </section>
       ))}
     </div>
+  );
+}
+
+/**
+ * What a set's newest apply left out, file by file, and the turn whose take it
+ * was: kept on the log beside the set, so it reads the same after the run is
+ * gone.
+ */
+export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: number }) {
+  return (
+    <Callout variant="warning" title="Left out of the last apply">
+      <div className="col gap-1">
+        {left.files.map((f) => (
+          <span key={f.path} className="t-caption">
+            <span className="mono">{f.path}</span>: {leftOutWords(f.why)}
+          </span>
+        ))}
+        {left.more > 0 && <span className="t-caption">and {plural(left.more, "file")} more</span>}
+        <TurnLink turn={left.turn_id} words="Taken from turn" />
+        <span className="t-caption">{relTime(left.at, now)}</span>
+      </div>
+    </Callout>
   );
 }
 
@@ -173,26 +204,29 @@ export function HarnessFileRow({
   const textId = useId();
   return (
     <div className="thread-entry">
-      <button
-        type="button"
-        className="as-row row gap-1 wrap"
-        aria-expanded={open}
-        aria-controls={textId}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="mono t-cell">{file.path}</span>
-        <Tag size="xs" appearance="outline">
-          {FILE_KIND_LABELS[file.kind]}
-        </Tag>
-        <span className="t-caption">{fmtBytes(file.size)}</span>
-        {file.entries.length > 1 && (
-          <span className="t-caption">{plural(file.entries.length, "entry", "entries")}</span>
-        )}
-        <span className="spacer" />
-        <span className="t-caption" title={fmtDateTime(file.written_at)}>
-          {file.written_by} · {relTime(file.written_at, now)}
-        </span>
-      </button>
+      <div className="row gap-1">
+        <button
+          type="button"
+          className="as-row row gap-1 wrap spacer"
+          aria-expanded={open}
+          aria-controls={textId}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="mono t-cell">{file.path}</span>
+          <Tag size="xs" appearance="outline">
+            {FILE_KIND_LABELS[file.kind]}
+          </Tag>
+          <span className="t-caption">{fmtBytes(file.size)}</span>
+          {file.entries.length > 1 && (
+            <span className="t-caption">{plural(file.entries.length, "entry", "entries")}</span>
+          )}
+          <span className="spacer" />
+          <span className="t-caption" title={fmtDateTime(file.written_at)}>
+            {file.written_by} · {relTime(file.written_at, now)}
+          </span>
+        </button>
+        <DeleteMemoryButton target={{ handle, harness, path: file.path }} />
+      </div>
       <div id={textId}>
         {open && <HarnessFileText handle={handle} harness={harness} path={file.path} />}
       </div>
@@ -235,7 +269,13 @@ export function HarnessFileView({ answer }: { answer: HarnessFileAnswer }) {
     <div className="col gap-1">
       {answer.whole && <p className="t-caption">Shown whole: {answer.whole}</p>}
       {answer.parts.map((part, i) => (
-        <HarnessPartView key={`${part.key}#${i}`} path={answer.file.path} part={part} />
+        <HarnessPartView
+          key={`${part.key}#${i}`}
+          handle={answer.handle}
+          harness={answer.harness}
+          path={answer.file.path}
+          part={part}
+        />
       ))}
       {answer.cut && (
         <p className="t-caption">{cutWords(shown, answer.file.size, answer.parts_omitted)}</p>
@@ -251,8 +291,19 @@ export function cutWords(shown: number, size: number, omitted: number): string {
   return `Shown up to ${fmtBytes(shown)} of its ${fmtBytes(size)}: the rest is past what one read shows${left}.`;
 }
 
-/** One part of a file: its key, its text as the file holds it, and its turn's marks. */
-export function HarnessPartView({ path, part }: { path: string; part: HarnessFilePart }) {
+/** One part of a file: its key, its text as the file holds it, and its turn's
+ *  marks; a keyed one with its own delete. */
+export function HarnessPartView({
+  handle,
+  harness,
+  path,
+  part,
+}: {
+  handle: string;
+  harness: string;
+  path: string;
+  part: HarnessFilePart;
+}) {
   return (
     <div className="thread-entry">
       {(part.key || part.turn_id) && (
@@ -260,6 +311,7 @@ export function HarnessPartView({ path, part }: { path: string; part: HarnessFil
           {part.key && <span className="mono t-caption">{part.key}</span>}
           <span className="spacer" />
           {part.turn_id && <TurnLink turn={part.turn_id} />}
+          {part.key && <DeleteMemoryButton target={{ handle, harness, path, entry: part.key }} />}
         </div>
       )}
       {part.read && <TurnReadMarks read={part.read} />}
@@ -273,13 +325,13 @@ export function HarnessPartView({ path, part }: { path: string; part: HarnessFil
   );
 }
 
-/** The turn that wrote a part, as a link to its session in the Sessions section below. */
-function TurnLink({ turn }: { turn: string }) {
+/** A turn, as a link to its session in the Sessions section below, after words. */
+function TurnLink({ turn, words = "Written by turn" }: { turn: string; words?: string }) {
   const route = useRoute();
   const opens = href(route.path, { ...Object.fromEntries(route.query), session: turn });
   return (
     <span className="t-caption">
-      Written by turn{" "}
+      {words}{" "}
       <a className="t-link mono prose-link" href={opens}>
         {turn}
       </a>
@@ -290,7 +342,8 @@ function TurnLink({ turn }: { turn: string }) {
 /** What the turn that wrote a part had read: its authors, and the two marks. */
 export function TurnReadMarks({ read }: { read: HarnessTurnRead }) {
   const who = read.authors.map((a) => (a.seat ? a.seat : AUTHOR_KIND_LABELS[a.kind]));
-  if (read.more_authors > 0) who.push(`+${read.more_authors} more`);
+  if (read.more_authors_past) who.push(`over ${read.more_authors} more`);
+  else if (read.more_authors > 0) who.push(`+${read.more_authors} more`);
   return (
     <div className="row gap-1 wrap">
       {who.length > 0 ? (

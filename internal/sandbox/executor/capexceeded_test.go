@@ -78,6 +78,11 @@ var requestStreams = map[string]func(n int) string{
 			`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop"}}`,
 			`{"type":"agent_settled","aborted":false}`)
 	},
+	executor.AntigravityCLIName: func(n int) string {
+		return streamOf(`{"event":"init","conversation_id":"0b5e0000-0000-4000-8000-000000000001","init":{"cwd":"/tmp/r","tools":[]}}`,
+			each(n, `{"event":"step_update","step_update":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","step_index":%d,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			`{"event":"result","result":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","status":"SUCCESS","response":"done"}}`)
+	},
 	executor.QwenCodeName: func(n int) string {
 		return streamOf(each(n, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"step %d"},"_meta":{"usage":{"inputTokens":1,"outputTokens":1}}}}}`),
 			`{"type":"crewlet_qwen_end","stop_reason":"end_turn"}`)
@@ -300,7 +305,7 @@ var capStops = map[string]struct {
 }{
 	executor.ClaudeCodeName: {}, executor.CopilotName: {}, executor.GeminiCLIName: {}, executor.GrokName: {},
 	executor.KimiName: {}, executor.MuseName: {}, executor.OpenCodeName: {},
-	executor.PiName: {}, executor.QwenCodeName: {},
+	executor.PiName: {}, executor.QwenCodeName: {}, executor.AntigravityCLIName: {},
 	executor.HermesName: {inFlight: 1, stopped: func(n int) string {
 		return streamOf(`{"type": "system", "subtype": "init", "model": "", "session_id": ""}`,
 			`{"type": "result", "session_id": "local-1", "exit_code": 1, "text": "the limit was reached"}`,

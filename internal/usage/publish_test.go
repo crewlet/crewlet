@@ -620,3 +620,41 @@ func TestTheTicksTodayIsTheBudgetsDay(t *testing.T) {
 		})
 	}
 }
+
+// A SEAT'S DAY COUNTS ITS LAUNCHES NOT READ WHOLE: each launch record whose
+// spend is unknown or cut counts once in its cell, so a period summing the
+// cells reads its tokens as the lower bound they are; a launch read whole
+// counts none.
+//
+// Mutation: drop the count from the derived day, the record or the applied
+// row, and this goes red.
+func TestASeatsDayCountsItsLaunchesNotReadWhole(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	local := func(h, m int) time.Time { return time.Date(2026, 9, 23, h, m, 0, 0, santiago) }
+	ev := &events{t: t, db: db}
+	ev.launch(local(9, 0), "seat-1", "t1", 1000, 200)
+	for i, gap := range []string{"unknown", "cut"} {
+		ev.add("executor_collected", local(10, i), "seat-1", "Dev", map[string]any{
+			"agent_id": "seat-1", "role": "Dev", "turn_id": "t2", "iteration": 1,
+			"launch_id": fmt.Sprintf("job-gap-%d", i), "model": "m-1", "provider_key": "primary",
+			"input_tokens": i * 100, "output_tokens": i * 10, "total_tokens": i * 110,
+			"spend_gap": gap, "spend_gap_why": "box lost before it was read",
+		})
+	}
+	p, _ := newPublisher(t, "node-a", db, db, local(23, 50))
+	if err := p.Flush(t.Context()); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	rows, err := usage.Spend(t.Context(), db.Replicated(), usage.SpendQuery{From: "2026-09-23", To: "2026-09-23"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in, gapped int64
+	for _, r := range rows {
+		in, gapped = in+r.Input, gapped+r.Gapped
+	}
+	if in != 1100 || gapped != 2 {
+		t.Errorf("the day reads %d input with %d launches not read whole, want 1100 with 2", in, gapped)
+	}
+}

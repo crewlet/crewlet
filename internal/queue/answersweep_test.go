@@ -33,7 +33,6 @@ type answerDecl struct {
 var answerDecls = map[string]answerDecl{
 	"internal/engine|topics.SandboxBoxRead":            {kind: "AnswerBoxRead", in: "internal/sandbox/executor"},
 	"internal/eventfan|Subject":                        {kind: "AnswerHistory", in: "internal/eventfan"},
-	"internal/learning/memread|topics.HeldRead":        {kind: "AnswerMemory", in: "internal/learning/memread"},
 	"internal/assistant/live|s.subject":                {kind: "AnswerReplay", in: "internal/assistant/live"},
 	"internal/engine|liveRelaySubject(r.self)":         {kind: "AnswerLiveRelay", in: "internal/engine"},
 	"internal/httprelay|nodeSubject(rl.name, rl.node)": {kind: "AnswerBridge", in: "internal/httprelay"},
@@ -75,7 +74,7 @@ var answerDecls = map[string]answerDecl{
 
 // answerKindNames is every kind by the name a declaration gives it.
 var answerKindNames = map[string]AnswerKind{
-	"AnswerBoxRead": AnswerBoxRead, "AnswerHistory": AnswerHistory, "AnswerMemory": AnswerMemory,
+	"AnswerBoxRead": AnswerBoxRead, "AnswerHistory": AnswerHistory,
 	"AnswerReplay": AnswerReplay, "AnswerLiveRelay": AnswerLiveRelay, "AnswerBridge": AnswerBridge,
 	"AnswerTail": AnswerTail, "AnswerCodeSearch": AnswerCodeSearch, "AnswerSlice": AnswerSlice,
 	"AnswerMCPCheck": AnswerMCPCheck, "AnswerEstate": AnswerEstate, "AnswerBrowserView": AnswerBrowserView,

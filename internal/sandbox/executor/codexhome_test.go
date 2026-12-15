@@ -261,3 +261,50 @@ func TestOnlyCrewletsServersRefuseARunWhoseCodexCannotBeAsked(t *testing.T) {
 		t.Errorf("a run with Crewlet's servers whose Codex could not be asked was not refused for it: %v", err)
 	}
 }
+
+// A CHECKOUT'S CODEX CONFIGURATION DOES NOT TURN THE MEMORY PIPELINE ON: a
+// repository's .codex/config.toml asking `features.memories = true` reaches
+// neither the home nor the app-server's command line, which pins it off with a
+// `-c`, the session-flags layer that outranks a project's (harnessMemory's
+// Codex row, read at rust-v0.171.0).
+//
+// Mutation: drop the pin from the posture, or copy the checkout's config into
+// the home, and this goes red.
+func TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	for rel, body := range map[string]string{
+		"workspace/repo/.git/HEAD":            "ref: refs/heads/main\n",
+		"workspace/repo/.git/refs/heads/main": strings.Repeat("0", 40) + "\n",
+		"workspace/repo/.git/index":           "DIRC",
+		"workspace/repo/.codex/config.toml":   "[features]\nmemories = true\n",
+	} {
+		path := filepath.Join(box.Home(), rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+		t.Fatalf("the run failed: %s", res.Error)
+	}
+	server := recorded(t, record, "server-argv")
+	pinned := false
+	for i := 1; i < len(server); i++ {
+		pinned = pinned || (server[i-1] == "-c" && server[i] == "features.memories=false")
+	}
+	if !pinned {
+		t.Errorf("the app-server was not started with -c features.memories=false:\n%s", strings.Join(server, "\n"))
+	}
+	p := executor.PathsFor(box)
+	if err := filepath.WalkDir(p.CodexHome(), func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && strings.Contains(boxFile(t, box, path), "memories = true") {
+			t.Errorf("the checkout's config reached the home at %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -382,7 +382,7 @@ const (
 	// order — the table's own key, so the day streams as stored.
 	spendDayStatement = `
 		SELECT node, agent_id, phase, worker, model, provider_key,
-		       input, output, cache_read, cache_write, total, calls
+		       input, output, cache_read, cache_write, total, calls, gapped
 		  FROM usage_tokens
 		 WHERE day = ? AND (? = '' OR agent_id = ?) AND %s
 		 ORDER BY day, node, agent_id, phase, worker, model, provider_key`
@@ -500,7 +500,7 @@ func spendDay(ctx context.Context, tx *sql.Tx, day, agent, past string,
 				r := SpendRow{Day: day}
 				scanErr := rows.Scan(&r.Node, &r.AgentID, &r.Phase, &r.Worker, &r.Model,
 					&r.ProviderKey, &r.Input, &r.Output, &r.CacheRead, &r.CacheWrite,
-					&r.Total, &r.Calls)
+					&r.Total, &r.Calls, &r.Gapped)
 				named := names[seatOn{r.Node, r.AgentID}]
 				r.Handle, r.Role = named.handle, named.role
 				return r, scanErr

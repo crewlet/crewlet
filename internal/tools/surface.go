@@ -138,9 +138,8 @@ func (s *Surface) WithGuard(g Guard) *Surface {
 
 // SeatCallable is a tool that needs to know which seat is calling it.
 //
-// The tools that speak FOR a seat (asking a colleague, marking an onboarding
-// step, recalling the agent's own episodes): each
-// is an authorization decision, forgeable if the seat arrived in the model's
+// The tools that speak FOR a seat (asking a colleague, commenting on a work
+// item): each is an authorization decision, forgeable if the seat arrived in the model's
 // arguments.
 //
 // Optional: a plain Callable (every MCP tool, every discovery meta-tool)
@@ -604,7 +603,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 	server, _ := e.FromMCP()
 	return toolloop.ToolResult{
 		Output: res.Output, Images: res.Images, Failed: res.Failed, Cause: res.Cause,
-		Origin: e.Origin, Server: server, Source: e.Origin, Unkept: e.OutputUnkept,
+		Origin: e.Origin, Server: server, Source: e.Origin, Unkept: e.OutputUnkept, Read: res.Read,
 	}, nil
 }
 
@@ -612,7 +611,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 // executor's surface records it as the question its run parks on ([Holder]),
 // and every other phase is refused it.
 //
-// A reviewer, onboarding or side pass runs inside one turn on the
+// A reviewer or side pass runs inside one turn on the
 // engine host with no run whose row a question could ride, and parking the
 // turn would hold the seat as long as a person takes: so it is refused
 // FORBIDDEN, and the model is told the seat's own executor can ask.

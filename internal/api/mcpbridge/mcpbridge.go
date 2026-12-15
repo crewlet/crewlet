@@ -348,6 +348,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -637,6 +638,10 @@ type Call struct {
 	// — and empty where no tool did.
 	Origin string
 	Server string
+
+	// Read is who wrote what the call handed over fenced
+	// ([toolloop.ToolResult.Read]), for the run's record of what its turn read.
+	Read []provenance.Author
 
 	// Source is whose tool the call named ([toolloop.ToolResult.Source]); empty
 	// where nothing resolved it.
@@ -2317,7 +2322,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 		Seq: r.seq, StartedAt: r.started.UTC(), Duration: r.took,
 		Origin: res.Origin, Server: res.Server, Source: res.Source, Held: res.Held,
 		Digest: digest, CallID: r.callID, Committed: r.written.Since(r.before),
-		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned,
+		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned, Read: res.Read,
 	}, r.until)
 	return answer{result: toolsession.Result{Output: res.Output, Failed: res.Failed, Images: res.Images},
 		own: own}, after

@@ -501,8 +501,8 @@ func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (
 	if !countedBeside(r.harness) {
 		return sandbox.RequestCount{}, false, nil
 	}
-	count, _, _, changed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
-	return count, changed, err
+	got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
+	return got.count, got.changed, err
 }
 
 // StoreCounted reports whether h is counted off its session store, asked

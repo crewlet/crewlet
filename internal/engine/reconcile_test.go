@@ -2203,14 +2203,6 @@ func TestAnApplyLeavesADurableTrail(t *testing.T) {
 	if !slices.Contains(got.AppliedSubsystems, "epoch") {
 		t.Errorf("subsystems = %v, want the epoch publish among them", got.AppliedSubsystems)
 	}
-	// The episode retention is handed over AFTER the swap: its loop holds
-	// the seats to the current company's bounds, and handed over before it a
-	// later refusal would leave it on a revision this node never served.
-	if at, swap := slices.Index(got.AppliedSubsystems, "episode_retention"),
-		slices.Index(got.AppliedSubsystems, "epoch"); at < swap {
-		t.Errorf("subsystems = %v, want episode_retention after the epoch swap",
-			got.AppliedSubsystems)
-	}
 }
 
 // A refused revision is the case the trail exists for, and the subsystem list

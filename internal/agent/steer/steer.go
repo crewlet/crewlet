@@ -65,8 +65,8 @@
 // nobody answers is `unavailable`), then is decided again on the seat it names
 // before the note is offered.
 //
-// The reviewer and every phase of the engine's own loop read notes; the
-// onboarding pass and the judge do not. A read note is carried into every
+// The reviewer and every phase of the engine's own loop read notes. A read
+// note is carried into every
 // later phase, or the reviewer would grade against the task the person
 // corrected. So the source a runner reads ([runner.SteerSource]) is a box or the
 // record, never both: two sources would read one note twice.

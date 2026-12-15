@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -362,6 +363,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// drives, done by the time a new job opens.
 		existing.ParkedInputTokens, existing.ParkedOutputTokens = 0, 0
 		existing.ParkedCacheReadTokens, existing.ParkedCacheWriteTokens = 0, 0
+		existing.ParkedSpendGap = ""
 		// Its tool calls are the new job's only if the round carries on: decided
 		// by the write that opens the log, which folds a replaced round's calls
 		// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
@@ -642,6 +644,47 @@ func (s *CoordStore) AddCodeHolds(ctx context.Context, turnID string, keys []str
 		return false, fmt.Errorf("sandbox: hold %d keys on run %s: %w", len(keys), turnID, ErrCodeHoldsFull)
 	}
 	return wrote || already, nil
+}
+
+// AddMemoryAuthors adds authors to the run's memory ledger. See the contract on
+// [PendingStore].
+func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error) {
+	if len(authors) == 0 {
+		return false, nil
+	}
+	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		changed := false
+		for _, a := range authors {
+			changed = run.MemoryAuthors.Add(a) || changed
+		}
+		return changed
+	})
+	if err != nil {
+		return false, fmt.Errorf("sandbox: record %d authors the turn of run %s read: %w", len(authors), turnID, err)
+	}
+	return wrote, nil
+}
+
+// RecordMemoryLeftOut puts what a take of launch's harness memory left out on
+// the run. See the contract on [PendingStore].
+func (s *CoordStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
+	left executorkeep.LeftOuts) (bool, error) {
+	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		switch {
+		case run.LaunchID != launch:
+			return false
+		case left.Empty():
+			changed := run.MemoryLeftOut != nil
+			run.MemoryLeftOut = nil
+			return changed
+		}
+		run.MemoryLeftOut = &left
+		return true
+	})
+	if err != nil {
+		return false, fmt.Errorf("sandbox: record what the memory take of run %s left out: %w", turnID, err)
+	}
+	return wrote, nil
 }
 
 // RaiseCodeFloor raises a live run's code floor while the row holds launch.
@@ -1155,6 +1198,7 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.AudienceFallback = q.Answerers.Fallback
 		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
 		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
+		run.ParkedSpendGap = q.SpendGap
 		// A NEW QUESTION, measured from its own asking, with no answer or declined
 		// reply: both belong to the question they were matched to.
 		run.AskedAt = q.AskedAt
@@ -1696,6 +1740,7 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 		stop.Collected = true
 		stop.InputTokens, stop.OutputTokens = c.InputTokens, c.OutputTokens
 		stop.CacheReadTokens, stop.CacheWriteTokens = c.CacheReadTokens, c.CacheWriteTokens
+		stop.SpendGap = c.SpendGap
 		run.Stop = &stop
 		// RECORDED, NEVER CLEARED, as a release does: a charge or publish an
 		// earlier attempt made stays made.
@@ -1955,6 +2000,14 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// A browser seat's browser as the launch readied it
 			// ([LaunchRecord.Browser]).
 			run.Launch.Browser = box.Browser
+			// What its launch restored of its harness's memory, by the box's
+			// record's digest ([LaunchRecord.MemoryLaunch]).
+			run.Launch.MemoryLaunch = box.MemoryLaunch
+			// And who woke its turn, to the turn's memory ledger
+			// ([PendingRun.MemoryAuthors]).
+			for _, a := range box.MemoryAuthors {
+				run.MemoryAuthors.Add(a)
+			}
 		}
 		// The box's cell and host move with the box ([BoxRef.Placement], [BoxRef.Node]).
 		if box.Placement != "" {

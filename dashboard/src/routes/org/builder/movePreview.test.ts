@@ -5,7 +5,7 @@
  * What these protect: the preview reads what the last check reported at both
  * ends and nothing else, so a draft no check has described previews nothing;
  * a moved seat names who it reports to now, the lead that manages the
- * destination's members, the onboarding it triggers and the tool credential
+ * destination's members and the tool credential
  * servers its home unit gives or takes; and a moved unit names only the leads
  * and channels its subtree inherits.
  */
@@ -39,7 +39,7 @@ function state() {
 }
 
 describe("a seat", () => {
-  test("names who it reports to before the move, the destination's lead, its onboarding and the credentials it loses", () => {
+  test("names who it reports to before the move, the destination's lead and the credentials it loses", () => {
     expect(movePreview(state(), "seat:dev", "unit:sales")).toEqual({
       known: true,
       reportsTo: "VP Engineering",
@@ -47,19 +47,16 @@ describe("a seat", () => {
       destinationLead: null,
       leads: [],
       channels: [],
-      onboarding: ["Dev"],
       credentials: { gained: [], lost: ["tracker"] },
     });
   });
 
-  test("moving into a unit with a lead names that lead; moving within the same chain onboards nobody", () => {
+  test("moving into a unit with a lead names that lead, and the lead itself is told none", () => {
     const preview = movePreview(state(), "seat:sre", "unit:engineering");
     expect(preview.destinationLead).toBe("VP Engineering");
-    expect(preview.onboarding).toEqual(["SRE"]);
     expect(preview.credentials).toEqual({ gained: ["tracker"], lost: [] });
 
     const stay = movePreview(state(), "seat:vp-engineering", "unit:engineering");
-    expect(stay.onboarding).toEqual([]);
     expect(stay.destinationLead).toBeNull();
   });
 
@@ -94,12 +91,11 @@ describe("a seat", () => {
     doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
     const preview = movePreview(keyedState(doc), "seat:dev", COMPANY_KEY);
     expect(preview.credentials).toEqual({ gained: [], lost: [] });
-    expect(preview.onboarding).toEqual([]);
   });
 });
 
 describe("a unit", () => {
-  test("names the leads and channels its subtree inherits, and every agent seat that onboards again", () => {
+  test("names the leads and channels its subtree inherits", () => {
     expect(movePreview(state(), "unit:platform", COMPANY_KEY)).toEqual({
       known: true,
       reportsTo: null,
@@ -107,7 +103,6 @@ describe("a unit", () => {
       destinationLead: null,
       leads: [{ unit: "Platform", before: "VP Engineering", after: "" }],
       channels: [{ unit: "Platform", before: "eng", after: "" }],
-      onboarding: ["SRE"],
       credentials: { gained: [], lost: [] },
     });
   });
@@ -116,7 +111,6 @@ describe("a unit", () => {
     expect(movePreview(state(), "unit:engineering", "unit:sales")).toMatchObject({
       leads: [],
       channels: [],
-      onboarding: ["VP Engineering", "Dev", "SRE"],
     });
   });
 });

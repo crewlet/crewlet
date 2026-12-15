@@ -120,17 +120,6 @@ const (
 // it.
 const WaitForBrowser = "wait_for_browser"
 
-// The onboarding pass's two tools, which the builtins implement. The runner
-// offers them without discovery, the skill guard exempts the terminator, and
-// the prompts, the learning store's brief and the round-cap extension name
-// them to the model.
-const (
-	// ReflectAndPersist writes a fact into the seat's own memory.
-	ReflectAndPersist = "reflect_and_persist"
-	// MarkOnboarded ends the onboarding pass.
-	MarkOnboarded = "mark_onboarded"
-)
-
 // A2AAsk asks a colleague agent one question. The builtins implement it, the
 // authority table names its row,
 // and the review prompt tells a reviewer the next round can reach a colleague
@@ -240,14 +229,6 @@ const (
 // LookupColleague resolves a name to a seat. The roster and the human
 // colleagues section of a prompt tell a model to call it.
 const LookupColleague = "lookup_colleague"
-
-// QueryEpisodes recalls a seat's own past turns. The builtins implement it,
-// and a shortened past turn names it as the read that shows the turn whole.
-const QueryEpisodes = "query_episodes"
-
-// RefreshMemory reads a seat's own notes again mid-turn. The builtins implement
-// it, and the turn-start memory block names it for the notes it did not show.
-const RefreshMemory = "refresh_memory"
 
 // Gitlet's tools that the executor prompt's code
 // sections, Gitlet's refusals and its wake prompt name. The authority

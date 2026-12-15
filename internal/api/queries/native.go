@@ -776,7 +776,6 @@ func (s Sources) pageList(ctx context.Context, p Params) (any, error) {
 		skills := p.Bool("skills", false)
 		f.Skills = &skills
 	}
-	f.Onboarding = p.Bool("onboarding", false)
 	// THE ORDER IS THE READER'S to serve, so a value it does not read is
 	// refused here naming the set, and an order it does not serve for this
 	// narrowing is refused below naming what it is served for.

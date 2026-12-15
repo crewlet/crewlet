@@ -88,14 +88,14 @@ describe("turnSpan", () => {
   const event = (timestamp: string) => ({ timestamp });
 
   test("opens at the earliest START, not at the earliest phase to land", () => {
-    // `phases` is ordered by when each phase LANDED, so a judge the execute
-    // round asked for at T+20s and that finished at T+30s sorts ahead of the
+    // `phases` is ordered by when each phase LANDED, so a nested call the
+    // execute round asked for at T+20s and that finished at T+30s sorts ahead of the
     // round running T+0 → T+90. Reading `phases[0].startedAt` opened the
     // window twenty seconds late and "Took" lost the whole stretch before it.
     const span = turnSpan(
       [],
       [
-        phase("2026-09-13T10:00:30Z", 10_000), // the judge: T+20 → T+30
+        phase("2026-09-13T10:00:30Z", 10_000), // the nested call: T+20 → T+30
         phase("2026-09-13T10:01:30Z", 90_000), // its host round: T+0 → T+90
       ],
     );
@@ -164,7 +164,7 @@ describe("outcomeOf", () => {
     // dash with no tone, captioned "no turn record".
     const out = outcomeOf({
       summary: record({ failed: true, error_kind: "guard_breach" }),
-      learning: undefined,
+      completed: undefined,
     });
     expect(out.word).toBe("failed");
     expect(out.tone).toBe("critical");
@@ -177,7 +177,7 @@ describe("outcomeOf", () => {
     // drawn as: the two call sites that read this compared against the glyph,
     // so the day the product settled on one absent mark the comparison would
     // have gone false and a running turn would have grown an Outcome fact.
-    expect(outcomeOf({ summary: undefined, learning: undefined })).toEqual({
+    expect(outcomeOf({ summary: undefined, completed: undefined })).toEqual({
       word: "",
       tone: undefined,
       sub: "",
@@ -186,9 +186,9 @@ describe("outcomeOf", () => {
 
   test("the reviewer's own `failed` is read even with no summary at all", () => {
     // The other half of the branch: a turn whose summary fell out of the
-    // store's window but whose learning record survived. Nothing else in the
+    // store's window but whose closing record survived. Nothing else in the
     // function can produce the critical tone from this input.
-    const out = outcomeOf({ summary: undefined, learning: record({ review_outcome: "failed" }) });
+    const out = outcomeOf({ summary: undefined, completed: record({ review_outcome: "failed" }) });
     expect(out.word).toBe("failed");
     expect(out.tone).toBe("critical");
     expect(out.sub).toBe("the turn will not retry");
@@ -197,7 +197,7 @@ describe("outcomeOf", () => {
   test("a turn that delivered reads as the executor's own word", () => {
     const out = outcomeOf({
       summary: record({ failed: false, decision: "done" }),
-      learning: record({ review_outcome: "done", outcome: "delivered" }),
+      completed: record({ review_outcome: "done", outcome: "delivered" }),
     });
     expect(out.word).toBe("done");
     expect(out.tone).toBe("positive");
@@ -318,17 +318,17 @@ describe("turnFacts", () => {
     expect(f?.note).toBe(undefined);
   });
 
-  test("tokens are in and out, and name the judge calls outside them", () => {
-    // The judge's tokens are outside `total_tokens` at the engine, so the note
-    // is the only thing on either surface that answers "how much of this turn
-    // was the judge".
+  test("tokens are in and out, and name the nested calls outside them", () => {
+    // A nested call's tokens are outside `total_tokens` at the engine, so the
+    // note is the only thing on either surface that answers "how much of this
+    // turn was nested calls".
     const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
     expect(fact(view({ own }), "Tokens")?.value).toBe("1,200 in · 300 out");
     expect(fact(view({ own, nestedTokens: 400, nestedCount: 1 }), "Tokens")?.note).toBe(
-      "+400 in 1 judge call",
+      "+400 in 1 nested call",
     );
     expect(fact(view({ own, nestedTokens: 400, nestedCount: 3 }), "Tokens")?.note).toBe(
-      "+400 in 3 judge calls",
+      "+400 in 3 nested calls",
     );
     expect(fact(view({ own }), "Tokens")?.note).toBe(undefined);
   });
@@ -365,14 +365,14 @@ describe("turnFacts", () => {
   });
 
   // THE AUXILIARY SPEND INSIDE THE TURN IS ITS COST AND NO PHASE'S, so it is
-  // noted beside the figure as the judge calls are — and the figure with its notes
+  // noted beside the figure as the nested calls are — and the figure with its notes
   // is the turn list's for the same turn.
-  test("tokens name the auxiliary spend inside the turn beside the judge calls", () => {
+  test("tokens name the auxiliary spend inside the turn beside the nested calls", () => {
     const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
     expect(fact(view({ own, auxTokens: 640 }), "Tokens")?.note).toBe("+640 auxiliary");
     expect(
       fact(view({ own, nestedTokens: 400, nestedCount: 1, auxTokens: 640 }), "Tokens")?.note,
-    ).toBe("+400 in 1 judge call · +640 auxiliary");
+    ).toBe("+400 in 1 nested call · +640 auxiliary");
   });
 
   test("the cache is a share of the input, and absent — never 0% — when none was reported", () => {

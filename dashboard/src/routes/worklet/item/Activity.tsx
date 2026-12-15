@@ -873,8 +873,6 @@ function CommentRow({
 const PHASE_WORD: Record<string, string> = {
   execute: "Execute",
   review: "Review",
-  judge: "Judge",
-  onboarding: "Onboarding",
 };
 
 /** The pills a turn wears for how it went — only for what is worth a pill. */

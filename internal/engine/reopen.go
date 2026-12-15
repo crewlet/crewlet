@@ -125,7 +125,7 @@ func (e *Engine) reopenAgentRun(ctx context.Context, run sandbox.PendingRun) {
 	// reading the box's calls from here on is this build's, whatever the
 	// launch's was, and the row records neither.
 	manager := rt.coordinator.Manager()
-	job := run.NamedJob(calls.LastSeq(), manager.CallIDMeta(run.Harness), manager.MCPCallCeiling(run.Harness))
+	job := run.NamedJob(calls.LastSeq(), manager.JobTerms(run.Harness))
 	session := &mcpbridge.Session{
 		RunID: run.TurnID, Handle: handle, Role: seat.Name,
 		Surface: reopened.Surface, Ledger: ledger,

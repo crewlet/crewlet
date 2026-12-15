@@ -62,11 +62,11 @@ func TestOnlyTheSkillsForThisSurfaceAreOffered(t *testing.T) {
 	r := registry(t,
 		skill("chat", skills.Trigger{MCPServer: "slack"}, true),
 		skill("code", skills.Trigger{MCPServer: "gitlab"}, true),
-		skill("recall", skills.Trigger{Tool: "query_episodes"}, false),
+		skill("roster", skills.Trigger{Tool: "lookup_colleague"}, false),
 	)
 	got := keysOf(r.Matching(prompts.PhaseExecute,
-		prompts.Surface{Tools: []string{"query_episodes"}, MCPServers: []string{"gitlab"}}))
-	if !slices.Equal(got, []string{"code", "recall"}) {
+		prompts.Surface{Tools: []string{"lookup_colleague"}, MCPServers: []string{"gitlab"}}))
+	if !slices.Equal(got, []string{"code", "roster"}) {
 		t.Fatalf("offered %v", got)
 	}
 }

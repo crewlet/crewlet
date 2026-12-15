@@ -313,6 +313,8 @@ var subjectOf = map[string]subject{
 	// A plan reset resolves its typed handle as a pause does
 	// (sessionplanreset.go).
 	ResetSessionPlansTool: {kind: authz.KindPerson, inTool: true},
+	// A memory delete too (seatmemory.go).
+	DeleteSeatMemoryTool: {kind: authz.KindPerson, inTool: true},
 
 	// An artifact is decided on its stored row (owner, shares, whether an
 	// agent owns it) and, in a turn somebody woke, again for them, so each

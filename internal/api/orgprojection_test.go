@@ -84,7 +84,6 @@ var companyFields = map[string]classified{
 	"Providers": {exposure: exposureResolved, into: "llm",
 		why: "only the KEYS reach an admin, as each seat's resolved chain; every entry's model, endpoint and credentials stay guarded"},
 	"TurnEngine": {exposure: exposureGuarded, why: "an operational setting"},
-	"Learning":   {exposure: exposureGuarded, why: "an operational setting"},
 	"Scheduling": {exposure: exposureGuarded, why: "an operational setting"},
 	"MCPServers": {exposure: exposureResolved, into: "tool_sources",
 		why: "only a granted server's NAME reaches an admin, the label its tools carry in every prompt; its command, URL, env and headers stay guarded"},
@@ -142,9 +141,7 @@ var roleFields = map[string]classified{
 	"TokenBudget":          {exposurePublic, "the seat's own ceilings, beside the /budgets meter spending against them", ""},
 	"LLM":                  {exposureResolved, "provider keys, labels for the company's model entries, resolved per phase as a turn resolves them", "llm"},
 	"LLMReview":            {exposureResolved, "provider keys, resolved into the reviewer's chain", "llm"},
-	"LLMJudge":             {exposureResolved, "provider keys, resolved into the judge's chain", "llm"},
 	"LLMTriage":            {exposureResolved, "provider keys, resolved into the busy seat's triage chain", "llm"},
-	"LearningEnabled":      {exposureGuarded, "an operational setting", ""},
 	"MCPEnv":               {exposureGuarded, "tool credentials and their ${VAR} names; which servers they grant is resolved from mcp_servers", ""},
 	"MCPLimits":            {exposureGuarded, "the limits a lead holds the seat's MCP servers to; which servers it holds is resolved into tool_sources, and a lead reads a seat's own through the config query", ""},
 	"Sandbox":              {exposureGuarded, "the executor box's setup commands, env and tool servers, the usual home of a registry credential", ""},
@@ -581,9 +578,8 @@ func (f *filler) company() *config.Company {
 // not have to while the projection was copied out of the document; it does
 // now that the projection is DERIVED from the company the node runs.
 var agentOnlyRoleFields = map[string]bool{
-	"LLM": true, "LLMReview": true,
-	"LLMJudge": true, "LLMTriage": true, "Sandbox": true, "TokenBudget": true,
-	"LearningEnabled": true, "Schedules": true,
+	"LLM": true, "LLMReview": true, "LLMTriage": true, "Sandbox": true,
+	"TokenBudget": true, "Schedules": true,
 	"MCPEnv": true, "MCPLimits": true, "BehavioralGuidelines": true,
 	// How an AGENT seat is drawn; a human seat is drawn as the person it
 	// is, and the company refuses an avatar on one.
@@ -1197,7 +1193,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 			llm: map[string][]string{
 				// The flat field wins over the mapping's own review.
 				"review":  {"big", "fast"},
-				"execute": {"fast"}, "judge": {"fast"}, "onboarding": {"fast"}, "triage": {"fast"},
+				"execute": {"fast"}, "triage": {"fast"},
 			},
 			// jira's grant names it; github's names a unit it does not
 			// sit in. Declaration order, builtins first.
@@ -1206,8 +1202,8 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 		{
 			seat: "SRE",
 			llm: map[string][]string{
-				"execute": {"default"}, "review": {"default"}, "judge": {"default"},
-				"onboarding": {"default"}, "triage": {"default"},
+				"execute": {"default"}, "review": {"default"},
+				"triage": {"default"},
 			},
 			// Through its unit's grant.
 			tools: []string{"builtin", "mcp:github", "mcp:search"},

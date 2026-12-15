@@ -40,7 +40,6 @@ const derivedSeat = (handle: string, name: string) => ({
   managers: null,
   reports: null,
   auto_reports: null,
-  onboarding_chain: null,
 });
 
 const COMPANY = {

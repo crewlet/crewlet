@@ -91,3 +91,4 @@ func (d *hermesEvents) transcriptOf() *transcriptLines   { return &d.transcript 
 func (d *piEvents) transcriptOf() *transcriptLines       { return &d.transcript }
 func (d *qwenEvents) transcriptOf() *transcriptLines     { return &d.transcript }
 func (d *openCodeEvents) transcriptOf() *transcriptLines { return &d.transcript }
+func (d *agyEvents) transcriptOf() *transcriptLines      { return &d.transcript }

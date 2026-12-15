@@ -393,8 +393,8 @@ func (m *meter) standing() (toolloop.SpendOutcome, bool) {
 
 // claim reports whether this is the first time the meter refuses a call in the
 // window named, marking it so: true exactly once per window, claimed before
-// the write so concurrent callers (tool calls side by side, the judge beside a
-// round) stamp one refusal between them.
+// the write so concurrent callers (tool calls side by side) stamp one
+// refusal between them.
 func (m *meter) claim(named toolloop.SpendOutcome) bool {
 	key := heldWindow{scope: named.Scope, period: named.Period, window: named.Window}
 	m.mu.Lock()

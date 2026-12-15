@@ -335,7 +335,12 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped bool) map[string]a
 			"enableAutoUpdate": false,
 			"chatRecording":    true,
 		},
-		"memory": map[string]any{"enableManagedAutoMemory": false, "enableManagedAutoDream": false},
+		// Every memory request off, auto-skill's review among them: each is a
+		// request no session/update counts. Stated here, as this tier outranks
+		// a checkout's .qwen/settings.json, which turned auto-skill on where it
+		// went unstated (measured on 0.28.4, the fixture tiers.json).
+		"memory": map[string]any{"enableManagedAutoMemory": false, "enableManagedAutoDream": false,
+			"enableAutoSkill": false},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose
 		// counts no session/update carries (measured against the stub).

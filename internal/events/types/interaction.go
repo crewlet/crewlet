@@ -3,9 +3,8 @@ package types
 import "github.com/crewlet/crewlet/internal/provenance"
 
 // The canonical, platform-agnostic boundary type for inbound messages. It
-// rides on TurnCompleted, which is why it lives here rather than in the
-// learning package that reads it: an event's wire shape cannot be described
-// without the types its fields hold.
+// rides on TurnCompleted, which is why it lives here: an event's wire shape
+// cannot be described without the types its fields hold.
 //
 // Only the DATA is here. Assembling one is platform-aware — it is where a
 // trigger's Slack/Jira/GitHub metadata keys get read — so it sits with the
@@ -64,25 +63,16 @@ type InboundInteraction struct {
 	// Provenance is who wrote Body and how far the woken seat may rely on
 	// it ([provenance.Label], ADR-0040) — the label the turn read it under,
 	// decided where the delivery was in hand by the source's own prompt
-	// (notify.SalientLabels), and carried here because a learning worker
-	// reads the body after the turn, on whichever node holds the seat, with
-	// no notification left to ask. Every worker that hands the body to a
-	// model fences it under this label.
+	// (notify.SalientLabels), and carried here because a reader of the
+	// turn's record reads the body after the turn, on whichever node it is
+	// on, with no notification left to ask. Every reader that hands the body
+	// to a model fences it under this label.
 	Provenance provenance.Label `json:"provenance"`
 	// ChannelKind is descriptive context, never a behaviour switch.
 	ChannelKind ChannelKind `json:"channel_kind"`
-	// RawEventType is captured for audit and debugging only — it is the one
-	// field learning workers must never branch on. Carrying it lets an
-	// operator-facing tool resolve back to the kind of trigger that produced
-	// this interaction without re-fetching the original event.
+	// RawEventType is captured for audit and debugging only, never branched
+	// on. Carrying it lets an operator-facing tool resolve back to the kind
+	// of trigger that produced this interaction without re-fetching the
+	// original event.
 	RawEventType string `json:"raw_event_type"`
-	// RequiresRecon is true when the trigger is a POINTER (a webhook naming a
-	// thing-that-changed) rather than self-contained context: the agent must
-	// fetch the issue, read the thread or pull the diff before it has anything
-	// substantive. The turn-start similarity searches skip their embedding on
-	// it — ranking against a bare pointer is near-guaranteed low value, and
-	// the executor is already told to re-query after recon. This is the one
-	// field workers MAY branch on, because it is a normalized platform-agnostic
-	// property rather than an event-type check.
-	RequiresRecon bool `json:"requires_recon"`
 }

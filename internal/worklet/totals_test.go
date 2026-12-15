@@ -313,3 +313,38 @@ func TestPageTwoOfACustomFieldSortIsReachable(t *testing.T) {
 		t.Fatalf("page two's field total is %v, want 11", got.Value)
 	}
 }
+
+// A SPEND TOTAL SAYS HOW MANY OF ITS TURNS WENT UNREAD: a total over a column
+// a runner reads carries the set's unread turns, so a sum reads as the lower
+// bound it is; one over a count the engine keeps itself carries none.
+//
+// Mutation: drop the set's count from the read, or put it on spend_turns, and
+// this goes red.
+func TestASpendTotalSaysHowManyOfItsTurnsWentUnread(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	for i := range 2 {
+		if _, err := r.writer.CreateTask(t.Context(), "op-"+itoa(i), newTask("t-"+itoa(i)), nil); err != nil {
+			t.Fatalf("CreateTask: %v", err)
+		}
+		r.drain()
+		turn := sampleTurn("t-" + itoa(i))
+		turn.TurnID, turn.Spend.Gapped = "run-"+itoa(i), i
+		if _, err := r.writer.RecordTurn(t.Context(), "turn/run-"+itoa(i)+"/dispatch", turn); err != nil {
+			t.Fatalf("RecordTurn: %v", err)
+		}
+		r.drain()
+	}
+	answer := r.ask(map[string]any{
+		"container": "project:ENG", "totals": "spend_tokens:sum,spend_turns:sum,spend_gapped:sum",
+	})
+	if got := totalOf(t, answer, "spend_tokens:sum"); got.Value == nil || *got.Value != 2800 || got.Gapped != 1 {
+		t.Errorf("the tokens total is %v with %d unread turns, want 2800 with 1", got.Value, got.Gapped)
+	}
+	if got := totalOf(t, answer, "spend_turns:sum"); got.Gapped != 0 {
+		t.Errorf("the turns total carries %d unread turns, a count the engine keeps itself", got.Gapped)
+	}
+	if got := totalOf(t, answer, "spend_gapped:sum"); got.Value == nil || *got.Value != 1 {
+		t.Errorf("spend_gapped sums to %v, want 1", got.Value)
+	}
+}

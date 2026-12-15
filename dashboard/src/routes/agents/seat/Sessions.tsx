@@ -78,6 +78,7 @@ import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor, type QueryResult } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
 import { keepInView } from "./keepInView.ts";
+import { SessionPlans } from "./SessionPlans.tsx";
 import {
   LIVE_KEPT,
   type ExecutorSessionAnswer,
@@ -570,6 +571,7 @@ function Transcript({
           </>
         )}
       </QueryState>
+      <SessionPlans handle={handle} turn={turn} />
     </div>
   );
 }

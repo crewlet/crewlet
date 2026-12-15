@@ -21,7 +21,7 @@ func discoveryEntries() []phase.Entry {
 
 // discoverySurface is the fixture's registry as a surface holding the
 // discovery pair and the first-party tools, its MCP tools left to discover:
-// the onboarding pass's shape, never the executor's
+// a discovering phase's shape, never the executor's
 // ([TestTheExecutorHoldsEveryToolItsSeatDoes]). Its pair is bound to this one
 // surface, as [runner.DiscoveryTools] binds every pair.
 func discoverySurface(t *testing.T) (*tools.Surface, map[string]tools.Callable) {
@@ -39,7 +39,7 @@ func discoverySurface(t *testing.T) (*tools.Surface, map[string]tools.Callable) 
 		active = append(active, entry.Name())
 		pair[entry.Name()] = entry.Tool
 	}
-	surface = tools.NewSurface("onboarding", snapshot, active)
+	surface = tools.NewSurface("worker", snapshot, active)
 	return surface, pair
 }
 
@@ -54,7 +54,7 @@ func ask(t *testing.T, pair map[string]tools.Callable, name string, args map[str
 }
 
 // THE PAIR LISTS ONE SERVER'S TOOLS AND ACTIVATES ONE OF THEM, on a phase
-// shown server names rather than tool names (the onboarding pass, a worker),
+// shown server names rather than tool names (a worker),
 // whose delivery-check correction for a guessed name points at these two.
 func TestTheDiscoveryPairListsOneServerAndActivatesOneTool(t *testing.T) {
 	t.Parallel()

@@ -217,11 +217,6 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "RecordEnvelope.Op harness_apply":
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), harnessOf(id)
-	case "RecordEnvelope.Op harness_put":
-		h := harnessOf(id)
-		h.Turn, h.Put[0].Entries[0].Turn = nil, ""
-		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
-			executordomain.OpHarnessPut, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -452,8 +447,8 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // it.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	for _, op := range []executordomain.OpKind{executordomain.OpHarnessApply, executordomain.OpHarnessPut,
-		executordomain.OpHarnessRemove, executordomain.OpHarnessRemoveEntry} {
+	for _, op := range []executordomain.OpKind{executordomain.OpHarnessApply, executordomain.OpHarnessRemove,
+		executordomain.OpHarnessRemoveEntry} {
 		field := statelog.VersionedField{Name: "RecordEnvelope.Op " + string(op)}
 		raw, err := carryingSuiteRecord(field)
 		if err != nil {

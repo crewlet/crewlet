@@ -855,7 +855,7 @@ export function PhaseCard({
   record: PhaseRecord;
   defaultOpen?: boolean;
   showRole?: boolean;
-  /** The calls this phase made a phase of their own — the round-cap judge.
+  /** The calls this phase made a phase of their own (a nested phase).
       Rendered INSIDE this card, because that is what
       `host_phase` has always meant and rendering them as siblings left
       the reader working out which round each belonged to. */
@@ -1096,9 +1096,8 @@ export function PhaseCard({
             on the record. On a self-iterating turn that is the number that
             says WHICH round was expensive, which is the question the token
             total makes a reader ask and could not answer. Present on a
-            NESTED call too, now: the round-cap judge publishes no start
-            event, so the pairing this replaced could never give it a
-            duration. */}
+            NESTED call too, now: a nested phase publishes no start event,
+            so the pairing this replaced could never give one a duration. */}
         {took != null && (
           <span className="phase-meta t-num" title="how long this phase took">
             {fmtDuration(took)}

@@ -933,7 +933,7 @@ test("the seats an alarm moves arrive added at Review, and only those", () => {
   expect(movesSaid()).toContain("Product Manager");
   expect(movesSaid()).toContain("CodingChanged from default to sonnet");
   expect(movesSaid()).toContain("Quality Lead");
-  expect(movesSaid()).toContain("Routines and evaluationsChanged from default to sonnet");
+  expect(movesSaid()).toContain("RoutinesChanged from default to sonnet");
   expect(movesSaid()).not.toMatch(/Backend Engineer|Reviewing and delegations/);
   cleanup();
   show({ target: { step: "review", add } });
@@ -995,7 +995,7 @@ test("coding named in the address is not moved on a harness that runs no coding"
     </Router>,
   );
   expect(heading()).toBe("Review");
-  expect(movesSaid()).toContain("Routines and evaluations");
+  expect(movesSaid()).toContain("Routines");
   expect(movesSaid()).not.toContain("Coding");
 });
 

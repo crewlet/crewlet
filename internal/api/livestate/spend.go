@@ -112,6 +112,9 @@ func (s *LiveState) foldSpend(env Envelope, payload map[string]any) bool {
 		// nothing, its calls its harness's own turns.
 		rec.Phase, rec.HostPhase = tokens.PhaseExecute, ""
 		rec.Calls = tokens.LaunchCalls(num(payload, "harness_turns"))
+		// ITS GAP, as the store's `spend_gap` column holds it, so the live
+		// window draws the same "at least" a named one does.
+		rec.Gap = str(payload, "spend_gap")
 	case auxiliarySpendType:
 		// AUXILIARY SPEND, filed as the store's writer files
 		// it: the auxiliary phase, its purpose as the worker, its stage,

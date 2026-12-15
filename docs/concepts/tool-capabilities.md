@@ -84,7 +84,7 @@ The engine asks annotations two questions: did this answer reach anybody, and di
 
 ### The delivery check: did this answer reach anybody?
 
-The [delivery check](turn-engine.md#three-checks-in-increasing-cost) fails closed. `turn.Deliverable` is one membership test against the map `tools.Registry.Deliveries` computes. Two kinds of tool are in it: an MCP-served tool whose own annotations do **not positively** call it a read, and a first-party tool the engine registered as one that reaches somebody. So an unannotated server tool counts, and so does commenting on a Worklet item, while a diary write does not.
+The [delivery check](turn-engine.md#three-checks-in-increasing-cost) fails closed. `turn.Deliverable` is one membership test against the map `tools.Registry.Deliveries` computes. Two kinds of tool are in it: an MCP-served tool whose own annotations do **not positively** call it a read, and a first-party tool the engine registered as one that reaches somebody. So an unannotated server tool counts, and so does commenting on a Worklet item, while publishing an artifact does not.
 
 The read side is `mcp.ReadOnlyProven`: only a positive `read_only` takes a tool out, since an under-annotated write tool read as a read would count as having reached nobody. A call to an MCP tool that no hint marks as a read or as a write (from its server or a `tool_annotations` override) counts without the engine knowing it wrote, so no correction tells a turn that its work landed elsewhere on such a call alone. A call to a tool marked `read_only: false` or `destructive: true`, by its server or an override, is a write the engine knows of.
 
@@ -92,7 +92,7 @@ The read side is `mcp.ReadOnlyProven`: only a positive `read_only` takes a tool 
 
 The act rule reads `open_world` only where a tool positively gives it: `true` on a tool that is not a read is an act, and `false` or unset adds nothing to what the delivery check counts. For a third-party server that costs nothing, since every one of its tools not proven a read is a delivery already.
 
-For **first-party** tools it is a trap: a builtin is a delivery only where the engine registered it as one, so a builtin that writes where somebody else reads must declare `open_world: true`, or a turn that called it reads as one that did nothing. One that writes only the agent's own memory (`reflect_and_persist`, `mark_onboarded`) or a person's own state (`mark_inbox`, `set_pins`) declares `open_world: false`; `set_priorities` is `true`, since a lead may set the queue of somebody in their line. `builtin.TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead` holds every builtin to one side.
+For **first-party** tools it is a trap: a builtin is a delivery only where the engine registered it as one, so a builtin that writes where somebody else reads must declare `open_world: true`, or a turn that called it reads as one that did nothing. One that writes only a person's own state (`mark_inbox`, `set_pins`) or a seat's own chat read state (`mark_chat_read`) declares `open_world: false`; `set_priorities` is `true`, since a lead may set the queue of somebody in their line. `builtin.TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead` holds every builtin to one side.
 
 ### Did this turn act outside the engine?
 

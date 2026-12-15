@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -455,6 +456,9 @@ type RunStop struct {
 	OutputTokens     int  `json:"output_tokens,omitempty"`
 	CacheReadTokens  int  `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int  `json:"cache_write_tokens,omitempty"`
+	// SpendGap is how those figures fall short of what the run spent
+	// ([Result.SpendGap]): unknown for a box that could not be read.
+	SpendGap types.SpendGap `json:"spend_gap,omitempty"`
 }
 
 // Stoppable are the statuses a stop ENDS: a run whose job is out in a box with
@@ -479,6 +483,8 @@ type StopCollection struct {
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// SpendGap is how they fall short of what the run spent ([RunStop.SpendGap]).
+	SpendGap types.SpendGap
 
 	// Charged, CompanyCharged, ChargedIn and Published are
 	// [PendingRun.Charged], [PendingRun.CompanyCharged], [PendingRun.ChargedIn]
@@ -1285,6 +1291,10 @@ type PendingRun struct {
 	// ParkedInputTokens for the same charge ([ResumeRequest.CacheReadTokens]).
 	ParkedCacheReadTokens  int `json:"parked_cache_read_tokens,omitempty"`
 	ParkedCacheWriteTokens int `json:"parked_cache_write_tokens,omitempty"`
+	// ParkedSpendGap is how the parked figures fall short of what the job spent
+	// ([Result.SpendGap]): absent where they are whole, and on a row an older
+	// build wrote, which marks none.
+	ParkedSpendGap types.SpendGap `json:"parked_spend_gap,omitempty"`
 
 	// AskedAt is the instant the question was put, taken before it was
 	// announced, so before anybody could have read it.
@@ -1474,6 +1484,21 @@ type PendingRun struct {
 	// lists every row whatever its status ([PendingStore.ListRuns]). Bounded by
 	// [MaxCodeHolds].
 	CodeHolds []string `json:"code_holds,omitempty"`
+
+	// MemoryAuthors is who the turn read the words of, for its harness
+	// memory's provenance (harnessmemory.go): the authors of every
+	// fenced answer its bridge served and the senders that woke it, as an
+	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
+	// company ([PendingStore.AddMemoryAuthors]). Its Turn is left empty: the
+	// row is the turn's. UNIONED across the turn's launches, as CodeHolds is:
+	// a later job's memory may hold what an earlier one read.
+	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
+
+	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
+	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a
+	// bound, a path its launch delivered, a box whose record of its launch
+	// changed, or an apply no data node took. Nil where nothing was.
+	MemoryLeftOut *executorkeep.LeftOuts `json:"memory_left_out,omitempty"`
 
 	// Repos are the run's grants on Gitlet: none at a fresh launch, one more with
 	// every `code_checkout` the job's box makes ([PendingStore.GrantRepo],
@@ -2542,6 +2567,19 @@ type PendingStore interface {
 	// whoever holds the seat, and a turn whose lease moved writes nothing else here.
 	AddCodeHolds(ctx context.Context, turnID string, keys []string) (bool, error)
 
+	// AddMemoryAuthors adds authors to the run's [PendingRun.MemoryAuthors]
+	// through the read-decide-write every flip takes, writing only where the
+	// ledger changes, and says whether it wrote. FALSE AND NO ERROR where the
+	// ledger already held them or the row is gone. Unfenced, as a
+	// code hold: what the turn read is a fact whoever holds the seat.
+	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
+
+	// RecordMemoryLeftOut puts what the take of launch's harness memory left
+	// out on the run's [PendingRun.MemoryLeftOut], in place of what an earlier
+	// take said: a take made again of the same box names the same files once.
+	// FALSE AND NO ERROR where the row is gone or runs another launch.
+	RecordMemoryLeftOut(ctx context.Context, turnID, launch string, left executorkeep.LeftOuts) (bool, error)
+
 	// RecordBrowserHold puts a person's hold of a job's browser on the round's
 	// [PendingRun.BrowserHolds], through the read-decide-write every flip takes:
 	// an entry of its launch and epoch is completed where hold ends it, and is
@@ -3056,6 +3094,8 @@ type Clarification struct {
 	// ([PendingRun.ParkedCacheReadTokens]).
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// SpendGap is how those figures fall short ([PendingRun.ParkedSpendGap]).
+	SpendGap types.SpendGap
 
 	// Answerers is who may answer, resolved from Audience against the chart
 	// ([PendingRun.AudienceHandles]).
@@ -3417,6 +3457,12 @@ type BoxRef struct {
 	// written onto the record by the same attach ([LaunchRecord.Browser]). Nil for a
 	// seat with none.
 	Browser *types.ExecutorBrowser
+
+	// MemoryLaunch is the job's [RunHandle.MemoryLaunch], written onto its record
+	// by the same attach ([LaunchRecord.MemoryLaunch]), and MemoryAuthors the
+	// senders that woke its turn, added to the run's [PendingRun.MemoryAuthors].
+	MemoryLaunch  string
+	MemoryAuthors []provenance.Author
 }
 
 // PriorBox is the box a relaunch found on its run's row ([PendingRun.Prior]).
@@ -3966,6 +4012,13 @@ type LaunchRecord struct {
 	// with none. CLOSED like [ContinuedPoint]: [types.ExecutorBrowser] has no Extra, so
 	// a later fact about the job's browser is a key of this record beside it.
 	Browser *types.ExecutorBrowser `json:"browser,omitempty"`
+
+	// MemoryLaunch is the digest of the box's record of what this job's
+	// launch restored of its harness's memory ([RunHandle.MemoryLaunch]): a
+	// take applies nothing against a record the box no longer holds as
+	// written, which the job's model could rewrite. Empty where none was
+	// restored.
+	MemoryLaunch string `json:"memory_launch,omitempty"`
 
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives

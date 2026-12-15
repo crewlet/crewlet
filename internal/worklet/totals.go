@@ -75,6 +75,7 @@ var totalColumns = map[string]string{
 	"spend_cache_write": "t.spend_cache_write",
 	"spend_wall_ms":     "t.spend_wall_ms",
 	"spend_sent_back":   "t.spend_sent_back",
+	"spend_gapped":      "t.spend_gapped",
 	"estimate_min":      "t.estimate_min",
 	"points":            "t.points",
 	"reassignments":     "t.reassignments",
@@ -111,6 +112,11 @@ type Total struct {
 	// At is the instant, for an order statistic — min, max, median, p90 —
 	// over a date column.
 	At *time.Time `json:"at,omitempty"`
+
+	// Gapped is, for a total over a spend column a runner reads
+	// ([gapReadColumns]), how many of the set's turns Crewlet could not read
+	// whole ([Spend.Gapped]): with any, a sum is a lower bound.
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 
 	// instant is decided at compile time and carried: a custom field's min
 	// is an instant or a number by its DECLARATION, which the scan cannot
@@ -277,18 +283,29 @@ func readTotals(ctx context.Context, tx *sql.Tx, set taskSet,
 	if len(totals) == 0 {
 		return nil, nil
 	}
+	// THE SET'S UNREAD TURNS are one more column of the same pass, read
+	// where a total is over spend a runner reads.
+	gapped := slices.ContainsFunc(totals, func(t Total) bool { return gapReadColumns[t.Column] })
+	if gapped {
+		exprs = append(slices.Clip(exprs), "COALESCE(SUM(t.spend_gapped), 0)")
+	}
 	query := totalsStatement(set, exprs)
 	// THE EXPRESSION ARGUMENTS FOLLOW THE PREDICATE'S: the common table
 	// expression is written first, and placeholders bind in statement order.
 	args := append(append([]any{}, set.args...), exprArgs...)
 
-	cells := make([]any, len(totals))
-	targets := make([]any, len(totals))
+	cells := make([]any, len(exprs))
+	targets := make([]any, len(exprs))
 	for i := range cells {
 		targets[i] = &cells[i]
 	}
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(targets...); err != nil {
 		return nil, fmt.Errorf("worklet: read the answer's totals: %w", err)
+	}
+	unread := 0
+	if gapped {
+		n, _ := asFloat(cells[len(totals)])
+		unread = int(n)
 	}
 	out := make([]Total, 0, len(totals))
 	for i, total := range totals {
@@ -301,9 +318,20 @@ func readTotals(ctx context.Context, tx *sql.Tx, set taskSet,
 				return nil, err
 			}
 		}
+		if gapReadColumns[total.Column] {
+			total.Gapped = unread
+		}
 		out = append(out, total.answered(number, held))
 	}
 	return out, nil
+}
+
+// gapReadColumns are the spend columns a runner reads off its harness, which
+// a run Crewlet could not read whole leaves short. Turns, rounds, wall time,
+// workers and send-backs the engine counts itself.
+var gapReadColumns = map[string]bool{
+	"spend_tokens": true, "spend_input": true, "spend_output": true,
+	"spend_cache_read": true, "spend_cache_write": true,
 }
 
 // answered is the total with its value in the field its type reads.
@@ -373,7 +401,7 @@ func matchedSet(set taskSet) string {
 	                                  t.spend_output, t.spend_cache_read,
 	                                  t.spend_cache_write, t.spend_wall_ms,
 	                                  t.spend_sent_back,
-	                                  t.estimate_min, t.points,
+	                                  t.spend_gapped, t.estimate_min, t.points,
 	                                  t.reassignments, t.reopens, t.depth, t.due_at,
 	                                  t.start_at, t.created_at, t.updated_at,
 	                                  t.finished_at

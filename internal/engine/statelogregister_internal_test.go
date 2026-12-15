@@ -197,9 +197,10 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 		executordomain.Domain{}.Name():  new(150),
 		// The tracker's figure: a seat's code tools read at linearizable.
 		gitlet.Domain{}.Name(): new(125),
-		// Two reads a turn, the dispatch's and the prefetch's of what the seat
-		// was last told, at thirty turns a seat a day.
-		accessdomain.Domain{}.Name(): new(60),
+		// One read a turn, the dispatch's of what the seat was last told
+		// (seatTold), at thirty turns a seat a day; a review of a seat's
+		// access reads it only when that access changed.
+		accessdomain.Domain{}.Name(): new(30),
 		// One barrier a turn that reads the atlas, at thirty turns a seat a
 		// day: an agent's atlas tools read at the seat surface's
 		// linearizable, while a person's edit decides from the entry's

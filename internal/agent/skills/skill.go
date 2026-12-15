@@ -119,7 +119,7 @@ func VariableRefs(text string) []string {
 //
 //	trigger:
 //	  any_of:
-//	    - tool: query_episodes
+//	    - tool: lookup_colleague
 //	    - tool: confluence_search
 type Trigger struct {
 	MCPServer string    `yaml:"mcp_server,omitempty" json:"mcp_server,omitempty"`

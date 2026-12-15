@@ -258,9 +258,9 @@ func TestExecutorPromptDropsEmptySections(t *testing.T) {
 func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	t.Parallel()
 	in := ExecutorInput{
-		ThreadContext:  "- **Ana Ruiz (ana)**: staging redirects in a loop",
-		PersonalMemory: "- prefers short replies",
-		EpisodeRecall:  "- last month's latency spike",
+		ThreadContext: "- **Ana Ruiz (ana)**: staging redirects in a loop",
+		OpenAsks:      "To Ana Lind (ana), 1 open:",
+		Systems:       "- billing (service)",
 	}
 	p := BuildExecutor(engineer(), in).Text
 	// The thread leads, being the trigger's own context rather than
@@ -270,8 +270,8 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	// rendering no block.
 	order(t, p,
 		"\n## The thread so far\n",
-		"\n## Personal memory\n",
-		"\n## Similar prior work\n",
+		"\n## Your open questions to them\n",
+		"\n## Systems in this work\n",
 	)
 	// NOT `## Thread context`: the chat prompt titles its section in the
 	// user message so, and two sections under one heading leave the model
@@ -280,7 +280,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 	// Each block is dropped whole when empty.
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text,
 		"\n## The thread so far\n",
-		"\n## Personal memory\n", "\n## Similar prior work\n")
+		"\n## Your open questions to them\n", "\n## Systems in this work\n")
 }
 
 // THE CONTRACT IS THE SAME WHATEVER WAS PREFETCHED: the block's heading says
@@ -288,7 +288,7 @@ func TestExecutorPromptPrefetchBlocks(t *testing.T) {
 // and would move between two turns of one seat.
 func TestTheContractIsTheSameWhateverWasPrefetched(t *testing.T) {
 	t.Parallel()
-	with := BuildExecutor(engineer(), ExecutorInput{EpisodeRecall: "- fixed the runbook's steps."})
+	with := BuildExecutor(engineer(), ExecutorInput{Systems: "- billing (service)"})
 	without := BuildExecutor(engineer(), ExecutorInput{})
 	a, okA := slice(with, "your_turn")
 	b, okB := slice(without, "your_turn")

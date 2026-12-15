@@ -220,11 +220,9 @@ type LiveCall struct {
 	// entry's last. Empty until the first run ends.
 	Invocations []any `json:"invocations"`
 
-	// MaxRounds is the round cap currently GRANTED to this phase, which an
-	// extension raises mid-phase, and RoundCeiling the most any extension
-	// may raise it to. Zero on a frame that did not state them.
-	MaxRounds    int `json:"max_rounds,omitempty"`
-	RoundCeiling int `json:"round_ceiling,omitempty"`
+	// MaxRounds is the round cap this phase runs under. Zero on a frame that
+	// did not state it.
+	MaxRounds int `json:"max_rounds,omitempty"`
 
 	// RoundStartedAt is when the latest round began its provider call, so
 	// "how long has the model been thinking" is measured from the round
@@ -381,7 +379,7 @@ type Overlay struct {
 
 	// LastError is nil once the seat does real work again. It says WHY a
 	// seat stopped, rather than leaving a call on screen that never
-	// answers. A judge's failure is never it ([ownFailure]).
+	// answers. A nested record's failure is never it ([ownFailure]).
 	LastError *ErrorInfo `json:"last_error"`
 
 	// Budget is nil when there is no meter, which covers two situations
@@ -477,8 +475,8 @@ type LiveTurn struct {
 	// failed is whether any event of this turn so far was a failure — the
 	// rule a stored turn row applies ([types.Failed] per event), so the
 	// outcome the live projection records when the turn ends is the one a
-	// seeded row states for the same turn. A judge's event is never one
-	// ([ownFailure]). Internal, never on the wire.
+	// seeded row states for the same turn. A nested record's event is never
+	// one ([ownFailure]). Internal, never on the wire.
 	failed bool
 }
 
@@ -491,7 +489,7 @@ const (
 	OutcomeCompleted TurnOutcome = "completed"
 	// OutcomeFailed — the turn ended and at least one of its events was a
 	// failure: a failed phase, an unavailable provider, a breached guard,
-	// a lost executor. Never a judge's ([ownFailure]). The
+	// a lost executor. Never a nested record's ([ownFailure]). The
 	// same rule the turn list's `failed` applies, so a turn seeded from the
 	// store and one watched live say the same.
 	OutcomeFailed TurnOutcome = "failed"
@@ -512,8 +510,8 @@ type LastTurn struct {
 	TurnID string `json:"turn_id"`
 
 	// EndedAt is the turn's newest event: its completion, or the
-	// reflection pass that publishes after it — the same instant the turn
-	// list's `ended_at` reads, so a seeded value and a live one agree.
+	// turn_completed record that publishes after it — the same instant the
+	// turn list's `ended_at` reads, so a seeded value and a live one agree.
 	EndedAt string `json:"ended_at"`
 
 	Outcome TurnOutcome `json:"outcome"`

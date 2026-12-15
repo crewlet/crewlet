@@ -424,8 +424,7 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[SeatDelete](rec)
 	case k == KindSeat && op == OpDelete:
 		return decodePayload[Delete](rec)
-	case k == KindHarness && (op == OpHarnessApply || op == OpHarnessPut || op == OpHarnessRemove ||
-		op == OpHarnessRemoveEntry):
+	case k == KindHarness && (op == OpHarnessApply || op == OpHarnessRemove || op == OpHarnessRemoveEntry):
 		return decodePayload[HarnessFiles](rec)
 	case k == KindEviction && op == OpEviction:
 		return decodePayload[Eviction](rec)

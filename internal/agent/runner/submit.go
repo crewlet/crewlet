@@ -1,5 +1,5 @@
-// Package runner drives a turn's phases (onboarding, the executor and the
-// reviewer) against real models and real tools.
+// Package runner drives a turn's phases (the executor and the reviewer)
+// against real models and real tools.
 //
 // The executor is never a phase of the engine's tool loop: it is the seat's
 // harness's own run in a box, launched here with the turn parking behind

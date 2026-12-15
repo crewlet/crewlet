@@ -244,9 +244,8 @@ func TestAReadAgainstALaterWindowIsThatWindowUnspent(t *testing.T) {
 // A READ BEHIND A SLOT THAT LEADS IT IS THE LATER WINDOW, WITH ITS SPEND. A
 // slot never rolls back, so the gate refuses against the later window's spend;
 // a read answering the earlier window unspent would promise every reader (a
-// turn's headroom, the learning gate, the budgets answer) room the gate will
-// not admit, for seconds behind a peer's clock or a day after the company's
-// zone moves west.
+// turn's headroom, the budgets answer) room the gate will not admit, for
+// seconds behind a peer's clock or a day after the company's zone moves west.
 func TestAReadBehindALaterSlotIsThatSlot(t *testing.T) {
 	t.Parallel()
 	today, tomorrow := windowsOn(2026, time.March, 14), windowsOn(2026, time.March, 15)

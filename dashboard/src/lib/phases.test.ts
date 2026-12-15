@@ -308,16 +308,15 @@ describe("ordering", () => {
   });
 
   test("a turn is read FORWARDS while the list of turns is newest first", () => {
-    const onboarding = fromPhaseEvent(phaseEvent({ phase: "onboarding" }, "2026-01-01T00:00:01Z"))!;
     const exec = fromPhaseEvent(phaseEvent({ phase: "execute" }, "2026-01-01T00:00:02Z"))!;
     const review = fromPhaseEvent(phaseEvent({ phase: "review" }, "2026-01-01T00:00:03Z"))!;
     const older = fromPhaseEvent(
       phaseEvent({ turn_id: "t0", phase: "execute" }, "2025-12-31T00:00:00Z"),
     )!;
 
-    const groups = groupTurns([review, onboarding, exec, older]);
+    const groups = groupTurns([review, exec, older]);
     expect(groups.map((g) => g.turnId)).toEqual(["t1", "t0"]);
-    expect(groups[0]?.phases.map((p) => p.phase)).toEqual(["onboarding", "execute", "review"]);
+    expect(groups[0]?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
   });
 
   test("a turn group reports live and failed from its phases", () => {
@@ -983,13 +982,10 @@ describe("the phases that finish while a tab is watching", () => {
   });
 
   test("a turn survives its own last phase completing", () => {
-    // The seat page's exact sequence on a FIRST turn, where the mount-time
-    // history is empty: onboarding and execute have landed on the stream, the
-    // review is live, then the review lands too and the overlay clears.
-    const events = [
-      phaseEvent({ phase: "onboarding", iteration: 0 }, "2026-01-01T00:00:01Z"),
-      phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:05Z"),
-    ];
+    // The seat page's exact sequence where the mount-time history is empty:
+    // execute has landed on the stream, the review is live, then the review
+    // lands too and the overlay clears.
+    const events = [phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:05Z")];
     const liveReview = fromLiveCall(liveCall({ phase: "review", iteration: 1 }), "PM");
 
     const during = groupTurns(
@@ -1000,7 +996,7 @@ describe("the phases that finish while a tab is watching", () => {
     );
     expect(during).toHaveLength(1);
     expect(during[0]?.live).toBe(true);
-    expect(during[0]?.phases.map((p) => p.phase)).toEqual(["onboarding", "execute", "review"]);
+    expect(during[0]?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
 
     const after = groupTurns(
       mergePhases(
@@ -1016,7 +1012,7 @@ describe("the phases that finish while a tab is watching", () => {
     // The turn is STILL THERE, with every phase it ran, and is no longer live.
     expect(after).toHaveLength(1);
     expect(after[0]?.live).toBe(false);
-    expect(after[0]?.phases.map((p) => p.phase)).toEqual(["onboarding", "execute", "review"]);
+    expect(after[0]?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
   });
 
   test("the scope filter reads the record, not the envelope", () => {
@@ -1053,10 +1049,10 @@ describe("a phase's duration", () => {
   });
 
   test("a NESTED call reports one too, which the pairing could never give it", () => {
-    // The round-cap judge publishes no `agent_phase_started` — it nests under
-    // a host phase that is already showing one — so it had no duration
-    // anywhere, and "was the judge slow" had no answer on any screen.
-    const judge = fromPhaseEvent(
+    // A nested phase (which only a later build writes) publishes no
+    // `agent_phase_started`: it nests under a host phase that is already
+    // showing one, so the pairing could never give it a duration.
+    const nested = fromPhaseEvent(
       phaseEvent({
         phase: "judge",
         host_phase: "execute",
@@ -1064,7 +1060,7 @@ describe("a phase's duration", () => {
         duration_ms: 12_000,
       }),
     )!;
-    expect(phaseDuration(judge)).toBe(12_000);
+    expect(phaseDuration(nested)).toBe(12_000);
   });
 
   test("an unmeasured phase reports nothing rather than zero", () => {

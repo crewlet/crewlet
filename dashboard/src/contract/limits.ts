@@ -63,7 +63,7 @@ interface LimitRow {
   /**
    * The value switches the limit off rather than bounding anything:
    * `notification_rate_limit` 0 is no rate limit, and
-   * `turn_engine.onboarding_max_tool_rounds` 0 is no onboarding pass.
+   * `turn_engine.executor_min_budget_tokens` 0 is no floor.
    */
   off: boolean;
   /**

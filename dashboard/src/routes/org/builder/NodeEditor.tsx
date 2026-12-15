@@ -761,9 +761,8 @@ const COMPANY_FIELDS: Segment[][] = [["name"]];
  * policies are written on Company › Principles, in place, and the company
  * node's Edit goes there (`Builder.tsx`'s `openEditor`). What stays is the
  * name, because a rename is an organization change rather than a principle:
- * the engine derives every agent's id from it and every seat onboards again,
- * which is what this form's acknowledgement and the review's rename cause
- * say. So the form is reached by the company node's Rename company.
+ * the engine derives every agent's id from it, and what is keyed on that id
+ * stays under the old one, which is what this form's acknowledgement says. So the form is reached by the company node's Rename company.
  */
 function CompanyEditor({ onClose }: { onClose: () => void }) {
   const api = useBuilder();
@@ -1598,7 +1597,7 @@ function SeatEditor({
         {
           id: "advanced",
           label: "Advanced",
-          paths: [["sandbox"], ["workers"], ["placement"], ["learning_enabled"], ["mcp_env"]],
+          paths: [["sandbox"], ["workers"], ["placement"], ["mcp_env"]],
           content: (
             <>
               <RuntimeSection
@@ -2345,20 +2344,12 @@ const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
   gitlab_username: "gitlab",
 };
 
-/** The learning choices, the company's default first: unset follows it. */
-const LEARNING_CHOICES: FieldChoice[] = [
-  { value: "", label: "The company’s default" },
-  { value: "on", label: "On" },
-  { value: "off", label: "Off" },
-];
-
 /** The executor box's own keys this section edits; the rest stay the document's. */
 const BOX_KEYS = new Set(["pause_ttl_seconds", "max_turns", "max_concurrent_runs"]);
 
 /**
- * How an agent seat runs, beyond its model: whether it learns, which delegate
- * templates it may hand work to, which nodes may run it, and the three numbers
- * of its executor box. Each is the seat's own key, written through Apply like
+ * How an agent seat runs, beyond its model: which nodes may run it, and the
+ * three numbers of its executor box. Each is the seat's own key, written through Apply like
  * every other field.
  */
 function RuntimeSection({
@@ -2376,18 +2367,6 @@ function RuntimeSection({
 }) {
   return (
     <>
-      <EditorSection title="Reflection">
-        <ConfigField
-          label="Learning"
-          kind="choice"
-          choices={LEARNING_CHOICES}
-          value={form.learning}
-          onChange={(learning) => set({ learning: learning as SeatForm["learning"] })}
-          disabled={disabled}
-          help="Off skips reflection after this seat's turns; its episodes are still written."
-          error={errorFor(["learning_enabled"])}
-        />
-      </EditorSection>
       <EditorSection title="Placement">
         <ConfigField
           label="Pinned to node"

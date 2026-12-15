@@ -25,9 +25,9 @@ func allSkills() *fakeCatalogue {
 			phases:  []Phase{PhaseExecute, PhaseReview},
 		},
 		{
-			key: "tool:refresh_memory", tool: "refresh_memory",
-			summary: "Search personal memory again after recon changed the picture.",
-			body:    "MEMORY-BODY",
+			key: "tool:search_knowledge", tool: "search_knowledge",
+			summary: "Search the team's pages again after recon changed the picture.",
+			body:    "KNOWLEDGE-BODY",
 			phases:  []Phase{PhaseExecute, PhaseReview},
 		},
 	}}
@@ -47,7 +47,7 @@ func reviewer(seat Seat, cat SkillCatalogue, servers []string) string {
 func TestTheExecutorsPromptListsNoToolSkill(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: []string{
-		"refresh_memory", "load_tool_skill", "reflect_and_persist",
+		"search_knowledge", "load_tool_skill", "lookup_colleague",
 	}}).Text
 	excludes(t, p, "## Tool skills", "load_tool_skill", "(required — load before use)")
 }
@@ -64,7 +64,7 @@ func TestTheReviewersCatalogueNamesEachSkillAndLoadsNone(t *testing.T) {
 	p := reviewer(engineer(), allSkills(), engineerServers)
 	contains(t, p, "## Tool skills", "weigh the work you are reviewing against these conventions",
 		"- `mcp:github` — GitHub MCP tools incl. Copilot delegation.")
-	excludes(t, p, "MENTIONS-BODY", "GITHUB-BODY", "MEMORY-BODY", "load_tool_skill",
+	excludes(t, p, "MENTIONS-BODY", "GITHUB-BODY", "KNOWLEDGE-BODY", "load_tool_skill",
 		"(required — load before use)", "engine rejects calls")
 }
 
@@ -133,14 +133,13 @@ func TestNoRegistryMeansNoSkillScaffolding(t *testing.T) {
 	s := engineer()
 	for name, p := range map[string]string{
 		"executor": BuildExecutor(s, ExecutorInput{AvailableTools: []string{
-			"reflect_and_persist", "query_knowledge", "refresh_memory",
+			"lookup_colleague", "query_knowledge", "search_knowledge",
 		}}).Text,
 		"review/nil":   reviewer(s, nil, engineerServers),
 		"review/empty": reviewer(s, &fakeCatalogue{}, engineerServers),
 	} {
 		t.Run(name, func(t *testing.T) {
 			excludes(t, p, "## Tool skills",
-				"## Persisting durable facts",
 				"## Mentioning teammates", "## GitHub tools")
 		})
 	}

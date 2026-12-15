@@ -146,6 +146,12 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	case "Turns.WorkingMS":
 		working := int64(120_000)
 		rec.Turns.WorkingMS = &working
+	case "Tokens.Gapped":
+		rec.Tokens = []usage.Tokens{{Phase: "execute", Model: "claude-sonnet", Input: 900, Output: 100,
+			Total: 1_000, Calls: 1, Gapped: 1}}
+	case "LedgerRow.Gapped":
+		rec.Ledger = []usage.LedgerRow{{Wake: "work_item:assignee", Disposition: "started", Outcome: "moved",
+			Turns: 1, Input: 900, Output: 100, Gapped: 1}}
 	case "Fire.ScheduledAt":
 		rec.Fires[0].ScheduledAt = rec.Fires[0].At.Shown()
 	case "Fire.FireLabel":

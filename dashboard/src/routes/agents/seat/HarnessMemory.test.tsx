@@ -6,7 +6,7 @@
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import {
   cutWords,
@@ -17,6 +17,15 @@ import {
 } from "./HarnessMemory.tsx";
 import { Router } from "~/app/router.tsx";
 import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
+
+// THE DELETE CONTROL STANDS IN AS WHAT IT DELETES: its own suite
+// (`HarnessMemoryDelete.test.tsx`) holds the dialog and the press; these hold
+// where the listing draws one.
+vi.mock("./HarnessMemoryDelete.tsx", () => ({
+  DeleteMemoryButton: ({ target }: { target: { path: string; entry?: string } }) => (
+    <button type="button">{`delete ${target.path}${target.entry ? ` # ${target.entry}` : ""}`}</button>
+  ),
+}));
 
 afterEach(cleanup);
 
@@ -48,6 +57,7 @@ function answer(over: Partial<HarnessFileAnswer> = {}): HarnessFileAnswer {
         read: {
           authors: [{ kind: "agent", seat: "bo" }],
           more_authors: 0,
+          more_authors_past: false,
           outside: false,
           web: false,
         },
@@ -83,8 +93,13 @@ test("every harness lists its files by path, kind and writer, closed", () => {
           {
             harness: "claude-code",
             files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
+            left_out: null,
           },
-          { harness: "codex", files: [file({ path: "AGENTS.md", kind: "instructions" })] },
+          {
+            harness: "codex",
+            files: [file({ path: "AGENTS.md", kind: "instructions" })],
+            left_out: null,
+          },
         ]}
         now={NOW}
       />
@@ -147,6 +162,7 @@ test("a turn's read names its authors, how many more, and marks outside and web"
       read={{
         authors: [{ kind: "agent", seat: "bo" }, { kind: "human" }],
         more_authors: 3,
+        more_authors_past: false,
         outside: true,
         web: true,
       }}
@@ -158,7 +174,11 @@ test("a turn's read names its authors, how many more, and marks outside and web"
 });
 
 test("a turn that read nothing of anybody's carries no mark", () => {
-  render(<TurnReadMarks read={{ authors: [], more_authors: 0, outside: false, web: false }} />);
+  render(
+    <TurnReadMarks
+      read={{ authors: [], more_authors: 0, more_authors_past: false, outside: false, web: false }}
+    />,
+  );
   expect(screen.getByText("Read nobody else's words")).toBeTruthy();
   expect(screen.queryByText("outside the company")).toBeNull();
   expect(screen.queryByText("read the web")).toBeNull();
@@ -193,4 +213,72 @@ test("a file read whole says why, and an unreadable one says why it shows nothin
   );
   expect(screen.getByText("Its content could not be read.")).toBeTruthy();
   expect(screen.getByText(/its object is gone/)).toBeTruthy();
+});
+
+// PAST WHERE THE COUNT STOPPED, the screen says "over" that many: the engine
+// stopped telling authors apart there, so the number is a floor.
+test("a count that stopped says over that many more", () => {
+  render(
+    <TurnReadMarks
+      read={{ authors: [], more_authors: 56, more_authors_past: true, outside: false, web: false }}
+    />,
+  );
+  expect(screen.getByText("Read words by over 56 more")).toBeTruthy();
+});
+
+// WHAT A SET'S NEWEST APPLY LEFT OUT heads its panel, each file by why in
+// words (a newer build's reason as it came), with the turn whose take it was.
+test("a set's left-out files head its panel with their reasons and turn", () => {
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [file()],
+            left_out: {
+              turn_id: TURN,
+              at: new Date(NOW).toISOString(),
+              files: [
+                { path: "skills/deploy/SKILL.md", why: "delivered" },
+                { path: "notes.md", why: "some_newer_reason" },
+              ],
+              more: 2,
+            },
+          },
+        ]}
+        now={NOW}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("Left out of the last apply")).toBeTruthy();
+  expect(screen.getByText(/the launch's own file, not the seat's/)).toBeTruthy();
+  expect(screen.getByText(/some_newer_reason/)).toBeTruthy();
+  expect(screen.getByText("and 2 files more")).toBeTruthy();
+  expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
+    `session=${TURN}`,
+  );
+});
+
+// A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
+// key is the whole file, deleted by the file's own control.
+test("every file row and every keyed entry carries its own delete", () => {
+  render(
+    <Router>
+      <HarnessFileRow handle="ana" harness="claude-code" now={NOW} file={file()} />
+      <HarnessFileView
+        answer={answer({
+          file: file({ path: "memory/MEMORY.md" }),
+          parts: [
+            { key: "", text: "# Memory", read: null },
+            { key: "notes.md", text: "- [notes](notes.md)", read: null },
+          ],
+        })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("delete memory/MEMORY.md")).toBeTruthy();
+  expect(screen.getByText("delete memory/MEMORY.md # notes.md")).toBeTruthy();
+  expect(screen.getAllByText(/^delete /)).toHaveLength(2);
 });

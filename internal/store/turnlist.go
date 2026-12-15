@@ -67,7 +67,7 @@ func failedRow(col func(string) string) (string, []any) {
 }
 
 // turnFailedRow is [failedRow] over a turn's OWN records. A nested record
-// (`host_phase` set: a phase's round-cap judge) fails only
+// (`host_phase` set) fails only
 // itself: the phase that called it reads its failure as an answer.
 func turnFailedRow() (string, []any) {
 	expr, args := failedRow(nil)
@@ -164,9 +164,8 @@ type Turn struct {
 
 	// StartedAt and EndedAt are the span of the turn's own EVENTS, which
 	// is not the same as the duration the completion event reports: the
-	// span covers the records that publish after the turn ends (its episode,
-	// its reflection's end), and the duration is what the turn itself
-	// measured.
+	// span covers the records that publish after the turn ends, and the
+	// duration is what the turn itself measured.
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at"`
 
@@ -206,8 +205,8 @@ type Turn struct {
 	// Failed is whether ANY of this turn's own events was a failure, which
 	// is a different question from the outcome: a turn can recover from a
 	// failed provider call and still end well, and an operator looking for
-	// what is going wrong wants both. A judge's failure is
-	// that record's alone ([turnFailedRow]).
+	// what is going wrong wants both. A nested record's failure is that
+	// record's alone ([turnFailedRow]).
 	Failed bool `json:"failed"`
 
 	// Error and ErrorKind are WHY IT FAILED, from a failure record of this
@@ -242,9 +241,14 @@ type Turn struct {
 	CacheRead  int `json:"cache_read_tokens"`
 	CacheWrite int `json:"cache_write_tokens"`
 
+	// Gapped is how many of the turn's launches had spend their runner could
+	// not read whole, so the figures are a lower bound, or unknown where they
+	// are zero (types.SpendGap).
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
+
 	// Models is every distinct model the turn used, comma-joined by the
-	// read because a turn routinely uses two — a cheap one for the
-	// extension judge, the seat's own for the work.
+	// read because a turn routinely uses two — a cheap one for its
+	// reviewer, the seat's own for the work.
 	Models string `json:"models,omitempty"`
 
 	// Summary is what the turn did, as its NEWEST completion says it: its last
@@ -563,6 +567,7 @@ type TurnPartial struct {
 	TotalTokens  int `json:"total_tokens"`
 	CacheRead    int `json:"cache_read_tokens"`
 	CacheWrite   int `json:"cache_write_tokens"`
+	Gapped       int `json:"gapped,omitempty"`
 
 	// Models is every distinct model, in the order the read produced them.
 	Models []string `json:"models,omitempty"`
@@ -637,7 +642,7 @@ func (p TurnPartial) Turn() Turn {
 		Stopped:     p.Stopped,
 		InputTokens: p.InputTokens, OutputTokens: p.OutputTokens,
 		TotalTokens: p.TotalTokens,
-		CacheRead:   p.CacheRead, CacheWrite: p.CacheWrite,
+		CacheRead:   p.CacheRead, CacheWrite: p.CacheWrite, Gapped: p.Gapped,
 		Models:  strings.Join(p.Models, ","),
 		Summary: newestOf(p.Summary), Trigger: p.Trigger,
 		Origin: originOf(p.Origin),
@@ -694,6 +699,7 @@ func CombineTurnPartials(parts ...TurnPartial) TurnPartial {
 		out.TotalTokens += p.TotalTokens
 		out.CacheRead += p.CacheRead
 		out.CacheWrite += p.CacheWrite
+		out.Gapped += p.Gapped
 		for _, m := range p.Models {
 			if !slices.Contains(out.Models, m) {
 				out.Models = append(out.Models, m)
@@ -734,6 +740,7 @@ func (p *TurnPartial) Add(r UnsettledRow, n int) {
 	p.TotalTokens += n * r.TotalTokens
 	p.CacheRead += n * r.CacheRead
 	p.CacheWrite += n * r.CacheWrite
+	p.Gapped += n * r.Gapped
 	p.DurationMS += n * r.DurationMS
 }
 
@@ -999,13 +1006,14 @@ func turnPartials(ctx context.Context, db querier, q TurnQuery, read turnRead, p
 			failure, kind     sql.NullString
 			in, outTok, total sql.NullInt64
 			cacheR, cacheW    sql.NullInt64
+			gapped            sql.NullInt64
 			ended1, parked1   sql.NullInt64
 			duration          sql.NullInt64
 			stopped           int
 		)
 		if err := rows.Scan(&p.TurnID, &workKey, &agentID, &role, &started, &ended,
 			&p.Phases, &p.Iterations, &failed, &in, &outTok, &total,
-			&cacheR, &cacheW, &models,
+			&cacheR, &cacheW, &gapped, &models,
 			&ended1, &parked1, &duration, &summary, &item, &trigger, &origin,
 			&failure, &kind, &stopped); err != nil {
 
@@ -1022,6 +1030,7 @@ func turnPartials(ctx context.Context, db querier, q TurnQuery, read turnRead, p
 		p.OutputTokens = int(outTok.Int64)
 		p.TotalTokens = int(total.Int64)
 		p.CacheRead, p.CacheWrite = int(cacheR.Int64), int(cacheW.Int64)
+		p.Gapped = int(gapped.Int64)
 		if models.String != "" {
 			p.Models = strings.Split(models.String, ",")
 		}
@@ -1056,7 +1065,7 @@ const (
 // read a column it carries.
 const turnColumns = `turn_id, work_key, agent_id, agent_role, event_time, event_type,
 	iteration, host_phase, tags, payload, input_tokens, output_tokens, total_tokens,
-	cache_read_tokens, cache_write_tokens, model, spend_stage`
+	cache_read_tokens, cache_write_tokens, model, spend_stage, spend_gap`
 
 // partialsSQL is the statement [EventLog.TurnPartials] and
 // [EventLog.ListedTurns] run, asked at floorAt, for a page (`probe` turns, one past
@@ -1170,6 +1179,7 @@ func (q TurnQuery) partialsSQL(floorAt time.Time, read turnRead, probe int, from
 		       ` + turnCost("input_tokens") + `, ` + turnCost("output_tokens") + `,
 		       ` + turnCost("total_tokens") + `,
 		       ` + turnCost("cache_read_tokens") + `, ` + turnCost("cache_write_tokens") + `,
+		       ` + turnCost("(spend_gap != '')") + `,
 		       GROUP_CONCAT(DISTINCT NULLIF(CASE WHEN ` + inTurnCost + ` THEN model END, '')),
 		       MAX(CASE WHEN (event_type = ? AND ` + suspendedExpr + ` = 0)
 		                  OR event_type = ?

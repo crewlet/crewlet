@@ -107,8 +107,8 @@ func TestTurnsFoldOneRowPerTurn(t *testing.T) {
 		t.Errorf("t-1's seat is %q", one.AgentRole)
 	}
 	// THE SPAN IS THE EVENTS', which is a different fact from the
-	// duration: the span covers the reflection pass that publishes after
-	// the turn ends, and the duration is what the turn itself measured.
+	// duration: the span covers every event the turn's records carry, and
+	// the duration is what the turn itself measured.
 	if !one.EndedAt.After(one.StartedAt) {
 		t.Errorf("t-1's span is %s..%s", one.StartedAt, one.EndedAt)
 	}
@@ -178,7 +178,7 @@ func TestATurnSumsItsTokensAndNamesEveryModel(t *testing.T) {
 			"self-iterate rounds, not a phase's tool rounds", one.Iterations)
 	}
 	// EVERY MODEL AND NOTHING ELSE, because a turn routinely uses two — a
-	// cheap one for the extension judge and the seat's own for the work —
+	// cheap one for its reviewer and the seat's own for the work —
 	// and naming one makes a cost reader attribute the whole turn to it.
 	//
 	// THE WHOLE LIST, not `Contains` over it: `model` is NOT NULL with an

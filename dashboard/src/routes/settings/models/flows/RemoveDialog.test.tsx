@@ -97,7 +97,7 @@ afterEach(() => {
 /**
  * The dialog on `sonnet`, Ask Crewlet's model, with `big` one a helper can run
  * on or not. Every place already runs on `big` somewhere: the Backend Engineer
- * reviews on it, QA judges on it, and the Advisor explains with it, so it is
+ * reviews on it, QA triages on it, and the Advisor explains with it, so it is
  * the one model a removal may move all of them to unasked.
  */
 function open(bigRunsAHelper: boolean) {
@@ -109,7 +109,7 @@ function open(bigRunsAHelper: boolean) {
         helper_problem: bigRunsAHelper ? null : "Its tool runs with tools Crewlet cannot turn off.",
         used_by: [
           ...runs("backend-engineer", "review"),
-          ...runs("qa", "judge"),
+          ...runs("qa", "triage"),
           { advisor: "findings", position: 0 },
         ],
       }),
@@ -290,16 +290,15 @@ test("Choose per seat opens a row per place, just its name and a picker, and a r
 });
 
 // M-021: A SEAT'S JOBS IN THE PAGE'S OWN CATEGORIES (Coding, Reviews,
-// Routines), the engine's job beside one only where two share a category.
+// Routines).
 test("a seat that runs on the model for more than one job is told apart by the page's categories", () => {
   const refs: ModelReference[] = [
     { at: { seat: "qa", job: "executor" }, segments: ["roles", 1, "llm"], chain: ["sonnet"] },
     { at: { seat: "qa", job: "review" }, segments: ["roles", 1, "llm_review"], chain: ["sonnet"] },
     { at: { seat: "pm", job: "review" }, segments: ["roles", 2, "llm_review"], chain: ["sonnet"] },
-    { at: { seat: "ds", job: "judge" }, segments: ["roles", 3, "llm_judge"], chain: ["sonnet"] },
+    { at: { seat: "ds", job: "triage" }, segments: ["roles", 3, "llm_triage"], chain: ["sonnet"] },
     { at: { seat: "ds", job: "executor" }, segments: ["roles", 3, "llm"], chain: ["sonnet"] },
-    { at: { seat: "ops", job: "triage" }, segments: ["roles", 4, "llm_triage"], chain: ["sonnet"] },
-    { at: { seat: "ops", job: "judge" }, segments: ["roles", 4, "llm_judge"], chain: ["sonnet"] },
+    { at: { seat: "ops", job: "review" }, segments: ["roles", 4, "llm_review"], chain: ["sonnet"] },
     REFS[2]!,
     ADVISOR_REF,
   ];
@@ -313,11 +312,9 @@ test("a seat that runs on the model for more than one job is told apart by the p
     "QA, coding",
     "QA, reviews",
     "Product Manager",
-    // NEVER "evaluations" where the page says Routines.
     "Design Systems, routines",
     "Design Systems, coding",
-    "Ops, routines (sorting messages to a busy seat)",
-    "Ops, routines (onboarding checks)",
+    "Ops",
     "Ask Crewlet",
     "The Advisor",
   ]);

@@ -46,13 +46,14 @@ func TestUnknownFieldIsRejected(t *testing.T) {
 	}
 }
 
-// NO SEAT PASS RUNS ON A MODEL OF ITS OWN ANY MORE, AND NO SEAT FANS OUT
-// THROUGH THE ENGINE, so a chain, template or bound written for either is
-// refused at the path it was written at, not loaded and ignored: a document
-// that still names `llm_auxiliary` or `llm_subagent` (flat or in the `llm`
-// mapping), a learning share, a `workers` template or a delegation bound has
-// an author who believes the setting does something. A seat fans out with
-// its harness's own sub-agents.
+// NO SEAT PASS RUNS ON A MODEL OF ITS OWN ANY MORE, A SEAT KEEPS NO MEMORY OF
+// ITS OWN AND NO SEAT FANS OUT THROUGH THE ENGINE, so a setting written for
+// any of them is refused at the path it was written at, not loaded and
+// ignored: a document that still names `llm_auxiliary`, `llm_judge` or
+// `llm_subagent` (flat or in the `llm` mapping), the `learning` block, a seat's
+// `learning_enabled`, the onboarding pass's turn-engine rounds, a `workers`
+// template or a delegation bound has an author who believes the setting does
+// something. A seat fans out with its harness's own sub-agents.
 func TestTheRetiredSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, doc, path string }{
@@ -60,7 +61,21 @@ func TestTheRetiredSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
 			"roles[0].llm_auxiliary"},
 		{"in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n      default: fast\n" +
 			"      auxiliary: cheap\n", "roles[0].llm.auxiliary"},
-		{"the learning share", "name: Acme\nlearning:\n  max_share: 0.2\n", "learning.max_share"},
+		{"the judge, flat", "name: Acme\nroles:\n  - name: CEO\n    llm: fast\n    llm_judge: cheap\n",
+			"roles[0].llm_judge"},
+		{"the judge, in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n      default: fast\n" +
+			"      judge: cheap\n", "roles[0].llm.judge"},
+		{"the learning block", "name: Acme\nlearning:\n  enabled: true\n", "learning"},
+		{"a seat's learning", "name: Acme\nroles:\n  - {name: CEO, learning_enabled: false}\n",
+			"roles[0].learning_enabled"},
+		{"the onboarding rounds", "name: Acme\nturn_engine:\n  onboarding_max_tool_rounds: 10\n",
+			"turn_engine.onboarding_max_tool_rounds"},
+		{"the onboarding ceiling", "name: Acme\nturn_engine:\n  onboarding_max_tool_rounds_ceiling: 20\n",
+			"turn_engine.onboarding_max_tool_rounds_ceiling"},
+		{"the extension switch", "name: Acme\nturn_engine:\n  extension_enabled: true\n",
+			"turn_engine.extension_enabled"},
+		{"the extension step", "name: Acme\nturn_engine:\n  extension_round_step: 8\n",
+			"turn_engine.extension_round_step"},
 		{"a sub-agent chain", "name: Acme\nroles:\n  - name: CEO\n    llm: fast\n    llm_subagent: cheap\n",
 			"roles[0].llm_subagent"},
 		{"a sub-agent chain in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n" +
@@ -109,7 +124,7 @@ func TestValuelessKeyIsUnset(t *testing.T) {
 name: Acme
 policies:
 turn_engine:
-learning:
+scheduling:
 roles:
 units:
 `))
@@ -119,8 +134,8 @@ units:
 	if got := cfg.TurnEngine.MaxIterations; got != DefaultTurnEngine().MaxIterations {
 		t.Fatalf("a valueless block wiped its defaults: max_iterations = %d", got)
 	}
-	if !cfg.Learning.On() {
-		t.Fatal("a valueless learning block should keep the on-by-default reading")
+	if got := cfg.Scheduling; got != DefaultScheduling() {
+		t.Fatalf("a valueless scheduling block wiped its defaults: %+v", got)
 	}
 	if len(cfg.Roles) != 0 || len(cfg.Policies) != 0 {
 		t.Fatal("a valueless list should read as empty")
@@ -410,24 +425,20 @@ func TestANumberThatIsNotFiniteIsRefused(t *testing.T) {
 
 // A TURN-ENGINE ZERO THAT MEANS SOMETHING SURVIVES THE STORE.
 //
-// executor_min_budget_tokens: 0 is no launch floor, and
-// onboarding_max_tool_rounds: 0 is no onboarding pass. A stored revision is
-// decoded onto the defaults and an encoder drops a zero int, so either one,
-// held as a plain number, came back from the store as the default the company
-// had turned off — onboarding switched back on, the floor back in place — on
-// the first read after the write. Unset still takes the default.
+// executor_min_budget_tokens: 0 is no launch floor. A stored revision is
+// decoded onto the defaults and an encoder drops a zero int, so the zero, held
+// as a plain number, came back from the store as the default the company had
+// turned off — the floor back in place — on the first read after the write.
+// Unset still takes the default.
 func TestATurnEngineZeroSurvivesTheStore(t *testing.T) {
 	t.Parallel()
 	silent := mustCompany(t, "name: Acme\n")
 	if got := silent.TurnEngine.ExecutorFloor(); got != 65000 {
 		t.Errorf("an unset launch floor is %d, want the shipped 65000", got)
 	}
-	if got := silent.TurnEngine.OnboardingRounds(); got != 10 {
-		t.Errorf("an unset onboarding budget is %d, want the shipped 10", got)
-	}
 
 	off := mustCompany(t, "name: Acme\nturn_engine:\n"+
-		"  executor_min_budget_tokens: 0\n  onboarding_max_tool_rounds: 0\n")
+		"  executor_min_budget_tokens: 0\n")
 	stored, err := json.Marshal(off)
 	if err != nil {
 		t.Fatal(err)
@@ -439,9 +450,6 @@ func TestATurnEngineZeroSurvivesTheStore(t *testing.T) {
 	for name, c := range map[string]*Company{"authored": off, "stored": back} {
 		if got := c.TurnEngine.ExecutorFloor(); got != 0 {
 			t.Errorf("%s: an explicit 0 launch floor reads %d", name, got)
-		}
-		if got := c.TurnEngine.OnboardingRounds(); got != 0 {
-			t.Errorf("%s: an explicit 0 onboarding budget reads %d", name, got)
 		}
 	}
 }

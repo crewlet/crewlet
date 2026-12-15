@@ -192,3 +192,51 @@ func TestACopyItsFormatCannotKeyIsUnsplit(t *testing.T) {
 		}
 	}
 }
+
+// A BASE NAMED BY DIGESTS ALONE MERGES AS ITS BYTES WOULD, AND A PERSON'S
+// DELETE MADE DURING THE TURN STICKS WHERE THE STORED COPY NO LONGER HOLDS
+// WHAT THE BASE NAMES: an entry (or a whole file) the base's digests name and
+// the turn left as given stays gone; one the turn changed comes back. The
+// base never carries its bytes, which the stored copy held or a person
+// deleted. Mutation: treat an entry the base names as one the turn added, and
+// the delete is undone; compare digests to texts, and every entry is written.
+func TestADeleteSticksAgainstABaseNamedByDigests(t *testing.T) {
+	t.Parallel()
+	index := "- a.md about a\n- b.md about b\n"
+	base := BaseOf(lineIndex{}, index)
+	if base.Unsplit || len(base.Entries) != 2 || base.Digest != FileDigest(index) || !base.Within() {
+		t.Fatalf("the index's base is %+v; want two entries and the file's digest", base)
+	}
+	for _, c := range []struct {
+		name             string
+		f                Format
+		stored, captured *string
+		base             FileBase
+		want             string
+		changed          bool
+	}{
+		{"an entry deleted, the turn leaving it as given", lineIndex{}, ptr("- a.md about a\n"), ptr(index), base,
+			"- a.md about a\n", false},
+		{"an entry deleted, the turn changing it", lineIndex{}, ptr("- a.md about a\n"),
+			ptr("- a.md about a\n- b.md about b, again\n"), base, "- a.md about a\n- b.md about b, again\n", true},
+		{"a whole file deleted, the turn leaving it as given", WholeFile, nil, ptr("x"), BaseOf(WholeFile, "x"),
+			"<none>", false},
+		{"a whole file deleted, the turn changing it", WholeFile, nil, ptr("y"), BaseOf(WholeFile, "x"), "y", true},
+		{"an unsplit base merged whole", WholeFile, nil, ptr("x"), BaseOf(dupes{}, "x").Whole(), "<none>", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := MergeOn(c.f, c.stored, &c.base, c.captured)
+			if err != nil {
+				t.Fatalf("merge: %v", err)
+			}
+			if shown(m) != c.want || m.Changed != c.changed {
+				t.Errorf("merged %q (changed %v); want %q (changed %v)", shown(m), m.Changed, c.want, c.changed)
+			}
+		})
+	}
+	if _, err := MergeOn(lineIndex{}, ptr(index), &FileBase{Digest: base.Digest, Unsplit: true},
+		ptr(index)); !errors.Is(err, ErrUnsplit) {
+		t.Errorf("a base its format could not key merged by entry (%v); want ErrUnsplit", err)
+	}
+}

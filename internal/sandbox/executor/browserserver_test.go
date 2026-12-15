@@ -107,6 +107,22 @@ var browserReads = map[string]browserRead{
 		p executor.Paths, _ string) handedServer {
 		return jsonServer(t, box, p.HermesOverlayStaged(), "mcp_servers", browser.ServerName)
 	},
+	// Under its name with the run's nonce, in the run directory's staged config.
+	executor.AntigravityCLIName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest,
+		box *sandbox.FakeSandbox, p executor.Paths, _ string) handedServer {
+		servers := jsonAt(t, box, p.AgyStage()+"/.agents/mcp_config.json", "mcpServers")
+		var found []handedServer
+		for name, entry := range servers {
+			if e, ok := entry.(map[string]any); ok && strings.HasPrefix(name, browser.ServerName+"_") {
+				found = append(found, stdioServer(t, e))
+			}
+		}
+		if len(found) != 1 {
+			t.Fatalf("Antigravity CLI's config names %d browser servers among %v, want one", len(found),
+				slices.Sorted(maps.Keys(servers)))
+		}
+		return found[0]
+	},
 	executor.PiName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
 		p executor.Paths, _ string) handedServer {
 		_, rest, ok := strings.Cut(readFile(t, box, p.PiExtension()), "const config = ")
@@ -134,14 +150,13 @@ var browserReads = map[string]browserRead{
 // registered runner writes a ready browser's server as node running the shim,
 // its arguments (the helper and the workspace absolute), and no environment,
 // in its own vocabulary: Claude Code's --mcp-config file, Codex's
-// configuration, Gemini CLI's and Qwen Code's settings, OpenCode's as a local
-// command, Copilot's
-// --additional-mcp-config file as a local command offering every tool, Muse
-// Code's server file as stdio, Kimi's mcp.json beside its profile admitting
-// every server's tools, Grok Build's settings under the run's nonce, Hermes's
-// overlay and Pi's extension. A runner added later fails until it has a
-// reading. Mutations, each red: give the server an environment; make the
-// shim's path relative; offer Copilot fewer of its tools than all.
+// configuration, Gemini CLI's and Qwen Code's settings, OpenCode's local
+// command, Copilot's --additional-mcp-config file offering every tool, Muse
+// Code's server file as stdio, Kimi's mcp.json beside a profile admitting every
+// server's tools, Grok Build's settings and Antigravity CLI's staged config
+// under the run's nonce, Hermes's overlay and Pi's extension. A runner added
+// later fails until it has a reading. Mutations, each red: give the server an
+// environment; make the shim's path relative; offer Copilot fewer tools.
 func TestABrowserServerIsHandedToEachHarnessAsAPlainCommand(t *testing.T) {
 	t.Parallel()
 	server := readyBrowserServer(t)

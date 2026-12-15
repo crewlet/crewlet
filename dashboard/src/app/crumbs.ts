@@ -503,10 +503,6 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
       return [root(row, true), { label: "New page" }];
     case "skills":
       return sectionPage("skills");
-    case "diaries":
-      return sectionPage("diaries");
-    case "diary":
-      return inside("diaries", named(labels, where.handle));
     case "artifacts":
       return sectionPage(where.section);
     case "artifact-folders":

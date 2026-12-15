@@ -132,11 +132,9 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 	}{
 		{"llm", func(r *Role) { r.LLM = ProviderKeys{"gpt-4o"} }},
 		{"llm_review", func(r *Role) { r.LLMReview = ProviderKeys{"gpt-4o"} }},
-		{"llm_judge", func(r *Role) { r.LLMJudge = ProviderKeys{"gpt-4o"} }},
 		{"llm_triage", func(r *Role) { r.LLMTriage = ProviderKeys{"gpt-4o"} }},
 		{"sandbox", func(r *Role) { r.Sandbox = &RoleSandbox{Env: map[string]string{"GITHUB_TOKEN": "${T}"}} }},
 		{"token_budget", func(r *Role) { r.TokenBudget = TokenCeilings{period.Day: 1000} }},
-		{"learning_enabled", func(r *Role) { r.LearningEnabled = On() }},
 		{"schedules", func(r *Role) {
 			r.Schedules = []Schedule{{Name: "standup", Cron: "0 9 * * *", Task: "post"}}
 		}},
@@ -179,11 +177,6 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 				t.Errorf("located at %#v, want %#v", seatErr.Field, want)
 			}
 		})
-	}
-	// A learning_enabled explicitly set to FALSE is still config a human
-	// seat must not carry — the tri-state is what makes that detectable.
-	if err := human(func(r *Role) { r.LearningEnabled = Off() }).Validate(); !errors.Is(err, ErrHumanSeatField) {
-		t.Errorf("learning_enabled: false accepted on a human seat: %v", err)
 	}
 	// A placement of labels alone is a constraint as much as a pin is.
 	labels := human(func(r *Role) { r.Placement = placement.SeatPlacement{Labels: map[string]string{"zone": "eu"}} })

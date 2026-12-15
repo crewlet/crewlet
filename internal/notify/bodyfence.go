@@ -101,7 +101,7 @@ func FenceBody(p Prompt, n Inbound, parties Parties) string {
 // the notification itself, or every constituent of a coalesced one, in the
 // order they spoke — and where each was read from, at the trust its writers
 // earn from self: one label per message, in the order the turn reads them as
-// what it was asked (the interactions a learning worker is handed are the same
+// what it was asked (the interactions its record carries are the same
 // messages in the same order).
 //
 // THE SOURCE'S OWN ANSWER, [Prompt.Provenance] over each message as it was

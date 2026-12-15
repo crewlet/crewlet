@@ -89,7 +89,7 @@ key, never a name, since names can repeat):
 | The link carries | The builder opens |
 |---|---|
 | `seat=<handle>` and `editor=open` | that seat's editor (a seat's **Edit** beside its setup on its page, **Edit in org** in its menu) |
-| `seat=<handle>` and `editor=model` or `editor=advanced` | that seat's editor on its Model or Advanced tab (a seat's Settings tab: **Edit models**, and **Change** beside Learning) |
+| `seat=<handle>` and `editor=model` or `editor=advanced` | that seat's editor on its Model or Advanced tab (a seat's Settings tab: **Edit models**) |
 | `unit=<key>` and `editor=open` | that unit's editor |
 | `add=agent`, `add=human` or `add=unit` | the Add on that kind at the company's top level |
 | `unit=<key>` and `add=…` | the Add under that unit |
@@ -596,7 +596,7 @@ The caution waits while the panel a create leaves is on screen, which says the s
 
 **Add unit**, **Add agent seat** and **Add human seat** on the company or a unit (the **Add** on its branch or row, its menu, or the toolbar) add the new node at the end of that unit, or at the top level of the company. On the org chart a dashed card marks the place: the chart makes room in that rank, draws the branch and eases onto it, and the form opens beside the card at its own size whatever the zoom. You can pan the chart behind the form, and the card names the node as you type. On the Table, in the Reporting view and on a phone, the same form opens as a dialog.
 
-A name is prose, and two seats or units may share one. Every reference names a seat by its **handle** and a unit by its **key**, and the form asks for that address beside the name. It follows the name until you type one (handle: lowercase letters, digits and hyphens; unit key: starts with a letter, may hold underscores; at most 64 characters). It is never an address a seat or unit of the saved company or the draft holds, one this draft removes included, because a new seat under a removed seat's handle would be that seat again, memory and mailbox included. A lead's draft avoids the rest of the company's addresses too, though it holds only their unit. The address is fixed once the draft is saved.
+A name is prose, and two seats or units may share one. Every reference names a seat by its **handle** and a unit by its **key**, and the form asks for that address beside the name. It follows the name until you type one (handle: lowercase letters, digits and hyphens; unit key: starts with a letter, may hold underscores; at most 64 characters). It is never an address a seat or unit of the saved company or the draft holds, one this draft removes included, because a new seat under a removed seat's handle would be that seat again, sessions and mailbox included. A lead's draft avoids the rest of the company's addresses too, though it holds only their unit. The address is fixed once the draft is saved.
 
 A human seat's contact identity is optional: add it later in the seat's editor; without one the person is reached through the dashboard only. An agent seat is added with a profile icon: the form suggests the first Crewlet character no agent in the draft wears yet and the next colour round the six, and you can pick another before adding.
 
@@ -610,7 +610,7 @@ Fields are split into tabs:
 
 | Node | Tabs |
 |---|---|
-| Agent seat | **Profile** (name, title, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (learning, placement and the executor box's numbers, then what the configuration document sets, and Delete) |
+| Agent seat | **Profile** (name, title, email, handle, kind, profile icon, goal, backstory, responsibilities, behavioral guidelines), **Work** (manages, owns, schedules), **Model** (providers, models per phase and token ceilings), **Integrations** (the seat's code access first, where the company runs Gitlet, then one card per connected tool), **Advanced** (placement and the executor box's numbers, then what the configuration document sets, and Delete) |
 | Human seat | **Profile** (name, title, email, handle and kind; the **Person** who holds the seat; and the role: goal, backstory, responsibilities), **Contact** (contact identities and availability), **Work** (manages, and Delete) |
 | Unit | **Profile** (name, key, type, purpose, goals), **Leadership** (Reports to, the unit's lead, and channel), **Work** (owns, references, schedules), **Advanced** (tool credentials, and Delete) |
 
@@ -630,7 +630,7 @@ The builder writes only the company's name, through **Rename company** in the co
 
 | You can change | Notes |
 |---|---|
-| Name | Asks you to confirm. An agent seat's id is derived from the company name and its handle, so every agent seat gets a new id: each seat's diary and onboarding progress stay under the old id and are no longer read, and every agent seat onboards again. Handles, mailboxes and episodes are unchanged. |
+| Name | Asks you to confirm. An agent seat's id is derived from the company name and its handle, so every agent seat gets a new id: what is keyed on the old one (each seat's mailbox, with the mail waiting in it, and its budget counters) is left under it. Handles and executor sessions are unchanged. |
 
 While you are [creating the company](#creating-the-company) it has no Principles page yet, so its menu offers **Rename company** alone, which opens the name form in the builder; write the principles once it is created, from the next steps the builder shows.
 
@@ -644,7 +644,7 @@ A company has no lead. The Reporting view's roots are the seats no one manages, 
 
 | You can change | Notes |
 |---|---|
-| Name | Prose; two units may share a name. Renaming re-onboards the agent seats in it and in its units, because onboarding pages are looked up under the new name. |
+| Name | Prose; two units may share a name. The agent seats in it and in its units read the new name as their team's from their next turn. |
 | Key | The address every `manages` entry and seat placement names the unit by, and the unit's identity: its schedules and work are filed under it. Editable on a unit this draft added; shown and not edited on a saved one, since another key is another unit (remove it and add a new one). |
 | Type | A row of chips, one per type the engine knows (division, department, group, team, squad, pod, guild, chapter, unit), and **Custom**, which opens a box for any other name. Informational; a unit naming no type is a `team`, so Team shows as chosen. |
 | Purpose, goals | |
@@ -660,9 +660,9 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 
 | You can change | Notes |
 |---|---|
-| Name | Prose; two seats may share a name. A renamed seat keeps its handle, memory and mailbox, but an agent seat onboards again: its onboarding progress is stamped with its own name and the names of the units above it. |
+| Name | Prose; two seats may share a name. A renamed seat keeps its handle, sessions and mailbox. |
 | Title | What the seat does ("Software Engineer", "Founder"), one line, beside the name. Optional: with one, the name can be anything. The seat's header, its card on the chart and the seat finders show it, and a colleague lookup finds the seat by it. Emptying the box removes it. |
-| Handle | The address every lead, `manages` entry and mention names the seat by, and the seat's identity: its mailbox, schedules and everything it has learned (diary, episodes, skills, colleague profiles, executor sessions) are keyed on it. Editable on a seat this draft added; shown and not edited on a saved one, where **Replace this seat…** gives the role another handle (see [Replacing a seat](#replacing-a-seat)). |
+| Handle | The address every lead, `manages` entry and mention names the seat by, and the seat's identity: its mailbox, schedules and its executor sessions are keyed on it. Editable on a seat this draft added; shown and not edited on a saved one, where **Replace this seat…** gives the role another handle (see [Replacing a seat](#replacing-a-seat)). |
 | Kind | Never. A seat keeps the kind it was added with; see [A seat keeps its kind](#a-seat-keeps-its-kind). |
 | Profile icon: character, color | Agent seats. One of the thirty Crewlet characters and one of six colours, written to the seat's `avatar`; it is the seat's badge on every screen and its node on both charts. A seat that never chose is drawn as the look the engine picks from its handle, and changing only one of the two writes only that one. |
 | Email | The address inbound Jira and GitHub payloads identify the seat by, written as typed. |
@@ -675,8 +675,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Schedules: enabled | Agent seats. |
 | Integrations | Agent seats; see below. |
 | Owns: tracker project, knowledge space | Agent seats. The seat's own `project` and `space`, as for a unit: not a permission, shown unless the company runs no tracker or no knowledge base. Changing either takes `admin`. |
-| Models per phase: reviewer, round-cap judge, wake triage | Agent seats, on **Model**. `llm_review`, `llm_judge` and `llm_triage`, each a chain of the company's providers in order; empty uses the seat's model. A chain written as a per-phase mapping is shown and left to the configuration document. |
-| Learning | Agent seats, on **Advanced**. `learning_enabled`: the company's default (unset), on or off. Off skips reflection after the seat's turns, so they leave no episode; the seat's own notes are unaffected. |
+| Models per phase: reviewer, wake triage | Agent seats, on **Model**. `llm_review` and `llm_triage`, each a chain of the company's providers in order; empty uses the seat's model. A chain written as a per-phase mapping is shown and left to the configuration document. |
 | Placement: pinned to node, node labels | Agent seats, on **Advanced**. `placement.node` and `placement.labels`, each label written `key=value`; a node must carry every label to run the seat. |
 | Executor box: paused for, rounds per run, runs at once | Agent seats, on **Advanced**. `sandbox.pause_ttl_seconds`, `sandbox.max_turns` and `sandbox.max_concurrent_runs`, whole numbers; empty is the default. 0 is a setting for the first two (never pause, or no round cap); runs at once takes 1 or more. |
 
@@ -684,15 +683,15 @@ Shown and not changed, each depending on a company-level block the builder does 
 
 **Delete seat** is on the editor's last tab (**Advanced** for an agent seat, **Work** for a human seat) and opens the same dialog as the chart's Delete.
 
-A seat has no skills to edit. A skill is a knowledge base page the engine admits and injects per phase, and the learning subsystem drafts new ones from what turns did, so skills are managed in the knowledge base. See [Tool Skills](../concepts/tool-skills.md).
+A seat has no skills to edit. A skill is a knowledge base page the engine admits and injects per phase, so skills are managed in the knowledge base. See [Tool Skills](../concepts/tool-skills.md).
 
 #### Replacing a seat
 
-A saved seat's handle never changes, because another handle is another seat: new mailbox, new memory, new agent id. **Replace this seat…**, beside the handle in the editor, gives the role a new handle by doing exactly that, and says so before it records anything. The new seat takes the old one's place and fields, and every unit lead, `manages` entry, Datadog fallback and GitLab access level that named the old handle moves to the new one.
+A saved seat's handle never changes, because another handle is another seat: new mailbox, new sessions, new agent id. **Replace this seat…**, beside the handle in the editor, gives the role a new handle by doing exactly that, and says so before it records anything. The new seat takes the old one's place and fields, and every unit lead, `manages` entry, Datadog fallback and GitLab access level that named the old handle moves to the new one.
 
 A credential the old seat holds as a value rather than a `${NAME}` reference does not come along: the engine fills a masked value back in by the seat's handle, which the new seat does not share, and the builder never holds the value to copy it. The replacement names each one it leaves behind and the review lists them again. A reference carries over as written.
 
-The old seat's work, memory and history stay with its handle, and its mailbox is retired like any removed seat's ([Deleting a node](#deleting-a-node)). The replacement is one step: one undo puts the old seat back. It waits while the editor holds changes of its own; apply or discard them first. A seat this draft added has nothing to replace: edit its handle in place until the save.
+The old seat's work, sessions and history stay with its handle, and its mailbox is retired like any removed seat's ([Deleting a node](#deleting-a-node)). The replacement is one step: one undo puts the old seat back. It waits while the editor holds changes of its own; apply or discard them first. A seat this draft added has nothing to replace: edit its handle in place until the save.
 
 ### Seat code access
 
@@ -717,7 +716,6 @@ Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and 
 - who a moved seat reports to before the move, and whether that ends with it: a unit's lead manages the unit's direct members, so a seat managed only that way stops reporting to the lead of the unit it leaves;
 - the lead of the destination, who manages its direct members unless another member manages the seat;
 - the lead and the channel a moved unit, and the units inside it that declare none, would inherit instead;
-- the agent seats that onboard again because the units above them change;
 - the tool credential servers a moved agent seat gains or loses from its home unit's `mcp_env` (names only).
 
 The next check confirms the result, and the review lists it before you save.
@@ -753,20 +751,20 @@ Some of what a seat has is not in the chart, and the dialog says so before the s
 - **The Datadog fallback.** While Datadog is enabled, an alert whose tags name no seat wakes the fallback seat, and the engine refuses an enabled Datadog block whose `route_to` names no agent seat. Deleting the fallback seat therefore asks for the agent seat that takes over, and writes it with the removal. When the removal would leave no agent seat at all, the dialog says so instead: add an agent seat first, or disconnect Datadog. A switched-off Datadog block wakes nobody and needs no fallback, so its `route_to` asks nothing of a removal.
 - **A GitLab access level.** The per-handle override is removed with the seat, because a leftover entry would grant its level to the next seat added under the same handle.
 - **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab, Datadog and Atlassian accounts it is enrolled for (it holds a credential for that tool's `mcp_env` server, or its unit does), and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An Expo robot is never listed: the engine clears its token once its seat is off or gone, and Expo's **Agents** tab asks you to delete the robot at Expo.
-- **The mailbox, executor and memory.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. Its memory (diary, episodes, onboarding markers) is kept, and a seat added later under the same handle reattaches to it. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
+- **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind
 
-The builder does not change a seat from an agent to a person or back. The engine refuses a human seat every runtime field (models, sandbox, token budget, learning, schedules, placement, chat app blocks, the project and space it owns, tool credentials, behavioral guidelines, its own GitHub App and its profile icon) and refuses an agent seat `contact` and `availability`, and an agent seat's memory, mailbox and vendor accounts belong to the agent it was. The editor shows the kind as a locked row.
+The builder does not change a seat from an agent to a person or back. The engine refuses a human seat every runtime field (models, sandbox, token budget, schedules, placement, chat app blocks, the project and space it owns, tool credentials, behavioral guidelines, its own GitHub App and its profile icon) and refuses an agent seat `contact` and `availability`, and an agent seat's sessions, mailbox and vendor accounts belong to the agent it was. The editor shows the kind as a locked row.
 
-To change kind, delete the seat and add a new one of the kind you want; the delete dialog lists what the removal leaves behind. A draft never gives a new seat an address it removes, so the new seat takes another handle, or the same one in a later draft, where it reattaches to the memory the handle kept. A human seat somebody holds is deleted only once nothing holds it ([Deleting a node](#deleting-a-node)).
+To change kind, delete the seat and add a new one of the kind you want; the delete dialog lists what the removal leaves behind. A draft never gives a new seat an address it removes, so the new seat takes another handle, or the same one in a later draft, where it reattaches to the sessions the handle kept. A human seat somebody holds is deleted only once nothing holds it ([Deleting a node](#deleting-a-node)).
 
 ## Reviewing and saving
 
 **Review and save** opens once the draft has changes, and says what the save would do before it does it:
 
 - **What changes:** the units and seats added, removed, renamed, moved and edited, and the company's new name when the save renames it.
-- **What follows:** the consequences the engine attaches, computed from the hierarchy it derives for the base and for the draft: a replaced seat (listed as the old seat removed and the new one added, since the new seat carries none of the old one's memory or mail), seats that onboard again (and why), reporting lines and leads that move (including a reorder that only changes which manager comes first), channels, where unrouted work goes, the tool credentials a seat gains or loses (names only), credentials a replaced seat leaves behind, references a removal clears, the Datadog fallback seat and GitLab access levels.
+- **What follows:** the consequences the engine attaches, computed from the hierarchy it derives for the base and for the draft: a replaced seat (listed as the old seat removed and the new one added, since the new seat carries none of the old one's sessions or mail), reporting lines and leads that move (including a reorder that only changes which manager comes first), channels, where unrouted work goes, the tool credentials a seat gains or loses (names only), credentials a replaced seat leaves behind, references a removal clears, the Datadog fallback seat and GitLab access levels.
 - **Warnings** the engine gave for exactly this save.
 
 A company rename, a change of tool credentials (a credential a replacement leaves behind included) and removing more than half of the seats each need an acknowledgement before **Save** enables. While the engine reports problems the review opens so you can read it, with Save disabled until they are fixed. While a check is out, Save waits for it. If the engine could not be reached to check, saving is still allowed: the write itself is validated.
@@ -892,7 +890,7 @@ of three outcomes:
   only that a literal value is set.
 
 "The same seat" means what it means to the engine: a seat is its handle and a
-unit is its key, since its memory, mailbox, schedules and credentials attach
+unit is its key, since its sessions, mailbox, schedules and credentials attach
 to those. A seat removed and recreated with a different handle is a different
 seat, so a change to the original is dropped. Recreated under the same handle
 (or a unit under the same key), it is the same one, so a change to it is held

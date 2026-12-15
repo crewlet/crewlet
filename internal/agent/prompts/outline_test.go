@@ -34,22 +34,20 @@ func outlineCorpus() []outlined {
 			keys: []string{
 				"identity", "company_context", "background", "responsibilities",
 				"behavioral_guidelines", "unit", "policies", KeyAccess, "team", "human_colleagues",
-				"your_turn", "escalation", KeyUntrustedText,
-				KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeyEpisodeRecall,
+				"your_turn", "escalation", KeyUntrustedText, KeyYourMemory,
+				KeyThreadContext, KeyOpenAsks, KeySystems,
 				KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging,
 			},
 			nested: map[string][]string{
-				KeyThreadContext:  {"## not a heading of ours"},
-				KeyPersonalMemory: {"# Diary"},
-				KeyEpisodeRecall:  {"### 2026-09-30 — deploy 2.2"},
+				KeyThreadContext: {"## not a heading of ours"},
 			},
 		},
-		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText}},
+		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText, KeyYourMemory}},
 		{
 			name:   "executor, a plain seat",
 			prompt: BuildExecutor(engineer(), ExecutorInput{}),
 			keys: []string{"identity", "company_context", "responsibilities",
-				"behavioral_guidelines", "unit", "policies", "your_turn", KeyUntrustedText},
+				"behavioral_guidelines", "unit", "policies", "your_turn", KeyUntrustedText, KeyYourMemory},
 		},
 		{
 			name:   "review, every piece of evidence",
@@ -71,16 +69,6 @@ func outlineCorpus() []outlined {
 				"produced", "delivered_refs"},
 		},
 		{name: "review, nothing", prompt: BuildReview(Seat{}, ReviewInput{}), keys: []string{"review_phase", "tool_log"}},
-		{
-			name: "onboarding",
-			prompt: BuildOnboarding(richSeat(), OnboardingInput{
-				Hint: "## Pages\n- handbook ✅", Discoverable: "- atlassian",
-			}),
-			keys:   []string{"identity", "onboarding_phase", "what_to_do", KeyDiscoverableTools},
-			nested: map[string][]string{"what_to_do": {"## Pages"}},
-		},
-		{name: "onboarding, no seat", prompt: BuildOnboarding(Seat{}, OnboardingInput{}), keys: []string{"onboarding_phase"}},
-		{name: "onboarding, the ask", prompt: BuildOnboardingUserMessage(), keys: []string{"instruction"}},
 		{
 			name:   "user message, both ledgers",
 			prompt: BuildPhaseUserMessage(richUserMessage()),
@@ -255,9 +243,7 @@ func TestThePrefetchKeysAreThePrefetchSummarysOwn(t *testing.T) {
 			want = append(want, name)
 		}
 	}
-	got := []string{
-		KeyThreadContext, KeyOpenAsks, KeySystems, KeyPersonalMemory, KeyEpisodeRecall,
-	}
+	got := []string{KeyThreadContext, KeyOpenAsks, KeySystems}
 	slices.Sort(want)
 	slices.Sort(got)
 	if !slices.Equal(got, want) {

@@ -19,20 +19,18 @@ describe("PhaseTag", () => {
   // A PHASE IS A CATEGORY, AND A CATEGORY HAS NO COLOUR. The design system
   // removed its phase family: beside a state badge the state is the one
   // coloured thing on the row, and the phase is the word that says where the
-  // work is. So every phase — the engine's five and one a later build sends —
+  // work is. So every phase — the engine's own and one a later build sends —
   // is the same neutral pill, and the word is the whole of what it says.
   test("every phase is the neutral pill with its word", () => {
-    const drawn = ["onboarding", "execute", "review", "judge", "a_phase_from_a_later_build"].map(
-      (phase) => {
-        const { container, unmount } = render(<PhaseTag phase={phase} />);
-        const pill = container.querySelector(".crewlet-tag")!;
-        expect(pill.classList.contains("crewlet-tag--neutral"), phase).toBe(true);
-        expect(container.textContent).toBe(phase);
-        const classes = [...pill.classList].sort().join(" ");
-        unmount();
-        return classes;
-      },
-    );
+    const drawn = ["context", "execute", "review", "a_phase_from_a_later_build"].map((phase) => {
+      const { container, unmount } = render(<PhaseTag phase={phase} />);
+      const pill = container.querySelector(".crewlet-tag")!;
+      expect(pill.classList.contains("crewlet-tag--neutral"), phase).toBe(true);
+      expect(container.textContent).toBe(phase);
+      const classes = [...pill.classList].sort().join(" ");
+      unmount();
+      return classes;
+    });
     // ONE DRAWING FOR ALL OF THEM, which stays red however a per-phase fill
     // is respelled.
     expect(new Set(drawn).size).toBe(1);

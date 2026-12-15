@@ -9,7 +9,7 @@
   - `internal/agent/toolloop.TestTheRoundBudgetEndsTheRunAfterItsLastRoundsCalls`
   - `internal/agent/toolloop.TestThePhaseEndsAtItsTerminatorWithNoFurtherRequest`
   - `internal/agent/toolloop.TestANoteEndsTheRunAndOpensTheNextAsAUserMessage`
-- **Measured:** every one of the eleven CLIs the engine has a profile for is an MCP client in its headless mode; five re-read a changed tool list mid-run (Claude Code, Gemini CLI, OpenCode served, Copilot, pi) and six do not (Codex, Qwen Code, Grok, Muse Code, Kimi Code, Hermes); two give up on a tool call after 60 seconds (Kimi Code, pi); three hand the server their own id for a call (Claude Code, Codex, Muse Code); one rewrites a tool name its list does not hold to one it does and runs that instead (Hermes)
+- **Measured:** every one of the twelve CLIs the engine has a profile for is an MCP client in its headless mode; six re-read a changed tool list mid-run (Claude Code, Gemini CLI, OpenCode served, Copilot, pi, Antigravity CLI) and six do not (Codex, Qwen Code, Grok, Muse Code, Kimi Code, Hermes); two give up on a tool call after 60 seconds (Kimi Code, pi); three hand the server their own id for a call (Claude Code, Codex, Muse Code); one rewrites a tool name its list does not hold to one it does and runs that instead (Hermes)
 - **Cost-when-tried:** the tools rode the prompt as a catalogue and a JSON reply contract, one CLI process per model request with the whole transcript re-sent each time: a model told to prefer its own editor and shell answered in prose instead of the reply, a reply that was itself JSON was read as the contract, the doctor needed a smoke test of its own to say whether a model could follow the contract at all, and every round paid for a cold process and a prompt the vendor's cache had no session to reuse
 - **Tag-status:** unreleased
 
@@ -48,7 +48,7 @@ and the run's end. Its budget is a floor at its launch and
 a charge at its collection, and its rounds are the CLI's own, held to its own
 turn cap where the company or the seat sets one, so the loop's budget, round
 cap and terminator gates hold the phases on this host
-(the reviewer, the onboarding pass and the side passes), and the
+(the reviewer and the side passes), and the
 alternative below of letting the CLI run tools of its own is rejected for
 those phases.
 

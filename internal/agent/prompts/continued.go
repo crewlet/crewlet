@@ -1150,6 +1150,61 @@ type NextTurn struct {
 	Box         NextBox
 	Removed     []string `untrusted:"name"`
 	RemovedMore int
+
+	// Unmoved is why the box the last turn left, kept on another node, was
+	// not moved here where this node asked for it ([NextUnmoved]), told with
+	// [NextBoxElsewhere]; "" where none was asked.
+	Unmoved NextUnmoved
+}
+
+// NextUnmoved is why the box a conversation's last turn left, kept on another
+// node, was not moved to the node a run of its next turn launched on, which
+// asked that node to seal it to move (internal/engine's boxarchiveasker.go).
+type NextUnmoved string
+
+const (
+	// NextUnmovedNone is no ask: the run is told only where the box is.
+	NextUnmovedNone NextUnmoved = ""
+	// NextUnmovedSlow is no answer within the launch's wait.
+	NextUnmovedSlow NextUnmoved = "slow"
+	// NextUnmovedBusy is a node busy sealing other boxes asked for.
+	NextUnmovedBusy NextUnmoved = "busy"
+	// NextUnmovedRefused is a node that would not seal it for this turn.
+	NextUnmovedRefused NextUnmoved = "refused"
+	// NextUnmovedStopping is a node shutting down.
+	NextUnmovedStopping NextUnmoved = "stopping"
+	// NextUnmovedGone is a node gone, or one whose build seals no box on ask.
+	NextUnmovedGone NextUnmoved = "gone"
+	// NextUnmovedTooLarge is a box that sealed past the size a box may move
+	// at, so it was deleted.
+	NextUnmovedTooLarge NextUnmoved = "too_large"
+	// NextUnmovedLost is a box the node no longer had to seal, or whose seal
+	// could not be read back.
+	NextUnmovedLost NextUnmoved = "lost"
+)
+
+// NextUnmovedAll are every reason this build tells.
+var NextUnmovedAll = []NextUnmoved{NextUnmovedSlow, NextUnmovedBusy, NextUnmovedRefused, NextUnmovedStopping,
+	NextUnmovedGone, NextUnmovedTooLarge, NextUnmovedLost}
+
+// Valid reports whether u is one this build tells, or none.
+func (u NextUnmoved) Valid() bool { return u == NextUnmovedNone || slices.Contains(NextUnmovedAll, u) }
+
+// unmovedSaid is the sentence a run told u is told, "" for none.
+func unmovedSaid(u NextUnmoved, turn string) string {
+	why := map[NextUnmoved]string{
+		NextUnmovedSlow:     "it was not moved within the time a launch waits for it.",
+		NextUnmovedBusy:     "that node was moving other boxes asked for at the time.",
+		NextUnmovedRefused:  "that node would not move it for this " + turn + ".",
+		NextUnmovedStopping: "that node was shutting down.",
+		NextUnmovedGone:     "no process of that node could move it: the node is gone, or does not move boxes.",
+		NextUnmovedTooLarge: "it was too large to move, so it was deleted.",
+		NextUnmovedLost:     "that node no longer had it to move.",
+	}[u]
+	if why == "" {
+		return ""
+	}
+	return "This " + turn + " asked that node to move it here, but " + why + " "
 }
 
 // NextBox is which box a run continuing its conversation's last turn's session
@@ -1249,7 +1304,7 @@ func BuildNextTurn(m NextTurn) string {
 				said.turn + ". ")
 		case NextBoxElsewhere:
 			w.WriteString("The box your last " + said.turn + " left is kept on the node your seat ran on " +
-				"then, and this " + said.turn + " runs on another. ")
+				"then, and this " + said.turn + " runs on another. " + unmovedSaid(m.Unmoved, said.turn))
 		case NextBoxGone:
 			w.WriteString("The box your last " + said.turn + " left was kept on this node, but its files" +
 				" are gone from the node's disk. ")

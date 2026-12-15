@@ -20,10 +20,9 @@ import (
 // prompt does not fix that; refusing the call does.
 //
 // "Loaded" is tracked per LLM SESSION (one phase's message history), because
-// that decides whether the body is in the model's context: onboarding, the
-// executor and the reviewer have separate histories. A round-cap
-// extension continues the same history and surface, so the loaded set carries
-// across it; a self_iterate starts a fresh session and therefore a fresh guard.
+// that decides whether the body is in the model's context: the executor and
+// the reviewer have separate histories; a self_iterate starts a fresh session
+// and therefore a fresh guard.
 
 // ExemptTools are never blocked, whatever a trigger says.
 //
@@ -41,7 +40,6 @@ var ExemptTools = []string{
 	toolname.ListMCPServerTools,
 	toolname.SubmitWork,
 	toolname.SubmitReview,
-	toolname.MarkOnboarded,
 }
 
 // Blocked is a refused call, and what the model must do to proceed.

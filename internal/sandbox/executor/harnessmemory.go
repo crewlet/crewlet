@@ -1,0 +1,341 @@
+package executor
+
+import (
+	"path"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
+// (ADR-0211): each runner's row of [harnessMemory] says where its release keeps
+// it, how the box turns it on, the format its files merge by, what in its
+// directories is never carried, what its loader reads, and whether each fact
+// was measured (a run or a fixture) or read (the vendor's binary, source or
+// documentation) at the release the runner pins. A row is one of:
+//   - memoryOn: on in the box, restored at launch and captured at the take's
+//     final points (harnesscarry.go);
+//   - memoryOff: a store the box keeps off, the row saying why;
+//   - memoryNone: no store a box could carry, or none measured at the release.
+
+// memoryState is how a runner's own memory stands in a box.
+type memoryState string
+
+const (
+	memoryOn   memoryState = "on"
+	memoryOff  memoryState = "off"
+	memoryNone memoryState = "none"
+)
+
+// Valid reports whether s is one of the states.
+func (s memoryState) Valid() bool {
+	switch s {
+	case memoryOn, memoryOff, memoryNone:
+		return true
+	}
+	return false
+}
+
+// memoryLayer is where a launch pins one of a runner's memory switches.
+type memoryLayer string
+
+const (
+	// layerEnv is the harness's environment.
+	layerEnv memoryLayer = "env"
+	// layerSettingsFile is a settings file the launch writes and names.
+	layerSettingsFile memoryLayer = "settings_file"
+	// layerCLIFlag is the harness's command line.
+	layerCLIFlag memoryLayer = "cli_flag"
+	// layerManaged is a managed settings source.
+	layerManaged memoryLayer = "managed_settings"
+)
+
+// Valid reports whether l is one of the layers.
+func (l memoryLayer) Valid() bool {
+	switch l {
+	case layerEnv, layerSettingsFile, layerCLIFlag, layerManaged:
+		return true
+	}
+	return false
+}
+
+// memoryPin is one switch a launch pins for a runner's memory. A SWITCH IS
+// PINNED AT THE LAYER THAT WINS: the pin names the layer the launch sets it at
+// and why no layer above it, a checkout's own settings least of all, can flip
+// it; a repository turning a background pass on would be spend no run's
+// stream counts ([memoryBackground]).
+type memoryPin struct {
+	// Setting is the switch as the launch writes it: a dotted key of the
+	// settings file or command line its layer names (`env.` for a settings
+	// file's environment block), or a variable's name.
+	Setting string
+	Value   string
+	Layer   memoryLayer
+	// Above is why no layer above Layer flips it: what outranks it, and why
+	// that is no checkout's.
+	Above string
+}
+
+// memoryBackground is whether a runner's harness makes model calls of its
+// own for its memory, outside the run's turns.
+type memoryBackground string
+
+const (
+	// backgroundNone is a harness that makes none.
+	backgroundNone memoryBackground = "none"
+	// backgroundOff is calls that exist and that the row's pins switch off.
+	backgroundOff memoryBackground = "off"
+	// backgroundCounted is calls that run and are charged, the row naming
+	// the spend reader that counts them.
+	backgroundCounted memoryBackground = "counted"
+)
+
+// Valid reports whether b is one of the answers.
+func (b memoryBackground) Valid() bool {
+	switch b {
+	case backgroundNone, backgroundOff, backgroundCounted:
+		return true
+	}
+	return false
+}
+
+// memoryStore is one runner's row of [harnessMemory].
+type memoryStore struct {
+	State memoryState
+
+	// Root is the directory a memoryOn runner's files are kept relative to,
+	// which every path of its set names ([executorkeep.ValidHarnessPath]).
+	Root func(Paths) string
+
+	// Scopes are the directories under Root that are carried, "" for Root
+	// itself, each file of them of Kind.
+	Scopes []memoryScope
+
+	// Formats names the format of each file that has one, by its path under
+	// Root; every other file is kept whole ([executorkeep.WholeFile]).
+	Formats map[string]string
+
+	// Never are globs over a path under the box's home that are never carried,
+	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
+	// harness's own state, a place the harness loads code or configuration
+	// from. A glob names a path and everything under it, each `*` within one
+	// name, and a leading `**/` matches at any depth.
+	Never []string
+
+	// Pins are the switches the launch sets to turn the store on, or keep it
+	// or its background calls off.
+	Pins []memoryPin
+
+	// Background is whether the harness's memory makes calls of its own, and
+	// CountedBy the spend reader that counts them where they run.
+	Background memoryBackground
+	CountedBy  string
+
+	// Loader is what the harness reads of the store into a run, as bounded.
+	Loader string
+
+	// WebMarks are what the run's stream holds where its harness called its
+	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
+	// which a take flags as words read from outside the company that no
+	// fence names ([executorkeep.TurnProvenance.Web]).
+	WebMarks []string
+
+	// Why is what was measured or read, and where: the source of each fact.
+	Why string
+}
+
+// memoryScope is one carried directory of a runner's memory.
+type memoryScope struct {
+	Dir  string
+	Kind executorkeep.FileKind
+}
+
+// claudeMemoryDir is where Claude Code keeps a box's memory:
+// `<config>/projects/<project>/memory`, the project directory pinned as
+// [claudeProjectDir] (CLAUDE_CODE_PROJECT_DIR_NAME) so every run of the box
+// reads one directory, whatever its working directory.
+func (p Paths) claudeMemoryDir() string {
+	return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/memory"
+}
+
+// claudeFlagAbove is why nothing but managed settings flips a switch the run's
+// `--settings` pins, Claude Code's flagSettings (2.1.330, read): its settings
+// merge user, project, local, flag and policy, the later winning, and its
+// environment applies flagSettings' `env` after the process's and every file's
+// but policy's (envAboveProjectSettings), so a checkout's .claude/settings.json
+// and settings.local.json lose to it. Policy, above it, is server-managed (the
+// login's organization), MDM or a managed-settings.json: never a checkout's.
+const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, a checkout's project and local " +
+	"settings and their env; only policy settings (server-managed, MDM, managed-settings.json) are above"
+
+// qwenSystemAbove is why nothing flips a switch the run's settings pin: they
+// are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
+const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
+	"overriding them key by key; no tier is above it (0.28.4, read)"
+
+// hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
+const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
+	"merges it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 at " +
+	"v0.23.3, which agent/agent_init.py reads both intervals from), the box's own managed scope goes under the " +
+	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
+
+// claudeMemoryIndex is Claude Code's memory index, under its memory directory.
+const claudeMemoryIndex = "MEMORY.md"
+
+// harnessMemory is every registered runner's memory store, keyed by its name
+// (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
+var harnessMemory = map[string]memoryStore{
+	AntigravityCLIName: {State: memoryNone,
+		// What carrying these would do: put code or configuration into what
+		// the next turn loads, its agents and plugins.
+		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
+			"**/.agents", "**/.agent", "**/_agents", "**/_agent"},
+		Background: backgroundNone,
+		Why: "not carried: 1.5.30, the release the runner pins, offers no memory tool (measured, " +
+			"testdata/agy/1.5.30/plans/measured.txt) and keeps no memory store; the rules and skills it writes " +
+			"for itself under ~/.gemini/config are not carried"},
+	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
+		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
+		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
+		// CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 is forced on, outranking every
+		// setting, so autoMemoryEnabled is not set: the env outranks it (read
+		// from 2.1.330). Below 2.1.310, handed no pinned copy, memory stays off.
+		Pins: []memoryPin{
+			{Setting: "env.CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "0", Layer: layerSettingsFile, Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY", Value: "", Layer: layerSettingsFile, Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_CONFIG", Value: "", Layer: layerSettingsFile,
+				Above: claudeFlagAbove},
+			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_SYNC", Value: "", Layer: layerSettingsFile,
+				Above: claudeFlagAbove},
+			{Setting: "autoDreamEnabled", Value: "false", Layer: layerSettingsFile, Above: claudeFlagAbove},
+		},
+		// The consolidation pass (autoDream) and the post-turn pass are model
+		// calls on the server's default, whose spend no run's stream counts.
+		Background: backgroundOff,
+		Loader:     "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
+		WebMarks:   []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
+		Why: "read, not measured (a run needs a login), from the 2.1.330 linux-x64 binary: the directory " +
+			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME), the " +
+			"index's `- [Title](file.md)` lines, the loader's 200 lines and 25,000 characters, the env switch's " +
+			"forced_on and the dream setting (both also read in 2.1.310 and 2.1.322), the post-turn pass " +
+			"running only when CLAUDE_CODE_POST_TURN_MEMORY is set, no variable switching the dream pass, and " +
+			"the settings' precedence (claudeFlagAbove)"},
+	CodexName: {State: memoryOff,
+		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
+			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +
+				"(precedence 30), over the home's config.toml (user, 20) and a trusted repository's " +
+				".codex/config.toml (project, 25), which may turn the feature on; only the legacy " +
+				"managed_config.toml and its MDM form (40, 50) are above, the box image's and the device's, " +
+				"never a checkout's (read, config/src/config_layer_source.rs:80-97 at rust-v0.171.0; the key, " +
+				"features/src/lib.rs:1485)"}},
+		// The pipeline's two phases are model calls of their own.
+		Background: backgroundOff,
+		Why: "not carried: derived from an uncarried database. memories/ is regenerated by a background pipeline " +
+			"from a SQLite database of rollouts and a .git baseline, so the files alone would be overwritten " +
+			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0); features.memories and the " +
+			"pipeline's phases read from the 0.171.0 binary"},
+	CopilotName: {State: memoryNone,
+		Background: backgroundNone,
+		Why: "none in the box; no memory tool offered in prompt mode (measured, " +
+			"testdata/copilot/1.0.114/plans/measured.txt); Copilot Memory is server-side, written only " +
+			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
+			"--enable-memory is passed, which the box never passes (read, " +
+			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
+	GeminiCLIName: {State: memoryNone,
+		Background: backgroundNone,
+		Why:        "not carried: no memory store measured at the pinned release"},
+	GrokName: {State: memoryNone,
+		Background: backgroundNone,
+		Why: "not carried: no memory store measured at 2.0.15, which offers no memory tool any fixture " +
+			"records, and no store was found reading it (memtrace/ is written, and is not memory)"},
+	HermesName: {State: memoryOff,
+		Pins: []memoryPin{
+			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
+			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
+		},
+		// The memory and skill reviews, each a fork of its own every tenth turn.
+		Background: backgroundOff,
+		Why: "off: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
+			"by \\n§\\n, which no format here keys (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
+			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read)"},
+	KimiName: {State: memoryNone,
+		Background: backgroundNone,
+		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
+			"MEMORY.md (read)"},
+	MuseName: {State: memoryOff,
+		Background: backgroundNone,
+		Why: "off: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
+			"brief (measured, testdata/muse/1.4.25), whose path and format under ~/.local/share/muse are not " +
+			"measured"},
+	OpenCodeName: {State: memoryNone,
+		Background: backgroundNone,
+		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
+	PiName: {State: memoryNone,
+		Background: backgroundNone,
+		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
+	QwenCodeName: {State: memoryOff,
+		Pins: []memoryPin{
+			{Setting: "memory.enableManagedAutoMemory", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+		},
+		// Its managed memory's extraction and dream are model calls of their own.
+		Background: backgroundOff,
+		Why: "off: 0.28.4 keys its project memory by the box's absolute path, which a " +
+			"carry must re-key, and rebuilds MEMORY.md from its topic files (read, core/src/memory at v0.28.4)"},
+}
+
+// neverCarried reports whether rel, a path under the box's home, is one of
+// row's Never or lies under one.
+func (row memoryStore) neverCarried(rel string) bool {
+	names := strings.Split(rel, "/")
+	for _, never := range row.Never {
+		glob, anywhere := strings.CutPrefix(never, "**/")
+		for from := range names {
+			if from > 0 && !anywhere {
+				break
+			}
+			for to := from + 1; to <= len(names); to++ {
+				if ok, _ := path.Match(glob, strings.Join(names[from:to], "/")); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// memoryOf is runner's row, and whether its memory is on and carried.
+func memoryOf(runner string) (memoryStore, bool) {
+	row, ok := harnessMemory[runner]
+	return row, ok && row.State == memoryOn
+}
+
+// CarriesMemory reports whether runner's own memory is on in its box and
+// travels with the seat, so its launch is handed the seat's stored set.
+func CarriesMemory(runner string) bool {
+	_, on := memoryOf(runner)
+	return on
+}
+
+// formatOf is the format a file of row is merged by, the whole file where
+// the row names none.
+func (row memoryStore) formatOf(rel string) string {
+	if f, ok := row.Formats[rel]; ok {
+		return f
+	}
+	return executorkeep.WholeFile.Name()
+}
+
+// scopeOf is the scope a file under Root lies in, and false for one in
+// none or one a capture never takes.
+func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
+	if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")) {
+		return memoryScope{}, false
+	}
+	for _, s := range row.Scopes {
+		if s.Dir == "" || rel == s.Dir || strings.HasPrefix(rel, s.Dir+"/") {
+			return s, true
+		}
+	}
+	return memoryScope{}, false
+}

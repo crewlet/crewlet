@@ -868,7 +868,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -1071,14 +1071,14 @@ func worstRow(t *testing.T) PendingRun {
 		HeldCall:          held,
 		OwedCall:          &OwedCall{Round: uuid.NewString(), Call: approved},
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
-		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt,
+		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
 		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
 			Collected: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
-			CacheWriteTokens: math.MaxInt},
+			CacheWriteTokens: math.MaxInt, SpendGap: types.SpendUnknown},
 		// THE LONGEST TRACKER A WORK ITEM LIVES IN, `github` and `gitlab`.
 		WorkItem: &types.WorkItem{Backend: types.WorkGitHub, ID: plain(64), Key: plain(64),
 			Project: plain(64)},
@@ -1094,6 +1094,7 @@ func worstRow(t *testing.T) PendingRun {
 		// The widest labels each period spells.
 		ChargedIn: []BudgetWindow{{Period: period.Day, Label: "2026-09-23"},
 			{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}},
+		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
@@ -1307,6 +1308,8 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 // set, and its name a reason that no longer holds.
 var zeroInTheWorstRow = func() map[string]string {
 	zero := map[string]string{
+		"MemoryAuthors.TurnProvenance.Turn": "the row is the turn's, so its memory ledger names none (PendingRun.MemoryAuthors); " +
+			"the take names it as it applies",
 		"Repos[0].Change": "a change the job works on is never beside an ask to open one (RunRepo.ValidateFor " +
 			"refuses the two together), and the ask, which the worst row sets, weighs more",
 		"Steer.Notes[0].Read.Retold.Retold": "a brief that tells a note again keeps the marked take's read " +
@@ -1762,4 +1765,50 @@ func TestAnAnswerIsMeasuredAsTheRowWillHoldIt(t *testing.T) {
 func worstCount() *ResumedCount {
 	return &ResumedCount{Tokens: math.MaxInt64, Mark: CountMark(strings.Repeat("a", maxCountMarkBytes)),
 		Window: math.MaxInt64, Restart: new(strings.Repeat("<", RestartIDMaxBytes))}
+}
+
+// worstMemoryAuthors is a turn's memory ledger at its widest: every named
+// author of the longest kind at a seat handle's bound, every hash past them,
+// the count at its widest, and both flags.
+func worstMemoryAuthors() executorkeep.AuthorLedger {
+	l := executorkeep.AuthorLedger{TurnProvenance: executorkeep.TurnProvenance{MoreAuthors: math.MaxInt,
+		Outside: true, Web: true}}
+	for range executorkeep.TurnAuthorsMax {
+		l.Authors = append(l.Authors, executorkeep.EntryAuthor{Kind: iam.ActorOperator,
+			Seat: strings.Repeat("a", iam.MaxLogin)})
+	}
+	for range executorkeep.TurnMoreAuthorsMax {
+		l.Seen = append(l.Seen, strings.Repeat("f", 16))
+	}
+	return l
+}
+
+// worstMemoryLeftOut is a take's left-out files at their widest: as many as
+// are named, each path at its bound in the byte that escapes the most, the
+// longest reason, and the count past them at its widest.
+func worstMemoryLeftOut() *executorkeep.LeftOuts {
+	left := &executorkeep.LeftOuts{More: math.MaxInt}
+	for range executorkeep.LeftOutNamedMax {
+		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
+			Why: executorkeep.LeftDelivered})
+	}
+	return left
+}
+
+// A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory
+// ledger, what its newest take left out and its launch's record digest, each
+// at its widest, weigh no more than memoryRowBytes.
+//
+// Mutation: raise TurnAuthorsMax or LeftOutNamedMax, or lower
+// memoryRowBytes, and this goes red.
+func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
+	t.Parallel()
+	run := worstRow(t)
+	without := run
+	without.MemoryAuthors, without.MemoryLeftOut, without.Launch.MemoryLaunch = executorkeep.AuthorLedger{}, nil, ""
+	weight := encoded(t, run) - encoded(t, without)
+	t.Logf("a run's memory fields weigh %d of their %d", weight, memoryRowBytes)
+	if weight > memoryRowBytes {
+		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
+	}
 }

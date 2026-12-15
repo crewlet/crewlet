@@ -20,9 +20,8 @@ its launches is collected, so each segment charges what it spent under an
 operation id naming the segment — `turn/<run>/dispatch` or
 `turn/<run>/resume/<launch>` — which is also the id of the turn's row on the
 task. Only the dispatch segment counts a turn. A segment's tokens are its own
-phases as their records state them, the round-cap judge
-and, on a resumed segment, the launch it collected; learning after the turn
-is not charged to the item. A parked segment charged to nothing hands what it
+phases as their records state them and, on a resumed segment, the launch it
+collected. A parked segment charged to nothing hands what it
 spent on with the suspended conversation, and the segment that finishes the
 turn pays it when a sole write charges the turn.
 
@@ -62,10 +61,6 @@ and never exceed it. Charging it to the segment that resumes would mean reading
 the ledger's records back in the process deciding the charge, and they are the
 fleet's, flushed after the call and read at query time.
 
-A seat's memory costs the item nothing: what a turn leaves (its episode, its
-notes) asks no model after the turn, so a task's cost does not depend on how
-much its seat had to remember.
-
 The executor's run spends while **no segment is running**, and the segment
 that resumes from it (the resume a person's answer drives for a run that
 parked on a question included) pays what the run's harness reports, the
@@ -82,8 +77,7 @@ collected: the segments above are every turn's, not only those of a turn that
 chose to detach one. What a parked segment charged to nothing hands on rides
 the turn's parked state (`internal/agent/execstate`, its `Uncharged`), which
 carries no conversation, where the decision above says the suspended
-conversation. And the round-cap judge a segment's tokens include is the
-onboarding pass's, the one pass a judge extends.
+conversation.
 
 ## Amendment: a call that outlives its job is listed in its round
 

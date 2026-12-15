@@ -51,6 +51,9 @@ type UnsettledRow struct {
 	TotalTokens  int    `json:"total_tokens,omitempty"`
 	CacheRead    int    `json:"cache_read_tokens,omitempty"`
 	CacheWrite   int    `json:"cache_write_tokens,omitempty"`
+	// Gapped is 1 on a launch record whose spend its runner could not read
+	// whole ([Spend.Gap]), and 0 on every other row.
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 	// DurationMS is a completion record's own measurement, and zero on every
 	// other row — the term [TurnQuery.partialsSQL] sums.
 	DurationMS int `json:"duration_ms,omitempty"`
@@ -97,7 +100,7 @@ func unsettledSQL(where []string, args []any) (string, []any) {
 	query := `SELECT e.event_time, e.event_id, e.event_type, e.category,
 	       CASE WHEN ` + failed + ` THEN 1 ELSE 0 END,
 	       e.turn_id, e.input_tokens, e.output_tokens, e.total_tokens,
-	       e.cache_read_tokens, e.cache_write_tokens,
+	       e.cache_read_tokens, e.cache_write_tokens, CASE WHEN e.spend_gap != '' THEN 1 ELSE 0 END,
 	       CASE WHEN e.event_type = ? THEN COALESCE(json_extract(e.payload, '$.duration_ms'), 0) ELSE 0 END,
 	       COALESCE(json_extract(e.tags, '$.notification_source'), '')
 	  FROM custody_unsettled_rows AS u CROSS JOIN crewlet_events AS e
@@ -131,7 +134,7 @@ func readUnsettled(ctx context.Context, q querier, where []string, args []any) (
 			tag                     string
 		)
 		if err := rows.Scan(&stamp, &r.ID, &r.Type, &r.Category, &failed, &r.TurnID,
-			&r.InputTokens, &r.OutputTokens, &r.TotalTokens, &r.CacheRead, &r.CacheWrite,
+			&r.InputTokens, &r.OutputTokens, &r.TotalTokens, &r.CacheRead, &r.CacheWrite, &r.Gapped,
 			&duration, &tag); err != nil {
 			return nil, err
 		}

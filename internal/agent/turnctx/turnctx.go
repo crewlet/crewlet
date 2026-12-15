@@ -31,14 +31,12 @@
 //   - the log fields, which decorate a line or do not.
 //   - the seat handle a model call belongs to (llm.WithSeat). Absent resolves
 //     to a named "shared" rather than an empty string, because the value
-//     becomes a home directory and auxiliary work — compaction, a learning
-//     pass — legitimately arrives unbound.
+//     becomes a home directory and auxiliary work — compaction — legitimately
+//     arrives unbound.
 //
 // The work key used to be a third, on the reasoning that store writers read it
-// from frames below the dispatch. They do not: the writes it guards run in the
-// reflection pass, a queue consumer on whichever node wins the delivery, and
-// they read the key off the event payload. The ambient channel had no
-// production reader at all and is gone; the key travels here, on [Turn].
+// from frames below the dispatch. They do not, and the ambient channel had no
+// production reader at all; the key travels here, on [Turn].
 //
 // The config pin is deliberately NOT one of them: a turn reading config through
 // an ambient channel is how a mid-turn reload gets observed halfway, which is
@@ -74,8 +72,8 @@ import (
 //
 // IMMUTABLE after construction: derive a new one, since a tool that could
 // rewrite its seat would make every authorization decision a suggestion. What
-// it POINTS AT that changes: [Turn.Written], [Turn.Calls], [Turn.Holds] and
-// [Turn.Told] only grow and authorize nothing; [Turn.Lookups] authorizes
+// it POINTS AT that changes: [Turn.Written], [Turn.Calls] and [Turn.Holds]
+// only grow and authorize nothing; [Turn.Lookups] authorizes
 // nothing either (each read is judged again where answered); [Turn.Budget] only
 // learns that a window is full, so a tool holding it can make a call refuse
 // sooner, never later.
@@ -132,9 +130,8 @@ type Turn struct {
 	RebasedTo time.Time
 
 	// Seat is who is acting. THE authorization fact: a tool that speaks
-	// for a seat — asking a colleague, marking an onboarding step, writing
-	// a diary entry — reads it from here and never from its arguments,
-	// which the model controls.
+	// for a seat — asking a colleague, reading its own sessions — reads it
+	// from here and never from its arguments, which the model controls.
 	Seat *org.Role
 
 	// Org is the company this turn is running in, pinned. Read from the
@@ -186,10 +183,6 @@ type Turn struct {
 	// shared by every tool call of the turn — see
 	// [Written] for why it is the one mutable thing a Turn points at.
 	Written *Written
-
-	// Told is where on the access log the turn was told through, settled by
-	// its first note or its first launch; nil reads as unknown ([Told]).
-	Told *Told
 
 	// ConversationKey is the conversation this turn is serving — the Slack
 	// thread, the issue, the page — or empty for a trigger that has none.
@@ -287,13 +280,10 @@ type Turn struct {
 	WorkingFor *types.WorkingFor
 
 	// Senders are the parties who triggered this turn, in the order they
-	// spoke — the people the turn-start memory block was read for, carried
-	// so the memory tools hold to the same rule: a preference note is shown
-	// only on a turn its person speaks in (refresh_memory), and kept only
-	// about one of them (reflect_and_persist). Empty for a turn no
-	// identifiable sender woke. A resumed turn re-reads no trigger, so it
-	// reads them off the interactions its turn PARKED with
-	// (execstate.State.Interactions).
+	// spoke, which a tool's ceiling is judged over (a sender the company does
+	// not know makes the turn a stranger's). Empty for a turn no identifiable
+	// sender woke. A resumed turn re-reads no trigger, so it reads them off
+	// the interactions its turn PARKED with (execstate.State.Interactions).
 	Senders []types.CanonicalIdentity
 
 	// Phase is the phase session this value was bound for, and empty on
@@ -513,8 +503,8 @@ func (t *Turn) RequireSeat() (*org.Role, error) {
 // listing them and records only that there were more.
 //
 // 128 IS A BULK OPERATION'S THRESHOLD: a run that wrote a different item on
-// each of a hundred harness turns is still listed in full, with room left for
-// what the onboarding pass wrote before it, and a turn past 128 is a relabel
+// each of a hundred harness turns is still listed in full, with room to spare,
+// and a turn past 128 is a relabel
 // or a sweep whose list nobody reads item by item. The bound is what keeps
 // such a fan-out from growing one turn's record, and the parked run's row that
 // carries it, without limit — which matters the more because a run takes as

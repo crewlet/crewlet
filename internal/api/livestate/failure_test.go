@@ -310,9 +310,9 @@ func TestTheWorkKeyOutlivesTheRoundsThatRebuildTheCall(t *testing.T) {
 	}
 }
 
-// A JUDGE'S FAILURE IS NOT THE SEAT'S, NOR ITS TURN'S: a round-cap judge's record nests under
-// its phase, which reads its failure as an answer. Mutation: record every failed phase completion
-// as the seat's last error, or as its turn's failure, and the judge's failure lands on them.
+// A NESTED RECORD'S FAILURE IS NOT THE SEAT'S: a record nested under a phase is
+// read by that phase as an answer. Mutation: record every failed phase completion
+// as the seat's last error, and the nested record's failure lands on the seat.
 func TestANestedRecordsFailureIsNotTheSeatsLastError(t *testing.T) {
 	t.Parallel()
 	judged := func() *livestate.LiveState {

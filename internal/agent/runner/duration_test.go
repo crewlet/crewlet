@@ -7,10 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 )
@@ -20,8 +18,8 @@ import (
 // Pairing `agent_phase_completed` with its `agent_phase_started` needs both
 // events in one reader's hands, and three never have both: a dashboard opened
 // on a running turn queried before the phase started and then buffers only
-// completed envelopes, a NESTED phase (a
-// delegate's worker, the round-cap judge) publishes no start, and a phase
+// completed envelopes, a NESTED phase (a delegate's worker) publishes no
+// start, and a phase
 // started on one node and completed on another subtracts two unreconciled
 // clocks. The engine measures where the clock is, and these cases read the
 // PUBLISHED events, since the wire is what consumers see.
@@ -31,7 +29,7 @@ import (
 //
 // A SLEEP rather than an injected clock: `time.Since` is monotonic, so a
 // sleep can only overshoot and the assertion is a floor; a fake clock would
-// need a seam through runPhase and the judge.
+// need a seam through runPhase.
 type slowProvider struct {
 	delay time.Duration
 	next  []llmtest.Response
@@ -104,74 +102,6 @@ func TestAFailedPhaseStillReportsHowLongItTook(t *testing.T) {
 		t.Errorf("duration_ms = %d on a failed phase that spent %s in its "+
 			"provider before refusing", done.DurationMS, roundDelay)
 	}
-}
-
-// AN EXTENDED PHASE IS ONE PHASE THAT RAN LONGER, so its duration covers every
-// invocation of the loop; measured per invocation, exactly the long phases an
-// operator investigates would under-report.
-func TestAnExtendedPhaseReportsTheWholeStretch(t *testing.T) {
-	t.Parallel()
-	pub := newCapture()
-	// Three rounds against a two-round cap: the phase exhausts its budget,
-	// the judge grants more, and it re-enters the loop.
-	prov := &slowProvider{delay: roundDelay, next: []llmtest.Response{
-		persist(t, "a", "one"),
-		persist(t, "b", "two"),
-		markDone(t, "read both"),
-	}}
-	r := extendableRunner(t, prov, pub, alwaysExtend{})
-
-	onboard(t, r)
-
-	done := completedPhase(t, pub, "onboarding")
-	if done.RoundsUsed != 3 {
-		t.Fatalf("the record claims %d rounds for a phase that ran 3", done.RoundsUsed)
-	}
-	// Three rounds' delay: two would pass a measurement of the last
-	// invocation alone.
-	if want := 3 * int(roundDelay/time.Millisecond); done.DurationMS < want {
-		t.Errorf("duration_ms = %d over three rounds of %s; the measurement "+
-			"covers only the invocation after the extension", done.DurationMS, roundDelay)
-	}
-}
-
-// THE JUDGE'S OWN CALL IS MEASURED TOO: the one number that separates a judge
-// stalling a phase from one that simply said no, and as a nested phase it
-// publishes no start to pair with.
-func TestTheRoundCapJudgeReportsWhatItsJudgementCost(t *testing.T) {
-	t.Parallel()
-	pub := newCapture()
-	prov := &slowProvider{next: []llmtest.Response{
-		persist(t, "a", "one"),
-		persist(t, "b", "two"),
-		markDone(t, "read both"),
-	}}
-	r := extendableRunner(t, prov, pub, slowJudge{delay: roundDelay})
-
-	onboard(t, r)
-
-	judged := completedPhase(t, pub, string(types.PhaseJudge))
-	if judged.DurationMS < int(roundDelay/time.Millisecond) {
-		t.Errorf("the judge's record says it took %dms after a %s call — a "+
-			"slow judge stalling the middle of a phase is invisible",
-			judged.DurationMS, roundDelay)
-	}
-}
-
-// slowJudge grants every request, after taking its time about it.
-type slowJudge struct{ delay time.Duration }
-
-func (j slowJudge) Decide(ctx context.Context, _ extension.Request) (extension.Decision, error) {
-	select {
-	case <-ctx.Done():
-		return extension.Decision{}, ctx.Err()
-	case <-time.After(j.delay):
-	}
-	// Asked and Model tell the caller a model was CALLED, which gates the
-	// record this test reads.
-	return extension.Decision{
-		Extend: true, Reason: "still making progress", Asked: true, Model: "slow-judge",
-	}, nil
 }
 
 // refusingProvider fails every call after taking its time, before it connects,

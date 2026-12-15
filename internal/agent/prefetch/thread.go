@@ -25,9 +25,7 @@ import (
 // prompt of every round, so they sit in one [provenance.Fence] carrying the
 // turn's token and the speakers as authors. The preamble and the engine's own
 // notices stay outside it: they are the engine telling the seat how to read.
-// It does not turn the trigger thick: [Request.RequiresRecon] still gates the
-// similarity searches, because it describes the trigger BODY, which this block
-// does not change. See [notify.ChatPrompt].
+// See [notify.ChatPrompt].
 
 const (
 	// threadMaxChars is the only bound, in bytes, on the block: past it the
@@ -454,4 +452,9 @@ func (f *Fetcher) speaker(m notify.Message, backend string) string {
 		return id
 	}
 	return "unknown"
+}
+
+// collapse folds a message's internal newlines so one entry stays one bullet.
+func collapse(s string) string {
+	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }

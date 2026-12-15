@@ -1,6 +1,5 @@
 // Package store is the engine's local materialized-index database — the
-// audit event log, the learning subsystem's memory, and the durable runtime
-// state a turn leaves behind.
+// audit event log and the durable runtime state a turn leaves behind.
 //
 // # Two files: the node's own, and the replicated estate
 //
@@ -145,16 +144,16 @@
 // fallback so that every statement here had to parse on both — and it is
 // gone. The short version: the fallback never ran anything but its own test
 // job, the two drivers are not substitutable for a database
-// with rows in it (only Turso has the vector functions the learning
-// subsystem's recall needs), and writing in the intersection of two dialects
+// with rows in it (only Turso has the vector functions the knowledge base's
+// semantic search needs), and writing in the intersection of two dialects
 // cost the engine every Turso-only feature it is on Turso for.
 //
 // Every connection, from [OpenNode], [DB.OpenReplicated] and [Pending], goes
 // through one helper (turso.go): a second path skipped the native-library
 // preparation and panicked.
 //
-// What that buys is spent immediately and deliberately: recall's distance
-// arithmetic now runs in the database (see internal/learning), because
+// What that buys is spent immediately and deliberately: semantic search's
+// distance arithmetic runs in the database (see internal/search), because
 // vector_distance_cos is present on the one driver rather than probable on
 // two. [Capabilities] still measures what the pinned driver can do, and is
 // still the tripwire for the two features Turso announces and does not yet
@@ -187,9 +186,8 @@ import (
 // driverName is what the Turso driver registers itself as with database/sql.
 //
 // Unexported, and nothing selects it: Turso is the one driver because the
-// recall paths (learning's diary and the knowledge base's semantic search)
-// read through its vector distance functions, which no other SQLite driver
-// has. ADR-0007 is the decision.
+// knowledge base's semantic search reads through its vector distance
+// functions, which no other SQLite driver has. ADR-0007 is the decision.
 const driverName = "turso"
 
 // Defaults for Options.
@@ -312,18 +310,6 @@ type Options struct {
 	// the engine's own open for a running node, never by a tool that opens
 	// the same file to read it.
 	Scratch bool
-
-	// EmbeddingDim is the width of the vectors the active company config's
-	// embedding model produces. A RUNTIME property, deliberately: vector
-	// columns are plain BLOBs and only this knows how wide they are, so the
-	// migrator needs no two-phase bootstrap to learn it. 0 means no
-	// embedding model is configured.
-	//
-	// Fixed for the life of the handle once non-zero: the vectors in the
-	// file are this wide, and the engine refuses a revision that would
-	// change it. A store opened at 0 (a node that boots on no revision)
-	// learns its width from its first apply via [DB.LearnEmbeddingDim].
-	EmbeddingDim int
 
 	// PageCacheKiB is the page cache each connection of either file keeps,
 	// the replicated estate's included ([PageCacheKiB] sizes it by a node's
@@ -486,12 +472,6 @@ type DB struct {
 	// the engine installs it while a publish listener may already be
 	// appending on another goroutine.
 	eventSeats atomic.Pointer[SeatResolver]
-
-	// dim is [Options.EmbeddingDim], re-stated by every config apply. ATOMIC
-	// because the applying goroutine writes it while turns are reading it to
-	// validate their vectors — a plain int here is a data race the detector
-	// finds on any company that writes memory during a reconcile.
-	dim atomic.Int64
 
 	// busy is this handle's configured busy timeout, kept so the retry
 	// budget can anchor its pause to it — see [lockRetryBeat]. A number
@@ -699,11 +679,6 @@ func openEstate(ctx context.Context, estate Estate, path string, opts Options) (
 	if db.sql, db.connector, err = openConnected(ctx, path, opts); err != nil {
 		return nil, err
 	}
-	// Straight to the field, not through [DB.LearnEmbeddingDim]: that one
-	// only ever raises from 0 because it guards a LIVE handle, and this is
-	// the open where whatever the caller passed — including 0 — is the
-	// answer.
-	db.dim.Store(int64(opts.EmbeddingDim))
 	applied, err := db.migrate(ctx)
 	if err != nil {
 		_ = db.sql.Close()
@@ -927,58 +902,6 @@ func (d *DB) Scratch() bool {
 	return d.opened.Scratch
 }
 
-// EmbeddingDim reports the configured vector width, or 0 when no embedding
-// model is configured. See Options.EmbeddingDim for why this is not in the
-// schema.
-func (d *DB) EmbeddingDim() int {
-	if d == nil {
-		return 0
-	}
-	return int(d.dim.Load())
-}
-
-// LearnEmbeddingDim records the width the first time this handle meets one. It
-// only ever raises the width from 0: the width describes the vectors this FILE
-// holds, so no apply may change it (the engine refuses a revision of another
-// width, see buildEmbedder). A plain setter would defeat that guard in two
-// steps: drop the embeddings provider and apply (width 0, guard off), then add
-// it back at another width, leaving two widths in the recall pool.
-//
-// Zero to non-zero, once, is what a node that booted on no revision needs: its
-// first apply says how wide its vectors will be. Every other case is correct at
-// open ([OpenBackends]). A width of 0 is "no declared width": [DB.EncodeVector]
-// checks nothing against it. See TestVectorDimensionUnconfigured.
-func (d *DB) LearnEmbeddingDim(width int) {
-	// A HANDLE THAT IS NOT OPEN LEARNS NOTHING: this reports no error, so the
-	// no-op is the answer. See [ErrNoEstate]: an apply in flight when an
-	// adoption closes the replicated estate reaches here legitimately.
-	if d == nil {
-		return
-	}
-	if width <= 0 {
-		return
-	}
-	d.dim.CompareAndSwap(0, int64(width))
-	// BOTH FILES THE NODE HOLDS LEARN IT: a node that knew with an estate
-	// that did not would leave the guard on for one and off for the other,
-	// the two-widths state this method prevents. An estate opened later
-	// gets the node's width ([DB.replicatedOptions]).
-	//
-	// THE SLOT IS READ UNDER ITS LOCK, because [DB.OpenReplicated] reads the
-	// width and publishes the handle under it: otherwise an open that took
-	// the width before the store above and published after this read found
-	// the slot empty stays at width 0, guard off for good. The call is made
-	// outside the lock; it only raises an atomic.
-	if d.slot != nil {
-		d.slot.mu.Lock()
-		held := d.slot.open.Load()
-		d.slot.mu.Unlock()
-		if held != nil {
-			held.LearnEmbeddingDim(width)
-		}
-	}
-}
-
 // SQL exposes the pooled handle for store implementations built on this
 // database. Application code goes through a typed store instead — a caller
 // that reaches for raw SQL is writing a query nobody can find later.
@@ -1034,9 +957,9 @@ func openPool(path string, busy time.Duration, cacheKiB int,
 			// silently. The obvious alternative — NORMAL, mainline
 			// SQLite's usual WAL pairing — trades the last commits before
 			// a power cut for one fsync per checkpoint instead of per
-			// commit, and this store is the seat's only memory: what it
-			// writes has no other copy, and its commit rate (a handful per
-			// second on a busy node) never earns the discount.
+			// commit, and what this store writes has no other copy,
+			// while its commit rate (a handful per second on a busy
+			// node) never earns the discount.
 			"PRAGMA synchronous = FULL",
 			// AND ON DARWIN, `FULL` alone is not what it says. Turso
 			// moved macOS's FULL from fcntl(F_FULLFSYNC) to a plain

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
@@ -131,9 +130,9 @@ func outlined(said string) prompts.Prompt {
 // A PHASE'S RECORD HOLDS NO SECRET ITS WORDS CARRIED. A provider's key, a
 // password and a bearer token, planted in each of the words a record keeps
 // (its answer, notes, failure, both prompts, prose, each kind of tool's
-// answer and a failed call's error, a call's arguments and a judge's reason),
-// reach the store as markers, the words around
-// them kept; and a prompt's outline still tiles its redacted text.
+// answer and a failed call's error and a call's arguments), reach the store
+// as markers, the words around them kept; and a prompt's outline still tiles
+// its redacted text.
 //
 // Mutation: drop the redaction at any one path (recordedText for the answer,
 // recordedPrompt, recordedNarration, recordedOutput, redact.Args,
@@ -193,12 +192,6 @@ func TestAPhasesRecordHoldsNoSecretItsWordsCarried(t *testing.T) {
 				}
 			}
 		}
-
-		pub := &collector{}
-		quietEmitter(pub).judged(context.Background(), phase.Execute, 1, 3, 2, extension.Decision{Extend: true,
-			Reason: said}, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), 0, "2026-11-20")
-		text, _ := encoded(t, pub)
-		holdsNone(t, p.name+" in a judge's reason", text, p)
 	}
 }
 

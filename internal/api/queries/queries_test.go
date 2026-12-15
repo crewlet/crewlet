@@ -321,17 +321,16 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		"chat_unfurls":    "chatlet",
 		"chat_room_names": "chatlet", "chat_rooms": "chatlet",
 
-		"work_item":       "decided_by:" + string(authz.ActionWorkRead),
-		"turns":           "decided_by:" + string(authz.ActionSeatTrailRead),
-		"phases":          "decided_by:" + string(authz.ActionSeatTrailRead),
-		"executor_tail":   "decided_by:" + string(authz.ActionSeatTrailRead),
-		"agent_memory":    "decided_by:" + string(authz.ActionSeatTrailRead),
-		"agent_episode":   "decided_by:" + string(authz.ActionSeatTrailRead),
-		"memory_overview": "decided_by:" + string(authz.ActionSeatTrailRead),
+		"work_item":     "decided_by:" + string(authz.ActionWorkRead),
+		"turns":         "decided_by:" + string(authz.ActionSeatTrailRead),
+		"phases":        "decided_by:" + string(authz.ActionSeatTrailRead),
+		"executor_tail": "decided_by:" + string(authz.ActionSeatTrailRead),
 		// A SEAT'S EXECUTOR SESSIONS AND ONE TRANSCRIPT, the seat's trail as
 		// its run's live output is.
 		"executor_sessions": "decided_by:" + string(authz.ActionSeatTrailRead),
 		"executor_session":  "decided_by:" + string(authz.ActionSeatTrailRead),
+		// AND ITS PLANS, the harness's model's words from the same object.
+		"executor_session_plans": "decided_by:" + string(authz.ActionSeatTrailRead),
 		// WHAT A SEAT'S HARNESS KEEPS BETWEEN TURNS, and one file's text:
 		// half of what it remembers.
 		"seat_harness_memory": "decided_by:" + string(authz.ActionSeatTrailRead),

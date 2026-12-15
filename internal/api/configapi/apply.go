@@ -844,7 +844,7 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 		// the company to be: on a node that has not caught up with its
 		// fleet, "no pointer as far as I know" is not "the first company",
 		// and a write that replaced the one the fleet is running would
-		// rename it and orphan every seat's memory. The create-only
+		// rename it and orphan every seat's mailbox. The create-only
 		// compare-and-set refuses it; on a fleet that genuinely has no
 		// pointer it lands.
 		request.ExpectAbsent = true

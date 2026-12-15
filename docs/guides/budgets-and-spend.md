@@ -21,7 +21,7 @@ timezone: Europe/Berlin
 token_budget: {day: 3000000, month: 40000000}
 ```
 
-Windows are cut on the company's one [clock](../getting-started/configuration.md#the-companys-clock): a day is local midnight to midnight, a week the ISO week from Monday, a month from the 1st. Every model round on the engine host (reviewer, onboarding pass, side pass) is charged in all three windows it falls in, against the company and its seat, as soon as its reply arrives; what it asked for runs only while every capped window of both had room.
+Windows are cut on the company's one [clock](../getting-started/configuration.md#the-companys-clock): a day is local midnight to midnight, a week the ISO week from Monday, a month from the 1st. Every model round on the engine host (reviewer, side pass) is charged in all three windows it falls in, against the company and its seat, as soon as its reply arrives; what it asked for runs only while every capped window of both had room.
 
 A seat's executor is its harness's own run in a box, whose requests the engine never sees singly, so its whole spend is charged once, when the run is collected: a **post-charge**. That spend is what the harness's own record says the run spent, the sessions of its own sub-agents included. It never refuses and can take a window past its ceiling (`sandbox_spend_over_budget`); the seat's next round and delivery are then refused until the window turns over. What admits a run is the floor at its launch.
 
@@ -56,7 +56,7 @@ A seat's executor is its harness's own run in a box, whose requests the engine n
 
 A round's size is known only from its reply, so the vendor has billed it by the time it is judged, and **a refused round is counted like any other**. The refusing window reads **over its ceiling** by that round: a day at 98 000 of 100 000 whose next 4 000-token round is refused reads 102 000 of 100 000 on `GET /budgets`, the Spend, Budgets and seat meters and `crewlet budgets show`, and that is the figure the budget park judges. Every later round is refused until the window turns over or the ceiling is raised. The figure is what the company was billed; leaving the refused round out would read below the invoice and let a smaller round in on room already spent.
 
-Because every later round is certain to be refused, **a refusal also stops every later model call of the turn before it is sent**: the next phase, the round-cap judge and an executor launch. Each is the gate's refusal like any other, recorded as the window's `refused_at` (the "last refused" on Company › Budgets and in `crewlet budgets show`) the first time a turn holds one there.
+Because every later round is certain to be refused, **a refusal also stops every later model call of the turn before it is sent**: the next phase and an executor launch. Each is the gate's refusal like any other, recorded as the window's `refused_at` (the "last refused" on Company › Budgets and in `crewlet budgets show`) the first time a turn holds one there.
 
 - The refused round is the one a turn pays for past its ceiling; a turn running alongside on the same company can still pay for one round of its own before the counter tells it.
 - A turn's own [auxiliary calls](#auxiliary-spend) go through the same meter: a context assembly or tool call that takes a window to its ceiling has its round refused before it is sent, and the turn makes no further auxiliary call while that window is full.
@@ -102,11 +102,11 @@ Split by phase, the chart draws **three bands**, folded once by the engine so no
 |---|---|
 | **Execute** | The seat's own turn doing its work: the executor, its harness's own run in a box. What the run spent is recorded from the box once per launch (`executor_collected`), which names no phase and is filed here; the executor's own record carries no tokens |
 | **Review** | The reviewer's pass over that work |
-| **Auxiliary** | Everything not the turn's own work: the [auxiliary calls](#auxiliary-spend) (a parked model's probe, a person's Ask Crewlet, the Advisor), the round-cap judge, a busy seat's wake triage and the first-turn onboarding |
+| **Auxiliary** | Everything not the turn's own work: the [auxiliary calls](#auxiliary-spend) (a parked model's probe, a person's Ask Crewlet, the Advisor) and a busy seat's wake triage |
 
 The other splits (model, provider entry, seat, unit, worker) draw the four biggest and fold the rest into one "other" band.
 
-- **Worker** is auxiliary spend by purpose (`wake_triage`, `provider_probe`, …). It is only part of the Auxiliary band, which also holds the round-cap judge, the first-turn onboarding and any phase a newer peer records (no purpose), so the Worker split sums to the band less those.
+- **Worker** is auxiliary spend by purpose (`wake_triage`, `provider_probe`, …). It is only part of the Auxiliary band, which also holds any phase a newer peer records (no purpose), so the Worker split sums to the band less those.
 - **Provider** answers "which configured entries are we paying for", which **model** cannot: two entries can run one model (a subscription entry and an `auth.mode: api-key` entry for the same Claude model), and only the entry says which account paid.
 
 ## Auxiliary spend
@@ -128,8 +128,6 @@ Each call states its **stage** (whose cost it is) and its **purpose**:
 **What is not counted: embeddings.** Calls that turn text into vectors are metered by neither the counter nor the rollup: they run on the embeddings provider, not a seat's model chain, and a token budget does not judge them. That bill appears at the embeddings provider, made of:
 
 - **The corpus.** The fleet's embedding duty embeds changed pages and tasks, once for the fleet.
-- **What a seat stores.** A diary note and an episode are embedded as written, and the node holding a seat fills every note without a vector of the current model (after a change of `providers.embeddings.model`, the whole diary, up to 512 notes a minute per node).
-- **What a turn recalls by.** Each turn embeds its ask once at its start, for memory and episode recall, and `refresh_memory` and `query_episodes` embed their hint on each call.
 - **Every knowledge or work search that ranks by meaning** (`semantic`, or `hybrid`, the default, over Doclet and Worklet) embeds its query: `search_knowledge`, `search_work_items`, the operator tools, and the API's and dashboard's search. A query vector is cached per node (1 024 entries, cleared when the model changes), so a phrase searched again soon costs nothing.
 
 ### Why the counter and the rollup still differ
@@ -162,6 +160,19 @@ A seat's day that counts any of them is usage record version 3, and one that cou
 ## Cache share
 
 Every figure carries the prompt cache's share of its input: `cache_read_tokens` (served from the cache) and `cache_write_tokens` (stored into it). They are a **breakdown** of `input_tokens`, never an addition (the backend adds the harness's reported cache counts into its input total), so the share of input a cache served is `cache_read_tokens / input_tokens`, and `total_tokens` is input plus output. A harness that reports no cache counts carries zero for both; one that reports no usage at all is charged an estimate, four characters a token, which `crewlet llm doctor` names on its `token usage` line.
+
+## Spend Crewlet could not read
+
+An executor run's spend is read off what its harness left in its box: its stream, its own records, its session's reports. Where that read fails or is cut short, the run's figure is marked rather than passed off as whole:
+
+- **unknown**: nothing read states what the run spent. Its box was lost or stopped before it was read, its stream ended with no usage while it made requests, its rollout lines did not read, an Antigravity CLI stream holds no event, or an OpenCode run continuing a session has no report of the session before it (charged nothing rather than the session's whole spend). The run is charged zero.
+- **cut**: part of it was read. A line past what the read keeps (a usage line's tokens unread), a stream still being written, a Claude Code result whose per-model figures did not read, a Gemini CLI run charged its chat file's sums, a Qwen Code run whose chat file is missing, changed while read, behind its stream or holds a line or tokens it could not read, or an Antigravity CLI run whose stream ended with no result. The run is charged what was read, a lower bound.
+
+Spend Crewlet could not read counts as zero against a seat's cap, so the seat can spend past its cap by that much.
+
+Every figure that sums runs carries how many of them were not read whole (`gapped`): a seat's or a period's spend, a turn, a work item (`spend_gapped`), a ledger row and the live window. The dashboard shows such a figure as "at least" it, or "unknown" where it is zero. Each gap is logged (`sandbox_spend_gap`) and counted in `crewlet.executor.spend.gaps` by kind and harness, and a run of either kind raises [`spend_unread`](../reference/alarms.md#every-alarm) on the node that collected it, for a company day, the window of a seat's daily cap.
+
+Requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out (Grok Build's session-title and compaction requests).
 
 ## Tokens, never money
 

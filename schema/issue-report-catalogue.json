@@ -22,7 +22,8 @@
       "muse-code",
       "kimi-code",
       "hermes",
-      "pi"
+      "pi",
+      "antigravity-cli"
     ],
     "topology.coordination": [
       "local",
@@ -184,7 +185,6 @@
             "turn",
             "tool_call",
             "prefetch",
-            "reflection",
             "seat",
             "queue",
             "coordination",

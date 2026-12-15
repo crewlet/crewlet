@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -113,6 +114,22 @@ type recordTally interface {
 	Skipped(line LongLine)
 	requests() int
 	undecided() int
+}
+
+// recordSpender is a [recordTally] whose lines also state what each request
+// they count spent, so the run is charged off the record its cap is counted
+// off ([chargedSpend]).
+type recordSpender interface {
+	recordSpend() recordSpend
+}
+
+// recordSpend is what a run's record says it spent: spend over requests
+// counted, uncharged of them counted with tokens it could not read, and unread
+// lines that may each be a request it could not count at all. Neither is ever
+// charged; together they are what the figure may leave out.
+type recordSpend struct {
+	spend                       runSpend
+	requests, uncharged, unread int
 }
 
 // recordPlace is where a harness keeps its record of a session: under root,
@@ -283,55 +300,156 @@ type recordCollected interface {
 	collectsFromRecord()
 }
 
-// collectedRecords is the requests a harness counted off several records or
-// counters shows once its job is over ([countedBeside]): the largest of
-// streamed, its stream's count of the records whose lines its script appends
-// there, each record its collection reads itself ([recordCollected]) and each
-// counter it keeps ([countersKept]), as [maxCount] reads them live; the most
-// requests a counter knew of but could not count, which the verdict names; and
-// whether a record changed while it was read, which counts nothing and, under
-// a cap, leaves the cap unheld.
-func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, streamed sandbox.RequestCount,
-	turnCap int) (sandbox.RequestCount, string, int, bool, error) {
+// collectedCount is what a harness counted off several records or counters
+// shows once its job is over ([Runner.collectedRecords]).
+type collectedCount struct {
+	// count is the largest of the stream's count, each record's and each
+	// counter's, as [maxCount] reads them live.
+	count sandbox.RequestCount
+	// unheld is why the run's cap was not held, "" where it was.
+	unheld string
+	// doubted is the most requests a counter knew of but could not count,
+	// which the verdict names.
+	doubted int
+	// changed is whether a record changed while it was read, which counts
+	// nothing and, under a cap, leaves the cap unheld.
+	changed bool
+	// spent is what the record that states its requests' spend says, read
+	// whole as one version ([recordSpender]): a figure of no requests where
+	// it was not named or changed while read; nil for a harness with none.
+	spent *recordSpend
+}
 
-	counts, unheld, doubted, changed := []sandbox.RequestCount{streamed}, "", 0, false
+// collectedRecords is the requests a harness counted off several records or
+// counters shows once its job is over ([countedBeside]): streamed, its
+// stream's count of the records whose lines its script appends there, each
+// record its collection reads itself ([recordCollected]) and each counter it
+// keeps ([countersKept]).
+func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, streamed sandbox.RequestCount,
+	turnCap int) (collectedCount, error) {
+
+	counts := []sandbox.RequestCount{streamed}
+	var out collectedCount
 	if ck, ok := r.harness.(countersKept); ok {
 		for _, k := range ck.keptCounters() {
 			c := r.keptCount(k)
 			count, err := c.Read(ctx, box)
 			if err != nil {
-				return sandbox.RequestCount{}, "", 0, false, err
+				return collectedCount{}, err
 			}
-			counts, doubted = append(counts, count), max(doubted, count.Undecided)
-			if turnCap > 0 && !c.armed() && unheld == "" {
-				unheld = k.unarmed(turnCap)
+			counts, out.doubted = append(counts, count), max(out.doubted, count.Undecided)
+			if turnCap > 0 && !c.armed() && out.unheld == "" {
+				out.unheld = k.unarmed(turnCap)
 			}
 		}
 	}
-	rs, ok := r.harness.(recordsCounted)
-	if !ok {
-		return reachOf(counts...), unheld, doubted, false, nil
-	}
-	for _, rc := range rs.countedRecords() {
-		if collected, ok := rc.(recordCollected); ok {
+	if rs, ok := r.harness.(recordsCounted); ok {
+		for _, rc := range rs.countedRecords() {
+			collected, ok := rc.(recordCollected)
+			if !ok {
+				continue
+			}
 			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64,
 				inFlight: r.harness.Events().InFlight()}
 			count, err := c.read(ctx, box, true)
+			tally := c.rec
+			if tally == nil {
+				// UNNAMED, the tally never started: whether it states spend is
+				// asked of a fresh one, so a record that would is a figure of none.
+				fresh, terr := collected.recordTally(ctx, box, PathsFor(box))
+				if terr != nil {
+					return collectedCount{}, terr
+				}
+				tally = fresh
+			}
+			spender, spends := tally.(recordSpender)
+			if spends {
+				out.spent = &recordSpend{}
+			}
 			if errors.Is(err, errRequestRecordChanged) {
-				changed = true
-				if turnCap > 0 && unheld == "" {
-					unheld = fmt.Sprintf("this run had a turn cap of %d model requests, and its record of "+
+				out.changed = true
+				if turnCap > 0 && out.unheld == "" {
+					out.unheld = fmt.Sprintf("this run had a turn cap of %d model requests, and its record of "+
 						"them changed while it was counted, so its requests were not counted", turnCap)
 				}
 				continue
 			}
 			if err != nil {
-				return sandbox.RequestCount{}, "", 0, false, err
+				return collectedCount{}, err
 			}
 			counts = append(counts, count)
+			if spends && c.path != "" {
+				spent := spender.recordSpend()
+				out.spent = &spent
+			}
 		}
 	}
-	return reachOf(counts...), unheld, doubted, changed, nil
+	out.count = reachOf(counts...)
+	return out, nil
+}
+
+// chargedSpend is the run's spend: its record's where the record states one
+// ([recordSpender]) showing at least the requests the stream does, which
+// counts every request once, a compression's included; else the stream's,
+// a lower bound, which is the whole of it for a harness with no such record.
+// The record's figure REPLACES the stream's, never adds to it, the stream's
+// requests being among the record's. gap is what the charge may leave out,
+// for [spendGap.mark] to name.
+func chargedSpend(streamed *runSpend, streamRequests int, record *recordSpend) (*runSpend, spendGap) {
+	switch {
+	case record == nil, record.requests == 0 && streamRequests == 0:
+		return streamed, spendGap{}
+	case record.requests < streamRequests:
+		return streamed, spendGap{recordBehind: true, recorded: record.requests}
+	}
+	spent := record.spend
+	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread, charged: true}
+}
+
+// spendGap is what a run's charged spend may leave out: requests its record
+// counted with tokens it could not read, lines that may be requests it could
+// not read at all, or a record behind its stream, whose lower bound is charged
+// instead. charged says the record's figure replaced the stream's.
+type spendGap struct {
+	uncharged, unread int
+	recordBehind      bool
+	recorded          int
+	charged           bool
+}
+
+// mark is the run's [types.SpendGap] once the charge was made, of spent, and
+// changed (the record changed while it was read), gap and why the stream's
+// own. A record changed, missing or behind its stream leaves the stream's
+// figure, a lower bound; one with lines or tokens it could not read is short
+// too: each cut, or unknown where the charge is nothing. A record charged
+// whole clears the stream's gap, its figure replacing the stream's; a stream
+// whose own gap is unknown keeps it. Each case names its own reason, so the
+// record, the alarm and the gap metric say what a log line once did.
+func (g spendGap) mark(spent *runSpend, changed bool, gap types.SpendGap, why types.SpendGapWhy) (
+	types.SpendGap, types.SpendGapWhy) {
+	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
+		if spent == nil {
+			return types.SpendUnknown, w
+		}
+		return shortBy(*spent, w)
+	}
+	switch {
+	case (changed || g.recordBehind) && gap == types.SpendUnknown:
+		return gap, why
+	case changed:
+		return short(types.SpendWhyRecordChanged)
+	case g.recordBehind && g.recorded == 0:
+		return short(types.SpendWhyRecordMissing)
+	case g.recordBehind:
+		return short(types.SpendWhyRecordBehind)
+	case g.charged && g.unread > 0:
+		return short(types.SpendWhyRecordLineUnread)
+	case g.charged && g.uncharged > 0:
+		return short(types.SpendWhyRecordTokensUnread)
+	case g.charged:
+		return "", ""
+	}
+	return gap, why
 }
 
 // restart begins the reading at the record's first byte, with a fresh count.

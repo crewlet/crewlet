@@ -84,9 +84,10 @@ func toolNameRoom(profiles []Profile) int {
 // A harness whose record keeps the namespace apart from the name
 // ([Requests.HostNamespace]: Codex) hands its model the two
 // joined, as Codex hands `mcp__crewlet__search`, so it is counted as the
-// namespace and the two characters of the `__` Codex joins them with.
+// namespace and the two characters of the `__` Codex joins them with; one whose
+// model names the tool bare ([Requests.BareNames]) puts nothing in front.
 func (p *Profile) ModelToolPrefix() string {
-	if p.Requests == nil {
+	if p.Requests == nil || p.Requests.BareNames {
 		return ""
 	}
 	if p.Requests.HostPrefix != "" {

@@ -50,6 +50,9 @@ type hermesRequest struct {
 // tool calls for the transcript, the result event's answer and status, and,
 // once the run is over, the plugin's record and the round cap's line.
 type hermesEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	undecidedLines
 
 	transcript transcriptLines
@@ -208,6 +211,7 @@ func (d *hermesEvents) Skipped(line LongLine) {
 	case hermesRequestEvent:
 		if !d.following {
 			d.record.add(hermesRequest{})
+			d.skips.skip()
 		}
 	case "":
 		d.undecided++

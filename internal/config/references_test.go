@@ -43,12 +43,11 @@ units:
             llm:
               default: big
               review: [big, other]
-              judge: big
               triage: big
           - name: Flat
             handle: flat
             llm_review: big
-            llm_judge: [other, big]
+            llm_triage: [other, big]
             llm_triage: big
 assistant:
   model: big
@@ -80,10 +79,9 @@ func TestProviderReferencesCoverEveryWrittenShape(t *testing.T) {
 		// that is where an edit finds it.
 		{"mapped", config.JobExecutor, "units[0].children[0].roles[0].llm.default", []string{"big"}},
 		{"mapped", config.JobReview, "units[0].children[0].roles[0].llm.review", []string{"big", "other"}},
-		{"mapped", config.JobJudge, "units[0].children[0].roles[0].llm.judge", []string{"big"}},
 		{"mapped", config.JobTriage, "units[0].children[0].roles[0].llm.triage", []string{"big"}},
 		{"flat", config.JobReview, "units[0].children[0].roles[1].llm_review", []string{"big"}},
-		{"flat", config.JobJudge, "units[0].children[0].roles[1].llm_judge", []string{"other", "big"}},
+		{"flat", config.JobTriage, "units[0].children[0].roles[1].llm_triage", []string{"other", "big"}},
 		{"flat", config.JobTriage, "units[0].children[0].roles[1].llm_triage", []string{"big"}},
 		{"", config.JobAssistant, "assistant.model", []string{"big"}},
 		{"", config.JobAdvisor, "advisor.model", []string{"big"}},

@@ -329,14 +329,12 @@ touched, if exactly one. A chat message leading to no task write is charged to
 nothing. Only the engine's own tasks carry counters: a turn on a Jira issue is
 attributed on its events and adds to no row here.
 
-**What a turn's tokens include.** Its own phases, the round-cap judge and
-executor launches (its harness's own sub-agents included), in input and output
-with the prompt cache's share beside them. No **auxiliary** model call is
-charged to the task: a wake's triage runs while the turn is parked, and is in
-the turn's cost on the Turn page and the turn list only. What the seat keeps
-afterwards (its episode, its notes) asks no model and costs the task nothing.
-`spend_sent_back` (reviews that returned the work) says *why* a task was
-expensive.
+**What a turn's tokens include.** Its own phases and executor launches (its
+harness's own sub-agents included), in input and output with the prompt
+cache's share beside them. No **auxiliary** model call is charged to the task: a wake's
+triage runs while the turn is parked, and is in the turn's cost on the Turn page
+and the turn list only. `spend_sent_back` (reviews that returned the work) says
+*why* a task was expensive.
 
 **A turn that parks is charged per segment.** A turn launching its executor
 completes when it parks and again each time a launch is collected (often
@@ -379,9 +377,16 @@ trace, which the card links to.
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,
 `spend_cache_read`, `spend_cache_write`, `spend_wall_ms`, `spend_tokens`
 (input plus output; the `sort=spend_tokens` key, named after the column like
-every total) and `spend_sent_back`. Every one can be totalled
+every total), `spend_sent_back` and `spend_gapped`. Every one can be totalled
 over a board, including as a `median` or `p90`, which answer the value a task
 actually holds rather than an average of two.
+
+**Spend Crewlet could not read.** `spend_gapped` counts the task's turns with
+a run whose spend Crewlet could not read whole. A task with any shows its tokens
+as "at least" that figure, or "unknown" where it is zero, and so does a total
+over `spend_tokens`, `spend_input`, `spend_output`, `spend_cache_read` or
+`spend_cache_write`, which carries the set's count as `gapped`
+([Spend Crewlet could not read](budgets-and-spend.md#spend-crewlet-could-not-read)).
 
 ## The catalogue
 

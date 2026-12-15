@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runanswer"
@@ -242,4 +243,24 @@ func answerSealOf(t *testing.T, material string) *sandbox.AnswerSeal {
 		t.Fatalf("NewAnswerSeal: %v", err)
 	}
 	return seal
+}
+
+// A RUN'S ROW SAYS WHAT THE TAKE OF ITS HARNESS MEMORY LEFT OUT, each file by
+// why, so an apply no data node took is read on the board rather than in a
+// node's log alone; a run whose take left nothing out says null.
+//
+// Mutation: leave the key off the row, and this goes red.
+func TestARunRowSaysWhatItsMemoryTakeLeftOut(t *testing.T) {
+	t.Parallel()
+	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md", Why: executorkeep.LeftUnapplied}}}
+	run := sandbox.PendingRun{TurnID: "t1", LaunchID: "launch-t1", Status: sandbox.StatusRunning, MemoryLeftOut: &left}
+	sources := Sources{FleetTime: fleettime.New(nil, nil)}
+	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*executorkeep.LeftOuts); got == nil ||
+		!slices.Equal(got.Files, left.Files) {
+		t.Errorf("memory_left_out = %v, want %v", got, left)
+	}
+	run.MemoryLeftOut = nil
+	if got, _ := runRow(run, sandbox.BridgeLog{}, sources.opened(run, false))["memory_left_out"].(*executorkeep.LeftOuts); got != nil {
+		t.Errorf("a run whose take left nothing out says %v, want null", got)
+	}
 }

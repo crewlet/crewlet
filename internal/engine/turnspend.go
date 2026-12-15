@@ -22,10 +22,6 @@ import (
 // completes once per segment — the dispatch, then a resume per collected run,
 // often on another node — each under [segmentOpID], so a re-run or redelivered
 // segment counts once, and only the dispatch counts a turn.
-//
-// REFLECTION IS NOT CHARGED: it runs after the turn, on the seat's behalf, and
-// charging it would make a task's cost depend on how much its seat had to
-// remember (ADR-0022's amendment).
 
 // segmentCharge is what one completed segment charges, decided once.
 type segmentCharge struct {
@@ -122,6 +118,7 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		CacheWrite: tokens.CacheWrite,
 		WallMs:     int(max(ended.Sub(t.startedAt), 0) / time.Millisecond),
 		SentBack:   spend.SentBack,
+		Gapped:     tokens.Gapped,
 	}
 	// ONE TURN, COUNTED BY ITS DISPATCH: a resumed segment and a stop's
 	// close are more of a turn already counted.
@@ -166,16 +163,24 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 // segmentTokens is the segment's model tokens, the one sum the turn's tally
 // and its item's charge both read: its phases as their records state them (a
 // phase resumed across a park is paid by the segment it finished in, never
-// twice), its extension judge, metered beside the phases, and the run it
-// collected: that run's usage. No auxiliary call is in it: a wake triage's
-// spend is the ledger's alone (ADR-0022).
+// twice) and the run it collected: that run's usage. No auxiliary call is in
+// it: a wake triage's spend is the ledger's alone (ADR-0022).
 func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 	return types.TurnTokens{
-		Input:      spend.InputTokens + spend.JudgeInput + t.jobInput,
-		Output:     spend.OutputTokens + spend.JudgeOutput + t.jobOutput,
+		Input:      spend.InputTokens + t.jobInput,
+		Output:     spend.OutputTokens + t.jobOutput,
 		CacheRead:  spend.CacheRead + t.jobCacheRead,
 		CacheWrite: spend.CacheWrite + t.jobCacheWrite,
+		Gapped:     gapped(t.jobGap),
 	}
+}
+
+// gapped is how many runs g says fell short of what they spent: one or none.
+func gapped(g types.SpendGap) int {
+	if g.Gapped() {
+		return 1
+	}
+	return 0
 }
 
 // closingAfter is the telemetry of the segment that CLOSES a turn whose park a
@@ -184,6 +189,7 @@ func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 // starting at the close, and what the parked segment handed on.
 func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTelemetry {
 	t.jobInput, t.jobOutput, t.jobCacheRead, t.jobCacheWrite = 0, 0, 0, 0
+	t.jobGap = ""
 	t.startedAt = at
 	t.uncharged = parked.carry
 	t.soFar = parked.soFar
@@ -228,6 +234,7 @@ func addUncharged(s worklet.TurnSpend, u *execstate.Uncharged) worklet.TurnSpend
 	s.CacheWrite += u.CacheWrite
 	s.WallMs += u.WallMs
 	s.SentBack += u.SentBack
+	s.Gapped += u.Gapped
 	return s
 }
 
@@ -236,7 +243,7 @@ func unchargedOf(s worklet.TurnSpend) *execstate.Uncharged {
 	return &execstate.Uncharged{
 		Turns: s.Turns, Rounds: s.Rounds, Input: s.Input, Output: s.Output,
 		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite, WallMs: s.WallMs,
-		SentBack: s.SentBack,
+		SentBack: s.SentBack, Gapped: s.Gapped,
 	}
 }
 

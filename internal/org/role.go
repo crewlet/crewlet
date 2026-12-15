@@ -29,8 +29,7 @@ const (
 
 	// KindHuman is a human teammate: a first-class seat in the hierarchy —
 	// rosters, colleague lookup, unit lead, escalation target — that is
-	// never executable. No instance, no inbox topic, no LLM, no learning
-	// rows. Agents reach a human the same way they reach each other, on the
+	// never executable. No instance, no inbox topic, no LLM. Agents reach a human the same way they reach each other, on the
 	// external surfaces with an @-mention; the engine never sends as itself.
 	KindHuman RoleKind = "human"
 )
@@ -685,22 +684,10 @@ type Role struct {
 
 	// The per-phase chains. Each falls back to LLM when unset.
 	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero"`
-	// LLMJudge runs the round-cap extension judge, which decides whether a
-	// phase that exhausted its tool rounds is making progress or thrashing.
-	// The decision is cheap and the prompt is bounded, so a small fast
-	// model is the right default.
-	LLMJudge ProviderKeys `yaml:"llm_judge,omitempty" json:"llm_judge,omitzero"`
 	// LLMTriage runs the triage of a wake that reaches this seat while one of
 	// its runs works, from somebody other than the run's requester
 	// (ADR-0168): one bounded call that names a label, so a fast model too.
 	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero"`
-
-	// LearningEnabled overrides the system-wide learning setting for this
-	// seat. Unset inherits it; false skips every reflection worker for this
-	// seat's turns while still writing episodes, which are cheap and useful
-	// to a human regardless. It exists so an operator can opt out one noisy
-	// or sensitive seat without disabling the subsystem.
-	LearningEnabled Toggle `yaml:"learning_enabled,omitempty" json:"learning_enabled,omitzero"`
 
 	MCPEnv MCPEnv `yaml:"mcp_env,omitempty" json:"mcp_env,omitempty"`
 
@@ -899,11 +886,9 @@ func (r *Role) humanForbidden() []string {
 	}{
 		{"llm", len(r.LLM) > 0},
 		{"llm_review", len(r.LLMReview) > 0},
-		{"llm_judge", len(r.LLMJudge) > 0},
 		{"llm_triage", len(r.LLMTriage) > 0},
 		{"sandbox", r.Sandbox != nil},
 		{"token_budget", len(r.TokenBudget) > 0},
-		{"learning_enabled", r.LearningEnabled.IsSet()},
 		{"schedules", len(r.Schedules) > 0},
 		{"placement", !r.Placement.IsAnywhere()},
 		{"integrations.slack", !r.Slack.IsZero()},

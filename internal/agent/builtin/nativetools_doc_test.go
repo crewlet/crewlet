@@ -138,6 +138,8 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		Steer: builtin.SteerDeps{Asker: &fleetAsker{}, Wire: steerWire, Actor: actor},
 		PlanResets: builtin.SessionPlanResetDeps{Resetter: &resetter{},
 			Org: func() *org.Organization { return company }, Actor: actor},
+		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{},
+			Org: func() *org.Organization { return company }, Actor: actor},
 		// THE CODE READS AS EVERY SURFACE WIRES THEM (Gitlet and the
 		// requester ceiling's halves) AND ITS WRITES, or the catalogue serves
 		// none of them, nor the readers audit or a person's own code mark.
@@ -179,7 +181,7 @@ func everyOperatorOnlyTool(t *testing.T) []string {
 		}
 	}
 	for _, name := range append([]string{builtin.AnswerExecutorTool, builtin.PauseSeatTool,
-		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.CodeRepoReadersTool,
+		builtin.ResumeSeatTool, builtin.SteerTurnTool, builtin.AtlasRefreshTool, builtin.SaveHomeBoardTool, builtin.RunScheduleTool, builtin.ResetSessionPlansTool, builtin.DeleteSeatMemoryTool, builtin.CodeRepoReadersTool,
 		builtin.CodeMarkInboxTool, builtin.CodeMarkViewedTool}, append(chatlet.OperatorOnlyTools(),
 		builtin.AtlasWriteTools...)...) {
 		if !slices.Contains(only, name) {

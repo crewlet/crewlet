@@ -25,8 +25,7 @@
  * # A turn that has not finished is not a turn that finished instantly
  *
  * `complete` says whether the turn ended, and the duration is the turn's OWN
- * measurement rather than the span of its events — the span covers the
- * reflection pass that publishes afterwards. Rendering a running turn's zero
+ * measurement rather than the span of its events. Rendering a running turn's zero
  * as a duration would make the busiest turns look like the cheapest. A turn
  * waiting on its executor in its box is `parked`, which is neither: it has
  * completed a segment and will complete again, so it is marked as such rather
@@ -97,6 +96,7 @@ import { openState, runningNow, UNSETTLED, type OpenState } from "~/lib/turns.ts
 import type { EventSeries, TurnRow, TurnsAnswer } from "~/protocol/index.ts";
 import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
+import { spendFigure } from "~/lib/spend.ts";
 
 /** A day, the window a slow read offers instead of a longer one. */
 const DAY_MS = 86_400_000;
@@ -520,7 +520,10 @@ export function Turns() {
               align: "right",
               cell: (t) =>
                 t.complete ? (
-                  <TableNumberCell value={t.total_tokens} format={fmtCount} />
+                  <TableNumberCell
+                    value={t.total_tokens}
+                    format={(n) => spendFigure(n, t.gapped)}
+                  />
                 ) : (
                   <UnsettledCell />
                 ),

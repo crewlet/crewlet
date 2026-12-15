@@ -67,9 +67,9 @@ type Entry struct {
 // and would have gone on agreeing while one of them was edited; a second
 // question about a declaration belongs in the gate that already owns it.
 //
-// A declaration NO SCREEN IMPORTS is still a row when a gate reads it: the
-// memory answer's row types are declared once and composed into the one
-// interface a screen names, and each of them is a shape the engine sends.
+// A declaration NO SCREEN IMPORTS is still a row when a gate reads it: an
+// answer's row types are declared once and composed into the one interface a
+// screen names, and each of them is a shape the engine sends.
 var contract = []Entry{
 	// categories.ts
 	{"CATEGORIES", ReadLiteral, "internal/events.TestCategoryChipsAreTheEngines"},
@@ -78,7 +78,6 @@ var contract = []Entry{
 	{"WENT_WRONG", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"GIVEN", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"DID", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
-	{"LEFT_BEHIND", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"TURN_STOP", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"ABSORBED", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 
@@ -446,14 +445,6 @@ var contract = []Entry{
 	{"SetupPublicView", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupConsentRevocation", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 
-	// memory.ts
-	{"AgentMemory", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"AgentEpisode", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"DiaryEntry", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"Episode", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"MemoryOverview", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"MemoryOverviewSeat", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-
 	// sessions.ts
 	{"ExecutorSessionsAnswer", ReadInterface,
 		"internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
@@ -479,6 +470,13 @@ var contract = []Entry{
 	{"SCHEDULE_CONVERSATION_PREFIX", ReadScalar,
 		"internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
 	{"LIVE_KEPT", ReadScalar, "internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
+	{"ExecutorSessionPlansAnswer", ReadInterface,
+		"internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"SessionPlans", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlanFile", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlansReset", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlansBounds", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlanKind", ReadUnion, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
 
 	// harnessMemory.ts
 	{"HarnessFileKind", ReadUnion,
@@ -502,6 +500,12 @@ var contract = []Entry{
 	{"HarnessFilePart", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessFileAnswer", ReadInterface,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessLeftOutWhy", ReadUnion,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessLeftOutFile", ReadInterface,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessMemoryLeftOut", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 
 	// identity.ts

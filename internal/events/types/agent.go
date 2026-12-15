@@ -35,29 +35,22 @@ func init() {
 // build does not know must survive rather than fail.
 type Phase string
 
-// The phases a turn can report. PhaseOnboarding, PhaseExecute and PhaseReview
-// are the legs of the turn itself, in the order they run; PhaseJudge is a
-// nested call made under one of those, and never appears without a host phase
-// around it. PhaseAuxiliary is the odd one out: no
+// The phases a turn can report. PhaseExecute and PhaseReview are the legs of
+// the turn itself, in the order they run. PhaseAuxiliary is the odd one out: no
 // phase record carries it — see its own comment. Nor is a launch of the
 // executor's run a phase: what one spent and reported is its own record,
 // [ExecutorCollected], the work of the `execute` round that launched it.
 const (
-	// PhaseOnboarding is the dedicated first-turn pass, at iteration 0,
-	// before the executor's first round.
-	PhaseOnboarding Phase = "onboarding"
-	PhaseExecute    Phase = "execute"
-	PhaseReview     Phase = "review"
+	PhaseExecute Phase = "execute"
+	PhaseReview  Phase = "review"
 	// PhaseAuxiliary is the band AUXILIARY spend is drawn in, and NO
 	// AgentPhaseCompleted carries it: that spend is recorded as
 	// [AuxiliarySpend], a type no state machine reads, because a phase
 	// record drives the live seat state and a call made beside or after a
 	// turn must not reopen it. The value is what the
 	// spend rollups file those records under (their purpose as the worker),
-	// so a reader written for the band reads them. PhaseJudge is the
-	// round-cap extension judge.
+	// so a reader written for the band reads them.
 	PhaseAuxiliary Phase = "auxiliary"
-	PhaseJudge     Phase = "judge"
 )
 
 // PromptMessage is one message of the conversation a phase sent to the model.
@@ -106,8 +99,8 @@ type ToolExecution = map[string]any
 // RoundNarration records one round's model turn: `round` and `content`, and
 // `declined: true` (absent otherwise, never `false`) on a round that answered
 // with prose and NO tool call in a phase that had to end in one (its loop
-// declares a finishing submission tool: `submit_work`, `submit_review`,
-// `mark_onboarded`). Whether the engine asked again
+// declares a finishing submission tool: `submit_work` or `submit_review`).
+// Whether the engine asked again
 // needs no key: a later round exists exactly when it did.
 //
 // It exists because `response` is the JOIN of the rounds' turns (a corrective's
@@ -462,10 +455,9 @@ func (e AgentTurnCompleted) SummaryFor(actor string) string {
 	return lead(actor, "completed a turn")
 }
 
-// TurnCompleted is the turn-shaped record the learning subsystem consumes to
-// build an episode. Distinct from
-// AgentTurnCompleted, which is the dashboard's single-phase summary of the same
-// turn.
+// TurnCompleted is the turn-shaped record of one whole turn, what its story
+// is told from. Distinct from AgentTurnCompleted, which is the dashboard's
+// single-phase summary of the same turn.
 type TurnCompleted struct {
 	Agent       string `json:"agent_id"`
 	AgentHandle string `json:"agent_handle"`
@@ -475,8 +467,7 @@ type TurnCompleted struct {
 	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
 	WorkKey string `json:"work_key,omitempty"`
 	// WorkItem and WorkItemBasis are the item this turn is charged to and
-	// why — the same pair [AgentTurnCompleted] carries, so an episode is
-	// filed against the item its turn was on.
+	// why — the same pair [AgentTurnCompleted] carries.
 	//
 	// THERE IS NO task_id HERE ANY MORE. The field was declared and never
 	// assigned, so every turn row listed no item; a typed, backend-qualified
@@ -488,8 +479,8 @@ type TurnCompleted struct {
 	// Suspended marks a segment that parked rather than a turn that ended —
 	// see [AgentTurnCompleted.Suspended].
 	Suspended bool `json:"suspended,omitempty"`
-	// StartedAt / EndedAt bound the turn; DurationMS is the span the learning
-	// workers actually reason about.
+	// StartedAt / EndedAt bound the turn; DurationMS is the span the turn
+	// list reports.
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at"`
 	DurationMS int       `json:"duration_ms"`
@@ -525,29 +516,17 @@ type TurnCompleted struct {
 	// PlanSummary is what the turn DID, in the agent's words: the last
 	// review's account of what had landed where it wrote one — which a
 	// review sending the turn back for another round does — and otherwise
-	// the turn's final answer. It is the episode store's `plan_summary`
-	// column, and every learning worker reads it.
+	// the turn's final answer.
 	PlanSummary string `json:"plan_summary"`
-	// ToolSequence is the tools called during the FINAL executor round.
-	// Last-round-scoped by design: the reflect engine's no-action gate and
-	// the single-turn skill-synthesis trigger both reason about the work
-	// the agent stood behind, not the rounds it judged incomplete.
-	ToolSequence []string `json:"tool_sequence,omitempty"`
 	// ReviewOutcome is the turn's decision: `done`, `failed`,
 	// `self_iterate`, or `skipped` for a turn that decided nobody was
-	// asking this seat to do anything — which learning reads as no
-	// engagement, since a fact read off a trigger meant for somebody else
-	// would teach the seat a directive it never received.
+	// asking this seat to do anything.
 	ReviewOutcome string `json:"review_outcome"`
 	Iterations    int    `json:"iterations"`
 	// Outcome is the executor's own last word on the turn — `delivered`,
 	// `no_action`, `blocked`, or the engine-written `incomplete`. Empty on
 	// a turn that never reached an executor at all.
 	Outcome string `json:"outcome,omitempty"`
-	// Acted says a successful call of the turn could reach somebody outside
-	// the engine (a vendor's post included), which the tally's outcome, of
-	// the engine's own committed changes only, does not see.
-	Acted bool `json:"acted,omitempty"`
 	// PickupAnswer is how a work pickup's turn left the item it was handed,
 	// as the delivery checks last read it (ADR-0122); empty on any other turn.
 	PickupAnswer PickupAnswer `json:"pickup_answer,omitempty"`
@@ -568,11 +547,6 @@ type TurnCompleted struct {
 	// nobody measured. Absent is "not stated", never zero, and a usage day
 	// counts such a turn nowhere (internal/store's usage day).
 	Turn *TurnTally `json:"turn,omitempty"`
-	// ToldThrough is where on the access log the turn was told through: its
-	// own told record, else what it read at dispatch. Absent where unknown (an
-	// older build, a told write that never landed), which orders a note the
-	// turn's reflection keeps against no access change.
-	ToldThrough *ToldPosition `json:"told_through,omitempty"`
 }
 
 // TurnPark is a turn's park as busy time counts it (ADR-0207): from Since,
@@ -707,15 +681,13 @@ func SumToolTallies(lists ...[]ToolTally) []ToolTally {
 	return out
 }
 
-// EventType is the "turn_completed" wire type, the learning subsystem's
-// record of one turn.
+// EventType is the "turn_completed" wire type, the record of one turn.
 func (TurnCompleted) EventType() string { return "turn_completed" }
 
-// Role is the seat whose episode this becomes.
+// Role is the seat whose turn this was.
 func (e TurnCompleted) Role() string { return e.RoleName }
 
-// AgentID is the instance whose diary and profiles the learning workers write
-// against — it keys every per-agent row.
+// AgentID is the seat's derived agent id, which keys every per-agent row.
 func (e TurnCompleted) AgentID() string { return e.Agent }
 
 // SummaryFor says how the turn ended, which is the one thing that tells two
@@ -739,15 +711,15 @@ func (e TurnCompleted) SummaryFor(actor string) string {
 	}
 }
 
-// AgentPhaseStarted opens each onboarding / execute / review phase.
+// AgentPhaseStarted opens each execute / review phase.
 //
 // A lightweight live signal: the matching AgentPhaseCompleted carries the full
 // picture, but until it fires nothing tells a dashboard WHICH phase a working
 // agent is in. Pair them — started sets the current phase, completed leaves it,
 // the next started overwrites it, and task completion clears it.
 //
-// Not emitted for judge or auxiliary phases: those nest under a host phase
-// that is already showing.
+// Not emitted for auxiliary phases: those nest under a host phase that is
+// already showing.
 type AgentPhaseStarted struct {
 	Agent    string `json:"agent_id"`
 	RoleName string `json:"role"`
@@ -816,17 +788,16 @@ type AgentPhaseCompleted struct {
 	WorkKey   string `json:"work_key,omitempty"`
 	Iteration int    `json:"iteration"`
 	Phase     Phase  `json:"phase"`
-	// HostPhase / HostIteration are set only on a NESTED phase — a judge:
-	// the phase that fired it, so dashboards group it under that phase
-	// instead of rendering a standalone sibling.
+	// HostPhase / HostIteration are set only on a NESTED phase, which only a
+	// newer peer writes: the phase that fired it, so dashboards group it
+	// under that phase instead of rendering a standalone sibling.
 	HostPhase     Phase `json:"host_phase"`
 	HostIteration int   `json:"host_iteration"`
 	// HostRound is the ROUND of the host phase a nested phase belongs to,
-	// on the host's `tool_executions[].round` scale: for a judge, the last
-	// round the host ran before it asked for more. HostIteration names the
+	// on the host's `tool_executions[].round` scale. HostIteration names the
 	// turn iteration, which a phase of forty rounds spans whole, so it could
-	// place a judge under its phase but not beside the round that asked.
-	// Absent on every other phase.
+	// place a nested phase under its host but not beside the round. Absent on
+	// every other phase.
 	HostRound   int    `json:"host_round,omitempty"`
 	Model       string `json:"model"`
 	ProviderKey string `json:"provider_key"`
@@ -887,14 +858,10 @@ type AgentPhaseCompleted struct {
 	SpendDays       []SpendDay `json:"spend_days,omitempty"`
 	RoundsUsed      int        `json:"rounds_used"`
 	ExhaustedRounds bool       `json:"exhausted_rounds"`
-	// MaxRounds is the round cap the phase ENDED under — its base budget
-	// plus every extension the judge granted — and RoundCeiling the most
-	// it could ever have been granted. RoundsUsed against MaxRounds is
-	// "how far into its allowance", and MaxRounds against RoundCeiling is
-	// "how much more it could have asked for". Zero on a phase that runs
-	// no loop of its own (a judge).
-	MaxRounds    int `json:"max_rounds,omitempty"`
-	RoundCeiling int `json:"round_ceiling,omitempty"`
+	// MaxRounds is the round cap the phase ran under: RoundsUsed against it
+	// is "how far into its allowance". Zero on a phase that runs no loop of
+	// its own.
+	MaxRounds int `json:"max_rounds,omitempty"`
 	// StartedAt is when THIS SEGMENT of the phase began, on the publishing
 	// node's clock. A resumed executor is one phase in two segments, and
 	// DurationMS below covers both — so StartedAt is deliberately NOT
@@ -918,7 +885,7 @@ type AgentPhaseCompleted struct {
 	// ON THE RECORD rather than reconstructed from the matching
 	// AgentPhaseStarted, which needs BOTH events in one reader's hands: a
 	// dashboard deep-linked into a running turn missed the start; a nested
-	// phase (a judge) publishes no start; and a phase started on one
+	// phase (a nested one) publishes no start; and a phase started on one
 	// node and completed on another subtracts two unreconciled clocks.
 	//
 	// On a collected execute phase it is the phase's two SEGMENTS (launch and
@@ -945,8 +912,8 @@ type AgentPhaseCompleted struct {
 	// model: the executor's outcome is `incomplete`, the reviewer's is
 	// `self_iterate`. There is no rescue model call; the decision is a
 	// fixed one, and this flag is what tells it from one a model chose.
-	// The executor and the reviewer both can; the onboarding pass and
-	// sub-agent phases never set it.
+	// The executor and the reviewer both can; a sub-agent phase never sets
+	// it.
 	RescueFired bool `json:"rescue_fired"`
 	// Notes is free text kept short: review's notes, rejected sub-agent tools,
 	// missing tool names from Execute.
@@ -1086,7 +1053,7 @@ type PushedRefRecord struct {
 	Change string `json:"change,omitempty"`
 }
 
-// Role is the seat the phase ran for — including for a judge or auxiliary
+// Role is the seat the phase ran for — including for a worker or auxiliary
 // phase, which is nested work done on that seat's behalf.
 func (e AgentPhaseCompleted) Role() string { return e.RoleName }
 
@@ -1168,12 +1135,10 @@ type AgentTurnProgress struct {
 	// rest in CallsElided (internal/agent/runner's recordbytes.go). Absent on
 	// a frame that carries every round.
 	RoundsElided int `json:"rounds_elided,omitempty"`
-	// MaxRounds is the cap the phase is running under NOW, which an
-	// extension raises mid-phase, and RoundCeiling the most it can be
-	// raised to. What "round 3 of 8" is rendered from, off the loop's own
-	// cap rather than a copy of the config.
-	MaxRounds    int `json:"max_rounds,omitempty"`
-	RoundCeiling int `json:"round_ceiling,omitempty"`
+	// MaxRounds is the cap the phase is running under. What "round 3 of 8"
+	// is rendered from, off the loop's own cap rather than a copy of the
+	// config.
+	MaxRounds int `json:"max_rounds,omitempty"`
 	// RoundStartedAt is when the latest round's provider call was made:
 	// the round being written while the model answers, and the round whose
 	// tools are running after it has. Absent on the phase's opening frame,

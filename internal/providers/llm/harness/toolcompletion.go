@@ -104,6 +104,13 @@ func (p *Provider) toolCompletion(
 	}); ok {
 		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(out.text, res.stderr)))
 	}
+	// A failure the profile names says why the run never reached its server
+	// (a harness that refuses a run before it starts one); unnamed, not
+	// reaching it is the news.
+	if failed && out.says != "" {
+		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", failedRun(p.harness, res.exitCode, out.says),
+			failureDetail(res.stderr, events)))
+	}
 	if !connected {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness never reached the seat's tools: "+
 			"it did not list the crewlet server's tools, so the profile's mcp block does not "+
@@ -111,10 +118,7 @@ func (p *Provider) toolCompletion(
 			p.harness, p.key, failureDetail(res.stderr, t.reader.failureDetail())))
 	}
 	if failed {
-		what := fmt.Sprintf("the %s harness exited %d", p.harness, res.exitCode)
-		if res.exitCode == 0 {
-			what = fmt.Sprintf("the %s harness exited 0 and reported that the run failed", p.harness)
-		}
+		what := failedRun(p.harness, res.exitCode, out.says)
 		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", what, failureDetail(res.stderr, events)))
 	}
 	if why := res.unfinished(); why != "" {
@@ -176,6 +180,19 @@ func (p *Provider) capped(res *rawResult, reader *recordReader) bool {
 		}
 	}
 	return ok && matches(doc, c.Match)
+}
+
+// failedRun is the first sentence of a run's error the harness said failed:
+// its exit, and the profile's words for the line that said so where it has
+// some ([harnessprofile.ErrorMatch.Says]).
+func failedRun(harness string, exit int, says string) string {
+	switch {
+	case says != "":
+		return fmt.Sprintf("the %s harness exited %d, and %s", harness, exit, says)
+	case exit != 0:
+		return fmt.Sprintf("the %s harness exited %d", harness, exit)
+	}
+	return fmt.Sprintf("the %s harness exited 0 and reported that the run failed", harness)
 }
 
 // failureDetail is what a failed run with tools says beyond its first

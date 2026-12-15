@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -60,14 +61,26 @@ func some(s string) *string { return &s }
 
 // memory is a memory file's change, kept whole.
 func memory(path string, base, captured *string) executorkeep.FileChange {
-	return executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
-		Base: base, Captured: captured}
+	return change(path, executorkeep.WholeFile, base, captured)
 }
 
 // index is the memory index's change, kept by entry.
 func index(base, captured *string) executorkeep.FileChange {
-	return executorkeep.FileChange{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
-		Format: memoryIndex{}.Name(), Base: base, Captured: captured}
+	return change("MEMORY.md", memoryIndex{}, base, captured)
+}
+
+// change is a memory file's change in format f, as a capture carries it: its
+// base by digests and its content inline.
+func change(path string, f executorkeep.Format, base, captured *string) executorkeep.FileChange {
+	c := executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory, Format: f.Name(), Captured: captured}
+	if base != nil {
+		b := executorkeep.BaseOf(f, *base)
+		c.Base = &b
+	}
+	if captured != nil {
+		c.Digest, c.Size = executorkeep.FileDigest(*captured), int64(len(*captured))
+	}
+	return c
 }
 
 // turnOf is one turn's capture of ana's Claude Code files.
@@ -340,5 +353,198 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	}
 	if set := harnessSet(t, n); len(set.Files) != 0 {
 		t.Errorf("the removed seat still keeps %d harness files", len(set.Files))
+	}
+}
+
+// A FILE THE CAPTURE SEALED IS KEPT IN THAT OBJECT, and what the capture left
+// out before the writer is named beside what the writer left out: a turn's
+// request carries an object reference, never the bytes past its room, and a
+// merge that keeps the file as the turn left it names the object rather than
+// seal it again. Mutation: seal every planned content anew, and the row names
+// another object; drop the turn's left-out files, and the set never names
+// them.
+func TestACapturesSealedFileIsKeptInItsObject(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	big := strings.Repeat("m", executordomain.HarnessInlineMaxBytes+1)
+	sealed, err := objects.PutHarnessFile(t.Context(), "ana", "claude-code", "memory/big.md", big)
+	if err != nil {
+		t.Fatalf("seal the captured file: %v", err)
+	}
+	f := memory("memory/big.md", nil, nil)
+	f.Object, f.Digest, f.Size = &sealed, executorkeep.FileDigest(big), int64(len(big))
+	ht := turnOf(newTurnID(), f)
+	ht.LeftOut.Add("skills/deploy/SKILL.md", executorkeep.LeftDelivered)
+	res := applyTurn(t, harnessWriter(t, n, objects), ht)
+
+	set := harnessSet(t, n)
+	row, ok := fileIn(set, "memory/big.md")
+	if !ok || row.Inline || row.Object.Key != sealed.Object.Key {
+		t.Fatalf("the sealed file's row is %+v; want it naming the capture's object %s", row, sealed.Object.Key)
+	}
+	want := []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
+	if !slices.Equal(res.LeftOut.Files, want) || set.LeftOut == nil || !slices.Equal(set.LeftOut.Files, want) {
+		t.Errorf("the apply named left out %+v and the set %+v; want %+v", res.LeftOut, set.LeftOut, want)
+	}
+}
+
+// AN APPLY THAT CHANGES NO FILE STILL RECORDS WHAT IT LEFT OUT: a take a
+// still-running harness or a rewritten launch record keeps from merging names
+// its files on the log beside the set, keeping every file as it stood, and
+// the next apply that leaves nothing out clears the naming.
+//
+// Mutation: publish nothing for an apply with no file, and the set never
+// names them; leave the naming on an empty apply, and it outlives its take.
+func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("kept"))))
+	ht := turnOf(newTurnID())
+	ht.LeftOut.Add("memory/a.md", executorkeep.LeftStillRunning)
+	applyTurn(t, w, ht)
+	set := harnessSet(t, n)
+	want := []executorkeep.LeftOut{{Path: "memory/a.md", Why: executorkeep.LeftStillRunning}}
+	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "kept" {
+		t.Errorf("the file reads %+v after an apply of no file; want it as kept", f)
+	}
+	if set.LeftOut == nil || set.LeftOut.Turn != ht.Provenance.Turn || !slices.Equal(set.LeftOut.Files, want) {
+		t.Fatalf("the set's left-out row is %+v; want %+v of turn %s", set.LeftOut, want, ht.Provenance.Turn)
+	}
+	applyTurn(t, w, turnOf(newTurnID()))
+	if set := harnessSet(t, n); set.LeftOut != nil {
+		t.Errorf("an apply that left nothing out kept %+v named", set.LeftOut)
+	}
+}
+
+// A CHANGE NO CAPTURE MAKES IS REFUSED, NEVER GUESSED AT: content inline and
+// in an object at once, inline content its digest does not name, and a base
+// keying one entry twice. Mutation: drop a check, and that change applies.
+func TestAChangeNoCaptureMakesIsRefused(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	both := memory("memory/a.md", nil, some("A"))
+	both.Object = &executorkeep.SealedObject{}
+	lying := memory("memory/a.md", nil, some("A"))
+	lying.Digest = executorkeep.FileDigest("B")
+	twice := memory("memory/a.md", some("A"), some("B"))
+	twice.Base.Entries = append(twice.Base.Entries, twice.Base.Entries[0])
+	for name, f := range map[string]executorkeep.FileChange{"inline and sealed": both, "a lying digest": lying,
+		"a base keyed twice": twice} {
+		if _, err := w.ApplyHarnessTurn(t.Context(), engineCall(), turnOf(newTurnID(), f)); !errors.Is(err,
+			executordomain.ErrInvalid) {
+			t.Errorf("%s: the apply answered %v; want ErrInvalid", name, err)
+		}
+	}
+}
+
+// personDelete is a person's delete as the engine's port publishes it: the
+// person as the call's actor, under the request's own operation.
+func personDelete(path, entry string) executordomain.Call {
+	by := iam.Actor{Name: "jane", Kind: iam.ActorHuman, OperatorID: "session:jane-1"}
+	return executordomain.Call{By: by, OpID: executordomain.HarnessRemoveOpID(time.Now(), newTurnID(), by,
+		"ana", "claude-code", path, entry)}
+}
+
+// A PERSON DELETES A FILE AND ITS INDEX LINES GO: every entry of another file
+// whose format refers to the path deleted goes with it, and the rest stay.
+// Mutation: skip the index rule on a person's delete, and the index still
+// names the file.
+func TestAPersonDeletesAFileAndItsIndexLinesGo(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md about a\n- memory/b.md about b\n")),
+		memory("memory/a.md", nil, some("A")), memory("memory/b.md", nil, some("B"))))
+
+	res, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
+		"memory/b.md")
+	if err != nil || res.Outcome != statelog.OutcomeApplied || !res.Recorded {
+		t.Fatalf("the person's delete answered (%+v, %v)", res, err)
+	}
+	set := harnessSet(t, n)
+	if _, ok := fileIn(set, "memory/b.md"); ok {
+		t.Error("the file deleted is still kept")
+	}
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != "- memory/a.md about a\n" {
+		t.Errorf("the index is %q after the delete, want only the line naming what is kept", f.Content)
+	}
+	if _, ok := fileIn(set, "memory/a.md"); !ok {
+		t.Error("a file the delete did not name went with it")
+	}
+}
+
+// A PERSON'S DELETE OF A CLAUDE CODE MEMORY TAKES ITS MEMORY.md LINE: the
+// delete goes through the writer's registered formats, so Claude Code's own
+// index drops the line naming the topic file deleted, and keeps the rest.
+// Mutation: plan a person's delete with no format, or the whole file's, and
+// the index still points at a file that is gone.
+func TestAPersonsDeleteOfAClaudeMemoryTakesItsIndexLine(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(),
+		change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some("- [A](a.md) - about a\n- [B](b.md) - about b\n")),
+		memory("a.md", nil, some("A")), memory("b.md", nil, some("B"))))
+
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("b.md", ""), "ana", "claude-code",
+		"b.md"); err != nil {
+		t.Fatalf("the person's delete: %v", err)
+	}
+	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Content != "- [A](a.md) - about a\n" {
+		t.Errorf("MEMORY.md is %q after b.md's delete, want only a.md's line", f.Content)
+	}
+}
+
+// A PERSON DELETES ONE ENTRY, AND AN EMPTIED FILE GOES: deleting a file's last
+// entry removes the file, and with it every index line naming it. Mutation:
+// keep a file with no entry, and an empty index stays behind.
+func TestAPersonDeletesOneEntryAndAnEmptiedFileGoes(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md a\n"))))
+
+	res, err := w.RemoveHarnessEntry(t.Context(), personDelete("MEMORY.md", "memory/a.md"), "ana",
+		"claude-code", "MEMORY.md", "memory/a.md")
+	if err != nil || !res.Recorded {
+		t.Fatalf("the entry's delete answered (%+v, %v)", res, err)
+	}
+	if f, ok := fileIn(harnessSet(t, n), "MEMORY.md"); ok {
+		t.Errorf("the index emptied of its last entry is still kept as %q", f.Content)
+	}
+}
+
+// THE DELETE RECORD NAMES THE PERSON, not `system`: the record's actor and
+// every row it rewrote carry who asked (ADR-0073's amendment). Mutation:
+// publish it under the engine's own actor, and both name `system`.
+func TestTheDeleteRecordNamesThePerson(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md a\n- memory/b.md b\n")),
+		memory("memory/b.md", nil, some("B"))))
+
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
+		"memory/b.md"); err != nil {
+		t.Fatal(err)
+	}
+	record, err := executordomain.Decode(lastRecord(t, n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Actor != "jane" || record.ActorKind != iam.ActorHuman {
+		t.Errorf("the delete's record names %s (%s), want the person, jane", record.Actor, record.ActorKind)
+	}
+	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.WrittenBy != "jane" {
+		t.Errorf("the index the delete rewrote names %q its writer, want the person, jane", f.WrittenBy)
 	}
 }

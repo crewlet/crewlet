@@ -82,7 +82,6 @@ const seat = (over: Partial<DerivedSeat> & Pick<DerivedSeat, "handle" | "name">)
   managers: null,
   reports: null,
   auto_reports: null,
-  onboarding_chain: null,
   ...over,
 });
 
@@ -1026,7 +1025,7 @@ describe("llmChain", () => {
   test("reads all three shapes the engine marshals", () => {
     expect(llmChain("fast")).toEqual(["fast"]);
     expect(llmChain(["fast", "backup"])).toEqual(["fast", "backup"]);
-    expect(llmChain({ default: "big", judge: "tiny", triage: "fast" })).toEqual([
+    expect(llmChain({ default: "big", review: "tiny", triage: "fast" })).toEqual([
       "big",
       "tiny",
       "fast",
@@ -1044,23 +1043,23 @@ describe("llmChain", () => {
 
   // THE SAME KEY REACHED THROUGH TWO PHASES IS NOT TWO MODELS. Without this
   // the common mapping — one strong model for most phases, a cheap one for the
-  // judge — reads as five models on the seat page.
+  // triage — reads as four models on the seat page.
   test("one key named by several phases is listed once", () => {
-    expect(llmChain({ default: "big", review: ["big", "tiny"], judge: "tiny" })).toEqual([
+    expect(llmChain({ default: "big", review: ["big", "tiny"], triage: "tiny" })).toEqual([
       "big",
       "tiny",
     ]);
   });
 
   // A PHASE FALLS BACK TO `default`, exactly as the engine's own resolution
-  // does — so asking for the judge of a seat that never named one answers the
-  // model the judge will actually run on.
+  // does — so asking for the triage of a seat that never named one answers the
+  // model the triage will actually run on.
   test("a named phase falls back to default", () => {
-    const llm = { default: "big", judge: "tiny" };
-    expect(llmChain(llm, "judge")).toEqual(["tiny"]);
+    const llm = { default: "big", triage: "tiny" };
+    expect(llmChain(llm, "triage")).toEqual(["tiny"]);
     expect(llmChain(llm, "review")).toEqual(["big"]);
     // And a flat chain answers the same for every phase, because it is one.
-    expect(llmChain(["fast", "backup"], "judge")).toEqual(["fast", "backup"]);
+    expect(llmChain(["fast", "backup"], "triage")).toEqual(["fast", "backup"]);
   });
 });
 

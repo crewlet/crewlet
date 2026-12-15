@@ -7,7 +7,7 @@
  *
  * EXACTLY WHAT `internal/api/queries` SENDS, held there by
  * `TestTheHarnessMemoryScreenReadsWhatTheAnswersSend` in both directions, the
- * two unions the engine's own closed sets. Every text in it is the harness's
+ * three unions the engine's own closed sets. Every text in it is the harness's
  * or a model's words, redacted by the engine at the read: a screen shows it
  * as plain text, never as markup.
  */
@@ -30,6 +30,8 @@ export interface HarnessTurnRead {
   /** At most eight authors named; the rest are counted in `more_authors`. */
   authors: HarnessAuthor[];
   more_authors: number;
+  /** The count stopped at `more_authors`: more than that many. */
+  more_authors_past: boolean;
   /** Something it read came from outside the company. */
   outside: boolean;
   /** It read web content nothing attributes. */
@@ -63,10 +65,43 @@ export interface HarnessMemoryFile extends HarnessFileRow {
   entries: HarnessMemoryEntry[];
 }
 
-/** One harness's files of a seat, in path order. */
+/** Why an apply left a file out, in the engine's words
+ *  (`executorkeep.LeftOutReasons`). A newer build's reason is sent as it came,
+ *  so a file's `why` is read as text. */
+export type HarnessLeftOutWhy =
+  | "too_large"
+  | "not_text"
+  | "bad_path"
+  | "over_set"
+  | "no_room"
+  | "delivered"
+  | "unbased"
+  | "unapplied"
+  | "readers_unknown"
+  | "still_running";
+
+/** One file an apply left out, and why. */
+interface HarnessLeftOutFile {
+  path: string;
+  why: string;
+}
+
+/** What a set's newest apply left out, kept on the executor log beside the
+ *  set: the turn whose take it was, when it was applied, the files named and
+ *  how many more. */
+export interface HarnessMemoryLeftOut {
+  turn_id: string;
+  at: string;
+  files: HarnessLeftOutFile[];
+  more: number;
+}
+
+/** One harness's files of a seat, in path order, and what its newest apply
+ *  left out (null where it left nothing out). */
 export interface HarnessMemorySet {
   harness: string;
   files: HarnessMemoryFile[];
+  left_out: HarnessMemoryLeftOut | null;
 }
 
 /** A page of a seat's harness memory, a harness at a time in name order. */

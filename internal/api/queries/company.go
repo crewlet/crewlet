@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
@@ -20,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
@@ -883,142 +884,64 @@ func (s Sources) agentSeatID(handle string) (string, bool) {
 	return id.String(), true
 }
 
-// memorySeat is the AGENT seat a handle names, as the memory reader is handed
-// it: its agent id, which its lease, diary and onboarding are keyed by, and its
-// handle, which its episodes and conversation ledger are filed under.
+// trailedSeat is the agent seat a trail question is about, resolved here from
+// the org the answer is made of, since the node that answers may hold a
+// different org from the node that asked. TWO NAMES, because a seat's trail is
+// keyed two ways: ID is its derived agent id (ADR-0013), which its lease and
+// its runs are keyed by; Handle is its handle, which its sessions are filed
+// under.
+type trailedSeat struct {
+	ID     uuid.UUID
+	Handle string
+}
+
+// agentSeat is the AGENT seat a handle names, as a trail read is handed it.
 //
-// False for a human seat — a person keeps no memory here — for a handle no
+// False for a human seat — a person keeps no trail here — for a handle no
 // seat answers to, and on a node with no company to resolve against.
-func memorySeat(organization *org.Organization, handle string) (memread.Seat, bool) {
+func agentSeat(organization *org.Organization, handle string) (trailedSeat, bool) {
 	if organization == nil {
-		return memread.Seat{}, false
+		return trailedSeat{}, false
 	}
 	role := organization.AgentSeatByHandle(handle)
 	id, ok := organization.AgentIDFor(role)
 	if !ok {
-		return memread.Seat{}, false
+		return trailedSeat{}, false
 	}
-	return memread.Seat{ID: id, Handle: role.Handle()}, true
+	return trailedSeat{ID: id, Handle: role.Handle()}, true
 }
 
-// trailSeat resolves the seat a question about a SEAT'S TRAIL — what it
-// remembers, what it said — is asked about, and decides the caller may read
+// trailSeat resolves the seat a question about a SEAT'S TRAIL — what it said
+// in its executor sessions — is asked about, and decides the caller may read
 // it. An absent name is the caller's own seat; an unbound caller has no trail
 // ([errNoSeat], whose remedy is a binding). The name is resolved by
 // [iam.OwnerOf] first, through [Sources.recordHandle], so a LOGIN is never
 // read as a handle. The authority is [authz.ActionSeatTrailRead], the one verb
 // every trail question asks (the seat, its lead or an admin, ADR-0033),
 // registered as [DecidedBy]: this is the ONLY place the decision is made.
-func (s Sources) trailSeat(ctx context.Context, asked string) (memread.Seat, error) {
+func (s Sources) trailSeat(ctx context.Context, asked string) (trailedSeat, error) {
 
 	principal, how := iam.From(ctx)
 	if how == iam.Unknown {
-		return memread.Seat{}, unresolved(ctx, "seat trail")
+		return trailedSeat{}, unresolved(ctx, "seat trail")
 	}
 	if asked == "" {
 		if principal.Seat == "" {
-			return memread.Seat{}, errNoSeat
+			return trailedSeat{}, errNoSeat
 		}
 		asked = principal.Seat
 	}
 	handle, err := s.recordHandle(ctx, authz.ActionSeatTrailRead, asked)
 	if err != nil {
-		return memread.Seat{}, err
+		return trailedSeat{}, err
 	}
-	seat, ok := memorySeat(s.organization(), handle)
+	seat, ok := agentSeat(s.organization(), handle)
 	if !ok {
-		return memread.Seat{}, fmt.Errorf("%w: no agent seat answers to %q. "+
+		return trailedSeat{}, fmt.Errorf("%w: no agent seat answers to %q. "+
 			"A seat's trail is an agent's, and a person keeps none here",
 			ErrNotFound, asked)
 	}
 	return seat, nil
-}
-
-// agentMemory answers a seat's memory: its diary, its episodes and whether it
-// onboarded — each with its total — ANSWERED BY THE SEAT'S HOLDER, which the
-// answer names (`held_by`). See [Sources.Memory] for why.
-//
-// `id` is the seat's handle, or a person's login; `limit` pages
-// every collection (at most [memread.PageLimit]); a profile's summary asks for
-// one, since the totals and the latest reflection travel whatever the page.
-func (s Sources) agentMemory(ctx context.Context, p Params) (any, error) {
-	id := strings.TrimSpace(p.String("id"))
-	if id == "" {
-		return nil, fmt.Errorf("%w: agent_memory needs an id", ErrBadParams)
-	}
-	seat, err := s.trailSeat(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	memory, err := s.Memory.Memory(ctx, seat, memread.MemoryQuery{Limit: p.Int("limit", 0)})
-	if err != nil {
-		return nil, err
-	}
-	return memory, nil
-}
-
-// agentEpisode answers one of a seat's episodes WHOLE — what it was asked and
-// what it did, complete — where `agent_memory` lists each as its opening.
-// ANSWERED BY THE SEAT'S HOLDER, as `agent_memory` is and for its reason; an
-// episode the seat no longer holds (the retention pass dropped it since it
-// was listed) is `episode: null`, an ordinary absence.
-func (s Sources) agentEpisode(ctx context.Context, p Params) (any, error) {
-	id := strings.TrimSpace(p.String("id"))
-	episode := strings.TrimSpace(p.String("episode"))
-	if id == "" || episode == "" {
-		return nil, fmt.Errorf("%w: agent_episode needs the seat's id and an episode", ErrBadParams)
-	}
-	// THE SAME SEAT, BY THE SAME RULE, as the listing it opens one row of:
-	// resolved through [Sources.trailSeat] and decided by
-	// [authz.ActionSeatTrailRead], so an episode is never readable by
-	// somebody its seat's memory is refused to.
-	seat, err := s.trailSeat(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return s.Memory.Episode(ctx, seat, episode)
-}
-
-// memoryOverview answers every agent seat's memory totals (diary, episodes)
-// and newest reflection, counted by the node holding the seat,
-// with the `coverage` naming every holder asked.
-// EVERY AGENT SEAT IN THE CHART, in handle order, uncapped: a cut list hid
-// the seats a reader looked for. A seat no node holds is still a row
-// (`held_by: none`), since a missing seat reads as one that does not exist.
-//
-// DECIDED PER SEAT by [authz.ActionSeatTrailRead]: every seat for an admin, a
-// lead's own agents, an empty list (not a refusal) for anybody else; decided
-// once on no seat, the owner-or-lead rule refuses everybody. A SEAT THIS NODE
-// CANNOT DECIDE MAKES THE WHOLE ANSWER UNAVAILABLE: a short list reads as
-// memory gone.
-func (s Sources) memoryOverview(ctx context.Context, _ Params) (any, error) {
-	principal, how := iam.From(ctx)
-	if how == iam.Unknown {
-		return nil, unresolved(ctx, "memory_overview")
-	}
-	organization := s.organization()
-	var seats []memread.Seat
-	if organization != nil {
-		for role := range organization.AllRoles() {
-			seat, ok := memorySeat(organization, role.Handle())
-			if !ok {
-				continue
-			}
-			d := authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
-				authz.Object{Kind: authz.KindPerson, ID: seat.Handle, Owner: seat.Handle},
-				s.Chart, s.FleetTime)
-			switch {
-			case d.Unknown():
-				return nil, fmt.Errorf("%w: this node cannot yet decide whose "+
-					"memory the caller may read (%s on %s): %w", ErrUnavailable,
-					authz.ActionSeatTrailRead, seat.Handle, d.Err)
-			case d.Allowed:
-				seats = append(seats, seat)
-			}
-		}
-	}
-	slices.SortFunc(seats, func(a, b memread.Seat) int { return cmp.Compare(a.Handle, b.Handle) })
-	return s.Memory.Overview(ctx, seats)
 }
 
 // countOrNil renders an outcome count, or null when nothing was counted.

@@ -94,9 +94,7 @@ func atMost(v float64) *float64 { return &v }
 var settingRanges = map[string]Range{
 	"turn_engine.max_iterations":             {Min: 1},
 	"turn_engine.delegation_depth_limit":     {Min: 1},
-	"turn_engine.extension_round_step":       {Min: 1},
 	"turn_engine.executor_min_budget_tokens": {Min: 0},
-	"turn_engine.onboarding_max_tool_rounds": {Min: 0},
 
 	// THE DELEGATED-DECISION LIMITS (delegated.Limits). A deadline under
 	// five minutes reaches people before a delegate's turn can answer, and
@@ -162,4 +160,23 @@ func (p *problems) withinSaying(path Path, value float64, why, said string) {
 		detail += ": " + why
 	}
 	*p = append(*p, &Fault{Path: path, Kind: ErrOutOfRange, Detail: detail, Range: &r, Said: said})
+}
+
+// ---- shared numeric checks ------------------------------------------- //
+//
+// A count that must be at least one, or one that may be zero. Written once
+// per shape so two errors about different fields read alike.
+
+func positive(path Path, field string, value int) error {
+	if value < 1 {
+		return fault(at(path, field), ErrOutOfRange, "must be at least 1, got %d", value)
+	}
+	return nil
+}
+
+func nonNegative(path Path, field string, value int) error {
+	if value < 0 {
+		return fault(at(path, field), ErrOutOfRange, "must not be negative, got %d", value)
+	}
+	return nil
 }

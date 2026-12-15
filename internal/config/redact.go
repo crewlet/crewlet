@@ -96,9 +96,8 @@ func copyMasking(src, dst reflect.Value, secret bool) {
 		// Reflection can neither read nor set an unexported field on its
 		// own, so walking the exported fields alone left each one at its
 		// zero value in the copy. That is not cosmetic: a [Toggle] keeps
-		// its state unexported, so every explicit `enabled: false`,
-		// `learning_enabled: false` and `shared: false` read as UNSET on
-		// every config read, and a GET-edit-PUT round trip re-enabled a
+		// its state unexported, so every explicit `enabled: false` and
+		// `shared: false` read as UNSET on every config read, and a GET-edit-PUT round trip re-enabled a
 		// disabled schedule without anybody touching it. Copying the
 		// struct carries that state; the walk below then replaces every
 		// exported field with its own deep, masked copy, so nothing a

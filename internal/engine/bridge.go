@@ -405,6 +405,15 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 	if l.nudge != nil && ((sandbox.EndsRun(call.Name) && !call.Failed) || call.Held) {
 		l.nudge(ctx, sandbox.Nudge{TurnID: runID, LaunchID: launch, Why: sandbox.NudgeSubmitted})
 	}
+	// WHO WROTE WHAT THE CALL HANDED OVER, onto the turn's memory ledger
+	// ([sandbox.PendingRun.MemoryAuthors]), which the seat's harness memory is
+	// attributed by. Logged, never returned: the call ran and is recorded.
+	if len(call.Read) > 0 {
+		if _, addErr := l.store.AddMemoryAuthors(ctx, runID, call.Read); addErr != nil {
+			l.logger().WarnContext(ctx, "bridge_call_authors_unrecorded", "run_id", runID, "tool", call.Name,
+				"error", addErr.Error())
+		}
+	}
 	return err
 }
 

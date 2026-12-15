@@ -38,8 +38,8 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // escalation section on every turn. No tool catalogue is measured,
 // since the harness delivers the definitions and the prompt lists none. The
 // code sections render only for a seat of a company hosting code, so their room
-// is charged to those prompts alone. Measured at ~941, so ~3% headroom: the
-// next sentence must justify a raise here.
+// is charged to those prompts alone. Measured at ~1,107 with `## Your memory`
+// (~77, ADR-0211), so ~3% headroom: the next sentence must justify a raise.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -47,7 +47,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 970)
+	withinBudget(t, "executor", p, 1140)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -113,7 +113,7 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~2,516 (the prose of both prompts with every gated section, the
+// Measured at ~2,682 (the prose of both prompts with every gated section, the
 // ~1,000-token roster allowance and the `## Human colleagues` note this fixture
 // triggers), ~0.9% under wholeTurnBudget: the next thing that wants room takes
 // it out of the allowance, or raises the budget with its reason recorded here.
@@ -142,7 +142,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 2540
+const wholeTurnBudget = 2705
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

@@ -313,9 +313,8 @@ const (
 
 	// maxRecordRounds is how many rounds a record lists, each with everything
 	// of it ([keptRounds]); past it the first and newest halves. A company
-	// sets round caps without a ceiling (onboarding's and a judge's
-	// extension); this is over twenty times the largest default cap,
-	// onboarding's ten.
+	// sets no round cap on a collected executor run, whose harness's loop takes
+	// as many rounds as it does; this window is what bounds its record.
 	maxRecordRounds = 256
 )
 

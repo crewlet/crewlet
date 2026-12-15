@@ -75,7 +75,7 @@ func TestAReservedContainerIsRefusedAsAUnitsOwn(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, doc, want string }{
 		{"the skills container", "name: Acme\nunits:\n  - name: Eng\n    space: TS\n", "tool-skill pages"},
-		{"the root space", "name: Acme\nunits:\n  - name: Eng\n    space: HOME\n", "root Onboarding page"},
+		{"the root space", "name: Acme\nunits:\n  - name: Eng\n    space: HOME\n", "the organisation's own pages"},
 		{"a moved skills container", "name: Acme\nknowledge:\n  skills_container: SK\nunits:\n  - name: Eng\n    space: SK\n", "tool-skill pages"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
