@@ -52,29 +52,34 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		return `xai-grok-agent-host usage {"usage":{"invocationId":"` + id +
 			`","usage":{"inputTokens":10,"outputTokens":1,"inputTokensDetails":{"cachedTokens":0}}}}` + "\n"
 	}
+	rollout := `{"timestamp":"t","ordinal":5,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_5",` +
+		`"usage":{"input_tokens":5,"output_tokens":1},"turn_token_usage":{"input_tokens":5,"output_tokens":1}}}` + "\n"
+	child := strings.Replace(museEvent(2, "model_completed"), `"kind":"model_completed"`,
+		`"kind":"model_completed","usage":{"input_tokens":9,"output_tokens":1}`, 1) + "\n"
 	wire := `{"type":"usage.record","agentId":"main","usage":{"inputOther":7,"output":1},"usageScope":"turn"}` + "\n"
-	// Each runner's records, by path, and the paths refused, one a row. A
-	// day's or workspace's directory is closed alone, a link to one being
-	// followed, and no directory stands for a directory: an empty one holds no
-	// record, which is none refused.
+	// Each runner's records, by path, as the run writes them, what it is charged
+	// of them, whole, and the paths refused, one a row: a file's, or a
+	// directory's, under a name ending in a slash, for which no directory stands:
+	// an empty one holds no record, which is none refused.
 	for _, c := range []struct {
 		harness executor.Harness
+		in, out int
 		records func(p executor.Paths) map[string]string
 		refused func(p executor.Paths) map[string]string
 	}{
-		{executor.Codex{}, func(p executor.Paths) map[string]string {
-			return map[string]string{p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-00-" + fixtureSession + ".jsonl": codexUsageRecord(5) + "\n"}
+		{executor.Codex{}, 5, 1, func(p executor.Paths) map[string]string {
+			return map[string]string{p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-00-" + fixtureSession + ".jsonl": rollout}
 		}, func(p executor.Paths) map[string]string {
 			return map[string]string{"its rollout": p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-00-" + fixtureSession + ".jsonl",
-				"its day": p.CodexSessions() + "/2026/11/25"}
+				"its day/": p.CodexSessions() + "/2026/11/25", "its sessions/": p.CodexSessions()}
 		}},
-		{executor.Copilot{}, func(p executor.Paths) map[string]string {
+		{executor.Copilot{}, 5, 1, func(p executor.Paths) map[string]string {
 			return map[string]string{p.CopilotHome() + "/session-state/" + fixtureSession + "/events.jsonl": copilotUsage(5) + "\n"}
 		}, func(p executor.Paths) map[string]string {
 			dir := p.CopilotHome() + "/session-state/" + fixtureSession
-			return map[string]string{"its journal": dir + "/events.jsonl", "its session": dir}
+			return map[string]string{"its journal": dir + "/events.jsonl", "its session/": dir, "every session/": p.CopilotHome() + "/session-state"}
 		}},
-		{executor.GeminiCLI{}, func(p executor.Paths) map[string]string {
+		{executor.GeminiCLI{}, 3, 1, func(p executor.Paths) map[string]string {
 			return map[string]string{
 				p.GeminiChats() + "/session-2026-11-25T00-00-" + fixtureSession[:8] + ".jsonl": `{"sessionId":"` + fixtureSession + `"}` +
 					"\n" + geminiEntry("r1", `{"input":3,"output":1}`) + "\n",
@@ -82,41 +87,46 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			}
 		}, func(p executor.Paths) map[string]string {
 			return map[string]string{"its chat file": p.GeminiChats() + "/session-2026-11-25T00-00-" + fixtureSession[:8] + ".jsonl",
-				"the earlier responses": p.GeminiUsageBefore()}
+				"the earlier responses": p.GeminiUsageBefore(), "its chats/": p.GeminiChats()}
 		}},
-		{executor.Grok{}, func(p executor.Paths) map[string]string {
+		{executor.Grok{}, 30, 3, func(p executor.Paths) map[string]string {
 			return map[string]string{p.GrokDaemonLogs() + "/daemon-1-aa.log": grokLine("a"),
 				p.GrokDaemonLogs() + "/daemon-2-bb.log": grokLine("b") + grokLine("c")}
 		}, func(p executor.Paths) map[string]string {
-			return map[string]string{"one of its logs": p.GrokDaemonLogs() + "/daemon-2-bb.log", "its logs": p.GrokDaemonLogs(),
+			return map[string]string{"one of its logs": p.GrokDaemonLogs() + "/daemon-2-bb.log", "its logs/": p.GrokDaemonLogs(),
 				"the launch's sizes": p.GrokDaemonStart()}
 		}},
-		{executor.Hermes{}, func(p executor.Paths) map[string]string {
+		{executor.Hermes{}, 4, 1, func(p executor.Paths) map[string]string {
 			return map[string]string{p.HermesRecord(): `{"turn_id":"t_1","finish_reason":"stop","usage":{"input_tokens":4,"output_tokens":1}}` + "\n",
 				p.HermesRunStart(): "t 1\n", p.HermesCarry(): string(executor.HermesCarryScript)}
 		}, func(p executor.Paths) map[string]string {
 			return map[string]string{"its record": p.HermesRecord()}
 		}},
-		{executor.Kimi{}, func(p executor.Paths) map[string]string {
+		{executor.Kimi{}, 14, 2, func(p executor.Paths) map[string]string {
 			agents := p.KimiSessions() + "/wd_1/session_1/agents"
 			return map[string]string{agents + "/main/wire.jsonl": wire, agents + "/agent-0/wire.jsonl": wire}
 		}, func(p executor.Paths) map[string]string {
 			agents := p.KimiSessions() + "/wd_1/session_1/agents"
-			return map[string]string{"a subagent's record": agents + "/agent-0/wire.jsonl", "its agents": agents,
-				"its workspace":    p.KimiSessions() + "/wd_1",
+			return map[string]string{"a subagent's record": agents + "/agent-0/wire.jsonl", "its agents/": agents,
+				"its workspace/": p.KimiSessions() + "/wd_1", "its session/": p.KimiSessions() + "/wd_1/session_1",
+				"a subagent/": agents + "/agent-0", "its sessions/": p.KimiSessions(),
 				"the lines before": p.KimiLinesBefore()}
 		}},
-		{executor.Muse{}, func(p executor.Paths) map[string]string {
+		{executor.Muse{}, 9, 1, func(p executor.Paths) map[string]string {
 			dir := p.MuseSessions() + "/2026/11/25/" + fixtureSession
 			return map[string]string{dir + "/session.jsonl": museEvent(1, "model_input_trace_recorded") + "\n",
-				dir + "/subagent/t1/session.jsonl": museEvent(2, "model_completed") + "\n"}
+				dir + "/subagent/t1/session.jsonl": child}
 		}, func(p executor.Paths) map[string]string {
 			dir := p.MuseSessions() + "/2026/11/25/" + fixtureSession
-			return map[string]string{"its thread": dir + "/session.jsonl", "its day": p.MuseSessions() + "/2026/11/25", "a subagent's record": dir + "/subagent/t1/session.jsonl",
-				"its subagents": dir + "/subagent", "the lines before": p.MuseChildLines()}
+			return map[string]string{"its thread": dir + "/session.jsonl", "its day/": p.MuseSessions() + "/2026/11/25",
+				"its year/": p.MuseSessions() + "/2026", "its session/": dir, "its task/": dir + "/subagent/t1", "a subagent's record": dir + "/subagent/t1/session.jsonl",
+				"its subagents/": dir + "/subagent", "the lines before": p.MuseChildLines()}
 		}},
 	} {
-		collect := func(t *testing.T, refuse func(executor.Paths) string) sandbox.Result {
+		// collect is the run collected: its records, an earlier run's where
+		// earlier, then refuse, the shell that stands something else for one, with
+		// a bin of programs its scripts find first.
+		collect := func(t *testing.T, earlier bool, refuse func(p executor.Paths, bin string) string) sandbox.Result {
 			t.Helper()
 			local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
 			if err != nil {
@@ -133,10 +143,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if c.harness.Name() == executor.KimiName {
 				session = "session_1"
 			}
+			written := ""
 			for path, content := range c.records(p) {
-				if err := box.WriteFile(t.Context(), path, []byte(content)); err != nil {
-					t.Fatal(err)
-				}
+				written += "mkdir -p " + shellword.Quote(filepath.Dir(path)) + " && printf %s " + shellword.Quote(content) +
+					" > " + shellword.Quote(path) + "\n"
 			}
 			if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
 				t.Fatal(err)
@@ -151,14 +161,20 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				}
 			}
 			before, after := executor.RecordParts(t, c.harness, p, session)
+			refused := ""
 			if refuse != nil {
-				before += refuse(p) + "\n"
+				refused = refuse(p, box.bin) + "\n"
+			}
+			if earlier {
+				before = "k=yes\n" + written + refused + before
+			} else {
+				before = "k=no\n" + before + written + refused
 			}
 			// A READ THAT WAITS on a pipe is ended here with whatever program of
 			// the script waits, and fails the row.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			script := exec.CommandContext(ctx, sh, "-c", "cd "+shellword.Quote(p.Home)+"\n"+before+after)
+			script := exec.CommandContext(ctx, sh, "-c", "cd "+shellword.Quote(p.Home)+"\nPATH="+shellword.Quote(box.bin)+":$PATH\n"+before+after)
 			script.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			script.Cancel = func() error { return syscall.Kill(-script.Process.Pid, syscall.SIGKILL) }
 			added, err := script.Output()
@@ -179,10 +195,12 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				}
 			}
 			runner := executor.New(c.harness)
-			if executor.StoreCounted(c.harness) {
+			// Hermes's count reads the record by itself, with none of [failReads]'s programs.
+			_, failing := os.Stat(filepath.Join(box.bin, "sed"))
+			if executor.StoreCounted(c.harness) && (failing != nil || c.harness.Name() != executor.HermesName) {
 				// THE LIVE COUNT ASKS THE BOX ALONE, with no stream to say it.
 				live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 1000})).Read(t.Context(), box)
-				if root := os.Geteuid() == 0; (err != nil) != (refuse != nil) && !root { // permissions close nothing to root.
+				if root := os.Geteuid() == 0; (err != nil) != (refuse != nil) && !root && !earlier { // permissions close nothing to root.
 					t.Errorf("the live count read %+v (%v); want an error where a record is refused, and none where none is", live, err)
 				}
 			}
@@ -195,48 +213,107 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		withheld := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused}
 		whole := func(t *testing.T, res sandbox.Result) {
 			t.Helper()
+			if res.InputTokens != c.in || res.OutputTokens != c.out {
+				t.Errorf("charged %d in, %d out, want its records' %d and %d", res.InputTokens, res.OutputTokens, c.in, c.out)
+			}
 			if !res.Success || res.SpendGapWhy == types.SpendWhyRecordRefused || slices.Contains(res.Withheld, withheld) {
 				t.Errorf("success %v (%q), marked %q (%q), withheld %v; want every record read", res.Success, res.Error,
 					res.SpendGap, res.SpendGapWhy, res.Withheld)
 			}
 		}
+		short := func(t *testing.T, res sandbox.Result) {
+			t.Helper()
+			want := types.SpendCut
+			if res.InputTokens+res.OutputTokens+res.CacheReadTokens == 0 {
+				want = types.SpendUnknown
+			}
+			if res.SpendGap != want || res.SpendGapWhy != types.SpendWhyRecordRefused {
+				t.Errorf("charged %d in, %d out, marked %q (%q); want %q (%q)", res.InputTokens, res.OutputTokens,
+					res.SpendGap, res.SpendGapWhy, want, types.SpendWhyRecordRefused)
+			}
+			if !slices.Contains(res.Withheld, withheld) {
+				t.Errorf("withheld %v, want the record named", res.Withheld)
+			}
+			if res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+				t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
+			}
+		}
 		t.Run(c.harness.Name()+"/as the harness left them", func(t *testing.T) {
 			t.Parallel()
-			whole(t, collect(t, nil))
+			whole(t, collect(t, false, nil))
 		})
 		for what := range c.refused(executor.Paths{}) {
+			dir := strings.HasSuffix(what, "/")
 			for how, command := range unreadableBy {
-				if (what == "its day" || what == "its workspace") && how != "closed" || how == "a directory" &&
-					slices.Contains([]string{"its session", "its logs", "its agents", "its subagents"}, what) {
+				// WHAT REPLACES A DIRECTORY ABOVE THE RECORD'S OWN leaves the record
+				// gone, which is none refused; closed or a link, it still holds it.
+				if dir && how == "a directory" || how == "a pipe" &&
+					slices.Contains([]string{"its day/", "its year/", "its workspace/", "its task/"}, what) {
 					continue
 				}
-				t.Run(c.harness.Name()+"/"+what+"/"+how, func(t *testing.T) {
+				t.Run(c.harness.Name()+"/"+strings.TrimSuffix(what, "/")+"/"+how, func(t *testing.T) {
 					t.Parallel()
-					res := collect(t, func(p executor.Paths) string {
+					aside := filepath.Join(t.TempDir(), "aside")
+					res := collect(t, false, func(p executor.Paths, _ string) string {
 						at := c.refused(p)[what]
 						t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
-						return "set -- " + shellword.Quote(at) + "\n" + command
+						return "set -- " + shellword.Quote(at) + " " + shellword.Quote(aside) + "\n" + command
 					})
 					if how == "closed" && os.Geteuid() == 0 {
 						whole(t, res) // permissions close nothing to root.
 						return
 					}
-					want := types.SpendCut
-					if res.InputTokens+res.OutputTokens+res.CacheReadTokens == 0 {
-						want = types.SpendUnknown
-					}
-					if res.SpendGap != want || res.SpendGapWhy != types.SpendWhyRecordRefused {
-						t.Errorf("charged %d in, %d out, marked %q (%q); want %q (%q)", res.InputTokens, res.OutputTokens,
-							res.SpendGap, res.SpendGapWhy, want, types.SpendWhyRecordRefused)
-					}
-					if !slices.Contains(res.Withheld, withheld) {
-						t.Errorf("withheld %v, want the record named", res.Withheld)
-					}
-					if res.Success || !strings.Contains(res.Error, "its requests were not counted") {
-						t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
+					short(t, res)
+					if dir && res.InputTokens+res.OutputTokens >= c.in+c.out {
+						t.Errorf("charged %d in, %d out, as much as the records refused hold", res.InputTokens, res.OutputTokens)
 					}
 				})
 			}
+			if dir || c.harness.Name() == executor.GeminiCLIName {
+				continue
+			}
+			// A READ THAT FAILS on a plain file, which no judging of it foretells.
+			t.Run(c.harness.Name()+"/"+what+"/a failed read", func(t *testing.T) {
+				t.Parallel()
+				short(t, collect(t, false, func(p executor.Paths, bin string) string {
+					failReads(t, bin, c.refused(p)[what])
+					return ""
+				}))
+			})
 		}
+		if !slices.Contains([]string{executor.CodexName, executor.CopilotName, executor.GrokName, executor.KimiName,
+			executor.MuseName}, c.harness.Name()) {
+			continue
+		}
+		// AN EARLIER RUN'S RECORDS, whose lines this one's launch could not count,
+		// charge it nothing and are never taken for none.
+		t.Run(c.harness.Name()+"/not counted at the launch", func(t *testing.T) {
+			t.Parallel()
+			res := collect(t, true, func(_ executor.Paths, bin string) string {
+				executor.WriteHostProgram(t, filepath.Join(bin, "wc"), "#!/bin/sh\nexit 1\n")
+				return ""
+			})
+			if res.InputTokens+res.OutputTokens != 0 {
+				t.Errorf("charged %d in, %d out, an earlier run's", res.InputTokens, res.OutputTokens)
+			}
+			if c.harness.Name() != executor.GrokName {
+				short(t, res)
+			} else if res.Success || !strings.Contains(res.Error, "its requests were not counted") || !res.SpendGap.Gapped() {
+				// Its logs unmeasured, it is read off its stream alone.
+				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
+			}
+		})
+	}
+}
+
+// failReads puts in bin, for each program a script reads a record with, one
+// that fails where it is handed the file at refused and is the host's own
+// otherwise.
+func failReads(t *testing.T, bin, refused string) {
+	t.Helper()
+	for _, name := range []string{"awk", "cat", "sed", "tail"} {
+		real := prereqtest.OnPath(t, name, "a script reads a record with it", "install coreutils, sed and an awk")
+		executor.WriteHostProgram(t, filepath.Join(bin, name), "#!/bin/sh\nfor a; do [ \"$a\" != "+shellword.Quote(refused)+
+			" ] || exit 1; done\nexec "+shellword.Quote(real)+" \"$@\"\n")
 	}
 }

@@ -191,16 +191,17 @@ func kimiUsage(paths Paths) string {
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + kimiUsageMark + `"}'
   if [ -n "$s" ] && crrecords ` + q(paths.KimiSessions()) + `; then
-    kx=
-    for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*; do
-      if [ -d "$w" ] || [ "${w##*/}" = agents ]; then ! crrecords "$w" || kx=1; fi
-    done
-    [ -n "$kx" ] || crlisted ` + q(paths.KimiSessions()) + `
-    if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*/wire.jsonl; do
-      crrecord "$w" || continue
-      before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
-		q(paths.KimiLinesBefore()) + ` 2> /dev/null); before=${before:-0}
-      awk -v n="$before" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+    if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else for kd in ` + q(paths.KimiSessions()) + `/*; do
+      crdirect "$kd" || continue
+      [ -d "$kd" ] && crrecords "$kd/$s" && crrecords "$kd/$s/agents" || continue
+      for w in "$kd/$s"/agents/*; do
+        if [ -f "$w" ] && [ ! -L "$w" ]; then continue; fi
+        crrecords "$w" && crrecord "$w/wire.jsonl" || continue
+        w=$w/wire.jsonl
+        before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
+		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }
+        awk -v n="${before:-0}" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+      done
     done; fi
   fi
 else

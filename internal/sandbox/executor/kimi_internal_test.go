@@ -415,7 +415,7 @@ func TestKimisScriptAddsTheReportedSessionsRecords(t *testing.T) {
 	run := func(report string) string {
 		t.Helper()
 		write(paths.SessionReport(), report)
-		out, err := exec.Command(sh, "-c", "s=\n"+kimiSessionOf(paths)+kimiUsage(paths)).Output()
+		out, err := exec.Command(sh, "-c", "s=\n"+kimiLinesBefore(paths)+kimiSessionOf(paths)+kimiUsage(paths)).Output()
 		if err != nil {
 			t.Fatalf("the usage part of the script failed: %v", err)
 		}

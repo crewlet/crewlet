@@ -169,13 +169,13 @@ An executor run's spend is read off what its harness left in its box: its stream
 - **unknown**: nothing read states what the run spent. Its box was lost or stopped before it was read, its stream ended with no usage while it made requests, its stream is not a file the engine may read, its rollout lines did not read, an Antigravity CLI stream holds no event, or an OpenCode run continuing a session has no report of the session before it (charged nothing rather than the session's whole spend). The run is charged zero.
 - **cut**: part of it was read. A line past what the read keeps (a usage line's tokens unread), a stream still being written, a Claude Code result whose per-model figures did not read, a Gemini CLI run charged its chat file's sums, a Qwen Code run whose chat file is missing, not a file the engine may read, changed while read, behind its stream or holds a line or tokens it could not read, a Qwen Code run whose own usage file does not read or is not there, an Antigravity CLI run whose stream ended with no result, a Copilot or Muse Code compaction whose usage did not read, or a Grok Build run that wrote memory (`~/.grok/memory-v2`) its count leaves out, or was charged its stream in place of daemon logs it could not read whole. The run is charged what was read, a lower bound.
 
-A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, or one closed to the box's user. A capped run marked so is never a success, its requests not all counted. The records, by harness:
+A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, one closed to the box's user, or one whose read fails or runs out of time. So is one a link leads to, anywhere from the harness's own directory of records down, and one whose length as the run began could not be counted, since an earlier run's spend would be charged with it. A capped run marked so is never a success, its requests not all counted. The records, by harness:
 
 - **Codex**: its rollout.
 - **Copilot**: its session's `events.jsonl`, rotated files included.
 - **Gemini CLI**: its chat file, or the list of the responses its session held before the run. Its spend is whole all the same where its result states its totals.
 - **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them.
-- **Hermes Agent**: its plugin's record. Its session store, read for the count alone, leaves the cap unheld and the spend unmarked.
+- **Hermes Agent**: its plugin's record. Its session store, read for the count alone, leaves the cap unheld, and the spend unknown only where nothing else stated it.
 - **Kimi Code**: an agent's `wire.jsonl`, or the lines each held before the run.
 - **Muse Code**: its session's `session.jsonl`, a subagent's, or the lines a subagent's held before the run.
 

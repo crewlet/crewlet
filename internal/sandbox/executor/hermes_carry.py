@@ -312,14 +312,27 @@ def there(path):
         raise Unread("%s: %s" % (path, err.strerror))
     if not stat.S_ISREG(mode):
         raise Unread("%s is not a regular file" % path)
+    if not os.access(path, os.R_OK):
+        raise Unread("%s: permission denied" % path)
     return True
+
+
+def store(db_path):
+    """The session store at db_path open to read, None for none. The files SQLite opens beside it by itself, its
+    write-ahead log, that log's index and a rollback journal, are judged as it is. Never opened immutable, which
+    would open none of them: a live store's newest rows stand in the log alone."""
+    if not there(db_path):
+        return None
+    for beside in ("-wal", "-shm", "-journal"):
+        there(db_path + beside)
+    return sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
 
 
 def top(db_path):
     """The newest message id in the store: a launch's own rows are those above it."""
-    if not there(db_path):
+    db = store(db_path)
+    if db is None:
         return "ok 0"
-    db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     if db.execute("select 1 from sqlite_master where type = 'table' and name = 'messages'").fetchone() is None:
         return "ok 0"
     return "ok %d" % (db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
@@ -355,9 +368,9 @@ def requests(db_path, title, after, record):
 
 def loop_requests(db_path, title, after):
     """The store's part of [requests]."""
-    if not there(db_path):
+    db = store(db_path)
+    if db is None:
         return 0
-    db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     if db.execute("select 1 from sqlite_master where type = 'table' and name = 'messages'").fetchone() is None:
         return 0
     db.execute("begin")
@@ -373,7 +386,11 @@ def aux_requests(record):
     """The plugin record's auxiliary calls, one a line naming an aux_task; a line torn mid-write is none yet."""
     if not there(record):
         return 0
-    with open(record, encoding="utf-8", errors="replace") as f:
+    # Judged again on what was opened, which waits for no writer: something else may stand there by now.
+    fd = os.open(record, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with open(fd, encoding="utf-8", errors="replace") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Unread("%s is not a regular file" % record)
         lines = f.readlines()
     n = 0
     for line in lines:

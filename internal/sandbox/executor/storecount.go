@@ -26,6 +26,14 @@ type storeCounted interface {
 // not the store its harness writes, which a retry would read again.
 var errStoreAnswer = errors.New("executor: the run's session store does not read as its harness writes it")
 
+// storeCountWait bounds one count asked of the box, which answers
+// [errStoreAnswer] past it: 32 s, as [sandbox.FailureReadWait] bounds the
+// collection's other read of a file whose length is the box's to choose. One
+// past it is likely waiting on what was put in a record's place once it was
+// judged, and would hold the collection for the box's own two minutes
+// ([sandbox.ControlTimeout]) a count.
+const storeCountWait = sandbox.FailureReadWait
+
 // unreadStore is why a store's count could not be read where the box answered
 // ([refusedRecord], [errStoreAnswer]), "" for a box that did not or no error.
 func unreadStore(err error) sandbox.WithheldReason {
@@ -81,7 +89,7 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 	}
 	q := shellword.Quote
 	res, err := box.Exec(ctx, hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d %s",
-		q(paths.HermesStateDB()), q(session), after, q(paths.HermesRecord())), sandbox.ExecOptions{})
+		q(paths.HermesStateDB()), q(session), after, q(paths.HermesRecord())), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)
 	}

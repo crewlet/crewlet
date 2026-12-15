@@ -36,12 +36,13 @@ const grokUsageMark = "crewlet.grok_usage"
 
 // grokRunStart is the part of a run's script that records, as it begins, each
 // daemon log's size in bytes and name, a line each ([Paths.GrokDaemonStart]);
-// none written means the run's requests are not counted off the logs, and
-// gsz, the script's, says they were.
+// none written, a log that could not be measured among them, means the run's
+// requests are not counted off the logs, and gsz, the script's, says they were.
 func grokRunStart(paths Paths) string {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	return `gsz=; rm -f ` + start + ` && { for f in ` + q(paths.GrokDaemonLogs()) + `/*.log; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f##*/}"; fi; done; } > ` +
+	return unreadRecordShell + `gsz=; rm -f ` + start + ` && { gu=; crwhole ` + q(paths.GrokDaemonLogs()) + ` || gu=1; for f in ` +
+		q(paths.GrokDaemonLogs()) + `/*.log; do if crplain "$f"; then gb=$(wc -c < "$f") || gu=1; printf '%s %s\n' "${gb##* }" "${f##*/}"; elif crthere "$f"; then gu=1; fi; done; [ -z "$gu" ]; } > ` +
 		start + `.next && mv -f ` + start + `.next ` + start +
 		` && gsz=1 || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
 }
@@ -56,7 +57,7 @@ func grokRunStart(paths Paths) string {
 func grokDaemonPast(paths Paths) string {
 	q := shellword.Quote
 	return `if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
-		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `); ` +
+		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `) || { crunread; continue; }; ` +
 		`{ if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; } | ` +
 		`grep -e ` + q("^"+grokUsagePrefix) + ` -e ` + q("^"+unreadRecordMark+"$") + `; done; fi`
 }
@@ -75,20 +76,20 @@ func grokDaemonUsage(paths Paths) string {
 // storeRequests implements [storeCounted]: the requests the daemon logs gained
 // since the launch, one an invocation however often written; ok is false
 // until the script has recorded the logs' sizes. A log, or the sizes, the box
-// cannot read is [errStoreAnswer], never a lower count. ONE EXEC A READ, as a
-// box lists no directory.
+// cannot read, or not within [storeCountWait], is [errStoreAnswer], never a
+// lower count. ONE EXEC A READ, as a box lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
 	res, err := box.Exec(ctx, unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
 		grokDaemonPast(paths)+`; else crunread; fi`+
 		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1 } match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { if (u) print "unread"; else print "requests " n + 0 }'`,
-		sandbox.ExecOptions{})
+		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
 	}
 	out := strings.TrimSpace(res.Stdout)
-	if out == "" {
+	if out == "" && res.ExitCode == 0 {
 		return 0, false, nil
 	}
 	count, said := strings.CutPrefix(out, "requests ")

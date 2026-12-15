@@ -182,7 +182,14 @@ if (mode === "pin") {
 // file or cannot be read.
 function recordText(file) {
   if (!fs.lstatSync(file).isFile()) throw new Error(`${file} is not a regular file`)
-  return fs.readFileSync(file, "utf8")
+  // Judged again on what was opened, which waits for no writer.
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW)
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`${file} is not a regular file`)
+    return fs.readFileSync(fd, "utf8")
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 // usage is the usage line for session: the summed tokens of its requests the
@@ -237,6 +244,7 @@ function responses(file) {
 function sessionFile(chats, session) {
   let names = []
   try {
+    if (!fs.lstatSync(chats).isDirectory()) return { file: "", unread: true } // a link to one is followed by no record's read
     names = fs.readdirSync(chats)
   } catch (err) {
     return { file: "", unread: err.code !== "ENOENT" }

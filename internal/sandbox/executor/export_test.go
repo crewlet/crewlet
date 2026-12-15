@@ -587,9 +587,6 @@ func HermesCharged(stdout []byte) sandbox.Result {
 	return spent.on(res)
 }
 
-// UnreadRecordMark is the line a script writes for a record it cannot read.
-const UnreadRecordMark = unreadRecordMark
-
 // HermesCarryScript is the carry script a Hermes run's box holds.
 var HermesCarryScript = hermesCarryScript
 
@@ -601,7 +598,7 @@ func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case CodexName:
-		return "sid=" + q(session) + " tid= before=0\n", codexFinish(p) + "finish\n"
+		return "sid=" + q(session) + " tid= before=0 r=\n" + codexRunStart(p, session), codexFinish(p) + "finish\n"
 	case CopilotName:
 		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
 			copilotJournalAtLaunch(), copilotUsage()
@@ -613,8 +610,7 @@ func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		return ": > " + q(p.GeminiUsageBefore()) + "\n", "node " + q(helper) + " usage " + q(p.GeminiChats()) + " " +
 			q(session) + " " + q(p.GeminiUsageBefore()) + "\n"
 	case GrokName:
-		// THE LOGS OF THIS RUN, which its start did not list.
-		return grokRunStart(p) + ": > " + q(p.GrokDaemonStart()) + "\n", grokDaemonUsage(p)
+		return grokRunStart(p), grokDaemonUsage(p)
 	case HermesName:
 		return "", hermesRecordLines(p)
 	case KimiName:

@@ -181,20 +181,54 @@ func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
 var unreadableBy = map[string]string{
 	"a pipe":      `rm -rf "$1" && mkfifo "$1"`,
 	"a directory": `rm -rf "$1" && mkdir "$1"`,
-	"a link":      `mv "$1" "$1.aside" && ln -s "$1.aside" "$1"`,
+	"a link":      `mv "$1" "$2" && ln -s "$2" "$1"`,
 	"closed":      `chmod 000 "$1"`,
 }
 
+// lateBox is a box whose every command runs out of its time, as each cell
+// answers one: no error, exit 124 and what was printed.
+type lateBox struct {
+	sandbox.Sandbox
+	asked *float64
+}
+
+func (b lateBox) Exec(_ context.Context, _ string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	*b.asked = opts.TimeoutSec
+	return sandbox.ExecResult{ExitCode: 124, Stderr: "timed out"}, nil
+}
+
+// A COUNT THAT RUNS OUT OF ITS TIME IS NO COUNT: each harness counted in its box
+// is asked within the collection's bound on a read of the box's own length, and
+// one past it is an error, never a run that has not begun.
+//
+// Mutation: ask with no bound of its own, or read an empty answer as no start
+// whatever the command's exit, and a check goes red.
+func TestAStoreCountPastItsTimeIsNoCount(t *testing.T) {
+	t.Parallel()
+	for _, h := range []executor.Harness{executor.Grok{}, executor.Hermes{}} {
+		fake := sandbox.NewFakeSandbox("b")
+		fake.Put(executor.PathsFor(fake).HermesRunStart(), fixtureSession+" 0\n")
+		asked := 0.0
+		runner := executor.New(h)
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), lateBox{fake, &asked})
+		if err == nil || asked != sandbox.FailureReadWait.Seconds() {
+			t.Errorf("%s: read %+v (%v), asked within %v s; want an error, asked within %v", h.Name(), got, err, asked,
+				sandbox.FailureReadWait)
+		}
+	}
+}
+
 // A HERMES RECORD THAT IS THERE AND CANNOT BE READ IS NO COUNT: a pipe, which an
-// open would wait on, a directory, a link or a closed file, for the store or for
-// the plugin's record, is answered unread and why, never as no requests.
+// open would wait on, a directory, a link or a closed file, for the store, the log
+// SQLite opens beside it or the plugin's record, is answered unread and why,
+// never as no requests, and a launch begins nowhere in such a store.
 //
 // Mutation: count either as none, or open one unjudged, and its rows go red.
 func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
 	sh := prereqtest.OnPath(t, "sh", "the case stands a pipe for a record", "install a POSIX shell")
-	for _, what := range []string{"state.db", "record"} {
+	for _, what := range []string{"state.db", "state.db-wal", "record"} {
 		for how, command := range unreadableBy {
 			t.Run(what+"/"+how, func(t *testing.T) {
 				t.Parallel()
@@ -207,7 +241,12 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 				if err := os.WriteFile(dir+"/record", []byte(`{"aux_task":"title_generation"}`+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if out, err := exec.CommandContext(ctx, sh, "-c", command, "sh", dir+"/"+what).CombinedOutput(); err != nil {
+				if what == "state.db-wal" {
+					if err := os.WriteFile(dir+"/"+what, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if out, err := exec.CommandContext(ctx, sh, "-c", command, "sh", dir+"/"+what, dir+"/aside").CombinedOutput(); err != nil {
 					t.Fatalf("%v: %s", err, out)
 				}
 				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t", "1",
@@ -219,6 +258,14 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 					}
 				} else if err != nil || !strings.HasPrefix(got, "crewlet-carry unread ") {
 					t.Errorf("answered %q (%v), want it unread and why", got, err)
+				}
+				// WHERE A LAUNCH BEGINS IN SUCH A STORE IS NO PLACE, never its start.
+				if what == "record" || how == "closed" && os.Geteuid() == 0 {
+					return
+				}
+				if out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "top", dir+"/state.db").Output(); err == nil ||
+					len(out) > 0 {
+					t.Errorf("top answered %q (%v), want no place and a failure", out, err)
 				}
 			})
 		}

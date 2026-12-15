@@ -295,6 +295,13 @@ func museFind(paths Paths) string {
 `
 }
 
+// museOwn is [museFind] for a read of what the run spent: x is nothing too
+// where a link leads to the session ([unreadRecordShell]).
+func museOwn(paths Paths) string {
+	return museFind(paths) + `[ -z "$x" ] || crunder ` + shellword.Quote(paths.MuseSessions()) + ` "$x" || x=
+`
+}
+
 // museSessionGate is the part of a run's script that names the session its
 // harness runs in (s), whether it continues the one asked (k) and, where it
 // could not, why (w). As [claudeSessionGate]: the box's copy is continued
@@ -391,18 +398,23 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 // thread alone and its stream carries nothing of a child (measured on 1.4.25),
 // so these are the rest of the run's spend ([museEvents.runSpend]). A record
 // that is there and cannot be read is said ([unreadRecordShell]), and none is
-// read where the lines held before cannot be, as [kimiUsage] reads none.
+// read where the lines held before cannot be, or were not counted, as
+// [kimiUsage] reads none.
 func museChildUsage(paths Paths) (before, after string) {
 	q := shellword.Quote
 	lines := q(paths.MuseChildLines())
-	before = ": > " + lines + "\n" + museFind(paths) +
-		`if [ -n "$x" ] && [ -d "$x/subagent" ]; then find "$x/subagent" -type f -name session.jsonl -exec wc -l {} + > ` +
-		lines + " 2> /dev/null; fi\n"
-	after = unreadRecordShell + museFind(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
+	before = unreadRecordShell + ": > " + lines + "\n" + museFind(paths) + `if ! crwhole ` + q(paths.MuseSessions()) +
+		` || { [ -n "$x" ] && [ -d "$x/subagent" ] && ! find "$x/subagent" -type f -name session.jsonl -exec wc -l {} + > ` +
+		lines + " 2> /dev/null; }; then rm -f " + lines + "; fi\n"
+	after = unreadRecordShell + museOwn(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
 		`if [ -n "$x" ] && crrecords "$x/subagent"; then if ! crplain ` + lines + `; then crunread; else ` +
-		`{ find "$x/subagent" -name session.jsonl 2> /dev/null || echo unlisted; } | ` +
-		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; n=$(sed -n "s|^ *\([0-9][0-9]*\) $f\$|\1|p" ` + lines + ` | head -n 1); n=${n:-0}; ` +
-		linesPast("n", `"$f"`) + ` | grep -F -e '"kind":"model_completed"' -e ` + q(museCandidateNeedle) + `; done; fi; fi` + "\n"
+		// A LISTING THAT FAILED IS AN EMPTY LINE, which names no file; a link is
+		// listed as a record is, and is none.
+		`{ find "$x/subagent" \( -name session.jsonl -o -type l \) 2> /dev/null || echo; } | ` +
+		`while IFS= read -r f; do crplain "$f" || { crunread; continue; }; ` +
+		`n=$(sed -n "\\|^ *[0-9][0-9]* $f\$|{s|^ *\([0-9][0-9]*\) .*|\1|p;q;}" ` + lines + `) || { crunread; continue; }; ` +
+		`crpast "${n:-0}" "$f" | grep -F -e '"kind":"model_completed"' -e ` + q(museCandidateNeedle) + ` -e ` +
+		q(unreadRecordMark) + `; done; fi; fi` + "\n"
 	return before, after
 }
 
@@ -411,16 +423,19 @@ func museChildUsage(paths Paths) (before, after string) {
 // [museCompactions]): before the launch, the file's lines as the run begins
 // (mb); after it, on an end too, the run's own traces and compaction
 // candidates added to the stream ([museTraceEvent]), or that the file is there
-// and cannot be read ([unreadRecordShell]).
+// and cannot be read, or its lines at the launch were not counted (mb empty)
+// ([unreadRecordShell]).
 func museTraces(paths Paths) (before, after string) {
 	q := shellword.Quote
 	sessions := q(paths.MuseSessions())
-	before = `mb=0; for y in ` + sessions + `/*/*/*/"$s"; do [ -s "$y/session.jsonl" ] && [ ! -L "$y" ] && mb=$(wc -l < "$y/session.jsonl" | tr -d ' '); done
+	before = unreadRecordShell + `mb=0; for y in ` + sessions + `/*/*/*/"$s"; do [ -s "$y/session.jsonl" ] && [ ! -L "$y" ] && mb=$(wc -l < "$y/session.jsonl" | tr -d ' '); done; crwhole ` + sessions + ` || mb=
 `
-	after = unreadRecordShell + museFind(paths) + `if [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions +
+	after = unreadRecordShell + museOwn(paths) + `if [ -n "$s" ] && crrecords ` + sessions + `; then for y in ` + sessions + `/* ` +
+		sessions + `/*/* ` + sessions + `/*/*/*; do crdirect "$y" || :; done; for y in ` + sessions +
 		`/*/*/*/"$s"; do ! crthere "$y" || ! crrecords "$y" || crrecord "$y/session.jsonl" || :; done; [ -n "$x" ] || crlisted ` + sessions + `; fi
-if [ -n "$x" ] && crplain "$x/session.jsonl"; then ` + linesPast("mb", `"$x/session.jsonl"`) + ` | grep -F -e ` +
-		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` | sed 's/^/{"payload_type":"` + museTraceEvent + `","line":/; s/$/}/'; fi
+if [ -n "$x" ] && crplain "$x/session.jsonl"; then crpast "$mb" "$x/session.jsonl" | grep -F -e ` +
+		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` -e ` + q(unreadRecordMark) + ` | ` +
+		wrapRecordLines(`{"payload_type":"`+museTraceEvent+`","line":`) + `; fi
 `
 	return before, after
 }

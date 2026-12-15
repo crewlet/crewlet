@@ -410,7 +410,7 @@ const copilotCompactionMark = "crewlet.compaction"
 // its highest rotated file (en, [copilotLastRotated]). The count is read by
 // awk, or compared by its digits ([sizeBelow]), never summed in the shell.
 func copilotJournalAtLaunch() string {
-	return `el=0; if [ -f "$ev" ]; then el=$(wc -l < "$ev" | tr -d ' '); case $el in ''|*[!0-9]*) el=0;; esac; fi` +
+	return unreadRecordShell + `el=0; if [ -f "$ev" ]; then el=$(wc -l < "$ev" | tr -d ' '); elif crthere "$ev"; then el=; fi; case $el in *[!0-9]*) el=;; esac` +
 		"\n" + copilotLastRotated("en") + "\n"
 }
 
@@ -429,7 +429,8 @@ func copilotJournalAtLaunch() string {
 func copilotUsage() string {
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + copilotUsageMark + `"}'
-  if crrecords "${ev%/*}" && crrecord "$ev"; then
+  ud=${ev%/*}
+  if [ -z "$el" ]; then crunread; elif crrecords "${ud%/*}" && crrecords "$ud" && crrecord "$ev"; then
     set -- "$ev"; uh=$ev; ` + copilotLastRotated("i") + `
     [ "$i" -le "$en" ] || uh=${ev%.jsonl}.$((en + 1)).jsonl
     while [ "$i" -gt "$en" ]; do if crrecord "${ev%.jsonl}.$i.jsonl"; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
