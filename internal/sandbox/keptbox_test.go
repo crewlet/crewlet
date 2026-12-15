@@ -286,17 +286,14 @@ func settled(rig *coordRig, turnID string) PendingRun {
 }
 
 // launchBase launches turnID continuing its conversation's head, the ended
-// turn base, briefed for every box it may get, and answers the box it ran in.
+// turn base, with the leads its runner writes for the box this node keeps of
+// it ([runnerWrote]), and answers the box it ran in.
 func launchBase(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLog, turnID string,
 	base executorkeep.TurnRow, decided *[]LaunchDecision) LaunchResult {
 
 	t.Helper()
 	req := continuingBase(turnID, frozenReadOf(logbook, base))
-	req.Session.Brief = "in the box your last turn left, then the fresh brief"
-	req.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
-	req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
-	req.Session.Recreated = "in the box your last turn left, made again, then the fresh brief"
-	req.Session.Gone = "your last turn's box is gone, then the fresh brief"
+	req.Session = runnerWrote(t, rig, req.Base, nil)
 	if decided != nil {
 		req.Decided = func(d LaunchDecision) { *decided = append(*decided, d) }
 	}
@@ -375,8 +372,7 @@ func TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft(t *testing.T) {
 		rig.coordinator.syncSeat(t.Context(), "swe")
 		provider.key = "setup-2"
 		other := continuingBase("t4", frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's")))
-		other.Session.Brief = "in the box your last turn left, then the fresh brief"
-		other.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
+		other.Session = runnerWrote(t, rig, other.Base, nil)
 		if _, err := rig.coordinator.Launch(t.Context(), m, other); err != nil {
 			t.Fatalf("launching t4: %v", err)
 		}
@@ -681,6 +677,36 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 	})
 }
 
+// A LAUNCH WITH NO LEAD FOR THE BOX KEPT HERE TAKES IT NOT: its caller read no
+// box kept on this node (the read failed), so it wrote no in-place lead; the
+// launch starts in a new box, handed the lead for any box, and leaves the
+// kept box waiting for a launch that can say where it is.
+// Mutation: take the kept box without its lead, and this goes red.
+func TestALaunchWithNoLeadForTheBoxKeptHereTakesItNot(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+		kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		read := frozenReadOf(logbook, ended)
+		read.Session.KeptOn = rig.coordinator.node
+		req := continuingBase("t3", read)
+		req.Session = runnerWroteFor(t, read, false, nil)
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		if got := rig.get("t3").SandboxID; got == kept.Box {
+			t.Fatalf("the launch ran in the kept box %s with no lead for it", got)
+		}
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != req.Session.Replaced {
+			t.Errorf("the run was handed %q, want the lead for any box", last.Brief)
+		}
+		if r, ok := store.record(kept.Box); !ok || !r.waiting() {
+			t.Errorf("the kept box's record is %+v (%v), want it still waiting", r, ok)
+		}
+	})
+}
+
 // A NEXT TURN LAUNCHED ON ANOTHER NODE THAN ITS BOX is told where its box is: its
 // base's end names the node that kept the box, which is not this one, so the
 // launch starts in a new box, hands the lead saying so and counts `elsewhere`.
@@ -694,8 +720,7 @@ func TestANextTurnOnAnotherNodeIsToldItsBoxIsThere(t *testing.T) {
 		read := frozenReadOf(logbook, base)
 		read.Session.KeptOn = "node-b"
 		req := continuingBase("t2", read)
-		req.Session.Brief = "in the box"
-		req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
+		req.Session = runnerWrote(t, rig, read, nil)
 		var decided []LaunchDecision
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
@@ -826,8 +851,7 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt(t *testing.T) {
 		keptOnRead(rig, false)
 		var decided []LaunchDecision
 		req := continuingBase("t2", frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "b1's")))
-		req.Session.Brief = "in the box your last turn left, then the fresh brief"
-		req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
+		req.Session = runnerWrote(t, rig, req.Base, nil)
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 			t.Fatalf("Launch: %v", err)

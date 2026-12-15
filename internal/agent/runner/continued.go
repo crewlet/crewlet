@@ -596,12 +596,12 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // conversation is one's, [notify.Scheduled]); then fresh, the launch's own
 // brief or reseed, whole ([prompts.CalledBefore]); and told, what that brief
 // left out, with the leads it opens with of its own (leads.go). Brief and
-// Recreated are for the box that turn left, written only where this node keeps
-// it ([BaseBasis.Box]); Restored for its home restored into a new box, only
-// where the log names it sealed ([BaseBasis.Sealed]); Taken, Gone and Elsewhere
-// for a new box ([BaseBasis.KeptOn]);
-// Replaced for any other. The base's turn, home and removed paths are the
-// engine's record, defused under the launching segment's token.
+// Recreated are for the box left kept here ([BaseBasis.Box]); Restored for its
+// home sealed ([BaseBasis.Sealed]); Taken and Gone for a new box where a box
+// kept anywhere ([BaseBasis.KeptOn]) was taken or is gone, Elsewhere where it
+// is on another node; Replaced for any other. The base's turn, home and
+// removed paths are the engine's record, defused under the launching
+// segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
 	if !basis.ContinuesBase() {
 		return nil
@@ -620,8 +620,7 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	if kept := base.Box; kept != nil {
 		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or its
 		// container made again, the paths its scan removed defused as the box's
-		// own code named them; and the ones for a new box where another turn
-		// takes it first or its home is gone.
+		// own code named them.
 		inPlace := next
 		inPlace.Box = prompts.NextBoxKept
 		for _, path := range kept.Removed {
@@ -630,10 +629,16 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		inPlace.RemovedMore = kept.RemovedMore
 		recreated := inPlace
 		recreated.Box = prompts.NextBoxRecreated
-		taken, gone := next, next
-		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
 		out.Brief = prompts.BuildNextTurn(inPlace) + "\n\n" + fresh
 		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
+	}
+	if base.Box != nil || base.KeptOn != "" {
+		// A BOX KEPT, waiting here or on the node its end names: the leads for
+		// a new box where another turn took it or its home is gone, whether
+		// before this probe or after. The node's record says which, so they
+		// are the sandbox's to pick (internal/sandbox's takeKeptBox).
+		taken, gone := next, next
+		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
 	}
