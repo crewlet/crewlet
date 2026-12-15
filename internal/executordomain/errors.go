@@ -89,6 +89,21 @@ var (
 	ErrBoxArchiveNamed = errors.New("executordomain: the turn's sealed box is named already")
 )
 
+// PartOfSkillError is a delete of one file of a skill directory alone: the
+// directory and every file under it are one entry ([executorkeep.SkillDir]),
+// so Skill, the directory, is what to delete instead. It is an [ErrInvalid].
+type PartOfSkillError struct {
+	Path  string
+	Skill string
+}
+
+func (e *PartOfSkillError) Error() string {
+	return fmt.Sprintf("executordomain: %q is part of the skill %q, which is deleted whole: delete %q",
+		e.Path, e.Skill, e.Skill)
+}
+
+func (e *PartOfSkillError) Unwrap() error { return ErrInvalid }
+
 // invalid is an [ErrInvalid] naming what to change.
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))

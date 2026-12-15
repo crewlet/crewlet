@@ -137,8 +137,9 @@ func (t *deleteSeatMemory) Parameters() map[string]any {
 				"description": "The harness that keeps it, as the seat's memory lists it (`claude-code`).",
 			},
 			"path": map[string]any{
-				"type":        "string",
-				"description": "The file's path in its harness's home, as the seat's memory lists it.",
+				"type": "string",
+				"description": "The file's path in its harness's home, as the seat's memory lists it, or a " +
+					"skill's directory (`skills/<name>`) to delete the skill with every file in it.",
 			},
 			"entry": map[string]any{
 				"type": "string",
@@ -239,12 +240,18 @@ func seatMemoryRefusal(ctx context.Context, t SeatMemoryTarget, err error) (tool
 	}
 	var gone *SeatMemoryNotHeld
 	var notYet *SeatMemoryNotYet
+	var part *executordomain.PartOfSkillError
 	switch {
 	case errors.As(err, &gone):
 		return refusedBy(tools.RefusalNotFound, err, notHeldWords(t, gone.Part)), true
 	case errors.As(err, &notYet):
 		return refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("Nothing of %s's harness memory "+
 			"was deleted: %s. Try again once every node is upgraded.", t.Handle, notYet.Why)), true
+	case errors.As(err, &part):
+		return refusedBy(tools.RefusalInvalid, err, fmt.Sprintf("`%s` is part of the skill `%s`, which is "+
+			"kept as one entry: deleting one of its files would leave the skill broken. Delete the skill "+
+			"instead: call %s with path `%s`.", clip(part.Path), clip(part.Skill), DeleteSeatMemoryTool,
+			clip(part.Skill))), true
 	case errors.Is(err, executordomain.ErrInvalid):
 		return refusedBy(tools.RefusalInvalid, err, fmt.Sprintf("Nothing of %s's harness memory was "+
 			"deleted: %v", t.Handle, err)), true

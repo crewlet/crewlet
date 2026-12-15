@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
@@ -223,7 +224,8 @@ func TestARequestsKeyIsTheDeletesAsk(t *testing.T) {
 
 // A DELETE THE ENGINE REFUSES IS ANSWERED IN ITS CLASS AND WORDS: what the seat
 // does not hold is not found, naming the part to check; a fleet a node of which
-// reads no harness record yet is unavailable, a wait clearing it.
+// reads no harness record yet is unavailable, a wait clearing it; a file of a
+// skill alone is invalid, naming the skill's directory to delete instead.
 //
 // Mutation: answer any of them as a fault, or name another part.
 func TestADeleteTheEngineRefusesSaysWhatToCheck(t *testing.T) {
@@ -241,6 +243,10 @@ func TestADeleteTheEngineRefusesSaysWhatToCheck(t *testing.T) {
 			"holds no entry \"notes.md\": check the entry's key"},
 		{&builtin.SeatMemoryNotYet{Why: "node data-b reads the executor log to record version 15"},
 			tools.RefusalUnavailable, "record version 15"},
+		{fmt.Errorf("remove: %w", &executordomain.PartOfSkillError{Path: "skills/deploy/go.sh",
+			Skill: "skills/deploy"}), tools.RefusalInvalid, "`skills/deploy/go.sh` is part of the skill " +
+			"`skills/deploy`, which is kept as one entry: deleting one of its files would leave the skill " +
+			"broken. Delete the skill instead: call delete_seat_memory with path `skills/deploy`."},
 	} {
 		tool, ctx := memoryTool(t, &remover{err: tc.err}, boundTo("jane"))
 		args := aFile()

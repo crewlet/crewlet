@@ -422,6 +422,7 @@ var typedKinds = []typedKind{
 	{"atlasdomain.ErrFutureVersion", reflect.TypeFor[*atlasdomain.ErrFutureVersion]()},
 	{"advisordomain.ErrFutureVersion", reflect.TypeFor[*advisordomain.ErrFutureVersion]()},
 	{"executordomain.ErrFutureVersion", reflect.TypeFor[*executordomain.ErrFutureVersion]()},
+	{"executordomain.PartOfSkillError", reflect.TypeFor[*executordomain.PartOfSkillError]()},
 
 	{"estate.ErrUnserved", reflect.TypeFor[*ErrUnserved]()},
 

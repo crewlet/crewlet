@@ -128,6 +128,11 @@ type HarnessFileRow struct {
 type HarnessMemoryFile struct {
 	HarnessFileRow
 
+	// Skill is the skill directory the file belongs to, "" for a file of
+	// none: a skill is one entry, deleted by its directory alone
+	// ([executorkeep.SkillDir]).
+	Skill string `json:"skill,omitempty" untrusted:"name"`
+
 	Entries []HarnessMemoryEntry `json:"entries"`
 }
 
@@ -226,8 +231,18 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 	sets := make([]HarnessMemorySet, 0, len(page.Sets))
 	for _, set := range page.Sets {
 		files := make([]HarnessMemoryFile, 0, len(set.Files))
+		skills := make(map[string]bool)
 		for _, f := range set.Files {
-			files = append(files, harnessFileRow(f))
+			if f.Kind == executorkeep.FileSkill {
+				skills[f.Path] = true
+			}
+		}
+		for _, f := range set.Files {
+			row := harnessFileRow(f)
+			if f.Kind == executorkeep.FileSkill {
+				row.Skill, _ = executorkeep.SkillDir(f.Path, func(p string) bool { return skills[p] })
+			}
+			files = append(files, row)
 		}
 		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
 	}
