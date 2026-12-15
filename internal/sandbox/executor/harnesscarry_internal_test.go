@@ -78,7 +78,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 		{Path: "build.md", Content: "make build\n"},
 		{Path: "gone.md", Content: "to be deleted\n"},
 	}}
-	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
 	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
@@ -161,7 +161,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		{Path: "delivered.md", Content: "the seat's copy\n"},
 		{Path: "own.md", Content: "the seat's own\n"},
 	}}
-	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	put(t, dir, "delivered.md", "the launch's copy\n")
@@ -189,7 +189,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
 	r2, box2, dir2 := memoryBox(t)
 	put(t, dir2, "kept.md", "the box's own\n")
-	if err = r2.clearMemory(ctx, box2, PathsFor(box2), nil); err != nil {
+	if err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}); err != nil || digest != "" {
@@ -214,7 +214,7 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	ctx := t.Context()
 	paths := PathsFor(box)
 	mem := &sandbox.HarnessMemory{}
-	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
@@ -256,7 +256,7 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	paths := PathsFor(box)
 	launcher := NewClaudeCode()
 	mem := &sandbox.HarnessMemory{}
-	if err := launcher.clearMemory(ctx, box, paths, mem); err != nil {
+	if err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})

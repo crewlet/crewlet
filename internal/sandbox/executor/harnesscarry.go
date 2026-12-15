@@ -44,6 +44,10 @@ func (p Paths) memoryLaunchRecord() string { return p.WorkDir() + "/harness-memo
 // read ([memoryListCommand]).
 func (p Paths) memoryListing() string { return p.WorkDir() + "/harness-memory-listing" }
 
+// memoryOwnerRead is where a file a memory row's owners name is staged for its
+// read ([readIfAny]).
+func (p Paths) memoryOwnerRead() string { return p.WorkDir() + "/harness-memory-read" }
+
 // memoryLaunch is a box's record of its launch's restore.
 type memoryLaunch struct {
 	Harness string `json:"harness"`
@@ -113,13 +117,13 @@ type memoryListScope struct {
 // be the whole home. A scope in a checkout is `C` and its stored path alone;
 // each entry beside a keyed scope's key directory is `S` and its path. Paths
 // are NUL-ended; a missing root or scope lists nothing.
-func memoryListCommand(root, out string, scopes []memoryListScope) string {
+func memoryListCommand(root, out string, scopes []memoryListScope, each string) string {
 	q := shellword.Quote
 	cmd := `LC_ALL=C; export LC_ALL; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
 		q(root) + ` 2>/dev/null || exit 0`
 	for _, s := range scopes {
 		list := `if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
-			q(memoryListEach()) + ` _ {} + >> ` + q(out) + ` || exit 1; fi`
+			q(each) + ` _ {} + >> ` + q(out) + ` || exit 1; fi`
 		if s.key != "" {
 			parent := path.Dir(s.dir)
 			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
@@ -185,12 +189,48 @@ func memoryListEach() string {
 		`else printf 'L%s\0' "$f"; fi; done`
 }
 
+// memorySkillFile is the file whose directory is a skill (condition 3 of
+// #2612), the one file a clear's listing reads, to name its skill.
+const memorySkillFile = "SKILL.md"
+
+// memorySkillHeadBytes is what a clear's listing reads of a skill file: the
+// 4,000 characters Hermes reads its name within ([hermesSkillName]), each
+// at most four bytes in UTF-8.
+const memorySkillHeadBytes = 4000 * 4
+
+// memoryClearListingMaxBytes bounds a clear's listing: names, and a head of
+// each skill file. 8 MiB holds 100,000 paths of 80 bytes or 500 skills'
+// heads, past any skills directory measured (Hermes 0.23.3's whole bundled
+// set is 13 categories); a scope past it fails the launch, naming it, since
+// a clear that cannot list a scope cannot show what in it is owned.
+const memoryClearListingMaxBytes = 8 << 20
+
+// memoryNameEach is a clear's listing script over the files it is handed:
+// `F`, its path, a size and that many bytes of a skill file's head; `B` and
+// its path for every other file, named and never read.
+func memoryNameEach() string {
+	limit := int64(memorySkillHeadBytes)
+	return `for f; do case ${f##*/} in ` + memorySkillFile + `) ;; *) printf 'B%s\0' "$f"; continue;; esac; ` +
+		`if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'B%s\0' "$f"; continue; fi; ` +
+		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then n=` +
+		strconv.FormatInt(limit, 10) + `; elif ` + sizeWithin("n", limit) + `; then :; else printf 'B%s\0' "$f"; ` +
+		`continue; fi; printf 'F%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; done`
+}
+
 // listMemory lists row's scopes in box, whose keyed scopes keys names,
 // keeping what lies in a scope and outside the row's never-carried globs.
 func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	keys map[string]string) (memoryRead, error) {
-	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing(),
-		memoryListScopes(paths, row, keys)), "listing the seat's memory"); err != nil {
+	return listScopes(ctx, box, paths, row, keys, memoryListScopes(paths, row, keys), memoryListEach(),
+		memoryListingMaxBytes)
+}
+
+// listScopes lists scopes of row in box with each ([memoryListCommand]),
+// reading at most bound bytes of the listing.
+func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, keys map[string]string,
+	scopes []memoryListScope, each string, bound int64) (memoryRead, error) {
+	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing(), scopes, each),
+		"listing the seat's memory"); err != nil {
 		return memoryRead{}, err
 	}
 	body, err := box.OpenFile(ctx, paths.memoryListing())
@@ -199,7 +239,7 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 	}
 	defer func() { _ = body.Close() }()
 	read := memoryRead{files: map[string]string{}, complete: true}
-	limited := &io.LimitedReader{R: body, N: memoryListingMaxBytes}
+	limited := &io.LimitedReader{R: body, N: bound}
 	r := bufio.NewReader(limited)
 	for {
 		kind, err := r.ReadByte()
@@ -254,21 +294,129 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 // clearMemory removes the box's record of an earlier launch's restore and,
 // where this launch carries the seat's memory, empties its scopes: the
 // stored set is the seat's memory, and what an earlier job left in the box
-// was taken at its end or is lost with it.
-func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, mem *sandbox.HarnessMemory) error {
-	cmd := "rm -f -- " + shellword.Quote(paths.memoryLaunchRecord()) + " " + shellword.Quote(paths.memoryListing())
-	if row, on := memoryOf(r.harness.Name()); on && mem != nil {
+// was taken at its end or is lost with it. A shared scope keeps what its
+// owners are shown to own ([Runner.clearShared]).
+func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest) error {
+	q := shellword.Quote
+	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " + q(paths.memoryOwnerRead())
+	row, on := memoryOf(r.harness.Name())
+	on = on && req.Memory != nil
+	if on {
 		for _, s := range row.Scopes {
+			if s.Shared {
+				continue
+			}
 			dir := path.Join(row.Root(paths), s.Dir)
-			rm := "rm -rf -- " + shellword.Quote(dir)
+			rm := "rm -rf -- " + q(dir)
 			if checkout := memoryInCheckout(paths, dir); checkout != "" {
 				rm = "{ " + checkout + " || " + rm + "; }"
 			}
 			cmd += " && " + rm
 		}
 	}
-	return execOK(ctx, box, cmd, "emptying the seat's memory")
+	if err := execOK(ctx, box, cmd, "emptying the seat's memory"); err != nil || !on {
+		return err
+	}
+	return r.clearShared(ctx, box, paths, row, req)
 }
+
+// clearShared empties row's shared scopes in box of everything no owner is
+// shown to own, ON A FIRST LAUNCH TOO: what another seat or an older build
+// left there would otherwise load into this seat's run, and be taken for its
+// own. Kept are the harness's own files ([memoryStore.Others]) and its state
+// ([memoryStore.Never]), what the run's script installs ([memoryStore.Installs]),
+// and what the box's setup left there ([sandbox.RunRequest.SetupListing]);
+// a directory emptied is removed. A scope in a checkout is the repository's.
+func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	req sandbox.RunRequest) error {
+	var scopes []memoryListScope
+	for _, ls := range memoryListScopes(paths, row, nil) {
+		if sc, _ := row.scopeOf(paths, ls.stored); sc.Shared && ls.checkout == "" {
+			scopes = append(scopes, ls)
+		}
+	}
+	if len(scopes) == 0 {
+		return nil
+	}
+	read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryNameEach(), memoryClearListingMaxBytes)
+	if err != nil {
+		return err
+	}
+	if !read.complete {
+		return fmt.Errorf("executor: the seat's shared memory scopes under %s hold more than a clear lists "+
+			"(%d bytes of names): nothing in them can be shown to be the harness's, the setup's or the seat's; "+
+			"empty them in the box's setup or image", row.Root(paths), memoryClearListingMaxBytes)
+	}
+	var seeded map[string]bool
+	if row.Others != nil {
+		if seeded, _, err = row.Others(ctx, box, paths, read, nil); err != nil {
+			return err
+		}
+	}
+	var installs map[string]string
+	if row.Installs != nil {
+		if installs, err = row.Installs(req); err != nil {
+			return err
+		}
+	}
+	root := row.Root(paths)
+	listed := read.listed()
+	kept := map[string]bool{}
+	for p := range listed {
+		_, setup := req.SetupListing[strings.TrimPrefix(path.Join(root, p), paths.Home+"/")]
+		kept[p] = setup || seeded[p] || installedIn(installs, p)
+	}
+	// A SKILL NO OWNER NAMES GOES WHOLE, its never-listed state (.git, its
+	// dependencies) with it, unless something kept lies under it.
+	var keptPaths, whole []string
+	for p, k := range kept {
+		if k {
+			keptPaths = append(keptPaths, p)
+		}
+	}
+	for p := range listed {
+		if dir := path.Dir(p); path.Base(p) == memorySkillFile && !kept[p] &&
+			!slices.ContainsFunc(keptPaths, func(k string) bool { return within(k, dir) }) {
+			whole = append(whole, dir)
+		}
+	}
+	var gone []string
+	for _, p := range slices.Sorted(maps.Keys(listed)) {
+		if !kept[p] && !slices.ContainsFunc(whole, func(dir string) bool { return within(p, dir) }) {
+			gone = append(gone, "-f -- "+shellword.Quote(path.Join(root, p)))
+		}
+	}
+	for _, dir := range slices.Sorted(slices.Values(whole)) {
+		gone = append(gone, "-rf -- "+shellword.Quote(path.Join(root, dir)))
+	}
+	q := shellword.Quote
+	cmds := make([]string, 0, len(gone)+len(scopes))
+	for _, rm := range gone {
+		cmds = append(cmds, "rm "+rm)
+	}
+	for _, s := range scopes {
+		dir := q(path.Join(root, s.dir))
+		cmds = append(cmds, `if [ -d `+dir+` ]; then find `+dir+` -depth -mindepth 1 -type d -exec rmdir -- {} + `+
+			`2>/dev/null; fi; :`)
+	}
+	for len(cmds) > 0 {
+		n, size := 1, len(cmds[0])
+		for ; n < len(cmds) && size+len(cmds[n]) < memoryRemoveCommandBytes; n++ {
+			size += len(cmds[n]) + 4
+		}
+		if err := execOK(ctx, box, strings.Join(cmds[:n], " && "),
+			"emptying the seat's shared memory of what no owner names"); err != nil {
+			return err
+		}
+		cmds = cmds[n:]
+	}
+	return nil
+}
+
+// memoryRemoveCommandBytes bounds one removal command, well under the 128 KiB
+// a single argument may take on Linux (MAX_ARG_STRLEN), which the box's shell
+// is handed its command as.
+const memoryRemoveCommandBytes = 64 << 10
 
 // restoreMemory writes req's memory into box after its config, skipping a
 // path the config delivered or the run's script installs, and records the
@@ -357,6 +505,19 @@ func installedIn(installed map[string]string, p string) bool {
 		}
 	}
 	return false
+}
+
+// readIfAny is the regular file at p in box, at most a file's bound of it,
+// and empty where there is none: an owner's record the harness writes only
+// once it has something to record.
+func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) ([]byte, error) {
+	q := shellword.Quote
+	if err := execOK(ctx, box, `mkdir -p -- `+q(path.Dir(paths.memoryOwnerRead()))+` && { if [ -f `+q(p)+` ] && [ ! -L `+
+		q(p)+` ]; then head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+` -- `+q(p)+`; fi; } > `+
+		q(paths.memoryOwnerRead()), "reading "+path.Base(p)); err != nil {
+		return nil, err
+	}
+	return box.ReadFile(ctx, paths.memoryOwnerRead())
 }
 
 // memoryKeys is each keyed scope of row's directory in box, by its Dir,
@@ -472,7 +633,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			launched = map[string]string{}
 		}
 		maps.Copy(launched, rec.Installed)
-		if seeded, shadowing, err = row.Others(ctx, box, row.Root(paths), read, launched); err != nil {
+		if seeded, shadowing, err = row.Others(ctx, box, paths, read, launched); err != nil {
 			return sandbox.MemoryTake{}, err
 		}
 	}

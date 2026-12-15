@@ -836,7 +836,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// THE SEAT'S MEMORY SCOPE EMPTIED BEFORE THE CONFIG IS WRITTEN, so what the
 	// config delivers into it is all it holds when the launch lists it, and is
 	// never taken for the seat's ([Runner.restoreMemory]).
-	if err = r.clearMemory(ctx, box, paths, req.Memory); err != nil {
+	if err = r.clearMemory(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
