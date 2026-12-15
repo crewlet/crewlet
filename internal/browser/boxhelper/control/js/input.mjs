@@ -78,8 +78,9 @@ const NAVIGATE = Object.freeze({ back: "goBack", forward: "goForward", reload: "
 // clock as it handed the batch over.
 const BATCH_KEYS = new Set(["t", "v", "epoch", "seq", "boot", "events", "dispatched_ms"])
 
-// QUIET are the kinds of event that draw nothing: a batch of them alone tells
-// the screen nothing (drew). A release draws only where it lets go of a press
+// QUIET are the kinds of event that reach the box alone: they draw nothing,
+// so a batch of them alone tells the screen nothing (drew), and the page
+// hears none (heard). A release draws only where it lets go of a press
 // (draws).
 const QUIET = Object.freeze(["copy", "confirm_field"])
 
@@ -300,12 +301,13 @@ export class Input {
   // applied read, told.drew set where one applied draws. turn, playing as it
   // applies, keeps the guard's finding read at its first key, text or copy
   // (found), for the page it was read on (on), until an event that may move
-  // the page's focus: one check a batch while the person types.
+  // the page's focus: one check a batch for a person's keys. Text reads it
+  // again where the page heard an event since (fresh).
   async play(job, b, told) {
     const events = this.read(b)
     if (events === undefined) return refused(0, "undeclared")
     if (b.boot !== this.pages.boot) return refused(0, "boot_changed")
-    const turn = { job, epoch: b.epoch, found: undefined, on: undefined, copied: undefined }
+    const turn = { job, epoch: b.epoch, found: undefined, on: undefined, fresh: false, copied: undefined }
     this.playing = turn
     let outcome = { result: "applied", applied: events.length }
     for (let i = 0; i < events.length; i++) {
@@ -317,6 +319,7 @@ export class Input {
       }
       if (drawn) told.drew = true
       if (moves(events[i])) turn.found = undefined
+      if (heard(events[i])) turn.fresh = false
     }
     if (turn.copied === undefined) return outcome
     return { ...outcome, copied: turn.copied.text, copied_cut: turn.copied.cut }
@@ -586,14 +589,9 @@ export class Input {
   // open there, where the guard lets it reach the focused field and it opens
   // no picker the screen hides (opens): a key with the modifiers it names
   // held, as Playwright's keyboard sends it, the up of one held down let go
-  // wherever the focus went, since it types nothing; committed text with none
-  // held, inserted whole as an input method commits it, whatever the person's
-  // layout, only where the field takes it (the guard's inserts), since the
-  // browser commits it at a selection a focus elsewhere may have left in
-  // another field; or, in a date or time field, whose segments take no
-  // inserted text, typed a key a call, each only while the hold holds and no
-  // dialog is open there, PRESSABLE's alone.
+  // wherever the focus went, since it types nothing; text as text says.
   async typing(turn, e) {
+    if (e.kind === "text") return this.text(turn, e)
     const record = this.pages.view
     if (record === undefined || record.closed) return "no_tab"
     if (record.crashed) return "page_crashed"
@@ -608,21 +606,48 @@ export class Input {
     const keyboard = record.page.keyboard
     const why = await this.modifiers(record, e.modifiers ?? [], key)
     if (why !== undefined) return why
-    if (e.kind === "text" && !turn.found.typed) {
-      return turn.found.inserts ? this.call(record, () => keyboard.insertText(e.text)) : undefined
-    }
-    if (e.kind === "text") {
-      for (const typed of e.text) {
-        if (!PRESSABLE.test(typed)) continue
-        if (this.prompts.dialogOn(record.page)) return "dialog_open"
-        const stopped = await this.call(record, () => keyboard.type(typed))
-        if (stopped !== undefined) return stopped
-      }
-      return undefined
-    }
     if (e.action === "down") return this.call(record, () => keyboard.down(key), { press: { key } })
     if (e.action === "up") return this.call(record, () => keyboard.up(key), { lift: { key } })
     return this.call(record, () => keyboard.press(key))
+  }
+
+  // text applies e's committed text on the page in view, none of the
+  // modifiers held, by the focus the guard finds, read again where the page
+  // heard an event since (fresh), whose own listeners may have moved it:
+  // inserted whole, as an input method commits it, whatever the person's
+  // layout, only where the field takes it (the guard's inserts), since the
+  // browser commits it at a selection a focus elsewhere may have left in
+  // another field; or, in a date or time field, whose segments take no
+  // inserted text, typed a key a call, PRESSABLE's alone, the guard read
+  // again before each, as a key may move the focus, the rest going by the
+  // new focus's rules.
+  async text(turn, e) {
+    const chars = [...e.text]
+    for (let at = 0; at < chars.length; ) {
+      if (!this.holds()) return "not_held"
+      const record = this.pages.view
+      if (record === undefined || record.closed) return "no_tab"
+      if (record.crashed) return "page_crashed"
+      if (this.prompts.dialogOn(record.page)) return "dialog_open"
+      if (!turn.fresh) turn.found = undefined
+      const field = await this.field(turn, record)
+      if (field !== undefined) return field
+      const found = turn.found
+      const rest = chars.slice(at)
+      if (opens(found.picker, { kind: "text", text: rest.join("") })) return "picker_hidden"
+      this.prompts.touched(record.page)
+      const held = await this.modifiers(record, [])
+      if (held !== undefined) return held
+      const keyboard = record.page.keyboard
+      if (!found.typed) return found.inserts ? this.call(record, () => keyboard.insertText(rest.join(""))) : undefined
+      const next = rest.findIndex((c) => PRESSABLE.test(c))
+      if (next < 0) return undefined
+      const stopped = await this.call(record, () => keyboard.type(rest[next]))
+      if (stopped !== undefined) return stopped
+      turn.found = undefined
+      at += next + 1
+    }
+    return undefined
   }
 
   // field is why the focused field of record's page takes no key or text of
@@ -636,6 +661,7 @@ export class Input {
       if (!this.holds()) return "not_held"
       turn.found = read.value
       turn.on = record
+      turn.fresh = true
     }
     const found = turn.found
     if (found.class === "sensitive") return "sensitive_field"
@@ -661,6 +687,7 @@ export class Input {
     if (!this.holds()) return "not_held"
     turn.found = read.value
     turn.on = record
+    turn.fresh = true
     const copied = turn.found.copied
     if (turn.found.class === "sensitive" || copied?.sensitive === true) return "sensitive_field"
     if (copied === undefined || copied.text === "") return "no_selection"
@@ -935,7 +962,7 @@ function draws(e, held) {
 // (pressBack); a release event, which lets a button go; a tab, a navigation,
 // a dialog's answer, a choice, the Tab, Enter and Escape keys, and a key
 // under Alt, Control or Meta, which an access key, the browser or a page's
-// own shortcut may answer by focusing a field.
+// own shortcut may answer by focusing a field. Text asks more (heard).
 function moves(e) {
   switch (e.kind) {
     case "mouse":
@@ -951,6 +978,13 @@ function moves(e) {
     default:
       return false
   }
+}
+
+// heard is whether the page hears e, which its own listeners may answer by
+// moving the focus, so text after it reads the guard again: every kind but
+// QUIET's, which reach the box alone.
+function heard(e) {
+  return !QUIET.includes(e.kind)
 }
 
 // oneEach is whether m, an event's modifiers, names each of MODIFIERS at

@@ -603,6 +603,12 @@ func annotationsFor(name string) tools.Annotations {
 		// call is a second run, unless it is the same request sent again.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.No, OpenWorld: mcp.Yes}
+	case ResetSessionPlansTool:
+		// DESTRUCTIVE: the plans the conversation carried are gone from its
+		// next launch, and nothing restores them. Idempotent: a second reset
+		// drops nothing more. Closed-world: only the seat's next launch reads it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.Yes, OpenWorld: mcp.No}
 	case PauseSeatTool:
 		// DESTRUCTIVE: `stop_running` ends a turn and its executor mid-flight,
 		// and what they had not done is lost. Otherwise reversible, and

@@ -331,6 +331,9 @@ const (
 	// ActionScheduleRun is the tool `run_schedule`: a person running a schedule
 	// now. It wakes the runner seats, so it is decided on each, as a pause is.
 	ActionScheduleRun Action = "run_schedule"
+	// ActionSessionPlansReset is the tool `reset_session_plans`: a person
+	// dropping the plans a seat's conversation carries into its next launch.
+	ActionSessionPlansReset Action = "reset_session_plans"
 
 	// --- using the chat ---------------------------------------------- //
 	//
@@ -1509,6 +1512,10 @@ var rules = map[Action]rule{
 	// decision a pause is the other half of: its lead's too. The tool asks this
 	// row about each of those seats.
 	ActionScheduleRun: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// A CONVERSATION'S PLANS ARE WHAT ITS SEAT WORKS TOWARD NEXT: resetting
+	// them redirects the work as a note to its turn does, so its lead's too.
+	ActionSessionPlansReset: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// A RUN'S QUESTION IS ITS REQUESTER'S TO ANSWER, or the run's seat's lead's:
 	// the tool asks this row about the REQUESTER's seat when the caller is that

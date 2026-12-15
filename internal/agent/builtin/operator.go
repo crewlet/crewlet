@@ -103,6 +103,10 @@ type OperatorDeps struct {
 	// Steer sends a note to a running turn — see steer.go. A nil asker
 	// omits the tool.
 	Steer SteerDeps
+
+	// PlanResets resets a seat's conversation's plans — see
+	// sessionplanreset.go. A nil resetter omits the tool.
+	PlanResets SessionPlanResetDeps
 }
 
 // OperatorTools is the catalogue for one operator surface.
@@ -211,6 +215,11 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		// directing it past the person who asked for the work.
 		{&steerTurn{deps: deps.Steer, authorize: deps.Authorize, org: deps.Org},
 			deps.Steer.Asker != nil},
+		// NOR THIS: what a seat's conversation works toward next is its
+		// lead's to reset, and a seat dropping a colleague's plans, or its
+		// own, would be redirecting work past the people who set it.
+		{&resetSessionPlans{deps: deps.PlanResets, authorize: deps.Authorize},
+			deps.PlanResets.serves()},
 		// NOR THIS: who read a unit's repository is an audit, admin's
 		// (authz.ActionCodeRepoReaders), and a seat asking it would be a model
 		// watching the people it works for (codereaders.go). Served on the code

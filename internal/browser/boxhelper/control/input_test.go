@@ -1075,17 +1075,17 @@ var safeField = map[string]any{"class": "safe", "typed": false, "inserts": true,
 	"copied": map[string]any{"text": "a", "cut": false}}
 
 // THE GUARD IS READ ONCE A BATCH UNTIL THE FOCUS MAY MOVE: a batch's first
-// key, text or copy waits for the guard's finding on the page in view, its
-// later keys and text there take it, so keys a person holds down cost one
-// read (M-3); an event that may move the focus, a press or the release a click
-// lands at, a release event, a Tab, Enter or Escape, a key under Alt, Control
-// or Meta, a tab, a navigation, a dialog's answer or a choice, has the next
-// read it again, as the next batch and another page do, while a move, a wheel
-// or another key does not. On the probe's clock, over stand-ins, each Node.
+// key, text or copy waits for the guard's finding on the page in view, and its
+// later keys there take it, so keys held down cost one read; a press or the
+// release a click lands at, a release event, a Tab, Enter or Escape, a key
+// under Alt, Control or Meta, a tab, a navigation, a dialog's answer or a
+// choice has the next read it again, as the next batch and another page do,
+// a move, a wheel or another key not; text, after any event the page heard,
+// a copy and a word alone reaching the box. Each Node, on the probe's clock.
 //
 // Mutations, each red: read the guard at every key; keep the finding past a
 // Tab, a press, its release, a release event, a shortcut, a dialog's answer
-// or a choice, or onto another page.
+// or a choice, or onto another page; keep it for text past a key.
 func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 	x, y := 5.0, 5.0
 	at := func(action browser.MouseAction) browser.Event {
@@ -1103,10 +1103,16 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 			events []browser.Event
 			reads  int
 		}{
-			{"keys held down between text", []browser.Event{typed("ab"), pressed(browser.KeyBackspace),
-				pressed(browser.KeyBackspace), pressed(browser.KeyArrowLeft, browser.ModifierShift), typed("c")}, 1},
-			{"a move and a wheel between", []browser.Event{typed("a"), moveTo(1), wheel, typed("b")}, 1},
+			{"keys held down after text", []browser.Event{typed("ab"), pressed(browser.KeyBackspace),
+				pressed(browser.KeyBackspace), pressed(browser.KeyArrowLeft, browser.ModifierShift)}, 1},
+			{"text after keys", []browser.Event{typed("ab"), pressed(browser.KeyBackspace), typed("c")}, 2},
+			{"text after text", []browser.Event{typed("a"), typed("b")}, 2},
+			{"a move and a wheel between keys", []browser.Event{pressed(browser.KeyArrowLeft), moveTo(1), wheel,
+				pressed(browser.KeyArrowRight)}, 1},
+			{"a move and a wheel between text", []browser.Event{typed("a"), moveTo(1), wheel, typed("b")}, 2},
 			{"a copy, then text", []browser.Event{copied, typed("a")}, 1},
+			{"a copy and a word on a field, then text", []browser.Event{copied, {Kind: browser.EventConfirmField,
+				Field: "f1"}, typed("a")}, 1},
 			{"a release of the mouse between", []browser.Event{typed("a"), at(browser.MouseUp), typed("b")}, 2},
 			{"a release event between", []browser.Event{typed("a"), {Kind: browser.EventRelease}, typed("b")}, 2},
 			{"a Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab), typed("b")}, 2},
@@ -1206,16 +1212,16 @@ func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
 }
 
 // A DATE OR TIME IS TYPED A KEY A CALL: text into a field the guard finds typed
-// key by key is sent one key a call, each made only while the hold holds and no
-// dialog is open on the page, printable ASCII alone, since Playwright would
-// press Enter for a line feed and insert any other character; so a hold that
-// ends while a key is under way stops the text there, not_held, a key past
-// control.event_ms page_unresponsive, and a key that opens a dialog
-// dialog_open, no key after it sent. On the probe's clock, over a stand-in page
-// and guard, on each Node.
+// key by key goes one key a call, the guard read before each, only while the
+// hold holds and no dialog is open, printable ASCII alone, since Playwright
+// would press Enter for a line feed and insert any other. A key moving the
+// focus to a password field has the rest refused sensitive_field; a hold
+// ending under a key stops the text, not_held, a key past control.event_ms,
+// page_unresponsive, and one opening a dialog, dialog_open. On the probe's
+// clock, over stand-ins, on each Node.
 //
 // Mutations, each red: type the text in one call; keep a character past
-// printable ASCII; type on under a dialog.
+// printable ASCII; type on under a dialog; read the guard once a text.
 func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
 	const eventMS = 3_000
 	calendar := map[string]any{"class": "safe", "typed": true, "picker": "calendar"}
@@ -1243,12 +1249,29 @@ func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
 		if !slices.Equal(keys, []any{"1", "2", "2", "5"}) {
 			t.Errorf("the text was typed as %q, want 1, 2, 2 and 5, a key a call", keys)
 		}
-		from := len(p.do("stall", []string{"type"}).Applied)
+		read := []string{"check", "type", "check", "type", "check", "type", "check", "type"}
+		if made := p.last.calls(0); !slices.Equal(made, read) {
+			t.Errorf("the text called the page %q, want the guard read before each key", made)
+		}
+		from := len(p.last.Applied)
+		p.do("found", calendar, map[string]any{"class": "sensitive"})
 		p.send(2, typed("2026"))
+		if got := p.last.answers(2); len(got) != 1 || got[0].Reason != browser.RefusedSensitiveField ||
+			got[0].Index == nil || *got[0].Index != 0 {
+			t.Errorf("text whose first key moved the focus to a password field: answered %+v, want "+
+				"sensitive_field at 0", got)
+		}
+		if made := p.last.calls(from); !slices.Equal(made, []string{"check", "type", "check"}) {
+			t.Errorf("text whose first key moved the focus to a password field called the page %q, want one key",
+				made)
+		}
+		p.do("found", calendar)
+		from = len(p.do("stall", []string{"type"}).Applied)
+		p.send(3, typed("2026"))
 		p.do("held")
 		p.do("stall", false)
 		p.do("apply_done")
-		p.notHeld("text whose hold ended as its first key was typed", 2, 0, from, "check", "type")
+		p.notHeld("text whose hold ended as its first key was typed", 3, 0, from, "check", "type")
 
 		p.do("new", map[string]any{"event_ms": eventMS})
 		p.do("held", jobA, 1, browser.HoldHeld)

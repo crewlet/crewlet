@@ -423,6 +423,13 @@ same, fenced as somebody's words since the paths are the harness's, and
 `list_sessions` cuts it as its other words. The session is kept and
 continues without those files.
 
+**A person can reset a conversation's plans.** The seat's lead, or an
+administrator, drops the plans and task lists a conversation carries with
+`reset_session_plans`, naming the seat and one of its turns: every launch that
+continues a session read before the reset, on any node, starts without them,
+while its transcript is kept; a job running at the reset keeps what its harness
+holds until it ends ([Resetting a conversation's plans](code-sandbox.md#resetting-a-conversations-plans)).
+
 ## Schedules
 
 A schedule is a **conversation of each seat that runs it**. The scheduler stamps

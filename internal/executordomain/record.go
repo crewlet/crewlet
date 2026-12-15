@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = shedPlansVersion
+const RecordVersion = planResetVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -139,6 +139,17 @@ const boxArchiveVersion = 17
 // shed, and the node that took it logs the files.
 const shedPlansVersion = 18
 
+// planResetVersion stamps a person's reset of a conversation's plans
+// ([OpPlansReset]). An older build retains it: applied without it, its next
+// turn would restore plans a person reset. Written only once every node
+// applying the log reads it (statelog.Readers, internal/engine's reset port),
+// so a rolling upgrade defers none of a conversation's records behind one.
+const planResetVersion = 19
+
+// PlanResetRecordVersion is what a plan reset is stamped at, exported for the
+// gate that writes one only once every reader reads it.
+const PlanResetRecordVersion = planResetVersion
+
 // BoxArchiveVersion is what a sealed box's every record is stamped at,
 // exported for the gate that archives a box only once every reader reads it.
 const BoxArchiveVersion = boxArchiveVersion
@@ -222,6 +233,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpBoxArchive)},
 	{Name: "Capture.ShedPlans", Since: shedPlansVersion, Op: string(OpCapture),
 		Path: []string{"mutation", "shed_plans"}},
+	{Name: "RecordEnvelope.Op plans_reset", Since: planResetVersion, Path: []string{"op"},
+		Equals: string(OpPlansReset)},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -288,13 +301,18 @@ const (
 	// OpBoxArchive names, takes or releases the sealed box a turn left
 	// ([BoxArchive]), on its conversation's subject.
 	OpBoxArchive OpKind = "box_archive"
+
+	// OpPlansReset is a person's reset of a conversation's plans
+	// ([PlansReset]), on its conversation's subject: every session its turns
+	// read before it restores without its plans.
+	OpPlansReset OpKind = "plans_reset"
 )
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
 	OpTrimmed, OpHarnessApply, OpHarnessPut, OpHarnessRemove, OpHarnessRemoveEntry,
-	OpBoxArchive,
+	OpBoxArchive, OpPlansReset,
 }
 
 // Valid reports whether an op off the wire is one this build knows.
