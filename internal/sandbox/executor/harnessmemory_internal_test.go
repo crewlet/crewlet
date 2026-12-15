@@ -21,17 +21,13 @@ import (
 // names its root, its scopes and a format the log's writer keeps
 // ([executorkeep.BuiltinFormats]), no other row any; an on or off row pins its
 // switches or says why it has none (Unswitched). Every row says whether its
-// harness's memory makes calls of its own, an off row pinning what switches
-// them off and a counted one naming its spend reader; every pin names its
-// layer and what is above it; an on row names the marks its stream shows a
-// web call by, or why it has none (NoWebMarks); every row is a registered
-// runner's.
+// memory makes calls of its own (an off row pins them off, a counted one names
+// its spend reader); every pin names its layer and what is above it; an on row
+// names its stream's web marks, or why it has none (NoWebMarks).
 //
-// Mutations, each red: drop a row; leave a row's Why empty; name a format no
-// build keeps; give a memoryNone row a scope; leave a row's background unsaid;
-// leave an on row with neither pins nor Unswitched, or give it both; drop an
-// on row's WebMarks (Claude Code's, Muse Code's, Hermes Agent's) with no
-// NoWebMarks said.
+// Mutations, each red: drop a row; empty a Why; name an unkept format; scope a
+// memoryNone row; leave a background unsaid; give an on row neither pins nor
+// Unswitched, or both; drop an on row's WebMarks with no NoWebMarks said.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
