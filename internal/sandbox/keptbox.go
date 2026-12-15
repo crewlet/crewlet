@@ -34,9 +34,10 @@ const KeptWatchEvery = 5 * time.Minute
 // in more files than that holds it in its own code, which a list does not fix.
 const MaxKeptRemoved = executorkeep.BoxLeftOutMax
 
-// KeptBox is this node's record of a box kept after its turn for the turn's
-// conversation's next turn, in the node's own file (only this node reaches the
-// box, so nobody else agrees on it).
+// KeptBox is the record of a box kept after its turn for the turn's
+// conversation's next turn: in the node's own file where only this node
+// reaches the box, so nobody else agrees on it, or in its cell's own records
+// where every node does ([selfRecording]).
 type KeptBox struct {
 	// Box is the box's id; Seat its seat's id, Handle the seat's handle; Turn the
 	// turn whose box it is: the one a next turn continuing that turn's session
@@ -82,8 +83,8 @@ type KeptBox struct {
 // waiting reports whether k's box is on the node and no turn has taken it.
 func (k KeptBox) waiting() bool { return k.TakenBy == "" && k.Gone == "" }
 
-// KeptBoxes is the node's record of its kept boxes ([KeptBox]): the engine's,
-// over its node file.
+// KeptBoxes is a record of kept boxes ([KeptBox]): the node's, the engine's
+// over its node file, or a cell's own ([selfRecording]).
 type KeptBoxes interface {
 	// Keep writes box's record whole, over any record of the same box.
 	Keep(ctx context.Context, box KeptBox) error
@@ -125,6 +126,26 @@ type boxKeeper interface {
 	HoldsBox(id string) bool
 	FreeBytes() (int64, error)
 	BoxBytes(ctx context.Context, id string) (int64, error)
+}
+
+// selfRecording is a [boxKeeper] whose kept boxes every node reaches, so it
+// records them itself, where every node reads them, rather than in the node's
+// file. A box's own steps use its records ([Coordinator.recordsOf]): the keep,
+// the take, a record's drop and the lookups. The node's passes over its file
+// (its budget, meter, watch and seals) never read them.
+type selfRecording interface {
+	KeptRecords() KeptBoxes
+}
+
+// recordsOf is where a box keeper keeps is recorded: its own records where it
+// keeps them itself ([selfRecording]), else the node's file, nil where the node
+// keeps none. A nil keeper (a cell that keeps no box now) is the node's file,
+// where its boxes' records stay until the watch forgets them.
+func (c *Coordinator) recordsOf(keeper boxKeeper) KeptBoxes {
+	if own, ok := keeper.(selfRecording); ok {
+		return own.KeptRecords()
+	}
+	return c.kept.store
 }
 
 // SessionForgetter is a [Runner] that removes, from a box about to be kept, the
@@ -247,9 +268,11 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 		delete(c.kept.keeping, run.SandboxID)
 		c.kept.mu.Unlock()
 	}()
-	records, err := c.kept.store.List(ctx)
+	keeper := c.keeperOf(Placement(run.Placement))
+	store := c.recordsOf(keeper)
+	records, err := store.List(ctx)
 	if err != nil {
-		c.notKept(ctx, run, fmt.Errorf("the node's kept boxes could not be read: %w", err))
+		c.notKept(ctx, run, fmt.Errorf("the kept boxes could not be read: %w", err))
 		return false
 	}
 	for _, r := range records {
@@ -272,7 +295,6 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 				"turn's box would be continued by nobody")
 		return false
 	}
-	keeper := c.keeperOf(Placement(run.Placement))
 	facts, err := c.prepareKept(ctx, run, keeper)
 	if err != nil {
 		c.notKept(ctx, run, err)
@@ -291,8 +313,8 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 		Harness: run.Harness, Placement: Placement(run.Placement), ImageID: facts.ImageID,
 		SetupKey: facts.SetupKey, Bytes: facts.Bytes, KeptAt: c.now().UTC(), BoxSince: run.BoxSince,
 		Removed: removed, RemovedMore: more}
-	if err := c.kept.store.Keep(ctx, record); err != nil {
-		c.notKept(ctx, run, fmt.Errorf("its record could not be written to the node's file: %w", err))
+	if err := store.Keep(ctx, record); err != nil {
+		c.notKept(ctx, run, fmt.Errorf("its record could not be written: %w", err))
 		return false
 	}
 	// A STOPPED BOX HOLDS NO MEMORY: its weight goes back to the node's line.
@@ -466,12 +488,13 @@ func (c *Coordinator) dropKept(ctx context.Context, r KeptBox, reason executorke
 			return false
 		}
 	}
+	store := c.recordsOf(c.keeperOf(r.Placement))
 	var err error
 	if reason == "" {
-		err = c.kept.store.Forget(killCtx, r.Box)
+		err = store.Forget(killCtx, r.Box)
 	} else {
 		r.Gone, r.Bytes = reason, 0
-		err = c.kept.store.Keep(killCtx, r)
+		err = store.Keep(killCtx, r)
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.Box, "turn_id", r.Turn,
@@ -484,14 +507,15 @@ func (c *Coordinator) dropKept(ctx context.Context, r KeptBox, reason executorke
 
 // forgetKept forgets a box reclaimed by any other path, so no record names a box
 // that is gone. Under a context of its own: it follows a teardown.
-func (c *Coordinator) forgetKept(ctx context.Context, box string) {
-	if c.kept.store == nil || box == "" {
+func (c *Coordinator) forgetKept(ctx context.Context, r KeptBox) {
+	store := c.recordsOf(c.keeperOf(r.Placement))
+	if store == nil || r.Box == "" {
 		return
 	}
 	free, cancel := detached(ctx)
 	defer cancel()
-	if err := c.kept.store.Forget(free, box); err != nil {
-		log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", box, "error", err.Error())
+	if err := store.Forget(free, r.Box); err != nil {
+		log.WarnContext(ctx, "sandbox_kept_unrecorded", "sandbox_id", r.Box, "error", err.Error())
 	}
 }
 
@@ -580,7 +604,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	// THE BUDGET AS IT STANDS FIRST, as the watch holds it: a record a smaller
 	// budget no longer allows (0 allows none) is evicted, never taken.
 	c.roomFor(ctx, keeper, 0)
-	records, err := c.kept.store.List(ctx)
+	store := c.recordsOf(keeper)
+	records, err := store.List(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
 			"detail", "the launch starts in a new box")
@@ -638,7 +663,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
 	}
-	won, err := c.kept.store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
+	won, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
@@ -674,29 +699,40 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince}
 }
 
-// keptOf is the record of the box turn left on this node, false for none: what
-// a next turn's lead is written from before its launch decides
+// keptOf is the record of the box turn left, false for none: in the node's
+// file, else in the records of a cell that keeps its own ([selfRecording]).
+// What a next turn's lead is written from before its launch decides
 // ([KeptBoxOf]).
 func (c *Coordinator) keptOf(ctx context.Context, turn string) (KeptBox, bool, error) {
-	if c.kept.store == nil {
-		return KeptBox{}, false, nil
+	stores := []KeptBoxes{c.kept.store}
+	if m := c.mgr(); m != nil {
+		for _, placement := range m.Placements() {
+			if own, ok := c.keeperOf(placement).(selfRecording); ok {
+				stores = append(stores, own.KeptRecords())
+			}
+		}
 	}
-	records, err := c.kept.store.List(ctx)
-	if err != nil {
-		return KeptBox{}, false, err
+	for _, store := range stores {
+		if store == nil {
+			continue
+		}
+		records, err := store.List(ctx)
+		if err != nil {
+			return KeptBox{}, false, err
+		}
+		if idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Turn == turn }); idx >= 0 {
+			return records[idx], true, nil
+		}
 	}
-	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Turn == turn })
-	if idx < 0 {
-		return KeptBox{}, false, nil
-	}
-	return records[idx], true, nil
+	return KeptBox{}, false, nil
 }
 
 // KeepsBox reports whether box is kept for its turn's conversation's next turn,
 // or being kept now, so no sweep reclaims it ([KeptHost]): a record of it for
 // the turn its run record still names, waiting or being taken.
 func (c *Coordinator) KeepsBox(ctx context.Context, box HostBox) (bool, error) {
-	if c.kept.store == nil {
+	store := c.recordsOf(c.keeperOf(box.Placement))
+	if store == nil {
 		return false, nil
 	}
 	c.kept.mu.Lock()
@@ -705,7 +741,7 @@ func (c *Coordinator) KeepsBox(ctx context.Context, box HostBox) (bool, error) {
 	if keeping {
 		return true, nil
 	}
-	records, err := c.kept.store.List(ctx)
+	records, err := store.List(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -798,14 +834,14 @@ func (c *Coordinator) watchKept(ctx context.Context, r KeptBox, now coord.StoreN
 		// THE TAKING TURN'S BOX now, which its own end keeps or reclaims; a
 		// record left naming a box since gone is forgotten.
 		if keeper == nil || !keeper.HoldsBox(r.Box) {
-			c.forgetKept(ctx, r.Box)
+			c.forgetKept(ctx, r)
 		}
 		return
 	}
 	if r.Gone == "" && keeper == nil || r.Gone != "" && c.now().Sub(r.KeptAt) >= KeptBoxMaxAge {
 		// A CELL THAT KEEPS NO BOX NOW, or a tombstone no next turn read within
 		// the age a box is continued in.
-		c.forgetKept(ctx, r.Box)
+		c.forgetKept(ctx, r)
 		return
 	}
 	if r.Gone == "" && !keeper.HoldsBox(r.Box) {
@@ -838,7 +874,7 @@ func (c *Coordinator) watchKept(ctx context.Context, r KeptBox, now coord.StoreN
 		return
 	}
 	if r.Gone != "" {
-		c.forgetKept(ctx, r.Box)
+		c.forgetKept(ctx, r)
 		return
 	}
 	c.dropKept(ctx, r, "")
@@ -864,6 +900,9 @@ func (c *Coordinator) keptOn(ctx context.Context, run PendingRun) string {
 	r, found, err := c.keptOf(ctx, run.TurnID)
 	if err != nil || !found || !r.waiting() || r.Box != run.SandboxID || !c.keptOnRead(ctx) {
 		return ""
+	}
+	if _, own := c.keeperOf(r.Placement).(selfRecording); own {
+		return "" // EVERY NODE REACHES IT: no node is named, and none is asked for it
 	}
 	return c.node
 }
