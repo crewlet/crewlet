@@ -473,13 +473,17 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Secrets: launchSecrets(agent, runEnv, run.env),
 		// AND THE PATHS ITS BOX FILES ARE NAMED BY, under the box's home,
 		// joined onto the box's own once the launch has one.
-		HomePaths:   run.homePaths,
-		Skills:      req.Skills.Box(),
-		Model:       run.model,
-		Effort:      run.effort,
-		WebDenied:   run.webDenied,
-		Browser:     browserLaunch(company, settings, cell),
-		ProviderKey: member.Key,
+		HomePaths: run.homePaths,
+		Skills:    req.Skills.Box(),
+		Model:     run.model,
+		Effort:    run.effort,
+		WebDenied: run.webDenied,
+		// THE SEAT'S OWN MEMORY FOR ITS HARNESS, and who woke the turn, for
+		// what the run then saves of it (harnessmemory.go).
+		Memory:        e.launchMemory(ctx, handle, agent.Harness()),
+		MemoryAuthors: memoryAuthors(l.turn),
+		Browser:       browserLaunch(company, settings, cell),
+		ProviderKey:   member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),

@@ -3015,6 +3015,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// minting and sealed upload beside them. See executorsession.go.
 		Sessions: executorRecordsOf(e.executorLog),
 		Keep:     executorKeep{engine: e},
+		// AND EVERY TURN'S TAKE OF ITS SEAT'S HARNESS MEMORY, applied through the
+		// same router. See harnessmemory.go.
+		Memory: harnessMemoryOf(e),
 		// AND A RELAUNCH CONTINUES THE TURN'S KEPT SESSION in whatever box it
 		// gets, its row read through the same router's reads and its object
 		// fetched through the same store. See executorrestore.go.

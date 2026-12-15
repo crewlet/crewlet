@@ -260,6 +260,11 @@ type mediaAnswer struct {
 	// capture naming the plan files its pack shed
 	// (executordomain.ShedCaptureVersion), whatever the rest answer.
 	plain, keptOn, boxArchive, shed bool
+
+	// harness says every log reader reads a record of a seat's harness
+	// files (executordomain.HarnessRecordVersion), which a take of its
+	// memory is applied only beside (harnessmemory.go).
+	harness bool
 }
 
 // executorMediaRead says whether a take keeps its media apart: every node
@@ -328,8 +333,10 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
 	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
+	_, _, harnessBelow := firstBelow(readers, 0, executordomain.HarnessRecordVersion)
 	answer := func(a mediaAnswer) mediaAnswer {
 		a.plain, a.keptOn, a.boxArchive, a.shed = !plainBelow, !keptOnBelow, !boxArchiveBelow, !shedBelow
+		a.harness = !harnessBelow
 		return a
 	}
 	if node, version, ok := firstBelow(readers, 1, executordomain.MediaCaptureVersion); ok {
