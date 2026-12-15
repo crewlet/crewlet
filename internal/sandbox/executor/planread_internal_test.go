@@ -30,8 +30,8 @@ func TestAFilesSessionsPlansAreItsPlanMembersRedacted(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("c", 36)
 	archive := kimiArchive(t, map[string][]byte{
 		"projects/" + claudeProjectDir + "/" + planSession + ".jsonl": []byte(`{"type":"user"}` + "\n"),
-		"tasks/" + planSession + "/1.json": []byte(`{"subject":"ship it","token":"` + secret + `"}`),
-		"tasks/" + planSession + "/2.json": []byte(`{"subject":"then rest"}`),
+		"tasks/" + planSession + "/1.json":                            []byte(`{"subject":"ship it","token":"` + secret + `"}`),
+		"tasks/" + planSession + "/2.json":                            []byte(`{"subject":"then rest"}`),
 	})
 	plans, err := ReadPlans(t.Context(), ReadByPerson, ClaudeCodeName, claudeArchiveFormat, openArchive(archive))
 	if err != nil {
