@@ -402,13 +402,16 @@ func serviceInstruments() []Instrument {
 				"`recreated`, that box with its container made again over its home " +
 				"(the runtime had lost it or refused its start); `restored`, one " +
 				"restored from its archived box; `fresh`, a new box on a fresh " +
-				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
+				"checkout, by `reason`: `not_kept` (none was: its cell keeps none, " +
+				"as `kubernetes` with no `storage_class`, its keep was refused, or " +
+				"it was released with its session), `taken` (another turn took " +
 				"it first), `elsewhere` (kept on another node), `gone` (its home " +
-				"left this node's disk), `unknown_host` (no record here, and a " +
+				"left this node's disk, or a kubernetes home's claim was deleted " +
+				"outside the engine), `unknown_host` (no record here, and a " +
 				"node applying the executor log, mid rolling upgrade, reads no " +
 				"end naming the keeping node), `mismatch` (its harness, cell, " +
 				"image or setup changed), `evicted` (the node's kept-box budget " +
-				"or free disk), `aged` (past seven days), `failed` (logged as " +
+				"or free disk, or a kubernetes namespace's claim quota), `aged` (past seven days), `failed` (logged as " +
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
@@ -417,9 +420,11 @@ func serviceInstruments() []Instrument {
 				"wait), or kept on another node, asked to seal it, and " +
 				"`archive_slow` (no answer within the launch's wait), " +
 				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
-				"`keeper_gone` (no process of that node took the ask). Mostly " +
-				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
-				"for its conversations.",
+				"`keeper_gone` (no process of that node took the ask), or " +
+				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
+				"mount within the take's wait). Mostly " +
+				"`evicted` is a node whose `kept_boxes_max_bytes`, or a namespace " +
+				"whose claim quota, is too small for its conversations.",
 		},
 		{
 			Name: ExecutorBoxArchiveBytes, Kind: KindHistogram, Unit: UnitBytes,

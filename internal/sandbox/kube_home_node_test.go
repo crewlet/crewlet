@@ -1,0 +1,183 @@
+package sandbox
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// KeptHomesNode is a node's coordinator over homes, the kubernetes cell the
+// external suite builds on its stand-in cluster: what drops and takes a kept
+// home in production, so a case about why one went runs it on the real claims.
+// The session each home is kept for stays kept until [KeptHomesNode.Release].
+type KeptHomesNode struct {
+	rig     *coordRig
+	manager *Manager
+	meter   *keptMeterSpy
+
+	// BeforeTake runs once, as the next take reaches the home's record: after
+	// the launch read it waiting.
+	BeforeTake func()
+	// NoLead is a launch whose lead was read while the home could not be, and
+	// KeptOn the node its base turn's end named as keeping its box.
+	NoLead bool
+	KeptOn string
+}
+
+// hookedHomes is a node's kubernetes cell, its records the node's to hook.
+type hookedHomes struct {
+	*KubeHomes
+	node *KeptHomesNode
+}
+
+func (h hookedHomes) KeptRecords() KeptBoxes { return hookedRecords{h.KubeHomes.KeptRecords(), h.node} }
+
+type hookedRecords struct {
+	KeptBoxes
+	node *KeptHomesNode
+}
+
+func (r hookedRecords) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+	if hook := r.node.BeforeTake; hook != nil {
+		r.node.BeforeTake = nil
+		hook()
+	}
+	return r.KeptBoxes.Take(ctx, box, turn, by)
+}
+
+// NewKeptHomesNode is a node of homes at now, its conversation's last turn t1
+// having left a kept session.
+func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesNode {
+	t.Helper()
+	rig := newCoordRig(t)
+	n := &KeptHomesNode{rig: rig, meter: &keptMeterSpy{}}
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: hookedHomes{homes, n}},
+		Runners: map[string]Runner{"claude-code": rig.runner}})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	rig.now = now
+	rig.coordinator.SetManager(m)
+	logbook := newConversationLog()
+	logbook.endedTurn(t, "t1", "s-t1", "t1's")
+	rig.coordinator.restore = logbook
+	rig.coordinator.kept.store, rig.coordinator.kept.heads = newKeptStore(), headsSpy{}
+	rig.coordinator.kept.meter = n.meter
+	rig.coordinator.keep = &sessionKeep{policy: SessionPolicy{Keep: true, KeptOnRead: true},
+		now: func() time.Time { return rig.now }}
+	n.manager = m
+	return n
+}
+
+// KeepOnDisk puts a container cell beside the kubernetes one and leaves the box
+// base kept waiting on this node's disk, as base's end names it. It answers the
+// box's record in the node's file, and whether the box is still there.
+func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, bool) {
+	t.Helper()
+	disk := newKeepingProvider(n.rig.provider)
+	kube, err := n.manager.Provider(Kubernetes)
+	if err != nil {
+		t.Fatalf("the kubernetes cell: %v", err)
+	}
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube, Container: disk},
+		Runners: map[string]Runner{"claude-code": n.rig.runner}, KeptBoxesMaxBytes: 32 << 30})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	box, err := disk.Create(t.Context(), Spec{Placement: Container, TurnID: base})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	n.manager, n.rig.coordinator.node, n.KeptOn = m, "node-1", "node-1"
+	n.rig.coordinator.SetManager(m)
+	store := newKeptStore()
+	n.rig.coordinator.kept.store = store
+	if err := store.Keep(t.Context(), KeptBox{Box: box.ID(), Turn: base, Handle: "swe", Harness: "claude-code",
+		Placement: Container, SetupKey: disk.key, KeptAt: n.rig.now,
+		BoxSince: coord.StoredOn[coord.InRuns](n.rig.now)}); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+	return func() (KeptBox, bool) {
+		r, _ := store.record(box.ID())
+		return r, disk.Box(box.ID()) != nil
+	}
+}
+
+// CapturedLogs is what the process logs from here to t's end, for a case that
+// runs alone: the logger is the process's.
+func CapturedLogs(t *testing.T) func() string {
+	t.Helper()
+	return captureLogs(t).String
+}
+
+// Pass moves the node's clocks, its runs bucket's among them, on by d.
+func (n *KeptHomesNode) Pass(d time.Duration) { n.rig.now = n.rig.now.Add(d) }
+
+// Release lets every kept session go, as a seat's budget or the retention does.
+func (n *KeptHomesNode) Release() { n.rig.coordinator.restore = newConversationLog() }
+
+// Relaunched records that the seat's newest launch here made key, under the
+// revision activated at.
+func (n *KeptHomesNode) Relaunched(key string, at time.Time) {
+	n.rig.coordinator.kept.mu.Lock()
+	defer n.rig.coordinator.kept.mu.Unlock()
+	n.rig.coordinator.kept.keys["swe"] = launchKey{key: key, activated: configplane.ActivationStamp(at)}
+}
+
+// Watch is one pass of the node's watch over the kept homes.
+func (n *KeptHomesNode) Watch(t *testing.T) {
+	t.Helper()
+	n.rig.coordinator.WatchKept(t.Context())
+}
+
+// Drop lets r go for reason, as a watch that read r before did.
+func (n *KeptHomesNode) Drop(t *testing.T, r KeptBox, reason executorkeep.BoxLoss) {
+	t.Helper()
+	n.rig.coordinator.dropKept(t.Context(), r, reason)
+}
+
+// Take is turn's launch taking the home base left, made with setup: why it
+// starts in a new box, "" where it took the home, and how its box was counted.
+func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup ...SetupStep) (
+	executorkeep.BoxLoss, string) {
+
+	t.Helper()
+	req := launchReq(turn)
+	req.Spec, req.Setup = spec, setup
+	req.Spec.Harness = "claude-code"
+	req.Session = &SessionContinuation{Base: true, Brief: leadWords["Brief"], Replaced: leadWords["Replaced"]}
+	opened := PendingRun{TurnID: turn, AgentHandle: "swe",
+		Base: &ConversationBase{Session: &BaseSession{Turn: base, KeptOn: n.KeptOn}}}
+	if n.NoLead {
+		req.Session.Brief = ""
+	}
+	before := len(n.meter.said())
+	took := n.rig.coordinator.takeKept(t.Context(), n.manager, req, opened)
+	counted := n.meter.said()[before:]
+	if len(counted) != 1 {
+		t.Fatalf("the launch's box was counted %v, want once", counted)
+	}
+	return took.reason, counted[0]
+}
+
+// Left is what a launch's lead reads of the home base left.
+func (n *KeptHomesNode) Left(t *testing.T, base string) (KeptBox, bool) {
+	t.Helper()
+	r, found, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, "")
+	if err != nil {
+		t.Fatalf("KeptBoxOf(%s): %v", base, err)
+	}
+	return r, found
+}
+
+// LeadRead is the error a launch's lead reads the box base left with, its end
+// having named keptOn.
+func (n *KeptHomesNode) LeadRead(t *testing.T, base, keptOn string) error {
+	t.Helper()
+	_, _, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, keptOn)
+	return err
+}

@@ -74,3 +74,23 @@ func ReadLimit(box Sandbox) int {
 // StartKubeBoxesWithin bounds a pod's start by budget, for a case whose pod
 // never becomes ready.
 func StartKubeBoxesWithin(k *KubeBoxes, budget time.Duration) { k.startBudget = budget }
+
+// KeyActivated is the activation stamp of the revision k's setup key was made
+// under, as its cell recorded it.
+func (k KeptBox) KeyActivated() int64 { return k.activated }
+
+// ClaimName is the claim k's home is on, as its cell listed it.
+func (k KeptBox) ClaimName() string { return k.claim }
+
+// WaitKubeHomesWithin sets a kept home's waits: a take's, a new claim's
+// provisioning and its look, and the sweep's for an orphaned claim.
+func WaitKubeHomesWithin(k *KubeBoxes, take, provision, look, orphan time.Duration) {
+	k.homeWaits = kubeHomeWaits{take: take, provision: provision, look: look, orphan: orphan, took: k.homeWaits.took}
+}
+
+// RetryKubeTooksEvery has k's teardowns write a taken home that often, as many
+// times as they do.
+func RetryKubeTooksEvery(k *KubeBoxes, every time.Duration) { k.homeWaits.took = every }
+
+// KubeTookTries is how often one end of a taker's box or take tries to write it.
+const KubeTookTries = int(kubeTookBudget / kubeTookRetry)

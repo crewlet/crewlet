@@ -42,11 +42,12 @@ const kubeCountBudget = 3 * KubeMeterInterval
 // it, so a node that left holds no slot of the meter for ever.
 const KubeEndedGrace = 10 * time.Minute
 
-// kubeMeterMemory keeps the box meter's shards in this backend's memory, for
-// a node with no fleet store.
+// kubeMeterMemory keeps the box meter's and the box home meter's shards in
+// this backend's memory, for a node with no fleet store.
 type kubeMeterMemory struct {
 	mu      sync.Mutex
 	shards  map[int]coord.BoxMeterShard
+	homes   map[int]coord.BoxHomeMeterShard
 	version uint64
 }
 
@@ -189,8 +190,10 @@ func (k *KubeBoxes) raise(
 }
 
 // removeEnded deletes the ended pod p, whose node left it past
-// [KubeEndedGrace], by its UID; its Secret goes with it.
+// [KubeEndedGrace], by its UID; its Secret goes with it, and a home it took is
+// written taken first, as [KubeBoxes.retire] does.
 func (k *KubeBoxes) removeEnded(ctx context.Context, p *corev1.Pod) {
+	k.noteTook(ctx, p)
 	err := k.delete(ctx, p.Name, p.UID)
 	switch {
 	case err == nil:

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -110,6 +111,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// re-asks after the request), in a job of its own so its deletions
 		// are counted by name.
 		"iam_ops_session",
+		// Why each kept kubernetes home went, in the ageless positions
+		// register: registered whatever cells this node runs, so a company
+		// that dropped its storage class keeps none for ever.
+		"kept_homes",
 		// The fleet's MCP listings in the positions register, which no clock
 		// may age: a listing no reader counts and a schema no listing named
 		// for two sweeps. Nothing else removes them (ADR-0074).
@@ -308,6 +313,7 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		"home_board":             maintenance.HomeBoardForgetGrace,
 		"assistant_instructions": maintenance.HomeBoardForgetGrace,
 		"platform_mail":          maintenance.PlatformMailExpiredGrace,
+		"kept_homes":             sandbox.KeptBoxMaxAge,
 		// No native backend has a row sweep: an applier writes its rows,
 		// and chat's message horizon is a prune record a fleet duty
 		// publishes. Their operation ledgers are the exception, one entry

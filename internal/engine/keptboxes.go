@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -45,20 +47,32 @@ func (k keptBoxes) Keep(ctx context.Context, box sandbox.KeptBox) error {
 }
 
 // Take implements [sandbox.KeptBoxes]: one conditional update, which one
-// taker's write alone changes.
-func (k keptBoxes) Take(ctx context.Context, box, turn, by string) (bool, error) {
-	var took bool
+// taker's write alone changes, and where it changes nothing the record says
+// why: its own reason, else another turn's take, or not kept where a release
+// removed it.
+func (k keptBoxes) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+	var lost executorkeep.BoxLoss
 	err := k.db.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE kept_boxes SET taken_by = ?
 			WHERE box = ? AND turn = ? AND taken_by = '' AND gone = ''`, by, box, turn)
 		if err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		took = n == 1
-		return err
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return err
+		}
+		var gone string
+		switch err := tx.QueryRowContext(ctx, `SELECT gone FROM kept_boxes WHERE box = ?`, box).Scan(&gone); {
+		case errors.Is(err, sql.ErrNoRows):
+			lost = executorkeep.BoxUnkept
+		case err != nil:
+			return err
+		default:
+			lost = cmp.Or(executorkeep.BoxLoss(gone), executorkeep.BoxTaken)
+		}
+		return nil
 	})
-	return took, err
+	return lost, err
 }
 
 // List implements [sandbox.KeptBoxes].
@@ -99,9 +113,9 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 }
 
 // Forget implements [sandbox.KeptBoxes].
-func (k keptBoxes) Forget(ctx context.Context, box string) error {
+func (k keptBoxes) Forget(ctx context.Context, box sandbox.KeptBox) error {
 	return k.db.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box)
+		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box.Box)
 		return err
 	})
 }

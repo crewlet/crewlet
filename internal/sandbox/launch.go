@@ -469,11 +469,13 @@ type LaunchRequest struct {
 	Now func() time.Time
 
 	// inKept says the launch took the box its conversation's last turn left,
-	// keptOutcome which box that is, and keptLoss why not where it did not
+	// keptOutcome which box that is, keptHomeOnly whether its home alone
+	// came with it ([homeKeeper]), and keptLoss why not where it did not
 	// ([Coordinator.takeKept]); set by [Coordinator.Launch] alone.
-	inKept      bool
-	keptOutcome executorkeep.BoxOutcome
-	keptLoss    executorkeep.BoxLoss
+	inKept       bool
+	keptOutcome  executorkeep.BoxOutcome
+	keptHomeOnly bool
+	keptLoss     executorkeep.BoxLoss
 }
 
 // withServers is base with named's servers added, a name both hold taking
@@ -1105,6 +1107,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.TurnID = req.Turn.TurnID
 	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
 	req.Spec.Seat = req.Turn.AgentID
+	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
+	req.Spec.Conversation = req.Turn.ConversationKey
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
@@ -1126,7 +1130,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		reused bool
 	)
 	took := c.takeKept(ctx, m, req, opened)
-	req.inKept, req.keptOutcome, req.keptLoss = took.box != nil, took.outcome, took.reason
+	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
 	if took.box != nil {
 		box, runner = took.box, took.runner
 	} else {

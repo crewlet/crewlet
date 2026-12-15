@@ -45,7 +45,8 @@ const (
 	// BoxElsewhere is when it is kept on another node than the one launching.
 	BoxElsewhere BoxLoss = "elsewhere"
 	// BoxGone is when it was kept here and its home is gone from the node's
-	// disk: a volume replaced or wiped, or a removal by hand.
+	// disk (a volume replaced or wiped, or a removal by hand), or when a
+	// kubernetes home's claim was deleted outside the engine.
 	BoxGone BoxLoss = "gone"
 	// BoxUnknownHost is when the launch cannot know where it is kept: while a
 	// node applying the executor log reads no end naming the keeping node, no
@@ -54,7 +55,8 @@ const (
 	// BoxMismatch is when the launch's harness, cell, image or setup no longer
 	// match the box's, so the box was deleted.
 	BoxMismatch BoxLoss = "mismatch"
-	// BoxEvicted is when the node's kept-box budget or free disk evicted it.
+	// BoxEvicted is when the node's kept-box budget or free disk evicted it,
+	// or a new box's claim the namespace's quota refused did.
 	BoxEvicted BoxLoss = "evicted"
 	// BoxAged is when it passed the age a box is continued in.
 	BoxAged BoxLoss = "aged"
@@ -92,6 +94,10 @@ const (
 	// BoxKeeperGone is when no process of the node keeping it took the ask:
 	// the node holds no presence, or its build seals no box on ask.
 	BoxKeeperGone BoxLoss = "keeper_gone"
+	// BoxClaimUnreachable is when its home is kept on a kubernetes claim and
+	// no pod mounting the claim started within the take's wait: its volume's
+	// node is gone or full, or its zone has no room. The claim is deleted.
+	BoxClaimUnreachable BoxLoss = "claim_unreachable"
 )
 
 // BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
@@ -104,7 +110,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
 	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy, BoxArchiveSlow, BoxKeeperBusy,
-	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone}
+	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxClaimUnreachable}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

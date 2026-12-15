@@ -176,7 +176,7 @@ func (c *Coordinator) diskShort() bool {
 		return false
 	}
 	for _, placement := range m.Placements() {
-		if keeper := c.keeperOf(placement); keeper != nil {
+		if keeper := c.diskKeeperOf(placement); keeper != nil {
 			if free, err := keeper.FreeBytes(); err == nil && free < keptFreeFloor {
 				return true
 			}
