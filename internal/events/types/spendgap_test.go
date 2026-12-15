@@ -1,6 +1,7 @@
 package types
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,5 +67,23 @@ func TestEveryReasonABuildWritesIsItsOwnPhrase(t *testing.T) {
 	}
 	if SpendGapWhy("the harness said so").Valid() {
 		t.Error("a reason no build names is valid")
+	}
+}
+
+// A REASON OFF THE WIRE THAT NO BUILD NAMES IS A VALUE: a newer build's launch
+// record decodes with its reason and gap kept as written, neither valid here,
+// the figure still read as short, never an error or a panic.
+//
+// Mutation: refuse an unnamed reason in decoding, or drop it, and this goes red.
+func TestAReasonOffTheWireOutsideTheSetIsAValue(t *testing.T) {
+	t.Parallel()
+	var got ExecutorCollected
+	raw := `{"spend_gap":"partial","spend_gap_why":"a newer build's phrase"}`
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("a newer build's record does not decode: %v", err)
+	}
+	if got.SpendGapWhy != "a newer build's phrase" || got.SpendGapWhy.Valid() || !got.SpendGap.Gapped() {
+		t.Errorf("decoded %q (valid %v), gap %q (gapped %v): want the phrase kept, not valid, and short",
+			got.SpendGapWhy, got.SpendGapWhy.Valid(), got.SpendGap, got.SpendGap.Gapped())
 	}
 }
