@@ -176,6 +176,15 @@ func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
 	}
 }
 
+// unreadableBy is each way a record is there and cannot be read, as a shell
+// command on the word $1.
+var unreadableBy = map[string]string{
+	"a pipe":      `rm -rf "$1" && mkfifo "$1"`,
+	"a directory": `rm -rf "$1" && mkdir "$1"`,
+	"a link":      `mv "$1" "$1.aside" && ln -s "$1.aside" "$1"`,
+	"closed":      `chmod 000 "$1"`,
+}
+
 // A HERMES RECORD THAT IS THERE AND CANNOT BE READ IS NO COUNT: a pipe, which an
 // open would wait on, a directory, a link or a closed file, for the store or for
 // the plugin's record, is answered unread and why, never as no requests.

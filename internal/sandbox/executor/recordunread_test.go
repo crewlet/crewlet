@@ -1,3 +1,5 @@
+//go:build unix
+
 package executor_test
 
 import (
@@ -7,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,22 +31,14 @@ func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions)
 	return b.Sandbox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+":$PATH\n"+cmd, opts)
 }
 
-// unreadableBy is each way a record is there and cannot be read, as a shell
-// command on the word $1.
-var unreadableBy = map[string]string{
-	"a pipe":      `rm -rf "$1" && mkfifo "$1"`,
-	"a directory": `rm -rf "$1" && mkdir "$1"`,
-	"a link":      `mv "$1" "$1.aside" && ln -s "$1.aside" "$1"`,
-	"closed":      `chmod 000 "$1"`,
-}
-
 // A RECORD OF WHAT A RUN SPENT THAT ITS SCRIPT CANNOT READ IS NEVER A LOWER
 // FIGURE CALLED WHOLE: for every runner whose script, or whose count asked of
-// the box, reads the harness's own files, a file or directory of them that is
-// a pipe, a directory, a link or closed leaves the run collected, its spend
-// marked short by a record refused, the record named withheld and its cap not
-// held; the same run with its records as the harness left them is marked
-// nothing of the kind. Each runs the runner's own script parts in a real box.
+// the box, reads the harness's own files, a file or directory of them that is a
+// pipe, a directory, a link or closed leaves the run collected, its spend marked
+// short by a record refused, the record named withheld and its cap not held, and
+// a live count asked of the box an error, never a lower count; the same run with
+// its records as the harness left them is marked nothing of the kind. Each runs
+// the runner's own script parts in a real box.
 //
 // Mutation: skip what is no plain file, let a failed read pass, or drop the
 // collection's reading of the line, and a runner's rows go red.
@@ -159,10 +154,14 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if refuse != nil {
 				before += refuse(p) + "\n"
 			}
-			// A READ THAT WAITS on a pipe is ended here, and fails the row.
+			// A READ THAT WAITS on a pipe is ended here with whatever program of
+			// the script waits, and fails the row.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
-			added, err := exec.CommandContext(ctx, sh, "-c", "cd "+shellword.Quote(p.Home)+"\n"+before+after).Output()
+			script := exec.CommandContext(ctx, sh, "-c", "cd "+shellword.Quote(p.Home)+"\n"+before+after)
+			script.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			script.Cancel = func() error { return syscall.Kill(-script.Process.Pid, syscall.SIGKILL) }
+			added, err := script.Output()
 			if err != nil {
 				t.Fatalf("the script's parts failed: %v", err)
 			}
@@ -179,7 +178,15 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			res, err := executor.New(c.harness).Collect(t.Context(), box, sandbox.RunHandle{TurnCap: 1000}, queue.NewAnswerBudget(nil))
+			runner := executor.New(c.harness)
+			if executor.StoreCounted(c.harness) {
+				// THE LIVE COUNT ASKS THE BOX ALONE, with no stream to say it.
+				live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 1000})).Read(t.Context(), box)
+				if root := os.Geteuid() == 0; (err != nil) != (refuse != nil) && !root { // permissions close nothing to root.
+					t.Errorf("the live count read %+v (%v); want an error where a record is refused, and none where none is", live, err)
+				}
+			}
+			res, err := runner.Collect(t.Context(), box, sandbox.RunHandle{TurnCap: 1000}, queue.NewAnswerBudget(nil))
 			if err != nil {
 				t.Fatalf("Collect: %v; want the run collected without the record", err)
 			}
