@@ -175,10 +175,12 @@ type turnTelemetry struct {
 	// which the segment pays, jobCacheRead/jobCacheWrite their cached share,
 	// jobEngine what the engine spent on the run between segments (paid here
 	// too), and uncharged what earlier segments spent and charged to nothing.
+	// jobGap is how the job's figures fall short ([sandbox.ResumeRequest.SpendGap]).
 	resumed                     bool
 	launchID                    string
 	jobInput, jobOutput         int
 	jobCacheRead, jobCacheWrite int
+	jobGap                      types.SpendGap
 	jobEngine                   sandbox.EngineSpend
 	uncharged                   *execstate.Uncharged
 
@@ -964,6 +966,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	t.resumed, t.launchID = true, in.Run.LaunchID
 	t.jobInput, t.jobOutput = in.InputTokens, in.OutputTokens
 	t.jobCacheRead, t.jobCacheWrite = in.CacheRead, in.CacheWrite
+	t.jobGap = in.SpendGap
 	t.jobEngine = in.Engine
 	t.uncharged = in.State.Uncharged
 	t.soFar = in.State.SoFar

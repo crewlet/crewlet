@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -42,6 +43,11 @@ const openCodeUsageEvent = "crewlet.usage"
 // report after less the report before. Never printed by OpenCode, as
 // [openCodeUsageEvent].
 const openCodeUsageBefore = "crewlet.usage_before"
+
+// openCodeUsageBeforeUnread is the type of the line a run that continues a
+// session adds where the report before it could not be read: the run's own
+// spend is then unknown ([openCodeEvents.spendGap]).
+const openCodeUsageBeforeUnread = "crewlet.usage_before_unread"
 
 // openCodeContextEvent is the type of the lines a run's script adds once its
 // session is exported: each a page of the session's message list as its server
@@ -670,8 +676,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// before the run takes it up and after an import, so the totals it
 	// restored are taken off too. A new session's totals begin at the run.
 	if session.Continues {
-		line(`if [ "$k" = yes ] && bounded before %d e opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null; then before=$(cat %s) && case "$before" in '{'*) printf '{"type":"%s","report":%%s}\n' "$before";; esac; fi; rm -f %s`,
-			secs(times.call), ans, ans, openCodeUsageBefore, ans)
+		line(`if [ "$k" = yes ]; then if bounded before %d e opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null && before=$(cat %s) && case "$before" in '{'*) :;; *) false;; esac; then printf '{"type":"%s","report":%%s}\n' "$before"; else printf '{"type":"%s"}\n'; fi; fi; rm -f %s`,
+			secs(times.call), ans, ans, openCodeUsageBefore, openCodeUsageBeforeUnread, ans)
 	}
 	b.WriteString(launchHarness(strings.Join(run, " "), paths))
 	// A COUNT THE PLUGIN COULD NOT WRITE ended the server, marked beside the
@@ -1884,6 +1890,9 @@ type openCodeEvents struct {
 	// usageBefore the one a continued run's script printed before the run
 	// took the session up ([openCodeUsageBefore]).
 	usage, usageBefore *openCodeReport
+	// beforeUnread is whether a continued run's report before it could not be
+	// read ([openCodeUsageBeforeUnread]).
+	beforeUnread bool
 
 	// plain is the output while no event has been seen: a run that printed its
 	// answer as text, not the event stream, whose whole output is then the
@@ -1976,6 +1985,8 @@ func (d *openCodeEvents) Line(line []byte) {
 		if ev.Report != nil {
 			d.usageBefore = ev.Report
 		}
+	case openCodeUsageBeforeUnread:
+		d.beforeUnread = true
 	case openCodeContextEvent:
 		d.contextLine(line)
 	case openCodeCountLostEvent:
@@ -2201,6 +2212,24 @@ func (d *openCodeEvents) Ended() bool { return d.ended }
 // record, which shows both ([OpenCode.countedRecords]).
 func (d *openCodeEvents) Requests() int { return d.steps.len() }
 
+// spendGap is how the run's spend falls short of what it spent
+// ([sandbox.Result.SpendGap]): unknown where a run that made a request has no
+// usage report after it, or continued a session whose report before it did not
+// read. Either report the script could not read, past its bound or not JSON,
+// is the gap; OpenCode's own lines state no usage the decoder could sum.
+func (d *openCodeEvents) spendGap() (types.SpendGap, string) {
+	switch {
+	case d.beforeUnread && d.usage != nil:
+		return types.SpendUnknown, "the session's usage before the run could not be read, so the run's " +
+			"own spend is unknown and the session's lifetime is not charged"
+	case d.beforeUnread && d.steps.len() > 0:
+		return types.SpendUnknown, "neither the session's usage before the run nor after it could be read"
+	case d.usage == nil && d.steps.len() > 0:
+		return types.SpendUnknown, "the session's usage after the run could not be read"
+	}
+	return "", ""
+}
+
 // InFlight implements [Decoder]: none, as OpenCode's own steps stops before
 // the next request (measured on 2.3.2: a cap of 3, 3 requests).
 func (d *openCodeEvents) InFlight() int { return 0 }
@@ -2274,6 +2303,14 @@ func (d *openCodeEvents) Result() sandbox.Result {
 			res.CostUSD -= b.Data.Cost
 		}
 	}
+	// NO FIGURE WITHOUT THE REPORT BEFORE: the one after states the session's
+	// lifetime, and charged whole it over-charges by every earlier job, which is
+	// wrong the other way to a lower bound. Unknown instead ([openCodeEvents.spendGap]).
+	if d.beforeUnread {
+		res.InputTokens, res.OutputTokens, res.CacheReadTokens, res.CacheWriteTokens = 0, 0, 0, 0
+		res.CostUSD = 0
+	}
+	res.SpendGap, res.SpendGapWhy = d.spendGap()
 	// NO TURN COUNT ([sandbox.Result.Turns]): the session report carries none,
 	// and OpenCode 2 has printed `step_start` for the first step and rarely
 	// for the later ones, so a count off them would be right only by luck. None

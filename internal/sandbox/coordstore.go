@@ -362,6 +362,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		// drives, done by the time a new job opens.
 		existing.ParkedInputTokens, existing.ParkedOutputTokens = 0, 0
 		existing.ParkedCacheReadTokens, existing.ParkedCacheWriteTokens = 0, 0
+		existing.ParkedSpendGap = ""
 		// Its tool calls are the new job's only if the round carries on: decided
 		// by the write that opens the log, which folds a replaced round's calls
 		// into the turn's earlier ones ([CoordStore.openLog], [BridgeLog.PriorCalls]).
@@ -1178,6 +1179,7 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.AudienceFallback = q.Answerers.Fallback
 		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
 		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
+		run.ParkedSpendGap = q.SpendGap
 		// A NEW QUESTION, measured from its own asking, with no answer or declined
 		// reply: both belong to the question they were matched to.
 		run.AskedAt = q.AskedAt
@@ -1719,6 +1721,7 @@ func (s *CoordStore) CollectStop(ctx context.Context, turnID string, c StopColle
 		stop.Collected = true
 		stop.InputTokens, stop.OutputTokens = c.InputTokens, c.OutputTokens
 		stop.CacheReadTokens, stop.CacheWriteTokens = c.CacheReadTokens, c.CacheWriteTokens
+		stop.SpendGap = c.SpendGap
 		run.Stop = &stop
 		// RECORDED, NEVER CLEARED, as a release does: a charge or publish an
 		// earlier attempt made stays made.

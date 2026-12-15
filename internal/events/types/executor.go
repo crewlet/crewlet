@@ -235,6 +235,11 @@ type ExecutorCollected struct {
 	// counted in ([SpendDay]), kept with the charge so a record published
 	// a day later, or by another node, names the day the counters did.
 	SpendDays []SpendDay `json:"spend_days,omitempty"`
+	// SpendGap is how the tokens above fall short of what the launch spent,
+	// absent where its runner read them whole, and SpendGapWhy the runner's
+	// one sentence on what it could not read ([SpendGap]).
+	SpendGap    SpendGap `json:"spend_gap,omitempty"`
+	SpendGapWhy string   `json:"spend_gap_why,omitempty"`
 	// HarnessTurns is how many model turns the launch's harness says its own loop
 	// took: the launch's provider calls, which the engine neither made nor
 	// timed. Absent where the harness reported none (OpenCode reports none) —

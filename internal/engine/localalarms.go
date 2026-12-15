@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -51,8 +52,9 @@ func (m nodeMeasures) window() []metrics.Snapshot {
 
 // read fills the reading's fields the node measures of itself, at now, the
 // pool's waits from window ([nodeMeasures.window]).
-func (m nodeMeasures) read(out *statelog.Reading, now time.Time, window []metrics.Snapshot) {
+func (m nodeMeasures) read(ctx context.Context, out *statelog.Reading, now time.Time, window []metrics.Snapshot) {
 	m.space(out, now)
+	m.spendUnread(ctx, out, now)
 	for _, snapshot := range window {
 		if snapshot.Name == metrics.StorePoolWait {
 			// THE WORST FILE, not the sum of them. A caller queues on
@@ -67,6 +69,29 @@ func (m nodeMeasures) read(out *statelog.Reading, now time.Time, window []metric
 	out.ObjectiveBurns = m.objectives.Burning()
 	if m.boxes != nil {
 		m.boxes(now, out)
+	}
+}
+
+// spendUnread fills the reading with the launches this node's event log keeps
+// from the last [statelog.SpendUnreadWindow] whose spend Crewlet could not read
+// (`spend_unread`). A read that fails reads none and says so: the alarm is
+// judged again on the next pass. A handle an adoption or a close has ended
+// says nothing: the next handle is read on the next pass.
+func (m nodeMeasures) spendUnread(ctx context.Context, out *statelog.Reading, now time.Time) {
+	if m.db == nil {
+		return
+	}
+	got, err := m.db.SpendUnread(ctx, now.Add(-statelog.SpendUnreadWindow), now)
+	switch {
+	case errors.Is(err, store.ErrNoEstate):
+		return
+	case err != nil:
+		log.WarnContext(ctx, "engine_spend_unread_unmeasured", "error", err.Error())
+		return
+	}
+	out.SpendUnread, out.SpendUnreadSeat = got.Launches, got.Seat
+	if got.Launches > 0 {
+		out.SpendUnreadAgo = max(now.Sub(got.Newest), 0)
 	}
 }
 
@@ -189,7 +214,7 @@ func (l *localAlarms) beat(ctx context.Context) {
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged
 	// against the wider bound while it stands ([statelog.Reading.Up]).
 	reading.Up, _ = l.tracker.Standing()
-	l.measures.read(&reading, l.now(), l.measures.window())
+	l.measures.read(ctx, &reading, l.now(), l.measures.window())
 	l.clock.skewReading(&reading)
 	l.tracker.Observe(ctx, statelog.EvaluateLocal(reading))
 }

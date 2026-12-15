@@ -97,6 +97,7 @@ import { openState, runningNow, UNSETTLED, type OpenState } from "~/lib/turns.ts
 import type { EventSeries, TurnRow, TurnsAnswer } from "~/protocol/index.ts";
 import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
+import { spendFigure } from "~/lib/spend.ts";
 
 /** A day, the window a slow read offers instead of a longer one. */
 const DAY_MS = 86_400_000;
@@ -520,7 +521,10 @@ export function Turns() {
               align: "right",
               cell: (t) =>
                 t.complete ? (
-                  <TableNumberCell value={t.total_tokens} format={fmtCount} />
+                  <TableNumberCell
+                    value={t.total_tokens}
+                    format={(n) => spendFigure(n, t.gapped)}
+                  />
                 ) : (
                   <UnsettledCell />
                 ),

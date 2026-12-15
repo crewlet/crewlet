@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -304,6 +305,29 @@ func (d *geminiEvents) Skipped(line LongLine) {
 	}
 }
 
+// statesWhole is whether the result's totals were read and add up, so the run
+// is charged them rather than its chat file's sums ([geminiEvents.runSpend]).
+func (d *geminiEvents) statesWhole() bool {
+	tool := 0
+	if d.usage != nil {
+		tool = d.usage.Tool
+	}
+	s := d.stats
+	return s != nil && s.Total >= s.Input+s.Output+tool
+}
+
+// spendGap implements [spendGapper]: cut where the result's totals were not
+// read and the run is charged its chat file's sums, which leave out Gemini
+// CLI's own requests the result would have counted. A run with neither is a
+// silent zero, which the collection marks for every harness.
+func (d *geminiEvents) spendGap() (types.SpendGap, string) {
+	if !d.statesWhole() && d.usage != nil {
+		return types.SpendCut, "the run's result totals were not read, so it is charged its chat file's " +
+			"sums, which leave out Gemini CLI's own requests"
+	}
+	return "", ""
+}
+
 // runSpend is the run's own spend, every request its process made, whether it
 // started its session or continued one. The result's totals count those alone
 // (a headless resume adds none of the session's earlier spend to them: 0.70.0
@@ -321,7 +345,7 @@ func (d *geminiEvents) runSpend() (runSpend, bool) {
 	if d.usage != nil {
 		tool = d.usage.Tool
 	}
-	if s := d.stats; s != nil && s.Total >= s.Input+s.Output+tool {
+	if s := d.stats; d.statesWhole() {
 		return runSpend{input: s.Input - s.Cached + tool, cacheRead: s.Cached, output: s.Total - s.Input - tool}, true
 	}
 	if d.usage == nil {

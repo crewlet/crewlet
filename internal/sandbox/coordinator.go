@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -258,6 +259,10 @@ type ResumeRequest struct {
 	// never an addition, carried the same two ways.
 	CacheReadTokens  int
 	CacheWriteTokens int
+
+	// SpendGap is how the figures above fall short of what the job spent
+	// ([Result.SpendGap]), carried the same two ways; zero where they are whole.
+	SpendGap types.SpendGap
 
 	// Begin is what the resumer calls ONCE, when the segment is certain to run
 	// and before anything of it does, after every check that can still send the
@@ -1905,7 +1910,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		Pushed: result.Pushed, PushedElided: result.PushedElided, PushedUnread: result.PushedUnread,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		Engine: run.Launch.Bridged,
+		SpendGap: result.SpendGap,
+		Engine:   run.Launch.Bridged,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
 			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
@@ -2199,6 +2205,7 @@ type runOutcome struct {
 	OutputTokens        int
 	CacheReadTokens     int
 	CacheWriteTokens    int
+	SpendGap            types.SpendGap
 	Engine              EngineSpend
 	Ended               RunEnding
 	Asked               *AskedRun
@@ -2786,6 +2793,27 @@ func launchDays(day string, result Result) []types.SpendDay {
 // it, and the one remaining duplicate (reported failed, landed) errs like the
 // charge. Telemetry never fails the tail: a failure is logged.
 func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, result Result) LaunchRecord {
+	return c.publishLaunch(ctx, run, result, true)
+}
+
+// publishUnread publishes the record of a launch whose box was never read, its
+// spend unknown ([unreadSpend]): the one account of that spend the rollups, the
+// live window and the `spend_unread` alarm read. Nothing of its session was
+// read, so none is metered as carried.
+func (c *Coordinator) publishUnread(ctx context.Context, run PendingRun, result Result) LaunchRecord {
+	return c.publishLaunch(ctx, run, result, false)
+}
+
+// unreadSpend is result, of a box that was never read, marked as spending what
+// nobody could read ([Result.SpendGap]) for why.
+func unreadSpend(result Result, why string) Result {
+	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, why
+	return result
+}
+
+// publishLaunch is [Coordinator.publishCollected] and [Coordinator.publishUnread]:
+// read says whether the box was read, so its session can be metered.
+func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result Result, read bool) LaunchRecord {
 	facts := run.Launch
 	if facts.Published {
 		log.InfoContext(ctx, "sandbox_collected_already_published",
@@ -2802,9 +2830,32 @@ func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, resu
 		return run.Launch
 	}
 	// MEASURED WITH THE RECORD, under its guard: once per launch.
-	c.meterCarry(facts, result, rec.SessionNotContinued)
+	if read {
+		c.meterCarry(facts, result, rec.SessionNotContinued)
+	}
+	c.meterGap(ctx, run, result)
 	facts.Published = true
 	return facts
+}
+
+// meterGap counts and says a published launch's spend gap ([Result.SpendGap]),
+// once, with its record: an unknown one at warning, as the `spend_unread` alarm
+// it raises names it, a cut one at info, since its figure still counts.
+func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Result) {
+	gap := result.SpendGap
+	if !gap.Gapped() {
+		return
+	}
+	if c.collectMeter != nil {
+		c.collectMeter.SpendGap(gap, run.Harness)
+	}
+	level := slog.LevelInfo
+	if gap != types.SpendCut {
+		level = slog.LevelWarn
+	}
+	log.Log(ctx, level, "sandbox_spend_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap), "why", result.SpendGapWhy,
+		"detail", types.SpendUnreadWords)
 }
 
 // collectedRecord is a collected launch's own record.
@@ -2850,6 +2901,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		// The launch's model turns as its harness reported them: the calls every
 		// spend figure counts this record as (tokens.LaunchCalls).
 		HarnessTurns:  result.Turns,
+		SpendGap:      result.SpendGap,
+		SpendGapWhy:   result.SpendGapWhy,
 		WorkItem:      run.WorkItem,
 		Harness:       run.Harness,
 		SandboxID:     run.SandboxID,
@@ -2989,6 +3042,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 	err := c.pending.MarkAwaiting(ctx, run.TurnID, Clarification{
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
+		SpendGap: result.SpendGap,
 		// WHO IT IS PUT TO, resolved now and written with the question: the label
 		// is the harness's words, and "what is waiting on me" was unanswerable
 		// from the row ([PendingRun.AudienceHandles]).
@@ -3770,7 +3824,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			Pushed: outcome.Pushed, PushedElided: outcome.PushedElided, PushedUnread: outcome.PushedUnread,
 			InputTokens: outcome.InputTokens, OutputTokens: outcome.OutputTokens,
 			CacheReadTokens: outcome.CacheReadTokens, CacheWriteTokens: outcome.CacheWriteTokens,
-			Engine: outcome.Engine, Ended: outcome.Ended, Asked: outcome.Asked, Lost: outcome.Lost,
+			SpendGap: outcome.SpendGap, Engine: outcome.Engine, Ended: outcome.Ended, Asked: outcome.Asked, Lost: outcome.Lost,
 			Begin: begin,
 		})
 	}

@@ -340,6 +340,7 @@ type Uncharged struct {
 	WallMs     int `json:"wall_ms,omitempty"`
 	Workers    int `json:"workers,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
+	Gapped     int `json:"gapped,omitempty"`
 }
 
 // TurnSoFar is a turn's own measurement carried across a park, in the terms

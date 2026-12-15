@@ -241,6 +241,7 @@ const (
 	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
 	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
 	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
+	ExecutorSpendGaps            = "crewlet.executor.spend.gaps"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
 

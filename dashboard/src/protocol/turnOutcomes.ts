@@ -14,6 +14,10 @@ export interface TurnOutcomeRow {
   /** The turns that committed nothing, and their tokens. */
   nothing: number;
   nothing_tokens: number;
+  /** How many of each's turns' runs Crewlet could not read whole: with any,
+   *  its tokens are a lower bound (`lib/spend.ts`' `spendFigure`). */
+  gapped?: number;
+  nothing_gapped?: number;
 }
 
 export interface TurnOutcomesAnswer {

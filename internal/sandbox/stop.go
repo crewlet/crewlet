@@ -182,10 +182,18 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 	if read {
 		collection.InputTokens, collection.OutputTokens = result.InputTokens, result.OutputTokens
 		collection.CacheReadTokens, collection.CacheWriteTokens = result.CacheReadTokens, result.CacheWriteTokens
+		collection.SpendGap = result.SpendGap
 		collection.Charged, collection.CompanyCharged, collection.ChargedIn = c.charge(ctx, run, result)
 		charged := run
 		charged.ChargedIn = collection.ChargedIn
 		collection.Published = c.publishCollected(ctx, charged, result).Published
+	} else if unread.err != nil {
+		// A JOB THAT RAN AND COULD NOT BE READ spent what nobody read: unknown,
+		// never nothing ([Coordinator.publishUnread]). One with no command
+		// never started, and spent nothing.
+		result = unreadSpend(result, "the stopped run's box could not be read for what it spent")
+		collection.SpendGap = result.SpendGap
+		collection.Published = c.publishUnread(ctx, run, result).Published
 	}
 	writeCtx, writeDone := c.endingCall(ctx)
 	written, won, err := c.pending.CollectStop(writeCtx, run.TurnID, collection)

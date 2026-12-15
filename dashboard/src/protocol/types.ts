@@ -1302,6 +1302,10 @@ export interface Bucket {
    */
   cache_read_tokens?: number;
   cache_write_tokens?: number;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 export interface PhaseRow extends Bucket {
@@ -3180,6 +3184,10 @@ export interface WorkRowSpend {
   workers: number;
   sent_back: number;
   reopens: number;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 /** Where `around=` placed one task in an answer's DRAWING order — the list's
@@ -3306,6 +3314,10 @@ export interface WorkTotal {
   value?: number;
   /** The instant, for a min or a max over a date column. */
   at?: string;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 /** One column of a grouped answer.
@@ -4066,6 +4078,10 @@ export interface WorkSpend {
    *  work back — the two counts that say WHY a task was expensive. */
   workers?: number;
   sent_back?: number;
+  /** How many of the runs summed here Crewlet could not read whole: with any,
+   *  the figure is a lower bound, or unknown at zero (`lib/spend.ts`'
+   *  `spendFigure`). Absent is none. */
+  gapped?: number;
 }
 
 /** One custom-field value with the declaration that explains it.
@@ -6775,6 +6791,9 @@ export interface TurnRow {
    *  stored — a BREAKDOWN of the input, never an addition to it. */
   cache_read_tokens?: number;
   cache_write_tokens?: number;
+  /** How many of the turn's runs Crewlet could not read whole: with any, its
+   *  tokens are a lower bound (`lib/spend.ts`' `spendFigure`). */
+  gapped?: number;
   /** Every distinct model the turn used, comma-joined — a turn routinely uses
    *  two, a cheap one for the extension judge and the seat's own. */
   models?: string;
@@ -7092,7 +7111,7 @@ export interface FeedWorkRow {
   title?: string;
   project?: string;
   /** On a completion: the task's running totals, tokens only. */
-  spend?: { tokens: number; turns: number };
+  spend?: { tokens: number; turns: number; gapped?: number };
   /** On a completion with a charged turn: no reviewer ever sent it back. */
   first_pass?: boolean;
   /** On a create: the chat surface and conversation it was filed from. */

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
@@ -126,6 +127,13 @@ const (
 	// on runs about to end, and short of a working day lost to a full line.
 	// Lower, a busy healthy node alarms; higher, a starved one stays quiet.
 	BoxMemoryHeldAlarm = 10 * time.Minute
+
+	// SpendUnreadWindow is how long a launch whose spend Crewlet could not
+	// read keeps `spend_unread` up. A day, so the next working session sees
+	// it whatever hour the run ended; a raise per run would clear before an
+	// operator looked, and longer outlasts the budget day the spend counted
+	// zero against.
+	SpendUnreadWindow = 24 * time.Hour
 
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
@@ -301,6 +309,9 @@ const (
 	KindBoxMemoryHeld Kind = "box_memory_held"
 	// KindReadingCountsOver is the node's: its capped runs' counts.
 	KindReadingCountsOver Kind = "reading_counts_over_budget"
+	// KindSpendUnread is the node's event log's: a launch whose spend Crewlet
+	// could not read, counted zero against its seat's cap.
+	KindSpendUnread Kind = "spend_unread"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -606,6 +617,14 @@ type Reading struct {
 	BoxMemoryHeld     int
 	BoxMemoryHeldSeat string
 	BoxMemoryHeldFor  time.Duration
+
+	// SpendUnread is how many launch records this node's event log keeps from
+	// the last [SpendUnreadWindow] whose spend Crewlet could not read
+	// (`spend_gap` unknown), SpendUnreadSeat the newest one's seat and
+	// SpendUnreadAgo how long since it. Zero where none.
+	SpendUnread     int
+	SpendUnreadSeat string
+	SpendUnreadAgo  time.Duration
 
 	// ReadingCounts is how many capped runs' counts this node keeps apart
 	// from their readings, ReadingCountsHeld what they hold, and
@@ -1870,6 +1889,29 @@ var table = []rule{
 			"restart it, or move the waiting seats to a cell whose boxes have memory of their own. The " +
 			"wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
 			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
+	},
+	{
+		// Unknown only: a cut figure still counts against the cap and draws as
+		// "at least" it, so it is the metric's and no alarm's.
+		kind:   KindSpendUnread,
+		local:  true,
+		title:  "Some agent spend could not be read",
+		person: types.SpendUnreadWords + " Check spend.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d launch(es) in the last %s spent tokens Crewlet could not read, "+
+					"counted as zero against their seats' caps (the newest: %s's, %s ago)",
+					r.SpendUnread, spoken(SpendUnreadWindow), r.SpendUnreadSeat, spoken(r.SpendUnreadAgo)),
+				r.SpendUnread > 0
+		},
+		remedy: "Each such launch's record says why in spend_gap_why, and the node logged it as " +
+			"sandbox_spend_gap at warning. Read the run's transcript and its harness's own usage to see " +
+			"what it spent, and raise the seat's cap or pause it if it ran past. The usual cause is a " +
+			"harness release whose usage this build does not read: run a release this build reads, or " +
+			"upgrade Crewlet. A launch whose spend is a lower bound (spend_gap cut) raises nothing: it " +
+			"counts against the cap as read, draws as \"at least\" its figure, and is counted on " +
+			"crewlet.executor.spend.gaps with every unknown one. The alarm clears " + spoken(SpendUnreadWindow) +
+			" after the newest such launch. See docs/guides/budgets-and-spend.md, Spend Crewlet could " +
+			"not read.",
 	},
 	{
 		// Past the budget, not at it: the readings fit to the budget, so at it

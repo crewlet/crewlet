@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -276,6 +277,10 @@ type claudeEvents struct {
 	last        int64
 	usage, main bool
 	cleared     contextRead
+	// subagent is whether any assistant line named a parent tool call: a
+	// sub-agent's request, which a result's main-thread `usage` leaves out
+	// ([claudeEvents.spendGap]).
+	subagent bool
 
 	// window is the least context window above zero the run's results
 	// reported holding any model to ([claudeEvents.reportedWindow]), 0 where
@@ -305,6 +310,7 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 	}
 	d.usage = true
 	if !bytes.Equal(parent, jsonNull) {
+		d.subagent = d.subagent || parent != nil
 		return
 	}
 	d.main = true
@@ -350,6 +356,25 @@ func (d *claudeEvents) runSpend() (runSpend, bool) {
 		return runSpend{}, false
 	}
 	return d.own, d.stated
+}
+
+// spendGap is how the run's spend falls short of what it spent
+// ([spendGapper]): cut where a result's per-model figures did not read, or a
+// release states none and the run's sub-agents made requests, so the run is
+// charged its result's main-thread `usage` alone; unknown where it made
+// requests and no result line was read, which states every figure.
+func (d *claudeEvents) spendGap() (types.SpendGap, string) {
+	switch {
+	case !d.ended && d.requests.len() > 0:
+		return types.SpendUnknown, "the run made requests and its stream carries no result line, which states what it spent"
+	case d.unread:
+		return types.SpendCut, "a result's per-model usage could not be read, so the run is charged its " +
+			"main thread's usage alone"
+	case !d.stated && d.subagent:
+		return types.SpendCut, "this release's result states the main thread's usage alone, and the run's " +
+			"sub-agents made requests"
+	}
+	return "", ""
 }
 
 // state adds one result's per-run figures, model by model in name order, so

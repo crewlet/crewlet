@@ -70,6 +70,13 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 			_, err := d.EncodeVector([]float32{1, 2, 3})
 			wantErrNoEstate(t, err)
 		},
+		"SpendUnread": func(t *testing.T) {
+			got, err := d.SpendUnread(ctx, time.Time{}, time.Now())
+			wantErrNoEstate(t, err)
+			if got.Launches != 0 {
+				t.Errorf("a handle that is not open counted %d unread launches", got.Launches)
+			}
+		},
 		"UsageMark": func(t *testing.T) {
 			_, err := d.UsageMark(ctx, store.UsageWindow{})
 			wantErrNoEstate(t, err)

@@ -259,8 +259,20 @@ func boundBox(result Result) Result {
 	if len(result.Limits) > MaxRunEventBytes {
 		result.Limits = ""
 	}
+	// A GAP'S SENTENCE rides the launch record a person reads, so it is redacted
+	// and bounded here like every other word of the result; none without a gap.
+	result.SpendGapWhy = textcut.Within(redact.Secrets(strings.ToValidUTF8(result.SpendGapWhy, "")),
+		MaxSpendGapWhyBytes)
+	if !result.SpendGap.Gapped() {
+		result.SpendGapWhy = ""
+	}
 	return result
 }
+
+// MaxSpendGapWhyBytes bounds a result's [Result.SpendGapWhy]: one sentence a
+// runner writes in its own words, the longest this build writes under 200
+// bytes, so 512 holds a count or a file name beside it and no paragraph.
+const MaxSpendGapWhyBytes = 512
 
 // MaxRunEventBytes bounds a result's terminal event ([Result.Event]), sent back
 // to the asking node whole or not at all. 16 KiB, the bound of a question a

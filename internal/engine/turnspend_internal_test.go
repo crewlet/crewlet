@@ -235,6 +235,36 @@ func TestASuspendedTurnIsCountedOnceAndPaidInFull(t *testing.T) {
 	})
 }
 
+// A RUN NOT READ WHOLE MARKS ITS SEGMENT'S CHARGE, AND WHAT IT HANDS ON: the
+// resumed segment's charge counts the job as gapped, a segment charged to
+// nothing hands the count on with its spend, and the segment that pays carries
+// it to the item; a job read whole marks nothing.
+//
+// Mutation: leave the job's gap out of segmentTokens, or out of the carry
+// across a park, and a check goes red.
+func TestARunNotReadWholeMarksItsSegmentsCharge(t *testing.T) {
+	t.Parallel()
+	ended := time.Unix(1_700_000_060, 0).UTC()
+	resume := resumeTel(&workletItem, nil, 4000, 700)
+	if got := resume.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil, ended); got.record.Spend.Gapped != 0 {
+		t.Errorf("a job read whole charged %d unread runs", got.record.Spend.Gapped)
+	}
+	resume.jobGap = types.SpendCut
+	if got := resume.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil, ended); got.record.Spend.Gapped != 1 {
+		t.Errorf("a job cut short charged %d unread runs, want 1", got.record.Spend.Gapped)
+	}
+	onNothing := resumeTel(nil, nil, 4000, 700)
+	onNothing.jobGap = types.SpendUnknown
+	parked := onNothing.chargeFor(segmentSpend(1), turn.Result{Suspended: true}, nil, ended)
+	if parked.carry == nil || parked.carry.Gapped != 1 {
+		t.Fatalf("a segment on nothing handed on %+v, want its unread run with its spend", parked.carry)
+	}
+	paying := resumeTel(&workletItem, parked.carry, 0, 0)
+	if got := paying.chargeFor(segmentSpend(1), turn.Result{Decision: phase.Done}, nil, ended); got.record.Spend.Gapped != 1 {
+		t.Errorf("the paying segment charged %d unread runs, want the one handed on", got.record.Spend.Gapped)
+	}
+}
+
 // AN UNATTRIBUTED TURN CHARGES NOTHING.
 //
 // A turn on nothing, or on another tracker's item, has no Worklet row to add

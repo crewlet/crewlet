@@ -974,6 +974,7 @@ func (r *resumer) resume(ctx context.Context, req sandbox.ResumeRequest) error {
 		OutputTokens: req.OutputTokens,
 		CacheRead:    req.CacheReadTokens,
 		CacheWrite:   req.CacheWriteTokens,
+		SpendGap:     req.SpendGap,
 		Begin:        req.Begin,
 		Engine:       req.Engine,
 		Ended:        req.Ended,
@@ -1175,6 +1176,9 @@ type resumeInput struct {
 	// [sandbox.ResumeRequest.CacheReadTokens].
 	CacheRead  int
 	CacheWrite int
+	// SpendGap is how those figures fall short of what the job spent
+	// ([sandbox.ResumeRequest.SpendGap]).
+	SpendGap types.SpendGap
 
 	// Begin is the coordinator's commit, called once the segment is certain
 	// to run and before any of it does, with what the segment does with the

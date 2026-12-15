@@ -16,7 +16,8 @@
 
 import { BarList, Card, DATA_COLORS, EmptyState, Skeleton } from "@crewlethq/ui";
 import { purposeLabel } from "~/lib/auxiliary.ts";
-import { fmtCount, plural } from "~/lib/format.ts";
+import { plural } from "~/lib/format.ts";
+import { spendFigure } from "~/lib/spend.ts";
 import type { Rollup } from "~/protocol/types.ts";
 
 export function Workers({ rollup, loading }: { rollup: Rollup | null; loading: boolean }) {
@@ -50,7 +51,7 @@ export function Workers({ rollup, loading }: { rollup: Rollup | null; loading: b
                 label: purposeLabel(w.worker),
                 sub: plural(w.calls, "call"),
                 value: w.total_tokens,
-                display: fmtCount(w.total_tokens),
+                display: spendFigure(w.total_tokens, w.gapped),
                 color: DATA_COLORS[0],
               }))}
           />

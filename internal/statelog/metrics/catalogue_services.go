@@ -486,6 +486,15 @@ func serviceInstruments() []Instrument {
 				"`executor_session_not_kept` lines, which name it.",
 		},
 		{
+			Name: ExecutorSpendGaps, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"kind", "harness"},
+			Shows: "Launches whose spend this node published short of what they spent, by `kind` " +
+				"(`unknown`, no figure: the launch counts zero; `cut`, the figure is a lower bound) and " +
+				"`harness`. Every `unknown` also raises `spend_unread`; a `cut` raises nothing and " +
+				"draws as \"at least\" its figure. The launch's record says why in `spend_gap_why`. " +
+				"Rising for one harness is a release whose usage this build does not read.",
+		},
+		{
 			Name: ExecutorCollectWithheld, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"piece", "reason"},
 			Shows: "Pieces of a run's box this node's reads of it refused or did not " +

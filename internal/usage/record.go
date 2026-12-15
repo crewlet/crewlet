@@ -42,7 +42,7 @@ import (
 // [versionedFields]), so a field a later build adds holds back only the records
 // that carry it. It moves only with the table, and exactly to the table's
 // highest version.
-const RecordVersion = 11
+const RecordVersion = 12
 
 // baseRecordVersion is version 1, the base format: what a record carrying no
 // versioned field is stamped at.
@@ -96,6 +96,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Record.Meters", Since: 10, Path: []string{"meters"}},
 	{Name: "Turns.WorkingMS", Since: 11, Path: []string{"turns", "working_ms"}},
 	{Name: "Meters.Agents", Since: 11, Path: []string{"meters", "agents"}},
+	{Name: "Tokens.Gapped", Since: 12, Path: []string{"tokens", "gapped"}},
+	{Name: "LedgerRow.Gapped", Since: 12, Path: []string{"ledger", "gapped"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -570,6 +572,10 @@ type Tokens struct {
 	CacheWrite  int64  `json:"cache_write"`
 	Total       int64  `json:"total"`
 	Calls       int64  `json:"calls"`
+	// Gapped is how many of the cell's launches had spend their runner could
+	// not read whole, so its figures are a lower bound (types.SpendGap).
+	// A person's cell holds none: an auxiliary call is metered by the engine.
+	Gapped int64 `json:"gapped,omitempty"`
 }
 
 // Turns is a seat's turns that ended on its day, on its node.
@@ -627,6 +633,9 @@ type LedgerRow struct {
 	Output     int64 `json:"output,omitempty"`
 	CacheRead  int64 `json:"cache_read,omitempty"`
 	CacheWrite int64 `json:"cache_write,omitempty"`
+	// Gapped is how many of the turns' runs had spend their runner could not
+	// read whole ([types.TurnTokens.Gapped]).
+	Gapped int64 `json:"gapped,omitempty"`
 }
 
 // RefusalRow is a seat's calls to one tool the engine refused under one class

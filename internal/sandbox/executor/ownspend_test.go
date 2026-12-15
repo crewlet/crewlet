@@ -416,7 +416,7 @@ func TestAContinuedOpenCodeRunReadsItsSessionBeforeTheRun(t *testing.T) {
 	// that started a session in its place has no earlier totals to take off.
 	asked := strings.LastIndex(continued[:before], "\n") + 1
 	if !strings.Contains(continued, "sid='ses_"+session+"' k=yes") ||
-		!strings.HasPrefix(continued[asked:], `if [ "$k" = yes ] && bounded before `) ||
+		!strings.HasPrefix(continued[asked:], `if [ "$k" = yes ]; then if bounded before `) ||
 		!strings.Contains(continued[asked:before], `opencode api --server "$url" session.get --param sessionID="$sid" > `) {
 		t.Errorf("the report before is not the continued session's:\n%s", continued[:run])
 	}

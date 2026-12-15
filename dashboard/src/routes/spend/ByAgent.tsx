@@ -46,6 +46,7 @@ import { isRange, windowParam } from "~/lib/range.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { useMemo } from "react";
 import type { AgentLine } from "./model.ts";
+import { spendFigure, spendTitle } from "~/lib/spend.ts";
 
 /**
  * Where "Recent turns by tokens" goes: the turn list, most tokens first, over
@@ -192,7 +193,12 @@ export function ByAgent({
             width: FIGURE_WIDTH,
             phoneLead: true,
             sortValue: (l) => l.row.total_tokens,
-            cell: (l) => <TableNumberCell value={l.row.total_tokens} format={fmtCount} />,
+            cell: (l) => (
+              <TableNumberCell
+                value={l.row.total_tokens}
+                format={(n) => spendFigure(n, l.row.gapped)}
+              />
+            ),
           },
           {
             key: "share",
@@ -208,7 +214,7 @@ export function ByAgent({
             drop: 1,
             sortValue: (l) => l.share,
             cell: (l) => (
-              <span className="spend-share" title={`${fmtExact(l.row.total_tokens)} tokens`}>
+              <span className="spend-share" title={spendTitle(l.row.total_tokens, l.row.gapped)}>
                 <span className="spend-share-track" aria-hidden="true">
                   <span
                     className="spend-share-bar"
