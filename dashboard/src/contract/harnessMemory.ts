@@ -78,7 +78,10 @@ export type HarnessLeftOutWhy =
   | "unbased"
   | "unapplied"
   | "readers_unknown"
-  | "still_running";
+  | "still_running"
+  | "unkeyed"
+  | "other_key"
+  | "in_checkout";
 
 /** One file an apply left out, and why. */
 interface HarnessLeftOutFile {

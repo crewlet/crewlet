@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
@@ -154,7 +155,61 @@ type memoryStore struct {
 type memoryScope struct {
 	Dir  string
 	Kind executorkeep.FileKind
+
+	// Key, on a keyed scope, is the directory under Dir its harness keeps
+	// the box's memory in, named from the realpath of the box's workspace,
+	// and false where the harness's rule is not measured for that path
+	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
+	// [memoryKeyToken], so the seat's memory follows it into any box.
+	Key func(realpath string) (string, bool)
 }
+
+// memoryKeyToken is what a stored set names a keyed scope's directory.
+const memoryKeyToken = "crewlet-workspace"
+
+// stored is where the set keeps s's files, under Root.
+func (s memoryScope) stored() string {
+	if s.Key != nil {
+		return path.Join(s.Dir, memoryKeyToken)
+	}
+	return s.Dir
+}
+
+// inBox is where s's files lie in a box whose keyed scopes keys names, by
+// Dir, and false for a keyed scope keys names no directory for.
+func (s memoryScope) inBox(keys map[string]string) (string, bool) {
+	if s.Key == nil {
+		return s.Dir, true
+	}
+	k, ok := keys[s.Dir]
+	return path.Join(s.Dir, k), ok && k != ""
+}
+
+// toStored is the stored path of rel, a path in the box: a keyed scope's
+// key directory named by its token.
+func (row memoryStore) toStored(rel string, keys map[string]string) string {
+	for _, s := range row.Scopes {
+		if box, ok := s.inBox(keys); ok && s.Key != nil && within(rel, box) {
+			return s.stored() + strings.TrimPrefix(rel, box)
+		}
+	}
+	return rel
+}
+
+// toBox is where the stored path rel lies in the box, and false for one in
+// a keyed scope keys names no directory for.
+func (row memoryStore) toBox(rel string, keys map[string]string) (string, bool) {
+	for _, s := range row.Scopes {
+		if s.Key != nil && within(rel, s.stored()) {
+			box, ok := s.inBox(keys)
+			return box + strings.TrimPrefix(rel, s.stored()), ok
+		}
+	}
+	return rel, true
+}
+
+// within reports whether rel is dir or lies under it, "" holding everything.
+func within(rel, dir string) bool { return dir == "" || rel == dir || strings.HasPrefix(rel, dir+"/") }
 
 // claudeMemoryDir is where Claude Code keeps a box's memory:
 // `<config>/projects/<project>/memory`, the project directory pinned as
@@ -274,14 +329,30 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
 			"MEMORY.md (read)"},
-	MuseName: {State: memoryOff,
+	MuseName: {State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
+			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: museProjectKey},
+			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
+		Formats: map[string]string{museMemoryDir + "/personal/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
+			museMemoryDir + "/projects/" + memoryKeyToken + "/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
+			sandbox.WorkspaceSubdir + "/.agents/memory/MEMORY.md":        executorkeep.MuseMemoryIndex.Name()},
+		// Its write lock, .muse-memory.lock, beside each scope's notes.
+		Never: []string{"**/*.lock"},
 		Unswitched: "1.4.25 has none: settings.json's memory key holds only destinations{project} (read, the " +
 			"binary), `\"memory\": false` there is refused, -c memory.enabled and --no-memory are unknown " +
 			"flags, and its memory tools are offered under each (measured)",
 		Background: backgroundNone,
-		Why: "off: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
-			"brief (measured, testdata/muse/1.4.25), whose path and format under ~/.local/share/muse are not " +
-			"measured"},
+		Loader: "each scope's MEMORY.md, cut at 512 lines or about 64 KB, and the names of at most 256 of its " +
+			"other notes, in its prompt at the session's start; a note's body when the model reads it",
+		WebMarks: []string{`"tool_name":"web_fetch"`, `"tool_name":"web_search"`},
+		Why: "measured on 1.4.25: read_memory, add_memory and edit_memory over three scopes, personal " +
+			"(~/.local/share/muse/memory/personal), personal_project (projects/<key>, keyed by the realpath " +
+			"of its working directory: testdata/muse/1.4.25/key/measured.txt) and project (.agents/memory " +
+			"under the working directory, <home>/workspace, which is no checkout: a run started in a " +
+			"checkout writes that repository's, which stays with it, uncarried), each a hand-kept " +
+			"MEMORY.md (a hand delete keeps its line) beside .md notes and a .muse-memory.lock; the " +
+			"snapshot's bounds; no background call; and its web tools' names (testdata/muse/1.4.25/" +
+			"tools.stream.jsonl's shape, req tools web_fetch and web_search)"},
 	OpenCodeName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
@@ -354,14 +425,14 @@ func (row memoryStore) formatOf(rel string) string {
 	return executorkeep.WholeFile.Name()
 }
 
-// scopeOf is the scope a file under Root lies in, and false for one in
-// none or one a capture never takes.
+// scopeOf is the scope a stored file under Root lies in, and false for one
+// in none or one a capture never takes.
 func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 	if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")) {
 		return memoryScope{}, false
 	}
 	for _, s := range row.Scopes {
-		if s.Dir == "" || rel == s.Dir || strings.HasPrefix(rel, s.Dir+"/") {
+		if within(rel, s.stored()) {
 			return s, true
 		}
 	}

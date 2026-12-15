@@ -298,7 +298,7 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 		Scopes: []memoryScope{{Dir: "notes/mine", Kind: executorkeep.FileMemory}}}
 	put(t, paths.Home, "notes/mine/kept.md", "kept\n")
 	put(t, paths.Home, "notes/theirs/outside.md", "OUTSIDE-THE-SCOPE\n")
-	read, err := listMemory(t.Context(), box, paths, row)
+	read, err := listMemory(t.Context(), box, paths, row, nil)
 	if err != nil || !read.complete || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
 		t.Fatalf("the listing read %v (complete %v, %v), want the scope's one file", read.files, read.complete, err)
 	}
