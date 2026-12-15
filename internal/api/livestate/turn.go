@@ -63,32 +63,15 @@ func (s *LiveState) touchTurn(agent *agentLive, env Envelope, payload map[string
 	s.markTurn(agent, env, payload, stage, true)
 }
 
-// noteTurn records an event that names turn `turnID` without being one of its
-// own steps — see [phaseStage] — and so MOVES NO STAGE: it opens the turn at
-// `stage` on a seat that does not hold it, as [LiveState.touchTurn] does, and leaves
+// noteParked records a collected launch, which names turn `turnID` without
+// being one of its own steps and so MOVES NO STAGE: it opens the turn parked
+// on a seat that does not hold it, as [LiveState.touchTurn] does, and leaves
 // the stage of a turn the seat holds, and the instant that stage was set,
 // where the turn's own steps put them. What it still states is what every
 // event of the turn states: the node that published it, the item the turn is
 // on, and a failure.
-func (s *LiveState) noteTurn(agent *agentLive, env Envelope, payload map[string]any, stage Stage) {
-	s.markTurn(agent, env, payload, stage, false)
-}
-
-// phaseStage is the stage a phase record puts its turn in, and whether it
-// MOVES the stage of a turn the seat already holds. ONLY THE TURN'S OWN PHASES
-// MOVE IT: execute and review. A NESTED record (`host_phase` set, which only a
-// newer peer writes) runs while its calling phase waits; that phase's events
-// stage the turn. Such a record still OPENS the turn, in a phase, on a seat
-// holding none.
-func phaseStage(payload map[string]any) (stage Stage, moves bool) {
-	return StagePhase, str(payload, "host_phase") == ""
-}
-
-// ownFailure reports whether an event is a failure of its turn's own work. A nested record's
-// failure (`host_phase` set) is that record's alone: the phase that called it reads
-// it as an answer, so it fails neither the turn nor the seat.
-func ownFailure(env Envelope, payload map[string]any) bool {
-	return env.Failed && str(payload, "host_phase") == ""
+func (s *LiveState) noteParked(agent *agentLive, env Envelope, payload map[string]any) {
+	s.markTurn(agent, env, payload, StageParked, false)
 }
 
 // superseded reports whether an event is a turn's step stamped with a seat
@@ -97,10 +80,9 @@ func ownFailure(env Envelope, payload map[string]any) bool {
 // next tenure began. Applied, it would draw the turn back on the old node,
 // replace the new holder's call, or end the turn while it runs. The epoch
 // rises with every tenure, a holder's return included (A, B, then A again), so
-// the key is exact. A step naming no epoch and a nested record (see
-// [phaseStage]) pass.
+// the key is exact. A step naming no epoch passes.
 func (a *agentLive) superseded(eventType string, payload map[string]any) bool {
-	if a == nil || !tenureStep(eventType, payload) {
+	if a == nil || !tenureStep(eventType) {
 		return false
 	}
 	epoch := epochOf(payload)
@@ -109,7 +91,7 @@ func (a *agentLive) superseded(eventType string, payload map[string]any) bool {
 
 // noteEpoch raises the seat's newest epoch to an accepted step's or spawn's.
 func (a *agentLive) noteEpoch(eventType string, payload map[string]any) {
-	if eventType != "agent_spawned" && !tenureStep(eventType, payload) {
+	if eventType != "agent_spawned" && !tenureStep(eventType) {
 		return
 	}
 	if epoch := epochOf(payload); epoch > a.epoch {
@@ -119,11 +101,11 @@ func (a *agentLive) noteEpoch(eventType string, payload map[string]any) {
 
 // tenureStep reports whether an event is a turn's own step, published by the
 // node holding the seat under the epoch it names.
-func tenureStep(eventType string, payload map[string]any) bool {
+func tenureStep(eventType string) bool {
 	switch eventType {
 	case "agent_turn_started", "agent_turn_progress", "agent_phase_started",
 		"agent_phase_completed", "agent_turn_completed":
-		return str(payload, "host_phase") == ""
+		return true
 	}
 	return false
 }
@@ -142,7 +124,7 @@ func epochOf(payload map[string]any) int64 {
 	return 0
 }
 
-// markTurn is [LiveState.touchTurn] and [LiveState.noteTurn]: `moves` says
+// markTurn is [LiveState.touchTurn] and [LiveState.noteParked]: `moves` says
 // whether the event moves the turn's stage.
 func (s *LiveState) markTurn(agent *agentLive, env Envelope, payload map[string]any, stage Stage, moves bool) {
 	turnID := str(payload, "turn_id")
@@ -170,7 +152,7 @@ func (s *LiveState) markTurn(agent *agentLive, env Envelope, payload map[string]
 	if node := str(payload, "node"); node != "" {
 		cur.Node = node
 	}
-	if epoch := epochOf(payload); epoch > held.epoch && tenureStep(env.Type, payload) {
+	if epoch := epochOf(payload); epoch > held.epoch && tenureStep(env.Type) {
 		held.epoch = epoch
 	}
 	if item := workItemOf(payload); item != nil {
@@ -187,7 +169,7 @@ func (s *LiveState) markTurn(agent *agentLive, env Envelope, payload map[string]
 			cur.StartedAt = started
 		}
 	}
-	if ownFailure(env, payload) {
+	if env.Failed {
 		cur.failed = true
 	}
 }

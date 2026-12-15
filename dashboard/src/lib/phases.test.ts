@@ -346,19 +346,6 @@ describe("ordering", () => {
       Math.max(...group!.phases.map((p) => p.durationMs)),
     );
   });
-
-  // AND ITS ITERATION COUNT IS ITS OWN PHASES', which is the same quantity
-  // `store.Turns` reports as `MAX(iteration)` — so the turns table above the
-  // cards and the card itself state one number. A nested call's iteration is
-  // its host's, not this turn's.
-  test("a turn's iteration count is the highest its OWN phases reached", () => {
-    const exec = fromPhaseEvent(phaseEvent({ phase: "execute", iteration: 2 }))!;
-    const judge = fromPhaseEvent(
-      phaseEvent({ phase: "judge", iteration: 7, host_phase: "execute", host_iteration: 2 }),
-    )!;
-    const [group] = groupTurns([exec, judge]);
-    expect(group?.iterations).toBe(2);
-  });
 });
 
 describe("the round ledger", () => {
@@ -691,50 +678,7 @@ describe("a round being written is not a round that is finished", () => {
   });
 });
 
-describe("nested calls", () => {
-  // A NESTED CALL BELONGS UNDER THE PHASE THAT MADE IT: a judge drawn as a
-  // sibling of the turn's own phases left the reader working out which phase
-  // asked for it.
-  test("a judge hangs off its host phase, not beside it", () => {
-    const exec = fromPhaseEvent(
-      phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:02Z"),
-    )!;
-    const review = fromPhaseEvent(
-      phaseEvent({ phase: "review", iteration: 1 }, "2026-01-01T00:00:09Z"),
-    )!;
-    const judge = fromPhaseEvent(
-      phaseEvent(
-        { phase: "judge", iteration: 1, host_phase: "execute", host_iteration: 1 },
-        "2026-01-01T00:00:05Z",
-      ),
-    )!;
-
-    const [group] = groupTurns([exec, review, judge]);
-    // The turn's OWN phases are the two it ran.
-    expect(group?.phases.map((p) => p.phase)).toEqual(["execute", "review"]);
-    const nested = group?.nested.get(phaseKey("t1", "execute", 1)) ?? [];
-    expect(nested.map((p) => p.phase)).toEqual(["judge"]);
-    // And nothing hangs off the phase that asked for none.
-    expect(group?.nested.get(phaseKey("t1", "review", 1))).toBeUndefined();
-  });
-
-  // A NESTED CALL'S FAILURE IS ITS OWN: the turn's card is not marked failed
-  // for it, as the engine's turn list is not.
-  test("a failed judge marks its own row, not its turn", () => {
-    const exec = fromPhaseEvent(
-      phaseEvent({ phase: "execute", iteration: 1 }, "2026-01-01T00:00:02Z"),
-    )!;
-    const judge = fromPhaseEvent(
-      phaseEvent(
-        { phase: "judge", iteration: 1, host_phase: "execute", host_iteration: 1, failed: true },
-        "2026-01-01T00:00:05Z",
-      ),
-    )!;
-    const [group] = groupTurns([exec, judge]);
-    expect(group?.nested.get(phaseKey("t1", "execute", 1))?.[0]?.failed).toBe(true);
-    expect(group?.failed).toBe(false);
-  });
-
+describe("phase identity", () => {
   // A PHASE'S KEY IS turn|phase|iteration, so a live call and its completed
   // event resolve to one row.
   test("a live call and its completed event share one identity", () => {
@@ -1046,21 +990,6 @@ describe("a phase's duration", () => {
     // …and the instant it BEGAN is the landing less the measurement, which is
     // what opens the Turn screen's window on a turn still running.
     expect(phaseStart(done)).toBe(Date.parse("2026-01-01T00:00:00Z"));
-  });
-
-  test("a NESTED call reports one too, which the pairing could never give it", () => {
-    // A nested phase (which only a later build writes) publishes no
-    // `agent_phase_started`: it nests under a host phase that is already
-    // showing one, so the pairing could never give it a duration.
-    const nested = fromPhaseEvent(
-      phaseEvent({
-        phase: "judge",
-        host_phase: "execute",
-        host_iteration: 1,
-        duration_ms: 12_000,
-      }),
-    )!;
-    expect(phaseDuration(nested)).toBe(12_000);
   });
 
   test("an unmeasured phase reports nothing rather than zero", () => {

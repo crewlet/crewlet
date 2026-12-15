@@ -658,7 +658,7 @@
 }
 
 /* The ledger's own frame. It says where the transcript stops and the phase's
-   metadata — the prompt, the tool surface, the nested calls — begins, which
+   metadata — the prompt, the tool surface — begins, which
    nothing else did: `.phase-body`'s 12px gap put the last round's tool row
    closer to the `Prompt` disclosure below it than to the round it belonged
    to.
@@ -3556,20 +3556,6 @@ a.knowledge-reader-how:hover {
   margin-top: var(--spacing-2);
 }
 
-/* The calls a phase made a phase of their own, rendered INSIDE it.
-   Indented and rail-marked rather than merely stacked: flush against its
-   parent's edge, a nested call reads as another phase of the turn, which is
-   the thing nesting it was supposed to stop. The rail is the
-   phase hue of a nested call — muted, like its tag — so the indent says
-   "under this" without competing with the phase colour above it. */
-.phase-nest {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin-left: var(--spacing-3);
-  padding-left: var(--spacing-3);
-  border-left: 2px solid var(--color-border-hover);
-}
 .phase-card > .phase-body {
   padding-top: var(--spacing-2);
 }

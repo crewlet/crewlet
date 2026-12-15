@@ -3400,7 +3400,7 @@ cache_read_tokens, cache_write_tokens, tool_calls, stop_reason}` per model reque
 last_round, requests_observed, input_tokens, output_tokens, cache_read_tokens,
 cache_write_tokens, tool_calls}` per harness run, `outcome` one of `end`, `cap`, `stopped` and `failed`.
 - Each `tool_executions[]` row's `call_id`, `started_at`, `duration_ms`, `origin` (`builtin` or `mcp:<server>`) and `server` (who answered), `source` (whose tool the call named, a call refused before any tool ran included) and `refusal` (the class of a failure the engine classified).
-- The phase's `cache_read_tokens` / `cache_write_tokens` (a breakdown of `input_tokens`, never an addition to it), `max_rounds`, a nested phase's `host_round`, a resumed executor's `launch_id` and the turn's `work_item`.
+- The phase's `cache_read_tokens` / `cache_write_tokens` (a breakdown of `input_tokens`, never an addition to it), `max_rounds`, a resumed executor's `launch_id` and the turn's `work_item`.
 - `steers[]`: `{round, note_id, boundary}` for each person's note the phase read; a read by the phase's executor in its box is at round 1, with the kind of step that read it.
 
 The live frame carries the same so far plus `round_started_at`, the `run_started_at` of the harness run in flight and the `running_calls` in flight. Each is **absent** where nothing measured it (a tool call nobody timed has no `duration_ms`, never a zero), so a reader treats absent as *not recorded*. The whole field list, and why each is measured where it is, is in [what a turn records about its time](../concepts/turn-engine.md#what-a-turn-records-about-its-time).

@@ -3113,9 +3113,9 @@ hovering changed nothing. It takes the step now, like everything else; see rule
 
 `EventRow` is the activity feed's row, on a four-track grid: time, actor, summary, tail. The turn screen must not reuse it: the columns that carry information in a feed carry none for ONE turn. The actor is the same seat on every row, the category is an internal taxonomy, the date is a turn the header already dates. The actor also comes off the **summary**, not just out of a column: the engine builds lines as `lead(actor, …)`, so each opens with the seat's name, which four rows under that seat's heading need not repeat.
 
-**A nested call hangs off the phase that made it** (`host_phase`, `host_iteration`, `groupTurns`, the `PhaseCard` prop). A nested call is not a sibling of the turn's own phases; the "N phases" badge and the token total must agree with the feed's card for the same turn.
-- The token tile counts the turn's own phases and reports the nested calls' spend beside it (`+N in 1 nested call`), which the engine keeps out of `total_tokens`.
-- **Auxiliary** spend inside the turn (`+N auxiliary`: its wake triage) is read off the turn's `auxiliary_spend` records of the `turn` stage. Figure and notes add up to the turn list's tokens for the same turn.
+**The turn screen groups its phases as the feed does** (`groupTurns`): the "N phases" badge and the token total must agree with the feed's card for the same turn.
+- The token tile counts the turn's own phases and its launches.
+- **Auxiliary** spend inside the turn (`+N auxiliary`: its wake triage) is read off the turn's `auxiliary_spend` records of the `turn` stage. Figure and note add up to the turn list's tokens for the same turn.
 
 **A launch of the executor sits inside its round.** Each `executor_collected` (one launch, as its collection read it off the box) is no phase but the work of the `execute` round that launched it. `groupTurns` files it under that round's record and the round's `PhaseCard` draws it inside, under **Its launch** (or **Its N launches**): harness, how it ended, spend, the report it wrote and its **Activity** fold.
 - One round is one card however many launches (an answer carries a parked executor on; a launch lost with its host is relaunched). Its header's token figure is the round's, since the executor's record carries none; the Tokens fact counts it as the turn's own.
@@ -3225,7 +3225,7 @@ Worklet's screen was a flat table beside a board of three `<div>`s and read as a
 - **The status is state, beside the title.** *Running · 6m 12s* off the turn's own start; *Parked while its executor runs*; how it ended, in the reviewer's or executor's word; or *not settled* for a turn no seat is running that published no closing record (its node stopped before it ended; the turns list's *Not settled*). Also the attempt, the problem count and *middle not shown* for a capped read. The facts under it:
   - the trigger;
   - where the turn is: *Execute* with *round 3 of 25* as its note while running (the round its engine last ANNOUNCED, see the Timeline below), *Execute → Review* with its iterations as the note once over, so the value holds one line;
-  - tokens in and out, with the nested calls outside them;
+  - tokens in and out, with the auxiliary spend outside them;
   - the share of input the prompt cache served (**absent, not 0%, when no phase reported one**: a provider reporting none and a cache serving nothing are one wire value);
   - tool calls (a collected executor's calls its record did not keep are included, counted as its round counts them, said in the fact's note);
   - the node that ran it (the answer's `nodes`);
@@ -3242,7 +3242,6 @@ Worklet's screen was a flat table beside a board of three `<div>`s and read as a
 - **Timeline is a waterfall on the engine's own clock** (`lib/waterfall.ts`). Every instant is one the engine measured (each round's model call, tool call, phase, the prefetch, an executor's launch):
   - a phase's harness runs under it, each a **Harness run N** span from launch to exit (`invocations[]`) with its rounds under it; its detail gives the entry that served it, the rounds it made, whether its harness's record showed them, how it ended and what it spent. A run still going is drawn open from its launch (`run_started_at`), saying what it made lands when its harness exits;
   - a round's tool calls follow its model call (a call the engine timed but did not stamp is run serially from the model's answer and says it was *placed*);
-  - a nested phase sits under the round it ran in (`host_round`);
   - each executor launch is its own **Launch** span keyed by its `launch_id`;
   - *review pending* while an executor has finished and no reviewer has started.
 

@@ -785,20 +785,9 @@ type AgentPhaseCompleted struct {
 	// still groups the attempts, which is the question an operator asks
 	// when a turn failed and came back. The two were one value once; see
 	// ADR-0017 for what that cost.
-	WorkKey   string `json:"work_key,omitempty"`
-	Iteration int    `json:"iteration"`
-	Phase     Phase  `json:"phase"`
-	// HostPhase / HostIteration are set only on a NESTED phase, which only a
-	// newer peer writes: the phase that fired it, so dashboards group it
-	// under that phase instead of rendering a standalone sibling.
-	HostPhase     Phase `json:"host_phase"`
-	HostIteration int   `json:"host_iteration"`
-	// HostRound is the ROUND of the host phase a nested phase belongs to,
-	// on the host's `tool_executions[].round` scale. HostIteration names the
-	// turn iteration, which a phase of forty rounds spans whole, so it could
-	// place a nested phase under its host but not beside the round. Absent on
-	// every other phase.
-	HostRound   int    `json:"host_round,omitempty"`
+	WorkKey     string `json:"work_key,omitempty"`
+	Iteration   int    `json:"iteration"`
+	Phase       Phase  `json:"phase"`
 	Model       string `json:"model"`
 	ProviderKey string `json:"provider_key"`
 	// FleetDecision is why ProviderKey served, where an LLM fleet picked it.
@@ -884,8 +873,8 @@ type AgentPhaseCompleted struct {
 	//
 	// ON THE RECORD rather than reconstructed from the matching
 	// AgentPhaseStarted, which needs BOTH events in one reader's hands: a
-	// dashboard deep-linked into a running turn missed the start; a nested
-	// phase (a nested one) publishes no start; and a phase started on one
+	// dashboard deep-linked into a running turn missed the start, and a phase
+	// started on one
 	// node and completed on another subtracts two unreconciled clocks.
 	//
 	// On a collected execute phase it is the phase's two SEGMENTS (launch and
@@ -1053,8 +1042,7 @@ type PushedRefRecord struct {
 	Change string `json:"change,omitempty"`
 }
 
-// Role is the seat the phase ran for — including for a worker or auxiliary
-// phase, which is nested work done on that seat's behalf.
+// Role is the seat the phase ran for.
 func (e AgentPhaseCompleted) Role() string { return e.RoleName }
 
 // AgentID is the instance that ran the phase.

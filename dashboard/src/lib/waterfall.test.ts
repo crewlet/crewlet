@@ -339,39 +339,6 @@ describe("buildWaterfall", () => {
     expect([b.start - T0, b.end - T0]).toEqual([1_200, 1_500]);
   });
 
-  test("a round-cap judge nests under the round that asked for it", () => {
-    const { events, phases } = settledTurn();
-    const judge = phaseRecord({
-      key: "turn-1|judge|1|r2",
-      phase: "judge",
-      hostPhase: "execute",
-      hostIteration: 1,
-      hostRound: 2,
-      clockStart: iso(6_500),
-      durationMs: 1_000,
-    });
-    const unplaced = phaseRecord({
-      key: "turn-1|judge|1|r?",
-      phase: "judge",
-      hostPhase: "execute",
-      hostIteration: 1,
-      clockStart: iso(7_000),
-      durationMs: 1_000,
-    });
-    const w = buildWaterfall({
-      events,
-      phases: [...phases, judge, unplaced],
-      now: T0,
-      running: false,
-      parked: false,
-    });
-    const spans = w.spans.map((s) => `${s.depth}:${s.id}`);
-    const round2 = w.spans.findIndex((s) => s.depth === 2 && s.label === "Round 2");
-    expect(spans[round2 + 1]).toBe("3:turn-1|judge|1|r2");
-    // A judge whose record names no round sits under its phase, not a round.
-    expect(spans).toContain("2:turn-1|judge|1|r?");
-  });
-
   // EVERY CALL IN FLIGHT IS A SPAN, each by its own id: a harness runs a
   // response's calls side by side, and a waterfall that drew one of them hid
   // the call the turn was actually waiting on.

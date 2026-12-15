@@ -93,8 +93,7 @@ func (e ToolSkillGuardBlocked) SummaryFor(actor string) string {
 // the cost schema/0015 took the spend columns out of the payload to avoid.
 //
 // IT MEASURES ONE PHASE'S OPENING FRAME, not the billed input (round N also
-// carries every prior tool result), and not every phase: a nested one
-// publishes none.
+// carries every prior tool result).
 //
 // BYTES, NOT CHARACTERS: len() of a Go string. The units diverge on exactly the
 // prompts worth measuring (non-Latin names, emoji, CJK), and a byte is what a

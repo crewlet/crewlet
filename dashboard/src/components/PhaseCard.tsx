@@ -313,7 +313,7 @@ function ToolRow({
         title={name}
         // A TRANSCRIPT ITEM IS NOT A SECTION OF THE PAGE. uilet wraps a
         // disclosure's trigger in a real heading by default, which is right for
-        // the card's own folds (Prompt, Tool surface, Nested calls) and wrong
+        // the card's own folds (Prompt, Tool surface) and wrong
         // for a tool call: a round with nine of them would put nine headings
         // into the document outline of one phase.
         headingLevel="none"
@@ -849,20 +849,15 @@ export function PhaseCard({
   record,
   defaultOpen,
   showRole,
-  nested,
   launches,
 }: {
   record: PhaseRecord;
   defaultOpen?: boolean;
   showRole?: boolean;
-  /** The calls this phase made a phase of their own (a nested phase).
-      Rendered INSIDE this card, because that is what
-      `host_phase` has always meant and rendering them as siblings left
-      the reader working out which round each belonged to. */
-  nested?: PhaseRecord[];
   /** The launches of this executor's round, oldest first — what each
-      spent, reported and did in its box. Rendered INSIDE this card, for
-      the reason `nested` is: they are this round's work. */
+      spent, reported and did in its box. Rendered INSIDE this card: they
+      are this round's work, and drawn as siblings they left the reader
+      working out which round each belonged to. */
   launches?: PhaseRecord[];
 }) {
   // Latched: seeded from `defaultOpen` and then owned by the reader. A phase
@@ -960,11 +955,6 @@ export function PhaseCard({
           <span className="t-cell mono truncate" title="which launch this was">
             {record.launchId ? `launch ${record.launchId.slice(0, 8)}` : "launch"}
           </span>
-        )}
-        {!!nested?.length && (
-          <Tag appearance="outline" title="calls this phase made">
-            {nested.length} {nested.length === 1 ? "nested call" : "nested calls"}
-          </Tag>
         )}
         {showRole && record.role && <span className="t-cell truncate">{record.role}</span>}
 
@@ -1095,9 +1085,7 @@ export function PhaseCard({
             engine measures the phase where the clock is and puts the answer
             on the record. On a self-iterating turn that is the number that
             says WHICH round was expensive, which is the question the token
-            total makes a reader ask and could not answer. Present on a
-            NESTED call too, now: a nested phase publishes no start event,
-            so the pairing this replaced could never give one a duration. */}
+            total makes a reader ask and could not answer. */}
         {took != null && (
           <span className="phase-meta t-num" title="how long this phase took">
             {fmtDuration(took)}
@@ -1314,22 +1302,6 @@ export function PhaseCard({
             </div>
           )}
 
-          {!!nested?.length && (
-            <Disclosure
-              title="Nested calls"
-              count={`${nested.length} · ${fmtCount(
-                nested.reduce((n, r) => n + r.totalTokens, 0),
-              )} tokens`}
-              defaultOpen
-              lazy
-            >
-              <div className="phase-nest">
-                {nested.map((r) => (
-                  <PhaseCard key={r.key} record={r} />
-                ))}
-              </div>
-            </Disclosure>
-          )}
           <footer className="phase-foot">
             <span className="t-caption">
               {record.inputTokens ? `${fmtCount(record.inputTokens)} in` : ""}

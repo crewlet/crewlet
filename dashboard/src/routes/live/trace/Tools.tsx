@@ -117,11 +117,9 @@ export function ToolsTab({
   onOpen: (spanId: string) => void;
 }) {
   const drawn = new Set(model.spans.map((s) => s.id));
-  // A WORKER'S CALL opens its worker — the waterfall draws a worker as one
-  // span, not its calls — and any other call without a bar opens the Timeline
-  // alone, whose list of what it could not place names that call.
-  const target = (r: Row) =>
-    drawn.has(r.span) ? r.span : r.phase.hostPhase && drawn.has(r.phase.key) ? r.phase.key : "";
+  // A call without a bar opens the Timeline alone, whose list of what it
+  // could not place names that call.
+  const target = (r: Row) => (drawn.has(r.span) ? r.span : "");
   let order = 0;
   const rows: Row[] = phases.flatMap((p) =>
     p.tools.map((call, i) => ({

@@ -1,0 +1,13 @@
+-- An event names no host phase: no phase nests under another any more.
+--
+-- `host_phase` (0015) held the phase a nested call ran under, and the turn
+-- list read it to keep a nested record's failure off its turn. No build
+-- writes a nested phase now, so the column is '' on every row this build
+-- writes and nothing reads it.
+--
+-- `ALTER TABLE … DROP COLUMN`, not 0045's rebuild: 0082 dropped the last
+-- trigger in this file, so the re-parse that refused the drop has nothing
+-- to refuse, and no index names the column.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as every column of its event log.
+ALTER TABLE crewlet_events DROP COLUMN host_phase;

@@ -29,7 +29,7 @@ func TestARecordThatMeasuredNothingSaysSoByOmission(t *testing.T) {
 		t.Fatalf("Unmarshal: %v", err)
 	}
 	if !rec.StartedAt.IsZero() || rec.Rounds != nil || rec.WorkItem != nil ||
-		rec.MaxRounds != 0 || rec.HostRound != 0 {
+		rec.MaxRounds != 0 {
 		t.Errorf("an untimed record decoded with timing it never carried: %+v", rec)
 	}
 	again, err := json.Marshal(rec)
@@ -37,7 +37,7 @@ func TestARecordThatMeasuredNothingSaysSoByOmission(t *testing.T) {
 		t.Fatalf("Marshal: %v", err)
 	}
 	for _, key := range []string{`"started_at"`, `"rounds"`, `"invocations"`, `"work_item"`,
-		`"max_rounds"`, `"host_round"`} {
+		`"max_rounds"`} {
 		if strings.Contains(string(again), key) {
 			t.Errorf("re-encoding an untimed record invented %s: %s", key, again)
 		}

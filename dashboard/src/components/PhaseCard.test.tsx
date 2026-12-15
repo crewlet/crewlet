@@ -66,8 +66,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     conversationKey: "",
     toolsAvailable: [],
     toolCatalogue: [],
-    hostPhase: "",
-    hostIteration: 0,
     harness: "",
     sandboxId: "",
     launchId: "",
@@ -93,7 +91,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     stage: "",
     timedRounds: [],
     invocations: [],
-    hostRound: 0,
     cacheReadTokens: 0,
     maxRounds: 0,
     roundStartedAt: "",
@@ -399,14 +396,8 @@ describe("the phase body reads in the order the phase happened", () => {
     toolCatalogue: ["slack"],
   });
 
-  test("the prompt and the tool surface come before the rounds, and the nested calls after", () => {
-    const { container } = render(
-      <PhaseCard
-        record={FULL}
-        defaultOpen
-        nested={[phase({ key: "turn-1|judge|1", phase: "judge", hostPhase: "execute" })]}
-      />,
-    );
+  test("the prompt and the tool surface come before the rounds", () => {
+    const { container } = render(<PhaseCard record={FULL} defaultOpen />);
     // Document order, which is the reading order: every element of the card in
     // the order the markup puts them.
     const all = [...container.querySelectorAll("*")];
@@ -415,18 +406,15 @@ describe("the phase body reads in the order the phase happened", () => {
     const prompt = at(screen.getByRole("button", { name: /^Prompt/ }));
     const tools = at(screen.getByRole("button", { name: /^Tool surface/ }));
     const ledger = at(container.querySelector(".round-ledger"));
-    const delegated = at(screen.getByRole("button", { name: /^Nested calls/ }));
 
     // THE CONTROL: "everything is in order" is satisfied by a card that drew
     // none of them, which is the other way to lose a section.
-    expect([prompt, tools, ledger, delegated].every((i) => i >= 0)).toBe(true);
+    expect([prompt, tools, ledger].every((i) => i >= 0)).toBe(true);
 
     // The request first, and its two halves in the order they were sent: the
     // prompt, then the schema array that went WITH it.
     expect(prompt).toBeLessThan(tools);
     expect(tools).toBeLessThan(ledger);
-    // Then the calls nested under it.
-    expect(ledger).toBeLessThan(delegated);
   });
 
   // THE FOLD SAYS HOW BIG THE REQUEST WAS, in the bytes the Context tab counts.

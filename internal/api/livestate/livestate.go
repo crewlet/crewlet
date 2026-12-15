@@ -807,13 +807,7 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 	turnID := str(payload, "turn_id")
 	switch env.Type {
 	case "agent_phase_started", "agent_phase_completed":
-		// ONE OF THE TURN'S OWN PHASES MOVES IT; a nested record leaves its
-		// stage alone. See [phaseStage].
-		if stage, moves := phaseStage(payload); moves {
-			s.touchTurn(agent, env, payload, stage)
-		} else {
-			s.noteTurn(agent, env, payload, stage)
-		}
+		s.touchTurn(agent, env, payload, StagePhase)
 	case launchType:
 		// A COLLECTED LAUNCH LEAVES ITS TURN PARKED. The collection
 		// publishes it before it resumes the turn, and a resume can wait —
@@ -822,7 +816,7 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 		// says otherwise. Read as a step of the turn, it showed a phase
 		// running that nothing was running. It still opens the turn,
 		// parked, on a seat that holds none.
-		s.noteTurn(agent, env, payload, StageParked)
+		s.noteParked(agent, env, payload)
 	case "agent_turn_completed":
 		if flag(payload, "suspended") {
 			// A SUSPENSION IS NOT AN END. The segment parked on a
@@ -851,7 +845,7 @@ func (s *LiveState) applyTurnEvent(agent *agentLive, env Envelope, payload map[s
 			}
 		}
 	default:
-		if held := agent.turns[turnID]; ownFailure(env, payload) && held != nil && turnID != "" {
+		if held := agent.turns[turnID]; env.Failed && held != nil && turnID != "" {
 			held.turn.failed = true
 		}
 	}
@@ -916,7 +910,7 @@ func (s *LiveState) applyState(agent *agentLive, env Envelope, payload map[strin
 
 	case env.Type == "agent_phase_completed":
 		agent.working()
-		if ownFailure(env, payload) {
+		if env.Failed {
 			s.recordPhaseFailure(agent, env, payload)
 		}
 		s.finishLiveCall(agent, payload)

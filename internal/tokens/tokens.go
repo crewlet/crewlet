@@ -103,8 +103,6 @@ type Record struct {
 	// [PhaseAuxiliary] on an auxiliary record, the `auxiliary_spend` event,
 	// for the same reason.
 	Phase string `json:"phase"`
-	// HostPhase is the phase a nested call ran under.
-	HostPhase string `json:"host_phase"`
 	// Worker names what an auxiliary record's calls were FOR — its
 	// purpose, `wake_triage` or `provider_probe` — and is set only when
 	// Phase is "auxiliary", which is why the worker rollup keys on the

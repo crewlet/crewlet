@@ -289,11 +289,6 @@ export interface PhaseRecord {
   conversationKey: string;
   toolsAvailable: string[];
   toolCatalogue: string[];
-  /** The phase this one ran UNDER, on a nested phase. Empty on a turn's own
-      phases. */
-  hostPhase: string;
-  /** The iteration of that host phase. */
-  hostIteration: number;
   /** The harness an executor ran as, on the record that collected its run and on
    *  each launch's; empty on every phase that ran on the engine host. Where a
    *  phase ran is which phase it is, so nothing else says so. */
@@ -408,12 +403,6 @@ export interface PhaseRecord {
    * launch, whose run is its box's.
    */
   invocations: Invocation[];
-  /**
-   * The round of the host phase a nested phase ran in (`host_round`), 0 where
-   * the record does not say, which places it beside the round it ran in
-   * rather than at its phase's end.
-   */
-  hostRound: number;
   /** The share of `inputTokens` the provider's prompt cache served. */
   cacheReadTokens: number;
   /**
@@ -836,8 +825,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     conversationKey: "",
     toolsAvailable: [],
     toolCatalogue: [],
-    hostPhase: "",
-    hostIteration: 0,
     harness: "",
     // A RUNNING phase has neither yet: the box id is stamped when the run is
     // registered, and the refs are what it REPORTS back.
@@ -862,7 +849,6 @@ export function fromLiveCall(call: LiveCall, role: string, turn?: LiveTurn | nul
     trigger: (call.trigger as PhaseRecord["trigger"]) ?? null,
     timedRounds: timedRounds(call.rounds),
     invocations: invocations(call.invocations),
-    hostRound: 0,
     cacheReadTokens: call.cache_read_tokens ?? 0,
     maxRounds: call.max_rounds ?? 0,
     roundStartedAt: call.round_started_at ?? "",
@@ -942,8 +928,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: Array.isArray(p.tools_available) ? (p.tools_available as string[]) : [],
     toolCatalogue: Array.isArray(p.tool_catalogue) ? (p.tool_catalogue as string[]) : [],
-    hostPhase: String(p.host_phase ?? ""),
-    hostIteration: num(p.host_iteration),
     harness: String(p.harness ?? ""),
     // WHAT A COLLECTED RUN LEAVES ON THE EXECUTOR'S RECORD: which box ran it
     // (so the badge naming the harness can reach the run) and the
@@ -972,7 +956,6 @@ export function fromPhaseEvent(ev: EventRecord): PhaseRecord | null {
     trigger: (p.trigger as PhaseRecord["trigger"]) ?? null,
     timedRounds: timedRounds(p.rounds),
     invocations: invocations(p.invocations),
-    hostRound: num(p.host_round),
     cacheReadTokens: num(p.cache_read_tokens),
     maxRounds: num(p.max_rounds),
     roundStartedAt: "",
@@ -1059,8 +1042,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     conversationKey: String(p.conversation_key ?? ""),
     toolsAvailable: [],
     toolCatalogue: [],
-    hostPhase: "",
-    hostIteration: 0,
     harness: String(p.harness ?? ""),
     sandboxId: String(p.sandbox_id ?? ""),
     deliveredRefs: Array.isArray(p.delivered_refs) ? (p.delivered_refs as string[]) : [],
@@ -1087,7 +1068,6 @@ function fromLaunchEvent(ev: EventRecord, p: Record<string, unknown>): PhaseReco
     trigger: null,
     timedRounds: [],
     invocations: [],
-    hostRound: 0,
     cacheReadTokens: num(p.cache_read_tokens),
     maxRounds: 0,
     roundStartedAt: "",
@@ -1285,10 +1265,10 @@ export function phaseStart(rec: Timed): number {
  *
  * The start is a minimum over EVERY phase, never over `phases[0]`. That list is
  * ordered by when each phase LANDED, so its first element is the earliest
- * FINISHER — and a nested call lands inside the window of the phase that
- * asked for it. On the one case the span exists for, a turn deep-linked while it
- * runs (no query answer to supply the other term), that made the window open
- * at the nested call's start and "Took" under-report the whole stretch before it.
+ * FINISHER — and a launch lands inside the window of the round that made it.
+ * On the one case the span exists for, a turn deep-linked while it runs (no
+ * query answer to supply the other term), that made the window open at the
+ * launch's start and "Took" under-report the whole stretch before it.
  *
  * Each phase's start comes from [phaseStart], which is the live record's own
  * instant or the finished record's landing less what the engine measured.
@@ -1373,15 +1353,9 @@ export interface TurnGroup {
       are two attempts at the same trigger; see `adr/0017`. */
   workKey: string;
   role: string;
-  /** The turn's OWN phases, in the order they ran. A nested call is not
-      here — it hangs off the phase that made it, see `nested` — and nor is
-      a launch of the executor's run, which is inside its round, see
-      `launches`. */
+  /** The turn's phases, in the order they ran. A launch of the executor's
+      run is not here: it is inside its round, see `launches`. */
   phases: PhaseRecord[];
-  /** Nested calls keyed by the key of the phase that made them: the
-      phases a later build nests, drawn under their host phase (`host_phase`,
-      `host_iteration`) rather than as siblings of the turn's own phases. */
-  nested: Map<string, PhaseRecord[]>;
   /** The launches of each executor round's run, keyed by the key of that
       round's `execute` record, oldest first — the round's work, drawn inside
       its card. A launch whose round has no record in hand (a run that parked
@@ -1408,12 +1382,12 @@ export interface TurnGroup {
   /**
    * The highest self-iterate round the turn's OWN phases reached — the same
    * quantity `store.Turns` reports as `MAX(iteration)`, so the turns table and
-   * this card state one number. A nested call's iteration is its host's.
+   * this card state one number.
    */
   iterations: number;
   live: boolean;
-  /** Whether one of the turn's OWN records failed, the engine's `store.Turns`
-      rule: a nested call's failure is drawn on that call, never on the turn. */
+  /** Whether one of the turn's records failed, the engine's `store.Turns`
+      rule. */
   failed: boolean;
   totalTokens: number;
   trigger: PhaseRecord["trigger"];
@@ -1483,10 +1457,9 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
     .map(([turnId, list]) => {
       // Within a turn, OLDEST first: a turn is read forwards — execute, then
       // review — which is the opposite of a feed. A phase not on this list
-      // sorts after the ones that are and then by time, which is right for
-      // a nested call that hangs off a host phase; a launch sorts as the `execute` it
-      // belongs to, after its round's own record, the launches in the order
-      // they were collected.
+      // sorts after the ones that are and then by time; a launch sorts as the
+      // `execute` it belongs to, after its round's own record, the launches in
+      // the order they were collected.
       const ordered = [...list].sort((a, b) => {
         if (a.iteration !== b.iteration) return a.iteration - b.iteration;
         const order = ["execute", "review"];
@@ -1496,25 +1469,12 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
         if (a.launch !== b.launch) return a.launch ? 1 : -1;
         return tsKey(a.at) - tsKey(b.at);
       });
-      // A NESTED call belongs UNDER the phase that made it, and a LAUNCH
-      // under the executor round whose work it was. Both are split out here
-      // rather than filtered at render time so every consumer — the card,
-      // the trace tree, the counts — agrees about what a turn's phases are.
-      const own: PhaseRecord[] = [];
-      const nested = new Map<string, PhaseRecord[]>();
-      const launched: PhaseRecord[] = [];
-      for (const rec of ordered) {
-        if (rec.launch) {
-          launched.push(rec);
-          continue;
-        }
-        if (!rec.hostPhase) {
-          own.push(rec);
-          continue;
-        }
-        const host = phaseKey(rec.turnId, rec.hostPhase, rec.hostIteration);
-        nested.set(host, [...(nested.get(host) ?? []), rec]);
-      }
+      // A LAUNCH belongs under the executor round whose work it was. It is
+      // split out here rather than filtered at render time so every consumer
+      // — the card, the trace tree, the counts — agrees about what a turn's
+      // phases are.
+      const own = ordered.filter((rec) => !rec.launch);
+      const launched = ordered.filter((rec) => rec.launch);
       // ONE CARD PER EXECUTOR ROUND, its launches inside it — the round's
       // `execute` record, live while the turn is parked on its run and
       // durable once the resumed segment publishes it. A launch whose round
@@ -1545,14 +1505,13 @@ export function groupTurns(phases: PhaseRecord[]): TurnGroup[] {
         workKey: ordered.find((r) => r.workKey)?.workKey ?? "",
         role: ordered[0]?.role ?? "",
         phases: own,
-        nested,
         launches,
         at,
         startedAt,
         span: to > from ? to - from : null,
         iterations: own.reduce((n, p) => Math.max(n, p.iteration), 0),
         live: ordered.some((r) => r.live),
-        failed: ordered.some((r) => r.failed && !r.hostPhase),
+        failed: ordered.some((r) => r.failed),
         totalTokens: ordered.reduce((n, r) => n + r.totalTokens, 0),
         trigger: ordered.find((r) => r.trigger)?.trigger ?? null,
       };

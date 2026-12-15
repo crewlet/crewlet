@@ -121,7 +121,7 @@ var omittedInventory = map[string][]string{
 	"internal/events/types": {
 		"AgentCapabilityTold.baseline", "AgentPhaseCompleted.calls_elided",
 		"AgentPhaseCompleted.delivered_refs_elided", "AgentPhaseCompleted.empty_answer_rounds",
-		"AgentPhaseCompleted.host_round", "AgentPhaseCompleted.max_rounds",
+		"AgentPhaseCompleted.max_rounds",
 		"AgentPhaseCompleted.pushed_refs_elided", "AgentPhaseCompleted.rounds_elided",
 		"AgentPhaseCompleted.tool_catalogue_elided",
 		"AgentPhaseCompleted.tools_available_elided", "AgentTurnCompleted.cache_read_tokens",

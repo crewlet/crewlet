@@ -6,7 +6,7 @@
  * and what word describes how it ended are decisions about records, and each
  * one was making a claim the rest of the same page contradicted — a badge
  * counting two problems over a panel holding one row, a duration that began
- * at the first nested call rather than at the turn, and an em dash captioned "no
+ * at the first launch to land rather than at the turn, and an em dash captioned "no
  * turn record" printed above the panel rendering that record.
  */
 
@@ -88,14 +88,14 @@ describe("turnSpan", () => {
   const event = (timestamp: string) => ({ timestamp });
 
   test("opens at the earliest START, not at the earliest phase to land", () => {
-    // `phases` is ordered by when each phase LANDED, so a nested call the
-    // execute round asked for at T+20s and that finished at T+30s sorts ahead of the
+    // `phases` is ordered by when each phase LANDED, so a launch the
+    // execute round made at T+20s and that finished at T+30s sorts ahead of the
     // round running T+0 → T+90. Reading `phases[0].startedAt` opened the
     // window twenty seconds late and "Took" lost the whole stretch before it.
     const span = turnSpan(
       [],
       [
-        phase("2026-09-13T10:00:30Z", 10_000), // the nested call: T+20 → T+30
+        phase("2026-09-13T10:00:30Z", 10_000), // the launch: T+20 → T+30
         phase("2026-09-13T10:01:30Z", 90_000), // its host round: T+0 → T+90
       ],
     );
@@ -211,7 +211,7 @@ describe("outcomeOf", () => {
  * the kind of claim that goes stale silently, because nothing on screen
  * contradicts it — so these pin the branches rather than the prose: a wall
  * clock is captioned only when it was NOT measured, a token figure only when
- * nested calls are outside it, and the cache only when a phase reported one.
+ * auxiliary spend is outside it, and the cache only when a phase reported one.
  */
 describe("turnFacts", () => {
   function view(over: Partial<TurnView>): TurnView {
@@ -225,7 +225,6 @@ describe("turnFacts", () => {
       cut: false,
       phases: [],
       own: [phaseRecord()],
-      nested: new Map(),
       launches: new Map(),
       rec: {} as TurnView["rec"],
       role: "",
@@ -235,8 +234,6 @@ describe("turnFacts", () => {
       durationMs: null,
       span: { from: 0, to: 0, timed: false },
       tokens: 0,
-      nestedTokens: 0,
-      nestedCount: 0,
       auxTokens: 0,
       iterations: 0,
       traceIds: [],
@@ -318,18 +315,13 @@ describe("turnFacts", () => {
     expect(f?.note).toBe(undefined);
   });
 
-  test("tokens are in and out, and name the nested calls outside them", () => {
-    // A nested call's tokens are outside `total_tokens` at the engine, so the
-    // note is the only thing on either surface that answers "how much of this
-    // turn was nested calls".
+  // THE AUXILIARY SPEND INSIDE THE TURN IS ITS COST AND NO PHASE'S, so it is
+  // noted beside the figure, and the figure with its note is the turn list's
+  // for the same turn.
+  test("tokens are in and out, and name the auxiliary spend outside them", () => {
     const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
     expect(fact(view({ own }), "Tokens")?.value).toBe("1,200 in · 300 out");
-    expect(fact(view({ own, nestedTokens: 400, nestedCount: 1 }), "Tokens")?.note).toBe(
-      "+400 in 1 nested call",
-    );
-    expect(fact(view({ own, nestedTokens: 400, nestedCount: 3 }), "Tokens")?.note).toBe(
-      "+400 in 3 nested calls",
-    );
+    expect(fact(view({ own, auxTokens: 400 }), "Tokens")?.note).toBe("+400 auxiliary");
     expect(fact(view({ own }), "Tokens")?.note).toBe(undefined);
   });
 
@@ -362,17 +354,6 @@ describe("turnFacts", () => {
       ],
     ]);
     expect(fact(view({ own, launches }), "Tokens")?.value).toBe("9,500 in · 750 out");
-  });
-
-  // THE AUXILIARY SPEND INSIDE THE TURN IS ITS COST AND NO PHASE'S, so it is
-  // noted beside the figure as the nested calls are — and the figure with its notes
-  // is the turn list's for the same turn.
-  test("tokens name the auxiliary spend inside the turn beside the nested calls", () => {
-    const own = [phaseRecord({ inputTokens: 1_200, outputTokens: 300 })];
-    expect(fact(view({ own, auxTokens: 640 }), "Tokens")?.note).toBe("+640 auxiliary");
-    expect(
-      fact(view({ own, nestedTokens: 400, nestedCount: 1, auxTokens: 640 }), "Tokens")?.note,
-    ).toBe("+400 in 1 nested call · +640 auxiliary");
   });
 
   test("the cache is a share of the input, and absent — never 0% — when none was reported", () => {
@@ -440,7 +421,7 @@ describe("turnFacts", () => {
     // "0 tokens · 0 tool calls" is a claim the turn did nothing. A turn still
     // loading has not been shown to have done nothing — and a note hanging
     // under an absent value would outlive the value it qualifies.
-    const empty = view({ own: [], nestedTokens: 400, nestedCount: 2 });
+    const empty = view({ own: [], auxTokens: 400 });
     expect(fact(empty, "Tokens")?.value).toBe("");
     expect(fact(empty, "Tokens")?.note).toBe(undefined);
     expect(fact(empty, "Tool calls")?.value).toBe("");

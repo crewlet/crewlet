@@ -43,8 +43,8 @@ func TestASpendRowCountsItsProviderCalls(t *testing.T) {
 		want:    Spend{Phase: "execute", TotalTokens: 40, Calls: 1},
 	}, {
 		name: "a phase that says neither", eventType: "agent_phase_completed",
-		payload: `{"phase":"subagent","host_phase":"execute"}`,
-		want:    Spend{Phase: "subagent", HostPhase: "execute", Calls: 1},
+		payload: `{"phase":"review"}`,
+		want:    Spend{Phase: "review", Calls: 1},
 	}, {
 		name: "an auxiliary record", eventType: "auxiliary_spend",
 		payload: `{"stage":"turn","purpose":"wake_triage","calls":7,` +
