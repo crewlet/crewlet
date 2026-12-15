@@ -296,6 +296,8 @@ var harnessMemory = map[string]memoryStore{
 			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"},
 		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
 			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
+		NoWebMarks: "a run's agent is declared no web tool (agyBoxTools: its five builtins and the four agy " +
+			"adds to every agent, measured on 1.5.30), and search_web is one every run is refused (agyDenied)",
 		Background: backgroundNone,
 		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
 			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +
