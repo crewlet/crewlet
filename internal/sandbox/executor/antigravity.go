@@ -534,7 +534,7 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 	system := a.system(wired, names, paths)
 	if len(system) > agyRuleMax {
 		return nil, fmt.Errorf("executor: the run's standing instructions are %d bytes, past the %d "+
-			"Antigravity CLI keeps of AGENTS.md; shorten the seat's instructions", len(system), agyRuleMax)
+			"Antigravity CLI keeps of AGENTS.md; shorten the seat's prompt or policies", len(system), agyRuleMax)
 	}
 	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), helper)
 	if err != nil {

@@ -625,3 +625,23 @@ func TestARunAndACallShareTheirInstructionsBound(t *testing.T) {
 		t.Errorf("the profile bounds a call's AGENTS.md at %d, the runner a run's at %d", got, agyRuleMax)
 	}
 }
+
+// A RUN PAST WHAT ANTIGRAVITY CLI KEEPS OF AGENTS.md IS REFUSED NAMING WHAT A
+// PERSON CAN SHORTEN, the seat's prompt and policies, never a memory a seat
+// does not have.
+//
+// Mutation, red: name the seat's memory in the refusal, or start the run.
+func TestAnOversizeAntigravityRunNamesOnlyThePromptAndPolicies(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	_, err := (AntigravityCLI{}).WriteConfig(t.Context(), box,
+		sandbox.RunRequest{System: strings.Repeat("x", agyRuleMax+1)}, Session{}, PathsFor(box))
+	switch {
+	case err == nil:
+		t.Fatal("an oversize run started")
+	case strings.Contains(err.Error(), "memory"):
+		t.Errorf("the refusal names a memory to shorten: %v", err)
+	case !strings.Contains(err.Error(), "prompt") || !strings.Contains(err.Error(), "policies"):
+		t.Errorf("the refusal does not name the prompt and policies: %v", err)
+	}
+}
