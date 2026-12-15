@@ -796,9 +796,10 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := r.RevertSetup(ctx, box, last)
-		if _, readErr := os.ReadFile(record); readErr == nil && name == "its own record made unreadable" {
+		if name == "its own record made unreadable" && os.Geteuid() == 0 {
 			// ROOT READS ANY MODE, so the box reads its own record whole and
-			// the revert takes it as the engine's.
+			// the revert takes it as the engine's. Asked of the process, never
+			// by opening the record: a pipe in its place blocks an open.
 			if err != nil {
 				t.Errorf("%s, read as root: the revert answered %v, want the box taken", name, err)
 			}
