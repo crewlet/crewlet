@@ -95,13 +95,15 @@ const harnessToolsNote = " Act through Crewlet's tools, the `crewlet` MCP server
 	"never through the coding tool's own file, shell or task tools."
 
 // withHarnessNote opens the request's system prompt with [harnessNote], for a
-// call whose harness keeps its own system prompt in force.
+// call whose harness keeps its own system prompt in force; on a call with
+// tools, [harnessToolsNote] and the profile's line after it
+// ([harnessprofile.MCP.PromptLine]).
 //
 // Into the FIRST system message rather than as a message of its own, so a
 // transcript-borne system prompt is still one `## system` section. A request
 // with no system prompt gets nothing: the note introduces instructions, and
 // there are none to introduce.
-func withHarnessNote(req llm.Request) llm.Request {
+func withHarnessNote(req llm.Request, toolsLine string) llm.Request {
 	for i, msg := range req.Messages {
 		if msg.Role != llm.RoleSystem || strings.TrimSpace(msg.Content) == "" {
 			continue
@@ -109,6 +111,9 @@ func withHarnessNote(req llm.Request) llm.Request {
 		note := harnessNote
 		if req.Tools != nil {
 			note += harnessToolsNote
+			if toolsLine != "" {
+				note += " " + toolsLine
+			}
 		}
 		messages := append([]llm.Message(nil), req.Messages...)
 		messages[i].Content = note + "\n\n" + strings.TrimSpace(msg.Content)

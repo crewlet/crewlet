@@ -86,6 +86,7 @@ export const HARNESSES: readonly Harness[] = [
   "claude-code",
   "codex",
   "opencode",
+  "antigravity-cli",
   "copilot",
   "gemini-cli",
   "grok",

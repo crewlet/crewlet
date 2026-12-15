@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -63,7 +64,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		`"apiKey":"key-placeholder"`,
 		`"httpUrl":"http://127.0.0.1:7/mcp/run-token-placeholder"`, `"timeout":300000`, `"alwaysLoadTools":true`,
 		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":false`,
-		`"enableManagedAutoDream":false`, `"usageStatisticsEnabled":false`, `"enableAutoUpdate":false`,
+		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"usageStatisticsEnabled":false`,
+		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
 		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
 	} {
@@ -157,4 +159,49 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	if again := q.Session(req); again.ID == session.ID {
 		t.Errorf("two runs share the session %s, which Qwen Code refuses to create twice", again.ID)
 	}
+}
+
+// NO LOWER TIER CAN TURN ON A QWEN SIDE CALL THAT GOES UNCOUNTED. Memory
+// extraction, recall, dream and auto-skill's review are requests no
+// session/update carries, so none reaches the run's spend. The run's settings
+// are Qwen Code's system tier, which outranks the user's and a checkout's
+// .qwen/settings.json. The fixture records what 0.28.4 sent with each system
+// tier against a checkout turning every switch on, and the memory switches
+// the run writes must be the measured set that left nothing uncounted.
+//
+// Mutation, red: drop enableAutoSkill (the checkout's file then made a skill
+// review, measured).
+func TestNoCheckoutTurnsOnAnUncountedQwenRequest(t *testing.T) {
+	t.Parallel()
+	settings, _, _, _ := writtenQwen(t, qwenWired())
+	ours, _ := json.Marshal(settings["memory"])
+	var measured struct {
+		Cases []struct {
+			System    map[string]any `json:"system"`
+			Workspace map[string]any `json:"workspace"`
+			Side      map[string]int `json:"side"`
+		} `json:"cases"`
+	}
+	raw, err := os.ReadFile("testdata/qwen/0.28.4/tiers.json")
+	if err != nil {
+		t.Fatalf("read the tiers fixture: %v", err)
+	}
+	if err := json.Unmarshal(raw, &measured); err != nil {
+		t.Fatalf("the tiers fixture does not decode: %v", err)
+	}
+	for _, c := range measured.Cases {
+		if c.System == nil || c.Workspace["enableAutoSkill"] != true || c.Workspace["enableManagedAutoMemory"] != true {
+			continue
+		}
+		if system, _ := json.Marshal(c.System); string(system) != string(ours) {
+			continue
+		}
+		if len(c.Side) > 0 {
+			t.Errorf("with the memory settings the run writes, %s, a checkout's .qwen/settings.json turning "+
+				"memory and auto-skill on made uncounted requests %v", ours, c.Side)
+		}
+		return
+	}
+	t.Errorf("the run's memory settings %s are not a system tier the fixture measured against a checkout "+
+		"turning every switch on: measure them and record the case", ours)
 }

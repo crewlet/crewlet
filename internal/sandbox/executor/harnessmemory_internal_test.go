@@ -320,3 +320,31 @@ func TestABoxsHermesConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 		}
 	}
 }
+
+// NOTHING AGY LOADS AGENTS OR PLUGINS FROM IS EVER CARRIED: its home's agents
+// and plugins directories, a plugin's own agents, and an .agents, .agent,
+// _agents or _agent directory at any depth of the home are never carried,
+// with everything under them, since carrying one would put code or
+// configuration into what the next turn loads; a path that only shares a
+// name's letters is not one.
+//
+// Mutation: match a glob against the whole path alone, drop the `**/` reading,
+// or a place from the row, and a case goes red.
+func TestNothingAgyLoadsAgentsOrPluginsFromIsCarried(t *testing.T) {
+	t.Parallel()
+	row := harnessMemory[AntigravityCLIName]
+	for _, p := range []string{".gemini/config/agents/reviewer.md", ".gemini/config/plugins/p/agents/a.md",
+		".gemini/config/plugins/p/plugin.json", ".gemini/antigravity-cli/plugins/p/x", ".agents/rules/r.md",
+		"workspace/repo/.agents/skills/s/SKILL.md", "workspace/repo/.agent/a.md", "work/_agents/a.md",
+		"work/x/_agent", ".gemini/config/agents"} {
+		if !row.neverCarried(p) {
+			t.Errorf("%s would be carried; it is where agy loads agents or plugins from", p)
+		}
+	}
+	for _, p := range []string{".gemini/config/rules/r.md", ".gemini/config/skills/s/SKILL.md",
+		"workspace/repo/agents.md", "work/my.agents/x", ".gemini/config/agentsx/a.md"} {
+		if row.neverCarried(p) {
+			t.Errorf("%s is held never carried, though agy loads no agent or plugin from it", p)
+		}
+	}
+}

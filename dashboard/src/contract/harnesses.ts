@@ -18,7 +18,7 @@ interface HarnessFacts {
   providerKeys?: boolean;
   /** `crewlet llm login` runs its own login (`command`), or adopts one made with the harness (`adopt`). */
   login?: "command" | "adopt";
-  /** The engine can deny its web tools (`overrides.web_tools: denied`). */
+  /** The engine can run it with no web tools (`overrides.web_tools: denied`). */
   webDeniable?: boolean;
   /** Ask Crewlet can run on it: web denied, it keeps no tool of its own. */
   assistant?: boolean;
@@ -128,6 +128,14 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     providerKeys: true,
     login: "command",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+  },
+  "antigravity-cli": {
+    binary: "agy",
+    webDeniable: true,
+    signIns: ["api-key", "host-login"],
+    keyEnv: "GEMINI_API_KEY",
+    login: "adopt",
+    efforts: ["none", "low", "medium", "high", "xhigh", "max"],
   },
   pi: {
     binary: "pi",

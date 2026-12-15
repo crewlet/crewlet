@@ -115,8 +115,11 @@ type memoryStore struct {
 	// Root; every other file is kept whole ([executorkeep.WholeFile]).
 	Formats map[string]string
 
-	// Never are globs under Root a capture never takes, though a scope holds
-	// them: a lock, a harness's own state beside the memory.
+	// Never are globs over a path under the box's home that are never carried,
+	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
+	// harness's own state, a place the harness loads code or configuration
+	// from. A glob names a path and everything under it, each `*` within one
+	// name, and a leading `**/` matches at any depth.
 	Never []string
 
 	// Pins are the switches the launch sets to turn the store on, or keep it
@@ -186,6 +189,15 @@ const claudeMemoryIndex = "MEMORY.md"
 // harnessMemory is every registered runner's memory store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
 var harnessMemory = map[string]memoryStore{
+	AntigravityCLIName: {State: memoryNone,
+		// What carrying these would do: put code or configuration into what
+		// the next turn loads, its agents and plugins.
+		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
+			"**/.agents", "**/.agent", "**/_agents", "**/_agent"},
+		Background: backgroundNone,
+		Why: "not carried: 1.5.30, the release the runner pins, offers no memory tool (measured, " +
+			"testdata/agy/1.5.30/plans/measured.txt) and keeps no memory store; the rules and skills it writes " +
+			"for itself under ~/.gemini/config are not carried"},
 	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
@@ -285,6 +297,26 @@ var harnessMemory = map[string]memoryStore{
 			"carry must re-key, and rebuilds MEMORY.md from its topic files (read, core/src/memory at v0.28.4)"},
 }
 
+// neverCarried reports whether rel, a path under the box's home, is one of
+// row's Never or lies under one.
+func (row memoryStore) neverCarried(rel string) bool {
+	names := strings.Split(rel, "/")
+	for _, never := range row.Never {
+		glob, anywhere := strings.CutPrefix(never, "**/")
+		for from := range names {
+			if from > 0 && !anywhere {
+				break
+			}
+			for to := from + 1; to <= len(names); to++ {
+				if ok, _ := path.Match(glob, strings.Join(names[from:to], "/")); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // memoryOf is runner's row, and whether its memory is on and carried.
 func memoryOf(runner string) (memoryStore, bool) {
 	row, ok := harnessMemory[runner]
@@ -309,11 +341,9 @@ func (row memoryStore) formatOf(rel string) string {
 
 // scopeOf is the scope a file under Root lies in, and false for one in
 // none or one a capture never takes.
-func (row memoryStore) scopeOf(rel string) (memoryScope, bool) {
-	for _, never := range row.Never {
-		if ok, _ := path.Match(never, rel); ok {
-			return memoryScope{}, false
-		}
+func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
+	if row.neverCarried(strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")) {
+		return memoryScope{}, false
 	}
 	for _, s := range row.Scopes {
 		if s.Dir == "" || rel == s.Dir || strings.HasPrefix(rel, s.Dir+"/") {

@@ -259,11 +259,12 @@ func (m *museTraceCount) undecided() int { return m.unread }
 
 // countedRecords implements [recordsCounted]: the chat file beside the stream.
 // The stream shows the driver's usage of each request but none of a
-// compression's side requests (measured on 0.28.4: 1 of 2); the chat file
-// writes an api_response line for every answered request, side requests
-// included, a few milliseconds after it (3 ms median, measured: 31 for 31, 6
-// for 6 beside a 429 and a 500 its api_error lines record apart, 3 for 3 with
-// a compression's 2). So the count is their larger, live and at collection.
+// compression's (measured on 0.28.4: 18 of 46 with a compression every three
+// requests); the chat file writes an api_response line for every answered
+// request, compressions included, as it is answered (measured: 31 for 31, 6
+// for 6 beside a 429 and a 500 its api_error lines record apart, 5 for 5 left
+// by a kill -9). So the count is their larger, live and at collection, and the
+// run's spend is the chat file's ([qwenChatCount.recordSpend]).
 func (QwenCode) countedRecords() []recordCounted { return []recordCounted{qwenChatRecord{}} }
 
 // qwenChatRecord is a Qwen Code run's chat file as a record its requests are
@@ -292,35 +293,67 @@ func (qwenChatRecord) collectsFromRecord() {}
 // written whole by Qwen Code with its keys in this order (0.28.4).
 const qwenResponseHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response"`
 
-// qwenChatCount is a chat file's count of its answered requests.
-type qwenChatCount struct{ n, unread int }
+// qwenChatCount is a chat file's count of its answered requests and what they
+// spent: uncharged is the requests it counted whose tokens it could not read.
+type qwenChatCount struct {
+	n, unread, uncharged int
+	spend                runSpend
+}
 
+// Line counts an answered request's line and charges its tokens, which hold
+// what the stream's usage of the same request holds (measured on 0.28.4:
+// input_token_count is inputTokens, the whole prompt, the cache inside it;
+// cached_content_token_count is cachedReadTokens; output_token_count is
+// outputTokens, the thoughts inside it), so [qwenEvents.countRequest]'s
+// accounting. A line holding the event's head that does not decode may be a
+// request the count cannot read; none is charged.
 func (q *qwenChatCount) Line(line []byte) {
 	var entry struct {
 		Type          string `json:"type"`
 		Subtype       string `json:"subtype"`
 		SystemPayload struct {
 			UIEvent struct {
-				Name string `json:"event.name"`
+				Name   string          `json:"event.name"`
+				Input  json.RawMessage `json:"input_token_count"`
+				Output json.RawMessage `json:"output_token_count"`
+				Cached json.RawMessage `json:"cached_content_token_count"`
 			} `json:"uiEvent"`
 		} `json:"systemPayload"`
 	}
-	if json.Unmarshal(line, &entry) == nil && entry.Type == "system" && entry.Subtype == "ui_telemetry" &&
-		entry.SystemPayload.UIEvent.Name == "qwen-code.api_response" {
-		q.n++
+	if json.Unmarshal(line, &entry) != nil {
+		if bytes.Contains(line, []byte(qwenResponseHead)) {
+			q.unread++
+		}
+		return
 	}
+	ev := entry.SystemPayload.UIEvent
+	if entry.Type != "system" || entry.Subtype != "ui_telemetry" || ev.Name != "qwen-code.api_response" {
+		return
+	}
+	q.n++
+	input, cached := int(looseInt(ev.Input)), int(looseInt(ev.Cached))
+	q.spend.input += max(0, input-cached)
+	q.spend.cacheRead += max(0, cached)
+	q.spend.output += max(0, int(looseInt(ev.Output)))
 }
 
 // Skipped reads a line too long to decode at its head: an answered request's
-// line names its event there, any other line its type; a head naming neither
-// may be one the count cannot read.
+// line names its event there, and is counted but not charged, its tokens
+// unread; any other line its type; a head naming neither may be one the count
+// cannot read.
 func (q *qwenChatCount) Skipped(line LongLine) {
 	switch {
 	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenResponseHead)):
 		q.n++
+		q.uncharged++
 	case windowField(line.Head, "type", false) == "":
 		q.unread++
 	}
+}
+
+// recordSpend implements [recordSpender].
+func (q *qwenChatCount) recordSpend() recordSpend {
+	return recordSpend{spend: q.spend, requests: q.n, uncharged: q.uncharged, unread: q.unread}
 }
 
 func (q *qwenChatCount) requests() int  { return q.n }

@@ -149,7 +149,7 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			}
 			content = string(buf)
 		}
-		if _, in := row.scopeOf(rel); !in {
+		if _, in := row.scopeOf(paths, rel); !in {
 			continue
 		}
 		switch {
@@ -204,7 +204,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	dirs := map[string]bool{}
 	for _, f := range mem.Files {
 		_, isDelivered := rec.Delivered[f.Path]
-		if _, in := row.scopeOf(f.Path); !in || isDelivered || !executorkeep.ValidHarnessPath(f.Path) {
+		if _, in := row.scopeOf(paths, f.Path); !in || isDelivered || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
 		}
 		files = append(files, f)
@@ -290,7 +290,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		if had && base.Digest == digest {
 			continue
 		}
-		scope, _ := row.scopeOf(p)
+		scope, _ := row.scopeOf(paths, p)
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
 			Size: int64(len(content)), Captured: &content}
 		if had {
@@ -317,7 +317,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			continue
 		}
 		base := rec.Base[p]
-		scope, _ := row.scopeOf(p)
+		scope, _ := row.scopeOf(paths, p)
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
 			Format: row.formatOf(p), Base: &base})
 	}

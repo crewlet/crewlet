@@ -670,7 +670,7 @@ func museMergeSystem(ctx context.Context, box sandbox.Sandbox, paths Paths, syst
 		if n := len(appended); n > museSystemMax {
 			return fmt.Errorf("executor: the box home's run.system_prompt_append (%s, %d bytes) and this "+
 				"run's standing instructions (%d bytes) come to %d bytes, and Muse Code takes at most %d: "+
-				"shorten the home's or the seat's system prompt, its policies or its memory", path, len(own),
+				"shorten the home's or the seat's system prompt or its policies", path, len(own),
 				len(system), n, museSystemMax)
 		}
 	}
@@ -955,8 +955,8 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	if n := len(system); n > museSystemMax {
 		return "", fmt.Errorf("executor: this run's standing instructions are %d bytes, and Muse Code takes "+
-			"at most %d (run.system_prompt_append): shorten the seat's system prompt, its policies or its "+
-			"memory", n, museSystemMax)
+			"at most %d (run.system_prompt_append): shorten the seat's system prompt or its policies", n,
+			museSystemMax)
 	}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, whose nested
 	// hook hands a checkout cloned during the run ([museNestedCommand]); a box

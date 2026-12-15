@@ -35,7 +35,7 @@ func TestOnlyAFatalStopsTheChain(t *testing.T) {
 	t.Parallel()
 	for kind, retryable := range map[llm.ErrorKind]bool{
 		llm.KindFatal: false, llm.KindRateLimit: true, llm.KindAuth: true,
-		llm.KindTimeout: true, llm.KindServer: true,
+		llm.KindTimeout: true, llm.KindServer: true, llm.KindOversize: true,
 	} {
 		if kind.Retryable() != retryable {
 			t.Errorf("%s: Retryable() = %v, want %v", kind, kind.Retryable(), retryable)

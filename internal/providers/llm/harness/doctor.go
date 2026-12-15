@@ -995,6 +995,9 @@ func (p *Provider) fileProbe(ctx context.Context) (verdict, problem string) {
 
 // webStance renders the entry's declared web stance.
 func (p *Provider) webStance() string {
+	if p.profile.NoWebTools {
+		return "none: the harness has no web tool (" + orNone(p.profile.WebToolsNote) + ")"
+	}
 	if p.profile.EffectiveWebTools() == harnessprofile.WebToolsDenied {
 		return "denied by entry (" + orNone(p.profile.WebToolsNote) + ")"
 	}
@@ -1008,19 +1011,27 @@ func (p *Provider) webStance() string {
 // measured, not inferred. Where web is kept on, a harness that cannot reach it
 // is the problem (a vendor sandbox flag that cut the network, or an egress
 // proxy the child was not told about). Where it is DENIED (the assistant's
-// entry), a harness that fetched is worse: the assistant is admitted on that
-// denial, and a renamed vendor flag would leave the model fetching anyway.
-//
-// The third return is the problem's [Check.Kind]: the failed call's, else
+// entry), or the harness has none ([harnessprofile.Profile.NoWebTools]), a
+// harness that fetched is worse: the assistant is admitted on that denial, and
+// a renamed vendor flag would leave the model fetching anyway. The third
+// return is the problem's [Check.Kind]: the failed call's, else
 // [CheckKindConfig]; empty with no problem.
 func (p *Provider) webProbe(ctx context.Context) (verdict, problem, kind string) {
-	denied := p.profile.EffectiveWebTools() == harnessprofile.WebToolsDenied
+	none := p.profile.NoWebTools
+	denied := none || p.profile.EffectiveWebTools() == harnessprofile.WebToolsDenied
 	comp, err := p.Complete(ctx, probeRequest(webProbePrompt))
 	if err != nil {
 		return "probe failed: " + err.Error(), "the web probe failed: " + err.Error(), llm.KindOf(err).String()
 	}
 	fetched := reportsCurrentClock(comp.Content, time.Now())
 	switch {
+	case fetched && none:
+		return "probe: FETCHED " + webProbeURL, fmt.Sprintf(
+			"the profile says the %q harness has no web tool, but it fetched %s with a tool "+
+				"of its own: no_web_tools does not hold on this build (%s), so neither "+
+				"web_tools stance keeps the web off; check the installed version against "+
+				"the profile before running seats on it",
+			p.harness, webProbeURL, orNone(p.profile.WrittenFor)), CheckKindConfig
 	case fetched && denied:
 		return "probe: FETCHED " + webProbeURL, fmt.Sprintf(
 			"the entry denies the %q harness its web tools, but the harness fetched %s with "+
