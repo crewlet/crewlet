@@ -160,29 +160,39 @@ func NewKubeHomes(boxes *KubeBoxes) (*KubeHomes, error) {
 	return &KubeHomes{KubeBoxes: boxes, orphans: map[types.UID]orphanSeen{}}, nil
 }
 
-// Meter is [KubeBoxes.Meter], then the sweep of the claims a node left with
-// no owner and no waiting record ([KubeHomes.sweepClaims]).
+// Meter is [KubeBoxes.Meter], then one read of the fleet's home claims, at
+// the API server's time, that the box home meter counts
+// ([KubeBoxes.meterHomes]) and the sweep of the claims a node left with no
+// owner and no waiting record reads ([KubeHomes.sweepClaims]).
 func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) error {
-	return errors.Join(h.KubeBoxes.Meter(ctx, roster), h.sweepClaims(ctx))
+	boxes := h.KubeBoxes.Meter(ctx, roster)
+	counting, cancel := context.WithTimeout(ctx, kubeCountBudget)
+	defer cancel()
+	var list *corev1.PersistentVolumeClaimList
+	at, err := h.api.dated(counting, func(ctx context.Context) error {
+		var err error
+		list, err = h.claims().List(ctx, metav1.ListOptions{LabelSelector: h.homeSelector()})
+		return err
+	})
+	if err != nil {
+		return errors.Join(boxes, kubeRefusal(ctx, "list the kept homes' claims to count and sweep them", err))
+	}
+	counted := h.meterHomes(counting, list.Items, at)
+	h.sweepClaims(ctx, list.Items)
+	return errors.Join(boxes, counted)
 }
 
-// sweepClaims deletes each claim of the fleet seen unchanged for
+// sweepClaims deletes each of the fleet's claims seen unchanged for
 // [kubeClaimOrphanAge], on this node's clock, with no owner and no waiting
 // record: its box's node died between the claim's writes. A claim written
 // since it was seen so starts over, and the delete holds the version seen.
-func (h *KubeHomes) sweepClaims(ctx context.Context) error {
-	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
-	list, err := h.claims().List(bounded, metav1.ListOptions{LabelSelector: h.homeSelector()})
-	cancel()
-	if err != nil {
-		return kubeRefusal(ctx, "list the kept homes' claims to sweep them", err)
-	}
+func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentVolumeClaim) {
 	now := time.Now()
 	h.sweepMu.Lock()
 	defer h.sweepMu.Unlock()
 	seen := map[types.UID]orphanSeen{}
-	for i := range list.Items {
-		c := &list.Items[i]
+	for i := range claims {
+		c := &claims[i]
 		if r, ok := claimRecord(c); c.DeletionTimestamp != nil || len(c.OwnerReferences) > 0 || ok && r.waiting() {
 			continue
 		}
@@ -205,7 +215,6 @@ func (h *KubeHomes) sweepClaims(ctx context.Context) error {
 		}
 	}
 	h.orphans = seen
-	return nil
 }
 
 var (

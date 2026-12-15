@@ -34,6 +34,7 @@
   - `internal/sandbox.TestAFullShardCountsWhatItFilesAndLeavesTheRest`
   - `internal/sandbox.TestAStalePassFilesNoHome`
   - `internal/sandbox.TestAHomesFigureIsHeldAtTheLargest`
+  - `internal/sandbox.TestAPassOfTheHomeCellCountsEachHomeAtItsBoundSizeOnTheAPIServersClock`
   - `internal/api.TestTheUsageTotalsCarryTheBoxHomeMeter`
 - **Measured:** a box meter shard at its widest (43 boxes of 64-byte UIDs, every figure and instant at its largest, and its last pass) is 14,708 bytes, and a box home meter shard at its widest (109 homes) 16,230, within the positions register's small value bound of 16,384. Both hash unevenly to their 32 shards: simulated, some box meter shard is likely full from about 850 boxes, live and retained, of the 1,376 it files, and some home shard 0.3% of the time at 2,400 homes and 11% at 2,700, of the 3,488.
 - **Tag-status:** unreleased
