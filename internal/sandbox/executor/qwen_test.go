@@ -127,11 +127,9 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 // CODE'S PROMPT. The script publishes its pid and traps an end before it
 // starts `node <helper> run <config> <session> <new|load>`, its session the
 // one the gate named, so an end request reaches the helper as SIGTERM, which
-// it answers with session/cancel; the run's
-// text names QWEN_SYSTEM_IDENTITY_MD, the channel that keeps Qwen Code's own
-// prompt; the models.dev fetch is off; the entry's model is OPENAI_MODEL;
-// managed memory is kept in its own directory, keyed by the working
-// directory however a `.git` above it lies (measured, s0-qwen16 and s0-qwen18).
+// it answers with session/cancel; the run's text names QWEN_SYSTEM_IDENTITY_MD,
+// the channel that keeps Qwen Code's own prompt; models.dev is off; the
+// model is OPENAI_MODEL; memory has its own directory, keyed by the workspace.
 //
 // Mutations, each red: start the helper outside launchHarness (no end
 // protocol); leave the session or its mode off its command line; name a

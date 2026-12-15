@@ -169,21 +169,17 @@ func (QwenCode) Output(paths Paths) Output {
 // key to when OPENAI_BASE_URL names none (measured on 0.28.4).
 const qwenDashScope = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
-// Pins are what a run needs whatever the image says: the run's text in place
-// of Qwen Code's opening identity sentence, the rest of its prompt kept
-// (QWEN_SYSTEM_IDENTITY_MD, the profile's channel, measured under ACP on
-// 0.28.4); no catalogue fetch from models.dev, a connection of its own every
-// run; and the entry's model, which Qwen Code reads from OPENAI_MODEL under
-// its OpenAI sign-in (as measured under ACP).
-//
-// AND THE VARIABLES THAT MOVE THE KEY OR REPLACE THE PROMPT, set whether or
-// not the entry names one, since Qwen Code fills each variable its environment
-// lacks from an `.env` file: OPENAI_BASE_URL the entry's or Qwen Code's own
-// (its subscription sign-in reads none), the prompt files off (measured on
-// 0.28.4); the run's settings as its system tier ([Paths.QwenSettings]); and
-// its managed memory in a directory of its own, keyed by the working
-// directory however a `.git` above it lies (both measured on 0.28.4,
-// s0-qwen16 and s0-qwen18; [qwenProjectKey]).
+// Pins are what a run needs whatever the image says (measured on 0.28.4):
+// the run's text in place of Qwen Code's opening identity sentence, the rest
+// of its prompt kept (QWEN_SYSTEM_IDENTITY_MD); no models.dev fetch, a
+// connection of its own every run; the entry's model as OPENAI_MODEL; and,
+// set whatever the entry names, since Qwen Code fills each variable its
+// environment lacks from an `.env` file, the variables that move the key or
+// replace the prompt: OPENAI_BASE_URL the entry's or Qwen Code's own (its
+// subscription sign-in reads none), the prompt files off, the run's settings
+// as its system tier ([Paths.QwenSettings]), and its managed memory in a
+// directory of its own, keyed by the working directory however a `.git`
+// above it lies (s0-qwen16, s0-qwen18; [qwenProjectKey]).
 func (QwenCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{{Name: "QWEN_SYSTEM_IDENTITY_MD", Value: paths.System()}, {Name: "QWEN_CODE_MODELS_DEV", Value: "off"},
 		{Name: "QWEN_SYSTEM_MD", Value: "false"}, {Name: "QWEN_WRITE_SYSTEM_MD", Value: "false"},
@@ -325,20 +321,16 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 var qwenDenied = []string{"agent", "ask_user_question", "enter_plan_mode", "exit_plan_mode"}
 
 // qwenSettings is the run's settings, Qwen Code's system tier
-// ([Paths.QwenSettings]):
-//   - the key, read by the OpenAI sign-in, from the settings, OPENAI_API_KEY
-//     staying in the run's environment as well;
-//   - every MCP server, each tool offered from the start ([qwenMCP]);
-//   - off: Qwen Code's own co-author trailer (the run's git hook credits a
-//     commit, attribution.go), the dream and the skill review, the follow-up
-//     suggestion, usage statistics and the update check (two connections home);
-//   - managed memory on where memory says, its requests counted off the usage
-//     file ([qwenUsageBefore], [markTotal]), and off for a box whose project
-//     key Qwen Code cannot make a directory of ([qwenMemoryFits]);
-//   - the chat file kept, since a note is confirmed by its record there;
-//   - the tools denied ([qwenDenied]); the round cap, as model.maxSessionTurns;
-//   - the run's skills beside every other level's, with the hook reporting
-//     each load.
+// ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
+// stays in the run's environment too); every MCP server, each tool offered
+// from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
+// run's git hook credits a commit), the dream, the skill review, the follow-up
+// suggestion, usage statistics and the update check; managed memory on, its
+// requests counted off the usage file ([markTotal]), off where its key would
+// end the session ([qwenMemoryFits]); the chat file kept, since a note is
+// confirmed by its record there; the tools denied ([qwenDenied]); the round
+// cap, as model.maxSessionTurns; the run's skills beside every other level's,
+// with the hook reporting each load.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
