@@ -1,0 +1,167 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// QwenUsageRecord is Qwen Code's own usage file: one line a process, written
+// as it exits cleanly or on SIGTERM, never on a kill -9, naming per model the
+// requests it made and their tokens, its managed memory's recall selector
+// among them, which the chat file has no line for (measured on 0.28.4).
+func (p Paths) QwenUsageRecord() string { return p.QwenDir() + "/usage_record.jsonl" }
+
+// QwenUsageBefore is the usage file's size in bytes as the run began
+// ([qwenUsageBefore]): a box that keeps its home between turns (#2508's kept
+// homes) holds earlier runs' lines in the same file, which the run's charge
+// never reads.
+func (p Paths) QwenUsageBefore() string { return p.WorkDir() + "/qwen-usage-before" }
+
+// qwenUsageMaxBytes bounds the run's part of the usage file. A line is one
+// process's counters, per model and per tool (about 1 KiB measured with three
+// tools; every tool Qwen Code offers keeps it under 8 KiB), and a run is one
+// process, its relaunch's child writing the one line (measured on 0.28.4).
+// 64 KiB holds eight such lines with room to spare; past it the run's
+// reading is refused, never cut short, since a total read in part is no total.
+const qwenUsageMaxBytes = 64 << 10
+
+// qwenUsageMaxLines bounds the lines read past the launch: a run writes one,
+// so more than a handful is a file the model's shell wrote, not a total.
+const qwenUsageMaxLines = 16
+
+// qwenUsageBefore records [Paths.QwenUsageBefore] before the harness starts:
+// the file's size, 0 where there is none, `refused` where it is a link or not
+// a regular file, which the run's reading refuses ([QwenCode.usageTotal]).
+func qwenUsageBefore(paths Paths) string {
+	q := shellword.Quote
+	return `uf=` + q(paths.QwenUsageRecord()) + `; if [ -L "$uf" ] || { [ -e "$uf" ] && [ ! -f "$uf" ]; }; then ` +
+		`echo refused; elif [ -f "$uf" ]; then wc -c < "$uf" | tr -d ' '; else echo 0; fi > ` + q(paths.QwenUsageBefore())
+}
+
+// usageTotal is what a harness's own total of the run's usage says: its spend
+// and requests, or why it could not be read whole (why is "" where it was).
+type usageTotal struct {
+	spend    runSpend
+	requests int
+	why      string
+}
+
+// usageTotalled is a harness that keeps a total of each run's usage beside
+// the record its requests are counted off, which counts some calls that
+// record has no line for ([chargedTotal]).
+type usageTotalled interface {
+	usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths) (usageTotal, error)
+}
+
+// usageTotal implements [usageTotalled]: the usage file's lines past its size
+// at the launch, read as hostile input. THE HOME MAY OUTLIVE THE TURN, so the
+// launch's size is what keeps an earlier run's lines out, never a fresh home.
+func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths) (usageTotal, error) {
+	raw, err := box.ReadFile(ctx, paths.QwenUsageBefore())
+	if err != nil {
+		return usageTotal{}, fmt.Errorf("executor: reading Qwen Code's usage file size at the launch: %w", err)
+	}
+	before, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || before < 0 {
+		return usageTotal{why: "the usage file's size at the launch was not recorded, or it was not a file"}, nil
+	}
+	rc, size, err := box.OpenRange(ctx, paths.QwenUsageRecord(), before, qwenUsageMaxBytes+1)
+	if err != nil {
+		return usageTotal{}, fmt.Errorf("executor: opening Qwen Code's usage file: %w", err)
+	}
+	defer rc.Close()
+	body, err := io.ReadAll(rc)
+	if err != nil {
+		return usageTotal{}, fmt.Errorf("executor: reading Qwen Code's usage file: %w", err)
+	}
+	switch {
+	case size < before:
+		return usageTotal{why: "the usage file shrank since the launch"}, nil
+	case size == before:
+		return usageTotal{why: "the harness wrote no usage line (it did not exit cleanly)"}, nil
+	case len(body) > qwenUsageMaxBytes:
+		return usageTotal{why: fmt.Sprintf("the run's usage lines pass %d bytes", qwenUsageMaxBytes)}, nil
+	}
+	return qwenUsageLines(body), nil
+}
+
+// qwenUsageLines totals a run's usage lines. A line that does not read, a
+// line the file has not ended, or more lines than a run writes leave no
+// total: a total missing a process's counters is no total.
+func qwenUsageLines(body []byte) usageTotal {
+	if !bytes.HasSuffix(body, []byte("\n")) {
+		return usageTotal{why: "the usage file ends inside a line"}
+	}
+	lines := bytes.Split(bytes.TrimSuffix(body, []byte("\n")), []byte("\n"))
+	if len(lines) > qwenUsageMaxLines {
+		return usageTotal{why: fmt.Sprintf("the run's part of the usage file holds more than %d lines", qwenUsageMaxLines)}
+	}
+	var total usageTotal
+	for _, line := range lines {
+		var rec struct {
+			Models map[string]struct {
+				Requests     json.Number `json:"requests"`
+				InputTokens  json.Number `json:"inputTokens"`
+				OutputTokens json.Number `json:"outputTokens"`
+				CachedTokens json.Number `json:"cachedTokens"`
+			} `json:"models"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Models == nil {
+			return usageTotal{why: "a usage line does not read"}
+		}
+		for _, m := range rec.Models {
+			req, okR := usageCount(m.Requests)
+			in, okI := usageCount(m.InputTokens)
+			out, okO := usageCount(m.OutputTokens)
+			cached, okC := usageCount(m.CachedTokens)
+			if !okR || !okI || !okO || !okC || cached > in {
+				return usageTotal{why: "a usage line's counters do not read"}
+			}
+			// INPUT HOLDS THE CACHE, OUTPUT THE THOUGHTS, as each chat line
+			// states them ([qwenEvents.countRequest]).
+			total.requests += req
+			total.spend.input += in - cached
+			total.spend.cacheRead += cached
+			total.spend.output += out
+		}
+	}
+	return total
+}
+
+// usageCount reads a counter: a whole number from zero to MaxInt32 (a run's
+// tokens are far below it), else not a counter.
+func usageCount(n json.Number) (int, bool) {
+	v, err := strconv.ParseInt(string(n), 10, 32)
+	return int(v), err == nil && v >= 0
+}
+
+// chargedTotal is a run's charge once its harness's own total is read
+// ([usageTotalled]): where the total reads and shows at least the requests
+// the run was counted at, each figure is the larger of the two, so a total
+// the model's shell rewrote never charges less than the record showed;
+// otherwise the record's charge stands, a lower bound that may leave out
+// what only the total counts (Qwen Code's recall), which the gap says.
+func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, int, string) {
+	if total.why == "" && total.requests < requests {
+		total.why = fmt.Sprintf("the usage file shows %d requests, fewer than the %d counted", total.requests, requests)
+	}
+	if total.why != "" {
+		return spent, requests, total.why
+	}
+	var charged runSpend
+	if spent != nil {
+		charged = *spent
+	}
+	charged.input = max(charged.input, total.spend.input)
+	charged.cacheRead = max(charged.cacheRead, total.spend.cacheRead)
+	charged.output = max(charged.output, total.spend.output)
+	return &charged, max(requests, total.requests), ""
+}

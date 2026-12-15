@@ -120,6 +120,8 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// session holds an earlier job's records of notes, which a note of the
 	// same text this run is handed was never delivered as.
 	line(chatRunStartFrom())
+	// THE USAGE FILE'S SIZE, past which its run's line is read ([qwenUsageBefore]).
+	line(qwenUsageBefore(paths))
 	// THE RECORD, before the harness starts ([parseSessionRecord]).
 	line(`{ printf 'id %s\ncontinued %s\nwhy %s\n' "$s" "$k" "$w"; ` + chatRecordFrom +
 		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))
@@ -217,7 +219,7 @@ var (
 // began in its session.
 func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.QwenHelperConfig(),
-		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
+		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
 		p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
 
