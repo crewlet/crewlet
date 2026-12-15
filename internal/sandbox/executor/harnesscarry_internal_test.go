@@ -1,10 +1,14 @@
 package executor
 
 import (
+	"bufio"
+	"errors"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -344,11 +348,12 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 			launch := func(mem *sandbox.HarnessMemory) (sandbox.Sandbox, string) {
 				t.Helper()
 				_, box, _ := memoryBox(t)
-				req := sandbox.RunRequest{Memory: mem}
-				if err := r.clearMemory(t.Context(), box, PathsFor(box), req); err != nil {
+				req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+				setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := r.restoreMemory(t.Context(), box, PathsFor(box), req); err != nil {
+				if _, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, setup); err != nil {
 					t.Fatal(err)
 				}
 				return box, row.Root(PathsFor(box))
@@ -409,5 +414,35 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 	}
 	if carrying == 0 {
 		t.Error("no registered runner carries skills, so nothing above was checked")
+	}
+}
+
+// EVERY READER OF A LISTING READS EVERY KIND ALIKE: an executable file's `X`
+// record is a file to the clear's digests as to the take's listing, and a
+// record past it starts where the writer started it. A kind no reader knows
+// cuts the listing there, since nothing says whether bytes follow its name.
+//
+// Mutation, red: a reader that skips an `X` record by its name alone.
+func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
+	t.Parallel()
+	record := func(kind, name, content string) string {
+		return kind + name + "\x00" + strconv.Itoa(len(content)) + "\x00" + content
+	}
+	// The script's bytes would read as a file record of their own, were they
+	// parsed as records.
+	listing := record("X", "run.sh", record("F", "forged.md", "x")) + record("F", "after.md", "after\n") +
+		"Bbig.md\x00" + "Llink\x00"
+	got := readDigests(bufio.NewReader(strings.NewReader(listing)))
+	want := map[string]string{"run.sh": executorkeep.FileDigest(record("F", "forged.md", "x")),
+		"after.md": executorkeep.FileDigest("after\n")}
+	if !maps.Equal(got, want) {
+		t.Errorf("the digests read %v, want %v", got, want)
+	}
+	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Qodd\x00" + record("F", "after.md", "a")))
+	if rec, err := nextListingRecord(r); err != nil || rec.kind != 'F' || !rec.executable || rec.content != "echo\n" {
+		t.Errorf("an X record read as %+v (%v), want an executable file", rec, err)
+	}
+	if _, err := nextListingRecord(r); !errors.Is(err, errListingCut) {
+		t.Errorf("a record of no known kind read with %v, want the listing cut there", err)
 	}
 }

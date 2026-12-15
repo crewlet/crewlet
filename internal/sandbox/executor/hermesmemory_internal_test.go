@@ -303,6 +303,45 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 	}
 }
 
+// A SETUP'S EXECUTABLE FILE IS THE SETUP'S ON A BOX'S FIRST LAUNCH: the
+// clear reads its digest like any other file's, so it is kept in place, its
+// mode with it, and the skills scope is neither lost nor named.
+//
+// Mutation, red: a clear's reader that knows `F` records and not `X`.
+func TestASetupsExecutableFileIsKeptOnABoxsFirstLaunch(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+	put(t, home, "skills/from-setup/scripts/run.sh", "echo run\n")
+	put(t, home, "skills/from-setup/z-last.md", "listed after the script\n")
+	if err := os.Chmod(filepath.Join(home, "skills/from-setup/scripts/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
+	setup, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"skills/from-setup/scripts/run.sh", "skills/from-setup/z-last.md"} {
+		if _, err := os.Stat(filepath.Join(home, rel)); err != nil {
+			t.Errorf("the first launch's clear removed the setup's %s: %v", rel, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(home, "skills/from-setup/scripts/run.sh")); err != nil || fi.Mode()&0o111 == 0 {
+		t.Errorf("the setup's script lost its mode at the first launch (%v, %v)", fi, err)
+	}
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil || leftByPath(take)[hermesSkillsDir] != "" {
+		t.Errorf("a first launch over a setup's executable file names its skills %q (%v), want nothing",
+			leftByPath(take)[hermesSkillsDir], err)
+	}
+}
+
 // A SETUP FILE A JOB CHANGED IS PUT BACK, judged by its content, never its
 // path alone: in a box a job continues in, the setup's skill rewritten, a
 // file of it deleted and its script rewritten without its mode are put back

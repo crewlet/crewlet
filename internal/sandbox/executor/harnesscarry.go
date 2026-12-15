@@ -362,18 +362,17 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 	limited := &io.LimitedReader{R: body, N: bound}
 	r := bufio.NewReader(limited)
 	for {
-		kind, err := r.ReadByte()
+		rec, err := nextListingRecord(r)
 		if errors.Is(err, io.EOF) {
 			read.complete = limited.N > 0
 			return read, nil
 		}
-		name, err := r.ReadString(0)
 		if err != nil {
 			read.complete = false
 			return read, nil
 		}
-		rel := strings.TrimPrefix(strings.TrimSuffix(name, "\x00"), "./")
-		switch kind {
+		rel := strings.TrimPrefix(rec.name, "./")
+		switch rec.kind {
 		case 'C':
 			read.inCheckout = append(read.inCheckout, rel)
 			continue
@@ -382,40 +381,73 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			continue
 		}
 		rel = row.toStored(rel, keys)
-		var content string
-		executable := kind == 'X'
-		if executable {
-			kind = 'F'
-		}
-		if kind == 'F' {
-			size, err := r.ReadString(0)
-			n, convErr := strconv.Atoi(strings.TrimSuffix(size, "\x00"))
-			if err != nil || convErr != nil || n < 0 || n > executorkeep.HarnessFileMaxBytes {
-				read.complete = false
-				return read, nil
-			}
-			buf := make([]byte, n)
-			if _, err = io.ReadFull(r, buf); err != nil {
-				read.complete = false
-				return read, nil
-			}
-			content = string(buf)
-		}
 		if _, in := row.scopeOf(paths, rel); !in {
 			continue
 		}
 		switch {
-		case !executorkeep.ValidHarnessPath(rel) || (kind != 'F' && kind != 'B'):
+		case !executorkeep.ValidHarnessPath(rel) || (rec.kind != 'F' && rec.kind != 'B'):
 			read.unread = append(read.unread, rel)
-		case kind == 'B':
+		case rec.kind == 'B':
 			read.tooLarge = append(read.tooLarge, rel)
 		default:
-			read.files[rel] = content
-			if executable {
+			read.files[rel] = rec.content
+			if rec.executable {
 				read.executable[rel] = true
 			}
 		}
 	}
+}
+
+// listingRecord is one record of a [memoryListEach] or [memoryNameEach]
+// listing: its kind ('F' for a file read, its bytes in content, an `X`
+// record's executable bit in executable; 'B', 'L', 'C' or 'S' for a path
+// alone) and its path as the box wrote it.
+type listingRecord struct {
+	kind       byte
+	executable bool
+	name       string
+	content    string
+}
+
+// errListingCut is a listing that ends mid-record or holds a record no
+// reader knows, past which no record can be trusted to start where it seems.
+var errListingCut = errors.New("executor: the listing is cut short or holds a record of no known kind")
+
+// nextListingRecord reads the next record of a listing from r, io.EOF at its
+// end. It is the ONE reader of the listing's kinds: a kind one reader skipped
+// by its name alone would leave its bytes to be parsed as further records.
+func nextListingRecord(r *bufio.Reader) (listingRecord, error) {
+	kind, err := r.ReadByte()
+	if errors.Is(err, io.EOF) {
+		return listingRecord{}, io.EOF
+	}
+	if err != nil {
+		return listingRecord{}, errListingCut
+	}
+	name, err := r.ReadString(0)
+	if err != nil {
+		return listingRecord{}, errListingCut
+	}
+	rec := listingRecord{kind: kind, name: strings.TrimSuffix(name, "\x00")}
+	switch kind {
+	case 'B', 'L', 'C', 'S':
+		return rec, nil
+	case 'F', 'X':
+		rec.kind, rec.executable = 'F', kind == 'X'
+	default:
+		return listingRecord{}, errListingCut
+	}
+	size, err := r.ReadString(0)
+	n, convErr := strconv.Atoi(strings.TrimSuffix(size, "\x00"))
+	if err != nil || convErr != nil || n < 0 || n > executorkeep.HarnessFileMaxBytes {
+		return listingRecord{}, errListingCut
+	}
+	buf := make([]byte, n)
+	if _, err = io.ReadFull(r, buf); err != nil {
+		return listingRecord{}, errListingCut
+	}
+	rec.content = string(buf)
+	return rec, nil
 }
 
 // clearMemory removes the box's record of an earlier launch's restore and,
@@ -643,34 +675,20 @@ func digestEach(ctx context.Context, box sandbox.Sandbox, paths Paths, dir strin
 	return readDigests(bufio.NewReader(&io.LimitedReader{R: body, N: memorySetupReadMaxBytes})), nil
 }
 
-// readDigests is the digest of each `F` record of a [memoryListEach] listing
-// in r; a listing cut short vouches for no file past the cut.
+// readDigests is the digest of each file record of a [memoryListEach]
+// listing in r, its executable ones too; a listing cut short vouches for no
+// file past the cut.
 func readDigests(r *bufio.Reader) map[string]string {
 	got := map[string]string{}
 	for {
-		kind, err := r.ReadByte()
+		rec, err := nextListingRecord(r)
 		if err != nil {
-			break
+			return got
 		}
-		name, err := r.ReadString(0)
-		if err != nil {
-			break
+		if rec.kind == 'F' {
+			got[rec.name] = executorkeep.FileDigest(rec.content)
 		}
-		if kind != 'F' {
-			continue
-		}
-		size, err := r.ReadString(0)
-		n, convErr := strconv.Atoi(strings.TrimSuffix(size, "\x00"))
-		if err != nil || convErr != nil || n < 0 || n > executorkeep.HarnessFileMaxBytes {
-			break
-		}
-		buf := make([]byte, n)
-		if _, err = io.ReadFull(r, buf); err != nil {
-			break
-		}
-		got[strings.TrimSuffix(name, "\x00")] = executorkeep.FileDigest(string(buf))
 	}
-	return got
 }
 
 // restoreMemory writes req's memory into box after its config, skipping a
