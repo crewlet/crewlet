@@ -5,7 +5,10 @@
 // owner-reference collection of a removed pod's Secrets, a delete's UID
 // precondition, dry runs that store nothing, watches that answer each change,
 // the resource metrics API's pod metrics, and the API server's clock. Its
-// kubelet marks a pod ready once its Secret exists ([Cluster.OnSecret]).
+// kubelet marks a pod ready once its Secret exists ([Cluster.OnSecret]) and,
+// for a pod mounting a claim, the scheduler has placed it. Claims, nodes and
+// storage classes are claims.go's: binding at a claim's first pod, the
+// scheduler's refusals, a claim quota, pvc-protection and owner collection.
 //
 // An exec runs the real command in /bin/sh on this machine, under the pod's
 // own reaper (reaper.go), with the box's paths ([sandbox.DefaultHome],
@@ -47,6 +50,7 @@ import (
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest/kubemsg"
 )
 
 // Cluster is the stand-in cluster.
@@ -88,6 +92,7 @@ type Cluster struct {
 	changed    chan struct{}
 	argvs      [][]string
 	reapers    map[string]*reaperConn
+	claims     claimState
 	hooks      sync.WaitGroup
 	done       chan struct{}
 }
@@ -105,10 +110,13 @@ func New(t testing.TB) *Cluster {
 		Quota: -1, t: t, root: t.TempDir(), metrics: map[string]metricsv1beta1.PodMetrics{},
 		pods: map[string]*corev1.Pod{}, secrets: map[string]*corev1.Secret{}, deletedBy: map[string]string{},
 		changed: make(chan struct{}), reapers: map[string]*reaperConn{}, done: make(chan struct{}),
+		claims: newClaimState(),
 	}
 	core := fake.NewClientset()
 	core.PrependReactor("*", "pods", c.podReaction)
 	core.PrependReactor("*", "secrets", c.secretReaction)
+	core.PrependReactor("*", "persistentvolumeclaims", c.claimReaction)
+	core.PrependReactor("*", "storageclasses", c.classReaction)
 	core.PrependWatchReactor("pods", c.watchReaction)
 	metrics := metricsfake.NewSimpleClientset()
 	metrics.PrependReactor("list", "pods", c.metricsReaction)
@@ -365,14 +373,19 @@ func (c *Cluster) Execs() [][]string {
 	return slices.Clone(c.argvs)
 }
 
-// Home is the directory the pod named name's box home is moved to.
-func (c *Cluster) Home(name string) string { return filepath.Join(c.root, name, "home") }
+// Home is the directory the pod named name's box home is moved to: the
+// pod's own, or the claim's it mounts there ([Cluster.ClaimHome]).
+func (c *Cluster) Home(name string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.homeLocked(name)
+}
 
 // moves are the box's paths and where each is moved to in pod's directory.
 func (c *Cluster) moves(pod string) []string {
 	dir := filepath.Join(c.root, pod)
 	return []string{sandbox.KubeBoxStateDir, filepath.Join(dir, "state"), sandbox.KubeBoxDir,
-		filepath.Join(dir, "run"), sandbox.DefaultHome, filepath.Join(dir, "home")}
+		filepath.Join(dir, "run"), sandbox.DefaultHome, c.Home(pod)}
 }
 
 func (c *Cluster) bumpLocked(m *metav1.ObjectMeta) {
@@ -475,6 +488,7 @@ func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, error
 	stored.Status = corev1.PodStatus{}
 	c.stampLocked(stored)
 	c.pods[stored.Name] = stored
+	c.scheduleLocked(stored)
 	return stored.DeepCopy(), nil
 }
 
@@ -506,7 +520,7 @@ func (c *Cluster) deleteAction(a k8stesting.DeleteAction) (bool, error) {
 	c.deletedBy[name] = uid
 	if uid != "" && uid != string(p.UID) {
 		return false, apierrors.NewConflict(corev1.Resource("pods"), name,
-			errors.New("the UID in the precondition does not match the UID in record"))
+			kubemsg.UIDMismatch("/registry/pods/"+a.GetNamespace()+"/"+name, types.UID(uid), p.UID))
 	}
 	c.deleteLocked(p)
 	return true, nil
@@ -536,6 +550,8 @@ func (c *Cluster) removeLocked(p *corev1.Pod) {
 		}
 	}
 	c.bumpLocked(&p.ObjectMeta)
+	c.collectLocked()
+	c.protectLocked()
 }
 
 func (c *Cluster) secretReaction(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -563,6 +579,8 @@ func (c *Cluster) secretReaction(action k8stesting.Action) (bool, runtime.Object
 		on := c.OnSecret
 		c.mu.Unlock()
 		switch {
+		case owner != nil && !placedLocked(owner):
+			// UNPLACED, its kubelet is none yet: it starts once placed.
 		case owner != nil && on != nil:
 			pod, secret := *owner, *stored.DeepCopy()
 			c.hooks.Go(func() { on(pod, secret) })
@@ -712,8 +730,9 @@ func (c *Cluster) reaperLocked(pod string) (*reaperConn, error) {
 		return r, nil
 	}
 	dir := filepath.Join(c.root, pod)
-	for _, sub := range []string{"home", "run", "state", "tmp"} {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+	for _, d := range []string{c.homeLocked(pod), filepath.Join(dir, "run"), filepath.Join(dir, "state"),
+		filepath.Join(dir, "tmp")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
