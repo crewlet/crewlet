@@ -1,6 +1,7 @@
 package executordomain_test
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -546,5 +547,95 @@ func TestTheDeleteRecordNamesThePerson(t *testing.T) {
 	}
 	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.WrittenBy != "jane" {
 		t.Errorf("the index the delete rewrote names %q its writer, want the person, jane", f.WrittenBy)
+	}
+}
+
+// skill is a skill file's change, kept whole.
+func skill(path, content string) executorkeep.FileChange {
+	c := change(path, executorkeep.WholeFile, nil, some(content))
+	c.Kind = executorkeep.FileSkill
+	return c
+}
+
+// lastHarnessRecord is the newest record on n's log, decoded.
+func lastHarnessRecord(t *testing.T, n *writeNode) (executordomain.RecordEnvelope, executordomain.HarnessFiles) {
+	t.Helper()
+	last, err := n.log.End(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload, _, _, err := n.log.At(t.Context(), last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := n.verifier.Open(payload)
+	rec, err := executordomain.Decode(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files executordomain.HarnessFiles
+	if err := json.Unmarshal(rec.Mutation, &files); err != nil {
+		t.Fatal(err)
+	}
+	return rec.RecordEnvelope, files
+}
+
+// A SKILL IS DELETED WHOLE, IN ONE RECORD: deleting a skill's directory
+// removes every file under it as one remove, a sibling skill and a file of no
+// skill staying; a file of the skill, its SKILL.md included, is refused alone
+// ([executordomain.PartOfSkillError]) as a delete and as an entry's delete, and
+// the set is unchanged.
+//
+// Mutations, each red: remove the directory's SKILL.md alone; let a file of
+// the skill through; publish a record a file.
+func TestASkillIsDeletedWholeInOneRecord(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), skill("skills/deploy/SKILL.md", "deploy"),
+		skill("skills/deploy/scripts/go.sh", "go"), skill("skills/deploy/ref/notes.md", "notes"),
+		skill("skills/review/SKILL.md", "review"), memory("memory/a.md", nil, some("A"))))
+	before := harnessSet(t, n)
+
+	for _, part := range []string{"skills/deploy/scripts/go.sh", "skills/deploy/SKILL.md"} {
+		_, err := w.RemoveHarnessFile(t.Context(), personDelete(part, ""), "ana", "claude-code", part)
+		var refused *executordomain.PartOfSkillError
+		if !errors.As(err, &refused) || refused.Skill != "skills/deploy" || refused.Path != part ||
+			!errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("deleting %s alone answered %v; want PartOfSkillError naming skills/deploy", part, err)
+		}
+		_, err = w.RemoveHarnessEntry(t.Context(), personDelete(part, "x"), "ana", "claude-code", part, "x")
+		if !errors.As(err, &refused) {
+			t.Errorf("deleting an entry of %s answered %v; want PartOfSkillError", part, err)
+		}
+	}
+	if after := harnessSet(t, n); len(after.Files) != len(before.Files) {
+		t.Fatalf("a refused delete changed the set: %d files, want %d", len(after.Files), len(before.Files))
+	}
+
+	res, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/deploy", ""), "ana", "claude-code",
+		"skills/deploy")
+	if err != nil || res.Outcome != statelog.OutcomeApplied {
+		t.Fatalf("the skill's delete answered (%+v, %v)", res, err)
+	}
+	env, files := lastHarnessRecord(t, n)
+	slices.Sort(files.Remove)
+	if env.Op != executordomain.OpHarnessRemove || !slices.Equal(files.Remove, []string{
+		"skills/deploy/SKILL.md", "skills/deploy/ref/notes.md", "skills/deploy/scripts/go.sh"}) {
+		t.Errorf("the skill's delete recorded %s removing %q; want one remove of its three files", env.Op,
+			files.Remove)
+	}
+	var kept []string
+	for _, f := range harnessSet(t, n).Files {
+		kept = append(kept, f.Path)
+	}
+	slices.Sort(kept)
+	if !slices.Equal(kept, []string{"memory/a.md", "skills/review/SKILL.md"}) {
+		t.Errorf("after the skill's delete the set holds %q; want the other skill and the memory", kept)
+	}
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("skills/review/x", ""), "ana", "claude-code",
+		"skills/review/x"); !errors.Is(err, executordomain.ErrNotFound) {
+		t.Errorf("deleting a path that is neither a file nor a skill answered %v; want ErrNotFound", err)
 	}
 }
