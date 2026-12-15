@@ -111,6 +111,11 @@ func leafClientAt(t testing.TB, addr, name string) jetstream.JetStream {
 		t.Fatalf("start the leaf: %v", err)
 	}
 	t.Cleanup(leaf.Shutdown)
+	// Before its first request, as a node's boot waits: one sent earlier is
+	// answered by the leaf's own server, which runs no JetStream.
+	if err := leaf.AwaitLeafReady(t.Context()); err != nil {
+		t.Fatalf("the leaf's link: %v", err)
+	}
 	nc, err := leaf.Conn()
 	if err != nil {
 		t.Fatalf("connect to the leaf: %v", err)

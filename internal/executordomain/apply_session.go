@@ -971,6 +971,11 @@ func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload 
 			return 0, nil
 		}
 		return applyBoxArchive(ctx, tx, c, p)
+	case PlansReset:
+		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
+			return 0, nil
+		}
+		return applyPlansReset(ctx, tx, c, p)
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)
@@ -1559,6 +1564,10 @@ func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int
 // late-retried `end` writes an ending-only row the retention takes in its
 // turn; a kept tombstone would only be one more row to take a term later.
 func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn string) (int, error) {
+	row, _, readErr := readSession(ctx, tx, handle, turn)
+	if readErr != nil {
+		return 0, readErr
+	}
 	written := 0
 	for _, statement := range []string{deleteSessionStatement, deleteTombStatement, turnServedStatement,
 		releaseSummaryStatement} {
@@ -1570,7 +1579,13 @@ func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn st
 		written += affected(res)
 	}
 	n, err := releaseSessionObjects(ctx, tx, c, handle, turn)
-	return written + n, err
+	if err != nil {
+		return written + n, err
+	}
+	// THE CONVERSATION'S RESET GOES WITH ITS LAST ROW: nothing is left for it
+	// to hide, and a key used again starts a new conversation.
+	dropped, err := dropPlanReset(ctx, tx, c, handle, row.conversationKey)
+	return written + n + dropped, err
 }
 
 // applySeat dispatches a record on a seat's subject: the seat's removal, or the
@@ -1645,6 +1660,7 @@ func removeSeat(ctx context.Context, tx *sql.Tx, c applyContext, handle string) 
 		{seatHarnessEntriesStatement, []any{handle}},
 		{seatHarnessTurnsStatement, []any{handle}},
 		{seatHarnessLeftOutStatement, []any{handle}},
+		{seatPlanResetsStatement, []any{handle}},
 		{removeSeatStatement, []any{handle, c.packed, c.at()}},
 	} {
 		res, execErr := tx.ExecContext(ctx, statement.sql, statement.args...)

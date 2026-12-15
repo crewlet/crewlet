@@ -537,6 +537,10 @@ seat_paused                # a person, or the engine for a failure a
 seat_resumed               # the pause was lifted (resumed_by,
                            # resumed_by_kind, operator_id, and the paused_by,
                            # paused_by_kind and paused_at it ended)
+session_plans_reset        # a person reset the plans a seat's conversation
+                           # carries (conversation_key, named_turn, reset_by,
+                           # reset_by_kind, operator_id, position), published
+                           # once the executor log's record landed
 seat_placed                # a node took a seat (on_node, epoch, and since,
                            # the tenure's start on the lease store's clock)
 seat_released              # a node gave a seat up or lost it (on_node, epoch,

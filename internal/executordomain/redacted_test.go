@@ -54,6 +54,8 @@ func TestASessionsRowIsShownRedacted(t *testing.T) {
 		ContextTokens: 1200, Interrupted: true, Trimmed: true, CapturedAt: at,
 		ShedPlans: &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "tasks/sess-1/1.json", Bytes: 2 << 20}},
 			More: 3, MoreBytes: 9 << 20},
+		PlansReset: executordomain.PlanReset{Position: statelog.Position{Stream: stream, Generation: 1, Seq: 8},
+			ByKind: "human", By: "ada", At: at},
 		ReadThrough: statelog.Position{Stream: stream, Generation: 1, Seq: 7},
 		Absorbs:     []string{"0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f4"},
 		BaseTurn:    "0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f5",

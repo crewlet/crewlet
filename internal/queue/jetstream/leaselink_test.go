@@ -115,6 +115,76 @@ func TestALeafReadsEachOfItsLinksByAccount(t *testing.T) {
 	}
 }
 
+// A CALLER OF CONN WAITS ON THE LINK ITS CONNECTION RIDES: once
+// [Server.AwaitLeafReady] answers, a client of [Server.Conn] reaches the
+// fleet's JetStream, and once [Server.AwaitLeaseLink] does, one of
+// [Server.LeaseConn]; with either link cut its own wait is refused, naming its
+// account, while the other's answers. The refusals rest on the cut, which no
+// request crosses; the deadline only bounds them.
+//
+// Mutant: AwaitLeafReady waits as AwaitLeaseLink does — it answers with the data link cut.
+// Mutant: AwaitLeaseLink waits as AwaitLeafReady does — it answers with the lease link cut.
+func TestACallerOfConnWaitsOnTheLinkItsConnectionRides(t *testing.T) {
+	t.Parallel()
+	f := newMeterFleet(t, linktest.Lagging)
+	reaches := func(what string, dial func() (*nats.Conn, error)) {
+		t.Helper()
+		nc, err := dial()
+		if err != nil {
+			t.Fatalf("connect %s: %v", what, err)
+		}
+		defer nc.Close()
+		js, err := f.leaf.cfg.API().Client(nc)
+		if err != nil {
+			t.Fatalf("a client of %s: %v", what, err)
+		}
+		if _, err := js.AccountInfo(t.Context()); err != nil {
+			t.Errorf("%s does not reach the fleet's JetStream once its link's wait answered: %v",
+				what, err)
+		}
+	}
+	refused := func(link, account string, await func(context.Context) error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		err := await(ctx)
+		if err == nil {
+			t.Fatalf("the wait for the %s link answered with that link cut", link)
+		}
+		if !strings.Contains(err.Error(), "(account "+account+")") {
+			t.Errorf("the wait for the %s link was refused with %q, which does not name account %s",
+				link, err, account)
+		}
+	}
+	for _, c := range []struct {
+		link, account       string
+		await, other        func(context.Context) error
+		dial                func() (*nats.Conn, error)
+		connection, another string
+	}{
+		{"data", server.DEFAULT_GLOBAL_ACCOUNT, f.leaf.AwaitLeafReady, f.leaf.AwaitLeaseLink,
+			f.leaf.Conn, "the leaf's connection", "lease"},
+		{"lease", LeaseAccount, f.leaf.AwaitLeaseLink, f.leaf.AwaitLeafReady,
+			f.leaf.LeaseConn, "the leaf's lease connection", "data"},
+	} {
+		if err := c.await(t.Context()); err != nil {
+			t.Fatalf("the wait for the linked leaf's %s link: %v", c.link, err)
+		}
+		reaches(c.connection, c.dial)
+		f.link.Cut(c.account)
+		refused(c.link, c.account, c.await)
+		if err := c.other(t.Context()); err != nil {
+			t.Errorf("with only its %s link cut, the wait for the leaf's %s link: %v",
+				c.link, c.another, err)
+		}
+		f.link.Mend(c.account)
+		if err := c.await(t.Context()); err != nil {
+			t.Fatalf("the wait for the mended %s link: %v", c.link, err)
+		}
+		reaches(c.connection, c.dial)
+	}
+}
+
 // A LEAF'S TWO LINKS TO ONE MEMBER STAND SIDE BY SIDE: the member holds both,
 // the lease link isolated; the lease connection's own interest crosses the
 // lease link and not the data link; and through three cycles of dropping each

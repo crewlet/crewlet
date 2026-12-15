@@ -1240,6 +1240,13 @@ type RunRequest struct {
 	// format the runner's, or the run is refused.
 	Carried *CarriedSession
 
+	// PlansReset says a person reset the plans of the session Resume names
+	// since its turn read the conversation ([executorkeep.TurnRow.PlansReset]):
+	// a runner keeping them apart from the transcript removes the session's
+	// plan files, carried or its box's own, before its harness starts. False
+	// for a run continuing none.
+	PlansReset bool
+
 	// FreshBrief is the brief a run asked to continue a session is started
 	// with INSTEAD of Brief where its script finds the session neither held
 	// by its box nor restorable from Carried — an archive that does not

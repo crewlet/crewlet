@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -197,6 +198,40 @@ func (h *controlHarness) withdrawOn(b BrowserControlStore, launch uuid.UUID, own
 		h.t.Fatalf("WithdrawBrowserControl(%s by %s at %d): %v", launch, owner.Key(), epoch, err)
 	}
 	return control, withdrawn
+}
+
+// answered marks p's live tenure at epoch answered through the first handle,
+// holding it for ttl, and fails the case unless it was.
+func (h *controlHarness) answered(l aLaunch, p aPerson, epoch int64, ttl time.Duration) {
+	h.t.Helper()
+	if _, answered := h.answerOn(h.handle(0), l.launch, p.owner, epoch, ttl); !answered {
+		h.t.Fatalf("the owner's answer of its live tenure at epoch %d was refused", epoch)
+	}
+}
+
+// requireOver fails the case unless a take by p was answered ended, its record
+// carrying p's tenure at epoch answered and ended as by.
+func (h *controlHarness) requireOver(what string, control coord.BrowserControl, taken coord.BrowserControlTaken,
+	p aPerson, epoch int64, by coord.BrowserControlEnd) {
+
+	h.t.Helper()
+	end, over := control.AnsweredEnd(p.owner)
+	switch {
+	case taken != coord.ControlEnded:
+		h.t.Fatalf("%s: answered %q holding %+v, want %q", what, taken, control.Current, coord.ControlEnded)
+	case !over || end.Epoch != epoch || end.EndedBy != by:
+		h.t.Fatalf("%s: the answer carries %+v as the owner's answered end, want epoch %d ended %s", what, end,
+			epoch, by)
+	}
+}
+
+// requireSameRecord fails the case unless after reads as before did, every
+// tenure's instants included, which a write of an ended record moves.
+func (h *controlHarness) requireSameRecord(what string, before, after coord.BrowserControl) {
+	h.t.Helper()
+	if !reflect.DeepEqual(before, after) {
+		h.t.Fatalf("%s: the record moved from %+v to %+v, want it as it was", what, before, after)
+	}
 }
 
 // requireAnswered fails the case unless control is held by p at epoch, marked
@@ -492,6 +527,188 @@ var browserControlCases = []controlCase{
 		if again := h.taken(l.take(ada), LongTTL); again.Epoch <= first.Epoch || again.Answered {
 			h.t.Fatalf("the take asked again holds %+v, want a new unanswered tenure past epoch %d", again,
 				first.Epoch)
+		}
+	}},
+
+	{"a_take_asked_again_once_its_answered_tenure_ended_is_answered_that_end_and_writes_nothing",
+		func(h *controlHarness) {
+			// A TAKE IS ONE GESTURE: asked again once the hold an ask of it was
+			// answered for has ended, however it ended, it begins no second hold,
+			// through whichever handle.
+			for _, by := range coord.BrowserControlEnds {
+				l, ada := newLaunch(), newPerson("ada")
+				first := h.taken(l.take(ada), LongTTL)
+				if by == coord.ControlLapsed {
+					h.answered(l, ada, first.Epoch, ShortTTL)
+					h.lapse()
+				} else {
+					h.answered(l, ada, first.Epoch, LongTTL)
+					h.ended(l, ada, first.Epoch, by)
+				}
+				before := h.read(h.handle(0), l.launch)
+				for i := range h.handles {
+					control, taken := h.takeOn(h.handle(i), l.take(ada), LongTTL)
+					h.requireOver(fmt.Sprintf("a take asked again once its tenure ended %s, through handle %d",
+						by, i), control, taken, ada, first.Epoch, by)
+				}
+				h.requireSameRecord("takes asked again once their tenure ended "+string(by), before,
+					h.read(h.handle(0), l.launch))
+				h.mustBeUnheld(coord.BrowserControlResource(l.launch))
+			}
+		}},
+
+	{"an_answered_end_answers_the_take_whoever_holds_the_browser_while_the_record_carries_it_spent",
+		func(h *controlHarness) {
+			// THE ANSWER IS THE GESTURE'S, so another owner's hold does not turn
+			// it into held; and it lasts as long as the record carries the take
+			// spent, past the four ends a box tells: through
+			// coord.MaxBrowserControlSpent later marked tenures, the next take
+			// carrying it out, after which the take is answered as any take the
+			// record holds nothing of.
+			l, ada := newLaunch(), newPerson("ada")
+			resource := coord.BrowserControlResource(l.launch)
+			first := h.taken(l.take(ada), LongTTL)
+			h.answered(l, ada, first.Epoch, LongTTL)
+			h.ended(l, ada, first.Epoch, coord.ControlReleased)
+			for i := range coord.MaxBrowserControlSpent {
+				later := newPerson(fmt.Sprintf("later-%d", i))
+				held := h.taken(l.take(later), LongTTL)
+				h.answered(l, later, held.Epoch, LongTTL)
+				before := h.mustHold(resource, later.owner.Key())
+				control, taken := h.takeOn(h.handle(i), l.take(ada), LongTTL)
+				what := fmt.Sprintf("the take asked again while later tenure %d holds the browser", i)
+				h.requireOver(what, control, taken, ada, first.Epoch, coord.ControlReleased)
+				h.requireHeldBy(what, control, later, held.Epoch)
+				h.requireUnchanged(what, before, h.get(resource))
+				h.ended(l, later, held.Epoch, coord.ControlReleased)
+			}
+			control, taken := h.takeOn(h.handle(0), l.take(ada), LongTTL)
+			h.requireOver("the take asked again over the last later tenure's end", control, taken, ada,
+				first.Epoch, coord.ControlReleased)
+			next := newPerson("next")
+			held := h.taken(l.take(next), LongTTL)
+			if end, carried := h.read(h.handle(0), l.launch).AnsweredEnd(ada.owner); carried {
+				h.t.Fatalf("the record past %d later marked tenures still carries the answered end at epoch %d",
+					coord.MaxBrowserControlSpent, end.Epoch)
+			}
+			control, taken = h.takeOn(h.handle(0), l.take(ada), LongTTL)
+			if taken != coord.ControlHeld {
+				h.t.Fatalf("the take asked again once its end was carried out answered %q while another holds "+
+					"the browser, want %q", taken, coord.ControlHeld)
+			}
+			h.requireHeldBy("the take asked again once its end was carried out", control, next, held.Epoch)
+			h.ended(l, next, held.Epoch, coord.ControlReleased)
+			if again := h.taken(l.take(ada), LongTTL); again.Epoch <= held.Epoch {
+				h.t.Fatalf("the take asked again once its end was carried out holds epoch %d, want past %d",
+					again.Epoch, held.Epoch)
+			}
+		}},
+
+	{"no_tenure_that_ended_unanswered_carries_an_answered_end_out", func(h *controlHarness) {
+		// ONLY A MARKED TENURE SPENDS ITS TAKE, so the tenures that end unmarked
+		// (a failed ask's withdrawn one, as when a store flaps, a lapse or an
+		// end nobody was answered for) push no spent take out however many
+		// follow it, past both the ends' bound and the spent takes'.
+		l, ada := newLaunch(), newPerson("ada")
+		first := h.taken(l.take(ada), LongTTL)
+		h.answered(l, ada, first.Epoch, LongTTL)
+		h.ended(l, ada, first.Epoch, coord.ControlReleased)
+		bo := newPerson("bo")
+		for i := range coord.MaxBrowserControlSpent + coord.MaxBrowserControlEnds + 1 {
+			bo = bo.retake()
+			switch i % 3 {
+			case 0:
+				held := h.taken(l.take(bo), LongTTL)
+				if _, withdrawn := h.withdrawOn(h.handle(i), l.launch, bo.owner, held.Epoch); !withdrawn {
+					h.t.Fatalf("the withdrawal of unanswered tenure %d was refused", i)
+				}
+			case 1:
+				h.taken(l.take(bo), ShortTTL)
+				h.lapse()
+			default:
+				held := h.taken(l.take(bo), LongTTL)
+				h.ended(l, bo, held.Epoch, coord.ControlJobEnded)
+			}
+			control, taken := h.takeOn(h.handle(i), l.take(ada), LongTTL)
+			h.requireOver(fmt.Sprintf("the take asked again after %d unanswered tenures", i+1), control, taken,
+				ada, first.Epoch, coord.ControlReleased)
+		}
+	}},
+
+	{"a_take_whose_tenure_ended_unanswered_is_taken_afresh", func(h *controlHarness) {
+		// NOBODY WAS ANSWERED FOR IT, so the gesture is still owed its answer:
+		// a lapse or an end of a tenure no ask marked is no answer to a take.
+		for _, by := range []coord.BrowserControlEnd{coord.ControlLapsed, coord.ControlJobEnded} {
+			l, ada := newLaunch(), newPerson("ada")
+			var first coord.BrowserControlTenure
+			if by == coord.ControlLapsed {
+				first = h.taken(l.take(ada), ShortTTL)
+				h.lapse()
+			} else {
+				first = h.taken(l.take(ada), LongTTL)
+				h.ended(l, ada, first.Epoch, by)
+			}
+			again := h.taken(l.take(ada), LongTTL)
+			if again.Epoch <= first.Epoch || again.Answered {
+				h.t.Fatalf("the take asked again once its unanswered tenure ended %s holds %+v, want a new "+
+					"unanswered tenure past epoch %d", by, again, first.Epoch)
+			}
+			h.requireEnded("the unanswered tenure the take began afresh over", h.read(h.handle(0), l.launch),
+				first.Epoch, by)
+		}
+	}},
+
+	{"a_take_racing_the_end_of_its_answered_tenure_is_kept_or_ended_and_never_taken", func(h *controlHarness) {
+		// DECIDED ON THE RECORD ITS CLAIM WRITES OVER: a take that read the
+		// tenure live writes at that record's revision, which the end's write
+		// refuses or follows; one that read it ended writes nothing. Either way
+		// no second tenure begins, whichever handle each goes through.
+		const rounds = 16
+		for round := range rounds {
+			l, ada := newLaunch(), newPerson("ada")
+			first := h.taken(l.take(ada), LongTTL)
+			h.answered(l, ada, first.Epoch, LongTTL)
+			var (
+				wg              sync.WaitGroup
+				control         coord.BrowserControl
+				taken           coord.BrowserControlTaken
+				ended           bool
+				takeErr, endErr error
+			)
+			start := make(chan struct{})
+			wg.Go(func() {
+				<-start
+				control, taken, takeErr = untilDefinite(h.ctx, func() (coord.BrowserControl,
+					coord.BrowserControlTaken, error) {
+					return h.handle(round).TakeBrowserControl(h.ctx, l.take(ada), LongTTL)
+				})
+			})
+			wg.Go(func() {
+				<-start
+				_, ended, endErr = untilDefinite(h.ctx, func() (coord.BrowserControl, bool, error) {
+					return h.handle(round+1).EndBrowserControl(h.ctx, l.launch, ada.owner, first.Epoch,
+						coord.ControlReleased)
+				})
+			})
+			close(start)
+			h.await(&wg, "a take and the end of its answered tenure at once")
+			what := fmt.Sprintf("round %d", round)
+			switch {
+			case takeErr != nil || endErr != nil:
+				h.t.Fatalf("%s was never answered definitely: take %v, end %v", what, takeErr, endErr)
+			case !ended:
+				h.t.Fatalf("%s: the owner's end of its live tenure was refused", what)
+			case taken == coord.ControlKept:
+				h.requireAnswered(what+", kept", control, ada, first.Epoch, true)
+			default:
+				h.requireOver(what+", ended", control, taken, ada, first.Epoch, coord.ControlReleased)
+			}
+			read := h.read(h.handle(round+2), l.launch)
+			if end := h.requireEnded(what+", read back", read, first.Epoch, coord.ControlReleased); read.Current == nil ||
+				read.Current.Epoch != first.Epoch || !end.Answered {
+				h.t.Fatalf("%s: the record holds %+v, want the answered tenure at epoch %d, ended, and no other",
+					what, read.Current, first.Epoch)
+			}
 		}
 	}},
 

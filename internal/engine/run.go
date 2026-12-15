@@ -1283,6 +1283,12 @@ type Engine struct {
 	stopBoxReadServe queue.Unsubscribe
 	stopNudgeListen  queue.Unsubscribe
 
+	// archiveAsks answers the asks to seal the boxes this node keeps, and
+	// stopArchiveAskServe withdraws this process as their answerer. Nil
+	// without a broker (boxarchiveask.go).
+	archiveAsks         *archiveAsks
+	stopArchiveAskServe queue.Unsubscribe
+
 	// mcpChecks asks the fleet to test an MCP server and answers the tests of
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
@@ -1976,6 +1982,15 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 			}
 			return nil, err
 		}
+		// An ask to seal a kept box deletes the box here, so it is signed too
+		// (boxarchiveask.go).
+		if e.archiveAsks, err = newArchiveAsks(records, nodeID, e.incarnation, e.archiveSealer,
+			e.seatHolder, idsHeld(e.metrics)); err != nil {
+			if ownsBackends {
+				backends.Close(ctx)
+			}
+			return nil, err
+		}
 		// A test of an MCP server where it runs starts a process or dials as the
 		// company, so it is signed too (mcpcheck.go).
 		if e.mcpChecks, err = newMCPChecks(records, idsHeld(e.metrics)); err != nil {
@@ -2403,8 +2418,12 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armHeldParks(ctx); err != nil {
 		return nil, err
 	}
-	// And the boxes on its host, which no other node can reach (sandboxhost.go).
+	// And the boxes on its host, which no other node can reach (sandboxhost.go),
+	// and the asks to seal the ones it keeps (boxarchiveask.go).
 	if err = e.armSandboxHost(ctx); err != nil {
+		return nil, err
+	}
+	if err = e.armArchiveAsks(ctx); err != nil {
 		return nil, err
 	}
 	// And the tool bridge of the executor runs its seats launch, wherever a
@@ -3353,6 +3372,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Whether one of its parks holds a seat's inbox, likewise.
 	e.stopHeldParks(ctx)
 	e.stopSandboxHost(ctx)
+	e.stopArchiveAsks(ctx)
 	// The bridge's relay, whose exchanges serve sessions this node is about to
 	// stop holding.
 	e.stopBridgeFleet(ctx)

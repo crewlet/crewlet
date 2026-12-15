@@ -192,6 +192,7 @@ var ProposalArgs = map[string]map[string]any{
 	"pause_agent":               {"handle": "pm", "reason": "Too many hand-offs.", "stop_running": true},
 	"resume_agent":              {"handle": "pm"},
 	"steer_turn":                {"turn_id": RecordID, "note": "Use the staging branch."},
+	"reset_agent_plans":         {"handle": "pm", "turn_id": RecordID},
 	"answer_executor":           {"turn_id": RecordID, "launch_id": "launch-1", "choice": "main"},
 	"create_page":               {"title": "Onboarding", "body": "Welcome."},
 	"edit_page":                 {"page": RecordID, "base_version": float64(2), "body": "Step one, then two."},

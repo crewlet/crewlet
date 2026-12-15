@@ -134,6 +134,9 @@ type sealingProvider struct {
 	hold       bool
 	began      chan struct{}
 	restoreErr error
+	// gate, where set, holds each seal until it is closed, saying on began
+	// that it started, then seals as usual.
+	gate chan struct{}
 }
 
 func (p *sealingProvider) SealBox(ctx context.Context, id string, w io.Writer) (SealedHome, error) {
@@ -141,6 +144,14 @@ func (p *sealingProvider) SealBox(ctx context.Context, id string, w io.Writer) (
 		p.began <- struct{}{}
 		<-ctx.Done()
 		return SealedHome{}, ctx.Err()
+	}
+	if p.gate != nil {
+		p.began <- struct{}{}
+		select {
+		case <-p.gate:
+		case <-ctx.Done():
+			return SealedHome{}, ctx.Err()
+		}
 	}
 	if _, err := io.WriteString(w, "home of "+id); err != nil {
 		return SealedHome{}, err

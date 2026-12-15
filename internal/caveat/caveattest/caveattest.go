@@ -133,7 +133,10 @@ var valueFields = []string{"tool", "outcome", "position", "op_id", "id", "item",
 	// and each run's trace, which its history row carries too.
 	"scope_type", "scope_id", "trace_id",
 	// A HOME BOARD SAVED: the seat it is kept under, by its handle.
-	"seat"}
+	"seat",
+	// A CONVERSATION'S PLANS RESET: the conversation by its key and the
+	// harness its session runs, as the seat's sessions list shows them.
+	"conversation", "harness"}
 
 // modelFraming is each mark a model's framing of somebody's words leaves on a
 // string (internal/provenance): a fence's opening or closing line, the escape

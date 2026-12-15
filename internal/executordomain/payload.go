@@ -349,6 +349,17 @@ type BoxArchive struct {
 	Reason executorkeep.BoxRelease `json:"reason,omitempty"`
 }
 
+// PlansReset is a person's reset of a conversation's plans, on its
+// conversation's subject, at [PlanResetRecordVersion]: every session a turn of
+// it read before the record restores without its plans. The person is the
+// record's actor; Turn is the one they named, for the audit.
+type PlansReset struct {
+	V               int    `json:"v"`
+	Handle          string `json:"handle"`
+	ConversationKey string `json:"conversation_key"`
+	Turn            string `json:"turn"`
+}
+
 // BoxArchiveAct is what a [BoxArchive] record does.
 type BoxArchiveAct string
 
@@ -407,6 +418,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[Delete](rec)
 	case k == KindConversation && op == OpBoxArchive:
 		return decodePayload[BoxArchive](rec)
+	case k == KindConversation && op == OpPlansReset:
+		return decodePayload[PlansReset](rec)
 	case k == KindSeat && op == OpSeatDelete:
 		return decodePayload[SeatDelete](rec)
 	case k == KindSeat && op == OpDelete:

@@ -37,6 +37,16 @@
   - `internal/executordomain.TestABoxPastItsBoundIsNeverSealed`
   - `internal/engine.TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads`
   - `internal/engine.TestAnAgedSealedBoxIsReleasedByTheReaper`
+  - `internal/sandbox.TestAnAskedBoxIsSealedAheadOfTheEvictionsAndAnsweredOnceNamed`
+  - `internal/sandbox.TestWhileTheDiskIsShortTheEvictionsAreSealedBeforeAnyAsk`
+  - `internal/sandbox.TestASecondAskWaitingIsToldBusyAtOnce`
+  - `internal/sandbox.TestAnAskNobodyWaitsForNamesNothingAndKeepsTheBox`
+  - `internal/sandbox.TestAnAskWhoseWaitRunsOutWhileItsBoxIsSealedNamesNothing`
+  - `internal/sandbox.TestAKeeperWithdrawingAnswersItsWaitingAsksWithdrawn`
+  - `internal/sandbox.TestAnAskSealsOnlyUnderItsLicence`
+  - `internal/engine.TestAnArchiveAskReplayedAfterTheNodeRestartsSealsNothing`
+  - `internal/engine.TestAnArchiveAskThisBuildCannotReadIsRefusedAtOnce`
+  - `internal/engine.TestAnArchiveAskIsCarriedOutOnlyForTheSeatsHolder`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; the Go build's box sealed in about 200 s (one run, 173 s of it reading its home), and a synthetic box at the 1,280 MiB bound in a median 29 s, restored in a median 45 s, on two cores
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
@@ -78,6 +88,25 @@ authenticates to its end, and releases the row once its run is attached. One
 box seals to at most 1,280 MiB and a seat's sealed boxes to its
 `max_box_archive_bytes_per_seat`, the oldest released first. Only on `s3`, and
 only once every node applying the executor log reads the record.
+
+**A next turn on another node asks the keeper to seal the box**, over a
+fleet-signed channel on the keeper's own subject, naming the keeper's boot so
+a replay after a restart seals nothing. The licence has three parts, each read
+before the seal and the last again before the name: the base turn's row names
+a session of the asked conversation and the keeper as its box's keeper; the
+keeper's own record holds the box waiting for that seat; and the asking
+process holds the seat's lease. The asking turn's run row cannot serve: at a
+first launch it is written after the probe that asks. The keeper answers once
+the log names the box, with the object the
+asker restores only if the row names it. Asked seals share the node's one seal
+at a time and go ahead of its evictions, one waiting at most (a second is told
+busy at once), except while the box disk is short of its floor: then the
+evictions go first, so free space waits on an ask only for the seal already
+running. An asker whose wait ran out, counted on the keeper's own clock from
+the ask's arrival, or that lost the seat, before the name leaves the box kept
+as it was and nothing named. One that gives up after the keeper's
+last check leaves a sealed box for a turn its conversation has moved past,
+released with that turn's session and held meanwhile to the seat's budget.
 
 **No credential is kept.** Every file the engine wrote from a credential is
 removed at the stop, and the box's home is scanned for every value the run was
@@ -126,7 +155,8 @@ never have another turn; a stopped box holds disk alone.
 
 ## What this does not decide
 
-The ask a next turn on another node sends the node keeping its box, and the
-kubernetes claim's verbs, admission and quota, which `crewlet-operator`
-renders: the later pieces of #2508 amend this record with them. A kept box is plaintext on its node's disk, as a running box is;
+How long a next turn waits for its ask, and what it is told when it starts
+in a new box, and the kubernetes claim's verbs, admission and quota, which
+`crewlet-operator` renders: the later pieces of #2508 amend this record with
+them. A kept box is plaintext on its node's disk, as a running box is;
 the volume under `local.state_dir` is the operator's to encrypt.
