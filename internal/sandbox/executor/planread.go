@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -206,19 +206,21 @@ func planFilesOf(ctx context.Context, archive io.Reader, plans Plans, paths []pl
 			return Plans{}, err
 		}
 		h, err := tr.Next()
-		switch {
-		case errors.Is(err, io.EOF):
+		if errors.Is(err, io.EOF) {
 			return plans, nil
-		case err != nil:
+		} else if err != nil {
 			return failed(fmt.Errorf("%w: %w", errNotTar, err))
-		case h.Typeflag != tar.TypeReg || !namesPlan(paths, h.Name):
+		}
+		name, local := planMember(h.Name)
+		switch {
+		case h.Typeflag != tar.TypeReg || !local || !namesPlan(paths, name):
 			continue
 		case len(plans.Files) == PlansMaxFiles:
 			plans.Cut = CutEntries
 			return plans, nil
 		}
 		f := PlanFile{}
-		f.Path, _, _ = entryOpening(planMemberName(h.Name), transcriptNameMaxBytes)
+		f.Path, _, _ = entryOpening(name, transcriptNameMaxBytes)
 		f.Path = strings.Clone(f.Path)
 		recorded := int(min(h.Size, math.MaxInt32))
 		if left <= 0 {
@@ -244,11 +246,12 @@ func planFilesOf(ctx context.Context, archive io.Reader, plans Plans, paths []pl
 	}
 }
 
-// namesPlan reports whether name, a member of a runner's archive, is one of
-// paths: a file one names, or a member under a directory one names, the
-// session's id standing for any one segment ([sessionToken]).
+// namesPlan reports whether name, a member of a runner's archive as
+// [planMember] reads it, is one of paths: a file one names, or a member under
+// a directory one names, the session's id standing for any one segment
+// ([sessionToken]).
 func namesPlan(paths []planPath, name string) bool {
-	got := strings.Split(planMemberName(name), "/")
+	got := strings.Split(name, "/")
 	for _, p := range paths {
 		dir := strings.HasSuffix(p.Pattern, "/")
 		want := strings.Split(strings.TrimSuffix(p.Pattern, "/"), "/")
@@ -262,8 +265,14 @@ func namesPlan(paths []planPath, name string) bool {
 	return false
 }
 
-// planMemberName is a tar member's name as a path relative to the archive's root.
-func planMemberName(name string) string { return path.Clean(strings.TrimPrefix(name, "./")) }
+// planMember is a tar member's name relative to the archive's root, and
+// whether it is a clean local path, as every member a runner packs is. A name
+// that is absolute, or holds an empty, "." or ".." segment, is no plan member:
+// cleaned, it would read as another path than the one the archive names.
+func planMember(name string) (string, bool) {
+	name = strings.TrimPrefix(name, "./")
+	return name, name != "." && fs.ValidPath(name)
+}
 
 // segmentsMatch reports whether the opening segments of got match want, each
 // equal, or holding a non-empty id where want holds [sessionToken].

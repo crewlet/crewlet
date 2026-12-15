@@ -56,6 +56,30 @@ func TestAFilesSessionsPlansAreItsPlanMembersRedacted(t *testing.T) {
 	}
 }
 
+// A PLAN MEMBER IS ONLY A CLEAN LOCAL PATH: a member whose name is absolute,
+// or climbs out of a directory and back in, is no plan file, though cleaned it
+// would name one; a name tar wrote with a leading "./" is the file it names.
+//
+// Mutations, each red: read a member's name cleaned; take every name as it is.
+func TestOnlyAPlanMembersCleanLocalPathIsRead(t *testing.T) {
+	t.Parallel()
+	archive := kimiArchive(t, map[string][]byte{
+		"tasks/" + planSession + "/../../etc/x.json": []byte(`{"subject":"climbs out"}`),
+		"tasks/other/../" + planSession + "/2.json":  []byte(`{"subject":"climbs back in"}`),
+		"/tasks/" + planSession + "/3.json":          []byte(`{"subject":"absolute"}`),
+		"tasks/" + planSession + "//4.json":          []byte(`{"subject":"an empty segment"}`),
+		"./tasks/" + planSession + "/1.json":         []byte(`{"subject":"ship it"}`),
+	})
+	plans, err := ReadPlans(t.Context(), ReadByPerson, ClaudeCodeName, claudeArchiveFormat, openArchive(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plans.Files) != 1 || plans.Files[0].Path != "tasks/"+planSession+"/1.json" ||
+		plans.Files[0].Text != `{"subject":"ship it"}` {
+		t.Fatalf("files = %+v, want the one member whose name is a clean local path", plans.Files)
+	}
+}
+
 // A READ PAST ITS TEXT BOUND CUTS AND SAYS SO: a person's read hands out at most
 // executorkeep.SessionPlansMaxBytes of plan text, a seat's SeatTranscriptMaxBytes;
 // the file it reaches the bound in is cut and marked with its whole size, a file
