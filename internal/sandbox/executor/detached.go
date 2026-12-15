@@ -1196,26 +1196,30 @@ func withBoxBin(cmd string, paths Paths) string {
 // (LOST). The marker is read again before a job is answered lost, in case the
 // wrapper wrote it meanwhile. A failed read never skips the liveness probe, or
 // a dead job would poll as running for good; its error is reported beside
-// "running". A live wrapper is RUNNING, working or hung: telling those apart
-// needs a timer, which this design refuses.
+// "running". A live wrapper is RUNNING, or CLOSING once its harness is over
+// ([harnessOver]): the engine times a script, never a harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
 	paths := PathsFor(box)
 	marker, readErr := box.ReadFile(ctx, paths.Done())
-	if readErr == nil && len(marker) > 0 {
+	if readErr == nil && isDone(marker) {
 		return sandbox.JobEnded, nil
 	}
+	working := sandbox.JobRunning
+	if readErr == nil && len(marker) > 0 {
+		working = sandbox.JobClosing
+	}
 	if handle.CommandID == "" {
-		return sandbox.JobRunning, readErr
+		return working, readErr
 	}
 	state, err := box.Job(ctx, handle.CommandID)
 	if err != nil || !state.Over() {
 		// An unreadable liveness probe is not proof of death, and declaring
 		// the run over on one would collect a partial result from a job
 		// that is still working. The next tick asks again.
-		return sandbox.JobRunning, readErr
+		return working, readErr
 	}
 	if state == sandbox.JobLost {
-		if again, err := box.ReadFile(ctx, paths.Done()); err == nil && len(again) > 0 {
+		if again, err := box.ReadFile(ctx, paths.Done()); err == nil && isDone(again) {
 			return sandbox.JobEnded, nil
 		}
 	}

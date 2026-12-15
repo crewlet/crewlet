@@ -2995,6 +2995,11 @@ type PendingStore interface {
 	// gone. NO FENCE: the box's host makes it, and it is a fact about the job.
 	MarkEndedAtTurnCap(ctx context.Context, turnID, launch string) (bool, error)
 
+	// MarkEndedPastHarness records that the launching node's poll saw the script of
+	// the job named outlive its harness by [JobEndWait]
+	// ([LaunchRecord.EndedPastHarness]), on the terms of MarkEndedAtTurnCap.
+	MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error)
+
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
 	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
@@ -3928,6 +3933,15 @@ type LaunchRecord struct {
 	// ([endedAtTurnCap]) whatever the box says by then. An older build carries
 	// it through [LaunchRecord.Extra] and reads nothing of it.
 	EndedAtTurnCap bool `json:"ended_at_turn_cap,omitempty"`
+
+	// EndedPastHarness says the launching node's poll SAW THIS JOB'S SCRIPT STILL
+	// RUNNING [JobEndWait] after its harness was over ([JobClosing]) and is ending
+	// it: written before its completion is announced
+	// ([PendingStore.MarkEndedPastHarness]), so its collection ends the job before
+	// it reads it and fails the run ([endedPastHarness]) whatever the box says by
+	// then. An older build carries it through [LaunchRecord.Extra] and reads
+	// nothing of it.
+	EndedPastHarness bool `json:"ended_past_harness,omitempty"`
 
 	// HostStoreSilentSince, where set, says the host of this job's box last answered a
 	// collection that its own store did not answer its read of the row

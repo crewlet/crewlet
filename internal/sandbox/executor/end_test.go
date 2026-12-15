@@ -123,6 +123,45 @@ func askEnd(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, handle s
 	}
 }
 
+// A JOB IS CLOSING FROM ITS HARNESS'S END TO ITS SCRIPT'S, under every sh a box
+// may have: running while the harness works, closing while the script packs its
+// session, and over with the harness's status once the wrapper says so.
+//
+// Mutation: say nothing once the harness is over, or say it before, and a poll
+// reads the job otherwise.
+func TestAJobIsClosingFromItsHarnesssEndToItsScripts(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		runner, box := realBoxUnder(t, sh)
+		p := executor.PathsFor(box)
+		writeBoxStandIn(t, box, p.BinDir()+"/claude", endingHarness("2.1.310", false))
+		// THE PACK IS HELD in its tar until the case has polled.
+		packing, packOn := box.Home()+"/packing", box.Home()+"/pack-on"
+		writeBoxStandIn(t, box, p.BinDir()+"/tar", "#!/bin/sh\necho packing > "+packing+
+			"\nwhile [ ! -s "+packOn+" ]; do sleep 0.05; done\nexec env PATH=/usr/bin:/bin tar \"$@\"\n")
+		handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "begin"})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		harnessWorking(t, box)
+		if state, err := runner.Poll(t.Context(), box, handle); err != nil || state != sandbox.JobRunning {
+			t.Errorf("Poll while the harness works = %q, %v; want running", state, err)
+		}
+		askEnd(t, runner, box, handle)
+		boxFileAppears(t, box, packing, "the script to pack the session")
+		if state, err := runner.Poll(t.Context(), box, handle); err != nil || state != sandbox.JobClosing {
+			t.Errorf("Poll while the script packs = %q, %v; want closing", state, err)
+		}
+		if err := box.WriteFile(t.Context(), packOn, []byte("on")); err != nil {
+			t.Fatal(err)
+		}
+		awaitOver(t, runner, box, handle, 15*time.Second, "its pack was let go on")
+		if done := boxFile(t, box, p.Done()); done != "143\n" {
+			t.Errorf("the done marker holds %q, want the harness's status", done)
+		}
+	})
+}
+
 // AN ENDED CLAUDE CODE RUN PACKS AS ITS OWN END DOES, under every sh a box may
 // have: the end request stops the working harness, the script packs the session
 // through its own exit's pack (transcript, sidecars, task list, digest kept),

@@ -299,6 +299,29 @@ func TestTheDoneMarkerEndsTheRun(t *testing.T) {
 	}
 }
 
+// A SCRIPT WHOSE HARNESS IS OVER IS CLOSING, neither running nor ended: it has
+// yet to read what the run spent and pack its session. Its own end is still its
+// wrapper's marker, or its death.
+//
+// Mutation: read any marker as the wrapper's, or the harness's end as a run at
+// work, and a case goes red.
+func TestAScriptWhoseHarnessIsOverIsClosing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		alive bool
+		want  sandbox.JobState
+	}{{true, sandbox.JobClosing}, {false, sandbox.JobEnded}} {
+		runner := executor.NewClaudeCode()
+		b := box(t, runner)
+		handle := start(t, runner, b)
+		b.ExecFunc = alive(tc.alive)
+		b.Put(paths(b).Done(), "harness-over\n")
+		if state, err := runner.Poll(t.Context(), b, handle); err != nil || state != tc.want {
+			t.Errorf("Poll of a script alive %v = %v, %v; want %v", tc.alive, state, err, tc.want)
+		}
+	}
+}
+
 // A zero-byte marker reads identically to a missing one, which is why the
 // shell writes the exit code into it.
 func TestAnEmptyMarkerIsNotACompletion(t *testing.T) {

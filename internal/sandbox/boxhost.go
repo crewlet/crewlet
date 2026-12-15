@@ -250,14 +250,14 @@ func (r BoxRead) recordsTheCap(run PendingRun) bool {
 // collection's does where run's turn has a wall-clock cap ([PendingRun.Deadline]),
 // since it ends a job still working once that cap has passed
 // ([Coordinator.readBox]), every such collection, as the host judges the cap on
-// its own clock; or where the job's turn cap's watch ended it
-// ([LaunchRecord.EndedAtTurnCap]).
+// its own clock; or where its record says the launching node is ending it
+// ([LaunchRecord.beingEnded]).
 func (r BoxRead) mayEnd(run PendingRun) bool {
 	switch r {
 	case BoxReadStop, BoxReadLoss:
 		return true
 	case BoxReadCollect:
-		return !run.Deadline.IsZero() || run.Launch.EndedAtTurnCap
+		return !run.Deadline.IsZero() || run.Launch.beingEnded()
 	}
 	return false
 }
@@ -738,7 +738,7 @@ func (c *Coordinator) hostStoreSeen(ctx context.Context, run PendingRun, failed 
 // ([Coordinator.capturesLoss]). So even a replayed or forged request makes no
 // read the run's own protocol is not making: no running job's box is paused and
 // no job ended that is not decided stopped or lost, or claimed past a cap (this
-// node's clock, [LaunchRecord.EndedAtDeadline], [LaunchRecord.EndedAtTurnCap]),
+// node's clock, [LaunchRecord.EndedAtDeadline], [LaunchRecord.beingEnded]),
 // each read ending its job first ([Coordinator.endJob]).
 func (c *Coordinator) ReadHostedBox(ctx context.Context, turnID, launchID, sandboxID string,
 	read BoxRead) (Result, bool, error) {

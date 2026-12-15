@@ -85,17 +85,17 @@ const JobStopGrace = 5 * time.Second
 // does.
 const JobKillWait = 2 * JobStopGrace
 
-// JobEndWait is the most the read that ends a stopped, lost or capped job waits,
-// once its script was asked ([EndAsked]), for the job to be over before it kills
-// it ([Coordinator.endJob]).
-//
-// It is the ended script's way out, each step at its own bound: the harness's
-// grace ([JobStopGrace]), the pack ([SessionPackWait]), and the script's stops
-// of its login exporter and its server, a grace each. A job not over by then
-// has a stuck pack, and is killed and its session packed by the read. An
-// OpenCode script's calls on an end request's way out are each bounded and sum
-// to less than this (internal/sandbox/executor's openCodeEndPath); its
-// openCodeContext pages are never asked on an end request.
+// JobEndWait is the bound on a script's way out once its harness is gone: the
+// harness's grace ([JobStopGrace]), the pack ([SessionPackWait]) and the stops
+// of its login exporter and its server, a grace each. The read that ends a
+// stopped, lost or capped job waits this long once its script was asked
+// ([EndAsked]), then kills it and packs its session ([Coordinator.endJob]); a
+// script whose harness went by itself is asked to end at it, and ended at it
+// again ([JobClosing], closing.go).
+// An OpenCode script's calls on an end request's way out are each bounded and
+// sum to less (internal/sandbox/executor's openCodeEndPath), and its
+// openCodeContext pages, which only a harness's own exit asks, stop at the end
+// request.
 const JobEndWait = SessionPackWait + 3*JobStopGrace
 
 // JobEndBudget is the most an end adds to the read it is made in: the wait for

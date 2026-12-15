@@ -1569,6 +1569,13 @@ func (s *refusingStore) MarkEndedAtTurnCap(ctx context.Context, turnID, launch s
 	return s.inner.MarkEndedAtTurnCap(ctx, turnID, launch)
 }
 
+func (s *refusingStore) MarkEndedPastHarness(ctx context.Context, turnID, launch string) (bool, error) {
+	if s.called("MarkEndedPastHarness") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedPastHarness(ctx, turnID, launch)
+}
+
 func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {
 	if s.called("MarkHarnessEnd") {
 		return false, errRefusedCall

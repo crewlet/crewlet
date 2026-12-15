@@ -310,6 +310,9 @@ type Waiter struct {
 	// how often and when: the re-announcement schedule
 	// ([Waiter.announcing]).
 	announced map[string]announced
+	// closings is the job of each turn the poll found closing, and since when
+	// ([Waiter.closing]).
+	closings map[string]closingSince
 	// walk stops the walk still handing out slots; the next pass replaces
 	// it with one over a fresher listing.
 	walk context.CancelFunc
@@ -390,6 +393,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		busy:      map[string]bool{},
 		settled:   map[string]uint64{},
 		announced: map[string]announced{},
+		closings:  map[string]closingSince{},
 		following: map[string]bool{},
 		absent:    map[string]time.Time{},
 		watched:   map[string]*capWatch{},
@@ -945,6 +949,11 @@ func (w *Waiter) forget(runs []PendingRun) {
 			delete(w.announced, id)
 		}
 	}
+	for id := range w.closings {
+		if !active[id] {
+			delete(w.closings, id)
+		}
+	}
 }
 
 type pollState int
@@ -1073,7 +1082,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 					"polled; the run is ended and its turn resumed with what it did")
 			return pollDone
 		}
-		if run.Launch.EndedAtTurnCap {
+		if run.Launch.beingEnded() {
 			return pollDone
 		}
 		return pollRunning
@@ -1086,10 +1095,11 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// is not its result, and its round is carried on ([JobLoss]).
 		return pollLostJob
 	}
-	if run.Launch.EndedAtTurnCap {
-		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), as a passed deadline
-		// does below, and said so when it did: announced again until a
-		// collection claims it, which ends the job.
+	if run.Launch.beingEnded() {
+		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), or this poll did once its
+		// script outlived its harness (closing.go), as a passed deadline does
+		// below, and said so when it did: announced again until a collection
+		// claims it, which ends the job.
 		return pollDone
 	}
 	if run.PastDeadline(w.fleet()) {
@@ -1105,6 +1115,11 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 				"the run is ended and its turn resumed with what it did")
 		return pollDone
 	}
+	if state == JobClosing {
+		// Offered for no save: its script is packing the session itself.
+		return w.closing(ctx, run, box, runner)
+	}
+	w.notClosing(run)
 	if offerer := w.offerer(ctx); w.save != nil && offerer.Err() == nil {
 		w.save(offerer, run, runner)
 	}

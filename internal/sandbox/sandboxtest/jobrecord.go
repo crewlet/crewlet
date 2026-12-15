@@ -1,7 +1,9 @@
 package sandboxtest
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -188,47 +190,64 @@ func testAJobItsCapEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.Pendi
 	}
 }
 
-// A RUNNING JOB ITS TURN CAP'S WATCH ENDED IS RECORDED SO ONCE, AND ONLY FOR
-// ITS OWN JOB. The launching node's watch records it on the running row before
-// the job's completion is announced, and the job's collection reads it there: a
-// record naming a job the row has moved on from is nothing, as is one for a job
-// not running (still launching, or claimed) and one for a run with no record; a
-// second record changes nothing; and the next launch's job starts with nothing
-// said.
+// A RUNNING JOB THE LAUNCHING NODE ENDED IS RECORDED SO ONCE, AND ONLY FOR ITS
+// OWN JOB, whether its turn cap's watch ended it or its poll did, its script
+// having outlived its harness; each record is its own. The node records it on
+// the running row before the job's completion is announced, and the job's
+// collection reads it there: a record naming a job the row has moved on from is
+// nothing, as is one for a job not running (still launching, or claimed) and
+// one for a run with no record; a second record changes nothing; and the next
+// launch's job starts with nothing said.
 //
-// Mutation: record it on another job's row or on a row not running, or carry
-// it across a relaunch, and a check goes red.
-func testARunningJobItsTurnCapEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.PendingStore) {
-	ctx := t.Context()
-	launching := mustBeginLaunch(t, s, run("t-launching"))
-	if ok, err := s.MarkEndedAtTurnCap(ctx, "t-launching", launching); err != nil || ok {
-		t.Errorf("the turn cap's end of a job still launching = %v, %v", ok, err)
-	}
-	launch := mustLaunched(t, s, run("t-capped"))
-	if ok, err := s.MarkEndedAtTurnCap(ctx, "t-capped", "another-job"); err != nil || ok {
-		t.Errorf("the turn cap's end of a job the record does not hold = %v, %v", ok, err)
-	}
-	if ok, err := s.MarkEndedAtTurnCap(ctx, "t-capped", launch); err != nil || !ok {
-		t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
-	}
-	if ok, err := s.MarkEndedAtTurnCap(ctx, "t-capped", launch); err != nil || ok {
-		t.Errorf("a second record of the turn cap's end = %v, %v, want nothing written", ok, err)
-	}
-	if !mustGet(t, s, "t-capped").Launch.EndedAtTurnCap {
-		t.Fatal("the job's record does not say its turn cap's watch ended it")
-	}
-	claimedLaunch := mustLaunched(t, s, run("t-claimed"))
-	mustClaim(t, s, "t-claimed")
-	if ok, err := s.MarkEndedAtTurnCap(ctx, "t-claimed", claimedLaunch); err != nil || ok {
-		t.Errorf("the turn cap's end of a claimed job = %v, %v", ok, err)
-	}
-	mustClaim(t, s, "t-capped")
-	mustBeginLaunch(t, s, run("t-capped"))
-	if mustGet(t, s, "t-capped").Launch.EndedAtTurnCap {
-		t.Error("the next job's record says its turn cap's watch ended it, want nothing said")
-	}
-	if ok, err := s.MarkEndedAtTurnCap(ctx, "t-none", "job-1"); err != nil || ok {
-		t.Errorf("the turn cap's end of a run with no record = %v, %v", ok, err)
+// Mutation: record it on another job's row or on a row not running, record one
+// as the other, or carry it across a relaunch, and a check goes red.
+func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.PendingStore) {
+	for _, end := range []struct {
+		name string
+		mark func(ctx context.Context, turnID, launch string) (bool, error)
+		says sandbox.LaunchRecord
+	}{
+		{"turn-cap", s.MarkEndedAtTurnCap, sandbox.LaunchRecord{EndedAtTurnCap: true}},
+		{"past-harness", s.MarkEndedPastHarness, sandbox.LaunchRecord{EndedPastHarness: true}},
+	} {
+		t.Run(end.name, func(t *testing.T) {
+			ctx := t.Context()
+			id := func(state string) string { return "t-" + end.name + "-" + state }
+			said := func(turnID string) sandbox.LaunchRecord {
+				l := mustGet(t, s, turnID).Launch
+				return sandbox.LaunchRecord{EndedAtTurnCap: l.EndedAtTurnCap, EndedPastHarness: l.EndedPastHarness}
+			}
+			launching := mustBeginLaunch(t, s, run(id("launching")))
+			if ok, err := end.mark(ctx, id("launching"), launching); err != nil || ok {
+				t.Errorf("the end of a job still launching = %v, %v", ok, err)
+			}
+			launch := mustLaunched(t, s, run(id("ended")))
+			if ok, err := end.mark(ctx, id("ended"), "another-job"); err != nil || ok {
+				t.Errorf("the end of a job the record does not hold = %v, %v", ok, err)
+			}
+			if ok, err := end.mark(ctx, id("ended"), launch); err != nil || !ok {
+				t.Fatalf("recording the end = %v, %v", ok, err)
+			}
+			if ok, err := end.mark(ctx, id("ended"), launch); err != nil || ok {
+				t.Errorf("a second record of the end = %v, %v, want nothing written", ok, err)
+			}
+			if got := said(id("ended")); !reflect.DeepEqual(got, end.says) {
+				t.Fatalf("the job's record says %+v, want %+v", got, end.says)
+			}
+			claimed := mustLaunched(t, s, run(id("claimed")))
+			mustClaim(t, s, id("claimed"))
+			if ok, err := end.mark(ctx, id("claimed"), claimed); err != nil || ok {
+				t.Errorf("the end of a claimed job = %v, %v", ok, err)
+			}
+			mustClaim(t, s, id("ended"))
+			mustBeginLaunch(t, s, run(id("ended")))
+			if got := said(id("ended")); !reflect.DeepEqual(got, sandbox.LaunchRecord{}) {
+				t.Errorf("the next job's record says %+v, want nothing said", got)
+			}
+			if ok, err := end.mark(ctx, id("none"), "job-1"); err != nil || ok {
+				t.Errorf("the end of a run with no record = %v, %v", ok, err)
+			}
+		})
 	}
 }
 

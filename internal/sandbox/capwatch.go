@@ -130,7 +130,7 @@ type capWatch struct {
 // back by nothing on fleet, the pass's one reading.
 func (w *Waiter) watchable(run PendingRun, fleet fleettime.Clock) bool {
 	return w.drivesRun(run) && run.Status == StatusRunning && run.SandboxID != "" && run.Ending == nil &&
-		run.Launch.TurnCap > 0 && !run.Launch.EndedAtTurnCap && !run.Held(fleet)
+		run.Launch.TurnCap > 0 && !run.Launch.beingEnded() && !run.Held(fleet)
 }
 
 // listing begins a listing of the runs and answers its number, which

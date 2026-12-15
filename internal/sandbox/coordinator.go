@@ -2228,13 +2228,13 @@ func parkedEngineSpend(run PendingRun) EngineSpend { return run.Launch.Bridged }
 // it down: a relaunch continues in it, a parked run waits in it, a retried
 // resume reads it again; the pause reaper bounds it ([PendingRun.HeldSince]).
 // ended reports a run its turn's wall-clock cap ended ([PendingRun.Deadline]), or
-// its turn cap's watch ([LaunchRecord.EndedAtTurnCap]): the read ends the job
+// the node that launched it ([LaunchRecord.beingEnded]): the read ends the job
 // first, its bridge session closed before ([CoordinatorOptions.Ended]), and the
-// result says which cap cut it off. The claim is
+// result says what cut it off. The claim is
 // marked the moment the box answered ([PendingRun.BoxAnswered]). See the
 // package doc, "Collecting a box".
 func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, bool, error) {
-	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.EndedAtTurnCap) {
+	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.beingEnded()) {
 		c.ended(run.TurnID)
 	}
 	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
@@ -2253,6 +2253,8 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	switch {
 	case ended && run.Launch.EndedAtTurnCap:
 		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
+	case ended && run.Launch.EndedPastHarness:
+		result = endedPastHarness(result, run.Question)
 	case ended:
 		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
 	}
@@ -2316,7 +2318,7 @@ func (c *Coordinator) warnNotesUnasked(ctx context.Context, run PendingRun, resu
 // NOTHING (the ending reclaims the box). So does a cap-passed job's collection:
 // packed beside a writing harness the session was never final. That the cap ended
 // the job is recorded before it is asked or killed ([LaunchRecord.EndedAtDeadline],
-// or by the turn cap's watch, [LaunchRecord.EndedAtTurnCap]).
+// or by the launching node, [LaunchRecord.beingEnded]).
 func (c *Coordinator) readBox(ctx context.Context, run PendingRun, read BoxRead) (Result, bool, error) {
 	return c.readBoxFor(ctx, run, read, false)
 }
@@ -2340,9 +2342,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// RECORDED when seen, before it is asked or killed, since the kill can take the
 	// script before it records the request. A silent poll shows nothing, and never
 	// read it off whether the job is over after its end (a stopped job is over too).
-	// A JOB ITS TURN CAP'S WATCH ENDED ([LaunchRecord.EndedAtTurnCap]) is ended so
+	// A JOB THE LAUNCHING NODE IS ENDING ([LaunchRecord.beingEnded]) is ended so
 	// too, recorded before it was announced.
-	recorded := run.Launch.EndedAtDeadline || run.Launch.EndedAtTurnCap
+	recorded := run.Launch.EndedAtDeadline || run.Launch.beingEnded()
 	capped := read == BoxReadCollect && (recorded || run.PastDeadline(c.fleet()))
 	ended, over := capped && recorded, true
 	sawWorking := func() {
@@ -2356,7 +2358,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		over = c.endJob(ctx, run, box, runner, nil)
 	case capped:
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
-		if pollErr == nil && state == JobRunning {
+		if pollErr == nil && !state.Over() {
 			sawWorking()
 		}
 		if pollErr != nil || !state.Over() {
