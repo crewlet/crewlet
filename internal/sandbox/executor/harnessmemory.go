@@ -130,6 +130,12 @@ type memoryStore struct {
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
 
+	// Installs, where set, is what the run's script writes into a scope
+	// after the restore, from its request: each file by stored path, with
+	// its content, in a directory the script replaces whole. A restore
+	// writes nothing in such a directory and a take takes nothing from it.
+	Installs func(req sandbox.RunRequest) (map[string]string, error)
+
 	// Pins are the switches the launch sets to turn the store on, or keep it
 	// or its background calls off.
 	Pins []memoryPin
@@ -333,7 +339,7 @@ var harnessMemory = map[string]memoryStore{
 		// at v0.23.3), its locks and its drift backups (memory_tool_store.py:735).
 		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
 			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
-		Others: hermesOthers,
+		Others: hermesOthers, Installs: hermesInstalls,
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
 			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},

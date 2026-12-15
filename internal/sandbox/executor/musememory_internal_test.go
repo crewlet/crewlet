@@ -127,7 +127,7 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, mem); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	key := museKeyOf(t, paths)
@@ -159,7 +159,7 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 	if err = r2.clearMemory(ctx, box2, paths2, mem); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r2.restoreMemory(ctx, box2, paths2, mem); err != nil {
+	if _, err = r2.restoreMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(paths2.Home, museProjects+key2, "owners.md")); err != nil ||
@@ -197,7 +197,7 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		if err = r.clearMemory(ctx, box, paths, mem); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = r.restoreMemory(ctx, box, paths, mem); err != nil {
+		if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 			t.Fatal(err)
 		}
 		if entries, _ := os.ReadDir(filepath.Join(paths.Home, museProjects)); len(entries) != 0 {
@@ -222,7 +222,7 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		if err := r.clearMemory(ctx, box, paths, mem); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.restoreMemory(ctx, box, paths, mem); err != nil {
+		if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 			t.Fatal(err)
 		}
 		const others = memoryOtherKeysNamedMax + 2
@@ -292,7 +292,7 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 	if err = r.clearMemory(ctx, box, home, mem); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r.restoreMemory(ctx, box, home, mem); err != nil {
+	if _, err = r.restoreMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(home.Home, scope, "MEMORY.md")); err != nil ||

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -68,9 +69,12 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, root string, read me
 	}
 	deliveredNames, deliveredDirs := map[string]bool{}, map[string]bool{}
 	for p := range delivered {
-		if dir, ok := hermesSkillOf(p, names); ok {
-			deliveredNames[names[dir]], deliveredDirs[dir] = true, true
+		if path.Base(p) != "SKILL.md" || !strings.HasPrefix(p, hermesSkillsDir+"/") {
+			continue
 		}
+		// A delivered skill the run removed still owns its name.
+		dir := path.Dir(p)
+		deliveredNames[cmp.Or(names[dir], path.Base(dir))], deliveredDirs[dir] = true, true
 	}
 	seeded, shadowing = map[string]bool{}, map[string]bool{}
 	for p := range listed {
@@ -129,4 +133,19 @@ func hermesSkillName(content, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// hermesInstalls implements [memoryStore.Installs] for Hermes: each of the
+// run's skills, which its script copies into `skills/<listed name>/` after
+// the restore ([hermesInstall]).
+func hermesInstalls(req sandbox.RunRequest) (map[string]string, error) {
+	out := map[string]string{}
+	for _, sk := range req.Skills {
+		file, err := skillFile(sk.Listed(), sk.Description, sk.Body)
+		if err != nil {
+			return nil, err
+		}
+		out[path.Join(hermesSkillsDir, hermesSkillDir(sk), "SKILL.md")] = string(file)
+	}
+	return out, nil
 }

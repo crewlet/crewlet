@@ -57,6 +57,11 @@ type memoryLaunch struct {
 	// against.
 	Base map[string]executorkeep.FileBase `json:"base,omitempty"`
 
+	// Installed is each file the run's script installs after the restore
+	// ([memoryStore.Installs]), by its digest: the launch's, as is all of
+	// its directory.
+	Installed map[string]string `json:"installed,omitempty"`
+
 	// Keys is each keyed scope's directory in the box, by its Dir, as the
 	// launch resolved it ([memoryScope.Key]); a keyed scope it does not name
 	// was neither restored nor is taken.
@@ -265,11 +270,13 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	return execOK(ctx, box, cmd, "emptying the seat's memory")
 }
 
-// restoreMemory writes mem into box after its config, skipping a path the
-// config delivered, and records the restore, answering its record's digest;
-// empty where the launch carries no memory.
+// restoreMemory writes req's memory into box after its config, skipping a
+// path the config delivered or the run's script installs, and records the
+// restore, answering its record's digest; empty where the launch carries no
+// memory.
 func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
-	mem *sandbox.HarnessMemory) (string, error) {
+	req sandbox.RunRequest) (string, error) {
+	mem := req.Memory
 	row, on := memoryOf(r.harness.Name())
 	if !on || mem == nil {
 		return "", nil
@@ -290,6 +297,16 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	for _, p := range slices.Concat(delivered.tooLarge, delivered.unread) {
 		rec.Delivered[p] = ""
 	}
+	if row.Installs != nil {
+		files, installErr := row.Installs(req)
+		if installErr != nil {
+			return "", installErr
+		}
+		rec.Installed = map[string]string{}
+		for p, content := range files {
+			rec.Installed[p] = executorkeep.FileDigest(content)
+		}
+	}
 	formats := executorkeep.BuiltinFormats()
 	root := row.Root(paths)
 	var files []sandbox.HarnessMemoryFile
@@ -299,8 +316,8 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		_, isDelivered := rec.Delivered[f.Path]
 		scope, in := row.scopeOf(paths, f.Path)
 		at, placed := row.toBox(f.Path, keys)
-		if !in || !placed || isDelivered || slices.Contains(delivered.inCheckout, scope.stored()) ||
-			!executorkeep.ValidHarnessPath(f.Path) {
+		if !in || !placed || isDelivered || installedIn(rec.Installed, f.Path) ||
+			slices.Contains(delivered.inCheckout, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
 		}
 		files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
@@ -329,6 +346,17 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		return "", fmt.Errorf("executor: recording the seat's memory restore: %w", err)
 	}
 	return memoryLaunchDigest(raw), nil
+}
+
+// installedIn reports whether p lies in a directory the run's script
+// installs, of installed ([memoryLaunch.Installed]).
+func installedIn(installed map[string]string, p string) bool {
+	for i := range installed {
+		if within(p, path.Dir(i)) {
+			return true
+		}
+	}
+	return false
 }
 
 // memoryKeys is each keyed scope of row's directory in box, by its Dir,
@@ -439,7 +467,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	var seeded, shadowing map[string]bool
 	if row.Others != nil {
-		if seeded, shadowing, err = row.Others(ctx, box, row.Root(paths), read, rec.Delivered); err != nil {
+		launched := maps.Clone(rec.Delivered)
+		if launched == nil {
+			launched = map[string]string{}
+		}
+		maps.Copy(launched, rec.Installed)
+		if seeded, shadowing, err = row.Others(ctx, box, row.Root(paths), read, launched); err != nil {
 			return sandbox.MemoryTake{}, err
 		}
 	}
@@ -448,6 +481,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		content := read.files[p]
 		if was, ok := rec.Delivered[p]; ok {
 			if was != executorkeep.FileDigest(content) {
+				take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			}
+			continue
+		}
+		if installedIn(rec.Installed, p) {
+			if rec.Installed[p] != executorkeep.FileDigest(content) {
 				take.LeftOut.Add(p, executorkeep.LeftDelivered)
 			}
 			continue
@@ -478,12 +517,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		take.Changes = append(take.Changes, change)
 	}
 	for _, p := range read.tooLarge {
-		if _, ok := rec.Delivered[p]; !ok && !seeded[p] {
+		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
 			take.LeftOut.Add(p, executorkeep.LeftTooLarge)
 		}
 	}
 	for _, p := range read.unread {
-		if _, ok := rec.Delivered[p]; !ok && !seeded[p] {
+		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
 			take.LeftOut.Add(p, executorkeep.LeftBadPath)
 		}
 	}
