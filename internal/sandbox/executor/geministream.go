@@ -316,6 +316,10 @@ func (d *geminiEvents) statesWhole() bool {
 	return s != nil && s.Total >= s.Input+s.Output+tool
 }
 
+// wholeSpend implements [spendsBesideRecords]: the result's totals are the
+// run's whole spend, its chat file read or not.
+func (d *geminiEvents) wholeSpend() bool { return d.statesWhole() }
+
 // spendGap implements [spendGapper]: cut where the result's totals were not
 // read and the run is charged its chat file's sums, which leave out Gemini
 // CLI's own requests the result would have counted. A run with neither is a

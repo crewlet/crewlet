@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -153,6 +154,64 @@ func TestAHermesCountTheBoxCouldNotTakeIsNeverNone(t *testing.T) {
 		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted")):
 			t.Errorf("%s: the collection is success %v, %q (%v); want it collected, its cap not held", c.name,
 				res.Success, res.Error, err)
+		}
+	}
+}
+
+// A COLLECTION WITH NO PLACE IT BEGAN COUNTS NO FEWER THAN THE STREAM: where the
+// run recorded none, or one that does not read, its capped run is collected
+// with its cap not held, never as a run of no requests.
+//
+// Mutation: take a count that never began for none, and the first row collects
+// as a success.
+func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
+	t.Parallel()
+	for name, start := range map[string]string{"none recorded": "", "one that does not read": "nonsense"} {
+		runner, b := reportedRun(t, executor.Hermes{}, requestStreams[executor.HermesName](1))
+		b.Put(paths(b).HermesRunStart(), start)
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+		if err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+			t.Errorf("%s: success %v, %q (%v); want it collected, its cap not held", name, res.Success, res.Error, err)
+		}
+	}
+}
+
+// A HERMES RECORD THAT IS THERE AND CANNOT BE READ IS NO COUNT: a pipe, which an
+// open would wait on, a directory, a link or a closed file, for the store or for
+// the plugin's record, is answered unread and why, never as no requests.
+//
+// Mutation: count either as none, or open one unjudged, and its rows go red.
+func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
+	sh := prereqtest.OnPath(t, "sh", "the case stands a pipe for a record", "install a POSIX shell")
+	for _, what := range []string{"state.db", "record"} {
+		for how, command := range unreadableBy {
+			t.Run(what+"/"+how, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				dir := t.TempDir()
+				if out, err := exec.CommandContext(ctx, python, "-I", "-c", hermesStore, dir+"/state.db").CombinedOutput(); err != nil {
+					t.Fatalf("writing the store: %v: %s", err, out)
+				}
+				if err := os.WriteFile(dir+"/record", []byte(`{"aux_task":"title_generation"}`+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if out, err := exec.CommandContext(ctx, sh, "-c", command, "sh", dir+"/"+what).CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t", "1",
+					dir+"/record").CombinedOutput()
+				got := strings.TrimSpace(string(out))
+				if how == "closed" && os.Geteuid() == 0 {
+					if err != nil || got != "crewlet-carry ok 5" { // permissions close nothing to root.
+						t.Errorf("answered %q (%v), want the store's 4 and the record's 1", got, err)
+					}
+				} else if err != nil || !strings.HasPrefix(got, "crewlet-carry unread ") {
+					t.Errorf("answered %q (%v), want it unread and why", got, err)
+				}
+			})
 		}
 	}
 }

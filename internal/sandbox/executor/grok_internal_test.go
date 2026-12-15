@@ -480,9 +480,10 @@ func grokDaemonRun(t *testing.T, launch, after map[string][]byte) (Paths, []byte
 		}
 	}
 	put(launch)
-	runSh(t, grokRunStart(p))
+	// The one script's word that it measured the logs, carried to its part after exit.
+	gsz := string(runSh(t, grokRunStart(p)+`printf '%s' "$gsz"`))
 	put(after)
-	return p, runSh(t, grokDaemonUsage(p))
+	return p, runSh(t, "gsz="+gsz+"\n"+grokDaemonUsage(p))
 }
 
 // grokDaemonCharged is what grokEvents charges and counts of a run whose

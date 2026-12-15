@@ -182,19 +182,26 @@ const kimiUsageMark = "crewlet.usage"
 // agent's wire.jsonl in the run's session ([kimiSessionOf]) past the lines it
 // held before the run ([kimiLinesBefore]) — the main agent's requests
 // (`usageScope: turn`), its compactions' (`session`) and each subagent's,
-// which KAP's turns leave out (measured on 2.7.2). A box with no awk adds no
-// mark, and says so.
+// which KAP's turns leave out (measured on 2.7.2). One that is there and
+// cannot be read is said ([unreadRecordShell]), and none is read where the
+// lines it held before cannot be: an earlier run's spend is never charged. A
+// box with no awk adds no mark, and says so.
 func kimiUsage(paths Paths) string {
 	q := shellword.Quote
-	return `if command -v awk > /dev/null 2>&1; then
+	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + kimiUsageMark + `"}'
-  if [ -n "$s" ]; then
-    for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*/wire.jsonl; do
-      [ -f "$w" ] || continue
+  if [ -n "$s" ] && crrecords ` + q(paths.KimiSessions()) + `; then
+    kx=
+    for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*; do
+      if [ -d "$w" ] || [ "${w##*/}" = agents ]; then ! crrecords "$w" || kx=1; fi
+    done
+    [ -n "$kx" ] || crlisted ` + q(paths.KimiSessions()) + `
+    if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*/wire.jsonl; do
+      crrecord "$w" || continue
       before=$(awk -v f="$w" '{ n = $1; sub(/^[0-9]+ /, ""); if ($0 == f) { print n; exit } }' ` +
 		q(paths.KimiLinesBefore()) + ` 2> /dev/null); before=${before:-0}
-      awk -v n="$before" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null
-    done
+      awk -v n="$before" 'NR > n && (index($0, "{\"type\":\"usage.record\"") == 1 || index($0, "{\"type\":\"turn.ended\"") == 1)' "$w" 2> /dev/null || crunread
+    done; fi
   fi
 else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2

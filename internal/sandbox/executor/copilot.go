@@ -424,19 +424,20 @@ func copilotJournalAtLaunch() string {
 // rotation moved them to as well ([copilotLastRotated]), so a run whose harness
 // wrote none spent nothing rather than a run before it. The el lines are
 // skipped in the file named as the launch's head (uh), never in whichever file
-// opens the list. A box with no awk adds no mark, and says so: its spend is not
-// stated.
+// opens the list. A file of them that is there and cannot be read is said
+// ([unreadRecordShell]). A box with no awk adds no mark, and says so: its spend
+// is not stated.
 func copilotUsage() string {
-	return `if command -v awk > /dev/null 2>&1; then
+	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + copilotUsageMark + `"}'
-  if [ -f "$ev" ]; then
+  if crrecords "${ev%/*}" && crrecord "$ev"; then
     set -- "$ev"; uh=$ev; ` + copilotLastRotated("i") + `
     [ "$i" -le "$en" ] || uh=${ev%.jsonl}.$((en + 1)).jsonl
-    while [ "$i" -gt "$en" ]; do if [ -f "${ev%.jsonl}.$i.jsonl" ]; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
+    while [ "$i" -gt "$en" ]; do if crrecord "${ev%.jsonl}.$i.jsonl"; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
     uh=$uh awk -v el="$el" 'FILENAME == ENVIRON["uh"] && FNR <= el { next }
       index($0, "{\"type\":\"session.usage_record\"") == 1 { print; next }
       index($0, "{\"type\":\"session.compaction_complete\"") == 1 && match($0, /"compactionTokensUsed":[{][^{}]*[}]/) {
-        print "{\"type\":\"` + copilotCompactionMark + `\",\"data\":{" substr($0, RSTART, RLENGTH) "}}" }' "$@" 2> /dev/null
+        print "{\"type\":\"` + copilotCompactionMark + `\",\"data\":{" substr($0, RSTART, RLENGTH) "}}" }' "$@" 2> /dev/null || crunread
   fi
 else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2

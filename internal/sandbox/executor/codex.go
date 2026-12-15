@@ -441,15 +441,18 @@ func codexAborted(paths Paths) string {
 // collection reads it ([Runner.ReportedSession]); the rollout lines the run
 // appended of the kinds the result reads go to the stream
 // ([codexRolloutEvent]), each told by the kind its line opens with, as
-// [codexRolloutKinds] matches it; and the session is packed ([codexCapture]).
+// [codexRolloutKinds] matches it, a rollout that is there and cannot be read
+// said ([unreadRecordShell]); and the session is packed ([codexCapture]).
 func codexFinish(paths Paths) string {
 	var b strings.Builder
+	b.WriteString(unreadRecordShell)
 	b.WriteString("finish() {\n")
 	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
 	fmt.Fprintf(&b, `r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
 		shellword.Quote(paths.CodexSessions()))
-	fmt.Fprintf(&b, `[ -z "$r" ] || `+linesPast("before", `"$r"`)+` | grep -E '%s' | sed 's/^/{"type":"%s","line":/; s/$/}/'`+"\n",
-		codexRolloutKinds, codexRolloutEvent)
+	fmt.Fprintf(&b, `if [ -n "$r" ]; then ! crrecord "$r" || `+linesPast("before", `"$r"`)+` | grep -E '%[1]s' | sed 's/^/{"type":"%[2]s","line":/; s/$/}/'
+elif [ -n "$sid" ] && crrecords %[3]s; then cu=$(find %[3]s -name "rollout-*-$sid.jsonl" 2> /dev/null); if [ -n "$cu" ]; then crunread; else crlisted %[3]s; fi; fi`+"\n",
+		codexRolloutKinds, codexRolloutEvent, shellword.Quote(paths.CodexSessions()))
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")
 	return b.String()

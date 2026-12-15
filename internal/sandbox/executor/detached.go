@@ -1281,6 +1281,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
 		undecided, last = streamed.undecided, streamed.last
+		if streamed.unread {
+			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
+				Reason: sandbox.WithheldRefused})
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
+			}
+		}
 	}
 	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
 	// to its cap by the largest, its stream's count of the records it carries
@@ -1317,11 +1324,17 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
 	// asks it.
 	if sc, ok := r.harness.(storeCounted); ok {
-		n, _, err := sc.storeRequests(ctx, box, paths)
+		n, began, err := sc.storeRequests(ctx, box, paths)
 		reason := unreadStore(err)
 		switch {
-		case err == nil:
+		case err == nil && began:
 			requests, undecided = n, 0
+		case err == nil:
+			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
+			// stream's count stands, a lower bound, never none.
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
+			}
 		case reason == "":
 			return sandbox.Result{}, err
 		default:
@@ -2082,6 +2095,9 @@ type decodedStream struct {
 	// ([spendGapper], [Runner.decodeStream]).
 	gap    types.SpendGap
 	gapWhy types.SpendGapWhy
+	// unread is whether the stream said a record of the run unread
+	// ([unreadRecordMark]): its requests and spend are lower bounds.
+	unread bool
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

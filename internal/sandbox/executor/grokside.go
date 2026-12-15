@@ -36,43 +36,53 @@ const grokUsageMark = "crewlet.grok_usage"
 
 // grokRunStart is the part of a run's script that records, as it begins, each
 // daemon log's size in bytes and name, a line each ([Paths.GrokDaemonStart]);
-// none written means the run's requests are not counted off the logs.
+// none written means the run's requests are not counted off the logs, and
+// gsz, the script's, says they were.
 func grokRunStart(paths Paths) string {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	return `rm -f ` + start + ` && { for f in ` + q(paths.GrokDaemonLogs()) + `/*.log; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f##*/}"; fi; done; } > ` +
+	return `gsz=; rm -f ` + start + ` && { for f in ` + q(paths.GrokDaemonLogs()) + `/*.log; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f##*/}"; fi; done; } > ` +
 		start + `.next && mv -f ` + start + `.next ` + start +
-		` || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
+		` && gsz=1 || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
 }
 
 // grokDaemonPast is the shell that prints the daemon logs' request lines
 // written since the launch: each log from its last byte then (a line's end,
 // read as an empty line), one it did not list whole, and each cut on a line
-// of its own, so a line a killed process left unended joins no other. No
-// arithmetic: a size off wc may pass a 32-bit shell's integers.
+// of its own, so a line a killed process left unended joins no other. A log, or
+// their directory, that is there and cannot be read is said
+// ([unreadRecordShell], which its caller defines). No arithmetic: a size off wc
+// may pass a 32-bit shell's integers.
 func grokDaemonPast(paths Paths) string {
 	q := shellword.Quote
-	return `for f in ` + q(paths.GrokDaemonLogs()) + `/*.log; do if [ -f "$f" ] && [ ! -L "$f" ]; then ` +
-		`o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `); ` +
-		`if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi; echo; fi; done | grep ` + q("^"+grokUsagePrefix)
+	return `if crrecords ` + q(paths.GrokDaemonLogs()) + `; then for f in ` + q(paths.GrokDaemonLogs()) +
+		`/*.log; do crrecord "$f" || continue; o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `); ` +
+		`{ if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi || crunread; echo; } | ` +
+		`grep -e ` + q("^"+grokUsagePrefix) + ` -e ` + q("^"+unreadRecordMark+"$") + `; done; fi`
 }
 
 // grokDaemonUsage is the part of a run's script that adds to its stream, once
 // its harness has exited, the mark and the request lines the daemon logs
-// gained ([grokDaemonPast]); nothing where the launch recorded no sizes.
+// gained ([grokDaemonPast]); nothing where the launch recorded no sizes (gsz,
+// [grokRunStart]), and a record of them gone since, or that cannot be read, is
+// said.
 func grokDaemonUsage(paths Paths) string {
-	return `if [ -f ` + shellword.Quote(paths.GrokDaemonStart()) + ` ]; then printf '\n%s\n' ` +
-		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; ` + grokDaemonPast(paths) + `; fi` + "\n"
+	return unreadRecordShell + `if [ -n "$gsz" ]; then printf '\n%s\n' ` +
+		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; if crplain ` + shellword.Quote(paths.GrokDaemonStart()) +
+		`; then ` + grokDaemonPast(paths) + `; else crunread; fi; fi` + "\n"
 }
 
 // storeRequests implements [storeCounted]: the requests the daemon logs gained
 // since the launch, one an invocation however often written; ok is false
-// until the script has recorded the logs' sizes. ONE EXEC A READ, as a box
-// lists no directory.
+// until the script has recorded the logs' sizes. A log, or the sizes, the box
+// cannot read is [errStoreAnswer], never a lower count. ONE EXEC A READ, as a
+// box lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
-	res, err := box.Exec(ctx, `[ -f `+q(paths.GrokDaemonStart())+` ] || exit 0; `+grokDaemonPast(paths)+
-		` | awk 'match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { print "requests " n + 0 }'`,
+	start := q(paths.GrokDaemonStart())
+	res, err := box.Exec(ctx, unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
+		grokDaemonPast(paths)+`; else crunread; fi`+
+		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1 } match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { if (u) print "unread"; else print "requests " n + 0 }'`,
 		sandbox.ExecOptions{})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
@@ -148,9 +158,10 @@ func (g *grokDaemon) line(line []byte) {
 // ([grokEvents.spendGap]). A file newer than the launch's record of the daemon
 // logs ([grokRunStart]) is the run's; where none was written, any file is,
 // since a figure said to be short when it is whole misleads less than the
-// reverse. Before the daemon lines' mark, after which every line is a log's.
+// reverse; so is a directory no find lists, a link or one closed. Before the
+// daemon lines' mark, after which every line is a log's.
 func grokMemoryWritten(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null | head -n 1); else gf=$(find "$gm" -type f 2> /dev/null | head -n 1); fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
+	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -L "$gm" ]; then gf=$gm; elif [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null) || gf=$gm; else gf=$(find "$gm" -type f 2> /dev/null) || gf=$gm; fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
 `, q(paths.GrokHome()), q(paths.GrokDaemonStart()), q(`{"type":"`+grokMemoryMark+`"}`))
 }

@@ -219,8 +219,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	line(`endgw; hput`)
 	line(`st=$(sed -n 's/^Session: *\([A-Za-z0-9_-]*\)$/\1/p' %s 2> /dev/null | head -n 1)`, q(paths.HermesStderr()))
 	b.WriteString(hermesIndex(paths))
-	line(`[ ! -s %s ] || sed 's/^/{"type":"%s","line":/; s/$/}/' %s`, q(paths.HermesRecord()), hermesRequestEvent,
-		q(paths.HermesRecord()))
+	b.WriteString(hermesRecordLines(paths))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where Hermes said so as it exited 1;
 		// the result reads it beside the record's tool rounds
@@ -313,6 +312,15 @@ func hermesStopGateway(paths Paths, gateway time.Duration) string {
 	return fmt.Sprintf(`endgw() { gp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); [ -n "$gp" ] || return 0; gs=$(sed -n 's/.*"start_time": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); if [ -r /proc/"$gp"/stat ]; then [ -n "$gs" ] && [ "$(sed 's/.*) //' /proc/"$gp"/stat | cut -d' ' -f20)" = "$gs" ] || return 0; else case "$(ps -o args= -p "$gp" 2> /dev/null)" in *'gateway run'*) ;; *) return 0;; esac; fi; kill -s TERM -- "-$gp" 2> /dev/null || kill -s TERM "$gp" 2> /dev/null || return 0; i=0; while ! gwgone && [ "$i" -lt %[2]d ]; do sleep 0.1; i=$((i+1)); done; gwgone || kill -s KILL -- "-$gp" 2> /dev/null || kill -s KILL "$gp" 2> /dev/null; return 0; }
 gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$gp"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$gp" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
 `, shellword.Quote(paths.HermesGatewayPID()), int(gateway/(100*time.Millisecond)))
+}
+
+// hermesRecordLines is the part of a run's script that adds to its stream the
+// responses the run's plugin recorded ([hermesRequestEvent]), or that the
+// record is there and cannot be read ([unreadRecordShell]).
+func hermesRecordLines(paths Paths) string {
+	record := shellword.Quote(paths.HermesRecord())
+	return unreadRecordShell + `if crrecord ` + record + `; then sed 's/^/{"type":"` + hermesRequestEvent +
+		`","line":/; s/$/}/' ` + record + " || crunread; fi\n"
 }
 
 // hermesDiscard relaunches the client once where Hermes refused to run the

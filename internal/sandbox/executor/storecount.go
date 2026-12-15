@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -71,8 +72,12 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 	}
 	session, from, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	after := lineCount(from)
-	if !ok || after < 0 || !sandbox.ValidSessionID(session) {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return 0, false, nil
+	}
+	if !ok || after < 0 || !sandbox.ValidSessionID(session) {
+		return 0, false, fmt.Errorf("executor: where the run began in its Hermes session reads %q: %w",
+			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
 	}
 	q := shellword.Quote
 	res, err := box.Exec(ctx, hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d %s",
