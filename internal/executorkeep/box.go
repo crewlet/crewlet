@@ -92,6 +92,10 @@ const (
 	// BoxKeeperGone is when no process of the node keeping it took the ask:
 	// the node holds no presence, or its build seals no box on ask.
 	BoxKeeperGone BoxLoss = "keeper_gone"
+	// BoxSetupUnknown is when its last launch's listing of what its setup left
+	// in its harness's shared memory is unknown, so its take could not bring
+	// that memory back to the setup's.
+	BoxSetupUnknown BoxLoss = "setup_unknown"
 )
 
 // BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
@@ -104,7 +108,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
 	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy, BoxArchiveSlow, BoxKeeperBusy,
-	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone}
+	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

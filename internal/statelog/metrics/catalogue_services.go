@@ -417,7 +417,9 @@ func serviceInstruments() []Instrument {
 				"wait), or kept on another node, asked to seal it, and " +
 				"`archive_slow` (no answer within the launch's wait), " +
 				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
-				"`keeper_gone` (no process of that node took the ask). Mostly " +
+				"`keeper_gone` (no process of that node took the ask), or " +
+				"`setup_unknown` (its last launch's listing of what its setup left " +
+				"in its harness's shared memory is unknown). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
 				"for its conversations.",
 		},

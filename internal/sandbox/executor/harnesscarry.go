@@ -96,6 +96,11 @@ type memoryLaunch struct {
 	// end of: what the launch delivered into it is not known, so it was
 	// neither restored nor is taken ([executorkeep.LeftUnlisted]).
 	Unlisted []string `json:"unlisted,omitempty"`
+
+	// Unread is a launch, of a row with a shared scope, whose read of the
+	// seat's memory failed: nothing of the seat's was emptied or restored, and
+	// nothing is taken; it records the setup listing for the jobs after it.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // setupFile is a file as the box's setup left it: its content's digest and
@@ -476,18 +481,23 @@ func nextListingRecord(r *bufio.Reader) (listingRecord, error) {
 // where this launch carries the seat's memory, empties its scopes: the
 // stored set is the seat's memory, and what an earlier job left in the box
 // was taken at its end or is lost with it. A shared scope keeps what its
-// owners are shown to own ([Runner.clearShared]).
+// owners are shown to own ([Runner.clearShared]). The setup listing is had
+// whether or not the seat's memory was read, for the jobs after this one.
 func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	req sandbox.RunRequest) (setupState, error) {
 	row, on := memoryOf(r.harness.Name())
-	on = on && req.Memory != nil
 	var setup setupState
 	if on {
 		var err error
 		if setup.Files, err = memorySetup(ctx, box, paths, row, req.MemorySetup); err != nil {
 			return setupState{}, err
 		}
+		setup.Lost = map[string]bool{}
+		for _, s := range req.MemorySetup.Lost {
+			setup.Lost[s] = true
+		}
 	}
+	on = on && req.Memory != nil
 	q := shellword.Quote
 	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " +
 		q(paths.memoryOwnerRead()) + " " + q(paths.memorySetupRead())
@@ -507,9 +517,32 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if err := execOK(ctx, box, cmd, "emptying the seat's memory"); err != nil || !on || setup.Files == nil {
 		return setup, err
 	}
-	var err error
-	setup.Lost, err = r.clearShared(ctx, box, paths, row, req, setup.Files)
+	lost, err := r.clearShared(ctx, box, paths, row, &req, setup.Files)
+	maps.Copy(setup.Lost, lost)
 	return setup, err
+}
+
+// RevertSetup brings a kept box's shared memory scopes back to its last
+// setup before its take runs the steps again ([sandbox.SetupReverter]): each
+// emptied of everything but what the listing of the launch whose record
+// digest from names holds, judged and put back as a clear does from that
+// launch's copy. A record not the engine's, or no listing, is
+// [sandbox.ErrSetupUnknown].
+func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) ([]string, error) {
+	row, on := memoryOf(r.harness.Name())
+	if !on || !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }) {
+		return nil, nil
+	}
+	paths := PathsFor(box)
+	setup, err := memorySetup(ctx, box, paths, row, sandbox.MemorySetup{From: from})
+	switch {
+	case err != nil:
+		return nil, err
+	case setup == nil:
+		return nil, sandbox.ErrSetupUnknown
+	}
+	lost, err := r.clearShared(ctx, box, paths, row, nil, setup)
+	return slices.Sorted(maps.Keys(lost)), err
 }
 
 // clearShared empties row's shared scopes in box of everything no owner is
@@ -517,11 +550,12 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 // left there would otherwise load into this seat's run, and be taken for its
 // own. Kept are the harness's own files ([memoryStore.Others]) and its state
 // ([memoryStore.Never]), what the run's script installs ([memoryStore.Installs]),
-// and the box's setup (setup, [memorySetup]) as [judgeSetup] finds it;
-// a directory emptied is removed. A scope in a checkout is the repository's.
-// It answers the scopes whose setup was lost.
+// and the box's setup (setup, [memorySetup]) as [judgeSetup] finds it, the
+// setup's alone for a revert (req nil); a directory emptied is removed. A
+// scope in a checkout is the repository's. It answers the scopes whose setup
+// was lost.
 func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	req sandbox.RunRequest, setup map[string]setupFile) (map[string]bool, error) {
+	req *sandbox.RunRequest, setup map[string]setupFile) (map[string]bool, error) {
 	scopes := sharedListScopes(paths, row)
 	if len(scopes) == 0 {
 		return nil, nil
@@ -540,14 +574,14 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 		return nil, err
 	}
 	var seeded map[string]bool
-	if row.Others != nil {
+	if row.Others != nil && req != nil {
 		if seeded, _, err = row.Others(ctx, box, paths, read, nil); err != nil {
 			return nil, err
 		}
 	}
 	var installs map[string]string
-	if row.Installs != nil {
-		if installs, err = row.Installs(req); err != nil {
+	if row.Installs != nil && req != nil {
+		if installs, err = row.Installs(*req); err != nil {
 			return nil, err
 		}
 	}
@@ -743,8 +777,13 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	req sandbox.RunRequest, setup setupState) (string, error) {
 	mem := req.Memory
 	row, on := memoryOf(r.harness.Name())
-	if !on || mem == nil {
+	shared := slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared })
+	switch {
+	case !on, mem == nil && !shared:
 		return "", nil
+	case mem == nil:
+		return writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: r.harness.Name(), Setup: setup.Files,
+			SetupLost: slices.Sorted(maps.Keys(setup.Lost)), Unread: true})
 	}
 	keys, err := memoryKeys(ctx, box, paths, row)
 	if err != nil {
@@ -815,6 +854,12 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
 		return "", err
 	}
+	return writeMemoryLaunch(ctx, box, paths, rec)
+}
+
+// writeMemoryLaunch writes rec as the box's record of its launch's restore,
+// answering its digest.
+func writeMemoryLaunch(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch) (string, error) {
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return "", fmt.Errorf("executor: recording the seat's memory restore: %w", err)
@@ -929,6 +974,9 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	// A RECORD THAT DOES NOT READ is taken as an empty one: its digest is not
 	// the launch's, so the take names every file it would have applied.
 	_ = json.Unmarshal(raw, &rec)
+	if rec.Unread {
+		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
+	}
 	keys := row.recordedKeys(rec.Keys)
 	setup := setupState{Files: rec.Setup, Lost: map[string]bool{}}
 	for _, s := range rec.SetupLost {

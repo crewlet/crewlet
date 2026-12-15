@@ -667,6 +667,119 @@ func TestAMemoryDirectoryPastAListingIsNamed(t *testing.T) {
 	})
 }
 
+// A KEPT BOX'S SETUP IS ITS LAST LAUNCH'S: its take brings its shared scope
+// back to the setup the last launch listed before the steps run again, the
+// seat's skill and rewrites gone as a new box's would be, and the launch lists
+// and copies afresh, so a step run in every box keeps its update, listed as the
+// setup's, never reverted, never taken; a skill only the box's creation placed
+// lives through every launch. A last listing that is unknown is not reverted.
+//
+// Mutations, each red: keep the creation's copy; take a box whose last
+// listing is unknown.
+func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	created, v1, v2 := hermesSkill("created"), hermesSkill("updated")+"v1\n", hermesSkill("updated")+"v2\n"
+	put(t, home, "skills/created/SKILL.md", created)
+	put(t, home, "skills/updated/SKILL.md", v1)
+	mine := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "skills/mine/SKILL.md", Content: hermesSkill("mine")}}}
+	launch := func(src sandbox.MemorySetup) string {
+		t.Helper()
+		req := sandbox.RunRequest{Memory: mine, MemorySetup: src}
+		setup, err := r.clearMemory(ctx, box, paths, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, err := r.restoreMemory(ctx, box, paths, req, setup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	take := func(src sandbox.MemorySetup, from string) sandbox.MemorySetup {
+		t.Helper()
+		lost, err := r.RevertSetup(ctx, box, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, "skills/mine")); err == nil {
+			t.Error("the kept box's revert left the seat's skill, which a new box would not hold")
+		}
+		put(t, home, "skills/updated/SKILL.md", v2) // a step run in every box
+		src.Lost = lost
+		return src
+	}
+	last := launch(sandbox.MemorySetup{Made: true})
+	for turn := 2; turn <= 3; turn++ {
+		put(t, home, "skills/created/SKILL.md", "the seat's rewrite\n")
+		put(t, home, "skills/updated/SKILL.md", "the seat's rewrite\n")
+		last = launch(take(sandbox.MemorySetup{Made: true}, last))
+		for rel, want := range map[string]string{"skills/created/SKILL.md": created, "skills/updated/SKILL.md": v2} {
+			if got, err := os.ReadFile(filepath.Join(home, rel)); err != nil || string(got) != want {
+				t.Errorf("launch %d: %s holds %q (%v), want %q", turn, rel, got, err, want)
+			}
+		}
+		got, err := r.TakeMemory(ctx, box, nil)
+		if err != nil || leftByPath(got)[hermesSkillsDir] != "" || len(got.Changes) != 0 {
+			t.Errorf("launch %d's take carried %v and named its skills %q (%v), want nothing and nothing",
+				turn, keysOf(changesByPath(got)), leftByPath(got)[hermesSkillsDir], err)
+		}
+	}
+	unknown := launch(sandbox.MemorySetup{})
+	for name, from := range map[string]string{"no record": "", "no listing": unknown, "another record": last} {
+		if _, err := r.RevertSetup(ctx, box, from); !errors.Is(err, sandbox.ErrSetupUnknown) {
+			t.Errorf("%s: the revert answered %v, want the box not taken (%v)", name, err, sandbox.ErrSetupUnknown)
+		}
+	}
+}
+
+// A FAILED READ OF THE SEAT'S MEMORY KEEPS THE SETUP LISTING for the jobs
+// after it in the box: the launch empties and restores nothing and its take
+// carries nothing, but it records the listing, so the next job's shared
+// scope is judged by it, never left out as unknown.
+func TestAFailedReadKeepsTheSetupListingForTheJobsAfter(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+	put(t, home, "memories/MEMORY.md", "an earlier job's")
+	unread := sandbox.RunRequest{MemorySetup: sandbox.MemorySetup{Made: true}}
+	setup, err := r.clearMemory(ctx, box, paths, unread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := r.restoreMemory(ctx, box, paths, unread, setup)
+	if err != nil || first == "" {
+		t.Fatalf("an unread launch recorded %q (%v), want its record", first, err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(home, "memories/MEMORY.md")); string(raw) != "an earlier job's" {
+		t.Errorf("an unread launch emptied the seat's memory to %q", raw)
+	}
+	if take, err := r.TakeMemory(ctx, box, nil); err != nil || len(take.Changes) != 0 || take.Launch != "" {
+		t.Errorf("an unread launch's take carried %v of record %q (%v), want nothing", keysOf(changesByPath(take)),
+			take.Launch, err)
+	}
+	next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: first}}
+	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil || setup.Files == nil {
+		t.Fatalf("the next job carries listing %v (%v), want the unread launch's", setup.Files, err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, next, setup); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil || leftByPath(take)[hermesSkillsDir] != "" {
+		t.Errorf("the next job names its skills %q (%v), want them judged by the listing", leftByPath(take)[hermesSkillsDir],
+			err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "skills/from-setup/SKILL.md")); err != nil {
+		t.Error("the next job's clear removed the setup's skill")
+	}
+}
+
 // THE EXECUTOR'S OWN DIRECTORY IS NEVER MEMORY, the setup's copy in it: no
 // row's scope holds it and every row's never-carried set does.
 func TestTheSetupsCopyIsNeverMemory(t *testing.T) {

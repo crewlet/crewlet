@@ -531,8 +531,9 @@ type keptTake struct {
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
 	// row keeps ([BoxRef.Since]).
 	since coord.Stored[coord.InRuns]
-	// memoryLaunch is a kept box's [KeptBox.MemoryLaunch].
-	memoryLaunch string
+	// setupLost is each shared memory scope the take's revert could not
+	// bring back to the box's last setup ([SetupReverter]).
+	setupLost []string
 }
 
 // takeKept takes the box the turn's base turn left, for a launch that continues
@@ -665,6 +666,18 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if err == nil {
 		runner, err = m.RunnerFor(req.Spec.Harness)
 	}
+	// ITS HARNESS'S SHARED MEMORY BACK TO THE BOX'S LAST SETUP FIRST, so the
+	// steps run again over what a new box's would ([SetupReverter]).
+	var lost []string
+	if reverter, ok := runner.(SetupReverter); ok && err == nil {
+		lost, err = reverter.RevertSetup(ctx, box, r.MemoryLaunch)
+	}
+	if errors.Is(err, ErrSetupUnknown) {
+		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"detail", "the launch starts in a new box")
+		c.dropKept(ctx, r, executorkeep.BoxSetupUnknown)
+		return keptTake{reason: executorkeep.BoxSetupUnknown}
+	}
 	if err == nil {
 		stop := keepProvisioning(ctx, box)
 		err = ApplySetup(ctx, box, slices.Concat(steps, rest[prefix:]), req.Spec.Env)
@@ -678,8 +691,22 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
-	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, memoryLaunch: r.MemoryLaunch}
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, setupLost: lost}
 }
+
+// SetupReverter is a runner that brings a kept box's harness memory back to
+// the box's last setup before the take runs its steps again: each shared
+// scope to what the listing of the launch whose record digest from names
+// holds, judged by content and put back from that launch's copy. lost names
+// each scope it could not; [ErrSetupUnknown] is a last listing not had,
+// whose box is not taken.
+type SetupReverter interface {
+	RevertSetup(ctx context.Context, box Sandbox, from string) (lost []string, err error)
+}
+
+// ErrSetupUnknown is a kept box whose last launch's setup listing is unknown:
+// what of its harness's shared memory is the setup's cannot be told.
+var ErrSetupUnknown = errors.New("sandbox: the kept box's last setup listing is unknown")
 
 // keptOf is the record of the box turn left on this node, false for none: what
 // a next turn's lead is written from before its launch decides

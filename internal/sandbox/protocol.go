@@ -1213,14 +1213,18 @@ type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
 // MemorySetup says where a job's listing of what its box's setup left in the
 // harness's shared memory comes from. Taken in the box after its last setup
-// step and before anything of the seat's runs, it is never taken again over a
-// home a job wrote in: a box a later job continues in carries the listing of
+// step and before anything of the seat's runs, it is never taken over a home
+// a job wrote in: a kept box is brought back to its last setup first
+// ([SetupReverter]), and a box the turn continues in carries the listing of
 // the job it was made for, by that job's record. The zero value is neither,
 // a listing unknown ([executorkeep.LeftSetupUnknown]).
 type MemorySetup struct {
-	// Made is a box made for this job, its setup just applied: the runner
-	// lists it before its clear.
+	// Made is a box whose setup steps just ran, made for this job or kept and
+	// reverted: the runner lists it before its clear.
 	Made bool
+	// Lost is each shared scope, stored, the kept box's revert could not
+	// bring back to its last setup: named, neither restored nor taken.
+	Lost []string
 	// From is the digest of the record ([RunHandle.MemoryLaunch]) of the job
 	// the box was made for, or that carried its listing on; empty where that
 	// job restored no memory.
