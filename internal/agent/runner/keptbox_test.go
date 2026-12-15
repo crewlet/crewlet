@@ -104,6 +104,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Unsealed }},
 		"its node's restores busy": {d: runner.SessionDecision{Moved: executorkeep.BoxRestoreBusy, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Unrestored }},
+		"its setup unknown": {d: runner.SessionDecision{Moved: executorkeep.BoxSetupUnknown, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.SetupUnknown }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

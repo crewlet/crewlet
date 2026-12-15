@@ -161,17 +161,14 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		return nil, nil
 	}
 	// A RECORD NOT THE ONE THE ENGINE HOLDS carries nothing: what the box's
-	// code may have written is never the setup's, a pipe or an oversize file
-	// in its place included.
+	// code may have written is never the setup's, nor one it made unreadable
+	// (a pipe or an oversize file in its place, its mode taken away).
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
-	switch {
-	case errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge):
-		return nil, nil
-	case err != nil:
+	if err != nil && ctx.Err() != nil {
 		return nil, fmt.Errorf("reading the box's memory record for its setup listing: %w", err)
 	}
 	var rec memoryLaunch
-	if memoryLaunchDigest(raw) != src.From || json.Unmarshal(raw, &rec) != nil {
+	if err != nil || memoryLaunchDigest(raw) != src.From || json.Unmarshal(raw, &rec) != nil {
 		rec = memoryLaunch{}
 	}
 	return rec.Setup, nil
@@ -533,10 +530,10 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 // launch's copy, the harness's own files kept as a clear keeps them. A record
 // not the engine's, or no listing, is [sandbox.ErrSetupUnknown].
 func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) ([]string, error) {
-	row, on := memoryOf(r.harness.Name())
-	if !on || !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }) {
+	if !r.RevertsSetup() {
 		return nil, nil
 	}
+	row, _ := memoryOf(r.harness.Name())
 	paths := PathsFor(box)
 	setup, err := memorySetup(ctx, box, paths, row, sandbox.MemorySetup{From: from})
 	switch {
@@ -547,6 +544,13 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	}
 	lost, err := r.clearShared(ctx, box, paths, row, nil, setup)
 	return slices.Sorted(maps.Keys(lost)), err
+}
+
+// RevertsSetup implements [sandbox.SetupReverter]: a harness whose memory
+// shares a scope with the box's setup.
+func (r *Runner) RevertsSetup() bool {
+	row, on := memoryOf(r.harness.Name())
+	return on && slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared })
 }
 
 var _ sandbox.SetupReverter = (*Runner)(nil)

@@ -1244,11 +1244,15 @@ const (
 	// sealed to move while this node's restores stayed busy past the launch's
 	// wait.
 	NextBoxUnrestored NextBox = "unrestored"
+	// NextBoxSetupUnknown is a new box, the one the last turn left, kept or
+	// sealed, naming no record of its setup that its harness's shared memory
+	// could be brought back to.
+	NextBoxSetupUnknown NextBox = "setup_unknown"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored}
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxSetupUnknown}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1321,6 +1325,10 @@ func BuildNextTurn(m NextTurn) string {
 			w.WriteString("The box your last " + said.turn + " left was sealed to move with this " +
 				"conversation, but this node was restoring as many boxes as it holds at once for longer " +
 				"than a launch waits, so it was not restored. ")
+		case NextBoxSetupUnknown:
+			w.WriteString("The box your last " + said.turn + " left could not be brought back to its setup: " +
+				"what its setup put in your harness's memory beside yours could no longer be told, so it was " +
+				"not used. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {

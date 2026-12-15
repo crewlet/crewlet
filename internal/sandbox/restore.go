@@ -1306,14 +1306,15 @@ type SessionContinuation struct {
 	// gone; Replaced in every other box.
 	Base bool
 
-	// Taken, Elsewhere, Gone, Unsealed and Unrestored are the run's prompt for
-	// a Base launch in a new box whose last turn's box another turn took first
-	// ([executorkeep.BoxTaken]), another node keeps ([executorkeep.BoxElsewhere]),
-	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
-	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
-	// restores ([executorkeep.BoxRestoreBusy]): Replaced's, saying so. ""
-	// hands Replaced.
-	Taken, Elsewhere, Gone, Unsealed, Unrestored string
+	// Taken, Elsewhere, Gone, Unsealed, Unrestored and SetupUnknown are the
+	// run's prompt for a Base launch in a new box whose last turn's box another
+	// turn took first ([executorkeep.BoxTaken]), another node keeps
+	// ([executorkeep.BoxElsewhere]), whose home is gone ([executorkeep.BoxGone]),
+	// whose sealed home could not be read back ([executorkeep.BoxArchiveMissing]),
+	// waited past the node's restores ([executorkeep.BoxRestoreBusy]) or named no
+	// setup to bring back ([executorkeep.BoxSetupUnknown]): Replaced's, saying
+	// so. "" hands Replaced.
+	Taken, Elsewhere, Gone, Unsealed, Unrestored, SetupUnknown string
 
 	// Recreated is Brief where the box's container was made again over its
 	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
@@ -1479,8 +1480,9 @@ type LaunchDecision struct {
 	// handed [SessionContinuation.Elsewhere],
 	// [executorkeep.BoxGone], handed [SessionContinuation.Gone],
 	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
-	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
-	// "" for every other brief.
+	// [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored],
+	// or [executorkeep.BoxSetupUnknown], handed
+	// [SessionContinuation.SetupUnknown]; "" for every other brief.
 	Moved executorkeep.BoxLoss
 
 	// Exact says the brief handed is one told by a reading of what the session
@@ -2242,6 +2244,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
 	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":
 		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
+	case req.keptLoss == executorkeep.BoxSetupUnknown && want.SetupUnknown != "":
+		brief, moved = want.SetupUnknown, executorkeep.BoxSetupUnknown
 	}
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,

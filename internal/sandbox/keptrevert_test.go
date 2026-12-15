@@ -15,6 +15,8 @@ import (
 type revertingRunner struct {
 	*FakeRunner
 	lost []string
+	// unknown is a record the runner reads as not the engine's.
+	unknown string
 
 	mu    sync.Mutex
 	at    []int
@@ -26,11 +28,13 @@ func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from strin
 	defer r.mu.Unlock()
 	r.at = append(r.at, len(box.(*FakeSandbox).Execs()))
 	r.froms = append(r.froms, from)
-	if from == "" {
+	if from == "" || from == r.unknown {
 		return nil, ErrSetupUnknown
 	}
 	return r.lost, nil
 }
+
+func (r *revertingRunner) RevertsSetup() bool { return true }
 
 // reverted is the record each revert so far was held to.
 func (r *revertingRunner) reverted() []string {
@@ -125,6 +129,9 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 				if said := meter.said(); said[len(said)-1] != c.count {
 					t.Errorf("t3's box was counted %v, want %s last", said, c.count)
 				}
+				if last := started[len(started)-1]; !c.kept && last.Brief != leadWords["SetupUnknown"] {
+					t.Errorf("t3 was handed %q, want the lead naming its last box's setup unknown", last.Brief)
+				}
 				if !c.kept && !slices.Contains(provider.KilledIDs(), box) {
 					t.Error("the kept box whose last listing is unknown was not reclaimed")
 				}
@@ -164,20 +171,27 @@ func TestAKeptBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 
 // A SEALED BOX IS BROUGHT BACK TO ITS LAST LAUNCH'S SETUP AS A KEPT ONE IS:
 // its row names the record its box was kept under, and the restore's revert
-// is held to it before the steps run again, the job listing afresh; a row
-// naming none is not taken: the turn starts in a new box, counted
-// `setup_unknown`, the restored one deleted.
+// is held to it before the steps run again, the job listing afresh. A row
+// naming none is refused before its take and restore, a record not the
+// engine's once restored: either way the turn starts in a new box, counted
+// `setup_unknown` and handed the lead that says so, and the row is released
+// as a mismatch is, for no turn restores it.
 //
 // Mutations, each red: seal a box naming no record; restore without the
-// revert; take a restore whose revert answers the listing unknown.
+// revert; take a restore whose revert answers the listing unknown; take or
+// restore a row naming no record; keep a row no restore can use; hand the run
+// the lead of any new box.
 func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		records bool
-		count   string
+		records, foreign, restored bool
+		reverts                    int
+		count, release             string
 	}{
-		"reverted": {records: true, count: "restored/"},
-		"unknown":  {count: "fresh/setup_unknown"},
+		"reverted":         {records: true, restored: true, reverts: 1, count: "restored/", release: "restored"},
+		"naming no record": {count: "fresh/setup_unknown", release: "mismatch"},
+		"its record not the engine's": {records: true, foreign: true, reverts: 1, count: "fresh/setup_unknown",
+			release: "mismatch"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -185,6 +199,9 @@ func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 				rig, logbook, provider, _, meter, _, sealed := sealingNode(t, 32<<30)
 				reverter, m := reverting(t, rig, provider, c.records)
 				kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+				if c.foreign {
+					reverter.unknown = kept.MemoryLaunch
+				}
 				evict(t, rig)
 				row, named := sealed.row("t2")
 				if !named || row.MemoryLaunch != kept.MemoryLaunch {
@@ -192,23 +209,31 @@ func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 						named, kept.MemoryLaunch)
 				}
 				restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
-				if got := reverter.reverted(); !slices.Equal(got, []string{kept.MemoryLaunch}) {
-					t.Errorf("the restore reverted against %v, want the sealed box's [%s]", got, kept.MemoryLaunch)
+				if got := reverter.reverted(); len(got) != c.reverts || (c.reverts > 0 && got[0] != kept.MemoryLaunch) {
+					t.Errorf("the restore reverted against %v, want the sealed box's %s %d times", got,
+						kept.MemoryLaunch, c.reverts)
 				}
 				box := rig.get("t3").SandboxID
-				if restored := provider.restoredFrom(box) != ""; restored != c.records {
-					t.Errorf("t3 ran in a restored box: %v, want %v", restored, c.records)
+				if restored := provider.restoredFrom(box) != ""; restored != c.restored {
+					t.Errorf("t3 ran in a restored box: %v, want %v", restored, c.restored)
 				}
 				started := rig.runner.Started()
+				last := started[len(started)-1]
 				want := MemorySetup{Made: true}
-				if c.records {
+				if c.restored {
 					want.Lost = []string{"skills"}
 				}
-				if got := started[len(started)-1].MemorySetup; !reflect.DeepEqual(got, want) {
-					t.Errorf("t3's runner was told its listing comes from %+v, want %+v", got, want)
+				if !reflect.DeepEqual(last.MemorySetup, want) {
+					t.Errorf("t3's runner was told its listing comes from %+v, want %+v", last.MemorySetup, want)
+				}
+				if !c.restored && last.Brief != leadWords["SetupUnknown"] {
+					t.Errorf("t3 was handed %q, want the lead naming its last box's setup unknown", last.Brief)
 				}
 				if said := meter.said(); said[len(said)-1] != c.count {
 					t.Errorf("t3's box was counted %v, want %s last", said, c.count)
+				}
+				if got := sealed.releases(); !slices.Equal(got, []string{"t2/" + c.release}) {
+					t.Errorf("the sealed box was released %v, want once, %s", got, c.release)
 				}
 			})
 		})

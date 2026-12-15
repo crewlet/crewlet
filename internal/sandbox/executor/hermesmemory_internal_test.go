@@ -729,22 +729,32 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 				turn, keysOf(changesByPath(got)), leftByPath(got)[hermesSkillsDir], err)
 		}
 	}
+	record := paths.memoryLaunchRecord()
+	lastRecord, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
 	unknown := launch(sandbox.MemorySetup{})
 	for name, from := range map[string]string{"no record": "", "no listing": unknown, "another record": last} {
 		if _, err := r.RevertSetup(ctx, box, from); !errors.Is(err, sandbox.ErrSetupUnknown) {
 			t.Errorf("%s: the revert answered %v, want the box not taken (%v)", name, err, sandbox.ErrSetupUnknown)
 		}
 	}
-	record := paths.memoryLaunchRecord()
 	for name, replace := range map[string]func() error{
 		"a pipe for its record": func() error { return errors.Join(os.Remove(record), syscall.Mkfifo(record, 0o600)) },
 		"an oversize record": func() error { // never written through the other case's pipe
 			return errors.Join(os.Remove(record),
 				os.WriteFile(record, []byte(strings.Repeat("x", sandbox.MaxFileBytes+1)), 0o600))
 		},
+		"its own record made unreadable": func() error {
+			return errors.Join(os.Remove(record), os.WriteFile(record, lastRecord, 0o600), os.Chmod(record, 0))
+		},
 	} {
 		if err := replace(); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := os.ReadFile(record); err == nil && name == "its own record made unreadable" {
+			t.Fatal("the case's record is readable to the suite's user, which reads any mode: run it unprivileged")
 		}
 		if _, err := r.RevertSetup(ctx, box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
 			t.Errorf("%s: the revert answered %v, want the box not taken (%v)", name, err, sandbox.ErrSetupUnknown)

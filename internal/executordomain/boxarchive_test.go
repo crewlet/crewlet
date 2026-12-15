@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,58 @@ func TestASealedBoxsRowNamesItsLastLaunchsMemoryRecord(t *testing.T) {
 		env.V <= 17 {
 		t.Errorf("a name carrying its memory record is stamped %d (%v), want the %d its gate asks, above the "+
 			"box archive op's 17", env.V, err, executordomain.BoxArchiveVersion)
+	}
+}
+
+// A SEALED BOX'S ROW CROSSES THE LOG WHOLE: every field of the sandbox's row,
+// named as the engine names it ([executordomain.NewBoxArchiveOf]) and taken
+// by its next turn, reads back from the store as it was, the log's own
+// instant of the name its MadeAt.
+//
+// Mutation: drop any field from NewBoxArchiveOf, the apply or the read, and
+// it goes red.
+func TestASealedBoxsRowCrossesTheLogWhole(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	ctx := t.Context()
+	base, taker := newTurnID(), newTurnID()
+	n.recorded(newCaptureOf("ana", "chat:a", base, 1, 1<<20, 64<<20))
+	n.completed("ana", base, "chat:a")
+	want := executorkeep.BoxArchiveRow{Handle: "ana", Turn: base, ConversationKey: "chat:a",
+		Object: objstore.Object{Key: objstore.KeyAt(writerClock), Hash: objstore.HashOf([]byte("box/" + base)),
+			Size: 1 << 20},
+		Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img", Harness: "claude-code",
+		Cell: "container", Setup: "setup-1", BoxSince: writerClock.Add(-time.Hour),
+		LeftOut: []string{".config/tool/token"}, LeftOutMore: 2, MemoryLaunch: strings.Repeat("cd", 32),
+		TakenBy: taker}
+	if _, err := n.writer.NameBoxArchive(ctx, engineCall(),
+		executordomain.NewBoxArchiveOf(want, executorkeep.BoxArchiveMaxBytes)); err != nil {
+		t.Fatalf("name the base's box: %v", err)
+	}
+	if _, err := n.writer.Begin(ctx, engineCall(), beginFrom(n.headOf("ana", "chat:a"), "ana", taker,
+		"chat:a")); err != nil {
+		t.Fatalf("begin the taker: %v", err)
+	}
+	if _, err := n.writer.TakeBoxArchive(ctx, engineCall(), "ana", "chat:a", base, want.Object.Key,
+		taker); err != nil {
+		t.Fatalf("the taker's take: %v", err)
+	}
+	got, err := n.reader().BoxArchive(ctx, "ana", base, statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MadeAt.IsZero() {
+		t.Error("the row names no instant the log named it at")
+	}
+	want.MadeAt = got.MadeAt
+	rv := reflect.ValueOf(want)
+	for i := range rv.NumField() {
+		if rv.Field(i).IsZero() {
+			t.Errorf("the case's row sets no %s, so its crossing is not held", rv.Type().Field(i).Name)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the sealed box's row crossed as\n%+v\nwant\n%+v", got, want)
 	}
 }
 
