@@ -1,7 +1,12 @@
 package executor
 
 import (
+	"archive/tar"
+	"bytes"
+	"cmp"
+	"compress/gzip"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -140,7 +145,9 @@ func planKeptApart(t *testing.T, paths Paths) []string {
 	return append(kept,
 		claude+"/projects/*/memory", claude+"/settings.json", claude+"/settings.local.json",
 		claude+"/hooks", claude+"/CLAUDE.md", claude+"/.credentials.json", paths.Home+"/.claude.json",
-		qwen+"/settings.json", qwen+"/QWEN.md", qwen+"/oauth_creds.json")
+		qwen+"/settings.json", qwen+"/QWEN.md", qwen+"/oauth_creds.json",
+		paths.AgyHome()+"/settings.json", paths.AgyHome()+"/mcp", paths.Home+"/.gemini/GEMINI.md",
+		paths.Home+"/.gemini/AGENTS.md")
 }
 
 // pathsOverlap reports whether a and b, either a glob, are one path or one
@@ -356,7 +363,8 @@ func TestATrimmedArchiveKeepsEveryPlanMember(t *testing.T) {
 // ([Runner.shedOf]); one still past with every plan file shed is put back as
 // tar made it, naming nothing, for the take to refuse whole. A path past the
 // bound, or a name no word can hold (a space, a newline), is shed and counted,
-// never named or printed. Claude Code's pack (tasks/<s>/) and Qwen Code's.
+// never named or printed. Claude Code's pack (tasks/<s>/), Qwen Code's and
+// Antigravity CLI's (brain/<s>/*.md).
 //
 // Mutations, each red: shed without naming; never shed (the take refuses the
 // session whole); shed the smallest first; keep a pack shed while still past;
@@ -379,6 +387,8 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 		// names, or holds a byte no word can, so the word counts it rather
 		// than names it.
 		counted bool
+		// session is the session's id, "x" where unset.
+		session string
 	}
 	// unnamedPack is Claude Code's pack whose largest plan file is name, one
 	// no word can hold.
@@ -391,7 +401,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 			return member
 		}, func(p Paths, at packAt, points trimPoints) string {
 			return "s=x packed=\n" + claudePack(p, at, points)
-		}, "tasks/x/" + name, []string{"tasks/x/1.json"}, true}
+		}, "tasks/x/" + name, []string{"tasks/x/1.json"}, true, ""}
 	}
 	packs := map[string]pack{
 		"Claude Code": {ClaudeCodeName, func(p Paths) string {
@@ -402,7 +412,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 			return member
 		}, func(p Paths, at packAt, points trimPoints) string {
 			return "s=x packed=\n" + claudePack(p, at, points)
-		}, "tasks/x/big.json", []string{"tasks/x/1.json"}, false},
+		}, "tasks/x/big.json", []string{"tasks/x/1.json"}, false, ""},
 		"Claude Code, a long name": {ClaudeCodeName, func(p Paths) string {
 			member := "projects/" + claudeProjectDir + "/x.jsonl"
 			planWrite(t, filepath.Join(p.ClaudeConfigDir(), member), record)
@@ -411,7 +421,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 			return member
 		}, func(p Paths, at packAt, points trimPoints) string {
 			return "s=x packed=\n" + claudePack(p, at, points)
-		}, "tasks/x/" + long, []string{"tasks/x/1.json"}, true},
+		}, "tasks/x/" + long, []string{"tasks/x/1.json"}, true, ""},
 		"Claude Code, a name no word holds":  unnamedPack("big plan.json"),
 		"Claude Code, a name with a newline": unnamedPack("big.json\n1 1.json"),
 		"Qwen Code": {QwenCodeName, func(p Paths) string {
@@ -422,7 +432,16 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 		}, func(p Paths, at packAt, points trimPoints) string {
 			h := qwenTrimHarness
 			return "s=x cm=" + shellword.Quote(h.member) + " packed=\n" + chatPackAt(p, at, h.cfg(p), h.t, points)
-		}, "todos/x.json", nil, false},
+		}, "todos/x.json", nil, false, ""},
+		"Antigravity CLI": {AntigravityCLIName, func(p Paths) string {
+			planWrite(t, filepath.Join(p.AgyConversations(), agyShedSession+".db"), record)
+			planWrite(t, filepath.Join(p.AgyBrain(), agyShedSession, "task.md"), big)
+			planWrite(t, filepath.Join(p.AgyBrain(), agyShedSession, "task.md.metadata.json"), small)
+			return "conversations/" + agyShedSession + ".db"
+		}, func(p Paths, at packAt, points trimPoints) string {
+			return "s=" + agyShedSession + " packed=\n" + agyPackAt(p, at, points)
+		}, "brain/" + agyShedSession + "/task.md", []string{"brain/" + agyShedSession + "/task.md.metadata.json"},
+			false, agyShedSession},
 	}
 	for name, c := range packs {
 		for _, at := range []struct {
@@ -455,7 +474,7 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 						at.shed)
 				}
 				word := planRead(t, planShedMarkOf(dest))
-				got := parseShedMark(word, int64(len(archive)), sessionPlans[c.runner], "x")
+				got := parseShedMark(word, int64(len(archive)), sessionPlans[c.runner], cmp.Or(c.session, "x"))
 				want := &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: c.shed,
 					Bytes: int64(len(big))}}}
 				if c.counted {
@@ -471,6 +490,10 @@ func TestAPlanPastTheBoundIsShedAndNamed(t *testing.T) {
 		}
 	}
 }
+
+// agyShedSession is the conversation an Antigravity CLI shed packs: an id of
+// its shape, which its pack holds every session to ([agyIDShape]).
+const agyShedSession = "11111111-2222-4333-8444-0000000000b3"
 
 // A SHED WORD HOLDS SIZES PAST 32 BITS: the pack's word ([planShedMarked]) is
 // written by awk, which sums the files it counts in doubles, never by the
@@ -500,4 +523,80 @@ func TestAShedWordHoldsSizesPast32Bits(t *testing.T) {
 	if got := parseShedMark(word, int64(len("archive")), sessionPlans[ClaudeCodeName], "x"); !reflect.DeepEqual(got, want) {
 		t.Errorf("the word %q reads as %+v, want %+v", word, got, want)
 	}
+}
+
+// AN ANTIGRAVITY CONVERSATION'S ARTIFACTS TRAVEL WITH IT, AND NOTHING ELSE OF
+// ITS BRAIN: the pack takes its store, its record and each plain
+// brain/<s>/*.md and *.md.metadata.json, never a link, a medium, a dot file,
+// .system_generated/'s other files or another conversation's; the restore
+// puts the archive's over the box's, removes the box's where the archive holds
+// none, and leaves another conversation's alone.
+//
+// Mutations, each red: drop a pattern from agy's row; pack a link; restore
+// without planRestore; remove every conversation's artifacts.
+func TestAnAntigravityConversationsArtifactsTravelWithIt(t *testing.T) {
+	t.Parallel()
+	const session, other = "11111111-2222-4333-8444-0000000000b1", "11111111-2222-4333-8444-0000000000b2"
+	src := Paths{Home: t.TempDir()}
+	brain := func(p Paths, s, name string) string { return filepath.Join(p.AgyBrain(), s, name) }
+	planWrite(t, filepath.Join(src.AgyConversations(), session+".db"), "SQLite format 3\x00store")
+	planWrite(t, brain(src, session, ".system_generated/logs/transcript.jsonl"), "{}\n")
+	planWrite(t, brain(src, session, ".system_generated/steps/1.json"), "generated")
+	for name, body := range map[string]string{"task.md": "- [ ] task", "task.md.metadata.json": `{"Summary":"s"}`,
+		"implementation_plan.md": "# plan", "shot.png": "png", ".hidden.md": "dot"} {
+		planWrite(t, brain(src, session, name), body)
+	}
+	planWrite(t, filepath.Join(src.Home, "elsewhere.md"), "a link's target")
+	if err := os.Symlink(filepath.Join(src.Home, "elsewhere.md"), brain(src, session, "linked.md")); err != nil {
+		t.Fatal(err)
+	}
+	planWrite(t, brain(src, other, "task.md"), "the other conversation's")
+	staged, dest := src.SessionPackStaging("agy"), src.SessionPackHeld("agy")
+	script := "s=" + session + " packed=\n" + agyPackAt(src, packAt{staged: staged, dest: dest}, trimAt()) +
+		`[ -n "$packed" ] || exit 9`
+	if _, errText, code := codexShell(t, src.Home, script); code != 0 {
+		t.Fatalf("the pack exited %d: %s", code, errText)
+	}
+	members := codexMembers(t, codexFile(t, dest))
+	b := "brain/" + session + "/"
+	want := []string{b + ".system_generated/logs/transcript.jsonl", b + "implementation_plan.md", b + "task.md",
+		b + "task.md.metadata.json", "conversations/" + session + ".db"}
+	if got := slices.Sorted(maps.Keys(members)); !slices.Equal(got, want) {
+		t.Fatalf("the archive holds %q, want %q", got, want)
+	}
+	if first := codexFirstMember(t, codexFile(t, dest)); first != "conversations/"+session+".db" {
+		t.Errorf("the archive opens with %s, want the conversation's store", first)
+	}
+
+	box := Paths{Home: t.TempDir()}
+	planWrite(t, box.SessionCarried(), string(codexFile(t, dest)))
+	planWrite(t, brain(box, session, "task.md"), "the box's own")
+	planWrite(t, brain(box, session, "stale.md"), "the box's own, which the archive does not hold")
+	planWrite(t, brain(box, other, "task.md"), "the other conversation's")
+	if _, errText, code := codexShell(t, box.Home, "s="+session+"\n"+agyRestore(box)); code != 0 {
+		t.Fatalf("the restore exited %d: %s", code, errText)
+	}
+	for name, want := range map[string]string{"task.md": "- [ ] task", "task.md.metadata.json": `{"Summary":"s"}`,
+		"implementation_plan.md": "# plan", "stale.md": ""} {
+		if got := planRead(t, brain(box, session, name)); got != want {
+			t.Errorf("the box holds %q as %s, want %q", got, name, want)
+		}
+	}
+	if got := planRead(t, brain(box, other, "task.md")); got != "the other conversation's" {
+		t.Errorf("the restore left the other conversation's task.md as %q", got)
+	}
+}
+
+// codexFirstMember is the name of an archive's first member.
+func codexFirstMember(t *testing.T, archive []byte) string {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatalf("the archive is not gzip: %v", err)
+	}
+	h, err := tar.NewReader(zr).Next()
+	if err != nil {
+		t.Fatalf("reading the archive's first member: %v", err)
+	}
+	return h.Name
 }

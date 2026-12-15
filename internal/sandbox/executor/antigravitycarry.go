@@ -17,8 +17,9 @@ import (
 // `brain/<id>/.system_generated/logs/transcript.jsonl`, the conversation's
 // record, which a resume appends to where it finds it and starts afresh where
 // it does not (measured on 1.5.30), and which the engine reads
-// ([agyTranscriptMember]). The store passes the scrub at its own length
-// ([rewriteStore]). A layout an older reader cannot read is a new format.
+// ([agyTranscriptMember]); then its plan files ([sessionPlans]). The store
+// passes the scrub at its own length ([rewriteStore]). A layout an older
+// reader cannot read is a new format.
 const agyArchiveFormat = 1
 
 // ArchiveFormat is the layout a run packs its conversation in ([carrier]).
@@ -130,7 +131,8 @@ func agySessionGate(session Session, paths Paths, rewired bool) string {
 // unpacked in staging; its store a plain file and no link anywhere in it,
 // since its files are moved into the home and written by the harness; the
 // box's copy, its write-ahead log and the record's directory removed; the
-// store moved in, and the record where the archive holds one.
+// store moved in, the record where the archive holds one, and its plan files
+// over the box's ([planRestore]).
 func agyRestore(paths Paths) string {
 	q := shellword.Quote
 	in := paths.SessionStaging() + "/in"
@@ -146,6 +148,7 @@ func agyRestore(paths Paths) string {
 		`mv "$y" ` + agyConversation(paths),
 		`t=` + q(in) + `/brain/"$s"/.system_generated/logs/transcript.jsonl`,
 		`{ [ ! -f "$t" ] || { mkdir -p ` + logs + ` && mv "$t" ` + logs + `/transcript.jsonl; }; }`,
+		planRestore(AntigravityCLIName, paths, q(in)),
 	}, " && ")
 }
 
@@ -153,22 +156,23 @@ func agyRestore(paths Paths) string {
 // its harness has exited ([agyPackAt]): nothing to pack is said nowhere, a
 // failed pack on the error stream, and the run's status is never the pack's.
 func agyCapture(paths Paths) string {
-	return agyPackAt(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
+	return agyPackAt(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()}, trimAt())
 }
 
 // agyPackAt packs the conversation "$s" names into at.staged and moves it over
 // at.dest, its digest kept ([packDigest]): its store, then its record where
-// the box holds it ([agyArchiveFormat]); packed=1 where it did. NEVER BESIDE A
+// the box holds it, then its plan files ([agyArchiveFormat]), shed past shed's
+// bound ([planShed]); packed=1 where it did. NEVER BESIDE A
 // WORKING HARNESS, nor where a write-ahead log is left beside the store (a
 // harness killed before it checkpointed): 1.5.30 keeps the store in WAL mode,
 // writing the log while it runs and folding it in as it exits (measured), so a
 // copy of the store alone then lacks the conversation's last steps, and one
 // of both may be torn. Either is said and packs nothing.
-func agyPackAt(paths Paths, at packAt) string {
+func agyPackAt(paths Paths, at packAt, shed trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
-	in, capture, errFile := q(at.staged+"/in"), q(at.staged+"/capture"), q(at.staged+"/error")
+	capture, errFile := q(at.staged+"/capture"), q(at.staged+"/error")
 	db := agyConversation(paths)
 	logs := agyTranscriptDir(paths)
 	line(`case "$s" in %s) ;; *) if [ -s %s ] && [ ! -L %s ]; then`, agyIDShape, db, db)
@@ -179,10 +183,12 @@ func agyPackAt(paths Paths, at packAt) string {
 		line(`  if [ -s %s-wal ]; then`, db)
 		line(`    echo "crewlet: the conversation $s was not packed to be continued in another box: Antigravity CLI ended before it folded its write-ahead log into its store" >&2`)
 		line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
-		line(`    rm -rf %[1]s; am=conversations; if mkdir -p %[2]s/conversations && cp %[3]s %[2]s/conversations/"$s".db 2>> %[4]s && `+
-			`{ [ ! -f %[5]s/transcript.jsonl ] || [ -L %[5]s/transcript.jsonl ] || { mkdir -p %[2]s/brain/"$s"/.system_generated/logs && cp %[5]s/transcript.jsonl %[2]s/brain/"$s"/.system_generated/logs/ 2>> %[4]s && am="$am brain"; }; } && `+
-			`tar -czf %[6]s -C %[2]s $am < /dev/null > /dev/null 2>> %[4]s && %[7]s && %[8]s && mv -f %[6]s %[9]s; then packed=1; else echo "crewlet: the conversation $s was not packed to be continued in another box: $(cat %[4]s 2> /dev/null)" >&2; fi`,
-			q(at.staged), in, db, errFile, logs, capture, packDigest(paths, "s", at.staged), packUnmark(at.dest), q(at.dest))
+		line(`    set -- conversations/"$s".db`)
+		line(`    if [ -f %[1]s/transcript.jsonl ] && [ ! -L %[1]s/transcript.jsonl ]; then set -- "$@" brain/"$s"/.system_generated/logs/transcript.jsonl; fi`, logs)
+		b.WriteString(planMembers(AntigravityCLIName, paths, "    "))
+		line(`    rm -rf %[1]s; if mkdir -p %[1]s && tar -czf %[2]s -C %[3]s "$@" < /dev/null > /dev/null 2>> %[4]s && %[5]s && %[6]s && %[7]s && mv -f %[2]s %[8]s; then packed=1; %[9]s; else echo "crewlet: the conversation $s was not packed to be continued in another box: $(cat %[4]s 2> /dev/null)" >&2; fi`,
+			q(at.staged), capture, q(paths.AgyHome()), errFile, planShed(AntigravityCLIName, paths, shed, at.staged),
+			packDigest(paths, "s", at.staged), packUnmark(at.dest), q(at.dest), planShedMarked(at.dest))
 		line(`    rm -rf %s`, q(at.staged))
 		line(`  else`)
 		line(`    echo 'crewlet: this box has no tar and gzip, so the conversation was not packed to be continued in another box' >&2`)
@@ -198,7 +204,7 @@ func agyPackAt(paths Paths, at packAt) string {
 // ([agyPackAt]). No [saver]: a save is made beside a working harness.
 func (AntigravityCLI) Pack(paths Paths, session, staged, dest string, working bool) string {
 	return "s=" + shellword.Quote(session) + " packed=\n" +
-		agyPackAt(paths, packAt{staged: staged, dest: dest, working: working}) +
+		agyPackAt(paths, packAt{staged: staged, dest: dest, working: working}, trimAt()) +
 		fmt.Sprintf("case \"$s\" in %s) exit %d;; esac\n[ -s %s ] || exit %d\n[ -n \"$packed\" ] || exit %d\n",
 			agyIDShape, packNothing, agyConversation(paths), packNothing, packFailed)
 }

@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	pathpkg "path"
 	"strconv"
 	"strings"
 
@@ -61,7 +62,7 @@ func planShed(runner string, paths Paths, at trimPoints, staged string) string {
 	rels := make([]string, len(row.Paths))
 	for i, p := range row.Paths {
 		rel, test := planShellPath(p.Pattern)
-		present[i] = fmt.Sprintf(`[ %s %s/%s ]`, test, q(root), rel)
+		present[i] = planPresent(q(root), rel, test)
 		rels[i] = rel
 	}
 	// THE PLAN FILES LEFT IN THE UNPACKED COPY, largest first, as `<bytes> <path>`,
@@ -246,6 +247,13 @@ func shedPathOf(row planStore, session, p string) bool {
 	}
 	for _, path := range row.Paths {
 		named := strings.ReplaceAll(path.Pattern, sessionToken, session)
+		if _, glob := planGlobDir(named); glob {
+			// As the shell globs: no dot file, nothing below the directory.
+			if ok, err := pathpkg.Match(named, p); err == nil && ok && !strings.HasPrefix(pathpkg.Base(p), ".") {
+				return true
+			}
+			continue
+		}
 		if dir, isDir := strings.CutSuffix(named, "/"); isDir {
 			if under, ok := strings.CutPrefix(p, dir+"/"); ok && under != "" {
 				return true

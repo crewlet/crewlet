@@ -55,7 +55,9 @@ type planStore struct {
 // planPath is one plan or task file a planFiles runner keeps.
 type planPath struct {
 	// Pattern is relative to the row's Root, sessionToken standing for the
-	// session's id; a trailing slash names a directory, packed whole.
+	// session's id; a trailing slash names a directory, packed whole, and a
+	// last element holding `*` each plain file directly in its directory it
+	// matches, as the shell globs it (no dot file).
 	Pattern string
 	// Format is what the file holds.
 	Format string
@@ -67,11 +69,17 @@ const sessionToken = "<s>"
 // sessionPlans is every registered runner's plan store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsPlanStore).
 var sessionPlans = map[string]planStore{
-	AntigravityCLIName: {Kind: planInRecord,
-		Why: "1.5.30's update_steps writes the run's steps to conversations/<session>.db and its transcript, " +
-			"which the pack carries; restored into a fresh home and resumed, the next request held the steps. " +
-			"An artifact write_file puts under brain/<session>/ (task.md, implementation_plan.md) is left behind: " +
-			"its content travels in the record's write_file call",
+	AntigravityCLIName: {Kind: planFiles, Root: Paths.AgyHome,
+		Paths: []planPath{
+			{Pattern: "brain/" + sessionToken + "/*.md", Format: "Markdown, an artifact the model wrote"},
+			{Pattern: "brain/" + sessionToken + "/*.md.metadata.json", Format: "JSON, an artifact's metadata"},
+		},
+		Why: "1.5.30's write_file with ArtifactMetadata writes brain/<session>/task.md and " +
+			"implementation_plan.md, each beside a .md.metadata.json, which a resume edits in place; restored into " +
+			"a fresh home and resumed, an edit of task.md landed, and failed without them. Its update_steps steps " +
+			"are in conversations/<session>.db and the transcript, which the pack carries. Media, scratch/, " +
+			".user_uploaded/ and .system_generated/ stay behind: none is a plan, and the transcript there " +
+			"travels as the record",
 		Fixture: "testdata/agy/1.5.30/plans"},
 	ClaudeCodeName: {Kind: planFiles, Root: Paths.ClaudeConfigDir,
 		Paths: []planPath{{Pattern: "tasks/" + sessionToken + "/", Format: "JSON, a file a task, beside a lock"}},
@@ -132,6 +140,11 @@ func planMembers(runner string, paths Paths, indent string) string {
 	var b strings.Builder
 	for _, p := range row.Paths {
 		rel, test := planShellPath(p.Pattern)
+		if dir, ok := planGlobDir(rel); ok {
+			fmt.Fprintf(&b, "%sfor psm in %s/%s; do if [ -f \"$psm\" ] && [ ! -L \"$psm\" ]; then set -- \"$@\" %s/\"${psm##*/}\"; fi; done\n",
+				indent, q(root), rel, dir)
+			continue
+		}
 		fmt.Fprintf(&b, "%sif [ %s %s/%s ] && [ ! -L %s/%s ]; then set -- \"$@\" %s; fi\n",
 			indent, test, q(root), rel, q(root), rel, rel)
 	}
@@ -154,6 +167,13 @@ func planRestore(runner string, paths Paths, in string) string {
 	for _, p := range row.Paths {
 		rel, test := planShellPath(p.Pattern)
 		box, from := q(root)+"/"+rel, in+"/"+rel
+		if dir, ok := planGlobDir(rel); ok {
+			// Each a step of its own, so the chain is the loop's own word.
+			steps = append(steps, fmt.Sprintf(`{ psr=; for psm in %[1]s; do if [ -f "$psm" ] || [ -L "$psm" ]; then rm -f "$psm" || psr=1; fi; done; `+
+				`for psm in %[2]s; do if [ -f "$psm" ] && [ ! -L "$psm" ]; then { mkdir -p %[3]s && mv -f "$psm" %[3]s/; } || psr=1; fi; done; [ -z "$psr" ]; }`,
+				box, from, q(root)+"/"+dir))
+			continue
+		}
 		steps = append(steps, fmt.Sprintf(`{ rm -rf %[1]s && { [ ! %[3]s %[2]s ] || [ -L %[2]s ] || { mkdir -p "$(dirname %[1]s)" && mv -f %[2]s %[1]s; }; }; }`,
 			box, from, test))
 	}
@@ -162,11 +182,33 @@ func planRestore(runner string, paths Paths, in string) string {
 
 // planShellPath is a pattern as a shell word relative to its root, the
 // session's id as "$s" and no trailing slash, and the test that finds it: -d
-// for a directory, -f for a file.
+// for a directory, -f for a file or a glob's ([planGlobDir]).
 func planShellPath(pattern string) (rel, test string) {
 	test = "-f"
 	if strings.HasSuffix(pattern, "/") {
 		test, pattern = "-d", strings.TrimSuffix(pattern, "/")
 	}
 	return strings.ReplaceAll(pattern, sessionToken, `"$s"`), test
+}
+
+// planGlobDir is the directory, as a shell word relative to the root, of a
+// shell path ([planShellPath]) whose last element is a glob; false for one
+// naming a file or a directory.
+func planGlobDir(rel string) (string, bool) {
+	i := strings.LastIndex(rel, "/")
+	if i < 0 || !strings.Contains(rel[i+1:], "*") {
+		return "", false
+	}
+	return rel[:i], true
+}
+
+// planPresent is the shell test that the box holds the session's plan file
+// rel names under root (shell words): one plain file a glob matches, or the
+// file or directory, never a link.
+func planPresent(root, rel, test string) string {
+	if _, ok := planGlobDir(rel); ok {
+		return fmt.Sprintf(`{ psq=; for psm in %s/%s; do if [ -f "$psm" ] && [ ! -L "$psm" ]; then psq=1; fi; done; [ -n "$psq" ]; }`,
+			root, rel)
+	}
+	return fmt.Sprintf(`[ %s %s/%s ]`, test, root, rel)
 }
