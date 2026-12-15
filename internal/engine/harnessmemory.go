@@ -140,10 +140,10 @@ type harnessMemoryWrites struct {
 	log     harnessLogWrites
 	objects func() (harnessObjects, error)
 
-	// readers says whether every node applying the executor log reads a
-	// record of a seat's harness files (executordomain.HarnessRecordVersion),
-	// and why not.
-	readers func(ctx context.Context) (bool, string)
+	// readers is whether every node applying the executor log reads a
+	// record of a seat's harness files (executordomain.HarnessRecordVersion):
+	// yes, below, or not known.
+	readers func(ctx context.Context) harnessReaders
 }
 
 var _ sandbox.MemoryWrites = harnessMemoryWrites{}
@@ -162,30 +162,43 @@ func harnessMemoryOf(e *Engine) sandbox.MemoryWrites {
 			}
 			return store, nil
 		},
-		readers: func(ctx context.Context) (bool, string) {
+		readers: func(ctx context.Context) harnessReaders {
 			answer := e.executorMediaRead(ctx)
-			return answer.harness, cmp.Or(answer.unread, answer.below)
+			if !answer.harness.reads && answer.harness.below == "" {
+				// A GATE THAT COULD NOT READ THE READERS AT ALL says why on the
+				// media's answer, never the harness's.
+				answer.harness.unread = cmp.Or(answer.harness.unread, answer.unread)
+			}
+			return answer.harness
 		}}
 }
 
 // ApplyMemory applies c onto the executor log: once every node applying it
 // reads a record of harness files, with each file the request has no room
-// for sealed first, and every file named [executorkeep.LeftUnapplied] where
-// the readers are below or unsaid, or a data node refuses the request's
-// shape (an older build mid-roll, [estate.ErrUnknownKeys]).
+// for sealed first. Applied nowhere, never waited for: every file is named
+// [executorkeep.LeftUnapplied] where a reader is below or a data node refuses
+// the request's shape (an older build mid-roll, [estate.ErrUnknownKeys]), and
+// [executorkeep.LeftReadersUnknown] where the readers could not be read.
 func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCapture) (executorkeep.LeftOuts, error) {
-	unapplied := func() executorkeep.LeftOuts {
-		left := c.LeftOut
+	unapplied := func(why executorkeep.LeftOutReason) executorkeep.LeftOuts {
+		var left executorkeep.LeftOuts
 		for _, f := range c.Changes {
-			left.Add(f.Path, executorkeep.LeftUnapplied)
+			left.Add(f.Path, why)
 		}
+		left.Join(c.LeftOut)
 		return left
 	}
-	if ok, why := w.readers(ctx); !ok {
+	switch readers := w.readers(ctx); {
+	case readers.below != "":
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
-			"files", len(c.Changes), "detail", "not every node applying the executor log is known to read a "+
-				"seat's harness files: "+why)
-		return unapplied(), nil
+			"files", len(c.Changes), "detail", "a node applying the executor log reads short of a seat's "+
+				"harness files: "+readers.below)
+		return unapplied(executorkeep.LeftUnapplied), nil
+	case !readers.reads:
+		log.WarnContext(ctx, "harness_memory_readers_unknown", "seat", c.Handle, "harness", c.Harness,
+			"files", len(c.Changes), "detail", "which record version every node applying the executor log "+
+				"reads could not be read: "+readers.unread)
+		return unapplied(executorkeep.LeftReadersUnknown), nil
 	}
 	changes, left, err := w.fit(ctx, c)
 	if err != nil {
@@ -198,7 +211,7 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	if unknown := new(*estate.ErrUnknownKeys); errors.As(err, unknown) {
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", "a data node refused the apply's shape: "+err.Error())
-		return unapplied(), nil
+		return unapplied(executorkeep.LeftUnapplied), nil
 	}
 	if err != nil {
 		return executorkeep.LeftOuts{}, fmt.Errorf("applying the turn's harness memory: %w", err)

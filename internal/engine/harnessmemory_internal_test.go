@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,11 +61,22 @@ func capturedOf(n, size int) sandbox.MemoryCapture {
 }
 
 // writesOver is harness memory writes over log and seals, every reader
-// reading harness records where readers is true.
+// reading harness records where readers is true and one below them where it
+// is false.
 func writesOver(log *harnessLog, seals *harnessSeals, readers bool) harnessMemoryWrites {
+	answer := harnessReaders{reads: true}
+	if !readers {
+		answer = harnessReaders{below: "node n2 reads to record version 15"}
+	}
+	return writesWith(log, seals, answer)
+}
+
+// writesWith is harness memory writes over log and seals whose readers gate
+// answers readers.
+func writesWith(log *harnessLog, seals *harnessSeals, readers harnessReaders) harnessMemoryWrites {
 	return harnessMemoryWrites{log: log,
 		objects: func() (harnessObjects, error) { return seals, nil },
-		readers: func(context.Context) (bool, string) { return readers, "node n2 reads to record version 15" }}
+		readers: func(context.Context) harnessReaders { return readers }}
 }
 
 // A TURN PAST THE QUEUE'S PAYLOAD BOUND IS APPLIED IN ONE REQUEST: nine
@@ -177,5 +189,30 @@ func TestAnApplyAnOlderNodeRefusesIsNamedUnapplied(t *testing.T) {
 	}
 	if len(refused.turns) != 1 {
 		t.Errorf("the refused apply was sent %d times, want once", len(refused.turns))
+	}
+}
+
+// A READERS GATE THAT COULD NOT BE READ IS ITS OWN ANSWER, NEVER "BELOW": a
+// take whose gate could not tell what the log's readers read is sent nowhere
+// and waits for nothing, every file named readers_unknown beside what the
+// take left out, which a person tells apart from an older node's refusal.
+//
+// Mutation: read an unknown gate as below, or send the apply, and this goes
+// red.
+func TestAnUnreadReadersGateNamesItsFilesUnknown(t *testing.T) {
+	t.Parallel()
+	log := &harnessLog{}
+	c := capturedOf(1, 10)
+	c.LeftOut.Add("big.md", executorkeep.LeftTooLarge)
+	left, err := writesWith(log, &harnessSeals{}, harnessReaders{unread: "node n3 has not said"}).
+		ApplyMemory(t.Context(), c)
+	if err != nil {
+		t.Fatalf("ApplyMemory: %v", err)
+	}
+	want := []executorkeep.LeftOut{{Path: c.Changes[0].Path, Why: executorkeep.LeftReadersUnknown},
+		{Path: "big.md", Why: executorkeep.LeftTooLarge}}
+	if !slices.Equal(left.Files, want) || len(log.turns) != 0 {
+		t.Errorf("an unread gate left %+v out and sent %d applies, want %v and none", left.Files,
+			len(log.turns), want)
 	}
 }

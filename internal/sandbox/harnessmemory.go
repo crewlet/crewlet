@@ -65,7 +65,8 @@ type MemoryCapture struct {
 // MemoryWrites applies a turn's take of its harness memory onto the
 // executor log: the engine's, which seals what the request has no room for
 // inline and routes the apply. It answers what the apply left out, each
-// file a data node refused named [executorkeep.LeftUnapplied].
+// file no node applied named [executorkeep.LeftUnapplied] or
+// [executorkeep.LeftReadersUnknown].
 type MemoryWrites interface {
 	ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts, error)
 }

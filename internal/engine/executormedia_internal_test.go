@@ -781,3 +781,45 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 		}
 	}
 }
+
+// THE HARNESS FILES' GATE IS THREE-VALUED: every log reader at
+// executordomain.HarnessRecordVersion reads them; one that said a lower
+// version is below, named; one that has not said is unknown, never below, so
+// its take's files are named for what was not known rather than for an older
+// node that is not there.
+//
+// Mutation: read a reader at zero as below, or answer reads past one below,
+// and a case goes red.
+func TestTheHarnessGateTellsBelowFromUnknown(t *testing.T) {
+	t.Parallel()
+	v := executordomain.HarnessRecordVersion
+	data := placement.Roles(placement.RoleData, placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows                 []coord.NodePositions
+		reads, below, unread bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", v),
+			mediaRow("data-b", v+1)}, reads: true},
+		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", v),
+			mediaRow("data-b", v-1)}, below: true},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", v)}, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, sandbox.MediaStampVersion)
+			sayStamp(t, leases, "data-b", data, sandbox.MediaStampVersion)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			got := e.executorMediaReaders(t.Context()).harness
+			if got.reads != tc.reads || (got.below != "") != tc.below || (got.unread != "") != tc.unread {
+				t.Errorf("the gate answers %+v", got)
+			}
+		})
+	}
+}

@@ -330,10 +330,17 @@ const (
 	// from a base the run itself may have rewritten.
 	LeftUnbased LeftOutReason = "unbased"
 
-	// LeftUnapplied is a file of a capture no node applied: the data node
-	// the request reached runs an older build, which refused its shape
-	// during a rolling upgrade. The stored copy stands.
+	// LeftUnapplied is a file of a capture no node applied: a node applying
+	// the executor log reads below the record of harness files, or the data
+	// node the request reached refused its shape, an older build during a
+	// rolling upgrade. The stored copy stands.
 	LeftUnapplied LeftOutReason = "unapplied"
+
+	// LeftReadersUnknown is a file of a capture no node applied because which
+	// record version every node applying the executor log reads could not be
+	// read: one had not said, or the fleet's store did not answer. The stored
+	// copy stands.
+	LeftReadersUnknown LeftOutReason = "readers_unknown"
 
 	// LeftStillRunning is a file a run changed while its harness was still
 	// running when its box was read last (a stop or a cap whose end the job
