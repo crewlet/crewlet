@@ -82,7 +82,8 @@ const agyIDShape = `''|*[!0-9a-f-]*`
 // not (a digest not in [Paths.SessionDigests]), restored once it holds the
 // store as a plain file and no link anywhere, its digest recorded; neither,
 // the run starts a conversation of its own and says why, on the brief and
-// the wiring a new session is handed.
+// the wiring a new session is handed. Continued after a person's reset, its
+// plan files go first ([planDrop]).
 func agySessionGate(session Session, paths Paths, rewired bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -111,6 +112,9 @@ func agySessionGate(session Session, paths Paths, rewired bool) string {
 	line(`  rm -rf %s`, q(paths.SessionStaging()))
 	line(`fi`)
 	line(`rm -f %s`, carried)
+	if session.DropsPlans {
+		line(`if [ -z "$w" ]; then %s; fi`, planDrop(AntigravityCLIName, paths))
+	}
 	line(`if [ -n "$w" ]; then`)
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Antigravity CLI "+
 		"conversation "+session.ID+", and starts a new one instead: "))
