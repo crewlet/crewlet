@@ -1,0 +1,18 @@
+# antigravity-cli 1.5.30, headless (stream-json), a stand-in model, packed and
+# restored by the engine's own shell (agyPackAt, agyRestore).
+# A conversation's update_steps answered DONE and wrote its steps to
+# conversations/<s>.db and brain/<s>/.system_generated/logs/transcript.jsonl
+# (transcript-plan-steps.jsonl); write_file with ArtifactMetadata wrote
+# brain/<s>/task.md and implementation_plan.md, each beside a .md.metadata.json.
+# brain/<s>/ then held, besides: scratch/, .user_uploaded/ and
+# .system_generated/ (logs/, messages/, steps/<n>/output.txt).
+#
+# The archive: conversations/<s>.db, the transcript, implementation_plan.md,
+# task.md and both .md.metadata.json. Restored into a fresh home and resumed
+# with --resume <s>, the model's edit_file of brain/<s>/task.md:
+#   carried                     DONE, task.md "- [x] PLANMARK-TASK"; the steps
+#                               ("Draft the plan") in the next request
+#   packed without the plan     ERROR, no task.md; the steps still there
+#   files (planInRecord row)
+#   archive without the store   the restore refused it; the resume: conversation
+#                               not found, no steps

@@ -215,7 +215,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	}
 	if len(system) > hermesSystemMaxBytes {
 		return "", fmt.Errorf("executor: the run's standing instructions are %d bytes, and Hermes takes them in "+
-			"one environment variable, which holds %d; shorten the seat's instructions or memory", len(system),
+			"one environment variable, which holds %d; shorten the seat's prompt or policies", len(system),
 			hermesSystemMaxBytes)
 	}
 	overlay, err := hermesOverlay(req.MCPServers, req.WebDenied)

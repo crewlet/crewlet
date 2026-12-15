@@ -57,6 +57,10 @@ var streamLines = map[string]struct{ unended, ended string }{
 		`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}`,
 		`{"type":"crewlet_qwen_end","stop_reason":"end_turn"}`,
 	},
+	executor.AntigravityCLIName: {
+		`{"event":"step_update","step_update":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"done","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"event":"result","result":{"conversation_id":"0b5e0000-0000-4000-8000-000000000001","status":"SUCCESS","response":"done"}}`,
+	},
 }
 
 // A RUN WHOSE HARNESS NEVER SAID HOW ITS RUN ENDED IS NEVER A SUCCESS, for

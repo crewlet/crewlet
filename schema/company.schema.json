@@ -3483,6 +3483,7 @@
             "claude-code",
             "codex",
             "gemini-cli",
+            "antigravity-cli",
             "qwen-code",
             "opencode",
             "copilot",

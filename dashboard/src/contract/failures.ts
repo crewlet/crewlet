@@ -14,4 +14,11 @@
  * than the machine code.
  */
 export type ProviderErrorKind =
-  "fatal" | "rate_limit" | "auth" | "timeout" | "server" | "canceled" | "profile_drift";
+  | "fatal"
+  | "rate_limit"
+  | "auth"
+  | "timeout"
+  | "server"
+  | "canceled"
+  | "profile_drift"
+  | "oversize";

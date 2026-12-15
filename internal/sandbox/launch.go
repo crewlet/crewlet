@@ -517,7 +517,7 @@ type OpenedJob struct {
 
 	// CallIDMeta is the `_meta` key the job's harness sends each of its calls'
 	// own ids under, as the runner that starts the job's box declares it
-	// ([CallIdentifier], [Manager.CallIDMeta]): what serves the box records
+	// ([CallIdentifier], [Manager.JobTerms]): what serves the box records
 	// each call's id by ([BridgeCall.CallID]), and "" where the runner
 	// declares none, which records every call with none.
 	//
@@ -529,7 +529,7 @@ type OpenedJob struct {
 
 	// CallCeiling is how long the job's harness waits for one call whatever
 	// its box's settings say, as the runner that starts the job's box states
-	// it ([CallCeilinged], [Manager.MCPCallCeiling]): what serves the box
+	// it ([CallCeilinged], [Manager.JobTerms]): what serves the box
 	// answers a call still running before it, and zero answers none early.
 	// THE RUNNER'S, NEVER THE ROW'S, as CallIDMeta is.
 	CallCeiling time.Duration
@@ -560,19 +560,25 @@ const (
 	JobBrowserReady JobBrowser = "ready"
 )
 
+// JobTerms is what the runner of a job's box states of its harness's calls
+// ([Manager.JobTerms]): the key each call's id is read under and the wait
+// each is answered before ([OpenedJob]). The zero value states neither.
+type JobTerms struct {
+	CallIDMeta  string
+	CallCeiling time.Duration
+}
+
 // NamedJob is the job r's row names, as what serves its box is told it
-// ([OpenedJob]), its calls numbered after lastSeq, each call's id read under
-// callIDMeta, the key the runner of the job's box declares
-// ([OpenedJob.CallIDMeta], "" for none), and each call answered before
-// ceiling, the wait that runner states ([OpenedJob.CallCeiling], zero for
-// none): the job, the round it works in, the calls it is parked on and its
-// browser where it relays its screen, off the one row. ONE CONSTRUCTOR for the
-// launch that opens the job and for a node that serves it again after taking
-// its seat over (internal/engine's reopenAgentRun), so neither names a job
-// without its round, nor without what its runner states of its calls.
-func (r PendingRun) NamedJob(lastSeq int, callIDMeta string, ceiling time.Duration) OpenedJob {
-	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: callIDMeta,
-		CallCeiling: ceiling, ParkedCalls: len(r.ParkedCalls)}
+// ([OpenedJob]), its calls numbered after lastSeq and served on terms, what
+// the runner of the job's box states ([JobTerms]): the job, the round it
+// works in, the calls it is parked on and its browser where it relays its
+// screen, off the one row. ONE CONSTRUCTOR for the launch that opens the job
+// and for a node that serves it again after taking its seat over
+// (internal/engine's reopenAgentRun), so neither names a job without its
+// round, nor without what its runner states of its calls.
+func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
+	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: terms.CallIDMeta,
+		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls)}
 	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
@@ -1049,8 +1055,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// started on declares it: m's, which the spec was built with and
 		// which starts the box. A BROWSER SEAT'S JOB IS NAMED ASKED: what
 		// serves its box waits for its ensure.
-		job := opened.NamedJob(opened.OpenedAfter, m.CallIDMeta(req.Spec.Harness),
-			m.MCPCallCeiling(req.Spec.Harness))
+		job := opened.NamedJob(opened.OpenedAfter, m.JobTerms(req.Spec.Harness))
 		if req.Browser != nil {
 			job.Browser = JobBrowserAsked
 		}
