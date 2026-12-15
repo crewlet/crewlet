@@ -97,6 +97,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/toolsession"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -250,6 +251,10 @@ type ToolResult struct {
 	// asked for happened; Held is what tells the run's record that the call
 	// ended the job, as a submission or a question does.
 	Held bool
+
+	// Read is who wrote the words the call handed over fenced
+	// ([mcp.Result.Read]), carried for the run's record as Origin is.
+	Read []provenance.Author
 
 	// Unkept is an output the model reads and no record keeps: a record of
 	// the call keeps its size and digest alone (tools.Entry.OutputUnkept).

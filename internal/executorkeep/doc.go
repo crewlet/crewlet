@@ -106,4 +106,8 @@
 // it ("" for a person's edit) and each turn what it read ([TurnProvenance]),
 // so a reader tells a memory written from an outsider's words apart. Nothing
 // ages the files out: a person deletes them, or they go with the seat.
+//
+// THE HARNESS READS THEM UNFENCED, as it loaded them, so the memory is an
+// exception to ADR-0040 that this provenance, the executor prompt's rule and
+// a person's delete stand in for (ADR-0211).
 package executorkeep

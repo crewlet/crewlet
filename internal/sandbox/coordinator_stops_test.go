@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // THE ONE PROPERTY: a call that takes a run out of the set of things that will
@@ -1258,6 +1259,22 @@ func (s *refusingStore) AddCodeHolds(ctx context.Context, turnID string, keys []
 		return false, errRefusedCall
 	}
 	return s.inner.AddCodeHolds(ctx, turnID, keys)
+}
+
+func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
+	authors []provenance.Author) (bool, error) {
+	if s.called("AddMemoryAuthors") {
+		return false, errRefusedCall
+	}
+	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
+}
+
+func (s *refusingStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
+	left executorkeep.LeftOuts) (bool, error) {
+	if s.called("RecordMemoryLeftOut") {
+		return false, errRefusedCall
+	}
+	return s.inner.RecordMemoryLeftOut(ctx, turnID, launch, left)
 }
 
 func (s *refusingStore) RecordBrowserHold(ctx context.Context, turnID string, hold BrowserHold) (bool, error) {

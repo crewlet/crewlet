@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -665,6 +666,47 @@ func (s *CoordStore) AddCodeHolds(ctx context.Context, turnID string, keys []str
 		return false, fmt.Errorf("sandbox: hold %d keys on run %s: %w", len(keys), turnID, ErrCodeHoldsFull)
 	}
 	return wrote || already, nil
+}
+
+// AddMemoryAuthors adds authors to the run's memory ledger. See the contract on
+// [PendingStore].
+func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error) {
+	if len(authors) == 0 {
+		return false, nil
+	}
+	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		changed := false
+		for _, a := range authors {
+			changed = run.MemoryAuthors.Add(a) || changed
+		}
+		return changed
+	})
+	if err != nil {
+		return false, fmt.Errorf("sandbox: record %d authors the turn of run %s read: %w", len(authors), turnID, err)
+	}
+	return wrote, nil
+}
+
+// RecordMemoryLeftOut puts what a take of launch's harness memory left out on
+// the run. See the contract on [PendingStore].
+func (s *CoordStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch string,
+	left executorkeep.LeftOuts) (bool, error) {
+	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		switch {
+		case run.LaunchID != launch:
+			return false
+		case left.Empty():
+			changed := run.MemoryLeftOut != nil
+			run.MemoryLeftOut = nil
+			return changed
+		}
+		run.MemoryLeftOut = &left
+		return true
+	})
+	if err != nil {
+		return false, fmt.Errorf("sandbox: record what the memory take of run %s left out: %w", turnID, err)
+	}
+	return wrote, nil
 }
 
 // RaiseCodeFloor raises a live run's code floor while the row holds launch.
@@ -1978,6 +2020,14 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// A browser seat's browser as the launch readied it
 			// ([LaunchRecord.Browser]).
 			run.Launch.Browser = box.Browser
+			// What its launch restored of its harness's memory, by the box's
+			// record's digest ([LaunchRecord.MemoryLaunch]).
+			run.Launch.MemoryLaunch = box.MemoryLaunch
+			// And who woke its turn, to the turn's memory ledger
+			// ([PendingRun.MemoryAuthors]).
+			for _, a := range box.MemoryAuthors {
+				run.MemoryAuthors.Add(a)
+			}
 		}
 		// The box's cell and host move with the box ([BoxRef.Placement], [BoxRef.Node]).
 		if box.Placement != "" {

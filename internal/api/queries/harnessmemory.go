@@ -83,10 +83,29 @@ type HarnessMemoryAnswer struct {
 	ReadLevel statelog.ReadLevel `json:"read_level"`
 }
 
-// HarnessMemorySet is one harness's files of a seat, in path order.
+// HarnessMemorySet is one harness's files of a seat, in path order, and what
+// its newest apply left out (null where it left nothing out): kept on the
+// executor log beside the set, so it outlives the run whose take it was.
 type HarnessMemorySet struct {
-	Harness string              `json:"harness"`
-	Files   []HarnessMemoryFile `json:"files"`
+	Harness string                `json:"harness"`
+	Files   []HarnessMemoryFile   `json:"files"`
+	LeftOut *HarnessMemoryLeftOut `json:"left_out"`
+}
+
+// HarnessMemoryLeftOut is what a set's newest apply left out: each file by
+// why (executorkeep.LeftOutReason, a newer build's said as it came), how many
+// more, the turn whose take it was, and when the log applied it.
+type HarnessMemoryLeftOut struct {
+	Turn  string               `json:"turn_id"`
+	At    time.Time            `json:"at"`
+	Files []HarnessLeftOutFile `json:"files"`
+	More  int                  `json:"more"`
+}
+
+// HarnessLeftOutFile is one file an apply left out, and why.
+type HarnessLeftOutFile struct {
+	Path string                     `json:"path" untrusted:"name"`
+	Why  executorkeep.LeftOutReason `json:"why"`
 }
 
 // HarnessFileRow is what a harness file's row says of it, no contents.
@@ -124,13 +143,16 @@ type HarnessMemoryEntry struct {
 
 // HarnessTurnRead is what the turn that wrote an entry had read: the authors
 // of what it was served, at most executorkeep.TurnAuthorsMax named and the
-// rest counted in MoreAuthors; whether any is outside the company; whether it
-// read web content nothing attributes.
+// rest counted in MoreAuthors, up to where the count stops; whether any is
+// outside the company; whether it read web content nothing attributes.
 type HarnessTurnRead struct {
 	Authors     []HarnessAuthor `json:"authors"`
 	MoreAuthors int             `json:"more_authors"`
-	Outside     bool            `json:"outside"`
-	Web         bool            `json:"web"`
+	// MorePast says MoreAuthors is where the count stopped
+	// (executorkeep.TurnMoreAuthorsMax): more than that many.
+	MorePast bool `json:"more_authors_past"`
+	Outside  bool `json:"outside"`
+	Web      bool `json:"web"`
 }
 
 // HarnessAuthor is one author a turn read: its kind, and its seat where it
@@ -207,7 +229,7 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 		for _, f := range set.Files {
 			files = append(files, harnessFileRow(f))
 		}
-		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files})
+		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
 	}
 	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, Next: page.Next,
 		ReadLevel: fresh.Level}, nil
@@ -384,6 +406,19 @@ func harnessFileRow(f executordomain.HarnessFile) HarnessMemoryFile {
 		Size: f.Size, WrittenBy: f.WrittenBy, WrittenAt: f.WrittenAt.UTC()}, Entries: entries}
 }
 
+// leftOutRow is what a set's newest apply left out as this surface shows it,
+// or nil where it left nothing out.
+func leftOutRow(l *executordomain.HarnessLeftOut) *HarnessMemoryLeftOut {
+	if l == nil {
+		return nil
+	}
+	files := make([]HarnessLeftOutFile, 0, len(l.Files))
+	for _, f := range l.Files {
+		files = append(files, HarnessLeftOutFile{Path: f.Path, Why: f.Why})
+	}
+	return &HarnessMemoryLeftOut{Turn: l.Turn, At: l.At, Files: files, More: l.More}
+}
+
 // turnRead is what a turn had read as this surface shows it, or nil where the
 // log names nothing of it.
 func turnRead(p *executorkeep.TurnProvenance) *HarnessTurnRead {
@@ -394,7 +429,8 @@ func turnRead(p *executorkeep.TurnProvenance) *HarnessTurnRead {
 	for _, a := range p.Authors {
 		authors = append(authors, HarnessAuthor{Kind: a.Kind, Seat: a.Seat})
 	}
-	return &HarnessTurnRead{Authors: authors, MoreAuthors: p.MoreAuthors, Outside: p.Outside, Web: p.Web}
+	return &HarnessTurnRead{Authors: authors, MoreAuthors: min(p.MoreAuthors, executorkeep.TurnMoreAuthorsMax),
+		MorePast: p.MorePast(), Outside: p.Outside, Web: p.Web}
 }
 
 // harnessRefusal is a failed read of a seat's harness files in this surface's

@@ -99,6 +99,13 @@ const (
 	// caps inside one read answer. Outside covers every author, named or not.
 	TurnAuthorsMax = 8
 
+	// TurnMoreAuthorsMax bounds the authors past the named that a ledger kept
+	// as the turn reads ([AuthorLedger]) tells apart, one 8-byte hash each:
+	// FIFTY-SIX, so it tells sixty-four authors apart in all, more than a turn
+	// reads short of a public channel, in about a kibibyte of the run's row.
+	// Past them it says more than that many and is written no more.
+	TurnMoreAuthorsMax = 56
+
 	// LeftOutNamedMax bounds the files an apply names as left out, the rest
 	// counted ([LeftOuts.More]): sixteen paths at their bound, escaped, keep
 	// the naming under a quarter of a record.
@@ -167,17 +174,25 @@ func FileDigest(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FileChange is one file of a turn's capture: as the turn's box was given it
-// (Base, nil where the box was given none) and as the turn left it (Captured,
-// nil where the turn removed it). Format names the [Format] its entries are
-// merged by.
+// FileChange is one file of a turn's capture, as it crosses to the log's
+// writer: the base its box was given, by digests ([FileBase], nil where the
+// box was given none), and what the turn left, as Digest and Size name it,
+// carried inline (Captured) or sealed in an object (Object) by the node that
+// took it; neither where the turn removed the file. Format names the
+// [Format] its entries are merged by.
 type FileChange struct {
 	Path     string
 	Kind     FileKind
 	Format   string
-	Base     *string
+	Base     *FileBase
+	Digest   string
+	Size     int64
 	Captured *string
+	Object   *SealedObject
 }
+
+// Removed reports a change that removed its file.
+func (c FileChange) Removed() bool { return c.Captured == nil && c.Object == nil }
 
 // EntryAuthor is one writer a turn read, as provenance.Author names one, kept
 // beside the entries the turn wrote; its seat is declared a name, since a
@@ -203,26 +218,57 @@ type TurnProvenance struct {
 	Web         bool          `json:"web,omitempty"`
 }
 
-// NewTurnProvenance is turn's provenance from every author it read, each once
-// in the order first read, the first [TurnAuthorsMax] named and the rest
-// counted; Outside is decided over all of them.
+// NewTurnProvenance is turn's provenance from every author it read, as an
+// [AuthorLedger] counts them.
 func NewTurnProvenance(turn string, authors []provenance.Author, web bool) TurnProvenance {
-	p := TurnProvenance{Turn: turn, Web: web}
-	seen := map[provenance.Author]bool{}
+	var l AuthorLedger
 	for _, a := range authors {
-		if seen[a] {
-			continue
-		}
-		seen[a] = true
-		p.Outside = p.Outside || a.Outside()
-		if len(p.Authors) < TurnAuthorsMax {
-			p.Authors = append(p.Authors, EntryAuthor{Kind: a.Kind, Seat: a.Seat})
-			continue
-		}
-		p.MoreAuthors++
+		l.Add(a)
 	}
-	return p
+	l.Turn, l.Web = turn, web
+	return l.TurnProvenance
 }
+
+// AuthorLedger is a turn's provenance as it is gathered while the turn reads
+// (a run's row): the first [TurnAuthorsMax] authors named, and an 8-byte hash
+// of each one past them in Seen, so reading an author again changes nothing.
+// Past [TurnMoreAuthorsMax] hashes, MoreAuthors stops at one more than them,
+// which says more than that many ([TurnProvenance.MorePast]).
+type AuthorLedger struct {
+	TurnProvenance
+	Seen []string `json:"seen,omitempty"`
+}
+
+// Add records that the turn read a, answering whether the ledger changed: an
+// author it already holds, or any past its count's stop, changes nothing.
+func (l *AuthorLedger) Add(a provenance.Author) bool {
+	changed := false
+	if a.Outside() && !l.Outside {
+		l.Outside, changed = true, true
+	}
+	named := EntryAuthor{Kind: a.Kind, Seat: a.Seat}
+	switch {
+	case slices.Contains(l.Authors, named):
+	case len(l.Authors) < TurnAuthorsMax:
+		l.Authors, changed = append(l.Authors, named), true
+	case l.MorePast():
+	default:
+		sum := sha256.Sum256([]byte(string(named.Kind) + "\x00" + named.Seat))
+		h := hex.EncodeToString(sum[:8])
+		switch {
+		case slices.Contains(l.Seen, h):
+		case len(l.Seen) < TurnMoreAuthorsMax:
+			l.Seen, l.MoreAuthors, changed = append(l.Seen, h), len(l.Seen)+1, true
+		default:
+			l.MoreAuthors, changed = TurnMoreAuthorsMax+1, true
+		}
+	}
+	return changed
+}
+
+// MorePast reports whether MoreAuthors is past [TurnMoreAuthorsMax]: more
+// than that many authors past the named, however many more.
+func (p TurnProvenance) MorePast() bool { return p.MoreAuthors > TurnMoreAuthorsMax }
 
 // Validate refuses provenance no reader could trust: no turn or one past
 // [TurnIDMaxBytes], authors past their bound, a kind no build names, a seat
@@ -272,7 +318,42 @@ const (
 	// LeftNoRoom is a change the record had no room for with every file's
 	// content in an object: its entries and paths alone filled it.
 	LeftNoRoom LeftOutReason = "no_room"
+
+	// LeftDelivered is a file the harness wrote at a path its launch
+	// delivered (a tool skill, a setup file, a file the engine keeps in
+	// the home), or under a delivered skill's name: a seat may not shadow
+	// what a person wrote around the gate that keeps it theirs.
+	LeftDelivered LeftOutReason = "delivered"
+
+	// LeftUnbased is a file of a box whose record of what its launch gave it
+	// no longer matched the digest the run's row kept: no change can be told
+	// from a base the run itself may have rewritten.
+	LeftUnbased LeftOutReason = "unbased"
+
+	// LeftUnapplied is a file of a capture no node applied: a node applying
+	// the executor log reads below the record of harness files, or the data
+	// node the request reached refused its shape, an older build during a
+	// rolling upgrade. The stored copy stands.
+	LeftUnapplied LeftOutReason = "unapplied"
+
+	// LeftReadersUnknown is a file of a capture no node applied because which
+	// record version every node applying the executor log reads could not be
+	// read: one had not said, or the fleet's store did not answer. The stored
+	// copy stands.
+	LeftReadersUnknown LeftOutReason = "readers_unknown"
+
+	// LeftStillRunning is a file a run changed while its harness was still
+	// running when its box was read last (a stop or a cap whose end the job
+	// did not take): a harness mid-write leaves a file no merge can trust.
+	LeftStillRunning LeftOutReason = "still_running"
 )
+
+// LeftOutReasons are this build's reasons.
+var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
+	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning}
+
+// Valid is whether r is one of this build's reasons.
+func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
 
 // LeftOut is one file an apply did not keep, and why: its stored copy, if
 // any, stands.
@@ -282,10 +363,11 @@ type LeftOut struct {
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
-// the order it met them, and how many more.
+// the order it met them, and how many more, sent even at none so a reader
+// never guesses at a missing count.
 type LeftOuts struct {
 	Files []LeftOut `json:"files,omitempty"`
-	More  int       `json:"more,omitempty"`
+	More  int       `json:"more"`
 }
 
 // Add names one more file left out, or counts it past the bound; a path
@@ -297,6 +379,16 @@ func (l *LeftOuts) Add(p string, why LeftOutReason) {
 	}
 	shown := textcut.Bytes(strings.ToValidUTF8(p, "�"), HarnessPathMaxBytes)
 	l.Files = append(l.Files, LeftOut{Path: shown, Why: why})
+}
+
+// Join names every file other names, after l's, as [LeftOuts.Add] would.
+func (l *LeftOuts) Join(other LeftOuts) {
+	for _, f := range other.Files {
+		l.Add(f.Path, f.Why)
+	}
+	if other.More > 0 {
+		l.More += other.More
+	}
 }
 
 // Empty reports an apply that left nothing out.

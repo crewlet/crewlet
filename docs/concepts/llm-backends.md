@@ -840,7 +840,10 @@ is its **sessions, kept per conversation**: taken out of the executor's box when
 its run ends, sealed into the object store under the turn's row of the executor
 log, and continued by the turn's relaunches and its conversation's next turn,
 whose brief says which session it continues and how earlier turns ended
-([Conversation Sessions](conversation-sessions.md)).
+([Conversation Sessions](conversation-sessions.md)). A seat's executor
+whose harness keeps a memory of its own carries that memory too: restored into
+every box its turns run in and merged back at each job's end
+([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
 
 **The temporary directory is the engine's.** `TMPDIR` names `tmp` inside the
 seat's home, so what a harness spools stays with its seat. `tmp` is pruned with

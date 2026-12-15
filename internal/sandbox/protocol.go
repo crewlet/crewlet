@@ -390,6 +390,11 @@ type RunHandle struct {
 	// what names the session the job ran ([PendingRun.SessionRan]).
 	FreshSessionID string
 
+	// MemoryLaunch is the digest of the box's record of what the job's launch
+	// restored of its harness's memory ([LaunchRecord.MemoryLaunch]), empty
+	// where it restored none.
+	MemoryLaunch string
+
 	// TurnCap is the round cap the job's launch handed its harness
 	// ([LaunchRecord.TurnCap]), 0 for none: what its collection holds the
 	// requests its stream shows to ([Result.TurnCapExceeded]).
@@ -1284,6 +1289,11 @@ type RunRequest struct {
 	// Effort is the entry's reasoning effort, in its harness's own levels, which
 	// the runner passes its harness its own way. Empty: the harness's default.
 	Effort string
+
+	// Memory is the seat's own memory for the run's harness, restored into
+	// the box before the harness starts (harnessmemory.go), nil where the
+	// launch carries none: the runner then neither restores nor takes it.
+	Memory *HarnessMemory
 
 	// WebDenied is the entry's `web_tools: denied`: the runner hands its
 	// harness none of the harness's own web tools, as the entry's runs on the

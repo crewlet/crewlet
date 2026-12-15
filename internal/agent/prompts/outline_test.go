@@ -36,7 +36,7 @@ func outlineCorpus() []outlined {
 			keys: []string{
 				"identity", "company_context", "background", "responsibilities",
 				"behavioral_guidelines", "unit", "policies", KeyAccess, "team", "human_colleagues",
-				"your_turn", "escalation", KeyUntrustedText,
+				"your_turn", "escalation", KeyUntrustedText, KeyYourMemory,
 				KeyThreadContext, KeyOpenAsks, KeySystems,
 				"workers", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging,
 			},
@@ -44,12 +44,12 @@ func outlineCorpus() []outlined {
 				KeyThreadContext: {"## not a heading of ours"},
 			},
 		},
-		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText}},
+		{name: "executor, no seat", prompt: BuildExecutor(Seat{}, ExecutorInput{}), keys: []string{"your_turn", KeyUntrustedText, KeyYourMemory}},
 		{
 			name:   "executor, a plain seat",
 			prompt: BuildExecutor(engineer(), ExecutorInput{}),
 			keys: []string{"identity", "company_context", "responsibilities",
-				"behavioral_guidelines", "unit", "policies", "your_turn", KeyUntrustedText},
+				"behavioral_guidelines", "unit", "policies", "your_turn", KeyUntrustedText, KeyYourMemory},
 		},
 		{
 			name:   "review, every piece of evidence",

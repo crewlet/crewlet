@@ -219,9 +219,24 @@ func (r *foreignRead) answer(ctx context.Context, tool string, v any, narrowWith
 	}
 	res, err := jsonAnswer(rendered, narrowWith)
 	if err == nil && !res.Failed {
-		res.PersonReceipt = plain
+		res.PersonReceipt, res.Read = plain, r.read()
 	}
 	return res, err
+}
+
+// read is who wrote what the answer fenced, for the run's record of what its
+// turn read ([tools.Result.Read]): every writer named, and an outside party
+// nobody named where the answer fenced external text and named no writer, so
+// a ledger of the turn's reads says it read from outside. It reads the
+// trusts the fences decided, deciding none.
+func (r *foreignRead) read() []provenance.Author {
+	out := slices.Clone(r.writers)
+	for _, trust := range r.trusts {
+		if len(out) == 0 && trust == provenance.TrustExternal {
+			out = append(out, provenance.Author{})
+		}
+	}
+	return out
 }
 
 // page is [foreignRead.answer] for a code tool's answer, sent COMPACT
@@ -233,7 +248,11 @@ func (r *foreignRead) page(ctx context.Context, tool string, v any, narrowWith s
 	if err != nil {
 		return labelFault(ctx, tool, err), nil
 	}
-	return compactAnswer(rendered, narrowWith)
+	res, err := compactAnswer(rendered, narrowWith)
+	if err == nil && !res.Failed {
+		res.Read = r.read()
+	}
+	return res, err
 }
 
 // labelFault is the answer of a read whose labelling failed: the tool's own

@@ -3264,6 +3264,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	if err := c.settleReceipts(ctx, run, reading.Receipts, BoxReadLoss); err != nil {
 		return nil, nil, err
 	}
+	// ITS HARNESS'S OWN MEMORY, whatever the company keeps of sessions, named
+	// left out where the job still runs (harnessmemory.go).
+	c.keepMemory(ctx, run, box, runner, at.final)
 	if !c.capturing() {
 		return nil, nil, nil
 	}

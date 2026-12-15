@@ -633,7 +633,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 	server, _ := e.FromMCP()
 	return toolloop.ToolResult{
 		Output: res.Output, Images: res.Images, Failed: res.Failed, Cause: res.Cause,
-		Origin: e.Origin, Server: server, Source: e.Origin, Unkept: e.OutputUnkept,
+		Origin: e.Origin, Server: server, Source: e.Origin, Unkept: e.OutputUnkept, Read: res.Read,
 	}, nil
 }
 

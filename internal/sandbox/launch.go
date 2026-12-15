@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -247,6 +248,12 @@ type LaunchRequest struct {
 	// WebDenied is whether the run's harness is handed its own web tools
 	// ([RunRequest.WebDenied]).
 	WebDenied bool
+
+	// Memory is the seat's memory for its harness ([RunRequest.Memory]), and
+	// MemoryAuthors the senders that woke its turn, for that memory's
+	// provenance ([PendingRun.MemoryAuthors]).
+	Memory        *HarnessMemory
+	MemoryAuthors []provenance.Author
 
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
@@ -1285,6 +1292,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Model:      req.Model,
 		Effort:     req.Effort,
 		WebDenied:  req.WebDenied,
+		Memory:     req.Memory,
 		MCPServers: req.MCPServers,
 		// WHERE THE JOB'S HARNESS ASKS FOR ITS TURN'S NOTES, as the job's own
 		// opening answered it — see [Opening.Steer].
@@ -1330,7 +1338,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
-		PauseTTLSec:    req.Spec.PauseTTLSec,
+		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —
 		// with what the jobs before it handed this box, where it continues
 		// in it: the box holds them still, and the session it resumes their

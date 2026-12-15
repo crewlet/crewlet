@@ -789,7 +789,6 @@ def gate_manifest(manifest, disabled, enabled):
 // .env, and a case goes red.
 func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 	t.Parallel()
-	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp",
 		AlwaysLoaded: true}}
 	type overlay struct {
@@ -801,54 +800,12 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 	}
 	install := func(t *testing.T, scope map[string][]byte, webDenied bool) (overlay, []byte, bool) {
 		t.Helper()
-		bin := hermesLauncherStandIn(t)
-		paths := Paths{Home: t.TempDir()}
-		for _, dir := range []string{paths.HermesManaged(), paths.HermesHome()} {
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		staged, err := hermesOverlay(servers, webDenied)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files := map[string][]byte{
-			paths.HermesCarry():                              hermesCarryScript,
-			paths.HermesOverlayStaged():                      staged,
-			paths.HermesManagedEnv():                         []byte("EARLIER=1\n"),
-			filepath.Join(paths.HermesHome(), "config.yaml"): []byte(`{"agent": {"disabled_toolsets": ["moa"]}}`),
-		}
-		for name, raw := range scope {
-			files[filepath.Join(hermesSystemScope(bin), name)] = raw
-		}
-		for path, raw := range files {
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		cmd := exec.Command(sh, "-c", hermesCarryRun(paths)+hermesInstallOverlay(paths, paths.HermesOverlayStaged(), nil,
-			crewletServers(servers)))
-		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("the install failed: %v: %s", err, out)
-		}
+		raw, env, kept := hermesInstalled(t, servers, scope, []byte(`{"agent": {"disabled_toolsets": ["moa"]}}`), webDenied)
 		var got overlay
-		raw, err := os.ReadFile(paths.HermesOverlay())
-		if err != nil || json.Unmarshal(raw, &got) != nil {
+		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatalf("the overlay reads %q (%v)", raw, err)
 		}
-		if info, err := os.Stat(paths.HermesOverlay()); err != nil || info.Mode().Perm() != 0o600 {
-			t.Errorf("the overlay, which holds the bridge's token, is %v (%v), want mode 0600", info.Mode(), err)
-		}
-		if _, err := os.Stat(paths.HermesOverlayStaged()); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("the staged overlay was left: %v", err)
-		}
-		env, err := os.ReadFile(paths.HermesManagedEnv())
-		return got, env, err == nil
+		return got, env, kept
 	}
 	scope := map[string][]byte{"config.yaml": []byte(`{"agent": {"disabled_toolsets": ["homeassistant"]}, ` +
 		`"mcp_servers": {"it": {"url": "http://it.example.com/mcp"}}, "model": {"default": "pinned-model"}}`),
@@ -880,6 +837,63 @@ func TestAHermesRunsManagedScopeIsTheBoxsWithTheRunsKeysOver(t *testing.T) {
 			t.Errorf("an earlier run's managed .env was kept: %q", env)
 		}
 	})
+}
+
+// hermesInstalled runs the carry script's install of a run's overlay for
+// servers in a box whose managed scope holds scope's files and whose home
+// config.yaml is home, answering the installed overlay, its managed .env and
+// whether that .env is there.
+func hermesInstalled(t *testing.T, servers map[string]sandbox.MCPServer, scope map[string][]byte, home []byte,
+	webDenied bool) ([]byte, []byte, bool) {
+	t.Helper()
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	bin := hermesLauncherStandIn(t)
+	paths := Paths{Home: t.TempDir()}
+	for _, dir := range []string{paths.HermesManaged(), paths.HermesHome()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staged, err := hermesOverlay(servers, webDenied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		paths.HermesCarry():                              hermesCarryScript,
+		paths.HermesOverlayStaged():                      staged,
+		paths.HermesManagedEnv():                         []byte("EARLIER=1\n"),
+		filepath.Join(paths.HermesHome(), "config.yaml"): home,
+	}
+	for name, raw := range scope {
+		files[filepath.Join(hermesSystemScope(bin), name)] = raw
+	}
+	for path, raw := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(sh, "-c", hermesCarryRun(paths)+hermesInstallOverlay(paths, paths.HermesOverlayStaged(), nil,
+		crewletServers(servers)))
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the install failed: %v: %s", err, out)
+	}
+	raw, err := os.ReadFile(paths.HermesOverlay())
+	if err != nil {
+		t.Fatalf("the overlay does not read: %v", err)
+	}
+	if info, err := os.Stat(paths.HermesOverlay()); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the overlay, which holds the bridge's token, is %v (%v), want mode 0600", info.Mode(), err)
+	}
+	if _, err := os.Stat(paths.HermesOverlayStaged()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the staged overlay was left: %v", err)
+	}
+	env, err := os.ReadFile(paths.HermesManagedEnv())
+	return raw, env, err == nil
 }
 
 // A HERMES RUN STARTS ONLY ON SERVERS ITS BOX RUNS AS THE RUN WRITES THEM.

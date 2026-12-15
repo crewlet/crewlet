@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,6 +123,41 @@ func TestAWriterIsNamedFromTheChartOrTheHandle(t *testing.T) {
 	for _, c := range cases {
 		if got := read.writer(c.handle, c.kind); got != c.want {
 			t.Fatalf("writer(%q, %q) = %+v, want %+v", c.handle, c.kind, got, c.want)
+		}
+	}
+}
+
+// AN ANSWER SAYS WHO WROTE WHAT IT FENCED, for the turn's memory ledger: every
+// writer it named, and an outside party where it fenced external text naming
+// nobody, so a turn that read a server's output is recorded as having read
+// from outside. An answer that fenced nothing names nobody.
+//
+// Mutation: drop the outside party for an unnamed external fence, or name
+// the writers of nothing, and this goes red.
+func TestAnAnswerNamesWhoWroteWhatItFenced(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	ana := provenance.Author{Kind: iam.ActorHuman, Seat: "ana"}
+	for _, c := range []struct {
+		name  string
+		fence func(*foreignRead)
+		want  []provenance.Author
+	}{
+		{"nothing fenced", func(*foreignRead) {}, nil},
+		{"a named writer", func(r *foreignRead) {
+			r.fence(fieldPath{}.key("body"), provenance.SourcePageBody, []provenance.Author{ana}, false, "words")
+		}, []provenance.Author{ana}},
+		{"a server's output", func(r *foreignRead) { r.fenceServer(fieldPath{}.key("body"), "words") },
+			[]provenance.Author{{}}},
+	} {
+		read := newForeignRead(&turnctx.Turn{Boundary: provenance.NewBoundary()}, "eng")
+		c.fence(read)
+		res, err := read.answer(ctx, "page_read", map[string]any{"body": "words"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(res.Read, c.want) {
+			t.Errorf("%s: the answer names %v as read, want %v", c.name, res.Read, c.want)
 		}
 	}
 }
