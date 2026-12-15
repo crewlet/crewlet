@@ -530,6 +530,7 @@ var runKeys = map[string]runShown{
 	"paused_at":           runStatus,
 	"pause_ttl_seconds":   runStatus,
 	"memory_wait_since":   runStatus, // that its launch waits for the node's memory, and since when
+	"memory_left_out":     runBody,   // the seat's memory file names: read where its memory is
 	"started_at":          runStatus,
 	"updated_at":          runStatus,
 	"answerable_in_chat":  runStatus,
@@ -710,8 +711,13 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// AND A LAUNCH WAITING FOR ITS NODE'S MEMORY for its box's harness
 		// run, since when: empty on every other row.
 		"memory_wait_since": isoOrEmpty(run.MemoryWaitSince),
-		"started_at":        isoOrEmpty(run.CreatedAt),
-		"updated_at":        isoOrEmpty(run.UpdatedAt),
+		// WHAT THE NEWEST TAKE OF ITS HARNESS'S OWN MEMORY LEFT OUT, each file
+		// by why (executorkeep.LeftOutReason): an apply no data node took, a
+		// box whose restore record changed, a bound. Null where it left
+		// nothing out or no take was made.
+		"memory_left_out": run.MemoryLeftOut,
+		"started_at":      isoOrEmpty(run.CreatedAt),
+		"updated_at":      isoOrEmpty(run.UpdatedAt),
 		// NEVER A HELD CALL, which its approval answers alone.
 		"answerable_in_chat": answerableInChat(run.ConversationKey) && run.HeldCall == nil,
 		// THE ANSWERS THE QUESTION LET GO OF, by the id of the delivery each

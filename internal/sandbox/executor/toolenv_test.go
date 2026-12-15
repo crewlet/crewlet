@@ -161,6 +161,8 @@ var shellRows = map[string]shellRow{
 	executor.MuseName: {signIn: "META_API_KEY", box: fromCredit(executor.MuseName), scenario: "env\n"},
 	executor.KimiName: {signIn: "KIMI_MODEL_API_KEY", box: fromCredit(executor.KimiName), scenario: "env\n"},
 	executor.PiName:   {signIn: "ANTHROPIC_API_KEY", box: fromCredit(executor.PiName), scenario: "env\n"},
+	executor.AntigravityCLIName: {signIn: "GEMINI_API_KEY", box: fromCredit(executor.AntigravityCLIName),
+		scenario: "env\n"},
 }
 
 // shellCodexBox is [creditBoxes]' Codex box with the stand-in's record kept.

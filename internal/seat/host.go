@@ -688,9 +688,9 @@ func (h *Host) RenewPeriod() time.Duration { return h.renewPeriod() }
 //
 // UNLESS THAT SEAT WAS CUT ([heldSeat.cut]): a lease lost or a drain begun
 // while its hook ran. Its lease is gone or being given back by the claim that
-// took it, so nothing may act on it as held — not the memory cycle publishing
-// it, not a drain's [Host.ReleaseAll], which would wait on the seat's lock for
-// the hook the cut is ending, and not a sandbox apply preparing it.
+// took it, so nothing may act on it as held — not a drain's [Host.ReleaseAll],
+// which would wait on the seat's lock for the hook the cut is ending, and not
+// a sandbox apply preparing it.
 func (h *Host) Held() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1032,7 +1032,7 @@ func (h *Host) Stop(ctx context.Context) {
 
 // ReleaseAll hands every seat back, all at once.
 //
-// Concurrently: a teardown takes time (MCP shutdown ladder, memory flush), so
+// Concurrently: a teardown takes time (the MCP shutdown ladder), so
 // in sequence the last seat stays dark for the whole procession. Together the
 // drain costs the slowest teardown, and the give-backs share a stop's one
 // allowance ([StopBudget]).

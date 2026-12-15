@@ -195,7 +195,8 @@ func TestTheWrapperUnsetsTheVariablesThatSwitchHooksOff(t *testing.T) {
 			runner := executor.NewClaudeCode()
 			script := startAndScript(t, runner, box(t, runner), req)
 			unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE "+
-				"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE; ")
+				"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE "+
+				"CLAUDE_CODE_POST_TURN_MEMORY CLAUDE_CODE_POST_TURN_MEMORY_CONFIG CLAUDE_CODE_POST_TURN_MEMORY_SYNC; ")
 			launch := strings.Index(script, "claude -p")
 			if unset < 0 || launch < 0 || unset > launch {
 				t.Fatalf("the variables are not unset before the harness starts (unset at %d, harness at %d):\n%s",
@@ -801,6 +802,9 @@ var claudeSettingsSince = map[string]string{
 	// pinned copies hold it, handed from 2.1.310 alone
 	// (executor.ClaudeSettingsPinFloor).
 	"env": "2.1.310",
+	// In the schemas of 2.1.310, 2.1.322 and 2.1.330, read from each binary;
+	// only the pinned copies hold it.
+	"autoDreamEnabled": "2.1.310",
 }
 
 // NO SETTINGS FILE HOLDS A KEY NEWER THAN THE OLDEST RELEASE IT IS HANDED:
@@ -910,9 +914,9 @@ func pinnedOf(p executor.Paths, file string) string {
 // --settings, so a repository could move the compaction point the wrapper
 // pinned. Each file written has a pinned copy with the same settings and an
 // `env` of exactly the pin: the model's window, the two overrides blank (read
-// as none), the resume's two switches blank (the next case's) and
-// DISABLE_AUTOUPDATER 1. The file itself holds no `env`, since a release below
-// the pin's floor is handed it.
+// as none), the resume's two switches blank (the next case's),
+// DISABLE_AUTOUPDATER 1 and the seat's memory on with its post-turn pass off.
+// The file itself holds no `env`, since a release below the floor gets it.
 //
 // Mutation: drop or change a pinned copy's block, leave a name out rather than
 // blank, or write the block into the file itself, and this goes red.
@@ -932,6 +936,10 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *test
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN": "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": "",
 		"DISABLE_AUTOUPDATER":                 "1",
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":     "0",
+		"CLAUDE_CODE_POST_TURN_MEMORY":        "",
+		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG": "",
+		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC":   "",
 	}
 	read := func(file string) map[string]any {
 		raw, err := b.ReadFile(t.Context(), file)
@@ -955,6 +963,12 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *test
 			t.Errorf("%s's pinned copy holds env %s, want exactly %s", file, got, want)
 		}
 		delete(pinned, "env")
+		// AND THE MEMORY'S BACKGROUND CONSOLIDATION OFF, the one setting a
+		// pinned copy adds (TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff).
+		if dream, set := pinned["autoDreamEnabled"]; !set || dream != false {
+			t.Errorf("%s's pinned copy holds autoDreamEnabled %v, want false", file, dream)
+		}
+		delete(pinned, "autoDreamEnabled")
 		if !reflect.DeepEqual(pinned, plain) {
 			got, _ := json.Marshal(pinned)
 			want, _ := json.Marshal(plain)

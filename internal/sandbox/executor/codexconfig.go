@@ -106,6 +106,10 @@ func codexPosture(req sandbox.RunRequest) []string {
 		`features.non_prefixed_mcp_tool_names=false`,
 		`features.multi_environment_mcp=false`,
 		`features.mcp_tool_list_changed=false`,
+		// NO MEMORY PIPELINE, whose two phases are model calls no run's
+		// stream counts, over a trusted repository's config turning it on
+		// (harnessMemory's Codex row).
+		`features.memories=false`,
 		`shell_environment_policy.inherit="all"`,
 		`shell_environment_policy.exclude=` + tomlArray(codexShellExcluded()),
 	}

@@ -637,7 +637,7 @@ and [the fleet guide](../guides/fleet.md#what-a-fleet-needs).
 the coordination KV is JetStream KV on the stream's own NATS servers. A node
 holds two connections to an external cluster (the coordination store rides the
 queue's, its holds a lease connection) and three to the embedded one, where the
-coordination store, the seat-memory replay and the backup's stream copies share
+coordination store and the backup's stream copies share
 a second connection so none sits on the read loop every mailbox consumes
 through, and its holds ride a third. Connections fail independently, and a node
 with live leases but a dead inbox connection would be alive to peers and deaf

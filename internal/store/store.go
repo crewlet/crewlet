@@ -957,9 +957,9 @@ func openPool(path string, busy time.Duration, cacheKiB int,
 			// silently. The obvious alternative — NORMAL, mainline
 			// SQLite's usual WAL pairing — trades the last commits before
 			// a power cut for one fsync per checkpoint instead of per
-			// commit, and this store is the seat's only memory: what it
-			// writes has no other copy, and its commit rate (a handful per
-			// second on a busy node) never earns the discount.
+			// commit, and what this store writes has no other copy,
+			// while its commit rate (a handful per second on a busy
+			// node) never earns the discount.
 			"PRAGMA synchronous = FULL",
 			// AND ON DARWIN, `FULL` alone is not what it says. Turso
 			// moved macOS's FULL from fcntl(F_FULLFSYNC) to a plain

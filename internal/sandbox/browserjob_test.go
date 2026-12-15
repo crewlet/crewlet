@@ -44,7 +44,7 @@ func TestAJobIsNamedWithTheBrowserItsRecordOrItsLaunchAsks(t *testing.T) {
 		"none": {nil, ""},
 	} {
 		run := PendingRun{TurnID: "t1", LaunchID: "job-1", Launch: LaunchRecord{Browser: c.record}}
-		if got := run.NamedJob(0, "", 0).Browser; got != c.want {
+		if got := run.NamedJob(0, JobTerms{}).Browser; got != c.want {
 			t.Errorf("a record whose browser is %s names its job's browser %q, want %q", name, got, c.want)
 		}
 	}

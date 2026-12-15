@@ -962,6 +962,20 @@ export type ExecutorStatus =
   "launching" | "running" | "awaiting_clarification" | "reseed" | "answered" | "resumed";
 
 /** One executor's durable row, as the `executors` query answers it. */
+/** A file a take of a run's harness memory left out, and why (the engine's
+ *  `executorkeep.LeftOutReason`). */
+export interface MemoryLeftOutFile {
+  path: string;
+  why: string;
+}
+
+/** What a take of a run's harness memory left out: the files named, and how
+ *  many more. */
+export interface MemoryLeftOut {
+  files?: MemoryLeftOutFile[];
+  more: number;
+}
+
 export interface ExecutorRow {
   /** The turn this launch belongs to — one execution of a turn, and this
    *  record's own key. See `adr/0017`. */
@@ -1028,6 +1042,10 @@ export interface ExecutorRow {
   /** When the launch began waiting for its node's memory for its box's
    *  harness run, which other runs hold; empty on every other row. */
   memory_wait_since?: string;
+  /** What the newest take of the run's harness memory left out, each file by
+   *  why; null where it left nothing out. Absent for a reader the seat's
+   *  trail is withheld from. */
+  memory_left_out?: MemoryLeftOut | null;
   started_at: string;
   updated_at: string;
   answerable_in_chat: boolean;

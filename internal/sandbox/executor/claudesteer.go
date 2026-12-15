@@ -100,16 +100,16 @@ type claudeHookInput struct {
 }
 
 // claudeSteerSettings is the settings of a run whose notes are reached through
-// w: one hook at each event calling w's tool, with env as the `env` block
-// ([newClaudeSettings]).
-func claudeSteerSettings(w sandbox.SteerWiring, env map[string]string) claudeNotesSettings {
+// w: settings ([newClaudeSettings], or a pinned copy's) and one hook at each
+// event calling w's tool.
+func claudeSteerSettings(w sandbox.SteerWiring, settings claudeSettings) claudeNotesSettings {
 	hook := []claudeHookMatcher{{Hooks: []claudeHook{{
 		Type: "mcp_tool", Server: w.Server, Tool: w.Tool,
 		Input:   claudeHookInput{Event: "${hook_event_name}", Agent: "${agent_id}"},
 		Timeout: int(ClaudeHookTimeout / time.Second),
 	}}}}
 	return claudeNotesSettings{
-		claudeSettings: newClaudeSettings(env),
+		claudeSettings: settings,
 		Hooks:          map[string][]claudeHookMatcher{claudeEventToolBatch: hook, claudeEventFinish: hook},
 	}
 }

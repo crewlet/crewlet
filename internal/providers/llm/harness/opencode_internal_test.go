@@ -163,7 +163,7 @@ func TestOpenCodeSeatAppendsAndASidePassReplaces(t *testing.T) {
 			route := p.RouteFor(tc.agent)
 			system := identity
 			if route.KeepsDefault {
-				system, _ = SplitSystem(withHarnessNote(req))
+				system, _ = SplitSystem(withHarnessNote(req, prov.toolsLine()))
 			}
 			args, err := systemArgs(route.Channel, system, work)
 			if err != nil {

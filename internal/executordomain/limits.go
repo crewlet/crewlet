@@ -89,14 +89,16 @@ const harnessRecordRoom = 32 << 10
 
 // HarnessWriteMaxObjects and HarnessWriteSealedMaxBytes bound what one write
 // of a seat's harness files uploads before its record names it, as the
-// collector's grace is pinned against (internal/objstore/references): every
-// plan it makes ([harnessRounds]) puts at most a set's files, whose contents
-// the set's bound holds to [executorkeep.HarnessSetMaxBytes] together, each
-// object past the first costing one more header and chunk tag.
-const HarnessWriteMaxObjects = harnessRounds * executorkeep.HarnessSetMaxFiles
+// collector's grace is pinned against (internal/objstore/references): the
+// turn's capture, which seals each file past a request's room before the
+// request (a capture reads no more than a set holds), then every plan the
+// writer makes ([harnessRounds]), each putting at most a set's files, whose
+// contents the set's bound holds to [executorkeep.HarnessSetMaxBytes]
+// together, each object past the first costing one more header and chunk tag.
+const HarnessWriteMaxObjects = (harnessRounds + 1) * executorkeep.HarnessSetMaxFiles
 
 // HarnessWriteSealedMaxBytes is [HarnessWriteMaxObjects]' sealed bytes.
-var HarnessWriteSealedMaxBytes = harnessRounds * (secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
+var HarnessWriteSealedMaxBytes = (harnessRounds + 1) * (secrets.SealedStreamSize(executorkeep.HarnessSetMaxBytes,
 	longestKeyID) + (executorkeep.HarnessSetMaxFiles-1)*secrets.SealedStreamSize(0, longestKeyID))
 
 // longestKeyID is a keyring key id of the longest a sealed stream names.

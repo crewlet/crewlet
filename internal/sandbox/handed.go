@@ -363,7 +363,7 @@ func decodeHanded(raw []byte) (HandedSecrets, error) {
 // loginValues is every string a login document holds (a harness's credentials
 // file, a login export's output), however its harness names its tokens and keys;
 // the rest is a scope or plan name a transcript loses nothing by. A Google
-// service-account key keeps its format's constants ([jsonStrings]). A document
+// credential file keeps its format's constants ([jsonStrings]). A document
 // that is not JSON is taken whole, a line at a time, as a setup step's file is.
 func loginValues(doc []byte) []string {
 	strs, isJSON := jsonStrings(doc)
@@ -381,7 +381,7 @@ func loginValues(doc []byte) []string {
 // only member names tell a credential from a setting and a secret under an unknown
 // name would be kept, so a referenced key's project ID and client email go too (a
 // setting written in the document or its own variable never does); but for
-// [serviceAccountConstant]. Names, numbers, booleans and nulls are no strings,
+// [googleConstants]. Names, numbers, booleans and nulls are no strings,
 // and the scrub's 8-byte floor (internal/sandbox/executor's minScrubBytes) keeps
 // a `true` or a short word: it applies to every value the scrub is handed, so
 // not here.
@@ -392,8 +392,8 @@ func secretValues(value string) []string {
 
 // jsonStrings is every string the JSON value doc holds — an object's members
 // by name, an array's in order, depth first — and whether doc is one JSON value
-// at all; of a Google service-account key, every string but the values of the
-// members its format fixes ([serviceAccountConstant]).
+// at all; of a Google credential file, every string but the values of the
+// members its format fixes ([googleConstants]).
 func jsonStrings(doc []byte) ([]string, bool) {
 	var tree any
 	if err := json.Unmarshal(doc, &tree); err != nil {
@@ -416,38 +416,35 @@ func jsonStrings(doc []byte) ([]string, bool) {
 		}
 	}
 	members, isObject := tree.(map[string]any)
-	if !isObject || members["type"] != serviceAccountType {
+	typ, _ := members["type"].(string)
+	constant, google := googleConstants[typ]
+	if !isObject || !google {
 		walk(tree)
 		return out, true
 	}
 	for _, key := range slices.Sorted(maps.Keys(members)) {
-		if !serviceAccountConstant(key) {
+		if !slices.Contains(constant, key) {
 			walk(members[key])
 		}
 	}
 	return out, true
 }
 
-// serviceAccountType is the `type` a Google service-account key declares
-// itself by, and the only one [jsonStrings] reads a format's constants of.
-const serviceAccountType = "service_account"
-
-// serviceAccountConstant reports whether member is one whose value Google's
-// service-account key format fixes: its `type`, the endpoints its token is
-// asked of and its certificates are read from, and its universe. These are the
-// same in every key of a universe, published, and open nothing; scrubbed, they
-// would blank every googleapis.com URL the seat's tools print. One closed list,
-// for one format the engine integrates first-class, decided on the key's
-// declared `type` alone. The rest of the key (its private key and that key's id,
-// client email and id, project, and client certificate URL, which names the
-// email) goes as any document's strings do, and a document of any other format
-// keeps no constant, its `type` included.
-func serviceAccountConstant(member string) bool {
-	switch member {
-	case "type", "auth_uri", "token_uri", "auth_provider_x509_cert_url", "universe_domain":
-		return true
-	}
-	return false
+// googleConstants is, by the `type` a Google credential file declares itself
+// by, the members whose values its format fixes: a service-account key's
+// `type`, the endpoints its token is asked of and its certificates are read
+// from, and its universe; an Application Default Credentials login's
+// (`authorized_user`, Antigravity CLI's sign-in) `type`, token endpoint and
+// universe. The same in every file of a universe, published, opening nothing;
+// scrubbed, they would blank every googleapis.com URL the seat's tools print.
+// One closed list per format the engine signs in with, decided on the declared
+// `type` alone. The rest (a private key and its id, a client's email, id and
+// secret, a refresh token, a project, a certificate URL naming the email) goes
+// as any document's strings do, and a document of any other format keeps no
+// constant, its `type` included.
+var googleConstants = map[string][]string{
+	"service_account": {"type", "auth_uri", "token_uri", "auth_provider_x509_cert_url", "universe_domain"},
+	"authorized_user": {"type", "token_uri", "universe_domain"},
 }
 
 // boxLoginPath is where a login seeded at rel relative to the box's home lives

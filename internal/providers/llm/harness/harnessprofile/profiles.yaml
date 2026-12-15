@@ -4563,7 +4563,7 @@ pi:
   # --no-tools AND NOT an allowlist, which is the opposite of every other
   # profile here, because there is no web tool to keep: Web is the one local
   # tool this backend never denies, and on this harness there is none to deny.
-  complete_args: &pi_args
+  complete_args:
     - "-p"
     - "--no-tools"
     - "--no-context-files"
@@ -4578,9 +4578,10 @@ pi:
     args: [["--no-tools"], ["--no-extensions"]]
     note: "--no-tools sent the request's tool array empty and --no-extensions loads no extension, which could register tools; measured on 1.6.0"
   # WEB OFF CHANGES NOTHING HERE, because there is no web tool to turn off:
-  # `--no-tools` already sends the tool array empty (measured above). The
-  # denial therefore names the same argv, by reference so the two cannot
-  # drift, and an entry may say `web_tools: denied` truthfully.
+  # `--no-tools` already sends the tool array empty (measured above), and the
+  # mcp block's argv names none either, so an entry may say `web_tools:
+  # denied` truthfully.
+  no_web_tools: true
   web_tools_note: "no web tool in this harness's built-in set; --no-tools sends the tool array empty (measured on 1.6.0)"
   model_args: ["--model", "{model}"]
   # `--thinking`, read from 1.6.0 (dist/cli/args.js): an unknown level is
@@ -4706,7 +4707,7 @@ pi:
   # record on stdout, but a failed request there exits 0 with nothing on
   # stderr, where a failure, and a spent plan's words, are read.
   mcp:
-    complete_args: &pi_mcp_args
+    complete_args:
       - "-p"
       - "--no-tools"
       - "--no-context-files"
@@ -4734,13 +4735,6 @@ pi:
     tool_timeout_seconds: 600
     relists: true
     concurrency: at_once
-  web_denial:
-    complete_args: *pi_args
-    # A RUN WITH TOOLS runs the mcp block's own argv, which names no web
-    # tool either: restated by reference, so the denial covers every argv
-    # the harness runs and cannot drift from it.
-    mcp:
-      complete_args: *pi_mcp_args
   # EACH REQUEST, FROM THE SESSION FILE, which the harness appends an entry to as
   # each message completes: an assistant message is a response — its id, its
   # model, its prose and calls as content blocks, why it stopped, and its
@@ -4867,6 +4861,206 @@ pi:
     - sentinel: "authentication_error"
     - sentinel: "Invalid API key"
     - sentinel: "invalid_api_key"
+
+# Antigravity CLI, Google's static `agy` (the versioned tarball, measured on
+# 1.5.30, linux-x64 SHA-256 716f4af3c71492cb6b42a71bce39cce7f861c301f6919ba5348c295adb036060).
+# Every process runs with AGY_CLI_DISABLE_AUTO_UPDATE (measured: no updater
+# host contacted). A call's directory is the engine's, its `.git` file ending
+# agy's walk for rules and hooks there (measured). Its local tools are denied
+# twice: --settings `permissions.deny` refuses file and command tools in
+# every mode (measured to beat a home allow and --dangerously-skip-permissions),
+# and the call's own `.agents/hooks.json` refuses the builtins no permission
+# rule reaches (measured, each "denied by pre-tool hook"), search_web among
+# them: its model request is in no stream (measured: 4 requests served for 3
+# responses), so it would go uncharged. A step of one that ran to DONE anyway
+# fails the call (error_match). With no tools_off, this profile serves no
+# Dashboard Assistant. Sign-in: GEMINI_API_KEY beside `modelProvider: gemini`
+# (the key home's settings), or Application Default Credentials under
+# AGY_ADC_AUTH; an account login lives in the OS keyring, which no box has.
+antigravity-cli:
+  executor:
+    runner: true
+    first_request: box
+    floor: "1.5.30"
+  binary: agy
+  # Moving to another release measures again every builtin it declares: the
+  # refusal tests in agyroute_test.go hold the settings deny, the hooks and the
+  # backstop to 1.5.30's.
+  written_for: "Antigravity CLI 1.5.x, measured on 1.5.30 (`agy --version`)"
+  version_args: ["--version"]
+  # No --print-timeout: its default waits for the turn, which the call's own
+  # timeout bounds, and 1.5.30 exits 0.15 to 0.55 s after its result, a 429
+  # it gave up on included, once it has checkpointed its conversation
+  # (measured); a timeout would only cut its own retries short.
+  complete_args:
+    - "--output-format"
+    - "stream-json"
+    - "--dangerously-skip-permissions"
+    - "--disable-slash-commands"
+    - "--agent"
+    - "crewlet"
+    - "--settings"
+    - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
+  local_tools: denied
+  # NO WEB TOOL ON ANY ROUTE: search_web is never declared to the model, so
+  # `web_tools: denied` is the run as it stands. Without tools_off this
+  # profile still serves no helper.
+  no_web_tools: true
+  web_tools_note: "no web tool on any route: search_web makes a model request the stream does not report, so its search would go unmetered; the engine host's agent definition never lists it, every run's PreToolUse hook refuses it, and 1.5.30 ships no fetch tool"
+  # Each hook command is written as the profile loads, from deny_reasons.
+  deny_reasons:
+    read_file: "Crewlet offers this call no local tool. Read a crewlet tool's schema with read_resource, ServerName crewlet, Uri crewlet-tool:/// and the tool's name."
+    builtin: "Crewlet offers this call no local tool: use the crewlet server's tools."
+  seed_files:
+    - path: .agents/hooks.json
+      in: work
+      content: '{"crewlet":{"PreToolUse":[{"matcher":"^read_file$","hooks":[{"type":"command","command":{deny_command_json:read_file},"timeout":10}]},{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|run_command|run_workflow|schedule|search_web|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":{deny_command_json:builtin},"timeout":10}]}]}}'
+    # The agent --agent names, which declares the call's builtins: `tools: []`
+    # leaves the model agy's MCP tools (call_mcp_tool, list_resources,
+    # read_resource), which it adds for a configured server and which naming
+    # in the list breaks the run, and manage_task, which it always adds
+    # (measured on 1.5.30). A definition in the call's directory outranks a
+    # same-named one in the home, and the directory's `.git` ends agy's search.
+    - path: .agents/agents/crewlet.md
+      in: work
+      content: |
+        ---
+        name: crewlet
+        description: A Crewlet call, its tools the crewlet server's.
+        tools: []
+        subagent: false
+        ---
+        You do the work Crewlet hands you, with the crewlet server's tools.
+  key_seed_files:
+    - path: .gemini/antigravity-cli/settings.json
+      content: '{"modelProvider":"gemini"}'
+  env:
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true"
+  subscription_env:
+    AGY_ADC_AUTH: "true"
+  model_args: ["--model", "{model}"]
+  effort:
+    args: ["--effort", "{effort}"]
+    levels: [none, low, medium, high, xhigh, max]
+  # A call's AGENTS.md lands in agy's system instruction, in its rules block
+  # (measured); 1.5.30 cuts a file there past 24,000 bytes, so a longer one
+  # is refused and the chain walks on.
+  append_system_prompt:
+    file:
+      name: "AGENTS.md"
+      discovered: always
+      max_bytes: 24000
+  # The prompt is the text on stdin, with no -p: `-p ""` is refused and
+  # `-p -` is the literal "-" (measured).
+  prompt_mode: stdin
+  output: jsonl
+  event_type_path: ["event"]
+  text_events: ["result"]
+  text_paths: [["result", "response"]]
+  # A result ERROR fails the run whatever agy exits: a turn its own
+  # --print-timeout ended exits 0 (measured), so the result judges; and a
+  # refused builtin's step that ran to DONE, where the hook's refusal ends it
+  # ERROR (measured), fails it too.
+  error_match:
+    # A call whose agent is missing, does not parse or is excluded never
+    # starts (measured): agy's result says `unknown agent`.
+    - match:
+        - {path: ["result", "status"], equals: "ERROR"}
+        - {path: ["result", "error"], prefix: "unknown agent"}
+      says: "it found no agent `crewlet`: the call writes it to .agents/agents/crewlet.md in its working directory, and agy drops a definition that does not parse or that an agents.json excludes"
+    - match: [{path: ["result", "status"], equals: "ERROR"}]
+    - match:
+        - {path: ["event"], equals: "step_update"}
+        - {path: ["step_update", "state"], equals: "DONE"}
+        - path: ["step_update", "tool_name"]
+          one_of: [ask_question, define_subagent, edit_file, invoke_subagent, manage_subagents, manage_task, read_file,
+            run_command, run_workflow, schedule, search_web, send_message, swarm, update_steps, write_file]
+      says: "a builtin the call is refused ran, as the hook that refuses it did not hold: its work went unseen, and the spend recorded may miss the model requests a web search or a subagent makes, which are in no stream"
+  usage:
+    input: [["result", "usage", "input_tokens"]]
+    output: [["result", "usage", "output_tokens"]]
+    cache_read: [["result", "usage", "cache_read_tokens"]]
+    reasoning: [["result", "usage", "thinking_tokens"]]
+  mcp:
+    seed:
+      - path: .agents/mcp_config.json
+        in: work
+        content: '{"mcpServers":{"crewlet":{"command":{relay_command_json},"args":{relay_args_json},"timeoutSeconds":{tool_timeout_seconds}}}}'
+    tool_timeout_seconds: 600
+    relists: true
+    # agy names each of a server's tools to its model alone and hands it the
+    # schema as a file, which a phase on the engine host may not read; the
+    # server serves each listed tool's schema as a resource instead
+    # (internal/toolsession), which agy's read_resource reaches (measured).
+    prompt_line: "Each is named to you without its parameters: read its schema with read_resource, ServerName `crewlet` and Uri `crewlet-tool:///` followed by the tool's name, never from a file, then call it with call_mcp_tool."
+    concurrency: in_turn
+    failure_events:
+      - match: [{path: ["event"], equals: "result"}, {path: ["result", "status"], equals: "ERROR"}]
+        fields: [["result", "error"]]
+  # One agent_response step per model request, with its whole text and its
+  # own usage, BEFORE the calls it asked for (measured); result.usage sums
+  # the whole conversation, so it charges nothing here.
+  requests:
+    source: stdout
+    host_namespace: "crewlet"
+    bare_names: true
+    late_calls: true
+    events:
+      - match: [{path: ["event"], equals: "init"}]
+        tools: ["init", "tools"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "step_type"], equals: "agent_response"}
+          - {path: ["step_update", "state"], equals: "DONE"}
+        opens: true
+        text: ["step_update", "text_delta"]
+        usage:
+          input: [["step_update", "usage", "input_tokens"]]
+          output: [["step_update", "usage", "output_tokens"]]
+          cache_read: [["step_update", "usage", "cache_read_tokens"]]
+          reasoning: [["step_update", "usage", "thinking_tokens"]]
+      # Every call to the engine's tools: the server lists them with no
+      # `_meta`, and agy then declares none by name (measured).
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "tool_name"], equals: "call_mcp_tool"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        call:
+          name: ["step_update", "tool_info", "parameters", "ToolName"]
+          args: ["step_update", "tool_info", "parameters", "Arguments"]
+          namespace: ["step_update", "tool_info", "parameters", "ServerName"]
+      - match:
+          - {path: ["event"], equals: "step_update"}
+          - {path: ["step_update", "tool_name"], equals: "search_web"}
+          - {path: ["step_update", "state"], equals: "ACTIVE"}
+        call:
+          name: ["step_update", "tool_name"]
+          args: ["step_update", "tool_info", "parameters"]
+  credential_paths: [".config/gcloud/application_default_credentials.json"]
+  host_credential_paths: [".config/gcloud/application_default_credentials.json"]
+  identity_keys:
+    application_default_credentials.json: [client_email, refresh_token]
+  volatile_paths:
+    - ".gemini/antigravity-cli/conversations"
+    - ".gemini/antigravity-cli/brain"
+    - ".gemini/antigravity-cli/log"
+    - ".gemini/antigravity-cli/mcp"
+    - ".gemini/config"
+    - ".gemini/AGENTS.md"
+    - ".gemini/GEMINI.md"
+    - ".gemini/skills"
+  api_key_env: "GEMINI_API_KEY"
+  identity_env: ["GOOGLE_CLOUD_PROJECT", "GOOGLE_GEMINI_BASE_URL"]
+  passthrough_env: ["GOOGLE_CLOUD_PROJECT"]
+  login_args: []
+  # A daily quota's QuotaFailure names a quota id per day per project per
+  # model (measured, exit 3 at once); a per-minute 429 agy retries itself and
+  # is no spent plan.
+  limit_markers:
+    - sentinel: "PerDayPerProjectPerModel"
+  auth_markers:
+    - sentinel: "API key not valid"
+    - sentinel: "authentication required"
 
 # `custom` ships NOTHING on purpose. An operator pointing at their own wrapper
 # or a self-hosted gateway declares every field under overrides, and the
