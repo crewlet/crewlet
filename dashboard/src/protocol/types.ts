@@ -973,7 +973,7 @@ export interface MemoryLeftOutFile {
  *  many more. */
 export interface MemoryLeftOut {
   files?: MemoryLeftOutFile[];
-  more?: number;
+  more: number;
 }
 
 export interface ExecutorRow {

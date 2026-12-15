@@ -363,10 +363,11 @@ type LeftOut struct {
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
-// the order it met them, and how many more.
+// the order it met them, and how many more, sent even at none so a reader
+// never guesses at a missing count.
 type LeftOuts struct {
 	Files []LeftOut `json:"files,omitempty"`
-	More  int       `json:"more,omitempty"`
+	More  int       `json:"more"`
 }
 
 // Add names one more file left out, or counts it past the bound; a path
