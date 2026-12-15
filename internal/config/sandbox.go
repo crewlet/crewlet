@@ -445,7 +445,7 @@ type KubernetesSandbox struct {
 	// any node (ADR-0204); unset, every home is the pod's own and goes with
 	// it. The class binds at its claim's first pod (WaitForFirstConsumer) and
 	// reclaims by Delete, which the engine checks before it keeps a box.
-	StorageClass string `yaml:"storage_class,omitempty" json:"storage_class,omitempty" desc:"The StorageClass a conversation's box home is kept on, as a PersistentVolumeClaim its next turn continues in on any node: one whose volumes are encrypted at rest, since a kept home is plaintext on its volume. It binds at its claim's first pod (volumeBindingMode WaitForFirstConsumer) and deletes its volumes (reclaimPolicy Delete). Unset, no box is kept: every home goes with its pod."`
+	StorageClass string `yaml:"storage_class,omitempty" json:"storage_class,omitempty" desc:"The StorageClass a conversation's box home is kept on, as a PersistentVolumeClaim its next turn continues in on any node: one whose volumes are encrypted at rest, since a kept home is plaintext on its volume (the EBS CSI driver's class needs encrypted: \"true\" and kmsKeyId; it defaults to plaintext). It binds at its claim's first pod (volumeBindingMode WaitForFirstConsumer) and deletes its volumes (reclaimPolicy Delete). Unset, no box is kept: every home goes with its pod."`
 
 	// HomeBytes is the size of each kept home's claim, read through
 	// [KubernetesSandbox.HomeSize]: unset is [DefaultKubeHomeBytes].

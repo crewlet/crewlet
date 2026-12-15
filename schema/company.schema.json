@@ -3339,7 +3339,7 @@
           ]
         },
         "storage_class": {
-          "description": "The StorageClass a conversation's box home is kept on, as a PersistentVolumeClaim its next turn continues in on any node: one whose volumes are encrypted at rest, since a kept home is plaintext on its volume. It binds at its claim's first pod (volumeBindingMode WaitForFirstConsumer) and deletes its volumes (reclaimPolicy Delete). Unset, no box is kept: every home goes with its pod.",
+          "description": "The StorageClass a conversation's box home is kept on, as a PersistentVolumeClaim its next turn continues in on any node: one whose volumes are encrypted at rest, since a kept home is plaintext on its volume (the EBS CSI driver's class needs encrypted: \"true\" and kmsKeyId; it defaults to plaintext). It binds at its claim's first pod (volumeBindingMode WaitForFirstConsumer) and deletes its volumes (reclaimPolicy Delete). Unset, no box is kept: every home goes with its pod.",
           "type": [
             "string",
             "number",
