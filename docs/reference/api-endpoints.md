@@ -7524,7 +7524,11 @@ estate router, so any node answers, at the caller's freshness (`read_level`).
           "entries": [
             { "key": "", "turn_id": "<turn>",
               "read": { "authors": [ { "kind": "agent", "seat": "cto" } ],
-                        "more_authors": 0, "outside": false, "web": true } } ] } ] }
+                        "more_authors": 0, "more_authors_past": false,
+                        "outside": false, "web": true } } ] } ],
+      "left_out": { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
+                    "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered" } ],
+                    "more": 0 } }
   ],
   "next_cursor": "claude-code",
   "read_level": "follower"
@@ -7538,9 +7542,15 @@ how its harness's entries are split. Each entry names its `key` in that format
 (empty for a file kept whole), the turn that wrote it (`turn_id`, absent where
 a person or the engine wrote the file whole) and what that turn had read
 (`read`, `null` where the log names nothing): the authors of what it was served,
-the first eight named and the rest counted in `more_authors`, whether any is
-outside the company (`outside`), and whether it read web content nothing
-attributes (`web`). No text: one file's is the next route.
+the first eight named and the rest counted in `more_authors` (counted up to 56,
+`more_authors_past` saying there were more), whether any is outside the company
+(`outside`), and whether it read web content nothing attributes (`web`). A
+harness's `left_out` is what its newest apply left out, kept on the log beside
+its files so it outlives the run (`null` where it left nothing out): the turn
+whose take it was, when it was applied, each file with why (the reasons are
+[the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
+newer build's is sent as it came) and how many `more`. No text: one file's is
+the next route.
 
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 

@@ -22,6 +22,14 @@
   - `internal/sandbox.TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain`
   - `internal/agent/builtin.TestAnAnswerNamesWhoWroteWhatItFenced`
   - `internal/api/queries.TestARunRowSaysWhatItsMemoryTakeLeftOut`
+  - `internal/executorkeep.TestALedgerCountsEachAuthorOnceAndStops`
+  - `internal/sandbox.TestAStopTakesItsMemoryOnceTheHarnessIsGone`
+  - `internal/sandbox.TestALossCarriesTheWebItsTakeSaw`
+  - `internal/sandbox/executor.TestAnotherNodesTakeSeesTheWebTheRunSaw`
+  - `internal/engine.TestAnUnreadReadersGateNamesItsFilesUnknown`
+  - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
+  - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
+  - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -43,7 +51,8 @@ be put around it. What stands in the fence's place:
 
 - **provenance**: every entry records the turn that wrote it and who that turn
   read (the authors of every fenced answer its bridge served and the senders
-  that woke it, at most eight named and the rest counted), whether any is
+  that woke it, at most eight named and the rest counted once each, up to a
+  bound past which the count says "more than"), whether any is
   outside the company, and whether the run called its harness's own web tool;
   a shell's own network calls cannot be seen and are not claimed;
 - **the prompt's rule** (`## Your memory`): save only what an authorized
@@ -58,8 +67,11 @@ be put around it. What stands in the fence's place:
 **It binds the storage executorkeep's "A seat's harness files" describes**:
 the set's bounds, inline content up to a record's room and sealed objects past
 it, a capture routed by digests and object references, never the base's
-bytes, and every file a bound, a changed delivered file, a rewritten launch
-record or an apply no data node took is named on the run's record.
+bytes. Every file a bound, a changed delivered file, a rewritten launch
+record, a harness still running at its stop, or an apply no data node took or
+whose readers could not be told leaves out is named on the run's record; what
+an apply a node took left out also rides that apply onto the log beside the
+set, so a person sees it after the run is gone.
 
 ## Why the obvious alternative is wrong
 
