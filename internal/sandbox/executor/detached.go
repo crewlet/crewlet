@@ -1311,12 +1311,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			var why string
-			if spent, requests, why = chargedTotal(spent, requests, total); why != "" {
-				log.WarnContext(ctx, "harness_spend_gap", "harness", r.harness.Name(), "total_unread", why,
-					"detail", "the run's charge may leave out the calls only its harness's own total counts "+
-						"(Qwen Code's memory recall); the figure charged is a lower bound")
-			}
+			spent, requests, gap, gapWhy = markTotal(spent, requests, total, gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count

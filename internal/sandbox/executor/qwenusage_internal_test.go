@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -77,6 +78,58 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	}
 	if requests != 2 || *spent != qwenSecondRunChat {
 		t.Fatalf("charged %d requests, %+v; want the chat file's 2, %+v", requests, *spent, qwenSecondRunChat)
+	}
+	// And the run's figure is a lower bound, marked as one.
+	chat = qwenSecondRunChat
+	if _, _, gap, gapWhy := markTotal(&chat, 2, total, "", ""); gap != types.SpendCut ||
+		gapWhy != types.SpendWhyRecallUncounted {
+		t.Fatalf("a run with no usage line was marked %q (%q); want cut, %q", gap, gapWhy,
+			types.SpendWhyRecallUncounted)
+	}
+}
+
+// AN UNREAD TOTAL MARKS ITS RUN, BUT NEVER OVER AN EARLIER READ'S MARK, AND A
+// WHOLE ONE CLEARS NONE: charged off the record alone, the run is cut, or
+// unknown where the record charged nothing; a run its chat file already
+// marked keeps that reason; a total read whole leaves the mark it found,
+// since the model's shell may have written it.
+//
+// Mutation: mark a whole total, overwrite an earlier mark, clear a mark on a
+// whole total, or mark cut over a charge of nothing, and a row goes red.
+func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
+	t.Parallel()
+	first, second := qwenUsageFixture(t)
+	read := func(file string) usageTotal {
+		box := qwenUsageBox(t, strconv.Itoa(len(first)), file)
+		total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return total
+	}
+	unread, whole := read(first), read(first+second)
+	for _, c := range []struct {
+		name    string
+		spent   *runSpend
+		total   usageTotal
+		gap     types.SpendGap
+		why     types.SpendGapWhy
+		wantGap types.SpendGap
+		wantWhy types.SpendGapWhy
+	}{
+		{"unread, the record charged some", &runSpend{input: 20, output: 10}, unread, "", "", types.SpendCut,
+			types.SpendWhyRecallUncounted},
+		{"unread, the record charged nothing", nil, unread, "", "", types.SpendUnknown,
+			types.SpendWhyRecallUncounted},
+		{"unread over the record's own mark", &runSpend{input: 20}, unread, types.SpendCut,
+			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
+		{"whole", &runSpend{input: 20, output: 10}, whole, "", "", "", ""},
+		{"whole over the record's own mark", &runSpend{input: 20}, whole, types.SpendCut,
+			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
+	} {
+		if _, _, gap, why := markTotal(c.spent, 2, c.total, c.gap, c.why); gap != c.wantGap || why != c.wantWhy {
+			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, gap, why, c.wantGap, c.wantWhy)
+		}
 	}
 }
 

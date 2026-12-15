@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -148,7 +149,8 @@ func usageCount(n json.Number) (int, bool) {
 // the run was counted at, each figure is the larger of the two, so a total
 // the model's shell rewrote never charges less than the record showed;
 // otherwise the record's charge stands, a lower bound that may leave out
-// what only the total counts (Qwen Code's recall), which the gap says.
+// what only the total counts (Qwen Code's recall), and the why names the
+// shape the total did not read whole in ([recallUncounted] marks the run).
 func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, int, string) {
 	if total.why == "" && total.requests < requests {
 		total.why = fmt.Sprintf("the usage file shows %d requests, fewer than the %d counted", total.requests, requests)
@@ -164,4 +166,28 @@ func chargedTotal(spent *runSpend, requests int, total usageTotal) (*runSpend, i
 	charged.cacheRead = max(charged.cacheRead, total.spend.cacheRead)
 	charged.output = max(charged.output, total.spend.output)
 	return &charged, max(requests, total.requests), ""
+}
+
+// markTotal is a run's charge and gap once its harness's own total is read
+// ([chargedTotal]): a run charged off its record alone, the total unread, is
+// marked by [recallUncounted] unless an earlier read already marked it, whose
+// reason stands. A total read whole clears no gap: it may be a line the
+// model's shell wrote, so it raises a figure and never vouches for one.
+func markTotal(spent *runSpend, requests int, total usageTotal, gap types.SpendGap, why types.SpendGapWhy) (
+	*runSpend, int, types.SpendGap, types.SpendGapWhy) {
+	spent, requests, unread := chargedTotal(spent, requests, total)
+	if unread != "" && !gap.Gapped() {
+		gap, why = recallUncounted(spent)
+	}
+	return spent, requests, gap, why
+}
+
+// recallUncounted is the gap of a run charged off its record alone, its
+// harness's own total unread: cut, or unknown where the record charged
+// nothing, because the calls only the total counts may be left out.
+func recallUncounted(spent *runSpend) (types.SpendGap, types.SpendGapWhy) {
+	if spent == nil {
+		return types.SpendUnknown, types.SpendWhyRecallUncounted
+	}
+	return shortBy(*spent, types.SpendWhyRecallUncounted)
 }

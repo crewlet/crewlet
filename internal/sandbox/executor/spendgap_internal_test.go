@@ -300,7 +300,7 @@ var spendGapRows = map[string]spendGapRow{
 	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordLineUnread,
-		types.SpendWhyRecordTokensUnread}},
+		types.SpendWhyRecordTokensUnread, types.SpendWhyRecallUncounted}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter}},
 	CopilotName: {Cases: usageLines},
