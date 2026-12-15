@@ -8,17 +8,15 @@ import (
 )
 
 // A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
-// (#2612): each runner's row of [harnessMemory] says where its release keeps
+// (ADR-0211): each runner's row of [harnessMemory] says where its release keeps
 // it, how the box turns it on, the format its files merge by, what in its
 // directories is never carried, what its loader reads, and whether each fact
 // was measured (a run or a fixture) or read (the vendor's binary, source or
 // documentation) at the release the runner pins. A row is one of:
 //   - memoryOn: on in the box, restored at launch and captured at the take's
 //     final points (harnesscarry.go);
-//   - memoryOff: a store the box keeps off, the row saying why and, where a
-//     piece of #2612 turns it on, which;
-//   - memoryNone: no store a box could carry;
-//   - memoryOpen: not measured yet, the row naming the piece that measures it.
+//   - memoryOff: a store the box keeps off, the row saying why;
+//   - memoryNone: no store a box could carry, or none measured at the release.
 
 // memoryState is how a runner's own memory stands in a box.
 type memoryState string
@@ -27,13 +25,12 @@ const (
 	memoryOn   memoryState = "on"
 	memoryOff  memoryState = "off"
 	memoryNone memoryState = "none"
-	memoryOpen memoryState = "open"
 )
 
 // Valid reports whether s is one of the states.
 func (s memoryState) Valid() bool {
 	switch s {
-	case memoryOn, memoryOff, memoryNone, memoryOpen:
+	case memoryOn, memoryOff, memoryNone:
 		return true
 	}
 	return false
@@ -238,11 +235,11 @@ var harnessMemory = map[string]memoryStore{
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GeminiCLIName: {State: memoryNone,
 		Background: backgroundNone,
-		Why:        "not measured: #2621 removes this runner"},
-	GrokName: {State: memoryOpen,
+		Why:        "not carried: no memory store measured at the pinned release"},
+	GrokName: {State: memoryNone,
 		Background: backgroundNone,
-		Why: "2.0.15 offers no memory tool any fixture records, and no store was found reading it; " +
-			"#2612 P2b measures it (memtrace/ is written, and is not memory)"},
+		Why: "not carried: no memory store measured at 2.0.15, which offers no memory tool any fixture " +
+			"records, and no store was found reading it (memtrace/ is written, and is not memory)"},
 	HermesName: {State: memoryOff,
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
@@ -254,8 +251,8 @@ var harnessMemory = map[string]memoryStore{
 		// The memory and skill reviews, each a fork of its own every tenth turn,
 		// and the curator's idle pass over the skills.
 		Background: backgroundOff,
-		Why: "turned on in #2612 P2b: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
-			"by \\n§\\n, which no format here keys yet (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
+		Why: "off: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
+			"by \\n§\\n, which no format here keys (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
 			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read), " +
 			"each off at its interval 0 or at auxiliary.background_review.enabled false (measured), and its " +
 			"curator (agent/curator.py:105-115 at v0.23.3, read)"},
@@ -268,9 +265,9 @@ var harnessMemory = map[string]memoryStore{
 			"binary), `\"memory\": false` there is refused, -c memory.enabled and --no-memory are unknown " +
 			"flags, and its memory tools are offered under each (measured)",
 		Background: backgroundNone,
-		Why: "turned on in #2612 P2b: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
+		Why: "off: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
 			"brief (measured, testdata/muse/1.4.25), whose path and format under ~/.local/share/muse are not " +
-			"measured yet"},
+			"measured"},
 	OpenCodeName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
@@ -284,7 +281,7 @@ var harnessMemory = map[string]memoryStore{
 		},
 		// Its managed memory's extraction and dream are model calls of their own.
 		Background: backgroundOff,
-		Why: "turned on in #2612 P2b: 0.28.4 keys its project memory by the box's absolute path, which a " +
+		Why: "off: 0.28.4 keys its project memory by the box's absolute path, which a " +
 			"carry must re-key, and rebuilds MEMORY.md from its topic files (read, core/src/memory at v0.28.4)"},
 }
 

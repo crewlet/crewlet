@@ -6,7 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
-// A HARNESS'S OWN MEMORY TRAVELS WITH ITS SEAT (#2612): a launch hands the box
+// A HARNESS'S OWN MEMORY TRAVELS WITH ITS SEAT (ADR-0211): a launch hands the box
 // the seat's stored set for its harness ([RunRequest.Memory]), the runner
 // restores it and records what it restored, and a take's final points take
 // what the run changed and apply it onto the executor log through the

@@ -1487,7 +1487,7 @@ type PendingRun struct {
 	CodeHolds []string `json:"code_holds,omitempty"`
 
 	// MemoryAuthors is who the turn read the words of, for its harness
-	// memory's provenance (#2612, harnessmemory.go): the authors of every
+	// memory's provenance (harnessmemory.go): the authors of every
 	// fenced answer its bridge served and the senders that woke it, as an
 	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
 	// company ([PendingStore.AddMemoryAuthors]). Its Turn is left empty: the

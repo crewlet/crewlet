@@ -22,7 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// THE SEAT'S MEMORY IN A BOX (#2612, harnessmemory.go): a launch empties the
+// THE SEAT'S MEMORY IN A BOX (harnessmemory.go): a launch empties the
 // runner's memory scopes before its config is written, lists what the config
 // delivered into them, then writes the stored set around those files and
 // records both, with each restored file's base, in the box's record of its

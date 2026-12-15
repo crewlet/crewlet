@@ -45,7 +45,7 @@ const untrustedTextHeading = "\n## Text somebody else wrote"
 const KeyUntrustedText = "untrusted_text"
 
 // KeyYourMemory is the outline key of the rule for what the seat saves in
-// its harness's own memory (#2612), which travels with the seat and comes
+// its harness's own memory, which travels with the seat and comes
 // back unfenced (ADR-0211). Constant, as the fenced-text section is.
 const KeyYourMemory = "your_memory"
 

@@ -81,7 +81,7 @@ export type HarnessLeftOutWhy =
   | "still_running";
 
 /** One file an apply left out, and why. */
-export interface HarnessLeftOutFile {
+interface HarnessLeftOutFile {
   path: string;
   why: string;
 }
