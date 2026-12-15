@@ -317,8 +317,9 @@ var qwenDenied = []string{"agent", "ask_user_question", "enter_plan_mode", "exit
 //     staying in the run's environment as well;
 //   - every MCP server, each tool offered from the start ([qwenMCP]);
 //   - off: Qwen Code's own co-author trailer (the run's git hook credits a
-//     commit, attribution.go), the background memory requests, the follow-up
-//     suggestion, usage statistics and the update check (two connections home);
+//     commit, attribution.go), the background memory and skill-review
+//     requests, the follow-up suggestion, usage statistics and the update check
+//     (two connections home);
 //   - the chat file kept, since a note is confirmed by its record there;
 //   - the tools denied ([qwenDenied]); the round cap, as model.maxSessionTurns;
 //   - the run's skills beside every other level's, with the hook reporting
@@ -330,7 +331,12 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped bool) map[string]a
 			"enableAutoUpdate": false,
 			"chatRecording":    true,
 		},
-		"memory": map[string]any{"enableManagedAutoMemory": false, "enableManagedAutoDream": false},
+		// Every memory request off, auto-skill's review too: each is a request
+		// no session/update counts. Stated here because this tier outranks a
+		// checkout's .qwen/settings.json, which turned auto-skill on where it
+		// went unstated (measured on 0.28.4, TestNoCheckoutTurnsOnAnUncountedQwenRequest).
+		"memory": map[string]any{"enableManagedAutoMemory": false, "enableManagedAutoDream": false,
+			"enableAutoSkill": false},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose
 		// counts no session/update carries (measured against the stub).
