@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
-	"golang.org/x/sys/unix"
 )
 
 // A STORE COUNT ENDS IN THE BOX AT ITS BOUND, every process it started: a
