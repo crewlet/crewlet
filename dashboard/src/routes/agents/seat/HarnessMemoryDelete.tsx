@@ -1,7 +1,8 @@
 /**
- * Deleting what a seat's harness keeps: one file, or one entry of it
- * (`delete_seat_memory`, docs/concepts/code-sandbox.md, "Deleting a seat's
- * harness memory").
+ * Deleting what a seat's harness keeps: one file, one entry of it, or one skill
+ * with every file in it, a skill being one entry kept and deleted by its
+ * directory alone (`delete_seat_memory`, docs/concepts/code-sandbox.md,
+ * "Deleting a seat's harness memory").
  *
  * ASKED FIRST, NEVER OPTIMISTIC: the dialog says what goes with the delete
  * (every index line pointing at a file, and a file whose last entry it was)
@@ -17,16 +18,19 @@ import { Modal } from "~/components/Modal.tsx";
 import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { useAct } from "~/lib/useAct.ts";
 
-/** What one delete names: a file, or one entry of it where `entry` is set. */
+/** What one delete names: a file, one entry of it where `entry` is set, or a
+ *  skill where `skill` is set and `path` is its directory. */
 export interface MemoryTarget {
   handle: string;
   harness: string;
   path: string;
   entry?: string;
+  skill?: boolean;
 }
 
 /** The delete's object, as a sentence names it. */
 export function memoryTargetLabel(t: MemoryTarget): string {
+  if (t.skill) return `the skill ${t.path}`;
   return t.entry ? `the entry “${t.entry}” of ${t.path}` : t.path;
 }
 
@@ -35,6 +39,12 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   const loaded =
     "A job running now keeps what its harness already loaded until its next launch. " +
     "Nothing brings it back.";
+  if (t.skill) {
+    return (
+      `${t.handle}'s next launch starts without this skill: its directory and every file in it ` +
+      `are deleted, with every line of its other ${t.harness} files that points to one. ${loaded}`
+    );
+  }
   if (t.entry) {
     return (
       `${t.handle}'s next launch starts without this entry. If it is the file's last, the ` +
@@ -47,7 +57,7 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   );
 }
 
-/** A file's or an entry's delete control, drawn for every reader. */
+/** A file's, an entry's or a skill's delete control, drawn for every reader. */
 export function DeleteMemoryButton({ target }: { target: MemoryTarget }) {
   const write = useAct("delete_seat_memory");
   const [open, setOpen] = useState(false);

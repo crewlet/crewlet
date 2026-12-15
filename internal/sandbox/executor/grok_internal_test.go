@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -631,6 +632,15 @@ func TestAGrokDaemonLogIsReadAsPinnedOrNotAtAll(t *testing.T) {
 	if !dec.daemon.partial {
 		t.Error("a request line past the bound left the figure whole")
 	}
+	// A STREAM'S USAGE LINE PAST THE BOUND is named where the stream is what
+	// the run is charged by, and is nothing where the logs are.
+	for added, want := range map[string]types.SpendGapWhy{"": types.SpendWhyUsageLineUnread, whole: ""} {
+		dec := &grokEvents{}
+		dec.Skipped(LongLine{Size: 1 << 20, Bound: maxLineBytes, Head: []byte(`{"type":"usage","usage":{`)})
+		if _, why := gapOf(dec, grokStream+added); why != want {
+			t.Errorf("a usage line past the bound, then %q, marks %q, want %q", added, why, want)
+		}
+	}
 }
 
 // A CONTINUED GROK SESSION IS HANDED EACH LAUNCH'S STANDING INSTRUCTIONS,
@@ -758,4 +768,88 @@ func readBox(t *testing.T, b sandbox.Sandbox, path string) string {
 		t.Fatalf("reading %s: %v", path, err)
 	}
 	return string(raw)
+}
+
+// A RUN THAT WRITES UNDER ~/.grok/memory-v2 MARKS ITS STREAM, and only one that
+// does: a file newer than where the run began is the run's, an older one a
+// former run's; where the start was not recorded any file counts, a short
+// figure said rather than unsaid. The decoder then marks the run's spend cut,
+// or unknown where nothing stated spend.
+//
+// Mutation: compare against nothing, drop the fallback, print the mark after
+// the daemon lines' or let a whole daemon figure clear it, and a case goes red.
+func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
+	t.Parallel()
+	mark := `{"type":"` + grokMemoryMark + `"}`
+	for _, c := range []struct {
+		name               string
+		started, old, file bool
+		want               bool
+	}{
+		{name: "a file the run wrote", started: true, file: true, want: true},
+		{name: "a former run's file", started: true, old: true},
+		{name: "no file", started: true},
+		{name: "a file, the start unrecorded", file: true, want: true},
+	} {
+		paths := Paths{Home: t.TempDir()}
+		memory := paths.GrokHome() + "/memory-v2/topics"
+		if err := os.MkdirAll(memory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if c.old {
+			if err := os.WriteFile(memory+"/old.md", []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			past := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+			if err := os.Chtimes(memory+"/old.md", past, past); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.started {
+			// The script's own record of the launch, so the two parts agree on it.
+			if err := os.MkdirAll(filepath.Dir(paths.GrokDaemonStart()), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			runSh(t, grokRunStart(paths))
+		}
+		if c.file {
+			if err := os.WriteFile(memory+"/new.md", []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			later := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
+			if err := os.Chtimes(memory+"/new.md", later, later); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := string(runSh(t, grokMemoryWritten(paths)))
+		if strings.Contains(out, mark) != c.want {
+			t.Errorf("%s: the script printed %q, want the mark %v", c.name, out, c.want)
+		}
+	}
+	paths := Paths{Home: t.TempDir()}
+	script := grokScript(sandbox.RunRequest{}, Session{ID: "11111111-2222-4333-8444-00000000a001"}, paths,
+		time.Minute)
+	if at, logs := strings.Index(script, grokMemoryWritten(paths)), strings.Index(script, grokDaemonUsage(paths)); at < 0 || at > logs {
+		t.Errorf("the run's script marks memory at %d and adds the daemon lines at %d: want the mark before", at, logs)
+	}
+
+	whole := `{"type":"` + grokUsageMark + `"}` + "\n" + grokUsagePrefix +
+		`{"usage":{"invocationId":"i1","usage":{"inputTokens":10,"outputTokens":2}}}` + "\n"
+	for name, c := range map[string]struct {
+		stream string
+		gap    types.SpendGap
+	}{
+		"daemon logs whole": {mark + "\n" + whole, types.SpendCut},
+		"spend stated":      {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n", types.SpendCut},
+		"none stated":       {mark + "\n", types.SpendUnknown},
+	} {
+		gap, why := gapOf(&grokEvents{}, c.stream)
+		if gap != c.gap || why != types.SpendWhyMemoryUncounted {
+			t.Errorf("%s: a run that wrote memory marks (%q, %q), want (%q, %q)", name, gap, why, c.gap,
+				types.SpendWhyMemoryUncounted)
+		}
+	}
+	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
+		t.Errorf("a run that wrote no memory marks %q, want no gap", gap)
+	}
 }

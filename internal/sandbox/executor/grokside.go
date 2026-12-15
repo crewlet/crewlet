@@ -140,3 +140,17 @@ func (g *grokDaemon) line(line []byte) {
 	g.spent.cacheRead += cached
 	g.spent.output += out
 }
+
+// grokMemoryWritten is the part of a run's script that marks its stream
+// ([grokMemoryMark]) where the run wrote under ~/.grok/memory-v2 anyway:
+// `--no-memory` keeps memory-v2 off unless a requirements.toml turns it on,
+// and then its capture requests are in no count, so the run's figure is short
+// ([grokEvents.spendGap]). A file newer than the launch's record of the daemon
+// logs ([grokRunStart]) is the run's; where none was written, any file is,
+// since a figure said to be short when it is whole misleads less than the
+// reverse. Before the daemon lines' mark, after which every line is a log's.
+func grokMemoryWritten(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null | head -n 1); else gf=$(find "$gm" -type f 2> /dev/null | head -n 1); fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
+`, q(paths.GrokHome()), q(paths.GrokDaemonStart()), q(`{"type":"`+grokMemoryMark+`"}`))
+}

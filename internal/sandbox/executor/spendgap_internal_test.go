@@ -308,8 +308,8 @@ var spendGapRows = map[string]spendGapRow{
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter}},
 	CopilotName: {Cases: compactions},
-	GrokName: {Cases: []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyRequestLogsUnread,
-		types.SpendWhyRequestLogPartial}},
+	GrokName: {Cases: []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyMemoryUncounted,
+		types.SpendWhyRequestLogsUnread, types.SpendWhyRequestLogPartial}},
 	MuseName: {Cases: compactions},
 	KimiName: {Cases: usageLines},
 	// Hermes's plugin records each auxiliary call that states usage: one that

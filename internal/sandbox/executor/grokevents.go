@@ -77,6 +77,10 @@ var grokLimitWords = []string{"status 402 Payment Required", "Some resource has 
 // record ([grokMainRecord]).
 const grokRecordMark = "crewlet.main_record"
 
+// grokMemoryMark is the type of the line a run's script adds to its stream
+// where the run wrote under ~/.grok/memory-v2 ([grokMemoryWritten]).
+const grokMemoryMark = "crewlet.grok_memory"
+
 // grokEvents decodes a Grok Build run's stream ([Decoder]): its answer, the
 // words of the main agent's last request that called no tool, off the main
 // session's record the script adds after the mark ([grokMainRecord]), and off
@@ -86,6 +90,10 @@ const grokRecordMark = "crewlet.main_record"
 type grokEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
+
+	// memory says the run wrote under ~/.grok/memory-v2, whose requests no
+	// count holds ([grokMemoryWritten]).
+	memory bool
 
 	undecidedLines
 
@@ -169,6 +177,9 @@ func (d *grokEvents) Line(line []byte) {
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokRecordMark+`"}`)):
 		d.marked = true
+		return
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokMemoryMark+`"}`)):
+		d.memory = true
 		return
 	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUsageMark+`"}`)):
 		d.daemon.read = true
