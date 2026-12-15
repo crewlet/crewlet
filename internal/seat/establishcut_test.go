@@ -162,8 +162,8 @@ func TestACutSeatWhoseHookReturnedNilIsGivenBack(t *testing.T) {
 
 // TestACutSeatIsNotHeld holds the cut seat out of what the rest of the node
 // reads as held. Its lease is lost or being given back, so nothing may act on
-// it as held: the memory cycle would publish it, a drain's ReleaseAll would
-// wait on its lock, and a sandbox apply would prepare it.
+// it as held: a drain's ReleaseAll would wait on its lock, and a sandbox
+// apply would prepare it.
 //
 // Red before the cut: a drain cuts nothing, and a seat still establishing is
 // listed by both.
