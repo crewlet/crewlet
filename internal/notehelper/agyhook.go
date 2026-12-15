@@ -10,12 +10,14 @@ import (
 // THE ANTIGRAVITY CLI HOOK ADAPTER (-adapter agy-hook), a one-shot one: the
 // run directory's `.agents/hooks.json` runs the helper once per firing of its
 // PreInvocation and Stop hooks, the hook's JSON on stdin (measured on 1.5.30).
-// A PreInvocation at or past -step-cap, which counts the turn's model requests
-// from 0 (`invocationNum`, carried across a Stop's continue), ends the turn
-// ([agyCapAnswer]); one after the first takes at the bridge's after-a-batch
-// boundary, as its request follows a step's results; a Stop takes at the
-// finish. The answer goes on stdout, the token on stderr. The engine's own
-// count of the stream's requests holds the cap too; this is its fast stop.
+// A PreInvocation at or past -step-cap, which counts the turn's main-loop
+// requests from 0 (`invocationNum`, carried across a Stop's continue), ends
+// the turn ([agyCapAnswer]); one after the first takes at the bridge's
+// after-a-batch boundary, as its request follows a step's results; a Stop
+// takes at the finish. The answer goes on stdout, the token on stderr. The
+// engine's own count of the stream's requests holds the cap too, a
+// checkpoint's included, which fires no PreInvocation (measured); this is
+// its fast stop.
 
 // agyInputBytes bounds the hook's input read: ids, paths, the model's name and
 // the turn's last user input, which is the brief.
