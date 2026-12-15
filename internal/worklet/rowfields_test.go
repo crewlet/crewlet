@@ -119,7 +119,7 @@ func TestRowFieldsAreOptIn(t *testing.T) {
 				t.Errorf("a holds %v open questions, want the one asked of bob",
 					a.OpenAsks)
 			}
-			want := worklet.RowSpend{Tokens: 1400, Turns: 1, Workers: 2, SentBack: 1}
+			want := worklet.RowSpend{Tokens: 1400, Turns: 1, Workers: 2, SentBack: 1, Gapped: 1}
 			if a.Spend == nil || *a.Spend != want {
 				t.Errorf("a cost %+v, want its own turn's %+v", a.Spend, want)
 			}

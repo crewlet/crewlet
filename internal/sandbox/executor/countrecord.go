@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -393,30 +394,63 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 // a lower bound, which is the whole of it for a harness with no such record.
 // The record's figure REPLACES the stream's, never adds to it, the stream's
 // requests being among the record's. gap is what the charge may leave out,
-// for the collection to say ([spendGap]).
+// for [spendGap.mark] to name.
 func chargedSpend(streamed *runSpend, streamRequests int, record *recordSpend) (*runSpend, spendGap) {
 	switch {
 	case record == nil, record.requests == 0 && streamRequests == 0:
 		return streamed, spendGap{}
 	case record.requests < streamRequests:
-		return streamed, spendGap{recordBehind: true, recorded: record.requests, streamed: streamRequests}
+		return streamed, spendGap{recordBehind: true, recorded: record.requests}
 	}
 	spent := record.spend
-	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread}
+	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread, charged: true}
 }
 
 // spendGap is what a run's charged spend may leave out: requests its record
 // counted with tokens it could not read, lines that may be requests it could
 // not read at all, or a record behind its stream, whose lower bound is charged
-// instead. Zero is a charge that leaves nothing out.
+// instead. charged says the record's figure replaced the stream's.
 type spendGap struct {
-	uncharged, unread  int
-	recordBehind       bool
-	recorded, streamed int
+	uncharged, unread int
+	recordBehind      bool
+	recorded          int
+	charged           bool
 }
 
-// open reports whether the charge may leave anything out.
-func (g spendGap) open() bool { return g.uncharged > 0 || g.unread > 0 || g.recordBehind }
+// mark is the run's [types.SpendGap] once the charge was made, of spent, and
+// changed (the record changed while it was read), gap and why the stream's
+// own. A record changed, missing or behind its stream leaves the stream's
+// figure, a lower bound; one with lines or tokens it could not read is short
+// too: each cut, or unknown where the charge is nothing. A record charged
+// whole clears the stream's gap, its figure replacing the stream's; a stream
+// whose own gap is unknown keeps it. Each case names its own reason, so the
+// record, the alarm and the gap metric say what a log line once did.
+func (g spendGap) mark(spent *runSpend, changed bool, gap types.SpendGap, why types.SpendGapWhy) (
+	types.SpendGap, types.SpendGapWhy) {
+	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
+		if spent == nil {
+			return types.SpendUnknown, w
+		}
+		return shortBy(*spent, w)
+	}
+	switch {
+	case (changed || g.recordBehind) && gap == types.SpendUnknown:
+		return gap, why
+	case changed:
+		return short(types.SpendWhyRecordChanged)
+	case g.recordBehind && g.recorded == 0:
+		return short(types.SpendWhyRecordMissing)
+	case g.recordBehind:
+		return short(types.SpendWhyRecordBehind)
+	case g.charged && g.unread > 0:
+		return short(types.SpendWhyRecordLineUnread)
+	case g.charged && g.uncharged > 0:
+		return short(types.SpendWhyRecordTokensUnread)
+	case g.charged:
+		return "", ""
+	}
+	return gap, why
+}
 
 // restart begins the reading at the record's first byte, with a fresh count.
 func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Paths) error {

@@ -84,6 +84,9 @@ const grokRecordMark = "crewlet.main_record"
 // `error` and the cap's event; the calls for its transcript; its spend and
 // count, off the daemon log lines the script adds ([grokDaemon]).
 type grokEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	undecidedLines
 
 	sawLine, sawEvent bool
@@ -142,8 +145,11 @@ func (d *grokEvents) Skipped(line LongLine) {
 		d.daemon.partial = true
 		return
 	}
-	if lineType(line) == "" {
+	switch lineType(line) {
+	case "":
 		d.undecided++
+	case "usage":
+		d.skips.skip()
 	}
 	if d.marked {
 		d.recorded = ""

@@ -199,6 +199,9 @@ const museChildMark = "crewlet.child_usage"
 // MAY HOLD SEVERAL RUNS: Muse starts another once a subagent's result arrives
 // after its run ended (measured on 1.4.25).
 type museEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	undecidedLines
 
 	sawLine, sawEvent bool
@@ -262,6 +265,8 @@ func (d *museEvents) Skipped(line LongLine) {
 	switch t := windowField(line.Head, "payload_type", false); {
 	case t == museTraceEvent && inEither(line, museTraceNeedle):
 		d.requests++
+	case t == "run.usage", t == "runtime.session" && d.marked && inEither(line, "model_completed"):
+		d.skips.skip()
 	case t == museTraceEvent, t == "":
 		// THE SCRIPT ADDS ONLY A TRACE: one whose kind neither end shows may
 		// be a request this count cannot read.

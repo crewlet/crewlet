@@ -334,6 +334,7 @@ func (c *Coordinator) carryOnAdmitted(adm admitted, run PendingRun, asked *Asked
 		InputTokens: claimed.ParkedInputTokens, OutputTokens: claimed.ParkedOutputTokens,
 		CacheReadTokens:  claimed.ParkedCacheReadTokens,
 		CacheWriteTokens: claimed.ParkedCacheWriteTokens,
+		SpendGap:         claimed.ParkedSpendGap,
 		Engine:           parkedEngineSpend(claimed),
 		Asked:            asked,
 	}, nil)

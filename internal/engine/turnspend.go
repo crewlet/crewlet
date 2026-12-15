@@ -121,6 +121,7 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 		WallMs:     int(max(ended.Sub(t.startedAt), 0) / time.Millisecond),
 		Workers:    spend.Workers + job.Workers,
 		SentBack:   spend.SentBack,
+		Gapped:     tokens.Gapped,
 	}
 	// ONE TURN, COUNTED BY ITS DISPATCH: a resumed segment and a stop's
 	// close are more of a turn already counted.
@@ -177,7 +178,16 @@ func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 		Output:     spend.OutputTokens + spend.WorkerOutput + t.jobOutput + job.WorkerOutput,
 		CacheRead:  spend.CacheRead + t.jobCacheRead,
 		CacheWrite: spend.CacheWrite + t.jobCacheWrite,
+		Gapped:     gapped(t.jobGap),
 	}
+}
+
+// gapped is how many runs g says fell short of what they spent: one or none.
+func gapped(g types.SpendGap) int {
+	if g.Gapped() {
+		return 1
+	}
+	return 0
 }
 
 // closingAfter is the telemetry of the segment that CLOSES a turn whose park a
@@ -186,6 +196,7 @@ func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 // starting at the close, and what the parked segment handed on.
 func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTelemetry {
 	t.jobInput, t.jobOutput, t.jobCacheRead, t.jobCacheWrite = 0, 0, 0, 0
+	t.jobGap = ""
 	t.jobEngine = sandbox.EngineSpend{}
 	t.startedAt = at
 	t.uncharged = parked.carry
@@ -232,6 +243,7 @@ func addUncharged(s worklet.TurnSpend, u *execstate.Uncharged) worklet.TurnSpend
 	s.WallMs += u.WallMs
 	s.Workers += u.Workers
 	s.SentBack += u.SentBack
+	s.Gapped += u.Gapped
 	return s
 }
 
@@ -240,7 +252,7 @@ func unchargedOf(s worklet.TurnSpend) *execstate.Uncharged {
 	return &execstate.Uncharged{
 		Turns: s.Turns, Rounds: s.Rounds, Input: s.Input, Output: s.Output,
 		CacheRead: s.CacheRead, CacheWrite: s.CacheWrite, WallMs: s.WallMs,
-		Workers: s.Workers, SentBack: s.SentBack,
+		Workers: s.Workers, SentBack: s.SentBack, Gapped: s.Gapped,
 	}
 }
 

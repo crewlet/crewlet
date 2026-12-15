@@ -198,7 +198,7 @@ func (s Sources) spendCells(ctx context.Context, w spendWindow) ([]tokens.Cell, 
 			Bucket: tokens.Bucket{
 				InputTokens: int(r.Input), OutputTokens: int(r.Output), TotalTokens: int(r.Total),
 				CacheReadTokens: int(r.CacheRead), CacheWriteTokens: int(r.CacheWrite),
-				Calls: int(r.Calls),
+				Calls: int(r.Calls), Gapped: int(r.Gapped),
 			},
 		})
 	}

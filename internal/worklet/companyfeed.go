@@ -119,6 +119,8 @@ type FeedQuery struct {
 type FeedSpend struct {
 	Tokens int `json:"tokens"`
 	Turns  int `json:"turns"`
+	// Gapped is [Spend.Gapped]: with any, Tokens is a lower bound.
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 // FeedRow is one tracker row of the company feed.
@@ -253,19 +255,19 @@ func readCompanyFeed(ctx context.Context, tx *sql.Tx, q FeedQuery,
 	held := statelog.RowsOf(ctx)
 	for rows.Next() {
 		var (
-			row                     FeedRow
-			kind, fields, actorKind string
-			effective               int64
-			seq                     uint64
-			reassignments           sql.NullInt64
-			document                []byte
-			tokens, turns, sentBack sql.NullInt64
-			collision               int
+			row                             FeedRow
+			kind, fields, actorKind         string
+			effective                       int64
+			seq                             uint64
+			reassignments                   sql.NullInt64
+			document                        []byte
+			tokens, turns, sentBack, gapped sql.NullInt64
+			collision                       int
 		)
 		if err = rows.Scan(&row.ID, &row.Task, &kind, &fields, &effective, &seq,
 			&row.Actor, &actorKind, &reassignments, &document,
 			&row.Key, &collision, &row.Title, &row.Project, &tokens,
-			&turns, &sentBack); err != nil {
+			&turns, &sentBack, &gapped); err != nil {
 			return fmt.Errorf("worklet: scan a company-feed row: %w", err)
 		}
 		row.ActorK = AuthorKind(actorKind)
@@ -279,7 +281,8 @@ func readCompanyFeed(ctx context.Context, tx *sql.Tx, q FeedQuery,
 			row.Origin = originOf(document)
 		case FeedCompleted:
 			if tokens.Valid && turns.Int64 > 0 {
-				row.Spend = &FeedSpend{Tokens: int(tokens.Int64), Turns: int(turns.Int64)}
+				row.Spend = &FeedSpend{Tokens: int(tokens.Int64), Turns: int(turns.Int64),
+					Gapped: int(gapped.Int64)}
 				first := sentBack.Int64 == 0
 				row.FirstPass = &first
 			}
@@ -339,7 +342,7 @@ func companyFeedStatement(q FeedQuery, kinds []FeedKind) (string, []any) {
 		                ` + keyOpensAnother("d.task_key", "h.subject_id") + `, 0),
 		       COALESCE(t.title, ''),
 		       COALESCE(t.project_key, d.project_key, h.project_key),
-		       t.spend_tokens, t.spend_turns, t.spend_sent_back
+		       t.spend_tokens, t.spend_turns, t.spend_sent_back, t.spend_gapped
 		FROM tracker_history h
 		LEFT JOIN tracker_tasks t ON t.id = h.subject_id
 		LEFT JOIN tracker_deletions d ON d.task_id = h.subject_id

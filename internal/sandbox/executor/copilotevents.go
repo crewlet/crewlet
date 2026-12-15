@@ -165,6 +165,9 @@ func decodeCopilotEvent(line []byte) (copilotEvent, bool) {
 // for its transcript; and, after the script's mark ([copilotUsageMark]), the
 // run's own usage records.
 type copilotEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	sawLine, sawEvent bool
 	sessionID         string
 
@@ -260,6 +263,7 @@ func (d *copilotEvents) Skipped(line LongLine) {
 	case "session.usage_record":
 		if d.marked {
 			d.requests++
+			d.skips.skip()
 		}
 	case copilotCompactionMark:
 		// Never this long: the script prints only the usage object.

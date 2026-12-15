@@ -259,6 +259,10 @@ func boundBox(result Result) Result {
 	if len(result.Limits) > MaxRunEventBytes {
 		result.Limits = ""
 	}
+	// A REASON stands only beside the gap it explains.
+	if !result.SpendGap.Gapped() {
+		result.SpendGapWhy = ""
+	}
 	return result
 }
 

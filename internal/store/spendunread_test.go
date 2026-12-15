@@ -1,0 +1,57 @@
+package store_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// THE UNREAD LAUNCHES ARE THE WINDOW'S GAPPED ONES: SpendUnread counts the
+// launch records in its window whose spend Crewlet could not read whole, of
+// either kind, says how many read none, and names the newest one's seat; a
+// launch read whole and one outside the window are not counted.
+//
+// Mutation: count unknown launches alone, drop the window's bound, or order
+// the newest last, and this goes red.
+func TestTheUnreadLaunchesAreTheWindowsGappedOnes(t *testing.T) {
+	t.Parallel()
+	const launchType = "executor_collected"
+	db := open(t)
+	log := db.Events()
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, c := range []struct {
+		role string
+		gap  types.SpendGap
+		ago  time.Duration
+	}{
+		{"Lead", types.SpendUnknown, 3 * time.Hour},
+		{"Dev", types.SpendUnknown, time.Hour},
+		{"Ops", types.SpendCut, 30 * time.Minute},
+		{"Old", types.SpendUnknown, 30 * time.Hour},
+		{"Whole", "", 10 * time.Minute},
+	} {
+		payload, err := json.Marshal(types.ExecutorCollected{Agent: "a-" + c.role, RoleName: c.role,
+			TurnID: "run-" + c.role, LaunchID: "job-" + c.role, Harness: "claude-code",
+			InputTokens: 10, OutputTokens: 2, TotalTokens: 12, SpendGap: c.gap})
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendSpend(t, log, launchType, "l"+string(rune('a'+i)), now.Add(-c.ago), payload,
+			store.SpendFor(launchType, payload))
+	}
+	got, err := db.SpendUnread(t.Context(), now.Add(-24*time.Hour), now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("SpendUnread: %v", err)
+	}
+	if got.Launches != 3 || got.Unknown != 2 || got.Seat != "Ops" || !got.Newest.Equal(now.Add(-30*time.Minute)) {
+		t.Errorf("the window reads %+v, want its 3 gapped launches, 2 unknown, the newest Ops's half an hour ago",
+			got)
+	}
+	none, err := db.SpendUnread(t.Context(), now.Add(-20*time.Minute), now.Add(time.Second))
+	if err != nil || none.Launches != 0 {
+		t.Errorf("a window holding only a whole launch reads %+v (%v), want none", none, err)
+	}
+}

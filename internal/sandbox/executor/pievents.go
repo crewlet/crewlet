@@ -181,6 +181,9 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 // own spend, every assistant message's usage and every compaction's (the stream
 // carries this process's messages alone, a resumed run's included).
 type piEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	undecidedLines
 
 	sawLine, sawEvent bool
@@ -244,9 +247,15 @@ func (d *piEvents) Skipped(line LongLine) {
 		switch {
 		case role == "assistant" && stop != "":
 			d.counted(stop)
+			d.skips.skip()
 		case role == "" || role == "assistant":
 			d.undecided++
+			if role == "assistant" {
+				d.skips.skip()
+			}
 		}
+	case "compaction_end":
+		d.skips.skip()
 	case "":
 		d.undecided++
 	}
