@@ -503,6 +503,12 @@ var contract = []Entry{
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 	{"HarnessFileAnswer", ReadInterface,
 		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessLeftOutWhy", ReadUnion,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessLeftOutFile", ReadInterface,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
+	{"HarnessMemoryLeftOut", ReadInterface,
+		"internal/api/queries.TestTheHarnessMemoryScreenReadsWhatTheAnswersSend"},
 
 	// identity.ts
 	{"GRANTS", ReadLiteral, "internal/api/iamapi.TestTheDashboardOffersExactlyTheEnginesGrants"},

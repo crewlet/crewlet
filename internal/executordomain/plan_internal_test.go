@@ -260,6 +260,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness set without contents":  inOrder(harnessFilesKey, harnessBareSetStatement, seat, "claude-code"),
 		"a harness file":                  seek(harnessFilesKey, harnessFileStatement, seat, "claude-code", "a.md"),
 		"a seat's next harness":           inOrder(harnessFilesKey, harnessNextStatement, seat, ""),
+		"a seat's next harness left out":  inOrder(harnessLeftKey, harnessNextLeftOutStatement, seat, ""),
 		"a harness set's versions":        inOrder(harnessFilesKey, harnessVersionsStatement, seat, "claude-code"),
 		"a harness file's version":        seek(harnessFilesKey, harnessFileVersionStatement, seat, "claude-code", "a.md"),
 		"a harness file removed":          seek(harnessFilesKey, removeHarnessFileStatement, seat, "claude-code", "a.md"),

@@ -348,6 +348,13 @@ const (
 	LeftStillRunning LeftOutReason = "still_running"
 )
 
+// LeftOutReasons are this build's reasons.
+var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
+	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning}
+
+// Valid is whether r is one of this build's reasons.
+func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
+
 // LeftOut is one file an apply did not keep, and why: its stored copy, if
 // any, stands.
 type LeftOut struct {

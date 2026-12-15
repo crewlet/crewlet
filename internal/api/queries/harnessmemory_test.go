@@ -232,6 +232,42 @@ func TestAPersonSeesEverySeatHarnessFileAndItsEntries(t *testing.T) {
 	}
 }
 
+// WHAT A SET'S NEWEST APPLY LEFT OUT IS SHOWN FROM THE LOG, so it outlives the
+// run whose take it was: a take whose launch delivered a file the run then
+// changed applies no file and names it delivered, and the listing shows that
+// beside the set with the turn, while a set whose apply left nothing out
+// shows null.
+//
+// Mutation: leave left_out off the set, or read it off anything but the log,
+// and this goes red.
+func TestADeliveredRefusalIsShownAfterItsRunIsGone(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	turn := uuid.NewString()
+	whole := executorkeep.WholeFile.Name()
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: anyTurn(), Handle: "ana",
+		Harness: "codex", Put: []executordomain.HarnessPut{inline("AGENTS.md", whole, "run the tests", wholeBy(""))}})
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Handle: "ana", Harness: "claude-code",
+		Turn: &executorkeep.TurnProvenance{Turn: turn},
+		LeftOut: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/deploy/SKILL.md",
+			Why: executorkeep.LeftDelivered}}}})
+	got, err := askHolding(t, harnessSources(t, h), "ana", "seat_harness_memory", nil)
+	if err != nil {
+		t.Fatalf("list ana's harness memory: %v", err)
+	}
+	left := map[string]*queries.HarnessMemoryLeftOut{}
+	for _, set := range got.(queries.HarnessMemoryAnswer).Harnesses {
+		left[set.Harness] = set.LeftOut
+	}
+	want := []queries.HarnessLeftOutFile{{Path: "skills/deploy/SKILL.md", Why: executorkeep.LeftDelivered}}
+	if l := left["claude-code"]; l == nil || l.Turn != turn || l.At.IsZero() || !slices.Equal(l.Files, want) {
+		t.Errorf("claude-code's set shows %+v left out, want %v by turn %s", l, want, turn)
+	}
+	if l, listed := left["codex"]; !listed || l != nil {
+		t.Errorf("codex's set shows %+v left out (listed %v), want null", l, listed)
+	}
+}
+
 // AN ENTRY SHOWS THE TURN THAT WROTE IT AND THE AUTHORS THAT TURN READ: the
 // first executorkeep.TurnAuthorsMax named with their kind and seat, the rest
 // counted, a person outside the company marked, and web content nothing
@@ -514,14 +550,16 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		"HarnessMemoryEntry.Key": provenance.FieldName, "HarnessAuthor.Seat": provenance.FieldName,
 		"HarnessFilePart.Key": provenance.FieldName, "HarnessFilePart.Text": provenance.FieldFence,
 		"HarnessFileAnswer.Whole": provenance.FieldFence, "HarnessFileAnswer.Unreadable": provenance.FieldFence,
+		"HarnessLeftOutFile.Path": provenance.FieldName,
 	}
 	// THE ENGINE'S OWN: the seat it resolved, the harness it keys by, the
-	// format it registered, the turn id it minted.
+	// format it registered, the turn id it minted, the reason it named.
 	engines := map[string]bool{
 		"HarnessMemoryAnswer.Handle": true, "HarnessMemorySet.Harness": true, "HarnessFileRow.Format": true,
 		"HarnessMemoryEntry.Turn": true, "HarnessFileAnswer.Handle": true, "HarnessFileAnswer.Harness": true,
 		"HarnessFilePart.Turn": true, "HarnessMemoryAnswer.Next": true, "HarnessFileRow.Kind": true,
 		"HarnessAuthor.Kind": true, "HarnessMemoryAnswer.ReadLevel": true, "HarnessFileAnswer.ReadLevel": true,
+		"HarnessMemoryLeftOut.Turn": true, "HarnessLeftOutFile.Why": true,
 	}
 	got := map[string]string{}
 	for _, typ := range []reflect.Type{
@@ -530,6 +568,7 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 		reflect.TypeFor[queries.HarnessMemoryEntry](),
 		reflect.TypeFor[queries.HarnessTurnRead](), reflect.TypeFor[queries.HarnessAuthor](),
 		reflect.TypeFor[queries.HarnessFileAnswer](), reflect.TypeFor[queries.HarnessFilePart](),
+		reflect.TypeFor[queries.HarnessMemoryLeftOut](), reflect.TypeFor[queries.HarnessLeftOutFile](),
 	} {
 		for i := range typ.NumField() {
 			field := typ.Field(i)
@@ -580,7 +619,10 @@ func newContractHarness() *contractHarness {
 
 func (c *contractHarness) HarnessSets(context.Context, string, string,
 	statelog.Freshness) (executordomain.HarnessPage, error) {
-	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code"}
+	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code",
+		LeftOut: &executordomain.HarnessLeftOut{Turn: uuid.NewString(), At: time.Now().UTC(),
+			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
+				Why: executorkeep.LeftDelivered}}, More: 1}}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}
@@ -603,7 +645,7 @@ func (c *contractHarness) OpenHarnessFile(_ context.Context, f executordomain.Ha
 //
 // The seat page's harness memory is typed by `contract/harnessMemory.ts`; this
 // holds every shape there to the answers both ways, over a seat that fills
-// every half ([contractHarness]), and the two unions to the engine's sets.
+// every half ([contractHarness]), and the three unions to the engine's sets.
 func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	t.Parallel()
 	h := newContractHarness()
@@ -615,6 +657,15 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	holdShape(t, "HarnessMemoryAnswer", []map[string]any{page}, false)
 	sets := rowsOf(t, page["harnesses"])
 	holdShape(t, "HarnessMemorySet", sets, false)
+	var leftOuts, leftFiles []map[string]any
+	for _, set := range sets {
+		if l, ok := set["left_out"].(map[string]any); ok {
+			leftOuts = append(leftOuts, l)
+			leftFiles = append(leftFiles, rowsOf(t, l["files"])...)
+		}
+	}
+	holdShape(t, "HarnessMemoryLeftOut", leftOuts, false)
+	holdShape(t, "HarnessLeftOutFile", leftFiles, false)
 	var files, entries, reads, authors []map[string]any
 	collect := func(entryRows []map[string]any) {
 		for _, e := range entryRows {
@@ -658,6 +709,7 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 	for name, engine := range map[string][]string{
 		"HarnessFileKind":   stringsOf(executorkeep.FileKinds),
 		"HarnessAuthorKind": stringsOf(iam.ActorKinds),
+		"HarnessLeftOutWhy": stringsOf(executorkeep.LeftOutReasons),
 	} {
 		got, err := clientsource.Union(clientsource.Tree(t), name)
 		if err != nil {
