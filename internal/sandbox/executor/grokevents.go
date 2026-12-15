@@ -329,7 +329,7 @@ func (d *grokEvents) spend(u grokUsage) {
 // count: the script added them, each read, and none missing where the stream
 // shows a request answered (a log not where the run reads it).
 func (d *grokEvents) daemonFigure() bool {
-	return d.daemon.read && !d.daemon.partial && (len(d.daemon.seen) > 0 || d.spent == grokUsage{})
+	return d.daemon.read && !d.daemon.partial && (d.daemon.seen.len() > 0 || d.spent == grokUsage{})
 }
 
 // runSpend is the run's own spend ([runSpender]): its daemon lines'
@@ -364,7 +364,7 @@ func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "
 // collection read in this one's place; this one is the result's turns alone.
 func (d *grokEvents) Requests() int {
 	if d.daemonFigure() {
-		return len(d.daemon.seen)
+		return d.daemon.seen.len()
 	}
 	return d.modelCalls
 }

@@ -113,7 +113,7 @@ type grokDaemonLine struct {
 // read as 2.0.15 writes it, so the figure is not whole.
 type grokDaemon struct {
 	read, partial bool
-	seen          map[string]bool
+	seen          idSet
 	spent         runSpend
 }
 
@@ -132,13 +132,10 @@ func (g *grokDaemon) line(line []byte) {
 		g.partial = true
 		return
 	}
-	if g.seen[l.Usage.InvocationID] {
+	if g.seen.has(l.Usage.InvocationID) {
 		return
 	}
-	if g.seen == nil {
-		g.seen = map[string]bool{}
-	}
-	g.seen[l.Usage.InvocationID] = true
+	g.seen.add(l.Usage.InvocationID)
 	g.spent.input += in - cached
 	g.spent.cacheRead += cached
 	g.spent.output += out
