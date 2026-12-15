@@ -846,7 +846,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	memoryLaunch, err := r.restoreMemory(ctx, box, paths, req.Memory)
+	memoryLaunch, err := r.restoreMemory(ctx, box, paths, req)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}

@@ -64,6 +64,7 @@ func (wholeFile) Refers(string, Entry) (string, bool) { return "", false }
 // memory table names which file of which runner is in which).
 func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
+		HermesMemoryEntries.Name(): HermesMemoryEntries, MuseMemoryIndex.Name(): MuseMemoryIndex,
 		QwenMemoryIndex.Name(): QwenMemoryIndex}
 }
 

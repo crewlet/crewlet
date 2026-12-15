@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -55,6 +56,16 @@ type memoryLaunch struct {
 	// Base is each restored file's base, what a take's change is merged
 	// against.
 	Base map[string]executorkeep.FileBase `json:"base,omitempty"`
+
+	// Installed is each file the run's script installs after the restore
+	// ([memoryStore.Installs]), by its digest: the launch's, as is all of
+	// its directory.
+	Installed map[string]string `json:"installed,omitempty"`
+
+	// Keys is each keyed scope's directory in the box, by its Dir, as the
+	// launch resolved it ([memoryScope.Key]); a keyed scope it does not name
+	// was neither restored nor is taken.
+	Keys map[string]string `json:"keys,omitempty"`
 }
 
 // memoryListingMaxBytes bounds what a take reads of a listing: the set's
@@ -63,12 +74,19 @@ type memoryLaunch struct {
 // a cut listing infers no removal.
 const memoryListingMaxBytes = executorkeep.HarnessSetMaxBytes + executorkeep.HarnessFileMaxBytes + 64<<10
 
-// memoryRead is a box's memory scopes as a listing read them.
+// memoryRead is a box's memory scopes as a listing read them, by stored
+// path ([memoryStore.toStored]).
 type memoryRead struct {
 	files    map[string]string
 	tooLarge []string
 	unread   []string
 	complete bool
+
+	// inCheckout is each scope, stored, that lies in a repository's checkout
+	// ([executorkeep.LeftInCheckout]), and otherKeys each directory, in the
+	// box, beside a keyed scope's own ([executorkeep.LeftOtherKey]).
+	inCheckout []string
+	otherKeys  []string
 }
 
 // listed is every path the listing named.
@@ -83,14 +101,74 @@ func (m memoryRead) listed() map[string]bool {
 	return out
 }
 
-// memoryListCommand writes into out a record of every file under root, each
-// as [memoryListEach] names it. Paths are NUL-ended; a missing root lists
-// nothing.
-func memoryListCommand(root, out string) string {
-	return `LC_ALL=C; export LC_ALL; mkdir -p -- ` + shellword.Quote(path.Dir(out)) + ` && : > ` +
-		shellword.Quote(out) + ` || exit 1; cd -- ` + shellword.Quote(root) +
-		` 2>/dev/null || exit 0; find . ! -type d -exec sh -c ` + shellword.Quote(memoryListEach()) +
-		` _ {} + >> ` + shellword.Quote(out)
+// memoryListScope is one scope as a listing finds it: its directory in the
+// box under the root, its stored one, what puts it in a checkout
+// ([memoryInCheckout]), and a keyed scope's key directory.
+type memoryListScope struct {
+	dir, stored, checkout, key string
+}
+
+// memoryListCommand writes into out a record of every file in scopes under
+// root, each as [memoryListEach] names it: only the scopes, since a root may
+// be the whole home. A scope in a checkout is `C` and its stored path alone;
+// each entry beside a keyed scope's key directory is `S` and its path. Paths
+// are NUL-ended; a missing root or scope lists nothing.
+func memoryListCommand(root, out string, scopes []memoryListScope) string {
+	q := shellword.Quote
+	cmd := `LC_ALL=C; export LC_ALL; mkdir -p -- ` + q(path.Dir(out)) + ` && : > ` + q(out) + ` || exit 1; cd -- ` +
+		q(root) + ` 2>/dev/null || exit 0`
+	for _, s := range scopes {
+		list := `if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
+			q(memoryListEach()) + ` _ {} + >> ` + q(out) + ` || exit 1; fi`
+		if s.key != "" {
+			parent := path.Dir(s.dir)
+			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
+				q(s.key) + ` -exec printf 'S%s\0' {} + >> ` + q(out) + ` || exit 1; fi`
+		}
+		if s.checkout != "" {
+			list = `if ` + s.checkout + `; then printf 'C%s\0' ` + q(s.stored) + ` >> ` + q(out) + `; else ` + list + `; fi`
+		}
+		cmd += "; " + list
+	}
+	return cmd
+}
+
+// memoryInCheckout is a test that the scope at abs lies in a checkout under
+// the box's workspace, a directory between the two holding a `.git`, and ""
+// for a scope outside the workspace. Repositories clone to
+// `workspace/<repository>`, whose names no memory scope's directory may take
+// (TestNoMemoryScopeLiesInACheckout); one cloned there by hand is the
+// repository's all the same.
+func memoryInCheckout(paths Paths, abs string) string {
+	ws := path.Join(paths.Home, sandbox.WorkspaceSubdir)
+	if !within(abs, ws) || abs == ws {
+		return ""
+	}
+	var tests []string
+	for at := abs; at != ws; at = path.Dir(at) {
+		tests = append(tests, `[ -e `+shellword.Quote(at+"/.git")+` ]`)
+	}
+	slices.Reverse(tests)
+	return strings.Join(tests, " || ")
+}
+
+// memoryListScopes is how a listing finds row's scopes in a box whose keyed
+// scopes keys names; a keyed scope it names no directory for is not looked in.
+func memoryListScopes(paths Paths, row memoryStore, keys map[string]string) []memoryListScope {
+	var out []memoryListScope
+	for _, sc := range row.Scopes {
+		dir, ok := sc.inBox(keys)
+		if !ok {
+			continue
+		}
+		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
+			checkout: memoryInCheckout(paths, path.Join(row.Root(paths), sc.Dir))}
+		if sc.Key != nil {
+			s.key = path.Base(dir)
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // memoryListEach is the listing's script over the files it is handed: `F`,
@@ -107,11 +185,12 @@ func memoryListEach() string {
 		`else printf 'L%s\0' "$f"; fi; done`
 }
 
-// listMemory lists row's scopes in box, keeping what lies in a scope and
-// outside the row's never-carried globs.
-func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (memoryRead, error) {
-	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing()),
-		"listing the seat's memory"); err != nil {
+// listMemory lists row's scopes in box, whose keyed scopes keys names,
+// keeping what lies in a scope and outside the row's never-carried globs.
+func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	keys map[string]string) (memoryRead, error) {
+	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing(),
+		memoryListScopes(paths, row, keys)), "listing the seat's memory"); err != nil {
 		return memoryRead{}, err
 	}
 	body, err := box.OpenFile(ctx, paths.memoryListing())
@@ -134,6 +213,15 @@ func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			return read, nil
 		}
 		rel := strings.TrimPrefix(strings.TrimSuffix(name, "\x00"), "./")
+		switch kind {
+		case 'C':
+			read.inCheckout = append(read.inCheckout, rel)
+			continue
+		case 'S':
+			read.otherKeys = append(read.otherKeys, rel)
+			continue
+		}
+		rel = row.toStored(rel, keys)
 		var content string
 		if kind == 'F' {
 			size, err := r.ReadString(0)
@@ -171,44 +259,69 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	cmd := "rm -f -- " + shellword.Quote(paths.memoryLaunchRecord()) + " " + shellword.Quote(paths.memoryListing())
 	if row, on := memoryOf(r.harness.Name()); on && mem != nil {
 		for _, s := range row.Scopes {
-			cmd += " && rm -rf -- " + shellword.Quote(path.Join(row.Root(paths), s.Dir))
+			dir := path.Join(row.Root(paths), s.Dir)
+			rm := "rm -rf -- " + shellword.Quote(dir)
+			if checkout := memoryInCheckout(paths, dir); checkout != "" {
+				rm = "{ " + checkout + " || " + rm + "; }"
+			}
+			cmd += " && " + rm
 		}
 	}
 	return execOK(ctx, box, cmd, "emptying the seat's memory")
 }
 
-// restoreMemory writes mem into box after its config, skipping a path the
-// config delivered, and records the restore, answering its record's digest;
-// empty where the launch carries no memory.
+// restoreMemory writes req's memory into box after its config, skipping a
+// path the config delivered or the run's script installs, and records the
+// restore, answering its record's digest; empty where the launch carries no
+// memory.
 func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
-	mem *sandbox.HarnessMemory) (string, error) {
+	req sandbox.RunRequest) (string, error) {
+	mem := req.Memory
 	row, on := memoryOf(r.harness.Name())
 	if !on || mem == nil {
 		return "", nil
 	}
-	delivered, err := listMemory(ctx, box, paths, row)
+	keys, err := memoryKeys(ctx, box, paths, row)
+	if err != nil {
+		return "", err
+	}
+	delivered, err := listMemory(ctx, box, paths, row, keys)
 	if err != nil {
 		return "", err
 	}
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
-		Base: map[string]executorkeep.FileBase{}}
+		Base: map[string]executorkeep.FileBase{}, Keys: keys}
 	for p, content := range delivered.files {
 		rec.Delivered[p] = executorkeep.FileDigest(content)
 	}
 	for _, p := range slices.Concat(delivered.tooLarge, delivered.unread) {
 		rec.Delivered[p] = ""
 	}
+	if row.Installs != nil {
+		files, installErr := row.Installs(req)
+		if installErr != nil {
+			return "", installErr
+		}
+		rec.Installed = map[string]string{}
+		for p, content := range files {
+			rec.Installed[p] = executorkeep.FileDigest(content)
+		}
+	}
 	formats := executorkeep.BuiltinFormats()
 	root := row.Root(paths)
 	var files []sandbox.HarnessMemoryFile
 	dirs := map[string]bool{}
+	var boxPaths []string
 	for _, f := range mem.Files {
 		_, isDelivered := rec.Delivered[f.Path]
-		if _, in := row.scopeOf(paths, f.Path); !in || isDelivered || !executorkeep.ValidHarnessPath(f.Path) {
+		scope, in := row.scopeOf(paths, f.Path)
+		at, placed := row.toBox(f.Path, keys)
+		if !in || !placed || isDelivered || installedIn(rec.Installed, f.Path) ||
+			slices.Contains(delivered.inCheckout, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
 		}
-		files = append(files, f)
-		dirs[path.Dir(path.Join(root, f.Path))] = true
+		files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
+		dirs[path.Dir(path.Join(root, at))] = true
 	}
 	if len(dirs) > 0 {
 		quoted := make([]string, 0, len(dirs))
@@ -219,8 +332,8 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 			return "", err
 		}
 	}
-	for _, f := range files {
-		if err = box.WriteFile(ctx, path.Join(root, f.Path), []byte(f.Content)); err != nil {
+	for i, f := range files {
+		if err = box.WriteFile(ctx, boxPaths[i], []byte(f.Content)); err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
 		}
 		rec.Base[f.Path] = executorkeep.BaseOf(formats[row.formatOf(f.Path)], f.Content)
@@ -234,6 +347,68 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	}
 	return memoryLaunchDigest(raw), nil
 }
+
+// installedIn reports whether p lies in a directory the run's script
+// installs, of installed ([memoryLaunch.Installed]).
+func installedIn(installed map[string]string, p string) bool {
+	for i := range installed {
+		if within(p, path.Dir(i)) {
+			return true
+		}
+	}
+	return false
+}
+
+// memoryKeys is each keyed scope of row's directory in box, by its Dir,
+// from the realpath of the box's workspace, the harness's working directory;
+// a scope whose rule is not measured for that path is named by none.
+func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (map[string]string, error) {
+	keys := map[string]string{}
+	realpath, resolved := "", false
+	for _, s := range row.Scopes {
+		if s.Key == nil {
+			continue
+		}
+		if !resolved {
+			ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
+			res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
+			if err == nil && res.ExitCode != 0 {
+				err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+			}
+			if err != nil {
+				return nil, fmt.Errorf("executor: resolving the box's workspace for its memory: %w", err)
+			}
+			realpath, resolved = strings.TrimSuffix(res.Stdout, "\n"), true
+		}
+		if k, ok := s.Key(realpath); ok {
+			keys[s.Dir] = k
+		}
+	}
+	return keys, nil
+}
+
+// recordedKeys is what of recorded, a launch record's keys, names a keyed
+// scope's directory: one path element each, since the record is the box's to
+// rewrite (a record that is not the launch's applies nothing, but the take
+// still lists the box by it).
+func (row memoryStore) recordedKeys(recorded map[string]string) map[string]string {
+	keys := map[string]string{}
+	for _, s := range row.Scopes {
+		k := recorded[s.Dir]
+		if s.Key != nil && k != "" && k != "." && k != ".." && !strings.Contains(k, "/") &&
+			executorkeep.ValidHarnessPath(path.Join(s.Dir, k)) {
+			keys[s.Dir] = k
+		}
+	}
+	return keys
+}
+
+// memoryOtherKeysNamedMax bounds the directories beside a keyed scope's own
+// one take names, the rest counted: one appears only where the harness was
+// started in this box from elsewhere than the workspace, so a few show where,
+// and the bound keeps them from crowding the take's files out of the
+// [executorkeep.LeftOutNamedMax] it names.
+const memoryOtherKeysNamedMax = 4
 
 // memoryLaunchDigest is a launch record's digest, as the run's record holds it.
 func memoryLaunchDigest(raw []byte) string {
@@ -264,12 +439,42 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	// A RECORD THAT DOES NOT READ is taken as an empty one: its digest is not
 	// the launch's, so the take names every file it would have applied.
 	_ = json.Unmarshal(raw, &rec)
-	read, err := listMemory(ctx, box, paths, row)
+	keys := row.recordedKeys(rec.Keys)
+	read, err := listMemory(ctx, box, paths, row, keys)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	skipped := map[string]bool{}
+	for _, s := range row.Scopes {
+		if _, ok := s.inBox(keys); !ok {
+			skipped[s.stored()] = true
+			take.LeftOut.Add(s.stored(), executorkeep.LeftUnkeyed)
+		}
+	}
+	for _, p := range read.inCheckout {
+		skipped[p] = true
+		take.LeftOut.Add(p, executorkeep.LeftInCheckout)
+	}
+	for i, p := range read.otherKeys {
+		if i == memoryOtherKeysNamedMax {
+			take.LeftOut.Count(len(read.otherKeys) - i)
+			break
+		}
+		take.LeftOut.Add(p, executorkeep.LeftOtherKey)
+	}
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
+	}
+	var seeded, shadowing map[string]bool
+	if row.Others != nil {
+		launched := maps.Clone(rec.Delivered)
+		if launched == nil {
+			launched = map[string]string{}
+		}
+		maps.Copy(launched, rec.Installed)
+		if seeded, shadowing, err = row.Others(ctx, box, row.Root(paths), read, launched); err != nil {
+			return sandbox.MemoryTake{}, err
+		}
 	}
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
@@ -278,6 +483,19 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			if was != executorkeep.FileDigest(content) {
 				take.LeftOut.Add(p, executorkeep.LeftDelivered)
 			}
+			continue
+		}
+		if installedIn(rec.Installed, p) {
+			if rec.Installed[p] != executorkeep.FileDigest(content) {
+				take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			}
+			continue
+		}
+		if seeded[p] {
+			continue
+		}
+		if shadowing[p] {
+			take.LeftOut.Add(p, executorkeep.LeftDelivered)
 			continue
 		}
 		if !utf8.ValidString(content) {
@@ -299,12 +517,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		take.Changes = append(take.Changes, change)
 	}
 	for _, p := range read.tooLarge {
-		if _, ok := rec.Delivered[p]; !ok {
+		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
 			take.LeftOut.Add(p, executorkeep.LeftTooLarge)
 		}
 	}
 	for _, p := range read.unread {
-		if _, ok := rec.Delivered[p]; !ok {
+		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
 			take.LeftOut.Add(p, executorkeep.LeftBadPath)
 		}
 	}
@@ -313,11 +531,11 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	listed := read.listed()
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
-		if listed[p] {
+		scope, _ := row.scopeOf(paths, p)
+		if listed[p] || skipped[scope.stored()] {
 			continue
 		}
 		base := rec.Base[p]
-		scope, _ := row.scopeOf(paths, p)
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
 			Format: row.formatOf(p), Base: &base})
 	}
