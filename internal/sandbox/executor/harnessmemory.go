@@ -126,6 +126,10 @@ type memoryStore struct {
 	// or its background calls off.
 	Pins []memoryPin
 
+	// Unswitched is why an on or off store has no switch to pin, and how
+	// that was measured: a row names its Pins or this, never both.
+	Unswitched string
+
 	// Background is whether the harness's memory makes calls of its own, and
 	// CountedBy the spend reader that counts them where they run.
 	Background memoryBackground
@@ -260,6 +264,9 @@ var harnessMemory = map[string]memoryStore{
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
 			"MEMORY.md (read)"},
 	MuseName: {State: memoryOff,
+		Unswitched: "1.4.25 has none: settings.json's memory key holds only destinations{project} (read, the " +
+			"binary), `\"memory\": false` there is refused, -c memory.enabled and --no-memory are unknown " +
+			"flags, and its memory tools are offered under each (measured)",
 		Background: backgroundNone,
 		Why: "turned on in #2612 P2b: 1.4.25 offers read_memory, add_memory and edit_memory over a MEMORY.md " +
 			"brief (measured, testdata/muse/1.4.25), whose path and format under ~/.local/share/muse are not " +

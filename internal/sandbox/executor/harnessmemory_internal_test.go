@@ -23,8 +23,11 @@ import (
 // them off and a counted one naming its spend reader, and every pin names its
 // layer and what is above it. Every row is a registered runner's.
 //
+// An on or off row with no switch to pin says why instead (Unswitched).
+//
 // Mutations, each red: drop a row; leave a row's Why empty; name a format no
-// build keeps; give a memoryNone row a scope; leave a row's background unsaid.
+// build keeps; give a memoryNone row a scope; leave a row's background unsaid;
+// leave an on row with neither pins nor Unswitched, or give it both.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -52,9 +55,13 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's %s row names root %v, %d scopes and %d formats: an on row names a root and its "+
 				"scopes, no other row any", name, row.State, row.Root != nil, len(row.Scopes), len(row.Formats))
 		}
-		if on && (len(row.Pins) == 0 || row.Loader == "") {
-			t.Errorf("%s's memory is on and its row pins no switch (%d) or says not what its loader reads (%q)",
-				name, len(row.Pins), row.Loader)
+		if on && row.Loader == "" {
+			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
+		}
+		if switched := row.State == memoryOn || row.State == memoryOff; switched &&
+			(len(row.Pins) > 0) == (row.Unswitched != "") {
+			t.Errorf("%s's %s row pins %d switches and says %q of having none: an on or off row pins its "+
+				"switches or says why it has none, never both", name, row.State, len(row.Pins), row.Unswitched)
 		}
 		switch {
 		case !row.Background.Valid():
