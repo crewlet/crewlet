@@ -1284,11 +1284,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
 		undecided, last = streamed.undecided, streamed.last
-		if streamed.unread {
+		if streamed.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
-				Reason: sandbox.WithheldRefused})
+				Reason: streamed.unread})
 			if handle.TurnCap > 0 && unheld == "" {
-				unheld = uncountedCap(handle.TurnCap, sandbox.WithheldRefused)
+				unheld = uncountedCap(handle.TurnCap, streamed.unread)
 			}
 		}
 	}
@@ -2098,9 +2098,10 @@ type decodedStream struct {
 	// ([spendGapper], [Runner.decodeStream]).
 	gap    types.SpendGap
 	gapWhy types.SpendGapWhy
-	// unread is whether the stream said a record of the run unread
-	// ([unreadRecordMark]): its requests and spend are lower bounds.
-	unread bool
+	// unread is why the run's records were not read whole, as its script said or
+	// left unsaid ([recordMarks]), "" where they were: its requests and spend are
+	// lower bounds.
+	unread sandbox.WithheldReason
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

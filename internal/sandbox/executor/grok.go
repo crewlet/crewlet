@@ -209,6 +209,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(grokNestedOff())
 	// THE DAEMON LOGS AS THE RUN BEGINS, for its spend and count ([grokRunStart]).
 	b.WriteString(grokRunStart(paths))
+	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.

@@ -64,13 +64,16 @@ const (
 	// WithheldUnsettled is a stream still being written whose redaction had
 	// settled too little of what was read to show its end.
 	WithheldUnsettled WithheldReason = "unsettled"
+	// WithheldUnreached is a record the run's own script was to read, and ended
+	// before it did.
+	WithheldUnreached WithheldReason = "unreached"
 )
 
 // Valid reports whether r is a reason a read gives.
 func (r WithheldReason) Valid() bool {
 	switch r {
 	case WithheldPastBound, WithheldRefused, WithheldChanged, WithheldGrown, WithheldTooLarge,
-		WithheldNotRegular, WithheldUnreachable, WithheldUnsettled:
+		WithheldNotRegular, WithheldUnreachable, WithheldUnsettled, WithheldUnreached:
 		return true
 	}
 	return false
