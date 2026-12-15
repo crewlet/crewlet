@@ -26,18 +26,14 @@ import (
 
 // ExemptTools are never blocked, whatever a trigger says.
 //
-// Three kinds, each for a reason that is about DEADLOCK rather than policy:
-// the unlock itself (gating it would make the session unrecoverable), the
-// discovery meta-tools (the model may need them to reach the guarded tool at
-// all, so blocking them adds rounds and protects nothing), and the phase
+// Two kinds, each for a reason that is about DEADLOCK rather than policy: the
+// unlock itself (gating it would make the session unrecoverable) and the phase
 // submitters (blocking one bricks the phase — the rescue paths force them).
 //
 // A misauthored trigger can then cost a phase some tools; it can never cost
 // the phase.
 var ExemptTools = []string{
 	toolname.LoadToolSkill,
-	toolname.Activate,
-	toolname.ListMCPServerTools,
 	toolname.SubmitWork,
 	toolname.SubmitReview,
 }

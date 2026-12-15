@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
@@ -152,9 +151,6 @@ func TestTurnSettingsComeFromTheEpochNotALiveCell(t *testing.T) {
 	got := c.TurnSettings(fleettime.Deadline{}, fleettime.New(nil, nil))
 	if got.MaxIterations != 7 || got.DelegationDepthLimit != 2 {
 		t.Errorf("settings = %+v", got)
-	}
-	if !slices.Contains(got.SkipNames, toolname.Activate) {
-		t.Errorf("skip names = %v, want the meta-tools", got.SkipNames)
 	}
 	// The wall-clock deadline comes off the TURN, not the epoch.
 	if !got.Deadline.IsZero() {

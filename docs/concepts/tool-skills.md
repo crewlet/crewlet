@@ -266,7 +266,7 @@ create_pull_request.
 
 **Session scope.** "Loaded" means the body is in *this model's context*, so the executor and the reviewer load a skill themselves; details in [Session scope](#session-scope--why-per-phase-not-per-turn).
 
-**The exempt set is about deadlock, not policy.** `load_tool_skill` itself, the discovery meta-tools, and the phase submitters are never blocked, whatever a trigger says: gating the unlock would make a session unrecoverable, gating discovery adds rounds without protecting anything, and gating a submitter would brick the phase. A misauthored trigger can cost a phase some tools, never the phase. Every block publishes a `phase.tool_skill_blocked` event (agent, phase, tool, skill keys, turn id) so operators can see agents attempting to skip required practices.
+**The exempt set is about deadlock, not policy.** `load_tool_skill` itself and the phase submitters are never blocked, whatever a trigger says: gating the unlock would make a session unrecoverable, and gating a submitter would brick the phase. A misauthored trigger can cost a phase some tools, never the phase. Every block publishes a `phase.tool_skill_blocked` event (agent, phase, tool, skill keys, turn id) so operators can see agents attempting to skip required practices.
 
 ### Opting out — advisory skills
 
@@ -304,7 +304,7 @@ The guard is armed once the launch has decided which session its run takes up, b
 ### Discoverability and guardrails
 
 - A required skill handed to the executor's harness says so in its description, so the model learns the contract up front; the block message is the recovery path, not discovery. Review renders required skills *unmarked*: it has no domain tools and no `load_tool_skill`, so nothing is enforced there.
-- Engine plumbing is exempt (`load_tool_skill` itself, `activate_tool`, `list_mcp_server_tools`, `submit_work`, `submit_review`).
+- Engine plumbing is exempt (`load_tool_skill` itself, `submit_work`, `submit_review`).
 - The guard only arms when the session can satisfy it: `load_tool_skill` is always on the executor's surface (a load its harness reports is recorded as that call). A surface without it (e.g. a custom always-on override that removed the loader) disables enforcement for that session rather than soft-locking the LLM, with a `skill_guard_disabled_no_loader` warning.
 - A failed `load_tool_skill` call (wrong key, registry error) does **not** unlock anything.
 

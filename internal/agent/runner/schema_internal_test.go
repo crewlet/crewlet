@@ -42,8 +42,7 @@ func TestTheReviewContractNeverAsksWhetherTheAnswerWasDelivered(t *testing.T) {
 // phase's header. Copies of a rule drift.
 func TestEachSubmissionRuleLivesOnItsField(t *testing.T) {
 	t.Parallel()
-	for _, rule := range []string{"deliveries", "no_action", "list_mcp_server_tools",
-		"activate_tool", "colleague", "Writing about an action"} {
+	for _, rule := range []string{"deliveries", "no_action", "colleague", "Writing about an action"} {
 		if strings.Contains(submitWorkDescription, rule) {
 			t.Errorf("submit_work's description restates %q, which is a field's or the header's", rule)
 		}

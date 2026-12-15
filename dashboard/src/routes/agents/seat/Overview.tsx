@@ -586,8 +586,8 @@ function CallFeed({ rows, label, now }: { rows: FeedRow[]; label: string; now: n
           key: "call",
           header: "Call",
           // AS WIDE AS THE LONGEST NAME THE PHASE CALLED, up to 22ch, which
-          // holds the longest builtin (`list_mcp_server_tools`, 21): a
-          // shrink column's fifth of the card cut `comment_on_work_item`.
+          // holds a builtin's name: a shrink column's fifth of the card cut
+          // `comment_on_work_item`.
           width: "fit-content(22ch)",
           phoneLead: true,
           cell: (r) => <TableKeyCell value={r.name} />,

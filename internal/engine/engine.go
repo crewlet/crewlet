@@ -27,7 +27,6 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -350,7 +349,6 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Access:            in.Access,
 		CapabilityChanges: in.CapabilityChanges,
 		Skills:            in.Skills,
-		SkipNames:         toolname.Discovery(),
 		Publisher:         in.Publisher,
 		Turn:              in.Turn,
 		OnPhase:           in.OnPhase,
@@ -464,7 +462,6 @@ func (c *Company) TurnSettings(deadline fleettime.Deadline, clock fleettime.Cloc
 	return turn.Settings{
 		MaxIterations:        te.MaxIterations,
 		DelegationDepthLimit: te.DelegationDepthLimit,
-		SkipNames:            toolname.Discovery(),
 		Deadline:             deadline,
 		Fleet:                clock,
 	}

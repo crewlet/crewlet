@@ -519,11 +519,9 @@ serves the engine's own tools as one MCP server, `crewlet`, and each of the seat
 MCP servers under its own name, and the harness keeps a large server's tools out
 of requests that do not need them (Claude Code's tool search,
 OpenCode's Code Mode), as it does for a person ([The tool
-bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)). The
-phases on this host that reach MCP tools by discovery walk
-`list_mcp_server_tools` → `activate_tool` instead. Either way a builtin and an
-MCP tool are the same to the engine: every call is decided and recorded as
-the seat's ([Tool calls on this host](llm-backends.md#tool-calls-on-this-host)).
+bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)). A
+builtin and an MCP tool are the same to the engine: every call is decided and
+recorded as the seat's ([Tool calls on this host](llm-backends.md#tool-calls-on-this-host)).
 
 **A parked turn is why no goroutine is parked anywhere.** Every
 executor launch parks its turn: the run is detached in its box, and the turn's

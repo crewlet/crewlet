@@ -138,9 +138,6 @@ func TestABuiltinsRowNamesItsGroupAndWhoMayCallIt(t *testing.T) {
 		{"an artifact share", tools.Entry{
 			Tool: catalogueTool{name: builtin.ShareArtifactTool}, Origin: tools.OriginBuiltin,
 		}, builtin.GroupArtifacts, builtin.GateArtifactOwner, "filed with its row's role"},
-		{"the discovery pair", tools.Entry{
-			Tool: catalogueTool{name: toolname.Activate}, Origin: tools.OriginBuiltin,
-		}, builtin.GroupDiscovery, builtin.GateEverybody, "no row decides it"},
 		{"a server's tool under a built-in's name", tools.Entry{
 			Tool: catalogueTool{name: builtin.ListWorkItemsTool}, Origin: tools.Origin("tracker"),
 		}, "", "", "not the engine's own"},
@@ -157,8 +154,8 @@ func TestABuiltinsRowNamesItsGroupAndWhoMayCallIt(t *testing.T) {
 }
 
 // catalogueBuiltins is a node's built-ins as its runtime hands them over: out
-// of the catalogue's order, a shelf with nothing on it (chat), the discovery
-// pair, and a built-in the catalogue does not file.
+// of the catalogue's order (a skill load ahead of the work items), a shelf
+// with nothing on it (chat), and a built-in the catalogue does not file.
 func catalogueBuiltins() []queries.ToolRow {
 	row := func(name string, a tools.Annotations, schema map[string]any) queries.ToolRow {
 		return queries.CatalogueRow(tools.Entry{
@@ -169,13 +166,13 @@ func catalogueBuiltins() []queries.ToolRow {
 	}
 	read := tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
 	return []queries.ToolRow{
+		row(builtin.LoadToolSkillTool, tools.Annotations{}, nil),
 		row(builtin.CreateWorkItemTool, tools.Annotations{Title: "File a work item",
 			ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes},
 			map[string]any{"type": "object"}),
 		row(toolname.SubmitWork, tools.Annotations{}, nil),
 		row(builtin.ShareArtifactTool, tools.Annotations{}, nil),
 		row(builtin.ListWorkItemsTool, read, nil),
-		row(toolname.Activate, tools.Annotations{}, nil),
 	}
 }
 
@@ -204,7 +201,7 @@ func TestTheBuiltinsAreShelvedInTheCataloguesOrder(t *testing.T) {
 				g.Key, g.Label, g.Description, g.Key.Label(), g.Key.Description())
 		}
 	}
-	want := []builtin.Group{builtin.GroupWork, builtin.GroupArtifacts, builtin.GroupDiscovery}
+	want := []builtin.Group{builtin.GroupWork, builtin.GroupArtifacts, builtin.GroupMemory}
 	if !slices.Equal(shelves, want) {
 		t.Fatalf("shelves = %v, want %v: the catalogue's order, empty ones left out",
 			shelves, want)

@@ -17,8 +17,8 @@ import (
 //
 // internal/toolname's walk holds every string literal in the module to the
 // tool names a model is offered ([toolnametest.Names]). A phase surface also
-// offers tools no registry row names (the submissions, the discovery pair,
-// `ask_and_wait`, `wait_for_browser`); one the set lacks is a name
+// offers tools no registry row names (the submissions, `ask_and_wait`,
+// `wait_for_browser`); one the set lacks is a name
 // the walk never reads, so a literal copy of it passes. So each is held to
 // the set here, where the surfaces are built.
 //

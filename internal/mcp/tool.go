@@ -341,9 +341,8 @@ func (t *Tool) Unreviewed() bool {
 // "github::Engineer" for a per-role child. It identifies the PROCESS.
 func (t *Tool) Instance() string { return t.srv.spec().Name }
 
-// Server is the bare server name, which is what the model is shown and what it
-// types into list_mcp_server_tools. Two seats' children of one template are
-// the same server to a reader.
+// Server is the bare server name, which is what the model is shown. Two seats'
+// children of one template are the same server to a reader.
 func (t *Tool) Server() string { return ServerName(t.srv.spec().Name) }
 
 // Origin is this tool's entry in the tool-origin grammar, ready for whatever

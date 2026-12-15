@@ -53,7 +53,7 @@ func TestASpanHoldingTheToldRoundIsNoPartnerOfItsCalls(t *testing.T) {
 			Calls: 3}}}
 	}
 	told := BridgedCall{Call: ledger.Call{Name: "slack_post", Args: map[string]any{"text": "hi"}, Late: true}}
-	opts := ledger.Format(nil, nil)
+	opts := ledger.Format(nil)
 	r := &Runner{}
 	for name, tc := range map[string]struct {
 		rendered []ledger.Iteration

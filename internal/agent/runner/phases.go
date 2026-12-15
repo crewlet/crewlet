@@ -127,9 +127,6 @@ type Config struct {
 	// required-skill guard too: nothing to enforce.
 	Skills *skills.Registry
 
-	// SkipNames are the meta-tools the ledger filters out.
-	SkipNames []string
-
 	// Publisher receives the phase telemetry (telemetry.go), the ONLY source of
 	// every agent_* event: without it a seat renders idle for the whole turn and
 	// leaves no durable record it ran. Nil publishes nothing (direct tests).
@@ -911,7 +908,7 @@ func renderedNotes(notes []steer.Note) []string {
 // not when the round closed: the record keeps payloads whole, so the bound is a
 // property of what this prompt can carry.
 func (r *Runner) priorWork(history []ledger.Iteration) string {
-	return ledger.RenderIterations(history, r.cfg.SkipNames)
+	return ledger.RenderIterations(history)
 }
 
 // work is one collected executor run, assembled for reporting.
@@ -982,16 +979,6 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 	}, describe(w.surface)
 }
 
-// discoverable is every MCP-served tool of a surface's universe where the
-// surface can discover one (it holds `activate_tool`), and nothing where it
-// cannot.
-func discoverable(s *tools.Surface) []string {
-	if !slices.Contains(s.Active(), toolname.Activate) {
-		return nil
-	}
-	return s.Universe().MCPNames()
-}
-
 // Review judges the round.
 //
 // It is given the tool LOG as evidence and told the narration is not: shown
@@ -1024,7 +1011,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		Evidence:          w.Evidence,
 		OpenQuestions:     w.OpenQuestions,
 		Produced:          reviewArtifact(w),
-		ToolLog:           reviewLog(w, r.cfg.SkipNames),
+		ToolLog:           reviewLog(w),
 		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
@@ -1492,7 +1479,7 @@ func promptPhase(ph phase.Phase) prompts.Phase {
 }
 
 // catalogueSurface is the tool surface as skill triggers see it: every tool in
-// the surface's UNIVERSE (held and discoverable), never its active list alone.
+// the surface's UNIVERSE, never its active list alone.
 // A surface activates anything in its universe by name and an executor starts
 // with no MCP tool active, so a guard armed over the active list let an
 // activated MCP tool through without its required skill.
@@ -1503,7 +1490,7 @@ func catalogueSurface(surface *tools.Surface) prompts.Surface {
 
 // seatSnapshot is the registry as THIS SEAT is offered it: every surface of the
 // turn is built from it, so a withheld tool ([Config.Withheld]) is on none: not
-// offered, not discoverable, not activatable.
+// offered, not activatable.
 func (r *Runner) seatSnapshot() tools.Snapshot {
 	return r.cfg.Registry.Snapshot().Without(r.cfg.Withheld...)
 }
@@ -1557,9 +1544,9 @@ func (r *Runner) taskFor(notes string) string {
 // elision and calls it the run. A value the record left out reads as left out
 // in the line it stands in, and a late call's line says an earlier run made
 // it ([lateNotes]).
-func reviewLog(w turn.Work, skip []string) string {
-	text := ledger.FormatCalls(w.Calls, ledger.FormatOptions{Skip: skip, Notes: lateNotes(w.Calls)})
-	if elided := ledger.FormatElided(w.Elided, skip); elided != "" {
+func reviewLog(w turn.Work) string {
+	text := ledger.FormatCalls(w.Calls, ledger.FormatOptions{Notes: lateNotes(w.Calls)})
+	if elided := ledger.FormatElided(w.Elided); elided != "" {
 		text += "\n" + elided
 	}
 	return text
@@ -1567,8 +1554,7 @@ func reviewLog(w turn.Work, skip []string) string {
 
 // lateNotes ends each late call's line ([ledger.Call.Late]) with
 // [prompts.ReviewLateCall], BY ITS PLACE in calls, as [ledger.FormatOptions.Notes]
-// reads them, so a skipped name before it moves the words onto no other line;
-// nil where none is late. Only the reviewer's reading tells the round's own
+// reads them; nil where none is late. Only the reviewer's reading tells the round's own
 // calls apart: delivery checks and citations count a late call as the turn's.
 func lateNotes(calls []ledger.Call) [][]string {
 	var notes []string
@@ -1627,10 +1613,6 @@ func describe(s *tools.Surface) turn.Surface {
 		KnownReads:     u.KnownReads(),
 		KnownOpenWorld: u.KnownOpenWorld(),
 		PresumedWrites: u.PresumedWrites(),
-		// Every MCP-served tool, on a phase that reaches one only by discovering it, so
-		// a refusal can tell held tools from ones to find ([turn.Surface.Discoverable]).
-		// NONE where no discovery exists: the executor holds every tool it can reach.
-		Discoverable: discoverable(s),
 	}
 }
 

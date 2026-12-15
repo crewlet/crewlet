@@ -171,7 +171,7 @@ func TestAContinuationCountsTheDroppedCallsMadeAfterItsSave(t *testing.T) {
 			n, n))
 	}
 	elided := []ledger.Elided{{Name: "slack_post", Calls: 60, Failed: 2}, {Name: "jira_create", Calls: 40}}
-	tally := ledger.FormatElided(elided, nil)
+	tally := ledger.FormatElided(elided)
 	// issue is how the brief quotes the n'th call's argument, whole, so one
 	// number is never read inside another.
 	issue := func(n int) string { return fmt.Sprintf(`"issue %d"`, n) }

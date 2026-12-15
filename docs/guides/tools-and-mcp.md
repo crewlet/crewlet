@@ -888,11 +888,10 @@ and has a **gate**, which its authority row decides:
 | Growth | `growth` | Each growth product's tools, filed from its catalog: reads, recorded changes, and spend, publishing and account changes an administrator approves first ([The sixteen rules](../concepts/identity-and-access.md#the-sixteen-rules)) |
 | Colleagues | `colleagues` | Finding a colleague, asking another agent a question |
 | Memory and skills | `memory` | The agent's own sessions, and skills |
-| MCP discovery | `discovery` | `list_mcp_server_tools` and `activate_tool`, which no phase is handed any more (an executor holds every tool its seat does from launch, and its harness defers a server's tools itself) |
 
 | `gate` | Who may call it |
 |---|---|
-| `everybody` | Any agent: `ask_to_merge` and `ask_to_deploy` among them, each call waiting for the company's delegate or a person who may approve it. Also the discovery pair, which no authority row decides |
+| `everybody` | Any agent: `ask_to_merge` and `ask_to_deploy` among them, each call waiting for the company's delegate or a person who may approve it |
 | `self` | The calling agent, about its own sessions and skills only |
 | `worklet` | An agent that uses Worklet. `my_work` is here too: it reads the caller's own day only |
 | `worklet_asked` | An agent that uses Worklet, or one an open ask on the item names |
@@ -935,8 +934,7 @@ The `worklet_asked` gate admits the person the ask names, app or not.
 
 `GET /tools` and the `tools` push carry `group` and `gate` on every row (both
 empty on an MCP server's tool, whose calls no authority row decides), and
-`GET /mcp-servers` lists the built-ins group by group, the discovery pair
-included (see the
+`GET /mcp-servers` lists the built-ins group by group (see the
 [API reference](../reference/api-endpoints.md#get-mcp-servers)).
 
 ### Per-Role MCP Servers (GitHub)
@@ -1352,7 +1350,7 @@ mcp_servers:
   surface: no agent is offered, lists or can call it, from a phase on the
   engine host (through `crewlet mcp-relay` and the tool loop) or an executor's
   box (through the bridge), on a shared server and on every seat's child of a
-  per-agent one. The discovery tools do not list it.
+  per-agent one.
 - **`levels` names a tool by the server's own name for it**, before
   `tool_prefix`: `delete_project`, not `tr_delete_project`. A name the server
   does not list sets nothing; the server's detail names each such level
@@ -2577,7 +2575,7 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 1. **Per-role MCP tools**: checked first (role-specific credentials)
 2. **Global tools**: builtin tools + global MCP tools
 
-**Tool output is returned to the LLM in full, as the tool wrote it.** A binary body is described in one line rather than inlined, and nothing else is rewritten: results are **never length-truncated**, since a truncated result silently hides content the agent reasons over. The same holds across the engine: the turn's trigger text, the turn-start prefetch blocks (except a long chat thread's middle, below), the tool catalogue and every `list_mcp_server_tools` listing, the draft handed to Review, coalesced notification digests, and the knowledge-base search query all carry their full text.
+**Tool output is returned to the LLM in full, as the tool wrote it.** A binary body is described in one line rather than inlined, and nothing else is rewritten: results are **never length-truncated**, since a truncated result silently hides content the agent reasons over. The same holds across the engine: the turn's trigger text, the turn-start prefetch blocks (except a long chat thread's middle, below), the tool catalogue, the draft handed to Review, coalesced notification digests, and the knowledge-base search query all carry their full text.
 
 **A built-in tool's answer may carry a picture the model sees**, beside its text: an agent reading a comment on its artifact sees the crop of the region the commenter marked. At most two images an answer, each a PNG, JPEG or WebP of at most 256 KiB, its type read from the image's own bytes. Anything else is refused where the answer is taken, and the call fails saying why. A picture cannot be [fenced](../concepts/agent-runtime.md#text-somebody-else-wrote), so **a tool that attaches an image says in its text who made it**, and an image with no text beside it is refused. The harness is handed the text first and each image after, so a harness that reads no image still reads the answer; the operator surface (`/operator/mcp`) answers an assistant the same way. Every record of the call (the phase record's `tool_executions`, the bridge's ledger update, the surface's own) keeps the text as the model read it and only each image's type and size. An MCP server's image is not passed on: it stays the one line describing it, since nothing the engine wrote says whose picture it is.
 

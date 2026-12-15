@@ -163,7 +163,7 @@ func TestACallWhoseRecordedArgumentsDoNotReadBackIsMarkedSo(t *testing.T) {
 		`- jira_create({"summary":"a"}) → success`,
 		"- jira_create(arguments in text that could not be read) → error: not run: its arguments did not parse",
 	}, "\n")
-	if lines := ledger.FormatCalls(calls, ledger.Format(nil, nil)); lines != want {
+	if lines := ledger.FormatCalls(calls, ledger.Format(nil)); lines != want {
 		t.Errorf("the resumed turn draws the calls\n%s\nwant\n%s", lines, want)
 	}
 	for i, unread := range []bool{true, true, false, false, true} {

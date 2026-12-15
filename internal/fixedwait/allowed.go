@@ -494,7 +494,7 @@ var allowed = []Entry{
 	{File: "internal/engine/lograte_internal_test.go", Func: "importedLog", ExemptElapsed: 1, Piece: 17},
 	{File: "internal/engine/maintenancemode_test.go", Func: "waitHeld", ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
 	{File: "internal/engine/mcp_test.go", Func: "waitEstablished", ExemptWait: 1, ExemptElapsed: 1, Piece: 21},
-	{File: "internal/engine/mcpoff_test.go", Func: "TestAServerDescriptionIsListedBesideItsName", ExemptWait: 1, ExemptElapsed: 1, Piece: 21},
+	{File: "internal/engine/mcpoff_test.go", Func: "TestAServerDescriptionReachesTheSeatWithoutARestart", ExemptWait: 1, ExemptElapsed: 1, Piece: 21},
 	{File: "internal/engine/mcpoff_test.go", Func: "waitSurface", ExemptWait: 1, ExemptElapsed: 1, Piece: 21},
 	{File: "internal/engine/mcprestart_internal_test.go", Func: "TestARestartRequestReachesTheSeatsHolderOnly", NegativeWindow: 1, ElapsedBound: 2, Piece: 21},
 	{File: "internal/engine/mcpserver_test.go", Func: "holdUntil", ExemptWait: 1, ElapsedBound: 1, Piece: 21},

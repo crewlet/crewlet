@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ import (
 // tools its registry and the operator catalogue register, in both directions)
 // and every name this package declares, read off its own source so a name is
 // covered the day it is added here. Among those are the tools a phase surface
-// offers of its own (the submissions, the discovery pair and the executor's
+// offers of its own (the submissions and the executor's
 // `ask_and_wait`), which no row names. ONE SET, read in
 // [toolnametest.Names], which the runner's suite holds every such tool to as
 // well, so a surface that offers a tool neither source names fails there
@@ -315,7 +314,7 @@ func constantLiterals(file *ast.File) map[*ast.BasicLit]bool {
 }
 
 // spells reports whether text carries name as a word of its own: a name
-// inside a longer identifier (`activate_tools`, `xactivate_tool`) is another
+// inside a longer identifier (`submit_works`, `xsubmit_work`) is another
 // word, and a check that matched it would refuse names nobody shares.
 //
 // A NAME WITH NO UNDERSCORE IS ALSO AN ENGLISH WORD ("deploy"), so it counts
@@ -351,14 +350,14 @@ func wordByte(b byte) bool {
 func TestANameIsMatchedAsAWordOfItsOwn(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
-		"activate_tool":                true,
-		"call `activate_tool(name=…)`": true,
-		"activate_tools":               false,
-		"preactivate_tool":             false,
-		"x activate_tool":              true,
-		"":                             false,
+		"submit_work":               true,
+		"call `submit_work(ref=…)`": true,
+		"submit_works":              false,
+		"resubmit_work":             false,
+		"x submit_work":             true,
+		"":                          false,
 	} {
-		if got := spells(text, toolname.Activate); got != want {
+		if got := spells(text, toolname.SubmitWork); got != want {
 			t.Errorf("spells(%q) = %v, want %v", text, got, want)
 		}
 	}
@@ -396,16 +395,5 @@ func TestThePackageImportsNothing(t *testing.T) {
 	if len(pkg.Imports) > 0 {
 		t.Errorf("the package imports %v: a leaf every caller reaches imports nothing",
 			pkg.Imports)
-	}
-}
-
-// DISCOVERY IS A FRESH SLICE EACH CALL: one caller sorting or appending to
-// what it was handed must not change another's list.
-func TestDiscoveryHandsEachCallerItsOwnSlice(t *testing.T) {
-	t.Parallel()
-	first := toolname.Discovery()
-	first[0] = "changed"
-	if second := toolname.Discovery(); slices.Contains(second, "changed") {
-		t.Errorf("a change to one caller's slice reached the next: %v", second)
 	}
 }

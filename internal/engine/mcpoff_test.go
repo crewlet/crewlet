@@ -127,10 +127,10 @@ func waitSurface(t *testing.T, e *engine.Engine, handle string, want bool) {
 		handle, !want, want, surfaceOf(t, e, handle))
 }
 
-// A SERVER'S DESCRIPTION IS LISTED BESIDE ITS NAME, all a seat's turn sees of
-// a server before asking for its tools, and an edit to it reaches the next turn
+// A SERVER'S DESCRIPTION REACHES THE SEAT'S TOOLS, which its bridge hands the
+// harness as the server's instructions, and an edit to it reaches the next turn
 // without restarting the server, whose process never reads it.
-func TestAServerDescriptionIsListedBesideItsName(t *testing.T) {
+func TestAServerDescriptionReachesTheSeatWithoutARestart(t *testing.T) {
 	t.Parallel()
 	for _, shared := range []bool{true, false} {
 		name := "per seat"
@@ -145,11 +145,12 @@ func TestAServerDescriptionIsListedBesideItsName(t *testing.T) {
 			e := newEngine(t, engine.Options{Company: parsedCompany(t, describe("Reads and files tracker issues"))})
 			claimed(t, e, 2)
 			listed := func() string {
-				return e.ToolsFor("ceo").Snapshot().Discoverable(nil)
+				entry, _ := e.ToolsFor("ceo").Lookup("tracker_probe")
+				return entry.ServerDescription
 			}
-			const first = "- MCP server `tracker`: Reads and files tracker issues"
-			if got := listed(); !strings.Contains(got, first) {
-				t.Fatalf("the seat's server list is\n%s\nwant the line %q", got, first)
+			const first = "Reads and files tracker issues"
+			if got := listed(); got != first {
+				t.Fatalf("the seat's tracker tool carries %q, want %q", got, first)
 			}
 			before, ok := e.ToolsFor("ceo").Lookup("tracker_probe")
 			if !ok {
@@ -159,13 +160,13 @@ func TestAServerDescriptionIsListedBesideItsName(t *testing.T) {
 			if _, _, err := e.Apply(t.Context(), parsedCompany(t, describe("Searches tracker issues")), time.Now()); err != nil {
 				t.Fatalf("Apply: %v", err)
 			}
-			const second = "- MCP server `tracker`: Searches tracker issues"
+			const second = "Searches tracker issues"
 			deadline := time.Now().Add(30 * time.Second)
-			for !strings.Contains(listed(), second) && time.Now().Before(deadline) {
+			for listed() != second && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			if got := listed(); !strings.Contains(got, second) {
-				t.Fatalf("after the edit the seat's server list is\n%s\nwant the line %q", got, second)
+			if got := listed(); got != second {
+				t.Fatalf("after the edit the seat's tracker tool carries %q, want %q", got, second)
 			}
 			after, ok := e.ToolsFor("ceo").Lookup("tracker_probe")
 			if !ok {

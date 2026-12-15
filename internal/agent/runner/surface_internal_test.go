@@ -52,47 +52,12 @@ func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 		if _, held := snapshot.Lookup(withheld); held {
 			t.Errorf("the seat's snapshot holds %s, one activation away", withheld)
 		}
-		if strings.Contains(snapshot.Discoverable(nil), withheld) {
-			t.Errorf("the seat's catalogue lists %s", withheld)
-		}
 	}
 	if _, held := snapshot.Lookup("lookup_colleague"); !held {
 		t.Error("the seat's snapshot lost lookup_colleague, which nothing withholds")
 	}
 	if got := executorActive(snapshot, nil); slices.Contains(got, "fleet_health") {
 		t.Errorf("the executor is offered %v, the withheld tool among them", got)
-	}
-}
-
-// THE DISCOVERY PAIR REACHES A SURFACE PROVEN READ-ONLY, AS IT WAS BUILT.
-// The pair never passes through the registry: it carries only the hints
-// [DiscoveryTools] gives it. Listing reads the phase's own universe and
-// activating changes only what it is offered; neither acts as the seat, so a
-// reader of the hints (the phase's known reads) meeting it
-// unannotated would take a read for a write.
-//
-// Mutation: drop the hints from DiscoveryTools — both tools read unproven — red.
-func TestTheDiscoveryPairIsProvenReadOnlyOnTheSurface(t *testing.T) {
-	t.Parallel()
-	var surface *tools.Surface
-	snapshot := tools.NewRegistry().Snapshot()
-	var active []string
-	for _, entry := range DiscoveryTools(func() *tools.Surface { return surface }) {
-		var err error
-		if snapshot, err = snapshot.With(entry); err != nil {
-			t.Fatal(err)
-		}
-		active = append(active, entry.Name())
-	}
-	surface = tools.NewSurface("worker", snapshot, active)
-	for _, name := range toolname.Discovery() {
-		if !slices.Contains(surface.Active(), name) {
-			t.Errorf("%s is not on the surface", name)
-			continue
-		}
-		if hints := surface.AnnotationsOf(name); !mcp.ReadOnlyProven(hints) {
-			t.Errorf("%s reaches the surface as %+v, not proven read-only", name, hints)
-		}
 	}
 }
 
@@ -208,51 +173,6 @@ func TestTheSurfaceHandedToTheTurnSaysWhichWritesItPresumes(t *testing.T) {
 	}
 	if read := turn.ActedAccount([]ledger.Call{{Name: "jira_get_issue"}}, got); read != "" {
 		t.Errorf("account = %q, want nothing for a read its server marks as one", read)
-	}
-}
-
-// WHAT A SEAT HOLDS AND WHAT IT HAS TO GO AND FIND reach the turn too, or a
-// delivery refusal sends a seat to discovery for a first-party tool no
-// discovery call lists ([turn.Remedy]).
-//
-// AND A SURFACE WITH NO WAY TO DISCOVER HAS NOTHING BEHIND DISCOVERY: the
-// executor's holds every tool it can reach, and no discovery pair.
-//
-// Mutation: report the universe's MCP tools whatever the surface holds, and the
-// executor's surface says it has tools to discover.
-func TestTheSurfaceHandedToTheTurnSaysWhichToolsSitBehindDiscovery(t *testing.T) {
-	t.Parallel()
-	reg := tools.NewRegistry()
-	if err := reg.RegisterWith(stubTool("comment_on_work_item"), tools.OriginBuiltin,
-		tools.Annotations{}, tools.DeliversTo("work")); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.RegisterWith(stubTool("slack_post_message"), tools.Origin("slack"),
-		tools.Annotations{}); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := reg.Snapshot().With(tools.Entry{Tool: stubTool(toolname.Activate),
-		Origin: tools.OriginBuiltin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	surface := tools.NewSurface("worker", snapshot,
-		[]string{"comment_on_work_item", toolname.Activate})
-
-	got := describe(surface)
-	if !slices.Contains(got.Discoverable, "slack_post_message") {
-		t.Errorf("Discoverable = %v, want the MCP tool in it", got.Discoverable)
-	}
-	if slices.Contains(got.Discoverable, "comment_on_work_item") {
-		t.Error("a first-party tool the phase already holds was reported as one " +
-			"it has to discover")
-	}
-
-	held := tools.NewSurface("execute", reg.Snapshot(),
-		[]string{"comment_on_work_item", "slack_post_message"})
-	if got := describe(held).Discoverable; len(got) != 0 {
-		t.Errorf("Discoverable = %v on a surface that holds every tool and no way to discover one",
-			got)
 	}
 }
 

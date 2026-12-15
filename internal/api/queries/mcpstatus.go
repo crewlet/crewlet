@@ -208,8 +208,8 @@ type BuiltinGroup struct {
 // publish, and an agent would be counted against built-ins its withholding was
 // never decided against.
 type BuiltinOffer struct {
-	// Rows are the built-ins as catalogue rows, the discovery pair among them.
-	// Nil on a node with no active revision.
+	// Rows are the built-ins as catalogue rows. Nil on a node with no active
+	// revision.
 	Rows []ToolRow
 	// Withheld is the names of the built-ins of the same registry that seat,
 	// an agent seat of the chart o, is offered on no surface of its turns: the

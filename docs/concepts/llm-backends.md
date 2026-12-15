@@ -1170,8 +1170,8 @@ and the failure shape are the same. The name `crewlet` is **reserved**: an
 `mcp_servers` entry may not use it, because the bridge is written into every
 executor run's server list under it. Each route's server is the one a phase on
 this host reaches through its relay (`internal/toolsession`), kept in step with
-the seat's *live* tool set. The run holds every tool its seat does from launch
-and no discovery pair: the harness keeps a large server's tools out of its
+the seat's *live* tool set. The run holds every tool its seat does from launch:
+the harness keeps a large server's tools out of its
 requests itself (Claude Code's tool search, OpenCode's Code Mode) and keeps
 `crewlet` in front of its model, which is why the engine's own tools and the
 seat's MCP servers are served apart ([The tool bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).

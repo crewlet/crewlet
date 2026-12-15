@@ -4,16 +4,15 @@
 //
 // # Why a leaf
 //
-// A tool's name is its owner's: the runner implements the discovery pair, and
-// a package that can import the runner reads the name off it. But most of the
-// packages that must name these tools sit BELOW their owner. The skill guard
-// exempts the discovery pair from every trigger and the runner imports the
+// A tool's name is its owner's: the runner implements the phase submissions,
+// and a package that can import the runner reads the name off it. But most of
+// the packages that must name these tools sit BELOW their owner. The skill
+// guard exempts the submissions from every trigger and the runner imports the
 // skill guard; the prompts that tell a model to call them import only the org
-// model and the provenance fence; and the delivery remedy in the turn loop
-// imports neither. Each of them spelled the names again, as a literal, with
-// nothing comparing the copies — so a rename would have stopped exempting the
-// pair from the skill guard and told every model to call tools that no longer
-// exist, all of it compiling.
+// model and the provenance fence. Each of them spelled the names again, as a
+// literal, with nothing comparing the copies — so a rename would have stopped
+// exempting them from the skill guard and told every model to call tools that
+// no longer exist, all of it compiling.
 //
 // So the name lives here, importing nothing, and every package above or below
 // the owner reads it from one place. A name EVERY reader can import stays
@@ -34,8 +33,8 @@
 // tool name the engine offers a model: every tool-shaped verb of the authority
 // table, which internal/agent/builtin holds equal to the tools its registry
 // and the operator catalogue register, and every name declared here, among
-// them the tools a phase surface offers of its own (the submissions, the
-// discovery pair and the executor's [AskAndWait]), which no row
+// them the tools a phase surface offers of its own (the submissions and the
+// executor's [AskAndWait]), which no row
 // names. A string literal carrying one, as a word of its own, is either that
 // name's one declaration (a constant's whole value, in its owner) or a copy
 // that fails the build. A prompt, a description or a refusal that names a tool
@@ -60,21 +59,6 @@
 // that no surface lists to a model, the tool bridge's `steer_take`, which a
 // harness's hook calls, is no tool of a surface, and stays with its owner.
 package toolname
-
-// The discovery pair: the two meta-tools the executor reaches MCP tools
-// through, since it is shown a server's name rather than its catalogue.
-const (
-	// ListMCPServerTools lists the tools one MCP server publishes.
-	ListMCPServerTools = "list_mcp_server_tools"
-	// Activate promotes a tool from the role's catalogue onto the next round.
-	Activate = "activate_tool"
-)
-
-// Discovery is the discovery pair, in a slice of its own: a caller may keep or
-// change what it is handed without reaching any other caller's copy.
-func Discovery() []string {
-	return []string{Activate, ListMCPServerTools}
-}
 
 // The phase submissions, which the runner implements. The skill guard exempts
 // both (blocking one would brick its phase), and the prompts and the round-cap

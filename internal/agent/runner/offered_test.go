@@ -126,3 +126,37 @@ func TestTheReviewNamesOnlyTheToolsTheSeatHolds(t *testing.T) {
 		t.Error("a seat holding a2a_ask was not told the next round can use it")
 	}
 }
+
+// THE REVIEWER IS OFFERED ONLY ITS SUBMISSION.
+//
+// It grades the round from the evidence in front of it, and its prompt promises
+// it no domain tools: a reviewer holding a write could post to the thread while
+// judging whether the executor should have. A reviewer that calls slack_post
+// anyway is refused by its harness, and the call never reaches the tool.
+func TestTheReviewerIsOfferedOnlyItsSubmission(t *testing.T) {
+	t.Parallel()
+	r, prov, _ := fixture(t, &scriptedProvider{
+		review: []llmtest.Response{
+			calling(callOf(t, "slack_post", map[string]any{"text": "posted"})),
+			submitCall(t, runner.SubmitReviewTool, `{"decision":"done","final_artifact":"a"}`),
+		},
+	})
+	if _, err := r.Review(context.Background(), 1, workFor("posted"), nil); err != nil {
+		t.Fatalf("Review: %v", err)
+	}
+	offered := prov.offeredFor("review")
+	if len(offered) < 2 {
+		t.Fatalf("the reviewer made %d model requests, want the refused call and its answer",
+			len(offered))
+	}
+	// Refused BY ITS HARNESS: a name the reviewer was never offered never reaches
+	// its tools at all.
+	if got := prov.answerTo("review", "slack_post"); !strings.Contains(got, "No such tool") {
+		t.Errorf("the reviewer's slack_post was answered %q, want its harness's refusal", got)
+	}
+	for i, got := range offered {
+		if !slices.Equal(got, []string{runner.SubmitReviewTool}) {
+			t.Errorf("review call %d offered %v, want only %s", i+1, got, runner.SubmitReviewTool)
+		}
+	}
+}

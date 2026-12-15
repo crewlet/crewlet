@@ -529,7 +529,7 @@ func (r *Runner) holdingsAsk(keying sandbox.CallKeying, round roundCalls, from *
 		if keying == sandbox.CallKeyingByLogPlace {
 			logged.Args = argsKey(call)
 		}
-		logged.Asked = !slices.Contains(r.cfg.SkipNames, call.Name) && !heldAt(call, from, owed) &&
+		logged.Asked = !heldAt(call, from, owed) &&
 			!call.Late && !call.Abandoned && valid && carried[key] == 1
 		if logged.Asked {
 			asked[key] = logged
@@ -1053,9 +1053,6 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	}
 	out.LateDropped = min(round.lateElided, ledger.Count(round.elided))
 	for _, call := range inAdmissionOrder(round.bridged) {
-		if slices.Contains(r.cfg.SkipNames, call.Name) {
-			continue
-		}
 		// The approved call a lead tells is told once, by the lead, wherever
 		// the point places it: never in a list nor on the held side. The engine
 		// made it on the host after the harness ended its run, so the session
@@ -1111,7 +1108,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	// call did not take effect, so a run checks before repeating it. Never a
 	// submission: it is failed.
 	for _, call := range inAdmissionOrder(round.unfinished) {
-		if !slices.Contains(r.cfg.SkipNames, call.Name) && !as.toldByLead(call, round.of) {
+		if !as.toldByLead(call, round.of) {
 			late = append(late, call)
 		}
 	}
@@ -1129,7 +1126,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 		underCalls += len(s.calls)
 	}
 	if len(late)+underCalls+len(after)+len(owe) > 0 {
-		opts := ledger.Format(r.cfg.SkipNames, surface.Universe().KnownReads())
+		opts := ledger.Format(surface.Universe().KnownReads())
 		// A RUN OF ITS OWN IS TOLD WHAT ITS ROUND'S WRITES RETURNED, which it
 		// remembers none of: the key of what one created, the id of a message.
 		opts.Answers = as.fresh
@@ -1218,7 +1215,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 		}
 	}
 	if out.Dropped > 0 || out.LateDropped > 0 || out.OwedDropped > 0 {
-		out.Tally = provenance.Neutralise(b, ledger.FormatElided(round.elided, r.cfg.SkipNames))
+		out.Tally = provenance.Neutralise(b, ledger.FormatElided(round.elided))
 	}
 	// Calls the session may show that no list names go only beside a section
 	// whose words say a told call may be shown twice (claims): the late section,
@@ -1463,7 +1460,7 @@ func (r *Runner) partnersOf(of int, as toldAs) partners {
 		}
 		if entry.Through == 0 {
 			p.calls = append(p.calls,
-				ledger.ShownCallGroups([][]ledger.Call{entry.Calls}, ledger.Format(r.cfg.SkipNames, entry.Reads))[0]...)
+				ledger.ShownCallGroups([][]ledger.Call{entry.Calls}, ledger.Format(entry.Reads))[0]...)
 		}
 		for _, e := range entry.Elided {
 			switch {
@@ -1566,7 +1563,7 @@ func (r *Runner) closedShown(history []ledger.Iteration, of int, as toldAs) []le
 		}
 		for _, call := range entry.Calls {
 			switch {
-			case slices.Contains(r.cfg.SkipNames, call.Name), call.Name == SubmitWorkTool:
+			case call.Name == SubmitWorkTool:
 				continue
 			case call.Withheld && slices.ContainsFunc(as.leads, func(l toldHeld) bool {
 				return l.seq == 0 && l.round == entry.Iteration && l.tool == call.Name

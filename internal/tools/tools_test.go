@@ -326,93 +326,8 @@ func TestAPresumedWriteIsAnMCPToolNobodyMarkedEitherWay(t *testing.T) {
 	}
 }
 
-func TestTheCatalogueNamesServersRatherThanExpandingThem(t *testing.T) {
-	t.Parallel()
-	// A real server publishes dozens of tools, and an executor shown all of
-	// them works against a wall of text. Naming the server keeps the prompt
-	// prefix stable while its catalogue changes underneath.
-	r := tools.NewRegistry()
-	first := tool("reflect")
-	first.desc = "Record a lesson.\nMore detail on a second line."
-	mustRegister(t, r, first, tools.OriginBuiltin)
-	for _, n := range []string{"gh_a", "gh_b"} {
-		mustRegister(t, r, tool(n), tools.Origin("github"))
-	}
-
-	got := r.Snapshot().Discoverable(nil)
-	if !strings.Contains(got, "- reflect: Record a lesson.") {
-		t.Errorf("the builtin is missing its one-line description:\n%s", got)
-	}
-	// A MULTI-LINE DESCRIPTION SURVIVES WHOLE, indented under its bullet.
-	// Keeping only the first line preserved the one-entry-per-bullet shape
-	// by throwing away the content that shape was carrying — a tool's
-	// argument rules and preconditions live below its opening sentence.
-	if !strings.Contains(got, "More detail on a second line.") {
-		t.Errorf("a description was cut at its first line:\n%s", got)
-	}
-	if !strings.Contains(got, "\n  More detail") {
-		t.Errorf("a continuation line was not indented under its bullet:\n%s", got)
-	}
-	if strings.Contains(got, "gh_a") {
-		t.Errorf("an MCP server's tools were expanded:\n%s", got)
-	}
-	if !strings.Contains(got, "`github`") {
-		t.Errorf("the MCP server is not named:\n%s", got)
-	}
-	// One line per server, however many tools it serves.
-	if n := strings.Count(got, "github"); n != 1 {
-		t.Errorf("the server is named %d times:\n%s", n, got)
-	}
-}
-
-// AN ACTIVE TOOL IS NOT LISTED AGAIN. Its whole definition already reaches the
-// model with every request, so a prompt that also listed it paid for its
-// description twice — on the executor, which holds every first-party tool from
-// its first round, that copy was most of the system prompt.
-//
-// A server stays listed while ANY of its tools is still to be discovered,
-// because the line is how the model learns the rest exist; and nothing to
-// discover is the empty string, which a prompt builder reads as no section —
-// "(no tools available)" over a phase holding a full surface would be false.
-func TestOnlyWhatIsNotActiveIsDiscoverable(t *testing.T) {
-	t.Parallel()
-	r := tools.NewRegistry()
-	for _, n := range []string{"lookup", "search"} {
-		mustRegister(t, r, tool(n), tools.OriginBuiltin)
-	}
-	for _, n := range []string{"gh_a", "gh_b"} {
-		mustRegister(t, r, tool(n), tools.Origin("github"))
-	}
-	mustRegister(t, r, tool("jira_get"), tools.Origin("jira"))
-	snap := r.Snapshot()
-
-	got := snap.Discoverable([]string{"lookup", "gh_a", "jira_get"})
-	lines := strings.Split(got, "\n")
-	if slices.Contains(lines, "- lookup") {
-		t.Errorf("an active tool is listed again:\n%s", got)
-	}
-	if !slices.Contains(lines, "- search") {
-		t.Errorf("an inactive first-party tool is missing:\n%s", got)
-	}
-	if !strings.Contains(got, "`github`") {
-		t.Errorf("a server with a tool still to discover is not named:\n%s", got)
-	}
-	if strings.Contains(got, "jira") {
-		t.Errorf("a server whose every tool is active is still named:\n%s", got)
-	}
-
-	if got := snap.Discoverable(snap.Names()); got != "" {
-		t.Errorf("a surface holding everything has %q to discover, want nothing", got)
-	}
-	if got := tools.NewRegistry().Snapshot().Discoverable(nil); got != "" {
-		t.Errorf("an empty snapshot renders %q, want nothing", got)
-	}
-}
-
-// A TOOL A SNAPSHOT LEAVES OUT IS OUT OF EVERYTHING READ FROM IT: the
-// catalogue a phase is shown, and the activation it can make by name. Left off
-// a phase's active list alone, a tool was still listed to it and one
-// activate_tool call away.
+// A TOOL A SNAPSHOT LEAVES OUT IS OUT OF EVERYTHING READ FROM IT: the names a
+// phase is offered from, its lookup, and an activation by name.
 func TestASnapshotWithoutAToolNeitherListsNorActivatesIt(t *testing.T) {
 	t.Parallel()
 	r := tools.NewRegistry()
@@ -422,9 +337,6 @@ func TestASnapshotWithoutAToolNeitherListsNorActivatesIt(t *testing.T) {
 	full := r.Snapshot()
 	narrowed := full.Without("drop", "never-registered")
 
-	if got := narrowed.Discoverable(nil); strings.Contains(got, "drop") || !strings.Contains(got, "keep") {
-		t.Errorf("catalogue = %q, want the kept tool and not the dropped one", got)
-	}
 	if !slices.Equal(narrowed.Names(), []string{"keep"}) {
 		t.Errorf("names = %v", narrowed.Names())
 	}
@@ -435,7 +347,7 @@ func TestASnapshotWithoutAToolNeitherListsNorActivatesIt(t *testing.T) {
 		t.Error("a dropped tool can still be activated by name")
 	}
 	// A COPY: the snapshot it was made from is unchanged.
-	if _, held := full.Lookup("drop"); !held || !strings.Contains(full.Discoverable(nil), "drop") {
+	if _, held := full.Lookup("drop"); !held || !slices.Contains(full.Names(), "drop") {
 		t.Error("narrowing a snapshot changed the one it was made from")
 	}
 }

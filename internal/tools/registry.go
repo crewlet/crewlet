@@ -52,17 +52,17 @@
 //
 // What a tool's MCP server is FOR ([Entry].ServerDescription) is stamped at
 // registration from [Registry.DescribeServers] (each apply's revision, carried
-// by Clone) and kept ON THE ENTRY, so every
-// cut of a snapshot, one rebuilt entry by entry included, keeps
-// it; [Snapshot].Discoverable prints it beside the server's name. A tool at
-// Needs approval is marked on its entry ([Entry].NeedsApproval) and the
-// SURFACE is the one place such a call is decided (ADR-0077): an executor's
-// hands it to its Holder, which records the run's question; a surface without
-// one refuses it forbidden; only [Surface.RunApproved], the call a person
-// approved, runs it. [Surface.AsksFirst] says whether a call MAY ask a person
-// first (Needs approval, or a definition a change can hold, [Entry].Unreviewed,
-// ADR-0078), so the entry a bridged call's run writes before it runs keeps no
-// digest of a call that may be held.
+// by Clone) and kept ON THE ENTRY, so every cut of a snapshot, one rebuilt
+// entry by entry included, keeps it; a seat's bridge hands it to the harness
+// as the server's instructions. A tool at Needs approval is marked on its
+// entry ([Entry].NeedsApproval) and the SURFACE is the one place such a call
+// is decided (ADR-0077): an executor's hands it to its Holder, which records
+// the run's question; a surface without one refuses it forbidden; only
+// [Surface.RunApproved], the call a person approved, runs it.
+// [Surface.AsksFirst] says whether a call MAY ask a person first (Needs
+// approval, or a definition a change can hold, [Entry].Unreviewed, ADR-0078),
+// so the entry a bridged call's run writes before it runs keeps no digest of a
+// call that may be held.
 package tools
 
 import (
@@ -71,7 +71,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/kept"
@@ -574,8 +573,8 @@ func deliverySurface(e Entry) string {
 		// THE SERVER IS THE SURFACE. Nothing else about an MCP tool says
 		// where its call lands, and the server name is already the
 		// vocabulary the rest of the company uses for that vendor — it
-		// keys `role.mcp_env`, it is what `list_mcp_server_tools` takes,
-		// and it is what an inbound notification reports as its source.
+		// keys `role.mcp_env`, and it is what an inbound notification
+		// reports as its source.
 		return server
 	}
 	return e.Surface
@@ -657,60 +656,6 @@ func (v *OriginView) RegisterWith(tool Callable, ann Annotations, opts ...Option
 
 // Unregister removes every tool this view registered.
 func (v *OriginView) Unregister() []string { return v.reg.UnregisterOrigin(v.origin) }
-
-// Discoverable renders what a phase can reach but does not yet hold: every
-// first-party tool of the snapshot that active does not name, by name and
-// description, and every MCP server with a tool active does not name, by name
-// and [Entry.ServerDescription], in registration order, or "" when none.
-// ONLY WHAT IS NOT ACTIVE: an active tool's definition already reaches the
-// model with every request, so a copy in the system prompt is the same words
-// paid twice. MCP servers are named rather than expanded: a server publishes
-// dozens of tools, and discovery being a tool call keeps the prompt prefix
-// stable while a catalogue changes. A server's description says which to look
-// in; a name like `internal` says nothing.
-//
-// OVER A SNAPSHOT: a tool its snapshot leaves out cannot be activated.
-func (s Snapshot) Discoverable(active []string) string {
-	held := make(map[string]bool, len(active))
-	for _, name := range active {
-		held[name] = true
-	}
-	var lines []string
-	servers := map[string]string{}
-	var serverOrder []string
-	for _, e := range s.entries {
-		if held[e.Name()] {
-			continue
-		}
-		if server, ok := e.FromMCP(); ok {
-			if _, seen := servers[server]; !seen {
-				servers[server] = strings.TrimSpace(e.ServerDescription)
-				serverOrder = append(serverOrder, server)
-			}
-			continue
-		}
-		lines = append(lines, CatalogueLine(e.Name(), e.Tool.Description()))
-	}
-	for _, server := range serverOrder {
-		line := "- MCP server `" + server + "`"
-		if description := servers[server]; description != "" {
-			line += ": " + description
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
-}
-
-// CatalogueLine renders one "- name: description" catalogue entry with the
-// description whole; see [mcp.CatalogueLine] for why.
-//
-// Re-exported rather than reimplemented. The registry's catalogue and the
-// discovery listings must render identically — a model sees both in one turn —
-// and this package already imports internal/mcp, which the dependency edge
-// does not allow in the other direction.
-func CatalogueLine(name, description string) string {
-	return mcp.CatalogueLine(name, description)
-}
 
 // Snapshot is an immutable view of the registry, taken once.
 //
