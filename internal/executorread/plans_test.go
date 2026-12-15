@@ -57,13 +57,14 @@ func readPlans(t *testing.T, rows executorread.Rows, objects executorread.Object
 
 // A READ OF A SESSION'S PLANS SAYS WHAT ITS HARNESS KEEPS BEFORE IT OPENS
 // ANYTHING: a session whose harness keeps none is answered with why, its object
-// never opened, so a store not answering does not fail it; a session whose
-// object is not kept says why beside the kind it would show; a kept one reads
-// its plan files; and a plans read takes no cursor.
+// never opened, so a store not answering does not fail it, and so is one of
+// that harness whose object is not kept, which holds no plans either way; a
+// files session whose object is not kept says why beside the kind it would
+// show; a kept one reads its plan files; and a plans read takes no cursor.
 //
-// Mutations, each red: open the object before deciding the kind; drop the
-// kind from a page whose object is not kept; read the transcript in place of
-// the plans.
+// Mutations, each red: decide the kind only after the object (the reader's
+// none case gone); drop the kind from a page whose object is not kept; read
+// the transcript in place of the plans.
 func TestAPlansReadSaysWhatItsHarnessKeepsBeforeOpeningAnything(t *testing.T) {
 	t.Parallel()
 	store, _ := sessionStore(t)
@@ -74,7 +75,9 @@ func TestAPlansReadSaysWhatItsHarnessKeepsBeforeOpeningAnything(t *testing.T) {
 	kept.Harness, kept.ArchiveFormat = executor.ClaudeCodeName, executor.ClaudeCode{}.ArchiveFormat()
 	unkept := executordomain.Session{Handle: "ana", Turn: uuid.NewString(), Harness: executor.ClaudeCodeName,
 		EndedAt: when, Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeFailed}}
-	rows := &stubRows{rows: []executordomain.Session{none, kept, unkept}}
+	noneUnkept := unkept
+	noneUnkept.Turn, noneUnkept.Harness = uuid.NewString(), executor.OpenCodeName
+	rows := &stubRows{rows: []executordomain.Session{none, kept, unkept, noneUnkept}}
 
 	page, err := readPlans(t, rows, silentObjects{}, none.Turn)
 	if err != nil {
@@ -83,6 +86,14 @@ func TestAPlansReadSaysWhatItsHarnessKeepsBeforeOpeningAnything(t *testing.T) {
 	if page.State != executorread.TranscriptRead || page.Plans.Kind != executor.PlanNone ||
 		page.Plans.Why == "" {
 		t.Errorf("a harness keeping no plans = %s %+v, want read, none, said why", page.State, page.Plans)
+	}
+	page, err = readPlans(t, rows, store, noneUnkept.Turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.State != executorread.TranscriptRead || page.Plans.Kind != executor.PlanNone || page.Why != "" {
+		t.Errorf("a harness keeping no plans, its session not kept = %s %q %+v, want read and none, "+
+			"not why it was not kept", page.State, page.Why, page.Plans)
 	}
 
 	page, err = readPlans(t, rows, store, unkept.Turn)
