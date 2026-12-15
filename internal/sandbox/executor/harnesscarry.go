@@ -273,10 +273,6 @@ func memoryListEach() string {
 		`else printf 'L%s\0' "$f"; fi; done`
 }
 
-// memorySkillFile is the file whose directory is a skill (condition 3 of
-// #2612), the one file a clear's listing reads, to name its skill.
-const memorySkillFile = "SKILL.md"
-
 // memorySkillHeadBytes is what a clear's listing reads of a skill file: the
 // 4,000 characters Hermes reads its name within ([hermesSkillName]), each
 // at most four bytes in UTF-8.
@@ -294,7 +290,7 @@ const memoryClearListingMaxBytes = 8 << 20
 // its path for every other file, named and never read.
 func memoryNameEach() string {
 	limit := int64(memorySkillHeadBytes)
-	return `for f; do case ${f##*/} in ` + memorySkillFile + `) ;; *) printf 'B%s\0' "$f"; continue;; esac; ` +
+	return `for f; do case ${f##*/} in ` + executorkeep.SkillFile + `) ;; *) printf 'B%s\0' "$f"; continue;; esac; ` +
 		`if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'B%s\0' "$f"; continue; fi; ` +
 		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then n=` +
 		strconv.FormatInt(limit, 10) + `; elif ` + sizeWithin("n", limit) + `; then :; else printf 'B%s\0' "$f"; ` +
@@ -462,7 +458,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 		}
 	}
 	for p := range listed {
-		if dir := path.Dir(p); path.Base(p) == memorySkillFile && !kept[p] &&
+		if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && !kept[p] &&
 			!slices.ContainsFunc(keptPaths, func(k string) bool { return within(k, dir) }) {
 			whole = append(whole, dir)
 		}
