@@ -30,12 +30,11 @@ const AntigravityCLIName = "antigravity-cli"
 // same agent ([agyAgent]), its sign-in in its shell; the box is the boundary.
 // It starts in a run directory of its own outside the home ([agyRunDir]),
 // every checkout an `--add-dir` root, its standing instructions, MCP servers,
-// hooks and agent that directory's own, written fresh before each start under
-// names a repository cannot know ([Paths.AgyNames]); the guard refuses a run whose
-// home or checkouts would take those names ([agyGuard]). It mints its
-// conversation's id, reported off the stream's `init` ([sessionMinter]); the
-// conversation is one SQLite file, packed and restored by its script
-// ([agySessionGate], [agyPackAt]).
+// hooks and agent written there fresh before each start under names a
+// repository cannot know ([Paths.AgyNames]); the guard refuses a home or
+// checkout that takes them ([agyGuard]). It mints its conversation's id,
+// reported off the stream's `init` ([sessionMinter]); the conversation is one
+// SQLite file, packed and restored by its script ([agySessionGate], [agyPackAt]).
 type AntigravityCLI struct{}
 
 var (
