@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -83,14 +84,17 @@ func (m memoryRead) listed() map[string]bool {
 	return out
 }
 
-// memoryListCommand writes into out a record of every file under root, each
-// as [memoryListEach] names it. Paths are NUL-ended; a missing root lists
-// nothing.
-func memoryListCommand(root, out string) string {
-	return `LC_ALL=C; export LC_ALL; mkdir -p -- ` + shellword.Quote(path.Dir(out)) + ` && : > ` +
-		shellword.Quote(out) + ` || exit 1; cd -- ` + shellword.Quote(root) +
-		` 2>/dev/null || exit 0; find . ! -type d -exec sh -c ` + shellword.Quote(memoryListEach()) +
-		` _ {} + >> ` + shellword.Quote(out)
+// memoryListCommand writes into out a record of every file in dirs under
+// root, each as [memoryListEach] names it: only the scopes, since a root may
+// be the whole home. Paths are NUL-ended; a missing root or dir lists nothing.
+func memoryListCommand(root, out string, dirs []string) string {
+	cmd := `LC_ALL=C; export LC_ALL; mkdir -p -- ` + shellword.Quote(path.Dir(out)) + ` && : > ` +
+		shellword.Quote(out) + ` || exit 1; cd -- ` + shellword.Quote(root) + ` 2>/dev/null || exit 0`
+	for _, d := range dirs {
+		cmd += `; if [ -d ` + shellword.Quote(d) + ` ]; then find ` + shellword.Quote(d) + ` ! -type d -exec sh -c ` +
+			shellword.Quote(memoryListEach()) + ` _ {} + >> ` + shellword.Quote(out) + ` || exit 1; fi`
+	}
+	return cmd
 }
 
 // memoryListEach is the listing's script over the files it is handed: `F`,
@@ -110,7 +114,11 @@ func memoryListEach() string {
 // listMemory lists row's scopes in box, keeping what lies in a scope and
 // outside the row's never-carried globs.
 func listMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (memoryRead, error) {
-	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing()),
+	var dirs []string
+	for _, sc := range row.Scopes {
+		dirs = append(dirs, cmp.Or(sc.Dir, "."))
+	}
+	if err := execOK(ctx, box, memoryListCommand(row.Root(paths), paths.memoryListing(), dirs),
 		"listing the seat's memory"); err != nil {
 		return memoryRead{}, err
 	}

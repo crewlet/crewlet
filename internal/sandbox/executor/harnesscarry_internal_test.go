@@ -283,3 +283,30 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 		t.Errorf("another node's take = %+v, want the web flag, launch %s and the one file", take, launch)
 	}
 }
+
+// A LISTING READS ONLY ITS ROW'S SCOPES, never the rest of its root: a row
+// whose root is the whole home (Muse Code's) would otherwise copy every
+// checkout and session into the listing, past its bound, and a cut listing
+// infers no removal.
+//
+// Mutation: list the whole root, and the file outside the scope is read.
+func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "notes/mine", Kind: executorkeep.FileMemory}}}
+	put(t, paths.Home, "notes/mine/kept.md", "kept\n")
+	put(t, paths.Home, "notes/theirs/outside.md", "OUTSIDE-THE-SCOPE\n")
+	read, err := listMemory(t.Context(), box, paths, row)
+	if err != nil || !read.complete || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
+		t.Fatalf("the listing read %v (complete %v, %v), want the scope's one file", read.files, read.complete, err)
+	}
+	listing, err := os.ReadFile(paths.memoryListing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(listing), "OUTSIDE-THE-SCOPE") {
+		t.Error("the listing copied a file outside every scope of its row")
+	}
+}
