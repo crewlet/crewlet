@@ -13,7 +13,8 @@ import (
 // line, keyed by the file it names, with any lines up to the next as its own
 // text (a hook a model wrapped); what comes before the first is the file's
 // header, under the empty key. Refers resolves a line's file beside the index,
-// so a topic file's delete takes its line (condition 3 of #2612).
+// so a topic file's delete takes its line and the index never names a file
+// that is gone.
 //
 // A line naming a file twice, or a name past [ValidEntryKey], is a copy the
 // format does not key ([ErrUnsplit]), which merges whole rather than lose

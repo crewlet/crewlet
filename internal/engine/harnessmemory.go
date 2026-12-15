@@ -21,7 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A SEAT'S HARNESS MEMORY TRAVELS WITH IT (#2612): a launch reads the seat's
+// A SEAT'S HARNESS MEMORY TRAVELS WITH IT (ADR-0211): a launch reads the seat's
 // stored set for its harness and hands it to the box ([Engine.launchMemory]),
 // and a take's final point applies what the run changed ([harnessMemoryWrites]),
 // both through the estate router, so a seats-only node carries its seats'

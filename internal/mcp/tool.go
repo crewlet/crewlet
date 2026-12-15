@@ -97,7 +97,7 @@ type Result struct {
 	// Read is who wrote the words a call that LANDED hands over fenced
 	// (ADR-0040): the authors its answer names. NEVER RENDERED, for Cause's
 	// reason: it is for the run's record of what its turn read, which a
-	// seat's harness memory is attributed by (#2612).
+	// seat's harness memory is attributed by (ADR-0211).
 	Read []provenance.Author
 }
 

@@ -17,8 +17,7 @@ import (
 // of a valid state, saying what was measured or read and where. A memoryOn row
 // names its root, its scopes and how the box turns it on, and every format it
 // names is one the log's writer keeps ([executorkeep.BuiltinFormats]); a row
-// that is not on names no root, no scope and no format, and an off or open row
-// names why or the piece of #2612 that turns it on. Every row says whether its
+// that is not on names no root, no scope and no format. Every row says whether its
 // harness's memory makes calls of its own, an off row pinning what switches
 // them off and a counted one naming its spend reader, and every pin names its
 // layer and what is above it. Every row is a registered runner's.
@@ -39,13 +38,11 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				"its row to harnessMemory, on, off with why, or none", name)
 			continue
 		case !row.State.Valid():
-			t.Errorf("%s's memory store is of state %q, want one of on, off, none, open", name, row.State)
+			t.Errorf("%s's memory store is of state %q, want one of on, off, none", name, row.State)
 		case row.Why == "":
 			t.Errorf("%s's memory store says nothing of what was measured or read", name)
-		case !strings.Contains(row.Why, "measured") && !strings.Contains(row.Why, "read") &&
-			!strings.Contains(row.Why, "#2612") && !strings.Contains(row.Why, "#2621"):
-			t.Errorf("%s's memory store says neither what was measured or read nor which piece measures it: %q",
-				name, row.Why)
+		case !strings.Contains(row.Why, "measured") && !strings.Contains(row.Why, "read"):
+			t.Errorf("%s's memory store says not what was measured or read: %q", name, row.Why)
 		}
 		on := row.State == memoryOn
 		if on != (row.Root != nil) || on != (len(row.Scopes) > 0) || (!on && len(row.Formats) > 0) {

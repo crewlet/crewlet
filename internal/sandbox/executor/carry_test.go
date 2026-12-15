@@ -168,7 +168,7 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	}
 }
 
-// THE SEAT'S CLAUDE MEMORY IS ON, AND ITS BACKGROUND PASSES OFF (#2612), on a
+// THE SEAT'S CLAUDE MEMORY IS ON, AND ITS BACKGROUND PASSES OFF, on a
 // release handed the pinned settings, whatever the seat or a repository set:
 // the settings' env forces memory on ("0", which no setting outranks) and
 // blanks the post-turn pass's switches, `autoDreamEnabled` is false, and the
