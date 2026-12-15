@@ -18,7 +18,9 @@
  * past a bound, one the harness was still writing) heads its panel, read off
  * the log, so it outlives the run whose take it was.
  * The seat's lead deletes a file, or one keyed entry of it, from here, asked
- * first (`HarnessMemoryDelete.tsx`).
+ * first (`HarnessMemoryDelete.tsx`). A skill is one entry: its files are
+ * listed under its directory, which carries the one delete, and neither a file
+ * of it nor an entry of one offers its own, which the engine would refuse.
  *
  * # Plain text, never markup
  *
@@ -150,15 +152,26 @@ export function HarnessSets({
           </div>
           {set.left_out && <SetLeftOut left={set.left_out} now={now} />}
           <div className="list">
-            {set.files.map((file) => (
-              <HarnessFileRow
-                key={file.path}
-                handle={handle}
-                harness={set.harness}
-                file={file}
-                now={now}
-              />
-            ))}
+            {bySkill(set.files).map((item) =>
+              "skill" in item ? (
+                <HarnessSkillRow
+                  key={`${item.skill}/`}
+                  handle={handle}
+                  harness={set.harness}
+                  skill={item.skill}
+                  files={item.files}
+                  now={now}
+                />
+              ) : (
+                <HarnessFileRow
+                  key={item.file.path}
+                  handle={handle}
+                  harness={set.harness}
+                  file={item.file}
+                  now={now}
+                />
+              ),
+            )}
           </div>
         </section>
       ))}
@@ -188,7 +201,70 @@ export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: num
   );
 }
 
-/** One file as the listing shows it, opening into its text at a press. */
+/** One line of a set's listing: a file of no skill, or a skill with its files. */
+type Listed = { file: HarnessMemoryFile } | { skill: string; files: HarnessMemoryFile[] };
+
+/** A set's files in path order, each skill's gathered where its first falls. */
+export function bySkill(files: readonly HarnessMemoryFile[]): Listed[] {
+  const out: Listed[] = [];
+  const skills = new Map<string, HarnessMemoryFile[]>();
+  for (const file of files) {
+    if (!file.skill) {
+      out.push({ file });
+      continue;
+    }
+    const held = skills.get(file.skill);
+    if (held) {
+      held.push(file);
+      continue;
+    }
+    const group = [file];
+    skills.set(file.skill, group);
+    out.push({ skill: file.skill, files: group });
+  }
+  return out;
+}
+
+/** One skill: its directory, with the one delete that takes every file in it,
+ *  over its files, which offer none of their own. */
+export function HarnessSkillRow({
+  handle,
+  harness,
+  skill,
+  files,
+  now,
+}: {
+  handle: string;
+  harness: string;
+  skill: string;
+  files: readonly HarnessMemoryFile[];
+  now: number;
+}) {
+  const size = files.reduce((n, f) => n + f.size, 0);
+  return (
+    <div className="thread-entry" role="group" aria-label={`The skill ${skill}`}>
+      <div className="row gap-1">
+        <span className="row gap-1 wrap spacer">
+          <span className="mono t-cell">{skill}/</span>
+          <Tag size="xs" appearance="outline">
+            {FILE_KIND_LABELS.skill}
+          </Tag>
+          <span className="t-caption">{plural(files.length, "file")}</span>
+          <span className="t-caption">{fmtBytes(size)}</span>
+        </span>
+        <DeleteMemoryButton target={{ handle, harness, path: skill, skill: true }} />
+      </div>
+      <div className="list">
+        {files.map((file) => (
+          <HarnessFileRow key={file.path} handle={handle} harness={harness} file={file} now={now} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One file as the listing shows it, opening into its text at a press; a
+ *  file of a skill has no delete of its own. */
 export function HarnessFileRow({
   handle,
   harness,
@@ -225,10 +301,12 @@ export function HarnessFileRow({
             {file.written_by} · {relTime(file.written_at, now)}
           </span>
         </button>
-        <DeleteMemoryButton target={{ handle, harness, path: file.path }} />
+        {!file.skill && <DeleteMemoryButton target={{ handle, harness, path: file.path }} />}
       </div>
       <div id={textId}>
-        {open && <HarnessFileText handle={handle} harness={harness} path={file.path} />}
+        {open && (
+          <HarnessFileText handle={handle} harness={harness} path={file.path} skill={file.skill} />
+        )}
       </div>
     </div>
   );
@@ -239,24 +317,28 @@ function HarnessFileText({
   handle,
   harness,
   path,
+  skill,
 }: {
   handle: string;
   harness: string;
   path: string;
+  skill?: string;
 }) {
   const text = useQuery("seat_harness_file", { id: handle, harness, path });
   return (
     <>
       {text.loading && !text.data && <Skeleton variant="text" rows={3} label={`Loading ${path}`} />}
       <QueryState error={text.error} refusal={text.refusal} loading={text.loading && !text.data}>
-        {text.data && <HarnessFileView answer={text.data} />}
+        {text.data && <HarnessFileView answer={text.data} skill={skill} />}
       </QueryState>
     </>
   );
 }
 
-/** What a file's read answered: its parts, or why it shows none or shows it whole. */
-export function HarnessFileView({ answer }: { answer: HarnessFileAnswer }) {
+/** What a file's read answered: its parts, or why it shows none or shows it
+ *  whole. `skill` is the skill the file belongs to, whose parts offer no
+ *  delete of their own. */
+export function HarnessFileView({ answer, skill }: { answer: HarnessFileAnswer; skill?: string }) {
   if (answer.unreadable) {
     return (
       <Callout variant="warning">
@@ -275,6 +357,7 @@ export function HarnessFileView({ answer }: { answer: HarnessFileAnswer }) {
           harness={answer.harness}
           path={answer.file.path}
           part={part}
+          deletable={!skill}
         />
       ))}
       {answer.cut && (
@@ -292,17 +375,19 @@ export function cutWords(shown: number, size: number, omitted: number): string {
 }
 
 /** One part of a file: its key, its text as the file holds it, and its turn's
- *  marks; a keyed one with its own delete. */
+ *  marks; a keyed one with its own delete where `deletable`, false in a skill. */
 export function HarnessPartView({
   handle,
   harness,
   path,
   part,
+  deletable,
 }: {
   handle: string;
   harness: string;
   path: string;
   part: HarnessFilePart;
+  deletable: boolean;
 }) {
   return (
     <div className="thread-entry">
@@ -311,7 +396,9 @@ export function HarnessPartView({
           {part.key && <span className="mono t-caption">{part.key}</span>}
           <span className="spacer" />
           {part.turn_id && <TurnLink turn={part.turn_id} />}
-          {part.key && <DeleteMemoryButton target={{ handle, harness, path, entry: part.key }} />}
+          {part.key && deletable && (
+            <DeleteMemoryButton target={{ handle, harness, path, entry: part.key }} />
+          )}
         </div>
       )}
       {part.read && <TurnReadMarks read={part.read} />}

@@ -359,13 +359,13 @@ func (d *codexEvents) Skipped(line LongLine) {
 
 // codexRolloutSkipped is whether a rollout line the script appended
 // ([codexRolloutEvent]), past the bound, is a response, or may be one the count
-// cannot read. A ROLLOUT LINE NAMES ITS KIND AT ITS HEAD; a response's
-// token_count is numbers alone, so its usage is in one window or the other.
+// cannot read. A ROLLOUT LINE NAMES ITS KIND AT ITS HEAD; a token_usage_record
+// is ids and numbers alone, so its kind and usage are in one window or the other.
 func codexRolloutSkipped(line LongLine) (response, undecided bool) {
 	switch {
-	case !inEither(line, `"token_count"`) && !bytes.Contains(line.Head, []byte(`"payload"`)):
+	case !inEither(line, `"token_usage_record"`) && !bytes.Contains(line.Head, []byte(`"payload"`)):
 		return false, true
-	case inEither(line, `"token_count"`) && inEither(line, `"last_token_usage":{`):
+	case inEither(line, `"type":"token_usage_record"`) && inEither(line, `"usage":{`):
 		return true, false
 	}
 	return false, false
@@ -374,17 +374,20 @@ func codexRolloutSkipped(line LongLine) (response, undecided bool) {
 // codexTornUsage reports whether line, one that did not decode, is a rollout
 // line the script appended ([codexRolloutEvent]) that may hold usage: torn
 // mid-write (Codex killed while a thread, a sub-agent's included, wrote it),
-// which grep ends with a newline all the same ([codexSpawned]). Only a line that
-// opens as a turn's context or an aborted turn holds none.
+// which grep ends with a newline all the same ([codexSpawned]). Only a
+// token_usage_record holds usage ([codexResponseLine]), so a line torn before
+// its kind may be one.
 func codexTornUsage(line []byte) bool {
 	inner, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte(`{"type":"`+codexRolloutEvent+`","line":`))
-	return ok && !codexNoUsage.Match(inner)
+	if !ok {
+		return false
+	}
+	kind := codexLineKind.FindSubmatch(inner)
+	return kind == nil || string(kind[1]) == "token_usage_record"
 }
 
-// codexNoUsage matches the head of a rollout line of a kind the script
-// appends ([codexRolloutKinds]) that holds no usage.
-var codexNoUsage = regexp.MustCompile(`^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|` +
-	`event_msg","payload":[{]"type":"turn_aborted")`)
+// codexLineKind reads the kind a rollout line opens with ([codexRolloutKinds]).
+var codexLineKind = regexp.MustCompile(`^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"([a-z_]+)"`)
 
 // figures is what the run's appended rollout lines say, and false where the
 // script appended none or they do not read.
@@ -514,23 +517,23 @@ func (d *codexEvents) Requests() int { return d.responses }
 func (d *codexEvents) InFlight() int { return 1 }
 
 // codexResponseLine reports whether line, a rollout line, records one model
-// response: a token_count stating the response's own usage
-// (`info.last_token_usage`), which Codex writes once each response completes; a
-// token_count carrying only rate limits states none. Measured on 0.171.0
-// against a stand-in: 31 lines for 31 responses, and none for a 429 or a 500
-// it retried.
+// response: a token_usage_record, which Codex writes as each response
+// completes, a compaction's summary included, naming its response_id. Not a
+// token_count: Codex writes one twice before an inline compaction and a zeroed
+// one after it. Measured on 0.171.0 against a stand-in: 10 records for 10
+// requests, 3 of them compactions inline on a custom provider and 3 remote on
+// OpenAI's (16 token_counts for the inline 10); none for a 429 or a 500 it
+// retried.
 func codexResponseLine(line []byte) bool {
 	var ev struct {
 		Type    string `json:"type"`
 		Payload struct {
-			Type string `json:"type"`
-			Info *struct {
-				Last json.RawMessage `json:"last_token_usage"`
-			} `json:"info"`
+			ResponseID string          `json:"response_id"`
+			Usage      json.RawMessage `json:"usage"`
 		} `json:"payload"`
 	}
-	return json.Unmarshal(line, &ev) == nil && ev.Type == "event_msg" && ev.Payload.Type == "token_count" &&
-		ev.Payload.Info != nil && wireObject(ev.Payload.Info.Last)
+	return json.Unmarshal(line, &ev) == nil && ev.Type == "token_usage_record" && ev.Payload.ResponseID != "" &&
+		wireObject(ev.Payload.Usage)
 }
 
 // Result implements [Decoder].

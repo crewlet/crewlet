@@ -5070,11 +5070,11 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 ### Deleting a seat's harness memory
 
-`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
+`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. A skill is one entry: its directory's `path` deletes it with every file in it, and a file inside it is refused alone, naming the directory. See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
 
 | Tool | Arguments |
 |---|---|
-| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home; `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
+| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home, or a skill's directory (`skills/<name>`); `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
 
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
 

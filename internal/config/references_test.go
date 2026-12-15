@@ -48,7 +48,6 @@ units:
             handle: flat
             llm_review: big
             llm_triage: [other, big]
-            llm_triage: big
 assistant:
   model: big
 advisor:
@@ -82,7 +81,6 @@ func TestProviderReferencesCoverEveryWrittenShape(t *testing.T) {
 		{"mapped", config.JobTriage, "units[0].children[0].roles[0].llm.triage", []string{"big"}},
 		{"flat", config.JobReview, "units[0].children[0].roles[1].llm_review", []string{"big"}},
 		{"flat", config.JobTriage, "units[0].children[0].roles[1].llm_triage", []string{"other", "big"}},
-		{"flat", config.JobTriage, "units[0].children[0].roles[1].llm_triage", []string{"big"}},
 		{"", config.JobAssistant, "assistant.model", []string{"big"}},
 		{"", config.JobAdvisor, "advisor.model", []string{"big"}},
 	}

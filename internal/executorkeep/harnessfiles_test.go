@@ -46,3 +46,27 @@ func TestALedgerCountsEachAuthorOnceAndStops(t *testing.T) {
 		t.Error("an outside author past the stop was not said to be outside")
 	}
 }
+
+// A SKILL FILE BELONGS TO THE NEAREST DIRECTORY ABOVE IT THAT HOLDS A SKILL.md:
+// a skill nested in a category is its own, a skill's SKILL.md is its own
+// skill's, and a file with no SKILL.md above it belongs to none.
+//
+// Mutation: take the farthest such directory, or start at the file's own path.
+func TestASkillFileBelongsToTheNearestSkillAboveIt(t *testing.T) {
+	t.Parallel()
+	kept := map[string]bool{"skills/deploy/SKILL.md": true, "skills/ops/SKILL.md": true,
+		"skills/ops/release/SKILL.md": true, "SKILL.md": true}
+	for _, c := range []struct{ path, dir string }{
+		{"skills/deploy/scripts/go.sh", "skills/deploy"},
+		{"skills/deploy/SKILL.md", "skills/deploy"},
+		{"skills/ops/release/notes.md", "skills/ops/release"},
+		{"skills/ops/runbook.md", "skills/ops"},
+		{"skills/orphan/a.md", ""},
+		{"notes.md", ""},
+	} {
+		dir, ok := SkillDir(c.path, func(p string) bool { return kept[p] })
+		if dir != c.dir || ok != (c.dir != "") {
+			t.Errorf("%s belongs to (%q, %v), want %q", c.path, dir, ok, c.dir)
+		}
+	}
+}

@@ -88,7 +88,8 @@ func codexRolloutLines(t *testing.T) (raw, wrapped []string) {
 // torn line holds no usage, has none.
 //
 // Mutation: drop a case of codexEvents.spendGap, stop counting a response the
-// bound drops, or count a torn turn context as usage, and a row here goes red.
+// bound drops, or count a torn line of another kind as usage, and a row here
+// goes red.
 func TestEveryCodexSpendGapIsMarked(t *testing.T) {
 	t.Parallel()
 	raw, rollout := codexRolloutLines(t)
@@ -139,7 +140,7 @@ func TestEveryCodexSpendGapIsMarked(t *testing.T) {
 		t.Fatalf("the fixture holds no %s line", kind)
 		return ""
 	}
-	usage, context := torn("token_usage_record"), torn("turn_context")
+	usage, context, count := torn("token_usage_record"), torn("turn_context"), torn("token_count")
 	for _, c := range []struct {
 		name  string
 		lines []string
@@ -148,6 +149,7 @@ func TestEveryCodexSpendGapIsMarked(t *testing.T) {
 		{"a usage line after the turns read", append(append([]string{}, rollout...), usage, completed), types.SpendCut},
 		{"a usage line alone", []string{usage}, types.SpendUnknown},
 		{"a turn's context", append(append([]string{}, rollout...), context, completed), ""},
+		{"a token count", append(append([]string{}, rollout...), count, completed), ""},
 	} {
 		got, why := gapOf(&codexEvents{}, strings.Join(c.lines, "\n"))
 		if got != c.want || (c.want != "") != (why == types.SpendWhyRolloutLineTorn) {
@@ -318,6 +320,10 @@ var sharedSpendGaps = []types.SpendGapWhy{types.SpendWhyStreamChanged, types.Spe
 
 var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 
+// compactions are the reasons of a runner charging its compactions' usage
+// beside its usage lines, whose read can miss either.
+var compactions = []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyCompactionUnread}
+
 // spendGapRows is every registered runner's row.
 var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
@@ -330,12 +336,15 @@ var spendGapRows = map[string]spendGapRow{
 		types.SpendWhyRecordTokensUnread}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},
-	CopilotName: {Cases: usageLines},
-	GrokName:    {Cases: usageLines},
-	MuseName:    {Cases: usageLines},
-	KimiName:    {Cases: usageLines},
-	HermesName:  {Cases: usageLines},
-	PiName:      {Cases: usageLines},
+	CopilotName: {Cases: compactions},
+	GrokName: {Cases: []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.SpendWhyMemoryUncounted,
+		types.SpendWhyRequestLogsUnread, types.SpendWhyRequestLogPartial}},
+	MuseName: {Cases: compactions},
+	KimiName: {Cases: usageLines},
+	// Hermes's plugin records each auxiliary call that states usage: one that
+	// states none is neither charged nor counted, and the run is not marked.
+	HermesName: {Cases: usageLines},
+	PiName:     {Cases: usageLines},
 	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
 		types.SpendWhyEndedUnsaid}},
 }
@@ -432,7 +441,6 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 			long(`{"type":"message_end","message":{"role":"user"`, `}}`)},
 		{"Pi's compaction", &piEvents{}, long(`{"type":"compaction_end","result":{`, `}}`),
 			long(`{"type":"tool_execution_end","result":{`, `}}`)},
-		{"Grok", &grokEvents{}, long(`{"type":"usage","usage":{`, `}}`), long(`{"type":"text","data":"`, `"}`)},
 		{"Antigravity CLI", &agyEvents{sawEvent: true, results: 1},
 			long(`{"event":"step_update","step_update":{"step_type":"checkpoint"`, `"state":"DONE"}}`),
 			long(`{"event":"step_update","step_update":{"step_type":"tool"`, `"state":"DONE"}}`)},
