@@ -26,12 +26,12 @@ func memoryBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
 	return NewClaudeCode(), box, PathsFor(box).claudeMemoryDir()
 }
 
-// put writes content at rel under dir on the host, as a harness or a config
-// in the box would.
 // noSetup is the setup listing of a box whose setup left nothing: known,
 // and empty.
-var noSetup = map[string]string{}
+var noSetup = setupState{Files: map[string]string{}}
 
+// put writes content at rel under dir on the host, as a harness or a config
+// in the box would.
 func put(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	p := filepath.Join(dir, rel)

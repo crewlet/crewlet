@@ -426,9 +426,12 @@ var harnessMemory = map[string]memoryStore{
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one.
+// row's Never or lies under one, or under the executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
+	if names[0] == workDirName {
+		return true
+	}
 	for _, never := range row.Never {
 		if globPrefix(strings.Split(never, "/"), names) {
 			return true

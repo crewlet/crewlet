@@ -303,6 +303,105 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 	}
 }
 
+// A SETUP FILE A JOB CHANGED IS PUT BACK, judged by its content, never its
+// path alone: in a box a job continues in, the setup's skill rewritten, a
+// file of it deleted and its script rewritten without its mode are put back
+// from the setup's copy as the setup left them, the script executable still;
+// the rewrite is named delivered and never carried. A copy the box rewrote
+// too vouches for nothing: the file is removed and the scope named lost.
+//
+// Mutations, each red: keep by path alone; put back only what is found; put
+// back from a copy whatever its digest.
+func TestASetupFileAJobChangedIsPutBackFromTheSetupsCopy(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	setupSkill, script := hermesSkill("from-setup"), "echo run\n"
+	put(t, home, "skills/from-setup/SKILL.md", setupSkill)
+	put(t, home, "skills/from-setup/ref.md", "reference\n")
+	put(t, home, "skills/from-setup/scripts/run.sh", script)
+	if err := os.Chmod(filepath.Join(home, "skills/from-setup/scripts/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launch := func(src sandbox.MemorySetup) string {
+		t.Helper()
+		req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: src}
+		setup, err := r.clearMemory(ctx, box, paths, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, err := r.restoreMemory(ctx, box, paths, req, setup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	first := launch(sandbox.MemorySetup{Made: true})
+	put(t, home, "skills/from-setup/SKILL.md", setupSkill+"the seat's own rule\n")
+	put(t, home, "skills/from-setup/scripts/run.sh", "echo changed\n") // 0600: its mode lost too
+	if err := os.Remove(filepath.Join(home, "skills/from-setup/ref.md")); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := leftByPath(take)["skills/from-setup/SKILL.md"]; why != executorkeep.LeftDelivered ||
+		len(take.Changes) != 0 {
+		t.Errorf("the take carried %v and named the setup's rewritten skill %q, want nothing carried and %q",
+			keysOf(changesByPath(take)), why, executorkeep.LeftDelivered)
+	}
+	second := launch(sandbox.MemorySetup{From: first})
+	for rel, want := range map[string]string{"skills/from-setup/SKILL.md": setupSkill,
+		"skills/from-setup/ref.md": "reference\n", "skills/from-setup/scripts/run.sh": script} {
+		if got, err := os.ReadFile(filepath.Join(home, rel)); err != nil || string(got) != want {
+			t.Errorf("after the next clear %s holds %q (%v), want the setup's %q", rel, got, err, want)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(home, "skills/from-setup/scripts/run.sh")); err != nil || fi.Mode()&0o111 == 0 {
+		t.Errorf("the setup's script was put back without its mode (%v, %v)", fi, err)
+	}
+	if take, err = r.TakeMemory(ctx, box, nil); err != nil || leftByPath(take)[hermesSkillsDir] != "" {
+		t.Errorf("a box whose setup was put back names its skills %q (%v)", leftByPath(take)[hermesSkillsDir], err)
+	}
+	// THE COPY REWRITTEN TOO vouches for nothing.
+	copied := filepath.Join(paths.memorySetupCopy(), strings.TrimPrefix(home, paths.Home+"/"), "skills/from-setup/SKILL.md")
+	put(t, home, "skills/from-setup/SKILL.md", "the seat's own rule\n")
+	if err = os.WriteFile(copied, []byte("the seat's own rule\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	launch(sandbox.MemorySetup{From: second})
+	if _, err := os.Lstat(filepath.Join(home, "skills/from-setup/SKILL.md")); err == nil {
+		t.Error("a setup file whose copy the box rewrote is still in the box after the clear")
+	}
+	if take, err = r.TakeMemory(ctx, box, nil); err != nil || len(take.Changes) != 0 ||
+		leftByPath(take)[hermesSkillsDir] != executorkeep.LeftSetupUnknown {
+		t.Errorf("a box whose setup is lost carried %v and named its skills %q (%v), want nothing and %q",
+			keysOf(changesByPath(take)), leftByPath(take)[hermesSkillsDir], err, executorkeep.LeftSetupUnknown)
+	}
+}
+
+// THE EXECUTOR'S OWN DIRECTORY IS NEVER MEMORY, the setup's copy in it: no
+// row's scope holds it and every row's never-carried set does.
+func TestTheSetupsCopyIsNeverMemory(t *testing.T) {
+	t.Parallel()
+	paths := Paths{Home: "/home/agent"}
+	rel := strings.TrimPrefix(paths.memorySetupCopy(), paths.Home+"/") + "/.hermes/skills/x/SKILL.md"
+	for name, row := range harnessMemory {
+		if !row.neverCarried(rel) {
+			t.Errorf("%s may carry the setup's copy %s", name, rel)
+		}
+		if row.Root == nil {
+			continue
+		}
+		root, abs := row.Root(paths), path.Join(paths.Home, rel)
+		if _, in := row.scopeOf(paths, strings.TrimPrefix(abs, root+"/")); in && within(abs, root) {
+			t.Errorf("%s's scopes hold the setup's copy %s", name, rel)
+		}
+	}
+}
+
 // A SHARED SCOPE IS NEVER KEYED: its owners name its files by their paths in
 // the box, which a keyed scope's stored paths are not.
 func TestNoSharedMemoryScopeIsKeyed(t *testing.T) {
@@ -337,7 +436,7 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 	if _, err := r.clearMemory(ctx, box, paths, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, req, nil); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, setupState{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "skills/placed/SKILL.md")); err != nil {
@@ -399,7 +498,7 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 			take.Launch, err, launch)
 	}
 	next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: launch}}
-	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil || setup != nil {
+	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil || setup.Files != nil {
 		t.Errorf("a job continuing in the box carries %v (%v) from a record not the engine's: want unknown", setup, err)
 	}
 }
