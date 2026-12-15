@@ -178,9 +178,11 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 
 // setupRecordRefused is a read of a launch's memory record the box refused
 // for what stands at its path, not for being unreachable: no regular file, one
-// past what a read takes whole, or one its mode closes.
+// past what a read takes whole, or a path its links or modes close
+// ([sandbox.PathRefusedError], a kubernetes box's denial among them).
 func setupRecordRefused(err error) bool {
-	return errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge) ||
+	_, refused := errors.AsType[*sandbox.PathRefusedError](err)
+	return refused || errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge) ||
 		errors.Is(err, fs.ErrPermission)
 }
 
