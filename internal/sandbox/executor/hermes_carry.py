@@ -321,23 +321,45 @@ def tree(db, title):
     return ids
 
 
-def requests(db_path, title, after):
+def requests(db_path, title, after, record):
     """The model responses the store holds for the run's session tree ([tree]) past message id after: its
     assistant rows but the notes Hermes writes as one (an interrupt's, a failed turn's), which carry a display_kind
     or display_metadata no response carries (measured on 0.23.3: a capped run's summary row included). A request
-    an end cuts off before its answer leaves no row (measured)."""
+    an end cuts off before its answer leaves no row (measured). And the auxiliary calls the run's plugin recorded
+    (record's lines naming an aux_task: a compression's summary, a title), which leave no row either."""
+    return "ok %d" % (loop_requests(db_path, title, after) + aux_requests(record))
+
+
+def loop_requests(db_path, title, after):
+    """The store's part of [requests]."""
     if not os.path.isfile(db_path):
-        return "ok 0"
+        return 0
     db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     if db.execute("select 1 from sqlite_master where type = 'table' and name = 'messages'").fetchone() is None:
-        return "ok 0"
+        return 0
     db.execute("begin")
     ids = tree(db, title)
     if not ids:
-        return "ok 0"
-    return "ok %d" % db.execute("select count(*) from messages where session_id in (%s) and id > ? and role = "
-                                "'assistant' and display_kind is null and display_metadata is null"
-                                % ",".join("?" * len(ids)), ids + [int(after)]).fetchone()[0]
+        return 0
+    return db.execute("select count(*) from messages where session_id in (%s) and id > ? and role = "
+                      "'assistant' and display_kind is null and display_metadata is null"
+                      % ",".join("?" * len(ids)), ids + [int(after)]).fetchone()[0]
+
+
+def aux_requests(record):
+    """The plugin record's auxiliary calls, one a line naming an aux_task; a line torn mid-write is none yet."""
+    try:
+        with open(record, encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return 0
+    n = 0
+    for line in lines:
+        try:
+            n += bool(json.loads(line).get("aux_task"))
+        except (ValueError, AttributeError):
+            pass
+    return n
 
 
 def configured_model(model):
@@ -1125,14 +1147,14 @@ def guard(plugin, servers, skills):
 
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "overlay": (overlay, 3),
-            "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
+            "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
+                         "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")

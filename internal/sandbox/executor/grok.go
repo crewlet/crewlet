@@ -127,8 +127,9 @@ func (Grok) routing() []routeVar { return grokRouting }
 // asked to end: the end protocol (end.go); the release read and held to
 // [grokSupported]; the session named, restored where it was carried, and
 // recorded ([grokSessionGate], [Paths.SessionRecord]); the harness run in the
-// box home under the end protocol ([launchHarness]); and, once it exits, its
-// main record added to the stream ([grokMainRecord]) and its session packed
+// box home under the end protocol ([launchHarness]); and, once it exits, the
+// requests its daemon logs gained ([grokDaemonUsage]) and its main record
+// ([grokMainRecord]) added to the stream, and its session packed
 // ([grokCapture]), exiting with the harness's status.
 //
 // THE BRIEF IS A FILE: `--prompt-file` reads it byte for byte.
@@ -206,11 +207,13 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
 	b.WriteString(home.gate())
 	b.WriteString(grokNestedOff())
-	// WHERE THE RUN BEGINS IN ITS SESSION, for its request count ([grokRunStart]).
+	// THE DAEMON LOGS AS THE RUN BEGINS, for its spend and count ([grokRunStart]).
 	b.WriteString(grokRunStart(paths))
 	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
+	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
+	b.WriteString(grokDaemonUsage(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
 	b.WriteString(grokCapture(paths))
@@ -1237,14 +1240,14 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 func (Grok) artifactFiles(p Paths) []string {
 	return []string{p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
 		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
-		p.GrokCheckoutSections()}
+		p.GrokCheckoutSections(), p.GrokDaemonStart()}
 }
 
 // artifactDirs is the directories a Grok Build run leaves in its box of its
 // own, removed whole: its rules directories, whose file names an earlier
-// launch's servers, and where it began in its session.
+// launch's servers.
 func (Grok) artifactDirs(p Paths) []string {
-	return []string{p.GrokRules(), p.GrokRulesFresh(), p.GrokRunStart()}
+	return []string{p.GrokRules(), p.GrokRulesFresh()}
 }
 
 // grokChargeBytes is the fewest bytes a Grok Build session's brief is counted

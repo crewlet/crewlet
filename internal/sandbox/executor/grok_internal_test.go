@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -462,50 +463,183 @@ func TestGrokDeniesOnlyToolsItIsOffered(t *testing.T) {
 	}
 }
 
-// A GROK RUN IS COUNTED OFF ITS SESSION'S usage.json: the model calls past
-// where the run began, the title request a new session makes once one call is
-// recorded, and a request for each compaction; none before the turn ends,
-// when 2.0.15 first writes the file.
-//
-// Mutations, each red: count every call the session holds; count the title on
-// a resume; drop the compactions.
-func TestAGrokRunIsCountedOffItsSessionsUsage(t *testing.T) {
-	t.Parallel()
-	const session = "11111111-2222-4333-8444-00000000a001"
-	for _, tc := range []struct {
-		name              string
-		start, now, tally string
-		fresh             bool
-		want              int
-	}{
-		{name: "a turn not yet ended", fresh: true, want: 0},
-		{name: "a new session", now: "plain.usage.json", fresh: true, want: 2 + 1},
-		{name: "a resume", start: "resumed.usage.json", now: "resumed2.usage.json", want: 1},
-		{name: "a compacted one", now: "compacted.usage.json", tally: "compacted.tally.json", fresh: true, want: 4 + 1 + 2},
-	} {
-		box := sandbox.NewFakeSandbox("b")
-		p := PathsFor(box)
-		box.Put(p.GrokRunStart()+"/session", session+"\n")
-		if tc.fresh {
-			box.Put(p.GrokRunStart()+"/new", "new\n")
+// grokDaemonRun runs a Grok Build run's daemon log parts of its script in a
+// box home holding launch as its daemon logs (name to bytes), then after, and
+// returns its home, and the stream lines the script adds once grok exits.
+func grokDaemonRun(t *testing.T, launch, after map[string][]byte) (Paths, []byte) {
+	t.Helper()
+	p := museScriptHome(t, nil)
+	put := func(logs map[string][]byte) {
+		if err := os.MkdirAll(p.GrokDaemonLogs(), 0o700); err != nil {
+			t.Fatal(err)
 		}
-		if tc.start != "" {
-			box.Put(p.GrokRunStart()+"/usage.json", string(grokFixture(t, tc.start)))
-		}
-		if tc.now != "" {
-			box.Put(p.GrokSessions()+"/"+session+"/usage.json", string(grokFixture(t, tc.now)))
-		}
-		if tc.tally != "" {
-			box.Put(p.GrokSessions()+"/"+session+"/grok-session-tally", string(grokFixture(t, tc.tally)))
-		}
-		got, ok, err := Grok{}.storeRequests(t.Context(), box, p)
-		if err != nil || !ok || got != tc.want {
-			t.Errorf("%s: %d (%v, %v), want %d", tc.name, got, ok, err, tc.want)
+		for name, body := range logs {
+			if err := os.WriteFile(filepath.Join(p.GrokDaemonLogs(), name), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	box := sandbox.NewFakeSandbox("b")
-	if _, ok, err := (Grok{}).storeRequests(t.Context(), box, PathsFor(box)); ok || err != nil {
-		t.Errorf("a run that recorded no start counted (%v, %v)", ok, err)
+	put(launch)
+	runSh(t, grokRunStart(p))
+	put(after)
+	return p, runSh(t, grokDaemonUsage(p))
+}
+
+// grokDaemonCharged is what grokEvents charges and counts of a run whose
+// stream is stream then added.
+func grokDaemonCharged(t *testing.T, stream string, added []byte) (sandbox.Result, int) {
+	t.Helper()
+	dec := &grokEvents{}
+	if err := eachLine(bytes.NewReader(append([]byte(stream), added...)), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	return dec.Result(), dec.Requests()
+}
+
+// grokDaemonGap is the gap a run whose stream is stream, with added after it,
+// states ([spendGapper]).
+func grokDaemonGap(t *testing.T, stream string, added []byte) (types.SpendGap, types.SpendGapWhy) {
+	t.Helper()
+	return gapOf(&grokEvents{}, stream+string(added))
+}
+
+// grokStream is a run's stream as 2.0.15 prints it, its one turn's `usage`
+// short of what its requests spent: no title's, no compaction's.
+const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":8,"cache_read_input_tokens":400}}
+{"type":"end","stopReason":"end_turn","sessionId":"0b5e0000-0000-4000-8000-0000000000a9","modelUsage":{"stub-model":{"modelCalls":1}}}
+`
+
+// A GROK RUN IS CHARGED AND COUNTED EVERY REQUEST ITS DAEMON LOGS GAINED, once
+// each: a new session's ten, its title's and three compactions' among them;
+// a resume's four in the new log its process wrote, its subagent's (under its
+// own conversation) included and the earlier run's log left out; a log grown
+// since the launch from where it stood; a line written twice once. The prompt
+// is charged whole with its cached share apart, and the reply as stated, its
+// reasoning in it. The fixtures are 2.0.15's logs of those two runs against a
+// stand-in stating distinct prompts, 400 cached and 3 reasoning each.
+//
+// Mutation: read every log whole, skip a log the launch did not list, add the
+// cached tokens to the prompt, add the reasoning to the reply, or count a line
+// written twice twice, and a case goes red.
+func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
+	a, b := grokFixture(t, "compacted-cached.daemon-log.txt"), grokFixture(t, "resumed-subagent.daemon-log.txt")
+	const aName, bName = "daemon-105-df10d70ef90aff7a.log", "daemon-257-effcc2d8460e694c.log"
+	// The BUILT launch of a log that then grew: it as it stood once its
+	// third request's line was written; and a log with its first request's
+	// line written again at its end.
+	var third int
+	var first []byte
+	for n, l := 0, a; n < 3; {
+		line := l[:bytes.IndexByte(l, '\n')+1]
+		if bytes.HasPrefix(line, []byte(grokUsagePrefix)) {
+			n++
+		}
+		third, l = third+len(line), l[len(line):]
+	}
+	for _, l := range bytes.SplitAfter(b, []byte("\n")) {
+		if first == nil && bytes.HasPrefix(l, []byte(grokUsagePrefix)) {
+			first = l
+		}
+	}
+	twice := append(slices.Clone(b), first...)
+	for _, tc := range []struct {
+		name                     string
+		launch, after            map[string][]byte
+		requests, in, cache, out int
+	}{
+		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115},
+		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34},
+		{"a log grown since the launch", map[string][]byte{aName: a[:third]}, map[string][]byte{aName: a},
+			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16},
+		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, added := grokDaemonRun(t, tc.launch, tc.after)
+			res, requests := grokDaemonCharged(t, grokStream, added)
+			if requests != tc.requests || res.Turns != tc.requests || res.InputTokens != tc.in ||
+				res.CacheReadTokens != tc.cache || res.OutputTokens != tc.out {
+				t.Errorf("charged %d in (%d cached), %d out over %d requests (turns %d); want %d (%d), %d over %d",
+					res.InputTokens, res.CacheReadTokens, res.OutputTokens, requests, res.Turns, tc.in, tc.cache, tc.out,
+					tc.requests)
+			}
+			box := sandbox.NewFakeSandbox("b")
+			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
+			}
+			if n, ok, err := (Grok{}).storeRequests(t.Context(), box, p); n != tc.requests || !ok || err != nil {
+				t.Errorf("the live count read %d (%v, %v), want %d", n, ok, err, tc.requests)
+			}
+		})
+	}
+}
+
+// A GROK DAEMON LOG IS READ AS 2.0.15 WRITES IT, OR NOT AT ALL: every request
+// line of the fixtures opens with [grokUsagePrefix] and reads in full; a
+// request line in any other shape, or one past the line bound, leaves the
+// figure partial, and so does a log that holds no request where the stream
+// shows one answered, and the run is charged its stream's `usage`, the lower
+// bound, never a crash; a run whose script added no lines likewise.
+//
+// Mutation: read a line whose shape moved as zero, or charge a partial figure,
+// and a case goes red.
+func TestAGrokDaemonLogIsReadAsPinnedOrNotAtAll(t *testing.T) {
+	for _, name := range []string{"compacted-cached.daemon-log.txt", "resumed-subagent.daemon-log.txt"} {
+		for _, l := range bytes.Split(grokFixture(t, name), []byte("\n")) {
+			if !bytes.Contains(l, []byte(`"invocationId"`)) {
+				continue
+			}
+			var g grokDaemon
+			if g.line(l); g.partial || g.seen.len() != 1 {
+				t.Errorf("%s: a request line read partial: %.120s", name, l)
+			}
+		}
+	}
+	whole := `{"type":"` + grokUsageMark + `"}` + "\n" + grokUsagePrefix +
+		`{"conversationId":"c","usage":{"invocationId":"i1","usage":{"inputTokens":1000,"outputTokens":7,"inputTokensDetails":{"cachedTokens":400}}}}` + "\n"
+	if res, n := grokDaemonCharged(t, grokStream, []byte(whole)); res.InputTokens != 1000 || res.CacheReadTokens != 400 ||
+		res.OutputTokens != 7 || n != 1 {
+		t.Fatalf("a whole line charged %d (%d), %d over %d, want 1000 (400), 7 over 1", res.InputTokens,
+			res.CacheReadTokens, res.OutputTokens, n)
+	}
+	if gap, why := grokDaemonGap(t, grokStream, []byte(whole)); gap != "" {
+		t.Errorf("a whole log marks its run (%q, %q), want unmarked", gap, why)
+	}
+	for _, tc := range []struct {
+		name, added string
+		why         types.SpendGapWhy
+	}{
+		{"no lines added", "", types.SpendWhyRequestLogsUnread},
+		{"a renamed field", whole + grokUsagePrefix + `{"usage":{"invocationId":"i2","usage":{"promptTokens":5,"outputTokens":1}}}` + "\n", types.SpendWhyRequestLogPartial},
+		{"a line cut short", whole + grokUsagePrefix + `{"conversationId":"c","usage":{"invoc` + "\n", types.SpendWhyRequestLogPartial},
+		{"cached past the prompt", whole + grokUsagePrefix + `{"usage":{"invocationId":"i2","usage":{"inputTokens":5,"outputTokens":1,"inputTokensDetails":{"cachedTokens":6}}}}` + "\n", types.SpendWhyRequestLogPartial},
+		{"another line after the mark", whole + "listening unix:///home/user/.grok/agent-host/daemon-105.sock\n", types.SpendWhyRequestLogPartial},
+		{"no request where the stream shows one", `{"type":"` + grokUsageMark + `"}` + "\n", types.SpendWhyRequestLogsUnread},
+	} {
+		// THE STREAM'S FIGURE IS A LOWER BOUND, marked cut: its `usage` lines
+		// leave out the title's and each compaction's requests.
+		res, n := grokDaemonCharged(t, grokStream, []byte(tc.added))
+		gap, why := grokDaemonGap(t, grokStream, []byte(tc.added))
+		if res.InputTokens != 1001 || res.CacheReadTokens != 400 || res.OutputTokens != 8 || n != 1 ||
+			gap != types.SpendCut || why != tc.why {
+			t.Errorf("%s: charged %d (%d), %d over %d, marked (%q, %q); want the stream's 1001 (400), 8 over "+
+				"its end's 1, cut (%q)", tc.name, res.InputTokens, res.CacheReadTokens, res.OutputTokens, n,
+				gap, why, tc.why)
+		}
+	}
+	dec := &grokEvents{}
+	_ = eachLine(bytes.NewReader([]byte(grokStream+whole[:strings.Index(whole, "\n")+1])), dec, maxLineBytes)
+	dec.Skipped(LongLine{Size: 1 << 20, Bound: maxLineBytes, Head: []byte(grokUsagePrefix)})
+	if !dec.daemon.partial {
+		t.Error("a request line past the bound left the figure whole")
+	}
+	// A STREAM'S USAGE LINE PAST THE BOUND is named where the stream is what
+	// the run is charged by, and is nothing where the logs are.
+	for added, want := range map[string]types.SpendGapWhy{"": types.SpendWhyUsageLineUnread, whole: ""} {
+		dec := &grokEvents{}
+		dec.Skipped(LongLine{Size: 1 << 20, Bound: maxLineBytes, Head: []byte(`{"type":"usage","usage":{`)})
+		if _, why := gapOf(dec, grokStream+added); why != want {
+			t.Errorf("a usage line past the bound, then %q, marks %q, want %q", added, why, want)
+		}
 	}
 }
 
@@ -643,7 +777,7 @@ func readBox(t *testing.T, b sandbox.Sandbox, path string) string {
 // or unknown where nothing stated spend.
 //
 // Mutation: compare against nothing, drop the fallback, print the mark after
-// the main record's, or leave the decoder's mark unread, and a case goes red.
+// the daemon lines' or let a whole daemon figure clear it, and a case goes red.
 func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 	t.Parallel()
 	mark := `{"type":"` + grokMemoryMark + `"}`
@@ -672,12 +806,11 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 			}
 		}
 		if c.started {
-			if err := os.MkdirAll(paths.GrokRunStart(), 0o700); err != nil {
+			// The script's own record of the launch, so the two parts agree on it.
+			if err := os.MkdirAll(filepath.Dir(paths.GrokDaemonStart()), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(paths.GrokRunStart()+"/session", []byte("s\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			runSh(t, grokRunStart(paths))
 		}
 		if c.file {
 			if err := os.WriteFile(memory+"/new.md", []byte("x"), 0o600); err != nil {
@@ -696,16 +829,19 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 	paths := Paths{Home: t.TempDir()}
 	script := grokScript(sandbox.RunRequest{}, Session{ID: "11111111-2222-4333-8444-00000000a001"}, paths,
 		time.Minute)
-	if at, record := strings.Index(script, grokMemoryWritten(paths)), strings.Index(script, grokMainRecord(paths)); at < 0 || at > record {
-		t.Errorf("the run's script marks memory at %d and adds the main record at %d: want the mark before", at, record)
+	if at, logs := strings.Index(script, grokMemoryWritten(paths)), strings.Index(script, grokDaemonUsage(paths)); at < 0 || at > logs {
+		t.Errorf("the run's script marks memory at %d and adds the daemon lines at %d: want the mark before", at, logs)
 	}
 
+	whole := `{"type":"` + grokUsageMark + `"}` + "\n" + grokUsagePrefix +
+		`{"usage":{"invocationId":"i1","usage":{"inputTokens":10,"outputTokens":2}}}` + "\n"
 	for name, c := range map[string]struct {
 		stream string
 		gap    types.SpendGap
 	}{
-		"spend stated": {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n", types.SpendCut},
-		"none stated":  {mark + "\n", types.SpendUnknown},
+		"daemon logs whole": {mark + "\n" + whole, types.SpendCut},
+		"spend stated":      {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n", types.SpendCut},
+		"none stated":       {mark + "\n", types.SpendUnknown},
 	} {
 		gap, why := gapOf(&grokEvents{}, c.stream)
 		if gap != c.gap || why != types.SpendWhyMemoryUncounted {
@@ -713,7 +849,7 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 				types.SpendWhyMemoryUncounted)
 		}
 	}
-	if gap, _ := gapOf(&grokEvents{}, `{"type":"usage","usage":{"input_tokens":10}}`+"\n"); gap != "" {
+	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
 		t.Errorf("a run that wrote no memory marks %q, want no gap", gap)
 	}
 }
