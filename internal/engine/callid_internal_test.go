@@ -188,3 +188,31 @@ func TestARecoveredRunsCallsAreParkedBeforeItsHarnesssCeiling(t *testing.T) {
 			parked.ParkedCalls)
 	}
 }
+
+// A BOX'S BRIDGE LISTS THE ENGINE'S OWN TOOLS WITH NO `_META`: through the
+// real launcher, the job the launch names and the bridge's session, as a
+// box's harness lists them. Antigravity CLI 1.5.30 silently drops the largest
+// tools a server lists `antigravity/alwaysLoad` past its eager budget, and a
+// box's harness reads a deferred tool's schema with its file tools
+// (docs/concepts/code-sandbox.md, "Antigravity CLI").
+//
+// Mutation: list the bridge's own server with any _meta.
+func TestABoxsBridgeListsToolsWithNoMeta(t *testing.T) {
+	t.Parallel()
+	rig := bridgedRig(t, "t-meta", newHeldTool("read_page"))
+	run := rig.launch(t, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	listed, err := run.session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("the box's bridge listed nothing: %v", err)
+	}
+	if len(listed.Tools) == 0 {
+		t.Fatal("the box's bridge listed no tool, so this read nothing")
+	}
+	for _, tool := range listed.Tools {
+		if len(tool.Meta) > 0 {
+			t.Errorf("the bridge lists %s with _meta %v, want none", tool.Name, tool.Meta)
+		}
+	}
+}

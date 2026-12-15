@@ -1,0 +1,79 @@
+package executor
+
+// AgyHome is Antigravity CLI's own directory in the box home: its settings,
+// its conversations and each conversation's brain. ANTIGRAVITY_CONFIG_REL_DIR
+// and ANTIGRAVITY_EXECUTABLE_DATA_DIR are unset for the harness
+// ([agySwitchesOff]), so this is where 1.5.30 keeps them.
+func (p Paths) AgyHome() string { return p.Home + "/.gemini/antigravity-cli" }
+
+// AgyConfig is Antigravity CLI's global customization root: the home's
+// hooks.json, mcp_config.json, rules and skills, which a run loads as a
+// person's session does (measured on 1.5.30) and the guard reads
+// ([agyGuard]).
+func (p Paths) AgyConfig() string { return p.Home + "/.gemini/config" }
+
+// AgyConversations is where Antigravity CLI keeps each conversation, one
+// SQLite file named for its id, which `--resume` continues from whatever
+// directory the run starts in (measured on 1.5.30).
+func (p Paths) AgyConversations() string { return p.AgyHome() + "/conversations" }
+
+// AgyBrain is where Antigravity CLI keeps a conversation's working files: its
+// transcript.jsonl under .system_generated/logs, its artifacts and its
+// subagents' conversations.
+func (p Paths) AgyBrain() string { return p.AgyHome() + "/brain" }
+
+// AgyStage is the run directory's files as WriteConfig writes them: the
+// standing instructions (AGENTS.md) and `.agents/` with the run's MCP servers
+// and hooks, copied into a fresh run directory before each start
+// ([agyRunDir]). A session the run starts in a continued one's place takes
+// [Paths.AgyStageFresh]'s instead.
+func (p Paths) AgyStage() string { return p.WorkDir() + "/agy-stage" }
+
+// AgyStageFresh is [Paths.AgyStage] for a session a continuing run's script
+// starts of its own, wired to its own token ([agySessionGate]).
+func (p Paths) AgyStageFresh() string { return p.WorkDir() + "/agy-stage-fresh" }
+
+// AgyBrief is the brief as the one `stream-json` input line Antigravity CLI
+// reads on stdin; AgyFreshBrief a fresh session's in a continued one's place.
+func (p Paths) AgyBrief() string { return p.WorkDir() + "/agy-brief.jsonl" }
+
+// AgyFreshBrief is [Paths.AgyBrief] for a session a continuing run's script
+// starts of its own.
+func (p Paths) AgyFreshBrief() string { return p.WorkDir() + "/agy-brief-fresh.jsonl" }
+
+// AgyTakeConfig is the note helper's take config ([takeConfig]), which every
+// hook of the run reads; AgyTakeConfigFresh a fresh session's.
+func (p Paths) AgyTakeConfig() string { return p.WorkDir() + "/agy-take.json" }
+
+// AgyTakeConfigFresh is [Paths.AgyTakeConfig] for a session a continuing run's
+// script starts of its own.
+func (p Paths) AgyTakeConfigFresh() string { return p.WorkDir() + "/agy-take-fresh.json" }
+
+// AgyNames is the run-unique names its bridge, hooks and agent stand under,
+// one a line, `server <name>`, `hook <name>` and `agent <name>`, which the
+// guard holds every other source of hooks, servers and agents to ([agyGuard]).
+func (p Paths) AgyNames() string { return p.WorkDir() + "/agy-names" }
+
+// AgyNoteHelper is the note helper's build for the box (internal/notehelper),
+// which every hook of the run runs by its path.
+func (p Paths) AgyNoteHelper() string { return p.WorkDir() + "/agy-notehelper" }
+
+// AgyCheckouts is the state checkout-launch writes for the run's checkouts
+// ([checkoutHome]): the ones it started with, each an `--add-dir` root
+// ([agyRoots]), which the note helper's agy-nested firing hands nothing of.
+func (p Paths) AgyCheckouts() string { return p.WorkDir() + "/agy-checkouts" }
+
+// AgyCheckoutLaunch is the helper's checkout-launch config ([agyCheckouts]).
+func (p Paths) AgyCheckoutLaunch() string { return p.WorkDir() + "/agy-checkout-launch.json" }
+
+// AgyCheckoutSections is where checkout-launch writes the checkouts'
+// instructions, which no file of the run's takes: each is a root.
+func (p Paths) AgyCheckoutSections() string { return p.WorkDir() + "/agy-checkout-sections" }
+
+// AgyCheckoutCopied lists the skills the launch copied: none, as each root's
+// load where it is ([agyCheckouts]).
+func (p Paths) AgyCheckoutCopied() string { return p.WorkDir() + "/agy-checkout-copied" }
+
+// AgyDenied is where the run's watch writes the refused tool it saw run, the
+// script appending it to the stream once the harness is over ([agyWatch]).
+func (p Paths) AgyDenied() string { return p.WorkDir() + "/agy-denied" }

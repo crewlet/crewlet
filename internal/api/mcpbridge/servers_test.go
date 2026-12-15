@@ -138,6 +138,35 @@ func TestEachServerIsServedUnderItsOwnNameBeneathTheJob(t *testing.T) {
 	}
 }
 
+// NO TOOL A BOX IS LISTED CARRIES A _META, the engine's own server's
+// included: a box's harness defers a server's tools by its own rule, and the
+// one directive a harness reads there, Antigravity CLI 1.5.30's
+// `antigravity/alwaysLoad`, silently drops the largest past its eager budget
+// (docs/concepts/code-sandbox.md, "Antigravity CLI"). A box's harness has file tools, so a
+// deferred tool's schema is one read away.
+//
+// Mutation: list the job's endpoint with any _meta.
+func TestNoToolABoxIsListedCarriesAMeta(t *testing.T) {
+	t.Parallel()
+	f := newServersFixture(t)
+	for _, url := range []string{f.endpoint, mcpbridge.ServerURL(f.endpoint, "github")} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		res, err := dial(t, url).ListTools(ctx, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("ListTools(%s): %v", url, err)
+		}
+		if len(res.Tools) == 0 {
+			t.Fatalf("%s lists no tool, so this read nothing", url)
+		}
+		for _, tool := range res.Tools {
+			if len(tool.Meta) > 0 {
+				t.Errorf("%s lists %s with _meta %v, want none", url, tool.Name, tool.Meta)
+			}
+		}
+	}
+}
+
 // THE ENGINE'S OWN SERVER LISTS NO NAME ANOTHER SERVER COULD SPELL. Qwen Code
 // 0.28.4 named a user server `crewlet_`'s tool `x` and a repository server
 // `crewlet__dup`'s tool `x` as the bridge's `_x` and `dup__x` (MEASURE-P3 N1,

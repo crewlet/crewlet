@@ -313,8 +313,9 @@ func TestAFileTheHarnessAlwaysReadsIsWrittenAndAsksNothingOfArgv(t *testing.T) {
 // what the model is and says it first — so the note is needed on every call
 // there, a text function's included, and it goes INTO the system message
 // rather than beside it, keeping one `## system` section. The sentence about
-// tools is there exactly when tools are offered: it points the model at
-// Crewlet's tools, and a call offering none has none to point at.
+// tools, and the profile's line after it, are there exactly when tools are
+// offered: they point the model at Crewlet's tools, and a call offering none
+// has none to point at.
 func TestTheHarnessNoteOpensATranscriptsSystemSection(t *testing.T) {
 	t.Parallel()
 	const identity = "You are Agent PM at Nimbus."
@@ -337,10 +338,15 @@ func TestTheHarnessNoteOpensATranscriptsSystemSection(t *testing.T) {
 				// own (see prompt_test.go), so the note is asked of the
 				// system message it is written into.
 				req.Tools = newTestHost(t)
-				got := withHarnessNote(req).Messages[0].Content
+				got := withHarnessNote(req, "").Messages[0].Content
 				if want := harnessNote + harnessToolsNote + "\n\n" + identity; got != want {
 					t.Errorf("the system message is %q, want the note, the tools sentence and "+
 						"then the seat's prompt", got)
+				}
+				const line = "Read each schema first."
+				got = withHarnessNote(req, line).Messages[0].Content
+				if want := harnessNote + harnessToolsNote + " " + line + "\n\n" + identity; got != want {
+					t.Errorf("the system message is %q, want the profile's line after the tools sentence", got)
 				}
 				return
 			}

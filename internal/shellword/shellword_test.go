@@ -1,6 +1,7 @@
 package shellword_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,48 @@ func TestAShellWordIsReadBackLiterally(t *testing.T) {
 	for _, name := range []string{"x", "y", "z"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			t.Errorf("a quoted word ran a command: %s was created", name)
+		}
+	}
+}
+
+// A PRINTED ANSWER IS READ BACK AS THE VALUE IT ENCODES, whatever its strings
+// hold: a shell runs [shellword.PrintJSON]'s command and prints JSON that
+// decodes to it, a reason with an apostrophe, a double quote, a backslash, a
+// newline or a substitution included, and runs none of it.
+//
+// Mutation: build the command by hand, `printf '%s' '{"reason":"` + reason +
+// `"}'`, and every row but the plain one fails.
+func TestAPrintedAnswerIsReadBackAsItsValue(t *testing.T) {
+	t.Parallel()
+	type answer struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	dir := t.TempDir()
+	for _, reason := range []string{
+		"plain words",
+		"the server's tools",
+		`a "quoted" word`,
+		`back\slash`,
+		"line one\nline two",
+		`$(touch x) and ` + "`touch y`",
+	} {
+		want := answer{Decision: "deny", Reason: reason}
+		command, err := shellword.PrintJSON(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		var got answer
+		if err != nil || json.Unmarshal(out, &got) != nil || got != want {
+			t.Errorf("the shell printed %q (%v) for %+v", out, err, want)
+		}
+	}
+	for _, name := range []string{"x", "y"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("a printed answer ran a command: %s was created", name)
 		}
 	}
 }
