@@ -609,6 +609,12 @@ func annotationsFor(name string) tools.Annotations {
 		// drops nothing more. Closed-world: only the seat's next launch reads it.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
+	case DeleteSeatMemoryTool:
+		// DESTRUCTIVE: what the harness remembered is gone from the seat's
+		// next launch, and nothing restores it. Not idempotent: a second call
+		// finds it gone and says so. Closed-world: only the seat's launch reads it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.No, OpenWorld: mcp.No}
 	case PauseSeatTool:
 		// DESTRUCTIVE: `stop_running` ends a turn and its executor mid-flight,
 		// and what they had not done is lost. Otherwise reversible, and

@@ -5,7 +5,7 @@
  * the seat's next run starts knowing (docs/concepts/code-sandbox.md, "Where a
  * seat's harness files are kept").
  *
- * # Read only, and part by part
+ * # Read part by part, deleted by a person
  *
  * One panel per harness, its files in path order with no contents; a file
  * opens into its text, asked for then (`seat_harness_file`), a part at a time
@@ -14,6 +14,8 @@
  * many more, whether any came from outside the company and whether it read
  * the web. Those marks are why a part is worth reading: a note a turn wrote
  * after reading an outsider's words is one a reader checks before trusting.
+ * The seat's lead deletes a file, or one keyed entry of it, from here, asked
+ * first (`HarnessMemoryDelete.tsx`).
  *
  * # Plain text, never markup
  *
@@ -36,6 +38,7 @@ import { useClient } from "~/lib/store-hooks.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
+import { DeleteMemoryButton } from "./HarnessMemoryDelete.tsx";
 import type {
   HarnessAuthorKind,
   HarnessFileAnswer,
@@ -173,26 +176,29 @@ export function HarnessFileRow({
   const textId = useId();
   return (
     <div className="thread-entry">
-      <button
-        type="button"
-        className="as-row row gap-1 wrap"
-        aria-expanded={open}
-        aria-controls={textId}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="mono t-cell">{file.path}</span>
-        <Tag size="xs" appearance="outline">
-          {FILE_KIND_LABELS[file.kind]}
-        </Tag>
-        <span className="t-caption">{fmtBytes(file.size)}</span>
-        {file.entries.length > 1 && (
-          <span className="t-caption">{plural(file.entries.length, "entry", "entries")}</span>
-        )}
-        <span className="spacer" />
-        <span className="t-caption" title={fmtDateTime(file.written_at)}>
-          {file.written_by} · {relTime(file.written_at, now)}
-        </span>
-      </button>
+      <div className="row gap-1">
+        <button
+          type="button"
+          className="as-row row gap-1 wrap spacer"
+          aria-expanded={open}
+          aria-controls={textId}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="mono t-cell">{file.path}</span>
+          <Tag size="xs" appearance="outline">
+            {FILE_KIND_LABELS[file.kind]}
+          </Tag>
+          <span className="t-caption">{fmtBytes(file.size)}</span>
+          {file.entries.length > 1 && (
+            <span className="t-caption">{plural(file.entries.length, "entry", "entries")}</span>
+          )}
+          <span className="spacer" />
+          <span className="t-caption" title={fmtDateTime(file.written_at)}>
+            {file.written_by} · {relTime(file.written_at, now)}
+          </span>
+        </button>
+        <DeleteMemoryButton target={{ handle, harness, path: file.path }} />
+      </div>
       <div id={textId}>
         {open && <HarnessFileText handle={handle} harness={harness} path={file.path} />}
       </div>
@@ -235,7 +241,13 @@ export function HarnessFileView({ answer }: { answer: HarnessFileAnswer }) {
     <div className="col gap-1">
       {answer.whole && <p className="t-caption">Shown whole: {answer.whole}</p>}
       {answer.parts.map((part, i) => (
-        <HarnessPartView key={`${part.key}#${i}`} path={answer.file.path} part={part} />
+        <HarnessPartView
+          key={`${part.key}#${i}`}
+          handle={answer.handle}
+          harness={answer.harness}
+          path={answer.file.path}
+          part={part}
+        />
       ))}
       {answer.cut && (
         <p className="t-caption">{cutWords(shown, answer.file.size, answer.parts_omitted)}</p>
@@ -251,8 +263,19 @@ export function cutWords(shown: number, size: number, omitted: number): string {
   return `Shown up to ${fmtBytes(shown)} of its ${fmtBytes(size)}: the rest is past what one read shows${left}.`;
 }
 
-/** One part of a file: its key, its text as the file holds it, and its turn's marks. */
-export function HarnessPartView({ path, part }: { path: string; part: HarnessFilePart }) {
+/** One part of a file: its key, its text as the file holds it, and its turn's
+ *  marks; a keyed one with its own delete. */
+export function HarnessPartView({
+  handle,
+  harness,
+  path,
+  part,
+}: {
+  handle: string;
+  harness: string;
+  path: string;
+  part: HarnessFilePart;
+}) {
   return (
     <div className="thread-entry">
       {(part.key || part.turn_id) && (
@@ -260,6 +283,7 @@ export function HarnessPartView({ path, part }: { path: string; part: HarnessFil
           {part.key && <span className="mono t-caption">{part.key}</span>}
           <span className="spacer" />
           {part.turn_id && <TurnLink turn={part.turn_id} />}
+          {part.key && <DeleteMemoryButton target={{ handle, harness, path, entry: part.key }} />}
         </div>
       )}
       {part.read && <TurnReadMarks read={part.read} />}

@@ -6,7 +6,7 @@
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import {
   cutWords,
@@ -17,6 +17,15 @@ import {
 } from "./HarnessMemory.tsx";
 import { Router } from "~/app/router.tsx";
 import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMemory.ts";
+
+// THE DELETE CONTROL STANDS IN AS WHAT IT DELETES: its own suite
+// (`HarnessMemoryDelete.test.tsx`) holds the dialog and the press; these hold
+// where the listing draws one.
+vi.mock("./HarnessMemoryDelete.tsx", () => ({
+  DeleteMemoryButton: ({ target }: { target: { path: string; entry?: string } }) => (
+    <button type="button">{`delete ${target.path}${target.entry ? ` # ${target.entry}` : ""}`}</button>
+  ),
+}));
 
 afterEach(cleanup);
 
@@ -193,4 +202,26 @@ test("a file read whole says why, and an unreadable one says why it shows nothin
   );
   expect(screen.getByText("Its content could not be read.")).toBeTruthy();
   expect(screen.getByText(/its object is gone/)).toBeTruthy();
+});
+
+// A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
+// key is the whole file, deleted by the file's own control.
+test("every file row and every keyed entry carries its own delete", () => {
+  render(
+    <Router>
+      <HarnessFileRow handle="ana" harness="claude-code" now={NOW} file={file()} />
+      <HarnessFileView
+        answer={answer({
+          file: file({ path: "memory/MEMORY.md" }),
+          parts: [
+            { key: "", text: "# Memory", read: null },
+            { key: "notes.md", text: "- [notes](notes.md)", read: null },
+          ],
+        })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("delete memory/MEMORY.md")).toBeTruthy();
+  expect(screen.getByText("delete memory/MEMORY.md # notes.md")).toBeTruthy();
+  expect(screen.getAllByText(/^delete /)).toHaveLength(2);
 });
