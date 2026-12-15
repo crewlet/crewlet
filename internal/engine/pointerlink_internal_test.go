@@ -35,7 +35,7 @@ func TestAPostureAcrossASlowLinkIsReadNotAssumed(t *testing.T) {
 	_, cipher := testKeyring(t)
 	at := time.Date(2026, 9, 2, 7, 0, 0, 0, time.UTC)
 	r, err := (&Engine{cipher: cipher}).NewReconciler(t.Context(), ReconcilerOptions{
-		Store: refinementStore(t), Fleet: across.Leaf, Queue: qmem.New(), NodeID: "node-a",
+		Store: nodeStore(t), Fleet: across.Leaf, Queue: qmem.New(), NodeID: "node-a",
 		Now: func() time.Time { return at },
 	})
 	if err != nil {
