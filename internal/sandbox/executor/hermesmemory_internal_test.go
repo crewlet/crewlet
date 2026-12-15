@@ -811,8 +811,8 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	}
 	// A BOX THAT DID NOT ANSWER is no record refused: the take's own failure,
 	// never a tombstone telling the next turn its setup was unknown.
-	if err := os.WriteFile(record, lastRecord, 0o600); err != nil {
-		t.Fatal(err)
+	if err := errors.Join(os.Remove(record), os.WriteFile(record, lastRecord, 0o600)); err != nil {
+		t.Fatal(err) // REPLACED, not written over: the last case may have closed its mode
 	}
 	silent := silentRecordBox{Sandbox: box, record: record}
 	if _, err := r.RevertSetup(ctx, silent, last); err == nil || errors.Is(err, sandbox.ErrSetupUnknown) {
