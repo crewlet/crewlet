@@ -140,8 +140,9 @@ type memoryStore struct {
 	// or its background calls off.
 	Pins []memoryPin
 
-	// Unswitched is why an on or off store has no switch to pin, and how
-	// that was measured: a row names its Pins or this, never both.
+	// Unswitched is why an on store has no switch to pin, and how that was
+	// measured: an on row names its Pins or this, never both; no other row
+	// says it, an off row being off by its pins.
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own, and
