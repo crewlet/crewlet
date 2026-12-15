@@ -427,7 +427,7 @@ func TestAgyCarriesItsOwnRulesAndSkillsAndNothingElse(t *testing.T) {
 	for _, home := range []string{".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/conversations/c.pb",
 		".gemini/antigravity-cli/brain/c/task.md", ".config/gcloud/application_default_credentials.json",
 		".gemini/config/hooks.json", ".gemini/config/mcp_config.json", ".gemini/config/projects/p.json",
-		".gemini/config/config.json", ".gemini/config/rules/rules.json",
+		".gemini/config/config.json", ".gemini/config/.migrated", ".gemini/config/rules/rules.json",
 		".gemini/config/skills/s/hooks.json"} {
 		if !row.neverCarried(home) {
 			t.Errorf("~/%s is not held never carried", home)

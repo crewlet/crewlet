@@ -279,7 +279,7 @@ var harnessMemory = map[string]memoryStore{
 		// files that index them), a session's own record or its sign-in.
 		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
 			"**/.agents", "**/.agent", "**/_agents", "**/_agent", ".gemini/antigravity-cli",
-			".gemini/config/config.json", ".gemini/config/projects", ".config/gcloud",
+			".gemini/config/config.json", ".gemini/config/.migrated", ".gemini/config/projects", ".config/gcloud",
 			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"},
 		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
 			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
