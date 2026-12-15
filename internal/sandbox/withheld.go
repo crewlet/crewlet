@@ -58,6 +58,9 @@ const (
 	WithheldTooLarge WithheldReason = "too_large"
 	// WithheldNotRegular is a path that is no regular file.
 	WithheldNotRegular WithheldReason = "not_regular"
+	// WithheldUnreachable is a path the box refused to follow: one that leads
+	// out of it, that loops, or that its permissions close ([PathRefusedError]).
+	WithheldUnreachable WithheldReason = "unreachable"
 	// WithheldUnsettled is a stream still being written whose redaction had
 	// settled too little of what was read to show its end.
 	WithheldUnsettled WithheldReason = "unsettled"
@@ -67,7 +70,7 @@ const (
 func (r WithheldReason) Valid() bool {
 	switch r {
 	case WithheldPastBound, WithheldRefused, WithheldChanged, WithheldGrown, WithheldTooLarge,
-		WithheldNotRegular, WithheldUnsettled:
+		WithheldNotRegular, WithheldUnreachable, WithheldUnsettled:
 		return true
 	}
 	return false

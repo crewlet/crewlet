@@ -174,13 +174,13 @@ func changedPiece(path, what string, read, size int64) string {
 }
 
 // openWhole opens a piece read whole ([sandbox.Sandbox.OpenWhole]): refused,
-// not failed, for a path that is no regular file or a file past the box's
+// not failed, for a path the box refused ([refusedPiecePath]) or a file past the box's
 // whole-read cap, as [readWholeBytes] refuses it.
 func openWhole(ctx context.Context, box sandbox.Sandbox, path, what string) (*piece, error) {
 	body, size, err := box.OpenWhole(ctx, path)
 	const kind = sandbox.WithheldWholePiece
-	if refusal := notRegularPiece(err, path, what); refusal != "" {
-		return &piece{path: path, what: what, refusal: refusal, kind: kind, reason: sandbox.WithheldNotRegular}, nil
+	if refusal, reason := refusedPiecePath(err, path, what); refusal != "" {
+		return &piece{path: path, what: what, refusal: refusal, kind: kind, reason: reason}, nil
 	}
 	var tooLarge *sandbox.FileTooLargeError
 	switch {
@@ -206,9 +206,8 @@ func openStream(ctx context.Context, box sandbox.Sandbox, path string, cp *check
 		from = cp.start()
 	}
 	body, size, err := box.OpenRange(ctx, path, from, math.MaxInt64)
-	if refusal := notRegularPiece(err, path, what); refusal != "" {
-		return &piece{path: path, what: what, refusal: refusal, kind: kind, reason: sandbox.WithheldNotRegular},
-			nil, nil
+	if refusal, reason := refusedPiecePath(err, path, what); refusal != "" {
+		return &piece{path: path, what: what, refusal: refusal, kind: kind, reason: reason}, nil, nil
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("executor: opening the event stream: %w", err)
@@ -327,9 +326,8 @@ func (r *Runner) openCollection(ctx context.Context, box sandbox.Sandbox, paths 
 	// the whole stream's redaction ([Runner.readFailureTail]).
 	body, size, err := box.OpenRange(ctx, paths.Err(), 0, math.MaxInt64)
 	const kind = sandbox.WithheldErrorStream
-	if refusal := notRegularPiece(err, paths.Err(), "the error stream"); refusal != "" {
-		c.stderr = &piece{path: paths.Err(), what: "the error stream", refusal: refusal, kind: kind,
-			reason: sandbox.WithheldNotRegular}
+	if refusal, reason := refusedPiecePath(err, paths.Err(), "the error stream"); refusal != "" {
+		c.stderr = &piece{path: paths.Err(), what: "the error stream", refusal: refusal, kind: kind, reason: reason}
 		return c, nil
 	}
 	if err != nil {

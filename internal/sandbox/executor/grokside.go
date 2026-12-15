@@ -69,7 +69,7 @@ func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths)
 			return nil
 		}
 		if err := json.Unmarshal(b, into); err != nil {
-			return fmt.Errorf("executor: %s does not read as Grok Build 2.0.15 writes it: %w", file, err)
+			return fmt.Errorf("executor: %s does not read as Grok Build 2.0.15 writes it: %w: %w", file, errStoreAnswer, err)
 		}
 		return nil
 	}

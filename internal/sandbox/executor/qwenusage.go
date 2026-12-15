@@ -65,8 +65,13 @@ type usageTotalled interface {
 // usageTotal implements [usageTotalled]: the usage file's lines past its size
 // at the launch, read as hostile input. THE HOME MAY OUTLIVE THE TURN, so the
 // launch's size is what keeps an earlier run's lines out, never a fresh home.
+// A file the box refuses ([refusedRecord]) or that is not there is a total
+// unread, the run charged its record; only a box that did not answer is an error.
 func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths) (usageTotal, error) {
 	raw, err := box.ReadFile(ctx, paths.QwenUsageBefore())
+	if reason := refusedRecord(err); reason != "" {
+		return usageTotal{why: fmt.Sprintf("the usage file's size at the launch could not be read (%s)", reason)}, nil
+	}
 	if err != nil {
 		return usageTotal{}, fmt.Errorf("executor: reading Qwen Code's usage file size at the launch: %w", err)
 	}
@@ -75,6 +80,9 @@ func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths
 		return usageTotal{why: "the usage file's size at the launch was not recorded, or it was not a file"}, nil
 	}
 	rc, size, err := box.OpenRange(ctx, paths.QwenUsageRecord(), before, qwenUsageMaxBytes+1)
+	if reason := refusedRecord(err); reason != "" {
+		return usageTotal{why: fmt.Sprintf("the usage file could not be read (%s)", reason)}, nil
+	}
 	if err != nil {
 		return usageTotal{}, fmt.Errorf("executor: opening Qwen Code's usage file: %w", err)
 	}

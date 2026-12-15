@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,6 +19,19 @@ type storeCounted interface {
 	// storeRequests is the requests the store holds for the run; ok is false
 	// while the run has not recorded where it began in the store.
 	storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (requests int, ok bool, err error)
+}
+
+// errStoreAnswer is a store the box answered for with no count: a file that is
+// not the store its harness writes, which a retry would read again.
+var errStoreAnswer = errors.New("executor: the run's session store does not read as its harness writes it")
+
+// unreadStore is why a store's count could not be read where the box answered
+// ([refusedRecord], [errStoreAnswer]), "" for a box that did not or no error.
+func unreadStore(err error) sandbox.WithheldReason {
+	if errors.Is(err, errStoreAnswer) {
+		return sandbox.WithheldRefused
+	}
+	return refusedRecord(err)
 }
 
 // storeCount is one live count of a job off its harness's store
@@ -67,8 +81,8 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 	count, said := strings.CutPrefix(strings.TrimSpace(res.Stdout), "crewlet-carry ok ")
 	n, err := strconv.Atoi(count)
 	if !said || err != nil || n < 0 {
-		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s",
-			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit))
+		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s: %w",
+			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit), errStoreAnswer)
 	}
 	return n, true, nil
 }

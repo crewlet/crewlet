@@ -111,14 +111,14 @@ func TestACappedHermesRunIsLeftToItsSummaryAndNoFurther(t *testing.T) {
 // turnCap: the plugin's record of the cap's tool rounds and the cap's line.
 func hermesStopped(turnCap int) string { return capStops[executor.HermesName].stopped(turnCap + 1) }
 
-// A HERMES COUNT THE BOX COULD NOT TAKE IS AN ERROR, NEVER NONE: an exec that
-// failed, and one whose answer is no count, fail the live read and the
-// collection alike, so a store that cannot be asked never reads as a run
-// within its cap.
+// A HERMES COUNT THE BOX COULD NOT TAKE IS NEVER NONE: an exec that failed,
+// and one whose answer is no count, fail the live read. A collection retries
+// the first, the box having said nothing; the second is a store no retry
+// reads, so the run is collected and its cap not held, never within it.
 //
-// Mutation: read a failed exec, or an answer that is no count, as 0, and a
-// check goes red.
-func TestAHermesCountTheBoxCouldNotTakeIsAnError(t *testing.T) {
+// Mutation: read a failed exec, or an answer that is no count, as 0, or fail
+// the collection over an answer, and a check goes red.
+func TestAHermesCountTheBoxCouldNotTakeIsNeverNone(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.Hermes{})
 	for _, c := range []struct {
@@ -144,10 +144,14 @@ func TestAHermesCountTheBoxCouldNotTakeIsAnError(t *testing.T) {
 		b.Put(executor.Hermes{}.Output(p).Stdout, requestStreams[executor.HermesName](1))
 		b.Put(p.Findings(), "Outcome: succeeded")
 		b.Put(p.ExitCode(), "0")
-		if res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3},
-			queue.NewAnswerBudget(nil)); err == nil {
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+		switch {
+		case c.err != nil && err == nil:
 			t.Errorf("%s: the collection is success %v, exceeded %v, with no error", c.name, res.Success,
 				res.TurnCapExceeded)
+		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted")):
+			t.Errorf("%s: the collection is success %v, %q (%v); want it collected, its cap not held", c.name,
+				res.Success, res.Error, err)
 		}
 	}
 }
