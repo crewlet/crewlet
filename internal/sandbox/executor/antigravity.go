@@ -468,8 +468,8 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 }
 
 // agyHooks is the run directory's `.agents/hooks.json`, every hook under the
-// run's hook name: PreToolUse denying the refused tools ([agyDenied]), a printf no failure of the
-// helper's can switch off; and, where the box holds the note helper,
+// run's hook name: PreToolUse denying the refused tools ([agyDenied]) with a
+// printf of its own; and, where the box holds the note helper,
 // PreInvocation running its agy-hook, where the run is capped or wired to its
 // notes, and its agy-nested ([agyCheckouts]), and Stop its agy-hook, where
 // wired to its notes.

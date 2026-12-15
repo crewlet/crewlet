@@ -18,8 +18,8 @@ import (
 // makes the run go on for one more request with the reason as a system
 // message. Each runs the note helper once per firing (internal/notehelper,
 // -adapter agy-hook), which takes over the bridge's steer_take. 1.5.30 reads a
-// hook's answer strictly: an unknown key fails it open, so the answer holds
-// its own keys alone and the take's token rides in its text. The record keeps
+// hook's answer strictly, so the answer holds its own keys alone and the
+// take's token rides in its text. The record keeps
 // each message whole, and the token is read off it ([agyHeld]).
 
 // AgySteerInstruction is the standing instruction about notes an Antigravity
