@@ -210,6 +210,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(grokRunStart(paths))
 	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
+	b.WriteString(grokMemoryWritten(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
 	b.WriteString(grokCapture(paths))

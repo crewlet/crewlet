@@ -94,3 +94,17 @@ func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths)
 	}
 	return n + max(tally.Compactions-tallied.Compactions, 0), true, nil
 }
+
+// grokMemoryWritten is the part of a run's script that marks its stream
+// ([grokMemoryMark]) where the run wrote under ~/.grok/memory-v2 anyway:
+// `--no-memory` keeps memory-v2 off unless a requirements.toml turns it on,
+// and then its capture requests are in no count, so the run's figure is short
+// ([grokEvents.spendGap]). A file newer than where the run began is the run's;
+// where that was not recorded, any file is, since a figure said to be short
+// when it is whole misleads less than the reverse. Before the main record's
+// mark, after which every line is the record's.
+func grokMemoryWritten(paths Paths) string {
+	q := shellword.Quote
+	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null | head -n 1); else gf=$(find "$gm" -type f 2> /dev/null | head -n 1); fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
+`, q(paths.GrokHome()), q(paths.GrokRunStart()+"/session"), q(`{"type":"`+grokMemoryMark+`"}`))
+}
