@@ -541,6 +541,11 @@ session_plans_reset        # a person reset the plans a seat's conversation
                            # carries (conversation_key, named_turn, reset_by,
                            # reset_by_kind, operator_id, position), published
                            # once the executor log's record landed
+seat_memory_deleted        # a person deleted a file a seat's harness keeps,
+                           # or one entry of it (harness, path, entry,
+                           # deleted_by, deleted_by_kind, operator_id,
+                           # position), published once the executor log's
+                           # record landed
 seat_placed                # a node took a seat (on_node, epoch, and since,
                            # the tenure's start on the lease store's clock)
 seat_released              # a node gave a seat up or lost it (on_node, epoch,
