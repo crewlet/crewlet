@@ -1303,6 +1303,13 @@ type RunRequest struct {
 	// launch carries none: the runner then neither restores nor takes it.
 	Memory *HarnessMemory
 
+	// SetupListing is each file the box's setup left in a shared scope of
+	// its runner's memory, by its path under the box's home, with its
+	// digest: the setup's, which a launch's clear keeps where it removes
+	// what no owner names (internal/sandbox/executor/harnesscarry.go). Nil
+	// where no listing was recorded, which keeps nothing a setup placed.
+	SetupListing map[string]string
+
 	// WebDenied is the entry's `web_tools: denied`: the runner hands its
 	// harness none of the harness's own web tools, as the entry's runs on the
 	// engine host have none. The run's shell, and any code it runs, still

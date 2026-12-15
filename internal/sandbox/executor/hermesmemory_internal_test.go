@@ -45,7 +45,7 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 		{Path: "memories/MEMORY.md", Content: "deploys on Thursday"},
 		{Path: "skills/kept-skill/SKILL.md", Content: hermesSkill("kept-skill")},
 	}}
-	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	put(t, home, "skills/tool-skill/SKILL.md", hermesSkill("tool-skill")) // the launch's
@@ -151,7 +151,7 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		paths := PathsFor(box)
 		req := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, Memory: &sandbox.HarnessMemory{
 			Files: []sandbox.HarnessMemoryFile{{Path: dir + "/stale.md", Content: "an older capture\n"}}}}
-		if err := r.clearMemory(ctx, box, paths, req.Memory); err != nil {
+		if err := r.clearMemory(ctx, box, paths, req); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
@@ -184,7 +184,7 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		r, box, home := hermesMemoryBox(t)
 		paths := PathsFor(box)
 		req := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, Memory: &sandbox.HarnessMemory{}}
-		if err := r.clearMemory(ctx, box, paths, req.Memory); err != nil {
+		if err := r.clearMemory(ctx, box, paths, req); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
@@ -198,4 +198,96 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 				skill.Listed(), keysOf(changesByPath(take)), why, err)
 		}
 	})
+}
+
+// A SHARED SCOPE KEEPS ONLY WHAT AN OWNER IS SHOWN TO OWN, ON A FIRST LAUNCH
+// TOO (#2612): before the config, Hermes's skills directory keeps the skills
+// its start synced (.bundled_manifest), the hub's (.hub/lock.json), the one
+// the run's script installs, the box's setup's (its listing) and Hermes's
+// hidden state, and loses a skill no owner names, whole, its .git included,
+// with the directory it leaves; the unshared memories are emptied as ever.
+// The setup's skill, listed at the launch, is then never taken for the seat's.
+//
+// Mutations, each red: keep what no owner names; ignore the setup's listing.
+func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	skill := sandbox.Skill{Name: "deploy", Description: "how to deploy", Body: "Run make deploy.\n"}
+	installDir := path.Join(hermesSkillsDir, skill.Listed())
+	setup := map[string]string{
+		".hermes/skills/from-setup/SKILL.md": executorkeep.FileDigest(hermesSkill("from-setup")),
+		".hermes/skills/from-setup/ref.md":   executorkeep.FileDigest("reference\n"),
+	}
+	kept := map[string]string{
+		"skills/.bundled_manifest":          "apple-notes:0123abcd\n",
+		"skills/apple/DESCRIPTION.md":       "Apple apps\n",
+		"skills/apple/apple-notes/SKILL.md": hermesSkill("apple-notes"),
+		"skills/.hub/lock.json":             `{"installed": {"fetched": {"install_path": "fetched-dir"}}}`,
+		"skills/fetched-dir/SKILL.md":       hermesSkill("fetched"),
+		"skills/fetched-dir/scripts/x.sh":   "echo x\n",
+		"skills/from-setup/SKILL.md":        hermesSkill("from-setup"),
+		"skills/from-setup/ref.md":          "reference\n",
+		installDir + "/SKILL.md":            "an earlier launch's copy\n",
+		"skills/.usage.json":                "{}",
+	}
+	gone := map[string]string{
+		"skills/stranger/SKILL.md":    hermesSkill("stranger"),
+		"skills/stranger/notes.md":    "another seat's\n",
+		"skills/stranger/.git/HEAD":   "ref: refs/heads/main\n",
+		"skills/tools/older/SKILL.md": hermesSkill("older"),
+		"skills/tools/older/run.sh":   "echo older\n",
+		"memories/MEMORY.md":          "another seat's memory",
+	}
+	for rel, content := range kept {
+		put(t, home, rel, content)
+	}
+	for rel, content := range gone {
+		put(t, home, rel, content)
+	}
+	req := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, Memory: &sandbox.HarnessMemory{}, SetupListing: setup}
+	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	for rel := range kept {
+		if _, err := os.Stat(filepath.Join(home, rel)); err != nil {
+			t.Errorf("the clear removed %s, which an owner is shown to own", rel)
+		}
+	}
+	for rel := range gone {
+		if _, err := os.Lstat(filepath.Join(home, rel)); err == nil {
+			t.Errorf("%s is still in the box after the clear; no owner names it", rel)
+		}
+	}
+	for _, dir := range []string{"skills/stranger", "skills/tools"} {
+		if _, err := os.Lstat(filepath.Join(home, dir)); err == nil {
+			t.Errorf("the clear left %s behind", dir)
+		}
+	}
+	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p := range changesByPath(take) {
+		if strings.HasPrefix(p, "skills/from-setup/") {
+			t.Errorf("the take handed back the setup's %s as the seat's", p)
+		}
+	}
+}
+
+// A SHARED SCOPE IS NEVER KEYED: its owners name its files by their paths in
+// the box, which a keyed scope's stored paths are not.
+func TestNoSharedMemoryScopeIsKeyed(t *testing.T) {
+	t.Parallel()
+	for name, row := range harnessMemory {
+		for _, s := range row.Scopes {
+			if s.Shared && s.Key != nil {
+				t.Errorf("%s's scope %s is shared and keyed", name, s.Dir)
+			}
+		}
+	}
 }
