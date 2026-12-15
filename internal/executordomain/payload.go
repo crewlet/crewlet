@@ -278,6 +278,10 @@ type HarnessPut struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 
+	// Executable is whether it is kept with its executable bit
+	// ([executorkeep.MergeExecutable]). Stamped [harnessExecutableVersion].
+	Executable bool `json:"executable,omitempty"`
+
 	// Content is the file inline; empty where Object names it.
 	Content string `json:"content,omitempty"`
 

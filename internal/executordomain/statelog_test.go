@@ -34,7 +34,8 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			// THE VERSIONED-FIELD TABLE, and a record carrying each field alone: a
 			// begin, a capture's context and cut-off (version 2); an end's sessions that
 			// ran out of context (3); an end's went_on and last word (4); the other
-			// conversations an end served (5); each op on a seat's harness files (16).
+			// conversations an end served (5); each op on a seat's harness files (16), and an
+			// executable one (20).
 			// A build reading a lower version retains each rather than applies it.
 			Fields:     executordomain.VersionedFields(),
 			Carrying:   carryingSuiteRecord,
@@ -217,6 +218,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	case "RecordEnvelope.Op harness_apply":
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), harnessOf(id)
+	case "HarnessFiles.Put.Executable":
+		h := harnessOf(id)
+		h.Put[0].Executable = true
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -440,27 +446,38 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 	return err
 }
 
-// EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED HarnessRecordVersion, above
-// every build before them, so such a build defers the seat's records rather
-// than apply an op it has no case for. Mutation: drop one op's row from the
-// versioned-field table, and its record is stamped where an older build reads
-// it.
+// EVERY RECORD OF A SEAT'S HARNESS FILES IS STAMPED ABOVE THE BUILDS THAT WOULD
+// APPLY IT WRONG, AND NONE ABOVE HarnessRecordVersion, what their writers'
+// gate asks of every reader: each op at the version that brought it, so a
+// build before them defers the seat's records rather than apply an op it has
+// no case for, and one writing an executable file at HarnessRecordVersion
+// itself, so a build with no column for the bit never applies it without.
+// Mutations, each red: drop one op's row from the versioned-field table; drop
+// the executable file's; leave HarnessRecordVersion at the ops'.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
-	for _, op := range []executordomain.OpKind{executordomain.OpHarnessApply, executordomain.OpHarnessRemove,
-		executordomain.OpHarnessRemoveEntry} {
-		field := statelog.VersionedField{Name: "RecordEnvelope.Op " + string(op)}
-		raw, err := carryingSuiteRecord(field)
+	const ops = 16
+	for name, want := range map[string]int{
+		"RecordEnvelope.Op " + string(executordomain.OpHarnessApply):       ops,
+		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemove):      ops,
+		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemoveEntry): ops,
+		"HarnessFiles.Put.Executable":                                      executordomain.HarnessRecordVersion,
+	} {
+		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
-			t.Fatalf("%s: %v", op, err)
+			t.Fatalf("%s: %v", name, err)
 		}
 		env, err := executordomain.DecodeEnvelope(raw)
 		if err != nil {
-			t.Fatalf("%s: decode: %v", op, err)
+			t.Fatalf("%s: decode: %v", name, err)
 		}
-		if env.Op != op || env.V != executordomain.HarnessRecordVersion {
-			t.Errorf("a %s record is stamped %d (op %s); want %d", op, env.V, env.Op,
-				executordomain.HarnessRecordVersion)
+		if env.V != want || env.V > executordomain.HarnessRecordVersion {
+			t.Errorf("a record carrying %s is stamped %d; want %d, at most the %d its writers' gate asks",
+				name, env.V, want, executordomain.HarnessRecordVersion)
 		}
+	}
+	if executordomain.HarnessRecordVersion <= ops {
+		t.Errorf("HarnessRecordVersion is %d, where a build with no column for an executable file reads it",
+			executordomain.HarnessRecordVersion)
 	}
 }

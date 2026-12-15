@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = planResetVersion
+const RecordVersion = harnessExecutableVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -114,11 +114,13 @@ const keptOnVersion = 15
 // wait behind it (the seat is every such record's scope, [harnessScope]).
 const harnessVersion = 16
 
-// HarnessRecordVersion is what every record of a seat's harness files is
-// stamped at, exported for the gate that writes them only once every node
-// applying the log reads them (statelog.Readers), so a rolling upgrade defers
-// none of a seat's records behind one.
-const HarnessRecordVersion = harnessVersion
+// HarnessRecordVersion is the highest version a record of a seat's harness
+// files is stamped at: the op's own ([harnessVersion]) or, where it writes an
+// executable file, that field's ([harnessExecutableVersion]). Exported for the
+// gate that writes any of them only once every node applying the log reads
+// them all (statelog.Readers), so a rolling upgrade defers none of a seat's
+// records behind one.
+const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -145,6 +147,13 @@ const shedPlansVersion = 18
 // applying the log reads it (statelog.Readers, internal/engine's reset port),
 // so a rolling upgrade defers none of a conversation's records behind one.
 const planResetVersion = 19
+
+// harnessExecutableVersion stamps a record writing a harness file that is
+// executable ([HarnessPut.Executable]), which the apply keeps on the file's
+// row. An older build retains it: applied without it, its row would say the
+// file is not, and a launch restoring from it would hand the run a skill whose
+// script does not run. Gated as [HarnessRecordVersion] is.
+const harnessExecutableVersion = 20
 
 // PlanResetRecordVersion is what a plan reset is stamped at, exported for the
 // gate that writes one only once every reader reads it.
@@ -233,6 +242,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "shed_plans"}},
 	{Name: "RecordEnvelope.Op plans_reset", Since: planResetVersion, Path: []string{"op"},
 		Equals: string(OpPlansReset)},
+	{Name: "HarnessFiles.Put.Executable", Since: harnessExecutableVersion,
+		Path: []string{"mutation", "put", "executable"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
