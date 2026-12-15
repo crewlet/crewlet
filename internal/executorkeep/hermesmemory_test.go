@@ -16,7 +16,7 @@ import (
 func hermesLoads(raw string) []string {
 	var out []string
 	for _, piece := range strings.Split(strings.TrimPrefix(raw, "\uFEFF"), "\n§\n") {
-		if e := hermesStrip(piece); e != "" && !slices.Contains(out, e) {
+		if e := HermesStrip(piece); e != "" && !slices.Contains(out, e) {
 			out = append(out, e)
 		}
 	}
@@ -64,7 +64,7 @@ func TestHermesMemorySplitsIntoTheEntriesHermesLoads(t *testing.T) {
 		var keyed []string
 		for _, e := range entries {
 			if e.Key != "" {
-				keyed = append(keyed, hermesStrip(strings.TrimPrefix(strings.Split(e.Text, "\n§\n")[0], "\uFEFF")))
+				keyed = append(keyed, HermesStrip(strings.TrimPrefix(strings.Split(e.Text, "\n§\n")[0], "\uFEFF")))
 			}
 		}
 		if want := hermesLoads(raw); !slices.Equal(keyed, want) {
@@ -101,7 +101,7 @@ func TestAHermesMemorysDeleteTakesOneEntry(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("%s: without %s: %v %v", name, e.Key, ok, err)
 			}
-			gone := hermesStrip(strings.Split(strings.TrimPrefix(e.Text, "\uFEFF"), "\n§\n")[0])
+			gone := HermesStrip(strings.Split(strings.TrimPrefix(e.Text, "\uFEFF"), "\n§\n")[0])
 			want := slices.DeleteFunc(slices.Clone(loads), func(s string) bool { return s == gone })
 			if got := hermesLoads(shown(m)); !slices.Equal(got, want) {
 				t.Errorf("%s: without entry %d the file %q loads %q, want %q", name, i, shown(m), got, want)

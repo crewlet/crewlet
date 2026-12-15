@@ -36,10 +36,10 @@ func (hermesMemoryEntries) Split(content string) ([]Entry, error) {
 	var out []Entry
 	seen := map[string]bool{}
 	for i, piece := range strings.Split(content, hermesEntryDelimiter) {
-		text := hermesStrip(piece)
+		text := HermesStrip(piece)
 		if i == 0 {
 			// utf-8-sig: Hermes reads past a leading byte-order mark.
-			text = hermesStrip(strings.TrimPrefix(piece, "\uFEFF"))
+			text = HermesStrip(strings.TrimPrefix(piece, "\uFEFF"))
 		}
 		switch {
 		case text == "" && len(out) == 0:
@@ -70,8 +70,8 @@ func (hermesMemoryEntries) Join(entries []Entry) string {
 
 func (hermesMemoryEntries) Refers(string, Entry) (string, bool) { return "", false }
 
-// hermesStrip is s without the leading and trailing characters Python's
+// HermesStrip is s without the leading and trailing characters Python's
 // str.strip takes: Unicode white space and the separators U+001C to U+001F.
-func hermesStrip(s string) string {
+func HermesStrip(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) })
 }

@@ -437,6 +437,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
+	var seeded, shadowing map[string]bool
+	if row.Others != nil {
+		if seeded, shadowing, err = row.Others(ctx, box, row.Root(paths), read, rec.Delivered); err != nil {
+			return sandbox.MemoryTake{}, err
+		}
+	}
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
@@ -444,6 +450,13 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			if was != executorkeep.FileDigest(content) {
 				take.LeftOut.Add(p, executorkeep.LeftDelivered)
 			}
+			continue
+		}
+		if seeded[p] {
+			continue
+		}
+		if shadowing[p] {
+			take.LeftOut.Add(p, executorkeep.LeftDelivered)
 			continue
 		}
 		if !utf8.ValidString(content) {
@@ -465,12 +478,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		take.Changes = append(take.Changes, change)
 	}
 	for _, p := range read.tooLarge {
-		if _, ok := rec.Delivered[p]; !ok {
+		if _, ok := rec.Delivered[p]; !ok && !seeded[p] {
 			take.LeftOut.Add(p, executorkeep.LeftTooLarge)
 		}
 	}
 	for _, p := range read.unread {
-		if _, ok := rec.Delivered[p]; !ok {
+		if _, ok := rec.Delivered[p]; !ok && !seeded[p] {
 			take.LeftOut.Add(p, executorkeep.LeftBadPath)
 		}
 	}

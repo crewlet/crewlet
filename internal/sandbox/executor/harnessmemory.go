@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"path"
 	"strings"
 
@@ -125,6 +126,10 @@ type memoryStore struct {
 	// .hermes, never .hermes itself.
 	Never []string
 
+	// Others, where set, names the files a take lists that are not the
+	// seat's though a scope holds them ([memoryOthers]).
+	Others memoryOthers
+
 	// Pins are the switches the launch sets to turn the store on, or keep it
 	// or its background calls off.
 	Pins []memoryPin
@@ -150,6 +155,14 @@ type memoryStore struct {
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
 }
+
+// memoryOthers names, of the files a take lists under root (read) beside the
+// ones the launch left there (delivered), those a scope holds that are not
+// the seat's: seeded, what the harness put there itself, which a take passes
+// over; shadowing, what was written under the name of something the launch
+// delivered, which it leaves out as [executorkeep.LeftDelivered].
+type memoryOthers func(ctx context.Context, box sandbox.Sandbox, root string, read memoryRead,
+	delivered map[string]string) (seeded, shadowing map[string]bool, err error)
 
 // memoryScope is one carried directory of a runner's memory.
 type memoryScope struct {
@@ -309,7 +322,18 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Why: "not carried: no memory store measured at 2.0.15, which offers no memory tool any fixture " +
 			"records, and no store was found reading it (memtrace/ is written, and is not memory)"},
-	HermesName: {State: memoryOff,
+	HermesName: {State: memoryOn, Root: Paths.HermesHome,
+		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
+			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill}},
+		Formats: map[string]string{"memories/MEMORY.md": executorkeep.HermesMemoryEntries.Name(),
+			"memories/USER.md": executorkeep.HermesMemoryEntries.Name()},
+		// Its own state beside the memory and skills is hidden (.bundled_manifest,
+		// .hub/, .archive/, .curator_*, .usage.json, the .mem_ writes' temporary
+		// files); the rest is what its skill scanner skips (agent/skill_utils.py:28
+		// at v0.23.3), its locks and its drift backups (memory_tool_store.py:735).
+		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
+			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
+		Others: hermesOthers,
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
 			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
@@ -319,12 +343,23 @@ var harnessMemory = map[string]memoryStore{
 		},
 		// The memory and skill reviews, each a fork of its own every tenth turn,
 		// and the curator's idle pass over the skills.
+		// The memory and skill reviews, each a fork of its own every tenth turn,
+		// and the curator's idle pass over the skills.
 		Background: backgroundOff,
-		Why: "off: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
-			"by \\n§\\n, which no format here keys (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
-			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read), " +
-			"each off at its interval 0 or at auxiliary.background_review.enabled false (measured), and its " +
-			"curator (agent/curator.py:105-115 at v0.23.3, read)"},
+		Loader: "MEMORY.md and USER.md whole, frozen into its own prompt at the session's start and shown " +
+			"against 2,200 and 1,375 characters, the caps its writes are held to (an over-cap file loads " +
+			"whole); its own skills as every skill in its home",
+		WebMarks: []string{`"name": "web_search"`, `"name": "web_extract"`, `"name": "x_search"`,
+			`"name": "browser_`},
+		Why: "measured on 0.23.3: ~/.hermes/memories/MEMORY.md and USER.md, entries joined by \\n§\\n, the " +
+			"memory tool's writes landing under the box's launch, the frozen snapshot's two caps, its " +
+			"skill_manage writing skills/<name>/SKILL.md beside the bundled ones its start syncs " +
+			"(.bundled_manifest), and its web tools' names (testdata/hermes/0.23.3/plans/measured.txt); read " +
+			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), memory_enabled and " +
+			"user_profile_enabled defaulting on (memory_tool.py:306-309), its memory and skill " +
+			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py), each off at " +
+			"its interval 0 or at auxiliary.background_review.enabled false (measured), and its curator " +
+			"(agent/curator.py:105-115)"},
 	KimiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
