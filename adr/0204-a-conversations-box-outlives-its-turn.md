@@ -88,7 +88,17 @@ each the fallback for the one before:
    at the version it read. Its end names no node, and it is never archived. A
    node's watch drops it for a changed setup only under a later revision than
    the one its claim records, so a node not yet on the newest revision never
-   deletes a home kept under it.
+   deletes a home kept under it. The engine's account gets, lists, creates,
+   updates and deletes claims in the boxes namespace, and nothing more (no
+   watch or patch); it reads the StorageClass only where granted and leaves
+   it unchecked where refused. `crewlet-operator` grants those verbs and no
+   StorageClass read; it checks the class itself and names it to the engine
+   only while the class binds at first consumer and reclaims by Delete; its
+   admission accepts from the engine only home claims of that class and size
+   and refuses any resize; and it bounds them with a quota on their count,
+   which with that size pin bounds their bytes. A `requests.storage` bound
+   would refuse the expansion of other volumes sharing the class
+   ([Box Pods](https://github.com/crewlet/crewlet-operator/blob/main/docs/reference/box-pods.md)).
 2. **Archived only when it has to move**: sealed to the object store when the
    next turn lands on another node or the node needs the room, never at a
    drain, which every rolling upgrade runs.
@@ -181,8 +191,7 @@ never have another turn; a stopped box holds disk alone.
 
 ## What this does not decide
 
-The admission and quota around the claims, which `crewlet-operator` renders.
-Nor an object store slower than the asker's wait assumes (22 MB/s per upload):
+An object store slower than the asker's wait assumes (22 MB/s per upload):
 its asks end `archive_slow` rather than lengthen every launch's wait, and the
 wait is not a setting. A kept box is plaintext on its node's disk, as a
 running box is; the volume under `local.state_dir` is the operator's to

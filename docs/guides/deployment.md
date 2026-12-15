@@ -1119,11 +1119,12 @@ held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.
 A `kubernetes` box's home is kept on a claim of
 `providers.sandbox.kubernetes.storage_class` instead, `home_bytes` each, which
-the boxes namespace's quota bounds rather than this budget: give the quota
-`<class>.storageclass.storage.k8s.io/requests.storage` and
+the boxes namespace's quota bounds rather than this budget: give the quota's
 `persistentvolumeclaims` room for one claim per conversation you expect to
-continue ([A kubernetes box's home kept on a
-claim](../concepts/code-sandbox.md#a-kubernetes-boxs-home-kept-on-a-claim)).
+continue. A home's claim is made at `home_bytes` and never resized, so the
+homes hold that count times `home_bytes`; a `requests.storage` bound on a class
+other volumes share would refuse their expansion too ([A kubernetes box's home
+kept on a claim](../concepts/code-sandbox.md#a-kubernetes-boxs-home-kept-on-a-claim)).
 On `store.objects.backend: s3` an evicted kept box is [sealed to the
 bucket](../concepts/code-sandbox.md#a-box-sealed-to-move) rather than deleted:
 its disk is freed once it is sealed, the bucket holds up to
@@ -1137,8 +1138,10 @@ handed the run before it keeps a box, but what the run wrote from what it read
 stays. Put `state_dir`, and a container runtime's storage, on an encrypted
 volume (LUKS, or a cloud provider's encrypted disk). A `kubernetes` home kept on
 a claim is as plaintext on its volume, so `storage_class` must name a class
-whose volumes are encrypted at rest (an encrypted EBS class, say); the engine
-cannot tell from the class, so this is yours to choose.
+whose volumes are encrypted at rest; the engine cannot tell from the class, so
+this is yours to choose. The EBS CSI driver leaves a volume plaintext unless
+its class sets `encrypted: "true"` (it defaults to false), with `kmsKeyId`
+naming your key.
 
 **On a read-only root filesystem, set `state_dir`.** A non-root engine with only a data volume, `/tmp` and its home writable (a hardened container) otherwise makes every box under its home. Give
 `state_dir` its own volume the engine's user can write, not the
