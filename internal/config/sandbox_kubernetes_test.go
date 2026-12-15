@@ -68,6 +68,18 @@ func TestAKubernetesBlockIsHeldToWhatTheClusterAccepts(t *testing.T) {
 			"providers.sandbox.kubernetes.tolerations[0].key", "label key"},
 		{"a toleration naming a value it ignores", "operator: Exists,", "operator: Exists, value: x,",
 			"providers.sandbox.kubernetes.tolerations[0].value", "takes none"},
+		{"a storage class that is no name", "max_run_seconds: 3600",
+			"max_run_seconds: 3600\n      storage_class: Fast_SSD", "providers.sandbox.kubernetes.storage_class",
+			"StorageClass"},
+		{"a home size with no class to make it in", "max_run_seconds: 3600",
+			"max_run_seconds: 3600\n      home_bytes: 10737418240", "providers.sandbox.kubernetes.home_bytes",
+			"storage_class"},
+		{"a home below a checkout", "max_run_seconds: 3600",
+			"max_run_seconds: 3600\n      storage_class: fast\n      home_bytes: 1048576",
+			"providers.sandbox.kubernetes.home_bytes", "outside"},
+		{"a home past a unit mistake", "max_run_seconds: 3600",
+			"max_run_seconds: 3600\n      storage_class: fast\n      home_bytes: 2199023255552",
+			"providers.sandbox.kubernetes.home_bytes", "outside"},
 		{"finalizers, which no box pod carries", "max_run_seconds: 3600",
 			"max_run_seconds: 3600\n      finalizers: [meter.example.com/usage]",
 			"providers.sandbox.kubernetes.finalizers", "finalizers"},
@@ -78,6 +90,36 @@ func TestAKubernetesBlockIsHeldToWhatTheClusterAccepts(t *testing.T) {
 			err := rejects(t, seatCompany(block, keyedKube), tc.path)
 			if !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("the refusal does not say %q:\n%v", tc.says, err)
+			}
+		})
+	}
+}
+
+// A KEPT HOME'S CLAIM IS 10 GIB UNLESS home_bytes SAYS OTHERWISE, and only
+// a block naming its storage class keeps one.
+//
+// Mutation: default the size to anything else, or read home_bytes past it,
+// and this fails.
+func TestAKeptHomesClaimIsSizedByItsBlock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, extra string
+		class       string
+		want        int64
+	}{
+		{"no class", "", "", DefaultKubeHomeBytes},
+		{"a class, its default size", "      storage_class: fast\n", "fast", 10 << 30},
+		{"a class and its size", "      storage_class: fast\n      home_bytes: 21474836480\n", "fast", 20 << 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c, err := ParseCompany([]byte(seatCompany(kubeBlock+tc.extra, keyedKube)))
+			if err != nil {
+				t.Fatalf("refused:\n%v", err)
+			}
+			k := c.Providers.Sandbox.Kubernetes
+			if k.StorageClass != tc.class || k.HomeSize() != tc.want {
+				t.Errorf("class %q, home %d; want %q, %d", k.StorageClass, k.HomeSize(), tc.class, tc.want)
 			}
 		})
 	}

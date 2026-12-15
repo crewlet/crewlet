@@ -40,10 +40,13 @@ func (p Paths) GrokSessions() string { return p.GrokHome() + "/agent-host/sessio
 // ([grokPackAt]).
 func (p Paths) GrokProjects() string { return p.GrokHome() + "/agent-host/projects" }
 
-// GrokRunStart is the directory a Grok Build run copies its session's
-// usage.json and grok-session-tally into as it begins, for its request count
-// ([Grok.storeRequests]).
-func (p Paths) GrokRunStart() string { return p.WorkDir() + "/grok-run-start" }
+// GrokDaemonLogs is where Grok Build's agent host writes a log per process,
+// each answered request's usage among its lines ([grokUsagePrefix]).
+func (p Paths) GrokDaemonLogs() string { return p.GrokHome() + "/agent-host/daemon-logs" }
+
+// GrokDaemonStart is each daemon log's size and name as a Grok Build run
+// began, a line each ([grokRunStart]), for its spend and count.
+func (p Paths) GrokDaemonStart() string { return p.WorkDir() + "/grok-daemon-start" }
 
 // GrokSkills is where a Grok Build run's own skills are written, one directory
 // each, named as listed (`crewlet:<name>`): the box home's `.grok/skills`,

@@ -21,13 +21,18 @@ import (
 // limit stays the ceiling. A check, which belongs to no seat, asks the default.
 
 // KubeUses is where what each seat's last boxes used is kept, and what every
-// box used is counted: the fleet's coordination store ([coord.BoxUses],
-// [coord.BoxMeters]), so every node asks the same size and each box is counted
-// once.
+// box and box home used is counted: the fleet's coordination store
+// ([coord.BoxUses], [coord.BoxMeters], [coord.BoxHomeMeters]), so every node
+// asks the same size and each box and home is counted once; and why each kept
+// home went ([coord.KeptHomes]).
 type KubeUses interface {
 	SeatBoxUse(ctx context.Context, seat uuid.UUID) (coord.SeatBoxUse, bool, error)
 	PutSeatBoxUse(ctx context.Context, u coord.SeatBoxUse) error
 	coord.BoxMeters
+	coord.BoxHomeMeters
+	KeptHome(ctx context.Context, turn string) (coord.KeptHome, bool, error)
+	CreateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error)
+	UpdateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error)
 }
 
 const (
@@ -195,7 +200,7 @@ func (k *KubeBoxes) lockSeat(ctx context.Context, seat uuid.UUID) (unlock func()
 // kubeUseMemory keeps the uses in this backend's memory, for a node with no
 // coordination store, which runs no box (a validation build, a suite).
 type kubeUseMemory struct {
-	kubeMeterMemory
+	keptHomeMemory
 
 	mu   sync.Mutex
 	uses map[uuid.UUID]coord.SeatBoxUse

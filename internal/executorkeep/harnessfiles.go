@@ -201,16 +201,19 @@ func FileDigest(content string) string {
 // box was given none), and what the turn left, as Digest and Size name it,
 // carried inline (Captured) or sealed in an object (Object) by the node that
 // took it; neither where the turn removed the file. Format names the
-// [Format] its entries are merged by.
+// [Format] its entries are merged by. Executable is whether the turn left it
+// with its owner's executable bit, the one part of a file's mode a set keeps:
+// a skill's script the harness runs by its path runs only with it.
 type FileChange struct {
-	Path     string
-	Kind     FileKind
-	Format   string
-	Base     *FileBase
-	Digest   string
-	Size     int64
-	Captured *string
-	Object   *SealedObject
+	Path       string
+	Kind       FileKind
+	Format     string
+	Base       *FileBase
+	Digest     string
+	Size       int64
+	Executable bool
+	Captured   *string
+	Object     *SealedObject
 }
 
 // Removed reports a change that removed its file.
@@ -389,12 +392,22 @@ const (
 	// or a file it would load code or configuration from. The entry comes
 	// back without it.
 	LeftNeverCarried LeftOutReason = "never_carried"
+
+	// LeftSetupUnknown is a memory directory the harness shares with the
+	// box's setup, in a box whose setup the engine cannot list: what of it is
+	// the setup's is not known, so it is neither emptied, restored nor taken.
+	LeftSetupUnknown LeftOutReason = "setup_unknown"
+
+	// LeftUnlisted is a memory directory holding more than one listing of the
+	// box reads: at a launch it is neither restored nor taken, at a take the
+	// files the listing did reach are taken, and no file is read as deleted.
+	LeftUnlisted LeftOutReason = "unlisted"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

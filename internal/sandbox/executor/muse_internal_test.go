@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -947,5 +948,87 @@ func TestAMuseRunsRequestsAreItsSessionsTracesAlone(t *testing.T) {
 			t.Errorf("%s: %d requests and %d undecided, want %d and %d", c.name, dec.Requests(), dec.Undecided(),
 				c.requests, c.undecided)
 		}
+	}
+}
+
+// EVERY COMPACTION'S SUMMARY IS CHARGED AND COUNTED ONCE: Muse makes it outside
+// the run's loop, so `run.usage` and the traces leave it out, and its
+// candidate's summary_call_metrics states it; the installed event's
+// summarizer_usage repeats it without its cache and is not read, live or at
+// collection. The fixture's three compactions (1.4.25, a stand-in) prompted
+// 11422, 11731 and 11714 tokens, 400 cached each, and answered 50 each.
+//
+// Mutation: leave the candidates out of the script, charge a summary twice,
+// or skip the provider calls in the count — the case fails.
+func TestEveryMuseCompactionSummaryIsChargedAndCountedOnce(t *testing.T) {
+	const session = "0b5e0000-0000-4000-8000-000000000036"
+	main := "/.local/share/muse/sessions/2026/11/22/" + session + "/session.jsonl"
+	p := museScriptHome(t, map[string]string{main: "{}\n"})
+	before, after := museTraces(p)
+	// The one script's line count at launch, carried to its part after exit.
+	mb := strings.TrimSpace(string(runSh(t, "s="+session+"\n"+before+`printf '%s' "$mb"`)))
+	if mb != "1" {
+		t.Fatalf("the session's lines at launch read %q, want its 1", mb)
+	}
+	f, err := os.OpenFile(p.Home+main, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(museFixture(t, "compacted.session.jsonl"))
+	_ = f.Close()
+	// The main loop's own usage, as `run.usage` states it: 1000 in (100
+	// cached), 10 out.
+	usage := `{"payload_type":"run.usage","payload":{"models":[{"input_tokens":1000,"cached_tokens":100,"output_tokens":10}]}}` + "\n"
+	stream := append(append([]byte(usage), runSh(t, "s="+session+"\nmb="+mb+"\n"+after)...), museTraceLines(4)...)
+	dec := museDecoded(t, stream)
+	spent, stated := dec.runSpend()
+	charged := spent.on(sandbox.Result{})
+	if !stated || charged.InputTokens != 1000+11422+11731+11714 || charged.CacheReadTokens != 100+3*400 ||
+		charged.OutputTokens != 10+3*50 {
+		t.Errorf("charged %+v (stated %v), want the loop's usage and each summary's once", charged, stated)
+	}
+	if got := dec.Requests(); got != 4+3 {
+		t.Errorf("requests = %d, want the 4 traces and the 3 summaries", got)
+	}
+	// The live count reads the session's lines raw, the installed events among
+	// them: the 3 summaries, the fixture holding no trace.
+	live := &museTraceCount{}
+	for l := range bytes.SplitSeq(bytes.TrimSpace(museFixture(t, "compacted.session.jsonl")), []byte("\n")) {
+		live.Line(l)
+	}
+	if live.requests() != 3 {
+		t.Errorf("the live count read %d requests, want the 3 summaries", live.requests())
+	}
+	if gap, why := dec.spendGap(); gap != "" {
+		t.Errorf("every summary read marks the run (%q, %q), want unmarked", gap, why)
+	}
+}
+
+// A COMPACTION WHOSE METRICS DID NOT READ MARKS THE RUN'S SPEND SHORT: its
+// candidate names a summary no figure states, so it is neither charged nor
+// counted, and the run says its figure is a lower bound.
+//
+// Mutation: leave such a candidate unmarked, or mark a candidate whose metrics
+// read — the case fails.
+func TestAMuseCompactionWithNoMetricsMarksItsRun(t *testing.T) {
+	t.Parallel()
+	candidate := func(diagnostics string) []byte {
+		return []byte(`{"payload_type":"runtime.session","payload":{"event":{"kind":"` + museCandidateKind +
+			`","diagnostics":[` + diagnostics + `]}}}`)
+	}
+	var read museCompactions
+	read.line(candidate(`{"reason":"` + museSummaryMetrics + `","message":"{\"provider_calls\":1,\"input_tokens\":5}"}`))
+	if read.unread || read.calls != 1 {
+		t.Fatalf("a candidate whose metrics read left (unread %v, calls %d), want read, 1 call", read.unread, read.calls)
+	}
+	var none museCompactions
+	none.line(candidate(`{"reason":"other","message":"x"}`))
+	if !none.unread || none.calls != 0 {
+		t.Fatalf("a candidate with no metrics left (unread %v, calls %d), want unread, no call", none.unread, none.calls)
+	}
+	dec := &museEvents{compactions: none}
+	if gap, why := dec.spendGap(); gap != types.SpendUnknown || why != types.SpendWhyCompactionUnread {
+		t.Errorf("a run with an unread compaction and no spend marks (%q, %q), want unknown (%q)", gap, why,
+			types.SpendWhyCompactionUnread)
 	}
 }

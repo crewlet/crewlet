@@ -576,3 +576,12 @@ func KeptAlone(kept *sandbox.KeptCount, box sandbox.Sandbox) uint64 {
 	runtime.KeepAlive(box)
 	return with.HeapAlloc - min(with.HeapAlloc, without.HeapAlloc)
 }
+
+// HermesCharged is what a Hermes run whose stream is stdout is charged, as its
+// collection charges it ([hermesEvents.runSpend]) on the decoder's result.
+func HermesCharged(stdout []byte) sandbox.Result {
+	dec := &hermesEvents{}
+	res := decodeAll(dec, stdout)
+	spent, _ := dec.runSpend()
+	return spent.on(res)
+}

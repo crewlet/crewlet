@@ -231,12 +231,18 @@ func (Muse) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, e
 }
 
 // museTraceCount counts a session's model requests as the collection counts the
-// lines the script appends of it ([museTraceLine], [museTraceSkipped]).
-type museTraceCount struct{ n, unread int }
+// lines the script appends of it: its traces ([museTraceLine]) and its
+// compactions' summaries ([museCompactions]).
+type museTraceCount struct {
+	n, unread   int
+	compactions museCompactions
+}
 
 func (m *museTraceCount) Line(line []byte) {
 	if museTraceLine(line) {
 		m.n++
+	} else {
+		m.compactions.line(line)
 	}
 }
 
@@ -254,7 +260,7 @@ func (m *museTraceCount) Skipped(line LongLine) {
 	}
 }
 
-func (m *museTraceCount) requests() int  { return m.n }
+func (m *museTraceCount) requests() int  { return m.n + m.compactions.calls }
 func (m *museTraceCount) undecided() int { return m.unread }
 
 // countedRecords implements [recordsCounted]: the chat file beside the stream.

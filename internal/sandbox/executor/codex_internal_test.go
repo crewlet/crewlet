@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"os"
 	"slices"
 	"strconv"
@@ -351,5 +352,37 @@ func TestAWebDeniedCodexRunHasNoWebTool(t *testing.T) {
 		return strings.Contains(kv, "web_search")
 	}) {
 		t.Errorf("a run that keeps the web sets web search: %q", kept)
+	}
+}
+
+// A CODEX RUN IS COUNTED ONE REQUEST A RESPONSE, a compaction's included, off
+// its token_usage_records, live off the rollout and at collection off the
+// lines the script appends alike: never off its token_count lines, which
+// 0.171.0 writes twice before an inline compaction and zeroed after it. The
+// fixture is a measured rollout of 10 requests against a stand-in on a custom
+// provider, 3 of them compactions, holding 10 records and 16 token_counts.
+//
+// Mutation: count token_count lines, or a record that names no response, and
+// a count is not 10.
+func TestACodexRunIsCountedOneRequestAResponse(t *testing.T) {
+	t.Parallel()
+	rollout := codexFixture(t, "compacted-inline.rollout.jsonl")
+	live := &codexRolloutCount{}
+	var stream bytes.Buffer
+	for line := range bytes.SplitSeq(bytes.TrimSpace(rollout), []byte("\n")) {
+		live.Line(line)
+		if codexKept.Match(line) {
+			stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + string(line) + "}\n")
+		}
+	}
+	collected := &codexEvents{}
+	if err := eachLine(&stream, collected, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if live.requests() != 10 || collected.Requests() != 10 {
+		t.Errorf("counted %d live and %d at collection, want the 10 requests", live.requests(), collected.Requests())
+	}
+	if codexResponseLine([]byte(codexUsageLine("t1", 300, 40))) {
+		t.Error("a record that names no response counted as one")
 	}
 }

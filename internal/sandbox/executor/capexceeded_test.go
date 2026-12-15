@@ -26,7 +26,7 @@ var requestStreams = map[string]func(n int) string{
 	executor.CodexName: func(n int) string {
 		return streamOf(`{"type":"thread.started","thread_id":"01a20286-faf2-7490-a21d-7f1215273287"}`,
 			`{"type":"turn.completed","usage":{"input_tokens":2,"cached_input_tokens":0,"output_tokens":1}}`,
-			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`))
+			each(n, `{"type":"crewlet.rollout","line":{"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_%d","usage":{"input_tokens":1,"output_tokens":1}}}}`))
 	},
 	executor.CopilotName: func(n int) string {
 		return streamOf(`{"type":"session.start","data":{"sessionId":"0b5e0000-0000-4000-8000-000000000001"}}`,
@@ -150,14 +150,18 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 		}
 	}
 	if h.Name() == executor.GrokName {
-		// ITS SESSION'S usage.json BESIDE IT, which its collection counts: as
-		// many model calls as the stream's `end` states, the run a resume.
+		// ITS DAEMON LOGS BESIDE IT, asked through the box, which its
+		// collection counts: as many requests as the stream's `end` states.
 		made := 0
 		if m := regexp.MustCompile(`"modelCalls":([0-9]+)`).FindStringSubmatch(stream); m != nil {
 			made, _ = strconv.Atoi(m[1])
 		}
-		b.Put(p.GrokRunStart()+"/session", fixtureSession+"\n")
-		b.Put(p.GrokSessions()+"/"+fixtureSession+"/usage.json", fmt.Sprintf(`{"session":{"modelCalls":%d}}`, made))
+		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if strings.Contains(cmd, "daemon-logs") {
+				return sandbox.ExecResult{Stdout: fmt.Sprintf("requests %d\n", made)}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
 	}
 	if h.Name() == executor.OpenCodeName {
 		// ITS COUNT PLUGIN'S COUNTER BESIDE IT, loaded: a request for each step
@@ -314,7 +318,7 @@ var capStops = map[string]struct {
 	}},
 	executor.CodexName: {inFlight: 1, stopped: func(n int) string {
 		return streamOf(`{"type":"thread.started","thread_id":"01a20286-faf2-7490-a21d-7f1215273287"}`,
-			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`),
+			each(n, `{"type":"crewlet.rollout","line":{"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_%d","usage":{"input_tokens":1,"output_tokens":1}}}}`),
 			`{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}}`,
 			`{"type":"crewlet.round_cap","rounds":1}`)
 	}},

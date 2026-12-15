@@ -93,10 +93,14 @@ var ErrUnsplit = errors.New("executorkeep: the file's format cannot split it int
 // capture crosses the router without the base's bytes, which the stored copy
 // already holds or a person deleted ([MergeOn]). Unsplit is a base its
 // format could not key, which merges whole.
+//
+// Executable is whether the box was given it with its executable bit, set by
+// whoever wrote it there ([MergeExecutable]).
 type FileBase struct {
-	Digest  string        `json:"digest"`
-	Entries []EntryDigest `json:"entries,omitempty"`
-	Unsplit bool          `json:"unsplit,omitempty"`
+	Digest     string        `json:"digest"`
+	Entries    []EntryDigest `json:"entries,omitempty"`
+	Unsplit    bool          `json:"unsplit,omitempty"`
+	Executable bool          `json:"executable,omitempty"`
 }
 
 // EntryDigest is one entry of a [FileBase]: its key and its text's digest.
@@ -123,7 +127,7 @@ func BaseOf(f Format, content string) FileBase {
 
 // Whole is b as [WholeFile] keys it: the file is its one entry.
 func (b FileBase) Whole() FileBase {
-	return FileBase{Digest: b.Digest, Entries: []EntryDigest{{Digest: b.Digest}}}
+	return FileBase{Digest: b.Digest, Entries: []EntryDigest{{Digest: b.Digest}}, Executable: b.Executable}
 }
 
 // Within reports whether b names a digest and entries a set could hold, each
@@ -215,6 +219,17 @@ func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged
 		prior, ok := was[e.Key]
 		return wrote[e.Key] && (!ok || prior != e.Text)
 	}), nil
+}
+
+// MergeExecutable is whether a turn leaves a file kept executable, by
+// [MergeOn]'s rule for one entry: as the turn left it (captured) where the
+// turn changed the bit, its box was given no such file, or none is kept now
+// (stored nil), and as stored has it otherwise.
+func MergeExecutable(stored *bool, base *FileBase, captured bool) bool {
+	if stored == nil || base == nil || base.Executable != captured {
+		return captured
+	}
+	return *stored
 }
 
 // baseDigests is base's entry digests by key, none for no base, refused

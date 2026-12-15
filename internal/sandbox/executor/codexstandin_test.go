@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -38,7 +39,11 @@ const (
 	codexStandInRecord = "CREWLET_TEST_CODEX_RECORD"
 )
 
+// TestMain runs this test binary as what a case re-ran it as: a stand-in
+// pod's reaper (kubetest), as internal/sandbox's suite does, or the stand-in
+// app-server; else the suite, with the note helper built.
 func TestMain(m *testing.M) {
+	kubetest.RunReaper()
 	if socket := os.Getenv(codexStandInSocket); socket != "" {
 		os.Exit(serveCodexStandIn(socket, os.Getenv(codexStandInRecord)))
 	}

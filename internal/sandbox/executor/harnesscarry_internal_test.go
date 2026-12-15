@@ -1,13 +1,20 @@
 package executor
 
 import (
+	"bufio"
+	"errors"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // memoryBox is a real box on the engine host, its Claude Code memory
@@ -25,6 +32,10 @@ func memoryBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
 	t.Cleanup(func() { box.Close(t.Context()) })
 	return NewClaudeCode(), box, PathsFor(box).claudeMemoryDir()
 }
+
+// noSetup is the setup listing of a box whose setup left nothing: known,
+// and empty.
+var noSetup = setupState{Files: map[string]setupFile{}}
 
 // put writes content at rel under dir on the host, as a harness or a config
 // in the box would.
@@ -78,10 +89,10 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 		{Path: "build.md", Content: "make build\n"},
 		{Path: "gone.md", Content: "to be deleted\n"},
 	}}
-	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
-	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup)
 	if err != nil || digest == "" {
 		t.Fatalf("restoreMemory = %q, %v", digest, err)
 	}
@@ -161,11 +172,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		{Path: "delivered.md", Content: "the seat's copy\n"},
 		{Path: "own.md", Content: "the seat's own\n"},
 	}}
-	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	put(t, dir, "delivered.md", "the launch's copy\n")
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
@@ -189,10 +200,10 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
 	r2, box2, dir2 := memoryBox(t)
 	put(t, dir2, "kept.md", "the box's own\n")
-	if err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
+	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}); err != nil || digest != "" {
+	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}, noSetup); err != nil || digest != "" {
 		t.Fatalf("a launch carrying no memory restored %q, %v", digest, err)
 	}
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
@@ -214,10 +225,10 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	ctx := t.Context()
 	paths := PathsFor(box)
 	mem := &sandbox.HarnessMemory{}
-	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
 		t.Fatal(err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
@@ -256,10 +267,10 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	paths := PathsFor(box)
 	launcher := NewClaudeCode()
 	mem := &sandbox.HarnessMemory{}
-	if err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
-	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,9 +309,9 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 		Scopes: []memoryScope{{Dir: "notes/mine", Kind: executorkeep.FileMemory}}}
 	put(t, paths.Home, "notes/mine/kept.md", "kept\n")
 	put(t, paths.Home, "notes/theirs/outside.md", "OUTSIDE-THE-SCOPE\n")
-	read, err := listMemory(t.Context(), box, paths, row, nil)
-	if err != nil || !read.complete || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
-		t.Fatalf("the listing read %v (complete %v, %v), want the scope's one file", read.files, read.complete, err)
+	read, err := listMemory(t.Context(), box, paths, row, nil, nil)
+	if err != nil || len(read.unlisted) != 0 || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
+		t.Fatalf("the listing read %v (unlisted %v, %v), want the scope's one file", read.files, read.unlisted, err)
 	}
 	listing, err := os.ReadFile(paths.memoryListing())
 	if err != nil {
@@ -308,5 +319,131 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 	}
 	if strings.Contains(string(listing), "OUTSIDE-THE-SCOPE") {
 		t.Error("the listing copied a file outside every scope of its row")
+	}
+}
+
+// A CARRIED SKILL'S SCRIPT STILL RUNS WHERE THE SEAT'S NEXT TURN DOES, on each
+// runner that carries skills: a take hands back the owner's executable bit, a
+// launch in another box restores the script at 0700 and it runs by its path,
+// while a plain file beside it comes back at 0600. Changing the bit alone is a
+// change, either way, and leaving it is none.
+//
+// Mutations, each red: take no bit; restore with no chmod, or chmod every
+// file; compare the content alone; record the base without its bit.
+func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
+	t.Parallel()
+	carrying := 0
+	for _, h := range Registered() {
+		row, on := memoryOf(h.Name())
+		i := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Kind == executorkeep.FileSkill })
+		if !on || i < 0 {
+			continue
+		}
+		carrying++
+		r := New(h)
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			skill := path.Join(row.Scopes[i].stored(), "deploy")
+			script, page := skill+"/scripts/run it.sh", skill+"/SKILL.md"
+			launch := func(mem *sandbox.HarnessMemory) (sandbox.Sandbox, string) {
+				t.Helper()
+				_, box, _ := memoryBox(t)
+				req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+				setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, setup); err != nil {
+					t.Fatal(err)
+				}
+				return box, row.Root(PathsFor(box))
+			}
+			taken := func(box sandbox.Sandbox) map[string]executorkeep.FileChange {
+				t.Helper()
+				take, err := r.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return changesByPath(take)
+			}
+			mode := func(root, rel string, mode os.FileMode) {
+				t.Helper()
+				if err := os.Chmod(filepath.Join(root, rel), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			box, root := launch(&sandbox.HarnessMemory{})
+			put(t, root, page, hermesSkill("deploy"))
+			put(t, root, script, "#!/bin/sh\necho deployed\n")
+			mode(root, script, 0o755)
+			got := taken(box)
+			if len(got) != 2 || !got[script].Executable || got[page].Executable {
+				t.Fatalf("the take hands back %v, the script executable %v and its SKILL.md %v; want the two, "+
+					"the script alone executable", keysOf(got), got[script].Executable, got[page].Executable)
+			}
+
+			mem := &sandbox.HarnessMemory{}
+			for _, p := range []string{page, script} {
+				mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: p, Content: *got[p].Captured,
+					Executable: got[p].Executable})
+			}
+			box, root = launch(mem)
+			for rel, want := range map[string]os.FileMode{script: 0o700, page: 0o600} {
+				if info, err := os.Stat(filepath.Join(root, rel)); err != nil || info.Mode().Perm() != want {
+					t.Errorf("%s is restored at %v (%v), want %v", rel, info, err, want)
+				}
+			}
+			res, err := box.Exec(t.Context(), shellword.Quote(path.Join(root, script)), sandbox.ExecOptions{})
+			if err != nil || res.ExitCode != 0 || res.Stdout != "deployed\n" {
+				t.Errorf("the restored script ran as (%+v, %v), want it to print deployed", res, err)
+			}
+			if got = taken(box); len(got) != 0 {
+				t.Errorf("a take of an untouched box hands back %v", keysOf(got))
+			}
+			mode(root, script, 0o600)
+			mode(root, page, 0o700)
+			got = taken(box)
+			if c := got[script]; c.Captured == nil || c.Executable || c.Base == nil || !c.Base.Executable {
+				t.Errorf("the script whose bit the run cleared comes back as %+v", c)
+			}
+			if c := got[page]; c.Captured == nil || !c.Executable || c.Base == nil || c.Base.Executable {
+				t.Errorf("the page whose bit the run set comes back as %+v", c)
+			}
+		})
+	}
+	if carrying == 0 {
+		t.Error("no registered runner carries skills, so nothing above was checked")
+	}
+}
+
+// EVERY READER OF A LISTING READS EVERY KIND ALIKE: an executable file's `X`
+// record is a file to the clear's digests as to the take's listing, and a
+// record past it starts where the writer started it. A kind no reader knows
+// cuts the listing there, since nothing says whether bytes follow its name.
+//
+// Mutation, red: a reader that skips an `X` record by its name alone.
+func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
+	t.Parallel()
+	record := func(kind, name, content string) string {
+		return kind + name + "\x00" + strconv.Itoa(len(content)) + "\x00" + content
+	}
+	// The script's bytes would read as a file record of their own, were they
+	// parsed as records.
+	listing := record("X", "run.sh", record("F", "forged.md", "x")) + record("F", "after.md", "after\n") +
+		"Bbig.md\x00" + "Llink\x00"
+	got := readListedFiles(bufio.NewReader(strings.NewReader(listing)))
+	want := map[string]setupFile{
+		"run.sh":   {Digest: executorkeep.FileDigest(record("F", "forged.md", "x")), Executable: true},
+		"after.md": {Digest: executorkeep.FileDigest("after\n")}}
+	if !maps.Equal(got, want) {
+		t.Errorf("the files read %v, want %v", got, want)
+	}
+	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Qodd\x00" + record("F", "after.md", "a")))
+	if rec, err := nextListingRecord(r); err != nil || rec.kind != 'F' || !rec.executable || rec.content != "echo\n" {
+		t.Errorf("an X record read as %+v (%v), want an executable file", rec, err)
+	}
+	if _, err := nextListingRecord(r); !errors.Is(err, errListingCut) {
+		t.Errorf("a record of no known kind read with %v, want the listing cut there", err)
 	}
 }

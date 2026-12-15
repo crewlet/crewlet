@@ -147,8 +147,9 @@ type memoryStore struct {
 	// or its background calls off.
 	Pins []memoryPin
 
-	// Unswitched is why an on or off store has no switch to pin, and how
-	// that was measured: a row names its Pins or this, never both.
+	// Unswitched is why an on store has no switch to pin, and how that was
+	// measured: an on row names its Pins or this, never both; no other row
+	// says it, an off row being off by its pins.
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own, and
@@ -461,9 +462,12 @@ var harnessMemory = map[string]memoryStore{
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one.
+// row's Never or lies under one, or under the executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
+	if names[0] == workDirName {
+		return true
+	}
 	for _, never := range row.Never {
 		if globPrefix(strings.Split(never, "/"), names) {
 			return true

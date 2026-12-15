@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,35 +32,48 @@ func (k keptBoxes) Keep(ctx context.Context, box sandbox.KeptBox) error {
 	}
 	return k.db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO kept_boxes (box, seat, handle, turn, harness, placement,
-			image_id, setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			image_id, setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone, memory_launch)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (box) DO UPDATE SET seat = excluded.seat, handle = excluded.handle,
 			turn = excluded.turn, harness = excluded.harness, placement = excluded.placement,
 			image_id = excluded.image_id, setup_key = excluded.setup_key, bytes = excluded.bytes,
 			kept_at = excluded.kept_at, box_since = excluded.box_since, removed = excluded.removed,
-			removed_more = excluded.removed_more, taken_by = excluded.taken_by, gone = excluded.gone`,
+			removed_more = excluded.removed_more, taken_by = excluded.taken_by, gone = excluded.gone,
+			memory_launch = excluded.memory_launch`,
 			box.Box, box.Seat, box.Handle, box.Turn, box.Harness, string(box.Placement), box.ImageID,
 			box.SetupKey, box.Bytes, store.EncodeTime(box.KeptAt), store.EncodeTime(box.BoxSince.Shown()),
-			string(removed), box.RemovedMore, box.TakenBy, string(box.Gone))
+			string(removed), box.RemovedMore, box.TakenBy, string(box.Gone), box.MemoryLaunch)
 		return err
 	})
 }
 
 // Take implements [sandbox.KeptBoxes]: one conditional update, which one
-// taker's write alone changes.
-func (k keptBoxes) Take(ctx context.Context, box, turn, by string) (bool, error) {
-	var took bool
+// taker's write alone changes, and where it changes nothing the record says
+// why: its own reason, else another turn's take, or not kept where a release
+// removed it.
+func (k keptBoxes) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+	var lost executorkeep.BoxLoss
 	err := k.db.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE kept_boxes SET taken_by = ?
 			WHERE box = ? AND turn = ? AND taken_by = '' AND gone = ''`, by, box, turn)
 		if err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		took = n == 1
-		return err
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return err
+		}
+		var gone string
+		switch err := tx.QueryRowContext(ctx, `SELECT gone FROM kept_boxes WHERE box = ?`, box).Scan(&gone); {
+		case errors.Is(err, sql.ErrNoRows):
+			lost = executorkeep.BoxUnkept
+		case err != nil:
+			return err
+		default:
+			lost = cmp.Or(executorkeep.BoxLoss(gone), executorkeep.BoxTaken)
+		}
+		return nil
 	})
-	return took, err
+	return lost, err
 }
 
 // List implements [sandbox.KeptBoxes].
@@ -66,7 +81,8 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 	var out []sandbox.KeptBox
 	err := k.db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT box, seat, handle, turn, harness, placement, image_id,
-			setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone FROM kept_boxes`)
+			setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone, memory_launch
+			FROM kept_boxes`)
 		if err != nil {
 			return err
 		}
@@ -80,7 +96,7 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 			)
 			if err := rows.Scan(&r.Box, &r.Seat, &r.Handle, &r.Turn, &r.Harness, &placement, &r.ImageID,
 				&r.SetupKey, &r.Bytes, &keptAt, &boxSince, &removed, &r.RemovedMore, &r.TakenBy,
-				&gone); err != nil {
+				&gone, &r.MemoryLaunch); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(removed), &r.Removed); err != nil {
@@ -99,9 +115,9 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 }
 
 // Forget implements [sandbox.KeptBoxes].
-func (k keptBoxes) Forget(ctx context.Context, box string) error {
+func (k keptBoxes) Forget(ctx context.Context, box sandbox.KeptBox) error {
 	return k.db.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box)
+		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box.Box)
 		return err
 	})
 }

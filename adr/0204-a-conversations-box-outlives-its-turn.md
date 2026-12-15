@@ -51,7 +51,33 @@
   - `internal/engine.TestANextTurnStartsFromItsKeepersAnswer`
   - `internal/engine.TestANextTurnRestoresOnlyTheRowItsKeeperNamed`
   - `internal/sandbox.TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy`
-- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s
+  - `internal/sandbox.TestAConversationsKubernetesHomeIsKeptOnAClaimAnotherNodeTakes`
+  - `internal/sandbox.TestAKeptHomeIsForgottenOnlyAsItWasRead`
+  - `internal/sandbox.TestACellKeepingItsOwnBoxesIsHeldToNoNodeBudget`
+  - `internal/sandbox.TestACellsOwnRecordIsDroppedForASetupChangeOnlyByALaterRevision`
+  - `internal/sandbox.TestAKeptHomeNoNodeReachesIsToldItsStorageWasUnreachable`
+  - `internal/sandbox.TestAKeptHomeIsMountedOnlyByTheTurnThatTookIt`
+  - `internal/sandbox.TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake`
+  - `internal/sandbox.TestAKeptHomeTakenIntoANewBoxIsToldWhatWentWithTheOldOne`
+  - `internal/sandbox.TestATakeWhoseStartFailsLeavesNoPodOnItsHome`
+  - `internal/sandbox.TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo`
+  - `internal/sandbox.TestANewHomeTheSchedulerRefusesForItsClaimGivesWayToThePodsOwnHome`
+  - `internal/sandbox.TestANextTurnIsCountedByWhyItsKeptHomeWent`
+  - `internal/sandbox.TestAHomeTakenSinceItWasReadKeepsItsClaimAndIsToldTaken`
+  - `internal/sandbox.TestAHomeLetGoBeforeItsNextTurnIsToldWhy`
+  - `internal/sandbox.TestAHomeThatWentBeforeItsTakeLandedIsCountedByWhy`
+  - `internal/sandbox.TestAWatchThatJudgedAHomeBeforeItsTakeLeavesItTaken`
+  - `internal/sandbox.TestAKeepRecordsItsHomeOnceItLandedAndOverNoTake`
+  - `internal/sandbox.TestATakenHomeIsRecordedTakenHoweverItsTakeEnds`
+  - `internal/sandbox.TestATakenHomeIsRecordedTakenByWhateverEndsItsBox`
+  - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
+  - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
+  - `internal/sandbox.TestAFailedSetupsDropWritesTheTakenHomeOnce`
+  - `internal/sandbox.TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt`
+  - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
+  - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
+  - `internal/maintenance.TestWhyAKeptHomeWentIsSweptAtTheAgeItsBoxIsContinuedIn`
+- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s. A kubernetes home's node-local floor, on kind (Kubernetes v1.37.0, one node, the `local-path` provisioner, no attach) over five rounds with a home of 46,900 files and 3,484 MiB: a new claim bound 2.1-3.4 s after it and its first pod were made, that pod ready at 3.7-4.7 s; a new pod on the kept claim ready in 0.6-0.9 s, every file and byte there; a deleted claim's volume gone in 5.2-10.1 s. A cloud volume's attach, and a force-detach from a lost node, come on top
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
 
@@ -72,8 +98,47 @@ each the fallback for the one before:
    another node starts in a new box, told where its box is; written only once
    every node applying the executor log reads it, so during a rolling upgrade
    such a turn is told only that its box is new (`unknown_host`). A `kubernetes`
-   box is kept only once its home is a
-   PersistentVolumeClaim, opted into with a StorageClass.
+   box is kept where it is opted into with a StorageClass: its home is a
+   PersistentVolumeClaim, the claim is the kept box and its own record, read
+   by every node, and any node's next turn takes it into a new pod by a write
+   at the version it read. Its end names no node, and it is never archived. A
+   node's watch drops it for a changed setup only under a later revision than
+   the one its claim records, so a node not yet on the newest revision never
+   deletes a home kept under it. Why a home went is the one thing its claim
+   cannot hold, since it goes with it: the coordination store keeps it
+   (`kept_home`, one record per turn that left a home), which every node
+   reads and which needs no second copy of the home's own record. Whoever
+   deletes the claim writes the reason first, so a crash between the two
+   leaves a reason beside a home still kept, which the take reads first. Once
+   the claim holds the keep, the keep creates the record as `gone`, so a claim
+   deleted outside the engine is told from one never kept, and a keep that
+   failed leaves none. Every write is a compare-and-swap, and `taken` is
+   replaced only by its taker's own reason (storage no node reached, or a last
+   setup not known), which nothing replaces: a deleter that judged the claim
+   before the take lands after it. The taker writes it again at its keep or its
+   drop, and the orphan sweep for a taker that died. While a taken home's box
+   lives its claim names the taker, and goes with the box's pod where nothing
+   keeps it, so the pod names the turn that left the home, and whatever ends
+   the box writes `taken`, or its taker's own reason, before deleting the pod:
+   no node has to remember that the store was away at the take. A write the
+   store refuses blocks neither the keep, the take nor the delete: a keep's
+   counts an outside deletion as `not_kept`, a reason's leaves `gone`, and so does
+   `taken` where the store refused it at the take and at every write after
+   (its taker's drop and its box's end try past an election of the store's
+   leader), or at the take alone and the pod was then deleted outside the
+   engine. The maintenance sweep, not the cell, removes a record seven days
+   after its last write, so a company that drops the cell keeps none. The engine's account gets, lists,
+   creates, updates and deletes claims in the boxes namespace, and nothing more (no
+   watch or patch); it reads the StorageClass only where granted and leaves
+   it unchecked where refused. `crewlet-operator` grants those verbs and no
+   StorageClass read; it checks the class itself and names it to the engine
+   only while the class binds at first consumer and reclaims by Delete; its
+   admission accepts from the engine only home claims of that class, each of
+   at most `home_bytes`, and refuses any resize; and it bounds them with a
+   quota on their count, so they hold at most that count times `home_bytes`.
+   A `requests.storage` bound would refuse the expansion of other volumes
+   sharing the class
+   ([Box Pods](https://github.com/crewlet/crewlet-operator/blob/main/docs/reference/box-pods.md)).
 2. **Archived only when it has to move**: sealed to the object store when the
    next turn lands on another node or the node needs the room, never at a
    drain, which every rolling upgrade runs.
@@ -166,9 +231,8 @@ never have another turn; a stopped box holds disk alone.
 
 ## What this does not decide
 
-The kubernetes claim's verbs, admission and quota, which `crewlet-operator`
-renders: a later piece of #2508 amends this record with them. Nor an object
-store slower than the asker's wait assumes (22 MB/s per upload): its asks end
-`archive_slow` rather than lengthen every launch's wait, and the wait is not
-a setting. A kept box is plaintext on its node's disk, as a running box is;
-the volume under `local.state_dir` is the operator's to encrypt.
+An object store slower than the asker's wait assumes (22 MB/s per upload):
+its asks end `archive_slow` rather than lengthen every launch's wait, and the
+wait is not a setting. A kept box is plaintext on its node's disk, as a
+running box is; the volume under `local.state_dir` is the operator's to
+encrypt.

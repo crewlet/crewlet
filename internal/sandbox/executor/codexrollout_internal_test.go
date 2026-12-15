@@ -104,7 +104,9 @@ func codexUsageLine(turn string, in, out int) string {
 		strconv.Itoa(in) + `,"output_tokens":` + strconv.Itoa(out) + `}}}`
 }
 
-// codexFixture is a trimmed Codex 0.171.0 rollout of testdata/codex/0.171.0:
+// codexFixture is a trimmed Codex 0.171.0 rollout of testdata/codex/0.171.0
+// (compacted-inline.rollout.jsonl whole, 10 requests on a custom provider, 3
+// of them compactions):
 // compaction-note-before.jsonl, a note steered before a forced compaction
 // (written plain, then kept in the compacted line's history, whose summary
 // names it); compaction-note-after.jsonl, a note steered after it (written

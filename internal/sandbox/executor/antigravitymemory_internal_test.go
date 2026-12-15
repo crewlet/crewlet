@@ -1,83 +1,169 @@
 package executor
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 )
 
-// A RULE OR SKILL THE BOX'S SETUP PLACED STAYS THE SETUP'S, AND ONLY THE
-// SEAT'S ARE TAKEN (#2612): agy loads ~/.gemini/config's rules and skills
-// whoever wrote them, so both scopes are shared. A setup rule and skill named
-// in the launch's listing are there after the clear, unchanged across the turn
-// and never taken; a rule and a skill no owner names are gone before the run;
-// a rule and a skill the run writes beside the setup's are the seat's.
+// agyCell is a box of one cell for agy's memory, and the host directory its
+// ~/.gemini/config is at, where a case plants what a setup or a run wrote.
+type agyCell func(t *testing.T) (sandbox.Sandbox, string)
+
+// agyCells are the cells whose box doubles run a real shell: a direct box,
+// and a kubernetes box of a stand-in cluster (kubetest).
+var agyCells = map[string]agyCell{
+	"direct": func(t *testing.T) (sandbox.Sandbox, string) {
+		_, box, _ := memoryBox(t)
+		return box, PathsFor(box).AgyCustomizations()
+	},
+	"kubernetes": func(t *testing.T) (sandbox.Sandbox, string) {
+		box, home := kubeMemoryBox(t)
+		return box, home + strings.TrimPrefix(PathsFor(box).AgyCustomizations(), box.Home())
+	},
+}
+
+// A RULE OR SKILL THE BOX'S SETUP PLACED STAYS THE SETUP'S, IN EVERY CELL
+// (#2612): the box made for a job lists what its setup left before anything of
+// the seat's; that rule and skill are there after the clear, unchanged across
+// the turn and never taken, while a rule and a skill the run writes beside
+// them are the seat's. A same-turn continuation running no setup step carries
+// the listing, and its clear removes another seat's rule and skill but keeps
+// the setup's (a kept box's next job, listed afresh, is #2692's). The path is
+// the box's Exec and file calls alone, so the container cell differs from
+// these two only in the runtime under Exec.
 //
-// Mutations, each red: drop Shared on the rules scope (the clear removes the
-// setup's rule); ignore the listing (likewise).
+// Mutations, each red: drop Shared on the rules scope; ignore the listing.
 func TestAgysSetupRulesStayTheSetupsAndOnlyTheSeatsAreTaken(t *testing.T) {
 	t.Parallel()
-	_, box, _ := memoryBox(t)
-	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
-	root := paths.AgyCustomizations()
-	setup := map[string]string{
-		"rules/setup.md":          "---\ntrigger: always_on\n---\nThe build uses make.\n",
-		"skills/release/SKILL.md": "---\nname: release\ndescription: how to release\n---\nTag it.\n",
-		"skills/release/steps.md": "1. tag\n",
+	for cell, fresh := range agyCells {
+		t.Run(cell, func(t *testing.T) {
+			t.Parallel()
+			box, root := fresh(t)
+			r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
+			setup := map[string]string{
+				"rules/setup.md":          "---\ntrigger: always_on\n---\nThe build uses make.\n",
+				"skills/release/SKILL.md": "---\nname: release\ndescription: how to release\n---\nTag it.\n",
+				"skills/release/steps.md": "1. tag\n",
+			}
+			for rel, content := range setup {
+				put(t, root, rel, content) // a setup step's, cached or run in the box
+			}
+			first := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
+			listed, err := r.clearMemory(ctx, box, paths, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			launch, err := r.restoreMemory(ctx, box, paths, first, listed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seat := map[string]string{
+				"rules/seat.md":          "---\ntrigger: always_on\n---\nDeploy on Thursdays.\n",
+				"skills/deploy/SKILL.md": "---\nname: deploy\ndescription: how this seat deploys\n---\nRun it.\n",
+			}
+			for rel, content := range seat {
+				put(t, root, rel, content)
+			}
+			take, err := r.TakeMemory(ctx, box, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes := changesByPath(take)
+			for rel := range seat {
+				if _, ok := changes[rel]; !ok {
+					t.Errorf("the take did not hand back the seat's %s (took %v)", rel, take.Changes)
+				}
+			}
+			for p := range changes {
+				if _, ok := setup[p]; ok {
+					t.Errorf("the take handed back the setup's %s as the seat's", p)
+				}
+			}
+			stranger := []string{"rules/stranger.md", "skills/stranger/SKILL.md", "skills/stranger/notes.md"}
+			for _, rel := range stranger {
+				put(t, root, rel, "another seat's\n")
+			}
+			// the turn continuing in the box, no setup step run since the listing
+			next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: launch}}
+			if _, err := r.clearMemory(ctx, box, paths, next); err != nil {
+				t.Fatal(err)
+			}
+			for rel, content := range setup {
+				if got, err := os.ReadFile(filepath.Join(root, rel)); err != nil || string(got) != content {
+					t.Errorf("the setup's %s is not as the setup left it (%q, %v)", rel, got, err)
+				}
+			}
+			for _, rel := range append(stranger, "rules/seat.md", "skills/deploy/SKILL.md") {
+				if _, err := os.Lstat(filepath.Join(root, rel)); err == nil {
+					t.Errorf("%s is still in the box after the next job's clear; no owner names it", rel)
+				}
+			}
+		})
 	}
-	listing := map[string]string{}
-	for rel, content := range setup {
-		put(t, root, rel, content)
-		listing[".gemini/config/"+rel] = executorkeep.FileDigest(content)
-	}
-	stranger := []string{"rules/stranger.md", "skills/stranger/SKILL.md", "skills/stranger/notes.md"}
-	for _, rel := range stranger {
-		put(t, root, rel, "another seat's\n")
-	}
-	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, SetupListing: listing}
-	if err := r.clearMemory(ctx, box, paths, req); err != nil {
-		t.Fatal(err)
-	}
-	for _, rel := range stranger {
-		if _, err := os.Lstat(filepath.Join(root, rel)); err == nil {
-			t.Errorf("%s is still in the box after the clear; no owner names it", rel)
-		}
-	}
-	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
-		t.Fatal(err)
-	}
-	seat := map[string]string{
-		"rules/seat.md":          "---\ntrigger: always_on\n---\nDeploy on Thursdays.\n",
-		"skills/deploy/SKILL.md": "---\nname: deploy\ndescription: how this seat deploys\n---\nRun make deploy.\n",
-	}
-	for rel, content := range seat {
-		put(t, root, rel, content)
-	}
-	take, err := r.TakeMemory(ctx, box, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rel, content := range setup {
-		if got, err := os.ReadFile(filepath.Join(root, rel)); err != nil || string(got) != content {
-			t.Errorf("the setup's %s is not as the setup left it after the turn (%q, %v)", rel, got, err)
-		}
-	}
-	changes := changesByPath(take)
-	for p := range changes {
-		if strings.HasPrefix(p, "rules/setup") || strings.HasPrefix(p, "skills/release/") {
-			t.Errorf("the take handed back the setup's %s as the seat's", p)
-		}
-	}
-	for rel := range seat {
-		if _, ok := changes[rel]; !ok {
-			t.Errorf("the take did not hand back the seat's %s (took %v)", rel, take.Changes)
-		}
+}
+
+// A BOX WHOSE SETUP CANNOT BE LISTED KEEPS AGY'S RULES AND SKILLS OUT OF THE
+// TURN (#2612): a box restored from its sealed archive names no listing, so
+// what of ~/.gemini/config is the setup's is unknown. The clear removes
+// nothing there, nothing is restored into it, and the take takes nothing from
+// it and names both scopes setup_unknown, and nothing in them never_carried;
+// it never reads the unknown as empty.
+//
+// Mutations, each red: read a listing never recorded as one that holds
+// nothing; list a passed-over scope.
+func TestAnAgyBoxWhoseSetupCannotBeListedTakesNoRuleOrSkill(t *testing.T) {
+	t.Parallel()
+	for cell, fresh := range agyCells {
+		t.Run(cell, func(t *testing.T) {
+			t.Parallel()
+			box, root := fresh(t)
+			r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
+			put(t, root, "rules/there.md", "already here\n")
+			stored := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+				{Path: "rules/stored.md", Content: "the seat's\n"}}}
+			req := sandbox.RunRequest{Memory: stored} // MemorySetup unknown: neither made nor carried
+			listed, err := r.clearMemory(ctx, box, paths, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.restoreMemory(ctx, box, paths, req, listed); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "rules/there.md")); err != nil {
+				t.Errorf("the clear removed rules/there.md, whose owner is unknown: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "rules/stored.md")); err == nil {
+				t.Error("the launch restored the seat's rule into a directory whose setup is unknown")
+			}
+			put(t, root, "rules/written.md", "the run's\n")
+			put(t, root, "skills/new/SKILL.md", "---\nname: new\ndescription: d\n---\n")
+			put(t, root, "skills/new/rules.json", `{"rules": []}`) // never carried, in a scope not taken
+			take, err := r.TakeMemory(ctx, box, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(take.Changes) != 0 {
+				t.Errorf("the take changed %v of a memory whose setup is unknown", take.Changes)
+			}
+			want := []executorkeep.LeftOut{{Path: "rules", Why: executorkeep.LeftSetupUnknown},
+				{Path: "skills", Why: executorkeep.LeftSetupUnknown}}
+			if !reflect.DeepEqual(take.LeftOut.Files, want) {
+				t.Errorf("the take left out %+v, want %+v", take.LeftOut.Files, want)
+			}
+		})
 	}
 }
 
@@ -93,11 +179,12 @@ func TestASkillComesBackWithoutWhatItsRowNeverCarriesAndTheTakeSaysSo(t *testing
 	_, box, _ := memoryBox(t)
 	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
 	root := paths.AgyCustomizations()
-	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
-	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
+	listed, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, listed); err != nil {
 		t.Fatal(err)
 	}
 	for rel, content := range map[string]string{
@@ -144,11 +231,12 @@ func TestAnAgySkillIsTakenAsOneEntryADeleteRemovesWhole(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
 	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
-	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
-	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
+	listed, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, listed); err != nil {
 		t.Fatal(err)
 	}
 	skill := []string{"skills/deploy/SKILL.md", "skills/deploy/scripts/go.sh", "skills/deploy/ref/notes.md"}
@@ -213,12 +301,13 @@ func TestAnAgySkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 	_, box, _ := memoryBox(t)
 	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
 	root := paths.AgyCustomizations()
-	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
-	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+	put(t, root, "skills/release/SKILL.md", "---\nname: release\ndescription: the setup's\n---\nTag it.\n")
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
+	listed, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, "skills/release/SKILL.md", "---\nname: release\ndescription: the setup's\n---\nTag it.\n")
-	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, listed); err != nil {
 		t.Fatal(err)
 	}
 	put(t, root, "skills/a-release/SKILL.md", "---\nname: release\ndescription: the seat's\n---\nShip it.\n")
@@ -237,4 +326,31 @@ func TestAnAgySkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 	if !reflect.DeepEqual(take.LeftOut.Files, want) {
 		t.Errorf("the take left out %+v, want %+v", take.LeftOut.Files, want)
 	}
+}
+
+// kubeMemoryBox is a kubernetes box of a stand-in cluster whose pod runs each
+// exec's real shell (kubetest), and the host directory its home is at.
+func kubeMemoryBox(t *testing.T) (sandbox.Sandbox, string) {
+	t.Helper()
+	cluster := kubetest.New(t)
+	cluster.OnSecret = func(pod corev1.Pod, _ corev1.Secret) { cluster.Ready(pod.Name) }
+	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
+		Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
+		DefaultSize: sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
+		Ceiling:     sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096}, MaxRunSeconds: 3600,
+		Owner: "f1eet/node-1", HostGrace: time.Minute, API: cluster.API(), Uses: memory.NewFleet(),
+	})
+	if err != nil {
+		t.Fatalf("NewKubeBoxes: %v", err)
+	}
+	box, err := boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-1"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { box.Close(context.WithoutCancel(t.Context())) })
+	pods := cluster.Pods()
+	if len(pods) != 1 {
+		t.Fatalf("the stand-in cluster holds pods %v, want the box's alone", pods)
+	}
+	return box, cluster.Home(pods[0])
 }

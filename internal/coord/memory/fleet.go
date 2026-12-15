@@ -115,7 +115,10 @@ type Fleet struct {
 	// are drawn from.
 	boxMeter  map[int]coord.BoxMeterShard
 	boxMeterV uint64
-	mailboxes map[uuid.UUID]coord.MailboxRecord
+	// boxHomeMeter is the box home meter's shards, versioned likewise.
+	boxHomeMeter  map[int]coord.BoxHomeMeterShard
+	boxHomeMeterV uint64
+	mailboxes     map[uuid.UUID]coord.MailboxRecord
 
 	// objectBackend is the fleet's recorded object backend, empty until a
 	// node records one, and objectCollection the collector's last report.
@@ -173,6 +176,10 @@ type Fleet struct {
 	retries     entryRecords[coord.ModelRetry, coord.ModelRetryUpdate]
 	signIns     entryRecords[coord.DeviceSignIn, coord.DeviceSignInUpdate]
 	modelChecks entryRecords[coord.ModelCheck, coord.ModelCheck]
+
+	// keptHomes is what became of each kept kubernetes home, by the turn that
+	// left it.
+	keptHomes entryRecords[coord.KeptHome, coord.KeptHome]
 
 	// listings are each node's listing of each MCP server, by its key, and
 	// definitions each tool definition by its digest.
@@ -336,6 +343,7 @@ func NewFleet() *Fleet {
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
 		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
 		boxMeter:          map[int]coord.BoxMeterShard{},
+		boxHomeMeter:      map[int]coord.BoxHomeMeterShard{},
 		mailboxes:         map[uuid.UUID]coord.MailboxRecord{},
 		pauses:            map[uuid.UUID]coord.SeatPause{},
 		uploads:           map[string]versioned{},
@@ -344,6 +352,7 @@ func NewFleet() *Fleet {
 		retries:           newRetryRecords(),
 		signIns:           newSignInRecords(),
 		modelChecks:       newModelCheckRecords(),
+		keptHomes:         newKeptHomeRecords(),
 		listings:          newListingRecords(),
 		restarts:          newRestartRecords(),
 		checks:            newCheckRecords(),
