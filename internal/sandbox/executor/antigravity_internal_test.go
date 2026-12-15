@@ -667,3 +667,20 @@ func TestAnOversizeAntigravityRunNamesOnlyThePromptAndPolicies(t *testing.T) {
 		t.Errorf("the refusal does not name the prompt and policies: %v", err)
 	}
 }
+
+// AGY'S GUARD RENDERS THE BYTES IT DID BEFORE ITS ROOT WAS RENAMED: the
+// fixture is agyGuard as the build before the AgyCustomizations rename
+// rendered it for a home whose path a shell must quote, so the rename and the
+// two config paths named beside it moved no byte of what a box runs.
+//
+// Mutation, red: render the hooks file through AgyHooksConfig, quoted whole.
+func TestAgysGuardScriptIsTheOneItRenderedBeforeItsRootWasRenamed(t *testing.T) {
+	t.Parallel()
+	want, err := os.ReadFile("testdata/agy/guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agyGuard(Paths{Home: "/home/crew let's"}); got != string(want) {
+		t.Errorf("agyGuard renders\n%s\nwant, byte for byte\n%s", got, want)
+	}
+}

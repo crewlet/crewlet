@@ -12,11 +12,13 @@ func (p Paths) AgyHome() string { return p.Home + "/.gemini/antigravity-cli" }
 // seat's memory; its two configs are the guard's ([agyGuard]) and never kept.
 func (p Paths) AgyCustomizations() string { return p.Home + "/.gemini/config" }
 
-// AgyHooksConfig is the home's hooks.json under [Paths.AgyCustomizations].
+// AgyHooksConfig is the home's hooks.json under [Paths.AgyCustomizations],
+// named apart so the memory sweep holds the seat's rules and skills off it
+// (TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin); the guard renders it
+// from the root, its bytes as they were (testdata/agy/guard.sh).
 func (p Paths) AgyHooksConfig() string { return p.AgyCustomizations() + "/hooks.json" }
 
-// AgyServersConfig is the home's mcp_config.json under
-// [Paths.AgyCustomizations].
+// AgyServersConfig is the home's mcp_config.json, as [Paths.AgyHooksConfig].
 func (p Paths) AgyServersConfig() string { return p.AgyCustomizations() + "/mcp_config.json" }
 
 // AgyConversations is where Antigravity CLI keeps each conversation, one
