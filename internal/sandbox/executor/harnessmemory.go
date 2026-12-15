@@ -285,8 +285,10 @@ const claudeMemoryIndex = "MEMORY.md"
 // (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
 var harnessMemory = map[string]memoryStore{
 	AntigravityCLIName: {State: memoryOn, Root: Paths.AgyCustomizations,
-		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions},
-			{Dir: "skills", Kind: executorkeep.FileSkill}},
+		// Shared: a box's setup may leave rules and skills here, which agy
+		// loads beside the seat's and a launch keeps by the setup's listing.
+		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions, Shared: true},
+			{Dir: "skills", Kind: executorkeep.FileSkill, Shared: true}},
 		// What carrying these would do: put code or configuration into what
 		// the next turn loads (its agents, plugins, hooks, servers and the
 		// files that index them), a session's own record or its sign-in.
