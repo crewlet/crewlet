@@ -1117,6 +1117,13 @@ boxes to fit, never the parked one. The default assumes a box volume of at least
 boxes beside a few working boxes of the largest measured size (a Go build's box
 held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.
+A `kubernetes` box's home is kept on a claim of
+`providers.sandbox.kubernetes.storage_class` instead, `home_bytes` each, which
+the boxes namespace's quota bounds rather than this budget: give the quota
+`<class>.storageclass.storage.k8s.io/requests.storage` and
+`persistentvolumeclaims` room for one claim per conversation you expect to
+continue ([A kubernetes box's home kept on a
+claim](../concepts/code-sandbox.md#a-kubernetes-boxs-home-kept-on-a-claim)).
 On `store.objects.backend: s3` an evicted kept box is [sealed to the
 bucket](../concepts/code-sandbox.md#a-box-sealed-to-move) rather than deleted:
 its disk is freed once it is sealed, the bucket holds up to
@@ -1128,7 +1135,10 @@ box is: its checkout, what it built and its harness's session. The engine
 removes every file it wrote from a credential and every file holding a value it
 handed the run before it keeps a box, but what the run wrote from what it read
 stays. Put `state_dir`, and a container runtime's storage, on an encrypted
-volume (LUKS, or a cloud provider's encrypted disk).
+volume (LUKS, or a cloud provider's encrypted disk). A `kubernetes` home kept on
+a claim is as plaintext on its volume, so `storage_class` must name a class
+whose volumes are encrypted at rest (an encrypted EBS class, say); the engine
+cannot tell from the class, so this is yours to choose.
 
 **On a read-only root filesystem, set `state_dir`.** A non-root engine with only a data volume, `/tmp` and its home writable (a hardened container) otherwise makes every box under its home. Give
 `state_dir` its own volume the engine's user can write, not the
