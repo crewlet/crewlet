@@ -47,12 +47,12 @@ require (
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
-	k8s.io/api v0.37.3
-	k8s.io/apimachinery v0.37.3
-	k8s.io/client-go v0.37.3
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
 	k8s.io/klog/v2 v2.140.0
-	k8s.io/metrics v0.37.3
-	k8s.io/streaming v0.37.3
+	k8s.io/metrics v0.37.4
+	k8s.io/streaming v0.37.4
 	turso.tech/database/tursogo v0.8.4
 )
 
