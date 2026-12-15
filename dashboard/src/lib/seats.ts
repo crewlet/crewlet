@@ -1595,6 +1595,10 @@ const FAILURE_WORDS: Record<ProviderErrorKind, FailureWords> = {
     tag: "Tool update needed",
     sentence: "The engine could not read the answer from this release of its coding tool.",
   },
+  oversize: {
+    tag: "Instructions too long",
+    sentence: "Its instructions are longer than its coding tool keeps, so the call was refused.",
+  },
   fatal: {
     tag: "Engine fault",
     sentence: "The engine could not start the model call. An operator needs to check the setup.",

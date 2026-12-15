@@ -34,8 +34,8 @@ export const HARNESS_MARKS: Readonly<Record<string, Vendor>> = {
   "qwen-code": "qwen",
 };
 
-/** The built-in harnesses drawn with the terminal glyph rather than a vendor mark: none today. */
-export const GLYPH_HARNESSES: readonly string[] = [];
+/** The built-in harnesses drawn with the terminal glyph rather than a vendor mark: the kit has none of theirs. */
+export const GLYPH_HARNESSES: readonly string[] = ["antigravity-cli"];
 
 /**
  * ONE SIZE WHEREVER A HARNESS IS NAMED: the harness cards, the table rows, the

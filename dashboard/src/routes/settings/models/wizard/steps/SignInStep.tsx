@@ -96,6 +96,17 @@ export function methodWords(harness: string, method: Method): { label: string; d
         </>
       ),
     };
+  if (method === "host-login" && harness === "antigravity-cli")
+    return {
+      label: "Application Default Credentials",
+      detail: (
+        <>
+          You sign in with <span className="mono">gcloud auth application-default login</span>{" "}
+          yourself on the engine host, and the model uses those credentials. An Antigravity account
+          login lives in the system keyring, which a box has none of.
+        </>
+      ),
+    };
   if (method === "host-login" && facts.login === "adopt")
     return {
       label: METHOD_WORDS["host-login"].label,

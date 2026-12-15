@@ -71,11 +71,15 @@ const (
 	// link inside followed, every one (measured, rows g4r, g4x), so it takes
 	// no scope.
 	formGrok treeForm = "grok"
+	// formAgy is Antigravity CLI 1.5.30's read of .agents/rules: the files
+	// directly in it, dot files too, the suffix case-exact, no link followed,
+	// each loaded only where its frontmatter says always_on ([agyRule]).
+	formAgy treeForm = "agy"
 )
 
 // Valid reports whether f is a form the helper walks.
 func (f treeForm) Valid() bool {
-	return f == formCopilot || f == formClaude || f == formQwen || f == formGrok
+	return f == formCopilot || f == formClaude || f == formQwen || f == formGrok || f == formAgy
 }
 
 // treeRules is how a form walks a tree and reads a file's scope (measured):
@@ -102,6 +106,8 @@ func (f treeForm) rules() treeRules {
 		return treeRules{caseExact: true, dots: true, skipEmpty: true, hand: qwenRule}
 	case formGrok:
 		return treeRules{dots: true, fileLinks: true, flat: true}
+	case formAgy:
+		return treeRules{caseExact: true, dots: true, flat: true, hand: agyRule}
 	}
 	return treeRules{fileLinks: true, hand: whole(copilotScopedAway)}
 }
@@ -162,8 +168,8 @@ func (s *instructionSlot) UnmarshalJSON(raw []byte) error {
 		return fmt.Errorf("the tree slot's tree %q is no directory below a checkout's root", tree.Tree)
 	}
 	if !tree.Form.Valid() {
-		return fmt.Errorf("the tree slot's form %q is none of %q, %q, %q and %q", tree.Form, formCopilot, formClaude,
-			formQwen, formGrok)
+		return fmt.Errorf("the tree slot's form %q is none of %q, %q, %q, %q and %q", tree.Form, formCopilot,
+			formClaude, formQwen, formGrok, formAgy)
 	}
 	if tree.Scoped != nil && tree.Form.rules().hand == nil {
 		return fmt.Errorf("the tree slot's form %q takes every file, and no scope", tree.Form)

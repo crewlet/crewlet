@@ -22,7 +22,8 @@
       "muse-code",
       "kimi-code",
       "hermes",
-      "pi"
+      "pi",
+      "antigravity-cli"
     ],
     "topology.coordination": [
       "local",

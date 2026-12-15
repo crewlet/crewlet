@@ -528,6 +528,9 @@ type valueStream struct {
 	// edits, where set, is told of each value as it is taken out, before
 	// its marker is written ([valueEdits]).
 	edits valueEdits
+	// fitted writes each marker at its value's own length ([fitMarker]), for
+	// a store's member, whose length is its layout ([rewriteStore]).
+	fitted bool
 }
 
 // valueEdits is told, by a [valueStream], of each value it takes out: n bytes
@@ -687,7 +690,11 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		if v.edits != nil {
 			v.edits.took(int64(matched))
 		}
-		if _, err := io.WriteString(v.to(), scrubMarker); err != nil {
+		marker := []byte(scrubMarker)
+		if v.fitted {
+			marker = fitMarker(marker, matched)
+		}
+		if _, err := v.to().Write(marker); err != nil {
 			return at, err
 		}
 		at += matched
@@ -1387,6 +1394,10 @@ func measureFile(name string, body io.Reader, s scrubber, plan *tarPlan) (size i
 	case extLines:
 		return measureLines(body, s, plan)
 	case extDocument:
+	case extStore, extSQLite:
+		n := &counted{w: plan.spool}
+		err = rewriteStore(n, body, s, plan.gate)
+		return n.n, err
 	default:
 		n := &counted{w: plan.spool}
 		err = rewriteText(n, body, s, plan.gate)

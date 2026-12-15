@@ -10,7 +10,10 @@
 //     and the credential helper `crewlet gitlet` hands a git that talks to a
 //     node (cmd/crewlet);
 //   - a person's: a line crewlet prints to be pasted into a shell, such as
-//     `crewlet iam`'s next-page line.
+//     `crewlet iam`'s next-page line;
+//   - a harness hook's answer, printed by a command ([PrintJSON]): Antigravity
+//     CLI's refusal, on the engine host (its profile's `deny_reasons`) and in a
+//     box (internal/sandbox/executor).
 //
 // The suite's stand-ins and scripts quote through it too, so a test writes a
 // word as the engine does.
@@ -24,7 +27,11 @@
 // internal/sandbox for it.
 package shellword
 
-import "strings"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 // Quote is s as ONE word of a POSIX shell: single-quoted, each inner single
 // quote closing the word, escaped, and reopening it, so the shell reads every
@@ -33,4 +40,16 @@ import "strings"
 // and a command's text, a C string to every shell, cannot carry one either.
 func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// PrintJSON is a command printing v as JSON: encoded by encoding/json and
+// handed to printf as one [Quote]d word, so no string inside it (a quote, a
+// backslash, a newline) breaks the JSON or the command, as a hand-written
+// answer did.
+func PrintJSON(v any) (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", fmt.Errorf("shellword: encoding a printed answer: %w", err)
+	}
+	return "printf '%s' " + Quote(string(raw)), nil
 }

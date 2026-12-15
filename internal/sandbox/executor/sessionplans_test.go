@@ -268,12 +268,13 @@ func shedLogged(logs, session string, shed *executorkeep.ShedPlans) bool {
 func TestTheResetRefusesARunnerWithoutPlanFiles(t *testing.T) {
 	t.Parallel()
 	for runner, want := range map[string]string{
-		executor.ClaudeCodeName: "",
-		executor.QwenCodeName:   "",
-		executor.HermesName:     "kept in the conversation record",
-		executor.GrokName:       "kept in the conversation record",
-		executor.PiName:         "keeps no plans",
-		"no-such-harness":       "runs no harness",
+		executor.ClaudeCodeName:     "",
+		executor.QwenCodeName:       "",
+		executor.AntigravityCLIName: "",
+		executor.HermesName:         "kept in the conversation record",
+		executor.GrokName:           "kept in the conversation record",
+		executor.PiName:             "keeps no plans",
+		"no-such-harness":           "runs no harness",
 	} {
 		ok, why := executor.PlansResettable(runner)
 		if ok != (want == "") || !strings.Contains(why, want) {
