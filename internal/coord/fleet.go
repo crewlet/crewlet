@@ -1773,6 +1773,8 @@ type Fleet interface {
 	BoxReadings
 	BoxUses
 	BoxMeters
+	BoxHomeMeters
+	KeptHomes
 	Mailboxes
 	ObjectStores
 	TrashReaps

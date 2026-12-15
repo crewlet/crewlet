@@ -359,8 +359,8 @@ type SessionDecision struct {
 	// Base says the session is the one the conversation's last turn left
 	// ([SessionBasis.Base]) — never one whose skills this turn's guard holds,
 	// so the guard is armed empty; InPlace that it is continued in the box
-	// that turn left ([SessionContinuation.Brief]), Recreated that box's
-	// container made again ([SessionContinuation.Recreated]), Restored its home
+	// that turn left ([SessionContinuation.Brief]), Recreated that box made
+	// again over its home ([SessionContinuation.Recreated]), Restored its home
 	// restored into a new box ([SessionContinuation.Restored]); and Moved why it
 	// is not, where the brief handed says so ([SessionContinuation.Taken],
 	// [SessionContinuation.Elsewhere], [SessionContinuation.Gone],
@@ -410,13 +410,15 @@ type SessionContinuation struct {
 	// one changes (continued.go). Of a session the conversation's last turn
 	// left, Brief is for the box that turn left, kept where it ran, "" where
 	// none is kept on this node ([BaseBasis.Box]), and Recreated for it with
-	// its container made again; Restored for its home restored into a new box,
+	// it made again over its home; Restored for its home restored into a new box,
 	// "" where the log names no sealed box of it ([BaseBasis.Sealed]); Taken
 	// for a new box where another turn took that one first, Gone where its
 	// home is gone, Unsealed where its sealed home could not be read back,
 	// Unrestored where the node's restores stayed busy past the launch's wait,
-	// and Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored string
+	// Mismatch where it no longer fits this turn, Unreachable where no node
+	// mounted its storage in time, Elsewhere where another node keeps it.
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
+	Unreachable string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -776,10 +778,13 @@ type BaseBasis struct {
 	// is the node its end says keeps it, "" for none. Sealed is that box's
 	// home sealed to move, as the executor log names it (internal/sandbox's
 	// SealedBoxOf), nil where it does not: read once, for its lead here and
-	// for the launch's restore.
-	Box    *KeptBoxBasis
-	KeptOn string
-	Sealed *executorkeep.BoxArchiveRow
+	// for the launch's restore. BoxLost says the box was kept and went on with
+	// another turn or is gone, or its record could not be read: which, the
+	// launch's to say.
+	Box     *KeptBoxBasis
+	KeptOn  string
+	Sealed  *executorkeep.BoxArchiveRow
+	BoxLost bool
 
 	// Unmoved is why the box KeptOn names was not moved here, where the
 	// launch asked that node to seal it (internal/engine's

@@ -58,7 +58,8 @@ type musePayload struct {
 
 // museTraceEvent is the type of the lines a run's script adds to its stream
 // once Muse has exited, on an end too: each a line of the main thread's
-// session.jsonl that records a model request ([museTraceLine]), wrapped as
+// session.jsonl that records a model request ([museTraceLine]) or a
+// compaction's ([museCompactions]), wrapped as
 // `{"payload_type":…,"line":<the session line>}`.
 const museTraceEvent = "crewlet.muse_trace"
 
@@ -72,6 +73,64 @@ const (
 	museTraceKind   = "model_input_trace_recorded"
 	museTraceNeedle = `"kind":"` + museTraceKind + `"`
 )
+
+// museCandidateKind is the session event a compaction's summary writes,
+// museCandidateNeedle how the script picks it out, and museSummaryMetrics the
+// reason of its diagnostic stating the summary's requests ([museCompactions]).
+const (
+	museCandidateKind   = "context_compaction_candidate"
+	museCandidateNeedle = `"kind":"` + museCandidateKind + `"`
+	museSummaryMetrics  = "summary_call_metrics"
+)
+
+// museCompactions is the compactions' summary requests a run's session
+// records, which Muse makes outside the run's loop: no trace counts them and
+// `run.usage` leaves them out (measured on 1.4.25 against a stand-in: 10
+// requests, 7 traces, and run.usage short by the 3 summaries exactly). A
+// candidate's [museSummaryMetrics] diagnostic states its requests and their
+// usage, whole prompts with the cache inside; the installed event's
+// summarizer_usage repeats the same request without its cache, so only
+// candidates are read, one a compaction. unread says a candidate's metrics did
+// not read, so its requests and usage are neither counted nor charged.
+type museCompactions struct {
+	calls  int
+	spent  museUsage
+	unread bool
+}
+
+// line reads line, a line of a session.jsonl: a compaction's candidate adds its
+// summary's requests and usage, any other line nothing.
+func (c *museCompactions) line(line []byte) {
+	var rec struct {
+		PayloadType string `json:"payload_type"`
+		Payload     struct {
+			Event struct {
+				Kind        string `json:"kind"`
+				Diagnostics []struct {
+					Message *string `json:"message"`
+					Reason  string  `json:"reason"`
+				} `json:"diagnostics"`
+			} `json:"event"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &rec) != nil || rec.PayloadType != "runtime.session" ||
+		rec.Payload.Event.Kind != museCandidateKind {
+		return
+	}
+	for _, d := range rec.Payload.Event.Diagnostics {
+		var m struct {
+			museUsage
+			ProviderCalls int `json:"provider_calls"`
+		}
+		if d.Reason != museSummaryMetrics || d.Message == nil || json.Unmarshal([]byte(*d.Message), &m) != nil {
+			continue
+		}
+		c.calls += m.ProviderCalls
+		c.spent.add(m.museUsage)
+		return
+	}
+	c.unread = true
+}
 
 // museTraceLine reports whether line, a line of a session's session.jsonl,
 // records one model request ([museTraceKind]).
@@ -97,6 +156,14 @@ type museUsage struct {
 	CachedTokens     int `json:"cached_tokens"`
 	CacheWriteTokens int `json:"cache_write_tokens"`
 	OutputTokens     int `json:"output_tokens"`
+}
+
+// add adds u to m.
+func (m *museUsage) add(u museUsage) {
+	m.InputTokens += u.InputTokens
+	m.CachedTokens += u.CachedTokens
+	m.CacheWriteTokens += u.CacheWriteTokens
+	m.OutputTokens += u.OutputTokens
 }
 
 // decodeMuseEnvelope decodes one line, false where it is no JSON object of a
@@ -164,12 +231,14 @@ type museEvents struct {
 	seq   int
 
 	// spent is what the run's usage and its children's records state,
-	// stated whether `run.usage` was read, and requests how many requests
-	// the main thread made, off its session ([museTraceEvent]).
-	spent    museUsage
-	stated   bool
-	requests int
-	marked   bool
+	// stated whether `run.usage` was read, requests how many requests the
+	// main thread made, off its session ([museTraceEvent]), and compactions
+	// its sessions' summaries.
+	spent       museUsage
+	stated      bool
+	requests    int
+	marked      bool
+	compactions museCompactions
 
 	transcript transcriptLines
 	following  bool
@@ -254,14 +323,20 @@ func (d *museEvents) Line(line []byte) {
 	case museTraceEvent:
 		if museTraceLine(env.Line) {
 			d.requests++
+		} else {
+			d.compactions.line(env.Line)
 		}
 	case museChildMark:
 		d.marked = true
 	case "runtime.session":
 		// ONLY AFTER THE MARK: the script adds the run's subagents' requests
 		// there, and the stream itself prints no record of a session.
-		if d.marked && p.Event.Kind == "model_completed" && p.Event.Usage != nil {
+		switch {
+		case !d.marked:
+		case p.Event.Kind == "model_completed" && p.Event.Usage != nil:
 			d.spend(*p.Event.Usage)
+		case p.Event.Kind == museCandidateKind:
+			d.compactions.line(line)
 		}
 	case "run.terminal.completed":
 		d.flush()
@@ -322,21 +397,17 @@ func (d *museEvents) result(p musePayload) {
 }
 
 // spend adds u to the run's spend.
-func (d *museEvents) spend(u museUsage) {
-	d.spent.InputTokens += u.InputTokens
-	d.spent.CachedTokens += u.CachedTokens
-	d.spent.CacheWriteTokens += u.CacheWriteTokens
-	d.spent.OutputTokens += u.OutputTokens
-}
+func (d *museEvents) spend(u museUsage) { d.spent.add(u) }
 
-// runSpend is the run's own spend ([runSpender]): its `run.usage` and its
-// subagents' records, the prompt not served from the cache being the whole
+// runSpend is the run's own spend ([runSpender]): its `run.usage`, its
+// subagents' records and its sessions' summaries ([museCompactions]), the prompt not served from the cache being the whole
 // less its cached share. Stated wherever `run.usage` was read.
 func (d *museEvents) runSpend() (runSpend, bool) {
 	if !d.stated {
 		return runSpend{}, false
 	}
 	u := d.spent
+	u.add(d.compactions.spent)
 	return runSpend{input: u.InputTokens - u.CachedTokens - u.CacheWriteTokens, cacheRead: u.CachedTokens,
 		cacheWrite: u.CacheWriteTokens, output: u.OutputTokens}, true
 }
@@ -350,8 +421,9 @@ func (d *museEvents) limitReport() string { return d.limit }
 func (d *museEvents) Ended() bool { return d.completed || d.failure != "" }
 
 // Requests implements [Decoder]: the model requests the main thread's session
-// records ([museTraceKind]), its every exec run's.
-func (d *museEvents) Requests() int { return d.requests }
+// records ([museTraceKind]), its every exec run's, and its sessions'
+// summaries ([museCompactions]).
+func (d *museEvents) Requests() int { return d.requests + d.compactions.calls }
 
 // InFlight implements [Decoder]: none, as Muse's own --max-model-steps stops
 // before the next request (measured on 1.4.25: a cap of 3, 3 requests).

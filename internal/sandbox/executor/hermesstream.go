@@ -31,8 +31,12 @@ type hermesEvent struct {
 // hermesRequest is one line of the plugin's record of a response
 // ([hermesRequestEvent]): `input_tokens` without the cached part, as Hermes
 // normalises a response (measured on 0.23.3: 67 + 40 cached of a 107-token
-// prompt), and `output_tokens` with any reasoning in it.
+// prompt), and `output_tokens` with any reasoning in it. AuxTask names an
+// auxiliary call's task (`compression`, `title_generation`), a request outside
+// the loop that Hermes normalises the same way and reports to no other hook
+// (measured on 0.23.3: a compression's summary, 80,004 tokens, only there).
 type hermesRequest struct {
+	AuxTask       string `json:"aux_task"`
 	TurnID        string `json:"turn_id"`
 	Model         string `json:"model"`
 	FinishReason  string `json:"finish_reason"`
@@ -90,13 +94,17 @@ type hermesRecord struct {
 	rounds   int
 }
 
-// add counts r in h.
+// add counts r in h: an auxiliary call's spend and count alone, as it is no
+// response of a turn's loop.
 func (h *hermesRecord) add(r hermesRequest) {
 	h.requests++
 	h.spend.input += r.Usage.Input
 	h.spend.cacheRead += r.Usage.CacheRead
 	h.spend.cacheWrite += r.Usage.CacheWrite
 	h.spend.output += r.Usage.Output
+	if r.AuxTask != "" {
+		return
+	}
 	if r.ContextLength > 0 && (h.window == 0 || r.ContextLength < h.window) {
 		h.window = r.ContextLength
 	}
@@ -246,8 +254,8 @@ func (d *hermesEvents) Ended() bool { return d.done }
 
 // Requests implements [Decoder]: the responses the run's plugin recorded,
 // which the script appends after Hermes exits ([hermesRequestEvent]): its loop's
-// alone (measured on 0.23.3: 31 for 31, 6 with a 429 and a 500 retried, and not
-// the summary a run its round cap stopped asks for). NOT THE TURN CAP'S COUNT,
+// (measured on 0.23.3: 31 for 31, 6 with a 429 and a 500 retried, and not the
+// summary a run its round cap stopped asks for) and its auxiliary calls'. NOT THE TURN CAP'S COUNT,
 // which the session store holds, that summary included ([Hermes.storeRequests]).
 func (d *hermesEvents) Requests() int { return d.record.requests }
 

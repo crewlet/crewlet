@@ -28,19 +28,30 @@
   - `internal/sandbox.TestATimedReadIsTheAPIServersClock`
   - `internal/sandbox.TestAMetricsSampleIsReadInWholeMillicoresAndMiBRoundedDown`
   - `internal/sandbox.TestABoxWhoseNodeLeftTheFleetIsEndedByTheMeter`
-- **Measured:** a shard at its widest (56 boxes of 64-byte UIDs, every figure and instant at its largest, and its last pass) is 15,188 bytes, within the positions register's small value bound of 16,384. The 32 shards file 1,792 boxes, but boxes hash to them unevenly: simulated, some shard is full 0.8% of the time at 1,100 boxes, live and retained, 4.7% at 1,200 and 23% at 1,300.
+  - `internal/sandbox.TestAHomeCountsItsBoundCapacityAndItsRequestUntilBound`
+  - `internal/sandbox.TestAHomeCountsWhileItWaitsAndStopsAtItsDeletion`
+  - `internal/sandbox.TestAGoneHomeIsFoldedWithoutTheSumFalling`
+  - `internal/sandbox.TestAFullShardCountsWhatItFilesAndLeavesTheRest`
+  - `internal/sandbox.TestAStalePassFilesNoHome`
+  - `internal/sandbox.TestAHomesFigureIsHeldAtTheLargest`
+  - `internal/sandbox.TestAPassOfTheHomeCellCountsEachHomeAtItsBoundSizeOnTheAPIServersClock`
+  - `internal/api.TestTheUsageTotalsCarryTheBoxHomeMeter`
+- **Measured:** a box meter shard at its widest (43 boxes of 64-byte UIDs, every figure and instant at its largest, and its last pass) is 14,708 bytes, and a box home meter shard at its widest (109 homes) 16,230, within the positions register's small value bound of 16,384. Both hash unevenly to their 32 shards: simulated, some box meter shard is likely full from about 850 boxes, live and retained, of the 1,376 it files, and some home shard 0.3% of the time at 2,400 homes and 11% at 2,700, of the 3,488.
 - **Tag-status:** unreleased
 
 ## The decision
 
-**What the `kubernetes` cell's boxes used is three cumulative meters on the
+**What the `kubernetes` cell's boxes used is four cumulative meters on the
 usage totals** (`GET /operate/v1/usage/totals`,
 [ADR-0190](0190-usage-totals-are-each-nodes-day-meters-kept-past-the-horizon.md)):
 `box_seconds`, the time box pods ran; `box_cpu_above_default_millicore_seconds`,
 the CPU they used above the block's `default_size`; and
-`box_memory_above_default_mib_seconds`, the memory they held above it. Each is
-a raw total, kept in milliseconds and rounded down to whole seconds once
-summed.
+`box_memory_above_default_mib_seconds`, the memory they held above it; and
+`box_home_gib_seconds`, the storage their home claims held. Each is a raw
+total. The first three are kept in milliseconds and rounded down to whole
+seconds once summed; a home's figure is rounded down to whole GiB-seconds once,
+from its bytes, so no total saturates short of millions of homes at the 1 TiB
+ceiling for a century.
 
 **One node at a time counts them: the box meter.** The `box-meter` duty, a
 `workers` singleton, runs every 15 seconds; every node whose configuration
@@ -99,7 +110,7 @@ and another fleet's box never is.
 removed: a deleted box pod goes at once and frees its room in the quota.
 
 **The figures are kept per box, in fixed shards that only grow.** The
-positions register's `box_meter` class holds 32 shards, each filing up to 56
+positions register's `box_meter` class holds 32 shards, each filing up to 43
 boxes by their pod's UID (the shard is the UID's FNV-1a hash), never swept. A
 box the meter finds gone stays filed for five minutes, longer than any node
 takes from reading a pod to counting its end, so a late count raises the box's
@@ -118,10 +129,21 @@ paused process, cannot file again a box folded since it read the pods. A
 holder whose pass fails gives the duty back for a peer to take. The meter
 counts every box pod in the namespace, which the engine manages alone.
 
+**A box's home is counted by the same pass, apart from its pod.** A kept home
+is a claim that outlives its pod, waiting for its conversation's next turn,
+so pod time does not count it. Each pass also lists the fleet's home claims
+and raises each one's figure, its size times its life from its creation to
+its deletion, else to the API server's time, owned by a box or waiting alike.
+Its size is its volume's capacity once bound, which a provisioner may round up
+past the request, and its request until then. The `box_home_meter` class
+holds them in 32 shards of up to 109 homes, by the claim's UID, filed, folded
+and judged stale as a box is. No node counts a claim's end: a claim deleted
+between two passes loses at most the time since the last.
+
 **The totals read the meter after the epoch's mark, from the store's leader.**
-A box meter that holds less than the largest totals answered under the epoch
-proves the store lost figures, and begins a new epoch as a copy that went back
-does. The box meter's buckets are restored with the rest of the estate, and a
+A box or box home meter that holds less than the largest totals answered under
+the epoch proves the store lost figures, and begins a new epoch as a copy that
+went back does. The meters' buckets are restored with the rest of the estate, and a
 restore mints a new epoch, as ADR-0190 decides.
 
 ## Why the obvious alternative is wrong

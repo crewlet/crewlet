@@ -1,110 +1,156 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A GROK BUILD RUN'S REQUESTS ARE COUNTED OFF ITS SESSION'S usage.json
-// ([Grok.storeRequests]): 2.0.15's stream prints a zero `usage` line before
-// each response's calls and one total a turn, so its lines count no requests.
-// session.modelCalls does, a subagent's included, but is WRITTEN ONCE A TURN
-// ENDS, 0.16 s after its last answer and never while it runs (measured,
-// sampled every 50 ms): a live count shows a turn's requests once it ends, and
-// Grok's own --max-turns holds the cap meanwhile. Added where the session
-// keeps a trace: a new session's title request (none on a resume), and one
-// request a compaction grok-session-tally counts (one made three, measured),
-// so the count stays at or under what the run made. A turn SIGTERM ends
-// records no call (measured: 0).
+// A GROK BUILD RUN'S REQUESTS ARE ITS AGENT HOST'S DAEMON LOG LINES
+// ([grokUsagePrefix]), its spend and its count alike: 2.0.15 writes one a
+// request as it is answered, a subagent's (under its own conversation), the
+// session title's and a compaction's included, and none for a request a 429
+// refused (its retry writes one). Measured against a stand-in: 8 for 8, 10 for
+// 10, and the 6 answered before a SIGKILL all there after it. Every grok
+// process writes a log of its own (`daemon-<pid>-<hex>.log`) under
+// [Paths.GrokDaemonLogs], which no setting moves but GROK_HOME (unset for a
+// run), and exits with grok. A box runs one job at a time
+// ([sandbox.PriorBox.ContinuesIn]), so every line past the launch's sizes is
+// the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's and
+// a compaction's, and usage.json is written once a turn ends.
 
-// grokRunStart is the part of a run's script that records where the run
-// begins in its session, for its count ([Paths.GrokRunStart]): the session's
-// id, its usage.json and grok-session-tally as they stand, and `new` where the
-// run starts the session.
+// grokUsagePrefix opens a daemon log's line for one answered request, a JSON
+// object after it ([grokDaemonLine]).
+const grokUsagePrefix = "xai-grok-agent-host usage "
+
+// grokUsageMark is the type of the line a run's script adds to its stream once
+// its harness exits, before the daemon log lines past the launch
+// ([grokDaemonUsage]); the main record's mark ends them.
+const grokUsageMark = "crewlet.grok_usage"
+
+// grokRunStart is the part of a run's script that records, as it begins, each
+// daemon log's size in bytes and name, a line each ([Paths.GrokDaemonStart]);
+// none written means the run's requests are not counted off the logs.
 func grokRunStart(paths Paths) string {
 	q := shellword.Quote
-	start := q(paths.GrokRunStart())
-	return `rm -rf ` + start + ` && mkdir -p ` + start + ` && { [ "$sf" = -r ] || echo new > ` + start + `/new; } && ` +
-		`x=` + q(paths.GrokSessions()) + `/"$s" && { [ ! -f "$x/usage.json" ] || cp "$x/usage.json" ` + start + `/usage.json; } && ` +
-		`{ [ ! -f "$x/grok-session-tally" ] || cp "$x/grok-session-tally" ` + start + `/tally.json; } && ` +
-		`printf '%s\n' "$s" > ` + start + `/session || echo 'crewlet: where the run began in its session was not recorded, so its requests are counted at its end alone' >&2` + "\n"
+	start := q(paths.GrokDaemonStart())
+	return `rm -f ` + start + ` && { for f in ` + q(paths.GrokDaemonLogs()) + `/*.log; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s %s\n' "$(wc -c < "$f" | tr -d ' ')" "${f##*/}"; fi; done; } > ` +
+		start + `.next && mv -f ` + start + `.next ` + start +
+		` || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
 }
 
-// grokUsageFile is what the count reads of a session's usage.json.
-type grokUsageFile struct {
-	Session struct {
-		ModelCalls int `json:"modelCalls"`
-	} `json:"session"`
+// grokDaemonPast is the shell that prints the daemon logs' request lines
+// written since the launch: each log from its last byte then (a line's end,
+// read as an empty line), one it did not list whole, and each cut on a line
+// of its own, so a line a killed process left unended joins no other. No
+// arithmetic: a size off wc may pass a 32-bit shell's integers.
+func grokDaemonPast(paths Paths) string {
+	q := shellword.Quote
+	return `for f in ` + q(paths.GrokDaemonLogs()) + `/*.log; do if [ -f "$f" ] && [ ! -L "$f" ]; then ` +
+		`o=$(awk -v n="${f##*/}" '$2 == n { print $1; exit }' ` + q(paths.GrokDaemonStart()) + `); ` +
+		`if [ -z "$o" ] || [ "$o" = 0 ]; then cat "$f"; else tail -c +"$o" "$f"; fi; echo; fi; done | grep ` + q("^"+grokUsagePrefix)
 }
 
-// grokTally is what the count reads of a session's grok-session-tally.
-type grokTally struct {
-	Compactions int `json:"compactions"`
+// grokDaemonUsage is the part of a run's script that adds to its stream, once
+// its harness has exited, the mark and the request lines the daemon logs
+// gained ([grokDaemonPast]); nothing where the launch recorded no sizes.
+func grokDaemonUsage(paths Paths) string {
+	return `if [ -f ` + shellword.Quote(paths.GrokDaemonStart()) + ` ]; then printf '\n%s\n' ` +
+		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; ` + grokDaemonPast(paths) + `; fi` + "\n"
 }
 
-// storeRequests implements [storeCounted]: the requests the run's session
-// records past where the run began, as the note above says; ok is false until
-// the script has recorded where it began. Reads of the box's files, no exec.
+// storeRequests implements [storeCounted]: the requests the daemon logs gained
+// since the launch, one an invocation however often written; ok is false
+// until the script has recorded the logs' sizes. ONE EXEC A READ, as a box
+// lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
-	start := paths.GrokRunStart()
-	raw, err := box.ReadFile(ctx, start+"/session")
+	q := shellword.Quote
+	res, err := box.Exec(ctx, `[ -f `+q(paths.GrokDaemonStart())+` ] || exit 0; `+grokDaemonPast(paths)+
+		` | awk 'match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { print "requests " n + 0 }'`,
+		sandbox.ExecOptions{})
 	if err != nil {
-		return 0, false, fmt.Errorf("executor: reading where the run began in its Grok Build session: %w", err)
+		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
 	}
-	session := strings.TrimSpace(string(raw))
-	if !sandbox.ValidSessionID(session) {
+	out := strings.TrimSpace(res.Stdout)
+	if out == "" {
 		return 0, false, nil
 	}
-	read := func(file string, into any) error {
-		b, err := box.ReadFile(ctx, file)
-		switch {
-		case err != nil:
-			return fmt.Errorf("executor: reading %s to count the run's requests: %w", file, err)
-		case len(b) == 0:
-			return nil
-		}
-		if err := json.Unmarshal(b, into); err != nil {
-			return fmt.Errorf("executor: %s does not read as Grok Build 2.0.15 writes it: %w", file, err)
-		}
-		return nil
+	count, said := strings.CutPrefix(out, "requests ")
+	n, err := strconv.Atoi(count)
+	if !said || err != nil || n < 0 {
+		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs answered %q: %s",
+			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit))
 	}
-	dir := paths.GrokSessions() + "/" + session
-	var before, now grokUsageFile
-	var tallied, tally grokTally
-	for file, into := range map[string]any{start + "/usage.json": &before, dir + "/usage.json": &now,
-		start + "/tally.json": &tallied, dir + "/grok-session-tally": &tally} {
-		if err := read(file, into); err != nil {
-			return 0, false, err
-		}
+	return n, true, nil
+}
+
+// grokDaemonLine is what a run reads of a daemon log's request line, after its
+// prefix: the invocation, read once however often written, and its tokens,
+// inputTokens the whole prompt with its cached share in it and outputTokens
+// the reply with its reasoning in it (measured on 2.0.15 against a stand-in
+// stating 1,000 in with 400 cached and 7 out with 5 reasoning: 1000, 400, 7).
+type grokDaemonLine struct {
+	Usage struct {
+		InvocationID string `json:"invocationId"`
+		Usage        *struct {
+			InputTokens        *int `json:"inputTokens"`
+			OutputTokens       *int `json:"outputTokens"`
+			InputTokensDetails struct {
+				CachedTokens int `json:"cachedTokens"`
+			} `json:"inputTokensDetails"`
+		} `json:"usage"`
+	} `json:"usage"`
+}
+
+// grokDaemon is a run's requests off the daemon log lines its script added
+// ([grokUsageMark]): read says the script added them, partial that one did not
+// read as 2.0.15 writes it, so the figure is not whole.
+type grokDaemon struct {
+	read, partial bool
+	seen          idSet
+	spent         runSpend
+}
+
+// line reads one line after the mark.
+func (g *grokDaemon) line(line []byte) {
+	rest, ok := bytes.CutPrefix(line, []byte(grokUsagePrefix))
+	var l grokDaemonLine
+	if !ok || json.Unmarshal(rest, &l) != nil || l.Usage.InvocationID == "" || l.Usage.Usage == nil ||
+		l.Usage.Usage.InputTokens == nil || l.Usage.Usage.OutputTokens == nil {
+		g.partial = true
+		return
 	}
-	n := max(now.Session.ModelCalls-before.Session.ModelCalls, 0)
-	if n > 0 {
-		fresh, err := box.ReadFile(ctx, start+"/new")
-		if err != nil {
-			return 0, false, fmt.Errorf("executor: reading whether the run started its Grok Build session: %w", err)
-		}
-		if len(fresh) > 0 {
-			n++
-		}
+	u := l.Usage.Usage
+	in, cached, out := *u.InputTokens, u.InputTokensDetails.CachedTokens, *u.OutputTokens
+	if in < 0 || out < 0 || cached < 0 || cached > in {
+		g.partial = true
+		return
 	}
-	return n + max(tally.Compactions-tallied.Compactions, 0), true, nil
+	if g.seen.has(l.Usage.InvocationID) {
+		return
+	}
+	g.seen.add(l.Usage.InvocationID)
+	g.spent.input += in - cached
+	g.spent.cacheRead += cached
+	g.spent.output += out
 }
 
 // grokMemoryWritten is the part of a run's script that marks its stream
 // ([grokMemoryMark]) where the run wrote under ~/.grok/memory-v2 anyway:
 // `--no-memory` keeps memory-v2 off unless a requirements.toml turns it on,
 // and then its capture requests are in no count, so the run's figure is short
-// ([grokEvents.spendGap]). A file newer than where the run began is the run's;
-// where that was not recorded, any file is, since a figure said to be short
-// when it is whole misleads less than the reverse. Before the main record's
-// mark, after which every line is the record's.
+// ([grokEvents.spendGap]). A file newer than the launch's record of the daemon
+// logs ([grokRunStart]) is the run's; where none was written, any file is,
+// since a figure said to be short when it is whole misleads less than the
+// reverse. Before the daemon lines' mark, after which every line is a log's.
 func grokMemoryWritten(paths Paths) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -f %[2]s ]; then gf=$(find "$gm" -type f -newer %[2]s 2> /dev/null | head -n 1); else gf=$(find "$gm" -type f 2> /dev/null | head -n 1); fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
-`, q(paths.GrokHome()), q(paths.GrokRunStart()+"/session"), q(`{"type":"`+grokMemoryMark+`"}`))
+`, q(paths.GrokHome()), q(paths.GrokDaemonStart()), q(`{"type":"`+grokMemoryMark+`"}`))
 }

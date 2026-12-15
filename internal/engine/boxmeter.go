@@ -81,6 +81,12 @@ func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) bool {
 	return meterManager(ctx, e.sandboxManager(), claim, roster)
 }
 
+// kubeCellMeter is the kubernetes cell's meter pass ([sandbox.KubeBoxes.Meter],
+// [sandbox.KubeHomes.Meter]).
+type kubeCellMeter interface {
+	Meter(ctx context.Context, roster sandbox.NodeRoster) error
+}
+
 // meterManager meters manager's kubernetes backend, where it has one and
 // claim says this node holds the duty, sweeping the boxes of nodes roster
 // says left the fleet, and reports whether the pass failed.
@@ -93,7 +99,7 @@ func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.
 	if err != nil {
 		return false
 	}
-	boxes, ok := provider.(*sandbox.KubeBoxes)
+	boxes, ok := provider.(kubeCellMeter)
 	if !ok {
 		return false
 	}

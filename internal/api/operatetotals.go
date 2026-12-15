@@ -51,12 +51,13 @@ const (
 	MeterLLMOutputTokens = "llm_output_tokens"
 	MeterToolCalls       = "tool_calls"
 
-	// The kubernetes boxes' meters (ADR-0197): box time in seconds, and CPU
-	// in millicore-seconds and memory in MiB-seconds above the default box
-	// size.
+	// The kubernetes boxes' meters (ADR-0197): box time in seconds, CPU in
+	// millicore-seconds and memory in MiB-seconds above the default box
+	// size, and the storage their homes held in GiB-seconds.
 	MeterBoxSeconds            = "box_seconds"
 	MeterBoxCPUAboveDefault    = "box_cpu_above_default_millicore_seconds"
 	MeterBoxMemoryAboveDefault = "box_memory_above_default_mib_seconds"
+	MeterBoxHomeStorage        = "box_home_gib_seconds"
 )
 
 // usageTotalsAttempts bounds the compare-and-set on the epoch's high-water
@@ -121,13 +122,14 @@ func operateAgents(agents map[string]int64) []OperateAgent {
 	return out
 }
 
-// boxMeterTotals is the box meter's figures by name, each in whole seconds,
-// rounded down once summed.
-func boxMeterTotals(f coord.BoxMeterFigures) map[string]int64 {
+// boxMeterTotals is the box meter's figures, each in whole seconds rounded
+// down once summed, and the box home meter's total in GiB-seconds, by name.
+func boxMeterTotals(f coord.BoxMeterFigures, homeGiBSeconds int64) map[string]int64 {
 	return map[string]int64{
 		MeterBoxSeconds:            f.BoxMS / 1000,
 		MeterBoxCPUAboveDefault:    f.CPUMilliMS / 1000,
 		MeterBoxMemoryAboveDefault: f.MemoryMiBMS / 1000,
+		MeterBoxHomeStorage:        homeGiBSeconds,
 	}
 }
 
@@ -242,13 +244,19 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 		// THE BOX METER AFTER THE SERIES, so it holds at least every box
 		// figure the mark was raised to.
 		var boxes coord.BoxMeterFigures
+		var homes int64
 		if a.operate.Boxes != nil {
 			if boxes, err = coord.BoxMeterTotals(ctx, a.operate.Boxes); err != nil {
 				unavailable("the box meter", err)
 				return
 			}
+			if homes, err = coord.BoxHomeMeterTotal(ctx, a.operate.Boxes); err != nil {
+				unavailable("the box home meter", err)
+				return
+			}
 		}
-		next, elided, write, wentBack := settleUsageTotals(series.Epoch, copied, boxMeterTotals(boxes), a.now())
+		next, elided, write, wentBack := settleUsageTotals(series.Epoch, copied, boxMeterTotals(boxes, homes),
+			a.now())
 		if write {
 			var landed bool
 			if next, landed, err = a.operate.Totals.SetUsageTotalsEpoch(ctx, next); err != nil {

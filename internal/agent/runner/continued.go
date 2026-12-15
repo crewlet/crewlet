@@ -598,8 +598,8 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // left out, with the leads it opens with of its own (leads.go). Brief and
 // Recreated are for the box left kept here ([BaseBasis.Box]); Restored for its
 // home sealed ([BaseBasis.Sealed]); Taken and Gone for a new box where a box
-// kept anywhere ([BaseBasis.KeptOn]) was taken or is gone, Elsewhere where it
-// is on another node; Replaced for any other. The base's turn, home and
+// kept anywhere ([BaseBasis.KeptOn], [BaseBasis.BoxLost]) was taken or is
+// gone, Elsewhere where it is on another node; Replaced for any other. The base's turn, home and
 // removed paths are the engine's record, defused under the launching
 // segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
@@ -618,8 +618,8 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	fresh = strings.TrimSpace(fresh)
 	out := &SessionContinuation{Basis: basis, Replaced: prompts.BuildNextTurn(next) + "\n\n" + fresh, Told: told}
 	if kept := base.Box; kept != nil {
-		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or its
-		// container made again, the paths its scan removed defused as the box's
+		// THE BOX THAT TURN LEFT, kept here: the lead in it, as kept or made
+		// again over its home, the paths its scan removed defused as the box's
 		// own code named them.
 		inPlace := next
 		inPlace.Box = prompts.NextBoxKept
@@ -632,15 +632,25 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		out.Brief = prompts.BuildNextTurn(inPlace) + "\n\n" + fresh
 		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
 	}
-	if base.Box != nil || base.KeptOn != "" {
-		// A BOX KEPT, waiting here or on the node its end names: the leads for
-		// a new box where another turn took it or its home is gone, whether
-		// before this probe or after. The node's record says which, so they
-		// are the sandbox's to pick (internal/sandbox's takeKeptBox).
-		taken, gone := next, next
+	if base.Box != nil || base.KeptOn != "" || base.BoxLost {
+		// A BOX KEPT, waiting here, on the node its end names, or let go since:
+		// the leads for a new box where another turn took it or its home is
+		// gone, whether before this probe or after. The keeper's record says
+		// which, so they are the sandbox's to pick (internal/sandbox's
+		// takeKeptBox).
+		taken, gone, unreachable := next, next, next
 		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
+		unreachable.Box = prompts.NextBoxUnreachable
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
+		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
+	}
+	if base.Box != nil || base.KeptOn != "" || base.BoxLost || base.Sealed != nil {
+		// A BOX KEPT OR SEALED that no longer fits this turn's harness, cell,
+		// image or setup: the take's or the restore's to judge.
+		mismatch := next
+		mismatch.Box = prompts.NextBoxMismatch
+		out.Mismatch = prompts.BuildNextTurn(mismatch) + "\n\n" + fresh
 	}
 	if sealed := base.Sealed; sealed != nil {
 		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
@@ -2111,10 +2121,14 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Taken}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
+			case d.Moved == executorkeep.BoxClaimUnreachable:
+				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
 			case d.Moved == executorkeep.BoxRestoreBusy:
 				handed = prompts.Prompt{Text: b.kept.Unrestored}
+			case d.Moved == executorkeep.BoxMismatch:
+				handed = prompts.Prompt{Text: b.kept.Mismatch}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

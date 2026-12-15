@@ -43,7 +43,8 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 			t.Errorf("the recreated box's lead lacks %q:\n%s", want, recreated)
 		}
 	}
-	for _, never := range []string{"new box", "tools and uncommitted"} {
+	// "container" is false of a kubernetes home's new pod, which this lead serves too.
+	for _, never := range []string{"new box", "tools and uncommitted", "container"} {
 		if strings.Contains(recreated, never) {
 			t.Errorf("the recreated box's lead says %q:\n%s", never, recreated)
 		}
@@ -63,10 +64,28 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 	}
 	gone := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxGone})
-	for _, want := range []string{"its files are gone from the node's disk", "You are in a new box"} {
+	for _, want := range []string{"its files are gone from where it was kept", "You are in a new box"} {
 		if !strings.Contains(gone, want) {
 			t.Errorf("the gone box's lead lacks %q:\n%s", want, gone)
 		}
+	}
+
+	mismatch := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxMismatch})
+	for _, want := range []string{"has changed since", "where its boxes run", "no longer fits", "You are in a new box"} {
+		if !strings.Contains(mismatch, want) {
+			t.Errorf("the lead of a run whose box no longer fits lacks %q:\n%s", want, mismatch)
+		}
+	}
+
+	unreachable := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnreachable})
+	for _, want := range []string{"kept on storage that no node could reach", "so it is gone",
+		"You are in a new box"} {
+		if !strings.Contains(unreachable, want) {
+			t.Errorf("the lead of a run whose box no node reached lacks %q:\n%s", want, unreachable)
+		}
+	}
+	if strings.Contains(unreachable, "node's disk") {
+		t.Errorf("the lead of a run whose box no node reached names a node's disk:\n%s", unreachable)
 	}
 
 	unsealed := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnsealed})
