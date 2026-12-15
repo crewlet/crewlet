@@ -405,7 +405,14 @@ var harnessMemory = map[string]memoryStore{
 			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
-		// Its extractor's own state beside each project's notes, and the dream's lock.
+		// Its extractor's own state beside each project's notes, and the dream's
+		// lock. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
+		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
+		// no new user message to skip its extraction (extract.ts,
+		// hasNewUserMessages), and every launch brings one; the extractor is handed
+		// the session's newest entries either way (client.ts,
+		// captureCacheSafeParams). Its mark of an index left to rebuild goes too: the
+		// next note written rebuilds the index whole.
 		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
 			qwenMemoryDir + "/**/consolidation.lock"},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]).
