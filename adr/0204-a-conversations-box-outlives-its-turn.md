@@ -69,6 +69,9 @@
   - `internal/sandbox.TestAWatchThatJudgedAHomeBeforeItsTakeLeavesItTaken`
   - `internal/sandbox.TestAKeepRecordsItsHomeOnceItLandedAndOverNoTake`
   - `internal/sandbox.TestATakenHomeIsRecordedTakenHoweverItsTakeEnds`
+  - `internal/sandbox.TestATakenHomeIsRecordedTakenByWhateverEndsItsBox`
+  - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
+  - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
   - `internal/maintenance.TestWhyAKeptHomeWentIsSweptAtTheAgeItsBoxIsContinuedIn`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s. A kubernetes home's node-local floor, on kind (Kubernetes v1.37.0, one node, the `local-path` provisioner, no attach) over five rounds with a home of 46,900 files and 3,484 MiB: a new claim bound 2.1-3.4 s after it and its first pod were made, that pod ready at 3.7-4.7 s; a new pod on the kept claim ready in 0.6-0.9 s, every file and byte there; a deleted claim's volume gone in 5.2-10.1 s. A cloud volume's attach, and a force-detach from a lost node, come on top
@@ -109,9 +112,16 @@ each the fallback for the one before:
    failed leaves none. Every write is a compare-and-swap, and `taken` is
    replaced only by its taker's own reason: a deleter that judged the claim
    before the take lands after it. The taker writes it again at its keep or its
-   drop, and the orphan sweep for a taker that died. A write the store refuses
+   drop, and the orphan sweep for a taker that died. While a taken home's box
+   lives its claim names the taker, and goes with the box's pod where nothing
+   keeps it, so the pod names the turn that left the home, and whatever ends
+   the box writes `taken` before deleting the pod: no node has to remember
+   that the store was away at the take. A write the store refuses
    blocks neither the keep, the take nor the delete: a keep's counts an
-   outside deletion as `not_kept`, a reason's leaves `gone`. The maintenance
+   outside deletion as `not_kept`, a reason's leaves `gone`, and so does
+   `taken` where the store refused it at the take and at every write after
+   (the box's end tries past an election of the store's leader), or at the
+   take alone and the pod was then deleted outside the engine. The maintenance
    sweep, not the cell, removes a record seven days after its last write, so
    a company that drops the cell keeps none. The engine's account gets, lists,
    creates, updates and deletes claims in the boxes namespace, and nothing more (no

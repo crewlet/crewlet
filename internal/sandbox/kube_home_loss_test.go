@@ -9,10 +9,12 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -636,4 +638,203 @@ func TestABoxKeptOnANodesDiskIsNotAskedOfTheCell(t *testing.T) {
 		counted != "fresh/elsewhere" {
 		t.Errorf("the take of a box node-9 keeps = %q, counted %q; want elsewhere", loss, counted)
 	}
+}
+
+// A BOX WAITING ON THIS NODE'S DISK FITS NO KUBERNETES LAUNCH: its conversation
+// moved to the cluster, so no turn continues in it, and it is let go and counted
+// `mismatch` rather than left to hold disk until its age.
+//
+// Mutation: look for it among the cell's homes, which hold none, and it is
+// counted `not_kept` with its box left; this goes red.
+func TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	node := sandbox.NewKeptHomesNode(t, f.homes(t, "f1eet/node-1"), f.cluster.Now())
+	onDisk := node.KeepOnDisk(t, "t1")
+	if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxMismatch ||
+		counted != "fresh/mismatch" {
+		t.Errorf("the launch on the cluster = %q, counted %q; want mismatch", loss, counted)
+	}
+	if r, there := onDisk(); there || r.Gone != executorkeep.BoxMismatch {
+		t.Errorf("the box is there %v, its record gone as %q; want it let go as mismatch", there, r.Gone)
+	}
+}
+
+// A LAUNCH CANCELLED AS ITS HOME WENT IS STILL TOLD WHY: the claim was read gone
+// past the cancellation, so its reason is too.
+//
+// Mutation: read the reason under the launch's context and this goes red.
+func TestALaunchCancelledAsItsHomeWentReadsWhy(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	_, read := keepOne(t, f, f.homes(t, "f1eet/node-1"))
+	homes := f.homesOver(t, "f1eet/node-2", time.Time{}, &lossUses{KubeUses: f.uses})
+	kept, _, err := f.uses.KeptHome(t.Context(), "t1")
+	if err != nil {
+		t.Fatalf("KeptHome: %v", err)
+	}
+	kept.Loss = string(executorkeep.BoxAged)
+	if wrote, err := f.uses.UpdateKeptHome(t.Context(), kept); err != nil || !wrote {
+		t.Fatalf("UpdateKeptHome = %v, %v", wrote, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	onClaims(f, "get", func(action k8stesting.Action) (bool, error) {
+		cancel()
+		return true, apierrors.NewNotFound(corev1.Resource("persistentvolumeclaims"),
+			action.(k8stesting.GetAction).GetName())
+	})
+	lost, err := homes.KeptRecords().Take(ctx, read.Box, read.Turn, "t2")
+	if err != nil || lost != executorkeep.BoxAged || ctx.Err() == nil {
+		t.Errorf("Take = %q, %v (cancelled %v); want aged", lost, err, ctx.Err() != nil)
+	}
+}
+
+// tookWhileAway has t2 take the home t1 left into a new pod while the store
+// answers nothing, so its record still says gone. It answers the taker's homes,
+// their store, up again, and the new box.
+func tookWhileAway(t *testing.T, f *kubeFixture) (*sandbox.KubeHomes, *lossUses, sandbox.Sandbox) {
+	t.Helper()
+	uses := &lossUses{KubeUses: f.uses}
+	homes := f.homesOver(t, "f1eet/node-1", time.Time{}, uses)
+	_, read := keepOneFor(t, f, homes, "swe")
+	uses.down.Store(true)
+	takenBy(t, homes, read, "t2")
+	box, _, err := homes.TakeBox(t.Context(), read, conversing("t2"))
+	if err != nil {
+		t.Fatalf("TakeBox: %v", err)
+	}
+	uses.down.Store(false)
+	if got := lossOf(t, f, "t1"); got != executorkeep.BoxGone {
+		t.Fatalf("the record says the home went as %q, want gone: the store was away at the take", got)
+	}
+	return homes, uses, box
+}
+
+// A TAKEN HOME IS RECORDED TAKEN BY WHATEVER ENDS ITS BOX, before the pod goes
+// and its claim with it, where the store was away at the take: the node that
+// took it, another once that one restarted, or the meter removing the ended pod
+// its node left. Until then its claim says so, and a sibling reads it there.
+//
+// Mutation: name no turn on the pod, write nothing at any of these ends, or
+// write it once the pod is deleted, and a case goes red.
+func TestATakenHomeIsRecordedTakenByWhateverEndsItsBox(t *testing.T) {
+	t.Parallel()
+	kill := func(t *testing.T, homes *sandbox.KubeHomes, box sandbox.Sandbox) {
+		if err := homes.Kill(t.Context(), box.ID()); err != nil {
+			t.Errorf("Kill: %v", err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		end  func(t *testing.T, f *kubeFixture, taker *sandbox.KubeHomes, box sandbox.Sandbox)
+	}{
+		{"its own node", func(t *testing.T, _ *kubeFixture, taker *sandbox.KubeHomes, box sandbox.Sandbox) {
+			kill(t, taker, box)
+		}},
+		{"another node", func(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, box sandbox.Sandbox) {
+			kill(t, f.homes(t, "f1eet/node-2"), box)
+		}},
+		{"the meter, of a pod its node left", func(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, box sandbox.Sandbox) {
+			f.cluster.End(box.ID(), corev1.PodFailed, "Error")
+			f.cluster.Advance(sandbox.KubeEndedGrace + time.Minute)
+			if err := f.homes(t, "f1eet/node-2").Meter(t.Context(), nil); err != nil {
+				t.Errorf("Meter: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			taker, _, box := tookWhileAway(t, f)
+			node := sandbox.NewKeptHomesNode(t, f.homes(t, "f1eet/node-3"), f.cluster.Now())
+			if loss, counted := node.Take(t, "t1", "t3", conversing("t3")); loss != executorkeep.BoxTaken ||
+				counted != "fresh/taken" {
+				t.Errorf("a sibling's take while the box lives = %q, counted %q; want taken", loss, counted)
+			}
+			var atDelete atomic.Value
+			f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "pods",
+				func(k8stesting.Action) (bool, runtime.Object, error) {
+					kept, _, _ := f.uses.KeptHome(context.Background(), "t1")
+					atDelete.CompareAndSwap(nil, kept.Loss)
+					return false, nil, nil
+				})
+			tc.end(t, f, taker, box)
+			if _, held := f.cluster.Pod(box.ID()); held || len(f.cluster.Claims()) != 0 {
+				t.Fatalf("the pod is held %v, claims %v; want both gone", held, f.cluster.Claims())
+			}
+			if got := atDelete.Load(); got != string(executorkeep.BoxTaken) {
+				t.Errorf("at the pod's delete the record said %v, want taken", got)
+			}
+			if loss, counted := node.Take(t, "t1", "t4", conversing("t4")); loss != executorkeep.BoxTaken ||
+				counted != "fresh/taken" {
+				t.Errorf("a sibling's take once the box ended = %q, counted %q; want taken", loss, counted)
+			}
+		})
+	}
+}
+
+// A BOX'S END WAITS FOR A STORE THAT COMES BACK, LONGER THAN A TAKE DOES, AND
+// ENDS ALL THE SAME FOR ONE THAT DOES NOT: that one leaves the record as it
+// was, and says so. A reason the taker gave already stays.
+//
+// Mutation: try it as often as a take does, keep the pod where the write
+// failed, or write taken over claim_unreachable, and this goes red.
+//
+// Not parallel: it captures the process-wide logger ([sandbox.CapturedLogs]).
+func TestABoxesEndOutwaitsAStoreThatIsAway(t *testing.T) {
+	ended := func(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, box sandbox.Sandbox,
+		want executorkeep.BoxLoss) {
+		t.Helper()
+		sandbox.RetryKubeTooksEvery(homes.KubeBoxes, time.Millisecond)
+		if err := homes.Kill(t.Context(), box.ID()); err != nil {
+			t.Errorf("Kill: %v", err)
+		}
+		if _, held := f.cluster.Pod(box.ID()); held {
+			t.Error("the box's pod is still there")
+		}
+		if got := lossOf(t, f, "t1"); got != want {
+			t.Errorf("the record says the home went as %q, want %q", got, want)
+		}
+	}
+	t.Run("back within it", func(t *testing.T) {
+		f := newKeptKube(t)
+		homes, uses, box := tookWhileAway(t, f)
+		uses.down.Store(true)
+		reads := 0
+		var read func()
+		read = func() {
+			if reads++; reads > retry.DefaultBackoff.Steps {
+				uses.down.Store(false) // PAST A TAKE'S LAST TRY
+				return
+			}
+			uses.beforeRead = read
+		}
+		uses.beforeRead = read
+		ended(t, f, homes, box, executorkeep.BoxTaken)
+	})
+	t.Run("never back", func(t *testing.T) {
+		f := newKeptKube(t)
+		homes, uses, box := tookWhileAway(t, f)
+		uses.down.Store(true)
+		logs := sandbox.CapturedLogs(t)
+		ended(t, f, homes, box, executorkeep.BoxGone)
+		if said := logs(); !strings.Contains(said, "kubernetes_home_loss_unrecorded") ||
+			!strings.Contains(said, "turn_id=t1") {
+			t.Errorf("the end said nothing of the write it lost:\n%s", said)
+		}
+	})
+	t.Run("the taker's reason given", func(t *testing.T) {
+		f := newKeptKube(t)
+		homes, _, box := tookWhileAway(t, f)
+		kept, _, err := f.uses.KeptHome(t.Context(), "t1")
+		if err != nil {
+			t.Fatalf("KeptHome: %v", err)
+		}
+		kept.Loss = string(executorkeep.BoxClaimUnreachable)
+		if wrote, err := f.uses.UpdateKeptHome(t.Context(), kept); err != nil || !wrote {
+			t.Fatalf("UpdateKeptHome = %v, %v", wrote, err)
+		}
+		ended(t, f, homes, box, executorkeep.BoxClaimUnreachable)
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -70,6 +71,47 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 		now: func() time.Time { return rig.now }}
 	n.manager = m
 	return n
+}
+
+// KeepOnDisk puts a container cell beside the kubernetes one and leaves the box
+// base kept waiting on this node's disk, as base's end names it. It answers the
+// box's record in the node's file, and whether the box is still there.
+func (n *KeptHomesNode) KeepOnDisk(t *testing.T, base string) func() (KeptBox, bool) {
+	t.Helper()
+	disk := newKeepingProvider(n.rig.provider)
+	kube, err := n.manager.Provider(Kubernetes)
+	if err != nil {
+		t.Fatalf("the kubernetes cell: %v", err)
+	}
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube, Container: disk},
+		Runners: map[string]Runner{"claude-code": n.rig.runner}, KeptBoxesMaxBytes: 32 << 30})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	box, err := disk.Create(t.Context(), Spec{Placement: Container, TurnID: base})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	n.manager, n.rig.coordinator.node, n.KeptOn = m, "node-1", "node-1"
+	n.rig.coordinator.SetManager(m)
+	store := newKeptStore()
+	n.rig.coordinator.kept.store = store
+	if err := store.Keep(t.Context(), KeptBox{Box: box.ID(), Turn: base, Handle: "swe", Harness: "claude-code",
+		Placement: Container, SetupKey: disk.key, KeptAt: n.rig.now,
+		BoxSince: coord.StoredOn[coord.InRuns](n.rig.now)}); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
+	return func() (KeptBox, bool) {
+		r, _ := store.record(box.ID())
+		return r, disk.Box(box.ID()) != nil
+	}
+}
+
+// CapturedLogs is what the process logs from here to t's end, for a case that
+// runs alone: the logger is the process's.
+func CapturedLogs(t *testing.T) func() string {
+	t.Helper()
+	return captureLogs(t).String
 }
 
 // Pass moves the node's clocks, its runs bucket's among them, on by d.

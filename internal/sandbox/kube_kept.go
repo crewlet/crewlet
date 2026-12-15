@@ -39,9 +39,12 @@ import (
 // the resourceVersion it read, and every delete too, so a take and a sweep
 // racing for one claim cannot both win.
 
-// The labels and annotations of a home claim, and the pod annotation naming it.
+// The labels and annotations of a home claim, and its pod's: the claim it
+// mounts and, where the box took a kept home, the turn that left it
+// ([KubeBoxes.noteTook]).
 const (
 	kubeAnnotateClaim     = "crewlet.ai/box-claim"
+	kubeAnnotateTook      = "crewlet.ai/box-took"
 	kubeLabelFleet        = "crewlet.ai/box-fleet"
 	kubeLabelKept         = "crewlet.ai/kept"
 	kubeLabelKeptBox      = "crewlet.ai/kept-box"
@@ -91,9 +94,10 @@ const kubeHomeLook = 15 * time.Second
 // owner and no waiting record before deleting it: a live node leaves one so
 // for at most a create's or a take's write, then its pod's create and
 // ownClaim's five reads and writes (11 calls), or a keep's disown, then its
-// pod's read and delete, its end's count ([kubeCountBudget]) and the record's
-// read and five reads and writes (13 calls): at [kubeCallBudget] a call and
-// DefaultRetry's 50 ms of backoff, 7 min 15 s. The sweep passes every
+// pod's read and delete, its end's count ([kubeCountBudget]), a taken home's
+// note ([kubeTookBudget]) and the record's read and five reads and writes (13
+// calls): at [kubeCallBudget] a call and DefaultRetry's 50 ms of backoff, 7 min
+// 27 s. The sweep passes every
 // [KubeMeterInterval], 40 times in the age, on the duty node's clock, so a new
 // duty node starts it over: later, which errs toward keeping.
 const kubeClaimOrphanAge = kubeStartBudget
@@ -105,13 +109,14 @@ const kubeKeepScanTimeout = 5 * time.Minute
 
 // kubeHomeWaits are a kept home's waits: a take's ([kubeClaimTakeWait]), a
 // new claim's provisioning ([kubeClaimProvisionWait]) and its look before
-// that starts ([kubeHomeLook]), and the sweep's ([kubeClaimOrphanAge]).
+// that starts ([kubeHomeLook]), the sweep's ([kubeClaimOrphanAge]), and the one
+// between a teardown's writes of a taken home ([kubeTookRetry]).
 type kubeHomeWaits struct {
-	take, provision, look, orphan time.Duration
+	take, provision, look, orphan, took time.Duration
 }
 
 var kubeHomeWaitsOf = kubeHomeWaits{take: kubeClaimTakeWait, provision: kubeClaimProvisionWait,
-	look: kubeHomeLook, orphan: kubeClaimOrphanAge}
+	look: kubeHomeLook, orphan: kubeClaimOrphanAge, took: kubeTookRetry}
 
 // errHomeUnprovisioned is a new home claim no provisioner bound within
 // [kubeClaimProvisionWait]: the box starts again on its pod's own home.
@@ -962,7 +967,7 @@ func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (executorke
 		c, readErr := s.boxes.claims().Get(read, name, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(readErr) || readErr == nil && c.DeletionTimestamp != nil:
-			return s.wentAs(ctx, turn)
+			return s.wentAs(read, turn)
 		case readErr == nil:
 			if r, waits := s.waitsFor(c, turn); !waits {
 				taker = cmp.Or(r.TakenBy, r.Turn)

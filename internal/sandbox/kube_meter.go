@@ -190,8 +190,10 @@ func (k *KubeBoxes) raise(
 }
 
 // removeEnded deletes the ended pod p, whose node left it past
-// [KubeEndedGrace], by its UID; its Secret goes with it.
+// [KubeEndedGrace], by its UID; its Secret goes with it, and a home it took is
+// written taken first, as [KubeBoxes.retire] does.
 func (k *KubeBoxes) removeEnded(ctx context.Context, p *corev1.Pod) {
+	k.noteTook(ctx, p)
 	err := k.delete(ctx, p.Name, p.UID)
 	switch {
 	case err == nil:

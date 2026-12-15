@@ -85,5 +85,9 @@ func (k KeptBox) ClaimName() string { return k.claim }
 // WaitKubeHomesWithin sets a kept home's waits: a take's, a new claim's
 // provisioning and its look, and the sweep's for an orphaned claim.
 func WaitKubeHomesWithin(k *KubeBoxes, take, provision, look, orphan time.Duration) {
-	k.homeWaits = kubeHomeWaits{take: take, provision: provision, look: look, orphan: orphan}
+	k.homeWaits = kubeHomeWaits{take: take, provision: provision, look: look, orphan: orphan, took: k.homeWaits.took}
 }
+
+// RetryKubeTooksEvery has k's teardowns write a taken home that often, as many
+// times as they do.
+func RetryKubeTooksEvery(k *KubeBoxes, every time.Duration) { k.homeWaits.took = every }

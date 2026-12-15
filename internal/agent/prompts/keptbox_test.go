@@ -71,7 +71,7 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	}
 
 	mismatch := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxMismatch})
-	for _, want := range []string{"has changed since", "no longer fits", "You are in a new box"} {
+	for _, want := range []string{"has changed since", "where its boxes run", "no longer fits", "You are in a new box"} {
 		if !strings.Contains(mismatch, want) {
 			t.Errorf("the lead of a run whose box no longer fits lacks %q:\n%s", want, mismatch)
 		}

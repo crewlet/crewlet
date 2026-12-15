@@ -1330,8 +1330,8 @@ func BuildNextTurn(m NextTurn) string {
 				"than a launch waits, so it was not restored. ")
 		case NextBoxMismatch:
 			w.WriteString("The box your last " + said.turn + " left was kept, but what this " + said.turn +
-				" runs with has changed since (its harness, its box's image or setup steps), so that box no" +
-				" longer fits and was let go. ")
+				" runs with has changed since (its harness, where its boxes run, or its box's image or setup" +
+				" steps), so that box no longer fits and was let go. ")
 		case NextBoxUnreachable:
 			w.WriteString("The box your last " + said.turn + " left was kept on storage that no node " +
 				"could reach in time, so it is gone. ")

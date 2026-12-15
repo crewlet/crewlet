@@ -491,8 +491,11 @@ func (k *KubeBoxes) ended(ctx context.Context, pod *corev1.Pod, at time.Time) {
 // retire deletes a counted box's pod by its UID and keeps peak, the most it
 // was seen to use, for its seat: all of its ceiling's memory where the kernel
 // ended it for its memory, even if nothing was read of it. Only the delete
-// that takes a pod not yet deleting keeps it, so a box is kept once.
+// that takes a pod not yet deleting keeps it, so a box is kept once. A home the
+// pod took is written taken first ([KubeBoxes.noteTook]): its claim goes with
+// the pod.
 func (k *KubeBoxes) retire(ctx context.Context, pod *corev1.Pod, peak coord.BoxUse) error {
+	k.noteTook(ctx, pod)
 	err := k.delete(ctx, pod.Name, pod.UID)
 	switch {
 	case apierrors.IsNotFound(err) || apierrors.IsConflict(err):
@@ -671,6 +674,9 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 	homeVolume := empty("home")
 	if claim != nil {
 		annotations[kubeAnnotateClaim] = claim.Name
+		if r, ok := claimRecord(claim); ok && r.TakenBy != "" {
+			annotations[kubeAnnotateTook] = r.Turn
+		}
 		homeVolume = corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name}}}
 	}
