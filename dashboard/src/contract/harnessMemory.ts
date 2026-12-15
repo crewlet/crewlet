@@ -85,7 +85,8 @@ export type HarnessLeftOutWhy =
   | "unkeyed"
   | "other_key"
   | "in_checkout"
-  | "setup_unknown";
+  | "setup_unknown"
+  | "unlisted";
 
 /** One file an apply left out, and why. */
 interface HarnessLeftOutFile {

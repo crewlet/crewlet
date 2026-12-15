@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"errors"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -419,6 +422,249 @@ func TestASetupFileAJobChangedIsPutBackFromTheSetupsCopy(t *testing.T) {
 		t.Errorf("a box whose setup is lost carried %v and named its skills %q (%v), want nothing and %q",
 			keysOf(changesByPath(take)), leftByPath(take)[hermesSkillsDir], err, executorkeep.LeftSetupUnknown)
 	}
+}
+
+// THE SETUP'S TREE IS PUT BACK AS THE SETUP LEFT IT, links and modes too: a
+// link in place of a setup's file or of its directory, content and all, is
+// not the setup's, and neither is a script whose executable bit a job changed
+// with its content alone. What the link named is the box's, never written.
+//
+// Mutations, each red: judge a file by its content alone; by its content and
+// bit, wherever its path leads; keep a link no skill's directory holds as the
+// harness's.
+func TestASetupsTreeIsPutBackWhateverAJobPutInItsPlace(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(t *testing.T, skill, aside string){
+		"a link for its directory": func(t *testing.T, skill, aside string) {
+			if err := errors.Join(os.Rename(skill, aside), os.Symlink(aside, skill)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a link for a file": func(t *testing.T, skill, aside string) {
+			if err := errors.Join(os.Rename(skill+"/SKILL.md", aside), os.Symlink(aside, skill+"/SKILL.md")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a file for its directory": func(t *testing.T, skill, aside string) {
+			if err := errors.Join(os.Rename(skill, aside), os.WriteFile(skill, []byte("a file\n"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a script made unrunnable": func(t *testing.T, skill, _ string) {
+			if err := os.Chmod(skill+"/scripts/run.sh", 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a file made runnable": func(t *testing.T, skill, _ string) {
+			if err := os.Chmod(skill+"/SKILL.md", 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			skill, aside := filepath.Join(home, "skills/from-setup"), filepath.Join(home, "aside")
+			put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+			put(t, home, "skills/from-setup/scripts/run.sh", "echo run\n")
+			if err := os.Chmod(skill+"/scripts/run.sh", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			want := treeOf(t, skill)
+			first := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+			change(t, skill, aside)
+			before := treeOf(t, aside)
+			launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{From: first})
+			if got := treeOf(t, skill); !maps.Equal(got, want) {
+				t.Errorf("after the next clear the setup's skill is %v, want %v", got, want)
+			}
+			if got := treeOf(t, aside); !maps.Equal(got, before) {
+				t.Errorf("the clear changed what the job moved aside: %v, want %v", got, before)
+			}
+			if take, err := r.TakeMemory(t.Context(), box, nil); err != nil || !take.LeftOut.Empty() || len(take.Changes) != 0 {
+				t.Errorf("a take after the put-back = %+v (%v), want nothing", take, err)
+			}
+		})
+	}
+}
+
+// A COPY WHOSE MODE A JOB CHANGED TOO VOUCHES FOR NOTHING, its content the
+// setup's still: a script put back from it would not run, so it is removed and
+// its scope named, as for a copy rewritten.
+//
+// Mutation: judge the copy by its content alone, and it goes red.
+func TestASetupScriptWhoseCopyLostItsBitIsNotPutBack(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	const rel = "skills/from-setup/scripts/run.sh"
+	script := filepath.Join(home, rel)
+	copied := filepath.Join(PathsFor(box).memorySetupCopy(), strings.TrimPrefix(home, PathsFor(box).Home+"/"), rel)
+	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+	put(t, home, rel, "echo run\n")
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	if err := errors.Join(os.Chmod(script, 0o644), os.Chmod(copied, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{From: first})
+	if _, err := os.Lstat(script); err == nil {
+		t.Error("the setup's script is in the box without its executable bit")
+	}
+	if take, err := r.TakeMemory(t.Context(), box, nil); err != nil ||
+		leftByPath(take)[hermesSkillsDir] != executorkeep.LeftSetupUnknown {
+		t.Errorf("the take left out %+v (%v), want the skills named %q", take.LeftOut, err, executorkeep.LeftSetupUnknown)
+	}
+}
+
+// treeOf is each entry under dir, by path, with its kind, its mode and a
+// regular file's content; nothing where dir is missing.
+func treeOf(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rel, content := strings.TrimPrefix(p, dir), []byte(nil)
+		fi, err := d.Info()
+		if err == nil && d.Type().IsRegular() {
+			content, err = os.ReadFile(p)
+		}
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			out[rel] = "directory" // its mode is the box's umask's, never the setup's
+			return nil
+		}
+		out[rel] = fi.Mode().String() + " " + string(content)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// launchMemory clears box's memory and restores mem, as a launch does, and
+// answers its record's digest.
+func launchMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandbox.HarnessMemory,
+	src sandbox.MemorySetup) string {
+	t.Helper()
+	req := sandbox.RunRequest{Memory: mem, MemorySetup: src}
+	setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := r.restoreMemory(t.Context(), box, PathsFor(box), req, setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
+
+// fillMemory writes mib files of one MiB each under dir.
+func fillMemory(t *testing.T, dir string, mib int) {
+	t.Helper()
+	for i := range mib {
+		put(t, dir, "ref-"+strconv.Itoa(i)+".md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes))
+	}
+}
+
+// A SETUP LISTED WHOLE LEAVES ROOM FOR THE SEAT'S: one bound holds every
+// listing, so a setup of skills past what the seat may keep hides neither a
+// skill the run wrote nor one it deleted.
+//
+// Mutation: bound a take's listing at what the seat may keep, and it goes red.
+func TestALargeSetupHidesNothingTheRunDid(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+	fillMemory(t, filepath.Join(home, "skills/from-setup"), 4)
+	launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")}}}, sandbox.MemorySetup{Made: true})
+	put(t, home, "skills/new/SKILL.md", hermesSkill("new"))
+	if err := os.RemoveAll(filepath.Join(home, "skills/stored")); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	got := changesByPath(take)
+	if err != nil || len(got) != 2 || got["skills/new/SKILL.md"].Digest == "" || got["skills/stored/SKILL.md"].Digest != "" ||
+		!take.LeftOut.Empty() {
+		t.Errorf("the take handed back %v and left out %+v (%v), want the new skill and the deleted one alone",
+			keysOf(got), take.LeftOut, err)
+	}
+}
+
+// A DIRECTORY PAST WHAT A LISTING READS IS NAMED, at a take and at a launch:
+// a take reads no file of it as deleted while a directory it did list whole
+// still tells one, and a launch that did not see all its config left there
+// neither restores into it nor lets a take read it.
+//
+// Mutations, each red: drop the naming; read a cut directory's missing file
+// as deleted; restore into one; stop telling every directory's deletions at
+// one's cut.
+func TestAMemoryDirectoryPastAListingIsNamed(t *testing.T) {
+	t.Parallel()
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "memories/MEMORY.md", Content: "deploys on Thursday"},
+		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")}}}
+	t.Run("at a take", func(t *testing.T) {
+		t.Parallel()
+		r, box, home := hermesMemoryBox(t)
+		launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+		put(t, home, "skills/huge/SKILL.md", hermesSkill("huge"))
+		fillMemory(t, filepath.Join(home, "skills/huge"), 9)
+		if err := errors.Join(os.RemoveAll(filepath.Join(home, "skills/stored")),
+			os.Remove(filepath.Join(home, "memories/MEMORY.md"))); err != nil {
+			t.Fatal(err)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if why := leftByPath(take)[hermesSkillsDir]; why != executorkeep.LeftUnlisted {
+			t.Errorf("a directory past the listing is left out as %q, want %q", why, executorkeep.LeftUnlisted)
+		}
+		got := changesByPath(take)
+		if _, ok := got["skills/stored/SKILL.md"]; ok {
+			t.Error("a file the cut listing did not reach was read as deleted")
+		}
+		if c, ok := got["memories/MEMORY.md"]; !ok || c.Digest != "" {
+			t.Errorf("the memory deleted from a directory listed whole came back as %+v, want its removal", c)
+		}
+	})
+	t.Run("at a launch", func(t *testing.T) {
+		t.Parallel()
+		r, box, home := hermesMemoryBox(t)
+		req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
+		setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fillMemory(t, filepath.Join(home, "skills/configured"), 9) // as the launch's config would
+		if _, err = r.restoreMemory(t.Context(), box, PathsFor(box), req, setup); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Stat(filepath.Join(home, "skills/stored")); err == nil {
+			t.Error("the restore wrote into a directory it could not list")
+		}
+		if err = os.RemoveAll(filepath.Join(home, "skills/configured")); err != nil {
+			t.Fatal(err)
+		}
+		put(t, home, "skills/new/SKILL.md", hermesSkill("new"))
+		take, err := r.TakeMemory(t.Context(), box, nil)
+		if err != nil || len(take.Changes) != 0 || leftByPath(take)[hermesSkillsDir] != executorkeep.LeftUnlisted ||
+			len(take.LeftOut.Files) != 1 {
+			t.Errorf("the take handed back %v and left out %+v (%v), want nothing and the directory named once",
+				keysOf(changesByPath(take)), take.LeftOut, err)
+		}
+	})
 }
 
 // THE EXECUTOR'S OWN DIRECTORY IS NEVER MEMORY, the setup's copy in it: no

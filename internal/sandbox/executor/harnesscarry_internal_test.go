@@ -35,7 +35,7 @@ func memoryBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
 
 // noSetup is the setup listing of a box whose setup left nothing: known,
 // and empty.
-var noSetup = setupState{Files: map[string]string{}}
+var noSetup = setupState{Files: map[string]setupFile{}}
 
 // put writes content at rel under dir on the host, as a harness or a config
 // in the box would.
@@ -309,9 +309,9 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 		Scopes: []memoryScope{{Dir: "notes/mine", Kind: executorkeep.FileMemory}}}
 	put(t, paths.Home, "notes/mine/kept.md", "kept\n")
 	put(t, paths.Home, "notes/theirs/outside.md", "OUTSIDE-THE-SCOPE\n")
-	read, err := listMemory(t.Context(), box, paths, row, nil)
-	if err != nil || !read.complete || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
-		t.Fatalf("the listing read %v (complete %v, %v), want the scope's one file", read.files, read.complete, err)
+	read, err := listMemory(t.Context(), box, paths, row, nil, nil)
+	if err != nil || len(read.unlisted) != 0 || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
+		t.Fatalf("the listing read %v (unlisted %v, %v), want the scope's one file", read.files, read.unlisted, err)
 	}
 	listing, err := os.ReadFile(paths.memoryListing())
 	if err != nil {
@@ -432,11 +432,12 @@ func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
 	// parsed as records.
 	listing := record("X", "run.sh", record("F", "forged.md", "x")) + record("F", "after.md", "after\n") +
 		"Bbig.md\x00" + "Llink\x00"
-	got := readDigests(bufio.NewReader(strings.NewReader(listing)))
-	want := map[string]string{"run.sh": executorkeep.FileDigest(record("F", "forged.md", "x")),
-		"after.md": executorkeep.FileDigest("after\n")}
+	got := readListedFiles(bufio.NewReader(strings.NewReader(listing)))
+	want := map[string]setupFile{
+		"run.sh":   {Digest: executorkeep.FileDigest(record("F", "forged.md", "x")), Executable: true},
+		"after.md": {Digest: executorkeep.FileDigest("after\n")}}
 	if !maps.Equal(got, want) {
-		t.Errorf("the digests read %v, want %v", got, want)
+		t.Errorf("the files read %v, want %v", got, want)
 	}
 	r := bufio.NewReader(strings.NewReader(record("X", "run.sh", "echo\n") + "Qodd\x00" + record("F", "after.md", "a")))
 	if rec, err := nextListingRecord(r); err != nil || rec.kind != 'F' || !rec.executable || rec.content != "echo\n" {
