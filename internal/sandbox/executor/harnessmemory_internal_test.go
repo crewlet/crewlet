@@ -16,15 +16,15 @@ import (
 // EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE: a row of [harnessMemory]
 // of a valid state, saying what was measured or read and where. An on row
 // names its root, its scopes and a format the log's writer keeps
-// ([executorkeep.BuiltinFormats]), no other row any; an on or off row pins its
-// switches or says why it has none (Unswitched). Every row says whether its
-// harness's memory makes calls of its own, an off row pinning what switches
-// them off and a counted one naming its spend reader; every pin names its
-// layer and what is above it; every row is a registered runner's.
+// ([executorkeep.BuiltinFormats]), no other row any; an on row pins its
+// switches or says why it has none (Unswitched), and an off row pins. Every
+// row says whether its memory makes calls of its own (a counted one names its
+// spend reader); every pin names its layer and what is above it; an on row
+// names its stream's web marks, or why it has none (NoWebMarks).
 //
-// Mutations, each red: drop a row; leave a row's Why empty; name a format no
-// build keeps; give a memoryNone row a scope; leave a row's background unsaid;
-// leave an on row with neither pins nor Unswitched, or give it both.
+// Mutations, each red: drop a row; empty a Why; name an unkept format; scope a
+// memoryNone row; leave a background unsaid; give an on row neither pins nor
+// Unswitched, or both, or an off row one; drop an on row's WebMarks unsaid.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -53,10 +53,20 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		if on && row.Loader == "" {
 			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
 		}
-		if switched := row.State == memoryOn || row.State == memoryOff; switched &&
-			(len(row.Pins) > 0) == (row.Unswitched != "") {
-			t.Errorf("%s's %s row pins %d switches and says %q of having none: an on or off row pins its "+
-				"switches or says why it has none, never both", name, row.State, len(row.Pins), row.Unswitched)
+		marked, unmarked := len(row.WebMarks) > 0, row.NoWebMarks != ""
+		if (on && marked == unmarked) || (!on && (marked || unmarked)) {
+			t.Errorf("%s's %s row names %d web marks and says %q of having none: an on row names how its "+
+				"stream shows its harness's web tools or says why it cannot, never both, no other row either",
+				name, row.State, len(row.WebMarks), row.NoWebMarks)
+		}
+		switch {
+		case on && (len(row.Pins) > 0) == (row.Unswitched != ""):
+			t.Errorf("%s's on row pins %d switches and says %q of having none: an on row pins its switches "+
+				"or says why it has none, never both", name, len(row.Pins), row.Unswitched)
+		case !on && row.Unswitched != "":
+			t.Errorf("%s's %s row says %q of having no switch: only an on row may", name, row.State, row.Unswitched)
+		case row.State == memoryOff && len(row.Pins) == 0:
+			t.Errorf("%s's memory is off and its row pins no switch that keeps it off", name)
 		}
 		switch {
 		case !row.Background.Valid():

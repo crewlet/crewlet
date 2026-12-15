@@ -1276,7 +1276,11 @@ func PathsFor(box sandbox.Sandbox) Paths {
 // WorkDir is the side directory for the detached artefacts.
 //
 // Outside the checkout, so a `git clean` in the brief cannot wipe them.
-func (p Paths) WorkDir() string { return p.Home + "/.crewlet" }
+func (p Paths) WorkDir() string { return p.Home + "/" + workDirName }
+
+// workDirName is [Paths.WorkDir]'s name under the box's home, never memory
+// ([memoryStore.neverCarried]).
+const workDirName = ".crewlet"
 
 // Result is where the agent's RESULT is read from whole: its stdout, for a
 // harness whose stdout is its result or its event stream; the stream's last line,

@@ -475,7 +475,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"a chat's point":                   chatPointScript(p, chatPointRead{context: true}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
-		"a harness memory listing's files": memoryListEach()}
+		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach()}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}

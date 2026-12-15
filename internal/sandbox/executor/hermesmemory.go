@@ -29,10 +29,11 @@ const hermesSkillsDir = "skills"
 // seeded category's DESCRIPTION.md), is the harness's; one in a directory
 // other than a delivered skill's that takes a delivered skill's name shadows
 // it (condition 4 of #2612).
-func hermesOthers(ctx context.Context, box sandbox.Sandbox, root string, read memoryRead,
+func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead,
 	delivered map[string]string) (seeded, shadowing map[string]bool, err error) {
 	theirs := map[string]bool{}
-	manifest, err := box.ReadFile(ctx, path.Join(root, hermesSkillsDir, ".bundled_manifest"))
+	root := paths.HermesHome()
+	manifest, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".bundled_manifest"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
 	}
@@ -50,7 +51,7 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, root string, read me
 			names[dir] = hermesSkillName(contents[p], path.Base(dir))
 		}
 	}
-	lock, err := box.ReadFile(ctx, path.Join(root, hermesSkillsDir, ".hub", "lock.json"))
+	lock, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".hub", "lock.json"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
 	}

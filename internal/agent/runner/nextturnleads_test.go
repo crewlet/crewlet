@@ -15,12 +15,13 @@ import (
 
 // nextTurnCase is one case of testdata/next-turn-leads.json: what a next
 // turn's probe read of the box its last turn left (one waiting here, a sealed
-// one, the node the base's end names), and the leads its continuation carries.
+// one, the node the base's end names, one taken or gone), and the leads its continuation carries.
 type nextTurnCase struct {
 	Name   string   `json:"name"`
 	Box    bool     `json:"box"`
 	Sealed bool     `json:"sealed"`
 	KeptOn bool     `json:"kept_on"`
+	Lost   bool     `json:"lost"`
 	Leads  []string `json:"leads"`
 }
 
@@ -55,6 +56,7 @@ func TestANextTurnsContinuationCarriesTheLeadsTheSandboxIsTestedWith(t *testing.
 			if c.KeptOn {
 				base.KeptOn = "node-a"
 			}
+			base.BoxLost = c.Lost
 			basis.Base = &base
 			launcher := &probingLauncher{basis: basis}
 			first, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},

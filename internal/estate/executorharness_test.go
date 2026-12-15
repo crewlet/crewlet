@@ -30,7 +30,7 @@ func harnessFileAtCaps(path string, entries int) executordomain.HarnessFile {
 	f := executordomain.HarnessFile{Handle: long("h", iam.MaxLogin), Harness: long("c", executorkeep.HarnessMaxBytes),
 		Path: path, Kind: executorkeep.FileInstructions, Format: long("f", executorkeep.FormatNameMaxBytes),
 		Digest: long("d", 64), Size: executorkeep.HarnessFileMaxBytes, KeptBytes: executorkeep.HarnessFileMaxBytes,
-		Inline: true, Content: long("<", executordomain.HarnessInlineMaxBytes/6),
+		Executable: true, Inline: true, Content: long("<", executordomain.HarnessInlineMaxBytes/6),
 		Object:     objstore.Object{Key: objstore.Key(uuid.Max), Hash: objstore.Hash(long("a", 64)), Size: 1 << 40},
 		ContentKey: long("k", 64), WrittenBy: long("<", executorkeep.ActorMaxBytes),
 		WrittenAt: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC)}

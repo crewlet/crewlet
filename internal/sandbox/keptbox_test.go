@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -28,16 +29,19 @@ func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
 	return nil
 }
 
-func (s *keptStore) Take(_ context.Context, box, turn, by string) (bool, error) {
+func (s *keptStore) Take(_ context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.boxes[box]
-	if !ok || r.Turn != turn || !r.waiting() {
-		return false, nil
+	switch r, ok := s.boxes[box]; {
+	case !ok:
+		return executorkeep.BoxUnkept, nil
+	case r.Turn != turn || !r.waiting():
+		return cmp.Or(r.Gone, executorkeep.BoxTaken), nil
+	default:
+		r.TakenBy = by
+		s.boxes[box] = r
+		return "", nil
 	}
-	r.TakenBy = by
-	s.boxes[box] = r
-	return true, nil
 }
 
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {
@@ -56,10 +60,10 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 	return out, nil
 }
 
-func (s *keptStore) Forget(_ context.Context, box string) error {
+func (s *keptStore) Forget(_ context.Context, box KeptBox) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.boxes, box)
+	delete(s.boxes, box.Box)
 	return nil
 }
 
@@ -554,7 +558,7 @@ func TestNoSweepReclaimsAKeptBox(t *testing.T) {
 		if slices.Contains(provider.KilledIDs(), run.SandboxID) {
 			t.Fatal("the sweep reclaimed a kept box")
 		}
-		if err := store.Forget(t.Context(), run.SandboxID); err != nil {
+		if err := store.Forget(t.Context(), KeptBox{Box: run.SandboxID}); err != nil {
 			t.Fatalf("Forget: %v", err)
 		}
 		waiter.sweep(t.Context(), m, nil, "")
@@ -615,7 +619,7 @@ func TestTheWatchReleasesAKeptBoxNoNextTurnCanTake(t *testing.T) {
 				if tc.setup {
 					// A launch of the seat read a setup key the box was not made with.
 					rig.coordinator.kept.mu.Lock()
-					rig.coordinator.kept.keys["swe"] = "setup-2"
+					rig.coordinator.kept.keys["swe"] = launchKey{key: "setup-2"}
 					rig.coordinator.kept.mu.Unlock()
 				}
 				rig.coordinator.WatchKept(t.Context())
@@ -648,7 +652,7 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, _, provider, store, _, m := keepingNode(t, 3<<30)
-		keeper := rig.coordinator.keeperOf(Direct)
+		keeper := rig.coordinator.diskKeeperOf(Direct)
 		at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
 		for i, id := range []string{"old", "mid"} {
 			if _, err := provider.Create(t.Context(), Spec{}); err != nil {
@@ -690,7 +694,7 @@ func TestALaunchWithNoLeadForTheBoxKeptHereTakesItNot(t *testing.T) {
 		read := frozenReadOf(logbook, ended)
 		read.Session.KeptOn = rig.coordinator.node
 		req := continuingBase("t3", read)
-		req.Session = runnerWroteFor(t, read, false, nil)
+		req.Session = runnerWroteFor(t, read, false, false, nil)
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}

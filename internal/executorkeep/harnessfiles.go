@@ -84,20 +84,25 @@ const (
 	// MiB), half of which this leaves to the rows' metadata at their caps; it
 	// is a forty-seventh of the session a launch already restores
 	// ([SessionKeptMaxBytes]), and what about 900 session rows of a seat put
-	// in every data node's estate at two KiB each. Reaching it, an apply
+	// in every data node's estate at two KiB each. It holds about a hundred
+	// skills of Hermes Agent's typical size (its 185 shipped skills: median 14
+	// to 20 KB, p90 120 to 140 KB, measured on 0.23.3). Reaching it, an apply
 	// keeps what fits and names the rest ([LeftOut]).
 	HarnessSetMaxBytes = 2 << 20
 
 	// HarnessSetMaxFiles bounds the files of one harness a seat keeps, each
-	// a row and a write into the box at restore. Claude Code loads the first
-	// 200 lines of its memory index, so a memory past about 200 files is one
-	// its index no longer shows; 256 leaves room for skills and instructions.
+	// a row and a write into the box at restore, whose metadata at its caps
+	// fills the read answer's half the contents leave. Claude Code and Qwen
+	// Code show 200 index lines; a Hermes skill is a median one or two files
+	// (p90 11 to 21, measured on 0.23.3), so skills reach the bytes first;
+	// Muse Code's three scopes, 256 names each, are the store this cuts first.
 	HarnessSetMaxFiles = 256
 
 	// HarnessSetMaxEntries bounds the entries a set's files hold in all, in
 	// the formats that have entries ([Format]), each a row naming the turn
 	// that wrote it: twice the files' bound, as an index holds about one
-	// line per file it indexes, and a format of lines holds them in one file.
+	// line per file it indexes (Claude Code's, Muse Code's, Qwen Code's), and
+	// a format of entries holds them in one file (Hermes Agent's).
 	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
 
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
@@ -196,16 +201,19 @@ func FileDigest(content string) string {
 // box was given none), and what the turn left, as Digest and Size name it,
 // carried inline (Captured) or sealed in an object (Object) by the node that
 // took it; neither where the turn removed the file. Format names the
-// [Format] its entries are merged by.
+// [Format] its entries are merged by. Executable is whether the turn left it
+// with its owner's executable bit, the one part of a file's mode a set keeps:
+// a skill's script the harness runs by its path runs only with it.
 type FileChange struct {
-	Path     string
-	Kind     FileKind
-	Format   string
-	Base     *FileBase
-	Digest   string
-	Size     int64
-	Captured *string
-	Object   *SealedObject
+	Path       string
+	Kind       FileKind
+	Format     string
+	Base       *FileBase
+	Digest     string
+	Size       int64
+	Executable bool
+	Captured   *string
+	Object     *SealedObject
 }
 
 // Removed reports a change that removed its file.
@@ -378,12 +386,22 @@ const (
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
+
+	// LeftSetupUnknown is a memory directory the harness shares with the
+	// box's setup, in a box whose setup the engine cannot list: what of it is
+	// the setup's is not known, so it is neither emptied, restored nor taken.
+	LeftSetupUnknown LeftOutReason = "setup_unknown"
+
+	// LeftUnlisted is a memory directory holding more than one listing of the
+	// box reads: at a launch it is neither restored nor taken, at a take the
+	// files the listing did reach are taken, and no file is read as deleted.
+	LeftUnlisted LeftOutReason = "unlisted"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout}
+	LeftInCheckout, LeftSetupUnknown, LeftUnlisted}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

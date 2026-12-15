@@ -73,15 +73,21 @@ func ProbeContainer(ctx context.Context, runtime string) CellProbe {
 	return probeRuntime(ctx, path, CellProbeBudget)
 }
 
+// kubeCell is the kubernetes cell, its homes kept ([KubeHomes]) or not.
+type kubeCell interface{ kubeBoxes() *KubeBoxes }
+
+func (k *KubeBoxes) kubeBoxes() *KubeBoxes { return k }
+
 // ProbeKubernetes asks the Kubernetes API for this node's box pods, which
 // needs the engine's service account, the API server's answer and its right
 // to list pods in the boxes namespace.
 func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
-	boxes, ok := p.(*KubeBoxes)
+	cell, ok := p.(kubeCell)
 	if !ok {
 		return CellProbe{Detail: "no kubernetes cell is built on this node",
 			Fix: "Set providers.sandbox.kubernetes, and run the engine in the cluster it names"}
 	}
+	boxes := cell.kubeBoxes()
 	ctx, cancel := context.WithTimeout(ctx, CellProbeBudget)
 	defer cancel()
 	if _, err := boxes.list(ctx, "run"); err != nil {

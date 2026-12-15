@@ -140,8 +140,9 @@ type memoryStore struct {
 	// or its background calls off.
 	Pins []memoryPin
 
-	// Unswitched is why an on or off store has no switch to pin, and how
-	// that was measured: a row names its Pins or this, never both.
+	// Unswitched is why an on store has no switch to pin, and how that was
+	// measured: an on row names its Pins or this, never both; no other row
+	// says it, an off row being off by its pins.
 	Unswitched string
 
 	// Background is whether the harness's memory makes calls of its own, and
@@ -158,16 +159,23 @@ type memoryStore struct {
 	// fence names ([executorkeep.TurnProvenance.Web]).
 	WebMarks []string
 
+	// NoWebMarks is why an on row's stream holds no web mark, and how that
+	// was measured or read: a harness offering no web tool of its own, or one
+	// whose stream does not name its tool. An on row names its WebMarks or
+	// this, never both, so a take that cannot see its run's web says so.
+	NoWebMarks string
+
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
 }
 
-// memoryOthers names, of the files a take lists under root (read) beside the
-// ones the launch left there (delivered), those a scope holds that are not
-// the seat's: seeded, what the harness put there itself, which a take passes
-// over; shadowing, what was written under the name of something the launch
-// delivered, which it leaves out as [executorkeep.LeftDelivered].
-type memoryOthers func(ctx context.Context, box sandbox.Sandbox, root string, read memoryRead,
+// memoryOthers names, of the files a take or a clear lists under the row's
+// root (read) beside the ones the launch left there (delivered), those a
+// scope holds that are not the seat's: seeded, what the harness put there
+// itself, which a take passes over and a clear keeps; shadowing, what was
+// written under the name of something the launch delivered, which a take
+// leaves out as [executorkeep.LeftDelivered].
+type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead,
 	delivered map[string]string) (seeded, shadowing map[string]bool, err error)
 
 // memoryScope is one carried directory of a runner's memory.
@@ -181,6 +189,12 @@ type memoryScope struct {
 	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
 	// [memoryKeyToken], so the seat's memory follows it into any box.
 	Key func(realpath string) (string, bool)
+
+	// Shared is a scope the harness, the box's setup and the run's script
+	// put files in beside the seat. A launch's clear keeps in it only what
+	// one of them is shown to own ([Runner.clearShared]) and removes the
+	// rest, where it empties an unshared scope whole. Never keyed.
+	Shared bool
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
@@ -330,7 +344,7 @@ var harnessMemory = map[string]memoryStore{
 			"records, and no store was found reading it (memtrace/ is written, and is not memory)"},
 	HermesName: {State: memoryOn, Root: Paths.HermesHome,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
-			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill}},
+			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.HermesMemoryEntries.Name(),
 			"memories/USER.md": executorkeep.HermesMemoryEntries.Name()},
 		// Its own state beside the memory and skills is hidden (.bundled_manifest,
@@ -439,9 +453,12 @@ var harnessMemory = map[string]memoryStore{
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of
-// row's Never or lies under one.
+// row's Never or lies under one, or under the executor's own directory.
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
+	if names[0] == workDirName {
+		return true
+	}
 	for _, never := range row.Never {
 		if globPrefix(strings.Split(never, "/"), names) {
 			return true

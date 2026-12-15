@@ -176,7 +176,7 @@ func (c *Coordinator) diskShort() bool {
 		return false
 	}
 	for _, placement := range m.Placements() {
-		if keeper := c.keeperOf(placement); keeper != nil {
+		if keeper := c.diskKeeperOf(placement); keeper != nil {
 			if free, err := keeper.FreeBytes(); err == nil && free < keptFreeFloor {
 				return true
 			}
@@ -307,7 +307,7 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 	sealed := executorkeep.BoxArchiveRow{Handle: r.Handle, Turn: r.Turn, ConversationKey: row.ConversationKey,
 		Object: obj, Base: home.Base, BaseKey: home.BaseKey, ImageID: r.ImageID, Harness: r.Harness,
 		Cell: string(r.Placement), Setup: r.SetupKey, BoxSince: r.BoxSince.Shown(), LeftOut: removed,
-		LeftOutMore: r.RemovedMore}
+		LeftOutMore: r.RemovedMore, MemoryLaunch: r.MemoryLaunch}
 	name, cancel := detached(ctx)
 	defer cancel()
 	err = c.kept.archives.Name(name, sealed, budget)
@@ -363,6 +363,13 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	case row.BoxSince.IsZero() || sealedSince(row).StoodFor(runsNow, KeptBoxMaxAge):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseAged)
 		return keptTake{reason: executorkeep.BoxAged}, true
+	case row.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness):
+		// NO RECORD TO BRING ITS MEMORY BACK BY, for good: refused before the
+		// take and the restore, and released as a mismatch is.
+		log.WarnContext(ctx, "sandbox_sealed_setup_unknown", "turn_id", req.Turn.TurnID, "sealed_turn", row.Turn,
+			"detail", "the sealed box names no memory record, so the launch starts in a new box")
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
+		return keptTake{reason: executorkeep.BoxSetupUnknown}, true
 	}
 	// ONE OF THE NODE'S RESTORES, waited for before the take, so a launch
 	// that waits past [RestoreWait] has taken nothing: it starts in a new box,
@@ -394,13 +401,9 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	box, err := c.openRestore(ctx, sealer, req, rest, row)
 	release()
 	var runner Runner
+	var lost []string
 	if err == nil {
-		runner, err = m.RunnerFor(req.Spec.Harness)
-	}
-	if err == nil {
-		stop := keepProvisioning(ctx, box)
-		err = ApplySetup(ctx, box, slices.Concat(credentials, rest[prefix:]), req.Spec.Env)
-		stop()
+		runner, lost, err = readyTaken(ctx, m, req, box, row.MemoryLaunch, slices.Concat(credentials, rest[prefix:]))
 	}
 	if err != nil {
 		if box != nil {
@@ -414,7 +417,15 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	log.InfoContext(ctx, "sandbox_sealed_restored", "turn_id", req.Turn.TurnID, "sandbox_id", box.ID(),
 		"sealed_turn", row.Turn, "base", string(row.Base), "sealed_bytes", row.Object.Size)
 	return keptTake{box: box, runner: runner, outcome: executorkeep.BoxRestored, sealed: &row,
-		since: sealedSince(row)}, true
+		since: sealedSince(row), setupLost: lost}, true
+}
+
+// revertsSetup says whether a box taken for harness is brought back to its
+// last setup ([SetupReverter.RevertsSetup]).
+func revertsSetup(m *Manager, harness string) bool {
+	runner, err := m.RunnerFor(harness)
+	reverter, ok := runner.(SetupReverter)
+	return err == nil && ok && reverter.RevertsSetup()
 }
 
 // dropRestored deletes a box restored for a launch that cannot use it.
@@ -458,6 +469,9 @@ func (c *Coordinator) sealedLoss(ctx context.Context, row executorkeep.BoxArchiv
 	case errors.Is(err, ErrBoxBaseMismatch):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
 		return executorkeep.BoxMismatch
+	case errors.Is(err, ErrSetupUnknown):
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch) // its record is not the engine's, for good
+		return executorkeep.BoxSetupUnknown
 	}
 	return executorkeep.BoxFailed
 }

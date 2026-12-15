@@ -553,7 +553,7 @@ func (e *Engine) relaunchCompany(turn string) *Company {
 // boxesLeft is the boxes a conversation's last turn left as a launch's lead
 // reads them ([sandbox.Coordinator]).
 type boxesLeft interface {
-	KeptBoxOf(ctx context.Context, turn string) (sandbox.KeptBox, bool, error)
+	KeptBoxOf(ctx context.Context, turn, keptOn string) (sandbox.KeptBox, bool, error)
 	SealedBoxOf(ctx context.Context, handle, turn string) (executorkeep.BoxArchiveRow, bool, error)
 }
 
@@ -561,44 +561,46 @@ type boxesLeft interface {
 // this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]),
 // else where the executor log names it sealed to move
 // ([sandbox.Coordinator.SealedBoxOf]), else where its keeper, asked, seals it
-// to move here ([boxMover]): the lead for that box is written only then. A
-// record that cannot be read writes none, and the launch takes no box.
+// to move here ([boxMover]): the lead for that box is written only then. A box
+// taken or gone is said lost, for the leads the launch picks by why, and so is
+// one whose record cannot be read where no sealed box stands in for it: the
+// launch then takes none, and is told by what its own read finds.
 func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
 	basis runner.SessionBasis) runner.SessionBasis {
 
 	if !basis.ContinuesBase() {
 		return basis
 	}
-	kept, found, err := coordinator.KeptBoxOf(ctx, basis.Base.Turn)
-	if err != nil {
-		log.WarnContext(ctx, "executor_kept_box_unread", "turn", basis.Base.Turn, "error", err.Error(),
-			"detail", "the launch starts in a new box")
-		return basis
-	}
 	base := *basis.Base
+	kept, found, unread := coordinator.KeptBoxOf(ctx, base.Turn, base.KeptOn)
+	if unread != nil {
+		log.WarnContext(ctx, "executor_kept_box_unread", "turn", base.Turn, "error", unread.Error(),
+			"detail", "the launch starts in a new box unless its last turn's is sealed to move")
+		base.BoxLost = true
+	}
 	switch {
 	case found && kept.TakenBy == "" && kept.Gone == "":
 		base.Box = &runner.KeptBoxBasis{Removed: kept.Removed, RemovedMore: kept.RemovedMore}
-	case !found:
+	case found:
+		base.BoxLost = true
+	default:
 		sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
 		if err != nil {
 			log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
 				"detail", "the launch starts in a new box")
-			return basis
+			break
 		}
 		if !named {
 			moved := mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn, asker: asker})
 			if moved == (movedBox{}) {
-				return basis
+				break
 			}
 			sealed, base.Unmoved = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
 			if base.Unmoved != "" {
 				break
 			}
 		}
-		base.Sealed = &sealed
-	default:
-		return basis
+		base.Sealed, base.BoxLost = &sealed, false
 	}
 	basis.Base = &base
 	return basis
@@ -646,6 +648,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 	case s.Basis.ContinuesBase():
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
 			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
+			Mismatch: s.Mismatch, Unreachable: s.Unreachable, SetupUnknown: s.SetupUnknown,
 			Recreated: s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
 			Sealed: s.Basis.Base.Sealed, Unmoved: s.Basis.Base.Unmoved}
 	case !s.Basis.Continues():

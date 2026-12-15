@@ -494,6 +494,9 @@ providers:
     #   default_size: {cpu_millicores: 500, memory_mib: 1024}
     #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
     #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
+    #   storage_class: gp3-encrypted    # keeps a conversation's box home on a claim for its
+    #                                   #   next turn on any node; unset keeps none
+    #   home_bytes: 10737418240         # each claim's size: 1 GiB to 1 TiB, 10 GiB unset
     #   chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
     #                                   #   kubernetes box (code-sandbox.md)
     # fake: true                        # the in-process double, for demonstrations;

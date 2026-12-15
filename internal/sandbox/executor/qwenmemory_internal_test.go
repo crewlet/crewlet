@@ -130,10 +130,12 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: project, Content: "- [a](project/a.md) — a\n"},
 		{Path: "memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
-	if err = r.clearMemory(ctx, box, paths, mem); err != nil {
+	req := sandbox.RunRequest{Memory: mem}
+	setup, err := r.clearMemory(ctx, box, paths, req)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), "projects")); len(entries) != 0 {
