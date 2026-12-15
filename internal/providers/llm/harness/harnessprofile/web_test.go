@@ -82,10 +82,11 @@ func TestWebDeniedIsRefusedOnAProfileWithNoDenial(t *testing.T) {
 // entry's `web_tools: denied` is accepted and runs the seats' argv and seeds,
 // and the profile counts as one that can run without the web.
 //
-// Mutation: refuse denied on a profile with no web_denial whatever it says.
+// Mutation: refuse denied on a profile with no web_denial whatever it says, and
+// both cases go red.
 func TestWebDeniedRunsAProfileWithNoWebToolAsItStands(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"pi"} {
+	for _, name := range []string{"antigravity-cli", "pi"} {
 		seat, _ := Builtin(name)
 		if !seat.NoWebTools || !seat.CanDenyWeb() {
 			t.Errorf("%s: no_web_tools %v, CanDenyWeb %v, want both", name, seat.NoWebTools, seat.CanDenyWeb())

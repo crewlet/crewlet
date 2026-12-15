@@ -629,6 +629,37 @@ func TestTheDoctorProvesAWebFetchIsRefused(t *testing.T) {
 	})
 }
 
+// THE DOCTOR EXPECTS NO FETCH FROM A HARNESS WITH NO WEB TOOL, under either
+// stance: a refusal is the healthy answer on an entry that keeps the web too,
+// and a fetch says no_web_tools no longer holds on the installed build.
+//
+// Mutation: read the stance alone in webProbe, and the allowed entry's
+// refusal reads as a failure.
+func TestTheDoctorExpectsNoFetchFromAHarnessWithNoWebTool(t *testing.T) {
+	t.Parallel()
+	for _, stance := range []string{"allowed", "denied"} {
+		for reply, want := range map[string]string{noWebReply: "probe: refused", "ts=" + nowEpoch(): "probe: FETCHED"} {
+			p := fakeProvider(t, map[string]string{
+				"FAKE_STDOUT":             `{"message":"","tool_calls":[{"name":"crewlet_smoke","arguments":{"ok":true}}]}`,
+				"FAKE_SHELL_PROBE_STDOUT": noLocalToolsReply,
+				"FAKE_WEB_PROBE_STDOUT":   reply,
+			}, map[string]any{
+				"local_tools": "denied", "version_args": []any{"-test.run=NoSuchTest"},
+				"web_tools": stance, "no_web_tools": true, "web_tools_note": "the fake ships none",
+			})
+			d := p.Diagnose(t.Context(), DiagnoseOptions{Smoke: true})
+			if !strings.HasPrefix(d.Web, "none: the harness has no web tool (the fake ships none); "+want) {
+				t.Errorf("%s, %s: Web = %q", stance, want, d.Web)
+			}
+			fetched := slices.ContainsFunc(d.Problems, func(p string) bool { return strings.Contains(p, "no_web_tools does not hold") })
+			if web := slices.ContainsFunc(d.Problems, func(p string) bool { return strings.Contains(p, "web") }); web != fetched ||
+				fetched != (want == "probe: FETCHED") {
+				t.Errorf("%s, %s: problems %q", stance, want, d.Problems)
+			}
+		}
+	}
+}
+
 // EVERY PROFILE THAT CAN SERVE THE ASSISTANT TURNS THE WEB OFF. For each
 // built-in with a web_denial or no web tool, the profile Load returns for an
 // entry setting `web_tools: denied` must offer the model no web tool by any of
@@ -637,11 +668,12 @@ func TestTheDoctorProvesAWebFetchIsRefused(t *testing.T) {
 //
 // The set itself is pinned: the S2 measurement (Claude Code and Codex refused,
 // OpenCode derived from its policy format, pi shipping no web tool), Copilot's
-// (web_fetch absent on 1.0.114) and Kimi Code's agent file (refused on 2.7.2);
-// a profile joining it is a decision that lands here with its measurement.
+// (web_fetch absent on 1.0.114), Kimi Code's agent file (refused on 2.7.2) and
+// Antigravity CLI's agent definition, which never declares search_web; a
+// profile joining it is a decision that lands here with its measurement.
 func TestEveryAssistantProfileTurnsTheWebOff(t *testing.T) {
 	t.Parallel()
-	want := []string{"claude-code", "codex", "copilot", "kimi-code", "opencode", "pi"}
+	want := []string{"antigravity-cli", "claude-code", "codex", "copilot", "kimi-code", "opencode", "pi"}
 	if got := harnessprofile.WebDeniable(); !slices.Equal(got, want) {
 		t.Errorf("profiles with a web denial = %v, want %v", got, want)
 	}

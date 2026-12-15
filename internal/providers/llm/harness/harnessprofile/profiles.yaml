@@ -4902,7 +4902,11 @@ antigravity-cli:
     - "--settings"
     - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
   local_tools: denied
-  web_tools_note: "no web denial setting: a PreToolUse hook refuses search_web on every call, its model request being unmetered (measured on 1.5.30), but the profile has no tools_off and the doctor's web probe has not been run against agy, so this profile cannot serve the assistant"
+  # NO WEB TOOL ON ANY ROUTE: search_web is never declared to the model, so
+  # `web_tools: denied` is the run as it stands. Without tools_off this
+  # profile still serves no helper.
+  no_web_tools: true
+  web_tools_note: "no web tool on any route: search_web makes a model request the stream does not report, so its search would go unmetered; the engine host's agent definition never lists it, every run's PreToolUse hook refuses it, and 1.5.30 ships no fetch tool"
   # Each hook command is written as the profile loads, from deny_reasons.
   deny_reasons:
     read_file: "Crewlet offers this call no local tool. Read a crewlet tool's schema with read_resource, ServerName crewlet, Uri crewlet-tool:/// and the tool's name."

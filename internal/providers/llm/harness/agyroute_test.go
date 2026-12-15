@@ -606,6 +606,29 @@ func TestAnAntigravityCallNamesTheAgentItSeeds(t *testing.T) {
 	}
 }
 
+// AN ANTIGRAVITY CALL HAS NO WEB TOOL, AS ITS PROFILE SAYS: no_web_tools is
+// what lets an entry deny the web, and it holds only while the agent never
+// declares search_web, whose search is a model request no stream reports.
+// So the claim, search_web's class and the agent's list are held together.
+//
+// Mutation: list search_web in the agent, or class it anything but
+// construction, and this goes red.
+func TestAnAntigravityCallHasTheNoWebToolItsProfileClaims(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	if !profile.NoWebTools {
+		t.Fatal("the profile does not say its harness has no web tool")
+	}
+	_, def := agyAgent(t, profile)
+	if slices.Contains(slices.Concat(def.Tools, agyAdds), "search_web") || agyClass["search_web"] != "construction" {
+		t.Errorf("the agent declares %v plus %v, search_web classed %q; want search_web never declared",
+			def.Tools, agyAdds, agyClass["search_web"])
+	}
+}
+
 // EVERY BUILTIN IS KEPT FROM AN ANTIGRAVITY MODEL BY CONSTRUCTION OR BY THE
 // HOOK: the agent's list names no construction-class builtin and none of agy's
 // MCP tools (naming one ends the run, measured), the builtins it declares are
