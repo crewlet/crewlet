@@ -259,17 +259,21 @@ func (r *runs) BridgeLog(context.Context, sandbox.PendingRun) (sandbox.BridgeLog
 }
 
 // audit keeps every record published, each watch's and each gesture's of a
-// person's control apart, refusing each while refuse is set; a publish made
+// person's control apart, refusing each while refuse is set and each `taken`
+// while refuseTaken is, and keeping the next gesture's record but answering
+// lose, an answer lost on its way back, where lose is set; a publish made
 // while it is held waits for its release ([audit.hold]), and the next
 // gesture's record waits on what a case has happen meanwhile
 // ([audit.whileRecording]).
 type audit struct {
-	mu        sync.Mutex
-	refuse    error
-	held      chan struct{}
-	meanwhile func()
-	records   []*types.ExecutorBrowserWatched
-	gestures  []*events.Event
+	mu          sync.Mutex
+	refuse      error
+	refuseTaken error
+	lose        error
+	held        chan struct{}
+	meanwhile   func()
+	records     []*types.ExecutorBrowserWatched
+	gestures    []*events.Event
 }
 
 func (a *audit) Publish(_ context.Context, _ string, ev *events.Event) error {
@@ -288,9 +292,14 @@ func (a *audit) Publish(_ context.Context, _ string, ev *events.Event) error {
 	if a.refuse != nil {
 		return a.refuse
 	}
-	if _, ok := ev.Data.(*types.ExecutorBrowserControlled); ok {
+	if g, ok := ev.Data.(*types.ExecutorBrowserControlled); ok {
+		if a.refuseTaken != nil && g.Phase == types.ControlPhaseTaken {
+			return a.refuseTaken
+		}
 		a.gestures = append(a.gestures, ev)
-		return nil
+		lost := a.lose
+		a.lose = nil
+		return lost
 	}
 	a.records = append(a.records, ev.Data.(*types.ExecutorBrowserWatched))
 	return nil
@@ -521,9 +530,7 @@ func newSurfaceServingNoTake(t *testing.T, w browserapi.Watches, records ...sand
 // through read, or from the case's views where read is nil.
 func serveSurface(t *testing.T, w browserapi.Watches, r *runs, controlled bool, read browserapi.Views) *surface {
 	t.Helper()
-	b := config.DefaultBootstrap()
-	b.API.ExternalURL = "http://127.0.0.1:8000"
-	b.API.Auth.Admin = iam.AdminServe
+	b := surfaceBootstrap()
 	sessions, company := signIn(t), newChart()
 	guard := sessions.guard(t, &b)
 	held, err := stream.NewService(livestate.New(), stream.Options{Fleet: fleettime.New(nil, nil),
@@ -543,28 +550,57 @@ func serveSurface(t *testing.T, w browserapi.Watches, r *runs, controlled bool, 
 	}
 	t.Cleanup(held.Stop)
 	c, a := newControls(), &audit{}
-	s := &surface{mux: http.NewServeMux(), guard: guard, held: held, sessions: sessions, chart: company, runs: r,
-		audit: a, watches: w, controls: c, views: &views{store: c, audit: a, by: map[uuid.UUID]screen.Status{}}}
+	s := &surface{guard: guard, held: held, sessions: sessions, chart: company, runs: r, audit: a, watches: w,
+		controls: c, views: &views{store: c, audit: a, by: map[uuid.UUID]screen.Status{}}}
+	s.holder = &holder{controls: s.controls}
+	s.mount(t, controlled, read)
+	return s
+}
+
+// surfaceBootstrap is the configuration every node of a case serves under.
+func surfaceBootstrap() config.Bootstrap {
+	b := config.DefaultBootstrap()
+	b.API.ExternalURL = "http://127.0.0.1:8000"
+	b.API.Auth.Admin = iam.AdminServe
+	return b
+}
+
+// mount serves s's surface on a mux of its own: its fleet's stream, run
+// records, audit and seat holders, a person's control where controlled,
+// reading the holder's view through read, or from s's views where read is
+// nil.
+func (s *surface) mount(t *testing.T, controlled bool, read browserapi.Views) {
+	t.Helper()
 	if read == nil {
 		read = s.views
 	}
-	s.holder = &holder{controls: s.controls}
-	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: company}
-	o := browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
-		Recheck: sources.WatchDecision, Holds: held, Credentials: guard, Chart: company,
+	b := surfaceBootstrap()
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: s.chart}
+	o := browserapi.Options{Clock: fleettime.New(nil, nil), Watches: s.watches, Decide: sources.MayWatchBrowser,
+		Recheck: sources.WatchDecision, Holds: s.held, Credentials: s.guard, Chart: s.chart,
 		CrossSite: auth.NewCSRF(&b), Audit: s.audit}
 	if controlled {
 		o.Controls, o.Runs, o.Views, o.Inputs = s.controls, s.runs, read, s.holder
 		o.Company = func() *org.Organization { return nil }
 	}
-	s.svc, err = browserapi.New(o)
+	svc, err := browserapi.New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.svc, s.mux = svc, http.NewServeMux()
 	if err := s.svc.Routes(s.mux); err != nil {
 		t.Fatal(err)
 	}
-	return s
+}
+
+// peer is another node of s's fleet: the same store, run records, audit,
+// sessions and seat holders, and views and a service of its own.
+func (s *surface) peer(t *testing.T) *surface {
+	t.Helper()
+	p := *s
+	p.views = &views{store: s.controls, audit: s.audit, by: map[uuid.UUID]screen.Status{}}
+	p.mount(t, true, nil)
+	return &p
 }
 
 type status string

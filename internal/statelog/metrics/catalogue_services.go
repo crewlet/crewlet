@@ -694,7 +694,8 @@ func serviceInstruments() []Instrument {
 				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
-				"`browser.view`, `browser.input`, `sandbox.box_read`). Each costs " +
+				"`browser.view`, `browser.input`, `sandbox.box_read`, " +
+				"`sandbox.box_archive`). Each costs " +
 				"about 20 bytes until its window ends, and there is no cap, so " +
 				"the count is the channel's request rate times its window: a " +
 				"climb with flat traffic is ids held past their window, and a " +

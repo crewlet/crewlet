@@ -177,8 +177,9 @@ func benchLeaf(b *testing.B, rate int64, rtt time.Duration) (*natsobj.Backend, *
 		}
 		port = p
 	}
-	leafJS := client(b, startLeaf(b, port))
-	awaitLink(b, leafJS)
+	leaf := startLeaf(b, port)
+	awaitLink(b, leaf)
+	leafJS := client(b, leaf)
 	if link != nil {
 		link.Lag(rtt / 2)
 	}

@@ -117,6 +117,41 @@
 // path's run, `409 control_not_held` naming how it ended otherwise, so a
 // renewal through another run's path renews nothing.
 //
+// A TAKE IS ONE GESTURE, ANSWERED FOR ONE HOLD: once the hold marked answered
+// for it has ended, however it ended, the take asked again (a request its
+// client gave up on that a proxy still delivers or sends again) is `409
+// control_not_held` naming how, as a renewal of that hold is, whoever holds the
+// browser by then, the end recorded where a gesture of theirs made it, and
+// nothing stored or told; its admission and the browser's state answer first,
+// so after `revoked` a person the verb still refuses is 403, and after
+// `job_ended` it is mostly `409 not_running` or `no_browser`. Taking afresh
+// would hold the agent off for a hold nobody holds. The mark spends the take,
+// not a 202 arriving: an ask marks its hold just before its 202, and no store
+// can tell a 202 delivered from one lost, or from an ask that failed once its
+// mark landed. The store decides it (coord.ControlEnded), on the record its
+// claim would write over, so an ask racing that hold's end is kept or over,
+// never taken afresh; and it holds while the record carries the spent take
+// (coord.MaxBrowserControlSpent later marked holds, which no failed ask's
+// withdrawn hold counts toward, and the store's retention), past which the take
+// asked again is answered as a new one. A hold no ask marked is no answer to
+// its take, which asked again is answered afresh.
+//
+// A TAKE IS ANSWERED 202 ONLY ONCE THE STORE HOLDS IT ANSWERED: recorded, then
+// marked (coord.BrowserControls' AnswerBrowserControl), a mark every later
+// write of the tenure keeps. The same take asked again keeps its tenure, so an
+// ask that fails once the store may hold it (its store answer lost, its record
+// refused, its mark unanswered) cannot tell its tenure from one another ask, on
+// any node, marked; only the mark can. The ask withdraws it, which the store
+// refuses for a marked tenure, the mark and the withdrawal each one
+// compare-and-set, and answers as it then finds it: the same 202 wherever it is
+// held and marked, by another ask's mark or by its own whose answer was lost,
+// `409 control_not_held` where that hold has ended since, else 503. A tenure no
+// ask marked is so let go at once, or lapses unrenewed where the store does not
+// answer. An ask whose tenure ended before its mark finds it so and records its
+// end: `409 control_not_held` where another ask of the take marked it, else 503
+// naming [retakeRetry], let go by another ask of the take or ended otherwise,
+// and asked again, the take is answered afresh.
+//
 // OFFERED EXACTLY WHERE A TAKE WOULD REACH THE STORE: `may_control`, on the
 // browser's state and on a stream of it, is whether a take by the reader
 // would be admitted and find a browser it can hold, so it is offered nowhere
@@ -139,15 +174,15 @@
 //
 // EVERY TENURE IS AUDITED, `executor_browser_controlled`, each record under
 // an id and an instant its tenure fixes, so a gesture asked again after its
-// answer was lost records what the first did, once: `taken` before the 202;
-// a take whose record cannot be published 503 and let go, and one whose
-// store answer was lost read back, recorded and let go, either left to lapse
-// unrenewed where the store does not answer that too, the box having perhaps
-// begun to hold the agent off, which the hold's trace and the run's record
-// keep; `released` and `revoked` wherever the store holds the caller's tenure
-// so ended, a `DELETE` answering 204 whatever it found, or 503 where the
-// store did not answer. What the person did in the browser is the hold's
-// trace and the run's record's (internal/browser/control).
+// answer was lost records what the first did, once: `taken` before the mark
+// and the 202; for a take let go as above, the box having perhaps begun to
+// hold the agent off, which the hold's trace and the run's record keep,
+// `taken`, published again where its own publish failed, since that may have
+// landed with its answer lost, and then, where `taken` is published, how it
+// ended at their hand; `released` and `revoked` wherever the store holds the
+// caller's tenure so ended, a `DELETE` answering 204 whatever it found, or 503
+// where the store did not answer. What the person did in the browser is the
+// hold's trace and the run's record's (internal/browser/control).
 //
 // # Handing it back
 //
@@ -200,11 +235,11 @@
 // before, shared for ten seconds, the stream showing the change once the hub
 // reads it. Everything else keeps the sharing: a change a gesture on another
 // node stored, one the holder made on its own (`idle`, `job_ended`) or one
-// whose answer was lost, and the box's hold, reach a read within ten seconds
-// and a stream at once. A read names no change it must show: the holder answers
-// from memory, never waiting on the store, and a free browser names no epoch to
-// judge one by. A change costs the holder at most one ask more, as it costs the
-// store a write.
+// whose answer was lost, a take's among them whatever it is answered, and the
+// box's hold, reach a read within ten seconds and a stream at once. A read
+// names no change it must show: the holder answers from memory, never waiting
+// on the store, and a free browser names no epoch to judge one by. A change
+// costs the holder at most one ask more, as it costs the store a write.
 //
 // A hand-back stores its end through the seat's holder, whose compare-and-set
 // answered true (`delivered`, or `none` with no note), or, nobody heard

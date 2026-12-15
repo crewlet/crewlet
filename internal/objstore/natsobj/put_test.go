@@ -66,8 +66,9 @@ func stallingLeaf(t *testing.T) (objstore.Backend, time.Duration, time.Duration,
 	}
 	t.Cleanup(member.Shutdown)
 	l := relay(t, fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
-	c := client(t, startLeaf(t, l.port()))
-	awaitLink(t, c)
+	leaf := startLeaf(t, l.port())
+	awaitLink(t, leaf)
+	c := client(t, leaf)
 	b := openWith(t, c, acrossLink())
 	natsobj.SetStall(b, suiteStall)
 	return b, suiteStall, 2 * natsobj.PurgeWait, func() func() { l.freeze(); return l.thaw }

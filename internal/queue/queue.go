@@ -1114,18 +1114,18 @@ type EventQueue interface {
 	// no longer than each lets it.
 	AskEach(ctx context.Context, subject string, request []byte, each func(reply []byte) bool) error
 
-	// Serve makes this process one of subject's answerers. EVERY SERVER SEES
-	// EVERY REQUEST, unlike Subscribe: a scatter divides work by what the
-	// request NAMES. An answerer's error answers NOTHING (AnswerFunc). ANSWERS
-	// RUN CONCURRENTLY, up to answers at once; one beyond waits for a slot, its
-	// arrival stamped first (Arrived), up to 500 000 requests and 64 MiB, past
-	// which it is dropped, heard as no answer (package doc), so LARGE, slow-held
-	// requests bound their own backlog and answer past it AT ONCE with "not
-	// now" (internal/estate). The
-	// bound and slots are the registration's own ([ConcurrentAnswers] for work
-	// done now; below one is [ErrAnswerBound]). Unsubscribe WAITS for in-flight
-	// answers, bounded by its context. Returning means only THIS server holds
-	// the registration: ask and read who answered.
+	// Serve makes this process one of subject's answerers. EVERY SERVER SEES EVERY
+	// REQUEST, unlike Subscribe: a scatter divides work by what the request NAMES.
+	// An answerer's error answers NOTHING (AnswerFunc). ANSWERS RUN CONCURRENTLY,
+	// up to answers at once; one beyond waits for a slot, its arrival stamped first
+	// (Arrived), up to 500 000 requests and 64 MiB, past which it is dropped, heard
+	// as no answer (package doc), so LARGE, slow-held requests bound their own
+	// backlog and answer past it AT ONCE with "not now" (internal/estate). The
+	// bound and slots are the registration's own ([ConcurrentAnswers] for work done
+	// now; below one is [ErrAnswerBound]). Unsubscribe first ends the context of
+	// the answers in flight ([AnswerFunc]), then WAITS for them, bounded by its
+	// context. Returning means only THIS server holds the registration: ask and
+	// read who answered.
 	Serve(ctx context.Context, subject string, answers int, h AnswerFunc) (Unsubscribe, error)
 
 	// Broadcast hands payload to every process listening on a matching pattern.
