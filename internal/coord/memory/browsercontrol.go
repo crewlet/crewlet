@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,8 +15,10 @@ var _ coord.BrowserControls = (*Backend)(nil)
 
 // TakeBrowserControl takes a launch's browser for t's owner: a claim of its
 // lease whose meta is the take's record, judged under the lock on the twin's
-// clock. Before it, the twin forgets the ended records of the class past the
-// duty bucket's age (the package doc).
+// clock, a row carrying the owner's answered end refusing that meta before
+// the claim is set ([coord.BrowserControlOver]) and answering ended. Before
+// it, the twin forgets the ended records of the class past the duty bucket's
+// age (the package doc).
 func (b *Backend) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTake,
 	ttl time.Duration) (coord.BrowserControl, coord.BrowserControlTaken, error) {
 
@@ -36,7 +39,10 @@ func (b *Backend) TakeBrowserControl(ctx context.Context, t coord.BrowserControl
 		// gesture holds none; it must work through a rolling upgrade.
 		Ungated: true,
 	}, takeMeta(t))
+	var over *coord.BrowserControlOver
 	switch {
+	case errors.As(err, &over):
+		return over.Control, coord.ControlEnded, nil
 	case err != nil:
 		return coord.BrowserControl{}, "", err
 	case c.lease != nil:
@@ -46,7 +52,7 @@ func (b *Backend) TakeBrowserControl(ctx context.Context, t coord.BrowserControl
 		if decodeErr != nil {
 			return coord.BrowserControl{}, "", decodeErr
 		}
-		return control, coord.ControlHeld, nil
+		return control, coord.BrowserControlRefused(t.Owner, control), nil
 	case c.refused == coord.RefusedHeld:
 		// Refused for another owner's claim still minting: unknown, never held
 		// naming nobody, as the KV store answers its claiming record.

@@ -49,7 +49,8 @@ const (
 	// paste a panel takes at once, and one bound, so what a person may type
 	// and what they may copy agree. Four-byte characters take 8,000 bytes as
 	// a panel's JSON writes them, inside MaxBatchBytes. Typed a key a call
-	// into a date or time field, 2,000 take about 4 s (both pins).
+	// into a date or time field, the box's guard read before each, 2,000
+	// take 17 to 24 s (both pins).
 	MaxTextChars = 2_000
 )
 

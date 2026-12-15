@@ -697,8 +697,9 @@ func TestAReadAcrossALinkNearTheFloorKeepsItsConsumer(t *testing.T) {
 	floor := int64(objstore.MiB) * int64(time.Second) / int64(objstore.MiBPace)
 	gate.slow(floor * 5 / 4)
 	gate.open(fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
-	leaf := client(t, startLeaf(t, gate.port()))
-	awaitLink(t, leaf)
+	started := startLeaf(t, gate.port())
+	awaitLink(t, started)
+	leaf := client(t, started)
 	b := open(t, leaf)
 	data := make([]byte, 3*natsobj.ReadAhead*natsobj.MessageBytes/2)
 	if _, err := rand.Read(data); err != nil {
@@ -2020,9 +2021,8 @@ func leafClientAt(t testing.TB, base js.Config) jetstream.JetStream {
 	}
 	t.Cleanup(member.Shutdown)
 	leaf := startLeaf(t, member.LeafPort())
-	c := client(t, leaf)
-	awaitLink(t, c)
-	return c
+	awaitLink(t, leaf)
+	return client(t, leaf)
 }
 
 // linkFleetAuth is the keyring this package's members serving leaves and the
@@ -2050,22 +2050,13 @@ func startLeaf(t testing.TB, port int) *js.Server {
 	return leaf
 }
 
-// awaitLink waits until the members' JetStream answers across the leaf's
-// link: a leaf runs none of its own, so an answer is the link.
-func awaitLink(t testing.TB, c jetstream.JetStream) {
+// awaitLink waits until the leaf's link carries the members' JetStream, the
+// wait a node's own boot makes ([js.Server.AwaitLeafReady]): a leaf runs none
+// of its own, so a request sent earlier is answered by nobody.
+func awaitLink(t testing.TB, leaf *js.Server) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		_, err := c.AccountInfo(ctx)
-		cancel()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the leaf's link to its member never answered: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := leaf.AwaitLeafReady(t.Context()); err != nil {
+		t.Fatalf("the leaf's link to its member: %v", err)
 	}
 }
 

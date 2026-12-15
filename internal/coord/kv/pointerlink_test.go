@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -23,13 +25,9 @@ import (
 // pointerLinkRate is the pace the leaf cases below hold a link to, each way:
 // 160 KiB a second, about five times the slowest a link is allowed
 // ([objstore.MiBPace]), so a body at its bound takes about fifty-one seconds to
-// cross back as a read's reply: past a probe's budget and the flat read term,
-// far inside what it is given at the slowest pace.
+// cross back as a read's reply: past the flat read term, far inside what it is
+// given at the slowest pace.
 const pointerLinkRate = 160 << 10
-
-// probeBudget is internal/engine's ProbeReadBudget, an eighth of the reconcile
-// interval: what every probe and heartbeat gives its read of the pointer.
-const probeBudget = 1875 * time.Millisecond
 
 // pointerOrigin is the origin the cases' activations carry.
 var pointerOrigin = coord.RevisionOrigin{Author: "maya", AuthorKind: iam.ActorOperator,
@@ -87,22 +85,27 @@ func activateAtTheBound(t *testing.T, store *FleetStore) coord.Activation {
 }
 
 // A POINTER READ ACROSS A LEAF'S LINK CARRIES NO BODY. Every probe, heartbeat
-// and tick on every node reads the pointer, a probe inside 1.875 s. With the
-// sealed document in it, a company at its bound made every such read on a
-// leaf an eight-mebibyte reply, fifty-one seconds here, and the probe failed;
-// the pointer alone crosses in milliseconds.
+// and tick on every node reads the pointer. With the sealed document in it, a
+// company at its bound made every such read on a leaf an eight-mebibyte reply,
+// fifty-one seconds here, and the probe failed. Decided on what the link
+// carried toward the leaf during the read, never on how long it took; that a
+// pointer at its bound crosses a floor link inside the probe's budget is
+// coord.MaxPointerBytes' arithmetic.
 //
-// Mutation: carry the payload in the pointer again, and the read misses the
-// probe's budget.
+// Mutation: carry the payload in the pointer again, and the link carries it.
 func TestAPointerReadAcrossALeafsLinkCarriesNoBody(t *testing.T) {
 	t.Parallel()
-	member, leaf, _ := overASlowLeaf(t, pointerLinkRate)
+	member, leaf, link := overASlowLeaf(t, pointerLinkRate)
 	published := activateAtTheBound(t, member)
-	ctx, cancel := context.WithTimeout(t.Context(), probeBudget)
-	defer cancel()
-	target, found, err := leaf.Target(ctx)
+	before := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
+	target, found, err := leaf.Target(t.Context())
 	if err != nil || !found {
-		t.Fatalf("the pointer read across the leaf's link inside %v: found=%v err=%v", probeBudget, found, err)
+		t.Fatalf("the pointer read across the leaf's link: found=%v err=%v", found, err)
+	}
+	carried := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried - before
+	if carried >= int64(published.Body.Bytes) {
+		t.Errorf("the pointer read carried %d bytes toward the leaf, the %d-byte body's worth",
+			carried, published.Body.Bytes)
 	}
 	if target.Epoch != published.Epoch || target.Body != published.Body {
 		t.Errorf("the leaf read %+v, want the activation published, %+v", target, published)
@@ -111,13 +114,12 @@ func TestAPointerReadAcrossALeafsLinkCarriesNoBody(t *testing.T) {
 
 // A BODY AT ITS BOUND IS READ ACROSS A LEAF'S LINK AT ITS FIRST ASK: its read
 // is given the arrival of the size the pointer records, so its reply of eight
-// mebibytes, fifty-one seconds here, is waited for whole. The caller allows
-// that one ask's term and no more, so a read that had to ask again fails
-// rather than hangs. Read at the flat read term, it was cut at five seconds
-// every time.
+// mebibytes, fifty-one seconds here, is waited for whole. Decided by the asks
+// the member heard, never by a clock: read at the flat read term, it was asked
+// again every term while the first reply still crossed.
 //
-// Mutation: read the body at the read term, or at the pointer's size, and it
-// is cut before its reply arrives.
+// Mutation: read the body at the pointer's size, and it is cut before its
+// reply arrives; read it twice, and the member hears two asks.
 func TestABodyAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T) {
 	t.Parallel()
 	member, leaf, _ := overASlowLeaf(t, pointerLinkRate)
@@ -126,16 +128,47 @@ func TestABodyAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("the pointer read across the leaf's link: found=%v err=%v", found, err)
 	}
-	firstAsk := jsprovision.ReadTerm + jsapi.Arrival(target.Body.Bytes+kvHeaderBytes, AcrossLink.pace())
-	ctx, cancel := context.WithTimeout(t.Context(), firstAsk)
-	defer cancel()
-	body, found, err := leaf.Body(ctx, target)
+	asked := leaderReadsOf(t, member.js.Conn(), bucketStream(member.config))
+	body, found, err := leaf.Body(t.Context(), target)
 	if err != nil || !found {
 		t.Fatalf("the body of %d bytes read across the leaf's link: found=%v err=%v",
 			target.Body.Bytes, found, err)
 	}
 	if !published.Body.Describes(body) {
 		t.Errorf("the leaf read %d bytes that are not the body published", len(body))
+	}
+	if n := asked(); n != 1 {
+		t.Errorf("reading the body of %d bytes across the leaf's link asked its leader %d times, want 1",
+			target.Body.Bytes, n)
+	}
+}
+
+// leaderReadsOf counts the leader reads of stream asked from here on, as the
+// member's broker hears them on nc, a connection of the member's own: on the
+// account's API, which the fleet's domain maps a leaf's requests onto.
+// internal/coord/kv_test's leaderReads, for this package's own rigs.
+func leaderReadsOf(t *testing.T, nc *nats.Conn, stream string) func() int {
+	t.Helper()
+	sub, err := nc.SubscribeSync(fmt.Sprintf(server.JSApiMsgGetT, stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return func() int {
+		t.Helper()
+		// A ROUND TRIP AFTER THE READ: the broker queued every request it
+		// saw to this connection before the answer to its ping.
+		if err := nc.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		n, _, err := sub.Pending()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
 }
 

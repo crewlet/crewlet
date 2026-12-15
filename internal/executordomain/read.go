@@ -83,7 +83,7 @@ type Session struct {
 
 	// Media is every media object the session's frames name ([Capture.Media]),
 	// in digest order, none for a session kept whole: filled by every read of
-	// a row naming an object ([withMedia]), so every opener splices it whole.
+	// a row naming an object ([withJoined]), so every opener splices it whole.
 	// ArchiveBytes is the archive they restore to ([Capture.ArchiveBytes]),
 	// zero beside none: what an open's read is budgeted for.
 	Media        []executorkeep.MediaObject `json:",omitempty"`
@@ -113,6 +113,11 @@ type Session struct {
 	// its pack left out to fit the bound, said by [Session.ShedNote]; nil for
 	// none.
 	ShedPlans *executorkeep.ShedPlans
+
+	// PlansReset is its conversation's newest plan reset ([PlansReset]),
+	// filled by every read of a row ([withJoined]); zero where none is kept.
+	// [Session.Kept] weighs it against the row's own read.
+	PlansReset PlanReset
 
 	// CapturedAt is the broker's instant for the newest capture, zero on a
 	// row nothing was captured into.
@@ -343,7 +348,17 @@ func (s Session) Kept() executorkeep.TurnRow {
 		WentOn:  s.HasObject() && s.endWentPast(),
 		Lost:    s.Ending != nil && s.Ending.Outcome == executorkeep.OutcomeLost,
 		EndedAt: s.EndedAt, BaseTurn: s.BaseTurn, KeptOn: s.keptOn(),
+		PlansReset: s.PlansResetBeforeRead(),
 	}
+}
+
+// PlansResetBeforeRead reports whether a person reset the plans of the row's
+// conversation after its turn read it: the reset landed PAST the row's
+// ReadThrough, a row that read nothing counting as before. A turn reading
+// through the reset's own position read it, and keeps the plans it writes.
+func (s Session) PlansResetBeforeRead() bool {
+	reset := s.PlansReset.Position.Packed()
+	return reset > 0 && reset > s.ReadThrough.Packed()
 }
 
 // keptOn is the node its end says kept the turn's box ([executorkeep.Ending.KeptOn]).
@@ -517,20 +532,26 @@ const mediaStatement = `
 	FROM executor_session_media INDEXED BY ` + mediaKey + `
 	WHERE agent_handle = ? AND turn_id = ? ORDER BY digest`
 
-// withMedia fills [Session.Media] of every session that names an object, one
-// point read of its turn's media each, in the caller's transaction: THE ONE
-// LOADER every read of a row goes through, so no reader opens a session's
-// frames without the media they splice in. A row naming no object names none.
-func withMedia(ctx context.Context, tx *sql.Tx, sessions []Session) error {
+// withJoined fills [Session.Media] of every session that names an object, and
+// [Session.PlansReset] of every one in a conversation, one point read of each,
+// in the caller's transaction: THE ONE LOADER every read of a row goes
+// through, so no reader opens a session's frames without the media they
+// splice in, nor continues one, its own or its base, with the plans a person
+// reset since its turn read the conversation.
+func withJoined(ctx context.Context, tx *sql.Tx, sessions []Session) error {
 	for i := range sessions {
-		if !sessions[i].HasObject() {
-			continue
+		s := &sessions[i]
+		var err error
+		if s.HasObject() {
+			if s.Media, err = mediaOf(ctx, tx, s.Handle, s.Turn); err != nil {
+				return err
+			}
 		}
-		media, err := mediaOf(ctx, tx, sessions[i].Handle, sessions[i].Turn)
-		if err != nil {
-			return err
+		if s.ConversationKey != "" {
+			if s.PlansReset, err = readPlanReset(ctx, tx, s.Handle, s.ConversationKey); err != nil {
+				return err
+			}
 		}
-		sessions[i].Media = media
 	}
 	return nil
 }
@@ -772,14 +793,14 @@ func (r *Reader) Head(ctx context.Context, handle, conversationKey string,
 			var headTurn string
 			if head != nil {
 				one := []Session{*head}
-				if headErr = withMedia(ctx, tx, one); headErr != nil {
+				if headErr = withJoined(ctx, tx, one); headErr != nil {
 					return headErr
 				}
 				out.Session, headTurn = &one[0], head.Turn
 			}
 			endings, total, endingsErr := endingsOf(ctx, tx, handle, conversationKey, headTurn)
 			if endingsErr == nil {
-				endingsErr = withMedia(ctx, tx, endings)
+				endingsErr = withJoined(ctx, tx, endings)
 			}
 			if endingsErr != nil {
 				return endingsErr
@@ -974,7 +995,7 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 			return readErr
 		}
 		one := []Session{*out}
-		if readErr = withMedia(ctx, tx, one); readErr != nil {
+		if readErr = withJoined(ctx, tx, one); readErr != nil {
 			return readErr
 		}
 		out = &one[0]
@@ -1097,7 +1118,7 @@ func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 		}
 		// HELD TO ITS BYTES WITH ITS MEDIA AND ITS SUMMARY, which are read once
 		// the page's rows are closed: a row is what the answer carries of it.
-		if mediaErr := withMedia(ctx, tx, read); mediaErr != nil {
+		if mediaErr := withJoined(ctx, tx, read); mediaErr != nil {
 			return mediaErr
 		}
 		if summaryErr := withSummaries(ctx, tx, read); summaryErr != nil {

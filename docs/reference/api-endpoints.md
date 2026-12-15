@@ -4890,13 +4890,14 @@ land, and nothing a call does not name changes:
 | `set_pins` | `views` and `favorites`, each `{add, remove}` or `{set}` — never both, and a bare list is refused naming the shape. The caps are held against the list the change would leave. |
 | `set_priorities` | `handle`, `items` — the whole order, most important first — and `if_match`, the `version` `get_person` answered: given, a reorder against an older record is refused `stale_version`. |
 
-Plus **thirty-one no seat is given**: `list_work_views`, `save_work_view`,
+Plus **thirty-two no seat is given**: `list_work_views`, `save_work_view`,
 `delete_work_view`, `write_work_catalogue`, `get_person`, `work_inbox`,
 `mark_inbox`, `set_pins`, `set_priorities`,
 `remove_work_item`, `restore_work_item`,
 [`place_work_item`](#moving-a-card-on-a-board),
 [`answer_executor`](#answering-a-parked-executor),
 [`pause_seat` and `resume_seat`](#pausing-and-resuming-a-seat),
+[`reset_session_plans`](#resetting-a-conversations-plans),
 [`run_schedule`](#running-a-schedule-now),
 [`steer_turn`](#steering-a-running-turn),
 [`atlas_refresh`](#asking-for-a-read-of-an-atlas-source),
@@ -5058,6 +5059,18 @@ It refuses `stale_version` for a `launch_id` that is not the launch the executor
 Both answer `{"handle", "outcome", "paused", "changed", …}` — a pause adds `paused_by`, `paused_by_kind`, `operator_id`, `paused_at`, `reason` and `stop_running`. `applied` means the pause is the fleet's record; the node holding the seat carries it out from its own copy, typically within a second. `changed` is false for a pause of a paused seat and a resume of a free one: nothing is announced. The exception is a pause that adds `stop_running` to a pause without it: the record is amended, names whoever asked for the stop, and is announced again. Each real change is announced once, as `seat_paused` or `seat_resumed`, by the caller whose compare-and-set won. `unknown` is a write the store may or may not have taken; a retry is safe.
 
 They refuse `not_found` for a handle that names no agent seat (a person's seat takes no work a pause could hold), `invalid` for a reason past its bound, and `conflict` after losing four compare-and-sets in a row to other changes to the same pause.
+
+### Resetting a conversation's plans
+
+`reset_session_plans` drops the plans and task lists a seat's conversation carries: every launch continuing a session the conversation read before it, on any node, starts without them, and its transcript is kept. A job running now keeps what its harness holds until it ends. See [Code Sandbox § Resetting a conversation's plans](../concepts/code-sandbox.md#resetting-a-conversations-plans).
+
+| Tool | Arguments |
+|---|---|
+| `reset_session_plans` | `handle` — the agent seat; `turn_id` — a turn of the conversation, as its sessions list it |
+
+**Who may**: the seat's holder, whoever leads it, or `admin`; never a seat.
+
+It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorded", "applies"}`: `applied` means the reset is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `session_plans_reset`; `recorded` is false where a newer reset of the conversation already stood. It refuses `not_found` for a handle naming no agent seat or a turn the log holds no row of, `invalid` for a turn in no conversation or a session whose harness keeps its plans in its record or keeps none (naming which), and `unavailable` while a node applying the executor log does not read a reset yet, during a rolling upgrade.
 
 ### Running a schedule now
 
@@ -9725,13 +9738,14 @@ the agent off. It answers:
 
 | Status | Body | When |
 |---|---|---|
-| `202` | `{"epoch", "phase": "taking", "ttl_ms": 30000, "renew_every_ms": 10000, "arm_limit_ms": 90000, "idle_limit_ms": 300000, "idle_warn_ms": 240000}` | taken. The same `take` again answers the same epoch, so a retried take is one take. The take completes when `control.phase` turns `held` |
+| `202` | `{"epoch", "phase": "taking", "ttl_ms": 30000, "renew_every_ms": 10000, "arm_limit_ms": 90000, "idle_limit_ms": 300000, "idle_warn_ms": 240000}` | taken. The same `take` again answers the same epoch while its hold lasts, so a retried take is one take. The take completes when `control.phase` turns `held` |
+| `409 control_not_held` | `{"ended_by"}` | the hold marked answered for this `take` has ended, `ended_by` naming how, as for a renewal: a hold is marked just before its `202`, so this answers a `take` whose `202` was lost, or that was only answered `503` after its mark landed, alike. A take is one gesture, so the same `take` asked again then takes nothing, whoever holds the browser by then; a new take mints a new `take` |
 | `409 browser_held` | `{"holder", "since", "you"}` | someone holds it: `holder` is their seat handle, and `you` is true where it is the caller under another take, from another tab or session of theirs, which the `message` says |
 | `409 control_unavailable` | `{"why": "holder" \| "box"}` | the browser is `ready` and cannot be held: the node holding the seat runs an older build that serves no control (`holder`), or the box's helper checked in and is one that cannot hold the agent off (`box`). Waiting changes neither; a take once the seat moves to a node or a launch that can, is taken |
 | `409 not_running`, `409 no_browser` | as [the stream's](#get-executorsturn_idbrowserframes) | the browser is in any other state, `launching`, `helper_silent` and `box_paused` among them |
 | `503 unavailable` | `Retry-After: 2` | the box's helper has not yet checked in with the node holding the seat (only its relay has, or nothing), or that node did not answer |
-| `503 unavailable` | a `Retry-After` from the refusal | the run's record or the coordination store could not be read; or the store did not answer the take, or the take could not be recorded or marked answered, and the ask did not then find the store holding it answered (where it does, marked by this ask or by another of the same `take`, the ask is `202`). Ask again with the same `take`: a take the store did answer, but whose answer was lost, is read back, recorded and let go, and the take asked again is answered afresh; where the store cannot read it back, the take asked again keeps it and records it |
-| `503 unavailable` | `Retry-After: 1` | the hold this ask took or kept ended before it could be answered: let go by another ask of the same `take` whose own answer was lost, or ended otherwise. Ask again with the same `take`: it is answered afresh, as a take of a browser the caller does not hold |
+| `503 unavailable` | a `Retry-After` from the refusal | the run's record or the coordination store could not be read; or the store did not answer the take, or the take could not be recorded or marked answered, and the ask did not then find the store holding it answered (where it does, marked by this ask or by another of the same `take`, the ask is `202`, and where that hold has ended since, `409 control_not_held`). Ask again with the same `take`: a take the store did answer, but whose answer was lost, is read back, recorded and let go, and the take asked again is answered afresh; where the store cannot read it back, the take asked again within 30 s keeps it and records it, and once it has lapsed is answered afresh, or `409 control_not_held` naming `lapsed` where this ask's mark landed |
+| `503 unavailable` | `Retry-After: 1` | the hold this ask took or kept ended before any ask of the `take` marked it: let go by another ask of the same `take` whose own answer was lost, or ended otherwise. Ask again with the same `take`: it is answered afresh, as a take of a browser the caller does not hold |
 
 **A renewal** keeps the caller's own live hold of the path's run for another 30
 s and answers `200 {"epoch"}`. It is `409 control_not_held` `{"ended_by"}`
@@ -9751,12 +9765,29 @@ the hold, so an ask that fails once the store may hold it (its answer lost, its
 record not written, or no answer to that mark) is answered the same `202`
 wherever it finds the store holding the hold answered, marked by another ask of
 the `take` through any node or by its own mark whose answer was lost, and no ask
-ends a hold so marked. Otherwise it answers `503`, and a hold no ask marked is
-let go, or, where the coordination store cannot end it either, lapses unrenewed
-30 s after it; its box may have begun to hold the agent off meanwhile, which the
-hold's trace and the run's record keep. Each record is written once, so a
-gesture asked again after its answer was lost records nothing twice and nothing
-less.
+ends a hold so marked; where it finds that hold ended since, it is `409
+control_not_held`, as the `take` asked again is. Otherwise it answers `503`, and
+a hold no ask marked is let go, or, where the coordination store cannot end it
+either, lapses unrenewed 30 s after it; its box may have begun to hold the agent
+off meanwhile, which the hold's trace and the run's record keep. Each record is
+written once, so a gesture asked again after its answer was lost records nothing
+twice and nothing less.
+
+**A take is answered for one hold.** An ask marks its hold answered just before
+its `202`, and the coordination store cannot tell a `202` that arrived from one
+lost, or from an ask that failed once its mark had landed. So once a hold marked
+for the `take` has ended, however it ended, the same `take` asked again, through
+any node, takes nothing, whoever holds the browser by then: past its admission
+and the browser's state, which answer first (a caller still refused after
+`revoked` is `403`, and a browser whose job ended is mostly `409 not_running` or
+`no_browser`), it is `409 control_not_held` naming how. An ask racing that end
+keeps the hold or is answered how it ended, never taking the browser at a new
+epoch. The store decides it from its record of the browser's control, which
+carries the twelve newest takes whose marked hold ended, for at least three
+hours less 30 s after the record's last write: only a hold marked for its take
+pushes the oldest out, so asks that failed and were let go push none. Past that,
+the `take` asked again is answered as a new take. A hold no ask marked ended
+answering nobody, so its `take` asked again is taken afresh.
 
 **A read after a gesture shows it.** A take stored at a new epoch, and a hold
 ended by a release, a renewal, hand-back or batch of input that revokes it, a

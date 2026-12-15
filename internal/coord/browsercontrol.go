@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -37,6 +38,17 @@ const BrowserControlRenewEvery = BrowserControlTTL / 3
 // is one nothing downstream still tells. At its worst the record then fits
 // [MaxLeaseMetaBytes] (TestABrowserControlAtItsWorstFitsTheLeaseMetaBound).
 const MaxBrowserControlEnds = 4
+
+// MaxBrowserControlSpent is how many spent takes a browser control's record
+// carries apart from its ends ([BrowserControl.Spent]): twelve, the most that
+// leave a quarter of [MaxLeaseMetaBytes] spare at the record's worst, for a
+// newer build's keys (TestABrowserControlAtItsWorstFitsTheLeaseMetaBound). A
+// duplicate of a spent take is answered its end ([ControlEnded]) while the
+// record carries it, and arrives within a proxy's timeouts, a minute or two:
+// only a marked hold spends a take, so outrunning that takes twelve holds
+// marked and ended in between, far past a person's pace, and no failed ask's
+// withdrawn hold counts.
+const MaxBrowserControlSpent = 12
 
 // BrowserControlResource names the lease of one executor launch's browser
 // control ([ClassBrowserControl]).
@@ -236,7 +248,8 @@ type BrowserControlTenure struct {
 	// passed for a lapse.
 	EndedAt time.Time
 	// Answered reports a take of it answered to its caller, or about to be
-	// ([BrowserControls]' AnswerBrowserControl): no withdrawal ends it.
+	// ([BrowserControls]' AnswerBrowserControl): no withdrawal ends it, and
+	// once it has ended no take of its owner's begins another ([ControlEnded]).
 	Answered bool
 }
 
@@ -257,6 +270,13 @@ type BrowserControl struct {
 	// Earlier is the ends carried forward, newest first, at most
 	// [MaxBrowserControlEnds].
 	Earlier []BrowserControlTenure
+
+	// Spent is the spent takes carried forward, newest first, at most
+	// [MaxBrowserControlSpent]: each tenure marked answered that a later take
+	// replaced, as it ended. Only a take's answer reads them
+	// ([BrowserControl.AnsweredEnd]), so Earlier's bound, the box's, bounds no
+	// take, and what a holder tells of an end is unchanged by them.
+	Spent []BrowserControlTenure
 }
 
 // Held is the tenure holding the browser: Current while it has not ended. It
@@ -270,13 +290,34 @@ func (c BrowserControl) Held() (BrowserControlTenure, bool) {
 }
 
 // Of is how the tenure at epoch stands, live or ended, and false for an epoch
-// the record no longer carries.
+// the record no longer carries as its newest or an end: its spent takes answer
+// a take alone ([BrowserControl.Spent]).
 func (c BrowserControl) Of(epoch int64) (BrowserControlTenure, bool) {
 	if c.Current != nil && c.Current.Epoch == epoch {
 		return *c.Current, true
 	}
 	for _, t := range c.Earlier {
 		if t.Epoch == epoch {
+			return t, true
+		}
+	}
+	return BrowserControlTenure{}, false
+}
+
+// AnsweredEnd is the newest tenure of owner's the record carries that was
+// marked answered and has ended, its newest or a spent take, and false where
+// it carries none: the end a take of owner's is answered with
+// ([ControlEnded]). A take is one gesture, spent once a hold marked for it
+// ends, whether or not the 202 the mark preceded reached anybody, which no
+// store can tell. A tenure of owner's that ended unmarked (let go by an ask of
+// the take, or lapsed before any ask marked it) answered nobody and spends
+// nothing.
+func (c BrowserControl) AnsweredEnd(owner BrowserControlOwner) (BrowserControlTenure, bool) {
+	if c.Current != nil && c.Current.Owner == owner && c.Current.Answered && c.Current.Ended() {
+		return *c.Current, true
+	}
+	for _, t := range c.Spent {
+		if t.Owner == owner && t.Answered && t.Ended() {
 			return t, true
 		}
 	}
@@ -296,11 +337,43 @@ const (
 	// ControlHeld is another owner's live tenure, which the answer's Current
 	// names.
 	ControlHeld BrowserControlTaken = "held"
+	// ControlEnded is the owner's own tenure, marked answered and since ended,
+	// which the answer's record carries ([BrowserControl.AnsweredEnd]):
+	// nothing is taken, whoever holds the browser now, so a take asked again
+	// once the hold marked for it is over begins no second one.
+	ControlEnded BrowserControlTaken = "ended"
 )
 
 // Valid reports whether an outcome is one this build knows.
 func (t BrowserControlTaken) Valid() bool {
-	return t == ControlTaken || t == ControlKept || t == ControlHeld
+	return t == ControlTaken || t == ControlKept || t == ControlHeld || t == ControlEnded
+}
+
+// BrowserControlOver is a take [BrowserControlTakeMeta] refuses: the record it
+// would replace carries End, an answered end of the take's owner's, Control
+// being that record as the store judged it, which the store answers the take
+// with, [ControlEnded], never as an error. A claim's Meta is computed from the
+// record it writes over, before anything is written, so the refusal is
+// decided on that record and leaves nothing behind.
+type BrowserControlOver struct {
+	Control BrowserControl
+	End     BrowserControlTenure
+}
+
+func (o *BrowserControlOver) Error() string {
+	return fmt.Sprintf("coord: a take of launch %s is over: its tenure at epoch %d was answered and ended %s",
+		o.Control.Launch, o.End.Epoch, o.End.EndedBy)
+}
+
+// BrowserControlRefused is a take's answer where its store refused it for
+// another owner's live tenure, from control, the record that refused it:
+// ended where that record carries the take's owner's answered end, whoever
+// holds the browser now, else held.
+func BrowserControlRefused(owner BrowserControlOwner, control BrowserControl) BrowserControlTaken {
+	if _, over := control.AnsweredEnd(owner); over {
+		return ControlEnded
+	}
+	return ControlHeld
 }
 
 // BrowserControlWrite is one write to a browser control a watch hears: its
@@ -326,7 +399,13 @@ type BrowserControls interface {
 	// TakeBrowserControl takes t's launch for its owner, holding it for ttl:
 	// taken at a new epoch, kept at the owner's own live one, or held, its
 	// Current the other owner's live tenure, read from the record that refused
-	// it and never one that is not live.
+	// it and never one that is not live. Where the owner holds no live tenure
+	// and the record carries an answered end of theirs, it is ended, whoever
+	// holds the browser, writing nothing: decided on the record the claim
+	// would write over or was refused by, so a take racing that tenure's end
+	// is kept or ended, never taken. An end the record no longer carries
+	// ([MaxBrowserControlSpent], and its age, as BrowserControl says) is no
+	// answer: the take is answered as any other, taken or held.
 	TakeBrowserControl(ctx context.Context, t BrowserControlTake, ttl time.Duration) (BrowserControl,
 		BrowserControlTaken, error)
 
@@ -362,9 +441,9 @@ type BrowserControls interface {
 
 	// BrowserControl reads a launch's record, false where it has none, judging
 	// its newest tenure on the store's clock and handing out no deadline. A
-	// record and its ends stay readable at least three hours less a TTL after
-	// its last write: coord/kv's duty bucket ages a key out three hours after
-	// it, and the twin forgets an ended record at the same age.
+	// record, its ends and its spent takes stay readable at least three hours
+	// less a TTL after its last write: coord/kv's duty bucket ages a key out
+	// three hours after it, and the twin forgets an ended record at that age.
 	BrowserControl(ctx context.Context, launch uuid.UUID) (BrowserControl, bool, error)
 
 	// WatchBrowserControls streams the launch of every write to the class made
@@ -443,6 +522,7 @@ const (
 	keySeat       = "seat"
 	keyTenure     = "tenure"
 	keyEarlier    = "earlier"
+	keySpent      = "spent"
 	keyEpoch      = "epoch"
 	keyTakenAt    = "taken_at"
 	keyPerson     = "person"
@@ -457,20 +537,31 @@ const (
 // BrowserControlTakeMeta is the Meta a take writes over prior, the Meta of the
 // record it replaces, whose tenure the store judged as was: the take's own
 // tenure, and the tenure prior held carried forward as an end before the ends
-// prior carries, the newest [MaxBrowserControlEnds]. THE RECORD KEEPS THE KEYS
-// IT DOES NOT DECLARE, at every level, as every write of it does: each rewrites
-// the record whole, so a build that kept only what it declares would strip
-// what a newer one added on its first write during a rolling upgrade. So the
-// codec edits the record it is handed rather than rebuilding it.
+// prior carries, the newest [MaxBrowserControlEnds], and where it was marked
+// answered as a spent take before the spent takes prior carries, the newest
+// [MaxBrowserControlSpent]. A prior carrying an answered end of the take's
+// owner's is refused [BrowserControlOver]: the take's gesture is over, and a
+// store answers it so. THE RECORD KEEPS THE KEYS IT DOES NOT DECLARE, at every
+// level, as every write of it does: each rewrites the record whole, so a build
+// that kept only what it declares would strip what a newer one added on its
+// first write during a rolling upgrade. So the codec edits the record it is
+// handed rather than rebuilding it.
 func BrowserControlTakeMeta(t BrowserControlTake, prior map[string]any, was BrowserControlJudged) (map[string]any, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
+	}
+	replaced, err := DecodeBrowserControl(t.Launch, prior, was)
+	if err != nil {
+		return nil, err
+	}
+	if end, over := replaced.AnsweredEnd(t.Owner); over {
+		return nil, &BrowserControlOver{Control: replaced, End: end}
 	}
 	meta, err := copyRecord(prior)
 	if err != nil {
 		return nil, err
 	}
-	ends, err := carriedEnds(meta, was)
+	ends, spent, err := carriedEnds(meta, was)
 	if err != nil {
 		return nil, err
 	}
@@ -479,41 +570,58 @@ func BrowserControlTakeMeta(t BrowserControlTake, prior map[string]any, was Brow
 		keyPerson: t.Owner.Person.String(), keyCredential: t.Owner.Credential, keyTake: t.Owner.Take.String(),
 		keyHolderSeat: t.Holder.Seat,
 	}
-	delete(meta, keyEarlier)
-	if len(ends) > 0 {
-		meta[keyEarlier] = ends
-	}
+	setList(meta, keyEarlier, ends)
+	setList(meta, keySpent, spent)
 	return meta, nil
 }
 
-// carriedEnds is the ends a take over meta carries: the tenure meta holds as
-// judged, where it ended, before the ends meta carries, the newest
-// [MaxBrowserControlEnds]. A record holding no tenure adds none.
-func carriedEnds(meta map[string]any, was BrowserControlJudged) ([]any, error) {
-	earlier, err := endsIn(meta)
-	if err != nil {
-		return nil, err
+// setList sets meta's list at key, or removes the key for an empty one.
+func setList(meta map[string]any, key string, list []any) {
+	delete(meta, key)
+	if len(list) > 0 {
+		meta[key] = list
+	}
+}
+
+// carriedEnds is the ends and the spent takes a take over meta carries: the
+// tenure meta holds as judged, where it ended, before the ends meta carries,
+// the newest [MaxBrowserControlEnds], and where it was marked answered before
+// the spent takes meta carries, the newest [MaxBrowserControlSpent]. A record
+// holding no tenure adds to neither.
+func carriedEnds(meta map[string]any, was BrowserControlJudged) (ends, spent []any, err error) {
+	if ends, err = listIn(meta, keyEarlier); err != nil {
+		return nil, nil, err
+	}
+	if spent, err = listIn(meta, keySpent); err != nil {
+		return nil, nil, err
 	}
 	if was.Epoch == 0 {
-		return earlier, nil
+		return ends, spent, nil
 	}
 	if was.Live {
-		return nil, fmt.Errorf("coord: a take replaces no live tenure, and the record holds epoch %d live",
+		return nil, nil, fmt.Errorf("coord: a take replaces no live tenure, and the record holds epoch %d live",
 			was.Epoch)
 	}
 	tenure, err := tenureIn(meta)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	by, at, err := endOf(tenure, was)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	answered, err := flagIn(tenure, keyAnswered)
+	if err != nil {
+		return nil, nil, err
 	}
 	tenure[keyEpoch] = strconv.FormatInt(was.Epoch, 10)
 	tenure[keyTakenAt] = stamp(was.TakenAt)
 	tenure[keyEndedBy], tenure[keyEndedAt] = string(by), stamp(at)
-	ends := append([]any{tenure}, earlier...)
-	return ends[:min(len(ends), MaxBrowserControlEnds)], nil
+	ends = append([]any{tenure}, ends...)
+	if answered {
+		spent = append([]any{maps.Clone(tenure)}, spent...)
+	}
+	return ends[:min(len(ends), MaxBrowserControlEnds)], spent[:min(len(spent), MaxBrowserControlSpent)], nil
 }
 
 // BrowserControlEndMeta is meta with its tenure marked ended as by, for the
@@ -608,18 +716,30 @@ func DecodeBrowserControl(launch uuid.UUID, meta map[string]any, was BrowserCont
 		}
 		c.Current = &current
 	}
-	ends, err := endsIn(meta)
-	if err != nil {
+	if c.Earlier, err = endedTenures(meta, keyEarlier); err != nil {
 		return BrowserControl{}, err
 	}
-	for _, end := range ends {
-		var t BrowserControlTenure
-		if t, err = endedTenure(end.(map[string]any)); err != nil {
-			return BrowserControl{}, err
-		}
-		c.Earlier = append(c.Earlier, t)
+	if c.Spent, err = endedTenures(meta, keySpent); err != nil {
+		return BrowserControl{}, err
 	}
 	return c, nil
+}
+
+// endedTenures decodes the ended tenures meta carries at key, nil for none.
+func endedTenures(meta map[string]any, key string) ([]BrowserControlTenure, error) {
+	list, err := listIn(meta, key)
+	if err != nil {
+		return nil, err
+	}
+	var tenures []BrowserControlTenure
+	for _, end := range list {
+		t, err := endedTenure(end.(map[string]any))
+		if err != nil {
+			return nil, err
+		}
+		tenures = append(tenures, t)
+	}
+	return tenures, nil
 }
 
 // currentOf is the tenure meta holds, at was's epoch and start, ended as judged.
@@ -728,22 +848,23 @@ func tenureIn(meta map[string]any) (map[string]any, error) {
 	return tenure, nil
 }
 
-// endsIn is the ends meta carries, each checked to be a map, and nil for none.
-func endsIn(meta map[string]any) ([]any, error) {
-	raw, ok := meta[keyEarlier]
+// listIn is the tenures meta carries at key, its ends or its spent takes, each
+// checked to be a map, and nil for none.
+func listIn(meta map[string]any, key string) ([]any, error) {
+	raw, ok := meta[key]
 	if !ok {
 		return nil, nil
 	}
-	ends, ok := raw.([]any)
+	list, ok := raw.([]any)
 	if !ok {
-		return nil, recordErr("carries its ends as %T", raw)
+		return nil, recordErr("carries %q as %T", key, raw)
 	}
-	for _, end := range ends {
+	for _, end := range list {
 		if _, ok := end.(map[string]any); !ok {
-			return nil, recordErr("carries an end as %T", end)
+			return nil, recordErr("carries one of %q as %T", key, end)
 		}
 	}
-	return ends, nil
+	return list, nil
 }
 
 // stringIn is m's string at key; absent is "" where optional, else an error.

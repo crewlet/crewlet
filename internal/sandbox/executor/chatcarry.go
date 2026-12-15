@@ -34,6 +34,9 @@ type chatHarness interface {
 type chatGate struct {
 	// harness is the harness's name in a person's words: "Gemini CLI".
 	harness string
+	// runner is the runner's name, which its plan store is keyed by
+	// ([sessionPlans]).
+	runner string
 	// locate is shell that sets cf to the box's copy of the session the shell
 	// variable s names, a non-empty plain file the harness resumes from this
 	// run's working directory, or to "" where it holds none.
@@ -112,6 +115,9 @@ func chatSessionGate(session Session, paths Paths, g chatGate) string {
 	line(`fi`)
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
+	if drop := planDrop(g.runner, paths); session.DropsPlans && drop != "" {
+		line(`  %s`, drop)
+	}
 	line(`  %s`, g.locate)
 	line(`  %s`, tornCut())
 	line(`  [ -z "$cf" ] || torn "$cf"`)

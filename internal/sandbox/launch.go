@@ -1274,6 +1274,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		FreshWiring:  freshWiring,
 		Resume:       continued.session,
 		Carried:      continued.carried,
+		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the

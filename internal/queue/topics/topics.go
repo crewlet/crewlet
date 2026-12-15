@@ -189,15 +189,22 @@ const (
 	// on an engine host is its launching node's, and every other node asks
 	// that one.
 	//
-	// NOT EVENTS, for SearchPrefix's reason: a box read is the ephemeral
-	// request and reply of [queue.EventQueue.Ask], and a nudge an ephemeral
-	// broadcast, both worth nothing once their moment has passed — the
-	// run's row is the record, and the poll the guarantee.
+	// NOT EVENTS, for SearchPrefix's reason: a box read and an archive ask
+	// are the ephemeral request and reply of [queue.EventQueue.Ask], and a
+	// nudge an ephemeral broadcast, all worth nothing once their moment has
+	// passed — the run's row is the record, and the poll the guarantee; an
+	// archive ask's record is the sealed box's row on the executor log.
 	SandboxPrefix = "crewlet.sandbox."
 	// SandboxBoxRead is where a read of a run's box is asked of the node
 	// whose host the box is on. Every node serves it and only that node
 	// answers.
 	SandboxBoxRead = SandboxPrefix + "box_read"
+	// SandboxBoxArchivePrefix prefixes one node's archive-ask subject,
+	// followed by the node's id escaped as a token: where a conversation's
+	// next turn asks the node keeping its last turn's box to seal it, and
+	// only that node serves it, so a node that cannot answer has no
+	// responder.
+	SandboxBoxArchivePrefix = SandboxPrefix + "box_archive."
 	// SandboxNudge is where a node tells whichever waiter drives a run to
 	// look at it now ([queue.EventQueue.Broadcast]): its work was just
 	// submitted, or its box just left to its host.
