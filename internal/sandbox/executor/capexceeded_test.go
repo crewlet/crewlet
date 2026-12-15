@@ -26,7 +26,7 @@ var requestStreams = map[string]func(n int) string{
 	executor.CodexName: func(n int) string {
 		return streamOf(`{"type":"thread.started","thread_id":"01a20286-faf2-7490-a21d-7f1215273287"}`,
 			`{"type":"turn.completed","usage":{"input_tokens":2,"cached_input_tokens":0,"output_tokens":1}}`,
-			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`))
+			each(n, `{"type":"crewlet.rollout","line":{"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_%d","usage":{"input_tokens":1,"output_tokens":1}}}}`))
 	},
 	executor.CopilotName: func(n int) string {
 		return streamOf(`{"type":"session.start","data":{"sessionId":"0b5e0000-0000-4000-8000-000000000001"}}`,
@@ -314,7 +314,7 @@ var capStops = map[string]struct {
 	}},
 	executor.CodexName: {inFlight: 1, stopped: func(n int) string {
 		return streamOf(`{"type":"thread.started","thread_id":"01a20286-faf2-7490-a21d-7f1215273287"}`,
-			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`),
+			each(n, `{"type":"crewlet.rollout","line":{"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_%d","usage":{"input_tokens":1,"output_tokens":1}}}}`),
 			`{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}}`,
 			`{"type":"crewlet.round_cap","rounds":1}`)
 	}},
