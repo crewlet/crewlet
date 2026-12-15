@@ -71,7 +71,7 @@ func TestACollectedLaunchIsPublishedOnceWithItsTokens(t *testing.T) {
 	rig.runner.Finish(Result{
 		Success: true, Text: "fixed the flake", DeliveredRefs: []string{"pr/42"},
 		InputTokens: 9000, OutputTokens: 700, CacheReadTokens: 6000, CacheWriteTokens: 1500,
-		CostUSD: 0.42, Turns: 31,
+		CostUSD: 0.42, Turns: 31, SpendGap: types.SpendCut, SpendGapWhy: types.SpendWhyResponsesUnread,
 	})
 	rig.resumer.failWith(errors.New("the node lost the seat mid-resume"))
 
@@ -101,6 +101,12 @@ func TestACollectedLaunchIsPublishedOnceWithItsTokens(t *testing.T) {
 	}
 	if rec.CostUSD != 0.42 {
 		t.Errorf("cost_usd = %v, want what the run's harness reported", rec.CostUSD)
+	}
+	// AND HOW ITS FIGURES FALL SHORT, on the record and to the turn it resumes.
+	if rec.SpendGap != types.SpendCut || rec.SpendGapWhy != types.SpendWhyResponsesUnread ||
+		rig.resumer.calls()[0].SpendGap != types.SpendCut {
+		t.Errorf("spend gap = %q (%q), resumed with %q; want the run's cut, said, to both",
+			rec.SpendGap, rec.SpendGapWhy, rig.resumer.calls()[0].SpendGap)
 	}
 	// AND ITS CALLS: the model turns its harness's loop took, as it reported
 	// them, which every spend figure counts this record by.

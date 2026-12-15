@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 func lines(prefix string, n int) string {
@@ -209,4 +211,19 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+// ONLY A GAP HAS A REASON: a result whose spend was read whole carries none
+// to its launch record, and one with a gap keeps its reason as it stands.
+//
+// Mutation: drop the clearing, or clear a gapped result's reason, and this goes red.
+func TestOnlyAGappedResultKeepsItsReason(t *testing.T) {
+	t.Parallel()
+	got := boundBox(Result{SpendGap: types.SpendCut, SpendGapWhy: types.SpendWhyResponsesUnread})
+	if got.SpendGapWhy != types.SpendWhyResponsesUnread {
+		t.Errorf("a gapped result's reason is %q, want %q", got.SpendGapWhy, types.SpendWhyResponsesUnread)
+	}
+	if got := boundBox(Result{SpendGapWhy: types.SpendWhyNoResult}); got.SpendGapWhy != "" {
+		t.Errorf("a result with no gap carries the reason %q", got.SpendGapWhy)
+	}
 }

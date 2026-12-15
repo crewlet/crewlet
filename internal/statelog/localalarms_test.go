@@ -2,6 +2,7 @@ package statelog_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ func ownMeasuresAlarming() statelog.Reading {
 		BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20, BoxLineResumes: 180 << 20,
 		BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: time.Hour,
 		ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20,
+		SpendUnread: 1, SpendUnreadUnknown: 1, SpendUnreadSeat: "swe", SpendUnreadAgo: time.Hour,
 		ClockSkew: 2 * time.Hour, ClockSkewNodes: 3, ClockSkewApart: true, ClockSkewBound: time.Hour,
 		ObjectiveBurns: []objectives.Burn{{Objective: objectives.SessionCarry, Window: fast,
 			LongRate: 100, ShortRate: 100, LongBad: 10, LongEvents: 10}},
@@ -29,7 +31,7 @@ func ownMeasuresAlarming() statelog.Reading {
 
 // EVERY LOCAL RULE FIRES FROM THE NODE'S OWN MEASURES ALONE, both ways: what a
 // node running no state log raises from its own measures is exactly the local
-// kinds, the eight a seat-only node can meet, and the whole table raises no
+// kinds, the nine a seat-only node can meet, and the whole table raises no
 // other kind from them. A rule marked local that read a log's or the fleet's
 // inputs would never fire on such a node; a rule left unmarked would never be
 // judged there.
@@ -40,7 +42,7 @@ func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	t.Parallel()
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
 		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxMemoryHeld,
-		statelog.KindReadingCountsOver, statelog.KindClockSkew}
+		statelog.KindSpendUnread, statelog.KindReadingCountsOver, statelog.KindClockSkew}
 	slices.Sort(want)
 	local := slices.Sorted(slices.Values(statelog.LocalKinds()))
 	if !slices.Equal(local, want) {
@@ -83,5 +85,30 @@ func TestEvaluateLocalJudgesNoOtherRule(t *testing.T) {
 	}
 	if got := statelog.EvaluateLocal(r); len(got) != 0 {
 		t.Errorf("a node's own table raised %v from inputs only a data node holds", kindsOf(got))
+	}
+}
+
+// SPEND_UNREAD STANDS ON A CUT FIGURE TOO: a node whose window holds only
+// launches whose spend was read in part raises it, and its detail names the
+// kinds, none unknown and each cut, since a cut figure counts against a seat's
+// cap short as an unknown one does.
+//
+// Mutation: raise the alarm on unknown launches alone, or drop the kinds from
+// its detail, and this goes red.
+func TestSpendUnreadStandsOnACutFigure(t *testing.T) {
+	t.Parallel()
+	r := statelog.Reading{SpendUnread: 2, SpendUnreadUnknown: 0, SpendUnreadSeat: "swe",
+		SpendUnreadAgo: time.Hour}
+	var found *statelog.Alarm
+	for _, a := range statelog.EvaluateLocal(r) {
+		if a.Kind == statelog.KindSpendUnread {
+			found = &a
+		}
+	}
+	switch {
+	case found == nil:
+		t.Fatal("two cut launches raise no spend_unread")
+	case !strings.Contains(found.Detail, "0 unknown, 2 cut"):
+		t.Errorf("spend_unread's detail %q does not name its kinds, 0 unknown and 2 cut", found.Detail)
 	}
 }

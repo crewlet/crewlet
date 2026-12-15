@@ -215,7 +215,7 @@ func TestTheLiveAndStoredProducersAgreeOnAPhase(t *testing.T) {
 //
 // Mutation: leave a launch out of the store's spend types, or out of the live
 // projection's, and that rollup has no execute row; file it under no phase,
-// and the row is the unknown one.
+// and the row is the unknown one; drop its gap from either, and they disagree.
 func TestACollectedLaunchIsCountedAsTheExecutorsSpend(t *testing.T) {
 	t.Parallel()
 	payload, err := json.Marshal(types.ExecutorCollected{
@@ -225,6 +225,7 @@ func TestACollectedLaunchIsCountedAsTheExecutorsSpend(t *testing.T) {
 		InputTokens: 9000, OutputTokens: 700, TotalTokens: 9700,
 		CacheReadTokens: 6000, CacheWriteTokens: 1500, CostUSD: 0.42, HarnessTurns: 31,
 		ActivityTranscript: "[tool] bash: go test ./...",
+		SpendGap:           types.SpendCut, SpendGapWhy: types.SpendWhyResponsesUnread,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -254,9 +255,9 @@ func TestACollectedLaunchIsCountedAsTheExecutorsSpend(t *testing.T) {
 		}
 		execute := roll.ByPhase[0]
 		if execute.TotalTokens != 9700 || execute.CacheReadTokens != 6000 ||
-			execute.CostUSD != 0.42 || execute.Calls != 31 {
+			execute.CostUSD != 0.42 || execute.Calls != 31 || execute.Gapped != 1 {
 			t.Errorf("%s: the executor's row holds %+v, want the launch's 9700 tokens, 6000 cached, "+
-				"$0.42 over its harness's 31 turns", name, execute.Bucket)
+				"$0.42 over its harness's 31 turns, one of them cut", name, execute.Bucket)
 		}
 		if len(roll.ByModel) != 1 || roll.ByModel[0].Model != "claude-sonnet-5" {
 			t.Errorf("%s: models = %+v, want the launch's own", name, roll.ByModel)

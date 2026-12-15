@@ -16,6 +16,10 @@ type TurnLedgerRow struct {
 	Wake, Disposition, Outcome string
 
 	Turns, Input, Output, CacheRead, CacheWrite int64
+
+	// Gapped is how many of the turns' runs had spend their runner could not
+	// read whole, so the figures are a lower bound (types.SpendGap).
+	Gapped int64
 }
 
 // Tokens is what the row's turns spent: input and output. The cache columns are
@@ -27,7 +31,7 @@ func (r TurnLedgerRow) Tokens() int64 { return r.Input + r.Output }
 const turnLedgerSQL = `
 	SELECT l.agent_id, COALESCE(MAX(h.handle), ''), l.wake, l.disposition, l.outcome,
 	       SUM(l.turns), SUM(l.input), SUM(l.output), SUM(l.cache_read),
-	       SUM(l.cache_write)
+	       SUM(l.cache_write), SUM(l.gapped)
 	  FROM usage_turn_ledger AS l
 	  LEFT JOIN usage_turns AS h
 	    ON h.day = l.day AND h.node = l.node AND h.agent_id = l.agent_id
@@ -53,7 +57,7 @@ func TurnLedger(ctx context.Context, estate Estate, q SpendQuery) ([]TurnLedgerR
 		for rows.Next() {
 			var r TurnLedgerRow
 			if err := rows.Scan(&r.AgentID, &r.Handle, &r.Wake, &r.Disposition, &r.Outcome, &r.Turns, &r.Input,
-				&r.Output, &r.CacheRead, &r.CacheWrite); err != nil {
+				&r.Output, &r.CacheRead, &r.CacheWrite, &r.Gapped); err != nil {
 				return err
 			}
 			if !held.TakeEncoded(r) {

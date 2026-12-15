@@ -17,16 +17,17 @@ import (
 )
 
 // EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE: a row of [harnessMemory]
-// of a valid state, saying what was measured or read and where. A memoryOn row
-// names its root, its scopes and how the box turns it on, and every format it
-// names is one the log's writer keeps ([executorkeep.BuiltinFormats]); a row
-// that is not on names no root, no scope and no format. Every row says whether its
+// of a valid state, saying what was measured or read and where. An on row
+// names its root, its scopes and a format the log's writer keeps
+// ([executorkeep.BuiltinFormats]), no other row any; an on or off row pins its
+// switches or says why it has none (Unswitched). Every row says whether its
 // harness's memory makes calls of its own, an off row pinning what switches
-// them off and a counted one naming its spend reader, and every pin names its
-// layer and what is above it. Every row is a registered runner's.
+// them off and a counted one naming its spend reader; every pin names its
+// layer and what is above it; every row is a registered runner's.
 //
 // Mutations, each red: drop a row; leave a row's Why empty; name a format no
-// build keeps; give a memoryNone row a scope; leave a row's background unsaid.
+// build keeps; give a memoryNone row a scope; leave a row's background unsaid;
+// leave an on row with neither pins nor Unswitched, or give it both.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -52,13 +53,13 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's %s row names root %v, %d scopes and %d formats: an on row names a root and its "+
 				"scopes, no other row any", name, row.State, row.Root != nil, len(row.Scopes), len(row.Formats))
 		}
-		if on && ((len(row.Pins) == 0) == (row.Switchless == "") || row.Loader == "") {
-			t.Errorf("%s's memory is on and its row pins %d switches, says %q of having none, or says not "+
-				"what its loader reads (%q): an on row pins its switches or says why it has none",
-				name, len(row.Pins), row.Switchless, row.Loader)
+		if on && row.Loader == "" {
+			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
 		}
-		if !on && row.Switchless != "" {
-			t.Errorf("%s's %s row says why it pins no switch: only an on row may", name, row.State)
+		if switched := row.State == memoryOn || row.State == memoryOff; switched &&
+			(len(row.Pins) > 0) == (row.Unswitched != "") {
+			t.Errorf("%s's %s row pins %d switches and says %q of having none: an on or off row pins its "+
+				"switches or says why it has none, never both", name, row.State, len(row.Pins), row.Unswitched)
 		}
 		switch {
 		case !row.Background.Valid():
@@ -274,25 +275,49 @@ func hermesOverlayOf(t *testing.T) json.RawMessage {
 	return raw
 }
 
-// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE THE REVIEWS' PINS: a home
-// config.yaml and a box's managed scope each asking a memory and a skill
-// review every ten turns leave both at 0 in the run's managed scope, which
+// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE WHAT A LAUNCH PINS: a home
+// config.yaml and a box's managed scope each setting every key the Hermes row
+// pins the other way (a review every ten turns, the review fork and the
+// curator on) leave each at the row's value in the run's managed scope, which
 // Hermes merges over the home's per leaf (harnessMemory's Hermes row).
 //
-// Mutation: drop the pin from the overlay, or merge the box's managed scope
-// over the run's keys, and this goes red.
+// Mutation: drop a pin from the overlay, or merge the box's managed scope over
+// the run's keys, and this goes red.
 func TestABoxsHermesConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
 	t.Parallel()
-	asks := []byte(`{"memory": {"nudge_interval": 10}, "skills": {"creation_nudge_interval": 10}}`)
-	raw, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": asks}, asks, false)
-	var got map[string]map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("the overlay reads %q (%v)", raw, err)
+	other := map[string]any{"0": 10, "false": true}
+	asks := map[string]any{}
+	pins := harnessMemory[HermesName].Pins
+	for _, p := range pins {
+		keys := strings.Split(p.Setting, ".")
+		at := asks
+		for _, k := range keys[:len(keys)-1] {
+			next, ok := at[k].(map[string]any)
+			if !ok {
+				next = map[string]any{}
+				at[k] = next
+			}
+			at = next
+		}
+		v, ok := other[p.Value]
+		if !ok {
+			t.Fatalf("Hermes pins %s=%s, which this case has no other value for: add one", p.Setting, p.Value)
+		}
+		at[keys[len(keys)-1]] = v
 	}
-	for _, leaf := range [][2]string{{"memory", "nudge_interval"}, {"skills", "creation_nudge_interval"}} {
-		if n, ok := got[leaf[0]][leaf[1]].(float64); !ok || n != 0 {
-			t.Errorf("beside a box asking a review every ten turns the run's scope says %s.%s %v, want 0",
-				leaf[0], leaf[1], got[leaf[0]][leaf[1]])
+	raw, err := json.Marshal(asks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": raw}, raw, false)
+	got := flatSettings(t, json.RawMessage(overlay))
+	if len(pins) < 4 {
+		t.Fatalf("the Hermes row pins %d keys; the sweep reads too little", len(pins))
+	}
+	for _, p := range pins {
+		if got[p.Setting] != p.Value {
+			t.Errorf("beside a box setting %s the other way the run's scope says %q, want %q", p.Setting,
+				got[p.Setting], p.Value)
 		}
 	}
 }
@@ -402,7 +427,8 @@ func TestAgyCarriesItsOwnRulesAndSkillsAndNothingElse(t *testing.T) {
 	for _, home := range []string{".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/conversations/c.pb",
 		".gemini/antigravity-cli/brain/c/task.md", ".config/gcloud/application_default_credentials.json",
 		".gemini/config/hooks.json", ".gemini/config/mcp_config.json", ".gemini/config/projects/p.json",
-		".gemini/config/config.json", ".gemini/config/rules/rules.json", ".gemini/config/skills/s/hooks.json"} {
+		".gemini/config/config.json", ".gemini/config/rules/rules.json",
+		".gemini/config/skills/s/hooks.json"} {
 		if !row.neverCarried(home) {
 			t.Errorf("~/%s is not held never carried", home)
 		}
@@ -442,5 +468,38 @@ func TestAgyLoadsWhatItsNoteNamesFromAHomeHoldingNothingElse(t *testing.T) {
 		if !strings.Contains(row.Told, "`~/.gemini/config/"+s.Dir+"/") {
 			t.Errorf("agy's note does not name the carried scope %q: %q", s.Dir, row.Told)
 		}
+	}
+}
+
+// A `**` INSIDE A NEVER GLOB MATCHES ANY RUN OF NAMES, as a leading one does:
+// `.hermes/**/.*` keeps a skill's .git and Hermes's .hub/lock.json out at any
+// depth under .hermes, never the SKILL.md beside them nor .hermes itself; a
+// glob still names a path and everything under it, and Claude Code's row,
+// which names none, carries all its scope holds.
+//
+// Mutation: let `**` match one name alone, or none never, and a case goes red.
+func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
+	t.Parallel()
+	row := memoryStore{Never: []string{".hermes/**/.*", "**/*.lock", ".hermes/skills/cache"}}
+	for rel, never := range map[string]bool{
+		".hermes/skills/deploy/SKILL.md":      false,
+		".hermes/skills/deploy/.git/HEAD":     true,
+		".hermes/skills/.hub/lock.json":       true,
+		".hermes/skills/.bundled_manifest":    true,
+		".hermes/.env":                        true,
+		".hermes/skills/a/b/c/.cache/x":       true,
+		".hermes/skills/deploy/state.lock":    true,
+		".local/share/muse/memory/.muse.lock": true,
+		".hermes/skills/cache/x/y.md":         true,
+		".hermes/skills/cached/SKILL.md":      false,
+		".hermes/skills/deploy/notes.lock.md": false,
+		".other/.hidden":                      false,
+	} {
+		if got := row.neverCarried(rel); got != never {
+			t.Errorf("%s is never carried: %v, want %v", rel, got, never)
+		}
+	}
+	if claude := harnessMemory[ClaudeCodeName]; len(claude.Never) != 0 {
+		t.Errorf("Claude Code's row names Never %v; its scope is carried whole", claude.Never)
 	}
 }

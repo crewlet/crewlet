@@ -81,7 +81,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
-	digest, err := r.restoreMemory(ctx, box, paths, mem)
+	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
 	if err != nil || digest == "" {
 		t.Fatalf("restoreMemory = %q, %v", digest, err)
 	}
@@ -165,7 +165,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, dir, "delivered.md", "the launch's copy\n")
-	if _, err := r.restoreMemory(ctx, box, paths, mem); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
@@ -192,7 +192,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if err = r2.clearMemory(ctx, box2, PathsFor(box2), nil); err != nil {
 		t.Fatal(err)
 	}
-	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), nil); err != nil || digest != "" {
+	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}); err != nil || digest != "" {
 		t.Fatalf("a launch carrying no memory restored %q, %v", digest, err)
 	}
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
@@ -217,7 +217,7 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, mem); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
@@ -259,7 +259,7 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	if err := launcher.clearMemory(ctx, box, paths, mem); err != nil {
 		t.Fatal(err)
 	}
-	launch, err := launcher.restoreMemory(ctx, box, paths, mem)
+	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,5 +281,32 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	}
 	if !take.Web || take.Launch != launch || len(take.Changes) != 1 {
 		t.Errorf("another node's take = %+v, want the web flag, launch %s and the one file", take, launch)
+	}
+}
+
+// A LISTING READS ONLY ITS ROW'S SCOPES, never the rest of its root: a row
+// whose root is the whole home (Muse Code's) would otherwise copy every
+// checkout and session into the listing, past its bound, and a cut listing
+// infers no removal.
+//
+// Mutation: list the whole root, and the file outside the scope is read.
+func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	row := memoryStore{State: memoryOn, Root: func(p Paths) string { return p.Home },
+		Scopes: []memoryScope{{Dir: "notes/mine", Kind: executorkeep.FileMemory}}}
+	put(t, paths.Home, "notes/mine/kept.md", "kept\n")
+	put(t, paths.Home, "notes/theirs/outside.md", "OUTSIDE-THE-SCOPE\n")
+	read, err := listMemory(t.Context(), box, paths, row, nil)
+	if err != nil || !read.complete || len(read.files) != 1 || read.files["notes/mine/kept.md"] != "kept\n" {
+		t.Fatalf("the listing read %v (complete %v, %v), want the scope's one file", read.files, read.complete, err)
+	}
+	listing, err := os.ReadFile(paths.memoryListing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(listing), "OUTSIDE-THE-SCOPE") {
+		t.Error("the listing copied a file outside every scope of its row")
 	}
 }

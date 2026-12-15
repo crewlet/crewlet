@@ -66,6 +66,13 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 				t.Errorf("a handle that is not open named %v as foreign", foreign)
 			}
 		},
+		"SpendUnread": func(t *testing.T) {
+			got, err := d.SpendUnread(ctx, time.Time{}, time.Now())
+			wantErrNoEstate(t, err)
+			if got.Launches != 0 {
+				t.Errorf("a handle that is not open counted %d unread launches", got.Launches)
+			}
+		},
 		"UsageMark": func(t *testing.T) {
 			_, err := d.UsageMark(ctx, store.UsageWindow{})
 			wantErrNoEstate(t, err)

@@ -13,8 +13,8 @@ import { useMemo } from "react";
 import { BarList, Card, DATA_COLORS, EmptyState, Skeleton } from "@crewlethq/ui";
 import { href } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
-import { fmtCount, plural } from "~/lib/format.ts";
-import { spenderWords } from "~/lib/spend.ts";
+import { plural } from "~/lib/format.ts";
+import { spendFigure, spenderWords } from "~/lib/spend.ts";
 import { indexOrg, unitByKey, unitPlace, type Unit } from "~/lib/seats.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -71,7 +71,7 @@ export function ByUnit({ params }: { params: Record<string, unknown> }) {
                 label: b.other ? "Everyone else" : b.label || b.group,
                 sub: b.other ? plural(b.folded, "team") : spenderWords(b.seats, b.people),
                 value: b.total_tokens,
-                display: fmtCount(b.total_tokens),
+                display: spendFigure(b.total_tokens, b.gapped),
                 href: teamHref(b.other ? null : unitByKey(index, b.group)),
                 color: DATA_COLORS[0],
               }))}

@@ -346,11 +346,27 @@ const (
 	// running when its box was read last (a stop or a cap whose end the job
 	// did not take): a harness mid-write leaves a file no merge can trust.
 	LeftStillRunning LeftOutReason = "still_running"
+
+	// LeftUnkeyed is a memory directory its harness names after the box's
+	// working directory, by a rule measured for characters that directory's
+	// path does not hold all of: the directory the harness used is not
+	// known, so it is neither restored nor taken, and the stored copy stands.
+	LeftUnkeyed LeftOutReason = "unkeyed"
+
+	// LeftOtherKey is a memory directory its harness named after a working
+	// directory other than the box's own: not the one the seat's memory is
+	// restored into, so not the seat's.
+	LeftOtherKey LeftOutReason = "other_key"
+
+	// LeftInCheckout is a memory directory inside a repository's checkout:
+	// the repository's to keep, not the seat's, so neither restored nor taken.
+	LeftInCheckout LeftOutReason = "in_checkout"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
-	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning}
+	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
+	LeftInCheckout}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -363,8 +379,9 @@ type LeftOut struct {
 }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
-// the order it met them, and how many more, sent even at none so a reader
-// never guesses at a missing count.
+// the order it met them, and how many more, past that bound or a reason's
+// own ([LeftOuts.Count]), sent even at none so a reader never guesses at a
+// missing count.
 type LeftOuts struct {
 	Files []LeftOut `json:"files,omitempty"`
 	More  int       `json:"more"`
@@ -381,6 +398,10 @@ func (l *LeftOuts) Add(p string, why LeftOutReason) {
 	l.Files = append(l.Files, LeftOut{Path: shown, Why: why})
 }
 
+// Count counts n more files left out unnamed, which a reason's own bound
+// keeps from crowding out the rest.
+func (l *LeftOuts) Count(n int) { l.More += n }
+
 // Join names every file other names, after l's, as [LeftOuts.Add] would.
 func (l *LeftOuts) Join(other LeftOuts) {
 	for _, f := range other.Files {
@@ -396,7 +417,7 @@ func (l LeftOuts) Empty() bool { return len(l.Files) == 0 && l.More == 0 }
 
 // Within reports whether what was left out is named within its bounds.
 func (l LeftOuts) Within() bool {
-	if len(l.Files) > LeftOutNamedMax || l.More < 0 || (l.More > 0 && len(l.Files) < LeftOutNamedMax) {
+	if len(l.Files) > LeftOutNamedMax || l.More < 0 {
 		return false
 	}
 	for _, f := range l.Files {

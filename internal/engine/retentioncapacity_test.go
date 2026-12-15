@@ -395,7 +395,7 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 		seats: func() int { return 100 }})
 	var reading statelog.Reading
 	window := r.measures().window()
-	r.measures().read(&reading, time.Now(), window)
+	r.measures().read(t.Context(), &reading, time.Now(), window)
 	r.observed(&reading, window)
 
 	if reading.PoolWaitP95 <= 0 {

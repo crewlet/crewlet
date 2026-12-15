@@ -524,7 +524,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	// the recorder that [retention.observed] reads as well.
 	measures := r.measures()
 	window := measures.window()
-	measures.read(&out, now, window)
+	measures.read(ctx, &out, now, window)
 	oldestWindow(now, windows, &out)
 	r.observed(&out, window)
 	// HOW FAR THIS NODE'S CLOCK, AND THE BROKER MEMBER'S, STAND FROM THE
