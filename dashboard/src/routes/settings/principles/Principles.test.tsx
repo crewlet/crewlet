@@ -148,24 +148,24 @@ test("a vision of two paragraphs keeps its break, as written", () => {
 // breaks. Mutation: draw a policy as its raw string and the backticks show.
 test("a policy and a statement draw their inline code", () => {
   const store = mount();
-  const vision = "Agents remember with `reflect_and_persist`.\n\nPages are shared.";
+  const vision = "Agents learn a tool with `load_tool_skill`.\n\nPages are shared.";
   act(() =>
     store.applyOrg(
       withDerived({
         ...ACME,
         vision,
-        policies: ["Capture facts via `reflect_and_persist`, passing `ttl_days`."],
+        policies: ["Learn a tool via `load_tool_skill`, passing its `key`."],
       }),
     ),
   );
   const policies = screen.getByRole("region", { name: "Standing policies" });
-  expect(within(policies).getByText("reflect_and_persist").tagName).toBe("CODE");
-  expect(within(policies).getByText("ttl_days").tagName).toBe("CODE");
+  expect(within(policies).getByText("load_tool_skill").tagName).toBe("CODE");
+  expect(within(policies).getByText("key").tagName).toBe("CODE");
   expect(policies.textContent).not.toContain("`");
   const card = screen.getByRole("region", { name: "Vision" });
-  expect(within(card).getByText("reflect_and_persist").tagName).toBe("CODE");
+  expect(within(card).getByText("load_tool_skill").tagName).toBe("CODE");
   expect(card.querySelector(".crewlet-text--passage")?.textContent).toBe(
-    "Agents remember with reflect_and_persist.\n\nPages are shared.",
+    "Agents learn a tool with load_tool_skill.\n\nPages are shared.",
   );
 });
 
