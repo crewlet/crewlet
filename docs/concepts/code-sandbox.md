@@ -1471,7 +1471,7 @@ A rule loads only where its YAML frontmatter sets `trigger: always_on` (quoted o
 
 - **The confirm is the record.** A take is held where the conversation's record (`brain/<id>/.system_generated/logs/transcript.jsonl`) holds the system message ending with its token and a model response after it.
 
-**Its cap is held** by the same `PreInvocation` hook, which ends the turn at the request its cap would exceed with agy's own `terminate` (the stream's last step an error carrying the hook's words), and by the engine's count of the stream's model requests ([Each runner's cap](#each-runners-cap)), since a hook that crashes or times out lets the request go (measured): agy has no turn cap of its own.
+**Its cap is held** by the same `PreInvocation` hook, which ends the turn at the request its cap would exceed with agy's own `terminate` (the stream's last step an error carrying the hook's words), and by the engine's own count of the stream's model requests ([Each runner's cap](#each-runners-cap)): agy has no turn cap of its own.
 
 **Its answer is the last model response's text**, off the stream. **Its tokens are each request's own**, read off each `agent_response` step's usage: the result's usage sums the whole conversation, a resumed one's earlier runs included (measured). A `search_web` call makes a model request of its own that neither the stream nor the record shows, which is why every run refuses it. A transient 429 agy retries itself; a spent daily quota ends the run at once with `RESOURCE_EXHAUSTED` and a quota failure naming a per-day quota, which sits the entry out, and a per-minute one that outlasted agy's retries fails only the run.
 
