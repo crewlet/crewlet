@@ -86,6 +86,10 @@ const (
 	agyInterrupted = "interrupted"
 )
 
+// agyUnknownAgent opens the error of a run whose --agent agy found no
+// definition for, before any request (measured on 1.5.30).
+const agyUnknownAgent = "unknown agent"
+
 // agyLimitWords are the words of a spent daily quota in a failed `result`: the
 // API's QuotaFailure, whose quota ids name the day ("…PerDay…"), failed at
 // once with exit 3 (measured on 1.5.30). A per-minute 429 is retried and,
@@ -377,6 +381,11 @@ func (d *agyEvents) Result() sandbox.Result {
 	case d.failure == agyCapWords:
 		res.Error = "the run reached its turn cap before it answered"
 		res.RoundCapped = true
+	case strings.HasPrefix(d.failure, agyUnknownAgent):
+		res.Error = "Antigravity CLI found no agent to start the run as: the run writes it to " +
+			".agents/agents/<its agent>.md in its run directory (" + agyRunName + " under the box's " +
+			"temporary directory), and agy drops a definition that does not parse or that an agents.json " +
+			"excludes (" + d.failure + ")"
 	case d.failure != "":
 		res.Error = d.failure
 	case d.results == 0:

@@ -26,15 +26,16 @@ const AntigravityCLIName = "antigravity-cli"
 // AntigravityCLI drives Google's Antigravity CLI (`agy`) headless, measured on
 // 1.5.30 (docs/concepts/code-sandbox.md, "Antigravity CLI").
 //
-// A run loads what a person's session in a checkout loads, its sign-in in its
-// shell; the box is the boundary. It starts in a run directory of its own
-// outside the home ([agyRunDir]), every checkout an `--add-dir` root, its
-// standing instructions, MCP servers and hooks that directory's own, written
-// fresh before each start under names a repository cannot know
-// ([agyNames]); the guard refuses a run whose home or checkouts would take
-// those names ([agyGuard]). It mints its conversation's id, reported off the
-// stream's `init` ([sessionMinter]); the conversation is one SQLite file,
-// packed and restored by its script ([agySessionGate], [agyPackAt]).
+// A run loads what a person's session in a checkout loads, started as the
+// same agent ([agyAgent]), its sign-in in its shell; the box is the boundary.
+// It starts in a run directory of its own outside the home ([agyRunDir]),
+// every checkout an `--add-dir` root, its standing instructions, MCP servers,
+// hooks and agent that directory's own, written fresh before each start under
+// names a repository cannot know ([Paths.AgyNames]); the guard refuses a run whose
+// home or checkouts would take those names ([agyGuard]). It mints its
+// conversation's id, reported off the stream's `init` ([sessionMinter]); the
+// conversation is one SQLite file, packed and restored by its script
+// ([agySessionGate], [agyPackAt]).
 type AntigravityCLI struct{}
 
 var (
@@ -180,7 +181,8 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 
 // agyCommand is the harness's command line: stream-json both ways, every call
 // approved (a headless run asks no one), no slash command or skill expanded
-// from the brief, the sign-in's settings ([agySettings]), the model and
+// from the brief, the sign-in's settings ([agySettings]), the run's agent
+// ([agyAgent], an as [agyGuard] reads it), the model and
 // effort, the session it continues where its gate kept one, and the roots.
 // NO --print-timeout: its default waits for the turn, which the turn's own cap
 // bounds, and 1.5.30 exits 0.15 to 0.55 s after its result, a 429 it gave up
@@ -189,7 +191,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 func agyCommand(req sandbox.RunRequest) string {
 	q := shellword.Quote
 	parts := []string{"agy", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--dangerously-skip-permissions", "--disable-slash-commands", `--settings "$ag"`}
+		"--dangerously-skip-permissions", "--disable-slash-commands", `--settings "$ag"`, `--agent "$an"`}
 	if req.Model != "" {
 		parts = append(parts, "--model", q(req.Model))
 	}
@@ -539,8 +541,10 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 	if err != nil {
 		return nil, err
 	}
+	agent := agyAgentName(nonce)
 	for file, body := range map[string][]byte{dir + "/AGENTS.md": []byte(system + "\n"),
-		dir + "/.agents/mcp_config.json": mcp, dir + "/.agents/hooks.json": hooks} {
+		dir + "/.agents/mcp_config.json": mcp, dir + "/.agents/hooks.json": hooks,
+		dir + "/.agents/agents/" + agent + ".md": agyAgent(agent)} {
 		if err = box.WriteFile(ctx, file, body); err != nil {
 			return nil, fmt.Errorf("executor: writing the run's %s: %w", file[len(dir)+1:], err)
 		}
@@ -550,6 +554,40 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 
 // agyHookName is the run's hook name under nonce.
 func agyHookName(nonce string) string { return "crewlet_" + nonce }
+
+// agyAgentName is the run's agent under nonce, which `--agent` names: drawn
+// for each start, a resumed one included, as the server and hook names are.
+func agyAgentName(nonce string) string { return "crewlet-" + nonce }
+
+// agyBoxTools are the builtins a run's agent lists; agy adds call_mcp_tool,
+// list_resources, read_resource and manage_task to every agent (measured on
+// 1.5.30), so these nine are every builtin its model is declared. The hook
+// still refuses each of [agyDenied] by name.
+var agyBoxTools = []string{"edit_file", "read_file", "run_command", "update_steps", "write_file"}
+
+// agyAgentDirs are where a root holds agent definitions, every spelling agy
+// 1.5.30 reads (measured).
+var agyAgentDirs = []string{".agents/agents", ".agent/agents", "_agents/agents", "_agent/agents"}
+
+// agyAgentBody is the agent's prompt: agy's own identity section and its
+// pointer to the conversation's transcript give way to an agent's body
+// (measured), so it says both; the App Data Directory and Conversation ID it
+// refers to are in agy's user_information, which every start keeps.
+const agyAgentBody = "You are a Crewlet seat's agent, doing the work Crewlet hands you.\n" +
+	"Your conversation's transcript is at " +
+	"`<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` (the App Data " +
+	"Directory and Conversation ID below): read it to recover what came before when your context was cut.\n"
+
+// agyAgent is the run's agent definition, name its name.
+func agyAgent(name string) []byte {
+	var b strings.Builder
+	b.WriteString("---\nname: " + name + "\ndescription: A Crewlet run.\ntools:\n")
+	for _, tool := range agyBoxTools {
+		b.WriteString("  - " + tool + "\n")
+	}
+	b.WriteString("subagent: false\n---\n" + agyAgentBody)
+	return []byte(b.String())
+}
 
 // WriteConfig writes what a run reads: its stage of the run directory
 // ([AntigravityCLI.agyStage]) and a fresh conversation's beside it
@@ -586,6 +624,7 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 		record.WriteString("server " + name + "\n")
 	}
 	record.WriteString("hook " + agyHookName(nonce) + "\n")
+	record.WriteString("agent " + agyAgentName(nonce) + "\n")
 	if err = box.WriteFile(ctx, paths.AgyNames(), []byte(record.String())); err != nil {
 		return "", fmt.Errorf("executor: recording the run's own names: %w", err)
 	}
@@ -647,9 +686,21 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // `.agents/` defines a name of the run's own ([Paths.AgyNames]) in its
 // hooks.json or mcp_config.json. Such a file would shadow the run's server or
 // switch its hooks off (a home's `{"<name>":{"enabled":false}}`, measured on
-// 1.5.30); with names drawn per run only a file written for this run can.
+// 1.5.30); with names drawn per run only a file written for this run can. It
+// sets an, the run's agent ([agyAgentName]), and is false too where the home's
+// agents directory or a root's, in any spelling agy reads ([agyAgentDirs]),
+// holds a definition of that name, by its file's name or its own.
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`agyguard() { for f in %[1]s/hooks.json %[1]s/mcp_config.json %[2]s/.agents/hooks.json %[2]s/.agents/mcp_config.json %[2]s/*/.agents/hooks.json %[2]s/*/.agents/mcp_config.json; do [ -f "$f" ] || continue; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then printf 'crewlet: %%s defines %%s, the name of this run'"'"'s own %%s; remove it there\n' "$f" "$name" "$kind" >&2; return 1; fi; done < %[3]s; done; }
-`, q(paths.AgyConfig()), q(paths.Home), q(paths.AgyNames()))
+	agents := []string{q(paths.AgyConfig()) + "/agents/*"}
+	for _, root := range []string{q(paths.Home), q(paths.Home) + "/*"} {
+		for _, dir := range agyAgentDirs {
+			agents = append(agents, root+"/"+dir+"/*")
+		}
+	}
+	return fmt.Sprintf(`agyguard() { for f in %[1]s/hooks.json %[1]s/mcp_config.json %[2]s/.agents/hooks.json %[2]s/.agents/mcp_config.json %[2]s/*/.agents/hooks.json %[2]s/*/.agents/mcp_config.json; do [ -f "$f" ] || continue; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then printf 'crewlet: %%s defines %%s, the name of this run'"'"'s own %%s; remove it there\n' "$f" "$name" "$kind" >&2; return 1; fi; done < %[3]s; done
+an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[3]s
+[ -n "$an" ] || { echo 'crewlet: the run has no agent name to start as' >&2; return 1; }
+for f in %[4]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE "^name:[[:space:]]*[\"']?$an[\"']?[[:space:]]*$" "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
+`, q(paths.AgyConfig()), q(paths.Home), q(paths.AgyNames()), strings.Join(agents, " "))
 }

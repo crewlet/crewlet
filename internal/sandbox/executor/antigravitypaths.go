@@ -49,9 +49,9 @@ func (p Paths) AgyTakeConfig() string { return p.WorkDir() + "/agy-take.json" }
 // script starts of its own.
 func (p Paths) AgyTakeConfigFresh() string { return p.WorkDir() + "/agy-take-fresh.json" }
 
-// AgyNames is the run-unique names its bridge and hooks stand under, one a
-// line, `server <name>` and `hook <name>`, which the guard holds every other
-// source of hooks and servers to ([agyGuard]).
+// AgyNames is the run-unique names its bridge, hooks and agent stand under,
+// one a line, `server <name>`, `hook <name>` and `agent <name>`, which the
+// guard holds every other source of hooks, servers and agents to ([agyGuard]).
 func (p Paths) AgyNames() string { return p.WorkDir() + "/agy-names" }
 
 // AgyNoteHelper is the note helper's build for the box (internal/notehelper),

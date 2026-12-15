@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -379,7 +380,7 @@ func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write(".crewlet/agy-names", "server crewlet_ab12\nhook crewlet_cd34\n")
+		write(".crewlet/agy-names", "server crewlet_ab12\nhook crewlet_cd34\nagent crewlet-ef56ab\n")
 		write(".gemini/config/hooks.json", `{"someone_else":{}}`)
 		if file != "" {
 			write(file, `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`)
@@ -387,6 +388,158 @@ func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 		out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard").CombinedOutput()
 		if (err != nil) != (file != "") || file != "" && !strings.Contains(string(out), file) {
 			t.Errorf("%s: %v, %s", name, err, out)
+		}
+	}
+}
+
+// THE GUARD REFUSES A RUN WHERE THE HOME OR ANY ROOT DEFINES ITS AGENT, in
+// the home's agents directory or a root's, in every spelling agy reads, by the
+// file's name or its frontmatter's, naming the file; a definition of another
+// name passes, and a run with no agent name is refused.
+//
+// Mutations, each red: skip the checkouts' roots; drop a spelling; match the
+// file's name alone.
+func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
+	const agent = "crewlet-ef56ab"
+	type plant struct{ file, body string }
+	type guardCase struct {
+		plant  plant
+		names  string
+		refuse bool
+	}
+	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
+	cases := map[string]guardCase{
+		"home config":     {plant: plant{".gemini/config/agents/" + agent + ".md", named(agent)}, refuse: true},
+		"another name":    {plant: plant{"repo/.agents/agents/crewlet-000000.md", named("crewlet-000000")}},
+		"by its own name": {plant: plant{"repo/.agent/agents/mine.md", named(agent)}, refuse: true},
+		"quoted name":     {plant: plant{"_agent/agents/mine.md", named(`"` + agent + `"`)}, refuse: true},
+		"a longer name":   {plant: plant{"repo/.agents/agents/mine.md", named(agent + "0")}},
+		"no agent name":   {names: "server crewlet_ab12\n", refuse: true},
+	}
+	for _, dir := range []string{".agents/agents", ".agent/agents", "_agents/agents", "_agent/agents"} {
+		for _, root := range []string{"", "repo/"} {
+			cases[root+dir+" by file name"] = guardCase{plant: plant{root + dir + "/" + agent + ".md", "no frontmatter\n"},
+				refuse: true}
+		}
+	}
+	for name, tc := range cases {
+		paths := Paths{Home: t.TempDir()}
+		write := func(rel, body string) {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(paths.Home, rel)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(paths.Home, rel), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(".crewlet/agy-names", cmp.Or(tc.names, "server crewlet_ab12\nhook crewlet_cd34\nagent "+agent+"\n"))
+		write("repo/.git/HEAD", "ref: refs/heads/main\n")
+		if tc.plant.file != "" {
+			write(tc.plant.file, tc.plant.body)
+		}
+		out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard && printf '%s' \"$an\"").CombinedOutput()
+		switch {
+		case (err != nil) != tc.refuse:
+			t.Errorf("%s: refused %v, want %v (%s)", name, err != nil, tc.refuse, out)
+		case tc.refuse && tc.plant.file != "" && !strings.Contains(string(out), filepath.Join(paths.Home, tc.plant.file)):
+			t.Errorf("%s: the refusal does not name the file: %s", name, out)
+		case !tc.refuse && string(out) != agent:
+			t.Errorf("%s: the guard set the agent %q, want %q", name, out, agent)
+		}
+	}
+}
+
+// EVERY START IS AN AGENT OF ITS OWN, a resumed one's included: each start's
+// stage, and a continued run's fresh stage beside it, holds the agent the
+// names file names, its file named for it, and two starts never share one.
+//
+// Mutation: draw the agent's name once for the process.
+func TestEveryAntigravityStartIsAnAgentOfItsOwn(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	paths := PathsFor(box)
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"}}
+	seen := map[string]bool{}
+	for i, start := range []struct {
+		req     sandbox.RunRequest
+		session Session
+	}{
+		{sandbox.RunRequest{Brief: "one", MCPServers: bridge}, Session{}},
+		{sandbox.RunRequest{Brief: "two", MCPServers: bridge, Resume: "c1"}, Session{Continues: true}},
+	} {
+		if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, start.req, start.session, paths); err != nil {
+			t.Fatalf("start %d: %v", i+1, err)
+		}
+		var agent string
+		for l := range strings.Lines(readBox(t, box, paths.AgyNames())) {
+			if name, ok := strings.CutPrefix(strings.TrimSpace(l), "agent "); ok {
+				agent = name
+			}
+		}
+		if agent == "" || seen[agent] {
+			t.Fatalf("start %d runs as the agent %q, after %v", i+1, agent, seen)
+		}
+		seen[agent] = true
+		stages := []string{paths.AgyStage()}
+		if start.session.Continues {
+			stages = append(stages, paths.AgyStageFresh())
+		}
+		for _, stage := range stages {
+			if def := readBox(t, box, stage+"/.agents/agents/"+agent+".md"); def != string(agyAgent(agent)) {
+				t.Errorf("start %d's %s holds the agent:\n%s", i+1, stage, def)
+			}
+		}
+	}
+}
+
+// THE RUN'S AGENT LISTS THE FIVE BUILTINS A RUN USES, and agy adds four to
+// every agent (measured on 1.5.30), so its model is declared those nine: of
+// the tools every run is refused, manage_task alone, which the hook refuses.
+//
+// Mutation: list send_message, or any refused tool, beside the five.
+func TestTheAntigravityRunsAgentListsItsFiveTools(t *testing.T) {
+	t.Parallel()
+	var tools []string
+	inTools := false
+	for l := range strings.Lines(string(agyAgent("crewlet-ab12cd"))) {
+		switch tool, item := strings.CutPrefix(strings.TrimRight(l, "\n"), "  - "); {
+		case strings.TrimSpace(l) == "tools:":
+			inTools = true
+		case inTools && item:
+			tools = append(tools, tool)
+		default:
+			inTools = false
+		}
+	}
+	five := []string{"edit_file", "read_file", "run_command", "update_steps", "write_file"}
+	if !slices.Equal(tools, five) {
+		t.Errorf("the run's agent lists %q, want %q", tools, five)
+	}
+	adds := []string{"call_mcp_tool", "list_resources", "manage_task", "read_resource"}
+	var declared []string
+	for _, tool := range slices.Concat(tools, adds) {
+		if slices.Contains(agyDenied, tool) {
+			declared = append(declared, tool)
+		}
+	}
+	if !slices.Equal(declared, []string{"manage_task"}) {
+		t.Errorf("the run's model is declared the refused tools %q, want manage_task alone", declared)
+	}
+}
+
+// AN UNKNOWN AGENT NAMES THE FILE THE RUN WRITES: agy's own words (measured
+// on 1.5.30) name only the agent, which nobody can look for.
+//
+// Mutation: report agy's words alone.
+func TestAnAntigravityRunWhoseAgentIsUnknownNamesItsFile(t *testing.T) {
+	t.Parallel()
+	res := AntigravityCLI{}.Parse([]byte(`{"event":"result","result":{"status":"ERROR",` +
+		`"error":"unknown agent \"crewlet-ab12cd\" (no custom agents are available)"}}` + "\n"))
+	for _, want := range []string{".agents/agents/<its agent>.md", agyRunName, `unknown agent "crewlet-ab12cd"`} {
+		if res.Success || !strings.Contains(res.Error, want) {
+			t.Errorf("error %q, success %v; want one naming %q", res.Error, res.Success, want)
 		}
 	}
 }
