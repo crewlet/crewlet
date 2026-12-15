@@ -2,12 +2,15 @@ package executor
 
 import (
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // memoryBox is a real box on the engine host, its Claude Code memory
@@ -312,5 +315,99 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 	}
 	if strings.Contains(string(listing), "OUTSIDE-THE-SCOPE") {
 		t.Error("the listing copied a file outside every scope of its row")
+	}
+}
+
+// A CARRIED SKILL'S SCRIPT STILL RUNS WHERE THE SEAT'S NEXT TURN DOES, on each
+// runner that carries skills: a take hands back the owner's executable bit, a
+// launch in another box restores the script at 0700 and it runs by its path,
+// while a plain file beside it comes back at 0600. Changing the bit alone is a
+// change, either way, and leaving it is none.
+//
+// Mutations, each red: take no bit; restore with no chmod, or chmod every
+// file; compare the content alone; record the base without its bit.
+func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
+	t.Parallel()
+	carrying := 0
+	for _, h := range Registered() {
+		row, on := memoryOf(h.Name())
+		i := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Kind == executorkeep.FileSkill })
+		if !on || i < 0 {
+			continue
+		}
+		carrying++
+		r := New(h)
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			skill := path.Join(row.Scopes[i].stored(), "deploy")
+			script, page := skill+"/scripts/run it.sh", skill+"/SKILL.md"
+			launch := func(mem *sandbox.HarnessMemory) (sandbox.Sandbox, string) {
+				t.Helper()
+				_, box, _ := memoryBox(t)
+				req := sandbox.RunRequest{Memory: mem}
+				if err := r.clearMemory(t.Context(), box, PathsFor(box), req); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.restoreMemory(t.Context(), box, PathsFor(box), req); err != nil {
+					t.Fatal(err)
+				}
+				return box, row.Root(PathsFor(box))
+			}
+			taken := func(box sandbox.Sandbox) map[string]executorkeep.FileChange {
+				t.Helper()
+				take, err := r.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return changesByPath(take)
+			}
+			mode := func(root, rel string, mode os.FileMode) {
+				t.Helper()
+				if err := os.Chmod(filepath.Join(root, rel), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			box, root := launch(&sandbox.HarnessMemory{})
+			put(t, root, page, hermesSkill("deploy"))
+			put(t, root, script, "#!/bin/sh\necho deployed\n")
+			mode(root, script, 0o755)
+			got := taken(box)
+			if len(got) != 2 || !got[script].Executable || got[page].Executable {
+				t.Fatalf("the take hands back %v, the script executable %v and its SKILL.md %v; want the two, "+
+					"the script alone executable", keysOf(got), got[script].Executable, got[page].Executable)
+			}
+
+			mem := &sandbox.HarnessMemory{}
+			for _, p := range []string{page, script} {
+				mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: p, Content: *got[p].Captured,
+					Executable: got[p].Executable})
+			}
+			box, root = launch(mem)
+			for rel, want := range map[string]os.FileMode{script: 0o700, page: 0o600} {
+				if info, err := os.Stat(filepath.Join(root, rel)); err != nil || info.Mode().Perm() != want {
+					t.Errorf("%s is restored at %v (%v), want %v", rel, info, err, want)
+				}
+			}
+			res, err := box.Exec(t.Context(), shellword.Quote(path.Join(root, script)), sandbox.ExecOptions{})
+			if err != nil || res.ExitCode != 0 || res.Stdout != "deployed\n" {
+				t.Errorf("the restored script ran as (%+v, %v), want it to print deployed", res, err)
+			}
+			if got = taken(box); len(got) != 0 {
+				t.Errorf("a take of an untouched box hands back %v", keysOf(got))
+			}
+			mode(root, script, 0o600)
+			mode(root, page, 0o700)
+			got = taken(box)
+			if c := got[script]; c.Captured == nil || c.Executable || c.Base == nil || !c.Base.Executable {
+				t.Errorf("the script whose bit the run cleared comes back as %+v", c)
+			}
+			if c := got[page]; c.Captured == nil || !c.Executable || c.Base == nil || c.Base.Executable {
+				t.Errorf("the page whose bit the run set comes back as %+v", c)
+			}
+		})
+	}
+	if carrying == 0 {
+		t.Error("no registered runner carries skills, so nothing above was checked")
 	}
 }

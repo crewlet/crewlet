@@ -97,7 +97,8 @@ func readMemory(ctx context.Context, reads harnessLogReads, objects harnessObjec
 				return nil, fmt.Errorf("opening %q: %w", f.Path, err)
 			}
 		}
-		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: f.Path, Content: content})
+		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: f.Path, Content: content,
+			Executable: f.Executable})
 	}
 	return mem, nil
 }

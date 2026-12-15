@@ -28,8 +28,8 @@ import (
 // delivered into them, then writes the stored set around those files and
 // records both, with each restored file's base, in the box's record of its
 // launch. A take at the job's end lists the scopes again and hands back each
-// file whose content is not its base, each base file gone (where the listing
-// is whole), and names what it cannot take.
+// file whose content or executable bit is not its base's, each base file gone
+// (where the listing is whole), and names what it cannot take.
 //
 // THE RECORD IS THE MODEL'S TO REWRITE, as everything in the box is, so the
 // launch hands its digest to the run's record ([sandbox.RunHandle.MemoryLaunch])
@@ -154,23 +154,7 @@ func copySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, files []st
 		cmds = append(cmds, "mkdir -p -- "+q(path.Dir(path.Join(to, f)))+" && cp -p -- "+
 			q(path.Join(paths.Home, f))+" "+q(path.Join(to, f)))
 	}
-	return execChunked(ctx, box, cmds, "copying what the box's setup left in the seat's shared memory")
-}
-
-// execChunked runs cmds in box, joined by `&&` into commands each within
-// [memoryRemoveCommandBytes].
-func execChunked(ctx context.Context, box sandbox.Sandbox, cmds []string, doing string) error {
-	for len(cmds) > 0 {
-		n, size := 1, len(cmds[0])
-		for ; n < len(cmds) && size+len(cmds[n]) < memoryRemoveCommandBytes; n++ {
-			size += len(cmds[n]) + 4
-		}
-		if err := execOK(ctx, box, strings.Join(cmds[:n], " && "), doing); err != nil {
-			return err
-		}
-		cmds = cmds[n:]
-	}
-	return nil
+	return execEach(ctx, box, cmds, "copying what the box's setup left in the seat's shared memory")
 }
 
 // sharedListScopes is how a listing finds row's shared scopes: never keyed,
@@ -210,6 +194,9 @@ type memoryRead struct {
 	tooLarge []string
 	unread   []string
 	complete bool
+
+	// executable is each of files with its owner's executable bit.
+	executable map[string]bool
 
 	// inCheckout is each scope, stored, that lies in a repository's checkout
 	// ([executorkeep.LeftInCheckout]), and otherKeys each directory, in the
@@ -312,15 +299,17 @@ func memoryListScopes(paths Paths, row memoryStore, keys map[string]string) []me
 
 // memoryListEach is the listing's script over the files it is handed: `F`,
 // its path, its size and its bytes for a regular file within the per-file
-// bound; `B` and its path for one past it; `L` and its path for a link,
-// anything else, never followed, or a file whose size reads as no number.
-// The size is held by its digits ([sizePast]), never by the shell's
-// arithmetic, which a 32-bit shell wraps past 2 GiB.
+// bound, `X` for `F` where its owner's executable bit is set; `B` and its
+// path for one past it; `L` and its path for a link, anything else, never
+// followed, or a file whose size reads as no number. The size is held by its digits ([sizePast]), never by the shell's
+// arithmetic, which wraps past 2 GiB in 32 bits. The bit is the mode's own,
+// never `[ -x ]`, which says no on a noexec mount and so would drop it.
 func memoryListEach() string {
 	limit := int64(executorkeep.HarnessFileMaxBytes)
 	return `for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
 		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$f"; ` +
-		`elif ` + sizeWithin("n", limit) + `; then printf 'F%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
+		`elif ` + sizeWithin("n", limit) + `; then k=F; [ -z "$(find "$f" -prune -perm -100)" ] || k=X; ` +
+		`printf "$k"'%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
 		`else printf 'L%s\0' "$f"; fi; done`
 }
 
@@ -369,7 +358,7 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		return memoryRead{}, fmt.Errorf("executor: reading the listing of the seat's memory: %w", err)
 	}
 	defer func() { _ = body.Close() }()
-	read := memoryRead{files: map[string]string{}, complete: true}
+	read := memoryRead{files: map[string]string{}, executable: map[string]bool{}, complete: true}
 	limited := &io.LimitedReader{R: body, N: bound}
 	r := bufio.NewReader(limited)
 	for {
@@ -394,6 +383,10 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		}
 		rel = row.toStored(rel, keys)
 		var content string
+		executable := kind == 'X'
+		if executable {
+			kind = 'F'
+		}
 		if kind == 'F' {
 			size, err := r.ReadString(0)
 			n, convErr := strconv.Atoi(strings.TrimSuffix(size, "\x00"))
@@ -418,6 +411,9 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			read.tooLarge = append(read.tooLarge, rel)
 		default:
 			read.files[rel] = content
+			if executable {
+				read.executable[rel] = true
+			}
 		}
 	}
 }
@@ -540,7 +536,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 		cmds = append(cmds, `if [ -d `+dir+` ]; then find `+dir+` -depth -mindepth 1 -type d -exec rmdir -- {} + `+
 			`2>/dev/null; fi; :`)
 	}
-	if err := execChunked(ctx, box, cmds, "emptying the seat's shared memory of what no owner names"); err != nil {
+	if err := execEach(ctx, box, cmds, "emptying the seat's shared memory of what no owner names"); err != nil {
 		return nil, err
 	}
 	// THE SETUP'S PUT BACK LAST, over whatever the clear left at its paths.
@@ -549,7 +545,28 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 		at, from := path.Join(paths.Home, f), path.Join(paths.memorySetupCopy(), f)
 		cmds = append(cmds, "rm -rf -- "+q(at)+" && mkdir -p -- "+q(path.Dir(at))+" && cp -p -- "+q(from)+" "+q(at))
 	}
-	return lost, execChunked(ctx, box, cmds, "putting back what the box's setup left in the seat's shared memory")
+	return lost, execEach(ctx, box, cmds, "putting back what the box's setup left in the seat's shared memory")
+}
+
+// memoryCommandBytes bounds one command over many files, well under the 128
+// KiB a single argument may take on Linux (MAX_ARG_STRLEN), which the box's
+// shell is handed its command as.
+const memoryCommandBytes = 64 << 10
+
+// execEach runs cmds in box in order, as many to one command as
+// [memoryCommandBytes] holds, stopping at the first that fails.
+func execEach(ctx context.Context, box sandbox.Sandbox, cmds []string, what string) error {
+	for len(cmds) > 0 {
+		n, size := 1, len(cmds[0])
+		for ; n < len(cmds) && size+len(cmds[n]) < memoryCommandBytes; n++ {
+			size += len(cmds[n]) + 4
+		}
+		if err := execOK(ctx, box, strings.Join(cmds[:n], " && "), what); err != nil {
+			return err
+		}
+		cmds = cmds[n:]
+	}
+	return nil
 }
 
 // judgeSetup judges each file setup lists, by its content, never its path
@@ -602,7 +619,7 @@ func digestEach(ctx context.Context, box sandbox.Sandbox, paths Paths, dir strin
 	cmds := []string{"mkdir -p -- " + q(path.Dir(out)) + " && : > " + q(out)}
 	for len(files) > 0 {
 		n, size := 0, 0
-		for ; n < len(files) && (n == 0 || size+len(files[n]) < memoryRemoveCommandBytes); n++ {
+		for ; n < len(files) && (n == 0 || size+len(files[n]) < memoryCommandBytes); n++ {
 			size += len(q(files[n])) + 1
 		}
 		args := make([]string, n)
@@ -655,11 +672,6 @@ func readDigests(r *bufio.Reader) map[string]string {
 	}
 	return got
 }
-
-// memoryRemoveCommandBytes bounds one removal command, well under the 128 KiB
-// a single argument may take on Linux (MAX_ARG_STRLEN), which the box's shell
-// is handed its command as.
-const memoryRemoveCommandBytes = 64 << 10
 
 // restoreMemory writes req's memory into box after its config, skipping a
 // path the config delivered or the run's script installs, and records the
@@ -724,11 +736,20 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 			return "", err
 		}
 	}
+	var runnable []string
 	for i, f := range files {
 		if err = box.WriteFile(ctx, boxPaths[i], []byte(f.Content)); err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
 		}
-		rec.Base[f.Path] = executorkeep.BaseOf(formats[row.formatOf(f.Path)], f.Content)
+		base := executorkeep.BaseOf(formats[row.formatOf(f.Path)], f.Content)
+		if base.Executable = f.Executable; f.Executable {
+			runnable = append(runnable, "chmod 700 -- "+shellword.Quote(boxPaths[i]))
+		}
+		rec.Base[f.Path] = base
+	}
+	// A BOX'S WRITE GIVES EVERY FILE 0600, so an executable one is made so after.
+	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
+		return "", err
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -822,8 +843,8 @@ func memoryLaunchDigest(raw []byte) string {
 }
 
 // TakeMemory takes the seat's memory from box at the job's end
-// ([sandbox.MemoryTaker]): each file whose content, scrubbed of scrub, is not
-// its base, each base file the listing no longer holds where the listing is
+// ([sandbox.MemoryTaker]): each file whose content, scrubbed of scrub, or
+// executable bit is not its base's, each base file the listing no longer holds where the listing is
 // whole, and each file it cannot take, named. A box with no record of a
 // restore takes nothing.
 func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string) (sandbox.MemoryTake, error) {
@@ -927,12 +948,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		content = redact.Secrets(scrubber.apply(content))
 		base, had := rec.Base[p]
 		digest := executorkeep.FileDigest(content)
-		if had && base.Digest == digest {
+		if had && base.Digest == digest && base.Executable == read.executable[p] {
 			continue
 		}
 		scope, _ := row.scopeOf(paths, p)
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
-			Size: int64(len(content)), Captured: &content}
+			Size: int64(len(content)), Executable: read.executable[p], Captured: &content}
 		if had {
 			change.Base = &base
 		}
