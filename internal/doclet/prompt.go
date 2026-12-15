@@ -19,24 +19,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt].
-//
-// A COMMENT CARRIES ITS TEXT and needs no recon; every other change is a
-// pointer at a page whose body the seat has to read. The distinction matters
-// because the flag also suppresses the similarity searches of personal memory
-// and episodes, so setting it on a wake that already carries what it means costs
-// the seat its own context for nothing.
-func (Prompt) RequiresRecon(n notify.Inbound) bool {
-	if n.Metadata[MetaPageID] == "" {
-		return false
-	}
-	switch ChangeKind(n.EventType) {
-	case ChangeComment, ChangeCommentEdited:
-		return strings.TrimSpace(n.Body) == ""
-	}
-	return true
-}
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject is the
 // page's title, which is what the change is about.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

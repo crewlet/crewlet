@@ -166,8 +166,7 @@ func (d *DB) OpenReplicated(ctx context.Context, logs int) (*DB, error) {
 // replicatedOptions is the Options the replicated estate's handle is opened
 // with: the node's own, with the node's readers — never fewer than
 // [replicatedReadFloor] — PLUS the [identityReserve] every handle holds and one
-// connection per log ([Options.poolSize]), and the embedding width the node
-// has LEARNED since it was opened.
+// connection per log ([Options.poolSize]).
 //
 // THE PINS ARE ADDED, NEVER TAKEN OUT OF THE READERS, configured or not: a
 // pool bounded at the configured figure with a writer pinned in it per log
@@ -175,9 +174,7 @@ func (d *DB) OpenReplicated(ctx context.Context, logs int) (*DB, error) {
 // count leaves the last apply loop waiting for a connection none of the
 // others will ever give back.
 func (d *DB) replicatedOptions(logs int) Options {
-	opts := d.opened.replicated(logs)
-	opts.EmbeddingDim = int(d.dim.Load())
-	return opts
+	return d.opened.replicated(logs)
 }
 
 // replicated is o as the replicated estate's handle opens it for logs logs:

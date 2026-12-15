@@ -105,8 +105,8 @@ type NotificationWriter struct {
 //
 // When several same-conversation notifications are merged into one trigger, the
 // merged ExternalNotification keeps each original here in chronological order —
-// full fidelity for the learning workers (per-sender profiling, salient-text
-// filters), while the rendering decisions (supersede rules, digest layout) live
+// full fidelity for the turn's interactions (each sender in the order they
+// spoke, each salient body), while the rendering decisions (supersede rules, digest layout) live
 // in the merged Body.
 type CoalescedMessage struct {
 	Sender string `json:"sender"`
@@ -120,13 +120,6 @@ type CoalescedMessage struct {
 	// sender identity (Slack user id, Jira account id, …) stays extractable
 	// after the merge.
 	Metadata map[string]string `json:"metadata,omitempty"`
-	// ContextRequiresRecon is this constituent's OWN recon flag. The merged
-	// event's flat flag is the conservative any() across constituents because
-	// it gates whole-turn prefetch logic, so without this per-message copy the
-	// original flags would be unrecoverable and a worker reasoning per message
-	// would silently inherit whole-turn semantics.
-	ContextRequiresRecon bool `json:"context_requires_recon"`
-
 	// Addressed is this constituent's OWN "somebody is waiting on this
 	// seat" flag, carried per message for the same reason the recon flag
 	// is: the merged event's flat flag is an any() across constituents, so
@@ -177,20 +170,15 @@ type ExternalNotification struct {
 	FenceBoundary string `json:"fence_boundary,omitempty"`
 	// SalientBody is the raw inbound message, stripped of that scaffolding.
 	//
-	// A pointer because nil and "" are different facts and the learning workers
-	// act on the difference. nil means "this producer emitted no distinct raw
+	// A pointer because nil and "" are different facts and the turn's ask
+	// acts on the difference. nil means "this producer emitted no distinct raw
 	// message" (an extension event, or a producer that does not set it) and
-	// workers fall back to Body. An empty string means the producer set a
-	// salient body and it was genuinely empty, so workers must NOT fall back to
-	// the scaffolding-laden Body — a filter keyed on a prefix of that never sees
-	// a message at all, only boilerplate identical on every turn.
+	// readers fall back to Body. An empty string means the producer set a
+	// salient body and it was genuinely empty, so readers must NOT fall back
+	// to the scaffolding-laden Body — a filter keyed on a prefix of that never
+	// sees a message at all, only boilerplate identical on every turn.
 	SalientBody *string           `json:"salient_body"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
-	// ContextRequiresRecon is true when Body is a POINTER (a webhook naming a
-	// thing-that-changed) rather than the context itself. The turn-start
-	// prefetch skips its similarity searches when it is set.
-	ContextRequiresRecon bool `json:"context_requires_recon"`
-
 	// SubjectIsLabel is true when Subject is the SURFACE's name for the
 	// event — "Slack message", the same on every message — rather than
 	// part of what was sent, as the source's own [notify.Prompt] says.
@@ -295,7 +283,7 @@ func (e ExternalNotification) Actor() string { return e.Sender }
 //
 // Body rather than SalientBody, because the scaffolding is not noise here —
 // it is the integration prompt that tells the agent how to read this surface.
-// The salient half is what the LEARNING workers want (see
+// The salient half is what the turn's ASK and its interactions want (see
 // engine.salientBody), and the two readers wanting different halves is
 // exactly why both fields exist.
 func (e ExternalNotification) Brief() string { return e.Body }

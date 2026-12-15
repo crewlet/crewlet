@@ -95,9 +95,7 @@ const KIND_LABEL: Record<SpanKind, string> = {
   model: "Model call",
   tool: "Tool call",
   worker: "Worker",
-  judge: "Judge",
   run: "Launch",
-  reflection: "Reflection",
   pending: "Waiting",
 };
 
@@ -665,7 +663,7 @@ function SpanDetail({
           {span.kind === "tool" && record && (
             <ToolDetail span={span} record={record} agent={agent} />
           )}
-          {(span.kind === "phase" || span.kind === "worker" || span.kind === "judge") && record && (
+          {(span.kind === "phase" || span.kind === "worker") && record && (
             <PhaseDetail record={record} />
           )}
           {span.kind === "run" && (

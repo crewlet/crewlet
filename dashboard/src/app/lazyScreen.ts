@@ -280,8 +280,6 @@ const SCREEN_CHUNKS: Readonly<Record<FramedScreen["screen"], Chunk>> = {
   page: "doclet",
   "new-page": "doclet",
   skills: "doclet",
-  diaries: "doclet",
-  diary: "doclet",
   artifacts: "artifacts",
   "artifact-folders": "artifacts",
   "artifact-folder": "artifacts",

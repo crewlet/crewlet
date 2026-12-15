@@ -81,8 +81,8 @@ func TestTheClaimGatesWatchStopsBeforeWhatItsGateReads(t *testing.T) {
 // log nothing applies.
 //
 // Mutation: move stopRetention above stopEmbedding, any duty (the object
-// collector included) below releaseDuties, any usage-row writer (Gitlet
-// included) below stopUsage, or stopMemorySync above stopMemoryFill.
+// collector included) below releaseDuties, or any usage-row writer (Gitlet
+// included) below stopUsage.
 func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	t.Parallel()
 	order := callsIn(t, "teardown")
@@ -111,8 +111,7 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	// what one writes after it is published only by a next start, which a
 	// node that never starts again lacks. The writers: the scheduler's fires, Gitlet's fetches and git reads
 	// (a peer's on its git lane too), the ledgers' last flush, and the custody
-	// keeper settling a stateless node's rows. (The memory fill only embeds;
-	// its order is the memory sync's, below.)
+	// keeper settling a stateless node's rows.
 	for _, writer := range []string{"stopScheduler", "stopGitletHost",
 		"stopLedgers", "stopKeeper"} {
 		if at(writer) > at("stopUsage") {
@@ -127,15 +126,6 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 		if at(producer) > at("stopLedgers") {
 			t.Errorf("the teardown flushes the ledgers before %s, whose records then "+
 				"reach no flush", producer)
-		}
-	}
-	// THE MEMORY SYNC carries what the memory fill and the episode retention
-	// write — a filled vector takes a fresh change sequence, a deleted episode
-	// a removal — so it ends after both, or their last rows reach no changelog.
-	for _, w := range []string{"stopMemoryFill", "stopLearning"} {
-		if at(w) > at("stopMemorySync") {
-			t.Errorf("the teardown ends the memory sync before %s, whose rows it then "+
-				"never carries", w)
 		}
 	}
 	// THE OBJECT COLLECTOR is a duty like the trim, and it deletes bytes the
@@ -160,7 +150,7 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 // EVERY NODE'S ANSWERERS AND HOLDS COME DOWN BEFORE THE CORE, and so before
 // the node's own stop, which follows it and detaches the inboxes.
 //
-// The fleet history, the steer desk, a seat's memory, a run's live output and,
+// The fleet history, the steer desk, a run's live output and,
 // on a data node, the estate service and the broker membership are scatter
 // subjects this node answers; one still registered as the store and logs close
 // answers from a closing file, and a note it accepts reaches no round. The
@@ -180,8 +170,7 @@ func TestTheAnswerersAndTheHoldsStopBeforeTheCore(t *testing.T) {
 		}
 		return i
 	}
-	for _, answerer := range []string{"stopHistory", "stopSteer", "stopMemoryReads",
-		"stopExecutorTails", "stopSandboxHost", "stopSeatPauses", "stopBudgetParks",
+	for _, answerer := range []string{"stopHistory", "stopSteer", "stopExecutorTails", "stopSandboxHost", "stopSeatPauses", "stopBudgetParks",
 		"stopProviderParks", "stopServingEstate", "stopServingFleetBroker"} {
 		if at(answerer) > at("stopCore") {
 			t.Errorf("the teardown stops the core before %s", answerer)

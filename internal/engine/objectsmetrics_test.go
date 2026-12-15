@@ -55,8 +55,7 @@ func TestTheNodesRecorderReachesItsBucket(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		back, err := engine.OpenBackends(t.Context(), s3Bootstrap(t, s3fake.Start(t, "files")),
-			parsedCompany(t, companyDoc), rec)
+		back, err := engine.OpenBackends(t.Context(), s3Bootstrap(t, s3fake.Start(t, "files")), rec)
 		if err != nil {
 			t.Fatalf("OpenBackends: %v", err)
 		}

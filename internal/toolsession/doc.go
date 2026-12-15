@@ -54,6 +54,23 @@
 // OpenCode asked their model again first and offered an activated tool a request
 // late.
 //
+// # A tool's schema, read where the harness reads one
+//
+// Every listed tool's schema is also a resource, [ToolSchemaURI] and its name:
+// a harness that defers a server's tools (Antigravity CLI 1.5.30 names them to
+// its model and has it read each schema) reads it there on a route with no file
+// tool, through its own MCP resource tool. A read answers only a tool the
+// session lists at that moment, as it lists it, decided by the same list that
+// decides a call: a model reads nothing it could not call. The schema files the
+// harness writes itself are never read on the engine host.
+//
+// The template is on every session's server, so every harness sees it. The
+// read is a second surface of the `crewlet` server, answered here and never
+// handed to the dispatcher: it is not a call (ADR-0049), since it hands over
+// nothing the listing has not already offered, so no gate decides it and no
+// spend or record follows it. Every other read of a resource, of any scheme or
+// session, is not found.
+//
 // # A running call's answer, kept going where its transport needs it
 //
 // A server can keep the answer of every call its dispatcher runs going while

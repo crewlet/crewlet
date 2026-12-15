@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/org"
@@ -161,25 +160,23 @@ func TestStoppingTheEngineStopsTheScheduler(t *testing.T) {
 // A SCHEDULED TURN'S DEFAULT CAP OUTLASTS WHAT THE TURN SPENDS BEFORE ITS RUN.
 //
 // [org.DefaultScheduleTimeout] runs from the turn's start, and before the
-// executor's run can act the turn prefetches (its ask's embedding bound),
-// starts its box (a container start, cold image pull included) and applies
-// setup (one command's default allowance). A cap at or under their sum ends a
-// ritual's run before it does anything.
+// executor's run can act the turn starts its box (a container start, cold image
+// pull included) and applies setup (one command's default allowance). A cap at
+// or under their sum ends a ritual's run before it does anything.
 //
-// Three constants in three packages, so only the ORDER is asserted, as
+// Two constants in two packages, so only the ORDER is asserted, as
 // TestAnIdleAskOutlastsTheSilenceOfOneStillOwed does: the run's own need is no
 // constant, and a demanded multiple would fail a sound change. The rest of the
 // derivation is at the definition.
 func TestADefaultScheduleCapOutlastsTheTurnBeforeItsRun(t *testing.T) {
 	t.Parallel()
 	setup := time.Duration(org.DefaultSetupTimeoutSeconds * float64(time.Second))
-	before := prefetch.EmbedBudget + sandbox.ControlTimeout + setup
+	before := sandbox.ControlTimeout + setup
 	if org.DefaultScheduleTimeout <= before {
 		t.Errorf("a schedule with no timeout_seconds is capped at %v, and its turn can spend %v "+
-			"before its executor's run starts (the prefetch's embedding %v, a container's "+
-			"start %v, one setup command's default allowance %v).\nThe cap would end a "+
-			"ritual's run before it had done anything. Raise DefaultScheduleTimeout, or "+
-			"shorten what it outlasts.",
-			org.DefaultScheduleTimeout, before, prefetch.EmbedBudget, sandbox.ControlTimeout, setup)
+			"before its executor's run starts (a container's start %v, one setup command's "+
+			"default allowance %v).\nThe cap would end a ritual's run before it had done "+
+			"anything. Raise DefaultScheduleTimeout, or shorten what it outlasts.",
+			org.DefaultScheduleTimeout, before, sandbox.ControlTimeout, setup)
 	}
 }

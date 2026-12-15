@@ -32,7 +32,7 @@ func TestASoloNodeRaisesItsBucketAtBoot(t *testing.T) {
 	boot := func(figure int64) (int64, statelog.Reading) {
 		t.Helper()
 		b.Store.Objects.NatsMaxBytes = figure
-		back, err := OpenBackends(t.Context(), &b, nil, nil)
+		back, err := OpenBackends(t.Context(), &b, nil)
 		if err != nil {
 			t.Fatalf("OpenBackends at %d: %v", figure, err)
 		}

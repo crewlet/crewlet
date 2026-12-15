@@ -85,8 +85,8 @@ const (
 	DefaultPageSize = 25
 
 	// MaxRecentTold is the most told records [Reader.Recent] returns beside the
-	// baseline: a seat told more than this in its memory window is told its
-	// notes are stale by the newest of them.
+	// baseline: a turn's own is among a seat's newest, so a read looking for it
+	// needs no more.
 	MaxRecentTold = 64
 )
 

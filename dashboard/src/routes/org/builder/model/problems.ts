@@ -17,7 +17,7 @@
  * Principles, the one place they are written, a model entry or the sandbox
  * default (`providers.llm.*`, `providers.sandbox.*`) with a link to Settings ›
  * Models, where an entry's cell is chosen (as is a seat's model for its
- * review, delegated work, routines and judge, though that stays on its node), `integrations.*` with a link
+ * review, delegated work and routines, though that stays on its node), `integrations.*` with a link
  * to Company › Integrations (the Datadog
  * fallback and GitLab access levels are edited from seats, but a problem at
  * the company's integration block is fixed there), and any schedule problem,
@@ -175,7 +175,7 @@ function linkFor(
   if (node !== null && node !== COMPANY_KEY) {
     if (field[0] === "schedules") return "schedules";
     // A SEAT'S MODEL FOR A JOB BESIDE ITS OWN WORK (a review, delegated work,
-    // its routines, the judge) is chosen on Settings › Models & Fleets, by what each
+    // its routines) is chosen on Settings › Models & Fleets, by what each
     // model is for; the builder edits the seat's own chain and only shows
     // these.
     return typeof field[0] === "string" && JOB_MODEL_FIELDS.includes(field[0]) ? "models" : null;

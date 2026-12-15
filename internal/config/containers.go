@@ -80,8 +80,7 @@ func (c *Company) validateContainerKeys() error {
 	}
 	if root != "" && root != skills {
 		reserved[root] = reservation{
-			why: "holds the organisation's own pages, starting with the " +
-				"root Onboarding page every seat reads first. Pick another key, or " +
+			why: "holds the organisation's own pages. Pick another key, or " +
 				"move it with knowledge.root_space",
 			holds: "the company pages",
 		}

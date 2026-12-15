@@ -189,7 +189,7 @@ func TestAPathValueBecomesTheQuestionsParameter(t *testing.T) {
 
 // AND THE PATH WINS OVER THE QUERY STRING. In /agents/{id} the id IS the
 // route; answering about a stray ?id= would silently redirect a request to a
-// different seat's memory.
+// different seat.
 func TestThePathValueOverridesTheQueryString(t *testing.T) {
 	t.Parallel()
 	a := restApp(t)

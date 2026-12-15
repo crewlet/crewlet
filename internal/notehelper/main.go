@@ -134,7 +134,8 @@
 //     file's body without frontmatter or HTML comments, none if empty, and
 //     `paths` read as Qwen Code reads them (qwenrule.go). `grok` (1.0):
 //     files directly in dir, dot files too, s in any case, a file link
-//     inside followed, none scoped.
+//     inside followed, none scoped. `agy` (1.5.30): as `grok`, s case-exact,
+//     no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
 //     whole, said: Copilot walks 9 levels and Claude Code 10 at least
 //     (measured), so a deeper tree is the gap. Names as {"names": [...],
@@ -203,7 +204,8 @@
 // gemini-nested does under AfterTool; qwen-nested each instruction file and
 // rule framed as Qwen Code frames a context file, then the listing; grok-nested
 // each file as Grok's `## From: <path>` within its hook cut of 10,000 code
-// points, checkouts whole while they fit, the rest named by path; muse-nested
+// points, checkouts whole while they fit, the rest named by path; agy-nested
+// each in agy's `<RULE[path]>`, as a system message; muse-nested
 // as codex-nested in Muse's rules-file wrap, in its 16,384-byte hook bound,
 // main loop only (muserepo.go); pi-nested the same as codex-nested with each
 // file in Pi's `<project_instructions path=...>`, on stdout for the run's

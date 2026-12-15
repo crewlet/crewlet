@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
@@ -17,6 +18,19 @@ import (
 // The three tools a seat reads the knowledge base through, and the record each
 // leaves: one `knowledge_read` per call, naming the pages it reached — and
 // nothing at all for a call that reached none.
+
+// recordingTelemetry captures what a builtin published.
+type recordingTelemetry struct {
+	topics []string
+	sent   []*events.Event
+	err    error
+}
+
+func (r *recordingTelemetry) Publish(_ context.Context, topic string, ev *events.Event) error {
+	r.topics = append(r.topics, topic)
+	r.sent = append(r.sent, ev)
+	return r.err
+}
 
 // rankedSearcher answers every search with the same hits.
 type rankedSearcher struct{ hits []knowledge.Hit }

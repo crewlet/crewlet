@@ -623,7 +623,7 @@ func serviceInstruments() []Instrument {
 				"for a peer waited for its weight of the node's answer budget " +
 				"(256 MiB, every payload answer on the node sharing it, in " +
 				"arrival order), and every collection of a run's box, by " +
-				"`answer` (`box_read`, `history`, `memory`, `replay`, " +
+				"`answer` (`box_read`, `history`, `replay`, " +
 				"`live_relay`, `bridge`, `tail`, `codesearch`, " +
 				"`search_slice`, `mcp_check`, `estate`, `browser_view`) and " +
 				"`outcome`: `admitted`, at once or after waiting; `ended`, " +

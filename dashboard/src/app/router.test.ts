@@ -510,13 +510,7 @@ describe("the navigation grammar", () => {
       expect(opens(path, ["worklet", "doclet", "chatlet", "gitlet"]), path.join("/")).toBe(false);
       expect(opens(path, []), path.join("/")).toBe(false);
     }
-    const ADMIN_ONLY = [
-      ["live", "turns"],
-      ["live", "a2a"],
-      ["live", "events"],
-      ["doclet", "diaries"],
-      ...settingsPaths(),
-    ];
+    const ADMIN_ONLY = [["live", "turns"], ["live", "a2a"], ["live", "events"], ...settingsPaths()];
     expect(ADMIN_ONLY.length).toBeGreaterThan(10);
     for (const path of ADMIN_ONLY) {
       expect(opens(path, ["admin"]), path.join("/")).toBe(true);
@@ -815,7 +809,7 @@ describe("the resolver", () => {
     // A WORD IS NOT AN ITEM. Every one of these was an item id once, so each
     // drew Worklet's refusal under a trail rather than Not Found: the
     // sections the plan gives other workspaces, and any other word.
-    for (const word of ["projects", "people", "skills", "models", "diaries", "eng-42", "t1"]) {
+    for (const word of ["projects", "people", "skills", "models", "eng-42", "t1"]) {
       expect(resolve(["worklet", word]).resolved, word).toBe(false);
     }
   });
@@ -1068,22 +1062,10 @@ describe("the resolver", () => {
     });
     // `skills` is the section it was reserved for, and never a container.
     expect(resolve(["doclet", "skills"])).toMatchObject({ screen: "skills" });
-    // `diaries` is the other, and a handle under it is one agent's diary —
-    // a handle lives there as it does under `seats/`, so a reserved word is one.
-    expect(resolve(["doclet", "diaries"])).toMatchObject({ screen: "diaries" });
-    expect(resolve(["doclet", "diaries", "swe"])).toMatchObject({
-      screen: "diary",
-      handle: "swe",
-    });
-    expect(resolve(["doclet", "diaries", "skills"])).toMatchObject({
-      screen: "diary",
-      handle: "skills",
-    });
-    expect(resolve(["doclet", "diaries", "swe", "x"]).resolved).toBe(false);
     // `new` is the composer, which carries where it files in the query.
     expect(resolve(["doclet", "new"])).toMatchObject({ screen: "new-page" });
     expect(resolve(["doclet", "new", "ENG"]).resolved).toBe(false);
-    for (const word of ["diary", "eng", "Eng"]) {
+    for (const word of ["diaries", "eng", "Eng"]) {
       expect(resolve(["doclet", word]).resolved, word).toBe(false);
     }
   });

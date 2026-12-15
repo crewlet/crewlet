@@ -14,10 +14,10 @@ import (
 // only who a write is attributed to differs ([WorkDeps.Actor]), since a second
 // copy drifts on trims, defaults and refusals, and only one copy gets tested.
 //
-// Deliberately absent: the tools that need a turn. The memory tools (a diary is
-// a seat's), the skill tools (loaded into a phase), `a2a_ask` (nobody here for
-// the answer to come back to) and `lookup_colleague` (resolves against the
-// turn's org). A run a seat parked on a question is a person's to answer,
+// Deliberately absent: the tools that need a turn. The session tools (a
+// session is a seat's), the skill tools (loaded into a phase), `a2a_ask`
+// (nobody here for the answer to come back to) and `lookup_colleague`
+// (resolves against the turn's org). A run a seat parked on a question is a person's to answer,
 // though: `answer_executor`.
 
 // OperatorDeps are the halves an operator surface can serve.
@@ -107,6 +107,10 @@ type OperatorDeps struct {
 	// PlanResets resets a seat's conversation's plans — see
 	// sessionplanreset.go. A nil resetter omits the tool.
 	PlanResets SessionPlanResetDeps
+
+	// SeatMemory deletes what a seat's harness keeps — see seatmemory.go. A
+	// nil remover omits the tool.
+	SeatMemory SeatMemoryDeleteDeps
 }
 
 // OperatorTools is the catalogue for one operator surface.
@@ -220,6 +224,11 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		// own, would be redirecting work past the people who set it.
 		{&resetSessionPlans{deps: deps.PlanResets, authorize: deps.Authorize},
 			deps.PlanResets.serves()},
+		// NOR THIS: what a seat's harness remembers is what its next run starts
+		// knowing, its lead's to delete, and a seat deleting its own would be
+		// unlearning past the people who run it.
+		{&deleteSeatMemory{deps: deps.SeatMemory, authorize: deps.Authorize},
+			deps.SeatMemory.serves()},
 		// NOR THIS: who read a unit's repository is an audit, admin's
 		// (authz.ActionCodeRepoReaders), and a seat asking it would be a model
 		// watching the people it works for (codereaders.go). Served on the code

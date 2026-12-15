@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -465,11 +464,13 @@ func TestAThreadIsContext(t *testing.T) {
 // into a slice whose length came from a third-party app.
 func TestAPanickingThreadReaderCostsOnlyItsOwnBlock(t *testing.T) {
 	t.Parallel()
+	r := threadRequest(t)
+	r.Senders = append(r.Senders, prefetch.Subject{Handle: "ana", Name: "Ana Lind"})
 	blocks := fetch(t, prefetch.Sources{
 		Threads: panickingThreads{},
 		Fleet:   fleettime.New(nil, nil),
-		Diary:   diary{recent: []learning.DiaryEntry{{ID: "m1", Content: "the release checklist"}}},
-	}, threadRequest(t))
+		Asks:    &ownAsks{open: map[string]int{"ana": 1}},
+	}, r)
 	if blocks.ThreadContext != "" {
 		t.Fatalf("the panicking reader rendered %q", blocks.ThreadContext)
 	}
@@ -481,8 +482,8 @@ func TestAPanickingThreadReaderCostsOnlyItsOwnBlock(t *testing.T) {
 	if blocks.ThreadContextRead || blocks.ThreadContextStoppedShort {
 		t.Fatalf("the panicking reader reported a read: %+v", blocks)
 	}
-	if !strings.Contains(blocks.PersonalMemory, "the release checklist") {
-		t.Fatalf("a sibling block was lost: %q", blocks.PersonalMemory)
+	if !strings.Contains(blocks.OpenAsks, "Ship the release") {
+		t.Fatalf("a sibling block was lost: %q", blocks.OpenAsks)
 	}
 }
 

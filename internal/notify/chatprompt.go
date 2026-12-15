@@ -83,19 +83,6 @@ func (ChatPrompt) WakesActor(Inbound) bool { return false }
 // things.
 func (ChatPrompt) DigestBody(_, body string) string { return body }
 
-// RequiresRecon implements [Prompt]: a thread reply is a POINTER.
-//
-// The trigger is usually thin ("+1"); a top-level or direct message is not.
-// IT STAYS TRUE though the engine hands the thread over at turn start
-// (internal/agent/prefetch): the flag describes the trigger BODY and gates the
-// prefetches that query on trigger TEXT, which "+1" spoils with or without the
-// thread. It is also stamped at parse, merged across a coalesced trigger,
-// STORED as types.InboundInteraction.RequiresRecon and shown on
-// prefetch_summary, so changing it rewrites what past turns claim.
-// CHATLET ANSWERS FALSE with a thread and overrides this: its record carries
-// the message itself, so the prefetches have a real query.
-func (ChatPrompt) RequiresRecon(n Inbound) bool { return n.Metadata[ThreadField] != "" }
-
 // SubjectIsLabel implements [Prompt]: always. A chat message has no subject
 // of its own — the parser names the surface ("Slack message"), which is the
 // same on every message and says nothing of what was said, so the turn's ask

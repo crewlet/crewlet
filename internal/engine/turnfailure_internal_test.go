@@ -265,9 +265,9 @@ func TestClosingAFailedTurnPublishesTheSummaryAndTheCause(t *testing.T) {
 		Breach:   &turn.Breach{Kind: types.GuardMaxIter, Detail: "6 rounds, no done"},
 	}, nil, time.Now())
 
-	// All FOUR: the dashboard's summary, the learning record, and the guard
+	// All FOUR: the dashboard's summary, the turn's record, and the guard
 	// that named the stop. Dropping any one of them takes a whole surface
-	// with it — the seat's live row, the episode, or its failure hold.
+	// with it — the seat's live row, the turn's history, or its failure hold.
 	summary := only[*types.AgentTurnCompleted](t, p, "agent_turn_completed")
 	if !summary.Failed || summary.ErrorKind != string(types.GuardMaxIter) {
 		t.Errorf("summary = failed:%v kind:%q, want failed with the guard's kind",

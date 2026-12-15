@@ -184,6 +184,6 @@ func (t *resetSessionPlans) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	return jsonResult(map[string]any{
 		"handle": seat.Handle(), "turn_id": done.Turn, "conversation": done.Conversation,
 		"harness": done.Harness, "outcome": string(done.Outcome), "recorded": done.Recorded,
-		"applies": "It applies from the conversation's next launch; a job running now keeps its plans until it ends.",
+		"applies": executordomain.PlansResetApplies,
 	})
 }

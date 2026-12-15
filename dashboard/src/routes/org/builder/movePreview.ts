@@ -2,35 +2,24 @@
  * What a move changes that the engine derives, previewed from the check of
  * the draft as it stands.
  *
- * THE CURRENT CHECK IS WHAT IS KNOWN. The engine derives a seat's manager, a
- * unit's effective lead and channel and a seat's onboarding chain, and the
- * builder does not compute them again (see `nodeFacts.ts`). What the Move
+ * THE CURRENT CHECK IS WHAT IS KNOWN. The engine derives a seat's manager and
+ * a unit's effective lead and channel, and the builder does not compute them again (see `nodeFacts.ts`). What the Move
  * dialog can say before the move exists is therefore what the check of the
  * draft as it stands reported about BOTH ends, and nothing while that check
  * is still out: a destination it has not described (a unit added since)
  * would otherwise read as one with no lead and no channel. Both ends are:
  * who the seat reports to before the move (and whether that ends with it),
- * the lead and channel the destination resolved to, the onboarding chain a
- * seat has now against the unit names above the destination, and the tool
+ * the lead and channel the destination resolved to, and the tool
  * credential servers the seat's home unit gives it against the ones the
  * destination's gives. Each of those follows from one documented engine rule
  * applied to reported values: a unit's lead manages its direct members, a
  * unit that declares no lead or channel takes the one its parent resolved
- * to, an agent seat onboards again when the unit names above it change, and
- * a unit's `mcp_env` reaches its direct agent members. The check that follows
+ * to, and a unit's `mcp_env` reaches its direct agent members. The check that follows
  * the move reports the result, and the review shows it.
  */
 
 import { COMPANY_KEY, type NodeKey } from "./model/keys.ts";
-import {
-  allSeats,
-  allUnits,
-  locate,
-  subtreeKeys,
-  type Draft,
-  type DraftUnit,
-} from "./model/draft.ts";
-import { jsonEqual } from "./model/json.ts";
+import { locate, type DraftUnit } from "./model/draft.ts";
 import { kindOf } from "./model/operations.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import {
@@ -71,8 +60,6 @@ export interface MovePreview {
   readonly leads: readonly InheritedChange[];
   /** Units of a moved subtree whose inherited channel changes. */
   readonly channels: readonly InheritedChange[];
-  /** Agent seats whose onboarding chain changes, by name. */
-  readonly onboarding: readonly string[];
   /** Tool credential servers a moved agent seat gains and loses through its home unit. */
   readonly credentials: { readonly gained: readonly string[]; readonly lost: readonly string[] };
 }
@@ -84,23 +71,8 @@ const NOTHING: MovePreview = {
   destinationLead: null,
   leads: [],
   channels: [],
-  onboarding: [],
   credentials: { gained: [], lost: [] },
 };
-
-/** The names of a unit and every unit above it, outermost first; empty at the root. */
-function chainNames(draft: Draft, unit: NodeKey): string[] {
-  if (unit === COMPANY_KEY) return [];
-  const parents = new Map([...allUnits(draft)].map(({ unit: u, parent }) => [u.key, parent]));
-  const out: string[] = [];
-  for (let at: NodeKey | undefined = unit; at !== undefined && at !== COMPANY_KEY;) {
-    const found = locate(draft, at);
-    if (found?.kind !== "unit") break;
-    out.unshift(found.node.data.name);
-    at = parents.get(at);
-  }
-  return out;
-}
 
 /** What moving `target` to the end of `destination` changes, from the current check. */
 export function movePreview(
@@ -117,7 +89,6 @@ export function movePreview(
   if (destination !== COMPANY_KEY && destUnit === undefined) return NOTHING;
   const destLeadName = destUnit?.lead ? nameOfHandle(state, destUnit.lead) : null;
   const destChannel = destUnit?.channel ?? "";
-  const destChain = chainNames(draft, destination);
 
   if (found.kind === "seat") {
     const seat = derivedSeatOf(state, target);
@@ -143,8 +114,6 @@ export function movePreview(
       destinationLead: leadsDestination ? null : destLeadName,
       leads: [],
       channels: [],
-      onboarding:
-        agent && !jsonEqual(seat.onboarding_chain ?? [], destChain) ? [found.node.data.name] : [],
       credentials: {
         gained: [...has].filter((s) => !had.has(s)).sort(),
         lost: [...had].filter((s) => !has.has(s)).sort(),
@@ -153,7 +122,7 @@ export function movePreview(
   }
 
   // A unit: its members stay its members, so what changes is what it and the
-  // units below it inherit, and every agent seat's chain of unit names.
+  // units below it inherit.
   const unit = found.node;
   const leads: InheritedChange[] = [];
   const channels: InheritedChange[] = [];
@@ -175,18 +144,6 @@ export function movePreview(
   };
   walk(unit, true, true);
 
-  const nowAbove = chainNames(draft, found.parent);
-  const inside = new Set(subtreeKeys(unit));
-  const onboarding = jsonEqual(nowAbove, destChain)
-    ? []
-    : [...allSeats(draft)]
-        .filter(({ seat }) => kindOf(seat.data) === "agent")
-        .filter(({ seat }) => {
-          const home = homeUnitOf(state, seat.key);
-          return home !== undefined && inside.has(home.key);
-        })
-        .map(({ seat }) => seat.data.name);
-
   return {
     known: true,
     reportsTo: null,
@@ -194,7 +151,6 @@ export function movePreview(
     destinationLead: null,
     leads,
     channels,
-    onboarding,
     credentials: { gained: [], lost: [] },
   };
 }

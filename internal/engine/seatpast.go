@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -47,7 +48,7 @@ type seatPast struct{ engine *Engine }
 // the fleet's time, so it never begins later than the history does.
 func (p seatPast) SeatPast(ctx context.Context, seat string, _, to time.Time) (worklet.SeatHistory, error) {
 	fleet := p.engine.History()
-	agent := memoryAgentID(p.engine.Company(), seat)
+	agent := derivedAgentID(p.engine.Company(), seat)
 	if fleet == nil || agent == "" {
 		return worklet.SeatHistory{}, nil
 	}
@@ -111,4 +112,19 @@ func seatStops(marks []seatMark, floor time.Time) []worklet.SeatStop {
 		}
 	}
 	return out
+}
+
+// derivedAgentID is the agent id a seat's events are tagged with: the UUIDv5
+// over (company name, handle) (ADR-0013), derived rather than looked up in the
+// roster, which no longer holds a seat a revision removed, whose past is still
+// read. Empty only with no company.
+func derivedAgentID(company *Company, handle string) string {
+	if company == nil || company.Org == nil {
+		return ""
+	}
+	id, ok := org.DeriveAgentID(company.Org.Name, handle)
+	if !ok {
+		return ""
+	}
+	return id.String()
 }

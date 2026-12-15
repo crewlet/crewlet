@@ -53,34 +53,16 @@ func trigger(t *testing.T, recipient string, shape func(*chatlet.Notify)) notify
 	return in
 }
 
-// A CHATLET WAKE KEEPS THE SEAT'S OWN CONTEXT, THREAD REPLY OR NOT.
+// A CHATLET THREAD REPLY SENDS THE SEAT TO ITS THREAD. The wake carries what
+// was said, who said it, which room and which thread; the thread around the
+// message is read with the seat's own tools, and the prompt says so.
 //
-// The recon flag says the trigger is a POINTER — that the body only says where
-// to look — and it is TRUE on a vendor's thread reply for a good reason: the
-// webhook carries a fragment and the conversation is somewhere else.
-//
-// A Chatlet wake is not in that position. It carries what was said, who said
-// it, which room, which thread and why it reached this seat, all copied onto
-// the record inside the decide that routed it. And the flag is not free:
-// setting it also suppresses the turn-start similarity searches of personal
-// memory and episodes, so a chat turn raised on it loses exactly the context that
-// decides how to answer this colleague — what they asked last week.
-func TestAChatletWakeKeepsTheSeatsOwnContext(t *testing.T) {
+// Mutation: drop the thread line from the prompt and the reply reads as a
+// message with no conversation around it.
+func TestAChatletThreadReplySendsTheSeatToItsThread(t *testing.T) {
 	t.Parallel()
 	prompt := chatlet.NewPrompt()
 	reply := trigger(t, "eng", func(n *chatlet.Notify) { n.ThreadRoot = "msg-0" })
-	if prompt.RequiresRecon(reply) {
-		t.Error("a Chatlet thread reply is treated as a pointer, so the seat " +
-			"is told to go and read and loses its memory and episode recall " +
-			"for a trigger that already carries the message")
-	}
-	top := trigger(t, "eng", func(*chatlet.Notify) {})
-	if prompt.RequiresRecon(top) {
-		t.Error("a Chatlet top-level message is treated as a pointer")
-	}
-	// AND THE SEAT IS STILL SENT TO THE CONVERSATION. Not being a pointer
-	// is not the same as being the whole story: the thread around the
-	// message is read with the seat's own tools, and the prompt says so.
 	if !strings.Contains(prompt.Build(reply, nil), "thread") {
 		t.Error("a thread reply's prompt never mentions the thread it is in")
 	}

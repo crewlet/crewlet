@@ -78,9 +78,8 @@ flowchart LR
 
 **The only hard dependencies are a model and a cell for its executor runs**
 (the `local:` backend provides one on the engine host). No embeddings means no
-similarity search: the diary's candidate pool falls back to recency and the
-"similar prior work" block renders nothing, both first-class states, not
-failures. No sandbox is valid only for a company with no agent seat or no model
+semantic search: search is keyword only, a first-class state, not a failure. No
+sandbox is valid only for a company with no agent seat or no model
 yet. No chat, tracker or code host means fewer surfaces to be reached on and
 act through; every other one still routes end to end.
 
@@ -89,7 +88,7 @@ act through; every other one still routes end to end.
 | An LLM provider | **Yes** | Every phase of every turn | Nothing runs |
 | MCP servers | In practice | The agents' hands: chat, tracker, wiki, code host | Agents have only the [builtins](agent-runtime.md#built-in-tools) |
 | Chat · tracker · code host | No, each | Where triggers arrive and work is delivered | That surface routes nothing |
-| Embeddings provider | No | Vector recall over `agent_diary` and `episodes` | Recall degrades to recency; episodes render nothing |
+| Embeddings provider | No | The semantic half of the knowledge base's and the tracker's search | Search is keyword only |
 | Code sandbox | Yes, with agent seats and a model (a `local:` cell is the engine host itself) | Where every agent seat's executor runs: its harness's own detached run | A company with agent seats and a model is refused at `providers.sandbox` |
 | OTLP collector | No | Exported traces | Trace ids are still minted and stored on every event row |
 | External NATS | No | The stream for a fleet that will not embed it | The process embeds its own (the default) |
@@ -111,7 +110,7 @@ flowchart TB
     ING["<b>ingress</b>: terminate inbound traffic<br/><i>webhooks · REST · /ws/stream · OTLP · probes</i>"]
     GIT["<b>git</b>: serve the company's repositories<br/><i>a disposable cache on this node's disk ·<br/>git run per request · needs ingress</i>"]
     ALWAYS["<b>Always on, whatever the roles</b><br/><i>notifications · reconciler · presence ·<br/>observability edge · chat hub</i>"]
-    SEATS["<b>seats</b>: run agents<br/><i>mailbox → batching → turn engine · MCP bridge ·<br/>post-turn reflection</i>"]
+    SEATS["<b>seats</b>: run agents<br/><i>mailbox → batching → turn engine · MCP bridge</i>"]
     WORK["<b>workers</b> — company-wide singletons<br/><i>each on a worker:DUTY lease</i>"]
     STREAM[("<b>Event stream</b><br/><i>embedded NATS JetStream, an embedded<br/>cluster, or an external one</i>")]
     KV[("<b>Coordination KV</b><br/><i>on the stream's own broker</i>")]
@@ -233,7 +232,7 @@ This is what a wake becomes after the stream delivers it:
 flowchart TB
     subgraph seats["<b>seats</b> — run agents"]
         CLAIM["<b>Seat host</b><br/>claims seat leases, attaches the mailbox<br/><i>acquire → equip → THEN attach</i>"]
-        MBOX["<b>Per-seat mailbox</b><br/>durable consumer on<br/>crewlet.agent.SEAT-ID.inbox<br/>+ .control for sandbox resumes<br/>+ .reflect for post-turn reflection"]
+        MBOX["<b>Per-seat mailbox</b><br/>durable consumer on<br/>crewlet.agent.SEAT-ID.inbox<br/>+ .control for sandbox resumes"]
         BATCH["<b>Inbox batching</b><br/>drain · partition by conversation<br/>· one digest turn per partition"]
         TURN["<b>Turn engine</b><br/>executor → reviewer<br/><i>node.max_concurrent gates every<br/>segment, a run's collection off<br/>.control included; the run holds none</i>"]
         REG["<b>Per-seat tool registry + bridge</b><br/>the shared catalogue, CLONED,<br/>plus this role's own MCP children"]
@@ -466,7 +465,7 @@ flowchart TB
     OVER["<b>Override</b><br/>a done that answered in text<br/>on a turn somebody is waiting for"]
     DONE["<b>done</b>"]
     FAIL["<b>failed</b>"]
-    AFTER["<b>What the turn leaves behind</b><br/>events · episode · diary entries ·<br/>its end on the executor log · token spend"]
+    AFTER["<b>What the turn leaves behind</b><br/>events · its end on the executor log ·<br/>token spend"]
 
     WHO --> EXEC
     EXEC -->|"launches its run"| SUSP
@@ -507,10 +506,9 @@ charged in full when collected.
 
 **One loop where there were two.** The executor decides and acts in one place, so it
 carries the whole picture: identity, policies, the team roster, and the
-**turn-start prefetch**, five blocks rendered concurrently
-*before the turn starts*: the chat thread the turn was woken in, personal
-memory, similar prior work, the seat's open asks, and the atlas entries its ask names. A first turn's onboarding is not one of them; it is a
-separate pass before the executor. The reviewer's question is narrower and its
+**turn-start prefetch**, three blocks rendered concurrently
+*before the turn starts*: the chat thread the turn was woken in, the seat's
+open asks, and the atlas entries its ask names. The reviewer's question is narrower and its
 prompt smaller: is this round's work right, given the record. A frontier model can do the work while a cheap one
 reviews; see [Turn Engine](turn-engine.md).
 
@@ -577,8 +575,8 @@ flowchart LR
 
 **Why the store is two files and not one.** A snapshot is a copy of ONE
 estate: a node too far behind to replay fetches a peer's replicated file and
-installs it wholesale, and that file must not carry the donor's audit log, its
-learning rows or the bootstrap half of its secret store. Taken from a single
+installs it wholesale, and that file must not carry the donor's audit log or
+the bootstrap half of its secret store. Taken from a single
 file the artefact would be a copy of everything followed by a delete — and
 with no in-place `VACUUM`, the deleted pages ride along in the artefact, the
 transfer, the checksum and the integrity check anyway. No transaction spans
@@ -597,9 +595,6 @@ What each of the four holds, in full:
 | `usage_day_windows` | The instants each of this node's company days was first cut on, by label. A day the usage publisher derives again — an older one a kept settle or the watermark names, or today and yesterday at the tick the company's `timezone` moves — keeps the cut its first derivation had, so a moved clock never shifts rows between days already published; a day cut for the first time abuts the cuts either side of it, and is clamped by any farther cut it would reach into after a move of more than a day, so the day the clock moved on is longer or shorter and no instant falls in two days or none. Swept with the event log |
 | `usage_republished` | The usage log's generation on every data node as this node's usage publisher last republished every day its event log holds under. A data node whose usage generation rises past it re-anchored its copy and skipped what the others published after a restore, so this node publishes every day again and then records the generations it answered; kept across a restart so a reanchor seen on the first beat after one is still answered; one row |
 | `usage_watermark` | The oldest of this node's days its usage publisher has not confirmed published whole — the day before the newest it fingerprinted, or an older one a tick could not settle. A start derives every day from it again, which is how the tail of the day a node stopped in reaches the fleet when it comes back days later; one row |
-| **`agent_diary`** · **`episodes`** | A seat's notes and turns, each with the vector of the model it came from — recall is a per-seat scan the database ranks, with no vector index |
-| `agent_onboarding_markers` | First-turn onboarding markers |
-| `memory_change_sequence` | One counter, which every new memory row, every vector set on a note or an episode, and every change to an onboarding marker is stamped from, so the [memory changelog](seat-ownership.md#a-seats-memory-follows-it) carries what changed since the last row it acknowledged. It only ever increases: a row's rowid is handed out again once the newest row is deleted, and a watermark over it skipped the next row written |
 | `alarm_standing` | The alarm instances this node's tracker has up, each with the instant it was raised, so the first evaluation after a restart says only what changed: a standing alarm is not raised again, one that cleared while the node was down is cleared once with its original instant ([Alarms](../reference/alarms.md)) |
 | `mcp_instance_down` | When each tool server instance this node holds stopped serving, so its status and its alarms date an outage from its start after a restart; a row goes when the instance serves again, when no pass starts it here, or when another node holds its seat ([Alarms](../reference/alarms.md)) |
 | `kept_boxes` | The boxes this node keeps where they ran after their turn, for their conversation's next turn: the turn whose session continues in each, what a launch must match to take it, its bytes, when it was kept, the paths its credential scan removed, and the turn that took it ([Code sandbox](code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)) |
@@ -703,7 +698,6 @@ Every key of every bucket is of a class its bucket declares, held to the class's
 | **`CREWLET_NOTIFICATIONS`** | `crewlet.notifications.>` |
 | **`CREWLET_EVENTS`** | `crewlet.events.>` |
 | **`CREWLET_CONFIG`** | `crewlet.config.>` |
-| **`CREWLET_MEMORY`** | `crewlet.memory.>` — *one message per subject: a keyed table, not a log* |
 | **`CREWLET_DLQ`** | `dlq.>` — *deliberately outside* `crewlet.*`. Kept by the event stream's age, never by interest: a subscription's poison for an operator to read, and a wake feed's dead letters on `dlq.changefeed.>` — a record no node could read in the hour its feed handed it back, kept whole with its sealed frame — which the first node whose feed starts able to read one replays and drops, or an operator who has given its wake up discards (`crewlet feeds discard`) ([Dead letters](event-system.md#dead-letters)) |
 | **`CREWLET_CUSTODY`** | `crewlet.custody.>` — the events of nodes without `data`, in batches, until one data node keeps each; a mailbox (interest retention) aged at the event log's horizon. *Outside* `crewlet.events.*`, whose broadcast every dashboard streams |
 | **`CREWLET_FAILED`** | `failed.>` — *one message per subject*: an empty mark for each subscription message a delivery failed **as itself**, written by the member that failed it and read by whichever member's return spends the message's budget, so a message one member failed is kept with the poison though another member handed its last delivery back ([Dead letters](event-system.md#dead-letters)). Deleted once the message is settled, and kept no longer than the event stream's age |
@@ -744,25 +738,9 @@ finished, and audits that every object a live row names is there and whole. See
 **Mailboxes and event history are different kinds of stream.** The two
 mailbox streams use *interest* retention — a message lives until its durable
 consumer acks it, which is what makes a seat's inbox a mailbox rather than a
-log. The event, config, memory and dead-letter streams use *limits* retention:
-events and dead letters age out, config nudges age out within the hour because
-losing one costs a poll interval and never a revision, and memory has no age
-bound at all — what a seat should still remember is the learning subsystem's
-decision, not the broker's.
-
-**A seat's memory follows the seat.** Memory is written to the *node's* store,
-and placement moves seats — so every memory row also rides
-`crewlet.memory.SEAT-ID.TABLE.DIGEST`, one subject per row, on a stream that
-retains exactly one message per subject. By the seat's **id**, as its lease
-and its mailbox are named. A node acquiring a seat replays that seat's rows a
-table at a time, in a fixed order that writes a skill before its versions, each
-table read until it has delivered a barrier at or past the one the node
-published on the seat's own subject first, and then on to an end barrier it
-publishes there once that barrier has arrived, and hydrates them **before** the
-mailbox is attached, bounded by its progress rather than by any total (see
-[A seat's memory follows it](seat-ownership.md#a-seats-memory-follows-it)).
-Deletes deliberately do not travel: the lifecycle re-converges, and a tombstone
-protocol would be a second thing to keep correct forever.
+log. The event, config and dead-letter streams use *limits* retention: events
+and dead letters age out, and config nudges age out within the hour because
+losing one costs a poll interval and never a revision.
 
 **The line was learned, not designed.** Migrations `0010`–`0013` are what
 breaking it cost: the delivery dedupe, the completion ledger, the config
@@ -942,7 +920,6 @@ here.
 | The tool registry, MCP children, A2A | `internal/tools`, `internal/mcp`, `internal/a2a` | [Tools & MCP](../guides/tools-and-mcp.md) · [Tool capabilities](tool-capabilities.md) |
 | Knowledge-base-sourced prompt fragments, and keeping every node's copy current | `internal/agent/skills`, `internal/agent/skillsync` | [Tool skills](tool-skills.md) |
 | Live knowledge search | `internal/knowledge` | [Knowledge system](knowledge-system.md) |
-| Diary, episodes and their retention | `internal/learning` | [Agent learning](agent-learning.md) |
 | A conversation's next turn continuing its last turn's session | `internal/executordomain`, `internal/sandbox`, `internal/engine` (`conversation.go`) | [Conversation sessions](conversation-sessions.md) |
 | Models, each a harness, and the fallback chain | `internal/providers` | [Provider layer](overview.md#provider-layer) · [LLM backends](llm-backends.md) |
 | Every agent seat's executor run, detached in a box | `internal/sandbox`, `internal/hostbox`, `internal/agent/runner` (`agentrun.go`) | [Code sandbox](code-sandbox.md) |

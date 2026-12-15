@@ -56,9 +56,9 @@ func firstPartyChart(t *testing.T) *org.Organization {
 // one registry this node builds.
 //
 // A native source left off [firstPartySources] fails nothing by itself: its
-// every sender reads as an outside party, so the learning profile files a
-// person under a platform id, the thread block fences a colleague as a
-// stranger, and a turn a person woke acts for nobody. So the list is held to
+// every sender reads as an outside party, so a turn's reads are decided for a
+// platform id, the thread block fences a colleague as a stranger, and a turn
+// a person woke acts for nobody. So the list is held to
 // the parsers the node registers for a company running every half natively.
 func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 	t.Parallel()
@@ -121,8 +121,8 @@ func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 						author, turn.Requester, author)
 				}
 				if len(turn.Senders) != 1 || turn.Senders[0].Handle != author {
-					t.Errorf("%s's wake names its senders %+v, want her seat — the "+
-						"learning profile is filed under it", author, turn.Senders)
+					t.Errorf("%s's wake names its senders %+v, want the author's seat — "+
+						"the turn's reads are decided for it", author, turn.Senders)
 				}
 				got := readSharedArtifact(t, o, turn, "ada")
 				if read && got.Failed {

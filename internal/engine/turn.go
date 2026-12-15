@@ -294,8 +294,8 @@ type Request struct {
 	// A schedule's fire has one ([notify.ScheduleConversation]).
 	//
 	// The identity, never the inbox partition key: this is what reaches the
-	// turn telemetry (the conversation_key tag, the episodes column), the
-	// executor log rows and a detached executor's report-back row. THE
+	// turn telemetry (the conversation_key tag), the executor log rows and a
+	// detached executor's report-back row. THE
 	// PARTITION KEY IS NOT A FIELD HERE: read it off the events
 	// ([partitionKeyOf]). The answer match takes both: the identity admits,
 	// because a person answers on the conversation, and the partition only
@@ -1609,8 +1609,8 @@ func (d *Dispatcher) now() time.Time {
 // conversationIdentityOf takes the durable conversation identity from the
 // events, and partitionKeyOf takes the inbox partition key.
 //
-// TWO FUNCTIONS BECAUSE THERE ARE TWO QUESTIONS: the executor log, telemetry,
-// episodes and a parked run's answer match want the identity; the coalescing
+// TWO FUNCTIONS BECAUSE THERE ARE TWO QUESTIONS: the executor log, telemetry
+// and a parked run's answer match want the identity; the coalescing
 // record wants the partition, which decides that N events MERGED. The answer
 // match takes both. One value for both filed a seat's prior turn under a key
 // its next turn never looked up and lost thread clarifications. The FIRST

@@ -202,7 +202,7 @@ describe("placeProblems", () => {
   // A WARNING IS SAID IN THE WORDS THE ENGINE WROTE FOR A PERSON, where it
   // wrote some, on every surface the builder draws it: the banner, the review
   // and the node's own editor. The operator's sentence named
-  // `providers.llm.default` and `llm_judge` to a founder. A problem has no
+  // `providers.llm.default` and `llm_triage` to a founder. A problem has no
   // such words and keeps its own. Mutation: place `source.message` for a
   // warning, and the first expectation goes red.
   test("a warning reads in the engine's words for a person, beside the operator's on its source", () => {
@@ -211,9 +211,9 @@ describe("placeProblems", () => {
       problems: [problem(["units", 1, "roles", 0, "goal"])],
       warnings: [
         {
-          ...warning(["units", 1, "roles", 0, "llm_judge"]),
-          message: "account-executive's round-cap judge runs on providers.llm.default",
-          person: "The round-cap judge runs on the same model as the agent's own work.",
+          ...warning(["units", 1, "roles", 0, "llm_triage"]),
+          message: "account-executive's wake triage runs on providers.llm.default",
+          person: "The wake triage runs on the same model as the agent's own work.",
         },
         warning(["units", 1]),
       ],
@@ -221,15 +221,15 @@ describe("placeProblems", () => {
     const seat = index.byNode.get("seat:account-executive")!;
     expect(seat.map((p) => p.message)).toEqual([
       'problem at ["units",1,"roles",0,"goal"]',
-      "The round-cap judge runs on the same model as the agent's own work.",
+      "The wake triage runs on the same model as the agent's own work.",
     ]);
     expect(seat[1]!.source.message).toBe(
-      "account-executive's round-cap judge runs on providers.llm.default",
+      "account-executive's wake triage runs on providers.llm.default",
     );
     expect(index.byNode.get("unit:sales")!.map((p) => p.message)).toEqual(["a warning"]);
   });
 
-  // A SEAT'S MODEL FOR ITS ROUTINES, REVIEWS, DELEGATED WORK AND JUDGE is
+  // A SEAT'S MODEL FOR ITS ROUTINES, REVIEWS AND DELEGATED WORK is
   // chosen on Settings › Models & Fleets, by what each model is for; the builder edits
   // the seat's own chain only. So a warning there stays on the seat and
   // links to where it is changed. Mutation: link only a node's schedules.
@@ -237,7 +237,7 @@ describe("placeProblems", () => {
     const { sent } = sentFixture();
     const index = placeProblems(sent, {
       warnings: [
-        warning(["units", 1, "roles", 0, "llm_judge"]),
+        warning(["units", 1, "roles", 0, "llm_triage"]),
         warning(["units", 1, "roles", 0, "llm_review"]),
         warning(["units", 1, "roles", 0, "llm"]),
       ],

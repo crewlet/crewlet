@@ -108,7 +108,7 @@ func withImages(in Invocation, res Result) Result {
 // calling when it asks.
 //
 // THE SEAT COMES FROM THE CALLER, never from the arguments: a tool that acts
-// for a seat (asking a colleague, writing a diary) must not be pointable at
+// for a seat (asking a colleague, commenting on a work item) must not be pointable at
 // another by a model that spelled a different handle. A phase's surface is
 // built per turn by the runner, the frame that knows.
 //

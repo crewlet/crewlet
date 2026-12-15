@@ -4515,6 +4515,13 @@ var ACTIONS = {
 		refreshes: ["executors", "decisions"],
 		scope: "person"
 	},
+	reset_session_plans: {
+		args: ["handle", "turn_id"],
+		domain: null,
+		apps: [],
+		refreshes: ["executor_session_plans"],
+		scope: "person"
+	},
 	pause_seat: {
 		args: [
 			"handle",
@@ -4533,6 +4540,18 @@ var ACTIONS = {
 		apps: [],
 		refreshes: [],
 		reask: false,
+		scope: "person"
+	},
+	delete_seat_memory: {
+		args: [
+			"handle",
+			"harness",
+			"path",
+			"entry"
+		],
+		domain: null,
+		apps: [],
+		refreshes: ["seat_harness_memory", "seat_harness_file"],
 		scope: "person"
 	},
 	run_schedule: {

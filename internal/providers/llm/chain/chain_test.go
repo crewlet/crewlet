@@ -185,7 +185,7 @@ func TestAChainNamesAMemberThatNamedItselfNothing(t *testing.T) {
 func TestTheCompletionNamesTheMemberThatActuallyServed(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []llm.ErrorKind{
-		llm.KindRateLimit, llm.KindAuth, llm.KindServer, llm.KindTimeout,
+		llm.KindRateLimit, llm.KindAuth, llm.KindServer, llm.KindTimeout, llm.KindOversize,
 	} {
 		t.Run(kind.String(), func(t *testing.T) {
 			t.Parallel()

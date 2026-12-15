@@ -143,7 +143,7 @@ func TestATurnAnnouncesItselfBeforeItsPrefetch(t *testing.T) {
 	if got.Resumed {
 		t.Error("a dispatch announced itself as a resumed segment")
 	}
-	// THE SAME INSTANT THE LEARNING RECORD REPORTS AS THE TURN'S START: both
+	// THE SAME INSTANT THE TURN'S RECORD REPORTS AS ITS START: both
 	// are read off the one telemetry, so two records of one run cannot
 	// disagree about when it began.
 	done := only[*types.TurnCompleted](t, p, "turn_completed")

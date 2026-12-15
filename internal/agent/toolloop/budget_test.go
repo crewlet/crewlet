@@ -410,8 +410,8 @@ func TestARequestThatFillsTheWindowRunsItsCallsAndASubmissionStands(t *testing.T
 
 // A WINDOW THE LAST ROUND FILLED IS A PHASE OUT OF ROUNDS, NOT ONE THE BUDGET
 // REFUSED: no request is about to be made, so there is nothing for the budget
-// to refuse — and the caller's extension judge, not a budget error, is what
-// decides whether the phase goes on.
+// to refuse — and the caller's rescue of a phase out of rounds, not a budget
+// error, is what follows.
 func TestAWindowTheLastRoundFilledIsExhaustion(t *testing.T) {
 	t.Parallel()
 	m := &weekMeter{refuseAt: 100}

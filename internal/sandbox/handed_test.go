@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -200,6 +201,41 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 	for member, value := range other {
 		if !slices.Contains(values, value) {
 			t.Errorf("a document of another format keeps its %s (%q) in its sessions: %q", member, value, values)
+		}
+	}
+}
+
+// AN APPLICATION DEFAULT CREDENTIALS LOGIN'S PUBLISHED CONSTANTS STAY IN ITS
+// SESSIONS, and every other string of it goes: gcloud's `authorized_user`
+// file, Antigravity CLI's login, fixes its `type`, token endpoint and
+// universe, and scrubbed they would blank every googleapis.com URL; its
+// client, refresh token and project are the login's own.
+//
+// Mutation: drop the format from googleConstants, and its constants go;
+// exempt the refresh token, and it is kept.
+func TestAnADCLoginsPublishedConstantsStayInItsSessions(t *testing.T) {
+	t.Parallel()
+	constants := map[string]string{"type": "authorized_user", "token_uri": "https://oauth2.googleapis.com/token",
+		"universe_domain": "googleapis.com"}
+	login := map[string]string{"client_id": "000000000000-example.apps.googleusercontent.com",
+		"client_secret": "d-EXAMPLEsecretEXAMPLE", "refresh_token": "1//0gEXAMPLErefreshEXAMPLEtoken",
+		"quota_project_id": "example-project-4711"}
+	whole := map[string]string{}
+	maps.Copy(whole, constants)
+	maps.Copy(whole, login)
+	raw, err := json.Marshal(whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := loginValues(raw)
+	for member, value := range login {
+		if !slices.Contains(values, value) {
+			t.Errorf("an ADC login keeps its %s (%q) in its sessions: %q", member, value, values)
+		}
+	}
+	for member, value := range constants {
+		if slices.Contains(values, value) {
+			t.Errorf("an ADC login takes its format's %s (%q) out of its sessions: %q", member, value, values)
 		}
 	}
 }

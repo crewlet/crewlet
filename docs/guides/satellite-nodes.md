@@ -10,7 +10,7 @@ A satellite has two shapes, set by the `data` role:
 |---|---|---|
 | Its store | Scratch: deleted at every boot, no copy of the tracker, the knowledge base or chat | Its own full copy of the replicated estate |
 | Its broker | A **leaf** of the members': no JetStream, no replica, no vote | A cluster **member**, holding replicas (a data node on a leaf is refused) |
-| Disk it needs | Its seats' memory and working rows only | The whole company's history |
+| Disk it needs | Its working rows only | The whole company's history |
 | Its seats' tools | Read and write through a data node, over the broker | Read and write its own copy, through the same router |
 | Replacing it | Delete it and start another | A member leaving and joining |
 
@@ -425,59 +425,19 @@ It is a full engine process with roles subtracted. Before choosing a host:
   - Its turns' events go to a data node's event log (the audit trail cannot
     live in a store deleted at next boot), so `GET /events` on that data node
     shows them.
-  - Its seats' memory rides the compacted changelog and is rehydrated into the
-    fresh store after a restart, a table at a time.
-  - **Hydration time** is what its bytes take: a seat's 17 round trips cost
-    about 1.7 seconds across a 100 ms leaf link (85 ms at 5 ms, 17 ms at
-    1 ms) before its rows' bytes; a year of episodes about two and a half
-    minutes across a 100 ms, 100 Mbit/s link.
-  - **When it refuses.** Only when nothing arrives for its stall (9.1 seconds
-    for a pull across a link) while the leaf link carries nothing, or nothing
-    is delivered to a table's replay for a minute, whichever copies of the
-    changelog it is placed on. It logs once a minute that it is still running
-    (`memory_hydration_slow`). A row larger than the node's connection carries
-    refuses a seat whatever the time.
-  - **Behind a megabyte-sized download or event** it waits as long as the link
-    keeps moving: the node reads its link's own socket (below) and counts it
-    moving while it carries, either direction, at least seven tenths of the
-    floor of thirty seconds a mebibyte (about 24 KB a second). A quiet link's
-    own traffic (presence reads, pings, heartbeats) stays under two fifths of
-    the floor.
-  - A replay that hears nothing on a moving link is placed again once the link
-    has read 8.5 MB since its last word, and refused after about 253 seconds
-    of silence; its other requests are held up to 248 seconds past their own
-    bounds
-    ([across a link, silence is the link's](../concepts/seat-ownership.md#a-seats-memory-follows-it)).
-  - **One window.** Its pulls share the link's window with the object store's
-    uploads, downloads and listings, both ways: what the link carries in four
-    seconds at the floor, one 128 KiB piece of a file either way. So a request
-    sent behind them is answered inside its five-second term at any rate the
-    engine allows
+  - **One window.** The object store's uploads, downloads and listings share
+    the link's window, both ways: what the link carries in four seconds at the
+    floor, one 128 KiB piece of a file either way. So a request sent behind
+    them is answered inside its five-second term at any rate the engine allows
     ([one window per link](../concepts/object-store.md#the-fleets-own-bucket--nats-the-default)).
     An event delivered to one of the node's seats crosses whole, outside the
     window: a request whose reply crosses behind one waits for it (as with
-    what the node sends whole, next item). A hydration's next row waiting
-    there is waited for while the link moves; a lease renewal never waits
-    there, since it rides a link of its own (next item). The
-    node's placement pass waits for hydration (see
-    [a seat's memory follows it](../concepts/seat-ownership.md#a-seats-memory-follows-it)).
-  - **A restart loses** what the changelog had not acknowledged, since the
-    deleted store takes it along: a graceful stop flushes each seat for five
-    seconds (some 700 notes with their vectors across a leaf link to another
-    region, or a few thousand smaller rows), less what the seat's last cycle
-    still had crossing, which the flush waits for first; a crash flushes
-    nothing.
-  - **After every boot**, each seat it takes carries back what its hydration
-    brought in, in one turn a cycle that its seats share. That turn gets what
-    is left of the several thousand rows a cycle carries across such a link
-    after every seat's own rows (carried first). While those outlast a cycle,
-    the turn still comes once in every lap of the seats (see
-    [what a crash and a handoff lose](../concepts/seat-ownership.md#a-seats-memory-follows-it)).
+    what the node sends whole, next item). A lease renewal never waits there,
+    since it rides a link of its own (next item).
 - **A fair queue at the link's bottleneck, each way.** The satellite holds its
-  uploads, downloads, walks, memory replays and memory publishes to one window
-  across its link, both ways together, four seconds at the floor, so a small
-  request behind them is answered inside its five-second term even at thirty
-  seconds a mebibyte. The floor is the rate the link gives the node's broker traffic
+  uploads, downloads and walks to one window across its link, both ways
+  together, four seconds at the floor, so a small request behind them is
+  answered inside its five-second term even at thirty seconds a mebibyte. The floor is the rate the link gives the node's broker traffic
   beside its own background reads: a link at exactly thirty seconds a mebibyte
   whose presence reads take two fifths of it carries a full window in 6.7
   seconds. A first-in-first-out queue adds whatever else it holds to that
@@ -499,7 +459,7 @@ It is a full engine process with roles subtracted. Before choosing a host:
   - The node's broker traffic gets at least the floor beside its background
     reads.
 
-  Whatever the queues do, no hold, hydration or transfer is refused while the
+  Whatever the queues do, no hold or transfer is refused while the
   link is moving. Neither discipline reorders one flow's bytes, and a
   satellite's data link is one flow, so what it sends whole (an event or dead
   letter of up to 8 MiB, a fleet record of up to 6 MiB) holds every request

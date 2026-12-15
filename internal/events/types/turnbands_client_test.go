@@ -38,13 +38,13 @@ import (
 // screen counts problems with, read off the same query answer, so an entry
 // that can never appear understates the count by exactly as much as it fails
 // to match.
-var turnBands = []string{"WENT_WRONG", "GIVEN", "DID", "LEFT_BEHIND", "TURN_STOP"}
+var turnBands = []string{"WENT_WRONG", "GIVEN", "DID", "TURN_STOP"}
 
-// absorbedBand is the SIXTH classification, and it is a map rather than a set.
+// absorbedBand is the FIFTH classification, and it is a map rather than a set.
 //
 // A row in [ABSORBED] is drawn somewhere better, and the screen prints an
 // inventory of them ("Already on this page"). That makes it as much a promise
-// against the query as the five bands: a type here with no `turn_id` never
+// against the query as the four bands: a type here with no `turn_id` never
 // reaches the browser, and the inventory omits it silently, the same EMPTY
 // failure.
 //

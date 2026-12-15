@@ -66,9 +66,8 @@ type Role struct {
 	// whatever name it holds that time.
 	//
 	// IMMUTABLE: the seat's durable id is derived from the company name and
-	// this handle, so changing it is a removal and a creation — the old
-	// seat's diary, episodes and onboarding markers stay with the old
-	// handle.
+	// this handle, so changing it is a removal and a creation — what was kept
+	// under the old seat's id stays with the old handle.
 	Handle string `yaml:"handle,omitempty" json:"handle,omitempty" js:"pattern=^[a-z0-9][a-z0-9-]*$" desc:"Canonical slug, and how lead and manages name this seat. Never auto-join, org-chart or sessions, the names the engine writes its own lines in a room under. Immutable: it derives the seat's durable id, so changing it removes the seat and creates another."`
 
 	Email string `yaml:"email,omitempty" json:"email,omitempty" desc:"Seat email; plus-addressing derives from the handle."`
@@ -128,14 +127,7 @@ type Role struct {
 	// ([ExecutorHarnesses]), and any harness can be its reviewer.
 	LLMReview   ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
 	LLMSubagent ProviderKeys `yaml:"llm_subagent,omitempty" json:"llm_subagent,omitzero" desc:"Provider chain for spawned sub-agents."`
-	LLMJudge    ProviderKeys `yaml:"llm_judge,omitempty" json:"llm_judge,omitzero" desc:"Cheap model for the round-cap extension judge."`
 	LLMTriage   ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works."`
-
-	// LearningEnabled overrides the system-wide learning setting for this
-	// seat alone. Unset inherits it; false skips reflection for this
-	// seat's turns while still writing episodes, which are cheap and
-	// useful to a person regardless.
-	LearningEnabled Toggle `yaml:"learning_enabled,omitempty" json:"learning_enabled,omitzero" desc:"Override company learning for this seat."`
 
 	// MCPEnv is this seat's TOOL credentials, keyed by server name then by
 	// variable: environment variables for a stdio server, HTTP headers for
@@ -780,9 +772,7 @@ func (r *Role) Seat() *org.Role {
 		LLM:                  r.LLM.Default,
 		LLMReview:            pick(r.LLMReview, r.LLM.Review),
 		LLMSubagent:          pick(r.LLMSubagent, r.LLM.Subagent),
-		LLMJudge:             pick(r.LLMJudge, r.LLM.Judge),
 		LLMTriage:            pick(r.LLMTriage, r.LLM.Triage),
-		LearningEnabled:      r.LearningEnabled,
 		Workers:              append([]string(nil), r.Workers...),
 		MCPEnv:               r.MCPEnv.Clone(),
 		MCPLimits:            r.MCPLimits.Clone(),

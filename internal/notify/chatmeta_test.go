@@ -95,10 +95,10 @@ func TestEveryChatMetadataKeyHasAReader(t *testing.T) {
 				m[notify.MessageIDField] = ""
 			})), "**Message id:**")
 		}},
-		{notify.ThreadField, "ChatPrompt.RequiresRecon: a thread reply is a pointer", func() bool {
-			return !metaPrompt().RequiresRecon(notify.Inbound{Metadata: meta(func(m map[string]string) {
+		{notify.ThreadField, "ChatPrompt.Build, which sends a thread reply to its thread", func() bool {
+			return !strings.Contains(build(meta(func(m map[string]string) {
 				m[notify.ThreadField] = ""
-			})})
+			})), "## Thread context")
 		}},
 		{notify.ThreadAnchorField, "Anchor, which is where the reply and the indicator both go", func() bool {
 			return metaPrompt().PartitionKey(meta(func(m map[string]string) {

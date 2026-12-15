@@ -28,29 +28,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Backend }
 
-// reconEvents are the reasons whose body is a POINTER rather than the
-// context.
-//
-// A review request names a merge request and carries its description; the
-// thing that has to be read is the DIFF. An assignment is the same shape. A
-// failed pipeline carries a status and nothing else — the log is the whole
-// content, and it is not in the payload.
-//
-// A COMMENT IS NOT IN HERE, and that is the distinction the set encodes: a
-// note's body IS what was said, so the trigger is the context and the
-// turn-start filters have something real to filter against.
-var reconEvents = map[string]bool{
-	MRReview:       true,
-	MRAssigned:     true,
-	IssueAssigned:  true,
-	PipelineFailed: true,
-}
-
-// RequiresRecon implements [notify.Prompt].
-func (Prompt) RequiresRecon(n notify.Inbound) bool {
-	return reconEvents[n.Metadata["event_type"]]
-}
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject names the
 // issue, merge request or pipeline the event is about.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

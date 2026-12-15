@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -39,41 +38,6 @@ type TurnEngine struct {
 	// the turn is terminated as failed.
 	DelegationDepthLimit int `yaml:"delegation_depth_limit,omitempty" json:"delegation_depth_limit,omitempty" js:"min=0" desc:"Maximum depth of agent-to-agent delegation chains."`
 
-	// OnboardingMaxToolRounds is the dedicated first-turn onboarding
-	// pass's own budget. It runs BEFORE the executor with its own rounds
-	// so onboarding never starves the work submission on a first turn.
-	// 0 disables onboarding: the dedicated pass is the only place a seat
-	// onboards, since the executor never reaches mark_onboarded. Read it
-	// through [TurnEngine.OnboardingRounds].
-	//
-	// A POINTER, because 0 is a setting rather than an absence: a stored
-	// revision is decoded onto the defaults and an encoder drops a zero
-	// int, so a company that turned onboarding off had it back on — at the
-	// default — the first time its revision was read from the store.
-	OnboardingMaxToolRounds *int `yaml:"onboarding_max_tool_rounds,omitempty" json:"onboarding_max_tool_rounds,omitempty" js:"min=0" desc:"Rounds for the first-turn onboarding pass (default 10); 0 disables it."`
-
-	// ExtensionEnabled is the master switch for the round-cap extension
-	// judge on the ONBOARDING PASS: on exhaustion, a cheap model decides
-	// whether the pass is making progress or thrashing, and grants rounds
-	// or falls through to the rescue path.
-	//
-	// Onboarding only, because it is the one pass with a round budget the
-	// engine sets and a loop the engine runs: the executor is its harness's own
-	// run, capped only where the company or the seat sets a turn cap
-	// (providers.sandbox.default_max_turns, role.sandbox.max_turns), and the
-	// reviewer holds a single submission tool.
-	ExtensionEnabled Toggle `yaml:"extension_enabled,omitempty" json:"extension_enabled,omitzero" desc:"Round-cap extension judge for the onboarding pass (default on)."`
-
-	// OnboardingMaxToolRoundsCeiling is what the judge may grant the
-	// onboarding pass up to. Setting it equal to onboarding_max_tool_rounds
-	// disables extensions.
-	OnboardingMaxToolRoundsCeiling int `yaml:"onboarding_max_tool_rounds_ceiling,omitempty" json:"onboarding_max_tool_rounds_ceiling,omitempty" js:"min=0" desc:"Hard ceiling for onboarding rounds across extensions."`
-
-	// ExtensionRoundStep caps what one judge call may grant the onboarding
-	// pass. Repeated exhaustion during an extended pass calls the judge
-	// again, so this is per extension rather than per turn.
-	ExtensionRoundStep int `yaml:"extension_round_step,omitempty" json:"extension_round_step,omitempty" js:"min=0" desc:"Maximum onboarding rounds one extension call may grant."`
-
 	// ExecutorMinBudgetTokens is the fixed part of a pre-flight floor on EVERY
 	// executor launch, first and each relaunch after a self_iterate: what a
 	// run's first request carries before its brief (internal/engine's
@@ -84,8 +48,8 @@ type TurnEngine struct {
 	// context. 0 turns the floor off for an unknown context. Default
 	// [defaultExecutorMinBudgetTokens]; read it via [TurnEngine.ExecutorFloor].
 	//
-	// A POINTER for onboarding_max_tool_rounds' reason: an explicit 0 must
-	// survive the store, which decodes a revision onto the defaults.
+	// A POINTER, because the store decodes a revision onto the defaults and
+	// an encoder drops a zero int: an explicit 0 would come back the default.
 	ExecutorMinBudgetTokens *int `yaml:"executor_min_budget_tokens,omitempty" json:"executor_min_budget_tokens,omitempty" js:"min=0" desc:"Fixed part of an executor launch's budget floor, counted beside the launch's brief: below the two, the launch is refused and the seat parked (default 65000; 0 = no floor for a launch whose session context is unknown)."`
 
 	// ConversationSession is how a seat's executor sessions are kept and
@@ -112,12 +76,6 @@ const (
 	// so no default here could be right for a one-line ask and a round's
 	// hundred calls alike.
 	defaultExecutorMinBudgetTokens = 65000
-
-	// defaultOnboardingRounds is the pass's own budget: activate the
-	// knowledge-base tools, read the team's onboarding pages, capture the
-	// conventions and mark the seat — a handful of calls, with the extension
-	// judge granting up to the ceiling a pass that is still reading.
-	defaultOnboardingRounds = 10
 )
 
 // DefaultTurnEngine is the turn engine's shipped defaults.
@@ -126,26 +84,8 @@ func DefaultTurnEngine() TurnEngine {
 		MaxIterations:        3,
 		Delegation:           DefaultDelegation(),
 		DelegationDepthLimit: 3,
-		// 2x the pass's base, which is what an extension is for: a pass
-		// that is genuinely progressing gets a second budget, and one that
-		// is thrashing hits a wall an operator can see in the numbers.
-		OnboardingMaxToolRoundsCeiling: 2 * defaultOnboardingRounds,
-		ExtensionRoundStep:             8,
-		ConversationSession:            DefaultConversationSession(),
+		ConversationSession:  DefaultConversationSession(),
 	}
-}
-
-// Extends reports whether the onboarding pass's round-cap extension judge is
-// on, applying the true default.
-func (t *TurnEngine) Extends() bool { return t.ExtensionEnabled.Or(true) }
-
-// OnboardingRounds is the onboarding pass's round budget, applying the
-// default: 0 is a pass that never runs.
-func (t *TurnEngine) OnboardingRounds() int {
-	if t.OnboardingMaxToolRounds == nil {
-		return defaultOnboardingRounds
-	}
-	return *t.OnboardingMaxToolRounds
 }
 
 // ExecutorFloor is the executor launch floor's fixed part, applying the
@@ -170,34 +110,15 @@ func (t *TurnEngine) validate(path Path) error {
 	}{
 		{"max_iterations", t.MaxIterations},
 		{"delegation_depth_limit", t.DelegationDepthLimit},
-		{"extension_round_step", t.ExtensionRoundStep},
 	} {
 		p.within(at(path, f.name), float64(f.value),
 			"a cap of zero fails every turn on its first guard check")
 	}
-	// 0 is meaningful for both: it turns the launch floor off for a launch
-	// whose context is not known, and disables the dedicated onboarding pass.
+	// 0 is meaningful: it turns the launch floor off for a launch whose
+	// context is not known.
 	p.within(at(path, "executor_min_budget_tokens"), float64(t.ExecutorFloor()), "")
-	p.within(at(path, "onboarding_max_tool_rounds"), float64(t.OnboardingRounds()), "")
 
 	p.wrap(t.Delegation.validate(at(path, "delegation")))
-
-	// A ceiling below its own base is not a smaller budget, it is a
-	// contradiction: the pass starts above the ceiling the judge may grant
-	// up to, so the extension path can only ever refuse. Equal is the
-	// documented way to disable extensions.
-	//
-	// IN A PERSON'S WORDS TOO: Settings › Limits changes a first turn's
-	// rounds, and a person raising them past the ceiling is told what the
-	// ceiling is, not a key.
-	if t.OnboardingMaxToolRoundsCeiling < t.OnboardingRounds() {
-		p.addSaying(at(path, "onboarding_max_tool_rounds_ceiling"), ErrOutOfRange,
-			fmt.Sprintf("Tool rounds on a first turn can be at most %d, the most an "+
-				"extension may grant a first turn.", t.OnboardingMaxToolRoundsCeiling),
-			"must be at least onboarding_max_tool_rounds (%d), got %d: set them "+
-				"equal to disable extensions", t.OnboardingRounds(),
-			t.OnboardingMaxToolRoundsCeiling)
-	}
 
 	p.wrap(t.ConversationSession.validate(at(path, "conversation_session")))
 	return p.err()

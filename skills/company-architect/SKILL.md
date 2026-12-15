@@ -197,10 +197,9 @@ live-editable, so the first version does not need to be the last.
      reads an OpenAI API key from `CODEX_API_KEY`, the variable codex signs in
      with; leave `auth` out for a ChatGPT login.
    - **Any other harness** serves only a seat's reviewer, workers and side
-     passes, through `llm_review`, `llm_subagent`, `llm_judge` or
-     `llm_triage`: every agent seat's executor is its harness's
+     passes, through `llm_review`, `llm_subagent` or `llm_triage`: every agent seat's executor is its harness's
      own run, which only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`,
-     `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` can be, so the seat's `llm` names one of those beside it.
+     `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` can be, so the seat's `llm` names one of those beside it.
 
    **Write `providers.sandbox` with the model**, because every agent seat's
    executor runs in a box from it and a company with an agent seat and a
@@ -238,8 +237,8 @@ live-editable, so the first version does not need to be the last.
    on `llm: fleet:<key>`), which spreads the seats across them. A seat on a
    fleet with no members waits until one joins, so list the members before
    pointing seats at it. A cheap, fast entry
-   for `llm_judge` and `llm_triage` is worth suggesting once the company
-   grows: every such call pays a harness launch under a fixed deadline. See
+   for `llm_triage` is worth suggesting once the company grows: every triage
+   pays a harness launch under a fixed deadline. See
    [LLM Backends](https://docs.crewlet.com/engine/latest/concepts/llm-backends/).
 
    Ask whether they want a cost ceiling, and on which window:
@@ -267,7 +266,7 @@ once they have signed in on it, below). The integrations that come later are
 about where their PEOPLE are, not about what the company can do.
 
 **First pass** — no `integrations`, no `mcp_servers`, one LLM provider
-(Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent or Pi) and the `providers.sandbox` step 5 writes with
+(Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI) and the `providers.sandbox` step 5 writes with
 it, the org chart with a `project` and `space` per unit and a `channel`
 per team that should have a room, and one schedule on the top seat so a
 turn actually fires:
@@ -309,12 +308,12 @@ catch most of them.
 **The company `name` and every handle are permanent.** An agent's durable
 id is `uuid5(ns, f"{org.name}:{handle}")`, and a document that gives a seat
 a different handle removes that seat and adds a new one with an empty
-mailbox and no memory. Every write stores the handle a seat leaves out —
+mailbox and no sessions. Every write stores the handle a seat leaves out —
 derived from its name — so correcting a seat's `name` by editing the STORED
 company (the org builder, `PATCH /config`, the per-entity routes) keeps its
-handle, its mailbox, its lease, its diary, its onboarding markers and its
-scheduled work. A FILE is minted afresh on every import: correct a `name` in
-a file that leaves the `handle` out, import it, and the seat is replaced —
+handle, its mailbox, its lease, its sessions and its scheduled work. A FILE
+is minted afresh on every import: correct a `name` in a file that leaves the
+`handle` out, import it, and the seat is replaced —
 an agent seat with no warning. So every file you write declares `handle`
 on every seat and `id` on every unit. Changing the company `name` mints a
 new id for every agent and orphans every one of those things — settle it
@@ -481,7 +480,7 @@ sign in a `kind: human` seat the same way, where they sit in the chart. See
 [Humans in the org chart](https://docs.crewlet.com/engine/latest/concepts/humans-in-the-org/).
 
 **Every agent seat writes code in its own run.** Its executor is its coding
-harness's own run (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`) with a shell and git, in a box
+harness's own run (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` or `antigravity-cli`) with a shell and git, in a box
 from `providers.sandbox`, which the company must configure once it has an
 agent seat and a model; reading and reviewing code on a code host is MCP.
 `role.sandbox` adds what one seat's box reads: `setup` steps, `env` (its

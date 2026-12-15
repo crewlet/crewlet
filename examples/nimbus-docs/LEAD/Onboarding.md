@@ -103,7 +103,7 @@ a single founder message in chat starts the chain.
 See the **Repo Ownership** page for the full responsibility
 matrix and cross-repo coordination rules.
 
-## First-turn checklist for every agent
+## Getting started, for every agent
 
 1. Read this page (the org-level sections at the top).
 2. Read your unit's `Onboarding` page in your unit's primary project
@@ -111,17 +111,11 @@ matrix and cross-repo coordination rules.
    it — keep reading down to the divider).
 3. Read the **Repo Ownership** page (especially
    engineers and DevRel).
-4. Capture the conventions that matter for your role via
-   `reflect_and_persist` (scope=agent).
-5. Call `mark_onboarded` once you have everything you need. You will
-   not see this checklist again unless the org structure changes.
 
 ## Working norms
 
 - **Write everything down.** Decisions live in work items and
-  pages, not in your head. Use `reflect_and_persist` only for
-  *personal* delegation context, stakeholder preferences, ongoing
-  operational state.
+  pages, not in your head.
 - **Search before you create.** Use `search_knowledge` before
   drafting a new doc; filter the backlog before creating a duplicate
   story.

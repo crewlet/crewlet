@@ -126,12 +126,6 @@ func TestEveryLineSaysWhatItNames(t *testing.T) {
 		want:    "ana closed A2A channel ch-1 (3 messages)",
 		refs:    []named.Ref{{Kind: named.Channel, ID: "ch-1", Text: "ch-1"}},
 	}, {
-		name:    "a reflection names the seat and the turn",
-		payload: ReflectionDue{Turn: TurnCompleted{AgentHandle: "dev", TurnID: "turn-1"}},
-		want:    "Reflection due on dev's turn turn-1",
-		refs: []named.Ref{{Kind: named.Seat, ID: "dev", Text: "dev"},
-			{Kind: named.Turn, ID: "turn-1", Text: "turn-1"}},
-	}, {
 		name: "a schedule's fire names the schedule and the seat",
 		payload: ScheduledTaskFired{ScopeType: ScheduleScopeRole, ScopeID: "dev", ScheduleName: "standup",
 			TargetHandle: "dev"},

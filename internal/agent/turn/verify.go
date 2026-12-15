@@ -176,8 +176,8 @@ const (
 	//
 	// Nor the way to end a turn that ACTED outside the engine ([Acted]): that
 	// reports delivered. The live submission refuses its no_action and
-	// [Check] sends back any that reaches it; it would leave no episode and
-	// nothing reviewed.
+	// [Check] sends back any that reaches it; it would leave the act
+	// unreviewed.
 	OutcomeNoAction Outcome = "no_action"
 
 	// OutcomeBlocked — the work cannot proceed and the executor says why.
@@ -200,7 +200,7 @@ const (
 //
 // ONE MEMBERSHIP TEST, against [tools.Registry.Deliveries]: an MCP tool its own
 // annotations do not POSITIVELY call a read (fail closed), and a first-party
-// tool the engine registered as reaching somebody (a diary write does not;
+// tool the engine registered as reaching somebody (a write to its own pins does not;
 // origin is no test, since an in-process tracker comment reaches the asker).
 //
 // WHETHER, NOT WHERE: [Acted]'s and the ledger's question. The delivery gate's

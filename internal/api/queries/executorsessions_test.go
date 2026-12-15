@@ -330,22 +330,24 @@ func sessionTurns(rows []queries.SessionRow) []string {
 	return out
 }
 
-// A SEAT'S SESSIONS ARE ITS TRAIL, DECIDED AS THE RUN'S LIVE OUTPUT IS. Both
-// questions are read by the seat itself, by an admin with no relation to it,
-// and by the seat's lead holding no permission at all — and refused to a lead
+// A SEAT'S SESSIONS ARE ITS TRAIL, DECIDED AS THE RUN'S LIVE OUTPUT IS. The
+// listing, a transcript and a session's plans are each read by the seat
+// itself, by an admin with no relation to it, and by the seat's lead holding
+// no permission at all — and refused to a lead
 // asking for a seat they do not lead and to a caller holding every app and
 // leading nobody, each told admin would have admitted them, and the reader
 // never asked: `audit.seat.read`, the verb `executor_tail` is decided by.
 //
-// Mutation: register either question as everybody's or as admin's alone, or
-// read the rows before deciding, and a row goes red.
+// Mutation: register any of the questions as everybody's or as admin's alone,
+// decide the plans on another seat than the one asked, or read the rows before
+// deciding, and a row goes red.
 func TestASeatsSessionsAreItsTrail(t *testing.T) {
 	t.Parallel()
 	turn := uuid.NewString()
 	rows := []executordomain.Session{{Handle: "bo", Turn: turn}, {Handle: "ana", Turn: turn},
 		{Handle: "cy", Turn: turn}}
 	store, _ := sessionObjectStore(t)
-	for _, what := range []string{"executor_sessions", "executor_session"} {
+	for _, what := range []string{"executor_sessions", "executor_session", "executor_session_plans"} {
 		params := func(handle string) map[string]any {
 			return map[string]any{"handle": handle, "turn_id": turn}
 		}
@@ -388,6 +390,38 @@ func TestASeatsSessionsAreItsTrail(t *testing.T) {
 				t.Errorf("%s: %s: the reader was asked about %q anyway", what, c.name, refused.handle)
 			}
 		}
+	}
+}
+
+// A SEAT'S TRAIL IS NAMED BY ITS HANDLE, never its derived agent id: a seat is
+// named by its handle on every surface, and a uuid names no seat a person can
+// read. Asked by the uuid, an admin is told no seat answers to it, and the
+// reader is never asked.
+//
+// Mutation: resolve the asked name as an agent id in trailSeat, and the read
+// reaches the reader.
+func TestASeatsTrailIsNamedByItsHandle(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompany([]byte(trailCompany))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	organization, err := cfg.Organization()
+	if err != nil {
+		t.Fatalf("organization: %v", err)
+	}
+	id, ok := organization.AgentIDFor(organization.AgentSeatByHandle("bo"))
+	if !ok {
+		t.Fatal("the fixture has no bo seat")
+	}
+	reads := &stubSessions{}
+	_, err = askHolding(t, sessionSources(t, reads, nil), "pat", "executor_sessions",
+		map[string]any{"handle": id.String()}, iam.GrantAdmin)
+	if !errors.Is(err, queries.ErrNotFound) {
+		t.Errorf("asked by the seat's agent id: %v, want not found", err)
+	}
+	if reads.asked {
+		t.Errorf("the reader was asked about %q", reads.handle)
 	}
 }
 
@@ -570,8 +604,8 @@ func TestAnArchiveThatIsNotItsFormatIsSaidInTheEnginesWords(t *testing.T) {
 // what blocked a round, the reason a person gave for a stop and the account of
 // a failure are a model's or a person's words, kept as written, and why the
 // turn's newest capture was not kept quotes what refused it, and each can
-// quote a token a run met: each reads redacted in both questions — a row of
-// the list, and the session a transcript is read under.
+// quote a token a run met: each reads redacted in every question — a row of
+// the list, and the session a transcript or its plans are read under.
 //
 // Mutation: hand any of the five out as the row holds it, and the token
 // reaches the reader in that field.
@@ -594,12 +628,17 @@ func TestAnEndingsProseIsRedactedAtThisRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executor_session: %v", err)
 	}
+	plans, err := askAsSeat(t, s, "ana", "executor_session_plans", map[string]any{"turn_id": turn})
+	if err != nil {
+		t.Fatalf("executor_session_plans: %v", err)
+	}
 	rows := listed.(queries.SessionsAnswer).Sessions
 	if len(rows) != 1 {
 		t.Fatalf("the list holds %d rows, want the one", len(rows))
 	}
 	for question, row := range map[string]queries.SessionRow{
 		"executor_sessions": rows[0], "executor_session": read.(queries.SessionAnswer).Session,
+		"executor_session_plans": plans.(queries.SessionPlansAnswer).Session,
 	} {
 		if row.Ending == nil || row.Ending.Unkept == nil {
 			t.Errorf("%s: the row carries no ending, or no unkept capture", question)
@@ -767,7 +806,7 @@ func TestARowKeptUpToASessionItsTurnWentPastCarriesItsNote(t *testing.T) {
 	}
 }
 
-// EVERY SURFACE SHOWS A SESSION'S ROW THROUGH ONE REDACTION. Both questions
+// EVERY SURFACE SHOWS A SESSION'S ROW THROUGH ONE REDACTION. Every question
 // show a row whose every text spells a token the redaction knows exactly as
 // the row's own redaction shows it (executordomain.Session.Redacted) — what the
 // turn was asked, and the whole ending — and the row's other words as the row
@@ -799,12 +838,17 @@ func TestEverySurfaceShowsASessionsRowThroughOneRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executor_session: %v", err)
 	}
+	plans, err := askAsSeat(t, s, "ana", "executor_session_plans", map[string]any{"turn_id": raw.Turn})
+	if err != nil {
+		t.Fatalf("executor_session_plans: %v", err)
+	}
 	rows := listed.(queries.SessionsAnswer).Sessions
 	if len(rows) != 1 {
 		t.Fatalf("the list holds %d rows, want the one", len(rows))
 	}
 	for question, row := range map[string]queries.SessionRow{
 		"executor_sessions": rows[0], "executor_session": read.(queries.SessionAnswer).Session,
+		"executor_session_plans": plans.(queries.SessionPlansAnswer).Session,
 	} {
 		if row.AskExcerpt != want.AskExcerpt {
 			t.Errorf("%s shows the ask as %q, want the row's redaction %q", question, row.AskExcerpt,
@@ -1032,25 +1076,28 @@ func servedAt(t *testing.T, answer any) (statelog.ReadLevel, statelog.Position, 
 		return a.ReadLevel, a.Position, a.Complete
 	case queries.SessionAnswer:
 		return a.ReadLevel, a.Position, a.Complete
+	case queries.SessionPlansAnswer:
+		return a.ReadLevel, a.Position, a.Complete
 	}
 	t.Fatalf("%T is not a sessions answer", answer)
 	return "", statelog.Position{}, false
 }
 
 // THE CALLER'S FRESHNESS REACHES THE SESSIONS READER, AND EACH ANSWER SAYS HOW
-// IT WAS READ. Both questions read the executor log at the level the caller
-// asked — this surface's own when they asked none — and say that level, the
-// position the rows were read at and whether the copy may be missing any,
-// beside them: the list and one session's transcript alike. A bare `session`,
+// IT WAS READ. Every question of sessions reads the executor log at the level
+// the caller asked — this surface's own when they asked none — and says that
+// level, the position the rows were read at and whether the copy may be
+// missing any, beside them: the list, one session's transcript and its plans
+// alike. A bare `session`,
 // which waits for a position nobody named, is refused rather than served.
 //
-// Mutation: read either at a fixed level, and the linearizable ask reads
+// Mutation: read any at a fixed level, and the linearizable ask reads
 // stale; drop the level or the position from one session's answer, and it no
 // longer says how it was read.
 func TestTheCallersFreshnessReachesTheSessionsReader(t *testing.T) {
 	t.Parallel()
 	turn := uuid.NewString()
-	for _, what := range []string{"executor_sessions", "executor_session"} {
+	for _, what := range []string{"executor_sessions", "executor_session", "executor_session_plans"} {
 		reads := &stubSessions{rows: []executordomain.Session{{Handle: "ana", Turn: turn}}}
 		store, _ := sessionObjectStore(t)
 		s := sessionSources(t, reads, store)

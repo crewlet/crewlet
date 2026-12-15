@@ -14,8 +14,8 @@ describe("a row on a page about one seat", () => {
     // The engine builds these as `lead(actor, …)`, so every row under one
     // seat's heading opened with that seat's name — four times, in the column
     // the sentence itself needed.
-    expect(withoutActor("Agent CEO wrote episode (done)", "Agent CEO")).toBe(
-      "wrote episode (done)",
+    expect(withoutActor("Agent CEO used skill deploy-checklist", "Agent CEO")).toBe(
+      "used skill deploy-checklist",
     );
   });
 

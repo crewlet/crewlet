@@ -37,11 +37,9 @@ How many connections that is depends on the topology:
   (`jetstream.Queue.DialLeases`, [ADR-0174](0174-a-nodes-holds-ride-a-connection-nothing-else-rides.md)).
 - **On the embedded broker — the default — three.** The coordination store has a
   second connection to the in-process server
-  (`jetstream.Queue.DialWatched`), and the seat-memory replay and the backup's
-  copies of the streams ride it too. That is deliberate: a seat's memory replay
-  is an ordered consumer over its whole history and a backup copies whole
-  streams, and on the queue's own connection either would sit on the read loop
-  every mailbox consumes through. The node's holds ride a third
+  (`jetstream.Queue.DialWatched`), and the backup's copies of the streams ride
+  it too. That is deliberate: a backup copies whole streams, and on the queue's
+  own connection it would sit on the read loop every mailbox consumes through. The node's holds ride a third
   (`jetstream.Queue.DialLeases`), which on a leaf crosses a second leaf link,
   on the same port, so no bulk the node sends queues a renewal where the path
   shares fairly between connections.

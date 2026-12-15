@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -340,5 +341,89 @@ func TestASeatsRemovalTakesItsHarnessFiles(t *testing.T) {
 	}
 	if set := harnessSet(t, n); len(set.Files) != 0 {
 		t.Errorf("the removed seat still keeps %d harness files", len(set.Files))
+	}
+}
+
+// personDelete is a person's delete as the engine's port publishes it: the
+// person as the call's actor, under the request's own operation.
+func personDelete(path, entry string) executordomain.Call {
+	by := iam.Actor{Name: "jane", Kind: iam.ActorHuman, OperatorID: "session:jane-1"}
+	return executordomain.Call{By: by, OpID: executordomain.HarnessRemoveOpID(time.Now(), newTurnID(), by,
+		"ana", "claude-code", path, entry)}
+}
+
+// A PERSON DELETES A FILE AND ITS INDEX LINES GO: every entry of another file
+// whose format refers to the path deleted goes with it, and the rest stay.
+// Mutation: skip the index rule on a person's delete, and the index still
+// names the file.
+func TestAPersonDeletesAFileAndItsIndexLinesGo(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md about a\n- memory/b.md about b\n")),
+		memory("memory/a.md", nil, some("A")), memory("memory/b.md", nil, some("B"))))
+
+	res, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
+		"memory/b.md")
+	if err != nil || res.Outcome != statelog.OutcomeApplied || !res.Recorded {
+		t.Fatalf("the person's delete answered (%+v, %v)", res, err)
+	}
+	set := harnessSet(t, n)
+	if _, ok := fileIn(set, "memory/b.md"); ok {
+		t.Error("the file deleted is still kept")
+	}
+	if f, _ := fileIn(set, "MEMORY.md"); f.Content != "- memory/a.md about a\n" {
+		t.Errorf("the index is %q after the delete, want only the line naming what is kept", f.Content)
+	}
+	if _, ok := fileIn(set, "memory/a.md"); !ok {
+		t.Error("a file the delete did not name went with it")
+	}
+}
+
+// A PERSON DELETES ONE ENTRY, AND AN EMPTIED FILE GOES: deleting a file's last
+// entry removes the file, and with it every index line naming it. Mutation:
+// keep a file with no entry, and an empty index stays behind.
+func TestAPersonDeletesOneEntryAndAnEmptiedFileGoes(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md a\n"))))
+
+	res, err := w.RemoveHarnessEntry(t.Context(), personDelete("MEMORY.md", "memory/a.md"), "ana",
+		"claude-code", "MEMORY.md", "memory/a.md")
+	if err != nil || !res.Recorded {
+		t.Fatalf("the entry's delete answered (%+v, %v)", res, err)
+	}
+	if f, ok := fileIn(harnessSet(t, n), "MEMORY.md"); ok {
+		t.Errorf("the index emptied of its last entry is still kept as %q", f.Content)
+	}
+}
+
+// THE DELETE RECORD NAMES THE PERSON, not `system`: the record's actor and
+// every row it rewrote carry who asked (ADR-0073's amendment). Mutation:
+// publish it under the engine's own actor, and both name `system`.
+func TestTheDeleteRecordNamesThePerson(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), index(nil, some("- memory/a.md a\n- memory/b.md b\n")),
+		memory("memory/b.md", nil, some("B"))))
+
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("memory/b.md", ""), "ana", "claude-code",
+		"memory/b.md"); err != nil {
+		t.Fatal(err)
+	}
+	record, err := executordomain.Decode(lastRecord(t, n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Actor != "jane" || record.ActorKind != iam.ActorHuman {
+		t.Errorf("the delete's record names %s (%s), want the person, jane", record.Actor, record.ActorKind)
+	}
+	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.WrittenBy != "jane" {
+		t.Errorf("the index the delete rewrote names %q its writer, want the person, jane", f.WrittenBy)
 	}
 }

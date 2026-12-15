@@ -266,7 +266,6 @@ func (s *LiveState) applyProgress(env Envelope, payload map[string]any) string {
 		RoundsElided:   num(payload, "rounds_elided"),
 		Invocations:    list(payload, "invocations"),
 		MaxRounds:      num(payload, "max_rounds"),
-		RoundCeiling:   num(payload, "round_ceiling"),
 		RoundStartedAt: str(payload, "round_started_at"),
 		RunStartedAt:   str(payload, "run_started_at"),
 		RunningCalls:   runningCalls(payload),

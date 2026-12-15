@@ -39,7 +39,7 @@
 // phase's tools: a seat's executor launches the harness in a box
 // (internal/sandbox) with the seat's tools bridged in, so only an entry whose
 // harness has an in-box runner can be an executor; every other phase (the
-// reviewer, a worker, the onboarding pass, a side pass) runs on this host over
+// reviewer, a worker, a side pass) runs on this host over
 // a [ToolHost], which any harness serves.
 //
 // [ServeOptions] is what the backend tells the host about its harness, since
@@ -418,6 +418,15 @@ const (
 	// of the vendor's. Treated as [KindServer] is: the chain walks on, since
 	// another member may read fine, and the entry is not sat out.
 	KindProfileDrift
+
+	// KindOversize is a call this member's harness cannot take whole: its
+	// standing instructions are past what the harness keeps of the file that
+	// carries them (Antigravity CLI cuts its AGENTS.md past 24,000 bytes,
+	// measured), refused before the harness starts rather than run with the
+	// instructions cut unseen. The chain walks on, since another member's
+	// harness may take them, and the entry is not sat out: the next call may
+	// be smaller.
+	KindOversize
 )
 
 func (k ErrorKind) String() string {
@@ -434,6 +443,8 @@ func (k ErrorKind) String() string {
 		return "canceled"
 	case KindProfileDrift:
 		return "profile_drift"
+	case KindOversize:
+		return "oversize"
 	default:
 		return "fatal"
 	}
