@@ -73,6 +73,24 @@ func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesN
 	return n
 }
 
+// RevertsSetup gives the node's harness a memory its takes bring back to the
+// box's last setup ([SetupReverter]), and reads the memory record named unknown
+// as not the engine's.
+func (n *KeptHomesNode) RevertsSetup(t *testing.T, unknown string) {
+	t.Helper()
+	kube, err := n.manager.Provider(Kubernetes)
+	if err != nil {
+		t.Fatalf("the kubernetes cell: %v", err)
+	}
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: kube},
+		Runners: map[string]Runner{"claude-code": &revertingRunner{FakeRunner: n.rig.runner, unknown: unknown}}})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	n.manager = m
+	n.rig.coordinator.SetManager(m)
+}
+
 // KeepOnDisk puts a container cell beside the kubernetes one and leaves the box
 // base kept waiting on this node's disk, as base's end names it. It answers the
 // box's record in the node's file, and whether the box is still there.

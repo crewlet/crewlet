@@ -15,6 +15,7 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // THE BOXES ARE COUNTED ONCE, BY THE FLEET (ADR-0197). One node at a time (the
@@ -193,7 +194,7 @@ func (k *KubeBoxes) raise(
 // [KubeEndedGrace], by its UID; its Secret goes with it, and a home it took is
 // written taken first, as [KubeBoxes.retire] does.
 func (k *KubeBoxes) removeEnded(ctx context.Context, p *corev1.Pod) {
-	k.noteTook(ctx, p)
+	k.noteTook(ctx, p, executorkeep.BoxTaken)
 	err := k.delete(ctx, p.Name, p.UID)
 	switch {
 	case err == nil:

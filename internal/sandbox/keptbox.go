@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -95,8 +96,8 @@ type KeptBox struct {
 	claim     string
 	activated int64
 
-	// noted is whether the box's end already wrote the kubernetes home it took
-	// taken ([takenEnder]), or spent its time trying: its drop writes it no
+	// noted is whether the box's end already wrote why the kubernetes home it
+	// took went ([takenEnder]), or spent its time trying: its drop writes it no
 	// second time, which would hold the launch dropping it as long again.
 	noted bool
 }
@@ -203,11 +204,11 @@ type selfRecording interface {
 	Activated() time.Time
 }
 
-// takenEnder is a cell whose end of a box writes the kept home it took taken
-// itself, for whoever ends it ([KubeBoxes.noteTook]). endTaken is its Kill,
-// answering the turn that left the home so noted, "" for none.
+// takenEnder is a cell whose end of a box writes why the kept home it took went
+// itself, for whoever ends it ([KubeBoxes.noteTook]). endTaken is its Kill:
+// loss is written where the home is the one turn left, and noted says it was.
 type takenEnder interface {
-	endTaken(ctx context.Context, box string) (turn string, err error)
+	endTaken(ctx context.Context, box, turn string, loss executorkeep.BoxLoss) (noted bool, err error)
 }
 
 // recordsOf is where a box keeper keeps is recorded: its own records where it
@@ -574,9 +575,7 @@ func (c *Coordinator) dropKept(ctx context.Context, r KeptBox, reason executorke
 	}
 	if provider, err := m.Provider(r.Placement); err == nil {
 		if ender, ok := provider.(takenEnder); ok {
-			var turn string
-			turn, err = ender.endTaken(killCtx, r.Box)
-			r.noted = turn != "" && turn == r.Turn
+			r.noted, err = ender.endTaken(killCtx, r.Box, r.Turn, cmp.Or(reason, executorkeep.BoxTaken))
 		} else {
 			err = provider.Kill(killCtx, r.Box)
 		}
@@ -803,6 +802,15 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: lost}
 	}
 	r.TakenBy = req.Turn.TurnID // AS NOW RECORDED, which a drop below forgets
+	if r.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness) {
+		// NO RECORD TO BRING ITS MEMORY BACK BY, for good. Refused before
+		// TakeBox, which would make a kubernetes home's new pod for nothing, and
+		// after the take, so that only its taker writes why it went.
+		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"detail", "the kept box names no memory record, so the launch starts in a new box")
+		c.dropKept(ctx, r, executorkeep.BoxSetupUnknown)
+		return keptTake{reason: executorkeep.BoxSetupUnknown}
+	}
 	box, outcome, err := keeper.TakeBox(ctx, r, req.Spec)
 	if errors.Is(err, ErrBoxGone) {
 		log.WarnContext(ctx, "sandbox_kept_gone", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
@@ -819,6 +827,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if err == nil {
 		runner, setupLost, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
 	}
+	if err != nil && box != nil {
+		r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
+	}
 	if errors.Is(err, ErrSetupUnknown) {
 		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"detail", "the launch starts in a new box")
@@ -828,9 +839,6 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error(), "detail", "the kept box is reclaimed and the launch starts in a new one")
-		if box != nil {
-			r.Box = box.ID() // THE BOX TAKEN, a new pod where the cell moved the home
-		}
 		c.dropKept(ctx, r, "")
 		return keptTake{reason: executorkeep.BoxFailed}
 	}

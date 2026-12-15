@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -63,7 +64,7 @@ func TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown(t *testing.T) {
 				k := &KubeBoxes{uses: awayUses{silent: silent}, homeWaits: kubeHomeWaitsOf}
 				for _, given := range []time.Duration{time.Second, 3 * time.Second, discardGrace} {
 					ctx, cancel := context.WithTimeout(t.Context(), given)
-					k.noteTook(ctx, pod)
+					k.noteTook(ctx, pod, executorkeep.BoxTaken)
 					deadline, _ := ctx.Deadline()
 					if left := time.Until(deadline); left < given/2 {
 						t.Errorf("of a teardown's %v the note left %v, want at least half", given, left)
@@ -71,7 +72,7 @@ func TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown(t *testing.T) {
 					cancel()
 				}
 				start := time.Now()
-				k.noteTook(t.Context(), pod)
+				k.noteTook(t.Context(), pod, executorkeep.BoxTaken)
 				if took := time.Since(start); took < jsprovision.Election || took > kubeTookBudget {
 					t.Errorf("with no deadline the note took %v, want %v to %v", took, jsprovision.Election, kubeTookBudget)
 				}

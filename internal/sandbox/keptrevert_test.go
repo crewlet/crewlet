@@ -26,7 +26,9 @@ type revertingRunner struct {
 func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from string) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.at = append(r.at, len(box.(*FakeSandbox).Execs()))
+	if fake, ok := box.(*FakeSandbox); ok { // NOT A KUBERNETES CELL'S
+		r.at = append(r.at, len(fake.Execs()))
+	}
 	r.froms = append(r.froms, from)
 	if from == "" || from == r.unknown {
 		return nil, ErrSetupUnknown
@@ -65,22 +67,26 @@ func reverting(t *testing.T, rig *coordRig, provider Provider, records bool) (*r
 // `setup_unknown`, and the kept one is reclaimed with no step run in it.
 //
 // Mutations, each red: run the steps before the revert; take a box whose last
-// listing is unknown.
+// listing is unknown; take one that names no record, to revert it to nothing.
 func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T) {
 	t.Parallel()
 	const step = "echo every-box-step"
 	for name, c := range map[string]struct {
-		kept  bool
-		count string
+		records bool // the box's record names its memory's
+		unread  bool // which is not the engine's
+		kept    bool
+		reverts int
+		count   string
 	}{
-		"reverted": {kept: true, count: "in_place/"},
-		"unknown":  {count: "fresh/setup_unknown"},
+		"reverted":            {records: true, kept: true, reverts: 1, count: "in_place/"},
+		"its record unread":   {records: true, unread: true, reverts: 1, count: "fresh/setup_unknown"},
+		"no record, so never": {count: "fresh/setup_unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, _, meter, _ := keepingNode(t, 32<<30)
-				reverter, m := reverting(t, rig, provider, c.kept)
+				reverter, m := reverting(t, rig, provider, c.records)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 				run0 := rig.get("t2")
 				if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
@@ -90,6 +96,9 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 				}
 				run := rig.get("t2")
 				box := run.SandboxID
+				if c.unread {
+					reverter.unknown = run.Launch.MemoryLaunch
+				}
 				if !rig.coordinator.settleNoted(t.Context(), run, nil) || !rig.gone("t2") {
 					t.Fatal("the turn's settled ending did not finish")
 				}
@@ -107,8 +116,8 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 				at := slices.Clone(reverter.at)
 				reverter.mu.Unlock()
 				switch {
-				case len(at) != 1:
-					t.Fatalf("the take reverted the kept box %d times, want once", len(at))
+				case len(at) != c.reverts:
+					t.Fatalf("the take reverted the kept box %d times, want %d", len(at), c.reverts)
 				case c.kept && (ran < 0 || before+ran < at[0]):
 					t.Errorf("the step ran at command %d of the kept box, the revert at %d: want the revert first",
 						before+ran, at[0])
