@@ -37,7 +37,21 @@
   - `internal/executordomain.TestABoxPastItsBoundIsNeverSealed`
   - `internal/engine.TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads`
   - `internal/engine.TestAnAgedSealedBoxIsReleasedByTheReaper`
-- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; the Go build's box sealed in about 200 s (one run, 173 s of it reading its home), and a synthetic box at the 1,280 MiB bound in a median 29 s, restored in a median 45 s, on two cores
+  - `internal/sandbox.TestAnAskedBoxIsSealedAheadOfTheEvictionsAndAnsweredOnceNamed`
+  - `internal/sandbox.TestWhileTheDiskIsShortTheEvictionsAreSealedBeforeAnyAsk`
+  - `internal/sandbox.TestASecondAskWaitingIsToldBusyAtOnce`
+  - `internal/sandbox.TestAnAskNobodyWaitsForNamesNothingAndKeepsTheBox`
+  - `internal/sandbox.TestAnAskWhoseWaitRunsOutWhileItsBoxIsSealedNamesNothing`
+  - `internal/sandbox.TestAKeeperWithdrawingAnswersItsWaitingAsksWithdrawn`
+  - `internal/sandbox.TestAnAskSealsOnlyUnderItsLicence`
+  - `internal/engine.TestAnArchiveAskReplayedAfterTheNodeRestartsSealsNothing`
+  - `internal/engine.TestAnArchiveAskThisBuildCannotReadIsRefusedAtOnce`
+  - `internal/engine.TestAnArchiveAskIsCarriedOutOnlyForTheSeatsHolder`
+  - `internal/engine.TestAKeeperWhoseBuildServesNoArchiveAskCostsTheLaunchNoWait`
+  - `internal/engine.TestANextTurnStartsFromItsKeepersAnswer`
+  - `internal/engine.TestANextTurnRestoresOnlyTheRowItsKeeperNamed`
+  - `internal/sandbox.TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy`
+- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
 
@@ -78,6 +92,32 @@ authenticates to its end, and releases the row once its run is attached. One
 box seals to at most 1,280 MiB and a seat's sealed boxes to its
 `max_box_archive_bytes_per_seat`, the oldest released first. Only on `s3`, and
 only once every node applying the executor log reads the record.
+
+**A next turn on another node asks the keeper to seal the box**, over a
+fleet-signed channel on the keeper's own subject, naming the keeper's boot so
+a replay after a restart seals nothing. The licence has three parts, each read
+before the seal and the last again before the name: the base turn's row names
+a session of the asked conversation and the keeper as its box's keeper; the
+keeper's own record holds the box waiting for that seat; and the asking
+process holds the seat's lease. The asking turn's run row cannot serve: at a
+first launch it is written after the probe that asks. The keeper answers once
+the log names the box, with the object the
+asker restores only if the row names it. Asked seals share the node's one seal
+at a time and go ahead of its evictions, one waiting at most (a second is told
+busy at once), except while the box disk is short of its floor: then the
+evictions go first, so free space waits on an ask only for the seal already
+running. An asker whose wait ran out, counted on the keeper's own clock from
+the ask's arrival, or that lost the seat, before the name leaves the box kept
+as it was and nothing named. One that gives up after the keeper's
+last check leaves a sealed box for a turn its conversation has moved past,
+released with that turn's session and held meanwhile to the seat's budget.
+The asker waits a stated bound, two seals at the bound at the slowest
+measured plus the crossings, before its lead is written; an ask nobody serves
+(a keeper gone, or an older build) is answered by nobody at once, so only a
+keeper that is there costs a wait. It restores only the row a `linearizable`
+read after the answer names with the answer's object, and otherwise starts in
+a new box told why: no answer in time (`archive_slow`), or the keeper busy,
+refusing, withdrawing or gone.
 
 **No credential is kept.** Every file the engine wrote from a credential is
 removed at the stop, and the box's home is scanned for every value the run was
@@ -126,7 +166,9 @@ never have another turn; a stopped box holds disk alone.
 
 ## What this does not decide
 
-The ask a next turn on another node sends the node keeping its box, and the
-kubernetes claim's verbs, admission and quota, which `crewlet-operator`
-renders: the later pieces of #2508 amend this record with them. A kept box is plaintext on its node's disk, as a running box is;
+The kubernetes claim's verbs, admission and quota, which `crewlet-operator`
+renders: a later piece of #2508 amends this record with them. Nor an object
+store slower than the asker's wait assumes (22 MB/s per upload): its asks end
+`archive_slow` rather than lengthen every launch's wait, and the wait is not
+a setting. A kept box is plaintext on its node's disk, as a running box is;
 the volume under `local.state_dir` is the operator's to encrypt.

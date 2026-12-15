@@ -34,7 +34,7 @@ For every market/competitive research effort:
 3. Publish findings as a page in the `PROD` project under the `Research`
    parent page; title format: `<YYYY-MM> <topic>`.
 4. Link the page from the story; transition to Done.
-5. Summarise the key takeaways via `reflect_and_persist` so they
+5. Summarise the key takeaways in the story's closing comment so they
    surface in future planning turns.
 
 ### Competitive landscape (refresh every quarter)

@@ -3,8 +3,7 @@
  *
  * A MOVE CHANGES MORE THAN WHERE A CARD SITS, and the engine derives all of
  * it: who a seat reports to (a unit's lead manages its direct members), what
- * a moved unit inherits (a lead and a channel it does not declare), which
- * agent seats onboard again (the unit names above them changed) and which
+ * a moved unit inherits (a lead and a channel it does not declare) and which
  * tool credentials a seat receives from its home unit. The dialog previews
  * those from what the check of the draft as it stands reported at both ends
  * (`movePreview.ts`), and the check after the move, and the review before the
@@ -22,7 +21,6 @@
  */
 
 import { useState } from "react";
-import { plural } from "~/lib/format.ts";
 import { useAgents, useExecutors } from "~/lib/store-hooks.ts";
 import { ConfigField, type FieldChoice } from "~/components/ConfigField.tsx";
 import { useBuilder } from "./BuilderContext.tsx";
@@ -49,7 +47,6 @@ import {
   ConsequenceList,
   type ChangeGroup,
   type ChangeListRow,
-  type ConsequenceFact,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 
@@ -255,24 +252,7 @@ function MoveChanges({
     );
   }
   const groups = moveChangeGroups(preview, name, destination, isUnit);
-  const follows: ConsequenceFact[] = [];
-  if (preview.onboarding.length > 0) {
-    const one = preview.onboarding.length === 1;
-    follows.push({
-      kind: "fact",
-      key: "onboarding",
-      tone: "follows",
-      text: `${plural(preview.onboarding.length, "agent seat")} ${one ? "onboards" : "onboard"} again, because the units above ${one ? "it" : "them"} change: ${preview.onboarding.join(", ")}.`,
-    });
-  }
-  return (
-    <>
-      {groups.length > 0 && <ChangeGroups heading="What changes" groups={groups} />}
-      {follows.length > 0 && (
-        <ConsequenceList heading={groups.length > 0 ? undefined : "What changes"} items={follows} />
-      )}
-    </>
-  );
+  return groups.length > 0 ? <ChangeGroups heading="What changes" groups={groups} /> : null;
 }
 
 /**

@@ -57,7 +57,7 @@ test("the changes list names each seat that moves, where from and where to, and 
     {
       key: "qa",
       subject: "Quality Lead",
-      rows: [{ kind: "removed", label: "Routines and evaluations", from: "default" }],
+      rows: [{ kind: "removed", label: "Routines", from: "default" }],
     },
     {
       key: "pm",

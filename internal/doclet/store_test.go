@@ -1049,9 +1049,8 @@ func TestTheReservedRuleFiresOnSaveRenameAndComment(t *testing.T) {
 
 // THE ORG ROOT REFUSES AN AGENT A NEW PAGE, AND NOTHING ELSE.
 //
-// The root holds what is true of the whole company, starting with the
-// Onboarding page every seat reads first; a new page there is a person's
-// decision. Folded into the skills container's rule, it would stop an agent
+// The root holds what is true of the whole company; a new page there is a
+// person's decision. Folded into the skills container's rule, it would stop an agent
 // keeping a root page current, renaming or remarking on it, and the refusal
 // would call the page "excluded from knowledge search and from routing",
 // false of the root, which is searched and routed like any other.
@@ -1061,7 +1060,7 @@ func TestTheReservedRuleFiresOnSaveRenameAndComment(t *testing.T) {
 func TestTheOrgRootRefusesAnAgentOnlyANewPage(t *testing.T) {
 	r := newRoundTrip(t)
 
-	// THE ONBOARDING PAGE IS A PERSON'S, as the convention has it.
+	// A ROOT PAGE IS A PERSON'S to publish.
 	page := r.write(author("ana"), doclet.NewPage{
 		Container: "HOME", Title: "Onboarding", Body: "who is here",
 	}).Page

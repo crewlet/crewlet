@@ -40,7 +40,7 @@ func TestABootThatLosesItsBrokerConnectionSaysWhy(t *testing.T) {
 	b.Stream.URL = srv.URL()
 	b.Stream.Token = token
 	b.Coordination.Type = config.CoordinationEmbeddedKV
-	back, err := OpenBackends(t.Context(), &b, nil, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

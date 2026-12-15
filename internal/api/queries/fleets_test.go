@@ -323,8 +323,8 @@ func TestEveryAssignmentNamesTheEnginesJobs(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(jobs, []string{"executor", "review", "subagent", "judge", "triage"}) {
-		t.Errorf("jobs = %v, want the engine's five seat jobs", jobs)
+	if !slices.Equal(jobs, []string{"executor", "review", "subagent", "triage"}) {
+		t.Errorf("jobs = %v, want the engine's four seat jobs", jobs)
 	}
 	assistant := assignmentOf(t, got, "assistant")
 	if assistant.Kind != queries.AssignmentHelper || assistant.Name != "Ask Crewlet" ||

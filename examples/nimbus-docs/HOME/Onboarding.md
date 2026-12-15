@@ -1,7 +1,7 @@
 # Onboarding
 
-The company-wide page. Every seat reads this one first, whatever team it
-sits on, before the `Onboarding` page in its own container.
+The company-wide page: what every seat needs, whatever team it sits on,
+beside the `Onboarding` page in its own container.
 
 It lives in the **root container** (`knowledge.root_space`, `HOME` by
 default) rather than in any team's, because the things below are true of
@@ -61,6 +61,6 @@ depend on.
 2. The `Onboarding` page in your own team's container.
 3. Whatever those two point you at.
 
-Mark yourself onboarded once you have read them. It is a one-time gate —
-after it, the knowledge search brings you what you need for the task in
-front of you rather than everything at once.
+Read them when you start on something new; past that, the knowledge search
+brings you what you need for the task in front of you rather than everything
+at once.

@@ -164,6 +164,13 @@ func writeTools() []Tool {
 			object([]string{"handle"}, map[string]*schema{
 				"handle": text("The seat's handle or name.", nameBytes),
 			})),
+		write("reset_agent_plans", authz.ActionSessionPlansReset, true, "reset agents' plans",
+			"Propose resetting the plans and task lists an agent seat's conversation carries "+
+				"into its next launch, named by one of the conversation's turns.",
+			object([]string{"handle", "turn_id"}, map[string]*schema{
+				"handle":  text("The seat's handle or name.", nameBytes),
+				"turn_id": text("A turn of the conversation.", nameBytes),
+			})),
 		write(steerTurnTool, authz.ActionTurnSteer, false, "steer running turns",
 			"Propose a note to a turn that is running now; it becomes that agent's input.",
 			object([]string{"turn_id", "note"}, map[string]*schema{
@@ -229,6 +236,7 @@ var writeNames = map[string]map[string]Directory{
 	"set_my_priorities": {"handle": DirSeat},
 	"pause_agent":       {"handle": DirSeat},
 	"resume_agent":      {"handle": DirSeat},
+	"reset_agent_plans": {"handle": DirSeat},
 	"create_page":       {"container": DirSpace},
 	setAtlasOwnerTool:   {"seat": DirSeat, "unit": DirUnit},
 }

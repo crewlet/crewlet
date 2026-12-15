@@ -7,12 +7,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/prefetch"
-	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -20,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -31,18 +31,18 @@ import (
 // capability snapshot and, where it differs from what the access log (read at
 // `linearizable`) says the seat was last told, "## What changed since your
 // last turn". Both are frozen on the turn, so every launch carries the same
-// bytes. The turn's first note or first launch, whichever asks first, writes
-// the told record, once it lands, so the next turn diffs against it and the
-// note is ordered by it ([turnctx.Told]); a turn that never launched and kept
-// no note told nothing.
+// bytes. The turn's first launch writes the told record, so the next turn
+// diffs against it; a turn that never launched told nothing.
 //
 // FAIL OPEN, NEVER WRONG: no section where the snapshot cannot be taken, and
 // no change block where the baseline cannot be read.
 
-// toldMemoryWindow is how far back a seat's told changes mark its older notes
-// (memory Phase A): a quarter of a year, past which a note older than a change
-// has been read alongside "Your access" on every turn since.
-const toldMemoryWindow = 90 * 24 * time.Hour
+// toldRecordWindow is how far back a read of a seat's told records looks for a
+// turn's own ([ownRecord]). The one such read is a launch's, right after its
+// own write landed with no place named: the record is at most
+// [toldRecordBudget] old, stamped on the log's clock and windowed on this
+// node's, two machines that differ by up to twice objstore.AssumedClockSkew.
+const toldRecordWindow = 2*objstore.AssumedClockSkew + toldRecordBudget
 
 // toldRecordBudget bounds the told record's write at a launch: the log answers
 // in milliseconds, and a write not settled by then is one the next turn's
@@ -72,24 +72,20 @@ type toldTurn struct {
 	// (ADR-0111): a box change alone does not.
 	review bool
 
-	// memory is every change told in the memory window, this turn's
-	// included, which marks the notes told through a position before it.
-	memory []prefetch.ToldChange
+	// turnID is the turn, and workKey and workSince mint its told record's
+	// operation id.
+	turnID    string
+	workKey   string
+	workSince time.Time
 
-	// accessChanged is where on the access log the seat's access last
-	// changed: its newest told record however old, or the first place this
-	// turn's own record can land where it tells one.
-	accessChanged types.ToldPosition
+	// keyedTo is the creation instant of the access log's stream the
+	// dispatch read, which names the stream a told position lies on.
+	keyedTo time.Time
 
-	// readThrough is where the dispatch's read was current through, and
-	// recorded the turn's own told record where that read already holds it
-	// (a relaunch's dispatch, or one racing another): where the turn was told
-	// through when it writes nothing, or its write finds the record there.
-	readThrough, recorded types.ToldPosition
-
-	// told is the turn's handle on it, which a note and the first launch
-	// settle ([Engine.toldHandle]).
-	told *turnctx.Told
+	// landed is whether the record is on the log, so a later launch of the
+	// turn writes nothing; mu holds a launch's write against another's.
+	mu     sync.Mutex
+	landed bool
 }
 
 // toldPosition is p on the access log's stream keyed to keyedTo, as a note
@@ -129,11 +125,8 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 				"its \"Your access\" section still states its access")
 		return &toldTurn{access: capability.YourAccess(snap)}
 	}
-	out := decideTold(snap, recent, handle, turnID, now, accessdomain.SnapshotMaxBytes)
-	out.memory = append(e.toldMemory(ctx, recent), out.memory...)
-	out.accessChanged = accessChangedAt(recent, out.pending != nil && out.changes != "")
-	out.readThrough = toldPosition(recent.Position, recent.KeyedTo)
-	out.recorded = ownRecord(recent, handle, turnID)
+	out := decideTold(snap, recent, handle, turnID, accessdomain.SnapshotMaxBytes)
+	out.keyedTo = recent.KeyedTo
 	if out.changes != "" && out.review {
 		// THE TURN THAT TELLS A CHANGE ASKS FOR THE REVIEW, whatever woke
 		// it (ADR-0111): its told record keeps every later turn from being
@@ -146,34 +139,17 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 			out.pending.Authors = e.revisionAuthors(ctx, out.pending.RevisionFrom, out.pending.RevisionTo)
 		}
 	}
-	out.told = e.toldHandle(out, turnID, workKey, workSince)
+	out.turnID, out.workKey, out.workSince = turnID, workKey, workSince
 	return out
 }
 
 // seatTold is what seat handle was told of its access: its newest told record,
-// however old, and every one in the told memory window. The one read a turn's
-// dispatch and a memory refresh make of it.
+// however old, and every one in [toldRecordWindow]. A turn's dispatch reads it,
+// and a launch reads its own record back from it ([Engine.toldRecordOf]).
 func seatTold(ctx context.Context, reads estate.AccessReader, handle string, now time.Time) (
 	accessdomain.Recent, error) {
 
-	return reads.Recent(ctx, handle, now.Add(-toldMemoryWindow), accessdomain.DispatchRead())
-}
-
-// accessChangedAt is where the seat's access last changed: the first place
-// this turn's own record can land where it tells a change, which is past the
-// read (no record lands at a position a read already covers), else its newest
-// told record's, zero for none.
-func accessChangedAt(recent accessdomain.Recent, telling bool) types.ToldPosition {
-	switch {
-	case telling && recent.Position.Stream != "":
-		return types.ToldPosition{Stream: recent.Position.Stream, Packed: recent.Position.Packed() + 1,
-			KeyedTo: recent.KeyedTo}
-	case telling:
-		return types.ToldPosition{}
-	case recent.Baseline != nil:
-		return toldPosition(recent.Baseline.Position, recent.KeyedTo)
-	}
-	return types.ToldPosition{}
+	return reads.Recent(ctx, handle, now.Add(-toldRecordWindow), accessdomain.DispatchRead())
 }
 
 // ownRecord is the told record of seat handle's turn the read holds, zero
@@ -190,23 +166,6 @@ func ownRecord(recent accessdomain.Recent, handle, turn string) types.ToldPositi
 	return types.ToldPosition{}
 }
 
-// accessChanged is where seat handle's access last changed, zero where the
-// access log cannot be read: nothing is held back for a reason the node cannot
-// read.
-func (e *Engine) accessChanged(ctx context.Context, handle string) types.ToldPosition {
-	reads, ok := e.accessReads()
-	if !ok {
-		return types.ToldPosition{}
-	}
-	recent, err := seatTold(ctx, reads, handle, time.Now().UTC())
-	if err != nil {
-		log.WarnContext(ctx, "capability_told_unread", "agent", handle, "error", err.Error(),
-			"detail", "this memory refresh holds back no note for an access change")
-		return types.ToldPosition{}
-	}
-	return accessChangedAt(recent, false)
-}
-
 // toldWithheld is the snapshot a told record keeps where the seat's own is
 // past the record's bound: only its digest is kept, so the next turn can say
 // whether the access moved and not what moved.
@@ -216,7 +175,7 @@ var toldWithheld = json.RawMessage(`{"v":1,"withheld":true}`)
 // the seat was last told, and the record its first launch writes; maxSnapshot
 // is the most of a snapshot a told record keeps.
 func decideTold(snap capability.Snapshot, recent accessdomain.Recent, handle, turn string,
-	now time.Time, maxSnapshot int) *toldTurn {
+	maxSnapshot int) *toldTurn {
 
 	out := &toldTurn{access: capability.YourAccess(snap)}
 	if !recent.Complete {
@@ -276,42 +235,8 @@ func decideTold(snap capability.Snapshot, recent accessdomain.Recent, handle, tu
 	out.changes = capability.ChangesBlock(changes)
 	out.review = slices.ContainsFunc(changes, capability.Change.OwesReview)
 	out.pending = &record
-	// THIS TURN'S OWN CHANGE lies where its record lands, past the read.
-	at := accessChangedAt(recent, true)
 	for _, c := range changes {
 		out.lines = append(out.lines, c.Line)
-		if c.Access() {
-			out.memory = append(out.memory, prefetch.ToldChange{Position: at, At: now,
-				Vendor: c.Vendor, Terms: c.Terms()})
-		}
-	}
-	return out
-}
-
-// toldMemory is every access change the told records hold, for memory Phase
-// A. A record whose changes this build cannot decode is said once, and its
-// changes mark nothing.
-func (e *Engine) toldMemory(ctx context.Context, recent accessdomain.Recent) []prefetch.ToldChange {
-	var out []prefetch.ToldChange
-	for _, row := range recent.Since {
-		if row.Baseline || len(row.Changes) == 0 {
-			continue
-		}
-		var changes []capability.Change
-		if err := json.Unmarshal(row.Changes, &changes); err != nil {
-			if _, said := e.toldUnreadable.LoadOrStore(row.Handle+"/"+row.Turn, true); !said {
-				log.WarnContext(ctx, "capability_told_changes_unreadable", "agent", row.Handle,
-					"turn_id", row.Turn, "error", err.Error(),
-					"detail", "the seat's notes are not marked by this told record's changes")
-			}
-			continue
-		}
-		for _, c := range changes {
-			if c.Access() {
-				out = append(out, prefetch.ToldChange{Position: toldPosition(row.Position, recent.KeyedTo),
-					At: row.At, Vendor: c.Vendor, Terms: c.Terms()})
-			}
-		}
 	}
 	return out
 }
@@ -477,46 +402,36 @@ func (e *Engine) revisionAuthors(ctx context.Context, from, to string) []string 
 	return out
 }
 
-// tellCapability writes turn t's told record when its first launch reaches a
-// run, unless a note of the turn already did: a later launch finds it settled.
-// Logged, never failed on: a record lost here is a change the next turn tells
+// tellCapability writes the turn's told record when a launch reaches a run,
+// unless an earlier launch of the turn landed it. Logged, never failed on: a
+// record lost here is a change the next launch writes, or the next turn tells
 // again, never a launch refused.
-func (e *Engine) tellCapability(ctx context.Context, t *turnctx.Turn, told *toldTurn) {
-	if told == nil || told.pending == nil || t == nil {
+func (e *Engine) tellCapability(ctx context.Context, told *toldTurn) {
+	if told == nil || told.pending == nil {
 		return
 	}
-	told.told.Through(ctx)
-}
-
-// toldHandle is the handle on where turn turnID was told through: settled at
-// the dispatch's read where the turn writes nothing, else written on first
-// need ([turnctx.Told]). workKey and workSince mint the record's operation id.
-func (e *Engine) toldHandle(told *toldTurn, turnID, workKey string, workSince time.Time) *turnctx.Told {
-	if told.pending == nil {
-		return turnctx.SettledTold(told.readThrough)
+	told.mu.Lock()
+	defer told.mu.Unlock()
+	if !told.landed {
+		told.landed = e.writeTold(ctx, told)
 	}
-	return turnctx.NewTold(func(ctx context.Context) (types.ToldPosition, bool) {
-		return e.writeTold(ctx, told, turnID, workKey, workSince)
-	})
 }
 
-// writeTold writes the turn's told record and answers where it landed, and
-// whether it did: a record already there landed, at the place a read of the
-// seat finds it.
-func (e *Engine) writeTold(ctx context.Context, told *toldTurn, turnID, workKey string,
-	workSince time.Time) (types.ToldPosition, bool) {
-
-	unrecorded := func(err error) (types.ToldPosition, bool) {
+// writeTold writes the turn's told record and answers whether it landed: a
+// record an earlier try wrote landed too.
+func (e *Engine) writeTold(ctx context.Context, told *toldTurn) bool {
+	turnID := told.turnID
+	unrecorded := func(err error) bool {
 		log.WarnContext(ctx, "capability_told_unrecorded", "turn_id", turnID,
 			"agent", told.pending.Handle, "error", err.Error(),
 			"detail", "the seat's next turn is told the same change again unless a later try lands it")
-		return types.ToldPosition{}, false
+		return false
 	}
 	writes, err := e.accessWrites()
 	if err != nil {
 		return unrecorded(err)
 	}
-	minted, err := e.turnMintedAt(ctx, turnID, workKey, workSince)
+	minted, err := e.turnMintedAt(ctx, turnID, told.workKey, told.workSince)
 	if err != nil {
 		return unrecorded(err)
 	}
@@ -527,40 +442,27 @@ func (e *Engine) writeTold(ctx context.Context, told *toldTurn, turnID, workKey 
 	res, err := writes.Tell(writeCtx, call, *told.pending)
 	switch {
 	case errors.Is(err, accessdomain.ErrRecorded):
-		return e.recordedTold(writeCtx, told)
+		return true
 	case err != nil:
 		return unrecorded(err)
 	case res.Outcome == statelog.OutcomeUnknown:
 		log.WarnContext(ctx, "capability_told_unsettled", "turn_id", turnID,
 			"agent", told.pending.Handle, "op_id", res.OpID)
-		return types.ToldPosition{}, false
-	}
-	// ON THE STREAM THE DISPATCH READ: a record is written to the stream a
-	// read names, and one remade since orders nothing against it anyway. A
-	// read that named none (a log the read's node had applied nothing of)
-	// labels nothing, so the record's place is read back.
-	at := toldPosition(res.Position, told.readThrough.KeyedTo)
-	if !at.Ordered() {
-		at = e.toldRecordOf(writeCtx, told.pending.Handle, told.pending.Turn)
+		return false
 	}
 	e.publishCapabilityTold(writeCtx, told)
 	if !told.pending.Baseline {
+		// ON THE STREAM THE DISPATCH READ: a record is written to the stream
+		// a read names, and one remade since orders nothing against it
+		// anyway. A read that named none (a log the read's node had applied
+		// nothing of) labels nothing, so the record's place is read back.
+		at := toldPosition(res.Position, told.keyedTo)
+		if !at.Ordered() {
+			at = e.toldRecordOf(writeCtx, told.pending.Handle, told.pending.Turn)
+		}
 		e.noteReviewTold(writeCtx, told.pending.Handle, told.pending.Turn, told.pending.Digest, at)
 	}
-	// LANDED BUT NOT YET READ settles nothing: the next need's write finds
-	// the record there ([Engine.recordedTold]) and reads it again.
-	return at, at.Ordered()
-}
-
-// recordedTold is where the turn's told record, which an earlier try wrote,
-// lies: in the dispatch's read, else a fresh one, else not yet known, which
-// settles nothing so a later note asks again.
-func (e *Engine) recordedTold(ctx context.Context, told *toldTurn) (types.ToldPosition, bool) {
-	if told.recorded.Ordered() {
-		return told.recorded, true
-	}
-	at := e.toldRecordOf(ctx, told.pending.Handle, told.pending.Turn)
-	return at, at.Ordered()
+	return true
 }
 
 // toldRecordOf is where seat handle's turn's told record lies, zero where the
@@ -573,18 +475,10 @@ func (e *Engine) toldRecordOf(ctx context.Context, handle, turn string) types.To
 	recent, err := seatTold(ctx, reads, handle, time.Now().UTC())
 	if err != nil {
 		log.WarnContext(ctx, "capability_told_unread", "agent", handle, "turn_id", turn,
-			"error", err.Error(), "detail", "the turn's notes are ordered against no access change")
+			"error", err.Error(), "detail", "the access review is ordered against no told record")
 		return types.ToldPosition{}
 	}
 	return ownRecord(recent, handle, turn)
-}
-
-// resumedTold is a resumed segment's handle on where its turn was told
-// through: its own told record, which the turn's first launch wrote before it
-// parked, zero where none landed. The resuming process never tells the turn,
-// so there is nothing to write.
-func (e *Engine) resumedTold(ctx context.Context, handle, turn string) *turnctx.Told {
-	return turnctx.SettledTold(e.toldRecordOf(ctx, handle, turn))
 }
 
 // publishCapabilityTold is the told record's activity entry on the fleet trail.

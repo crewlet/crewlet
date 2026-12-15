@@ -44,17 +44,11 @@ func Coalesce(prompts Prompts, evs []types.ExternalNotification, at []time.Time)
 	merged.Body = digest(prompt, ordered, superseded)
 	merged.SalientBody = mergedSalient(prompt, ordered, superseded)
 	merged.Messages = constituents(ordered)
-	// CONSERVATIVE, both of them, and for the same reason: a merge must not
-	// be able to launder a constraint. Recon is required when ANY
-	// constituent required it — a digest containing one bare pointer is
-	// still a trigger the seat has to go and look behind.
-	merged.ContextRequiresRecon = slices.ContainsFunc(ordered, func(c constituent) bool {
-		return c.event.ContextRequiresRecon
-	})
-	// Addressed is the same any(), and conservative in the same direction:
-	// one direct mention inside a burst of broadcasts is still somebody
-	// waiting for an answer, and coalescing it away would let a merge turn
-	// an ask into traffic the seat may ignore.
+	// CONSERVATIVE: a merge must not be able to launder a constraint.
+	// Addressed is any() across the constituents: one direct mention inside
+	// a burst of broadcasts is still somebody waiting for an answer, and
+	// coalescing it away would let a merge turn an ask into traffic the seat
+	// may ignore.
 	merged.Addressed = slices.ContainsFunc(ordered, func(c constituent) bool {
 		return c.event.Addressed
 	})
@@ -187,8 +181,8 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 // supersede rule.
 //
 // ONE resolver for the digest and the merged salient text, so the trigger the
-// executor reads and the text the learning workers embed can never say
-// different things about what was said.
+// executor reads and the ask the turn records can never say different things
+// about what was said.
 func effectiveBody(prompt Prompt, ev types.ExternalNotification) string {
 	return prompt.DigestBody(eventTypeOf(ev), rawBody(ev))
 }
@@ -281,21 +275,20 @@ func mergedSalient(prompt Prompt, ordered []constituent, superseded map[int]bool
 // constituents is every event in the conversation, at full fidelity.
 //
 // The flat fields mirror only the latest, which is right for replying but
-// wrong for learning: a worker that observed only the last sender would never
-// see the four people who spoke before them.
+// wrong for the turn's record: one that named only the last sender would never
+// show the four people who spoke before them.
 func constituents(ordered []constituent) []types.CoalescedMessage {
 	out := make([]types.CoalescedMessage, 0, len(ordered))
 	for _, c := range ordered {
 		out = append(out, types.CoalescedMessage{
-			Sender:               c.event.Sender,
-			Body:                 rawBody(c.event),
-			Timestamp:            c.at,
-			SourceEventType:      c.event.SourceEventType,
-			Metadata:             c.event.Metadata,
-			ContextRequiresRecon: c.event.ContextRequiresRecon,
-			Addressed:            c.event.Addressed,
-			Writer:               c.event.Writer,
-			Origin:               c.event.Origin,
+			Sender:          c.event.Sender,
+			Body:            rawBody(c.event),
+			Timestamp:       c.at,
+			SourceEventType: c.event.SourceEventType,
+			Metadata:        c.event.Metadata,
+			Addressed:       c.event.Addressed,
+			Writer:          c.event.Writer,
+			Origin:          c.event.Origin,
 		})
 	}
 	return out

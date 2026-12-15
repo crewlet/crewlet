@@ -11,8 +11,7 @@
       "reports": [
         "product-lead"
       ],
-      "auto_reports": null,
-      "onboarding_chain": null
+      "auto_reports": null
     },
     {
       "path": "roles[2]",
@@ -23,8 +22,7 @@
       "manager": "",
       "managers": null,
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": null
+      "auto_reports": null
     },
     {
       "path": "units[0].roles[0]",
@@ -44,9 +42,6 @@
       "auto_reports": [
         "sarah-chen",
         "designer"
-      ],
-      "onboarding_chain": [
-        "Product"
       ]
     },
     {
@@ -61,10 +56,7 @@
         "product-lead"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Product"
-      ]
+      "auto_reports": null
     },
     {
       "path": "roles[1]",
@@ -78,10 +70,7 @@
         "product-lead"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Product"
-      ]
+      "auto_reports": null
     }
   ],
   "units": [

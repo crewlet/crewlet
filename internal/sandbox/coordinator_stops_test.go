@@ -493,6 +493,19 @@ var coordinatorEntries = map[string][]entryDrive{
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
 	}},
+	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads kept_boxes and the
+	// executor log, and seals only a waiting box, a settled run's, so the run
+	// in front of it, in whatever status, is answered from the log as no box
+	// kept here and left as it was.
+	"SealAsked": {{
+		name: "a next turn's ask on another node to seal the box this turn left",
+		call: func(t *testing.T, rig *coordRig) {
+			_ = rig.coordinator.SealAsked(t.Context(), ArchiveAsk{Request: BoxArchiveRequest{
+				Version: BoxArchiveWireVersion, ID: "ask-t1", Node: "node-a:1", From: "node-b:1", Handle: "swe",
+				BaseTurn: "t1", Turn: "t2", ConversationKey: "chat:D1"}, AnswerBy: time.Now(),
+				Holds: func(context.Context) error { return nil }})
+		},
+	}},
 	"KickKeptWatch": {{
 		name: "a launch asking the kept-box watch for a pass",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.KickKeptWatch() },

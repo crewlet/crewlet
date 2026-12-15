@@ -1204,10 +1204,7 @@ func chartContainers(c *Company) []chartContainer {
 			add(role.Space, role.Name, "")
 		}
 	}
-	// TRUE OF AN EMPTY SPACE TOO: the purpose names the Onboarding page as a
-	// convention, not a promise.
-	add(c.Config.RootSpaceKey(), "Company",
-		"What is true of the whole company. A page here titled Onboarding is the first every seat reads.")
+	add(c.Config.RootSpaceKey(), "Company", "What is true of the whole company.")
 	add(c.Config.SkillsContainerKey(), "Tool skills",
 		"Prompt fragments the engine injects into a phase. Excluded from knowledge search.")
 	return out

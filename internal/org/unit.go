@@ -46,9 +46,6 @@ type Unit struct {
 	// both resolve by [Unit.Key], which is this id. The config layer REQUIRES
 	// one on every authored unit and mints it from the name at import
 	// (config.MintUnitID); the fallback in [Unit.Key] is for a tree built in Go.
-	//
-	// IT DOES NOT STOP A RENAME RE-ONBOARDING THE SEATS BENEATH IT: onboarding
-	// turns on the unit's NAME, which an agent reads as its team.
 	ID string `yaml:"id,omitempty" json:"id,omitempty"`
 
 	Purpose string `yaml:"purpose,omitempty" json:"purpose,omitempty"`

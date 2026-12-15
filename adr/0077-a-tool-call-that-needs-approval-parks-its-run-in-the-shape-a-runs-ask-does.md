@@ -49,7 +49,7 @@ other tool at `approve`, one that declares nothing included (`mcp.RiskOf`,
    told the call was not made and to end its turn, the bridge records it as
    the call that ended the job, and the collection parks the run with its
    seat freed. Every other phase (the reviewer, delegated workers, the
-   onboarding pass, the side passes) has no run to park and is refused the
+   side passes) has no run to park and is refused the
    call as `forbidden`, told that the seat's own run may ask. A held call
    names the decision it carries out only on the turn that decision woke: a
    person's answer to the seat's own question, delivered to the turn (and

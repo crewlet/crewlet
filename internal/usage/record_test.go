@@ -247,7 +247,7 @@ func TestAFullSeatDayRecordFitsOneMessage(t *testing.T) {
 			for i := range 1000 {
 				r.Turns.Durations.Add(time.Duration(i) * 7 * time.Second)
 			}
-			for _, phase := range []string{"execute", "review", "subagent", "auxiliary", "judge", "onboarding"} {
+			for _, phase := range []string{"execute", "review", "subagent", "auxiliary"} {
 				for m := range 4 {
 					for _, key := range []string{"primary", "fallback"} {
 						r.Tokens = append(r.Tokens, usage.Tokens{Phase: phase,

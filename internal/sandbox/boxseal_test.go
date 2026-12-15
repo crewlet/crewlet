@@ -134,6 +134,9 @@ type sealingProvider struct {
 	hold       bool
 	began      chan struct{}
 	restoreErr error
+	// gate, where set, holds each seal until it is closed, saying on began
+	// that it started, then seals as usual.
+	gate chan struct{}
 }
 
 func (p *sealingProvider) SealBox(ctx context.Context, id string, w io.Writer) (SealedHome, error) {
@@ -141,6 +144,14 @@ func (p *sealingProvider) SealBox(ctx context.Context, id string, w io.Writer) (
 		p.began <- struct{}{}
 		<-ctx.Done()
 		return SealedHome{}, ctx.Err()
+	}
+	if p.gate != nil {
+		p.began <- struct{}{}
+		select {
+		case <-p.gate:
+		case <-ctx.Done():
+			return SealedHome{}, ctx.Err()
+		}
 	}
 	if _, err := io.WriteString(w, "home of "+id); err != nil {
 		return SealedHome{}, err
@@ -237,7 +248,7 @@ func restoringTurn(t *testing.T, rig *coordRig, m *Manager, logbook *conversatio
 	base executorkeep.TurnRow, sealed *executorkeep.BoxArchiveRow, decided *[]LaunchDecision) {
 
 	t.Helper()
-	req := restoringRequest(logbook, turnID, base, sealed)
+	req := restoringRequest(t, rig, logbook, turnID, base, sealed)
 	if decided != nil {
 		req.Decided = func(d LaunchDecision) { *decided = append(*decided, d) }
 	}
@@ -246,18 +257,15 @@ func restoringTurn(t *testing.T, rig *coordRig, m *Manager, logbook *conversatio
 	}
 }
 
-// restoringRequest is [restoringTurn]'s launch request.
-func restoringRequest(logbook *conversationLog, turnID string, base executorkeep.TurnRow,
-	sealed *executorkeep.BoxArchiveRow) LaunchRequest {
+// restoringRequest is [restoringTurn]'s launch request, with the leads its
+// runner writes for the box this node keeps of base or the sealed one its
+// caller read ([runnerWrote]).
+func restoringRequest(t *testing.T, rig *coordRig, logbook *conversationLog, turnID string,
+	base executorkeep.TurnRow, sealed *executorkeep.BoxArchiveRow) LaunchRequest {
 
+	t.Helper()
 	req := continuingBase(turnID, frozenReadOf(logbook, base))
-	req.Session.Brief = "in the box your last turn left, then the fresh brief"
-	req.Session.Taken = "your last turn's box went on elsewhere, then the fresh brief"
-	req.Session.Elsewhere = "your last turn's box is on another node, then the fresh brief"
-	req.Session.Restored = "your last turn's home, moved into a new box, then the fresh brief"
-	req.Session.Gone = "your last turn's box is gone, then the fresh brief"
-	req.Session.Unrestored = "your last turn's box waited past the node's restores, then the fresh brief"
-	req.Session.Sealed = sealed
+	req.Session = runnerWrote(t, rig, req.Base, sealed)
 	return req
 }
 
@@ -618,8 +626,9 @@ func TestALaunchWaitsForOneOfItsNodesRestoresAtMostTheWait(t *testing.T) {
 				}
 				began := time.Now()
 				launched := make(chan error, 1)
+				req := restoringRequest(t, rig, logbook, "t3", ended, &row)
 				go func() {
-					_, err := rig.coordinator.Launch(t.Context(), m, restoringRequest(logbook, "t3", ended, &row))
+					_, err := rig.coordinator.Launch(t.Context(), m, req)
 					launched <- err
 				}()
 				synctest.Wait()

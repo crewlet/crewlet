@@ -305,6 +305,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
 			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveRelease,
 			Object: objstore.KeyAt(suiteStamped).String(), Reason: executorkeep.BoxReleaseRestored}
+	case "RecordEnvelope.Op plans_reset":
+		// A PERSON'S RESET OF A CONVERSATION'S PLANS: an older build retains the
+		// record rather than restore the plans the person reset.
+		op, scope = executordomain.OpPlansReset, seatScope(id)
+		payload = executordomain.PlansReset{V: 1, Handle: id, ConversationKey: suiteConversation,
+			Turn: suiteTurn(id)}
 	case "End.Ending.WentOn":
 		// A STOP WHOSE BOX WAS GONE, its turn having gone on past the session
 		// its row names: the end that says so, and nothing else newer.

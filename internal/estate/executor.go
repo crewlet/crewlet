@@ -81,6 +81,8 @@ type ExecutorWriter interface {
 		object objstore.Key, by string) (statelog.Result, error)
 	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
+	ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
+		turn string) (executordomain.PlanResetResult, error)
 }
 
 // The domain's own sides are what a data node serves the log with.
@@ -501,6 +503,25 @@ var opExecutorNameBoxArchive = define("executor.name_box_archive", opIdempotentW
 		return w.NameBoxArchive(ctx, a.Call, a.Box)
 	}).byEngine()
 
+type executorResetPlansArgs struct {
+	Call            executordomain.Call
+	Handle          string
+	ConversationKey string
+	Turn            string
+}
+
+// A person's reset of a conversation's plans is still the ENGINE'S write: its
+// port (internal/engine's SessionPlanResetter) publishes it, the person riding
+// as the Call's actor (package doc, "Who originates a write").
+var opExecutorResetPlans = define("executor.reset_plans", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorResetPlansArgs) (executordomain.PlanResetResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.PlanResetResult{}, err
+		}
+		return w.ResetPlans(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn)
+	}).byEngine()
+
 type executorBoxActArgs struct {
 	Call            executordomain.Call
 	Handle          string
@@ -791,6 +812,15 @@ func (x ExecutorWrites) ReleaseBoxArchive(ctx context.Context, c executordomain.
 	conversationKey, turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
 	return x.written(call(ctx, x.r, opExecutorReleaseBoxArchive, nil, executorBoxActArgs{Call: c,
 		Handle: handle, ConversationKey: conversationKey, Turn: turn, Object: object.String(), Reason: reason}))
+}
+
+// ResetPlans records a person's reset of a conversation's plans.
+func (x ExecutorWrites) ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
+	turn string) (executordomain.PlanResetResult, error) {
+	out, err := call(ctx, x.r, opExecutorResetPlans, nil, executorResetPlansArgs{Call: c, Handle: handle,
+		ConversationKey: conversationKey, Turn: turn})
+	x.r.Observe(out.Position)
+	return out, err
 }
 
 // written observes a write's position as the next read's floor.

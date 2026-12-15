@@ -1050,7 +1050,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  * The provider keys a seat's `llm:` names, in declaration order.
  *
  * THREE SHAPES REACH THIS BROWSER, because `config.PhaseLLM` accepts three:
- * `llm: fast`, `llm: [fast, backup]`, and `llm: {default: fast, judge: tiny}`.
+ * `llm: fast`, `llm: [fast, backup]`, and `llm: {default: fast, triage: tiny}`.
  * The type declared a string, so the other two were rendered by whatever
  * happened to be asked of them — an array as `fast,backup`, a mapping as
  * `[object Object]` — and any consumer that called a string method on one
@@ -1058,7 +1058,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  *
  * The mapping form flattens in PHASE ORDER with `default` first, because the
  * question a reader has on a seat page is "which models does this seat run
- * on", not "which model runs its judge". Duplicates are dropped: a chain that
+ * on", not "which model runs its triage". Duplicates are dropped: a chain that
  * lists one key twice is one key, and the same key reached through two phases
  * is not two models.
  *
@@ -1067,7 +1067,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  */
 export function llmChain(
   llm: PhaseLLM | undefined,
-  phase?: "default" | "review" | "subagent" | "judge" | "triage",
+  phase?: "default" | "review" | "subagent" | "triage",
 ): string[] {
   const keys = (value: ProviderKeys | undefined): string[] =>
     typeof value === "string"
@@ -1088,7 +1088,6 @@ export function llmChain(
     ...keys(mapping["default"]),
     ...keys(mapping["review"]),
     ...keys(mapping["subagent"]),
-    ...keys(mapping["judge"]),
     ...keys(mapping["triage"]),
   ]);
 }
@@ -1662,7 +1661,6 @@ export function labelOf(
  */
 const PHASE_DOING: Record<string, { alone: string; on: string }> = {
   context: { alone: "Reading context", on: "Reading context for" },
-  onboarding: { alone: "Onboarding", on: "Onboarding on" },
   execute: { alone: "Executing", on: "Executing" },
   review: { alone: "Reviewing", on: "Reviewing" },
 };

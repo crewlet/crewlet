@@ -48,12 +48,15 @@ roles:
   - name: CEO
     handle: ceo
     llm: fast
-    learning_enabled: false
+    schedules:
+      - {name: digest, cron: "0 9 * * *", task: Post the digest, enabled: false}
   - name: CTO
     handle: cto
     llm:
       default: fast
       review: [big, bigger]
+    schedules:
+      - {name: digest, cron: "0 9 * * *", task: Post the digest}
 mcp_servers:
   - name: gitlab
     shared: false
@@ -128,14 +131,15 @@ func TestUnsetToggleIsNotFrozenIntoAnExport(t *testing.T) {
 	}
 	reloaded := mustCompany(t, string(encoded))
 
-	// The CEO said nothing about learning; the CTO... also said nothing.
-	if reloaded.Roles[2].LearningEnabled.IsSet() {
+	// The CTO said nothing about its schedule's toggle.
+	if reloaded.Roles[2].Schedules[0].Enabled.IsSet() {
 		t.Fatal("an unset toggle came back set")
 	}
-	// The CEO opted out explicitly, and that must not read as unset.
-	ceo := reloaded.Roles[1]
-	if !ceo.LearningEnabled.IsSet() || ceo.LearningEnabled.Or(true) {
-		t.Fatalf("an explicit false was lost: %+v", ceo.LearningEnabled)
+	// The CEO turned its schedule off explicitly, and that must not read as
+	// unset.
+	ceo := reloaded.Roles[1].Schedules[0]
+	if !ceo.Enabled.IsSet() || ceo.Enabled.Or(true) {
+		t.Fatalf("an explicit false was lost: %+v", ceo.Enabled)
 	}
 }
 

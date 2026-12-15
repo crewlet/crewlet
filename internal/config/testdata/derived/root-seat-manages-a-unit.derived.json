@@ -12,8 +12,7 @@
         "backend-lead",
         "developer"
       ],
-      "auto_reports": null,
-      "onboarding_chain": null
+      "auto_reports": null
     },
     {
       "path": "units[0].roles[0]",
@@ -31,9 +30,6 @@
       ],
       "auto_reports": [
         "developer"
-      ],
-      "onboarding_chain": [
-        "Backend"
       ]
     },
     {
@@ -49,10 +45,7 @@
         "backend-lead"
       ],
       "reports": null,
-      "auto_reports": null,
-      "onboarding_chain": [
-        "Backend"
-      ]
+      "auto_reports": null
     }
   ],
   "units": [

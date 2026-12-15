@@ -201,6 +201,11 @@ type Session struct {
 	// the copy is one its harness was cut off in. False for a run carried no
 	// archive, or one whose box keeps a copy that holds it.
 	Replaces bool
+
+	// DropsPlans says the run continues ID without its plans
+	// ([sandbox.RunRequest.PlansReset]): a gate whose runner keeps them apart
+	// ([sessionPlans]) removes them, restored or its box's own ([planDrop]).
+	DropsPlans bool
 }
 
 // resumer is a harness that continues a session an earlier run reported, and
@@ -773,6 +778,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// The session the run works in, named before the harness starts
 	// ([Harness.Session]).
 	session := r.harness.Session(req)
+	session.DropsPlans = session.Continues && req.PlansReset
 	// Final before the config is written, which is where a harness writes the
 	// system text from; the notes instruction is the harness's to add
 	// ([noteReader]).

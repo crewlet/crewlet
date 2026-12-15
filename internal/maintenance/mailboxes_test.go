@@ -384,7 +384,7 @@ func (h *mailboxHarness) build(tune func(*maintenance.MailboxOptions)) *maintena
 
 // seat is what a node does for a seat in the revision it applied: register
 // the mailbox, create the inbox, and (as the seat's owner) subscribe the
-// control and reflection topics. One letter is then sent, so the mailbox holds
+// control topic. One letter is then sent, so the mailbox holds
 // something.
 func (h *mailboxHarness) seat(handle string) {
 	h.t.Helper()
@@ -397,12 +397,11 @@ func (h *mailboxHarness) seat(handle string) {
 }
 
 // owned subscribes what only the seat's holder attaches: its sandbox control
-// topic and its reflection topic.
+// topic.
 func (h *mailboxHarness) owned(handle string) {
 	h.t.Helper()
 	for _, sub := range [][2]string{
 		{control(handle), controlGroup(handle)},
-		{reflection(handle), reflectionGroup(handle)},
 	} {
 		if _, err := h.queue.EnsureSubscription(h.t.Context(), sub[0], sub[1]); err != nil {
 			h.t.Fatalf("subscription %s/%s: %v", sub[0], sub[1], err)
@@ -458,10 +457,6 @@ func (h *mailboxHarness) inboxExists(handle string) bool {
 
 func (h *mailboxHarness) controlExists(handle string) bool {
 	return h.exists(control(handle), controlGroup(handle))
-}
-
-func (h *mailboxHarness) reflectExists(handle string) bool {
-	return h.exists(reflection(handle), reflectionGroup(handle))
 }
 
 func (h *mailboxHarness) record(handle string) (coord.MailboxRecord, bool) {
@@ -527,8 +522,8 @@ func TestARemovedSeatsMailboxSurvivesTheGracePeriod(t *testing.T) {
 		if got := h.held("swe"); got != 1 {
 			t.Fatalf("at %s the removed seat's mailbox holds %d letters, want 1", at.Sub(base), got)
 		}
-		if !h.controlExists("swe") || !h.reflectExists("swe") {
-			t.Fatalf("at %s the removed seat's control or reflection subscription is gone", at.Sub(base))
+		if !h.controlExists("swe") {
+			t.Fatalf("at %s the removed seat's control subscription is gone", at.Sub(base))
 		}
 		rec, found := h.record("swe")
 		if !found || !rec.AbsentSince.Equal(stamped(base)) || rec.Retiring {
@@ -557,7 +552,7 @@ func TestARemovedSeatsMailboxIsRetiredAfterTheGracePeriod(t *testing.T) {
 	if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
 		t.Fatalf("the sweep after the grace period retired %d mailboxes, want 1", n)
 	}
-	if h.inboxExists("swe") || h.controlExists("swe") || h.reflectExists("swe") {
+	if h.inboxExists("swe") || h.controlExists("swe") {
 		t.Fatal("the removed seat's subscriptions survived its retirement, so its mail is retained for ever")
 	}
 	if _, found := h.record("swe"); found {
@@ -680,9 +675,9 @@ func TestTwoSweepsRetireAMailboxOnce(t *testing.T) {
 	if got := retired.Load(); got != 1 {
 		t.Fatalf("two overlapping sweeps retired the mailbox %d times, want once", got)
 	}
-	// The inbox, the control and the reflection subscription, once each.
-	if got := h.queue.deletes.Load(); got != 3 {
-		t.Fatalf("%d subscription deletes, want 3: the losing sweep acted anyway", got)
+	// The inbox and the control subscription, once each.
+	if got := h.queue.deletes.Load(); got != 2 {
+		t.Fatalf("%d subscription deletes, want 2: the losing sweep acted anyway", got)
 	}
 	if h.inboxExists("swe") {
 		t.Fatal("neither sweep retired the mailbox")
@@ -1408,7 +1403,7 @@ func TestARetirementThatCannotEndTheSeatsRunsIsRetried(t *testing.T) {
 	if got := h.queue.deletes.Load(); got != 0 {
 		t.Fatalf("%d subscriptions were deleted although the seat's runs were not ended", got)
 	}
-	if !h.inboxExists("swe") || !h.controlExists("swe") || !h.reflectExists("swe") {
+	if !h.inboxExists("swe") || !h.controlExists("swe") {
 		t.Fatal("the seat's subscriptions are gone although its runs were not ended")
 	}
 	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
@@ -1448,7 +1443,7 @@ func TestARetirementWaitingOnACallKeepsTheMailboxWithoutFailingTheTick(t *testin
 	if got := h.queue.deletes.Load(); got != 0 {
 		t.Fatalf("%d subscriptions were deleted although a run of the seat still waits on its call", got)
 	}
-	if !h.inboxExists("swe") || !h.controlExists("swe") || !h.reflectExists("swe") {
+	if !h.inboxExists("swe") || !h.controlExists("swe") {
 		t.Fatal("the seat's subscriptions are gone although a run of the seat still waits on its call")
 	}
 	if rec, _ := h.record("swe"); rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
@@ -1613,8 +1608,7 @@ func TestADiscoveredMailboxEndsItsSeatsRunsByItsID(t *testing.T) {
 	h.seat("ceo")
 	h.unregistered("ghost",
 		[2]string{inbox("ghost"), inboxGroup("ghost")},
-		[2]string{control("ghost"), controlGroup("ghost")},
-		[2]string{reflection("ghost"), reflectionGroup("ghost")})
+		[2]string{control("ghost"), controlGroup("ghost")})
 	h.roster.set("ceo")
 	h.mustTick(base)
 	if rec, found := h.record("ghost"); !found || rec.Handle != "" {
@@ -1651,7 +1645,7 @@ func TestADiscoveredMailboxEndsItsSeatsRunsByItsID(t *testing.T) {
 			t.Fatal("another node could claim the seat while its runs were being ended")
 		}
 	}
-	if h.inboxExists("ghost") || h.controlExists("ghost") || h.reflectExists("ghost") {
+	if h.inboxExists("ghost") || h.controlExists("ghost") {
 		t.Fatal("the discovered mailbox's subscriptions survived its retirement")
 	}
 }
@@ -1748,20 +1742,18 @@ func (h *mailboxHarness) unregistered(handle string, subs ...[2]string) {
 // company. Nothing but the broker knows it is there, so without the listing it
 // retains its mail for the life of the deployment. Found, stamped absent on the
 // tick that finds it, kept through the grace period and then retired like any
-// other. A control or reflection subscription left on its own (an inbox a
-// failed retirement already deleted) is found the same way.
+// other. A control subscription left on its own (an inbox a failed
+// retirement already deleted) is found the same way.
 func TestAMailboxTheRegistryMissedIsFoundAndRetired(t *testing.T) {
 	mail := [2]string{inbox("ghost"), inboxGroup("ghost")}
 	ctl := [2]string{control("ghost"), controlGroup("ghost")}
-	refl := [2]string{reflection("ghost"), reflectionGroup("ghost")}
 	for _, tc := range []struct {
 		name      string
 		subs      [][2]string
 		withInbox bool
 	}{
-		{"an inbox and its owner's subscriptions", [][2]string{mail, ctl, refl}, true},
+		{"an inbox and its owner's subscription", [][2]string{mail, ctl}, true},
 		{"a control subscription on its own", [][2]string{ctl}, false},
-		{"a reflection subscription on its own", [][2]string{refl}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newMailboxHarness(t, nil)
@@ -1787,7 +1779,7 @@ func TestAMailboxTheRegistryMissedIsFoundAndRetired(t *testing.T) {
 			if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
 				t.Fatalf("the sweep after the grace retired %d mailboxes, want the found one", n)
 			}
-			if h.inboxExists("ghost") || h.controlExists("ghost") || h.reflectExists("ghost") {
+			if h.inboxExists("ghost") || h.controlExists("ghost") {
 				t.Fatal("the found mailbox's subscriptions survived its retirement")
 			}
 			if _, found := h.record("ghost"); found {

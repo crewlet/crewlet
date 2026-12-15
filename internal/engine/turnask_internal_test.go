@@ -142,7 +142,7 @@ func TestATurnsSendersAreWhoSpokeInOrderOnce(t *testing.T) {
 
 // WHAT A TURN WAS ASKED REACHES ITS COMPLETED-TURN RECORD where nothing else
 // carries it: a colleague's question brings no interactions, so without it the
-// record, and the episode reflection writes from it, would know only who asked.
+// record would know only who asked.
 func TestAColleaguesQuestionIsCarriedOnTheTurnsRecord(t *testing.T) {
 	t.Parallel()
 	_, _, done := turnRecords(t, events.New(types.A2ARequest{
@@ -152,9 +152,8 @@ func TestAColleaguesQuestionIsCarriedOnTheTurnsRecord(t *testing.T) {
 	if !strings.Contains(done.Ask, "which test is flaky?") {
 		t.Fatalf("ask = %q, want the colleague's question", done.Ask)
 	}
-	// AND WHOSE WORDS THEY ARE (ADR-0040): the record a learning worker reads
-	// after the turn says the question is the asking colleague's, as the
-	// trigger fenced it.
+	// AND WHOSE WORDS THEY ARE (ADR-0040): the record read after the turn
+	// says the question is the asking colleague's, as the trigger fenced it.
 	want := provenance.LabelFor("", provenance.SourceA2AMessage,
 		[]provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}})
 	if done.AskProvenance == nil || !reflect.DeepEqual(*done.AskProvenance, want) {

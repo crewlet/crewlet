@@ -85,10 +85,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: always; the wake says where to
-// look and nothing of what is there.
-func (Prompt) RequiresRecon(notify.Inbound) bool { return true }
-
 // SubjectIsLabel implements [notify.Prompt]: always, the subject is [Subject].
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return true }
 

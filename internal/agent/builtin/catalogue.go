@@ -57,8 +57,7 @@ const (
 	GroupServers Group = "servers"
 	// GroupColleagues is finding a colleague and asking another agent.
 	GroupColleagues Group = "colleagues"
-	// GroupMemory is the agent's own diary, past turns and sessions, and
-	// skills.
+	// GroupMemory is the agent's own sessions, and skills.
 	GroupMemory Group = "memory"
 	// GroupDiscovery is the pair an agent reaches MCP tools through.
 	GroupDiscovery Group = "discovery"
@@ -102,7 +101,7 @@ var groupWords = map[Group]struct{ label, description string }{
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
-		"The agent's own notes, past turns and sessions, and skills."},
+		"The agent's own sessions, and skills."},
 	GroupDiscovery: {"MCP discovery",
 		"How an agent reaches MCP tools: it lists a server's tools, then activates the ones it needs."},
 }
@@ -366,13 +365,9 @@ var filed = []struct {
 	{LookupColleagueTool, GroupColleagues, GateEverybody, reachesNoVendor},
 	{A2AAskTool, GroupColleagues, GateEverybody, reachesNoVendor},
 
-	{RefreshMemoryTool, GroupMemory, GateSelf, reachesNoVendor},
-	{QueryEpisodesTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},
-	{ReflectAndPersistTool, GroupMemory, GateSelf, reachesNoVendor},
 	{LoadToolSkillTool, GroupMemory, GateSelf, reachesNoVendor},
-	{MarkOnboardedTool, GroupMemory, GateSelf, reachesNoVendor},
 
 	// No authority row decides these two (internal/toolname says why): the
 	// runner hands them to every phase that discovers.

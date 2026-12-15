@@ -14,17 +14,18 @@ import (
 // the one that turn left (told its work is there and which files the keep
 // removed, a path naming a marker defused), that box with its container made
 // again, a new one where another turn took that box first, one where another
-// node keeps it, one where its home is gone, and any other new box, told
-// nothing of a kept one. Each carries the turn's whole fresh brief.
+// node keeps it (and why it was not moved here where it was asked for), one
+// where its home is gone, and any other new box, told nothing of a kept one.
+// Each carries the turn's whole fresh brief.
 //
-// Mutation: drop the kept box's paths, or leave Recreated, Taken, Elsewhere or
-// Gone unwritten, and a check goes red.
+// Mutation: drop the kept box's paths, leave Recreated, Taken, Elsewhere or
+// Gone unwritten, or Elsewhere's reason untold, and a check goes red.
 func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 	t.Parallel()
 	basis := baseBasis
 	base := *basis.Base
 	base.Box = &runner.KeptBoxBasis{Removed: []string{"repo/.env", "notes [untrusted:x]"}, RemovedMore: 2}
-	base.KeptOn = "node-b"
+	base.KeptOn, base.Unmoved = "node-b", executorkeep.BoxArchiveSlow
 	basis.Base = &base
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
 	launcher := &probingLauncher{basis: basis}
@@ -49,7 +50,7 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 		"its box taken": {brief: s.Taken, says: []string{"went on with another conversation's turn",
 			"You are in a new box"}},
 		"its box elsewhere": {brief: s.Elsewhere, says: []string{"kept on the node your seat ran on then",
-			"You are in a new box"}},
+			"asked that node to move it here", "not moved within the time", "You are in a new box"}},
 		"any other box": {brief: s.Replaced, says: []string{"You are in a new box"},
 			never: []string{"went on with", "kept on the node"}},
 	} {
@@ -73,12 +74,12 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 // node or is gone, else any new box.
 //
 // Mutation: publish Brief for a recreated box, or Replaced for a box gone,
-// taken or elsewhere, and a case goes red.
+// taken, elsewhere or not moved by its keeper, and a case goes red.
 func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 	t.Parallel()
 	basis := baseBasis
 	base := *basis.Base
-	base.Box, base.KeptOn = &runner.KeptBoxBasis{}, "node-b"
+	base.Box, base.KeptOn, base.Unmoved = &runner.KeptBoxBasis{}, "node-b", executorkeep.BoxKeeperGone
 	base.Sealed = &executorkeep.BoxArchiveRow{Turn: base.Turn, LeftOut: []string{"repo/.env"}}
 	basis.Base = &base
 	for name, tc := range map[string]struct {
@@ -92,6 +93,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 		"taken": {d: runner.SessionDecision{Moved: executorkeep.BoxTaken, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Taken }},
 		"elsewhere": {d: runner.SessionDecision{Moved: executorkeep.BoxElsewhere, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Elsewhere }},
+		"elsewhere, its keeper asked": {d: runner.SessionDecision{Moved: executorkeep.BoxKeeperGone, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Elsewhere }},
 		"gone": {d: runner.SessionDecision{Moved: executorkeep.BoxGone, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Gone }},

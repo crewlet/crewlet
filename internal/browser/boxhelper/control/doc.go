@@ -161,9 +161,7 @@
 // frames, one of another process on a session of its own kept while it lives.
 // Past control.guard_frames frames or control.guard_roots closed roots
 // ([GuardFrames], [GuardRoots]), in a frame it cannot enter, or where a check
-// fails twice, logged without a word of the page, the field is unknown. A check
-// takes two to five round trips a document, frame or root, two more on a
-// writable date or time input, each about a millisecond (both pins).
+// fails twice, logged without a word of the page, the field is unknown.
 //
 // What the element says of itself in that world classes it. Sensitive: an input
 // of type password, a computed -webkit-text-security but none, an autocomplete
@@ -187,8 +185,9 @@
 // that may move the focus: a mouse event but a move (a release clicks, and
 // sends a press held back), a release event, a Tab, Enter or Escape, a key
 // under Alt, Control or Meta (a shortcut may focus a field), a tab, a
-// navigation, a dialog's answer or a choice. Read at each key, 64 keys two
-// out-of-process frames deep outlast an answer's 1.5 s; kept, 0.36 s (both
+// navigation, a dialog's answer or a choice; text takes none read before an
+// event the page heard, whose listeners may move it. Read at each key, 64 keys
+// two out-of-process frames deep outlast an answer's 1.5 s; kept, 0.36 s (both
 // pins). A sensitive field takes none (sensitive_field); an unknown one takes
 // no key or text (unknown_field, naming its id) until a confirm_field names it
 // for that hold, as a prompt's answer, words in a field the guard cannot see,
@@ -196,14 +195,15 @@
 // commits it, whatever the layout, only into a text field, an editable element,
 // or a fenced frame or field the guard could not read once named: elsewhere the
 // browser would commit it at a selection the focus left, perhaps in another
-// field (both pins). A date or time input's segments take no inserted text
-// (both pins): its printable ASCII alone, which Playwright presses, goes a key
-// a call while the hold holds and no dialog is open. A copy reads the focused
-// field's selection, else its document's, followed through shadow roots, closed
-// ones too, to the field holding it, unshown once the focus left; a sensitive
-// one refuses it. The outcome hands back its first control.text_chars code
-// points (internal/browser's MaxTextChars), controls but LF and TAB stripped,
-// cut where more followed; none selected is no_selection.
+// field. A date or time input's segments take no inserted text (both pins): its
+// printable ASCII alone, which Playwright presses, goes a key a call while the
+// hold holds and no dialog is open, the guard read before each, the rest going
+// by the new focus's rules. A copy reads the focused field's selection, else
+// its document's, followed through shadow roots, closed ones too, to the field
+// holding it, unshown once the focus left; a sensitive one refuses it. The
+// outcome hands back its first control.text_chars code points
+// (internal/browser's MaxTextChars), controls but LF and TAB stripped, cut
+// where more followed; none selected is no_selection.
 //
 // # The tab the model acts on
 //

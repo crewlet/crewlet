@@ -423,6 +423,13 @@ same, fenced as somebody's words since the paths are the harness's, and
 `list_sessions` cuts it as its other words. The session is kept and
 continues without those files.
 
+**A person can reset a conversation's plans.** The seat's lead, or an
+administrator, drops the plans and task lists a conversation carries with
+`reset_session_plans`, naming the seat and one of its turns: every launch that
+continues a session read before the reset, on any node, starts without them,
+while its transcript is kept; a job running at the reset keeps what its harness
+holds until it ends ([Resetting a conversation's plans](code-sandbox.md#resetting-a-conversations-plans)).
+
 ## Schedules
 
 A schedule is a **conversation of each seat that runs it**. The scheduler stamps
@@ -587,7 +594,6 @@ node driving the box.
 
 - [Code Sandbox](code-sandbox.md) — where a session is kept, continued and read
 - [Turn Engine](turn-engine.md) — the phases, the within-turn prior-work ledger, and how a turn ends on the executor log
-- [Agent Learning](agent-learning.md) — episodes and the diary
 - [Event System](event-system.md) — the two keys, and inbox coalescing
 - [Scheduling](scheduling.md#each-fire-continues-the-last-fires-session) — a schedule as a conversation of each seat that runs it
 - [Architecture](architecture.md#5-where-state-lives) — where state lives, and the replicated domains the executor log is one of

@@ -331,8 +331,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	if err != nil {
 		return mediaAnswer{unread: mediaReadersUnread(ctx, room, what, err)}
 	}
-	readers := statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
-		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
+	readers := executorLogReaders(read)
 	if len(readers) == 0 {
 		return mediaAnswer{unread: "no node the executor log counts has said which record version it reads"}
 	}
@@ -415,6 +414,13 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 		return read, "the retired nodes could not be read", err
 	}
 	return read, "", nil
+}
+
+// executorLogReaders is the record version each node the executor log counts
+// reads, off the gate's one read ([statelog.Readers]).
+func executorLogReaders(read mediaReads) map[string]int {
+	return statelog.Readers(statelog.CountedSet(read.clock, reportedPositions(read.rows,
+		executordomain.Domain{}.Name()), presencesOf(dataNodesOf(read.held)), read.tombs))
 }
 
 // firstBelow is the first node, in node order, whose version is from or more

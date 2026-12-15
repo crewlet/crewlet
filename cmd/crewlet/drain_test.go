@@ -43,7 +43,7 @@ import (
 //
 // The model holds the turn in flight, answering only when the parent says so,
 // which makes the drain observable. It is a real turn on the real path: a signed
-// GitLab delivery through to [heldHarness], the seat's onboarding call.
+// GitLab delivery through to [heldHarness], the call of the turn's reviewer.
 const (
 	drainProbeEnv     = "CREWLET_RUN_DRAIN_PROBE"
 	drainProbeArgsEnv = "CREWLET_RUN_DRAIN_PROBE_ARGS"
@@ -451,14 +451,14 @@ func (n *nodeChild) exitedWith(t *testing.T, code int) {
 // and answers none until the test lets it go, and then fails them all at once.
 //
 // A FAILURE rather than an answer, because the case is about the node waiting for
-// the turn, not the turn: a non-zero exit ends the call as a `server` failure,
-// which the backend does not retry. The onboarding pass fails, which a turn
-// carries on from, and the turn ends at its executor's launch however that goes.
+// the turn: a non-zero exit ends the call as a `server` failure, never retried.
+// The executor's run (the fake catalogue's) submits nothing; the turn resumes on
+// its collection and its reviewer, on this host over the seat's chain, reaches
+// this harness first. Let go, it fails over to the unreachable coder.
 //
-// /bin/sh UNDER THE `custom` PROFILE, not this binary re-executed: a held call
-// computes nothing, and its mark and release file are things the parent sees from
-// outside. `custom` ships nothing, so no vendor's sign-in, sentinels or
-// configuration stands between the engine and a harness that has none.
+// /bin/sh UNDER THE `custom` PROFILE: a held call computes nothing, its mark and
+// release file are seen from outside, and `custom` ships no vendor's sign-in,
+// sentinels or configuration to stand between the engine and the harness.
 type heldHarness struct {
 	t *testing.T
 	// marker is the file a call creates on arrival; release is the one the
@@ -522,9 +522,9 @@ func (m *heldHarness) letGo() {
 //
 // The paths are quoted twice over: single quotes inside the script, so the
 // shell reads each as one word, and the whole script with %q, a Go-quoted
-// string being a YAML double-quoted scalar. WITH AN `mcp` BLOCK: the onboarding
-// pass is handed the seat's tools, and a profile without one is refused before
-// its harness starts, so the turn would never reach it.
+// string being a YAML double-quoted scalar. WITH AN `mcp` BLOCK: the reviewer is
+// handed its submission tool over MCP, and a profile without one is refused
+// before its harness starts, so the turn would never reach it.
 func (m *heldHarness) entry(key, stateDir string) string {
 	script := fmt.Sprintf("touch '%s'; while [ ! -e '%s' ]; do sleep %g; done; "+
 		"echo 'the drain probe has no model' >&2; exit 1",

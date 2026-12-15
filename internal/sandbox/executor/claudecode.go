@@ -510,6 +510,9 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`fi`)
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
+	if session.DropsPlans {
+		line(`  %s`, planDrop(ClaudeCodeName, paths))
+	}
 	// A TRANSCRIPT CUT OFF MID-LINE is cut back to its last whole record: the
 	// session's own and EVERY THREAD UNDER ITS SIDECAR DIRECTORY, at any depth. A
 	// harness killed mid-append, or a pack made while it worked, leaves a line with

@@ -224,8 +224,8 @@ implementation, `internal/signedask`, for ADR-0008's reason: every channel
 keeping its own copy of the binding and the dispositions is how one of them
 would come to believe a reply it never asked for.
 
-The scatters that only READ — the fleet's history, a search slice, a held
-seat's memory, a sandbox's live tail — are not instructions and are not signed
+The scatters that only READ — the fleet's history, a search slice, a
+sandbox's live tail — are not instructions and are not signed
 by this decision; what a party on the broker can do there is what it can do on
 any subject it reaches, and keeping both ports private is the operator's half
 (SECURITY.md). The exemption is for an answer that is READ: handed back to the

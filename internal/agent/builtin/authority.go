@@ -310,6 +310,9 @@ var subjectOf = map[string]subject{
 	SteerTurnTool:      {kind: authz.KindPerson, inTool: true},
 	AnswerExecutorTool: {kind: authz.KindPerson, inTool: true},
 	RunScheduleTool:    {kind: authz.KindPerson, inTool: true},
+	// A plan reset resolves its typed handle as a pause does
+	// (sessionplanreset.go).
+	ResetSessionPlansTool: {kind: authz.KindPerson, inTool: true},
 
 	// An artifact is decided on its stored row (owner, shares, whether an
 	// agent owns it) and, in a turn somebody woke, again for them, so each

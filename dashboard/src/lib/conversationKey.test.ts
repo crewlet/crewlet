@@ -1,8 +1,8 @@
 // @vitest-environment node
 
 /**
- * A conversation key as a row prints it: the Memory tab's episodes column, the
- * subtitle of a session's transcript, a turn's page and its phase cards.
+ * A conversation key as a row prints it: the subtitle of a session's
+ * transcript, a turn's page and its phase cards.
  */
 
 import { expect, test } from "vitest";

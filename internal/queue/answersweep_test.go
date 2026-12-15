@@ -33,7 +33,6 @@ type answerDecl struct {
 var answerDecls = map[string]answerDecl{
 	"internal/engine|topics.SandboxBoxRead":            {kind: "AnswerBoxRead", in: "internal/sandbox/executor"},
 	"internal/eventfan|Subject":                        {kind: "AnswerHistory", in: "internal/eventfan"},
-	"internal/learning/memread|topics.HeldRead":        {kind: "AnswerMemory", in: "internal/learning/memread"},
 	"internal/assistant/live|s.subject":                {kind: "AnswerReplay", in: "internal/assistant/live"},
 	"internal/engine|liveRelaySubject(r.self)":         {kind: "AnswerLiveRelay", in: "internal/engine"},
 	"internal/httprelay|nodeSubject(rl.name, rl.node)": {kind: "AnswerBridge", in: "internal/httprelay"},
@@ -52,6 +51,8 @@ var answerDecls = map[string]answerDecl{
 	"internal/engine|topics.MCPCheck": {kind: "AnswerMCPCheck", in: "internal/engine"},
 	"internal/engine|topics.CodeStatus": {small: "a node's cache status and its cache.HotRepos hottest " +
 		"repositories (host.CodeStatus)"},
+	"internal/engine|boxArchiveSubject(e.id)": {small: "one ask's verdict: a code, an object key, a " +
+		"size and a sentence held to boxArchiveDetailMax (sandbox.BoxArchiveReply), under 2 KiB"},
 	"internal/engine|topics.HeldPark": {small: "whether a park holds a seat's inbox (heldParkReply), " +
 		"under 1 KiB"},
 	"internal/engine|topics.CodeHolds": {small: "which of the asked keys a running turn holds " +
@@ -73,7 +74,7 @@ var answerDecls = map[string]answerDecl{
 
 // answerKindNames is every kind by the name a declaration gives it.
 var answerKindNames = map[string]AnswerKind{
-	"AnswerBoxRead": AnswerBoxRead, "AnswerHistory": AnswerHistory, "AnswerMemory": AnswerMemory,
+	"AnswerBoxRead": AnswerBoxRead, "AnswerHistory": AnswerHistory,
 	"AnswerReplay": AnswerReplay, "AnswerLiveRelay": AnswerLiveRelay, "AnswerBridge": AnswerBridge,
 	"AnswerTail": AnswerTail, "AnswerCodeSearch": AnswerCodeSearch, "AnswerSlice": AnswerSlice,
 	"AnswerMCPCheck": AnswerMCPCheck, "AnswerEstate": AnswerEstate, "AnswerBrowserView": AnswerBrowserView,

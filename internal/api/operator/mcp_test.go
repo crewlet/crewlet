@@ -437,10 +437,10 @@ func TestTheOperatorCatalogueIsDrawnFromTheSeatOne(t *testing.T) {
 			t.Errorf("a seat can call %q and an operator cannot", name)
 		}
 	}
-	// AND THE TURN-ONLY TOOLS ARE ABSENT. A diary belongs to a seat, a
-	// skill is loaded into a phase, and a colleague ask is answered by
-	// waking a seat — there is nobody here for any of the three.
-	for _, name := range []string{"reflect_and_persist", "load_tool_skill", "a2a_ask"} {
+	// AND THE TURN-ONLY TOOLS ARE ABSENT. A skill is loaded into a phase,
+	// and a colleague ask is answered by waking a seat — there is nobody
+	// here for either.
+	for _, name := range []string{"load_tool_skill", "a2a_ask"} {
 		if slices.Contains(s.Tools(), name) {
 			t.Errorf("the operator surface offers %q, which only means something inside a turn", name)
 		}

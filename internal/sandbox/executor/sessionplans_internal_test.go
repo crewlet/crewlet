@@ -1,7 +1,9 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -500,5 +502,67 @@ func TestAShedWordHoldsSizesPast32Bits(t *testing.T) {
 	word := planRead(t, planShedMarkOf(dest))
 	if got := parseShedMark(word, int64(len("archive")), sessionPlans[ClaudeCodeName], "x"); !reflect.DeepEqual(got, want) {
 		t.Errorf("the word %q reads as %+v, want %+v", word, got, want)
+	}
+}
+
+// EVERY PLAN STORE DROPS ITS FILES ON A RESET. A person's reset of a
+// conversation's plans reaches a run as [Session.DropsPlans]: each planFiles
+// runner's session gate, once it continues the session, removes the session's
+// plan files ([planDrop]), the restored copy and its box's own alike, and no
+// other session's; a run not reset, and a runner keeping none apart, removes
+// nothing. Every planFiles runner names its gate here.
+//
+// Mutation: leave the drop out of Qwen Code's gate (the chat gate), or remove
+// every session's plans, and its case goes red.
+func TestEveryPlanStoreDropsItsFilesOnReset(t *testing.T) {
+	t.Parallel()
+	const session, other = "11111111-2222-4333-8444-0000000000b1", "11111111-2222-4333-8444-0000000000b2"
+	gates := map[string]func(Session, Paths) string{
+		ClaudeCodeName: func(s Session, p Paths) string { return claudeSessionGate(s, p, false) },
+		QwenCodeName:   func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) },
+	}
+	for _, runner := range slices.Sorted(maps.Keys(sessionPlans)) {
+		row := sessionPlans[runner]
+		gate, named := gates[runner]
+		switch {
+		case row.Kind != planFiles:
+			if planDrop(runner, Paths{Home: "/home/agent"}) != "" {
+				t.Errorf("%s keeps no plan files apart, and a reset removes some", runner)
+			}
+			continue
+		case !named:
+			t.Errorf("%s keeps plan files apart and names no session gate here to drop them on a reset", runner)
+			continue
+		}
+		t.Run(runner, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			paths := Paths{Home: home}
+			file := func(s string) string {
+				rel, _ := planShellPath(row.Paths[0].Pattern)
+				return filepath.Join(row.Root(paths), strings.ReplaceAll(rel, `"$s"`, s))
+			}
+			planWrite(t, file(session), "the session's")
+			planWrite(t, file(other), "the other session's")
+			if _, errText, code := codexShell(t, home, "s="+session+"\n"+planDrop(runner, paths)+"\n"); code != 0 {
+				t.Fatalf("the drop exited %d: %s", code, errText)
+			}
+			if _, err := os.Stat(file(session)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the reset session's plan %s stands (%v)", file(session), err)
+			}
+			if _, err := os.Stat(file(other)); err != nil {
+				t.Errorf("a reset removed another session's plan %s: %v", file(other), err)
+			}
+			// THE GATE'S RESTORE REMOVES THE BOX'S COPY TOO, where the archive
+			// holds none: a reset's drop is the one the reset adds.
+			drop := planDrop(runner, paths)
+			continued := Session{ID: session, Continues: true, Fresh: other}
+			kept := strings.Count(gate(continued, paths), drop)
+			continued.DropsPlans = true
+			if dropped := strings.Count(gate(continued, paths), drop); dropped != kept+1 {
+				t.Errorf("%s's gate drops a reset session's plans %d times beyond a kept one's, want once",
+					runner, dropped-kept)
+			}
+		})
 	}
 }

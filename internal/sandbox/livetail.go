@@ -42,7 +42,7 @@ import (
 
 // TailReadBudget is how long a tail request waits for the node that answers:
 // the fleet read budget every other scatter answers inside (eventfan's
-// FleetReadBudget, memread's DefaultBudget).
+// FleetReadBudget).
 //
 // The request carries the asker's wait ([tailRequest.BudgetMS]) so it bounds
 // the answerer too: its answer waits for the box only [answerShare] of it,

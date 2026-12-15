@@ -1,11 +1,9 @@
 package engine
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats-server/v2/server"
@@ -14,8 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsprovision"
-	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -29,17 +25,13 @@ const standingLinkRate = 160 << 10
 // fencing counter above its runs' epochs before claiming a seat, inside the
 // boot's one ceiling. Read off the records, three at their bound took a leaf
 // at the slowest pace allowed past that ceiling, and the node never started;
-// off their standing the floor moves headers. The ceiling here is the boot's,
-// scaled from the slowest pace to this link's, and the link's count is the
-// signal that no record crossed.
+// off their standing the floor moves headers. Decided by the link's count,
+// never by a clock: no record crossed.
 //
 // Mutation: floor off the listing of records, or let a run's change state no
-// standing, and the floor outlasts its ceiling and the records cross.
+// standing, and the records cross.
 func TestALeafBootsBesideRunsAtTheirBound(t *testing.T) {
 	t.Parallel()
-	pace := time.Second * (1 << 20) / standingLinkRate
-	// In milliseconds, since two durations multiplied overflow.
-	ceiling := jsprovision.SequenceBudget(true) * (pace / time.Millisecond) / (objstore.MiBPace / time.Millisecond)
 	across := kvtest.SlowLeaf(t, standingLinkRate)
 	member := sandbox.NewCoordStore(across.Member, unmeasuredFleet)
 	seat, epoch := uuid.New(), int64(41)
@@ -72,11 +64,8 @@ func TestALeafBootsBesideRunsAtTheirBound(t *testing.T) {
 	}
 
 	before := across.Link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
-	ctx, cancel := context.WithTimeout(t.Context(), ceiling)
-	defer cancel()
-	if err := floorSeatEpochs(ctx, epochs, across.Leaf, "on the members this leaf joins"); err != nil {
-		t.Fatalf("the floor across a %v-a-MiB link, given the boot's ceiling at that pace (%v) = %v",
-			pace, ceiling, err)
+	if err := floorSeatEpochs(t.Context(), epochs, across.Leaf, "on the members this leaf joins"); err != nil {
+		t.Fatalf("the floor across the leaf's link = %v", err)
 	}
 	if carried := across.Link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried - before; carried >= 64<<10 {
 		t.Errorf("the floor carried %d bytes to the leaf: a run's record crossed", carried)

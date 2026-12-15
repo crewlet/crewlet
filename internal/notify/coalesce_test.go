@@ -31,11 +31,6 @@ func (tracker) Build(n notify.Inbound, _ notify.Parties) string {
 	return "## How to triage this\n\n" + n.Body
 }
 
-// RequiresRecon: this third-party app's webhooks name a thing-that-changed rather
-// than carrying it, EXCEPT a plain message, which is self-contained. Both
-// branches exist so a hardcoded answer is visible.
-func (tracker) RequiresRecon(n notify.Inbound) bool { return n.EventType != "message" }
-
 // SubjectIsLabel: this third-party app's subjects name the issue, so they are
 // what was sent.
 func (tracker) SubjectIsLabel(notify.Inbound) bool { return false }
@@ -287,29 +282,6 @@ func TestTwoSendersSayingTheSameThingBothSurvive(t *testing.T) {
 	}
 }
 
-// A merge must not launder a constraint: a digest containing one bare pointer
-// is still a trigger the seat has to go and look behind.
-func TestReconIsRequiredWhenAnyConstituentRequiredIt(t *testing.T) {
-	quiet := func(n *types.ExternalNotification) { n.ContextRequiresRecon = false }
-	pointer := func(n *types.ExternalNotification) { n.ContextRequiresRecon = true }
-
-	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{
-		note("ana", "first", "comment", pointer),
-		note("bo", "latest", "comment", quiet),
-	}, at(0, 1))
-	if !merged.ContextRequiresRecon {
-		t.Fatal("recon was laundered by the merge — the latest constituent's flag won")
-	}
-
-	merged, _ = notify.Coalesce(prompts(), []types.ExternalNotification{
-		note("ana", "first", "comment", quiet),
-		note("bo", "latest", "comment", quiet),
-	}, at(0, 1))
-	if merged.ContextRequiresRecon {
-		t.Fatal("recon was required by a merge of events that each said it was not")
-	}
-}
-
 // The same laundering rule for the delivery obligation: one direct ask inside
 // a burst of broadcasts is still somebody waiting for an answer, and a merge
 // that dropped it would let a coalesced turn end in silence on a request.
@@ -392,7 +364,7 @@ func TestEveryConstituentSurvivesAtFullFidelity(t *testing.T) {
 	}
 }
 
-// What the learning workers embed, so it carries the same supersede rule the
+// What the turn records as its ask, so it carries the same supersede rule the
 // digest does.
 func TestTheMergedSalientTextMatchesWhatTheExecutorSees(t *testing.T) {
 	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{

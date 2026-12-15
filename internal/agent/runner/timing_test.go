@@ -12,68 +12,88 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/subagent"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
-	"github.com/crewlet/crewlet/internal/toolname"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // WHAT A PHASE RECORD SAYS ABOUT ITS TIME AND ITS CACHE, on the wire: the
-// tool loop's measurements carried onto the events a dashboard reads, folded
-// across an extension as the rounds are, so the timeline never disagrees with
-// the ledger beside it. The loop's cases run on onboarding, the one
-// engine-driven phase an extension reaches.
+// tool loop's measurements carried onto the events a dashboard reads, so the
+// timeline never disagrees with the ledger beside it. The loop's cases run on
+// the reviewer, the one engine-driven phase.
 
-// cached is a round that also reports a prompt-cache share.
-func cached(r llmtest.Response, read, write int) llmtest.Response {
-	r.Usage.CacheRead, r.Usage.CacheWrite = read, write
+// reviewRound is a review round with its own completion's counts, cached as a
+// case states: prose, or the submission where submit is set.
+func reviewRound(t *testing.T, submit bool, read, write int) llmtest.Response {
+	t.Helper()
+	r := text("The work looks fine to me.")
+	if submit {
+		r = submitCall(t, runner.SubmitReviewTool, `{"decision":"done","notes":"matches the ask"}`)
+	}
+	r.Usage = llm.Usage{Input: 60, Output: 40, CacheRead: read, CacheWrite: write}
 	return r
+}
+
+// runReview runs one review over a plain delivery, publishing to pub.
+func runReview(t *testing.T, prov *scriptedProvider, pub queue.Publisher) {
+	t.Helper()
+	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}},
+		buildOpts{reply: turn.NoReply(), pub: pub})
+	if _, err := r.Review(context.Background(), 1, workFor("posted it"), nil); err != nil {
+		t.Fatalf("Review: %v", err)
+	}
 }
 
 func TestAPhaseRecordCarriesItsRoundsCallsAndCache(t *testing.T) {
 	t.Parallel()
-	prov := &scriptedProvider{onboarding: []llmtest.Response{
-		cached(persist(t, "a", "start"), 50, 10),
-		cached(persist(t, "b", "again"), 55, 0),
-		cached(markDone(t, "enough"), 58, 0),
+	// Two rounds of prose, each re-asked for the submission, then the call.
+	prov := &scriptedProvider{review: []llmtest.Response{
+		reviewRound(t, false, 50, 10),
+		reviewRound(t, false, 55, 0),
+		reviewRound(t, true, 58, 0),
 	}}
 	pub := newCapture()
-	r := extendableRunner(t, prov, pub, alwaysExtend{})
 
 	before := time.Now().UTC()
-	onboard(t, r)
+	runReview(t, prov, pub)
 	after := time.Now().UTC()
 
-	done := completedPhase(t, pub, "onboarding")
+	done := completedPhase(t, pub, "review")
 	if len(done.Rounds) != 3 {
 		t.Fatalf("the record carries %d timed rounds, want one per provider call (3): %+v",
 			len(done.Rounds), done.Rounds)
 	}
 	for i, round := range done.Rounds {
-		// ON THE LEDGER'S SCALE across the extension: rounds 1 and 2 ran
-		// in the first invocation, round 3 in the second.
 		if round.Round != i+1 {
 			t.Errorf("timed round %d is numbered %d — not the scale its calls are on", i, round.Round)
 		}
 		if round.StartedAt.Before(before) || round.StartedAt.After(after) {
 			t.Errorf("round %d started at %v, outside the phase", round.Round, round.StartedAt)
 		}
-		if round.InputTokens != 60 || round.OutputTokens != 40 || round.ToolCalls != 1 {
+		if round.InputTokens != 60 || round.OutputTokens != 40 {
 			t.Errorf("round %d = %+v, want its own completion's counts", round.Round, round)
 		}
 	}
+	if calls := done.Rounds[2].ToolCalls; calls != 1 {
+		t.Errorf("the submitting round made %d calls, want 1", calls)
+	}
 	if done.CacheReadTokens != 163 || done.CacheWriteTokens != 10 {
-		t.Errorf("cache = %d read / %d write, want the phase's 163 / 10 across the extension",
+		t.Errorf("cache = %d read / %d write, want the phase's 163 / 10",
 			done.CacheReadTokens, done.CacheWriteTokens)
 	}
 	if done.StartedAt.Before(before) || done.StartedAt.After(after) {
 		t.Errorf("the phase started at %v, outside [%v, %v]", done.StartedAt, before, after)
 	}
-	// Every call is timed and attributed on the wire row.
+	// Every call is timed on the wire row.
+	if len(done.ToolExecutions) == 0 {
+		t.Fatal("the record lists no call, so the case proves nothing")
+	}
 	for _, ex := range done.ToolExecutions {
 		at, _ := ex["started_at"].(string)
 		if _, err := time.Parse(time.RFC3339Nano, at); err != nil {
@@ -82,84 +102,38 @@ func TestAPhaseRecordCarriesItsRoundsCallsAndCache(t *testing.T) {
 		if _, ok := ex["duration_ms"].(int); !ok {
 			t.Errorf("%v carries no duration_ms: %v", ex["name"], ex)
 		}
-		if ex["origin"] != tools.OriginBuiltin {
-			t.Errorf("%v names origin %v, want the builtin that answered it", ex["name"], ex["origin"])
-		}
-		if _, ok := ex["server"]; ok {
-			t.Errorf("%v names a server although a builtin answered it", ex["name"])
-		}
 	}
 }
 
-func TestAnExtensionKeepsRoundNumbersAndMovesTheCap(t *testing.T) {
+func TestProgressCarriesTheCurrentCap(t *testing.T) {
 	t.Parallel()
-	// A two-round cap, extended by the step (4) under a ceiling of 8: the record
-	// states the cap the phase ENDED under and the ceiling it could have reached.
-	prov := &scriptedProvider{onboarding: []llmtest.Response{
-		persist(t, "a", "one"),
-		persist(t, "b", "two"),
-		markDone(t, "three"),
+	prov := &scriptedProvider{review: []llmtest.Response{
+		reviewRound(t, false, 0, 0),
+		reviewRound(t, true, 0, 0),
 	}}
 	pub := newCapture()
-	r := extendableRunner(t, prov, pub, spendingJudge{})
+	runReview(t, prov, pub)
 
-	onboard(t, r)
-	done := completedPhase(t, pub, "onboarding")
-	if done.MaxRounds != 6 || done.RoundCeiling != 8 {
-		t.Errorf("max_rounds %d / round_ceiling %d, want 6 (2 + the granted 4) / 8",
-			done.MaxRounds, done.RoundCeiling)
+	// The opening frame states the cap before the model has answered once, and
+	// every later frame the same: the reviewer's budget does not move.
+	open := openingFrame(t, pub, "review")
+	if open.MaxRounds < 2 {
+		t.Fatalf("the opening frame states max %d, under the two rounds the case runs", open.MaxRounds)
 	}
-	// The judge sits AFTER the round the phase ran out on.
-	judged := phasesOfKind(t, pub, "judge")
-	if len(judged) != 1 {
-		t.Fatalf("%d judge phases, want 1", len(judged))
-	}
-	if judged[0].HostRound != 2 {
-		t.Errorf("the judge's host round = %d, want 2 — the round the phase ran out on", judged[0].HostRound)
-	}
-	if judged[0].StartedAt.IsZero() || judged[0].StartedAt.Before(done.Rounds[1].StartedAt) {
-		t.Errorf("the judge started at %v, want after round 2 began (%v)",
-			judged[0].StartedAt, done.Rounds[1].StartedAt)
-	}
-}
-
-func TestProgressCarriesTheCurrentCapAndCeiling(t *testing.T) {
-	t.Parallel()
-	prov := &scriptedProvider{onboarding: []llmtest.Response{
-		persist(t, "a", "one"),
-		persist(t, "b", "two"),
-		markDone(t, "three"),
-	}}
-	pub := newCapture()
-	r := extendableRunner(t, prov, pub, alwaysExtend{})
-	onboard(t, r)
-
-	// The opening frame states the cap before the model has answered once.
-	if open := openingFrame(t, pub, "onboarding"); open.MaxRounds != 2 || open.RoundCeiling != 8 {
-		t.Errorf("the opening frame states max %d / ceiling %d, want 2 / 8", open.MaxRounds, open.RoundCeiling)
-	}
-	frames := progressFrames(t, pub, "onboarding")
+	frames := progressFrames(t, pub, "review")
 	var running []string
 	announced := map[string]bool{}
-	cap := 0
 	for _, frame := range frames {
 		round := frame.RoundNum + 1
-		// THE CAP IN FORCE WHEN THE FRAME WAS PUBLISHED: 2 until the judge grants
-		// more, then 6, never back, and never 2 on a round past the budget.
-		if frame.MaxRounds < cap {
-			t.Errorf("a round-%d frame states max %d after one stated %d", round, frame.MaxRounds, cap)
-		}
-		cap = frame.MaxRounds
-		if (frame.MaxRounds != 2 && frame.MaxRounds != 6) || frame.RoundCeiling != 8 ||
-			(round > 2 && frame.MaxRounds != 6) {
-			t.Errorf("a round-%d frame states max %d / ceiling %d", round, frame.MaxRounds, frame.RoundCeiling)
+		if frame.MaxRounds != open.MaxRounds {
+			t.Errorf("a round-%d frame states max %d", round, frame.MaxRounds)
 		}
 		if frame.RoundStartedAt.IsZero() {
 			t.Errorf("a round-%d frame names no start", round)
 		}
-		// A frame carries every round the phase has finished, on the phase's
-		// scale: each before its own, and its own once the response is read;
-		// while the request is out, the frame names that round untimed.
+		// A frame carries every round the phase has finished: each before its
+		// own, and its own once the response is read; while the request is out,
+		// the frame names that round untimed.
 		if n := len(frame.Rounds); n != round && n != round-1 {
 			t.Errorf("a round-%d frame carries %d timed rounds", round, n)
 		}
@@ -181,12 +155,8 @@ func TestProgressCarriesTheCurrentCapAndCeiling(t *testing.T) {
 			}
 		}
 	}
-	if last := frames[len(frames)-1]; last.MaxRounds != 6 {
-		t.Errorf("the phase's last frame states max %d, want the extended 6", last.MaxRounds)
-	}
-	// Every call announced WHILE it ran: the phase's three calls, in order.
-	want := []string{toolname.ReflectAndPersist, toolname.ReflectAndPersist, toolname.MarkOnboarded}
-	if !slices.Equal(running, want) {
+	// The submission announced WHILE it ran.
+	if want := []string{runner.SubmitReviewTool}; !slices.Equal(running, want) {
 		t.Errorf("running calls announced = %v, want %v", running, want)
 	}
 }
@@ -265,9 +235,8 @@ func TestACollectedRunStatesOneTimedRoundOverTheRun(t *testing.T) {
 		t.Fatalf("rounds_used = %d with %d timed rounds, want one round, timed",
 			done.RoundsUsed, len(done.Rounds))
 	}
-	if done.MaxRounds != 1 || done.RoundCeiling != 1 {
-		t.Errorf("max_rounds = %d, round_ceiling = %d: a phase of one round states a cap of one",
-			done.MaxRounds, done.RoundCeiling)
+	if done.MaxRounds != 1 {
+		t.Errorf("max_rounds = %d: a phase of one round states a cap of one", done.MaxRounds)
 	}
 	round := done.Rounds[0]
 	if round.StartedAt.Before(before) || round.StartedAt.After(afterLaunch) {

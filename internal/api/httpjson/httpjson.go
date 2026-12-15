@@ -693,8 +693,10 @@ const (
 	// 409, its detail naming the holder's seat, since when, and whether it is
 	// the caller under another credential or take.
 	CodeBrowserHeld Code = "browser_held"
-	// CodeControlNotHeld is a renewal of a seat's browser the caller no
-	// longer controls, 409, its detail naming how the tenure ended.
+	// CodeControlNotHeld is a gesture under a hold of a seat's browser the
+	// caller no longer has (a renewal, a hand-back, a batch of input, or a
+	// take asked again once the hold marked answered for it ended), 409, its
+	// detail naming how the tenure ended.
 	CodeControlNotHeld Code = "control_not_held"
 	// CodeControlUnavailable is a take of a ready browser that cannot hold
 	// its agent off, 409: its detail's `why` is `holder` for a holder that

@@ -31,7 +31,7 @@ func TestSeatsAreClaimedTheMomentTheClaimGateOpens(t *testing.T) {
 	b := bootstrap(t, func(b *config.Bootstrap) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	})
-	back, err := engine.OpenBackends(t.Context(), b, parsedCompany(t, companyDoc), nil)
+	back, err := engine.OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

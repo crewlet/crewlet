@@ -298,6 +298,47 @@ func (s *Server) AwaitClusterReady(ctx context.Context, replicas int) error {
 	return s.embedded.awaitClusterReady(ctx, js, replicas)
 }
 
+// AwaitLeafReady waits until this leaf's data link is up and the fleet's
+// JetStream answers across it: the wait [Server.Client] and the coordination
+// connection make before their first request, and a no-op on anything but a
+// leaf.
+//
+// Exported for callers of [Server.Conn], which skips that wait: a request sent
+// before the link carries the fleet's API is answered by the leaf's own
+// server, which runs no JetStream, or waits out its whole term.
+func (s *Server) AwaitLeafReady(ctx context.Context) error {
+	return s.awaitLink(ctx, false)
+}
+
+// AwaitLeaseLink is [Server.AwaitLeafReady] for the lease link, which
+// [Server.LeaseConn] rides: the wait [Queue.DialLeases] makes.
+func (s *Server) AwaitLeaseLink(ctx context.Context) error {
+	return s.awaitLink(ctx, true)
+}
+
+// awaitLink asks the wait for one of a leaf's links over a connection of its
+// own that rides that link, as the queue's own waits ask over theirs.
+func (s *Server) awaitLink(ctx context.Context, lease bool) error {
+	e := s.embedded
+	if e == nil {
+		return errors.New("jetstream: server is shut down")
+	}
+	as, await, which := e.auth.engine, e.awaitLeafReady, "data"
+	if lease {
+		as, await, which = e.auth.leases, e.awaitLeaseLink, "lease"
+	}
+	nc, err := e.connect(watched{}, as)
+	if err != nil {
+		return fmt.Errorf("jetstream: connect to wait for the leaf's %s link: %w", which, err)
+	}
+	defer nc.Close()
+	js, err := s.cfg.API().Client(nc)
+	if err != nil {
+		return fmt.Errorf("jetstream: open jetstream to wait for the leaf's %s link: %w", which, err)
+	}
+	return await(ctx, js)
+}
+
 // RoutePeers names the cluster members this server currently holds a route
 // to, sorted, and never itself.
 //

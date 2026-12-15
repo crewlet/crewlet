@@ -13,8 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -36,34 +34,6 @@ func waitForTurn(t *testing.T, n *node) {
 	waitFor(t, "the executor to run", func() bool {
 		return slices.Contains(n.model.seen(), "execute")
 	})
-}
-
-// The turn-start prefetch, end to end: a memory this seat wrote reaches the
-// prompt of the turn it bears on.
-//
-// The claim being tested is NOT "the block rendered" — the prefetch suite
-// covers that against fakes. It is that a real node, with a real store,
-// resolves the seat, reads its diary, ranks it in code and puts the result in
-// front of the executor. Every one of
-// those is a wire that was not connected before.
-
-// remember writes a memory as this seat's own, the way reflect_and_persist
-// does in a turn.
-func remember(t *testing.T, n *node, content string) {
-	t.Helper()
-	seat, ok := n.engine.Registry().ByHandle("ceo")
-	if !ok {
-		t.Fatal("no CEO seat")
-	}
-	diary := learning.NewDiary(n.engine.Backends().Store)
-	err := diary.Write(t.Context(), learning.DiaryEntry{
-		ID: "mem-" + content[:4], AgentID: seat.AgentID.String(),
-		Kind: learning.DiaryLong, Content: content,
-		Source: "test", CreatedAt: fleettime.New(nil, nil).Started(),
-	})
-	if err != nil {
-		t.Fatalf("write memory: %v", err)
-	}
 }
 
 // executorPrompt is the system prompt of the call that did the work.
@@ -93,41 +63,6 @@ func executorOffered(t *testing.T, n *node) []string {
 	}
 	t.Fatalf("no executor call was made; phases = %v", n.model.calls)
 	return nil
-}
-
-func TestASeatsOwnMemoryReachesTheExecutorsPrompt(t *testing.T) {
-	t.Parallel()
-	n := start(t)
-	waitForSeat(t, n, "ceo")
-	remember(t, n, "always use semantic commit messages on this repository")
-
-	n.wake(t, "ceo", "How did the week go?")
-	waitForTurn(t, n)
-
-	system := executorPrompt(t, n)
-	if !strings.Contains(system, "## Personal memory") {
-		t.Fatalf("the executor prompt has no memory section:\n%s", tail(system))
-	}
-	// Ranking is code, with no model choosing among the notes, so the seat's
-	// one note renders: its OWN store was read and the result put in the prompt.
-	if !strings.Contains(system, "semantic commit") {
-		t.Fatalf("the seat's own note did not render:\n%s", tail(system))
-	}
-}
-
-// A FRESH SEAT gets no memory section at all — not an empty one. A heading
-// with nothing under it tells the executor it has a memory it cannot read.
-func TestAFreshSeatGetsNoMemorySection(t *testing.T) {
-	t.Parallel()
-	n := start(t)
-	waitForSeat(t, n, "ceo")
-
-	n.wake(t, "ceo", "How did the week go?")
-	waitForTurn(t, n)
-
-	if system := executorPrompt(t, n); strings.Contains(system, "## Personal memory") {
-		t.Fatalf("a seat with nothing stored got a memory section:\n%s", tail(system))
-	}
 }
 
 // tail is the last of a long prompt, for a failure message that is readable.
@@ -199,8 +134,8 @@ roles:
 	}
 }
 
-// wakeWithPointer publishes a trigger that only NAMES what changed, which is
-// what the thin-trigger gate exists for — from the founder, by the Slack id the
+// wakeWithPointer publishes a trigger that only NAMES what changed, from the
+// founder, by the Slack id the
 // company document gives her seat, so the turn is worked for somebody the
 // company knows (a vendor's sender it cannot place is a stranger, for whom an
 // agent uses no app: ADR-0109).
@@ -215,9 +150,6 @@ func wakeWithPointer(t *testing.T, n *node, handle string) {
 			notify.ActorField:       "U0FOUNDER",
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
-		// THE FLAG the parser sets, and the only thing that tells the
-		// engine this body is a reference rather than the context.
-		ContextRequiresRecon: true,
 	}, events.TraceContext{})
 	if err := n.engine.Backends().Queue.Publish(t.Context(),
 		seatInbox(t, n, handle), ev); err != nil {

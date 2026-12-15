@@ -20,7 +20,7 @@ func TestSlugify(t *testing.T) {
 
 // TestDeriveAgentIDIsStable pins the derivation itself. The value is a
 // UUIDv5 over "{org}:{handle}" in a frozen namespace; a change here silently
-// orphans every seat's memory, so the constant is asserted rather than
+// orphans every seat's mailbox, so the constant is asserted rather than
 // merely exercised.
 func TestDeriveAgentIDIsStable(t *testing.T) {
 	t.Parallel()

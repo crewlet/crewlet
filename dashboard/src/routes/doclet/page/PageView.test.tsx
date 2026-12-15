@@ -87,7 +87,6 @@ const detail = (
   } as PageDetail["page"],
   revision: 40,
   skill: false,
-  onboarding: false,
   history: [
     {
       version: 14,
@@ -252,14 +251,12 @@ test("the kind is said where the page is not plain prose, and never in a state's
     { handle: "cto", last_at: "2026-09-24T10:00:00Z", count: 1, loaded: 0, offered: 1 },
   ];
   mount(<PageView id={ID} />, {
-    page: detail({ skill: true, onboarding: true, skill_loaded_by: loads }),
+    page: detail({ skill: true, skill_loaded_by: loads }),
     page_reads: reads(),
   });
   await settle();
   const props = document.querySelector(".knowledge-props")!;
-  expect(props.textContent).toContain(
-    "Onboarding, read first by every new seat · Tool skill, loaded as a skill by SWE in 30 days",
-  );
+  expect(props.textContent).toContain("Tool skill, loaded as a skill by SWE in 30 days");
   cleanup();
 
   // AN EMPTY LIST is the engine saying nobody loaded it; an ABSENT one is a

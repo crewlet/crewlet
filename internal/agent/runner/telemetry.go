@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
@@ -208,13 +207,9 @@ type Spend struct {
 	ToolExecutions []types.ToolExecution
 	ElidedCalls    []types.ElidedCalls
 
-	// ExecuteTools and AllTools are tool NAMES. ExecuteTools, the episode's
-	// tool sequence, keeps only the LAST round: earlier rounds were work the
-	// agent judged incomplete, and recall must not offer calls it did not
-	// stand behind. AllTools accumulates every round, because the work item's
-	// tool counts are a fact about the whole turn.
-	ExecuteTools []string
-	AllTools     []string
+	// AllTools is the tool NAMES of every executor round, because the work
+	// item's tool counts are a fact about the whole turn.
+	AllTools []string
 
 	// Outcome is the executor's last word: delivered, no_action, blocked, or
 	// the engine-written `incomplete`. The LAST one, the account a looping
@@ -229,15 +224,6 @@ type Spend struct {
 	Workers      int
 	WorkerInput  int
 	WorkerOutput int
-
-	// Judged, JudgeInput and JudgeOutput count the round-cap extension judge's
-	// calls and their cost, split because a task's charge adds them to its
-	// own input and output (ADR-0022). Kept out of the turn's totals for
-	// Workers' reason; they answer whether a seat's cost is its work or its
-	// arguing for more rounds.
-	Judged      int
-	JudgeInput  int
-	JudgeOutput int
 
 	// Rounds is the provider rounds the turn's completed phases ran, as each
 	// record states them (one per collected executor run, whose turns are its
@@ -290,15 +276,11 @@ func (s Spend) Calls() RecordCalls {
 }
 
 // Total is the turn's own token count: what its PHASES spent, which the phase
-// events sum to. Workers and extension judgements are reported in their own
-// fields ([Spend.Workers]).
+// events sum to. Workers are reported in their own fields ([Spend.Workers]).
 func (s Spend) Total() int { return s.InputTokens + s.OutputTokens }
 
 // WorkerTokens is what the turn's delegated workers cost between them.
 func (s Spend) WorkerTokens() int { return s.WorkerInput + s.WorkerOutput }
-
-// JudgeTokens is what the turn's extension judgements cost between them.
-func (s Spend) JudgeTokens() int { return s.JudgeInput + s.JudgeOutput }
 
 // recordWorker folds one finished delegated task into the tally, UNDER THE
 // LOCK: workers run concurrently.
@@ -312,14 +294,6 @@ func (s *Spend) recordWorker(mu *sync.Mutex, res subagent.Result) {
 	// the seat's grant.
 	s.Tools = types.SumToolTallies(s.Tools, toolTallies(res.Executions))
 	s.Refusals = types.SumRefusals(s.Refusals, refusalTallies(res.Executions))
-}
-
-// recordJudge folds one extension judgement into the turn's tally. No lock:
-// the judge runs on the phase's own goroutine, between tool-loop invocations.
-func (s *Spend) recordJudge(d extension.Decision) {
-	s.Judged++
-	s.JudgeInput += d.InputTokens
-	s.JudgeOutput += d.OutputTokens
 }
 
 // Spend reports what this turn has cost so far, under the workers' lock: a
@@ -367,10 +341,7 @@ func (s *Spend) record(rec phaseRecord, calls RecordCalls) {
 	s.Tools = types.SumToolTallies(s.Tools, toolTallies(rec.Result.Executions))
 	s.Refusals = types.SumRefusals(s.Refusals, refusalTallies(rec.Result.Executions))
 	if rec.Phase == phase.Execute {
-		names := toolNames(rec.Result.Executions)
-		// REPLACED, not appended: see [Spend.ExecuteTools].
-		s.ExecuteTools = names
-		s.AllTools = append(s.AllTools, names...)
+		s.AllTools = append(s.AllTools, toolNames(rec.Result.Executions)...)
 		if rec.Decision != "" {
 			s.Outcome = rec.Decision
 		}
@@ -426,9 +397,8 @@ func refusalTallies(execs []toolloop.Execution) []types.RefusalTally {
 	return types.SumRefusals(out)
 }
 
-// toolNames is the called tools in order, REPEATS KEPT: the episode recalls
-// the sequence, and "search, read, read, reply" is a different procedure from
-// "search, read, reply".
+// toolNames is the called tools in order, REPEATS KEPT: the work item's tool
+// counts count every call.
 func toolNames(execs []toolloop.Execution) []string {
 	if len(execs) == 0 {
 		return nil
@@ -511,9 +481,8 @@ func (e emitter) prompted(ctx context.Context, ph phase.Phase, iteration int,
 		RoundNum: openingRound,
 		// The cap from the first frame, so a live row can say "of 8"
 		// before the model has answered once.
-		MaxRounds:    caps.max,
-		RoundCeiling: caps.ceiling,
-		WorkItem:     e.workItem(),
+		MaxRounds: caps.max,
+		WorkItem:  e.workItem(),
 	}, e.traceFor(ctx)))
 }
 
@@ -522,8 +491,8 @@ func (e emitter) prompted(ctx context.Context, ph phase.Phase, iteration int,
 // the page behind each skill it listed. A READ, because a catalogue line is
 // the page's own summary in front of the model; counting only loaded bodies
 // would report the pages every phase sees as unread. ONE EVENT PER RENDER,
-// never per skill, so the catalogue's size stays off the stream (why
-// internal/learning keeps its per-offer stamp off it). Nothing is recorded for
+// never per skill, so the catalogue's size stays off the stream. Nothing is
+// recorded for
 // an empty render, a runner with no publisher, or one with no turn.
 func (e emitter) skillsInjected(ctx context.Context, ph phase.Phase, offerings [][]skills.Skill) {
 	if !e.on() || e.turn.Context == nil {
@@ -557,22 +526,10 @@ func (e emitter) skillsInjected(ctx context.Context, ph phase.Phase, offerings [
 const openingRound = -1
 
 // roundCaps is a phase's round allowance as a live row and a record state it:
-// the cap it is running under now, and the most that cap can be raised to.
+// the cap it is running under. A type of its own, so it cannot be transposed
+// with the round and iteration ints every emitter takes beside it.
 type roundCaps struct {
-	max     int
-	ceiling int
-}
-
-// capsOf states a phase's allowance for the round cap it is running under. The
-// ceiling is the extension policy's when extensions are on, NEVER below the
-// cap: a lower ceiling would tell a reader the phase overran a limit it never
-// had.
-func capsOf(policy extension.Policy, maxRounds int) roundCaps {
-	ceiling := maxRounds
-	if policy.Enabled {
-		ceiling = max(ceiling, policy.Ceiling)
-	}
-	return roundCaps{max: maxRounds, ceiling: ceiling}
+	max int
 }
 
 // workItem is the item the turn is charged to as the turn knows it now, or
@@ -798,7 +755,6 @@ func (e emitter) progress(ctx context.Context, ph phase.Phase, iteration int, wo
 		Steers:           rounds.Steers,
 		RoundsElided:     rounds.Elided,
 		MaxRounds:        caps.max,
-		RoundCeiling:     caps.ceiling,
 		RoundStartedAt:   res.RoundStartedAt,
 		RunStartedAt:     utcOrZero(res.RunStartedAt),
 		RunningCalls:     running,
@@ -846,10 +802,10 @@ type phaseRecord struct {
 	// Caps is the allowance the phase ended under.
 	Caps roundCaps
 
-	// Decision is the phase's structured verdict: the executor's outcome,
-	// the reviewer's decision, "done" on a marked onboarding pass. A STRING
-	// because the phases put different enums in it ([turn.Outcome],
-	// [phase.Decision]); callers render theirs through String().
+	// Decision is the phase's structured verdict: the executor's outcome, the
+	// reviewer's decision. A STRING because the phases put different enums in
+	// it ([turn.Outcome], [phase.Decision]); callers render theirs through
+	// String().
 	Decision string
 
 	// Rescued marks a phase whose submit tool never fired, so its payload
@@ -885,63 +841,6 @@ type phaseRecord struct {
 	// shows why the call it drew in flight never answered.
 	Failed bool
 	Err    error
-}
-
-// judged reports one round-cap extension judgement, as a phase nested under
-// the phase that ran out of rounds. THE JUDGE IS A MODEL CALL outside the
-// tool loop's metering, so without this record it has no card, no row in the
-// token breakdown and no charge, and a misconfigured judge rescuing every
-// phase looks like phases that deserved no extension.
-func (e emitter) judged(ctx context.Context, host phase.Phase, iteration, hostRound int,
-	granted int, d extension.Decision, began time.Time, took time.Duration, day string,
-) {
-	// Tallied first, as everywhere here: the turn's own accounting must not
-	// depend on whether anyone is listening.
-	e.tally.recordJudge(d)
-	if !e.on() {
-		return
-	}
-	verdict := "rescue"
-	if granted > 0 {
-		verdict = "extend"
-	}
-	e.publish(ctx, events.New(types.AgentPhaseCompleted{
-		Agent:     e.turn.AgentID,
-		RoleName:  e.role,
-		TurnID:    e.turn.RunID,
-		SeatEpoch: e.turn.SeatEpoch,
-		WorkKey:   e.turn.WorkKey,
-		Phase:     types.PhaseJudge,
-		// NESTED under the phase that asked, as the dashboard's grouping
-		// expects of every non-turn phase.
-		HostPhase:     types.Phase(host),
-		HostIteration: iteration,
-		// The round the host had reached when it ran out: the judge sits
-		// AFTER it on a timeline.
-		HostRound:        hostRound,
-		Iteration:        iteration,
-		Model:            d.Model,
-		ProviderKey:      d.ProviderKey,
-		Trigger:          e.turn.Trigger,
-		InputTokens:      d.InputTokens,
-		OutputTokens:     d.OutputTokens,
-		TotalTokens:      d.Tokens(),
-		CacheReadTokens:  d.CacheRead,
-		CacheWriteTokens: d.CacheWrite,
-		// The judge's one call, in the day its charge counted in.
-		SpendDays: e.spendDays(judgeDays(day, d)),
-		StartedAt: began.UTC(),
-		WorkItem:  e.workItem(),
-		// `Notes` is the judge's reason: what makes a rescue readable, and on
-		// failure the only thing naming what went wrong.
-		Decision: verdict,
-		Notes:    recordedText(d.Reason, notesBytes),
-		// ITS OWN DURATION: a slow judge is a stall its host phase's duration
-		// absorbs unnamed, and a nested phase publishes no
-		// agent_phase_started to subtract from.
-		DurationMS:      int(took / time.Millisecond),
-		ConversationKey: e.turn.ConversationKey,
-	}, e.traceFor(ctx)))
 }
 
 // subagentCompleted closes ONE sub-agent, as a phase nested under the Execute
@@ -1020,11 +919,9 @@ func (e emitter) subagentCompleted(ctx context.Context, res subagent.Result) {
 		SpendDays:        e.spendDays(res.Days),
 		RoundsUsed:       res.Rounds,
 		ExhaustedRounds:  res.Exhausted,
-		// A worker has no extension: its cap is its ceiling.
-		MaxRounds:    res.MaxRounds,
-		RoundCeiling: res.MaxRounds,
-		StartedAt:    utcOrZero(res.StartedAt),
-		WorkItem:     e.workItem(),
+		MaxRounds:        res.MaxRounds,
+		StartedAt:        utcOrZero(res.StartedAt),
+		WorkItem:         e.workItem(),
 		// THE WORKER'S OWN WALL CLOCK: a fan-out runs in parallel under one
 		// cap, so which worker was slow is the question, and a nested phase
 		// publishes no start to subtract.
@@ -1104,7 +1001,6 @@ func (e emitter) completed(ctx context.Context, rec phaseRecord) {
 		RoundsUsed:       rec.Result.RoundsUsed,
 		ExhaustedRounds:  rec.Exhausted,
 		MaxRounds:        rec.Caps.max,
-		RoundCeiling:     rec.Caps.ceiling,
 		StartedAt:        utcOrZero(rec.StartedAt),
 		WorkItem:         e.workItem(),
 		// WHICH ROUND WAS EXPENSIVE, the question the token total raises.
@@ -1491,14 +1387,4 @@ func (e emitter) traceFor(ctx context.Context) events.TraceContext {
 		return tracing.TraceOf(ctx)
 	}
 	return e.turn.Trace
-}
-
-// judgeDays is the round-cap judge's one call as the days a record carries:
-// its tokens in the day its charge counted in, none where nothing named one.
-func judgeDays(day string, d extension.Decision) []toolloop.DaySpend {
-	if day == "" {
-		return nil
-	}
-	return []toolloop.DaySpend{{Day: day, Charges: 1, Usage: llm.Usage{
-		Input: d.InputTokens, Output: d.OutputTokens, CacheRead: d.CacheRead, CacheWrite: d.CacheWrite}}}
 }

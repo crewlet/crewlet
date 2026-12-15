@@ -95,9 +95,14 @@ func SlowLeaf(t testing.TB, rate int64) Across {
 	}
 	t.Cleanup(leaf.Shutdown)
 	// THE MEMBER'S FIRST, which creates the buckets; the leaf's adopts
-	// them, asked across its link once it is up.
+	// them, asked across its link once it carries the fleet's API, as a
+	// node's own boot waits for it ([js.Server.AwaitLeafReady]).
+	onMember := open(t, client(t, "member", member), kv.InProcess)
+	if err := leaf.AwaitLeafReady(t.Context()); err != nil {
+		t.Fatalf("the leaf's link across the slow link: %v", err)
+	}
 	return Across{
-		Member:       open(t, client(t, "member", member), kv.InProcess),
+		Member:       onMember,
 		Leaf:         open(t, client(t, "leaf", leaf), kv.AcrossLink),
 		LeafBroker:   leaf,
 		MemberBroker: member,

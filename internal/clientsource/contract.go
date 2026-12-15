@@ -67,9 +67,9 @@ type Entry struct {
 // and would have gone on agreeing while one of them was edited; a second
 // question about a declaration belongs in the gate that already owns it.
 //
-// A declaration NO SCREEN IMPORTS is still a row when a gate reads it: the
-// memory answer's row types are declared once and composed into the one
-// interface a screen names, and each of them is a shape the engine sends.
+// A declaration NO SCREEN IMPORTS is still a row when a gate reads it: an
+// answer's row types are declared once and composed into the one interface a
+// screen names, and each of them is a shape the engine sends.
 var contract = []Entry{
 	// categories.ts
 	{"CATEGORIES", ReadLiteral, "internal/events.TestCategoryChipsAreTheEngines"},
@@ -78,7 +78,6 @@ var contract = []Entry{
 	{"WENT_WRONG", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"GIVEN", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"DID", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
-	{"LEFT_BEHIND", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"TURN_STOP", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 	{"ABSORBED", ReadLiteral, "internal/events/types.TestTurnBandsNameOnlyTurnScopedEvents"},
 
@@ -445,14 +444,6 @@ var contract = []Entry{
 	{"SetupRedirectStep", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupPublicView", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupConsentRevocation", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
-
-	// memory.ts
-	{"AgentMemory", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"AgentEpisode", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"DiaryEntry", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"Episode", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"MemoryOverview", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
-	{"MemoryOverviewSeat", ReadInterface, "internal/api/queries.TestTheMemoryScreenReadsWhatThisAnswerSends"},
 
 	// sessions.ts
 	{"ExecutorSessionsAnswer", ReadInterface,

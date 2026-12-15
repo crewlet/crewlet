@@ -139,8 +139,8 @@ providers:
     model: text-embedding-3-large       # the model decides the vector width
                                         # (3072 here), so there is no
                                         # `dimensions` to set
-    api_key: "${OPENAI_API_KEY}"        # used by the agent-learning subsystem
-                                        # (diary vector search + episode recall)
+    api_key: "${OPENAI_API_KEY}"        # what knowledge and work searches
+                                        # rank by meaning with
   sandbox:                              # where every seat's executor runs: its harness's
                                         # own run, in a box on this machine
     local:
@@ -245,7 +245,7 @@ units:
         backstory: "Full-stack engineer who writes clean, tested code"
 ```
 
-> **Set `handle` now, and keep it.** The handle is the seat's identity twice over: an agent's durable id is a UUIDv5 over `"<company name>:<handle>"` (`org.DeriveAgentID`), and every `lead:` and `manages:` resolves through it. Changing a handle, *or the company `name`*, mints a new id and orphans that seat's diary and onboarding markers; a handle change also orphans what is kept under the handle itself (its episodes). The seat keeps working, without what was orphaned.
+> **Set `handle` now, and keep it.** The handle is the seat's identity twice over: an agent's durable id is a UUIDv5 over `"<company name>:<handle>"` (`org.DeriveAgentID`), and every `lead:` and `manages:` resolves through it. Changing a handle, *or the company `name`*, mints a new id and orphans what is keyed on it (the seat's mailbox, with the mail waiting in it, and its budget counters); a handle change also orphans what is kept under the handle itself (its executor sessions). The seat keeps working, without what was orphaned.
 > A seat that leaves `handle` unset gets one derived from its `name`, and every write stores it, so an edit of the *stored* company (the org builder, `PATCH /config`, the per-entity routes) keeps it when a name is corrected. A *file* does not: every import of one (`crewlet config import`, `crewlet run -import-company`) mints a missing handle afresh from the file's name, so correcting a name in a file without the handle replaces the seat. Declare `handle` on every seat, and `id` on every unit, in any file you keep. With its handle declared, a seat's `name` is display only, so renaming is free. See [Agent Runtime](../concepts/agent-runtime.md#seat-definition-and-the-runner).
 
 ### LLM options
@@ -287,7 +287,7 @@ crewlet llm login plan -capture-token   # or mint a headless token into the secr
 
 An entry on a **key** needs only the key, exported or stored with `crewlet secrets set ANTHROPIC_API_KEY`. Before the node's first start, or with it stopped, a captured token and a stored key both go straight into the fleet's [secret store](../concepts/secret-store.md), sealed under the keyring [step 3](#3-run-it) exports: the command starts the node's own broker on `stream.store_dir`, listening on nothing, writes, and stops it; the engine adopts that store at start. While the command holds the store, `crewlet run` on the node is refused, naming its pid (two brokers on one directory would corrupt it). Once the node runs, the same commands go through its API instead, with a Tier A token in `CREWLET_API_TOKEN`. Either way, `crewlet llm doctor` checks every entry end to end (the binary, its version, how it is signed in, and a real tool call) before a seat depends on it. Each seat gets its own isolated harness home, so agents never inherit one another's sessions or memory; that, every sign-in route and the other harnesses are in [LLM Backends](../concepts/llm-backends.md).
 
-Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_judge` and `llm_triage` (the round-cap judge, a busy seat's wake triage) at a fast, cheap entry: each of those calls pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model. Embeddings (`providers.embeddings`) power the agent-learning subsystem and are the one model call the engine makes itself, to any OpenAI-compatible endpoint via `base_url`.
+Useful knobs: different roles can use different entries (executives on a frontier model, junior agents on a cheaper one), and a role's `llm` also accepts a **list**: `llm: [plan, default]` runs on the flat-rate plan and falls through to the metered key while the plan's window is spent. Point a role's `llm_triage` (a busy seat's wake triage) at a fast, cheap entry: each triage pays a harness launch under a fixed deadline; see [Auxiliary work and latency](../concepts/llm-backends.md#auxiliary-work-and-latency). There is no temperature, effort or output cap to set: each harness configures its own model. Embeddings (`providers.embeddings`) power semantic search over the knowledge base and the tracker and are the one model call the engine makes itself, to any OpenAI-compatible endpoint via `base_url`.
 
 ### Token budgets (optional)
 
@@ -439,10 +439,9 @@ it fires again and that turn continues the first one's session, told how it
 ended: a schedule is a conversation of the seat that runs it
 ([Scheduling](../concepts/scheduling.md#each-fire-continues-the-last-fires-session)),
 so every fire pays for the whole session.
-Execute both decides and acts; Review judges what the round landed. A seat's
-very first turn runs Onboarding before them, where the agent reads its own
-team's pages once. A finished phase updates in place, so you can read one while
-the next runs. [Turn Engine](../concepts/turn-engine.md) is what each does.
+Execute both decides and acts; Review judges what the round landed. A finished
+phase updates in place, so you can read one while the next runs.
+[Turn Engine](../concepts/turn-engine.md) is what each does.
 
 Follow the turn to **Worklet** and **Doclet**, both the engine's own:
 `tracker.backend` defaults to `worklet` and `knowledge.backend` to `doclet`, so
@@ -499,13 +498,13 @@ client at `/operator/mcp` with your API token:
 ```
 
 It gets the same tracker, knowledge-base and chat tools a seat holds (twenty
-over the tracker, five over the pages and nine in the chat) and thirty-one
+over the tracker, five over the pages and nine in the chat) and thirty-two
 more that no seat is given: the saved views, the catalogue write, a person's own
 queue, inbox, pins, Home board and Ask Crewlet instructions, the trash, the board drag, the chat's furniture (making
 a room, opening a conversation, a room's settings and membership, editing and
 taking back a message, how far you have read), and the gestures a person
 makes about the company rather than its work: pausing and resuming a seat,
-running one of its schedules now, steering a running turn, answering an
+resetting the plans a seat's conversation carries, running one of its schedules now, steering a running turn, answering an
 executor's question, asking for a read of one of the atlas's sources now
 and, where the company hosts its code, reading who read a unit's repository and marking your own code notices
 and the files of a change you viewed. With the Atlas permission it also gets the

@@ -143,13 +143,11 @@ func TestAnApplyRestoresTheBundleOnlyForARevisionItPublishes(t *testing.T) {
 // nothing can refuse the revision. A turn can start the moment the pointer
 // moves, so a later restore lets the epoch's first call run signed out; one
 // before a stage that can still refuse writes a login for a revision never
-// published. Apply's reflection workers, serving the running seats from their
-// swap, are swapped in only after the restore too. No order is visible from
-// outside a running node, so the calls are read out of the source.
+// published. No order is visible from outside a running node, so the calls are
+// read out of the source.
 //
 // Mutation: move the restore below installEpoch in New or in Apply, or above
-// any `return configplane.StatusError` in Apply, or move Apply's
-// installReflection above the restore or below installEpoch, and this is red.
+// any `return configplane.StatusError` in Apply, and this is red.
 func TestTheBundleIsRestoredBeforeTheEpochIsCurrent(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"New", "Apply"} {
@@ -163,16 +161,6 @@ func TestTheBundleIsRestoredBeforeTheEpochIsCurrent(t *testing.T) {
 		}
 		if name != "Apply" {
 			continue
-		}
-		switch swap := firstCall(fn, "installReflection"); {
-		case swap == token.NoPos:
-			t.Error("Apply never swaps the revision's reflection workers in")
-		case swap < restore:
-			t.Error("Apply swaps the revision's reflection workers in before its bundles are restored, " +
-				"so a pass on the revision's models runs signed out")
-		case swap > install:
-			t.Error("Apply swaps the revision's reflection workers in after the epoch is current, so " +
-				"the epoch's seats reflect on the previous revision's org and models meanwhile")
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			ret, ok := n.(*ast.ReturnStmt)

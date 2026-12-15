@@ -154,6 +154,43 @@ func planRestore(runner string, paths Paths, in string) string {
 	return strings.Join(steps, " && ")
 }
 
+// PlansResettable reports whether a person may reset the plans of a session
+// runner wrote, and where not, why, in words a person reads: only a runner
+// keeping them apart from its record ([planFiles]) can drop them before its
+// harness starts, a record never being rewritten.
+func PlansResettable(runner string) (bool, string) {
+	row, known := sessionPlans[runner]
+	switch {
+	case !known:
+		return false, fmt.Sprintf("this build runs no harness %q in a box", runner)
+	case row.Kind == planInRecord:
+		return false, "its plans are kept in the conversation record, which is never rewritten"
+	case row.Kind == planNone:
+		return false, "this harness keeps no plans"
+	}
+	return true, ""
+}
+
+// planDrop is shell removing each of runner's plan files the session "$s"
+// names, wherever the box holds them: the gate's last step where a person
+// reset the session's plans ([Session.DropsPlans]), so neither the restored
+// copy nor the box's own reaches the harness. "" for a runner keeping none
+// apart, whose plans are its record's ([planInRecord]) or nowhere.
+func planDrop(runner string, paths Paths) string {
+	row := sessionPlans[runner]
+	if row.Kind != planFiles {
+		return ""
+	}
+	q := shellword.Quote
+	root := row.Root(paths)
+	steps := make([]string, 0, len(row.Paths))
+	for _, p := range row.Paths {
+		rel, _ := planShellPath(p.Pattern)
+		steps = append(steps, "rm -rf "+q(root)+"/"+rel)
+	}
+	return strings.Join(steps, "; ")
+}
+
 // planShellPath is a pattern as a shell word relative to its root, the
 // session's id as "$s" and no trailing slash, and the test that finds it: -d
 // for a directory, -f for a file.
