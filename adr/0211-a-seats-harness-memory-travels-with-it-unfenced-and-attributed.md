@@ -16,6 +16,7 @@
   - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
   - `internal/sandbox/executor.TestABoxsHermesConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
+  - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
   - `internal/sandbox.TestAnApplyNoDataNodeTookIsNamedOnTheRun`
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
