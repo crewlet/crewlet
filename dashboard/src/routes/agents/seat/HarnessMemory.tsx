@@ -14,6 +14,9 @@
  * many more, whether any came from outside the company and whether it read
  * the web. Those marks are why a part is worth reading: a note a turn wrote
  * after reading an outsider's words is one a reader checks before trusting.
+ * What a harness's newest apply left out (a file its launch delivered, one
+ * past a bound, one the harness was still writing) heads its panel, read off
+ * the log, so it outlives the run whose take it was.
  *
  * # Plain text, never markup
  *
@@ -33,6 +36,7 @@ import { href, useRoute } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { fmtBytes, fmtDateTime, plural, relTime } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
+import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
@@ -43,6 +47,7 @@ import type {
   HarnessFilePart,
   HarnessMemoryAnswer,
   HarnessMemoryFile,
+  HarnessMemoryLeftOut,
   HarnessMemorySet,
   HarnessTurnRead,
 } from "~/contract/harnessMemory.ts";
@@ -140,6 +145,7 @@ export function HarnessSets({
             <h4 className="mono">{set.harness}</h4>
             <span className="t-caption">{plural(set.files.length, "file")}</span>
           </div>
+          {set.left_out && <SetLeftOut left={set.left_out} now={now} />}
           <div className="list">
             {set.files.map((file) => (
               <HarnessFileRow
@@ -154,6 +160,28 @@ export function HarnessSets({
         </section>
       ))}
     </div>
+  );
+}
+
+/**
+ * What a set's newest apply left out, file by file, and the turn whose take it
+ * was: kept on the log beside the set, so it reads the same after the run is
+ * gone.
+ */
+export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: number }) {
+  return (
+    <Callout variant="warning" title="Left out of the last apply">
+      <div className="col gap-1">
+        {left.files.map((f) => (
+          <span key={f.path} className="t-caption">
+            <span className="mono">{f.path}</span>: {leftOutWords(f.why)}
+          </span>
+        ))}
+        {left.more > 0 && <span className="t-caption">and {plural(left.more, "file")} more</span>}
+        <TurnLink turn={left.turn_id} words="Taken from turn" />
+        <span className="t-caption">{relTime(left.at, now)}</span>
+      </div>
+    </Callout>
   );
 }
 
@@ -273,13 +301,13 @@ export function HarnessPartView({ path, part }: { path: string; part: HarnessFil
   );
 }
 
-/** The turn that wrote a part, as a link to its session in the Sessions section below. */
-function TurnLink({ turn }: { turn: string }) {
+/** A turn, as a link to its session in the Sessions section below, after words. */
+function TurnLink({ turn, words = "Written by turn" }: { turn: string; words?: string }) {
   const route = useRoute();
   const opens = href(route.path, { ...Object.fromEntries(route.query), session: turn });
   return (
     <span className="t-caption">
-      Written by turn{" "}
+      {words}{" "}
       <a className="t-link mono prose-link" href={opens}>
         {turn}
       </a>
@@ -290,7 +318,8 @@ function TurnLink({ turn }: { turn: string }) {
 /** What the turn that wrote a part had read: its authors, and the two marks. */
 export function TurnReadMarks({ read }: { read: HarnessTurnRead }) {
   const who = read.authors.map((a) => (a.seat ? a.seat : AUTHOR_KIND_LABELS[a.kind]));
-  if (read.more_authors > 0) who.push(`+${read.more_authors} more`);
+  if (read.more_authors_past) who.push(`over ${read.more_authors} more`);
+  else if (read.more_authors > 0) who.push(`+${read.more_authors} more`);
   return (
     <div className="row gap-1 wrap">
       {who.length > 0 ? (

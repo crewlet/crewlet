@@ -74,6 +74,7 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { indexOrg, nameOfIn, useSeatBadgeOf, type NameOf } from "~/lib/seats.ts";
 import { useRuns } from "~/lib/runs.ts";
+import { leftOutWords } from "~/lib/memoryLeftOut.ts";
 import { RunQuestionLine } from "~/components/RunQuestion.tsx";
 import { deliveredLine, fromPhaseEvent, type PhaseRecord, type PushedRef } from "~/lib/phases.ts";
 import { changePath, parseChangeRef, refName } from "~/lib/code.ts";
@@ -401,22 +402,11 @@ export function BridgeSummary({ run }: { run: ExecutorRow }) {
   );
 }
 
-/** Each reason a take of a run's harness memory leaves a file out, in words. */
-const memoryLeftOutWhy: Record<string, string> = {
-  too_large: "past the size a file may be",
-  not_text: "not text",
-  bad_path: "a path the memory cannot hold",
-  over_set: "past what the seat's memory holds",
-  no_room: "the object store had no room",
-  delivered: "the launch's own file, not the seat's",
-  unbased: "its box no longer said what it was given",
-  unapplied: "no data node could apply it yet",
-};
-
 /**
- * What the take of a run's harness memory left out, file by file: an apply no
- * data node took is otherwise read only in a node's log. Nothing where the
- * take left nothing out.
+ * What the take of a run's harness memory left out, file by file. What an
+ * applied take left out also stays on the seat's Memory tab; one no data node
+ * applied is read here and in a node's log alone. Nothing where the take left
+ * nothing out.
  */
 export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
   const left = run.memory_left_out;
@@ -428,7 +418,7 @@ export function MemoryLeftOutSummary({ run }: { run: ExecutorRow }) {
       <div className="t-label">Memory left out</div>
       {files.map((f) => (
         <span key={f.path} className="t-caption">
-          <InlineCode>{f.path}</InlineCode>: {memoryLeftOutWhy[f.why] ?? f.why}
+          <InlineCode>{f.path}</InlineCode>: {leftOutWords(f.why)}
         </span>
       ))}
       {more > 0 && <span className="t-caption">and {plural(more, "file")} more</span>}
