@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // A READ'S ERROR STREAM IS GIVEN ONLY WHAT ITS WAIT LEAVES. The host hands its
@@ -122,8 +123,15 @@ func TestAReadOfABoxCountsWhatItWithholdsToTheNodesMeter(t *testing.T) {
 
 // countedMeter is a meter a case hands a node, keeping what it is told.
 type countedMeter struct {
-	mu  sync.Mutex
-	got []Withholding
+	mu   sync.Mutex
+	got  []Withholding
+	gaps []types.SpendGap
+}
+
+func (m *countedMeter) SpendGap(gap types.SpendGap, _ string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gaps = append(m.gaps, gap)
 }
 
 func (m *countedMeter) Withheld(w Withholding) {

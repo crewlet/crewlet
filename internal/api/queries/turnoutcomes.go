@@ -29,6 +29,11 @@ type TurnOutcomeRow struct {
 	// Nothing is the turns that committed nothing, and NothingTokens their spend.
 	Nothing       int64 `json:"nothing"`
 	NothingTokens int64 `json:"nothing_tokens"`
+	// Gapped is how many of the turns' runs had spend their runner could not
+	// read whole, so Tokens is a lower bound (types.SpendGap), and
+	// NothingGapped the same of the turns that committed nothing.
+	Gapped        int64 `json:"gapped,omitempty"`         //wiregate:absent-is-zero no run went unread, so the figures are whole
+	NothingGapped int64 `json:"nothing_gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 // turnOutcomes answers `turn_outcomes` over the window `tokens` reads
@@ -74,9 +79,11 @@ func foldTurnOutcomes(rows []usage.TurnLedgerRow, chart map[string]chartSeat, ag
 		o := &out[i]
 		o.Turns += r.Turns
 		o.Tokens += spent
+		o.Gapped += r.Gapped
 		if types.TurnOutcome(r.Outcome) == types.OutcomeNothing {
 			o.Nothing += r.Turns
 			o.NothingTokens += spent
+			o.NothingGapped += r.Gapped
 		}
 	}
 	slices.SortFunc(out, func(a, b TurnOutcomeRow) int {

@@ -107,12 +107,17 @@ type TurnTokens struct {
 	Output     int `json:"output,omitempty"`
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
+	// Gapped is how many of the runs summed here had spend their runner could
+	// not read whole ([SpendGap]), so the figures are a lower bound, or
+	// unknown where they are zero.
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 // Plus is t and o summed.
 func (t TurnTokens) Plus(o TurnTokens) TurnTokens {
 	return TurnTokens{Input: t.Input + o.Input, Output: t.Output + o.Output,
-		CacheRead: t.CacheRead + o.CacheRead, CacheWrite: t.CacheWrite + o.CacheWrite}
+		CacheRead: t.CacheRead + o.CacheRead, CacheWrite: t.CacheWrite + o.CacheWrite,
+		Gapped: t.Gapped + o.Gapped}
 }
 
 // WakeOf is what woke a turn, as the turn ledger keys it: the object's kind and

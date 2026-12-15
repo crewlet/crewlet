@@ -22,7 +22,6 @@ import {
 import { ArrowRightGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { decisionsHref } from "~/components/DecisionRow.tsx";
-import { fmtCount } from "~/lib/format.ts";
 import { useConnection, useOrgBudget, useOrg } from "~/lib/store-hooks.ts";
 import { configWriteAccess, linkOf } from "~/lib/useWriteAccess.ts";
 import { WORKLET, accessNames } from "~/lib/access.ts";
@@ -46,6 +45,7 @@ import {
 } from "./model.ts";
 import { remedyOffer } from "~/lib/remedy.ts";
 import type { Remedy } from "~/protocol/remedy.ts";
+import { spendFigure } from "~/lib/spend.ts";
 
 /**
  * The five figures, in the order the row draws them by default. A board's
@@ -369,7 +369,7 @@ function TokensTile({
   return (
     <StatCard
       label={label}
-      value={fmtCount(total)}
+      value={spendFigure(total, spend.data.totals.gapped)}
       trend={
         week ? (
           <Meter

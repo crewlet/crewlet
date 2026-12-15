@@ -704,6 +704,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 			out.spent = &spent
 		}
 	}
+	if gapper, ok := events.(spendGapper); ok {
+		out.gap, out.gapWhy = gapper.spendGap()
+	}
 	if reader, ok := events.(contextReader); ok {
 		out.request = reader.request()
 	}

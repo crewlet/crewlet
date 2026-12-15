@@ -31,7 +31,7 @@ import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
-import { fmtCount, fmtExact } from "~/lib/format.ts";
+import { fmtExact } from "~/lib/format.ts";
 import { useTimeRange } from "~/lib/useTimeRange.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -40,6 +40,7 @@ import type { WorkSummary } from "~/protocol/types.ts";
 import { useMemo } from "react";
 import { expensiveTasksParams, spendOffer, spendWindowParams, taskFacts } from "./model.ts";
 import { itemRef } from "./ExpensiveTasksCard.tsx";
+import { spendFigure } from "~/lib/spend.ts";
 
 /** How many the list asks for: Worklet's page ceiling for one answer. */
 export const TASK_ROWS = 50;
@@ -170,7 +171,10 @@ export function ExpensiveTasks() {
                         }}
                       />
                     </span>
-                    <TableNumberCell value={r.spend?.tokens} format={fmtCount} />
+                    <TableNumberCell
+                      value={r.spend?.tokens}
+                      format={(n) => spendFigure(n, r.spend?.gapped)}
+                    />
                   </span>
                 ),
               },

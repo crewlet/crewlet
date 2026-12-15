@@ -447,6 +447,14 @@ type Result struct {
 	CacheWriteTokens int
 	CostUSD          float64
 
+	// SpendGap is how the spend above falls short of what the run spent, where
+	// its runner could not read it whole: unknown (no figure, the counts zero)
+	// or cut (a lower bound). Zero where it read it whole, and on a result from
+	// an older build, which marks none. SpendGapWhy is which read fell short,
+	// one of Crewlet's own phrases ([types.SpendGapWhy]).
+	SpendGap    types.SpendGap
+	SpendGapWhy types.SpendGapWhy
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.

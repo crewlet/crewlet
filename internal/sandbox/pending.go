@@ -456,6 +456,9 @@ type RunStop struct {
 	OutputTokens     int  `json:"output_tokens,omitempty"`
 	CacheReadTokens  int  `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int  `json:"cache_write_tokens,omitempty"`
+	// SpendGap is how those figures fall short of what the run spent
+	// ([Result.SpendGap]): unknown for a box that could not be read.
+	SpendGap types.SpendGap `json:"spend_gap,omitempty"`
 }
 
 // Stoppable are the statuses a stop ENDS: a run whose job is out in a box with
@@ -480,6 +483,8 @@ type StopCollection struct {
 	OutputTokens     int
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// SpendGap is how they fall short of what the run spent ([RunStop.SpendGap]).
+	SpendGap types.SpendGap
 
 	// Charged, CompanyCharged, ChargedIn and Published are
 	// [PendingRun.Charged], [PendingRun.CompanyCharged], [PendingRun.ChargedIn]
@@ -1296,6 +1301,10 @@ type PendingRun struct {
 	// ParkedInputTokens for the same charge ([ResumeRequest.CacheReadTokens]).
 	ParkedCacheReadTokens  int `json:"parked_cache_read_tokens,omitempty"`
 	ParkedCacheWriteTokens int `json:"parked_cache_write_tokens,omitempty"`
+	// ParkedSpendGap is how the parked figures fall short of what the job spent
+	// ([Result.SpendGap]): absent where they are whole, and on a row an older
+	// build wrote, which marks none.
+	ParkedSpendGap types.SpendGap `json:"parked_spend_gap,omitempty"`
 
 	// AskedAt is the instant the question was put, taken before it was
 	// announced, so before anybody could have read it.
@@ -3108,6 +3117,8 @@ type Clarification struct {
 	// ([PendingRun.ParkedCacheReadTokens]).
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// SpendGap is how those figures fall short ([PendingRun.ParkedSpendGap]).
+	SpendGap types.SpendGap
 
 	// Answerers is who may answer, resolved from Audience against the chart
 	// ([PendingRun.AudienceHandles]).

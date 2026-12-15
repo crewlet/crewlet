@@ -642,7 +642,9 @@ turn_completed             # the record that ends a turn; its `turn` tally
                            # committed writes recorded: an item moved, a page
                            # saved, or code pushed, merged or reviewed is
                            # moved; comments, answers to asks and chat posts
-                           # are words) and `tokens` (its model spend)
+                           # are words) and `tokens` (its model spend,
+                           # `gapped` counting the executor runs whose
+                           # spend was not read whole)
 skill_used                 # a seat loaded a tool skill, naming the page it
                            # was read from (`source_page_id`,
                            # `source_container`)
@@ -830,7 +832,14 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # reader files it under — the executor's own
                            # phase record carries no tokens. Its
                            # `spend_days` names the company day its
-                           # charge counted in
+                           # charge counted in. `spend_gap` marks
+                           # tokens its collection could not read
+                           # whole: `unknown` (none read, its box
+                           # lost or stopped unread included) or
+                           # `cut` (a lower bound), `spend_gap_why`
+                           # naming which read fell short in one of
+                           # Crewlet's own phrases (`closing report
+                           # missing`), never a harness's words
 auxiliary_spend            # what auxiliary calls cost for one key —
                            # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider
