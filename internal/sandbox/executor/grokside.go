@@ -81,10 +81,10 @@ func grokDaemonUsage(paths Paths) string {
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
-	res, err := box.Exec(ctx, unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
+	res, err := box.Exec(ctx, storeCountBounded(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
 		grokDaemonPast(paths)+`; else crunread; fi`+
 		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1 } match($0, /"invocationId":"[^"]*"/) { k = substr($0, RSTART, RLENGTH); if (!(k in s)) { s[k] = 1; n++ } } END { if (u) print "unread"; else print "requests " n + 0 }'`,
-		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
+		storeCountWait), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
 	}

@@ -1,0 +1,130 @@
+package executor
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+	"golang.org/x/sys/unix"
+)
+
+// A STORE COUNT ENDS IN THE BOX AT ITS BOUND, every process it started: a
+// count whose record was swapped for a pipe once judged leaves nothing to pile
+// up a tick at a time. The count is Grok's shape, a pipeline whose reader
+// waits on a pipe nothing writes, each member naming its pid. The box's exec
+// is given far longer, so its return before then is the bound's doing.
+// Mutation: run cmd without the watcher, and the exec answers its own timeout.
+func TestAStoreCountEndsInTheBoxAtItsBound(t *testing.T) {
+	t.Parallel()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = box.Close(t.Context()) })
+	dir := t.TempDir()
+	record, pids := dir+"/record", dir+"/pids"
+	if err := syscall.Mkfifo(record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	q := shellword.Quote
+	member := func(prog string) string { return `sh -c ` + q(`echo $$ >> `+q(pids)+`; exec `+prog) }
+	count := member(`cat `+q(record)) + ` | ` + member(`awk '{ n++ } END { print "requests " n + 0 }'`)
+	res, err := box.Exec(t.Context(), storeCountBounded(count, time.Second), sandbox.ExecOptions{TimeoutSec: 60})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode == 124 {
+		t.Fatalf("the count ran to the exec's own timeout, not its bound: %+v", res)
+	}
+	raw, err := os.ReadFile(pids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		t.Fatalf("the count's members named pids %q, want two", fields)
+	}
+	for _, f := range fields {
+		pid, err := strconv.Atoi(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if running(t, pid) {
+			t.Errorf("the count's member %d outlived its bound", pid)
+		}
+	}
+}
+
+// A STORE COUNT ENDING IN TIME ENDS ITS WATCHER: a count answered before its
+// bound leaves no sleeper behind to pile up instead.
+// The bound is one no other process sleeps, found by its command line.
+// Mutation: drop the watcher's TERM trap, and its sleep outlives the count.
+func TestAStoreCountEndingInTimeEndsItsWatcher(t *testing.T) {
+	t.Parallel()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = box.Close(t.Context()) })
+	bound := time.Duration(1_000_000+os.Getpid()) * time.Second
+	res, err := box.Exec(t.Context(), storeCountBounded(`echo requests 3`, bound), sandbox.ExecOptions{TimeoutSec: 60})
+	if err != nil || strings.TrimSpace(res.Stdout) != "requests 3" || res.ExitCode != 0 {
+		t.Fatalf("Exec answered %+v, %v; want requests 3", res, err)
+	}
+	procs, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	if err != nil || len(procs) == 0 {
+		t.Fatalf("listing the host's processes in /proc: %v (%d found)", err, len(procs))
+	}
+	sleeper := "sleep\x00" + strconv.Itoa(int(bound.Seconds())) + "\x00"
+	for _, p := range procs {
+		if line, err := os.ReadFile(p); err != nil || string(line) != sleeper {
+			continue
+		}
+		pid, err := strconv.Atoi(filepath.Base(filepath.Dir(p)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if running(t, pid) {
+			t.Errorf("the count's watcher left its sleep running (process %d)", pid)
+		}
+	}
+}
+
+// running reports whether pid is a process that does not end within
+// endsWithin of being asked: the kernel's own word, its pidfd turning readable
+// as it exits, since a KILLed process lives on until it is next scheduled.
+func running(t *testing.T, pid int) bool {
+	t.Helper()
+	fd, err := unix.PidfdOpen(pid, 0)
+	if errors.Is(err, unix.ESRCH) {
+		return false
+	}
+	if err != nil {
+		t.Fatalf("opening process %d's pidfd: %v", pid, err)
+	}
+	defer unix.Close(fd)
+	n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(endsWithin.Milliseconds()))
+	if err != nil {
+		t.Fatalf("waiting on process %d's pidfd: %v", pid, err)
+	}
+	return n == 0
+}
+
+// endsWithin is how long a KILLed process is given to be scheduled and exit:
+// a bound on a failure only, which a passing run never waits out.
+const endsWithin = 10 * time.Second
