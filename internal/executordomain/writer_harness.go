@@ -9,9 +9,11 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -148,6 +150,16 @@ func capturedObjects(t HarnessTurn) map[string]executorkeep.SealedObject {
 
 // uploadKey is a file's content's key among a write's uploads.
 func uploadKey(path, digest string) string { return path + "\x00" + digest }
+
+// HarnessRemoveOpID is the operation a person's delete of a seat's harness
+// file, or of one entry of it, is published under: the request that asked it
+// (ask, its transport's key), who asked and what it names, minted at the
+// request's own instant, so the request sent again is the same operation and
+// any other delete another.
+func HarnessRemoveOpID(asked time.Time, ask string, by iam.Actor, handle, harness, path, entry string) string {
+	return statelog.DeriveOpID(asked, "executor-harness-remove", "crewlet.executor", ask,
+		string(by.Kind), by.Name, by.OperatorID, handle, harness, path, entry)
+}
 
 // RemoveHarnessFile removes one of a seat's harness files, and every entry of
 // the set's indexes that names it. A file the set does not hold is

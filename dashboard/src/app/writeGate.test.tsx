@@ -27,6 +27,7 @@ import * as answers from "~/components/answers.tsx";
 import * as writes from "~/components/writes.tsx";
 import * as seatControls from "~/components/seatControls.tsx";
 import * as foldIn from "~/components/FoldInButtons.tsx";
+import * as harnessMemoryDelete from "~/routes/agents/seat/HarnessMemoryDelete.tsx";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import type { ActionTool } from "~/protocol/act.ts";
@@ -126,6 +127,12 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
     why:
       "a fold-in's two answers, whether another person's request joins a running executor's " +
       "work, drawn in a decision row and the Inbox's pane, each rendered below",
+    suite: null,
+  },
+  "routes/agents/seat/HarnessMemoryDelete.tsx": {
+    why:
+      "the Delete on each file and keyed entry of a seat's Memory section, and the dialog " +
+      "it opens, rendered below",
     suite: null,
   },
   "components/Composer.tsx": {
@@ -676,6 +683,15 @@ const FOLD_IN: Readonly<Record<string, Fixture>> = {
   },
 };
 
+/** How the control of `routes/agents/seat/HarnessMemoryDelete.tsx` is mounted. */
+const HARNESS_MEMORY_DELETE: Readonly<Record<string, Fixture>> = {
+  DeleteMemoryButton: {
+    props: { target: { handle: "swe", harness: "claude-code", path: "notes.md" } },
+    name: /^Delete notes\.md$/,
+    tool: "delete_seat_memory",
+  },
+};
+
 /** The modules whose controls are rendered below, each with a fixture for every control it exports. */
 const RENDERED: readonly {
   path: string;
@@ -686,6 +702,11 @@ const RENDERED: readonly {
   { path: "components/answers.tsx", module: answers, fixtures: ANSWERS },
   { path: "components/seatControls.tsx", module: seatControls, fixtures: SEAT_CONTROLS },
   { path: "components/FoldInButtons.tsx", module: foldIn, fixtures: FOLD_IN },
+  {
+    path: "routes/agents/seat/HarnessMemoryDelete.tsx",
+    module: harnessMemoryDelete,
+    fixtures: HARNESS_MEMORY_DELETE,
+  },
 ];
 
 /** The controls a module exports: its components, by their capitalised names. */
