@@ -92,6 +92,7 @@ type Cluster struct {
 	changed    chan struct{}
 	argvs      [][]string
 	reapers    map[string]*reaperConn
+	reaperErrs []error
 	claims     claimState
 	hooks      sync.WaitGroup
 	done       chan struct{}
@@ -137,6 +138,11 @@ func (c *Cluster) stop() {
 		c.endProcesses(name)
 	}
 	c.hooks.Wait()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, err := range c.reaperErrs {
+		c.t.Errorf("kubetest: %v", err)
+	}
 }
 
 // Pod is the pod named name, false where there is none.
@@ -775,9 +781,16 @@ func (c *Cluster) endProcesses(name string) {
 	r, ok := c.reapers[name]
 	delete(c.reapers, name)
 	c.mu.Unlock()
-	if ok {
-		_ = r.sock.Close()
-		_ = r.cmd.Wait()
+	if !ok {
+		return
+	}
+	_ = r.sock.Close()
+	// A REAPER THAT FAILED is the suite's own fault, told at the cluster's stop:
+	// its pod's processes may have outlived the pod.
+	if err := r.cmd.Wait(); err != nil {
+		c.mu.Lock()
+		c.reaperErrs = append(c.reaperErrs, fmt.Errorf("pod %s's reaper: %w", name, err))
+		c.mu.Unlock()
 	}
 }
 
