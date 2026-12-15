@@ -190,14 +190,13 @@ db.commit()
 // compaction rotated it through and those of the subagents it delegated to,
 // past where the run began, but the notes Hermes writes as one, an
 // interrupt's and a failed turn's, which no answer carries the marks of
-// (measured on 0.23.3); never another session's rows, and none of a store
-// holding no messages. Added to them, the auxiliary calls the run's plugin
-// recorded (a compression's summary), which leave no row, but never the
-// loop's responses the record also holds, nor a line torn mid-write.
+// (measured on 0.23.3); never another session's rows, nor a store holding no
+// messages. Added: the auxiliary calls the run's plugin recorded, which leave
+// no row, never the loop's responses it also holds nor a torn line.
 //
-// Mutation: count every assistant row, count the run's newest session alone,
-// count its compaction lineage alone, count from the store's first row, or
-// count every record line, and the count is not 4 and 6.
+// Mutation: count every assistant row, the newest session alone, the
+// compaction lineage alone, from the store's first row, or every record line:
+// the count is not 4 and 6.
 func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
