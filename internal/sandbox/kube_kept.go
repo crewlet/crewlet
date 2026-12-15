@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -143,8 +144,11 @@ type KubeHomes struct {
 	// orphans is each claim the sweep saw with no owner and no waiting
 	// record: its version then, and when this node first saw it so
 	// ([KubeHomes.sweepClaims]).
-	sweepMu sync.Mutex
-	orphans map[types.UID]orphanSeen
+	// lossesSwept is when this node last removed the aged records of homes
+	// gone ([KubeHomes.sweepLosses]). Under sweepMu.
+	sweepMu     sync.Mutex
+	orphans     map[types.UID]orphanSeen
+	lossesSwept time.Time
 }
 
 type orphanSeen struct {
@@ -163,7 +167,8 @@ func NewKubeHomes(boxes *KubeBoxes) (*KubeHomes, error) {
 // Meter is [KubeBoxes.Meter], then one read of the fleet's home claims, at
 // the API server's time, that the box home meter counts
 // ([KubeBoxes.meterHomes]) and the sweep of the claims a node left with no
-// owner and no waiting record reads ([KubeHomes.sweepClaims]).
+// owner and no waiting record reads ([KubeHomes.sweepClaims]), and of the
+// aged records of homes gone ([KubeHomes.sweepLosses]).
 func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) error {
 	boxes := h.KubeBoxes.Meter(ctx, roster)
 	counting, cancel := context.WithTimeout(ctx, kubeCountBudget)
@@ -179,7 +184,7 @@ func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) error {
 	}
 	counted := h.meterHomes(counting, list.Items, at)
 	h.sweepClaims(ctx, list.Items)
-	return errors.Join(boxes, counted)
+	return errors.Join(boxes, counted, h.sweepLosses(counting))
 }
 
 // sweepClaims deletes each of the fleet's claims seen unchanged for
@@ -513,6 +518,7 @@ func (k *KubeBoxes) evictOldest(ctx context.Context) bool {
 	if oldest == nil {
 		return false
 	}
+	oldest.Gone = executorkeep.BoxEvicted
 	if err := (&kubeClaims{boxes: k}).Forget(ctx, *oldest); err != nil {
 		log.WarnContext(ctx, "kubernetes_home_not_evicted", "claim", oldest.claim, "error", err.Error())
 		return false
@@ -783,8 +789,8 @@ func (h *KubeHomes) KeepsHomeOnly() {}
 
 // TakeBox takes kept's home into a new box for spec: a new pod mounting its
 // claim, which the caller already took ([kubeClaims.Take]). A home no pod
-// reaches, or whose claim went since the take, is [claimUnreachable]: never
-// [boxGone], whose lead names a node's disk.
+// reaches, or whose claim went since the take, is [claimUnreachable]: the
+// storage failed the take, where [boxGone] is a home let go before it.
 func (h *KubeHomes) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, executorkeep.BoxOutcome, error) {
 	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
 	claim, err := h.claims().Get(bounded, kept.claim, metav1.GetOptions{})
@@ -865,8 +871,8 @@ func (s *kubeClaims) claimOf(ctx context.Context, box string) (*corev1.Persisten
 // Keep writes box's record onto its claim, kept at the API server's time as
 // it read the claim, which every node's eviction orders alike; the keeping
 // node's own clock would order two nodes' keeps by their skew. A record of a
-// box gone is its claim's deletion, as the record was read: a claim holds no
-// home without its volume.
+// box gone is its claim's deletion, as the record was read, its reason kept
+// where the claim's end leaves it ([coord.KeptHomes]).
 func (s *kubeClaims) Keep(ctx context.Context, box KeptBox) error {
 	if box.Gone != "" {
 		return s.Forget(ctx, box)
@@ -902,11 +908,16 @@ func (s *kubeClaims) Keep(ctx context.Context, box KeptBox) error {
 	if err != nil {
 		return fmt.Errorf("sandbox: writing kept box %s's record on its claim: %w", box.Box, err)
 	}
+	if box.TakenBy == "" {
+		s.noteKept(ctx, box.Turn)
+	}
 	return nil
 }
 
 // Take records by as the turn that took box, where its claim's record names
-// turn and no taker: one write, as read, so of two takes one wins.
+// turn and no taker: one write, as read, so of two takes one wins. The home's
+// loss is then taken, for a sibling turn that comes once the taker's end has
+// rewritten the claim's record.
 func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (bool, error) {
 	claim, err := s.claimOf(ctx, box)
 	if err != nil || claim == nil {
@@ -932,6 +943,7 @@ func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (bool, erro
 	case err != nil:
 		return false, fmt.Errorf("sandbox: taking the kept home on its claim: %w", err)
 	}
+	s.noteLoss(ctx, turn, executorkeep.BoxTaken)
 	return true, nil
 }
 
@@ -939,7 +951,16 @@ func (s *kubeClaims) Take(ctx context.Context, box, turn, by string) (bool, erro
 // its taker), at the version read and judged again on each write between: a
 // claim a take wrote since stays. Every node's watch forgets alike, so only
 // one delete of a record as read wins, and none of a record taken since.
+//
+// WHY IT WENT IS WRITTEN FIRST ([kubeClaims.noteLoss]): box's reason, else a
+// home released with its session, not kept. The taker's own drop writes it
+// before it looks for the claim, which may be gone already; any other writes it
+// only where the claim is still box's, and gives it back to taken where a take
+// won in between.
 func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
+	if box.TakenBy != "" && box.Gone != "" {
+		s.noteLoss(ctx, box.Turn, box.Gone)
+	}
 	name := box.claim
 	if name == "" {
 		claim, err := s.claimOf(ctx, box.Box)
@@ -948,9 +969,20 @@ func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
 		}
 		name = claim.Name
 	}
+	noted := box.TakenBy != ""
 	err := s.boxes.deleteClaimIf(ctx, name, func(c *corev1.PersistentVolumeClaim) bool {
 		r, ok := claimRecord(c)
-		return ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy
+		switch held := ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy; {
+		case held && !noted:
+			s.noteLoss(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxUnkept))
+			noted = true
+			return true
+		case !held && noted && box.TakenBy == "":
+			s.noteLoss(ctx, box.Turn, executorkeep.BoxTaken)
+			return false
+		default:
+			return held
+		}
 	})
 	if err != nil {
 		return kubeRefusal(ctx, "delete the kept home's claim", err)

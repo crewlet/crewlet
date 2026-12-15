@@ -48,7 +48,7 @@ func TestACellKeepingItsOwnBoxesIsHeldToNoNodeBudget(t *testing.T) {
 
 // A KEPT HOME NO NODE REACHES IS TOLD ITS STORAGE WAS UNREACHABLE, COUNTED AS
 // ITS OWN LOSS: the next turn starts in a new box with the unreachable box's
-// lead, never the gone box's (whose words name a node's disk), the outcome
+// lead, never the gone box's (let go before the take), the outcome
 // `fresh/claim_unreachable`, and the record the take won is dropped.
 //
 // Mutation: map every take error the cell names to box_gone, hand such a loss
@@ -169,4 +169,42 @@ func TestAKeptHomeTakenIntoANewBoxIsToldWhatWentWithTheOldOne(t *testing.T) {
 			t.Errorf("the next turns' boxes were counted %v, want in_place", got)
 		}
 	})
+}
+
+// A HOME LET GO BEFORE ITS NEXT TURN CAME IS TOLD WHY, as one its own take
+// found so is: no record of it is left to read, so the next turn of a cell
+// keeping its own records is handed the lead of the reason the cell kept, and
+// counted by it; one with no lead of its own is told only that its box is new.
+//
+// Mutation: answer no reason to the probe or to the take, or count such a turn
+// `not_kept`, and this goes red.
+func TestAHomeLetGoBeforeItsNextTurnIsToldWhy(t *testing.T) {
+	t.Parallel()
+	for loss, lead := range map[executorkeep.BoxLoss]string{
+		executorkeep.BoxMismatch:         "Mismatch",
+		executorkeep.BoxClaimUnreachable: "Unreachable",
+		executorkeep.BoxGone:             "Gone",
+		executorkeep.BoxTaken:            "Taken",
+		executorkeep.BoxAged:             "Replaced",
+		executorkeep.BoxEvicted:          "Replaced",
+		executorkeep.BoxUnkept:           "Replaced",
+	} {
+		t.Run(string(loss), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _, _, meter, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+					return &selfRecordingProvider{keepingProvider: p, own: newKeptStore(),
+						losses: map[string]executorkeep.BoxLoss{"t2": loss}}
+				})
+				launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
+				started := rig.runner.Started()
+				if last := started[len(started)-1]; last.Brief != leadWords[lead] {
+					t.Errorf("the next turn was handed %q, want the %s lead", last.Brief, lead)
+				}
+				if got := meter.said(); !slices.Equal(got, []string{"fresh/" + string(loss)}) {
+					t.Errorf("the next turn's box was counted %v, want fresh/%s", got, loss)
+				}
+			})
+		})
+	}
 }

@@ -373,6 +373,16 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutWatchRun(ctx, "w-2", append([]byte{' '}, run...))
 		}})
 
+	keptHome := coord.KeptHome{Turn: escaped(coord.MaxKeptHomeTurnBytes), Loss: escaped(coord.MaxKeptHomeLossBytes)}
+	add(PositionsWidest{Class: coord.KeptHomeClass, Key: coord.KeptHomeKey(keptHome.Turn),
+		Bound: coord.SmallValueBytes, Record: keptHome,
+		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutKeptHome(ctx, keptHome) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := keptHome
+			past.Turn += "<"
+			return f.PutKeptHome(ctx, past)
+		}})
+
 	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, Ask: seat,
 		By: actor, ByKind: iam.ActorOperator, OperatorID: credential}
 	add(PositionsWidest{Class: coord.ModelRetryClass, Key: coord.ModelRetryKey(retry.Key),

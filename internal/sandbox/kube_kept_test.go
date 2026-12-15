@@ -43,7 +43,13 @@ func (f *kubeFixture) homes(t *testing.T, owner string) *sandbox.KubeHomes {
 // homesUnder is [kubeFixture.homes] built from a revision activated at.
 func (f *kubeFixture) homesUnder(t *testing.T, owner string, activated time.Time) *sandbox.KubeHomes {
 	t.Helper()
-	opts := f.options(owner, f.uses)
+	return f.homesOver(t, owner, activated, f.uses)
+}
+
+// homesOver is [kubeFixture.homesUnder] over the fleet's store uses.
+func (f *kubeFixture) homesOver(t *testing.T, owner string, activated time.Time, uses sandbox.KubeUses) *sandbox.KubeHomes {
+	t.Helper()
+	opts := f.options(owner, uses)
 	opts.StorageClass, opts.HomeBytes, opts.Activated = homeClass, 1<<30, activated
 	boxes, err := sandbox.NewKubeBoxes(opts)
 	if err != nil {
@@ -103,6 +109,19 @@ func keepOne(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes) (string, sa
 // keepOneSince is [keepOne] of a box dated since.
 func keepOneSince(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, since time.Time) (string, sandbox.KeptBox) {
 	t.Helper()
+	return keepOneOf(t, homes, sandbox.KeptBox{BoxSince: coord.StoredOn[coord.InRuns](since)})
+}
+
+// keepOneFor is [keepOne] of the seat handle's box.
+func keepOneFor(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, handle string) (string, sandbox.KeptBox) {
+	t.Helper()
+	return keepOneOf(t, homes, sandbox.KeptBox{Handle: handle,
+		BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+}
+
+// keepOneOf is [keepOne] recorded with record's seat and date.
+func keepOneOf(t *testing.T, homes *sandbox.KubeHomes, record sandbox.KeptBox) (string, sandbox.KeptBox) {
+	t.Helper()
 	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
 	if err != nil {
 		t.Fatalf("CreateProvisioned: %v", err)
@@ -112,8 +131,8 @@ func keepOneSince(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, since 
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
-	record := sandbox.KeptBox{Box: box.ID(), Turn: "t1", Placement: sandbox.Kubernetes,
-		SetupKey: facts.SetupKey, Bytes: facts.Bytes, BoxSince: coord.StoredOn[coord.InRuns](since)}
+	record.Box, record.Turn, record.Placement = box.ID(), "t1", sandbox.Kubernetes
+	record.SetupKey, record.Bytes = facts.SetupKey, facts.Bytes
 	if err := homes.KeptRecords().Keep(t.Context(), record); err != nil {
 		t.Fatalf("Keep: %v", err)
 	}
@@ -493,8 +512,8 @@ func TestAKeptHomeRecordsTheSetupKeyAnotherNodesLaunchCompares(t *testing.T) {
 	}
 }
 
-// A KEPT HOME WHOSE CLAIM WENT AFTER ITS TAKE IS UNREACHABLE, never gone from
-// a node's disk, whose lead would tell the next turn a wrong fact: no pod is
+// A KEPT HOME WHOSE CLAIM WENT AFTER ITS TAKE IS UNREACHABLE, never gone
+// before it, whose lead would tell the next turn a wrong fact: no pod is
 // started for it.
 //
 // Mutation: answer a claim gone at the take as box_gone, and this goes red.

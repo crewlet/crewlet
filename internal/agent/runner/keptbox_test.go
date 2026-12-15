@@ -45,7 +45,7 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 			"and 2 more"}, never: []string{"You are in a new box", "[untrusted:x]"}},
 		"in the kept box, made again": {brief: s.Recreated, says: []string{"in the box your last turn left",
 			"made again from the same image", "`repo/.env`"}, never: []string{"You are in a new box"}},
-		"its box gone": {brief: s.Gone, says: []string{"its files are gone from the node's disk",
+		"its box gone": {brief: s.Gone, says: []string{"its files are gone from where it was kept",
 			"You are in a new box"}},
 		"its box unreachable": {brief: s.Unreachable, says: []string{"kept on storage that no node could reach",
 			"You are in a new box"}, never: []string{"node's disk"}},

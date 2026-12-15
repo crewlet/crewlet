@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -14,6 +15,12 @@ type selfRecordingProvider struct {
 	*keepingProvider
 	own       *keptStore
 	activated time.Time
+	// losses is why each box a turn left went once no record of it is left.
+	losses map[string]executorkeep.BoxLoss
+}
+
+func (p *selfRecordingProvider) KeptLoss(_ context.Context, turn string) (executorkeep.BoxLoss, error) {
+	return p.losses[turn], nil
 }
 
 func (p *selfRecordingProvider) KeptRecords() KeptBoxes { return p.own }

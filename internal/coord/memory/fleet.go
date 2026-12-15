@@ -177,6 +177,10 @@ type Fleet struct {
 	signIns     entryRecords[coord.DeviceSignIn, coord.DeviceSignInUpdate]
 	modelChecks entryRecords[coord.ModelCheck, coord.ModelCheck]
 
+	// keptHomes is what became of each kept kubernetes home, by the turn that
+	// left it.
+	keptHomes entryRecords[coord.KeptHome, coord.KeptHome]
+
 	// listings are each node's listing of each MCP server, by its key, and
 	// definitions each tool definition by its digest.
 	listings    entryRecords[coord.MCPListing, coord.MCPListingUpdate]
@@ -348,6 +352,7 @@ func NewFleet() *Fleet {
 		retries:           newRetryRecords(),
 		signIns:           newSignInRecords(),
 		modelChecks:       newModelCheckRecords(),
+		keptHomes:         newKeptHomeRecords(),
 		listings:          newListingRecords(),
 		restarts:          newRestartRecords(),
 		checks:            newCheckRecords(),

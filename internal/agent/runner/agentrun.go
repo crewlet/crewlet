@@ -778,10 +778,12 @@ type BaseBasis struct {
 	// is the node its end says keeps it, "" for none. Sealed is that box's
 	// home sealed to move, as the executor log names it (internal/sandbox's
 	// SealedBoxOf), nil where it does not: read once, for its lead here and
-	// for the launch's restore.
-	Box    *KeptBoxBasis
-	KeptOn string
-	Sealed *executorkeep.BoxArchiveRow
+	// for the launch's restore. BoxLost says the box was kept and went on with
+	// another turn or is gone, why the launch's to say.
+	Box     *KeptBoxBasis
+	KeptOn  string
+	Sealed  *executorkeep.BoxArchiveRow
+	BoxLost bool
 
 	// Unmoved is why the box KeptOn names was not moved here, where the
 	// launch asked that node to seal it (internal/engine's

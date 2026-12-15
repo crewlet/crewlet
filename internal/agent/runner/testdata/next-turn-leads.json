@@ -10,5 +10,9 @@
    "leads": ["Mismatch", "Replaced", "Restored", "Taken", "Unrestored", "Unsealed"]},
   {"name": "a box kept on a node, none waiting here", "kept_on": true,
    "leads": ["Elsewhere", "Gone", "Mismatch", "Replaced", "Taken", "Unreachable"]},
+  {"name": "a box taken or gone", "lost": true, "kept_on": true,
+   "leads": ["Elsewhere", "Gone", "Mismatch", "Replaced", "Taken", "Unreachable"]},
+  {"name": "a box taken or gone, its end naming no node", "lost": true,
+   "leads": ["Gone", "Mismatch", "Replaced", "Taken", "Unreachable"]},
   {"name": "no box kept", "leads": ["Replaced"]}
 ]

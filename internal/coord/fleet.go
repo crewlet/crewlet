@@ -1774,6 +1774,7 @@ type Fleet interface {
 	BoxUses
 	BoxMeters
 	BoxHomeMeters
+	KeptHomes
 	Mailboxes
 	ObjectStores
 	TrashReaps

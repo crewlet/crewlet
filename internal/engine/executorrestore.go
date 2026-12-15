@@ -561,8 +561,9 @@ type boxesLeft interface {
 // this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]),
 // else where the executor log names it sealed to move
 // ([sandbox.Coordinator.SealedBoxOf]), else where its keeper, asked, seals it
-// to move here ([boxMover]): the lead for that box is written only then. A
-// record that cannot be read writes none, and the launch takes no box.
+// to move here ([boxMover]): the lead for that box is written only then. A box
+// taken or gone is said lost, for the leads the launch picks by why. A record
+// that cannot be read writes none, and the launch takes no box.
 func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
 	basis runner.SessionBasis) runner.SessionBasis {
 
@@ -598,7 +599,7 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 		}
 		base.Sealed = &sealed
 	default:
-		return basis
+		base.BoxLost = true
 	}
 	basis.Base = &base
 	return basis

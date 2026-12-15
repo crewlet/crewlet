@@ -690,7 +690,7 @@ func TestALaunchWithNoLeadForTheBoxKeptHereTakesItNot(t *testing.T) {
 		read := frozenReadOf(logbook, ended)
 		read.Session.KeptOn = rig.coordinator.node
 		req := continuingBase("t3", read)
-		req.Session = runnerWroteFor(t, read, false, nil)
+		req.Session = runnerWroteFor(t, read, false, false, nil)
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}

@@ -64,7 +64,7 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 	}
 	gone := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxGone})
-	for _, want := range []string{"its files are gone from the node's disk", "You are in a new box"} {
+	for _, want := range []string{"its files are gone from where it was kept", "You are in a new box"} {
 		if !strings.Contains(gone, want) {
 			t.Errorf("the gone box's lead lacks %q:\n%s", want, gone)
 		}

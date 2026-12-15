@@ -175,7 +175,7 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	uses := opts.Uses
 	if uses == nil {
 		uses = &kubeUseMemory{uses: map[uuid.UUID]coord.SeatBoxUse{},
-			kubeMeterMemory: kubeMeterMemory{shards: map[int]coord.BoxMeterShard{}}}
+			keptHomeMemory: keptHomeMemory{kubeMeterMemory: kubeMeterMemory{shards: map[int]coord.BoxMeterShard{}}}}
 	}
 	return &KubeBoxes{
 		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses,

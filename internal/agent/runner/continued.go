@@ -598,8 +598,8 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 // left out, with the leads it opens with of its own (leads.go). Brief and
 // Recreated are for the box left kept here ([BaseBasis.Box]); Restored for its
 // home sealed ([BaseBasis.Sealed]); Taken and Gone for a new box where a box
-// kept anywhere ([BaseBasis.KeptOn]) was taken or is gone, Elsewhere where it
-// is on another node; Replaced for any other. The base's turn, home and
+// kept anywhere ([BaseBasis.KeptOn], [BaseBasis.BoxLost]) was taken or is
+// gone, Elsewhere where it is on another node; Replaced for any other. The base's turn, home and
 // removed paths are the engine's record, defused under the launching
 // segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
@@ -632,11 +632,12 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		out.Brief = prompts.BuildNextTurn(inPlace) + "\n\n" + fresh
 		out.Recreated = prompts.BuildNextTurn(recreated) + "\n\n" + fresh
 	}
-	if base.Box != nil || base.KeptOn != "" {
-		// A BOX KEPT, waiting here or on the node its end names: the leads for
-		// a new box where another turn took it or its home is gone, whether
-		// before this probe or after. The node's record says which, so they
-		// are the sandbox's to pick (internal/sandbox's takeKeptBox).
+	if base.Box != nil || base.KeptOn != "" || base.BoxLost {
+		// A BOX KEPT, waiting here, on the node its end names, or let go since:
+		// the leads for a new box where another turn took it or its home is
+		// gone, whether before this probe or after. The keeper's record says
+		// which, so they are the sandbox's to pick (internal/sandbox's
+		// takeKeptBox).
 		taken, gone, unreachable := next, next, next
 		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
 		unreachable.Box = prompts.NextBoxUnreachable
@@ -644,7 +645,7 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
 		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
 	}
-	if base.Box != nil || base.KeptOn != "" || base.Sealed != nil {
+	if base.Box != nil || base.KeptOn != "" || base.BoxLost || base.Sealed != nil {
 		// A BOX KEPT OR SEALED that no longer fits this turn's harness, cell,
 		// image or setup: the take's or the restore's to judge.
 		mismatch := next

@@ -159,10 +159,11 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 	for name, tc := range map[string]struct {
 		left        boxesLeftOf
 		kept, seals bool
+		lost        bool
 		reads       int
 	}{
 		"kept here":          {left: boxesLeftOf{kept: &waiting, sealed: sealed}, kept: true},
-		"kept here, taken":   {left: boxesLeftOf{kept: &taken, sealed: sealed}},
+		"kept here, taken":   {left: boxesLeftOf{kept: &taken, sealed: sealed}, lost: true},
 		"sealed":             {left: boxesLeftOf{sealed: sealed}, seals: true, reads: 1},
 		"kept nowhere":       {left: boxesLeftOf{}, reads: 1},
 		"a read that failed": {left: boxesLeftOf{sealed: sealed, sealedErr: errors.New("no quorum")}, reads: 1},
@@ -175,6 +176,9 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 			if (got.Base.Box != nil) != tc.kept || (got.Base.Sealed != nil) != tc.seals || left.sealedRead != tc.reads {
 				t.Errorf("the basis holds a kept box %v and a sealed one %v after %d reads, want %v, %v, %d",
 					got.Base.Box != nil, got.Base.Sealed != nil, left.sealedRead, tc.kept, tc.seals, tc.reads)
+			}
+			if got.Base.BoxLost != tc.lost {
+				t.Errorf("the basis says its box was taken or is gone %v, want %v", got.Base.BoxLost, tc.lost)
 			}
 			if basis.Base.Box != nil || basis.Base.Sealed != nil {
 				t.Error("the caller's basis was written through")

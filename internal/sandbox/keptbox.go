@@ -180,11 +180,14 @@ type boxLoser interface {
 // file. A box's own steps use its records ([Coordinator.recordsOf]): the keep,
 // the take, a record's drop and the lookups. The node's passes over its file
 // (its budget, meter, watch and seals) never read them.
+// KeptLoss is why the box turn left is not among them for its next turn, ""
+// where it left none: it outlives the record, which goes with its box.
 // Activated is the activation instant of the revision the cell serves
 // ([coord.ActivationAt], ordered as the activations are), which a record's
 // setup key is compared under; zero for a company no activation named.
 type selfRecording interface {
 	KeptRecords() KeptBoxes
+	KeptLoss(ctx context.Context, turn string) (executorkeep.BoxLoss, error)
 	Activated() time.Time
 }
 
@@ -689,7 +692,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Turn == base })
-	if idx >= 0 && want.Brief == "" && records[idx].Gone == "" && records[idx].TakenBy == "" {
+	recorded := idx >= 0
+	if recorded && want.Brief == "" && records[idx].Gone == "" && records[idx].TakenBy == "" {
 		// NO LEAD FOR A BOX WAITING HERE: its caller read none (kept after
 		// that read, or the read failed), so it takes none. One taken or gone
 		// is still told, from the leads written for a box kept anywhere.
@@ -702,6 +706,18 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		if keyErr == nil {
 			if took, tried := c.restoreSealed(ctx, m, req, keeper, base, key, prefix, steps, rest); tried {
 				return took
+			}
+		}
+		if own, ok := keeper.(selfRecording); ok && !recorded {
+			// ITS RECORD WENT WITH IT: the cell says why, "" for none kept.
+			loss, lossErr := own.KeptLoss(ctx, base)
+			switch {
+			case lossErr != nil:
+				log.WarnContext(ctx, "sandbox_kept_loss_unread", "turn_id", req.Turn.TurnID, "error",
+					lossErr.Error(), "detail", "the launch starts in a new box")
+				return keptTake{reason: executorkeep.BoxFailed}
+			case loss != "":
+				return keptTake{reason: loss}
 			}
 		}
 		switch on := opened.Base.Session.KeptOn; {
@@ -838,9 +854,28 @@ func (c *Coordinator) KeepsBox(ctx context.Context, box HostBox) (bool, error) {
 
 // KeptBoxOf is the record of the box turn left on this node, if any: whether a
 // next turn continuing turn's session may find it waiting, and what its scan
-// removed, which that turn's lead tells.
+// removed, which that turn's lead tells. A box a cell recorded itself and let
+// go since is answered gone, by why ([selfRecording.KeptLoss]).
 func (c *Coordinator) KeptBoxOf(ctx context.Context, turn string) (KeptBox, bool, error) {
-	return c.keptOf(ctx, turn)
+	r, found, err := c.keptOf(ctx, turn)
+	m := c.mgr()
+	if err != nil || found || m == nil {
+		return r, found, err
+	}
+	for _, placement := range m.Placements() {
+		own, ok := c.keeperOf(placement).(selfRecording)
+		if !ok {
+			continue
+		}
+		loss, err := own.KeptLoss(ctx, turn)
+		if err != nil {
+			return KeptBox{}, false, err
+		}
+		if loss != "" {
+			return KeptBox{Turn: turn, Placement: placement, Gone: loss}, true, nil
+		}
+	}
+	return KeptBox{}, false, nil
 }
 
 // KickKeptWatch asks the node's watch for a pass now ([Coordinator.WatchKept]),

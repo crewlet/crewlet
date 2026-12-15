@@ -19,6 +19,7 @@ type nextTurnCase struct {
 	Box    bool     `json:"box"`
 	Sealed bool     `json:"sealed"`
 	KeptOn bool     `json:"kept_on"`
+	Lost   bool     `json:"lost"`
 	Leads  []string `json:"leads"`
 }
 
@@ -49,19 +50,21 @@ func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase,
 
 	t.Helper()
 	ctx := t.Context()
-	r, found, err := rig.coordinator.keptOf(ctx, read.Session.Turn)
+	r, found, err := rig.coordinator.KeptBoxOf(ctx, read.Session.Turn)
 	if err != nil {
 		t.Fatalf("reading the box kept of %s: %v", read.Session.Turn, err)
 	}
-	if found && read.Session.KeptOn == "" && rig.coordinator.keptOnRead(ctx) {
+	_, own := rig.coordinator.keeperOf(r.Placement).(selfRecording)
+	if found && !own && read.Session.KeptOn == "" && rig.coordinator.keptOnRead(ctx) {
 		read.Session.KeptOn = rig.coordinator.node
 	}
-	return runnerWroteFor(t, read, found && r.TakenBy == "" && r.Gone == "", sealed)
+	waiting := found && r.TakenBy == "" && r.Gone == ""
+	return runnerWroteFor(t, read, waiting, found && !waiting, sealed)
 }
 
-// runnerWroteFor is [runnerWrote] for a probe that read a box waiting here, or
-// none, as box says.
-func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
+// runnerWroteFor is [runnerWrote] for a probe that read a box waiting here, as
+// box says, one taken or gone, as lost says, or none.
+func runnerWroteFor(t *testing.T, read *ConversationBase, box, lost bool,
 	sealed *executorkeep.BoxArchiveRow) *SessionContinuation {
 
 	t.Helper()
@@ -77,7 +80,7 @@ func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
 		t.Fatal(err)
 	}
 	for _, c := range cases {
-		if c.Box != box || c.Sealed != (sealed != nil) || c.KeptOn != (read.Session.KeptOn != "") {
+		if c.Box != box || c.Lost != lost || c.Sealed != (sealed != nil) || c.KeptOn != (read.Session.KeptOn != "") {
 			continue
 		}
 		s := &SessionContinuation{Base: true, Sealed: sealed}
@@ -91,8 +94,8 @@ func runnerWroteFor(t *testing.T, read *ConversationBase, box bool,
 		}
 		return s
 	}
-	t.Fatalf("no case of the runner's leads reads a box kept here %v, sealed %v, its end naming a node %v",
-		box, sealed != nil, read.Session.KeptOn != "")
+	t.Fatalf("no case of the runner's leads reads a box kept here %v, lost %v, sealed %v, its end naming a node %v",
+		box, lost, sealed != nil, read.Session.KeptOn != "")
 	return nil
 }
 
