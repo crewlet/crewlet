@@ -69,7 +69,6 @@ const derived = (over: Partial<DerivedSeat> & { handle: string; name: string }):
   managers: null,
   reports: null,
   auto_reports: null,
-  onboarding_chain: null,
   ...over,
 });
 
@@ -294,17 +293,7 @@ const DEFAULTS: Record<string, unknown> = {
   },
   work_items: { items: [], total_hint: 0 },
   seat_activity: { since: "", until: "", days: 7, seats: [], quantile_resolution: 0.06 },
-  agent_memory: {
-    id: "swe",
-    diary: [],
-    diary_total: 0,
-    episodes: [],
-    episodes_total: 0,
-    latest_reflection: null,
-    onboarded_at: "",
-    held_by: "node-1",
-  },
-  // THE MEMORY TAB DRAWS THE SEAT'S HARNESS MEMORY beside its own: none kept.
+  // THE MEMORY TAB DRAWS THE SEAT'S HARNESS MEMORY: none kept.
   seat_harness_memory: { handle: "swe", harnesses: [], read_level: "stale" },
   // THE MEMORY TAB LISTS THE SEAT'S EXECUTOR SESSIONS under its memory, so
   // every case that opens it is answered a list — none, here — and a session
@@ -565,7 +554,7 @@ test("a person's profile has three tabs and asks nothing a runtime answers", asy
   expect(selected?.textContent).toBe("Overview");
   for (const what of [
     "seat_activity",
-    "agent_memory",
+    "seat_harness_memory",
     "agent",
     "turns",
     "tokens",
@@ -1494,53 +1483,6 @@ test("a seat with no budget of its own under a capped company says the company's
   expect(tile("Tokens · 7 days").textContent).not.toContain("no budget caps it");
 });
 
-// THE PAGE IS ONE ROW; THE TOTALS ARE THE HOLDER'S COUNT.
-test("the memory card counts what the seat holds, never the page it was sent", async () => {
-  mount("#/company/org/seats/swe", {
-    answers: {
-      agent_memory: {
-        id: "swe",
-        diary: [
-          {
-            id: "d1",
-            content: "Kernel matrix changes need the CI image bumped first.",
-            retention: "diary_long",
-            source: "tool:reflect_and_persist",
-            turn_id: "t-6",
-            created_at: "2026-09-21T07:00:00Z",
-            ttl_until: "",
-            retrievals: 0,
-          },
-        ],
-        diary_total: 142,
-        episodes: [],
-        episodes_total: 38,
-        latest_reflection: {
-          id: "d1",
-          content: "Kernel matrix changes need the CI image bumped first.",
-          retention: "diary_long",
-          source: "tool:reflect_and_persist",
-          turn_id: "t-6",
-          created_at: "2026-09-21T07:00:00Z",
-          ttl_until: "",
-          retrievals: 0,
-        },
-        onboarded_at: "2026-09-01T08:00:00Z",
-        held_by: "node-2",
-      },
-    },
-  });
-  const totals = await waitFor(() => {
-    const el = document.querySelector(".prof-memory-totals");
-    expect(el).not.toBeNull();
-    return el as HTMLElement;
-  });
-  expect([...totals.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["142", "38"]);
-  expect(screen.getByText(/Kernel matrix changes need the CI image bumped first/)).toBeTruthy();
-  // ONE ROW IS ALL THE CARD DRAWS, so one row is all it asks for.
-  expect(askedFor("agent_memory")[0]?.params).toMatchObject({ id: "swe", limit: 1 });
-});
-
 // A TURN ON THE TASK THAT DID NOT CLAIM ITS KEY. Two tasks hold `ENG-412`, and
 // the turn is charged to the second: asked for and opened by the key, its card
 // titled and linked the claimant. It is asked for by its id, and opened by the
@@ -2378,241 +2320,6 @@ test("a turn's keyless work item is named by its kind and the head of its id", a
   expect(document.body.textContent).not.toContain(`Worklet task ${id}`);
 });
 
-const memoryOf = (over: Record<string, unknown> = {}) => ({
-  id: "swe",
-  diary: Array.from({ length: 50 }, (_, i) => ({
-    id: `d${i}`,
-    content: `note ${i}`,
-    retention: "diary_long",
-    source: "tool:reflect_and_persist",
-    turn_id: "",
-    created_at: "2026-09-21T07:00:00Z",
-    ttl_until: "",
-    retrievals: 0,
-  })),
-  diary_total: 142,
-  episodes: [],
-  episodes_total: 0,
-  latest_reflection: null,
-  onboarded_at: "",
-  held_by: "node-2",
-  ...over,
-});
-
-test("the memory tab's lists say they are the latest page of the whole", async () => {
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf(),
-    },
-  });
-  await waitFor(() => expect(screen.getByText(/Latest 50 of 142/)).toBeTruthy());
-  expect(screen.getByText(/Runs on node-2\./)).toBeTruthy();
-});
-
-// THE REVIEWER'S DECISION IN THE ONE TABLE THAT TONES IT: `failed` is red on
-// the turn it came from and was amber here.
-test("an episode's outcome takes the review decision's own tone", async () => {
-  const episode = (id: string, review_outcome: string) => ({
-    id,
-    turn_id: id,
-    task_summary: `episode ${id}`,
-    review_outcome,
-    created_at: "2026-09-21T07:00:00Z",
-  });
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        episodes: [episode("e1", "failed"), episode("e2", "done"), episode("e3", "self_iterate")],
-        episodes_total: 3,
-      }),
-    },
-  });
-  await waitFor(() => expect(screen.getByText("episode e1")).toBeTruthy());
-  const tag = (word: string) =>
-    screen.getByText(word, { selector: ".crewlet-tag, .crewlet-tag *" });
-  expect(tag("failed").closest(".crewlet-tag")?.className).toContain("danger");
-  expect(tag("done").closest(".crewlet-tag")?.className).toContain("success");
-  expect(tag("self_iterate").closest(".crewlet-tag")?.className).toContain("warning");
-});
-
-// WHAT WOKE A TURN IS NOT WHAT IT DID. The label of the waking event sat under
-// "What it did", so every chat turn read as having done "Message from Ana".
-test("an episode says what woke it apart from what it did", async () => {
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        episodes: [
-          {
-            id: "e1",
-            turn_id: "e1",
-            task_summary: "Message from Ana: Slack message",
-            ask: "The staging deploy keeps failing.",
-            plan_summary: "Rolled staging back to v41.",
-            review_outcome: "done",
-            created_at: "2026-09-21T07:00:00Z",
-          },
-        ],
-        episodes_total: 1,
-      }),
-    },
-  });
-  await waitFor(() => expect(screen.getByText("Message from Ana: Slack message")).toBeTruthy());
-  const headers = screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
-  expect(headers).toContain("Woken by");
-  expect(headers).toContain("What it did");
-  const row = (text: string) =>
-    screen.getByText(text).closest(".crewlet-data-grid__row") as HTMLElement;
-  const cellUnder = (tr: HTMLElement, header: string) =>
-    tr.querySelector(`[data-label="${header}"]`) as HTMLElement;
-  // The turn: its label and its ask under Woken by, its account under What it did.
-  const turn = row("Message from Ana: Slack message");
-  expect(cellUnder(turn, "Woken by").textContent).toContain(
-    "Asked: The staging deploy keeps failing.",
-  );
-  expect(cellUnder(turn, "What it did").textContent).toBe("Rolled staging back to v41.");
-});
-
-// AN EPISODE IS A TURN, AND OPENS IT: each turn's row links to the turn it
-// summarises, and the list orders by what woke each turn. What it did is
-// prose, never an order.
-test("an episode opens its turn, and the list sorts by what woke it", async () => {
-  const turn = (id: string, task_summary: string, created_at: string) => ({
-    id,
-    turn_id: `turn-${id}`,
-    task_summary,
-    plan_summary: `did ${id}`,
-    review_outcome: "done",
-    created_at,
-  });
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        episodes: [
-          turn("e1", "Schedule: weekly-review", "2026-09-21T09:00:00Z"),
-          turn("e2", "Message from a colleague", "2026-09-21T08:00:00Z"),
-        ],
-        episodes_total: 2,
-      }),
-    },
-  });
-  await waitFor(() => expect(screen.getByText("Schedule: weekly-review")).toBeTruthy());
-  const card = screen.getByText("Episodes").closest(".crewlet-card") as HTMLElement;
-  const rows = () => [...card.querySelectorAll<HTMLElement>(".crewlet-data-grid__row")];
-  const link = (r: HTMLElement) =>
-    r.querySelector("a.crewlet-data-grid__row-link")?.getAttribute("href") ?? null;
-  expect(rows().map(link)).toEqual(["#/live/turns/turn-e1", "#/live/turns/turn-e2"]);
-  const head = (name: string) =>
-    within(card)
-      .getAllByRole("columnheader")
-      .find((h) => h.textContent?.trim() === name)!;
-  expect(within(head("What it did")).queryByRole("button")).toBeNull();
-  fireEvent.click(within(head("Woken by")).getByRole("button"));
-  await waitFor(() =>
-    expect(rows().map((r) => r.querySelector('[data-label="Woken by"]')?.textContent)).toEqual([
-      "Message from a colleague",
-      "Schedule: weekly-review",
-    ]),
-  );
-});
-
-// A LONG ASK IS LISTED AS ITS OPENING, MARKED, AND READ WHOLE ON DEMAND. The
-// listing carries an episode's ask and its account as their openings — fifty
-// whole asks could be more than the transport takes, and the holder refused the
-// whole memory read — with each whole text's size beside it; the row says it is
-// an opening and opens the turn whole, from the seat's holder.
-test("a long ask is listed as its marked opening and read whole on demand", async () => {
-  const whole = `${"the deploy log says ".repeat(200)}and then it stopped.`;
-  const opening = whole.slice(0, 600);
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        episodes: [
-          {
-            id: "e1",
-            turn_id: "e1",
-            task_summary: "Message from Ana: Slack message",
-            ask: opening,
-            ask_bytes: whole.length,
-            plan_summary: "Read the log and filed the regression.",
-            plan_summary_bytes: 38,
-            review_outcome: "done",
-            created_at: "2026-09-21T07:00:00Z",
-          },
-        ],
-        episodes_total: 1,
-      }),
-      agent_episode: (params: Record<string, unknown>) => ({
-        handle: params.id,
-        held_by: "node-2",
-        episode: {
-          id: params.episode,
-          turn_id: "e1",
-          task_summary: "Message from Ana: Slack message",
-          ask: whole,
-          ask_bytes: whole.length,
-          plan_summary: "Read the log and filed the regression.",
-          plan_summary_bytes: 38,
-          review_outcome: "done",
-          created_at: "2026-09-21T07:00:00Z",
-        },
-      }),
-    },
-  });
-  await waitFor(() => expect(screen.getByText("Message from Ana: Slack message")).toBeTruthy());
-  const row = screen
-    .getByText("Message from Ana: Slack message")
-    .closest(".crewlet-data-grid__row") as HTMLElement;
-  const woken = row.querySelector('[data-label="Woken by"]') as HTMLElement;
-  expect(woken.textContent).toContain(`Asked: ${opening}…`);
-  // A WHOLE ACCOUNT IS NOT MARKED and offers nothing to open.
-  const did = row.querySelector('[data-label="What it did"]') as HTMLElement;
-  expect(did.textContent).toBe("Read the log and filed the regression.");
-  expect(askedFor("agent_episode")).toHaveLength(0);
-
-  fireEvent.click(screen.getByRole("button", { name: /^Read all/ }));
-  await waitFor(() => expect(screen.getByText(/and then it stopped\./)).toBeTruthy());
-  expect(askedFor("agent_episode")[0]?.params).toEqual({ id: "swe", episode: "e1" });
-});
-
-// THE CONVERSATION COLUMN IS CAPPED AND A UUID IS CUT TO ITS HEAD: printed
-// whole, a Worklet task's `work:task:<uuid>` took the grid's width and left
-// "What it did" a third of it.
-test("an episode's conversation prints a uuid's head, and the whole key on its title", async () => {
-  const key = "work:task:4d631f6d-5107-46f0-8043-a1f9d7a74abc";
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({
-        episodes: [
-          {
-            id: "e1",
-            turn_id: "e1",
-            task_summary: "episode e1",
-            conversation_key: key,
-            created_at: "2026-09-21T07:00:00Z",
-          },
-        ],
-        episodes_total: 1,
-      }),
-    },
-  });
-  const cell = await screen.findByText("work:task:4d631f6d");
-  expect(cell.getAttribute("title")).toBe(key);
-  expect(screen.queryByText(key)).toBeNull();
-});
-
-test("a seat no node holds says why its memory is empty", async () => {
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: {
-      agent_memory: memoryOf({ diary: [], diary_total: 0, held_by: "none" }),
-    },
-  });
-  await waitFor(() => {
-    expect(
-      screen.getByText(/No node is running this seat, so its memory can’t be shown\./),
-    ).toBeTruthy();
-  });
-});
-
 // ---------------------------------------------------------------------------
 // The Memory tab's executor sessions
 // ---------------------------------------------------------------------------
@@ -2620,7 +2327,7 @@ test("a seat no node holds says why its memory is empty", async () => {
 // A SEAT WHOSE TURNS CAPTURED NOTHING SAYS SO, and when a session appears —
 // rather than drawing an empty list a reader cannot tell from one that failed.
 test("a seat with no executor sessions says so under its memory", async () => {
-  mount("#/company/org/seats/swe?tab=memory", { answers: { agent_memory: memoryOf() } });
+  mount("#/company/org/seats/swe?tab=memory");
   expect(await screen.findByText("No sessions recorded")).toBeTruthy();
   expect(
     screen.getByText(
@@ -2637,7 +2344,6 @@ test("a seat with no executor sessions says so under its memory", async () => {
 test("choosing a session opens its transcript, asked by its turn", async () => {
   mount("#/company/org/seats/swe?tab=memory", {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: transcriptPage({
         entries: [
@@ -2676,7 +2382,6 @@ test("a session whose object is gone is said, not drawn as an empty transcript",
   const why = "the object store no longer holds this session's object";
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: transcriptPage({ state: "missing", why }),
     },
@@ -2692,7 +2397,6 @@ test("the sessions and a session's transcript each page on", async () => {
   const older = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c12";
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: (p: Record<string, unknown>) =>
         p.cursor === "c1"
           ? sessionsList([sessionRow({ turn_id: older, ask_excerpt: "An older turn's ask." })])
@@ -2724,7 +2428,6 @@ test("choosing another session never shows the last one's transcript under it", 
   let answer: (value: unknown) => void = () => undefined;
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([
         sessionRow(),
         sessionRow({ turn_id: other, ask_excerpt: "The other turn's ask." }),
@@ -2760,7 +2463,6 @@ test("choosing another session never shows the last one's transcript under it", 
 test("every page of a transcript waits as long as a read of a session can take", async () => {
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: (p: Record<string, unknown>) =>
         p.cursor
@@ -2791,7 +2493,6 @@ test("a transcript read past its wait says only that it could not be read in tim
   let timeouts = 1;
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: () =>
         timeouts-- > 0
@@ -2814,7 +2515,6 @@ test("a later transcript page past its wait keeps Load more, which asks it again
   let timeouts = 1;
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: (p: Record<string, unknown>) =>
         p.cursor
@@ -2848,7 +2548,6 @@ test("a transcript read the screen stops waiting for is given up on", async () =
   const other = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c13";
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([
         sessionRow(),
         sessionRow({ turn_id: other, ask_excerpt: "The other turn's ask." }),
@@ -2888,7 +2587,6 @@ test("a transcript read the screen stops waiting for is given up on", async () =
 test("a page of an older capture offers the transcript again from its start", async () => {
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: (p: Record<string, unknown>) => {
         if (p.cursor) throw new Error("bad_params");
@@ -2920,7 +2618,6 @@ test("a newer capture of the open session is offered from its start", async () =
   let reads = 0;
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow({ captured_at: later })]),
       executor_session: () =>
         ++reads === 1
@@ -2968,7 +2665,6 @@ test("a live session kept again since its transcript was read says so in its run
   const later = "2026-09-21T09:55:00Z";
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([liveRow({ captured_at: later })]),
       executor_session: (p: Record<string, unknown>) => {
         if (p.cursor) throw new Error("bad_params");
@@ -3009,7 +2705,6 @@ test("a live session kept again since its transcript was read says so in its run
 test("a session captured again once its turn ended is told so in an ended turn's words", async () => {
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow({ captured_at: "2026-09-21T09:55:00Z" })]),
       executor_session: transcriptPage({
         session: liveRow(),
@@ -3034,7 +2729,6 @@ test("a session captured again once its turn ended is told so in an ended turn's
 test("a turn's first capture since its transcript read none is told without again", async () => {
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([liveRow()]),
       executor_session: transcriptPage({
         session: liveRow({
@@ -3069,7 +2763,6 @@ test("a session not kept is read as its newest summary", async () => {
   const row = sessionRow({ kept: false, object_bytes: 0, summary_kept: true, summary_bytes: 40 });
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([row]),
       executor_session: transcriptPage({
         session: row,
@@ -3104,7 +2797,6 @@ test("a first page answered again for a newer capture is offered, never drawn", 
   let captured = sessionRow().captured_at;
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: () => sessionsList([sessionRow({ captured_at: captured })]),
       executor_session: () =>
         captured === later
@@ -3136,7 +2828,6 @@ test("how a turn ended follows the list's row once its transcript is read", asyn
   let ending: Record<string, unknown> | null = null;
   const { store } = mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: () =>
         sessionsList([sessionRow({ ending, ended_at: ending ? "2026-09-21T10:30:00Z" : null })]),
       executor_session: transcriptPage({
@@ -3166,7 +2857,6 @@ test("a failed poll of the list leaves the open transcript and its pages", async
   let failing = false;
   const { store } = mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: () => {
         if (failing) throw new Error("unavailable");
         return sessionsList([sessionRow()]);
@@ -3206,7 +2896,6 @@ test("a later page that cannot be read says so after the entries", async () => {
     "it ends part way through";
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([sessionRow()]),
       executor_session: (p: Record<string, unknown>) =>
         p.cursor === "k.1.1"
@@ -3230,7 +2919,7 @@ test("a later page that cannot be read says so after the entries", async () => {
 // as a later one; and one that read nothing says nothing of it could be shown —
 // never "No entries", which says the harness recorded nothing.
 test("a page cut at the read's own bound says the rest cannot be shown", async () => {
-  const sessions = { agent_memory: memoryOf(), executor_sessions: sessionsList([sessionRow()]) };
+  const sessions = { executor_sessions: sessionsList([sessionRow()]) };
   const address = `#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`;
   mount(address, {
     answers: {
@@ -3276,7 +2965,6 @@ test("a page cut at the read's own bound says the rest cannot be shown", async (
 test("a session the address names is kept in its list's view", async () => {
   mount(`#/company/org/seats/swe?tab=memory&session=${SESSION_TURN}`, {
     answers: {
-      agent_memory: memoryOf(),
       executor_sessions: sessionsList([
         sessionRow({
           turn_id: "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c19",
@@ -3433,13 +3121,10 @@ test("the settings tab names a seat's credentials and prints none of their value
   expect(screen.getByRole("link", { name: "Edit in org" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=open",
   );
-  // THE MODELS AND LEARNING ARE EDITED IN STRUCTURE, and each link
-  // opens the editor on the tab that edits it.
+  // THE MODELS ARE EDITED IN STRUCTURE, and the link opens the editor on the
+  // tab that edits them.
   expect(screen.getByRole("link", { name: "Edit models" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=model",
-  );
-  expect(screen.getByRole("link", { name: /^Change .*learning$/ }).getAttribute("href")).toBe(
-    "#/company/org?seat=swe&editor=advanced",
   );
 });
 
@@ -3707,7 +3392,7 @@ const inFlight = () => new Promise<never>(() => {});
 
 // ARRIVING ON A SEAT DOES NOT MOVE THE PAGE AS EACH QUERY ANSWERS: each card
 // stands its answer's shape while it is asked. Setup drew three rows and a note,
-// then five, and pushed Memory and Schedules down the side.
+// then five, and pushed Schedules down the side.
 test("the setup card stands its five rows while the document is asked", async () => {
   mount("#/company/org/seats/swe", { answers: { viewer: OPERATOR, config: inFlight } });
   const setup = (await screen.findByText("Setup")).closest(".crewlet-card") as HTMLElement;
@@ -3717,15 +3402,11 @@ test("the setup card stands its five rows while the document is asked", async ()
   expect(setup.textContent).not.toContain("Loading setup…");
 });
 
-test("the chart and the memory card stand their shapes while they are asked", async () => {
-  mount("#/company/org/seats/swe", {
-    answers: { viewer: OPERATOR, seat_activity: inFlight, agent_memory: inFlight },
-  });
+test("the chart stands its shape while it is asked", async () => {
+  mount("#/company/org/seats/swe", { answers: { viewer: OPERATOR, seat_activity: inFlight } });
   const chart = (await screen.findByText("Turns per day")).closest(".crewlet-card") as HTMLElement;
   expect(chart.querySelector(".crewlet-card__subtitle")).toBeTruthy();
   expect(chart.querySelector(".prof-chart-body [class*='skeleton']")).toBeTruthy();
-  const memory = screen.getByText("Memory").closest(".crewlet-card") as HTMLElement;
-  await waitFor(() => expect(memory.querySelector("[class*='skeleton']")).toBeTruthy());
 });
 
 // THE PUSH KNOWS ONLY THE PHASE RUNNING, so a running turn's card grows as the
@@ -3756,7 +3437,7 @@ test("a running turn's card lets go of its room when its history answers", async
 // A BUSY SEAT'S ACTIVITY TAB RAN TO 28,000PX with Sessions at the very bottom:
 // the tab's head names its sections, and a press moves to one and focuses it.
 test("the Activity tab's head jumps to each of its sections", async () => {
-  mount("#/company/org/seats/swe?tab=activity", { answers: { agent_memory: memoryOf() } });
+  mount("#/company/org/seats/swe?tab=activity");
   const nav = await screen.findByRole("navigation", { name: "Sections of this tab" });
   const labels = within(nav)
     .getAllByRole("button")
@@ -3774,31 +3455,4 @@ test("the Activity tab's head jumps to each of its sections", async () => {
   // SESSIONS IS ITS OWN SECTION, not the tail of Memory's.
   const memory = document.getElementById("seat-section-memory") as HTMLElement;
   expect(memory.contains(sessions)).toBe(false);
-});
-
-// A SEAT'S PAGE OF FIFTY IS NOT DRAWN WHOLE: the diary starts at the newest
-// five with the way to the rest, which says the latest where the holder cut the
-// page, so it never claims the whole record — and says all of them where the
-// page is the whole.
-test("a seat's long memory lists start capped, with the way to the rest", async () => {
-  mount("#/company/org/seats/swe?tab=memory", { answers: { agent_memory: memoryOf() } });
-  const diary = (await screen.findByText("Diary")).closest(".crewlet-card") as HTMLElement;
-  expect(diary.querySelectorAll(".thread-entry")).toHaveLength(5);
-  const more = within(diary).getByRole("button", { name: "Show the latest 50" });
-  expect(more.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(more);
-  expect(diary.querySelectorAll(".thread-entry")).toHaveLength(50);
-  const less = within(diary).getByRole("button", { name: "Show fewer" });
-  expect(less.getAttribute("aria-expanded")).toBe("true");
-  expect(document.getElementById(less.getAttribute("aria-controls")!)).toBeTruthy();
-
-  cleanup();
-  const whole = memoryOf();
-  mount("#/company/org/seats/swe?tab=memory", {
-    answers: { agent_memory: { ...whole, diary: whole.diary.slice(0, 7), diary_total: 7 } },
-  });
-  const short = (await screen.findByText("Diary")).closest(".crewlet-card") as HTMLElement;
-  expect(short.querySelectorAll(".thread-entry")).toHaveLength(5);
-  fireEvent.click(within(short).getByRole("button", { name: "Show all 7" }));
-  expect(short.querySelectorAll(".thread-entry")).toHaveLength(7);
 });

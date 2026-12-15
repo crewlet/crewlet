@@ -1210,7 +1210,7 @@ run to a hundred thousand objects and it deletes nothing itself.
   is the node's own database file; *every node, identically, derived from an
   ordered log* is the replicated estate, written only by a state log's applier;
   *the whole company, now* is the coordination store. A FOURTH, narrow answer:
-  *whichever node holds this seat, and only the current value* is a compacted
+  *one writer's current value, replayed where it is read* is a compacted
   changelog; see
   [`adr/0014`](adr/0014-a-compacted-changelog-is-the-fourth-answer.md) (a seat's
   memory answered with the first was forgotten whenever placement moved a seat).

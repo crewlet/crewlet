@@ -22,10 +22,10 @@ func TestASkillIsHandedUnderANameBothHarnessesRead(t *testing.T) {
 		keys []string
 		want map[string]string
 	}{
-		"a key's own": {[]string{"mcp:github", "skill:platform_mentions", "tool:refresh_memory"},
+		"a key's own": {[]string{"mcp:github", "skill:platform_mentions", "tool:code_search"},
 			map[string]string{"mcp:github": "mcp-github",
 				"skill:platform_mentions": "skill-platform-mentions",
-				"tool:refresh_memory":     "tool-refresh-memory"}},
+				"tool:code_search":        "tool-code-search"}},
 		"cased and spaced": {[]string{"Chat Conventions!", "--odd--"},
 			map[string]string{"Chat Conventions!": "chat-conventions", "--odd--": "odd"}},
 		"nothing to keep": {[]string{"::"}, map[string]string{"::": "skill"}},

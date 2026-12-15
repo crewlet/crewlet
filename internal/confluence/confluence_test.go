@@ -760,9 +760,6 @@ func TestTheTriggerIsAnExtractAndAPointer(t *testing.T) {
 	if got[0].Metadata["url"] != "https://wiki.example.com/wiki/spaces/ENG/pages/1001" {
 		t.Errorf("url = %q", got[0].Metadata["url"])
 	}
-	if !(confluence.Prompt{}).RequiresRecon(got[0].Inbound) {
-		t.Error("an extract was not marked as a pointer")
-	}
 	rendered := (confluence.Prompt{}).Build(got[0].Inbound, nil)
 	if !strings.Contains(rendered, "## Get full context") {
 		t.Errorf("the prompt does not send the seat to the page:\n%s", rendered)

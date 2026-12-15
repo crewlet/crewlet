@@ -2,9 +2,7 @@
  * What a save changes, and what follows from it.
  *
  * DERIVED FROM THE TWO ORGANIZATIONS, NEVER FROM OPERATION TYPES ALONE. A
- * rename does not only rename: it re-onboards the seats whose chain it is in,
- * because onboarding pages are found by names. A reorder can change who a seat
- * reports to, because the engine's primary manager is the first seat that
+ * reorder can change who a seat reports to, because the engine's primary manager is the first seat that
  * lists it. Deleting a lead changes the lead of every child unit that
  * inherited it, and where unrouted tracker work goes. None of that is visible
  * in the operation that caused it, so this module compares the BASE and the
@@ -14,13 +12,13 @@
  * left behind, and the references an operation cleared.
  *
  * Nodes are matched by key, which is the node's identity (see `keys.ts`), so
- * "the same seat" here means what it means to the engine's memory and
+ * "the same seat" here means what it means to the engine's sessions and
  * mailboxes, not "a seat with the same name". An identity never changes, so
  * there is no handle change for a save to announce: a seat with a new handle
  * is a removal and an addition, and the review lists it as both.
  *
  * A SIDE WITHOUT A DERIVATION SAYS SO. Every consequence that needs the
- * engine's derivation (handles, onboarding, reporting lines, effective leads
+ * engine's derivation (handles, reporting lines, effective leads
  * and channels, routing, inherited credentials) is left empty and
  * `derivedKnown` is false, rather than filled in by a guess. An empty
  * organization needs no derivation to be known.
@@ -74,8 +72,6 @@ export interface EntityRef {
   readonly name: string;
 }
 
-export type OnboardingCause = "company_rename" | "seat_rename" | "unit_rename" | "move";
-
 export type Acknowledgement = "company_rename" | "credential_servers" | "mass_removal";
 
 export interface ChangeSet {
@@ -95,17 +91,6 @@ export interface ChangeSet {
   readonly edited: readonly { readonly ref: EntityRef; readonly fields: readonly string[] }[];
   /** The company's new name, when this save renames it. */
   readonly companyRename: { readonly before: string; readonly after: string } | null;
-  /** Agent seats whose onboarding chain changed, grouped by the first cause that applies. */
-  readonly onboarding: readonly {
-    readonly cause: OnboardingCause;
-    readonly seats: readonly EntityRef[];
-  }[];
-  /** Renamed units: onboarding pages are looked up under the new name. */
-  readonly unitRenames: readonly {
-    readonly ref: EntityRef;
-    readonly before: string;
-    readonly after: string;
-  }[];
   readonly reportsTo: readonly {
     readonly ref: EntityRef;
     readonly before: EntityRef | null;
@@ -240,17 +225,6 @@ function homeOf(side: Indexed, key: NodeKey): NodeKey | undefined {
   return side.index.byPath.get(seat.unit_path);
 }
 
-/** A unit and its ancestors, nearest first, as keys. */
-function unitChain(side: Indexed, unit: NodeKey | undefined): NodeKey[] {
-  const out: NodeKey[] = [];
-  let at = unit;
-  while (at !== undefined && at !== COMPANY_KEY) {
-    out.push(at);
-    at = side.parentOf.get(at);
-  }
-  return out;
-}
-
 const keysOf = (map: unknown): string[] => (isRecord(map) ? Object.keys(map) : []);
 
 // ---------------------------------------------------------------------------
@@ -329,7 +303,6 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
     beforeName !== "" && beforeName !== afterName ? { before: beforeName, after: afterName } : null;
 
   // Derived consequences ---------------------------------------------------
-  const onboardingBy = new Map<OnboardingCause, EntityRef[]>();
   const reportsTo: ChangeSet["reportsTo"][number][] = [];
   const leads: ChangeSet["leads"][number][] = [];
   const channels: ChangeSet["channels"][number][] = [];
@@ -344,24 +317,6 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
       const agentBoth =
         kindOf(baseSeats.get(key)!) === "agent" && kindOf(nextSeats.get(key)!) === "agent";
       if (agentBoth) {
-        const chainChanged =
-          beforeName !== afterName ||
-          before.name !== after.name ||
-          !jsonEqual(before.onboarding_chain ?? [], after.onboarding_chain ?? []);
-        if (chainChanged) {
-          let cause: OnboardingCause;
-          if (beforeName !== afterName) cause = "company_rename";
-          else if (before.name !== after.name) cause = "seat_rename";
-          else if (
-            jsonEqual(unitChain(base, homeOf(base, key)), unitChain(next, homeOf(next, key)))
-          )
-            cause = "unit_rename";
-          else cause = "move";
-          const group = onboardingBy.get(cause);
-          if (group) group.push(seatRef);
-          else onboardingBy.set(cause, [seatRef]);
-        }
-
         const servers = (side: Indexed, data: Record<string, unknown>) => {
           const home = homeOf(side, key);
           const unit =
@@ -424,20 +379,6 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
       }
     }
   }
-
-  const onboardingOrder: OnboardingCause[] = [
-    "company_rename",
-    "seat_rename",
-    "unit_rename",
-    "move",
-  ];
-  const onboarding = onboardingOrder
-    .filter((c) => onboardingBy.has(c))
-    .map((cause) => ({ cause, seats: onboardingBy.get(cause)! }));
-
-  const unitRenames = renamed
-    .filter((r) => r.ref.kind === "unit")
-    .map((r) => ({ ref: r.ref, before: r.before, after: r.after }));
 
   const routing = derivedKnown
     ? routingChanges(base, next, baseUnits, nextUnits, baseSeats, nextSeats, ref)
@@ -506,8 +447,6 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
     moved,
     edited,
     companyRename,
-    onboarding,
-    unitRenames,
     reportsTo,
     leads,
     channels,

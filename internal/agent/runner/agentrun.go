@@ -840,7 +840,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	history []ledger.Iteration,
 ) (_ turn.Work, _ turn.Surface, err error) {
 	defer origin.Stamp(&err)
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 
 	// The submission tool is on the surface because it is how the executor
 	// says what it did. The harness calls it over the bridge, and the value it
@@ -973,7 +973,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// bounded by `max_turns`. See [agentRunResult].
 	emit := r.emitter()
 	began := time.Now()
-	caps := roundCaps{max: runRound, ceiling: runRound}
+	caps := roundCaps{max: runRound}
 	emit.started(ctx, phase.Execute, round, system, user, surface, caps)
 	decided := &launchDecided{}
 
@@ -1062,7 +1062,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	logged := bridgedLedger(bridgedCalls)
 	elided, absorbed := r.cfg.Resume.Elided, r.cfg.Resume.Absorbed
 	read := r.cfg.Resume.BridgedRead
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
 	// A SUBMISSION CITES THE CARRIED RUN'S CALLS TOO: the relaunched run is
 	// the same round, and the collection judges its submission against
@@ -1091,7 +1091,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	surface = built
 
 	emit := r.emitter()
-	caps := roundCaps{max: runRound, ceiling: runRound}
+	caps := roundCaps{max: runRound}
 	if refused := carry.refusal(); refused != nil {
 		// THE ROUND ENDS HERE, and its phase with it: it was opened when the
 		// round first launched, and nothing else will close it now.
@@ -1464,7 +1464,7 @@ func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
 	called := append(bridgedLedger(inAdmissionOrder(bridged)), ledger.Called(elided)...)
 	held := Resume{State: state, Continued: continued}.parked()
 
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
 	// THE SUBMISSION IT CAPTURES IS NEVER READ: every collection replays
 	// submit_work from the durable log ([Runner.resumeAgentRun]), which skips a
@@ -1583,8 +1583,6 @@ func (c Config) dispatched() dispatched {
 func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 	return execstate.Frozen{
 		ThreadContext:     blocks.ThreadContext,
-		PersonalMemory:    blocks.PersonalMemory,
-		EpisodeRecall:     blocks.EpisodeRecall,
 		OpenAsks:          blocks.OpenAsks,
 		Systems:           blocks.Systems,
 		Endings:           d.endings,
@@ -1597,11 +1595,9 @@ func frozen(blocks prefetch.Blocks, d dispatched) execstate.Frozen {
 // prompts read: the inverse of [frozen].
 func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 	return prefetch.Blocks{
-		ThreadContext:  f.ThreadContext,
-		PersonalMemory: f.PersonalMemory,
-		EpisodeRecall:  f.EpisodeRecall,
-		OpenAsks:       f.OpenAsks,
-		Systems:        f.Systems,
+		ThreadContext: f.ThreadContext,
+		OpenAsks:      f.OpenAsks,
+		Systems:       f.Systems,
 	}, dispatched{endings: f.Endings, access: f.Access, changes: f.CapabilityChanges}
 }
 
@@ -1628,7 +1624,7 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	// never the run between them, which is each launch's own fact, on its
 	// types.ExecutorCollected. See types.AgentPhaseCompleted.
 	began := time.Now()
-	snapshot := r.executorUniverse(r.seatSnapshot())
+	snapshot := r.seatSnapshot()
 	logged := bridgedLedger(bridged)
 	elided, absorbed := r.cfg.Resume.Elided, r.cfg.Resume.Absorbed
 	unfinished := inAdmissionOrder(r.cfg.Resume.Unfinished)
@@ -1758,7 +1754,7 @@ func agentRunResult(answer string, bridged []BridgedCall, elided []ledger.Elided
 		res.Narration = []toolloop.Narration{{Round: runRound, Content: copied}}
 	}
 	return phaseResult{Text: answer, Rounds: runRound, Result: res,
-		Caps: roundCaps{max: runRound, ceiling: runRound}, RunElided: elided}
+		Caps: roundCaps{max: runRound}, RunElided: elided}
 }
 
 // argsUnknown is why the record of an executor run's call does not say what

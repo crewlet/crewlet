@@ -254,14 +254,14 @@ export const IDENTITY_FIXED = {
  *
  * EACH STATES WHAT THE ENGINE KEYS ON, because that is what is lost. An agent
  * seat's id is a UUIDv5 over the company name and the seat's handle
- * (`org.DeriveAgentID`): the diary and the onboarding marker are keyed by
- * that id, while the mailbox (`topics.AgentInbox`) and the episodes are keyed
- * by the handle. So a company rename orphans the first two and keeps the
- * rest. A handle never changes: a seat given another one is another seat.
+ * (`org.DeriveAgentID`): its mailbox and its budget counters are keyed by
+ * that id, its executor sessions by the handle. So a company rename leaves
+ * the first two under the old id and keeps the rest. A handle never changes:
+ * a seat given another one is another seat.
  */
 export const ACKNOWLEDGEMENT_TEXT: Readonly<Record<Acknowledgement, string>> = {
   company_rename:
-    "Every agent onboards again and loses its diary. Handles, mailboxes and episodes stay.",
+    "Each agent's mailbox, with the mail waiting in it, and its budget counters stay under the old name. Handles and executor sessions stay.",
   credential_servers: "The tool credentials the seats listed above receive will change.",
   mass_removal: "This removes more than half of the company's seats.",
 };

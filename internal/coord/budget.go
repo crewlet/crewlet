@@ -31,7 +31,7 @@ import (
 const OrgScope = "org"
 
 // AgentScope is one seat's counter key, on the seat's DERIVED agent id (the
-// uuid over its handle, ADR-0013), as its lease, mailbox and diary are.
+// uuid over its handle, ADR-0013), as its lease and mailbox are.
 func AgentScope(agentID string) string { return "agent:" + agentID }
 
 // PersonScope is one person's counter key: their Dashboard Assistant spend,
@@ -377,7 +377,7 @@ type Budgets interface {
 	// named, it stamps [WindowUsage.RefusedAt] on every capped window with no room
 	// for a single token, and counts nothing. An answered caller knows a full window
 	// refuses every charge, so the engine turns work away before any call (a turn's
-	// meter, the budget park, a person's question, reflection) and records it here;
+	// meter, the budget park, a person's question) and records it here;
 	// else a full window refuses everything while saying it refused nothing. Judged
 	// against the counter rolled to windows as a charge would be, never the caller's
 	// memory, and of that scope only, named as a charge's refusal is (company before
@@ -565,9 +565,9 @@ func (t Tally) ClearAll() Tally {
 // and one already on a LATER window reads as that window, spend and refusal,
 // never zero. A slot never rolls back, so the next charge is refused against
 // that later spend; answering w's window unspent would hand every reader (a
-// turn's headroom, the learning gate, the budgets answer, the live meter) room
-// the gate will not admit: seconds for a peer's clock ahead, up to a day after
-// the company's zone moves west (ADR-0018 allows a live edit).
+// turn's headroom, the budgets answer, the live meter) room the gate will not
+// admit: seconds for a peer's clock ahead, up to a day after the company's
+// zone moves west (ADR-0018 allows a live edit).
 func (t Tally) Usage(scope string, w Windows) Usage {
 	rolled := t.Roll(w)
 	u := Usage{Scope: scope, UpdatedAt: t.At}

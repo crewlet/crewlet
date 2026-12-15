@@ -649,43 +649,18 @@ describe("the review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
     const dialog = await screen.findByRole("dialog", { name: "Review and save" });
     expect(changeLines(dialog)).toContain("Company · Name: Changed from Acme to Acme Labs");
-    // And for many: every agent seat onboards again under the new id.
-    expect(
-      within(dialog).getByText(
-        "3 seats onboard again because the company is renamed: CEO, Designer, Dev.",
-      ),
-    ).toBeDefined();
     const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    // The consequence as the engine keys it: the agent id moves, the handle
-    // (and with it the mailbox) does not.
+    // The consequence as the engine keys it: the agent id moves, and with it
+    // the mailbox; the handle does not.
     const ack = within(dialog).getByRole("checkbox", {
       name: "I understand what renaming the company does",
     });
     expect(ack.closest(".crewlet-consequence-list")!.textContent).toContain(
-      "Every agent onboards again and loses its diary. Handles, mailboxes and episodes stay.",
+      "Each agent's mailbox, with the mail waiting in it, and its budget counters stay under the old name. Handles and executor sessions stay.",
     );
     fireEvent.click(ack);
     expect(save.disabled).toBe(false);
-  });
-
-  // COUNTED SENTENCES READ FOR ONE as well as for many: "1 seat onboard
-  // again" is the kind of copy an operator reads as a draft nobody proofread.
-  test("a consequence about a single seat agrees with its count", async () => {
-    const engine = new Engine(company());
-    const { checkChange } = mountBuilder({ engine });
-    await screen.findByText("Configuration OK");
-    fireEvent.click(screen.getByRole("button", { name: "Rename Engineering" }));
-    await checkChange();
-    await waitFor(() => expect(engine.checks()).toHaveLength(2));
-    await screen.findByText("Configuration OK");
-    fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
-    const dialog = await screen.findByRole("dialog", { name: "Review and save" });
-    expect(
-      within(dialog).getByText(
-        "1 seat onboards again because a unit it belongs to is renamed: Dev.",
-      ),
-    ).toBeDefined();
   });
 
   // A REPLACED SEAT'S MASKED CREDENTIALS are gone once the save lands, and the
@@ -731,8 +706,6 @@ describe("the review", () => {
       moved: [{ ref: dev, from: platform, to: { key: "company", kind: "company", name: "Acme" } }],
       edited: [],
       companyRename: null,
-      onboarding: [{ cause: "move", seats: [dev] }],
-      unitRenames: [],
       reportsTo: [{ ref: dev, before: vp, after: null, orderOnly: false }],
       leads: [
         { ref: platform, before: vp, beforeInherited: true, after: null, afterInherited: false },
@@ -760,9 +733,7 @@ describe("the review", () => {
       "Company · Datadog fallback · changed",
       "@dev · GitLab access level · removed",
     ]);
-    expect(parts.follows.map((f) => f.text)).toEqual([
-      "1 seat onboards again because it moves to another unit: Dev.",
-    ]);
+    expect(parts.follows).toEqual([]);
   });
 
   test("an empty audit summary cannot be saved", async () => {

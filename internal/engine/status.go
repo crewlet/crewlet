@@ -45,9 +45,8 @@ func chatMetadataOf(evs []*events.Event) map[string]string {
 // whose methods are all no-ops.
 //
 // It opens on EXECUTE rather than the default pool because every turn's first
-// phase is the executor's (the exception, a first turn's onboarding pass,
-// announces itself via [RunnerInput.OnPhase]), so the phase seam's first report needs no second
-// call. The `default` pool keeps its documented meaning: a phase with no pool
+// phase is the executor's, so the phase seam's first report ([RunnerInput.OnPhase])
+// needs no second call. The `default` pool keeps its documented meaning: a phase with no pool
 // of its own.
 func (e *Engine) beginWorkingStatus(ctx context.Context, handle, turnID string,
 	trigger []*events.Event,

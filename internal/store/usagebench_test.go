@@ -104,7 +104,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 				TotalTokens: 13_200})
 			recs = append(recs,
 				store.EventRecord{ID: fmt.Sprintf("e-%d", n), Type: "turn_completed",
-					Time: when.Add(4 * time.Second), Category: "learning", Tags: store.ExtractTags(end),
+					Time: when.Add(4 * time.Second), Category: "turn", Tags: store.ExtractTags(end),
 					Payload: end},
 				store.EventRecord{ID: fmt.Sprintf("s-%d", n), Type: "agent_turn_completed",
 					Time: when.Add(5 * time.Second), Category: "system", Tags: store.ExtractTags(summary),
@@ -114,7 +114,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 					"turn_id": id, "via": "search", "backend": "native", "query": "deploy",
 					"pages": []map[string]any{{"id": fmt.Sprintf("page-%d", (s+r)%60), "rank": 1}}})
 				recs = append(recs, store.EventRecord{ID: fmt.Sprintf("r-%d-%d", n, r),
-					Type: "knowledge_read", Time: when.Add(2 * time.Second), Category: "learning",
+					Type: "knowledge_read", Time: when.Add(2 * time.Second), Category: "turn",
 					Tags: store.ExtractTags(read), Payload: read})
 			}
 			n++

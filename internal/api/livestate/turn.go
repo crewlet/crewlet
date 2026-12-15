@@ -75,16 +75,17 @@ func (s *LiveState) noteTurn(agent *agentLive, env Envelope, payload map[string]
 }
 
 // phaseStage is the stage a phase record puts its turn in, and whether it
-// MOVES the stage of a turn the seat already holds. ONLY THE TURN'S OWN PHASES MOVE IT: onboarding, execute and review. A NESTED
-// record (`host_phase` set) is a delegated worker or the round-cap judge,
-// running while its calling phase waits; that phase's events stage the turn.
+// MOVES the stage of a turn the seat already holds. ONLY THE TURN'S OWN PHASES
+// MOVE IT: execute and review. A NESTED record (`host_phase` set) is a
+// delegated worker, running while its calling phase waits; that phase's events
+// stage the turn.
 //
 // EVERY WORKER RUNS WHILE ITS TURN IS PARKED (`delegate` is the executor's
 // alone, called after the turn parked). Read as a phase, a worker's record
 // un-parked the turn, and the next spawn took it off the seat (the spawn arm of
 // [LiveState.applyTurnEvent] spares a parked turn alone). Such a record still
 // OPENS the turn on a seat holding none: parked under the executor's run, in a
-// phase under any other host.
+// phase under any other host a newer peer names.
 func phaseStage(payload map[string]any) (stage Stage, moves bool) {
 	host := str(payload, "host_phase")
 	switch {
@@ -97,8 +98,8 @@ func phaseStage(payload map[string]any) (stage Stage, moves bool) {
 }
 
 // ownFailure reports whether an event is a failure of its turn's own work. A nested record's
-// failure (`host_phase` set: a worker, or a round-cap judge) is that record's alone: the phase
-// that called it reads it as an answer, so it fails neither the turn nor the seat.
+// failure (`host_phase` set: a worker) is that record's alone: the phase that called it reads
+// it as an answer, so it fails neither the turn nor the seat.
 func ownFailure(env Envelope, payload map[string]any) bool {
 	return env.Failed && str(payload, "host_phase") == ""
 }
@@ -231,9 +232,9 @@ func (s *LiveState) endTurnRecord(agent *agentLive, env Envelope, turnID string,
 	agent.lastTurnLive = true
 }
 
-// extendLastTurn moves the last turn's end to a later event OF THAT TURN — the
-// reflection pass publishes after the completion, and the turn list's `ended_at`
-// is the newest event of the turn, so the two agree.
+// extendLastTurn moves the last turn's end to a later event OF THAT TURN — its
+// turn_completed record publishes after the completion, and the turn list's
+// `ended_at` is the newest event of the turn, so the two agree.
 func (s *LiveState) extendLastTurn(agent *agentLive, env Envelope, turnID string) {
 	last := agent.lastTurn
 	if last == nil || turnID == "" || last.TurnID != turnID {

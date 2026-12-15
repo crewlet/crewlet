@@ -18,9 +18,9 @@ const ledgerStopBudget = 5 * time.Second
 // under one budget: the auxiliary spend (internal/auxspend) and the reads of
 // `visibility: unit` repositories (internal/gitlet/readaudit). The teardown
 // calls it after every producer of their records has stopped (the seats'
-// turns and reflections, the sandbox, the HTTP surface,
-// Gitlet) and before the usage publisher's last flush, whose day counts these
-// records, the custody flush and the broker's close. Nil-safe.
+// turns, the sandbox, the HTTP surface, Gitlet) and before the usage
+// publisher's last flush, whose day counts these records, the custody flush
+// and the broker's close. Nil-safe.
 func (e *Engine) stopLedgers(ctx context.Context) {
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), ledgerStopBudget)
 	defer cancel()

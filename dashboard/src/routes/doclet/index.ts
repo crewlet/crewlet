@@ -1,7 +1,6 @@
 /** The Doclet workspace's chunk: its screens and its peeks. See `app/lazyScreen.ts`. */
 
 export { Composer } from "./Composer.tsx";
-export { Diaries, Diary } from "./Diaries.tsx";
 export { Doclet } from "./Doclet.tsx";
 export { Pages } from "./Pages.tsx";
 export { PageView } from "./page/PageView.tsx";

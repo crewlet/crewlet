@@ -397,7 +397,7 @@ test("every figure column sits inside the box the rows are sized as", async () =
         event({
           type: "prefetch_summary",
           timestamp: "2026-09-13T10:00:00Z",
-          payload: { turn_id: TURN, personal_memory_hit: true, personal_memory_bytes: 1016 },
+          payload: { turn_id: TURN, open_asks_hit: true, open_asks_bytes: 1016 },
         }),
         promptSize({ approximate_tokens: 7400, system_bytes: 24_000, user_bytes: 1200 }),
       ],
@@ -906,50 +906,6 @@ test("a turn with nothing absorbed draws no such note", async () => {
   expect(screen.queryByRole("button", { name: /Already on this page/ })).toBeNull();
 });
 
-// THE REFLECTION PASS'S SENTINEL ASKS FOR THE TURN AGAIN — THIS TURN'S ONLY.
-//
-// The Reflection lane is drawn from the pass's `auxiliary_spend` records, which
-// reach no slice of the store: they arrive only in the `turn` answer. The
-// engine publishes them before the pass's `reflection_completed`, so that
-// sentinel is when a page already open has to ask again; refetching only when
-// a phase landed or the seat's stage changed, the lane stayed empty for as
-// long as the page was open. Another turn's sentinel is no news about this one.
-test("this turn's reflection sentinel refetches the turn, another turn's does not", async () => {
-  onTab("timeline");
-  const store = new Store();
-  const socket = new LiveSocket(store);
-  let asked = 0;
-  (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what: string) => {
-    if (what !== "turn") return Promise.resolve({});
-    asked++;
-    return Promise.resolve({
-      turn_id: TURN,
-      nodes: [],
-      events: [phase("2026-09-13T10:01:30Z", 90_000)],
-      truncated: false,
-    });
-  };
-  frame(store, socket);
-  await waitFor(() => expect(asked).toBe(1));
-
-  const sentinel = (turn: string, at: string) => ({
-    ...event({
-      type: "reflection_completed",
-      timestamp: at,
-      category: "learning",
-      payload: { turn_id: turn, role: "CEO", workers_run: 2 },
-    }),
-    failed: false,
-  });
-  act(() => store.applyEvent(sentinel("t-elsewhere", "2026-09-13T10:02:00Z")));
-  // A refetch is asked as the sentinel lands; every answer since has landed.
-  await settled(() => asked);
-  expect(asked, "another turn's sentinel refetched this one").toBe(1);
-
-  act(() => store.applyEvent(sentinel(TURN, "2026-09-13T10:02:05Z")));
-  await waitFor(() => expect(asked).toBe(2));
-});
-
 // A RUNNING TURN'S PHASES MOVE ITS ANSWER, and a move never gives up the read
 // out: the phases that land while it is out are answered by one read after it,
 // and its answer lands. Given up on every phase, a turn whose phases landed
@@ -1154,7 +1110,7 @@ test("a watch link's tab is one the page has", () => {
 });
 
 // A WATCH LINK LANDS ON THE PHASE THE TURN IS ON, OPEN. With the first card the
-// only open one, it opened on the onboarding pass that ended minutes ago and
+// only open one, it opened on the earlier round that ended minutes ago and
 // the review the reader came to watch was a closed row two cards under it.
 test("a watch link lands on the transcript with the running phase open", async () => {
   location.hash = watchHref(TURN);
@@ -1167,7 +1123,7 @@ test("a watch link lands on the transcript with the running phase open", async (
           turn_id: TURN,
           nodes: [],
           events: [
-            phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" }),
+            phase("2026-09-13T10:00:20Z", 20_000, { phase: "execute", iteration: 0 }),
             phase("2026-09-13T10:00:40Z", 20_000, { phase: "execute" }),
           ],
           truncated: false,
@@ -1224,7 +1180,7 @@ const heads = () => [...document.querySelectorAll<HTMLElement>(".phase-card .pha
 // reader's after it.
 test("a phase that starts while the transcript is open arrives open, and a card the reader closed stays closed", async () => {
   const store = mountWatching({ ...runningSeat("execute"), live_calls: [] }, [
-    phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" }),
+    phase("2026-09-13T10:00:20Z", 20_000, { phase: "execute", iteration: 0 }),
     phase("2026-09-13T10:00:40Z", 20_000, { phase: "execute" }),
   ]);
   await waitFor(() => expect(cards()).toHaveLength(2));
@@ -1250,7 +1206,7 @@ test("a phase that starts while the transcript is open arrives open, and a card 
 // reader had just closed, twice a round, for the rest of the phase.
 test("a live card the reader closed stays closed when the next round's push lands", async () => {
   const store = mountWatching(runningSeat("execute"), [
-    phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" }),
+    phase("2026-09-13T10:00:20Z", 20_000, { phase: "execute", iteration: 0 }),
   ]);
   await waitFor(() => expect(cards()).toHaveLength(2));
   const live = () => document.querySelector<HTMLElement>(".phase-card.live");
@@ -1279,7 +1235,7 @@ test("a live card the reader closed stays closed when the next round's push land
 // transcript the reader was following does not shut the moment it ends.
 test("a live phase that completes keeps its card, open", async () => {
   const store = mountWatching(runningSeat("execute"), [
-    phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" }),
+    phase("2026-09-13T10:00:20Z", 20_000, { phase: "execute", iteration: 0 }),
   ]);
   await waitFor(() => expect(cards()).toHaveLength(2));
   const card = document.querySelector(".phase-card.live");
@@ -1582,7 +1538,7 @@ test("a watch link brings the live ledger's newest round into view once, as it l
   const el = scroller(0);
   layout({ top: 70, bottom: 900 }, { top: 465, bottom: 1262 });
   const store = mountWatching(oneRoundIn(), [
-    phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" }),
+    phase("2026-09-13T10:00:20Z", 20_000, { phase: "execute", iteration: 0 }),
   ]);
   await waitFor(() => expect(cards()).toHaveLength(2));
   expect(document.querySelector(".phase-card.live .tail-scroll.tailing")).not.toBeNull();
@@ -1607,7 +1563,9 @@ test("a watch link moves nothing once the reader has scrolled", async () => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const el = scroller(0);
   layout({ top: 70, bottom: 900 }, { top: 465, bottom: 1262 });
-  mountWatching(oneRoundIn(), [phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" })]);
+  mountWatching(oneRoundIn(), [
+    phase("2026-09-13T10:00:20Z", 20_000, { phase: "execute", iteration: 0 }),
+  ]);
   // THE READER MOVES while the turn is still being read.
   el.scrollTop = 40;
   await waitFor(() => expect(cards()).toHaveLength(2));

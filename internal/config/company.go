@@ -21,8 +21,8 @@ import (
 // Company is Tier B — founder-owned, live-editable, versioned in the store.
 //
 // Everything that defines what the company IS and how its agents behave:
-// identity, providers, integrations, tool servers, seats, units, learning
-// and turn-engine settings, budgets. One revision is active at a time and is
+// identity, providers, integrations, tool servers, seats, units, turn-engine
+// settings, budgets. One revision is active at a time and is
 // delivered to a running engine; nothing here needs a restart.
 //
 // Secrets in it are POINTERS. A ${VAR} survives parsing, storage and export
@@ -31,7 +31,7 @@ import (
 type Company struct {
 	// Name is the company's identity. It is also half of every agent
 	// seat's derived id (uuid5 over org name and handle), so renaming a
-	// company orphans every seat's diary, episodes and onboarding markers.
+	// company orphans everything kept under every seat's id.
 	Name string `yaml:"name" json:"name" js:"required" desc:"Company name. Half of every seat's derived id: effectively permanent."`
 
 	Mission  string   `yaml:"mission,omitempty" json:"mission,omitempty" desc:"One line on what the company is for; reaches every seat's prompt."`
@@ -125,7 +125,6 @@ type Company struct {
 
 	Providers  Providers  `yaml:"providers,omitempty" json:"providers"`
 	TurnEngine TurnEngine `yaml:"turn_engine,omitempty" json:"turn_engine"`
-	Learning   Learning   `yaml:"learning,omitempty" json:"learning"`
 	Scheduling Scheduling `yaml:"scheduling,omitempty" json:"scheduling"`
 
 	// MCPServers are the tool servers agents call through. ALL tool
@@ -216,12 +215,11 @@ const coalesceMaxBatchMax = 100
 
 // DefaultCompany is a Tier B config with every default applied. The loader
 // decodes into it, so an absent key keeps its default and a valueless key
-// (`learning:`) reads as unset rather than as a wiped block.
+// (`scheduling:`) reads as unset rather than as a wiped block.
 func DefaultCompany() Company {
 	return Company{
 		Providers:                    DefaultProviders(),
 		TurnEngine:                   DefaultTurnEngine(),
-		Learning:                     DefaultLearning(),
 		Scheduling:                   DefaultScheduling(),
 		NotificationCoalesceMaxBatch: 20,
 	}
@@ -621,7 +619,6 @@ func (c *Company) validateRunnable(o *org.Organization) error {
 
 	p.wrap(c.Providers.validate(field("providers")))
 	p.wrap(c.TurnEngine.validate(field("turn_engine")))
-	p.wrap(c.Learning.validate(field("learning")))
 	p.wrap(c.Scheduling.validate(field("scheduling")))
 	p.wrap(c.Integrations.validate(field("integrations")))
 	p.wrap(c.validateKnowledgeBackend())
@@ -847,23 +844,18 @@ type Knowledge struct {
 	// would otherwise have it silently dropped from every search.
 	SkillsContainer *string `yaml:"skills_container,omitempty" json:"skills_container,omitempty" desc:"Container holding tool-skill pages. Absent takes the default; \"\" turns tool skills off."`
 
-	// RootSpace is the container holding the ORGANISATION's own pages —
-	// the root Onboarding page every seat's chain starts at.
-	//
-	// A unit writes in its own space and the org root had nowhere, so the
-	// convention that every scope publishes an Onboarding page had a hole
-	// at the top of the chain exactly where a new seat starts reading.
-	RootSpace *string `yaml:"root_space,omitempty" json:"root_space,omitempty" desc:"Container for org-level pages such as the root Onboarding. Absent takes the default."`
+	// RootSpace is the container holding the ORGANISATION's own pages: a
+	// unit writes in its own space, and the org root needs one of its own.
+	RootSpace *string `yaml:"root_space,omitempty" json:"root_space,omitempty" desc:"Container for the organisation's own pages. Absent takes the default."`
 
 	// Vectors adds semantic recall to the knowledge search and Worklet's
 	// item search.
 	//
 	// A POINTER because the zero value is a real setting and the absent
 	// value is a different one: unset DERIVES from whether the company
-	// configured an embeddings provider (it already has one for the diary,
-	// so a company that pays for embeddings gets the better search), and an
-	// explicit false keeps the search purely lexical on a company that has
-	// one for its diary and does not want its pages embedded — which is
+	// configured an embeddings provider (a company that pays for embeddings
+	// gets the better search), and an explicit false keeps the search purely
+	// lexical on a company that does not want its pages embedded — which is
 	// why false stops the embedding duty as well, not only the query side.
 	Vectors *bool `yaml:"vectors,omitempty" json:"vectors,omitempty" desc:"Fuse semantic recall into knowledge and work search; false also stops embedding the corpus. Unset derives from providers.embeddings."`
 }
@@ -1087,8 +1079,7 @@ func (b TrackerBackend) Valid() bool { return slices.Contains(TrackerBackends, b
 // different turn.
 const DefaultSkillsContainer = "TS"
 
-// DefaultRootSpace is the container the ORGANISATION's own pages live in —
-// the root Onboarding page every seat's reading chain starts at.
+// DefaultRootSpace is the container the ORGANISATION's own pages live in.
 //
 // Reserved for the same reason [DefaultSkillsContainer] is: a unit writes in
 // its own space, the org root had nowhere, and a company that happened to name
@@ -1564,8 +1555,8 @@ func (c *Company) validateExecutors() error {
 				"this seat's executor runs on fleet %s, whose members are %s, and none of them "+
 					"can run the executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at a fleet or an entry on %s, and keep this fleet "+
-					"for the reviewer, workers and side passes with llm_review, llm_subagent, "+
-					"llm_judge or llm_triage",
+					"for the reviewer, workers and side passes with llm_review, llm_subagent "+
+					"or llm_triage",
 				seat.fleet, c.describeChain(seat.chain), words.And(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1576,8 +1567,8 @@ func (c *Company) validateExecutors() error {
 					"executor: a seat's executor is its harness's own run, which "+
 					"only %s have. Point `llm` at an entry with harness: %s "+
 					"(and keep these entries for the reviewer, workers and "+
-					"side passes with llm_review, llm_subagent, llm_judge or "+
-					"llm_triage), or move one of them to %s",
+					"side passes with llm_review, llm_subagent or llm_triage), "+
+					"or move one of them to %s",
 				c.describeChain(seat.chain), words.And(ExecutorHarnesses()), words.Or(ExecutorHarnesses()),
 				words.Or(ExecutorHarnesses()))
 			continue
@@ -1629,8 +1620,8 @@ func (c *Company) validateExecutors() error {
 //
 // A WARNING AND NOT A RULE, because the chain is valid: a launch skips the
 // member and runs on the rest, and the member still serves every text phase
-// that falls back to `llm` — the reviewer, workers, side passes and
-// onboarding — which any harness can. What the author should still know is that
+// that falls back to `llm` — the reviewer, workers and side passes — which
+// any harness can. What the author should still know is that
 // the executor never falls back to it, so a chain written as "Claude, then
 // Codex when Claude's plan is spent" falls back to nothing. AT THE SEAT'S
 // `llm`, which is where either reading is written.

@@ -18,44 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// THE EXECUTOR NEVER REACHES mark_onboarded, by activation or by catalogue.
-//
-// A seat that marked itself onboarded from inside the executor would skip
-// orientation for ever; keeping it off the active list alone leaves it in the
-// catalogue and reachable by activate_tool.
-//
-// Mutation: return the snapshot whole from executorUniverse, and this goes
-// red.
-func TestTheExecutorCannotReachThePhaseScopedTools(t *testing.T) {
-	t.Parallel()
-	r, err := New(Config{
-		Registry: tools.NewRegistry(),
-		Models:   &phase.Registry{},
-		Launcher: stubLauncher{},
-		Sessions: testHost(t),
-		Seat: prompts.Seat{Org: &org.Organization{Name: "Acme"},
-			Role: &org.Role{Name: "Engineer"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := tools.NewRegistry().Snapshot().
-		With(tools.Entry{Tool: stubTool(toolname.MarkOnboarded), Origin: tools.OriginBuiltin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	universe := r.executorUniverse(snapshot)
-	if _, held := universe.Lookup(toolname.MarkOnboarded); held {
-		t.Error("mark_onboarded is in the executor's snapshot, one activation away")
-	}
-	if strings.Contains(universe.Discoverable(nil), toolname.MarkOnboarded) {
-		t.Error("the executor's catalogue lists mark_onboarded")
-	}
-	if slices.Contains(executorActive(universe, nil), toolname.MarkOnboarded) {
-		t.Error("the executor's run is offered mark_onboarded")
-	}
-}
-
 // A TOOL THE SEAT IS WITHHELD IS ON NONE OF ITS SURFACES.
 //
 // The registry is the epoch's, so a tool only some seats may call (the health
@@ -85,59 +47,47 @@ func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, snapshot := range map[string]tools.Snapshot{
-		"the reviewer's and the onboarding pass's": r.seatSnapshot(),
-		"the executor's": r.executorUniverse(r.seatSnapshot()),
-	} {
-		for _, withheld := range []string{"fleet_health", "code_status"} {
-			if _, held := snapshot.Lookup(withheld); held {
-				t.Errorf("%s snapshot holds %s, one activation away", name, withheld)
-			}
-			if strings.Contains(snapshot.Discoverable(nil), withheld) {
-				t.Errorf("%s catalogue lists %s", name, withheld)
-			}
+	snapshot := r.seatSnapshot()
+	for _, withheld := range []string{"fleet_health", "code_status"} {
+		if _, held := snapshot.Lookup(withheld); held {
+			t.Errorf("the seat's snapshot holds %s, one activation away", withheld)
 		}
-		if _, held := snapshot.Lookup("lookup_colleague"); !held {
-			t.Errorf("%s snapshot lost lookup_colleague, which nothing withholds", name)
+		if strings.Contains(snapshot.Discoverable(nil), withheld) {
+			t.Errorf("the seat's catalogue lists %s", withheld)
 		}
 	}
-	if got := executorActive(r.executorUniverse(r.seatSnapshot()), nil); slices.Contains(got, "fleet_health") {
+	if _, held := snapshot.Lookup("lookup_colleague"); !held {
+		t.Error("the seat's snapshot lost lookup_colleague, which nothing withholds")
+	}
+	if got := executorActive(snapshot, nil); slices.Contains(got, "fleet_health") {
 		t.Errorf("the executor is offered %v, the withheld tool among them", got)
 	}
 }
 
 // THE DISCOVERY PAIR REACHES A SURFACE PROVEN READ-ONLY, AS IT WAS BUILT.
 // The pair never passes through the registry: it carries only the hints
-// [DiscoveryTools] gives it, and only if the phase surface adds it as built.
-// Listing reads the phase's own universe and activating changes only what it
-// is offered; neither acts as the seat, so a reader of the hints (a worker's
-// guard, the phase's known reads) meeting it unannotated would take a read for
-// a write. The executor holds no pair (its surface holds every tool from
-// launch), so the surface read is the onboarding pass's.
+// [DiscoveryTools] gives it. Listing reads the phase's own universe and
+// activating changes only what it is offered; neither acts as the seat, so a
+// reader of the hints (a worker's guard, the phase's known reads) meeting it
+// unannotated would take a read for a write.
 //
-// Mutation: rewrap the pair in surfaceWith as a bare builtin entry, or drop
-// the hints from DiscoveryTools — both tools read unproven — red.
+// Mutation: drop the hints from DiscoveryTools — both tools read unproven — red.
 func TestTheDiscoveryPairIsProvenReadOnlyOnTheSurface(t *testing.T) {
 	t.Parallel()
-	r, err := New(Config{
-		Registry: tools.NewRegistry(),
-		Models:   &phase.Registry{},
-		Launcher: stubLauncher{},
-		Sessions: testHost(t),
-		Seat: prompts.Seat{Org: &org.Organization{Name: "Acme"},
-			Role: &org.Role{Name: "Engineer"}},
-	})
-	if err != nil {
-		t.Fatal(err)
+	var surface *tools.Surface
+	snapshot := tools.NewRegistry().Snapshot()
+	var active []string
+	for _, entry := range DiscoveryTools(func() *tools.Surface { return surface }) {
+		var err error
+		if snapshot, err = snapshot.With(entry); err != nil {
+			t.Fatal(err)
+		}
+		active = append(active, entry.Name())
 	}
-	surface, err := r.surfaceWith(context.Background(), r.ownMeter(), phase.Onboarding, 0,
-		r.seatSnapshot(), nil, nil)
-	if err != nil {
-		t.Fatalf("surfaceWith: %v", err)
-	}
+	surface = tools.NewSurface("worker", snapshot, active)
 	for _, name := range toolname.Discovery() {
 		if !slices.Contains(surface.Active(), name) {
-			t.Errorf("%s is not on the onboarding surface", name)
+			t.Errorf("%s is not on the surface", name)
 			continue
 		}
 		if hints := surface.AnnotationsOf(name); !mcp.ReadOnlyProven(hints) {
@@ -286,7 +236,7 @@ func TestTheSurfaceHandedToTheTurnSaysWhichToolsSitBehindDiscovery(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	surface := tools.NewSurface("onboarding", snapshot,
+	surface := tools.NewSurface("worker", snapshot,
 		[]string{"comment_on_work_item", toolname.Activate})
 
 	got := describe(surface)

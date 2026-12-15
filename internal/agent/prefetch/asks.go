@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -85,13 +84,53 @@ func (f *Fetcher) openAsks(ctx context.Context, r Request) string {
 	return provenance.Neutralise(r.Boundary, OpenAsksLead) + "\n\n" + strings.Join(sections, "\n\n")
 }
 
+// Subject is one person who triggered a turn: a seat by its handle, or an
+// unmapped external human by their id on a platform. Name is display only and
+// not part of the identity, so a sender renaming themselves is the same
+// person. Empty fields are "".
+type Subject struct {
+	// Handle is the seat's handle, when the person resolved to one.
+	Handle string
+	// ExternalID and Platform identify an unmapped external human.
+	ExternalID string
+	Platform   string
+	Name       string
+}
+
+// Valid reports whether the subject identifies anyone at all.
+func (s Subject) Valid() bool {
+	return s.Handle != "" || (s.ExternalID != "" && s.Platform != "")
+}
+
+// Label is how a prompt names the subject: the display name, then in
+// parentheses the identity that outlives a rename (a handle, else
+// `platform:id`). Either half stands alone when the other is missing, and ""
+// means nobody.
+func (s Subject) Label() string {
+	name := strings.TrimSpace(s.Name)
+	id := strings.TrimSpace(s.Handle)
+	if id == "" {
+		id = strings.TrimSpace(s.ExternalID)
+		if platform := strings.TrimSpace(s.Platform); id != "" && platform != "" {
+			id = platform + ":" + id
+		}
+	}
+	switch {
+	case name != "" && id != "" && name != id:
+		return name + " (" + id + ")"
+	case name != "":
+		return name
+	}
+	return id
+}
+
 // personsOf is the people among the turn's senders, each once, in the order
 // they spoke: a sender the roster holds as a human seat.
-func personsOf(r Request) []learning.Subject {
+func personsOf(r Request) []Subject {
 	if r.Org == nil {
 		return nil
 	}
-	var out []learning.Subject
+	var out []Subject
 	seen := map[string]bool{}
 	for _, s := range r.Senders {
 		if s.Handle == "" || seen[s.Handle] {
@@ -112,7 +151,7 @@ func personsOf(r Request) []learning.Subject {
 // NEUTRALISED under fence, the turn's token (ADR-0040): an item's title and
 // the person's name are somebody else's words, and the question is a stored
 // field, so nothing here may open or close one of the turn's fences.
-func renderOwnAsks(fence provenance.Boundary, asker string, person learning.Subject, asks []worklet.OwnAskRow,
+func renderOwnAsks(fence provenance.Boundary, asker string, person Subject, asks []worklet.OwnAskRow,
 	total worklet.ClaimTotal, now time.Time) string {
 
 	who := firstNonEmpty(person.Label(), person.Handle)
@@ -166,4 +205,14 @@ func plural(n int, unit string) string {
 		return "1 " + unit
 	}
 	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+// firstNonEmpty is the first of values holding more than white space.
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

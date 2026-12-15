@@ -75,8 +75,8 @@ func changedSeat(t *testing.T) (*Engine, *Company, accessMeasure) {
 	t.Helper()
 	e, _ := aRunningNode(t)
 	withReviews(t, e)
-	first, turnID := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
-	launchTurn(t, e, first, turnID)
+	first, _ := dispatchTurn(t, e, capabilityCompany(t, "Ship small changes."))
+	launchTurn(t, e, first)
 	after := capabilityCompany(t, "Ship small changes.", "Only the SRE operates production.")
 	m, owed, err := e.measureAccess(t.Context(), after, "ceo")
 	if err != nil || !owed {

@@ -33,10 +33,10 @@ func fenceHolding(text string, b provenance.Boundary, probe string) (head, outsi
 
 // THE TURN RECORDS ITS ASK UNDER THE LABEL ITS TRIGGER FENCES THE SAME WORDS
 // UNDER, on every surface and every kind of wake (ADR-0040): every later
-// reader of the record (the learning workers, a past turn recalled) fences the
+// reader of the record (the turn list, the dashboard's turn page) fences the
 // ask under that label, and one that said other than the trigger's would call
 // a stranger's comment a colleague's, or the reverse. The text the turn
-// records and embeds is the ask unfenced. Over every surface ([wakeSurfaces])
+// records is the ask unfenced. Over every surface ([wakeSurfaces])
 // and kind of wake ([wakeTypes]), so one added is held too.
 //
 // Mutation: label the salient body by the generic prompt rather than the
@@ -105,8 +105,8 @@ func TestTheTurnsAskIsFencedAsItsTriggerIs(t *testing.T) {
 			}
 
 			// The ask's label and each interaction's fence the words as the
-			// trigger does, since the learning workers fence them under these
-			// long after it is gone.
+			// trigger does, since a reader of the record fences them under
+			// these long after it is gone.
 			labelled := func(l provenance.Label) string {
 				return strings.SplitN(l.Fence(b, probe), "\n", 2)[0]
 			}

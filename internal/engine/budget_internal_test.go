@@ -634,8 +634,8 @@ func TestAHeldCallIsRecordedAsTheGatesRefusal(t *testing.T) {
 
 // A REFUSAL IS ONE EVENT, NOT ONE WRITE PER QUESTION.
 //
-// Every caller asks before every call (the loop, the judge, each fan-out
-// worker at once), so the meter writes once per window however many ask, and
+// Every caller asks before every call (the loop, each fan-out worker at
+// once), so the meter writes once per window however many ask, and
 // again only for a window it has not recorded: here the next day's.
 func TestAHeldWindowIsRecordedOnce(t *testing.T) {
 	t.Parallel()

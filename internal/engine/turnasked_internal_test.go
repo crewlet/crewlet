@@ -74,8 +74,7 @@ func keptAround(t *testing.T, where, text, lead, tail string) {
 // A TURN'S COMPLETED RECORD HOLDS NO SECRET ITS ASK CARRIED. A colleague's
 // question or a schedule's task is somebody's words: a provider's key, a
 // password or a bearer token in it reaches turn_completed's ask, which the
-// episode store and its vector's text keep, as a marker, the words around it
-// kept. The parts the turn-start judgements read, a slice the publish shares
+// event store keeps, as a marker, the words around it kept. The parts the turn-start judgements read, a slice the publish shares
 // with the turn, stay as they came; the park's ask is a string the publish
 // cannot reach. The record cuts no ask, so no case straddles a cut.
 //
@@ -102,9 +101,8 @@ func TestATurnsCompletedRecordHoldsNoSecretItsAskCarried(t *testing.T) {
 // A TURN'S COMPLETED RECORD HOLDS NO SECRET ITS INTERACTIONS CARRIED. Each
 // message that woke the turn is somebody's words: a provider's key, a
 // password or a bearer token in any constituent's body reaches
-// turn_completed's interactions, which the learning workers and the episode
-// store read, as a marker, the words around it kept and the other bodies
-// untouched. The turn's own interactions, which its park keeps, stay as they
+// turn_completed's interactions, which the event store keeps, as a marker,
+// the words around it kept and the other bodies untouched. The turn's own interactions, which its park keeps, stay as they
 // came. The record cuts no body, so no case straddles a cut.
 //
 // Mutation: publish the interactions unredacted (recordedInteractions), or

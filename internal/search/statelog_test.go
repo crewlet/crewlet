@@ -154,9 +154,8 @@ func vectorFor(id string, dim int) []float32 {
 	return out
 }
 
-// packed is the little-endian float32 layout the column holds, written here
-// rather than through store.DB.EncodeVector because a record is built before
-// any database is opened.
+// packed is the little-endian float32 layout the column holds, as search's
+// pack writes it, built before any database is opened.
 func packed(v []float32) []byte {
 	out := make([]byte, 4*len(v))
 	for i, f := range v {

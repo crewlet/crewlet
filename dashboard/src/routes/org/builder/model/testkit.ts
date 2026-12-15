@@ -108,7 +108,7 @@ export function fixtureDerived(doc: CompanyDocument, overrides: DerivedOverrides
   const seats: DerivedSeat[] = [];
   const units: DerivedUnit[] = [];
 
-  const seat = (role: ConfigRole, path: string, unitPath: string, chain: string[]) => {
+  const seat = (role: ConfigRole, path: string, unitPath: string) => {
     seats.push({
       path,
       handle: fixtureHandle(role),
@@ -120,15 +120,13 @@ export function fixtureDerived(doc: CompanyDocument, overrides: DerivedOverrides
       managers: null,
       reports: null,
       auto_reports: null,
-      onboarding_chain: chain.length > 0 ? [...chain] : null,
       ...overrides.seats?.[path],
     });
   };
-  (doc.roles ?? []).forEach((r, i) => seat(r, `roles[${i}]`, "", []));
-  const walk = (list: readonly ConfigUnit[] | undefined, prefix: string, chain: string[]) => {
+  (doc.roles ?? []).forEach((r, i) => seat(r, `roles[${i}]`, ""));
+  const walk = (list: readonly ConfigUnit[] | undefined, prefix: string) => {
     (list ?? []).forEach((u, i) => {
       const path = `${prefix}[${i}]`;
-      const here = [...chain, u.name];
       units.push({
         path,
         id: fixtureUnitKey(u),
@@ -141,11 +139,11 @@ export function fixtureDerived(doc: CompanyDocument, overrides: DerivedOverrides
         seats: (u.roles ?? []).map(fixtureHandle),
         ...overrides.units?.[path],
       });
-      (u.roles ?? []).forEach((r, j) => seat(r, `${path}.roles[${j}]`, path, here));
-      walk(u.children, `${path}.children`, here);
+      (u.roles ?? []).forEach((r, j) => seat(r, `${path}.roles[${j}]`, path));
+      walk(u.children, `${path}.children`);
     });
   };
-  walk(doc.units, "units", []);
+  walk(doc.units, "units");
   return { seats, units };
 }
 

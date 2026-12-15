@@ -49,7 +49,7 @@ func leaseNodeOf(t *testing.T, b config.Bootstrap) (*Backends, *kv.Store) {
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Coordination.Type = config.CoordinationEmbeddedKV
 	SeedStore(t, &b)
-	back, err := OpenBackends(t.Context(), &b, nil, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
@@ -257,7 +257,7 @@ func openLeaseNode(t *testing.T, of *bootstrapOf) (*Backends, *kv.Store) {
 	of.b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	of.b.Coordination.Type = config.CoordinationEmbeddedKV
 	SeedStore(t, of.b)
-	back, err := OpenBackends(t.Context(), of.b, nil, nil)
+	back, err := OpenBackends(t.Context(), of.b, nil)
 	if err != nil {
 		of.err = err
 		return nil, nil

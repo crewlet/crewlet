@@ -1,17 +1,10 @@
 // Package textcut shortens a string without breaking it.
 //
-// It replaced four helpers — three named truncate, in internal/agent/extension,
-// internal/learning and internal/providers/llm/harness, plus internal/learning's
-// preview — which were four copies of one rule. They already agreed on the hard
-// part, walk back to a rune boundary, and disagreed on the easy one: two
-// appended "…" and two appended "...", so the same cut read differently
-// depending on which subsystem made it. Copies that agree today are copies
-// that can stop agreeing. A fifth, the sandbox runner's private tail cut and
-// the only one that kept the END, became [Tail] — and so did a sixth, the
-// in-flight progress frame's own end-of-round cut in internal/agent/runner,
-// the same rule written out again under the name of the bound it served.
+// One rule for every subsystem that cuts text: walk back to a rune boundary,
+// and mark the cut the same way everywhere, so the same cut never reads
+// differently depending on which subsystem made it. [Tail] keeps the END.
 //
-// The rule they each re-derive is this: a plain s[:n] splits whatever
+// Why the boundary matters: a plain s[:n] splits whatever
 // multi-byte character straddles the boundary and yields invalid UTF-8. What
 // that produces depends on where it goes — a JSON encoder substitutes U+FFFD,
 // a model reads a replacement character, a terminal prints a box — so a
@@ -161,9 +154,9 @@ func Tail(s string, max int) string {
 // A FRAGMENT IS THE ONE THING IT MAY NOT SHOW, because a reader handed the
 // first two hundred bytes of a message reads them as the message. A size says
 // how much is missing, and the digest is what still lets a reader tell two
-// omitted values apart: the round-cap judge's whole question is whether two
-// calls were the same call, and two identical bodies share a digest where two
-// different ones do not.
+// omitted values apart: a ledger's reader asks whether two calls were the
+// same call, and two identical bodies share a digest where two different ones
+// do not.
 func Omitted(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return fmt.Sprintf("(%s not shown, digest %s)", Size(len(text)), hex.EncodeToString(sum[:4]))

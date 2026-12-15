@@ -29,9 +29,9 @@ export type TurnStep = (typeof TURN_STEPS)[number];
  * execute phase's work — with where it is said. Before it parks, Execute
  * carries the round it is on against the cap the phase states, which for an
  * executor is its launch: the one round of one the engine records it as
- * ("round 1 of 1"). Context reads Onboarding on a seat's first turn.
+ * ("round 1 of 1").
  *
- * `detail` is that word on its own ("in its box", "onboarding"), and `inLabel:
+ * `detail` is that word on its own ("in its box", "round 3 of 25"), and `inLabel:
  * false` leaves it OUT of the steps for a row with no room for it, or one that
  * must hold still (a phone's card, a running turn's row): there a word in a step
  * pushed Review onto a second line behind its own connector. The steps then say
@@ -48,27 +48,18 @@ export function turnSteps(
   const current: TurnStep =
     phase === "review" ? "review" : phase === "execute" ? "execute" : "context";
   const round = roundOf(call);
-  const onboarding = phase === "onboarding";
-  const detail = onboarding
-    ? "onboarding"
-    : current !== "execute"
+  const detail =
+    current !== "execute"
       ? ""
       : parked
         ? "in its box"
         : round > 0
           ? `round ${round}${call?.max_rounds ? ` of ${call.max_rounds}` : ""}`
           : "";
-  const executeLabel = detail && inLabel && !onboarding ? `Execute · ${detail}` : "Execute";
+  const executeLabel = detail && inLabel ? `Execute · ${detail}` : "Execute";
   const steps = TURN_STEPS.map((id) => ({
     id,
-    label:
-      id === "context"
-        ? onboarding && inLabel
-          ? "Onboarding"
-          : "Context"
-        : id === "execute"
-          ? executeLabel
-          : "Review",
+    label: id === "context" ? "Context" : id === "execute" ? executeLabel : "Review",
   }));
   return { steps, current, detail };
 }

@@ -139,7 +139,7 @@ func (l *agentLauncher) LaunchExecutor(ctx context.Context, req runner.AgentRunR
 	if err == nil {
 		// THE BRIEF REACHED A RUN, so what the dispatch told the seat is now
 		// told: recorded once, by the turn's first launch (capability.go).
-		l.engine.tellCapability(ctx, l.turn, l.told)
+		l.engine.tellCapability(ctx, l.told)
 	}
 	if err == nil || turn.Stopped(err) || errors.Is(err, seatpkg.ErrSeatMoved) {
 		return launched, err

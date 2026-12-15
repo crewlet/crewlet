@@ -11,12 +11,8 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | Tool | Description |
 |------|-------------|
 | `lookup_colleague` | Resolve a colleague identifier (handle, name, title, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
-| `reflect_and_persist` | Save a durable fact to the agent's private diary (`kind`: `long` or `short`, which lasts `ttl_days`, 1 to 180 and 30 when not given, and `ttl_days` without `short` is refused; `about`: `company` (default), `preference`, `capability` or `platform`; any other is refused; `person`: whose preference it is, one of the people who wrote to the turn, required for a `preference` and refused on any other) |
-| `refresh_memory` | Read the agent's own notes mid-turn: the newest, or with `context_hint` the ones most like it, which needs embeddings. A preference note is shown only on a turn its person writes in |
-| `query_episodes` | Recall the agent's own past turns: by meaning, by conversation, or most recent first |
 | `list_sessions` | List the agent's own [executor sessions](../concepts/code-sandbox.md#a-seat-reads-its-own), latest begun first, or search them by the words of what each turn was asked, its conversation and how it ended. Registered where the company keeps executor sessions, on a node with an object store |
 | `read_session` | Read a page of one of the agent's own session transcripts, narrowed to some entry kinds or to entries holding every word of `match`. Registered beside `list_sessions` |
-| `mark_onboarded` | Stamp the onboarding marker after reading the onboarding pages (offered to the onboarding pass) |
 | `a2a_ask` | Ask one AI colleague one question over the private A2A channel (see [Turn Engine § Colleague-surface tools](../concepts/turn-engine.md#colleague-surface-tools)) |
 | `search_knowledge` | Search the company knowledge base on a query the agent writes; no turn starts with pages searched for it. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
@@ -197,7 +193,7 @@ argument beside it: the key is scoped to the principal that sent it, so a
 retry is the same request sent again with the same key, and a key somebody
 else learned names a different operation for them.
 
-Note the deliberate split between personal and shared writes: `reflect_and_persist` is **personal-only** (it writes to the agent's private `agent_diary`), while team-shared content is a knowledge-base page: `write_page` on Doclet, or the vendor's own MCP tools on Confluence (see [Knowledge System](../concepts/knowledge-system.md)).
+Shared content is a knowledge-base page: `write_page` on Doclet, or the vendor's own MCP tools on Confluence (see [Knowledge System](../concepts/knowledge-system.md)).
 
 **On a vendor tracker there are still no task builtins.** `create_task`,
 `assign_task`, `update_task` and `list_tasks` are not registered against Jira
@@ -893,13 +889,13 @@ and has a **gate**, which its authority row decides:
 | Servers | `servers` | The company's servers over SSH: `ssh_read`, `ssh_operate` and `ask_to_operate` ([SSH](../integrations/ssh.md#the-agents-tools)) |
 | Growth | `growth` | Each growth product's tools, filed from its catalog: reads, recorded changes, and spend, publishing and account changes an administrator approves first ([The sixteen rules](../concepts/identity-and-access.md#the-sixteen-rules)) |
 | Colleagues | `colleagues` | Finding a colleague, asking another agent a question |
-| Memory and skills | `memory` | The agent's own notes, past turns, sessions and skills |
-| MCP discovery | `discovery` | `list_mcp_server_tools` and `activate_tool`, handed to the onboarding pass and a worker so it can reach its MCP servers' tools (an executor holds every tool its seat does from launch, and its harness defers a server's tools itself) |
+| Memory and skills | `memory` | The agent's own sessions, and skills |
+| MCP discovery | `discovery` | `list_mcp_server_tools` and `activate_tool`, handed to a worker so it can reach its MCP servers' tools (an executor holds every tool its seat does from launch, and its harness defers a server's tools itself) |
 
 | `gate` | Who may call it |
 |---|---|
 | `everybody` | Any agent: `ask_to_merge` and `ask_to_deploy` among them, each call waiting for the company's delegate or a person who may approve it. Also the discovery pair, which no authority row decides |
-| `self` | The calling agent, about its own diary, past turns, sessions, skills and onboarding only |
+| `self` | The calling agent, about its own sessions and skills only |
 | `worklet` | An agent that uses Worklet. `my_work` is here too: it reads the caller's own day only |
 | `worklet_asked` | An agent that uses Worklet, or one an open ask on the item names |
 | `project_lead` | The lead of the project the work item or file is in |
@@ -1420,7 +1416,7 @@ A call to a tool at `approve` is never made until a person answers it
   turn; the run parks, its seat free. The question goes to the seat's lead and
   shows in their Inbox.
 - **From any other phase, the call is refused.** The reviewer, delegated
-  workers, the onboarding pass and the side passes run in one turn on the
+  workers and the side passes run in one turn on the
   engine host with no run to park, so the call is refused as `forbidden` and
   the model is told the seat's own run, its executor, may ask.
 - **What the call would send stays sealed.** The arguments ride the run's
@@ -1874,8 +1870,8 @@ says so (`dependants.oauth`).
 `description` is one line, at most 200 characters with no line breaks or tabs,
 saying what the server is for. A seat's executor is handed it as the server's
 own MCP instructions, which its harness puts before its model beside the
-server's tools; the onboarding pass and a worker, which reach MCP tools by
-discovery, see their MCP servers named under `## Tools to discover` before any
+server's tools; a worker, which reaches MCP tools by discovery, sees its MCP
+servers named under `## Tools to discover` before any
 tools, with the description beside each name:
 
 ```text
@@ -2591,7 +2587,7 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 1. **Per-role MCP tools**: checked first (role-specific credentials)
 2. **Global tools**: builtin tools + global MCP tools
 
-**Tool output is returned to the LLM in full, as the tool wrote it.** A binary body is described in one line rather than inlined, and nothing else is rewritten: results are **never length-truncated**, since a truncated result silently hides content the agent reasons over. The same holds across the engine: the turn's trigger text, the turn-start prefetch blocks (personal memory, similar prior work; except a recalled turn's ask and its account of what it did, each past 600 bytes where the bullets are shown or past about 11 KB where the episode summary reads them, below), the tool catalogue and every `list_mcp_server_tools` listing, the draft handed to Review, the agent diary as **stored**, coalesced notification digests, and the knowledge-base search query all carry their full text.
+**Tool output is returned to the LLM in full, as the tool wrote it.** A binary body is described in one line rather than inlined, and nothing else is rewritten: results are **never length-truncated**, since a truncated result silently hides content the agent reasons over. The same holds across the engine: the turn's trigger text, the turn-start prefetch blocks (except a long chat thread's middle, below), the tool catalogue and every `list_mcp_server_tools` listing, the draft handed to Review, coalesced notification digests, and the knowledge-base search query all carry their full text.
 
 **A built-in tool's answer may carry a picture the model sees**, beside its text: an agent reading a comment on its artifact sees the crop of the region the commenter marked. At most two images an answer, each a PNG, JPEG or WebP of at most 256 KiB, its type read from the image's own bytes. Anything else is refused where the answer is taken, and the call fails saying why. A picture cannot be [fenced](../concepts/agent-runtime.md#text-somebody-else-wrote), so **a tool that attaches an image says in its text who made it**, and an image with no text beside it is refused. The harness is handed the text first and each image after, so a harness that reads no image still reads the answer; the operator surface (`/operator/mcp`) answers an assistant the same way. Every record of the call (the phase record's `tool_executions`, the bridge's ledger update, the surface's own) keeps the text as the model read it and only each image's type and size. An MCP server's image is not passed on: it stays the one line describing it, since nothing the engine wrote says whose picture it is.
 
@@ -2599,12 +2595,12 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 
 | Shape | Where | Why |
 |---|---|---|
-| **Keep both ends** | a recalled turn's ask and its account of what it did, each past 600 bytes (`## Similar prior work` and `query_episodes`, which then names the turn's `id` to read it whole); the round-cap judge's view of the task (past 8 KiB) and the last text (past 4 KiB); a delegated worker's answer past its share of the next task; a turn card's one-line account; an episode's long task or outcome before the monthly compaction | The reader acts on what the text set out to say and how it ended, and cannot page it. The opening and the end are kept in whole lines or words, with a note where the middle was saying how much was left out and where to read it whole (`textcut.Middle`); a cut at one end reads as the whole |
-| **Refuse** | `reflect_and_persist` and `mark_onboarded` notes, a `secrets` value, a Slack app manifest name, a search query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
+| **Keep both ends** | a delegated worker's answer past its share of the next task; a turn card's one-line account | The reader acts on what the text set out to say and how it ended, and cannot page it. The opening and the end are kept in whole lines or words, with a note where the middle was saying how much was left out and where to read it whole (`textcut.Middle`); a cut at one end reads as the whole |
+| **Refuse** | a `secrets` value, a Slack app manifest name, a search query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
 | **Describe, don't quote** | a task's description and a long custom-field value on a history row (`N bytes`), free text past 600 bytes on a row, a set on a row (what joined and left rather than both sides), a vendor's refusal body (an HTML page's title rather than its markup) | A history row is a log line kept forever on every data node; it says what moved and by how much, and the change record beside it holds the text |
 | **Say it, in whole units** | a prior-work ledger payload past its budget (an argument value or a failed call's error, shown by its size and digest); a long chat thread's middle at turn start (left out, counted); an executor's report or failure past what its record carries (whole lines, the rest counted); a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream's redaction (2 MiB, the start it leaves out said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |
 
-The embeddings input is the one bound on what a machine is given rather than what a reader sees. It is the embedding *model's* own limit, carried per model ([Configuration § Providers](../getting-started/configuration.md#providers)); the provider refuses an input past it before sending. What a longer text becomes is each caller's choice: the knowledge corpus embeds a document's opening, because that is what a search for the document is about, while a turn's ask, an episode and a diary note are split between words into pieces whose vectors are pooled into one. Only the vector's input is bounded; stored and displayed text stays complete.
+The embeddings input is the one bound on what a machine is given rather than what a reader sees. It is the embedding *model's* own limit, carried per model ([Configuration § Providers](../getting-started/configuration.md#providers)); the provider refuses an input past it before sending. What a longer text becomes is each caller's choice: the knowledge corpus embeds a document's opening, because that is what a search for the document is about, while a search's query is split between words into pieces whose vectors are pooled into one. Only the vector's input is bounded; stored and displayed text stays complete.
 
 Two rules run through the table. **Bound the render, never the record**: the stored row is usually the only copy. And **drop whole units where you must**: an entry, a line, a member, never the middle of a sentence. A cut with neither property is a bug, not a budget.
 

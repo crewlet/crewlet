@@ -429,7 +429,7 @@ Publish first, then start the engine. The importer reads credentials from the **
 
 ## Teaching Agents to Use Confluence
 
-MCP tools give agents the *capability*; they also need to know *when* and *why*. Three layers carry this guidance, keeping it configurable per org and per role rather than hardcoded. All agents get the same Confluence MCP tools; their prompts and accessible spaces decide how they use them.
+MCP tools give agents the *capability*; they also need to know *when* and *why*. Two layers carry this guidance, keeping it configurable per org and per role rather than hardcoded. All agents get the same Confluence MCP tools; their prompts and accessible spaces decide how they use them.
 
 ### 1. Behavioral guidelines (per role, in YAML)
 
@@ -447,11 +447,7 @@ roles:
       - "When creating a new project, check Confluence for existing requirements docs first"
 ```
 
-### 2. The `Onboarding` page convention (per unit)
-
-Each unit's space can host an `Onboarding` page that fresh agents are nudged to read on their first turn. A dedicated first-turn pass runs before the executor, its prompt listing every `Onboarding` page on the agent's unit chain (org root, each ancestor unit, own unit); the agent reads them, captures conventions via `reflect_and_persist`, and calls `mark_onboarded`, after which the pass does not run again until the org chain changes. See [Turn Engine § First-turn onboarding](../concepts/turn-engine.md#first-turn-onboarding).
-
-### 3. Query-time Confluence search (engine side)
+### 2. Query-time Confluence search (engine side)
 
 The `search_knowledge` builtin runs a live Confluence search for the seat on a query the executor writes, as CQL against the Confluence REST API, optionally narrowed to the org-wide `knowledge.scope` (empty means unscoped, with the agent's own Confluence ACLs bounding results). See [Knowledge System § Relevant-knowledge prefetch](../concepts/knowledge-system.md#relevant-knowledge-prefetch). Agents that search or read pages themselves use the `confluence_search` and `confluence_get_page` MCP tools.
 

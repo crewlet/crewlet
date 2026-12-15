@@ -15,8 +15,7 @@ import (
 // advisoryCompanyDoc applies cleanly and raises two advisories: one about a
 // seat (a human seat with no account on the declared Slack workspace) and one about no seat (a day ceiling the week ceiling makes
 // unable to refuse a turn). Its dangling `manages:` entry is a warning of
-// another kind and must not be logged as an advisory. The embeddings block
-// lets [advisoryRefusedDoc] be refused at build while still validating.
+// another kind and must not be logged as an advisory.
 const advisoryCompanyDoc = `
 name: Acme
 providers:
@@ -24,11 +23,6 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-  embeddings:
-    type: openai
-    model: text-embedding-3-large
-    api_key: ${K}
-    dimensions: 3072
 token_budget:
   day: 20000000
   week: 10000000
@@ -47,10 +41,12 @@ roles:
     manages: [nobody]
 `
 
-// advisoryRefusedDoc is the same company asking for a vector width the node's
-// store did not open at: it validates, reaches Engine.Apply, and is refused
-// there on every attempt.
-var advisoryRefusedDoc = strings.Replace(advisoryCompanyDoc, "dimensions: 3072", "dimensions: 1536", 1)
+// advisoryRefusedDoc is the same company naming its model through a variable
+// this node cannot resolve: it validates, reaches Engine.Apply, and its build
+// refuses the model reference that resolves to nothing ([engine.BuildHarness])
+// on every attempt.
+var advisoryRefusedDoc = strings.Replace(advisoryCompanyDoc,
+	"model: claude-sonnet-5", "model: ${ADVISORIES_MODEL_NEVER_SET}", 1)
 
 // advisoryRecord is one config_advisory line as a case reads it, with which of
 // the optional keys it carried.
@@ -169,7 +165,7 @@ func TestCompanyAdvisoriesAreLoggedOncePerAppliedEpoch(t *testing.T) {
 	p.activate(t.Context(), t, advisoryRefusedDoc)
 	for range configplane.MaxApplyAttempts {
 		if err := p.recon.Tick(t.Context()); err == nil {
-			t.Fatal("a revision resizing the store's vectors applied cleanly")
+			t.Fatal("a revision whose model resolves to nothing applied cleanly")
 		}
 	}
 	if got := advisoryRecords(t, logs); !slices.Equal(got, want) {

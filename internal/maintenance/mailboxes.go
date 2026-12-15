@@ -819,16 +819,15 @@ func (m *Mailboxes) releaseSeat(ctx context.Context, lease coord.Lease) {
 }
 
 // deleteSubscriptions deletes every durable subscription a seat's mailbox
-// comprises: the inbox every node creates, and the sandbox control and
-// reflection topics the seat's owner subscribes — every one named by the
-// seat's ID, as the seat host names them. Each is attempted even when one
+// comprises: the inbox every node creates, and the sandbox control topic the
+// seat's owner subscribes — every one named by the seat's ID, as the seat host
+// names them. Each is attempted even when one
 // fails, so a retirement that is retried has less left to do.
 func (m *Mailboxes) deleteSubscriptions(ctx context.Context, seat uuid.UUID, handle string) error {
 	var errs []error
 	for _, sub := range [][2]string{
 		{topics.AgentInbox(seat), topics.AgentInboxGroup(seat)},
 		{topics.AgentControl(seat), topics.AgentControlGroup(seat)},
-		{topics.AgentReflect(seat), topics.AgentReflectGroup(seat)},
 	} {
 		if _, err := m.queue.DeleteSubscription(ctx, sub[0], sub[1]); err != nil {
 			errs = append(errs, fmt.Errorf("delete subscription %s/%s of retired seat %q: %w",

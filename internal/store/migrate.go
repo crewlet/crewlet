@@ -45,8 +45,8 @@ var schemaFS embed.FS
 type Estate string
 
 const (
-	// EstateNode is the node's own: the audit event log, learning and
-	// memory, config revisions, the bootstrap secret store.
+	// EstateNode is the node's own: the audit event log, config revisions,
+	// the bootstrap secret store.
 	EstateNode Estate = "node"
 
 	// EstateReplicated is everything a state log's applier writes.

@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -40,7 +39,7 @@ import (
 // the dispatcher as a harness record, each call the tools over MCP
 // (llmtest.Conn).
 type scriptedProvider struct {
-	review, onboarding []llmtest.Response
+	review []llmtest.Response
 
 	mu   sync.Mutex
 	runs []*scriptedRun
@@ -95,8 +94,6 @@ func phaseOffering(offered []string) string {
 	switch {
 	case slices.Contains(offered, runner.SubmitReviewTool):
 		return "review"
-	case slices.Contains(offered, toolname.MarkOnboarded):
-		return "onboarding"
 	default:
 		// A phase this fixture does not know (the executor is its harness's
 		// own run): answered with nothing a phase could take for a decision.
@@ -108,8 +105,6 @@ func (p *scriptedProvider) scriptOf(which string) []llmtest.Response {
 	switch which {
 	case "review":
 		return p.review
-	case "onboarding":
-		return p.onboarding
 	default:
 		return nil
 	}
@@ -220,12 +215,6 @@ func submitWork(t *testing.T) llm.ToolCall {
 	t.Helper()
 	return call(t, runner.SubmitWorkTool,
 		`{"outcome":"blocked","summary":"nothing to do here","evidence":"no write tool yet"}`)
-}
-
-// activating is an engine-driven phase (onboarding) promoting one tool onto its
-// surface by discovery; an executor holds every seat tool from launch.
-func activating(name string) llmtest.Response {
-	return calling(llmtest.Call{Name: toolname.Activate, Args: `{"name":"` + name + `"}`})
 }
 
 // deliver is the ordinary delivery a run makes: call, report.
@@ -606,7 +595,7 @@ func TestAnEarlierRoundsDeliveryIsCitableInALaterOne(t *testing.T) {
 func TestTheReviewersCorrectionReachesTheNextRoundWithoutRewritingTheAsk(t *testing.T) {
 	t.Parallel()
 	// The correction is prefixed to the BRIEF, not merged into the task:
-	// knowledge search and the episode record want the requester's own ask.
+	// knowledge search and the turn's record want the requester's own ask.
 	launcher := &playLauncher{}
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
 		buildOpts{launcher: launcher})
@@ -630,26 +619,6 @@ func TestTheReviewersCorrectionReachesTheNextRoundWithoutRewritingTheAsk(t *test
 	}
 	if got := plain.last(t).Brief; strings.Contains(got, "reviewed") {
 		t.Errorf("a blank correction left scaffolding behind:\n%s", got)
-	}
-}
-
-// mark_onboarded is the whole phase-scoped list: a seat that could mark itself
-// from the executor would skip orientation for good. Registered here, so the
-// case tests the narrowing, not a registry that never held it.
-func TestTheExecutorIsNotOfferedTheOnboardingMarker(t *testing.T) {
-	t.Parallel()
-	launcher := &playLauncher{}
-	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-		buildOpts{launcher: launcher, register: func(t *testing.T, reg *tools.Registry) {
-			if err := reg.Register(stubTool{name: toolname.MarkOnboarded}, tools.OriginBuiltin); err != nil {
-				t.Fatalf("Register: %v", err)
-			}
-		}})
-	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if slices.Contains(toolNames(launcher.last(t).Surface.ToolDefs()), toolname.MarkOnboarded) {
-		t.Error("the executor's run was offered mark_onboarded")
 	}
 }
 
@@ -908,7 +877,7 @@ func TestACollectionHandedASecondContextIsRefused(t *testing.T) {
 	t.Parallel()
 	resume := &runner.Resume{State: execstate.State{Version: execstate.Version, Round: 1}}
 	for name, cfg := range map[string]runner.Config{
-		"prefetched blocks": {Context: prefetch.Blocks{PersonalMemory: "- fetched again"}},
+		"prefetched blocks": {Context: prefetch.Blocks{OpenAsks: "- fetched again"}},
 		"endings":           {Endings: "## How this conversation's earlier turns ended\nread again"},
 	} {
 		cfg.Registry, cfg.Models, cfg.Launcher, cfg.Resume, cfg.Sessions =

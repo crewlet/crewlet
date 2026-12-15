@@ -136,21 +136,16 @@ func TestADeletedIssueIsToldToStop(t *testing.T) {
 	}
 }
 
-// THE RECON FLAG AND THE FETCH BLOCK ANSWER ON ONE CONDITION.
-//
-// The flag tells the turn-start prefetch not to bother filtering against a
-// pointer, and the block is what makes the pointer followable. A flag set without the
-// block sends a seat looking with nothing to look for.
-func TestReconAndTheFetchBlockAgree(t *testing.T) {
+// THE FETCH BLOCK IS RENDERED WHEN THE EVENT NAMES AN ISSUE, and only then: a
+// block with no issue sends a seat looking with nothing to look for.
+func TestTheFetchBlockNamesAnIssue(t *testing.T) {
 	t.Parallel()
 	with := inbound(jira.ViaAssignee, "jira:issue_updated", nil)
-	if !(jira.Prompt{}).RequiresRecon(with) ||
-		!strings.Contains((jira.Prompt{}).Build(with, nil), "## Get full context") {
+	if !strings.Contains((jira.Prompt{}).Build(with, nil), "## Get full context") {
 		t.Error("an event naming an issue is a pointer with no pointer block")
 	}
 	without := inbound(jira.ViaAssignee, "jira:issue_updated", map[string]string{"issue_key": ""})
-	if (jira.Prompt{}).RequiresRecon(without) ||
-		strings.Contains((jira.Prompt{}).Build(without, nil), "## Get full context") {
+	if strings.Contains((jira.Prompt{}).Build(without, nil), "## Get full context") {
 		t.Error("an event naming no issue was sent looking for one")
 	}
 }

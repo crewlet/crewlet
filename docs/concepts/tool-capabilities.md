@@ -95,17 +95,17 @@ First-party control tools (`delegate`, `a2a_ask` and the A2A channel tools, and 
 
 ### The delivery check: did this answer reach anybody?
 
-The [delivery check](turn-engine.md#three-checks-in-increasing-cost) asks the opposite question and fails closed. `turn.Deliverable` is one membership test against the map `tools.Registry.Deliveries` computes. Two kinds of tool are in it: an MCP-served tool whose own annotations do **not positively** call it a read, and a first-party tool the engine registered as one that reaches somebody. So an unannotated server tool counts, and so does commenting on a Worklet item, while a diary write does not.
+The [delivery check](turn-engine.md#three-checks-in-increasing-cost) asks the opposite question and fails closed. `turn.Deliverable` is one membership test against the map `tools.Registry.Deliveries` computes. Two kinds of tool are in it: an MCP-served tool whose own annotations do **not positively** call it a read, and a first-party tool the engine registered as one that reaches somebody. So an unannotated server tool counts, and so does commenting on a Worklet item, while publishing an artifact does not.
 
 The read side is `mcp.ReadOnlyProven`, separate from `mcp.WritesToSharedSurface` because reusing the worker guard's answer here would read every under-annotated write tool as having reached nobody. A call to an MCP tool that no hint marks as a read or as a write (from its server or a `tool_annotations` override) counts without the engine knowing it wrote, so no correction tells a turn that its work landed elsewhere on such a call alone. A call to a tool marked `read_only: false` or `destructive: true`, by its server or an override, is a write the engine knows of.
 
 ### `open_world` is a tri-state, and unset is not `false`
 
-The third rule above is `ReadOnly` is `No` **and** `OpenWorld` *not explicitly* `No`. A tool that writes only *private* state (an agent's own diary, learned skills, onboarding marker) is not a write to a surface a human reads, but saying so takes an explicit `open_world: false`; left unset it is classified with the public writes.
+The third rule above is `ReadOnly` is `No` **and** `OpenWorld` *not explicitly* `No`. A tool that writes only *private* state (a person's own inbox marks and pins, a seat's own chat read state) is not a write to a surface a human reads, but saying so takes an explicit `open_world: false`; left unset it is classified with the public writes.
 
 That is deliberate for a third-party server: "nobody said" means "assume the worst", the fail-closed default. The engine reads annotations off the wire because the MCP Go SDK flattens the absent case for `readOnlyHint` and `idempotentHint`, which would make every under-annotated tool look like a public write.
 
-For **first-party** tools it is a trap. Builtins that write only the agent's own memory (`reflect_and_persist`, `mark_onboarded`) must declare `open_world: false`, or the guard denies them to workers their parent explicitly granted them. So must the three person tools (`mark_inbox`, `set_pins`, `set_priorities`), each written only on behalf of the person whose it is. All six now say so, except `set_priorities`, which genuinely *is* open-world: a lead may set the queue of somebody in their line, who opens their day on work they did not choose.
+For **first-party** tools it is a trap. Builtins that write only one party's own state must declare `open_world: false`, or the guard denies them to workers their parent explicitly granted them: among them the person tools `mark_inbox` and `set_pins`, each written only on behalf of the person whose it is, and `mark_chat_read`. `set_priorities` does not, since it genuinely *is* open-world: a lead may set the queue of somebody in their line, who opens their day on work they did not choose.
 
 Likewise a `tool_annotations` entry for a server tool that stays inside your network needs the key written out.
 

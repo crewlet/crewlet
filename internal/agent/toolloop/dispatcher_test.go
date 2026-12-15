@@ -879,7 +879,7 @@ func TestASubmissionThatOutlivesItsRunStillFinishesThePhase(t *testing.T) {
 	if n := len(prov.Seen()); n != 1 {
 		t.Errorf("%d runs, want none after the submission finished the phase", n)
 	}
-	if res.ExhaustedRounds || res.Withheld != "" {
+	if res.ExhaustedRounds {
 		t.Errorf("result %+v, want a finished phase", res)
 	}
 }

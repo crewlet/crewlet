@@ -19,8 +19,8 @@ package phase
 // Phase names one pass of the turn engine.
 type Phase string
 
-// The phases. Execute and Review are the turn's own two passes; Subagent,
-// Judge and Triage are the scopes a seat's work spills into, each with its
+// The phases. Execute and Review are the turn's own two passes; Subagent and
+// Triage are the scopes a seat's work spills into, each with its
 // own provider chain so an operator can point cheap work at a cheap model.
 //
 // `execute` names the phase although it now decides as well as acts:
@@ -35,13 +35,6 @@ const (
 	Execute  Phase = "execute"
 	Review   Phase = "review"
 	Subagent Phase = "subagent"
-	Judge    Phase = "judge"
-	// Onboarding is the dedicated first-turn pass, BEFORE the executor.
-	// Its own phase rather than a hint inside the executor's prompt,
-	// because on a genuine first turn reading the team's pages and
-	// persisting conventions consumed the whole round budget and could
-	// starve the executor's own submission entirely.
-	Onboarding Phase = "onboarding"
 	// Triage decides one wake to a busy seat from somebody other than its
 	// running run's requester (ADR-0168): a one-tool structured decision on
 	// the engine host. Its own chain because it runs on every such wake and

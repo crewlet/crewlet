@@ -72,7 +72,7 @@ func TestASeatsPastCoversExactlyTheFloorItWasReadAt(t *testing.T) {
 	floor := truth.Add(-within - store.EventHistory)
 	if err := db.Events().Append(t.Context(), store.EventRecord{
 		ID: "released", Type: types.SeatProviderReleased{}.EventType(), Category: "agent",
-		Time: floor, Tags: map[string]string{"agent_id": memoryAgentID(c, "dev")},
+		Time: floor, Tags: map[string]string{"agent_id": derivedAgentID(c, "dev")},
 		Payload: json.RawMessage(`{}`),
 	}); err != nil {
 		t.Fatal(err)

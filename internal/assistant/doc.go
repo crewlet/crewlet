@@ -5,8 +5,7 @@
 // # It acts as the person and is nobody of its own (ADR-0050)
 //
 // The assistant has no identity in product data. It is not a seat: it holds
-// no lease, has no roster entry, writes no diary and is charged to no work
-// item, so none of the agent runtime's turn machinery is used (internal/agent's
+// no lease, has no roster entry and is charged to no work item, so none of the agent runtime's turn machinery is used (internal/agent's
 // turn, runner, ledgers, prefetch and turn context). It is a new caller of
 // internal/agent/toolloop with a Surface of its own, over the curated
 // catalogue (internal/assistant/catalog), whose every call is an ordinary

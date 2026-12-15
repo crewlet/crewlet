@@ -23,8 +23,8 @@ import (
 // ([sandbox.RelaunchTarget]): the member turns on that node's own bench of spent
 // plans and the revision it runs. So a reader asks it: itself where it holds the
 // seat, else the incarnation the seat's lease names, over a scatter only that
-// incarnation answers ([topics.HeldRelaunch]), as internal/learning/memread
-// reads a seat's memory. Each session asked names its turn, answered for the
+// incarnation answers ([topics.HeldRelaunch]). Each session asked names its
+// turn, answered for the
 // revision that turn's relaunch runs on (a resumed segment's pinned
 // [resumeInput.Company], else [Engine.relaunchCompany]); a conversation's next
 // turn names NO turn, as the ended turn's id could answer for a still-pinned

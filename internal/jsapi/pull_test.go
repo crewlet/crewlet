@@ -401,7 +401,7 @@ func TestAPullTheServerWouldRefuseIsRefusedByName(t *testing.T) {
 // the stream, the consumer and the server a reader gives up on.
 //
 // The client hands a status-only `503` over as nats.ErrNoResponders, which
-// refused a seat's memory a fresh consumer would have served
+// refused a pull a fresh consumer would have served
 // (crewlet/crewlet#2037). The pulls are asked in a JetStream domain this
 // broker does not serve, so the server itself answers each with its `503`;
 // Ready's is in by the connection's round trip, which follows that answer.
