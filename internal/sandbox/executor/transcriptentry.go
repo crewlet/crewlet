@@ -42,6 +42,16 @@ func (b *transcriptBuilder) commit(p pendingEntry) error {
 	case p.passed:
 		b.next = ordinal + 1
 		return nil
+	case b.newest != nil:
+		// THE NEWEST KEPT ALONE, the read never cut: [ReadPlans]'s walk of a
+		// whole record for its last plan call.
+		if b.newest(p.entry) {
+			b.entries = append(b.entries[:0], p.entry)
+			b.places = append(b.places[:0], EntryPlace{Ordinal: ordinal, TextFrom: p.textFrom})
+			b.bytes = len(p.entry.Text)
+		}
+		b.next = ordinal + 1
+		return nil
 	case len(b.entries) == b.bounds.Entries:
 		b.cut = CutEntries
 		return errTranscriptPage

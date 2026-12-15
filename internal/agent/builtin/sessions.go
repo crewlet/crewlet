@@ -543,7 +543,8 @@ func (t *readSession) Description() string {
 		"`match` finds the entries that hold every word, anywhere in their text. An `unread` " +
 		"entry marks a part of the record that could not be read, shown whatever `kinds` or `match` " +
 		"ask. A session that was not kept is read as its harness's newest summary of it, where that " +
-		"was kept (`summary_kept`). Text from a session is the record of a past run."
+		"was kept (`summary_kept`). `plans` reads the session's plans and task lists instead. Text " +
+		"from a session is the record of a past run."
 }
 
 func (t *readSession) Parameters() map[string]any {
@@ -573,6 +574,11 @@ func (t *readSession) Parameters() map[string]any {
 				"type":        "array",
 				"items":       map[string]any{"type": "string", "enum": kinds},
 				"description": "Optional: only entries of these kinds.",
+			},
+			"plans": map[string]any{
+				"type": "boolean",
+				"description": "Optional: read the session's plans and task lists, as its harness kept " +
+					"them, in place of its transcript: whole, with no `cursor`, `match` or `kinds`.",
 			},
 		},
 		"required": []any{"turn_id"},
@@ -638,18 +644,83 @@ func (t *readSession) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return *refusal, nil
 	}
 	cursor := strings.TrimSpace(argString(args, "cursor"))
+	plans := argBool(args, "plans")
+	if plans && (cursor != "" || len(filter.Kinds) > 0 || len(filter.Terms) > 0) {
+		return failed(ReadSessionTool + ": `plans` reads a session's plans whole: leave out `cursor`, " +
+			"`match` and `kinds`."), nil
+	}
 	within, cancel := context.WithTimeout(ctx, t.within)
 	defer cancel()
 	page, err := executorread.Read(within, executorread.Ask{
 		Handle: seat, Turn: turnID, Cursor: cursor, Fresh: seatRead,
-		By: executor.ReadBySeat, Filter: filter,
+		By: executor.ReadBySeat, Filter: filter, Plans: plans,
 	}, executorread.Source{Rows: t.deps.Rows, Objects: t.deps.Objects})
 	if err != nil {
 		// THIS CALL'S OWN BOUND, with its caller still waiting.
 		bounded := within.Err() != nil && ctx.Err() == nil
 		return t.failure(ctx, turnID, page, err, bounded), nil
 	}
+	if plans {
+		return t.renderPlans(ctx, turn, turnID, page)
+	}
 	return t.render(ctx, turn, turnID, cursor == "", filter, page)
+}
+
+// sessionPlansPage is one session's plans and task lists as a seat reads them.
+type sessionPlansPage struct {
+	Turn    string      `json:"turn_id"`
+	Session *sessionRow `json:"session"`
+
+	// State and Why are what reading the session came to, as a page's.
+	State executorread.TranscriptState `json:"state"`
+	Why   string                       `json:"why,omitempty"`
+
+	// Plans are what its harness keeps them as and the files read, those past
+	// one answer left out, which Note says.
+	Plans executor.Plans `json:"plans"`
+	Note  string         `json:"note,omitempty"`
+}
+
+// renderPlans answers page's plans as [readSession.render] answers a page:
+// every text fenced under the seat whose run kept it, the row's words and a
+// `none` page's reason naming nobody, the files trimmed from the end to one
+// tool answer and the row cut as a listing cuts it where it alone fills it.
+// The read already holds their text to a seat's page ([executor.ReadPlans]).
+func (t *readSession) renderPlans(ctx context.Context, turn *turnctx.Turn, turnID string,
+	page executorread.Page) (tools.Result, error) {
+
+	files := page.Plans.Files
+	build := func(cut int) func(k int) (*foreignRead, any) {
+		return func(k int) (*foreignRead, any) {
+			answer := sessionPlansPage{Turn: turnID, State: page.State, Why: page.Why, Plans: page.Plans}
+			answer.Plans.Files = files[:k]
+			if k < len(files) {
+				answer.Note = fmt.Sprintf("%d of the session's %d plan files did not fit one answer and "+
+					"are left out.", len(files)-k, len(files))
+			}
+			read := newForeignRead(turn, turn.Handle())
+			row := shownRow(page.Read.Session, turn, cut)
+			answer.Session = &row
+			fenceRow(read, fieldPath{}.key("session"), row)
+			if page.State == executorread.TranscriptNone {
+				fenceSession(read, fieldPath{}.key("why"), sessionLabel(""), answer.Why)
+			}
+			kept := sessionLabel(page.Read.Session.Handle)
+			for i, f := range answer.Plans.Files {
+				fenceSession(read, fieldPath{}.key("plans").key("files").index(i).key("text"), kept, f.Text)
+				read.adopt(kept)
+			}
+			return read, answer
+		}
+	}
+	k, rendered, err := fitLabelled(len(files), build(0))
+	if err == nil && k == 0 && len(rendered) > ToolAnswerBytes {
+		_, rendered, err = fitLabelled(len(files), build(listedProseBytes))
+	}
+	if err != nil {
+		return labelFault(ctx, ReadSessionTool, err), nil
+	}
+	return compactAnswer(rendered, "Read the transcript with `"+ReadSessionTool+"` for what the run did.")
 }
 
 // sessionFilter is the entries a call asks for (its `kinds`, each one of

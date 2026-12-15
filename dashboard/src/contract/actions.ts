@@ -309,6 +309,17 @@ export const ACTIONS = {
     refreshes: ["executors", "decisions"],
     scope: "person",
   },
+  reset_session_plans: {
+    // A SESSION'S PLANS RESET from the Sessions view, for the conversation of
+    // the turn the reader has open (`turn_id`, on the seat `handle`). The
+    // executor log records it as the engine's own write, which no question's
+    // floor follows, so it raises none; the plans panel is asked again.
+    args: ["handle", "turn_id"],
+    domain: null,
+    apps: [],
+    refreshes: ["executor_session_plans"],
+    scope: "person",
+  },
   pause_seat: {
     // A SEAT'S PROFILE PAUSES IT: its mail waits, its schedules are skipped,
     // and the turn it is on finishes first unless `stop_running` asks for it

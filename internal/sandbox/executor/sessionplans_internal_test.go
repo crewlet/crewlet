@@ -21,12 +21,13 @@ import (
 // EVERY REGISTERED RUNNER DECLARES ITS PLAN STORE, as measured at the release
 // it drives: a row of [sessionPlans] of a valid kind, what was measured, and
 // a fixture of it under testdata at that release (the floor, or a release of
-// the series). A planFiles row names its root and files; no other row does.
+// the series). A PlanFiles row names its root and files, a PlanInRecord row
+// the calls its plans are read from; no other row either.
 // Gemini CLI alone is unmeasured (#2621 removes it), and every row is a
 // registered runner's, so a runner added or removed moves the table with it.
 //
 // Mutations, each red: drop a row; leave a row's Why or Fixture empty; name a
-// fixture at another release; give a planNone row a path.
+// fixture at another release; give a PlanNone row a path or a plan tool.
 func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
@@ -44,9 +45,13 @@ func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
 		case row.Why == "":
 			t.Errorf("%s's plan store says nothing of what was measured", name)
 		}
-		if files := row.Kind == planFiles; files != (row.Root != nil) || files != (len(row.Paths) > 0) {
+		if files := row.Kind == PlanFiles; files != (row.Root != nil) || files != (len(row.Paths) > 0) {
 			t.Errorf("%s's %s row names root %v and %d paths: a files row names both, no other row either",
 				name, row.Kind, row.Root != nil, len(row.Paths))
+		}
+		if inRecord := row.Kind == PlanInRecord; inRecord != (len(row.Tools) > 0) {
+			t.Errorf("%s's %s row names %d plan tools: an in_record row names the calls its plans are "+
+				"read from, no other row any", name, row.Kind, len(row.Tools))
 		}
 		if name == GeminiCLIName {
 			if row.Fixture != "" {
@@ -75,7 +80,7 @@ func TestEveryRegisteredRunnerDeclaresItsPlanStore(t *testing.T) {
 	}
 }
 
-// NO PLAN PATH IS A SETTINGS FILE, A HOOK, A LOGIN OR A MEMORY. A planFiles
+// NO PLAN PATH IS A SETTINGS FILE, A HOOK, A LOGIN OR A MEMORY. A PlanFiles
 // row's files are packed into an archive another box restores, so none of
 // them may lie in or around what the engine writes for a run or keeps
 // apart: a run's settings, hooks and configs the engine writes (every Paths
@@ -94,7 +99,7 @@ func TestNoPlanPathIsSettingsHooksLoginOrMemory(t *testing.T) {
 		t.Fatalf("found %d paths to keep apart; the sweep reads nothing", len(kept))
 	}
 	for name, row := range sessionPlans {
-		if row.Kind != planFiles {
+		if row.Kind != PlanFiles {
 			continue
 		}
 		for _, p := range row.Paths {
@@ -160,7 +165,7 @@ func pathsOverlap(a, b string) bool {
 }
 
 // A PLAN FILE TRAVELS AS THE PLAIN FILE OR DIRECTORY THE SESSION NAMES, and
-// only that. Both of a planFiles runner's shell halves run with sh: the pack's
+// only that. Both of a PlanFiles runner's shell halves run with sh: the pack's
 // members ([planMembers]) are the session's own file or directory, never
 // another session's, nor a link; the restore ([planRestore]) moves the
 // archive's copy over the box's, removes the box's copy where the archive
@@ -505,11 +510,11 @@ func TestAShedWordHoldsSizesPast32Bits(t *testing.T) {
 }
 
 // EVERY PLAN STORE DROPS ITS FILES ON A RESET. A person's reset of a
-// conversation's plans reaches a run as [Session.DropsPlans]: each planFiles
+// conversation's plans reaches a run as [Session.DropsPlans]: each PlanFiles
 // runner's session gate, once it continues the session, removes the session's
 // plan files ([planDrop]), the restored copy and its box's own alike, and no
 // other session's; a run not reset, and a runner keeping none apart, removes
-// nothing. Every planFiles runner names its gate here.
+// nothing. Every PlanFiles runner names its gate here.
 //
 // Mutation: leave the drop out of Qwen Code's gate (the chat gate), or remove
 // every session's plans, and its case goes red.
@@ -524,7 +529,7 @@ func TestEveryPlanStoreDropsItsFilesOnReset(t *testing.T) {
 		row := sessionPlans[runner]
 		gate, named := gates[runner]
 		switch {
-		case row.Kind != planFiles:
+		case row.Kind != PlanFiles:
 			if planDrop(runner, Paths{Home: "/home/agent"}) != "" {
 				t.Errorf("%s keeps no plan files apart, and a reset removes some", runner)
 			}
