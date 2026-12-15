@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/activityline"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -77,6 +78,10 @@ var grokLimitWords = []string{"status 402 Payment Required", "Some resource has 
 // record ([grokMainRecord]).
 const grokRecordMark = "crewlet.main_record"
 
+// grokMemoryMark is the type of the line a run's script adds to its stream
+// where the run wrote under ~/.grok/memory-v2 ([grokMemoryWritten]).
+const grokMemoryMark = "crewlet.grok_memory"
+
 // grokEvents decodes a Grok Build run's stream ([Decoder]): its answer, the
 // words of the main agent's last request that called no tool, off the main
 // session's record the script adds after the mark ([grokMainRecord]), and off
@@ -86,6 +91,10 @@ const grokRecordMark = "crewlet.main_record"
 type grokEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
+
+	// memory says the run wrote under ~/.grok/memory-v2, whose requests no
+	// count holds ([grokMemoryWritten]).
+	memory bool
 
 	undecidedLines
 
@@ -162,8 +171,12 @@ func (d *grokEvents) Line(line []byte) {
 		d.record(line)
 		return
 	}
-	if bytes.Equal(bytes.TrimSpace(line), []byte(`{"type":"`+grokRecordMark+`"}`)) {
+	switch string(bytes.TrimSpace(line)) {
+	case `{"type":"` + grokRecordMark + `"}`:
 		d.marked = true
+		return
+	case `{"type":"` + grokMemoryMark + `"}`:
+		d.memory = true
 		return
 	}
 	d.sawLine = true
@@ -395,4 +408,14 @@ func (d *grokEvents) Result() sandbox.Result {
 	}
 	res.Limits = d.limit
 	return res
+}
+
+// spendGap implements [spendGapper]: a skipped usage line's tokens are unread
+// ([usageSkips]), and a run that wrote under ~/.grok/memory-v2 made capture
+// requests no count holds ([grokMemoryWritten]).
+func (d *grokEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
+	if gap, why := d.skips.gap(spentOf(d)); gap != "" || !d.memory {
+		return gap, why
+	}
+	return shortBy(spentOf(d), types.SpendWhyMemoryUncounted)
 }

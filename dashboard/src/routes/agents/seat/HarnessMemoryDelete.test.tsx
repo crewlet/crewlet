@@ -128,3 +128,21 @@ test("deleting an entry sends its key and says an emptied file goes", async () =
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]!.body.args).toEqual(target);
 });
+
+// A SKILL'S DELETE SENDS ITS DIRECTORY ALONE, the one path the engine deletes a
+// skill by, with no `entry` and nothing naming a file inside it, and says every
+// file in it goes.
+test("deleting a skill sends its directory as the path and says every file in it goes", async () => {
+  const target = { handle: "ana", harness: "claude-code", path: "skills/deploy", skill: true };
+  mount(<DeleteMemoryButton target={target} />);
+  fireEvent.click(screen.getByRole("button", { name: "Delete the skill skills/deploy" }));
+  const dialog = await screen.findByRole("dialog", { name: /Delete the skill skills\/deploy\?/ });
+  expect(dialog.textContent).toContain("its directory and every file in it are deleted");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]!.body.args).toEqual({
+    handle: "ana",
+    harness: "claude-code",
+    path: "skills/deploy",
+  });
+});

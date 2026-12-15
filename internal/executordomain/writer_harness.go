@@ -710,14 +710,48 @@ func (p *harnessPlanner) dropForRoom(path string) error {
 	return p.finish()
 }
 
-// removeFile plans one file's removal.
+// removeFile plans one file's removal, or a skill directory's: every file
+// under it, in the one record ([executorkeep.SkillDir]). A file of a skill
+// alone is refused ([PartOfSkillError]).
 func (p *harnessPlanner) removeFile(path string) error {
 	f := p.stored(path)
 	if f == nil {
-		return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
+		if skill := p.storedSkill(path + "/" + executorkeep.SkillFile); skill == nil {
+			return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
+		}
+		for _, g := range p.snap.set.Files {
+			if strings.HasPrefix(g.Path, path+"/") {
+				p.removes = append(p.removes, g.Path)
+				p.goneMark(g.Path)
+			}
+		}
+		return nil
+	}
+	if err := p.partOfSkill(f); err != nil {
+		return err
 	}
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
+	return nil
+}
+
+// storedSkill is the stored skill file at path, nil where the set holds none.
+func (p *harnessPlanner) storedSkill(path string) *HarnessFile {
+	if f := p.stored(path); f != nil && f.Kind == executorkeep.FileSkill {
+		return f
+	}
+	return nil
+}
+
+// partOfSkill refuses a change to f alone where f is a file of a skill
+// directory, which is one entry: deleting it alone would leave the skill broken.
+func (p *harnessPlanner) partOfSkill(f *HarnessFile) error {
+	if f.Kind != executorkeep.FileSkill {
+		return nil
+	}
+	if dir, ok := executorkeep.SkillDir(f.Path, func(q string) bool { return p.storedSkill(q) != nil }); ok {
+		return &PartOfSkillError{Path: f.Path, Skill: dir}
+	}
 	return nil
 }
 
@@ -726,6 +760,9 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 	f := p.stored(path)
 	if f == nil {
 		return fmt.Errorf("%w: %s's %s file %q", ErrNotFound, p.snap.set.Handle, p.snap.set.Harness, path)
+	}
+	if err := p.partOfSkill(f); err != nil {
+		return err
 	}
 	content, err := p.content(f)
 	if err != nil {
