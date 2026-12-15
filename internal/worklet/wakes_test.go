@@ -117,11 +117,6 @@ func TestThePrioritisedWakeIsActionable(t *testing.T) {
 			"silently — and the person who wrote the list cannot tell whether " +
 			"it was seen")
 	}
-	// AND IT IS NOT A POINTER: it carries the task, who put it there and
-	// the position, so the recon would only re-fetch what it was told.
-	if (worklet.Prompt{}).RequiresRecon(wake) {
-		t.Error("a prioritised wake asks for reconnaissance it does not need")
-	}
 }
 
 // A WAKE ABOUT A NON-TASK OBJECT KEYS ITS CONVERSATION ON THAT OBJECT: an

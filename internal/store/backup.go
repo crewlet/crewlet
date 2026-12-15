@@ -237,7 +237,7 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 	// 0600 BEFORE the rename, so the artifact is never readable at its
 	// final name: the driver creates the copy from this process's umask,
 	// which is typically 0644, and a backup of this database is every
-	// credential and every seat's memory in one file.
+	// credential and the company's whole history in one file.
 	if chmodErr := os.Chmod(part, 0o600); chmodErr != nil {
 		_ = removeDatabaseFiles(part)
 		return BackupInfo{}, fmt.Errorf("store: backup: secure %s: %w", part, chmodErr)

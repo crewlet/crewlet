@@ -560,7 +560,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 
 	keeper := c.keeperOf(req.Spec.Placement)
 	switch {
-	case keeper == nil, want.Brief == "", c.continuesNoKept() != "":
+	case keeper == nil, c.continuesNoKept() != "":
 		return keptTake{reason: executorkeep.BoxUnkept}
 	case opened.Kept != nil || opened.Prior.SandboxID != "":
 		// THE TURN'S OWN SESSION OR BOX goes on instead ([Coordinator.continueBase]).
@@ -587,6 +587,12 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Turn == base })
+	if idx >= 0 && want.Brief == "" && records[idx].Gone == "" && records[idx].TakenBy == "" {
+		// NO LEAD FOR A BOX WAITING HERE: its caller read none (kept after
+		// that read, or the read failed), so it takes none. One taken or gone
+		// is still told, from the leads written for a box kept anywhere.
+		idx = -1
+	}
 	if idx >= 0 && !c.stopSealing(records[idx].Box) {
 		idx = -1 // SEALED AND NAMED meanwhile: its archive is restored instead
 	}
@@ -599,6 +605,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		switch on := opened.Base.Session.KeptOn; {
 		case on != "" && on != c.node && c.archiveOff(ctx):
 			return keptTake{reason: executorkeep.BoxArchiveOff}
+		case on != "" && on != c.node && req.Session != nil && req.Session.Unmoved != "":
+			// ASKED OF ITS KEEPER, which did not move it: why, as the ask heard.
+			return keptTake{reason: req.Session.Unmoved}
 		case on != "" && on != c.node:
 			return keptTake{reason: executorkeep.BoxElsewhere}
 		case on == "" && !c.keptOnRead(ctx):

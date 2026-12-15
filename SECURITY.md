@@ -128,8 +128,8 @@ updates.
   the keyring as the root of trust; a stolen identity log, snapshot or backup
   without it computes no link.
 - **Every API route requires a credential, reads included.**
-  `allow_anonymous_read` is gone: it served `/events`, `/agents/{id}/memory`
-  and `/ws/stream` (full LLM transcripts, diary entries, the roster) without
+  `allow_anonymous_read` is gone: it served `/events` and `/ws/stream` (full
+  LLM transcripts, the roster) without
   one, by default, and could not be closed durably (an `omitempty` bool whose
   safe value was its zero, so `false` did not survive an export round trip). A read-only
   script holds a service account's token with no permission at all. Reachable
@@ -375,8 +375,8 @@ updates.
   parked executor and a person's note to a turn whose executor is in its box,
   which the executor's record carries sealed under the keyring and which
   nothing hands to a model until it opens — and the scatters that only answer
-  the question their asker put — history, search, a seat's memory, a sandbox's
-  tail — are not signed. Keep both ports on a private network, and coding boxes
+  the question their asker put — history, search, a sandbox's tail — are not
+  signed. Keep both ports on a private network, and coding boxes
   off a member's host network. The decisions are
   [ADR-0031](adr/0031-every-state-log-record-is-signed.md) and ADR-0094, and
   the note's

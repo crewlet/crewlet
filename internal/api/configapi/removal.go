@@ -104,15 +104,13 @@ var jobWords = map[config.ProviderJob]string{
 	config.JobExecutor:  "coding",
 	config.JobReview:    "reviewing work",
 	config.JobSubagent:  "delegated tasks",
-	config.JobJudge:     "onboarding checks",
 	config.JobTriage:    "sorting messages to a busy seat",
 	config.JobAssistant: "Ask Crewlet's chat",
 	config.JobAdvisor:   "the Advisor's findings",
 }
 
 // phaseJobs is the job each phase's chain is resolved for, the phases a
-// written reference can name: onboarding runs on its seat's executor chain
-// and is reported as that.
+// written reference can name.
 var phaseJobs = []struct {
 	phase phase.Phase
 	job   config.ProviderJob
@@ -120,7 +118,6 @@ var phaseJobs = []struct {
 	{phase.Execute, config.JobExecutor},
 	{phase.Review, config.JobReview},
 	{phase.Subagent, config.JobSubagent},
-	{phase.Judge, config.JobJudge},
 	{phase.Triage, config.JobTriage},
 }
 
@@ -420,16 +417,12 @@ func rewrite(c *config.Company, ref config.ProviderReference, id string, to *str
 			role.LLMReview = edit(role.LLMReview)
 		case last == "llm_subagent":
 			role.LLMSubagent = edit(role.LLMSubagent)
-		case last == "llm_judge":
-			role.LLMJudge = edit(role.LLMJudge)
 		case last == "llm_triage":
 			role.LLMTriage = edit(role.LLMTriage)
 		case ref.Job == config.JobReview:
 			role.LLM.Review = edit(role.LLM.Review)
 		case ref.Job == config.JobSubagent:
 			role.LLM.Subagent = edit(role.LLM.Subagent)
-		case ref.Job == config.JobJudge:
-			role.LLM.Judge = edit(role.LLM.Judge)
 		case ref.Job == config.JobTriage:
 			role.LLM.Triage = edit(role.LLM.Triage)
 		}

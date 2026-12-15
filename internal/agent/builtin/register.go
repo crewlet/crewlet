@@ -8,9 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -37,35 +35,10 @@ type Deps struct {
 	// so a person a notification mentions is also found by a lookup.
 	Env org.EnvLookup
 
-	// Episodes, Diary and Onboarding are the learning stores. Each nil omits
-	// the tools that need it; the diary's need Fleet too.
-	Episodes EpisodeStore
-	Diary    DiaryStore
-
-	// Fleet is the fleet's time a note is stamped and a short note's lapse
-	// judged at: the engine's FleetTime(). Zero omits the diary's tools.
-	Fleet      fleettime.Clock
-	Onboarding OnboardingStore
-
 	// ToolSkills is the operator-authored tool guidance. Nil omits
 	// load_tool_skill and disarms the required-skill guard, since a guard
 	// with no unlock would refuse tools the model cannot free.
 	ToolSkills ToolSkills
-
-	// EpisodeLimit is how many turns query_episodes returns when the model
-	// names no limit: learning.episodic.retrieval_limit. Zero takes
-	// [DefaultEpisodeLimit].
-	EpisodeLimit int
-
-	// Retention is the seat's episode retention (learning.episode_lifecycle),
-	// which query_episodes states so a seat knows what it can still recall.
-	// Zero fields take the shipped defaults ([learning.Options.WithDefaults]).
-	Retention learning.Options
-
-	// Recall is the turn-start prefetch's semantic search, re-run on demand.
-	// Nil leaves query_episodes on recency and conversation and refresh_memory
-	// on recency, as a company with no embeddings has.
-	Recall Recaller
 
 	// Events is where a tool skill load's skill_used goes. Nil publishes
 	// nothing, as a registry built outside an engine has.
@@ -180,7 +153,7 @@ type Deps struct {
 // Register adds every builtin the given dependencies can support.
 //
 // It returns the names registered, so a caller can log what a seat can
-// reach: "the model never called query_episodes" and "query_episodes was
+// reach: "the model never called search_knowledge" and "search_knowledge was
 // not there" send a reader to opposite places.
 //
 // A tool whose dependency is absent is omitted, never registered and
@@ -210,23 +183,10 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	candidates := []candidate{
 		{&lookupColleague{env: deps.Env}, true},
 		{&a2aAsk{svc: deps.A2A, env: deps.Env, requesters: deps.Requesters}, deps.A2A != nil},
-		{&queryEpisodes{
-			episodes: deps.Episodes,
-			recall:   deps.Recall,
-			limit:    orDefault(deps.EpisodeLimit, DefaultEpisodeLimit),
-			kept:     deps.Retention.WithDefaults(),
-		}, deps.Episodes != nil},
-		{&refreshMemory{
-			diary:  deps.Diary,
-			recall: deps.Recall,
-			fleet:  deps.Fleet,
-		}, deps.Diary != nil && !deps.Fleet.IsZero()},
-		{&reflectAndPersist{diary: deps.Diary, fleet: deps.Fleet}, deps.Diary != nil && !deps.Fleet.IsZero()},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
 		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
 		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
-		{&markOnboarded{onboarding: deps.Onboarding}, deps.Onboarding != nil},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
 		{&searchKnowledge{search: deps.Knowledge, events: deps.Events, granted: deps.GrantHeld},
 			deps.Knowledge != nil},
@@ -424,8 +384,7 @@ func annotationsFor(name string) tools.Annotations {
 		return reviewAnnotations()
 	}
 	switch name {
-	case LookupColleagueTool, QueryEpisodesTool, RefreshMemoryTool,
-		LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
+	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
 		AtlasTraceTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
@@ -435,16 +394,6 @@ func annotationsFor(name string) tools.Annotations {
 		// not idempotent: asking twice spends two of a colleague's turns. A worker
 		// is also denied it by name; see internal/agent/subagent.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
-	case MarkOnboardedTool:
-		// Setting it again sets the same fact about this seat: idempotent.
-		// Private state, so OpenWorld is No.
-		return tools.Annotations{
-			ReadOnly: mcp.No, Destructive: mcp.No, Idempotent: mcp.Yes, OpenWorld: mcp.No,
-		}
-	case ReflectAndPersistTool:
-		// The agent's own diary: each call is another note, so not idempotent.
-		// Read only by this seat's next turn, so OpenWorld is No.
-		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
 	case ReadChannelTool, ListChannelsTool, SearchMessagesTool,
 		ListWorkItemsTool, GetWorkItemTool, ListPagesTool, GetPageTool,
 		worklet.GetWorkCatalogueTool, worklet.ListProjectsTool,
@@ -682,23 +631,6 @@ func annotationsFor(name string) tools.Annotations {
 		// until somebody says which it is, the fail-closed direction.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
 	}
-}
-
-// The shipped values for the knobs a caller may leave at zero.
-//
-// They match config.DefaultLearning: this package does not import
-// internal/config, and a registry built directly (a test, an embedder)
-// must land on the same numbers, not a zero that refuses everything.
-const (
-	// DefaultEpisodeLimit is learning.episodic.retrieval_limit's default.
-	DefaultEpisodeLimit = 5
-)
-
-func orDefault(value, fallback int) int {
-	if value <= 0 {
-		return fallback
-	}
-	return value
 }
 
 // projectReads reports whether this build's reader answers the project seam.

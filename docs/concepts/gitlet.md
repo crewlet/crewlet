@@ -3190,7 +3190,7 @@ The repository's grant is the relation half of the ceiling. The app half holds e
 
 **So does what the merge queue records about a seat's enqueue**: its landing, its removal of a change from the queue and a close of the landed change's work item it could not make each read whom the enqueue was made for back from the entry's row, and wake their seats in turns worked for them. That includes the two that name nobody, since a seat they wake for itself would queue the change again, or close the item its requester could not, with every app the seat holds. The queue's [close of a landed change's work item](#what-the-home-does-with-a-queue) is written for them and decided within the apps they use, as the seat's own merge would be in their turn.
 
-Not carried: the home's own records that name no earlier write (a conflict, a change ready to merge) stay nobody's, and so does what a seat writes on a vendor's surface. Nor does the ceiling reach what a seat already holds: its memory, or what it read in a turn nobody woke. What a seat was refused for somebody can therefore still reach them through such a write or the seat's memory: the ceiling decides what a turn reads for somebody, not what a seat may go on to tell them.
+Not carried: the home's own records that name no earlier write (a conflict, a change ready to merge) stay nobody's, and so does what a seat writes on a vendor's surface. Nor does the ceiling reach what a seat already holds: its executor sessions, or what it read in a turn nobody woke. What a seat was refused for somebody can therefore still reach them through such a write or the seat's sessions: the ceiling decides what a turn reads for somebody, not what a seat may go on to tell them.
 
 ### Writes made for somebody else
 

@@ -6,6 +6,8 @@ import (
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	qmem "github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // A RECONCILER HOLDS THE ENGINE'S KEYRING, OR IS NOT BUILT: without one every
@@ -20,7 +22,7 @@ import (
 func TestAReconcilerIsRefusedAnEngineWithNoKeyring(t *testing.T) {
 	t.Parallel()
 	opts := ReconcilerOptions{
-		Store: refinementStore(t), Fleet: coordmem.NewFleet(), Queue: qmem.New(),
+		Store: nodeStore(t), Fleet: coordmem.NewFleet(), Queue: qmem.New(),
 		NodeID: "node-a",
 	}
 	if r, err := (&Engine{}).NewReconciler(t.Context(), opts); !errors.Is(err, ErrNoKeyring) {
@@ -35,4 +37,13 @@ func TestAReconcilerIsRefusedAnEngineWithNoKeyring(t *testing.T) {
 	if r.cipher != cipher {
 		t.Error("the reconciler opens revisions under a keyring other than the engine's")
 	}
+}
+
+// nodeStore is a node's own store from the migrated image, closed with the
+// test.
+func nodeStore(t *testing.T) *store.DB {
+	t.Helper()
+	db := storetest.OpenNode(t, t.TempDir()+"/index.db", store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }

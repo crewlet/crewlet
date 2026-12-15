@@ -23,11 +23,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt]: [Source].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: always. A code wake points at a
-// change, and even a comment reads against a diff the wake does not carry, so
-// filtering context against the wake alone would miss most of what it is about.
-func (Prompt) RequiresRecon(notify.Inbound) bool { return true }
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject is the
 // change's name and title, which is what the wake is about.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

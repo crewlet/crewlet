@@ -307,22 +307,19 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 			true, authz.ReasonGrant},
 
 		// --- the caller's own working state -------------------------- //
-		{"a seat reads its own episodes", seat("sre"),
-			authz.ActionEpisodesQuery, authz.Object{Kind: authz.KindPerson},
+		{"a seat loads its own skill with no permission at all", seat("sre"),
+			authz.ActionSkillLoad, authz.Object{Kind: authz.KindPerson},
 			true, authz.ReasonSelf},
-		{"a seat writes its own diary with no permission at all", seat("sre"),
-			authz.ActionMemoryPersist, authz.Object{Kind: authz.KindPerson},
-			true, authz.ReasonSelf},
-		{"and never somebody else's", seat("sre"),
-			authz.ActionMemoryPersist,
+		{"and never as somebody else", seat("sre"),
+			authz.ActionSkillLoad,
 			authz.Object{Kind: authz.KindPerson, Owner: "cto"},
 			false, authz.ReasonNotSelf},
 		// NOT EVEN THE ADMIN PATH, which is what makes this its own class:
-		// somebody reading a seat's memory is a different verb with a rule
+		// somebody reading a seat's trail is a different verb with a rule
 		// of its own, and admitting it here too would be a second answer to
 		// one question.
-		{"admin does not reach a seat's diary",
-			person("jane.doe", admin), authz.ActionMemoryPersist,
+		{"admin does not act as a seat in its own state",
+			person("jane.doe", admin), authz.ActionSkillLoad,
 			authz.Object{Kind: authz.KindPerson, Owner: "sre"},
 			false, authz.ReasonNotSelf},
 

@@ -115,7 +115,6 @@ func Run(t *testing.T, newDB func(t *testing.T) *store.DB) {
 		{"BackupRefusesAnOccupiedDestination", testBackupOccupied},
 		{"BackupSurvivesConcurrentWrites", testBackupUnderWrites},
 		{"RecordSkipsUntrackedTypes", testRecordUntracked},
-		{"NullUnconstrainedWorkKey", testWorkKeyNull},
 		{"AWorkKeyFilterAnswersForEveryRunOfOneTrigger", testWorkKeyFilter},
 		{"OneRowBootsAndOneIsTheFleets", testOneRowBootsAndOneIsTheFleets},
 		{"AnInsertedRevisionIsHistory", testAnInsertedRevisionIsHistory},
@@ -1313,64 +1312,6 @@ func testRecordUntracked(t *testing.T, db *store.DB) {
 	}
 	if len(page) != 0 {
 		t.Fatalf("empty log listed %d rows", len(page))
-	}
-}
-
-// testWorkKeyNull proves the nullable-work_key design on the live driver: a
-// PLAIN unique index over a nullable column gives the semantics a partial
-// index (and an advisory lock) would otherwise be needed for, and a bare ON CONFLICT can target it.
-func testWorkKeyNull(t *testing.T, db *store.DB) {
-	ctx := t.Context()
-	insert := func(id, handle, workKey string) error {
-		_, err := db.SQL().ExecContext(ctx, `
-			INSERT INTO episodes (
-				id, agent_handle, agent_role, turn_id, started_at, ended_at,
-				plan_summary, task_summary, review_outcome, duration_ms, work_key
-			) VALUES (?, ?, 'engineer', ?, ?, ?, '', '', 'done', 0, ?)
-			ON CONFLICT (agent_handle, work_key) DO NOTHING`,
-			id, handle, id, store.EncodeTime(base), store.EncodeTime(base),
-			store.NullText(workKey))
-		return err
-	}
-	count := func(handle string) int {
-		var n int
-		if err := db.SQL().QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM episodes WHERE agent_handle = ?`, handle,
-		).Scan(&n); err != nil {
-			t.Fatalf("count: %v", err)
-		}
-		return n
-	}
-
-	// An empty work key means "legitimately unconstrained" — a sub-agent, a
-	// sandbox resume. NULLs are distinct, so those rows all land.
-	for _, id := range []string{"u1", "u2", "u3"} {
-		if err := insert(id, "engineer", ""); err != nil {
-			t.Fatalf("unconstrained insert %s: %v", id, err)
-		}
-	}
-	if got := count("engineer"); got != 3 {
-		t.Fatalf("unconstrained episodes collapsed: %d rows, want 3", got)
-	}
-
-	// A real work key collapses the duplicate two nodes produce for one
-	// trigger, which is the whole reason the key exists.
-	if err := insert("k1", "engineer", "trigger-a"); err != nil {
-		t.Fatalf("keyed insert: %v", err)
-	}
-	if err := insert("k2", "engineer", "trigger-a"); err != nil {
-		t.Fatalf("duplicate keyed insert must not error: %v", err)
-	}
-	if got := count("engineer"); got != 4 {
-		t.Fatalf("duplicate work key landed: %d rows, want 4", got)
-	}
-
-	// Per agent, not global: two seats legitimately act on one trigger.
-	if err := insert("k3", "reviewer", "trigger-a"); err != nil {
-		t.Fatalf("second seat, same trigger: %v", err)
-	}
-	if got := count("reviewer"); got != 1 {
-		t.Fatalf("a second seat's episode was refused: %d rows, want 1", got)
 	}
 }
 

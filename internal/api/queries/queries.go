@@ -32,7 +32,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -303,7 +302,7 @@ func FromQuery(q url.Values) Params {
 // The PATH WINS over the query string, which is what a caller means: in
 // GET /agents/{id} the id IS the route, so /agents/abc?id=xyz answers about
 // abc. Silently answering about xyz would make a stray query parameter
-// redirect a request to a different seat's memory.
+// redirect a request to a different seat.
 //
 // A copy rather than a mutation: Params is passed by value and a route that
 // wrote into the map it was handed would be editing the caller's request.
@@ -777,11 +776,6 @@ func ClassifyFailure(err error) error {
 		// WRAPPED, NOT REPLACED, so the refusal's own code, detail and
 		// derived hint survive for [statelog.RetryAfter], for the
 		// transport that renders them, and for the log.
-		return fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	// A SEAT'S HOLDER THAT COULD NOT ANSWER YET — its lease unreadable, its
-	// node silent, or the seat still arriving on it — clears by waiting.
-	if errors.Is(err, memread.ErrUnavailable) {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return err

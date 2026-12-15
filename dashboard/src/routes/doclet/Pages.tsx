@@ -544,7 +544,7 @@ function SpaceOutline({ space }: { space: PageContainer }) {
             <Text as="span" className="knowledge-outline-name" truncate>
               {page.title}
             </Text>
-            <PageTags status={page.status} onboarding={page.onboarding} />
+            <PageTags status={page.status} />
             {(page.children ?? 0) > 0 && (
               <span
                 className="knowledge-outline-count"

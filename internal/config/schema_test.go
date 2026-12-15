@@ -707,12 +707,7 @@ providers:
         brief: git is configured
 turn_engine:
   max_iterations: 3
-  extension_enabled: true
-  onboarding_max_tool_rounds: 12
   executor_min_budget_tokens: 30000
-learning:
-  enabled: true
-  episode_lifecycle: {max_raw_episodes_per_agent: 300}
 scheduling: {enabled: true, tick_seconds: 10}
 integrations:
   slack:
@@ -743,7 +738,7 @@ roles:
     contact: {slack_user_id: U0FOUNDER}
   - name: CEO
     handle: ceo
-    llm: {default: default, judge: sub}
+    llm: {default: default, triage: sub}
     schedules:
       - {name: standup, cron: "0 9 * * 1-5", task: post a status note}
 units:
@@ -985,7 +980,7 @@ units:
 
 		// A BOOLEAN READS YAML 1.1's WORDS too — the decoder keeps them.
 		{name: "a flag written as a word", tier: TierBootstrap, yaml: "stream:\n  debug: off\n  store_dir: /var/lib/crewlet/stream\n"},
-		{name: "a toggle written as a word", tier: TierCompany, yaml: "name: Acme\nlearning:\n  enabled: yes\n"},
+		{name: "a toggle written as a word", tier: TierCompany, yaml: "name: Acme\nscheduling:\n  enabled: yes\n"},
 
 		// Mistakes an editor should catch inline.
 		{name: "unknown top-level key", tier: TierCompany, yaml: "name: Acme\nmisson: typo\n", editorCatches: true},
@@ -1399,7 +1394,6 @@ units:
 		// holds and what an exported chart carries back.
 		{name: "shared names on distinct addresses", tier: TierCompany, yaml: "name: Acme\nroles:\n  - {name: Dev, handle: dev-one}\n  - {name: Dev, handle: dev-two}\nunits:\n  - {name: Core, id: core, children: [{name: Platform, id: core-platform}]}\n  - {name: Edge, id: edge, children: [{name: Platform, id: edge-platform}]}\n"},
 		{name: "duplicate setup step names", tier: TierCompany, validatorOnly: true, yaml: "name: Acme\nproviders:\n  sandbox:\n    fake: true\n    setup:\n      - {name: registry, commands: [\"true\"]}\n      - {name: registry, commands: [\"true\"]}\n"},
-		{name: "a ceiling below its base", tier: TierCompany, validatorOnly: true, yaml: "name: Acme\nturn_engine: {onboarding_max_tool_rounds: 20, onboarding_max_tool_rounds_ceiling: 10}\n"},
 		// A TIER A TOKEN'S ID AT ITS BOUND AND ONE PAST IT. The bound is
 		// the validator's — the id composes `token:<id>`, a login held to
 		// iam.MaxLogin — and an editor has to say it too, or a config the

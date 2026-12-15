@@ -14,10 +14,10 @@ export const CATEGORIES = [
   "a2a",
   "auth",
   "decision",
-  "learning",
   "lifecycle",
   "notification",
   "system",
   "task",
+  "turn",
   "webhook",
 ] as const;

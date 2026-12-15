@@ -394,9 +394,8 @@ at most twice the sum of the two bounds. An agent's
 [grant beside its level](../integrations/cloudflare.md#giving-one-agent-one-more-permission)
 goes the same way: its `expires_at` is minted at the earliest and judged at
 the latest, so a grant is honoured at most until that instant on the fleet's
-clock (never late), and leaves the credential a minute before it. A
-[short note](../concepts/agent-learning.md#diary-and-reflect_and_persist-in-flight-personal-memory)
-in a seat's memory goes the same way: no node shows it past its TTL. So does a spend, public or admin
+clock (never late), and leaves the credential a minute before it. So does a
+spend, public or admin
 act held for an administrator, whose ask
 [lapses after a day](../integrations/meta-ads.md): no node lets an allow through past it, and so does
 an Ask Crewlet [proposal](../concepts/assistant.md#approving-a-change)'s 15 minutes: no node approves it,
@@ -724,7 +723,7 @@ stream:
   store_max_bytes: 68719476736   # 64 GiB of the volume, this engine's share
 ```
 
-The limit is measured once, at boot, on both paths: a resized volume does not move it, so restart to see one. Five eighths of the limit in force is what the state logs' derived ceilings may reserve between them; the other three eighths are for streams that reserve nothing and grow against it (seats' mailboxes, event log, dead-letter stream, memory changelog, every coordination bucket). A refusal names the ceiling that did not fit and the Tier A field that sets it on either topology; it adds the limit in force and what is already reserved only where this node can read them, which is the standalone one (on a fleet the refusing room is another member's disk).
+The limit is measured once, at boot, on both paths: a resized volume does not move it, so restart to see one. Five eighths of the limit in force is what the state logs' derived ceilings may reserve between them; the other three eighths are for streams that reserve nothing and grow against it (seats' mailboxes, event log, dead-letter stream, every coordination bucket). A refusal names the ceiling that did not fit and the Tier A field that sets it on either topology; it adds the limit in force and what is already reserved only where this node can read them, which is the standalone one (on a fleet the refusing room is another member's disk).
 
 #### The fleet's broker admits only its own nodes
 
@@ -822,7 +821,7 @@ The node **stops itself**: it logs `jetstream_connection_closed_for_good` and `e
 for good …` — followed by `; the start failed on it at:` and the step that met the closed
 connection, rather than that step's bare `nats: connection closed`. Run it under something that restarts a process exiting non-zero (a systemd unit with `Restart=on-failure`, a container restart policy, a Kubernetes deployment) and it comes back by itself once the cause is fixed. The same applies to the second connection the coordination store holds on an embedded broker, whose loss alone leaves every acknowledgement landing, so that drain waits for the running turns as `SIGTERM`'s does, and to this node's own embedded broker going away: a connection to it tries again once a second for as long as a boot gives that broker's listeners once started (30 seconds, solo or clustered), and nothing but a restart brings a broker in this process back. It tries that member and no other: a cluster member advertises its peers' client addresses and a node's connections ignore them, so a node whose own member has stopped exits for its supervisor to restart the two together rather than running a replica short. A snapshot donor's connection is the exception: it serves *peers*, and a node whose donor is down still serves its own company, so its closing never stops the node; the donor [dials again](retention.md) by itself.
 
-**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the eight engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_MEMORY`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the twenty-nine `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-six in the fleet store holding the shared records (the object store's backend record and its collector's report among them), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
+**The account needs more than publish and subscribe.** A node idempotently creates what it uses on every start: the seven engine streams (`CREWLET_AGENT`, `CREWLET_EVENTS`, `CREWLET_NOTIFICATIONS`, `CREWLET_CONFIG`, `CREWLET_DLQ`, `CREWLET_CUSTODY`, `CREWLET_FAILED`), the fourteen state-log domain streams (`CREWLET_TRACKER_LOG`, `CREWLET_TRACKER_VECTORS`, `CREWLET_PAGES_LOG`, `CREWLET_IAM_LOG`, `CREWLET_USAGE_LOG`, `CREWLET_CODE_LOG`, `CREWLET_ARTIFACTS_LOG`, `CREWLET_ARTIFACT_DATA_LOG`, `CREWLET_ASSISTANT_LOG`, `CREWLET_CHAT_LOG`, `CREWLET_EXECUTOR_LOG`, `CREWLET_ACCESS_LOG`, `CREWLET_ATLAS_LOG`, `CREWLET_ADVISOR_LOG`), a stream per extra subject namespace a company publishes under, two durable consumers per seat mailbox (the inbox and its priority lane, each an ordinary API call, measured at 1.7 ms), the twenty-nine `crewlet_*` KV buckets ([listed with what each holds](../concepts/architecture.md#5-where-state-lives)): three in the lease store, holding the seat and presence leases, the duty leases and the fencing epochs, and twenty-six in the fleet store holding the shared records (the object store's backend record and its collector's report among them), and, on the default `nats` object store, the `crewlet_files` object store bucket (its stream is `OBJ_crewlet_files`). A credential scoped to publishing and consuming fails at boot, on the first stream it tries to create.
 
 **A coordination read costs one ordered pass certified against the stream's key index, and an account needs the consumer, stream-info, message-get and purge APIs.** A node lists coordination records constantly (several fifteen-second duty loops on every tick, an operator's readmission or retention report once each), but no state-log read and no seat's write waits on a listing: the state-log write fence reads its own domain's published trim floor by key (one `$JS.API.STREAM.MSG.GET` to the `positions` stream's leader) and creates no consumer. Each listing is one pass over a temporary consumer (on a replicated bucket, two metadata-raft proposals), beside the stream's info narrowed to the listing's keys (one request per hundred thousand keys), which names every key that has a message.
 
@@ -853,8 +852,6 @@ So the engine distinguishes three answers to "does this object exist": it is the
 **A `max_payload` of at least 8 MiB, on every server.** That is the largest single message the engine sends: an event, a webhook delivery, a state-log record at the largest its log declares (the tracker's, the knowledge base's, the vector changelog's, the usage log's and the code log's are 8 MiB less 4 KiB, which is 8 MiB on the wire once signed). The embedded broker is configured at exactly that; nats-server's own default is 1 MiB. Set `max_payload: 8MB` in the configuration of every server in the cluster (`MB` is mebibytes, exactly the 8388608 bytes needed). A server holds a connection to the **lowest** of its own `max_payload` and the payload limits of the account the engine signs in to and of its user (an account's `limits { max_payload }` in the server's file, or the `payload` limit in an account's or user's JWT on an operator-mode deployment), so where either states one, raise it to 8 MiB or leave it unlimited too.
 
 **And no leaf node between the engine and the cluster that carries less than a leader's reply.** A node reads a state log's records and the dead letters with the stream leader's message read, whose reply carries the message base64-encoded in JSON: about 11.2 MB for a message at 8 MiB. Routes between the cluster's servers and a server's delivery to its own client carry any size, so `stream.url` naming the cluster's own servers needs nothing more. A NATS leaf node between them holds every message to its own `max_payload` and closes the whole link on a larger one, every lease and mailbox the node holds across it going with it. Dial the cluster's servers directly, or give such a leaf node a `max_payload` of at least 12 MB. The engine's own leaves (nodes without `data` on an [embedded fleet](#every-node-embeds-a-member-of-one-cluster)) read a message that large raw, since their links are the engine's.
-
-**And the same limit on every node's connection.** A seat's memory rows are bounded only by the limit of the connection that published them, and a node reads them in pulls no larger than its own connection's limit ([A seat's memory follows it](../concepts/seat-ownership.md#a-seats-memory-follows-it)). Where one server, account or user carries more than another (16 MiB beside 8 MiB, say), a memory row larger than the smaller limit is never sent to a node connected through it, and that node refuses the seat at every placement sweep, saying the next row is larger than a pull its connection carries and naming its `max_payload`.
 
 **A node refuses to start against a server that holds it to less.** Otherwise it would boot, report healthy, serve, and then refuse a webhook delivery, a long phase's telemetry or a state-log record (`record_too_large`). The check is made when the node connects, before anything is provisioned, and the refusal names the setting, the value the server announced and the value this build needs:
 
@@ -1761,7 +1758,7 @@ What a fleet gets right, each of which was a real defect before:
 - *Duplicate Slack posts, duplicate Jira comments, two contradictory plans for one webhook.* A seat's inbox is attached only by the node holding its lease, admission is gated on a renew fresh enough to prove exclusivity, and the turn's tool loop re-checks the seat fence as each harness run opens and again before and after each of its tool calls, as the tool bridge does around each call of the seat's executor run — so a node that loses the seat mid-turn stops before its next call rather than running out the turn beside the seat's new owner. A turn that finished but whose delivery was never acked is not re-run, because the [completion ledger](../concepts/seat-ownership.md#the-completion-ledger) records what shipped.
 - *Live coding sandboxes torn down mid-run.* Recovery is a per-seat step inside the acquire hook, fenced on the claiming node's epoch, instead of a fleet-wide scan that treated every in-flight run as abandoned.
 - *Config activation.* Delivered by the [control plane](../concepts/control-plane.md) — a shared activation pointer whose own revision is the epoch, polled by every node — rather than the competing-consumer subscription that used to let exactly one replica apply a revision while the rest ran the previous company.
-- *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop (the round-cap extension judge included), the coding sandbox and the wake triage alike.
+- *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and the wake triage alike.
 - *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
 - *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. Agent-to-agent channels are the exception and *are* swept by the duty, because a bucket age cannot tell an open ask from an answered one — and so is the chat read state of a human seat the company no longer has, which no age could tell from a person who simply has not opened chat for a while, forgotten 24 hours after a sweep first finds the seat gone — and so are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
 
@@ -1769,7 +1766,7 @@ Two things are still per-process. `max_concurrent`: Tier A's
 `node.max_concurrent` (default 32) gates every turn segment the node runs,
 whatever starts it
 ([ADR-0063](https://github.com/crewlet/crewlet/blob/main/adr/0063-every-turn-on-a-node-passes-the-nodes-admission.md)):
-a new turn from its onboarding pass to the park at its executor's launch, and
+a new turn up to the park at its executor's launch, and
 a resume (a run's collection off the seat's control topic, the review and any
 relaunch it sends back, or a person's answer carrying a parked run on, inline or retried) until it
 and its settle return. The executor run in its box holds no slot, and each seat
@@ -1911,9 +1908,6 @@ keeps the floor.
 
 The load-bearing tables:
 
-- **`agent_diary`**: each agent's private observation log, each note with the vector of the model it came from (a per-agent scan the database ranks; no vector index). Written by the seat's own `reflect_and_persist`, which embeds on write; the node holding the seat fills any note left without a vector of the current model. The `## Personal memory` prefetch reads it via hybrid candidate selection (vector top-50 ∪ recency top-50, deduped by row id), ranked in code. Shared knowledge is **not** stored here: natively it is rows in the replicated estate beside the vectors derived from them, and a Confluence knowledge base has no local copy; see [knowledge system](../concepts/knowledge-system.md).
-- **`episodes`**: one row per completed turn, carrying the vector of the model it came from (a per-seat scan the database ranks; no vector index). Bounded by the [episode retention pass](../concepts/agent-learning.md#episode-lifecycle) on the seat's holder.
-- **`agent_onboarding_markers`**: onboarding bookkeeping, one row per agent.
 - **`crewlet_events`**: the observability event store. A phase completion's token counts are promoted out of its payload into columns, so the spend rollup reads nine narrow values a row and can fold the whole window, not a capped prefix. Every row names the node that published it (`node`), which on a data node keeping a stateless node's events in [custody](#custody-the-rows-of-a-node-without-data) is not the node holding it.
 - **`crewlet_event_parties`**: which agents each event involves, one row per pair. An *index* of the table above, not state of its own: the dashboard's per-seat activity filter matches on it, because the planner does no OR-optimization and the same predicate over five columns would scan the log. Swept on the same horizon as its events.
 - **`company_config`**: the revision payloads this node has met, and its own three facts about them: the revision it boots on (`is_active`: the last one its engine applied, or an offline command's choice, with the activation it applied, `served_at`), the fleet's revision as it last saw it (`is_fleets`), and an offline change not yet published, with what it was built on (`offered`, `offered_over`, `offered_unconfirmed`, `offered_at`). Every row keeps the fleet's latest activation of its revision that this node knows of (`activated_at`). Which one is the *company* is the fleet's business (the activation pointer, in coordination) and every config read answers that; see [A node's own store keeps three facts apart](../concepts/control-plane.md#a-nodes-own-store-keeps-three-facts-apart).
@@ -2363,11 +2357,11 @@ from that map — a guard test fails if the two drift.
 | `a2a` | `a2a_channel_closed`, `a2a_channel_opened`, `a2a_message_sent` |
 | `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
-| `learning` | `episode_written`, `knowledge_read`, `prefetch_summary`, `reflection_completed`, `skill_used`, `turn_completed` |
 | `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `subagent_batched`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
+| `turn` | `knowledge_read`, `prefetch_summary`, `skill_used`, `turn_completed` |
 | `webhook` | `inbound_delivery` — one row per delivery presented to one seat, from a [webhook route](../reference/api-endpoints.md). The row is filed under the delivery's own label (`webhook:<event>`, `forge:<event>`) rather than under `inbound_delivery`, with the provider's exact bytes as its payload |
 
 **The map is also the admission list.** A type that is not in it is not written
@@ -2391,7 +2385,6 @@ decision as a value, so the rule below can be checked rather than remembered.
 | `executor_wait_over` | Already recorded | The wake the engine puts on the seat's control topic once a run [waiting on another run](../concepts/code-sandbox.md#a-seats-runs-see-each-other) or on its own calls may carry on, and never a turn or an answer. The run carrying on is **already** a row (`executor_launched`). |
 | `tool_skill_page_changed` | Already recorded | A **nudge** between nodes that one tool-skill page moved, so every node's registry re-reads it rather than only the node that won the webhook. The delivery that caused it is **already** a row (the `webhook` category above), and what the change did is a log line on each node, so a durable row would record one wiki edit once more per member of the fleet. |
 | `operator_tools_changed` | Already recorded | A **nudge** between nodes that what one node's [operator catalogue](../reference/api-endpoints.md#operatormcp--your-own-assistant) is built from changed, so every node tells the MCP clients listening on it to list their tools again — the listing may reach any node, and the last nudge follows the last node's change. The apply that moved the catalogue is **already** a row (`config_revision_applied`), so a durable row per node per change would record one revision once more per member of the fleet. |
-| `reflection_due` | Already recorded | The **wake** that puts a finished turn in front of [post-turn reflection](../concepts/agent-learning.md) on the seat's holder. The turn is **already** a row (`turn_completed`), and what reflecting on it did is its own (`reflection_completed`) — same reason as `a2a_request`. |
 | `custody_batch` | Already recorded | A **carrier**, not an event: a node without the `data` role keeps no event log, so it publishes its events in batches and one data node writes each event inside as the row it is ([custody](#custody-the-rows-of-a-node-without-data)). A row for the batch would describe the transport and repeat every event in it. |
 | `seat_inbox_waiting` | Periodic snapshot | A **snapshot** of what waits in the inboxes of the seats one node holds, published every five seconds when a count moved and every thirty when none did, so a durable row per report is readings the next one supersedes; the live projection holds the current one. |
 | `budget_meters` | Periodic snapshot | A **snapshot** of the shared token counters, published by every node on a 15-second tick and at once when a budget window first refuses a charge, so a durable row per report is about two million a year per node to answer a question the live projection and `GET /budgets` answer for free. What the audit log holds instead is the spend the counter is charged with, recorded per phase in the `agent_phase_completed` rows, per launch of an executor's run in the `executor_collected` rows and per auxiliary purpose in the `auxiliary_spend` rows every spend query folds, so "what did we spend last month" is answerable and "what was the counter reading at 14:03:15" is not a question anybody asks. It still drives the live projection. |
@@ -2459,7 +2452,7 @@ flowchart TD
     A["<b>webhook.receive</b><br/>the delivery arrives, and roots the trace"]
     B["the wake is published to the seat's inbox<br/><i>trace rides in the event envelope</i>"]
     C["<b>agent.turn</b><br/>the dispatcher restores the trigger's trace"]
-    D["<b>agent.turn.onboarding / .execute / .review / .judge</b><br/>one span per phase"]
+    D["<b>agent.turn.execute / .review / .subagent</b><br/>one span per phase"]
     E["<b>llm.run</b><br/>one per harness run, which drives its own requests"]
     F["<b>tool.call</b><br/>one per call, including the refused ones"]
     G["<b>agent.turn.resume</b><br/>a suspended run re-entering, days later"]
@@ -2937,14 +2930,14 @@ behind a gate that reads the room left *before* it starts:
   one per seat parked on it, charged to that seat. It is how the entry is found
   usable again, so no ceiling holds it; each completion is recorded in full on
   the seat's counter and the company's.
-- **A turn's own auxiliary calls**: the round-cap judge and the triage of a
-  wake that reaches the seat while its run works. The gate is the turn's own: a delivery to
+- **A turn's own auxiliary call**: the triage of a wake that reaches the seat
+  while its run works. The gate is the turn's own: a delivery to
   a seat whose window has no room is
   [parked](../concepts/agent-runtime.md#the-budget-park) before it runs, so no
   prefetch starts. Each completion is recorded on the seat's counter and the
-  company's through a meter asked before the call (the turn's for the judge, the
-  seat's for a triage), which then holds any window the completion filled; no
-  further call through it is made while that window is full.
+  company's through the seat's meter, asked before the call, which then holds
+  any window the completion filled; no further call through it is made while
+  that window is full.
 
 In each case the next round the seat or company attempts is refused against the
 recorded figure; for a turn's own auxiliary calls and for a launch its resumed
@@ -2960,13 +2953,13 @@ Every significant operation emits structured log entries:
 {
   "time": "2026-03-12T10:30:00.412Z",
   "level": "INFO",
-  "msg": "onboarding_phase_complete",
-  "component": "agent.onboarding",
-  "agent": "sarah-chen",
+  "msg": "seat_wake_triaged",
+  "component": "engine",
+  "seat": "sarah-chen",
   "turn_id": "9f3c1e70-…",
-  "marked": true,
-  "rounds": 6,
-  "chain": "…",
+  "wake_id": "…",
+  "decision": "steer",
+  "reason": "…",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "span_id": "00f067aa0ba902b7"
 }

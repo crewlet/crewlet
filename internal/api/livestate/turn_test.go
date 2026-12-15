@@ -257,8 +257,7 @@ func TestAFailedLaunchIsTheSeatsLastError(t *testing.T) {
 // IMPLIES: a projection that missed the park — it started after it, and its
 // seed read no parked turn — still learns of the turn from its worker, and
 // learns it parked, since a worker runs only while its turn is parked on the
-// executor's run; a judge consulted by a phase the engine drives is in that
-// phase.
+// executor's run; a record nested under any other host is in that phase.
 //
 // Mutation: open every nested record's turn in a phase, and the worker's
 // reads phase.
@@ -272,8 +271,8 @@ func TestANestedRecordOpensItsTurnAtTheStageItsHostImplies(t *testing.T) {
 			payload: map[string]any{"phase": "subagent", "iteration": 1, "host_phase": "execute"},
 			want:    livestate.StageParked,
 		},
-		"the judge under the onboarding pass": {
-			payload: map[string]any{"phase": "judge", "iteration": 0, "host_phase": "onboarding"},
+		"a record under the reviewer": {
+			payload: map[string]any{"phase": "subagent", "iteration": 0, "host_phase": "review"},
 			want:    livestate.StagePhase,
 		},
 	} {
@@ -366,17 +365,18 @@ func TestALostRunEndsItsParkedTurn(t *testing.T) {
 	}
 }
 
-func TestTheReflectionPassExtendsTheLastTurnsEnd(t *testing.T) {
+func TestTheTurnRecordExtendsTheLastTurnsEnd(t *testing.T) {
 	t.Parallel()
 	// The turn list's ended_at is the turn's newest event, which is the
-	// reflection pass after the completion: a seeded seat and a watched one
-	// say the same instant.
+	// turn_completed record after the completion: a seeded seat and a
+	// watched one say the same instant. Another turn's record moves nothing.
 	s := livestate.New()
 	s.Apply(env("agent_turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:09Z")))
-	s.Apply(env("reflection_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:15Z")))
+	s.Apply(env("turn_completed", turnPayload("tn-0", nil), at("2026-06-14T12:00:10Z")))
+	s.Apply(env("turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:00:11Z")))
 
-	if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.EndedAt != "2026-06-14T12:00:15Z" {
-		t.Errorf("last turn = %+v, want it ended at the reflection", last)
+	if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.EndedAt != "2026-06-14T12:00:11Z" {
+		t.Errorf("last turn = %+v, want it ended at its turn_completed record", last)
 	}
 }
 

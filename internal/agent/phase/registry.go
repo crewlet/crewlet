@@ -344,9 +344,8 @@ const (
 	// executor, `llm_<phase>` (or the same key inside the `llm` mapping)
 	// for a satellite.
 	SourceSeat Source = "seat"
-	// SourceExecutor is a phase with no field of its own written (or none
-	// at all, onboarding's case) that fell through to the seat's `llm`, its
-	// executor's chain.
+	// SourceExecutor is a phase with no field of its own written that fell
+	// through to the seat's `llm`, its executor's chain.
 	SourceExecutor Source = "executor"
 	// SourceFleet is default-fleet, for a seat whose fields name nothing
 	// the company has, once it has a member. A fleet a field names is that
@@ -377,8 +376,8 @@ func resolve(role *org.Role, ph Phase, models Models) (res Resolution, missing [
 	candidates, source := roleKeys(role, ph), SourceSeat
 	if len(candidates) == 0 {
 		candidates = role.LLM
-		// The executor's own field IS `llm`, and so is onboarding's
-		// only chain: only a satellite that named nothing fell through.
+		// The executor's own field IS `llm`: only a satellite that named
+		// nothing fell through.
 		if ph != Execute {
 			source = SourceExecutor
 		}
@@ -461,34 +460,20 @@ func (r *Registry) Head(role *org.Role, ph Phase) (chain.Member, error) {
 // THE EXECUTOR IS NOT HERE, and its absence is the rule: `llm` is the seat's
 // model, and the executor is what runs on it. Every phase below is a satellite
 // an operator may point somewhere cheaper — the reviewer, a spawned worker,
-// the round-cap judge, the busy seat's wake triage — and each falls straight
-// through to llm when it names nothing.
+// the busy seat's wake triage — and each falls straight through to llm when it
+// names nothing.
 func roleKeys(role *org.Role, ph Phase) org.ProviderKeys {
 	switch ph {
 	case Review:
 		return role.LLMReview
 	case Subagent:
 		return role.LLMSubagent
-	case Judge:
-		return role.LLMJudge
 	case Triage:
 		return role.LLMTriage
-	case Onboarding:
-		// NO FIELD OF ITS OWN, deliberately: onboarding reads the team's
-		// pages and writes conventions once, on a seat's first turn, and
-		// an operator pointing that at a different model from the rest of
-		// the seat's work has no reason to. Nil resolves to role.LLM.
-		return nil
 	default:
 		return nil
 	}
 }
 
 // All is every phase, for callers that must cover the set exhaustively.
-//
-// ONBOARDING IS IN IT. It was left out because it is the one phase with no
-// per-phase provider field of its own — it resolves to the role's default
-// chain — but "has no own field" is a fact about [roleKeys], not a reason to
-// be missing from the set. A caller iterating this to cover every phase was
-// silently skipping the one that runs FIRST on a seat's first turn.
-var All = []Phase{Execute, Review, Subagent, Judge, Onboarding, Triage}
+var All = []Phase{Execute, Review, Subagent, Triage}

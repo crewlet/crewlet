@@ -393,6 +393,38 @@ func TestASeatsSessionsAreItsTrail(t *testing.T) {
 	}
 }
 
+// A SEAT'S TRAIL IS NAMED BY ITS HANDLE, never its derived agent id: a seat is
+// named by its handle on every surface, and a uuid names no seat a person can
+// read. Asked by the uuid, an admin is told no seat answers to it, and the
+// reader is never asked.
+//
+// Mutation: resolve the asked name as an agent id in trailSeat, and the read
+// reaches the reader.
+func TestASeatsTrailIsNamedByItsHandle(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompany([]byte(trailCompany))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	organization, err := cfg.Organization()
+	if err != nil {
+		t.Fatalf("organization: %v", err)
+	}
+	id, ok := organization.AgentIDFor(organization.AgentSeatByHandle("bo"))
+	if !ok {
+		t.Fatal("the fixture has no bo seat")
+	}
+	reads := &stubSessions{}
+	_, err = askHolding(t, sessionSources(t, reads, nil), "pat", "executor_sessions",
+		map[string]any{"handle": id.String()}, iam.GrantAdmin)
+	if !errors.Is(err, queries.ErrNotFound) {
+		t.Errorf("asked by the seat's agent id: %v, want not found", err)
+	}
+	if reads.asked {
+		t.Errorf("the reader was asked about %q", reads.handle)
+	}
+}
+
 // A SESSION'S TRANSCRIPT IS READ THROUGH ITS SEALED OBJECT, A PAGE AT A TIME,
 // REDACTED: opened under its own associated data, a quoted token redacted at
 // this read, the bounds stated, and the page cut with a cursor naming the

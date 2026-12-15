@@ -9,7 +9,7 @@
 | `queue` | The EventQueue contract: durable mailboxes, ephemeral ask/broadcast, dead letters; the `memory` and `jetstream` backends certified by one `queuetest` suite. |
 | `coord` | Cross-process ownership and fleet agreement: TTL leases with a monotonic fencing epoch, and the contracts for every record the whole company must agree on now (activation pointer, counters, claims, node statuses, sandbox runs), kept by `coord/kv` and the `coord/memory` twin. |
 | `fleettime` | Fleet time as an interval over a node's measured offset; five stamps whose type is their promise (deadline never early, lapse never late, age either way, an event ordered past its error): no raw edge leaves it (ADR-0203) |
-| `store` | The node's local databases: its own file (audit log, learning memory, config revisions) and the replicated estate beside it, which only a state log's applier writes; backup copies, locks and migrations. |
+| `store` | The node's local databases: its own file (audit log, config revisions) and the replicated estate beside it, which only a state log's applier writes; backup copies, locks and migrations. |
 | `statelog` | The replicated state-log framework: one ordered stream per domain is the write-ahead log every data node derives identical SQL rows from, with its write authority, read levels, retention, recovery and alarm table. |
 | `textindex` | The engine's own lexical search: the analyzer that turns a document into terms, BM25 ranking over the inverted list, and term search of a single text; pure functions, the SQL is `search`'s. |
 | `keyset` | A row's place in an order as the per-depth ARMS that read the rows after or before it, each one index seek, so a later page costs what the first does; NULL is a position, last in both directions |
@@ -82,11 +82,10 @@
 | `agent/toolloop` | One phase's model-and-tools conversation: starts harness runs, serves each the phase's tools through a dispatcher that gates every call, and folds the runs back into the phase's record (ADR-0049) |
 | `agent/steer` | A person's note to a running turn: the box one turn holds, the signed wire a note crosses, and the record of where it was read. |
 | `agent/execstate` | The versioned wire format of a turn parked on its executor's run: the turn's bookkeeping and start-of-turn context, serialized into the pending-run row and held to its share of it. |
-| `agent/extension` | The round-cap extension judge: when a phase runs out of tool rounds, a cheap model says whether it is progressing, and the engine grants more rounds or falls through to the rescue path. |
 | `agent/subagent` | `delegate`: the short-lived leaf workers an executor hands work to, as a task graph of tool loops with a persona, a slice of the parent's tools, a declared answer and hard caps. |
 | `agent/inbox` | What wakes a seat, and what it must not be woken by twice. `ledgered` is the completion side |
 | `agent/ledger` | The prior-work ledger: what a seat already did across the `self_iterate` rounds of one turn, structured from what the engine recorded and rendered into each next round. |
-| `agent/prefetch` | Renders the context blocks a turn's prompt is built with, frozen at turn start: knowledge, memory, past work, the chat thread, open asks and named systems. |
+| `agent/prefetch` | Renders the context blocks a turn's prompt is built with, frozen at turn start: the chat thread, open asks and named systems. |
 | `agent/prompts` | The per-phase prompt text and one builder per phase, each returning its outline beside its text, plus the continuation briefs for a kept session, a send-back and a relaunch. |
 | `agent/skills` | Tool-skill subsystem: guidance from the knowledge base that the registry keeps by source page and that is offered to a phase, with the load-before-use guard. |
 | `agent/skillsync` | The one loop per node that keeps the tool-skill registry current: walks, single-page reads, fleet broadcast, periodic walk and bounded retry, all on one goroutine |
@@ -135,7 +134,7 @@
 | `providers/llm/llmtest` | A scripted-model provider for tests that drives the tool host through its real MCP session, as a harness does |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
-| `providers/embeddings` | The vector backend: the one place a text becomes a vector for the knowledge corpus, knowledge search queries, and diary and episode recall, enforcing each model's input limits. |
+| `providers/embeddings` | The vector backend: the one place a text becomes a vector for the knowledge corpus and knowledge search queries, enforcing each model's input limits. |
 | `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, embedded per platform, in a re-executed worker process) behind the `Streamer` interface, its pinned model table and the `Fake`. |
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |
@@ -169,7 +168,6 @@
 | `deployfiles` | The closed list of a repository's deploy and dependency files the atlas may be told about, decided by path alone, shared by Gitlet's listing and the atlas scan. |
 | `codeindex` | Gitlet's trigram index as pure functions over bytes: per-blob segments, tip maps, the plan of a regexp over them, and the query syntax, so a code search reads only the few files that can match. |
 | `codesearch` | Code search of every repository an asker may read, on the Gitlet nodes that hold them: one repository a git read, more one signed scatter with an exact merge and a coverage of what was not searched (M6-D14). |
-| `learning` | What a seat remembers: episodes and its diary, all best effort. `memsync` carries the rows across a fleet; `memread` answers a screen from the holder. |
 | `schedule` | Role- and unit-scoped cron work: at-most-once delivery, missed-tick catchup, manual runs, and a conversation per schedule per seat. |
 
 ## The edges

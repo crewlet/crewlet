@@ -37,7 +37,6 @@ const ORG = {
         managers: ["robin"],
         reports: [],
         auto_reports: [],
-        onboarding_chain: [],
       },
       {
         handle: "robin",
@@ -47,7 +46,6 @@ const ORG = {
         managers: [],
         reports: ["ana"],
         auto_reports: [],
-        onboarding_chain: [],
       },
       {
         handle: "bo",
@@ -57,7 +55,6 @@ const ORG = {
         managers: ["ana"],
         reports: [],
         auto_reports: [],
-        onboarding_chain: [],
       },
     ],
     units: [

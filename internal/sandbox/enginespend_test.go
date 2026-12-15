@@ -15,7 +15,7 @@ func bridgedRig(t *testing.T, turnID string) *coordRig {
 	launched := rig.launch(turnID)
 	rig.coordinator.countRun("swe", StatusRunning)
 	if recorded, err := rig.pending.AppendBridgeCall(t.Context(), turnID, BridgeAppend{
-		Launch: launched.LaunchID, Call: BridgeCall{Name: "query_episodes"}, Spent: bridgedSpend,
+		Launch: launched.LaunchID, Call: BridgeCall{Name: "lookup_colleague"}, Spent: bridgedSpend,
 	}); err != nil || !recorded {
 		t.Fatalf("AppendBridgeCall = %v, %v", recorded, err)
 	}

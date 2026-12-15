@@ -134,15 +134,6 @@ export const GIVEN: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What the turn left behind, after its last phase: the episode its reflection
- * wrote, and the reflection's own record that it ran.
- */
-export const LEFT_BEHIND: ReadonlySet<string> = new Set([
-  "episode_written",
-  "reflection_completed",
-]);
-
-/**
  * Work the turn did that is not a phase: an executor's launch, a delegation, a tool,
  * and asking a colleague.
  *

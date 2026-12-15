@@ -83,8 +83,6 @@ const LIMIT_GROUPS: Readonly<Record<PageGroup, { title: string; note?: string; i
  */
 const LABELS: Readonly<Record<string, string>> = {
   "turn_engine.max_iterations": "Review rounds per turn",
-  "turn_engine.onboarding_max_tool_rounds": "Tool rounds on a first turn",
-  "turn_engine.extension_round_step": "Rounds one extension may grant a first turn",
   "turn_engine.delegation_depth_limit": "Delegation depth",
   "turn_engine.executor_min_budget_tokens": "Tokens an executor launch needs",
   "turn_engine.delegation.max_parallel": "Workers at once",

@@ -102,8 +102,8 @@
 // A fence's three facts — the surface, the trust, the writers — are a value,
 // [Label], so the label a text was read under can be kept beside it and the
 // text fenced again later under the same label, by a reader that could not
-// decide it: a learning worker running after the turn, a seat recalling a past
-// turn, a node rendering a search hit another node's backend found. Several
+// decide it: a reader of a turn's record after the turn, a node rendering a
+// search hit another node's backend found. Several
 // labelled texts read as one take ONE label ([Merge]): the least trust any of
 // them earns, every writer once, the surface they share or
 // [SourceNotification] where they differ. [Present] is how any such text
@@ -122,25 +122,22 @@
 // # A model that judges for a seat
 //
 // A model that decides something for a seat — the wake triage reading a
-// message that arrived mid-turn, the judge deciding whether a phase gets more
-// rounds — reads somebody else's words. It reads them fenced like the seat
-// does, labelled as the trigger labels them, and its system prompt carries
-// [StandingInstruction]; but under a [Boundary] minted for each call rather
-// than the turn's, because a model can echo the token it is handed into what
-// it writes, and what the judge writes lands where the seat reads it — which
-// [Neutralise] then defuses under the turn's own token. A defused copy alone
-// would not do there: these prompts hold no fence to forge, and what such a
-// model needs is to be told the task is somebody's words, which only a fence
-// and the sentence say.
+// message that arrived mid-turn — reads somebody else's words. It reads them
+// fenced like the seat does, labelled as the trigger labels them, and its
+// system prompt carries [StandingInstruction]; but under a [Boundary] minted
+// for each call rather than the turn's, because a model can echo the token it
+// is handed into what it writes. A defused copy alone would not do there:
+// these prompts hold no fence to forge, and what such a model needs is to be
+// told the task is somebody's words, which only a fence and the sentence say.
 //
 // The same holds for EVERY model call that reads somebody else's words on a
-// seat's or a person's behalf — those two, the one that answers a person from
-// the company's pages — and for what each writes back where a seat reads it (a
-// judge's reason), which is defused under the turn's token. Which calls those are is
-// not a list anybody keeps: a walk of the tree finds every function that
-// builds a model's input, a provider request or the launch of a harness's
-// run (every seat's executor is one), and refuses one that does not say which
-// test holds its fences, or why it reads nobody's words.
+// seat's or a person's behalf — that one, the one that answers a person from
+// the company's pages — and for anything one writes back where a seat reads
+// it, which is defused under the turn's token. Which calls those are is not a
+// list anybody keeps: a walk of the tree finds every function that builds a
+// model's input, a provider request or the launch of a harness's run (every
+// seat's executor is one), and refuses one that does not say which test holds
+// its fences, or why it reads nobody's words.
 //
 // # The read tools
 //

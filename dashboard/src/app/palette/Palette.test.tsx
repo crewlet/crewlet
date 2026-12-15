@@ -400,8 +400,7 @@ describe("a destination's lock", () => {
   });
 
   // A SECTION IS LOCKED BY ITS WORKSPACE FIRST, as the frame refuses it: a
-  // reader who cannot open Chatlet cannot open its Threads, and one who cannot
-  // open Doclet is told Doclet before Agent diaries' own Admin. Read
+  // reader who cannot open Chatlet cannot open its Threads. Read
   // off a section's own list, every section of a workspace that names the
   // app — Worklet's, My work's, Chatlet's — was offered with no lock at all, and
   // the press opened onto the refusal. Mutation: lock by the section's own
@@ -415,13 +414,6 @@ describe("a destination's lock", () => {
       viewer: { ...WITHOUT_CHATLET, grants: ["doclet"] },
       needs: "Worklet",
     },
-    {
-      term: "diaries",
-      label: /^Agent diaries$/,
-      viewer: { ...WITHOUT_CHATLET, grants: ["worklet"] },
-      needs: "Doclet",
-    },
-    { term: "diaries", label: /^Agent diaries$/, viewer: WITHOUT_CHATLET, needs: "Admin" },
   ])("$term is locked naming $needs access where the reader lacks it", async (c) => {
     const p = mount({ viewer: c.viewer });
     await p.type(c.term);

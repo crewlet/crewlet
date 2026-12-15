@@ -1,17 +1,13 @@
 package engine
 
 import (
-	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/agent/extension"
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -19,57 +15,24 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
-	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// A turn's own auxiliary spend, held by the turn's own meter: its auxiliary
-// calls (the round-cap judge's) reach the counters by a post-charge that
-// refuses nothing, so a window one of them filled must hold the next call
-// rather than send it to be billed and refused. These cases drive the REAL
-// turn frame, since the property is the order of its steps.
+// A turn's launch, held by the seat's budget: these cases drive the REAL turn
+// frame, since the property is the order of its steps.
 
-// countedProvider counts its calls and answers each the same way.
-type countedProvider struct {
-	mu    sync.Mutex
-	calls int
-	// answer is what a call returns; nil fails it, as a model a case
-	// expects never to reach.
-	answer *llm.Completion
-}
-
-func (p *countedProvider) Model() string { return "counted" }
-
-func (p *countedProvider) Complete(context.Context, llm.Request) (*llm.Completion, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.calls++
-	if p.answer == nil {
-		return nil, &llm.Error{Kind: llm.KindFatal, Provider: "test", Model: "counted"}
-	}
-	answer := *p.answer
-	return &answer, nil
-}
-
-func (p *countedProvider) called() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.calls
-}
-
-// budgetedTurn is an engine over the in-memory fleet, running one seat whose
-// day is capped at dayCeiling, its text phases on a counted provider, and one
-// memory in its diary, which context assembly
-// reads without asking a model. Its executor launches on [runnerKey], where a
-// rigged run gets one.
+// budgetedTurn is an engine over the in-memory fleet and a node store, running
+// one seat whose day is capped at dayCeiling, its model one no case reaches.
+// Its executor launches on [runnerKey], where a rigged run gets one.
 type budgetedTurn struct {
-	e        *Engine
-	pub      *pub
-	fleet    *coordmem.Fleet
-	seat     *org.Role
-	org      *org.Organization
-	executor *countedProvider
+	e     *Engine
+	pub   *pub
+	fleet *coordmem.Fleet
+	seat  *org.Role
+	org   *org.Organization
 }
 
 func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
@@ -81,52 +44,19 @@ func newBudgetedTurn(t *testing.T, dayCeiling int) *budgetedTurn {
 	}
 	r := &budgetedTurn{
 		pub: &pub{}, fleet: coordmem.NewFleet(), seat: seat,
-		org:      &org.Organization{Name: "Acme", Roles: []*org.Role{seat}},
-		executor: &countedProvider{},
+		org: &org.Organization{Name: "Acme", Roles: []*org.Role{seat}},
 	}
-	models := runnable(t, []phase.Entry{{Key: "main", Provider: r.executor}}, seat)
-	id, ok := r.org.AgentIDFor(seat)
-	if !ok {
-		t.Fatal("the seat has no agent id")
-	}
-	db, _ := diaryFixture(t, map[string][]string{
-		id.String(): {"Ana wants the deploy status in one line."},
-	})
+	models := runnable(t, []phase.Entry{{Key: "main", Provider: refusingProvider{}}}, seat)
+	db := storetest.OpenNode(t, t.TempDir()+"/n.db", store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
 	r.e = withSessions(t, &Engine{backends: &Backends{Queue: r.pub, Fleet: r.fleet, Store: db}})
-	// NO ONBOARDING PASS: a seat with no onboarding marker in this store
-	// would run it on its main model before launching, which these cases
-	// do not count.
-	noOnboarding := 0
 	r.e.epoch.current.Store(&Company{
 		Org: r.org, Models: models, Tools: tools.NewRegistry(),
 		Config: &config.Company{Name: "Acme", TurnEngine: config.TurnEngine{
 			MaxIterations: 1, DelegationDepthLimit: 3,
-			OnboardingMaxToolRounds: &noOnboarding,
 		}},
 	})
 	return r
-}
-
-// THE TURN'S JUDGE ASKS THE TURN'S METER, so a window the turn's earlier
-// rounds filled stops the judge's call rather than letting it be billed and
-// refused.
-func TestATurnsJudgeAsksTheTurnsMeter(t *testing.T) {
-	t.Parallel()
-	r := newBudgetedTurn(t, 1000)
-	hold := &turnBudget{
-		held: &toolloop.BudgetError{Scope: "agent", Used: 1600, Limit: 1000, Period: period.Day},
-	}
-	judge := r.e.judgeFor(r.e.Company(), "swe", hold)
-	if judge == nil {
-		t.Fatal("no judge for a seat with a model")
-	}
-	_, err := judge.Decide(t.Context(), extension.Request{Phase: phase.Execute, Task: "answer Ana"})
-	if !errors.Is(err, extension.ErrHeld) || !errors.Is(err, toolloop.ErrBudgetExhausted) {
-		t.Fatalf("Decide = %v, want the judge held on the turn's refusal", err)
-	}
-	if n := r.executor.called(); n != 0 {
-		t.Errorf("the judge's model was called %d times on a refusal the turn held", n)
-	}
 }
 
 // A DISPATCHED TURN'S LAUNCH READS ITS OWN DELIVERY'S WAIT, end to end: the

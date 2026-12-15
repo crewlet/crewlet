@@ -53,8 +53,7 @@ var exempt = []struct{ file, key, why string }{
 // TestNoCollectedLineCarriesCompanyContent: no info, warn or error line carries
 // content under a content name or out of a content field.
 //
-// Mutation: log `"body", m.Body` at info anywhere in the tree, or move a
-// `_bytes` count in internal/learning back to the text it counts, and this fails.
+// Mutation: log `"body", m.Body` at info anywhere in the tree, and this fails.
 func TestNoCollectedLineCarriesCompanyContent(t *testing.T) {
 	t.Parallel()
 	for src, want := range map[string][]string{

@@ -3,9 +3,8 @@
  *
  * # A module of its own, out of `format.ts`
  *
- * A conversation key is printed by a seat's Memory tab — its episodes' column
- * and the subtitle of a session's transcript — by a turn's page and by the
- * phase cards a turn, a seat and an event draw, and every one of them is drawn
+ * A conversation key is printed by the subtitle of a session's transcript,
+ * by a turn's page and by the phase cards a turn, a seat and an event draw, and every one of them is drawn
  * by a lazily loaded chunk. `format.ts` is in the shell's initial load, which
  * every screen pays for before its first paint, so a label only lazy screens
  * print, and the decoding of a schedule's key it carries, belong with them

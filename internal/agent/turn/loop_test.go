@@ -446,17 +446,17 @@ func TestAnUnannotatedMCPToolCountsAsADelivery(t *testing.T) {
 	}
 }
 
-// A FIRST-PARTY BUILTIN NEVER DELIVERS, however much it writes: an agent's own
-// diary is not an answer anybody is waiting for.
+// A FIRST-PARTY BUILTIN NEVER DELIVERS, however much it writes: a seat's own
+// pins are not an answer anybody is waiting for.
 func TestABuiltinIsNeverADelivery(t *testing.T) {
 	t.Parallel()
 	f := &fake{
 		works: []turn.Work{{
-			Outcome: turn.OutcomeBlocked, Summary: "wrote a note", Evidence: "no channel tool",
-			Calls: []ledger.Call{{Name: "reflect_and_persist"}},
+			Outcome: turn.OutcomeBlocked, Summary: "pinned the item", Evidence: "no channel tool",
+			Calls: []ledger.Call{{Name: "set_pins"}},
 		}},
 		surfaces: []turn.Surface{{
-			Catalogue:  []string{"reflect_and_persist", "slack_post"},
+			Catalogue:  []string{"set_pins", "slack_post"},
 			Deliveries: map[string]string{"slack_post": "test"},
 		}},
 		reviews: []turn.Review{{Decision: phase.Done}},

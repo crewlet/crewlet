@@ -54,8 +54,8 @@ func TestAPatchChangesOnlyWhatItNames(t *testing.T) {
 }
 
 // A NESTED KNOB IS REACHABLE WITHOUT RESENDING ITS SIBLINGS, which is the
-// case the per-entity routes could never cover: turn_engine, learning and the
-// budget blocks have no members to address.
+// case the per-entity routes could never cover: turn_engine and the budget
+// blocks have no members to address.
 func TestAPatchReachesANestedSectionWithoutItsSiblings(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)

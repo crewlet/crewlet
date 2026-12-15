@@ -20,24 +20,22 @@ import (
 // these at an experimental FLAG, so Gated is the second, flagged answer.
 //
 // A probe never fails Open: a regression reads as a vanished capability, not
-// an engine that will not start. Recall's prefetches then carry on with an
-// empty block and `query_episodes` returns a tool error.
+// an engine that will not start.
 type Capabilities struct {
 	// VectorFunctions is vector32() and vector_distance_cos(): similarity
-	// computed by the database. It is what recall's ORDER BY is written
-	// against — the distance arithmetic runs in the database and only the
-	// rows that survive the limit cross the driver boundary.
+	// computed by the database. It is what internal/search's semantic half
+	// is written against — the distance arithmetic runs in the database and
+	// only the rows that survive the limit cross the driver boundary.
 	//
 	// TRUE on the pinned driver, and a requirement: a false means this
-	// build's recall returns nothing, not that recall takes another path.
+	// build's semantic search returns nothing, not that it takes another path.
 	VectorFunctions bool
 
 	// VectorIndex is an approximate-nearest-neighbour index over a vector
-	// column. FALSE on the pinned driver, so recall is a SCAN behind the
-	// per-agent index: the arithmetic is the database's, but the row set is
-	// still every embedded row for one agent. That is correct at the real
-	// workload (thousands of rows, always filtered by agent first) and is
-	// not "native vector search".
+	// column. FALSE on the pinned driver, so internal/search keeps its own
+	// (ivf.go): the arithmetic is the database's, the candidate set the
+	// search's. A true here would open a decision about replacing that index
+	// with the database's, not fix anything.
 	//
 	// ABSENT RATHER THAN GATED: `USING vector` and `USING diskann` both
 	// answer `unknown module name` on a connection that opted into

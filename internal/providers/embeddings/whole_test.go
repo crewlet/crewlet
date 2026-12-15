@@ -94,7 +94,7 @@ func TestAPieceIsFilledToTheBound(t *testing.T) {
 
 // A SHORT TEXT EMBEDDED WHOLE IS HELD TO EMBED'S CEILING, because it IS an
 // Embed call — not a batch of one, whose request would carry a corpus's
-// ceiling into a turn start.
+// ceiling into a search.
 func TestAShortTextEmbeddedWholeIsASingleCall(t *testing.T) {
 	t.Parallel()
 	e := newEchoAPI(t, 4)

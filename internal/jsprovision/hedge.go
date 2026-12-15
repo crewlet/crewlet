@@ -19,9 +19,7 @@ import (
 // the silence's error returns ([nats.ErrNoResponders] or [nats.ErrTimeout]), else ctx's.
 //
 // A WRITE IS NEVER ASKED THIS WAY when its reply is held or its repeat is a
-// second fact: a create asks through [Timing.Ask] ([AskTerm]). The one write
-// asked as a read is internal/learning/memsync's hydration barriers, publishes
-// to a subject keeping one message, so a second copy replaces the first.
+// second fact: a create asks through [Timing.Ask] ([AskTerm]).
 func ReadWith[T any](ctx context.Context, t Timing, one func(context.Context) (T, error),
 	again func(asks int)) (T, error) {
 

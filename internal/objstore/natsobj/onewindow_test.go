@@ -27,7 +27,7 @@ import (
 )
 
 // A REQUEST BEHIND AN UPLOAD AND A DOWNLOAD IS ANSWERED INSIDE ITS TERM:
-// an upload, a download and memsync's replay pulls cross a leaf link at the
+// an upload and a download cross a leaf link at the
 // floor each way in its ONE window, and a request goes to the member as each of
 // three upload pieces leaves. DECIDED BY ORDER: what each side saw arrive after
 // its own marker and before the request or its answer must cross the floor

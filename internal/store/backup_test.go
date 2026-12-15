@@ -141,8 +141,8 @@ func TestABackupOntoTheLiveDatabaseIsRefused(t *testing.T) {
 	}
 }
 
-// The artifact carries every credential the secret store bootstrapped, every
-// config revision and every seat's memory. It must not land world-readable
+// The artifact carries every credential the secret store bootstrapped and
+// every config revision. It must not land world-readable
 // because the process umask says so.
 func TestABackupIsNotReadableByTheWholeHost(t *testing.T) {
 	t.Parallel()

@@ -1,0 +1,187 @@
+package engine
+
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+)
+
+// askedFor is node-b's ask, as its launch of t3 makes it, for the box t2 left
+// on node-a.
+var askedFor = keptAsk{keptOn: "node-a", baseTurn: "t2",
+	asker: boxAsker{handle: "swe", turn: "t3", conversation: "chat:D1"}}
+
+// archiveAsker is node-b as process node-b:1 runs it, on q, beside node-a's
+// presence as process keeper holds it ("" for none).
+func archiveAsker(t *testing.T, q *memory.Queue, keeper string) *Engine {
+	t.Helper()
+	leases := coordmemory.New()
+	if keeper != "" {
+		lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"),
+			coord.AcquireOptions{Owner: keeper, TTL: time.Hour})
+		if err != nil || lease == nil {
+			t.Fatalf("claim node-a's presence: %v, %v", lease, err)
+		}
+	}
+	asks, err := newArchiveAsks(archiveRing, "node-b", "node-b:1", func() askedSealer { return nil },
+		func(context.Context, string) (string, error) { return "", nil }, signedasktest.Uncounted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Engine{id: "node-b", incarnation: "node-b:1", backends: &Backends{Queue: q, Coord: leases},
+		archiveAsks: asks}
+}
+
+// A KEEPER WHOSE BUILD SERVES NO ARCHIVE ASK COSTS THE LAUNCH NO WAIT: node-a
+// holds its presence and runs a build that does not answer
+// `sandbox.box_archive`, so the ask is answered by nobody at once, and the
+// launch starts in a new box, told its keeper is gone, with its wait unspent.
+//
+// Mutation: wait the ask's deadline out where nobody serves it, and this goes
+// red (the bubble's clock moves six minutes).
+func TestAKeeperWhoseBuildServesNoArchiveAskCostsTheLaunchNoWait(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "node-a:1")
+		began := time.Now()
+		moved := e.moveKept(t.Context(), askedFor)
+		if waited := time.Since(began); waited != 0 {
+			t.Errorf("the launch waited %v on a keeper that serves no ask, want no wait", waited)
+		}
+		if want := (movedBox{loss: executorkeep.BoxKeeperGone}); moved != want {
+			t.Errorf("the ask ended %+v, want %+v", moved, want)
+		}
+	})
+}
+
+// cannedKeeper is node-a's coordinator answering every ask with reply,
+// recording each ask it is handed; hold makes it answer only once its context
+// ends, withdrawn, as a seal still running at a drain does.
+type cannedKeeper struct {
+	reply  sandbox.BoxArchiveReply
+	hold   bool
+	handed chan sandbox.ArchiveAsk
+}
+
+func (k cannedKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) sandbox.BoxArchiveReply {
+	k.handed <- ask
+	if k.hold {
+		<-ctx.Done()
+		return sandbox.BoxArchiveReply{Request: ask.Request.ID, Code: sandbox.BoxArchiveWithdrawn}
+	}
+	reply := k.reply
+	reply.Request = ask.Request.ID
+	return reply
+}
+
+// A NEXT TURN STARTS FROM ITS KEEPER'S ANSWER: the object a sealed answer names
+// to restore, and otherwise why it starts in a new box; a keeper restarted
+// since its presence was read is asked once more at the boot it names; and no
+// answer within the wait is `archive_slow`, while a launch that ended first
+// is `failed`, never a slow keeper. Every ask names the boot the keeper's
+// presence names and comes from the launching process.
+//
+// Mutation: ask no more after `restarted`, ask from the node rather than its
+// process, read busy, refused or withdrawn as another reason, or an ended
+// launch as no answer, and a case goes red.
+func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		serving string
+		keeper  cannedKeeper
+		want    movedBox
+		waited  time.Duration
+		// endedAt ends the launch's context that long into its wait.
+		endedAt time.Duration
+	}{
+		"sealed": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed,
+			Object: "obj-1", Size: 9}}, want: movedBox{object: "obj-1"}},
+		"too large": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveUnsealed,
+			Loss: executorkeep.BoxTooLarge}}, want: movedBox{loss: executorkeep.BoxTooLarge}},
+		"busy": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveBusy}},
+			want: movedBox{loss: executorkeep.BoxKeeperBusy}},
+		"refused": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveRefused}},
+			want: movedBox{loss: executorkeep.BoxKeeperRefused}},
+		"withdrawn": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn}},
+			want: movedBox{loss: executorkeep.BoxKeeperWithdrawn}},
+		"restarted since its presence was read": {serving: "node-a:2", keeper: cannedKeeper{
+			reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"}},
+			want: movedBox{object: "obj-1"}},
+		"no answer within the wait": {keeper: cannedKeeper{hold: true},
+			want: movedBox{loss: executorkeep.BoxArchiveSlow}, waited: boxArchiveWait},
+		"the launch ended while it waited": {keeper: cannedKeeper{hold: true}, endedAt: time.Minute,
+			want: movedBox{loss: executorkeep.BoxFailed}, waited: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				q := startedQueue(t, memory.NewBroker())
+				serving := tc.serving
+				if serving == "" {
+					serving = "node-a:1"
+				}
+				keeper := tc.keeper
+				keeper.handed = make(chan sandbox.ArchiveAsk, 2)
+				asks, err := newArchiveAsks(archiveRing, "node-a", serving,
+					func() askedSealer { return keeper },
+					func(context.Context, string) (string, error) { return "node-b:1", nil },
+					signedasktest.Uncounted)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := &Engine{id: "node-a", backends: &Backends{Queue: q}, archiveAsks: asks}
+				if err := a.armArchiveAsks(ctx); err != nil {
+					t.Fatal(err)
+				}
+				defer a.stopArchiveAsks(ctx)
+
+				launch, end := context.WithCancel(ctx)
+				defer end()
+				if tc.endedAt > 0 {
+					time.AfterFunc(tc.endedAt, end)
+				}
+				began := time.Now()
+				moved := archiveAsker(t, q, "node-a:1").moveKept(launch, askedFor)
+				if moved != tc.want {
+					t.Errorf("the ask ended %+v, want %+v", moved, tc.want)
+				}
+				if waited := time.Since(began); waited != tc.waited {
+					t.Errorf("the launch waited %v, want %v", waited, tc.waited)
+				}
+				if len(keeper.handed) != 1 {
+					t.Fatalf("the keeper was handed %d asks, want one", len(keeper.handed))
+				}
+				req := (<-keeper.handed).Request
+				if req.Node != serving || req.From != "node-b:1" || req.Handle != "swe" || req.BaseTurn != "t2" ||
+					req.Turn != "t3" || req.ConversationKey != "chat:D1" {
+					t.Errorf("the keeper carried out %+v, want t3's ask of %s from node-b:1", req, serving)
+				}
+			})
+		})
+	}
+}
+
+// THE LAUNCH IS HANDED WHY ITS BOX WAS NOT MOVED: the reason the probe's ask
+// ended with reaches the sandbox's take, which counts it and hands the lead
+// saying so ([sandbox.SessionContinuation.Unmoved]).
+//
+// Mutation: leave Unmoved off the continuation, and this goes red.
+func TestTheLaunchIsHandedWhyItsBoxWasNotMoved(t *testing.T) {
+	t.Parallel()
+	basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "t2", KeptOn: "node-a",
+		Unmoved: executorkeep.BoxArchiveSlow}}
+	got := sandboxSession(&runner.SessionContinuation{Basis: basis, Replaced: "r", Elsewhere: "e"})
+	if got == nil || got.Unmoved != executorkeep.BoxArchiveSlow || got.Elsewhere != "e" {
+		t.Errorf("the sandbox was handed %+v, want the ask's reason and the lead saying it", got)
+	}
+}

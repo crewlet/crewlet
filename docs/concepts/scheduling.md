@@ -25,8 +25,7 @@ A single loop ticks on a short interval (default 10s). Each tick:
    stamped with the schedule's conversation.
 
 It reuses `TaskAssigned`, so a scheduled turn runs executor then reviewer like
-any other and the **full learning loop** (episodes, diary, reflection) runs on
-it. A schedule is a **conversation of each seat that runs it**: each fire's turn
+any other. A schedule is a **conversation of each seat that runs it**: each fire's turn
 continues the session the schedule's last fire left on that seat, and is told
 how the earlier fires ended
 ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)).
@@ -69,7 +68,7 @@ schedules:
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads and is [recalled](agent-learning.md#episodes-and-query_episodes-search-own-past) alike; the run id stays in the event's detail. |
+| `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads alike; the run id stays in the event's detail. |
 | `cron` | — (required) | 5-field cron expression, evaluated in `timezone`. |
 | `task` | — (required) | The task prompt handed to the runner agent. |
 | `timezone` | the company's [`timezone`](#which-clock-a-schedule-fires-on) | IANA timezone the cron is evaluated in. |
@@ -355,8 +354,8 @@ fire continuing nothing:
 - a schedule renamed;
 - a schedule moved between a role and a unit;
 - a role schedule of a company whose `name` changed, since a seat's agent id is
-  derived from it. The rename orphans what a seat keeps under that id, its diary
-  and onboarding markers
+  derived from it. The rename orphans what a seat keeps under that id, its
+  mailbox
   ([The one thing to get right](../getting-started/ai-authoring.md#the-one-thing-to-get-right-before-you-run)),
   but no other conversation's session: sessions are kept under the seat's
   handle, so its threads, issues, pull requests and unit schedules go on
@@ -490,8 +489,7 @@ unrecorded.
 
 **Half an hour, for a ritual.** The clock runs from the fire's turn start, so
 everything up to the end of the run is on it: the turn-start prefetch (each
-auxiliary call held to thirty seconds), a seat's first-turn
-[onboarding pass](turn-engine.md#first-turn-onboarding), the box's start (a
+auxiliary call held to thirty seconds), the box's start (a
 container's within the two minutes its runtime is given, a cold image pull
 included), the seat's [setup](code-sandbox.md#setup-steps--provisioning-the-box),
 then the run itself (for a standup, five to ten harness rounds, ten minutes at
@@ -669,7 +667,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 - **Dashboard.** **Company › Schedules** (`#/company/schedules`) lists every configured schedule (name, scope (a role's seat by handle, or a unit by key, each labelled with its name), cron in words, task, whom it wakes, next fire, how it last went) and the company's recent fires below it, both sortable. A schedule's page (`#/company/schedules/{scope_type}/{scope_id}/{name}`) adds its whole definition, the fires after the next in the schedule's own zone, and its own fires (the `schedule_runs` query, fifty to a page), since the company-wide list is only the newest fifty. The list is backed by `GET /schedules`, which serves `schedules` (resolved list with next-run times, projected from the current organization per request) and `recent_runs` (the company's 50 most recent fires). Times are drawn on the clock the schedule fires on, zone named, with the reader's own time beside where it differs; relative times tick on one shared clock. **New schedule**, and on a schedule's page **Edit**, **Pause** or **Resume** and **Delete**, rewrite the seat or team declaring it through the configuration routes (Admin, or a lead inside their own team); **Run now** is [running it now](#running-a-schedule-now). A schedule's Cap says when it is the engine's default rather than its own `timeout_seconds`, and the form's empty time limit names that default, both read from the answer (`timeout_default`, `default_timeout_seconds`).
 - **The history is the replicated usage domain's**
   ([ADR-0020](../../adr/0020-a-nodes-own-day-is-a-compacted-domain.md)), not the answering node's ledger. Each data node derives the fires its scheduler recorded, and those its seats did not run, into its own usage day, and every data node applies every node's days: the history is the whole fleet's, outlives a node that leaves, and is kept 181 days. Each fire carries its tick (`scheduled_at`, `fire_label`) and its outcome: `fired`, `fired_manually` for a run a person asked for now ([Running a schedule now](#running-a-schedule-now)), `skipped_catchup`, `skipped_paused`, `skipped_held`, or `skipped_superseded` for a fire its seat did not run because a later fire ran in its place (see *Fires that wait in a seat's inbox*). A node publishes its day every 15 seconds while it moves, so a fire reaches the history within about that long; the screen asks again every 30 seconds.
-- **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry and episode carry the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
+- **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry carries the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
 - **`ScheduledTaskFired`** event (`crewlet.events.scheduled_task_fired`) is emitted per dispatch with `scope_type`, `scope_id`, `scope_name`, `schedule_name`, `target_handle`, `scheduled_at`, and `requested_by` for a run a person asked for now; it surfaces in the dashboard and event store.
 - The coordination store's `fires` slot is the at-most-once claim; the node's `scheduled_runs` table records what it dispatched, kept a week, and its usage day derives from it.
 - Structured logs: `scheduler_armed`, `scheduler_disarmed`, `schedules_waiting_for_a_model`, `schedule_fired`, `schedule_catchup_skipped`, `schedule_no_runners`, `schedule_parse_failed`, `schedule_claim_failed` and `schedule_publish_failed` (a claimed fire whose publish failed is not retried, because the broker may already hold it).

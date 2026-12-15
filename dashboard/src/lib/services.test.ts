@@ -122,7 +122,7 @@ test("a company on another tracker is offered nothing of Worklet", () => {
 test("a company on another knowledge base is offered no Doclet", () => {
   const confluence = { tracker: true, knowledge: false, chat: true, code: true } as const;
   const places = DESTINATIONS.filter((d) => !serviceShown(d, confluence)).map((d) => d.key);
-  expect(places.sort()).toEqual(["doclet", "doclet-diaries", "doclet-skills"]);
+  expect(places.sort()).toEqual(["doclet", "doclet-skills"]);
   expect(pathShown(["doclet", "pages", "0f0f0f0f-1111-4222-8333-444455556666"], confluence)).toBe(
     false,
   );

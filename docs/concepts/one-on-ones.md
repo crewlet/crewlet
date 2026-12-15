@@ -6,7 +6,7 @@ A **1:1** is the in-life management tier: a recurring or on-demand coaching conv
 |---|---|---|
 | **Scheduler** | fires the recurring 1:1 (the trigger) | [Scheduling](scheduling.md) |
 | **A2A channels** | the private manager↔report exchange | [Agent Runtime](agent-runtime.md#built-in-tools) (`a2a_ask`) |
-| **Personal memory** | keeps what the report chose to learn | [Agent Learning](agent-learning.md) (`reflect_and_persist`) |
+| **Conversation sessions** | carries last week's 1:1 into this week's | [Conversation Sessions](conversation-sessions.md) |
 
 The engine ships **no 1:1 code**. An operator provides a schedule and a [playbook](#the-11-playbook).
 
@@ -45,12 +45,10 @@ units:
         # target: each  (default) — every direct member runs its own 1:1
         task: >
           Hold your weekly 1:1 with your manager. Open it on a private A2A
-          channel with a2a_ask (a 1:1 is private — do NOT use Slack or Jira):
-          use query_episodes to recall what you shipped and where you got
-          stuck, and put the whole review in the one brief — what you shipped,
-          where you are blocked, and the specific feedback you want — because
-          your manager answers it in one reply. Note the action items you
-          agree on, and keep what you learned with reflect_and_persist.
+          channel with a2a_ask (a 1:1 is private — do NOT use Slack or Jira),
+          and put the whole review in the one brief — what you shipped, where
+          you are blocked, and the specific feedback you want — because your
+          manager answers it in one reply. Note the action items you agree on.
           Follow the "Manager 1:1" playbook page in the team knowledge base.
     roles:
       - name: Engineer A
@@ -70,18 +68,17 @@ A manager who wants a 1:1 *now* calls `a2a_ask` against the report (usually one,
 ## Who initiates, and the human-manager case
 
 - **Agent manager ↔ agent report**: A2A channels. The report opens the channel on the scheduled path, the manager on-demand; either way the *manager drives the review*, since authority is in the playbook, not in who started it.
-- **Human manager ↔ agent report**: A2A is agents-only (`a2a_ask` rejects human targets; no inbox sits behind a [human seat](humans-in-the-org.md)). The human holds the 1:1 in a **Slack thread / DM**: each reply is a turn and the same learning loop persists the takeaways. It needs only the human seat in the org chart.
+- **Human manager ↔ agent report**: A2A is agents-only (`a2a_ask` rejects human targets; no inbox sits behind a [human seat](humans-in-the-org.md)). The human holds the 1:1 in a **Slack thread / DM**: each reply is a turn, and the thread's session carries the conversation from one to the next. It needs only the human seat in the org chart.
 
 ---
 
 ## Durability — nothing new to build
 
-Every round of the report's 1:1 is a normal turn, so it leaves what any turn leaves: an [episode](agent-learning.md#episodes-and-query_episodes-search-own-past) next week's 1:1 recalls with `query_episodes`, and whatever the report chose to keep. Nothing decides that for it after the turn:
+Every round of the report's 1:1 is a normal turn, so it leaves what any turn leaves: its record, and the session next week's fire continues. Nothing decides what is kept for it after the turn:
 
-- **Facts** ("my manager wants EOD updates") the report keeps in its private `agent_diary` with [`reflect_and_persist`](agent-learning.md#diary-and-reflect_and_persist-in-flight-personal-memory), the kickoff task and the playbook telling it to.
-- **Standing directives** ("always get review before merging") are team policy, not memory. A standing rule reaches the team when somebody puts it in the **team docs**, which every member reaches with `search_knowledge`; the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface. Memory holds declarative facts, not instructions (the `reflect-and-persist` tool skill's writing rule).
+- **Standing directives** ("always get review before merging") are team policy, not memory. A standing rule reaches the team when somebody puts it in the **team docs**, which every member reaches with `search_knowledge`; the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface.
 
-The conversation stays private and ephemeral: the channel is a row saying who spoke to whom and that it is closed, never a browsable transcript. What persists is its *outcomes*: diary facts, Jira action items, Confluence policy.
+The conversation stays private and ephemeral: the channel is a row saying who spoke to whom and that it is closed, never a browsable transcript. What persists is its *outcomes*: Jira action items, Confluence policy.
 
 **The report's own kickoff session carries over.** A schedule is a conversation of each seat that runs it, so this week's `weekly-1on1` fire continues the session last week's fire left on the report's seat (its preparation and brief) and is told how that fire ended, for as long as `turn_engine.conversation_session.retention_days` keeps it (thirty days by default, so a weekly 1:1 always does). Every request of its run pays for that context ([Each fire continues the last fire's session](scheduling.md#each-fire-continues-the-last-fires-session)). The manager's answering turn and the turn its answer wakes the report with are A2A wakes, which serve no conversation and continue nothing.
 
@@ -112,7 +109,6 @@ A ready-to-publish playbook ships at
 ## What this is deliberately *not*
 
 - **No 1:1 tool and no 1:1 event.** The conversation rides `a2a_ask` and is observable through `a2a_channel_opened`, `a2a_message_sent` and `a2a_channel_closed`; scheduled 1:1s are identifiable by the `schedule_name` on their `scheduled_task_fired`.
-- **No memory reset.** Wiping a report's memory is a destructive operator break-glass action (memory poisoning, role repurposing), not a coaching move, and is tracked separately.
 - **No 1:1-specific scheduler primitive.** A 1:1 is a scheduled task like a standup; the fan-out is the generic `each` target.
 
 ---
@@ -121,11 +117,12 @@ A ready-to-publish playbook ships at
 
 - [Scheduling](scheduling.md): the `each` / `lead` targets, at-most-once
   delivery, catchup, the per-fire timeout.
-- [Agent Runtime](agent-runtime.md): `a2a_ask`; built-in tools
-  (`query_episodes`).
+- [Agent Runtime](agent-runtime.md): `a2a_ask` and the other built-in tools.
 - [Event System](event-system.md#ephemeral-a2a-channels-internala2a): what an
   A2A channel is, and why one exchange is one channel.
-- [Agent Learning](agent-learning.md): `reflect_and_persist`, episodes, and
-  the `search_knowledge` builtin that finds the playbook.
+- [Conversation Sessions](conversation-sessions.md): what a fire's session
+  carries into the next.
+- [Knowledge System](knowledge-system.md): the `search_knowledge` builtin that
+  finds the playbook.
 - [Humans in the Org Chart](humans-in-the-org.md): why a human manager's
   1:1 runs over Slack, not A2A.

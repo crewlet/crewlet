@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -19,54 +18,23 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
-// What the prefetch is told ABOUT a turn, from its trigger: is it a pointer,
-// who spoke, is any a colleague. Each has a silent wrong answer: an ungated
-// search on a pointer returns noise, a forgotten speaker loses a profile, and
-// a colleague keyed on a platform id splits one profile in two.
+// What the prefetch is told ABOUT a turn, from its trigger: who spoke, and is
+// any a colleague. Each has a silent wrong answer: a forgotten speaker's open
+// asks go unread, and a colleague keyed on a platform id is two people.
 
-func notification(source, sender string, meta map[string]string, recon bool) *events.Event {
+func notification(source, sender string, meta map[string]string) *events.Event {
 	return events.New(types.ExternalNotification{
 		NotificationSource: source, SourceEventType: "message",
 		Sender: sender, Subject: "a message", Body: "hello",
-		Metadata: meta, ContextRequiresRecon: recon,
+		Metadata: meta,
 	}, events.NewTrace())
 }
 
-// A POINTER TRIGGER gates the three searches judged against the trigger text,
-// and ANY pointer constituent makes the whole coalesced trigger one.
-func TestAnyPointerConstituentMakesTheWholeTriggerThin(t *testing.T) {
-	t.Parallel()
-	substantive := notification("chat", "U1", nil, false)
-	pointer := notification("gitlab", "dev", nil, true)
-
-	for _, tc := range []struct {
-		name string
-		evs  []*events.Event
-		want bool
-	}{
-		{"a substantive trigger", []*events.Event{substantive}, false},
-		{"a pointer", []*events.Event{pointer}, true},
-		{"a merge with one pointer in it",
-			[]*events.Event{substantive, pointer, substantive}, true},
-		{"nothing at all", nil, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := requiresRecon(tc.evs); got != tc.want {
-				t.Fatalf("requiresRecon = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 // A waking event that is no notification (a scheduled fire, an agent-to-agent
-// ask) has no sender, recon flag or thread.
+// ask) has no sender or thread.
 func TestANonNotificationTriggerContributesNothing(t *testing.T) {
 	t.Parallel()
 	scheduled := events.New(types.TaskAssigned{TaskID: "t-1"}, events.NewTrace())
-	if requiresRecon([]*events.Event{scheduled}) {
-		t.Fatal("a scheduled fire was read as a pointer")
-	}
 	if got := sendersOf(nil, []*events.Event{scheduled}); len(got) != 0 {
 		t.Fatalf("senders = %v, want none", got)
 	}
@@ -110,7 +78,7 @@ func TestTheThreadComesOffTheTriggersOwnMetadata(t *testing.T) {
 		"a webhook":           {map[string]string{"issue_key": "ENG-42"}, notify.Thread{}},
 		"nothing at all":      {nil, notify.Thread{}},
 	} {
-		got := threadOf([]*events.Event{notification("chat", "U1", tc.metadata, false)})
+		got := threadOf([]*events.Event{notification("chat", "U1", tc.metadata)})
 		if got != tc.want {
 			t.Errorf("%s resolved to %+v, want %+v", name, got, tc.want)
 		}
@@ -182,9 +150,9 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 	}
 
 	onChat := notification("chat", "Tech Lead",
-		map[string]string{notify.ActorField: "U-lead"}, false)
+		map[string]string{notify.ActorField: "U-lead"})
 	onGitletHost := notification("gitlab", "lead-bot",
-		map[string]string{notify.ActorField: "lead-bot"}, false)
+		map[string]string{notify.ActorField: "lead-bot"})
 
 	for _, ev := range []*events.Event{onChat, onGitletHost} {
 		got := sendersOf(reg, []*events.Event{ev})
@@ -199,7 +167,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 	// A STRANGER keeps their platform identity: no handle here, so their
 	// profile is legitimately per-platform.
 	stranger := sendersOf(reg, []*events.Event{notification("chat", "Someone",
-		map[string]string{notify.ActorField: "U-outsider"}, false)})
+		map[string]string{notify.ActorField: "U-outsider"})})
 	if len(stranger) != 1 || stranger[0].Handle != "" {
 		t.Fatalf("a stranger resolved to %+v, want no handle", stranger)
 	}
@@ -212,7 +180,7 @@ func TestAColleagueIsKeyedOnTheirHandleAcrossBackends(t *testing.T) {
 // sender's only identity.
 func TestASenderWithNoStampedActorStillIdentifies(t *testing.T) {
 	t.Parallel()
-	got := sendersOf(nil, []*events.Event{notification("chat", "U0FOUNDER", nil, false)})
+	got := sendersOf(nil, []*events.Event{notification("chat", "U0FOUNDER", nil)})
 	if len(got) != 1 || got[0].ExternalID != "U0FOUNDER" {
 		t.Fatalf("senders = %+v", got)
 	}
@@ -222,7 +190,7 @@ func TestASenderWithNoStampedActorStillIdentifies(t *testing.T) {
 // reach the profile store as a lookup for "".
 func TestAnAnonymousTriggerHasNoSenders(t *testing.T) {
 	t.Parallel()
-	got := sendersOf(nil, []*events.Event{notification("chat", "", nil, false)})
+	got := sendersOf(nil, []*events.Event{notification("chat", "", nil)})
 	for _, s := range got {
 		if !s.Valid() {
 			t.Fatalf("an invalid subject was kept: %+v", s)
@@ -233,14 +201,12 @@ func TestAnAnonymousTriggerHasNoSenders(t *testing.T) {
 	}
 }
 
-var _ = learning.Subject{}
-
 // ── the prefetch's only signal ──
 
-// EVERY BLOCK BUT KNOWLEDGE AND CHAT-THREAD DEGRADES SILENTLY BY DESIGN
-// (internal/agent/prefetch), so an unreachable diary, a misconfigured
-// embeddings provider and a seat that never stored a memory all start with none:
-// the summary published once per turn is the only way to tell them apart.
+// EVERY BLOCK BUT THE CHAT THREAD AND THE SYSTEMS DEGRADES SILENTLY BY DESIGN
+// (internal/agent/prefetch), so an unreachable tracker and a seat with no open
+// asks both start with none: the summary published once per turn is the only
+// way to tell them apart.
 func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 	t.Parallel()
 	q := memory.New()
@@ -272,9 +238,9 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		Handle:  "lead",
 		RunID:   "run-1",
 		WorkKey: "work-1",
-		Events:  []*events.Event{notification("gitlab", "dev", nil, true)},
+		Events:  []*events.Event{notification("gitlab", "dev", nil)},
 	}
-	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 
 	select {
 	case summary := <-got:
@@ -287,10 +253,10 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 		case summary.TurnID != "run-1":
 			t.Errorf("turn = %q, want the run this prefetch was assembled for",
 				summary.TurnID)
-		// No store renders nothing: a seat with no memory
-		// must not look like one whose stores had nothing to say.
-		case summary.PersonalMemoryHit || summary.EpisodeRecallHit:
-			t.Errorf("a block reported a hit with no store behind it: %+v", summary)
+		// No tracker renders nothing: a seat whose asks were never read
+		// must not look like one that asked something.
+		case summary.OpenAsksHit || summary.SystemsHit:
+			t.Errorf("a block reported a hit with no source behind it: %+v", summary)
 		// A WEBHOOK NAMES NO THREAD, so the thread block reports nothing:
 		// not an unread thread, not an empty read. Those tell "handed the
 		// conversation", "told to find it" and "there was none" apart.
@@ -298,10 +264,6 @@ func TestThePrefetchReportsWhatEachBlockSurfaced(t *testing.T) {
 			summary.ThreadContextPosts != 0 || summary.ThreadContextRead ||
 			summary.ThreadContextStoppedShort:
 			t.Errorf("a non-chat trigger reported a thread: %+v", summary)
-		// READ OFF THE TRIGGER: this pointer gates three of the seven
-		// searches, and without the flag their zeroes read as empty stores.
-		case !summary.TriggerRequiresRecon:
-			t.Error("the gate that skipped three searches was not reported")
 		}
 	// BOUNDED, not t.Context(): a summary never published fails here rather
 	// than at the package timeout, where it reads as a suite-wide stall.
@@ -348,9 +310,9 @@ func TestTheThreadBlockReportsWhatItWasHanded(t *testing.T) {
 		Events: []*events.Event{notification("chat", "U1", map[string]string{
 			"transport": "slack", "channel": "C0ENG",
 			"ts": "1700000002.000100", "thread_ts": "1700000001.000100",
-		}, true)},
+		})},
 	}
-	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), provenance.NewBoundary(), nil, nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "+1", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 
 	select {
 	case summary := <-got:
@@ -398,12 +360,11 @@ func TestTheSummaryCarriesEveryThreadFact(t *testing.T) {
 	seat := &org.Role{Name: "Tech Lead", DeclaredHandle: "lead"}
 	began := time.Date(2026, 9, 24, 9, 30, 0, 0, time.UTC)
 	e.publishPrefetchSummary(t.Context(), seat, "agent-1", "run-3", "work-3",
-		prefetch.Request{}, prefetch.Blocks{
+		prefetch.Blocks{
 			ThreadContext:             "- **Ana Ruiz (ana)**: staging redirects in a loop",
 			ThreadContextPosts:        12,
 			ThreadContextRead:         true,
 			ThreadContextStoppedShort: true,
-			TurnEmbedding:             types.EmbedFailed,
 		}, began, 1850*time.Millisecond)
 
 	select {
@@ -419,11 +380,6 @@ func TestTheSummaryCarriesEveryThreadFact(t *testing.T) {
 		}
 		if !summary.ThreadContextStoppedShort {
 			t.Error("a read that stopped short arrived as a complete one")
-		}
-		// An empty episode block after a failed embed is not "nothing
-		// similar", and only the summary says so.
-		if summary.TurnEmbedding != types.EmbedFailed {
-			t.Errorf("the turn's vector arrived as %q, want the failure", summary.TurnEmbedding)
 		}
 		if !summary.StartedAt.Equal(began) || summary.DurationMS != 1850 {
 			t.Errorf("the assembly's timing arrived as %v / %dms, want %v / 1850ms",
@@ -465,9 +421,9 @@ func TestPrefetchSummaryIsTimed(t *testing.T) {
 	before := time.Now().UTC()
 	req := Request{
 		Handle: "lead", RunID: "run-4", WorkKey: "work-4",
-		Events: []*events.Event{notification("gitlab", "dev", nil, true)},
+		Events: []*events.Event{notification("gitlab", "dev", nil)},
 	}
-	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, nil, false, nil)
+	e.prefetchFor(t.Context(), company, req, "a pull request got a comment", e.askOf(req), provenance.NewBoundary(), nil, false, nil)
 	after := time.Now().UTC()
 
 	select {

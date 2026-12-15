@@ -67,7 +67,7 @@ func buildLongPhase() ([]livestate.Envelope, error) {
 			return
 		}
 		p.Agent, p.RoleName, p.TurnID, p.Phase, p.Iteration = leadSeat, "Lead", "turn-1", "execute", 0
-		p.Model, p.MaxRounds, p.RoundCeiling = "claude-sonnet-4-5", 40, 60
+		p.Model, p.MaxRounds = "claude-sonnet-4-5", 40
 		raw, err := json.Marshal(p)
 		if err != nil {
 			failed = fmt.Errorf("encode frame %d: %w", seq+1, err)

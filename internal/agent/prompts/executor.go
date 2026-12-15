@@ -155,14 +155,6 @@ type ExecutorInput struct {
 	// fenced as text somebody else wrote.
 	Systems string
 
-	// EpisodeRecall is episodic recall, frozen at turn start to preserve
-	// prefix caching.
-	EpisodeRecall string
-
-	// PersonalMemory is the agent-scope diary block, ranked for this task.
-	// Empty when the seat keeps no note this turn may be shown.
-	PersonalMemory string
-
 	// ThreadContext is the chat thread this turn was woken in, read at turn
 	// start; empty for a trigger that is not a chat thread reply.
 	ThreadContext string
@@ -234,15 +226,9 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	if in.OpenAsks != "" {
 		b.Heading(KeyOpenAsks, "\n## Your open questions to them", in.OpenAsks)
 	}
-	// Before memory: the systems the work names, checked before probing.
+	// The systems the work names, checked before probing.
 	if in.Systems != "" {
 		b.Heading(KeySystems, "\n## Systems in this work", in.Systems)
-	}
-	if in.PersonalMemory != "" {
-		b.Heading(KeyPersonalMemory, "\n## Personal memory", in.PersonalMemory)
-	}
-	if in.EpisodeRecall != "" {
-		b.Heading(KeyEpisodeRecall, "\n## Similar prior work", in.EpisodeRecall)
 	}
 	// Before the code sections: choosing a worker is how to do the work, not
 	// which tool to call. The list alone; what a worker is, is `delegate`'s
@@ -311,9 +297,7 @@ func discoverableSection(list string) []string {
 // measuring each (`thread_context_hit`, …), so a reader joins the two records
 // without a table. A test holds these to the summary's tags.
 const (
-	KeyThreadContext  = "thread_context"
-	KeyPersonalMemory = "personal_memory"
-	KeyEpisodeRecall  = "episode_recall"
-	KeyOpenAsks       = "open_asks"
-	KeySystems        = "systems"
+	KeyThreadContext = "thread_context"
+	KeyOpenAsks      = "open_asks"
+	KeySystems       = "systems"
 )
