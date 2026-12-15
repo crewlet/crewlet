@@ -1011,12 +1011,10 @@ func (p *Provider) webStance() string {
 // measured, not inferred. Where web is kept on, a harness that cannot reach it
 // is the problem (a vendor sandbox flag that cut the network, or an egress
 // proxy the child was not told about). Where it is DENIED (the assistant's
-// entry), a harness that fetched is worse: the assistant is admitted on that
-// denial, and a renamed vendor flag would leave the model fetching anyway. A
-// harness the profile says has no web tool ([harnessprofile.Profile.NoWebTools])
-// is expected to fetch nothing under either stance.
-//
-// The third return is the problem's [Check.Kind]: the failed call's, else
+// entry), or the harness has none ([harnessprofile.Profile.NoWebTools]), a
+// harness that fetched is worse: the assistant is admitted on that denial, and
+// a renamed vendor flag would leave the model fetching anyway. The third
+// return is the problem's [Check.Kind]: the failed call's, else
 // [CheckKindConfig]; empty with no problem.
 func (p *Provider) webProbe(ctx context.Context) (verdict, problem, kind string) {
 	none := p.profile.NoWebTools
