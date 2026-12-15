@@ -1033,6 +1033,9 @@ func Register(r *Registry, s Sources) {
 		r.Register("executor_sessions", DecidedBy(authz.ActionSeatTrailRead), s.executorSessions)
 		if s.SessionObjects != nil {
 			r.Register("executor_session", DecidedBy(authz.ActionSeatTrailRead), s.executorSession)
+			// ITS PLANS AND TASK LISTS, the harness's model's words read from the
+			// same object: the trail too (see executorsessionplans.go).
+			r.Register("executor_session_plans", DecidedBy(authz.ActionSeatTrailRead), s.executorSessionPlans)
 		}
 	}
 	if s.Retention != nil {

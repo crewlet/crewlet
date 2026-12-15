@@ -125,7 +125,11 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
-import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
+import type {
+  ExecutorSessionAnswer,
+  ExecutorSessionPlansAnswer,
+  ExecutorSessionsAnswer,
+} from "../contract/sessions.ts";
 import type { HarnessFileAnswer, HarnessMemoryAnswer } from "../contract/harnessMemory.ts";
 import type {
   LinkedFromStatus,
@@ -8888,6 +8892,8 @@ export interface QueryMap {
   executor_sessions: ExecutorSessionsAnswer;
   /** One turn's session and a page of its transcript. */
   executor_session: ExecutorSessionAnswer;
+  /** One turn's session and its plans and task lists. */
+  executor_session_plans: ExecutorSessionPlansAnswer;
   /** The files a seat's harnesses keep in its home, a page of harnesses at a
    *  time, no contents — its trail, as its sessions are. */
   seat_harness_memory: HarnessMemoryAnswer;

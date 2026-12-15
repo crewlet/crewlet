@@ -730,6 +730,10 @@ type transcriptBuilder struct {
 	valueMax int
 	redactor func(io.Writer) entryRedaction
 
+	// newest, where set, keeps only the newest entry it holds and never cuts
+	// the page: the read walks the whole record for it ([ReadPlans]).
+	newest func(TranscriptEntry) bool
+
 	// inflated is the archive's bytes as they inflate, and handed the bytes
 	// the members of a tar hand the reader: each held to the read budget.
 	inflated, handed budgetReader

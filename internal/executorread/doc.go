@@ -20,6 +20,12 @@
 // a model different things about one session, so the read is here and every
 // surface calls [Read].
 //
+// A session's plans and task lists are read the same way ([Ask.Plans]): the
+// row, the object, the same states and the same release handling, the plans
+// in place of a page ([executor.ReadPlans]). What the harness keeps them as is
+// said before the object is opened, so a harness keeping none, or a session
+// not kept, still says why it shows none.
+//
 // # The cursor names the object, and the count of entries
 //
 // A page's cursor is `<object key>.<count>.<ordinal>` ([Cursor]): the object
