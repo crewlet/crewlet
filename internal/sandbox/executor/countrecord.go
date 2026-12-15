@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -402,21 +403,52 @@ func chargedSpend(streamed *runSpend, streamRequests int, record *recordSpend) (
 		return streamed, spendGap{recordBehind: true, recorded: record.requests, streamed: streamRequests}
 	}
 	spent := record.spend
-	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread}
+	return &spent, spendGap{uncharged: record.uncharged, unread: record.unread, charged: true}
 }
 
 // spendGap is what a run's charged spend may leave out: requests its record
 // counted with tokens it could not read, lines that may be requests it could
 // not read at all, or a record behind its stream, whose lower bound is charged
-// instead. Zero is a charge that leaves nothing out.
+// instead. Zero is a charge that leaves nothing out. charged says the record's
+// figure replaced the stream's.
 type spendGap struct {
 	uncharged, unread  int
 	recordBehind       bool
 	recorded, streamed int
+	charged            bool
 }
 
 // open reports whether the charge may leave anything out.
 func (g spendGap) open() bool { return g.uncharged > 0 || g.unread > 0 || g.recordBehind }
+
+// mark is the run's [types.SpendGap] once the charge was made of spent, gap
+// and why the stream's own: a record missing or behind its stream leaves the
+// stream's figure, a lower bound, and a record with lines or tokens it could
+// not read is short too, each cut, or unknown where the charge is nothing. A
+// record charged whole clears the stream's gap, its figure replacing the
+// stream's; a stream whose own gap is unknown keeps it.
+func (g spendGap) mark(spent *runSpend, gap types.SpendGap, why types.SpendGapWhy) (types.SpendGap,
+	types.SpendGapWhy) {
+	short := func(w types.SpendGapWhy) (types.SpendGap, types.SpendGapWhy) {
+		if spent == nil || spent.input+spent.output+spent.cacheRead+spent.cacheWrite == 0 {
+			return types.SpendUnknown, w
+		}
+		return types.SpendCut, w
+	}
+	switch {
+	case g.recordBehind && gap == types.SpendUnknown:
+		return gap, why
+	case g.recordBehind && g.recorded == 0:
+		return short(types.SpendWhyRecordMissing)
+	case g.recordBehind:
+		return short(types.SpendWhyRecordBehind)
+	case g.charged && (g.uncharged > 0 || g.unread > 0):
+		return short(types.SpendWhyRecordUnread)
+	case g.charged:
+		return "", ""
+	}
+	return gap, why
+}
 
 // restart begins the reading at the record's first byte, with a fresh count.
 func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Paths) error {

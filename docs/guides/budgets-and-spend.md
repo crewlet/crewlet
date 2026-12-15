@@ -167,13 +167,13 @@ Every figure carries the prompt cache's share of its input: `cache_read_tokens` 
 An executor run's spend is read off what its harness left in its box: its stream, its own records, its session's reports. Where that read fails or is cut short, the run's figure is marked rather than passed off as whole:
 
 - **unknown**: nothing read states what the run spent. Its box was lost or stopped before it was read, its stream ended with no usage while it made requests, its rollout lines did not read, or an OpenCode run continuing a session has no report of the session before it (charged nothing rather than the session's whole spend). The run is charged zero.
-- **cut**: part of it was read. A line past what the read keeps, a stream still being written, a Claude Code result whose per-model figures did not read, or a Gemini CLI run charged its chat file's sums. The run is charged what was read, a lower bound.
+- **cut**: part of it was read. A line past what the read keeps, a stream still being written, a Claude Code result whose per-model figures did not read, a Gemini CLI run charged its chat file's sums, or a Qwen Code run whose chat file is missing, behind its stream or holds a line it could not read. The run is charged what was read, a lower bound.
 
 Spend Crewlet could not read counts as zero against a seat's cap, so the seat can spend past its cap by that much.
 
 Every figure that sums runs carries how many of them were not read whole (`gapped`): a seat's or a period's spend, a turn, a work item (`spend_gapped`), a ledger row and the live window. The dashboard shows such a figure as "at least" it, or "unknown" where it is zero. Each gap is logged (`sandbox_spend_gap`) and counted in `crewlet.executor.spend.gaps` by kind and harness, and a run of either kind raises [`spend_unread`](../reference/alarms.md#every-alarm) on the node that collected it, for a company day, the window of a seat's daily cap.
 
-Requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out: Grok Build's session-title and compaction requests, and Qwen Code's compression side requests.
+Requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out (Grok Build's session-title and compaction requests).
 
 ## Tokens, never money
 

@@ -217,3 +217,50 @@ func TestAnUnendedStreamAndASilentZeroAreNeverWhole(t *testing.T) {
 		}
 	}
 }
+
+// A RUN CHARGED OFF ITS REQUEST RECORD IS MARKED WHERE THE RECORD FALLS SHORT
+// (Qwen Code's chat file): none found or one behind the stream leaves the
+// stream's figure, cut, or unknown where that is nothing; a record with a line
+// or tokens it could not read is cut; one charged whole clears the stream's
+// own gap, its figure replacing the stream's.
+//
+// Mutation: drop a case of mark, or keep the stream's gap under a whole
+// record, and a row here goes red.
+func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
+	t.Parallel()
+	some := &runSpend{input: 100, output: 10}
+	for _, c := range []struct {
+		name      string
+		streamed  *runSpend
+		requests  int
+		record    *recordSpend
+		streamGap types.SpendGap
+		want      types.SpendGap
+		why       types.SpendGapWhy
+	}{
+		{"no record, the stream stated some", some, 3, &recordSpend{}, "", types.SpendCut,
+			types.SpendWhyRecordMissing},
+		{"no record, the stream stated nothing", nil, 3, &recordSpend{}, "", types.SpendUnknown,
+			types.SpendWhyRecordMissing},
+		{"a record behind its stream", some, 3, &recordSpend{spend: *some, requests: 2}, "", types.SpendCut,
+			types.SpendWhyRecordBehind},
+		{"a record with a line unread", nil, 2, &recordSpend{spend: *some, requests: 3, unread: 1}, "",
+			types.SpendCut, types.SpendWhyRecordUnread},
+		{"a record with tokens unread", nil, 2, &recordSpend{spend: *some, requests: 3, uncharged: 1}, "",
+			types.SpendCut, types.SpendWhyRecordUnread},
+		{"a whole record over an unended stream", some, 2, &recordSpend{spend: *some, requests: 3},
+			types.SpendCut, "", ""},
+		{"no record behind an unknown stream", nil, 3, &recordSpend{}, types.SpendUnknown, types.SpendUnknown,
+			types.SpendWhyStreamUnended},
+	} {
+		spent, charge := chargedSpend(c.streamed, c.requests, c.record)
+		streamWhy := types.SpendGapWhy("")
+		if c.streamGap != "" {
+			streamWhy = types.SpendWhyStreamUnended
+		}
+		got, why := charge.mark(spent, c.streamGap, streamWhy)
+		if got != c.want || why != c.why {
+			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, got, why, c.want, c.why)
+		}
+	}
+}

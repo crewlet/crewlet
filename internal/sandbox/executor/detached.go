@@ -1287,12 +1287,13 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: sandbox.WithheldChanged})
 		}
-		var gap spendGap
-		spent, gap = chargedSpend(spent, requests, got.spent)
-		if gap.open() {
+		var charge spendGap
+		spent, charge = chargedSpend(spent, requests, got.spent)
+		gap, gapWhy = charge.mark(spent, gap, gapWhy)
+		if charge.open() {
 			log.WarnContext(ctx, "harness_spend_gap", "harness", r.harness.Name(),
-				"uncharged", gap.uncharged, "unread", gap.unread, "record_behind", gap.recordBehind,
-				"recorded", gap.recorded, "streamed", gap.streamed,
+				"uncharged", charge.uncharged, "unread", charge.unread, "record_behind", charge.recordBehind,
+				"recorded", charge.recorded, "streamed", charge.streamed,
 				"detail", "the run's charge may leave out requests its record could not read; the "+
 					"figure charged is a lower bound")
 		}

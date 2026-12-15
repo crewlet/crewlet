@@ -73,6 +73,9 @@ const (
 	SpendWhyStreamUnended    SpendGapWhy = "event stream still being written"
 	SpendWhyStreamChanged    SpendGapWhy = "event stream changed while read"
 	SpendWhyNothingStated    SpendGapWhy = "requests made, no spend stated"
+	SpendWhyRecordMissing    SpendGapWhy = "request record missing"
+	SpendWhyRecordBehind     SpendGapWhy = "request record behind its stream"
+	SpendWhyRecordUnread     SpendGapWhy = "request record line unread"
 	SpendWhyBoxLost          SpendGapWhy = "box lost before it was read"
 	SpendWhyStopUnread       SpendGapWhy = "stopped run's box unread"
 )
@@ -81,7 +84,8 @@ const (
 var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, SpendWhySubagentsUnsaid,
 	SpendWhyRolloutUnread, SpendWhyNoResponse, SpendWhyResponsesUnread, SpendWhyReportBefore,
 	SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhyResultUnread, SpendWhyStreamUnended,
-	SpendWhyStreamChanged, SpendWhyNothingStated, SpendWhyBoxLost, SpendWhyStopUnread}
+	SpendWhyStreamChanged, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
+	SpendWhyRecordUnread, SpendWhyBoxLost, SpendWhyStopUnread}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
 // writes is a value this one shows as it stands, never a panic.
