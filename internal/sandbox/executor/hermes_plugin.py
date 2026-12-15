@@ -4,7 +4,8 @@ Loaded in the run's gateway, it does three things for the run its settings file 
 (CREWLET_HERMES_PLUGIN: paths and digests, no secret):
 
 - records every response the model gives, one JSON line in the settings' record: its usage, model,
-  stop and window, which the runner reads back as the run's spend;
+  stop and window, and every auxiliary call's (a compression's summary, a title, a side question), which
+  Hermes reports apart from its loop's and the runner reads back as the run's spend;
 - reports each load of one of the run's skills to the skill route, judged by the digest of the file
   as the runner installed it, so a file the model rewrote never counts;
 - takes the run's notes: while a turn runs it polls the notes route and steers each note into that
@@ -187,6 +188,22 @@ def register(ctx):
         with _lock, open(record, "a", encoding="utf-8") as f:
             f.write(json.dumps(line, separators=(",", ":")) + "\n")
 
+    def auxiliary(**kw):
+        # A side call outside the loop: post_api_request never sees it (Hermes's auxiliary_hooks).
+        # An attempt that failed without a response states no usage and is no response.
+        usage = kw.get("usage")
+        if not record or not usage:
+            return
+        line = {
+            "api_request_id": kw.get("api_request_id"),
+            "aux_task": kw.get("aux_task") or "auxiliary",
+            "model": kw.get("response_model") or kw.get("model"),
+            "usage": {k: usage.get(k) for k in ("input_tokens", "output_tokens", "cache_read_tokens",
+                                                "cache_write_tokens")},
+        }
+        with _lock, open(record, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, separators=(",", ":")) + "\n")
+
     def tool_done(**kw):
         if not reporting["on"] or kw.get("tool_name") != "skill_view":
             return
@@ -232,6 +249,7 @@ def register(ctx):
     ctx.register_hook("pre_llm_call", turn_started)
     ctx.register_hook("post_llm_call", turn_ended)
     ctx.register_hook("post_api_request", response)
+    ctx.register_hook("post_auxiliary_call", auxiliary)
     ctx.register_hook("post_tool_call", tool_done)
     if hand:
         ctx.register_hook("transform_tool_result", nested)

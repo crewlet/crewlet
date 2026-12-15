@@ -62,6 +62,8 @@ func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Req
 // end cuts off leaves no row. ONE EXEC A READ: a capped run costs its box one a
 // tick. NOT COUNTED, only at the cap's own stop: the first of a summary asked
 // twice for an empty answer, and both of a summary that fails (Hermes's code).
+// Added: the auxiliary calls the plugin's record names, a compression's
+// summary among them, which leave no row (hermes_carry.py's aux_requests).
 func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	raw, err := box.ReadFile(ctx, paths.HermesRunStart())
 	if err != nil {
@@ -73,8 +75,8 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 		return 0, false, nil
 	}
 	q := shellword.Quote
-	res, err := box.Exec(ctx, hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d",
-		q(paths.HermesStateDB()), q(session), after), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d %s",
+		q(paths.HermesStateDB()), q(session), after, q(paths.HermesRecord())), sandbox.ExecOptions{})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)
 	}
