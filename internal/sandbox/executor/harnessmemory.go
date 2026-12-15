@@ -65,6 +65,12 @@ type memoryStore struct {
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
 
+	// WebMarks are what the run's stream holds where its harness called its
+	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
+	// which a take flags as words read from outside the company that no
+	// fence names ([executorkeep.TurnProvenance.Web]).
+	WebMarks []string
+
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
 }
@@ -95,7 +101,8 @@ var harnessMemory = map[string]memoryStore{
 		Switch: "the pinned settings' env sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 (forced on, outranking every " +
 			"setting) and blanks CLAUDE_CODE_POST_TURN_MEMORY*, and autoDreamEnabled is false: both passes are " +
 			"background model calls whose spend no run's stream counts; below 2.1.310 memory stays off",
-		Loader: "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
+		Loader:   "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
+		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "read, not measured (a run needs a login), from the 2.1.330 linux-x64 binary: the directory " +
 			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME), the " +
 			"index's `- [Title](file.md)` lines, the loader's 200 lines and 25,000 characters, the env switch's " +
@@ -141,6 +148,13 @@ var harnessMemory = map[string]memoryStore{
 func memoryOf(runner string) (memoryStore, bool) {
 	row, ok := harnessMemory[runner]
 	return row, ok && row.State == memoryOn
+}
+
+// CarriesMemory reports whether runner's own memory is on in its box and
+// travels with the seat, so its launch is handed the seat's stored set.
+func CarriesMemory(runner string) bool {
+	_, on := memoryOf(runner)
+	return on
 }
 
 // formatOf is the format a file of row is merged by, the whole file where

@@ -816,11 +816,21 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		}
 		req.FreshWiring = &wired
 	}
+	// THE SEAT'S MEMORY SCOPE EMPTIED BEFORE THE CONFIG IS WRITTEN, so what the
+	// config delivers into it is all it holds when the launch lists it, and is
+	// never taken for the seat's ([Runner.restoreMemory]).
+	if err = r.clearMemory(ctx, box, paths, req.Memory); err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	configPath, err := r.harness.WriteConfig(ctx, box, req, session, paths)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
+		return sandbox.RunHandle{}, err
+	}
+	memoryLaunch, err := r.restoreMemory(ctx, box, paths, req.Memory)
+	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	// THE CREDIT ON THE RUN'S COMMITS, where its request asks for it: the
@@ -873,7 +883,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}
 	log.InfoContext(ctx, "harness_started", "harness", r.harness.Name(), "pid", pid,
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
-	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh}, nil
+	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
+		MemoryLaunch: memoryLaunch}, nil
 }
 
 // writeRelayWirings writes where the run's browser relay posts, as

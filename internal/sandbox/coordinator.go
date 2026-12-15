@@ -705,6 +705,11 @@ type CoordinatorOptions struct {
 	Sessions SessionWrites
 	Keep     SessionKeep
 
+	// Memory applies a turn's take of its seat's harness memory onto the
+	// executor log (harnessmemory.go): the engine's, through the estate
+	// router as Sessions. Nil takes no memory.
+	Memory MemoryWrites
+
 	// Restore is what a relaunch continues its turn's kept session from: the
 	// executor log's row read through THE ESTATE ROUTER'S reads, as Sessions
 	// writes through its writes, and the sealed object (restore.go). Nil
@@ -876,6 +881,7 @@ type Coordinator struct {
 	// capture reads the row ([captureWaitTick]).
 	sessions     SessionWrites
 	keep         SessionKeep
+	memory       MemoryWrites
 	sessionRetry time.Duration
 	recordBudget time.Duration
 	beginBudget  time.Duration
@@ -1206,6 +1212,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		nudge:              opts.Nudge,
 		refresh:            opts.Refresh,
 		sessions:           opts.Sessions,
+		memory:             opts.Memory,
 		keep:               opts.Keep,
 		restore:            opts.Restore,
 		holders:            opts.Holders,
@@ -2414,6 +2421,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	at.summary = c.foundSummary(ctx, run, runner, asked, reading.Summary)
 	spooled, kept := c.takeCapture(ctx, run, box, runner, at)
 	result.Kept = kept
+	// AND ITS HARNESS'S OWN MEMORY, once the job is over: a harness still
+	// working may be writing it (harnessmemory.go).
+	if at.final {
+		c.keepMemory(ctx, run, box, runner)
+	}
 	c.keepLater(ctx, spooled)
 	// HOW THE JOB'S HARNESS ENDED, drawn by the line the take was: carried back
 	// with the result, and recorded by a collection's read whether or not the

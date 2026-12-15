@@ -1,0 +1,235 @@
+package executor
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// memoryBox is a real box on the engine host, its Claude Code memory
+// directory, and a Claude Code runner.
+func memoryBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
+	t.Helper()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	return NewClaudeCode(), box, PathsFor(box).claudeMemoryDir()
+}
+
+// put writes content at rel under dir on the host, as a harness or a config
+// in the box would.
+func put(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// changesByPath is a take's changes by path.
+func changesByPath(take sandbox.MemoryTake) map[string]executorkeep.FileChange {
+	out := map[string]executorkeep.FileChange{}
+	for _, c := range take.Changes {
+		out[c.Path] = c
+	}
+	return out
+}
+
+// leftByPath is a take's left-out files by path.
+func leftByPath(take sandbox.MemoryTake) map[string]executorkeep.LeftOutReason {
+	out := map[string]executorkeep.LeftOutReason{}
+	for _, f := range take.LeftOut.Files {
+		out[f.Path] = f.Why
+	}
+	return out
+}
+
+// THE SEAT'S MEMORY IS RESTORED, AND A TAKE HANDS BACK ONLY WHAT THE RUN
+// CHANGED AGAINST IT. A launch empties the scope (an earlier job's file is
+// gone), writes the stored set, and a take of a box the run did not touch
+// hands back nothing. A run's edit comes back with its base, a new file with
+// none, a deleted file as a removal, each scrubbed of what the job was
+// handed; a file past the per-file bound and a link are named, never read.
+//
+// Mutations, each red: skip the clear; compare against no base (every file
+// comes back); drop the removal pass; follow links; skip the scrub.
+func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	put(t, dir, "left-by-an-earlier-job.md", "stale")
+	index := "# Memory\n- [Build](build.md) — how to build\n"
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: claudeMemoryIndex, Content: index},
+		{Path: "build.md", Content: "make build\n"},
+		{Path: "gone.md", Content: "to be deleted\n"},
+	}}
+	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+		t.Fatalf("clearMemory: %v", err)
+	}
+	digest, err := r.restoreMemory(ctx, box, paths, mem)
+	if err != nil || digest == "" {
+		t.Fatalf("restoreMemory = %q, %v", digest, err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "left-by-an-earlier-job.md")); !os.IsNotExist(err) {
+		t.Errorf("the launch left an earlier job's memory file in the scope (stat: %v)", err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "build.md")); string(raw) != "make build\n" {
+		t.Errorf("build.md restored as %q", raw)
+	}
+	untouched, err := r.TakeMemory(ctx, box, nil)
+	switch {
+	case err != nil:
+		t.Fatalf("TakeMemory: %v", err)
+	case untouched.Launch != digest || !untouched.Empty():
+		t.Fatalf("a take of an untouched box answers launch %q (want %q), %d changes and %+v left out",
+			untouched.Launch, digest, len(untouched.Changes), untouched.LeftOut)
+	}
+
+	const secret = "sk-test-handed-to-the-job-0123456789"
+	put(t, dir, "build.md", "make build\nmake test, token "+secret+"\n")
+	put(t, dir, "deploy.md", "run deploy\n")
+	if err = os.Remove(filepath.Join(dir, "gone.md")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "huge.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+	if err = os.Symlink("/etc/passwd", filepath.Join(dir, "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(ctx, box, []string{secret})
+	if err != nil {
+		t.Fatalf("TakeMemory: %v", err)
+	}
+	changes := changesByPath(take)
+	build, ok := changes["build.md"]
+	switch {
+	case !ok || build.Captured == nil:
+		t.Fatalf("the run's edit of build.md came back as %+v", build)
+	case build.Base == nil || build.Base.Digest != executorkeep.FileDigest("make build\n"):
+		t.Errorf("build.md came back against base %+v, want the restored file's", build.Base)
+	case strings.Contains(*build.Captured, secret):
+		t.Errorf("build.md came back holding a value the job was handed: %q", *build.Captured)
+	case build.Digest != executorkeep.FileDigest(*build.Captured):
+		t.Errorf("build.md names digest %s of content it does not carry", build.Digest)
+	}
+	if d, ok := changes["deploy.md"]; !ok || d.Base != nil || d.Captured == nil {
+		t.Errorf("the new deploy.md came back as %+v, want its content and no base", d)
+	}
+	if g, ok := changes["gone.md"]; !ok || !g.Removed() || g.Base == nil {
+		t.Errorf("the deleted gone.md came back as %+v, want a removal against its base", g)
+	}
+	if _, ok := changes[claudeMemoryIndex]; ok {
+		t.Errorf("the untouched index came back as a change")
+	}
+	left := leftByPath(take)
+	if left["huge.md"] != executorkeep.LeftTooLarge || left["link.md"] != executorkeep.LeftBadPath {
+		t.Errorf("the take left out %v, want huge.md too large and link.md unread", left)
+	}
+	if _, ok := changes["link.md"]; ok {
+		t.Error("the take followed a link out of the scope")
+	}
+}
+
+// A FILE THE LAUNCH DELIVERED INTO A SCOPE IS NEVER THE SEAT'S: the restore
+// leaves it as delivered, over a stored file of the same path, and a take
+// skips it unchanged and names it changed. A launch carrying no memory
+// empties nothing, records no restore, and its take is nothing.
+//
+// Mutations, each red: list the scope after the restore (the stored files
+// read as delivered); write the stored copy over a delivered file; take a
+// changed delivered file as the seat's.
+func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "delivered.md", Content: "the seat's copy\n"},
+		{Path: "own.md", Content: "the seat's own\n"},
+	}}
+	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "delivered.md", "the launch's copy\n")
+	if _, err := r.restoreMemory(ctx, box, paths, mem); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
+		t.Errorf("the restore wrote over a file the launch delivered: %q", raw)
+	}
+	if take, err := r.TakeMemory(ctx, box, nil); err != nil || !take.Empty() {
+		t.Fatalf("a take of an untouched box with a delivered file = %+v, %v", take, err)
+	}
+	put(t, dir, "delivered.md", "rewritten by the run\n")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, taken := changesByPath(take)["delivered.md"]; taken {
+		t.Error("the take handed back a delivered file as the seat's memory")
+	}
+	if why := leftByPath(take)["delivered.md"]; why != executorkeep.LeftDelivered {
+		t.Errorf("the changed delivered file is left out as %q, want %q", why, executorkeep.LeftDelivered)
+	}
+
+	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
+	r2, box2, dir2 := memoryBox(t)
+	put(t, dir2, "kept.md", "the box's own\n")
+	if err = r2.clearMemory(ctx, box2, PathsFor(box2), nil); err != nil {
+		t.Fatal(err)
+	}
+	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), nil); err != nil || digest != "" {
+		t.Fatalf("a launch carrying no memory restored %q, %v", digest, err)
+	}
+	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
+		t.Errorf("a launch carrying no memory emptied the scope: %v", err)
+	}
+	if take, err := r2.TakeMemory(ctx, box2, nil); err != nil || take.Launch != "" || !take.Empty() {
+		t.Errorf("a take after a launch carrying no memory = %+v, %v", take, err)
+	}
+}
+
+// A RUN'S OWN WEB TOOL MARKS ITS TAKE: a stream holding a call to Claude
+// Code's WebFetch flags the take as having read words from outside, and one
+// holding none does not.
+//
+// Mutation: drop the Claude row's WebMarks, and the flag never rises.
+func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	ctx := t.Context()
+	paths := PathsFor(box)
+	mem := &sandbox.HarnessMemory{}
+	if err := r.clearMemory(ctx, box, paths, mem); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.restoreMemory(ctx, box, paths, mem); err != nil {
+		t.Fatal(err)
+	}
+	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	if take, err := r.TakeMemory(ctx, box, nil); err != nil || take.Web {
+		t.Fatalf("a run that called no web tool is flagged web: %+v, %v", take, err)
+	}
+	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"tool_use","id":"t1","name":"WebFetch","input":{}}`+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	if take, err := r.TakeMemory(ctx, box, nil); err != nil || !take.Web {
+		t.Fatalf("a run that called WebFetch is not flagged web: %+v, %v", take, err)
+	}
+}

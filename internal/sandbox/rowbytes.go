@@ -66,7 +66,16 @@ const (
 	// [foldInRowBytes], [wroteRowBytes], [mediaRowBytes], [browserHoldRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - foldInRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes
+		browserHoldRowBytes - memoryRowBytes
+
+	// memoryRowBytes is the figure of the turn's harness memory fields
+	// ([PendingRun.MemoryAuthors], [PendingRun.MemoryLeftOut],
+	// [LaunchRecord.MemoryLaunch]), moved out of the room a later build adds
+	// keys in: executorkeep.TurnAuthorsMax authors at a seat handle's bound,
+	// executorkeep.LeftOutNamedMax paths at their bound in the byte that
+	// escapes the most, and a digest, which TestARunsMemoryFieldsFitTheirFigure
+	// weighs; 28 KiB leaves a little over.
+	memoryRowBytes = 28 << 10
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a
 	// later build adds keys in: [MaxTurnWakes] items at their bound, a hundred
@@ -297,8 +306,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_443_425
-	measuredSpare       = 345_311
+	measuredOtherFields = 2_469_475
+	measuredSpare       = 347_933
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].
