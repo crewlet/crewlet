@@ -26,16 +26,17 @@ func controlTake(launch uuid.UUID, seat string) coord.BrowserControlTake {
 	}
 }
 
-// A BROWSER CONTROL'S RECORD AT ITS WORST FITS WHAT A LEASE CARRIES. It rides
-// the lease's Meta, re-sent on every renewal and refused past
-// coord.MaxLeaseMetaBytes, so a record past it would refuse its own take. The
-// worst is five holders' seat handles at iam.MaxLogin bytes, the longest a
-// handle runs and none of it escaped, every epoch at the int64 maximum, every
-// instant to the nanosecond, every tenure marked answered, the longest cause,
-// four ends carried and the newest ended with its instant.
+// A BROWSER CONTROL'S RECORD AT ITS WORST FITS WHAT A LEASE CARRIES, A QUARTER
+// OF IT SPARE. It rides the lease's Meta, re-sent on every renewal and refused
+// past coord.MaxLeaseMetaBytes, so a record past it would refuse its own take,
+// and a newer build adds its keys to it. The worst is thirteen holders' seat
+// handles at iam.MaxLogin bytes, the longest a handle runs and none of it
+// escaped, every epoch at the int64 maximum, every instant to the nanosecond,
+// every tenure marked answered, the longest cause, four ends and twelve spent
+// takes carried and the newest ended with its instant.
 //
-// Mutation: carry twenty-one ends (coord.MaxBrowserControlEnds = 21), and it
-// does not.
+// Mutation: carry thirteen spent takes (coord.MaxBrowserControlSpent = 13),
+// and no quarter is spare.
 func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 	t.Parallel()
 	widest := strings.Repeat("a", iam.MaxLogin)
@@ -46,7 +47,7 @@ func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 		meta map[string]any
 		err  error
 	)
-	for i := range coord.MaxBrowserControlEnds + 1 {
+	for i := range max(coord.MaxBrowserControlEnds, coord.MaxBrowserControlSpent) + 1 {
 		over := was
 		if i == 0 {
 			over = coord.BrowserControlJudged{}
@@ -70,6 +71,9 @@ func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 		t.Fatal(err)
 	case len(control.Earlier) != coord.MaxBrowserControlEnds:
 		t.Fatalf("the worst record carries %d ends, want %d", len(control.Earlier), coord.MaxBrowserControlEnds)
+	case len(control.Spent) != coord.MaxBrowserControlSpent:
+		t.Fatalf("the worst record carries %d spent takes, want %d", len(control.Spent),
+			coord.MaxBrowserControlSpent)
 	case control.Current == nil || control.Current.EndedBy != coord.ControlHandedBack:
 		t.Fatalf("the worst record's newest tenure is %+v, want it ended", control.Current)
 	}
@@ -77,9 +81,9 @@ func TestABrowserControlAtItsWorstFitsTheLeaseMetaBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if size > coord.MaxLeaseMetaBytes {
-		t.Fatalf("a browser control's record at its worst is %d bytes, past the %d a lease carries: its take "+
-			"would be refused", size, coord.MaxLeaseMetaBytes)
+	if spare := coord.MaxLeaseMetaBytes / 4; size > coord.MaxLeaseMetaBytes-spare {
+		t.Fatalf("a browser control's record at its worst is %d bytes, leaving less than %d of the %d a lease "+
+			"carries for a newer build's keys", size, spare, coord.MaxLeaseMetaBytes)
 	}
 	t.Logf("a browser control's record at its worst: %d of %d bytes", size, coord.MaxLeaseMetaBytes)
 }
@@ -232,12 +236,14 @@ func TestABrowserControlsResourceReadsBackAsItsLaunch(t *testing.T) {
 }
 
 // A BROWSER CONTROL'S RECORD KEEPS THE KEYS IT DOES NOT DECLARE, where they
-// were: the top's at the top, and a tenure's with it as it is carried forward.
-// Every take, renewal and end rewrites the record, so a build that kept only
-// what it declares would strip a newer build's keys on its first write during
-// a rolling upgrade. The record's keys are the ones coord's codec declares.
+// were: the top's at the top, and a tenure's with it as it is carried forward,
+// as an end and as a spent take. Every take, renewal and end rewrites the
+// record, so a build that kept only what it declares would strip a newer
+// build's keys on its first write during a rolling upgrade. The record's keys
+// are the ones coord's codec declares.
 //
-// Mutation: carry an end rebuilt from its declared fields, and its key goes.
+// Mutation: carry an end or a spent take rebuilt from its declared fields, and
+// its key goes.
 func TestABrowserControlKeepsTheKeysItDoesNotDeclare(t *testing.T) {
 	t.Parallel()
 	launch := uuid.New()
@@ -250,6 +256,9 @@ func TestABrowserControlKeepsTheKeysItDoesNotDeclare(t *testing.T) {
 		t.Fatal(err)
 	}
 	if meta, err = coord.BrowserControlTakeMeta(controlTake(launch, "two"), meta, ended(1)); err != nil {
+		t.Fatal(err)
+	}
+	if meta, err = coord.BrowserControlAnswerMeta(meta); err != nil {
 		t.Fatal(err)
 	}
 	// A NEWER BUILD'S KEYS, at each level the record has.
@@ -273,13 +282,19 @@ func TestABrowserControlKeepsTheKeysItDoesNotDeclare(t *testing.T) {
 		t.Fatalf("the third take carries %d ends, want 2", len(ends))
 	}
 	requireKept(t, "a take carrying the second tenure forward", meta, ends[0], ends[1])
+	spent := spentOf(t, meta)
+	if len(spent) != 1 {
+		t.Fatalf("the third take carries %d spent takes, want the second, marked answered", len(spent))
+	}
+	requireKept(t, "a take carrying the second tenure forward spent", meta, spent[0], ends[1])
 	if _, kept := tenureOf(t, meta)["newer_tenure"]; kept {
 		t.Fatal("the third take's tenure took the second's key, which belongs to the second tenure")
 	}
 	control, err := coord.DecodeBrowserControl(launch, meta, coord.BrowserControlJudged{
 		Epoch: 3, TakenAt: at, Live: true,
 	})
-	if err != nil || len(control.Earlier) != 2 || control.Earlier[0].EndedBy != coord.ControlIdle {
+	if err != nil || len(control.Earlier) != 2 || control.Earlier[0].EndedBy != coord.ControlIdle ||
+		len(control.Spent) != 1 || control.Spent[0] != control.Earlier[0] {
 		t.Fatalf("the record carrying a newer build's keys reads as (%+v, %v)", control, err)
 	}
 }
@@ -316,12 +331,24 @@ func tenureOf(t *testing.T, meta map[string]any) map[string]any {
 // earlierOf is the ends the record carries, each an object.
 func earlierOf(t *testing.T, meta map[string]any) []map[string]any {
 	t.Helper()
-	raw, _ := meta["earlier"].([]any)
+	return listOf(t, meta, "earlier")
+}
+
+// spentOf is the spent takes the record carries, each an object.
+func spentOf(t *testing.T, meta map[string]any) []map[string]any {
+	t.Helper()
+	return listOf(t, meta, "spent")
+}
+
+// listOf is the tenures the record carries at key, each an object.
+func listOf(t *testing.T, meta map[string]any, key string) []map[string]any {
+	t.Helper()
+	raw, _ := meta[key].([]any)
 	out := make([]map[string]any, 0, len(raw))
 	for _, end := range raw {
 		m, ok := end.(map[string]any)
 		if !ok {
-			t.Fatalf("the record carries an end that is no object: %v", end)
+			t.Fatalf("the record carries one of %q that is no object: %v", key, end)
 		}
 		out = append(out, m)
 	}
@@ -377,6 +404,16 @@ func TestARecordTheClassDidNotWriteIsUnknown(t *testing.T) {
 		{"ends that are no list", func() map[string]any {
 			m := copyMeta(t, good)
 			m["earlier"] = "four"
+			return m
+		}},
+		{"a spent take at an epoch that is no number", func() map[string]any {
+			m := copyMeta(t, good)
+			m["spent"] = []any{map[string]any{"epoch": "four"}}
+			return m
+		}},
+		{"spent takes that are no list", func() map[string]any {
+			m := copyMeta(t, good)
+			m["spent"] = "twelve"
 			return m
 		}},
 	} {
