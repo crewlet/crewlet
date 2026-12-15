@@ -13,9 +13,10 @@ import { changeVsPrevious, changeWords } from "./model.ts";
 import { BudgetTile } from "./BudgetTile.tsx";
 import { CacheTile } from "./CacheTile.tsx";
 import { TaskMedianTile } from "./TaskMedianTile.tsx";
-import { companyDateLabel, fmtCount, fmtExact } from "~/lib/format.ts";
+import { companyDateLabel } from "~/lib/format.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
 import type { OrgBudget, Rollup, TokenSeries } from "~/protocol/types.ts";
+import { spendFigure, spendTitle } from "~/lib/spend.ts";
 
 export function Hero({
   rollup,
@@ -47,8 +48,8 @@ export function Hero({
       <div className="spend-hero-figure">
         <span className="spend-label">{words ? `Tokens · ${words}` : "Tokens"}</span>
         {rollup ? (
-          <span className="spend-hero-number" title={`${fmtExact(total)} tokens`}>
-            {fmtCount(total)}
+          <span className="spend-hero-number" title={spendTitle(total, rollup.totals.gapped)}>
+            {spendFigure(total, rollup.totals.gapped)}
           </span>
         ) : loading ? (
           <span className="spend-hero-number">

@@ -84,6 +84,9 @@ const grokRecordMark = "crewlet.main_record"
 // `error` and the cap's event; the calls for its transcript; its spend, off
 // every request's `usage`.
 type grokEvents struct {
+	// skips notes a usage line past the read bound ([spendGapper]).
+	skips usageSkips
+
 	undecidedLines
 
 	sawLine, sawEvent bool
@@ -137,8 +140,11 @@ func (d *grokEvents) Entries(end bool) []string {
 // that made a call, so it takes the answer back.
 func (d *grokEvents) Skipped(line LongLine) {
 	n, bound := line.Size, line.Bound
-	if lineType(line) == "" {
+	switch lineType(line) {
+	case "":
 		d.undecided++
+	case "usage":
+		d.skips.skip()
 	}
 	if d.marked {
 		d.recorded = ""

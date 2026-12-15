@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -310,7 +311,8 @@ func TestALostJobThatHadAskedIsParkedOnItsQuestion(t *testing.T) {
 // give-up window, the round is carried on without it.
 //
 // Mutation: carry the round on at the first failed read, and the lost job's
-// spend is never charged; hand it back for ever, and the round never goes on.
+// spend is never charged; hand it back for ever, and the round never goes on;
+// publish no launch record for it, and its spend reads as nothing spent.
 func TestALostJobsUnreadableBoxIsAskedAgainThenLeftBehind(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -341,6 +343,16 @@ func TestALostJobsUnreadableBoxIsAskedAgainThenLeftBehind(t *testing.T) {
 	}
 	if charged := rig.accountant.total(); charged != 0 {
 		t.Errorf("charged %d tokens nobody read", charged)
+	}
+	// ITS SPEND IS UNKNOWN, NOT NOTHING: the launch is published unread, so
+	// the alarm, the live window and usage read it, and the turn is told.
+	launches := rig.collected()
+	if len(launches) != 1 || launches[0].SpendGap != types.SpendUnknown || launches[0].SpendGapWhy == "" ||
+		launches[0].TotalTokens != 0 {
+		t.Errorf("published %+v; want one launch record of no tokens, its spend unknown and why", launches)
+	}
+	if requests[0].SpendGap != types.SpendUnknown {
+		t.Errorf("the turn resumed with spend gap %q, want unknown", requests[0].SpendGap)
 	}
 }
 

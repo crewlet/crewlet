@@ -418,6 +418,17 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		}
 		record.Op, record.Expect, record.Mutation = worklet.OpPatch, 1, patch
 		record.Subject = worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
+	case "TurnSpend.Gapped":
+		// A TURN ONE OF WHOSE RUNS WENT UNREAD, whose count every
+		// build must add to the task's.
+		turn, err := json.Marshal(worklet.TurnRecord{Task: "carrying", Seat: "ada", TurnID: "run-carrying",
+			Trigger: "work_item", Outcome: "completed",
+			Spend: worklet.TurnSpend{Turns: 1, Input: 100, Output: 20, Gapped: 1}})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Mutation = worklet.OpTurn, turn
+		record.Subject = worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
 	case "TaskPatch.ClearStart", "TaskPatch.ClearDue":
 		// A TASK PATCH TAKING A DATE OFF by its flag, which a build that
 		// decodes no flag would apply as a patch naming no date.

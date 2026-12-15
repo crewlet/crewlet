@@ -135,6 +135,12 @@ type Record struct {
 	// whether the record is part of its turn's cost ([Record.InTurn]).
 	Stage string `json:"stage,omitempty"`
 
+	// Gap is how a launch's figures fall short of what it spent (the
+	// events' SpendGap, `unknown` or `cut`), "" where they are whole and on
+	// every phase's and auxiliary record, which the engine metered itself. A
+	// string, so this package stays a leaf; any value but "" marks a gap.
+	Gap string `json:"gap,omitempty"`
+
 	// Calls is how many provider calls the record covers: a phase's model
 	// rounds, an executor launch's own harness turns, an auxiliary record's
 	// coalesced calls. ONE UNIT under one label everywhere a bucket says "N
@@ -262,6 +268,11 @@ type Bucket struct {
 	// dollar figure over PricedCalls == 0 is stating a price nobody quoted.
 	CostUSD     float64 `json:"cost_usd"`
 	PricedCalls int     `json:"priced_calls"`
+
+	// Gapped is how many of the records in this bucket had spend their runner
+	// could not read whole ([Record.Gap]): the figures are then a lower bound,
+	// or unknown where they are zero (types.SpendGap).
+	Gapped int `json:"gapped,omitempty"` //wiregate:absent-is-zero no run went unread, so the figures are whole
 }
 
 func (b *Bucket) add(r Record) {
@@ -271,6 +282,9 @@ func (b *Bucket) add(r Record) {
 	b.CacheReadTokens += r.CacheReadTokens
 	b.CacheWriteTokens += r.CacheWriteTokens
 	b.Calls += r.Calls
+	if r.Gap != "" {
+		b.Gapped++
+	}
 	// A NEGATIVE price is not a rebate, it is a bad payload, and summing it
 	// would silently reduce a company's reported spend. Only a positive one
 	// counts, and only a positive one is priced.
@@ -296,6 +310,7 @@ func (b *Bucket) Merge(o Bucket) {
 	b.Calls += o.Calls
 	b.CostUSD += o.CostUSD
 	b.PricedCalls += o.PricedCalls
+	b.Gapped += o.Gapped
 }
 
 // WithoutEntries is the rollup for a reader who may not read the company's

@@ -25,7 +25,6 @@ import { Card, EmptyState, Skeleton, useFitRows } from "@crewlethq/ui";
 import { href } from "~/app/router.tsx";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { QueryState } from "~/components/common.tsx";
-import { fmtCount, fmtExact } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { WORKLET, accessNames } from "~/lib/access.ts";
@@ -33,6 +32,7 @@ import { itemAddress } from "~/lib/work.ts";
 import type { WorkSummary } from "~/protocol/types.ts";
 import { WidgetFoot, useWidgetSized } from "~/routes/home/board/kit.tsx";
 import { expensiveTasksParams, taskFacts } from "./model.ts";
+import { spendFigure, spendTitle } from "~/lib/spend.ts";
 
 /** How many the overview's card lists — the design's three. */
 export const TOP_TASKS = 3;
@@ -135,9 +135,9 @@ export function ExpensiveTasksCard({
                   </span>
                   <span
                     className="spend-task-tokens"
-                    title={`${fmtExact(row.spend?.tokens)} tokens`}
+                    title={spendTitle(row.spend?.tokens, row.spend?.gapped)}
                   >
-                    {fmtCount(row.spend?.tokens)}
+                    {spendFigure(row.spend?.tokens, row.spend?.gapped)}
                   </span>
                 </a>
               </li>

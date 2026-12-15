@@ -114,6 +114,7 @@ import type {
   WorkWatch,
 } from "~/protocol/index.ts";
 import { RAIL_FIELD, useInlineEdit, useItemEdits } from "./edit.tsx";
+import { spendFigure, spendTitle } from "~/lib/spend.ts";
 
 /**
  * What a relation is CALLED from this end.
@@ -1448,7 +1449,9 @@ export function Cost({ detail }: { detail: WorkItemDetail }) {
           </div>
           <div>
             <dt>tokens</dt>
-            <dd className="task-num">{fmtCount(spend.tokens ?? 0)}</dd>
+            <dd className="task-num" title={spendTitle(spend.tokens ?? 0, spend.gapped)}>
+              {spendFigure(spend.tokens ?? 0, spend.gapped)}
+            </dd>
           </div>
           <div>
             <dt>agent time</dt>

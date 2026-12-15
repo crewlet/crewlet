@@ -34,7 +34,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { useClient, useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg, type OrgIndex } from "~/lib/seats.ts";
-import { fmtCount, fmtDateCompact, parseUTC, plural, readerDay } from "~/lib/format.ts";
+import { fmtDateCompact, parseUTC, plural, readerDay } from "~/lib/format.ts";
 import { dateTimeFormat, type DateShape } from "~/lib/formatters.ts";
 import { zone } from "~/lib/prefs.ts";
 import type { CompanyFeedAnswer, FeedEntry, FeedWorkRow } from "~/protocol/index.ts";
@@ -56,6 +56,7 @@ import {
   useFold,
   useWidgetSized,
 } from "./board/kit.tsx";
+import { spendFigure } from "~/lib/spend.ts";
 
 /** One screen of the feed before "Load older". */
 export const FEED_PAGE = 20;
@@ -281,7 +282,7 @@ function phrase(row: FeedEntry, index: OrgIndex, now: number) {
             </>
           ),
           aside: w.spend
-            ? `${plural(w.spend.turns, "turn")} · ${fmtCount(w.spend.tokens)} tokens`
+            ? `${plural(w.spend.turns, "turn")} · ${spendFigure(w.spend.tokens, w.spend.gapped)} tokens`
             : "",
         };
       }

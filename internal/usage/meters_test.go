@@ -380,8 +380,8 @@ func TestAMetersRecordIsOneAnOlderBuildRetains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env.V != 10 || usage.RecordVersion != 11 {
-		t.Errorf("a meters record is stamped %d and this build reads %d, want 10 and 11", env.V,
+	if env.V != 10 || usage.RecordVersion != 12 {
+		t.Errorf("a meters record is stamped %d and this build reads %d, want 10 and 12", env.V,
 			usage.RecordVersion)
 	}
 	worked := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1,
