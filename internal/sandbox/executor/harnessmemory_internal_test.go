@@ -111,7 +111,7 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 		}
 	}
 	for _, row := range sessionPlans {
-		if row.Kind != planFiles {
+		if row.Kind != PlanFiles {
 			continue
 		}
 		for _, p := range row.Paths {

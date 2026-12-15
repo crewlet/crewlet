@@ -329,6 +329,8 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		// its run's live output is.
 		"executor_sessions": "decided_by:" + string(authz.ActionSeatTrailRead),
 		"executor_session":  "decided_by:" + string(authz.ActionSeatTrailRead),
+		// AND ITS PLANS, the harness's model's words from the same object.
+		"executor_session_plans": "decided_by:" + string(authz.ActionSeatTrailRead),
 		// WHAT A SEAT'S HARNESS KEEPS BETWEEN TURNS, and one file's text:
 		// half of what it remembers.
 		"seat_harness_memory": "decided_by:" + string(authz.ActionSeatTrailRead),

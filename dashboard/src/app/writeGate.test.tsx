@@ -209,6 +209,12 @@ const WRITE_MODULES: Readonly<Record<string, { why: string; suite: string | null
       "schedule's own reason where it is paused or nobody can run it",
     suite: "routes/agents/Schedules.test.tsx",
   },
+  "routes/agents/seat/SessionPlans.tsx": {
+    why:
+      "a session's Reset plans (reset_session_plans), drawn only where its harness keeps " +
+      "plans as files, held with the reason a reader cannot reset",
+    suite: "routes/agents/seat/SessionPlans.test.tsx",
+  },
   "routes/artifacts/new/fileTask.ts": {
     why:
       "a create page's ask an agent: one create_work_item filed to the chosen seat, " +
