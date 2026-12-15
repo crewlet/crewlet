@@ -1272,20 +1272,30 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// to its cap by the largest, its stream's count of the records it carries
 	// among them; a record that changed while it was read counts nothing and is
 	// withheld.
+	// ITS SPEND IS THE RECORD'S where the record states one ([chargedSpend]).
 	doubted := 0
 	if countedBeside(r.harness) {
-		count, unarmed, doubt, changed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
+		got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
 			Undecided: undecided}, handle.TurnCap)
 		if err != nil {
 			return sandbox.Result{}, err
 		}
-		if changed {
+		if got.changed {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: sandbox.WithheldChanged})
 		}
-		requests, undecided, doubted = count.Requests, count.Undecided, doubt
+		var gap spendGap
+		spent, gap = chargedSpend(spent, requests, got.spent)
+		if gap.open() {
+			log.WarnContext(ctx, "harness_spend_gap", "harness", r.harness.Name(),
+				"uncharged", gap.uncharged, "unread", gap.unread, "record_behind", gap.recordBehind,
+				"recorded", gap.recorded, "streamed", gap.streamed,
+				"detail", "the run's charge may leave out requests its record could not read; the "+
+					"figure charged is a lower bound")
+		}
+		requests, undecided, doubted = got.count.Requests, got.count.Undecided, got.doubted
 		if unheld == "" {
-			unheld = unarmed
+			unheld = got.unheld
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count
