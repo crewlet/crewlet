@@ -4903,6 +4903,8 @@ antigravity-cli:
     - "stream-json"
     - "--dangerously-skip-permissions"
     - "--disable-slash-commands"
+    - "--agent"
+    - "crewlet"
     - "--settings"
     - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
   local_tools: denied
@@ -4915,6 +4917,22 @@ antigravity-cli:
     - path: .agents/hooks.json
       in: work
       content: '{"crewlet":{"PreToolUse":[{"matcher":"^read_file$","hooks":[{"type":"command","command":{deny_command_json:read_file},"timeout":10}]},{"matcher":"^(ask_question|define_subagent|edit_file|invoke_subagent|manage_subagents|manage_task|run_command|run_workflow|schedule|search_web|send_message|swarm|update_steps|write_file)$","hooks":[{"type":"command","command":{deny_command_json:builtin},"timeout":10}]}]}}'
+    # The agent --agent names, which declares the call's builtins: `tools: []`
+    # leaves the model agy's MCP tools (call_mcp_tool, list_resources,
+    # read_resource), which it adds for a configured server and which naming
+    # in the list breaks the run, and manage_task, which it always adds
+    # (measured on 1.5.30). A definition in the call's directory outranks a
+    # same-named one in the home, and the directory's `.git` ends agy's search.
+    - path: .agents/agents/crewlet.md
+      in: work
+      content: |
+        ---
+        name: crewlet
+        description: A Crewlet call, its tools the crewlet server's.
+        tools: []
+        subagent: false
+        ---
+        You do the work Crewlet hands you, with the crewlet server's tools.
   key_seed_files:
     - path: .gemini/antigravity-cli/settings.json
       content: '{"modelProvider":"gemini"}'
@@ -4946,6 +4964,12 @@ antigravity-cli:
   # refused builtin's step that ran to DONE, where the hook's refusal ends it
   # ERROR (measured), fails it too.
   error_match:
+    # A call whose agent is missing, does not parse or is excluded never
+    # starts (measured): agy's result says `unknown agent`.
+    - match:
+        - {path: ["result", "status"], equals: "ERROR"}
+        - {path: ["result", "error"], prefix: "unknown agent"}
+      says: "it found no agent `crewlet`: the call writes it to .agents/agents/crewlet.md in its working directory, and agy drops a definition that does not parse or that an agents.json excludes"
     - match: [{path: ["result", "status"], equals: "ERROR"}]
     - match:
         - {path: ["event"], equals: "step_update"}

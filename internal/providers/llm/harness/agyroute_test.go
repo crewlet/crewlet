@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -34,9 +37,51 @@ func init() {
 			return serverIn(raw)
 		},
 		recorder: func(fakeScript, []byte) (fakeRecorder, error) {
+			agyResolveAgent(os.Args)
 			return &agyRecorder{out: json.NewEncoder(os.Stdout)}, nil
 		},
 	}
+}
+
+// agyResolveAgent plays agy finding the agent --agent names: in the call
+// directory's .agents/agents/<name>.md, its frontmatter naming it; one it
+// cannot find ends the run before any request, its result `unknown agent`,
+// exit 1 (measured on 1.5.30).
+func agyResolveAgent(args []string) {
+	i := slices.Index(args, "--agent")
+	if i < 0 || i+1 >= len(args) {
+		return
+	}
+	name := args[i+1]
+	raw, err := os.ReadFile(filepath.Join(".agents", "agents", name+".md"))
+	if def, ferr := agyFrontmatter(raw); err == nil && ferr == nil && def.Name == name {
+		return
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"event": "result", "result": map[string]any{
+		"status": "ERROR", "response": "", "error": fmt.Sprintf("unknown agent %q (no custom agents are available)", name)}})
+	os.Exit(1)
+}
+
+// agyDefinition is the frontmatter of an Antigravity CLI agent definition.
+type agyDefinition struct {
+	Name     string   `yaml:"name"`
+	Tools    []string `yaml:"tools"`
+	Subagent *bool    `yaml:"subagent"`
+}
+
+// agyFrontmatter reads the frontmatter of an agent definition: YAML between
+// its opening `---` line and the next.
+func agyFrontmatter(raw []byte) (agyDefinition, error) {
+	var def agyDefinition
+	body, ok := strings.CutPrefix(string(raw), "---\n")
+	if !ok {
+		return def, fmt.Errorf("the definition opens with no --- line")
+	}
+	front, _, ok := strings.Cut(body, "\n---\n")
+	if !ok {
+		return def, fmt.Errorf("the definition's frontmatter has no closing --- line")
+	}
+	return def, yaml.Unmarshal([]byte(front), &def)
 }
 
 const agyFakeConversation = "00000000-0000-4000-8000-00000000a6c1"
@@ -279,8 +324,9 @@ func agyHooks(t *testing.T) (harnessprofile.Profile, []agyHook) {
 			Command string `json:"command"`
 		} `json:"hooks"`
 	}
-	if len(profile.SeedFiles) != 1 || json.Unmarshal([]byte(profile.SeedFiles[0].Content), &file) != nil {
-		t.Fatalf("seed files %+v, want the call's hooks.json alone", profile.SeedFiles)
+	seed := agySeed(t, profile, ".agents/hooks.json")
+	if err := json.Unmarshal([]byte(seed.Content), &file); err != nil {
+		t.Fatalf("the call's hooks.json %q: %v", seed.Content, err)
 	}
 	var hooks []agyHook
 	for _, e := range file["crewlet"]["PreToolUse"] {
@@ -319,6 +365,18 @@ func TestAntigravityRefusesAndBacksUpTheSameBuiltins(t *testing.T) {
 	if !slices.Equal(refused, backstop) || !slices.Contains(refused, "search_web") {
 		t.Errorf("the hook refuses %v, the backstop fails %v; want the same, search_web among them", refused, backstop)
 	}
+}
+
+// agySeed is the profile's file seeded into the call's directory at path.
+func agySeed(t *testing.T, profile harnessprofile.Profile, path string) harnessprofile.SeedFile {
+	t.Helper()
+	for _, f := range profile.SeedFiles {
+		if f.Path == path && f.Scope() == harnessprofile.SeedWork {
+			return f
+		}
+	}
+	t.Fatalf("seed files %+v hold no %s in the call's directory", profile.SeedFiles, path)
+	return harnessprofile.SeedFile{}
 }
 
 // agyDeclares is every builtin Antigravity CLI 1.5.30 declares to its model
@@ -492,5 +550,124 @@ func TestAnAntigravityCallPastItsInstructionsBoundIsRefused(t *testing.T) {
 				t.Error("an oversize call sat the entry out")
 			}
 		})
+	}
+}
+
+// agyAdds is every builtin Antigravity CLI 1.5.30 declares beside an agent's
+// own list: its MCP tools, added for a configured server, and manage_task,
+// added to every agent (measured).
+var agyAdds = []string{"call_mcp_tool", "list_resources", "manage_task", "read_resource"}
+
+// agyClass is how a call keeps a builtin from its model: by construction, the
+// agent's list leaving it out, or by the hook, for one agy adds to every
+// agent. The server tools are the call's own.
+var agyClass = map[string]string{
+	"ask_question": "construction", "define_subagent": "construction", "edit_file": "construction",
+	"invoke_subagent": "construction", "manage_subagents": "construction", "read_file": "construction",
+	"run_command": "construction", "run_workflow": "construction", "schedule": "construction",
+	"search_web": "construction", "send_message": "construction", "swarm": "construction",
+	"update_steps": "construction", "write_file": "construction",
+	// No list leaves it out; with no task of the call's running, the most it
+	// answers is that none is (measured on 1.5.30).
+	"manage_task":   "hook",
+	"call_mcp_tool": "server", "list_resources": "server", "read_resource": "server",
+}
+
+// agyAgent is the agent the profile's --agent names, read from its seed.
+func agyAgent(t *testing.T, profile harnessprofile.Profile) (string, agyDefinition) {
+	t.Helper()
+	i := slices.Index(profile.CompleteArgs, "--agent")
+	if i < 0 || i+1 >= len(profile.CompleteArgs) {
+		t.Fatalf("complete_args %q name no --agent", profile.CompleteArgs)
+	}
+	name := profile.CompleteArgs[i+1]
+	seed := agySeed(t, profile, ".agents/agents/"+name+".md")
+	def, err := agyFrontmatter([]byte(seed.Content))
+	if err != nil || def.Name != name {
+		t.Fatalf("the seeded agent %q reads %+v (%v), want it named %q", seed.Content, def, err, name)
+	}
+	return name, def
+}
+
+// AN ANTIGRAVITY CALL NAMES THE AGENT IT SEEDS, which declares no builtin of
+// its own and is no subagent: the --agent the args name is the frontmatter
+// name of the definition seeded in the call's directory.
+//
+// Mutation: drop --agent from the args, or rename the seed.
+func TestAnAntigravityCallNamesTheAgentItSeeds(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	_, def := agyAgent(t, profile)
+	if def.Tools == nil || def.Subagent == nil || *def.Subagent {
+		t.Errorf("the agent declares tools %v, subagent %v; want an empty list set and no subagent", def.Tools, def.Subagent)
+	}
+}
+
+// EVERY BUILTIN IS KEPT FROM AN ANTIGRAVITY MODEL BY CONSTRUCTION OR BY THE
+// HOOK: the agent's list names no construction-class builtin and none of agy's
+// MCP tools (naming one ends the run, measured), the builtins it declares are
+// its list and the four agy adds, and each of those the hook refuses is one
+// of the hook class.
+//
+// Mutation: list a construction-class builtin, or one of the MCP tools.
+func TestEveryAntigravityBuiltinIsKeptByConstructionOrTheHook(t *testing.T) {
+	t.Parallel()
+	profile, hooks := agyHooks(t)
+	_, def := agyAgent(t, profile)
+	if classed := slices.Sorted(maps.Keys(agyClass)); !slices.Equal(classed, agyDeclares) {
+		t.Fatalf("classed %v, want every builtin 1.5.30 declares %v", classed, agyDeclares)
+	}
+	for _, tool := range def.Tools {
+		if c := agyClass[tool]; c != "" && c != "hook" {
+			t.Errorf("the agent lists %s, of the %s class", tool, c)
+		}
+	}
+	declared := slices.Concat(def.Tools, agyAdds)
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+	var hooked []string
+	for _, h := range hooks {
+		hooked = append(hooked, h.tools...)
+	}
+	for _, tool := range declared {
+		switch agyClass[tool] {
+		case "server":
+		case "hook":
+			if !slices.Contains(hooked, tool) {
+				t.Errorf("the model is declared %s, which no hook refuses", tool)
+			}
+		default:
+			t.Errorf("the model is declared %s, of the %q class", tool, agyClass[tool])
+		}
+	}
+}
+
+// AN ANTIGRAVITY CALL THAT FINDS NO AGENT FAILS NAMING THE FILE: agy refuses
+// a run whose agent is missing, does not parse or an agents.json excludes,
+// before any request (measured on 1.5.30), and the run's error names where the
+// call writes it.
+//
+// Mutation: drop the profile's `unknown agent` error_match.
+func TestAnAntigravityCallThatFindsNoAgentFailsNamingTheFile(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("antigravity-cli")
+	if !ok {
+		t.Fatal("no antigravity-cli profile")
+	}
+	hooks := agySeed(t, profile, ".agents/hooks.json")
+	p := fakeAs(t, "antigravity-cli", fakeScript{Responses: []fakeResponse{
+		{Text: "Done.", Usage: fakeUsage{Input: 100, Output: 9}}}}, func(c *Config) {
+		c.Overrides["seed_files"] = []any{map[string]any{"path": hooks.Path, "in": "work", "content": hooks.Content}}
+	})
+	host := newTestHost(t, "search")
+	_, err := p.Complete(t.Context(), phase(host))
+	if err == nil || !strings.Contains(err.Error(), ".agents/agents/crewlet.md") {
+		t.Fatalf("err = %v, want it to name the agent's file", err)
+	}
+	if turns := host.latestTurns(); len(turns) != 0 {
+		t.Errorf("the harness ran: %+v", turns)
 	}
 }
