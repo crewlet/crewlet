@@ -48,9 +48,11 @@ var namedRoutes = []struct {
 	// because they are the same kind of fact — what this seat has said and
 	// remembered — rather than a company-wide listing: what its harness
 	// wrote on each turn, kept when the turn's run ended, and one turn's
-	// transcript under the listing that names it.
+	// transcript under the listing that names it, and its plans under that.
 	{method: "GET", pattern: "/agents/{id}/sessions", what: "executor_sessions", path: map[string]string{"id": "handle"}},
 	{method: "GET", pattern: "/agents/{id}/sessions/{turn_id}", what: "executor_session",
+		path: map[string]string{"id": "handle", "turn_id": "turn_id"}},
+	{method: "GET", pattern: "/agents/{id}/sessions/{turn_id}/plans", what: "executor_session_plans",
 		path: map[string]string{"id": "handle", "turn_id": "turn_id"}},
 	{method: "GET", pattern: "/agents/{id}", what: "agent", path: map[string]string{"id": "id"}},
 	// The literal segment beats the wildcard, so /events/trace/{id} is not

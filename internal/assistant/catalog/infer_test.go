@@ -23,6 +23,7 @@ var readRoutes = []catalog.Route{
 	{Pattern: "GET /agents/{id}/memory"},
 	{Pattern: "GET /agents/{id}/sessions"},
 	{Pattern: "GET /agents/{id}/sessions/{turn_id}"},
+	{Pattern: "GET /agents/{id}/sessions/{turn_id}/plans"},
 	{Pattern: "GET /config"},
 	{Pattern: "GET /config/revisions"},
 	{Pattern: "GET /config/roles/{id}"},
@@ -95,6 +96,17 @@ func realAnswers(t *testing.T) map[string]any {
 			"from": 0,
 			"bounds": map[string]any{"entries": 200, "bytes": 1 << 20, "entry_bytes": 16 << 10,
 				"read_lines": 1 << 20, "read_bytes": 256 << 20},
+			"read_level": "stale",
+			"position":   map[string]any{"stream": "CREWLET_EXECUTOR_LOG", "generation": 1, "seq": 42},
+			"complete":   true,
+		},
+		"GET /agents/{id}/sessions/{turn_id}/plans": map[string]any{
+			"handle": "eng-lead", "session": session, "state": "read",
+			"plans": map[string]any{"kind": "files", "resettable": true, "files": []any{
+				map[string]any{"path": "tasks/s/1.json", "text": `{"subject":"Fix the flaky cache test"}`,
+					"bytes": 37},
+			}},
+			"reset": nil, "bounds": map[string]any{"bytes": 1 << 20, "files": 200},
 			"read_level": "stale",
 			"position":   map[string]any{"stream": "CREWLET_EXECUTOR_LOG", "generation": 1, "seq": 42},
 			"complete":   true,
@@ -311,6 +323,8 @@ func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 		// asks and endings quote it, and the transcript alike.
 		{"GET /agents/{id}/sessions", true, provenance.TrustExternal},
 		{"GET /agents/{id}/sessions/{turn_id}", true, provenance.TrustExternal},
+		// AND ITS PLANS, the harness's model's words read from the same object.
+		{"GET /agents/{id}/sessions/{turn_id}/plans", true, provenance.TrustExternal},
 		// AN INTEGRATION'S FINDINGS AND AN AGENT'S ACCESS carry a vendor's
 		// refusals and names, as the curated read of one agent's access does.
 		{"GET /integrations", true, provenance.TrustExternal},

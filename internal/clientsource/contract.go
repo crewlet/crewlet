@@ -479,6 +479,13 @@ var contract = []Entry{
 	{"SCHEDULE_CONVERSATION_PREFIX", ReadScalar,
 		"internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
 	{"LIVE_KEPT", ReadScalar, "internal/api/queries.TestTheSessionsScreenReadsWhatTheAnswersSend"},
+	{"ExecutorSessionPlansAnswer", ReadInterface,
+		"internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"SessionPlans", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlanFile", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlansReset", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlansBounds", ReadInterface, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
+	{"PlanKind", ReadUnion, "internal/api/queries.TestTheSessionPlansPanelReadsWhatTheAnswerSends"},
 
 	// harnessMemory.ts
 	{"HarnessFileKind", ReadUnion,

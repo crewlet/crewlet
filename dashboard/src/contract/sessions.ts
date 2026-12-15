@@ -420,3 +420,72 @@ export interface ExecutorSessionAnswer {
   position: LogPosition;
   complete: boolean;
 }
+
+/** How a session's harness keeps its plans and task lists
+ *  (`executor.PlanKinds`): in files beside its record, which a person may
+ *  reset; inside the record, read as its newest plan call and never reset; or
+ *  nowhere a session carries. */
+export type PlanKind = "files" | "in_record" | "none";
+
+/** One plan or task file, or the plan call that wrote one: the harness's
+ *  model's words, redacted. */
+export interface PlanFile {
+  /** The file's name, relative to the harness's plan root. */
+  path?: string;
+  /** The call's tool, for a plan read from the record. */
+  tool?: string;
+  /** When the call was recorded. */
+  at?: string;
+  text: string;
+  /** The size of its whole redaction, or as recorded where it was not read
+   *  whole. */
+  bytes: number;
+  cut?: boolean;
+}
+
+/** What a read of a session's plans came to. */
+export interface SessionPlans {
+  kind: PlanKind;
+  /** Why it holds no files, where `kind` is not `files`: the engine's words. */
+  why?: string;
+  resettable: boolean;
+  /** Why a person may not reset them, where not. */
+  not_resettable?: string;
+  files: PlanFile[];
+  /** Why `files` ends before the plans do. */
+  cut?: TranscriptCut;
+}
+
+/** A conversation's newest plan reset. */
+export interface PlansReset {
+  by_kind: string;
+  by: string;
+  at: string;
+  /** It landed after this session's turn read the conversation, so the next
+   *  launch continuing it starts without these plans; false, these plans were
+   *  written since. */
+  pending: boolean;
+  /** When a reset takes effect: the engine's sentence. */
+  applies: string;
+}
+
+/** What every read of a session's plans is held to. */
+interface PlansBounds {
+  bytes: number;
+  files: number;
+}
+
+/** One turn's session and its plans and task lists. */
+export interface ExecutorSessionPlansAnswer {
+  handle: string;
+  session: ExecutorSessionRow;
+  state: TranscriptState;
+  /** Why no plans are read, wherever `state` is not `read`. */
+  why?: string;
+  plans: SessionPlans;
+  reset: PlansReset | null;
+  bounds: PlansBounds;
+  read_level: string;
+  position: LogPosition;
+  complete: boolean;
+}
