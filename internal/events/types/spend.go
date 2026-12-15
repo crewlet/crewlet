@@ -64,11 +64,14 @@ const (
 	SpendWhyModelUsageUnread   SpendGapWhy = "per-model usage unread"
 	SpendWhySubagentsUnsaid    SpendGapWhy = "sub-agents' usage unstated"
 	SpendWhyRolloutUnread      SpendGapWhy = "rollout line past the read bound"
+	SpendWhyRolloutLineTorn    SpendGapWhy = "rollout line torn"
 	SpendWhyNoResponse         SpendGapWhy = "completed turn states no response"
 	SpendWhyResponsesUnread    SpendGapWhy = "responses past the read bound"
 	SpendWhyReportBefore       SpendGapWhy = "opening report missing"
 	SpendWhyReportsMissing     SpendGapWhy = "opening and closing reports missing"
 	SpendWhyReportAfter        SpendGapWhy = "closing report missing"
+	SpendWhySessionUnlisted    SpendGapWhy = "run's session not listed"
+	SpendWhySessionsPastList   SpendGapWhy = "sessions past the listed bound"
 	SpendWhyResultUnread       SpendGapWhy = "result totals unread"
 	SpendWhyStreamUnended      SpendGapWhy = "event stream still being written"
 	SpendWhyStreamChanged      SpendGapWhy = "event stream changed while read"
@@ -87,8 +90,9 @@ const (
 
 // SpendGapWhys is the closed set.
 var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, SpendWhySubagentsUnsaid,
-	SpendWhyRolloutUnread, SpendWhyNoResponse, SpendWhyResponsesUnread, SpendWhyReportBefore,
-	SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhyResultUnread, SpendWhyStreamUnended,
+	SpendWhyRolloutUnread, SpendWhyRolloutLineTorn, SpendWhyNoResponse, SpendWhyResponsesUnread,
+	SpendWhyReportBefore, SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhySessionUnlisted,
+	SpendWhySessionsPastList, SpendWhyResultUnread, SpendWhyStreamUnended,
 	SpendWhyStreamChanged, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
 	SpendWhyRecordChanged, SpendWhyRecordLineUnread, SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread}

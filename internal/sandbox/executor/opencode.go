@@ -1853,10 +1853,11 @@ func (t *openCodeTotals) add(o openCodeTotals) {
 // openCodeRunUsage is what the run whose session is sid spent, from its
 // server's sessions: that session's totals and those of every session under
 // it, each counted once, a subagent's child included. The walk is bounded by
-// the list, itself at most [openCodeTreeSessions]. It also says, for the
-// transcript, where the spend is unknown (the session not listed) or may be
-// short (a full list whose oldest entry is still the run's), else "".
-func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, string) {
+// the list, itself at most [openCodeTreeSessions]. Where the spend is unknown
+// (the session not listed) or may be short (a full list whose oldest entry is
+// still the run's, so a child session may lie past it), it says why
+// ([openCodeEvents.spendGap]) and, for the transcript, in words; else "", "".
+func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, types.SpendGapWhy, string) {
 	children := map[string][]openCodeTotals{}
 	var run *openCodeTotals
 	for i, s := range sessions {
@@ -1868,8 +1869,8 @@ func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, s
 		}
 	}
 	if run == nil {
-		return nil, fmt.Sprintf("this run's session %s was not among the %d sessions its server listed, so "+
-			"what it spent is unknown", sid, len(sessions))
+		return nil, types.SpendWhySessionUnlisted, fmt.Sprintf("this run's session %s was not among the %d "+
+			"sessions its server listed, so what it spent is unknown", sid, len(sessions))
 	}
 	report := &openCodeReport{Data: *run}
 	seen := map[string]bool{sid: true}
@@ -1883,10 +1884,10 @@ func openCodeRunUsage(sid string, sessions []openCodeTotals) (*openCodeReport, s
 		}
 	}
 	if n := len(sessions); n >= openCodeTreeSessions && seen[sessions[n-1].ID] {
-		return report, fmt.Sprintf("this run's sessions may run past the %d its server listed, so it is "+
-			"charged what those spent", n)
+		return report, types.SpendWhySessionsPastList, fmt.Sprintf("this run's sessions may run past the %d "+
+			"its server listed, so it is charged what those spent", n)
 	}
-	return report, ""
+	return report, "", ""
 }
 
 // openCodeInput is the part of a tool call's input a transcript line names.
@@ -1970,6 +1971,9 @@ type openCodeEvents struct {
 	// session's report a continued run's script printed before the run took
 	// it up ([openCodeUsageBefore]).
 	usage, usageBefore *openCodeReport
+	// usageShort is why the sessions listed fall short of the run's
+	// ([openCodeRunUsage]), "" where they hold it whole.
+	usageShort types.SpendGapWhy
 	// beforeUnread is whether a continued run's report before it could not be
 	// read ([openCodeUsageBeforeUnread]).
 	beforeUnread bool
@@ -2060,7 +2064,7 @@ func (d *openCodeEvents) Line(line []byte) {
 	case openCodeUsageEvent:
 		if ev.Sessions != nil {
 			var note string
-			if d.usage, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" {
+			if d.usage, d.usageShort, note = openCodeRunUsage(ev.Session, ev.Sessions.Data); note != "" {
 				d.transcript.add(activityline.Words(activityline.TagNote, note))
 			}
 		}
@@ -2297,17 +2301,23 @@ func (d *openCodeEvents) Requests() int { return d.steps.len() }
 
 // spendGap is how the run's spend falls short of what it spent
 // ([sandbox.Result.SpendGap]): unknown where a run that made a request has no
-// usage report after it, or continued a session whose report before it did not
-// read. Either report the script could not read, past its bound or not JSON,
-// is the gap; OpenCode's own lines state no usage the decoder could sum.
+// usage report after it, or one that does not list its session, or continued a
+// session whose report before it did not read; cut where its sessions may run
+// past the list. Either report the script could not read, past its bound or
+// not JSON, is the gap; OpenCode's own lines state no usage the decoder could
+// sum.
 func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.beforeUnread && d.usage != nil:
 		return types.SpendUnknown, types.SpendWhyReportBefore
 	case d.beforeUnread && d.steps.len() > 0:
 		return types.SpendUnknown, types.SpendWhyReportsMissing
+	case d.usage == nil && d.usageShort != "" && d.steps.len() > 0:
+		return types.SpendUnknown, d.usageShort
 	case d.usage == nil && d.steps.len() > 0:
 		return types.SpendUnknown, types.SpendWhyReportAfter
+	case d.usage != nil && d.usageShort != "":
+		return types.SpendCut, d.usageShort
 	}
 	return "", ""
 }

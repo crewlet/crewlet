@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -440,11 +441,12 @@ func TestAContinuedOpenCodeRunIsChargedWhatItsSessionGained(t *testing.T) {
 // start one of its own. So the run pays its session, its children and theirs,
 // each once, less what a continued session had spent before; never another
 // session's tree its server lists beside it. A run whose session is not listed
-// is charged nothing and says why; one whose sessions may run past the list
-// says so.
+// is charged nothing, its spend unknown; one whose sessions may run past the
+// list is charged what was listed, cut. Each says why.
 //
 // Mutation: drop the walk, stop at the children, count a child listed twice
-// twice, or charge a session the run's does not lead to, and a case goes red.
+// twice, charge a session the run's does not lead to, or mark either short
+// list as its closing report missing or not at all, and a case goes red.
 func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 	t.Parallel()
 	session := func(id, parent string, cost float64, in, out int) string {
@@ -462,6 +464,8 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 		stream []string
 		want   spend
 		note   string
+		gap    types.SpendGap
+		why    types.SpendGapWhy
 	}{
 		"a child's child": {stream: []string{usage("ses_run", append([]string{grandchild, run, child}, beside...)...)},
 			want: spend{input: 11100 + 3*12, output: 2220 + 3, cacheRead: 30, cacheWrite: 6, cost: 0.875}},
@@ -472,15 +476,19 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 			`"cache":{"read":10,"write":2}}}}}`, usage("ses_run", run, child, grandchild)},
 			want: spend{input: 11000 + 2*12, output: 2200 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.375}},
 		"its session not listed": {stream: []string{usage("ses_run", child, grandchild)},
-			note: "this run's session ses_run was not among the 2 sessions its server listed"},
+			note: "this run's session ses_run was not among the 2 sessions its server listed",
+			gap:  types.SpendUnknown, why: types.SpendWhySessionUnlisted},
 		"a full list ending in its own": {stream: []string{usage("ses_run", fullList(run, child)...)},
 			want: spend{input: 1100 + 2*12, output: 220 + 2, cacheRead: 20, cacheWrite: 4, cost: 0.75},
 			note: fmt.Sprintf("this run's sessions may run past the %d its server listed",
-				executor.OpenCodeTreeSessions)},
+				executor.OpenCodeTreeSessions),
+			gap: types.SpendCut, why: types.SpendWhySessionsPastList},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			res := opencode().Parse([]byte(strings.Join(append(tc.stream, `{"type":"text","part":{"text":"done"}}`),
+			// A STEP, so the run made a request its sessions must account for.
+			stream := append([]string{`{"type":"step_start","part":{"messageID":"msg_1"}}`}, tc.stream...)
+			res := opencode().Parse([]byte(strings.Join(append(stream, `{"type":"text","part":{"text":"done"}}`),
 				"\n")))
 			if got := spendOf(res); !got.near(tc.want) {
 				t.Errorf("the run was charged %+v, want %+v", got, tc.want)
@@ -488,6 +496,10 @@ func TestAnOpenCodeRunIsChargedEverySessionUnderItsOwn(t *testing.T) {
 			if tc.note == "" && strings.Contains(res.Transcript, "its server listed") ||
 				!strings.Contains(res.Transcript, tc.note) {
 				t.Errorf("the transcript is %q, want it to say %q", res.Transcript, tc.note)
+			}
+			if res.SpendGap != tc.gap || res.SpendGapWhy != tc.why {
+				t.Errorf("the run's spend is marked %q (%q), want %q (%q)", res.SpendGap, res.SpendGapWhy,
+					tc.gap, tc.why)
 			}
 		})
 	}

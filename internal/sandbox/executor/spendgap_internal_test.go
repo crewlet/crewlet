@@ -82,11 +82,13 @@ func codexRolloutLines(t *testing.T) (raw, wrapped []string) {
 }
 
 // EVERY CODEX GAP IS MARKED: rollout lines that do not read, a completed turn
-// with none appended, and response lines past what the read keeps, cut where a
-// turn was still read and unknown where none was. A rollout read whole has none.
+// with none appended, and response lines past what the read keeps or a usage
+// line torn mid-write (a sub-agent's thread's as its parent's), cut where a turn
+// was still read and unknown where none was. A rollout read whole, or one whose
+// torn line holds no usage, has none.
 //
-// Mutation: drop a case of codexEvents.spendGap, or stop counting a response
-// the bound drops, and a row here goes red.
+// Mutation: drop a case of codexEvents.spendGap, stop counting a response the
+// bound drops, or count a torn turn context as usage, and a row here goes red.
 func TestEveryCodexSpendGapIsMarked(t *testing.T) {
 	t.Parallel()
 	raw, rollout := codexRolloutLines(t)
@@ -126,6 +128,31 @@ func TestEveryCodexSpendGapIsMarked(t *testing.T) {
 	if got, _ := gapOf(unread, strings.Join(append(append([]string{}, rollout...), long, completed), "\n")); got !=
 		types.SpendUnknown {
 		t.Errorf("a rollout with a line past the line bound has gap %q, want unknown", got)
+	}
+	// A TORN LINE: half of one, as grep hands on a thread's last line.
+	torn := func(kind string) string {
+		for _, line := range raw {
+			if strings.Contains(line, `"type":"`+kind+`"`) {
+				return `{"type":"` + codexRolloutEvent + `","line":` + line[:len(line)/2]
+			}
+		}
+		t.Fatalf("the fixture holds no %s line", kind)
+		return ""
+	}
+	usage, context := torn("token_usage_record"), torn("turn_context")
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  types.SpendGap
+	}{
+		{"a usage line after the turns read", append(append([]string{}, rollout...), usage, completed), types.SpendCut},
+		{"a usage line alone", []string{usage}, types.SpendUnknown},
+		{"a turn's context", append(append([]string{}, rollout...), context, completed), ""},
+	} {
+		got, why := gapOf(&codexEvents{}, strings.Join(c.lines, "\n"))
+		if got != c.want || (c.want != "") != (why == types.SpendWhyRolloutLineTorn) {
+			t.Errorf("%s, torn: gap %q (%q), want %q", c.name, got, why, c.want)
+		}
 	}
 }
 
@@ -295,14 +322,14 @@ var usageLines = []types.SpendGapWhy{types.SpendWhyUsageLineUnread}
 var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
 		types.SpendWhySubagentsUnsaid}},
-	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyNoResponse,
-		types.SpendWhyResponsesUnread}},
+	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
+		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread}},
 	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordLineUnread,
 		types.SpendWhyRecordTokensUnread}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
-		types.SpendWhyReportAfter}},
+		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},
 	CopilotName: {Cases: usageLines},
 	GrokName:    {Cases: usageLines},
 	MuseName:    {Cases: usageLines},

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -112,6 +113,9 @@ type codexEvents struct {
 	// response's usage and were not kept: past the bound, or each past the
 	// line bound ([codexEvents.spendGap]).
 	lostResponses int
+	// tornUsage is the rollout lines the script appended that came torn, so
+	// did not decode, and may hold usage ([codexTornUsage]).
+	tornUsage int
 	// read is the rollout lines as read, once the result first asks
 	// ([codexEvents.figures]); every line has been fed by then.
 	read *codexRead
@@ -147,6 +151,9 @@ func (d *codexEvents) Line(line []byte) {
 	d.sawLine = true
 	var ev codexEvent
 	if json.Unmarshal(line, &ev) != nil {
+		if !d.following && codexTornUsage(line) {
+			d.tornUsage++
+		}
 		return
 	}
 	switch ev.Type {
@@ -364,6 +371,21 @@ func codexRolloutSkipped(line LongLine) (response, undecided bool) {
 	return false, false
 }
 
+// codexTornUsage reports whether line, one that did not decode, is a rollout
+// line the script appended ([codexRolloutEvent]) that may hold usage: torn
+// mid-write (Codex killed while a thread, a sub-agent's included, wrote it),
+// which grep ends with a newline all the same ([codexSpawned]). Only a line that
+// opens as a turn's context or an aborted turn holds none.
+func codexTornUsage(line []byte) bool {
+	inner, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte(`{"type":"`+codexRolloutEvent+`","line":`))
+	return ok && !codexNoUsage.Match(inner)
+}
+
+// codexNoUsage matches the head of a rollout line of a kind the script
+// appends ([codexRolloutKinds]) that holds no usage.
+var codexNoUsage = regexp.MustCompile(`^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|` +
+	`event_msg","payload":[{]"type":"turn_aborted")`)
+
 // figures is what the run's appended rollout lines say, and false where the
 // script appended none or they do not read.
 func (d *codexEvents) figures() (codexRollout, bool) {
@@ -389,7 +411,8 @@ func (d *codexEvents) runSpend() (runSpend, bool) {
 
 // spendGap implements [spendGapper]: unknown where the rollout lines did not
 // read, or a turn completed with none appended; where lines that may state a
-// response's usage were not kept, cut, or unknown with no turn read at all.
+// response's usage were not kept, or came torn, cut, or unknown with no turn
+// read at all.
 func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	read, ok := d.figures()
 	switch {
@@ -401,6 +424,10 @@ func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendUnknown, types.SpendWhyResponsesUnread
 	case d.lostResponses > 0:
 		return types.SpendCut, types.SpendWhyResponsesUnread
+	case d.tornUsage > 0 && len(read.Turns()) == 0:
+		return types.SpendUnknown, types.SpendWhyRolloutLineTorn
+	case d.tornUsage > 0:
+		return types.SpendCut, types.SpendWhyRolloutLineTorn
 	}
 	return "", ""
 }
