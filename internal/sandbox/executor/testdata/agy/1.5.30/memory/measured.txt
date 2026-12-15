@@ -40,3 +40,14 @@
 #   150 skills, 1 KB descriptions 55 listed (about 57 KB), the rest named
 #                                 "excluded due to context budget limits"
 #   60 model_decision rules, 1 KB all 60 descriptions listed
+#
+# A skill's name, per start (skills.txt):
+#   skills/gamma/SKILL.md, no name  listed as "gamma", its directory's name
+#   name: "quoted-delta"            listed as quoted-delta, the quotes dropped
+#   skills/alpha, skills/beta, both name: dup
+#                                   ONE listed, alpha's: the directory first
+#                                   in name order (zeta, then beta2, written
+#                                   in that order, both dup2: beta2's listed);
+#                                   the other is neither listed nor named
+#   skills/nest/inner/SKILL.md      not listed: a skill is a directory
+#                                   directly under skills/

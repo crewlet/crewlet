@@ -356,7 +356,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	}
 	var seeded map[string]bool
 	if row.Others != nil {
-		if seeded, _, err = row.Others(ctx, box, paths, read, nil); err != nil {
+		if seeded, err = row.Others(ctx, box, paths, read); err != nil {
 			return err
 		}
 	}
@@ -578,6 +578,41 @@ func (row memoryStore) recordedKeys(recorded map[string]string) map[string]strin
 // [executorkeep.LeftOutNamedMax] it names.
 const memoryOtherKeysNamedMax = 4
 
+// shadowing is each file read lists in a skill of a shared skill scope that
+// takes, from another directory, the name of a skill the launch left there
+// (launched: its config's, the box's setup's or the run's script's, by stored
+// path), even one the run has since removed. Hermes and Antigravity CLI each
+// load one skill of a name, so a seat's would hide the launch's, and is never
+// the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612).
+func (row memoryStore) shadowing(read memoryRead, launched map[string]string) map[string]bool {
+	out := map[string]bool{}
+	listed := read.listed()
+	for _, sc := range row.Scopes {
+		if !sc.Shared || sc.Kind != executorkeep.FileSkill {
+			continue
+		}
+		names := map[string]string{} // a skill's directory: its name
+		for p := range listed {
+			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) {
+				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
+			}
+		}
+		launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
+		for p := range launched {
+			if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) {
+				launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
+			}
+		}
+		isSkill := func(p string) bool { _, ok := names[path.Dir(p)]; return ok && path.Base(p) == executorkeep.SkillFile }
+		for p := range listed {
+			if dir, ok := executorkeep.SkillDir(p, isSkill); ok && launchedNames[names[dir]] && !launchedDirs[dir] {
+				out[p] = true
+			}
+		}
+	}
+	return out
+}
+
 // memoryNeverNamedMax bounds the never-carried paths one take names, the rest
 // counted, as [memoryOtherKeysNamedMax] does: a skill's .git or dependency
 // tree is one path each ([memoryStore.neverInEntries]), and a few show what
@@ -660,17 +695,18 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
-	var seeded, shadowing map[string]bool
+	var seeded map[string]bool
 	if row.Others != nil {
-		launched := maps.Clone(rec.Delivered)
-		if launched == nil {
-			launched = map[string]string{}
-		}
-		maps.Copy(launched, rec.Installed)
-		if seeded, shadowing, err = row.Others(ctx, box, paths, read, launched); err != nil {
+		if seeded, err = row.Others(ctx, box, paths, read); err != nil {
 			return sandbox.MemoryTake{}, err
 		}
 	}
+	launched := maps.Clone(rec.Delivered)
+	if launched == nil {
+		launched = map[string]string{}
+	}
+	maps.Copy(launched, rec.Installed)
+	shadowing := row.shadowing(read, launched)
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]

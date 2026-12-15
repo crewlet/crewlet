@@ -131,6 +131,12 @@ type memoryStore struct {
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers
 
+	// SkillName is the name the harness gives a skill whose SKILL.md is
+	// content in directory dir, set exactly where a scope is a shared skill
+	// one: a seat's skill under a launched skill's name is not the seat's
+	// ([memoryStore.shadowing]).
+	SkillName func(content, dir string) string
+
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
 	// its content, in a directory the script replaces whole. A restore
@@ -176,13 +182,11 @@ type memoryStore struct {
 }
 
 // memoryOthers names, of the files a take or a clear lists under the row's
-// root (read) beside the ones the launch left there (delivered), those a
-// scope holds that are not the seat's: seeded, what the harness put there
-// itself, which a take passes over and a clear keeps; shadowing, what was
-// written under the name of something the launch delivered, which a take
-// leaves out as [executorkeep.LeftDelivered].
-type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead,
-	delivered map[string]string) (seeded, shadowing map[string]bool, err error)
+// root (read), those a scope holds that are not the seat's though no launch
+// left them: what the harness put there itself, which a take passes over and
+// a clear keeps.
+type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
+	seeded map[string]bool, err error)
 
 // memoryScope is one carried directory of a runner's memory.
 type memoryScope struct {
@@ -290,6 +294,7 @@ var harnessMemory = map[string]memoryStore{
 		// loads beside the seat's and a launch keeps by the setup's listing.
 		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions, Shared: true},
 			{Dir: "skills", Kind: executorkeep.FileSkill, Shared: true}},
+		SkillName: agySkillName,
 		// What carrying these would do: put code or configuration into what
 		// the next turn loads (its agents, plugins, hooks, servers and the
 		// files that index them), a session's own record or its sign-in.
@@ -312,7 +317,9 @@ var harnessMemory = map[string]memoryStore{
 			"elsewhere lasts only for this turn.",
 		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
 			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
-			"directory, neither indexed, and a home holding only the two directories loads both. Not carried: " +
+			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
+			"of one name it lists one, the directory first in name order, and names the other nowhere; a skill " +
+			"is a directory directly under skills/, named by its frontmatter, else its directory. Not carried: " +
 			"~/.gemini/skills, where the Gemini CLI runner delivers its tool skills; ~/.gemini/AGENTS.md, " +
 			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
 			"home's agent-definition places"},
@@ -381,7 +388,7 @@ var harnessMemory = map[string]memoryStore{
 		// at v0.23.3), its locks and its drift backups (memory_tool_store.py:735).
 		Never: []string{".hermes/**/.*", ".hermes/**/*.lock", ".hermes/**/*.bak.*", ".hermes/**/node_modules",
 			".hermes/**/venv", ".hermes/**/site-packages", ".hermes/**/__pycache__"},
-		Others: hermesOthers, Installs: hermesInstalls,
+		Others: hermesOthers, SkillName: hermesSkillName, Installs: hermesInstalls,
 		Pins: []memoryPin{
 			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
 			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},

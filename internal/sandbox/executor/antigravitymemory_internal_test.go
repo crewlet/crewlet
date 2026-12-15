@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,5 +130,73 @@ func TestASkillComesBackWithoutWhatItsRowNeverCarriesAndTheTakeSaysSo(t *testing
 		{Path: "skills/lint/rules.json", Why: executorkeep.LeftNeverCarried}}
 	if !reflect.DeepEqual(take.LeftOut.Files, want) || take.LeftOut.More != 0 {
 		t.Errorf("the take left out %+v and %d more, want %+v", take.LeftOut.Files, take.LeftOut.More, want)
+	}
+}
+
+// A SHARED SKILL SCOPE NAMES ITS SKILLS AS ITS HARNESS DOES: a row names a
+// skill's name rule exactly where one of its scopes is a shared skill scope,
+// since a take refuses a seat's skill under a launched skill's name; and agy's
+// rule is the one 1.5.30 was measured listing skills by (its frontmatter's
+// name, quotes dropped, else the directory's; testdata/agy/1.5.30/memory).
+//
+// Mutations, each red: drop a row's SkillName; read agy's name with its quotes.
+func TestASharedSkillScopeNamesItsSkillsAsItsHarnessDoes(t *testing.T) {
+	t.Parallel()
+	for name, row := range harnessMemory {
+		shared := slices.ContainsFunc(row.Scopes, func(s memoryScope) bool {
+			return s.Shared && s.Kind == executorkeep.FileSkill
+		})
+		if shared != (row.SkillName != nil) {
+			t.Errorf("%s's row has a shared skill scope: %v, and names how its skills are named: %v; "+
+				"exactly a shared skill scope's row names it", name, shared, row.SkillName != nil)
+		}
+	}
+	for content, want := range map[string]string{
+		"---\nname: dup\ndescription: d\n---\nbody\n":        "dup",
+		"---\ndescription: d no name\n---\nbody\n":           "gamma",
+		"---\nname: \"quoted-delta\"\ndescription: d\n---\n": "quoted-delta",
+		"no frontmatter\nname: not-this\n":                   "gamma",
+		"---\ndescription: d\n---\nname: past-the-block\n":   "gamma",
+	} {
+		if got := agySkillName(content, "gamma"); got != want {
+			t.Errorf("agy names the skill %q %q, want %q", content, got, want)
+		}
+	}
+}
+
+// A SEAT'S SKILL UNDER A LAUNCHED SKILL'S NAME IS NOT THE SEAT'S (#2612): agy
+// lists one skill of a name, the directory first in name order (measured), so
+// a seat skill named as the setup's would hide it. The take leaves every file
+// of it out as delivered, and takes a seat skill of a name of its own.
+//
+// Mutation, red: take no account of a launched skill's name.
+func TestAnAgySkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	r, ctx, paths := NewAntigravityCLI(), t.Context(), PathsFor(box)
+	root := paths.AgyCustomizations()
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}}
+	if err := r.clearMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "skills/release/SKILL.md", "---\nname: release\ndescription: the setup's\n---\nTag it.\n")
+	if _, err := r.restoreMemory(ctx, box, paths, req); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "skills/a-release/SKILL.md", "---\nname: release\ndescription: the seat's\n---\nShip it.\n")
+	put(t, root, "skills/a-release/notes.md", "notes\n")
+	put(t, root, "skills/deploy/SKILL.md", "---\nname: deploy\ndescription: the seat's\n---\nRun it.\n")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := changesByPath(take)
+	if _, ok := changes["skills/deploy/SKILL.md"]; !ok || len(changes) != 1 {
+		t.Errorf("the take changes %v, want the seat's own deploy skill alone", take.Changes)
+	}
+	want := []executorkeep.LeftOut{{Path: "skills/a-release/SKILL.md", Why: executorkeep.LeftDelivered},
+		{Path: "skills/a-release/notes.md", Why: executorkeep.LeftDelivered}}
+	if !reflect.DeepEqual(take.LeftOut.Files, want) {
+		t.Errorf("the take left out %+v, want %+v", take.LeftOut.Files, want)
 	}
 }

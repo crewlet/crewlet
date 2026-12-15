@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,16 +25,14 @@ const hermesSkillsDir = "skills"
 
 // hermesOthers implements [memoryOthers] for Hermes's skills: a file in a
 // directory of a seeded or hub-installed name, or in no skill's directory (a
-// seeded category's DESCRIPTION.md), is the harness's; one in a directory
-// other than a delivered skill's that takes a delivered skill's name shadows
-// it (condition 4 of #2612).
-func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead,
-	delivered map[string]string) (seeded, shadowing map[string]bool, err error) {
+// seeded category's DESCRIPTION.md), is the harness's. A skill under a
+// delivered skill's name is the take's to refuse ([memoryStore.shadowing]).
+func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool, error) {
 	theirs := map[string]bool{}
 	root := paths.HermesHome()
 	manifest, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".bundled_manifest"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
+		return nil, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
 	}
 	for _, line := range strings.Split(strings.TrimPrefix(string(manifest), "\uFEFF"), "\n") {
 		if name, _, _ := strings.Cut(executorkeep.HermesStrip(line), ":"); executorkeep.HermesStrip(name) != "" {
@@ -53,7 +50,7 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 	}
 	lock, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".hub", "lock.json"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
+		return nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
 	}
 	var hub struct {
 		Installed map[string]struct {
@@ -68,29 +65,16 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 			}
 		}
 	}
-	deliveredNames, deliveredDirs := map[string]bool{}, map[string]bool{}
-	for p := range delivered {
-		if path.Base(p) != "SKILL.md" || !strings.HasPrefix(p, hermesSkillsDir+"/") {
-			continue
-		}
-		// A delivered skill the run removed still owns its name.
-		dir := path.Dir(p)
-		deliveredNames[cmp.Or(names[dir], path.Base(dir))], deliveredDirs[dir] = true, true
-	}
-	seeded, shadowing = map[string]bool{}, map[string]bool{}
+	seeded := map[string]bool{}
 	for p := range listed {
 		if !strings.HasPrefix(p, hermesSkillsDir+"/") {
 			continue
 		}
-		dir, ok := hermesSkillOf(p, names)
-		switch {
-		case !ok || theirs[names[dir]]:
+		if dir, ok := hermesSkillOf(p, names); !ok || theirs[names[dir]] {
 			seeded[p] = true
-		case deliveredNames[names[dir]] && !deliveredDirs[dir]:
-			shadowing[p] = true
 		}
 	}
-	return seeded, shadowing, nil
+	return seeded, nil
 }
 
 // hermesSkillOf is the deepest skill directory of names holding p, and false
