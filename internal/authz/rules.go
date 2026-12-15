@@ -338,6 +338,9 @@ const (
 	// ActionSessionPlansReset is the tool `reset_session_plans`: a person
 	// dropping the plans a seat's conversation carries into its next launch.
 	ActionSessionPlansReset Action = "reset_session_plans"
+	// ActionSeatMemoryDelete is the tool `delete_seat_memory`: a person
+	// deleting a file, or one entry of it, a seat's harness keeps.
+	ActionSeatMemoryDelete Action = "delete_seat_memory"
 
 	// --- using the chat ---------------------------------------------- //
 	//
@@ -1525,6 +1528,10 @@ var rules = map[Action]rule{
 	// A CONVERSATION'S PLANS ARE WHAT ITS SEAT WORKS TOWARD NEXT: resetting
 	// them redirects the work as a note to its turn does, so its lead's too.
 	ActionSessionPlansReset: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// WHAT A SEAT'S HARNESS REMEMBERS is what its next run starts knowing:
+	// deleting it changes that run as a note to its turn does, so its lead's.
+	ActionSeatMemoryDelete: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// A RUN'S QUESTION IS ITS REQUESTER'S TO ANSWER, or the run's seat's lead's:
 	// the tool asks this row about the REQUESTER's seat when the caller is that

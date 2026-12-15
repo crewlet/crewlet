@@ -386,6 +386,8 @@ func fullSurface(t *testing.T) *operator.Server {
 			Instructions: builtin.InstructionsDeps{Store: struct{ builtin.InstructionsStore }{}},
 			// AND A SCHEDULE RUN NOW, which a schedule's page and peek send.
 			ScheduleRuns: builtin.ScheduleRunDeps{Runner: struct{ builtin.ScheduleRunner }{}},
+			// AND A DELETE OF A SEAT'S HARNESS MEMORY, which its Memory section sends.
+			SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: struct{ builtin.SeatMemoryRemover }{}},
 		}),
 		Org:    func() *org.Organization { return nil },
 		Runs:   builtin.RunDeps{Desk: struct{ builtin.RunDesk }{}},

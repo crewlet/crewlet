@@ -4890,7 +4890,7 @@ land, and nothing a call does not name changes:
 | `set_pins` | `views` and `favorites`, each `{add, remove}` or `{set}` — never both, and a bare list is refused naming the shape. The caps are held against the list the change would leave. |
 | `set_priorities` | `handle`, `items` — the whole order, most important first — and `if_match`, the `version` `get_person` answered: given, a reorder against an older record is refused `stale_version`. |
 
-Plus **thirty-two no seat is given**: `list_work_views`, `save_work_view`,
+Plus **thirty-three no seat is given**: `list_work_views`, `save_work_view`,
 `delete_work_view`, `write_work_catalogue`, `get_person`, `work_inbox`,
 `mark_inbox`, `set_pins`, `set_priorities`,
 `remove_work_item`, `restore_work_item`,
@@ -4898,6 +4898,7 @@ Plus **thirty-two no seat is given**: `list_work_views`, `save_work_view`,
 [`answer_executor`](#answering-a-parked-executor),
 [`pause_seat` and `resume_seat`](#pausing-and-resuming-a-seat),
 [`reset_session_plans`](#resetting-a-conversations-plans),
+[`delete_seat_memory`](#deleting-a-seats-harness-memory),
 [`run_schedule`](#running-a-schedule-now),
 [`steer_turn`](#steering-a-running-turn),
 [`atlas_refresh`](#asking-for-a-read-of-an-atlas-source),
@@ -5071,6 +5072,18 @@ They refuse `not_found` for a handle that names no agent seat (a person's seat t
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat.
 
 It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorded", "applies"}`: `applied` means the reset is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `session_plans_reset`; `recorded` is false where a newer reset of the conversation already stood. It refuses `not_found` for a handle naming no agent seat or a turn the log holds no row of, `invalid` for a turn in no conversation or a session whose harness keeps its plans in its record or keeps none (naming which), and `unavailable` while a node applying the executor log does not read a reset yet, during a rolling upgrade.
+
+### Deleting a seat's harness memory
+
+`delete_seat_memory` deletes a file a seat's harness keeps between launches, or one entry of it: the seat's next launch, on any node, starts without it, and a job running now keeps what its harness loaded until it ends. Deleting a file also deletes every index line of the harness's other files that points to it; deleting a file's last entry deletes the file. See [Code Sandbox § Deleting a seat's harness memory](../concepts/code-sandbox.md#deleting-a-seats-harness-memory).
+
+| Tool | Arguments |
+|---|---|
+| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home; `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
+
+**Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
+
+It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies"}` (`entry` only where one was named): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
 
 ### Running a schedule now
 
