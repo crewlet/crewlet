@@ -235,8 +235,9 @@ var alarmMeaning = map[Kind]string{
 		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
 		"has waited that long.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +
-		" spent tokens Crewlet could not read, so its record counts them as zero. " + types.SpendUnreadWords +
-		" It names how many and the newest one's seat, and clears " + spoken(SpendUnreadWindow) +
+		" spent tokens Crewlet could not read whole: none of them (`unknown`, counted as zero) or only " +
+		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
+		" It names how many of each kind and the newest one's seat, and clears " + spoken(SpendUnreadWindow) +
 		" after the newest.",
 	KindReadingCountsOver: "The request counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +

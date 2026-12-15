@@ -2217,15 +2217,14 @@ func (d *openCodeEvents) Requests() int { return d.steps.len() }
 // usage report after it, or continued a session whose report before it did not
 // read. Either report the script could not read, past its bound or not JSON,
 // is the gap; OpenCode's own lines state no usage the decoder could sum.
-func (d *openCodeEvents) spendGap() (types.SpendGap, string) {
+func (d *openCodeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.beforeUnread && d.usage != nil:
-		return types.SpendUnknown, "the session's usage before the run could not be read, so the run's " +
-			"own spend is unknown and the session's lifetime is not charged"
+		return types.SpendUnknown, types.SpendWhyReportBefore
 	case d.beforeUnread && d.steps.len() > 0:
-		return types.SpendUnknown, "neither the session's usage before the run nor after it could be read"
+		return types.SpendUnknown, types.SpendWhyReportsMissing
 	case d.usage == nil && d.steps.len() > 0:
-		return types.SpendUnknown, "the session's usage after the run could not be read"
+		return types.SpendUnknown, types.SpendWhyReportAfter
 	}
 	return "", ""
 }

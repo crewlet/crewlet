@@ -320,10 +320,9 @@ func (d *geminiEvents) statesWhole() bool {
 // read and the run is charged its chat file's sums, which leave out Gemini
 // CLI's own requests the result would have counted. A run with neither is a
 // silent zero, which the collection marks for every harness.
-func (d *geminiEvents) spendGap() (types.SpendGap, string) {
+func (d *geminiEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	if !d.statesWhole() && d.usage != nil {
-		return types.SpendCut, "the run's result totals were not read, so it is charged its chat file's " +
-			"sums, which leave out Gemini CLI's own requests"
+		return types.SpendCut, types.SpendWhyResultUnread
 	}
 	return "", ""
 }

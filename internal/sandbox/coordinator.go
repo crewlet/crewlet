@@ -2806,7 +2806,7 @@ func (c *Coordinator) publishUnread(ctx context.Context, run PendingRun, result 
 
 // unreadSpend is result, of a box that was never read, marked as spending what
 // nobody could read ([Result.SpendGap]) for why.
-func unreadSpend(result Result, why string) Result {
+func unreadSpend(result Result, why types.SpendGapWhy) Result {
 	result.SpendGap, result.SpendGapWhy = types.SpendUnknown, why
 	return result
 }
@@ -2854,7 +2854,7 @@ func (c *Coordinator) meterGap(ctx context.Context, run PendingRun, result Resul
 		level = slog.LevelWarn
 	}
 	log.Log(ctx, level, "sandbox_spend_gap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
-		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap), "why", result.SpendGapWhy,
+		"agent_id", run.AgentID, "harness", run.Harness, "gap", string(gap), "why", string(result.SpendGapWhy),
 		"detail", types.SpendUnreadWords)
 }
 

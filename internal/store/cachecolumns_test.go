@@ -225,7 +225,7 @@ func TestACollectedLaunchIsCountedAsTheExecutorsSpend(t *testing.T) {
 		InputTokens: 9000, OutputTokens: 700, TotalTokens: 9700,
 		CacheReadTokens: 6000, CacheWriteTokens: 1500, CostUSD: 0.42, HarnessTurns: 31,
 		ActivityTranscript: "[tool] bash: go test ./...",
-		SpendGap:           types.SpendCut, SpendGapWhy: "a line past what the read keeps",
+		SpendGap:           types.SpendCut, SpendGapWhy: types.SpendWhyResponsesUnread,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -73,7 +73,7 @@ func (m nodeMeasures) read(ctx context.Context, out *statelog.Reading, now time.
 }
 
 // spendUnread fills the reading with the launches this node's event log keeps
-// from the last [statelog.SpendUnreadWindow] whose spend Crewlet could not read
+// from the last [statelog.SpendUnreadWindow] whose spend Crewlet could not read whole
 // (`spend_unread`). A read that fails reads none and says so: the alarm is
 // judged again on the next pass. A handle an adoption or a close has ended
 // says nothing: the next handle is read on the next pass.
@@ -89,7 +89,7 @@ func (m nodeMeasures) spendUnread(ctx context.Context, out *statelog.Reading, no
 		log.WarnContext(ctx, "engine_spend_unread_unmeasured", "error", err.Error())
 		return
 	}
-	out.SpendUnread, out.SpendUnreadSeat = got.Launches, got.Seat
+	out.SpendUnread, out.SpendUnreadUnknown, out.SpendUnreadSeat = got.Launches, got.Unknown, got.Seat
 	if got.Launches > 0 {
 		out.SpendUnreadAgo = max(now.Sub(got.Newest), 0)
 	}

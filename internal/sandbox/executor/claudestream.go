@@ -363,16 +363,14 @@ func (d *claudeEvents) runSpend() (runSpend, bool) {
 // release states none and the run's sub-agents made requests, so the run is
 // charged its result's main-thread `usage` alone; unknown where it made
 // requests and no result line was read, which states every figure.
-func (d *claudeEvents) spendGap() (types.SpendGap, string) {
+func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case !d.ended && d.requests.len() > 0:
-		return types.SpendUnknown, "the run made requests and its stream carries no result line, which states what it spent"
+		return types.SpendUnknown, types.SpendWhyNoResult
 	case d.unread:
-		return types.SpendCut, "a result's per-model usage could not be read, so the run is charged its " +
-			"main thread's usage alone"
+		return types.SpendCut, types.SpendWhyModelUsageUnread
 	case !d.stated && d.subagent:
-		return types.SpendCut, "this release's result states the main thread's usage alone, and the run's " +
-			"sub-agents made requests"
+		return types.SpendCut, types.SpendWhySubagentsUnsaid
 	}
 	return "", ""
 }

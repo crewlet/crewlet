@@ -61,8 +61,9 @@ func TestEveryClaudeCodeSpendGapIsMarked(t *testing.T) {
 		{"no request", nil, ""},
 	} {
 		got, why := gapOf(&claudeEvents{}, strings.Join(c.lines, "\n"))
-		if got != c.want || (got != "") != (why != "") {
-			t.Errorf("%s: the gap is %q (%q), want %q with a sentence where there is one", c.name, got, why, c.want)
+		if got != c.want || (got != "") != why.Valid() {
+			t.Errorf("%s: the gap is %q (%q), want %q with a reason of the set where there is one", c.name, got,
+				why, c.want)
 		}
 	}
 }

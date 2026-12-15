@@ -213,23 +213,17 @@ func (zeros) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// A GAP'S SENTENCE IS BOUNDED AND REDACTED, AND ONLY A GAP HAS ONE: a runner
-// writes it in its own words from what the box left, which a person reads on
-// the launch record, so it is cut to MaxSpendGapWhyBytes and held to the
-// redactor like every word of the result; a result with no gap carries none.
+// ONLY A GAP HAS A REASON: a result whose spend was read whole carries none
+// to its launch record, and one with a gap keeps its reason as it stands.
 //
-// Mutation: drop the bound, the redaction, or the clearing, and a check goes red.
-func TestAGapsSentenceIsBoundedAndRedacted(t *testing.T) {
+// Mutation: drop the clearing, or clear a gapped result's reason, and this goes red.
+func TestOnlyAGappedResultKeepsItsReason(t *testing.T) {
 	t.Parallel()
-	secret := "ghp_" + strings.Repeat("c", 36)
-	got := boundBox(Result{SpendGap: types.SpendCut,
-		SpendGapWhy: "the line holding " + secret + " was past the bound " + strings.Repeat("x", 2*MaxSpendGapWhyBytes)})
-	if len(got.SpendGapWhy) > MaxSpendGapWhyBytes || strings.Contains(got.SpendGapWhy, secret) ||
-		!strings.HasPrefix(got.SpendGapWhy, "the line holding ") {
-		t.Errorf("the gap's sentence is %d bytes, %q; want its opening within %d, the token redacted",
-			len(got.SpendGapWhy), got.SpendGapWhy[:min(len(got.SpendGapWhy), 80)], MaxSpendGapWhyBytes)
+	got := boundBox(Result{SpendGap: types.SpendCut, SpendGapWhy: types.SpendWhyResponsesUnread})
+	if got.SpendGapWhy != types.SpendWhyResponsesUnread {
+		t.Errorf("a gapped result's reason is %q, want %q", got.SpendGapWhy, types.SpendWhyResponsesUnread)
 	}
-	if got := boundBox(Result{SpendGapWhy: "a sentence with no gap"}); got.SpendGapWhy != "" {
-		t.Errorf("a result with no gap carries the sentence %q", got.SpendGapWhy)
+	if got := boundBox(Result{SpendGapWhy: types.SpendWhyNoResult}); got.SpendGapWhy != "" {
+		t.Errorf("a result with no gap carries the reason %q", got.SpendGapWhy)
 	}
 }

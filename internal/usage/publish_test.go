@@ -639,7 +639,7 @@ func TestASeatsDayCountsItsLaunchesNotReadWhole(t *testing.T) {
 			"agent_id": "seat-1", "role": "Dev", "turn_id": "t2", "iteration": 1,
 			"launch_id": fmt.Sprintf("job-gap-%d", i), "model": "m-1", "provider_key": "primary",
 			"input_tokens": i * 100, "output_tokens": i * 10, "total_tokens": i * 110,
-			"spend_gap": gap, "spend_gap_why": "the box was not read whole",
+			"spend_gap": gap, "spend_gap_why": "box lost before it was read",
 		})
 	}
 	p, _ := newPublisher(t, "node-a", db, db, local(23, 50))

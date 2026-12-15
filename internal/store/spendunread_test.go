@@ -9,14 +9,14 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// THE UNREAD LAUNCHES ARE THE WINDOW'S UNKNOWN ONES: SpendUnread counts the
-// launch records in its window whose spend Crewlet could not read at all, and
-// names the newest one's seat; a cut launch, still charged what was read, and
-// one outside the window are not counted.
+// THE UNREAD LAUNCHES ARE THE WINDOW'S GAPPED ONES: SpendUnread counts the
+// launch records in its window whose spend Crewlet could not read whole, of
+// either kind, says how many read none, and names the newest one's seat; a
+// launch read whole and one outside the window are not counted.
 //
-// Mutation: count every gapped launch, drop the window's bound, or order the
-// newest last, and this goes red.
-func TestTheUnreadLaunchesAreTheWindowsUnknownOnes(t *testing.T) {
+// Mutation: count unknown launches alone, drop the window's bound, or order
+// the newest last, and this goes red.
+func TestTheUnreadLaunchesAreTheWindowsGappedOnes(t *testing.T) {
 	t.Parallel()
 	const launchType = "executor_collected"
 	db := open(t)
@@ -46,8 +46,9 @@ func TestTheUnreadLaunchesAreTheWindowsUnknownOnes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpendUnread: %v", err)
 	}
-	if got.Launches != 2 || got.Seat != "Dev" || !got.Newest.Equal(now.Add(-time.Hour)) {
-		t.Errorf("the window reads %+v, want the 2 unknown launches inside it, the newest Dev's an hour ago", got)
+	if got.Launches != 3 || got.Unknown != 2 || got.Seat != "Ops" || !got.Newest.Equal(now.Add(-30*time.Minute)) {
+		t.Errorf("the window reads %+v, want its 3 gapped launches, 2 unknown, the newest Ops's half an hour ago",
+			got)
 	}
 	none, err := db.SpendUnread(t.Context(), now.Add(-20*time.Minute), now.Add(time.Second))
 	if err != nil || none.Launches != 0 {

@@ -49,3 +49,22 @@ func TestOnlyTheGapsABuildNamesAreValid(t *testing.T) {
 		t.Error("a newer build's gap reads whole, or no gap reads short")
 	}
 }
+
+// A GAP'S REASON IS ONE OF CREWLET'S OWN PHRASES: every reason this build
+// writes is in the closed set, once, and a reason off the wire it does not name
+// is a value, never valid.
+//
+// Mutation: add a reason to the constants but not the set, and this goes red.
+func TestEveryReasonABuildWritesIsItsOwnPhrase(t *testing.T) {
+	t.Parallel()
+	seen := map[SpendGapWhy]bool{}
+	for _, w := range SpendGapWhys {
+		if !w.Valid() || w == "" || seen[w] {
+			t.Errorf("reason %q is empty, invalid or listed twice", w)
+		}
+		seen[w] = true
+	}
+	if SpendGapWhy("the harness said so").Valid() {
+		t.Error("a reason no build names is valid")
+	}
+}

@@ -389,20 +389,17 @@ func (d *codexEvents) runSpend() (runSpend, bool) {
 // spendGap implements [spendGapper]: unknown where the rollout lines did not
 // read, or a turn completed with none appended; where lines that may state a
 // response's usage were not kept, cut, or unknown with no turn read at all.
-func (d *codexEvents) spendGap() (types.SpendGap, string) {
+func (d *codexEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	read, ok := d.figures()
 	switch {
 	case d.rollout.Len() > 0 && !ok:
-		return types.SpendUnknown, "the run's rollout lines could not be read: one is past the line bound"
+		return types.SpendUnknown, types.SpendWhyRolloutUnread
 	case d.completed && d.responses == 0:
-		return types.SpendUnknown, "the run's turn completed and no rollout line it appended states a response"
+		return types.SpendUnknown, types.SpendWhyNoResponse
+	case d.lostResponses > 0 && len(read.Turns()) == 0:
+		return types.SpendUnknown, types.SpendWhyResponsesUnread
 	case d.lostResponses > 0:
-		why := fmt.Sprintf("%d of the run's rollout lines that may state a response's usage were past "+
-			"what the read keeps", d.lostResponses)
-		if len(read.Turns()) == 0 {
-			return types.SpendUnknown, why
-		}
-		return types.SpendCut, why
+		return types.SpendCut, types.SpendWhyResponsesUnread
 	}
 	return "", ""
 }

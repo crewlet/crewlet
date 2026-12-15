@@ -53,6 +53,40 @@ func (g SpendGap) Valid() bool { return slices.Contains(SpendGaps, g) }
 // a newer build writes still marks its run's figure short.
 func (g SpendGap) Gapped() bool { return g != "" }
 
+// SpendGapWhy is why a run's spend was not read whole: one of Crewlet's own
+// phrases, a closed set, so no harness's words ever reach the launch record or
+// a person's screen, and nothing here needs fencing.
+type SpendGapWhy string
+
+// The reasons this build writes, each set by one reader of a run's spend.
+const (
+	SpendWhyNoResult         SpendGapWhy = "result line missing"
+	SpendWhyModelUsageUnread SpendGapWhy = "per-model usage unread"
+	SpendWhySubagentsUnsaid  SpendGapWhy = "sub-agents' usage unstated"
+	SpendWhyRolloutUnread    SpendGapWhy = "rollout line past the read bound"
+	SpendWhyNoResponse       SpendGapWhy = "completed turn states no response"
+	SpendWhyResponsesUnread  SpendGapWhy = "responses past the read bound"
+	SpendWhyReportBefore     SpendGapWhy = "opening report missing"
+	SpendWhyReportsMissing   SpendGapWhy = "opening and closing reports missing"
+	SpendWhyReportAfter      SpendGapWhy = "closing report missing"
+	SpendWhyResultUnread     SpendGapWhy = "result totals unread"
+	SpendWhyStreamUnended    SpendGapWhy = "event stream still being written"
+	SpendWhyStreamChanged    SpendGapWhy = "event stream changed while read"
+	SpendWhyNothingStated    SpendGapWhy = "requests made, no spend stated"
+	SpendWhyBoxLost          SpendGapWhy = "box lost before it was read"
+	SpendWhyStopUnread       SpendGapWhy = "stopped run's box unread"
+)
+
+// SpendGapWhys is the closed set.
+var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, SpendWhySubagentsUnsaid,
+	SpendWhyRolloutUnread, SpendWhyNoResponse, SpendWhyResponsesUnread, SpendWhyReportBefore,
+	SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhyResultUnread, SpendWhyStreamUnended,
+	SpendWhyStreamChanged, SpendWhyNothingStated, SpendWhyBoxLost, SpendWhyStopUnread}
+
+// Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
+// writes is a value this one shows as it stands, never a panic.
+func (w SpendGapWhy) Valid() bool { return slices.Contains(SpendGapWhys, w) }
+
 // SpendUnreadWords is the one sentence the budgets guide, the `spend_unread`
 // alarm and the dashboard say of spend a runner could not read, word for word
 // (TestTheUnreadSpendSentenceIsSaidAlike).

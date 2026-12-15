@@ -21,7 +21,7 @@ func ownMeasuresAlarming() statelog.Reading {
 		BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20, BoxLineResumes: 180 << 20,
 		BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: time.Hour,
 		ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20,
-		SpendUnread: 1, SpendUnreadSeat: "swe", SpendUnreadAgo: time.Hour,
+		SpendUnread: 1, SpendUnreadUnknown: 1, SpendUnreadSeat: "swe", SpendUnreadAgo: time.Hour,
 		ClockSkew: 2 * time.Hour, ClockSkewNodes: 3, ClockSkewApart: true, ClockSkewBound: time.Hour,
 		ObjectiveBurns: []objectives.Burn{{Objective: objectives.SessionCarry, Window: fast,
 			LongRate: 100, ShortRate: 100, LongBad: 10, LongEvents: 10}},

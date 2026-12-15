@@ -837,7 +837,9 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # whole: `unknown` (none read, its box
                            # lost or stopped unread included) or
                            # `cut` (a lower bound), `spend_gap_why`
-                           # saying why
+                           # naming which read fell short in one of
+                           # Crewlet's own phrases (`closing report
+                           # missing`), never a harness's words
 auxiliary_spend            # what auxiliary calls cost for one key —
                            # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider

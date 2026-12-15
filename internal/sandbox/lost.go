@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -222,7 +223,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing: the launch's
 		// record says so, which the cap's alarm and every rollup read
 		// ([Coordinator.publishUnread]).
-		result = unreadSpend(result, "the run's box was lost before what it spent could be read")
+		result = unreadSpend(result, types.SpendWhyBoxLost)
 		run.Launch = c.publishUnread(ctx, run, result)
 		outcome.SpendGap = result.SpendGap
 	}

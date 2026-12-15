@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -191,7 +192,7 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 		// A JOB THAT RAN AND COULD NOT BE READ spent what nobody read: unknown,
 		// never nothing ([Coordinator.publishUnread]). One with no command
 		// never started, and spent nothing.
-		result = unreadSpend(result, "the stopped run's box could not be read for what it spent")
+		result = unreadSpend(result, types.SpendWhyStopUnread)
 		collection.SpendGap = result.SpendGap
 		collection.Published = c.publishUnread(ctx, run, result).Published
 	}

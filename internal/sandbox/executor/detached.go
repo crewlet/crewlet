@@ -324,7 +324,7 @@ type sessionTotals interface {
 // read could have found it (docs/guides/budgets-and-spend.md).
 type spendGapper interface {
 	// spendGap is that gap and its sentence, "" for none.
-	spendGap() (types.SpendGap, string)
+	spendGap() (types.SpendGap, types.SpendGapWhy)
 }
 
 // runSpender is a decoder that read the run's OWN spend off its stream: the
@@ -1254,7 +1254,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		inFlight  int
 		undecided int
 		gap       types.SpendGap
-		gapWhy    string
+		gapWhy    types.SpendGapWhy
 	)
 	var last streamLast
 	if out.Events {
@@ -1899,7 +1899,7 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
 			stream.from+read.read, stream.size))
 		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal},
-			gap: types.SpendUnknown, gapWhy: "the run's event stream changed while it was read"}, refusal, nil
+			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged}, refusal, nil
 	case !read.whole():
 		decoded.result.Transcript = strings.TrimSpace(unendedNote() + "\n" + decoded.result.Transcript)
 		if !decoded.ended {
@@ -1915,10 +1915,6 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	return decoded, "", nil
 }
 
-// unendedSpend is the gap sentence of a run whose event stream had not said how
-// it ended when its collection read it.
-const unendedSpend = "the run's event stream was still being written when it was read"
-
 // unended is d of a stream that had not said how its run ended: what the run
 // spent since was not read either, so its spend is at least what it stated so
 // far, or unknown, unless its decoder found a gap of its own.
@@ -1926,7 +1922,7 @@ func (d decodedStream) unended() decodedStream {
 	if d.gap != "" {
 		return d
 	}
-	d.gap, d.gapWhy = types.SpendUnknown, unendedSpend
+	d.gap, d.gapWhy = types.SpendUnknown, types.SpendWhyStreamUnended
 	if d.spent != nil {
 		d.gap = types.SpendCut
 	}
@@ -1941,8 +1937,7 @@ func silentZero(result sandbox.Result, spent *runSpend, requests int) sandbox.Re
 		return result
 	}
 	result.SpendGap = types.SpendUnknown
-	result.SpendGapWhy = fmt.Sprintf("the run made %d request(s) and nothing it left states what they spent",
-		requests)
+	result.SpendGapWhy = types.SpendWhyNothingStated
 	return result
 }
 
@@ -2046,7 +2041,7 @@ type decodedStream struct {
 	// gap and gapWhy are how the spend read off the stream falls short
 	// ([spendGapper], [Runner.decodeStream]).
 	gap    types.SpendGap
-	gapWhy string
+	gapWhy types.SpendGapWhy
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy
