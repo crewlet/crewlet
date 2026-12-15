@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +83,40 @@ func TestAClaudeRunIsChargedWhatItsOwnResultsStated(t *testing.T) {
 		cacheRead: 100 + 150 + 50, cacheWrite: 1 + 1 + 1, cost: 0.10 + 0.12 + 0.08}
 	if got := spendOf(res); !got.near(want) {
 		t.Fatalf("the run was charged %+v, want what its results stated, %+v", got, want)
+	}
+}
+
+// A CLAUDE CODE RUN IS CHARGED ITS SUB-AGENTS' REQUESTS. Recorded on 2.1.310
+// against a scripted API (testdata/claude/2.1.310/subagents-stream.jsonl, the
+// stream's assistant and result lines): nine requests of 100 in and 20 out,
+// four of them a foreground and a background sub-agent's. The results' `usage`
+// is the main thread's alone (400 then 100 in); their per-run figures are all
+// nine requests', 900 in, 180 out and $0.0054, which the run is charged.
+//
+// Mutation: charge the results' `usage`, and the sub-agents' 400 in go
+// uncharged.
+func TestAClaudeRunIsChargedItsSubAgentsRequests(t *testing.T) {
+	t.Parallel()
+	stream, err := os.ReadFile(filepath.Join("testdata", "claude", "2.1.310", "subagents-stream.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(stream)), "\n")
+	runner := executor.NewClaudeCode()
+	b := box(t, runner)
+	p := paths(b)
+	b.Put(p.Stream(), string(stream))
+	b.Put(p.Result(), lines[len(lines)-1])
+	b.Put(p.ExitCode(), "0")
+
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	want := spend{input: 9 * 100, output: 9 * 20, cost: 9 * 0.0006}
+	if got := spendOf(res); !got.near(want) {
+		t.Fatalf("the run was charged %+v, want its nine requests', its sub-agents' four among them, %+v",
+			got, want)
 	}
 }
 
