@@ -10,8 +10,10 @@ import (
 // per turn that left one (ADR-0204). A kept home is a claim holding its own
 // record, so a deleted claim says nothing of why it went: whichever node
 // deletes one writes why here first, and the conversation's next turn, on any
-// node, reads it. In the positions register, which no clock ages: the box
-// meter's pass removes a record its age after its last write.
+// node, reads it. In the positions register, which no clock ages: the
+// maintenance sweep removes a record its age after its last write
+// (internal/maintenance's KeptHomeJobs). Nothing writes one blind, so a writer
+// that lost its race reads what the winner wrote before it judges again.
 type KeptHomes interface {
 	// KeptHome is turn's record, false where it left no home.
 	KeptHome(ctx context.Context, turn string) (KeptHome, bool, error)
@@ -20,8 +22,9 @@ type KeptHomes interface {
 	// CreateKeptHome writes h only where its turn has no record, and reports
 	// whether it did.
 	CreateKeptHome(ctx context.Context, h KeptHome) (bool, error)
-	// PutKeptHome writes h over whatever its turn's record says.
-	PutKeptHome(ctx context.Context, h KeptHome) error
+	// UpdateKeptHome writes h over its turn's record at h.Version, reporting
+	// whether that version still held. A version of zero never holds.
+	UpdateKeptHome(ctx context.Context, h KeptHome) (bool, error)
 	// DeleteKeptHome removes turn's record at a version, reporting whether
 	// that version still held. A version of zero never holds.
 	DeleteKeptHome(ctx context.Context, turn string, version uint64) (bool, error)

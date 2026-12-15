@@ -43,18 +43,21 @@ func (f *Fleet) ListKeptHomes(context.Context) ([]coord.KeptHome, error) {
 
 // CreateKeptHome writes h only where its turn has no record.
 func (f *Fleet) CreateKeptHome(_ context.Context, h coord.KeptHome) (bool, error) {
-	return f.writeKeptHome(h, true)
+	h.Version = 0
+	return f.writeKeptHome(h)
 }
 
-// PutKeptHome writes h over whatever its turn's record says.
-func (f *Fleet) PutKeptHome(_ context.Context, h coord.KeptHome) error {
-	_, err := f.writeKeptHome(h, false)
-	return err
+// UpdateKeptHome writes h over its turn's record at h.Version.
+func (f *Fleet) UpdateKeptHome(_ context.Context, h coord.KeptHome) (bool, error) {
+	if h.Version == 0 {
+		return false, h.Validate()
+	}
+	return f.writeKeptHome(h)
 }
 
 // writeKeptHome writes h, stamped on the twin's clock as the register stamps
-// it, only where its turn has no record where fresh says so.
-func (f *Fleet) writeKeptHome(h coord.KeptHome, fresh bool) (bool, error) {
+// it, where its turn's record stands at h.Version: zero for none.
+func (f *Fleet) writeKeptHome(h coord.KeptHome) (bool, error) {
 	if err := h.Validate(); err != nil {
 		return false, err
 	}
@@ -63,7 +66,7 @@ func (f *Fleet) writeKeptHome(h coord.KeptHome, fresh bool) (bool, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, held := f.keptHomes.records[h.Turn]; held && fresh {
+	if held := f.keptHomes.records[h.Turn]; held.Version != h.Version {
 		return false, nil
 	}
 	h.StoredAt = stamp[coord.InPositions](f)

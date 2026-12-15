@@ -24,14 +24,15 @@ import (
 // box and box home used is counted: the fleet's coordination store
 // ([coord.BoxUses], [coord.BoxMeters], [coord.BoxHomeMeters]), so every node
 // asks the same size and each box and home is counted once; and why each kept
-// home went ([coord.KeptHomes]), dated on that store's clock.
+// home went ([coord.KeptHomes]).
 type KubeUses interface {
 	SeatBoxUse(ctx context.Context, seat uuid.UUID) (coord.SeatBoxUse, bool, error)
 	PutSeatBoxUse(ctx context.Context, u coord.SeatBoxUse) error
 	coord.BoxMeters
 	coord.BoxHomeMeters
-	coord.KeptHomes
-	coord.StoreClocks
+	KeptHome(ctx context.Context, turn string) (coord.KeptHome, bool, error)
+	CreateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error)
+	UpdateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error)
 }
 
 const (

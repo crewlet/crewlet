@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -16,6 +17,35 @@ type KeptHomesNode struct {
 	rig     *coordRig
 	manager *Manager
 	meter   *keptMeterSpy
+
+	// BeforeTake runs once, as the next take reaches the home's record: after
+	// the launch read it waiting.
+	BeforeTake func()
+	// NoLead is a launch whose lead was read while the home could not be, and
+	// KeptOn the node its base turn's end named as keeping its box.
+	NoLead bool
+	KeptOn string
+}
+
+// hookedHomes is a node's kubernetes cell, its records the node's to hook.
+type hookedHomes struct {
+	*KubeHomes
+	node *KeptHomesNode
+}
+
+func (h hookedHomes) KeptRecords() KeptBoxes { return hookedRecords{h.KubeHomes.KeptRecords(), h.node} }
+
+type hookedRecords struct {
+	KeptBoxes
+	node *KeptHomesNode
+}
+
+func (r hookedRecords) Take(ctx context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+	if hook := r.node.BeforeTake; hook != nil {
+		r.node.BeforeTake = nil
+		hook()
+	}
+	return r.KeptBoxes.Take(ctx, box, turn, by)
 }
 
 // NewKeptHomesNode is a node of homes at now, its conversation's last turn t1
@@ -23,21 +53,23 @@ type KeptHomesNode struct {
 func NewKeptHomesNode(t *testing.T, homes *KubeHomes, now time.Time) *KeptHomesNode {
 	t.Helper()
 	rig := newCoordRig(t)
-	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: homes},
+	n := &KeptHomesNode{rig: rig, meter: &keptMeterSpy{}}
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Kubernetes: hookedHomes{homes, n}},
 		Runners: map[string]Runner{"claude-code": rig.runner}})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
 	rig.now = now
 	rig.coordinator.SetManager(m)
-	logbook, meter := newConversationLog(), &keptMeterSpy{}
+	logbook := newConversationLog()
 	logbook.endedTurn(t, "t1", "s-t1", "t1's")
 	rig.coordinator.restore = logbook
 	rig.coordinator.kept.store, rig.coordinator.kept.heads = newKeptStore(), headsSpy{}
-	rig.coordinator.kept.meter = meter
+	rig.coordinator.kept.meter = n.meter
 	rig.coordinator.keep = &sessionKeep{policy: SessionPolicy{Keep: true, KeptOnRead: true},
 		now: func() time.Time { return rig.now }}
-	return &KeptHomesNode{rig: rig, manager: m, meter: meter}
+	n.manager = m
+	return n
 }
 
 // Pass moves the node's clocks, its runs bucket's among them, on by d.
@@ -74,9 +106,13 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 	t.Helper()
 	req := launchReq(turn)
 	req.Spec, req.Setup = spec, setup
+	req.Spec.Harness = "claude-code"
 	req.Session = &SessionContinuation{Base: true, Brief: leadWords["Brief"], Replaced: leadWords["Replaced"]}
 	opened := PendingRun{TurnID: turn, AgentHandle: "swe",
-		Base: &ConversationBase{Session: &BaseSession{Turn: base}}}
+		Base: &ConversationBase{Session: &BaseSession{Turn: base, KeptOn: n.KeptOn}}}
+	if n.NoLead {
+		req.Session.Brief = ""
+	}
 	before := len(n.meter.said())
 	took := n.rig.coordinator.takeKept(t.Context(), n.manager, req, opened)
 	counted := n.meter.said()[before:]
@@ -89,9 +125,17 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 // Left is what a launch's lead reads of the home base left.
 func (n *KeptHomesNode) Left(t *testing.T, base string) (KeptBox, bool) {
 	t.Helper()
-	r, found, err := n.rig.coordinator.KeptBoxOf(t.Context(), base)
+	r, found, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, "")
 	if err != nil {
 		t.Fatalf("KeptBoxOf(%s): %v", base, err)
 	}
 	return r, found
+}
+
+// LeadRead is the error a launch's lead reads the box base left with, its end
+// having named keptOn.
+func (n *KeptHomesNode) LeadRead(t *testing.T, base, keptOn string) error {
+	t.Helper()
+	_, _, err := n.rig.coordinator.KeptBoxOf(t.Context(), base, keptOn)
+	return err
 }

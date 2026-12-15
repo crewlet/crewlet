@@ -476,7 +476,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	}},
 	"KeptBoxOf": {{
 		name: "a next turn's launch reading the box its last turn left",
-		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1") },
+		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.KeptBoxOf(t.Context(), "t1", "") },
 	}},
 	// A read of the log moves no run, so neither drive can stop one: the
 	// property holds trivially, sealing off or naming a box.

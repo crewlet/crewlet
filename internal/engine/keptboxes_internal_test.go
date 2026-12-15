@@ -59,8 +59,9 @@ func TestAKeptBoxsRecordOutlivesItsNodesRestart(t *testing.T) {
 }
 
 // ONE NEXT TURN TAKES A KEPT BOX, however many race for it, and none takes it
-// for a turn its record does not name, nor once its box is gone. Mutation:
-// drop the empty taker from Take's condition, and every racer takes it.
+// for a turn its record does not name, nor once its box is gone, which it is
+// told by why. Mutation: drop the empty taker from Take's condition, and every
+// racer takes it; answer taken for a box evicted or released, and it goes red.
 func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
@@ -69,8 +70,8 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	if err := kept.Keep(t.Context(), keptRecord("box-1", "turn-1", at)); err != nil {
 		t.Fatalf("Keep: %v", err)
 	}
-	if took, err := kept.Take(t.Context(), "box-1", "turn-0", "next-x"); err != nil || took {
-		t.Fatalf("a take for a turn the record does not name = %v, %v; want refused", took, err)
+	if lost, err := kept.Take(t.Context(), "box-1", "turn-0", "next-x"); err != nil || lost != executorkeep.BoxTaken {
+		t.Fatalf("a take for a turn the record does not name = %q, %v; want taken", lost, err)
 	}
 	var (
 		wg   sync.WaitGroup
@@ -79,12 +80,12 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	)
 	for _, by := range []string{"next-a", "next-b", "next-c", "next-d"} {
 		wg.Go(func() {
-			took, err := kept.Take(t.Context(), "box-1", "turn-1", by)
+			lost, err := kept.Take(t.Context(), "box-1", "turn-1", by)
 			if err != nil {
 				t.Errorf("Take(%s): %v", by, err)
 				return
 			}
-			if took {
+			if lost == "" {
 				mu.Lock()
 				wins = append(wins, by)
 				mu.Unlock()
@@ -105,8 +106,8 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	if err := kept.Keep(t.Context(), gone); err != nil {
 		t.Fatalf("Keep: %v", err)
 	}
-	if took, err := kept.Take(t.Context(), "box-2", "turn-2", "next-e"); err != nil || took {
-		t.Fatalf("a take of an evicted box = %v, %v; want refused", took, err)
+	if lost, err := kept.Take(t.Context(), "box-2", "turn-2", "next-e"); err != nil || lost != executorkeep.BoxEvicted {
+		t.Fatalf("a take of an evicted box = %q, %v; want evicted", lost, err)
 	}
 	if err := kept.Forget(t.Context(), sandbox.KeptBox{Box: "box-2"}); err != nil {
 		t.Fatalf("Forget: %v", err)
@@ -114,20 +115,24 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	if err := kept.Forget(t.Context(), sandbox.KeptBox{Box: "box-2"}); err != nil {
 		t.Fatalf("Forget of a record already gone: %v", err)
 	}
+	if lost, err := kept.Take(t.Context(), "box-2", "turn-2", "next-e"); err != nil || lost != executorkeep.BoxUnkept {
+		t.Fatalf("a take of a box released since it was listed = %q, %v; want not_kept", lost, err)
+	}
 }
 
 // boxesLeftOf answers the box a node keeps of one turn, kept, and the sealed
 // box the log names of it, sealed, counting the sealed reads.
 type boxesLeftOf struct {
 	kept       *sandbox.KeptBox
+	keptErr    error
 	sealed     *executorkeep.BoxArchiveRow
 	sealedErr  error
 	sealedRead int
 }
 
-func (b *boxesLeftOf) KeptBoxOf(_ context.Context, turn string) (sandbox.KeptBox, bool, error) {
-	if b.kept == nil || b.kept.Turn != turn {
-		return sandbox.KeptBox{}, false, nil
+func (b *boxesLeftOf) KeptBoxOf(_ context.Context, turn, _ string) (sandbox.KeptBox, bool, error) {
+	if b.keptErr != nil || b.kept == nil || b.kept.Turn != turn {
+		return sandbox.KeptBox{}, false, b.keptErr
 	}
 	return *b.kept, true, nil
 }
@@ -145,11 +150,13 @@ func (b *boxesLeftOf) SealedBoxOf(_ context.Context, handle, turn string) (execu
 // A NEXT TURN'S LEAD IS WRITTEN FOR THE BOX ITS LAST TURN LEFT, WHEREVER IT IS:
 // kept on this node and waiting, the in-place lead and no read of the log; kept
 // here but taken or gone, neither; kept nowhere here, the sealed box the log
-// names for the seat's turn, read once; and a read that fails, neither, so the
-// launch takes no box.
+// names for the seat's turn, read once; and a read of the log that fails,
+// neither, so the launch takes no box. A read of the kept boxes that fails
+// costs no sealed box its lead, and with none is said lost.
 //
 // Mutation: read the sealed box under another seat, beside a kept one, or keep
-// it on a failed read, and this goes red.
+// it on a failed read, or return on a failed read of the kept boxes, and this
+// goes red.
 func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 	t.Parallel()
 	at := time.Now().UTC()
@@ -167,6 +174,11 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 		"sealed":             {left: boxesLeftOf{sealed: sealed}, seals: true, reads: 1},
 		"kept nowhere":       {left: boxesLeftOf{}, reads: 1},
 		"a read that failed": {left: boxesLeftOf{sealed: sealed, sealedErr: errors.New("no quorum")}, reads: 1},
+		"kept boxes unread, sealed": {left: boxesLeftOf{keptErr: errors.New("no API server"), sealed: sealed},
+			seals: true, reads: 1},
+		"kept boxes unread, none sealed": {left: boxesLeftOf{keptErr: errors.New("no API server")}, lost: true, reads: 1},
+		"neither read": {left: boxesLeftOf{keptErr: errors.New("no API server"),
+			sealedErr: errors.New("no quorum")}, lost: true, reads: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -215,9 +227,10 @@ func (m *movingTo) moveKept(_ context.Context, ask keptAsk) movedBox {
 // node, then reads the row again, after the answer, and writes the restored
 // lead only where the row names the object the keeper answered with; any
 // other row, or an answer naming no object, starts it in a new box, told why.
+// All of it the same where this node's own read of the kept boxes failed.
 //
-// Mutation: restore whatever row the log names after the answer, or ask
-// nobody, and a case goes red.
+// Mutation: restore whatever row the log names after the answer, ask nobody,
+// or ask nobody once the kept boxes could not be read, and a case goes red.
 func TestANextTurnRestoresOnlyTheRowItsKeeperNamed(t *testing.T) {
 	t.Parallel()
 	named := &executorkeep.BoxArchiveRow{Handle: "swe", Turn: "turn-1"}
@@ -229,15 +242,20 @@ func TestANextTurnRestoresOnlyTheRowItsKeeperNamed(t *testing.T) {
 		then    *executorkeep.BoxArchiveRow
 		seals   bool
 		unmoved executorkeep.BoxLoss
+		unread  error
 	}{
 		"sealed and named":      {moved: movedBox{object: named.Object.Key.String()}, then: named, seals: true},
 		"sealed, another named": {moved: movedBox{object: named.Object.Key.String()}, then: &other, unmoved: executorkeep.BoxArchiveMissing},
 		"sealed, nothing named": {moved: movedBox{object: named.Object.Key.String()}, unmoved: executorkeep.BoxArchiveMissing},
 		"not sealed":            {moved: movedBox{loss: executorkeep.BoxArchiveSlow}, unmoved: executorkeep.BoxArchiveSlow},
+		"kept boxes unread, sealed and named": {moved: movedBox{object: named.Object.Key.String()}, then: named,
+			seals: true, unread: errors.New("no API server")},
+		"kept boxes unread, not sealed": {moved: movedBox{loss: executorkeep.BoxArchiveSlow},
+			unmoved: executorkeep.BoxArchiveSlow, unread: errors.New("no API server")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			left := boxesLeftOf{}
+			left := boxesLeftOf{keptErr: tc.unread}
 			mover := &movingTo{moved: tc.moved, then: tc.then, left: &left}
 			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1", KeptOn: "node-a"}}
 			got := keptBoxBasis(t.Context(), &left, mover, boxAsker{handle: "swe", turn: "turn-2",

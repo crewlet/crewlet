@@ -779,7 +779,8 @@ type BaseBasis struct {
 	// home sealed to move, as the executor log names it (internal/sandbox's
 	// SealedBoxOf), nil where it does not: read once, for its lead here and
 	// for the launch's restore. BoxLost says the box was kept and went on with
-	// another turn or is gone, why the launch's to say.
+	// another turn or is gone, or its record could not be read: which, the
+	// launch's to say.
 	Box     *KeptBoxBasis
 	KeptOn  string
 	Sealed  *executorkeep.BoxArchiveRow

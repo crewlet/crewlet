@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -28,16 +29,19 @@ func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
 	return nil
 }
 
-func (s *keptStore) Take(_ context.Context, box, turn, by string) (bool, error) {
+func (s *keptStore) Take(_ context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.boxes[box]
-	if !ok || r.Turn != turn || !r.waiting() {
-		return false, nil
+	switch r, ok := s.boxes[box]; {
+	case !ok:
+		return executorkeep.BoxUnkept, nil
+	case r.Turn != turn || !r.waiting():
+		return cmp.Or(r.Gone, executorkeep.BoxTaken), nil
+	default:
+		r.TakenBy = by
+		s.boxes[box] = r
+		return "", nil
 	}
-	r.TakenBy = by
-	s.boxes[box] = r
-	return true, nil
 }
 
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {

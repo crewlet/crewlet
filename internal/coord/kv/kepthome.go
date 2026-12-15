@@ -45,13 +45,13 @@ func (f *FleetStore) CreateKeptHome(ctx context.Context, h coord.KeptHome) (bool
 	return created, err
 }
 
-// PutKeptHome writes h over whatever its turn's record says.
-func (f *FleetStore) PutKeptHome(ctx context.Context, h coord.KeptHome) error {
+// UpdateKeptHome writes h over its turn's record at h.Version.
+func (f *FleetStore) UpdateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error) {
 	if err := h.Validate(); err != nil {
-		return err
+		return false, err
 	}
-	_, err := keptHomeClass.put(ctx, f, h.Turn, h)
-	return err
+	_, updated, err := keptHomeClass.update(ctx, f, h.Turn, h, h.Version)
+	return updated, err
 }
 
 // DeleteKeptHome removes turn's record at a version.

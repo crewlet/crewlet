@@ -50,7 +50,7 @@ func runnerWrote(t *testing.T, rig *coordRig, read *ConversationBase,
 
 	t.Helper()
 	ctx := t.Context()
-	r, found, err := rig.coordinator.KeptBoxOf(ctx, read.Session.Turn)
+	r, found, err := rig.coordinator.KeptBoxOf(ctx, read.Session.Turn, read.Session.KeptOn)
 	if err != nil {
 		t.Fatalf("reading the box kept of %s: %v", read.Session.Turn, err)
 	}
@@ -149,8 +149,8 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			setup: "setup-2", lead: "Mismatch", counts: "fresh/mismatch", moved: executorkeep.BoxMismatch},
 		"taken by another turn": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if took, err := rig.coordinator.kept.store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || !took {
-					t.Fatalf("Take = %v, %v", took, err)
+				if lost, err := rig.coordinator.kept.store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != "" {
+					t.Fatalf("Take = %q, %v", lost, err)
 				}
 				return nil, ""
 			},

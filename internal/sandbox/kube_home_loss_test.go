@@ -3,7 +3,6 @@ package sandbox_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -87,12 +86,7 @@ func TestANextTurnIsCountedByWhyItsKeptHomeWent(t *testing.T) {
 			}
 		}, executorkeep.BoxClaimUnreachable},
 		{"deleted outside the engine", func(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, _ *sandbox.KeptHomesNode) {
-			for _, claim := range f.cluster.Claims() {
-				if err := f.cluster.API().Core.CoreV1().PersistentVolumeClaims(kubeNamespace).Delete(t.Context(),
-					claim, metav1.DeleteOptions{}); err != nil {
-					t.Fatalf("deleting the claim: %v", err)
-				}
-			}
+			deleteClaims(t, f)
 		}, executorkeep.BoxGone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,8 +165,8 @@ func TestAHomeTakenSinceItWasReadKeepsItsClaimAndIsToldTaken(t *testing.T) {
 						}
 						return false, nil, nil
 					})
-			} else if won, err := homes.KeptRecords().Take(t.Context(), box, "t1", "t2"); err != nil || !won {
-				t.Fatalf("Take = %v, %v; want it won", won, err)
+			} else if lost, err := homes.KeptRecords().Take(t.Context(), box, "t1", "t2"); err != nil || lost != "" {
+				t.Fatalf("Take = %q, %v; want it won", lost, err)
 			}
 			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
 			node.Drop(t, read, executorkeep.BoxAged)
@@ -200,20 +194,86 @@ func TestAHomeTakenSinceItWasReadKeepsItsClaimAndIsToldTaken(t *testing.T) {
 	}
 }
 
-// losslessUses is a fleet's store that answers nothing of kept homes.
-type losslessUses struct{ sandbox.KubeUses }
+// lossUses is a fleet's store whose records of kept homes a case fails or
+// races, and which answers no caller gone, as the broker's does not.
+type lossUses struct {
+	sandbox.KubeUses
+	down atomic.Bool
+	// beforeRead and beforeWrite each run once, at the next read and write.
+	beforeRead, beforeWrite func()
+}
 
 var errNoQuorum = errors.New("no quorum")
 
-func (losslessUses) KeptHome(context.Context, string) (coord.KeptHome, bool, error) {
-	return coord.KeptHome{}, false, errNoQuorum
+func (u *lossUses) reach(ctx context.Context, hook *func()) error {
+	if run := *hook; run != nil {
+		*hook = nil
+		run()
+	}
+	if u.down.Load() {
+		return errNoQuorum
+	}
+	return ctx.Err()
 }
 
-func (losslessUses) PutKeptHome(context.Context, coord.KeptHome) error { return errNoQuorum }
+func (u *lossUses) KeptHome(ctx context.Context, turn string) (coord.KeptHome, bool, error) {
+	if err := u.reach(ctx, &u.beforeRead); err != nil {
+		return coord.KeptHome{}, false, err
+	}
+	return u.KubeUses.KeptHome(ctx, turn)
+}
 
-// A STORE THAT CANNOT BE WRITTEN HOLDS UP NO DROP, AND ONE THAT CANNOT BE READ
-// IS NO ANSWER: the home goes all the same, and the next turn's is counted
-// `failed`, never as a box that was not kept.
+func (u *lossUses) CreateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error) {
+	if err := u.reach(ctx, &u.beforeWrite); err != nil {
+		return false, err
+	}
+	return u.KubeUses.CreateKeptHome(ctx, h)
+}
+
+func (u *lossUses) UpdateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error) {
+	if err := u.reach(ctx, &u.beforeWrite); err != nil {
+		return false, err
+	}
+	return u.KubeUses.UpdateKeptHome(ctx, h)
+}
+
+// takenBy takes the home read names for turn on homes.
+func takenBy(t *testing.T, homes *sandbox.KubeHomes, read sandbox.KeptBox, turn string) {
+	t.Helper()
+	if lost, err := homes.KeptRecords().Take(t.Context(), read.Box, read.Turn, turn); err != nil || lost != "" {
+		t.Errorf("Take by %s = %q, %v; want it won", turn, lost, err)
+	}
+}
+
+// deleteClaims deletes every claim as a person at the API does.
+func deleteClaims(t *testing.T, f *kubeFixture) {
+	t.Helper()
+	for _, claim := range f.cluster.Claims() {
+		if err := f.cluster.API().Core.CoreV1().PersistentVolumeClaims(kubeNamespace).Delete(t.Context(), claim,
+			metav1.DeleteOptions{}); err != nil {
+			t.Errorf("deleting the claim: %v", err)
+		}
+	}
+}
+
+// onClaims runs do at each verb of the claims' API until do answers false; an
+// error it returns is the call's answer.
+func onClaims(f *kubeFixture, verb string, do func(k8stesting.Action) (bool, error)) {
+	var done atomic.Bool
+	f.cluster.API().Core.(*fake.Clientset).PrependReactor(verb, "persistentvolumeclaims",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if done.Load() {
+				return false, nil, nil
+			}
+			again, err := do(action)
+			done.Store(!again)
+			return err != nil, nil, err
+		})
+}
+
+// A STORE THAT CANNOT BE WRITTEN HOLDS UP NO DROP AND NO METER, AND ONE THAT
+// CANNOT BE READ IS NO ANSWER: the home goes all the same, and the next turn's
+// is counted `failed`, never as a box that was not kept.
 //
 // Mutation: keep the claim where its reason could not be written, or read a
 // failed read as no record, and this goes red.
@@ -221,7 +281,12 @@ func TestAKeptHomesLossIsLoggedWhereTheStoreIsDown(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
 	_, read := keepOne(t, f, f.homes(t, "f1eet/node-1"))
-	homes := f.homesOver(t, "f1eet/node-2", time.Time{}, losslessUses{f.uses})
+	uses := &lossUses{KubeUses: f.uses}
+	uses.down.Store(true)
+	homes := f.homesOver(t, "f1eet/node-2", time.Time{}, uses)
+	if err := homes.Meter(t.Context(), nil); err != nil {
+		t.Errorf("the meter's pass = %v, want it to read no record of a kept home", err)
+	}
 	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
 	node.Drop(t, read, executorkeep.BoxAged)
 	if claims := f.cluster.Claims(); len(claims) != 0 {
@@ -233,45 +298,342 @@ func TestAKeptHomesLossIsLoggedWhereTheStoreIsDown(t *testing.T) {
 	}
 }
 
-// THE METER'S PASS REMOVES WHY A HOME WENT ONCE THE AGE A BOX IS CONTINUED IN
-// HAS PASSED SINCE IT WAS WRITTEN, on the store's own clock, and never before.
+// A HOME THAT WENT AFTER ITS LAUNCH READ IT WAITING IS COUNTED BY WHY IT WENT,
+// and one another turn took first is taken, whatever its record says yet: the
+// winner writes it after its claim, and its pod renames the claim's box.
 //
-// Mutation: remove none, or one younger than the age, and this goes red.
-func TestAKeptHomesLossIsRemovedPastTheAgeABoxIsContinuedIn(t *testing.T) {
+// Mutation: answer taken for a claim gone, read the record of a home another
+// turn holds, or find the claim by its box's label, and a case goes red.
+func TestAHomeThatWentBeforeItsTakeLandedIsCountedByWhy(t *testing.T) {
+	t.Parallel()
+	type race struct {
+		f     *kubeFixture
+		homes *sandbox.KubeHomes
+		node  *sandbox.KeptHomesNode
+		read  sandbox.KeptBox
+	}
+	// deaf is a peer whose store answers nothing: what it does to the claim is
+	// done, and its record says the keep's `gone`.
+	deaf := func(t *testing.T, r race) *sandbox.KubeHomes {
+		uses := &lossUses{KubeUses: r.f.uses}
+		uses.down.Store(true)
+		return r.f.homesOver(t, "f1eet/node-3", time.Time{}, uses)
+	}
+	for _, tc := range []struct {
+		name string
+		then func(t *testing.T, r race)
+		want executorkeep.BoxLoss
+	}{
+		{"evicted for the claim quota", func(t *testing.T, r race) {
+			r.f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 1})
+			if _, _, err := r.homes.CreateProvisioned(t.Context(), conversing("t9"), nil); err != nil {
+				t.Errorf("CreateProvisioned: %v", err)
+			}
+		}, executorkeep.BoxEvicted},
+		{"aged, by the watch", func(t *testing.T, r race) {
+			r.node.Pass(sandbox.KeptBoxMaxAge)
+			r.node.Watch(t)
+		}, executorkeep.BoxAged},
+		{"deleted outside the engine", func(t *testing.T, r race) { deleteClaims(t, r.f) }, executorkeep.BoxGone},
+		{"taken, its record unwritten", func(t *testing.T, r race) {
+			takenBy(t, deaf(t, r), r.read, "t9")
+		}, executorkeep.BoxTaken},
+		{"taken into its pod, its record unwritten", func(t *testing.T, r race) {
+			peer := deaf(t, r)
+			takenBy(t, peer, r.read, "t9")
+			taken := r.read
+			taken.TakenBy = "t9"
+			if _, _, err := peer.TakeBox(t.Context(), taken, conversing("t9")); err != nil {
+				t.Errorf("TakeBox: %v", err)
+			}
+		}, executorkeep.BoxTaken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, read := keepOneFor(t, f, homes, "swe")
+			node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+			raced := false
+			node.BeforeTake = func() { raced = true; tc.then(t, race{f, homes, node, read}) }
+			loss, counted := node.Take(t, "t1", "t2", conversing("t2"))
+			if !raced || loss != tc.want || counted != "fresh/"+string(tc.want) {
+				t.Errorf("the take that came after (raced %v) = %q, counted %q; want %q", raced, loss, counted, tc.want)
+			}
+		})
+	}
+}
+
+// NOTHING BUT ITS TAKER WRITES OVER A TAKEN HOME'S RECORD: a watch that judged
+// the claim still waiting, and writes its reason once another turn took the
+// home and its end deleted the claim, leaves it taken, whether the take landed
+// before the watch read the record or between its read and its write.
+//
+// Mutation: let any writer replace taken, or write at whatever version the
+// record stands at, and a case goes red.
+func TestAWatchThatJudgedAHomeBeforeItsTakeLeavesItTaken(t *testing.T) {
+	t.Parallel()
+	for name, hook := range map[string]func(u *lossUses, taken func()){
+		"taken before the record is read":    func(u *lossUses, taken func()) { u.beforeRead = taken },
+		"taken before the reason is written": func(u *lossUses, taken func()) { u.beforeWrite = taken },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			_, read := keepOne(t, f, homes)
+			uses := &lossUses{KubeUses: f.uses}
+			raced := false
+			hook(uses, func() {
+				raced = true
+				takenBy(t, homes, read, "t2")
+				deleteClaims(t, f)
+			})
+			node := sandbox.NewKeptHomesNode(t, f.homesOver(t, "f1eet/node-2", time.Time{}, uses), f.cluster.Now())
+			node.Drop(t, read, executorkeep.BoxAged)
+			if got := lossOf(t, f, "t1"); !raced || got != executorkeep.BoxTaken {
+				t.Errorf("the record (raced %v) says the home went as %q, want taken", raced, got)
+			}
+		})
+	}
+}
+
+// A KEEP THAT FAILED LEAVES NO RECORD, AND ONE THAT LANDED WRITES OVER NONE:
+// the record is created once the claim holds the keep, so a home never kept is
+// counted `not_kept`, never as deleted outside the engine, and a turn that took
+// the home before the keep wrote its record stays its taker.
+//
+// Mutation: create the record before the claim is written, or write it over a
+// record already there, and this goes red.
+func TestAKeepRecordsItsHomeOnceItLandedAndOverNoTake(t *testing.T) {
+	t.Parallel()
+	t.Run("the keep failed", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes := f.homes(t, "f1eet/node-1")
+		box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+		if err != nil {
+			t.Fatalf("CreateProvisioned: %v", err)
+		}
+		if _, err := homes.KeepBox(t.Context(), box.ID(), nil); err != nil {
+			t.Fatalf("KeepBox: %v", err)
+		}
+		onClaims(f, "update", func(k8stesting.Action) (bool, error) { return true, errors.New("etcd is full") })
+		if err := homes.KeptRecords().Keep(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "t1"}); err == nil {
+			t.Fatal("a keep whose claim could not be written answered no error")
+		}
+		if got := lossOf(t, f, "t1"); got != "" {
+			t.Errorf("a keep that failed recorded its home as %q, want no record", got)
+		}
+		node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+		if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxUnkept ||
+			counted != "fresh/not_kept" {
+			t.Errorf("its next turn's take = %q, counted %q; want not_kept", loss, counted)
+		}
+	})
+	t.Run("taken before its record", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		peer := f.homes(t, "f1eet/node-2")
+		uses := &lossUses{KubeUses: f.uses}
+		raced := false
+		uses.beforeRead = func() {
+			raced = true
+			records, err := peer.KeptRecords().List(t.Context())
+			if err != nil || len(records) != 1 {
+				t.Errorf("records as the keep writes its own = %+v, %v; want the kept home's", records, err)
+				return
+			}
+			takenBy(t, peer, records[0], "t2")
+		}
+		keepOne(t, f, f.homesOver(t, "f1eet/node-1", time.Time{}, uses))
+		if got := lossOf(t, f, "t1"); !raced || got != executorkeep.BoxTaken {
+			t.Errorf("the record (raced %v) says the home went as %q, want taken", raced, got)
+		}
+	})
+}
+
+// A HOME WHOSE DELETE FAILED IS STILL TAKEN: the claim stays beside the reason
+// already written, and a later turn takes it and writes it taken.
+//
+// Mutation: refuse a take whose record names a reason, or leave that reason
+// over the take, and this goes red.
+func TestAHomeWhoseDeleteFailedIsStillTaken(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
-	now := f.cluster.Now()
-	f.uses.Clock = func() time.Time { return now }
-	put := func(turn string) {
-		t.Helper()
-		if err := f.uses.PutKeptHome(t.Context(), coord.KeptHome{Turn: turn, Loss: "evicted"}); err != nil {
-			t.Fatalf("PutKeptHome: %v", err)
+	homes := f.homes(t, "f1eet/node-1")
+	_, read := keepOneFor(t, f, homes, "swe")
+	onClaims(f, "delete", func(k8stesting.Action) (bool, error) { return true, errors.New("the API server is away") })
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	node.Drop(t, read, executorkeep.BoxMismatch)
+	if claims, got := f.cluster.Claims(), lossOf(t, f, "t1"); len(claims) != 1 || got != executorkeep.BoxMismatch {
+		t.Fatalf("claims %v, the record %q; want the home there and why it was to go", claims, got)
+	}
+	if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != "" || counted != "in_place/" {
+		t.Errorf("the next turn's take = %q, counted %q; want the home taken", loss, counted)
+	}
+	if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
+		t.Errorf("the record then says %q, want taken", got)
+	}
+}
+
+// A TAKEN HOME IS RECORDED TAKEN HOWEVER ITS TAKE ENDS: its launch cancelled
+// as the claim was written, its claim's write landed though it answered an
+// error, the store away until the taker keeps or drops the home, or the taker's
+// node gone, its claim left to the sweep. A sibling turn is else told the home
+// was deleted outside the engine.
+//
+// Mutation: write it under the launch's context, answer the failed write as the
+// take's, skip the write at the taker's keep or at its drop, or sweep the claim
+// with none, and a case goes red.
+func TestATakenHomeIsRecordedTakenHoweverItsTakeEnds(t *testing.T) {
+	t.Parallel()
+	type taker struct {
+		f     *kubeFixture
+		homes *sandbox.KubeHomes
+		uses  *lossUses
+		read  sandbox.KeptBox
+	}
+	for _, tc := range []struct {
+		name string
+		take func(t *testing.T, r taker)
+	}{
+		{"its launch cancelled", func(t *testing.T, r taker) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			onClaims(r.f, "update", func(k8stesting.Action) (bool, error) { cancel(); return false, nil })
+			if lost, err := r.homes.KeptRecords().Take(ctx, r.read.Box, "t1", "t2"); err != nil || lost != "" {
+				t.Errorf("Take = %q, %v; want it won", lost, err)
+			}
+			if ctx.Err() == nil {
+				t.Error("the launch was never cancelled")
+			}
+		}},
+		{"its write landed unanswered", func(t *testing.T, r taker) {
+			onClaims(r.f, "update", func(a k8stesting.Action) (bool, error) {
+				sent := a.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim)
+				r.f.cluster.SetClaim(sent.Name, func(c *corev1.PersistentVolumeClaim) {
+					c.Labels, c.Annotations = sent.Labels, sent.Annotations
+				})
+				return false, errors.New("connection reset by peer")
+			})
+			takenBy(t, r.homes, r.read, "t2")
+		}},
+		{"the store away until its keep", func(t *testing.T, r taker) {
+			r.uses.down.Store(true)
+			takenBy(t, r.homes, r.read, "t2")
+			box, _, err := r.homes.TakeBox(t.Context(), r.read, conversing("t2"))
+			if err != nil {
+				t.Fatalf("TakeBox: %v", err)
+			}
+			r.uses.down.Store(false)
+			facts, err := r.homes.KeepBox(t.Context(), box.ID(), nil)
+			if err != nil {
+				t.Fatalf("KeepBox: %v", err)
+			}
+			if err := r.homes.KeptRecords().Keep(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "t2",
+				SetupKey: facts.SetupKey, BoxSince: r.read.BoxSince}); err != nil {
+				t.Fatalf("Keep: %v", err)
+			}
+			if got := lossOf(t, r.f, "t2"); got != executorkeep.BoxGone {
+				t.Errorf("the taker's own home is recorded %q, want gone until a reason says otherwise", got)
+			}
+		}},
+		{"the store away until its drop", func(t *testing.T, r taker) {
+			r.uses.down.Store(true)
+			takenBy(t, r.homes, r.read, "t2")
+			r.uses.down.Store(false)
+			r.read.TakenBy = "t2"
+			if err := r.homes.KeptRecords().Forget(t.Context(), r.read); err != nil || len(r.f.cluster.Claims()) != 0 {
+				t.Errorf("Forget = %v, claims %v; want the home gone", err, r.f.cluster.Claims())
+			}
+		}},
+		{"its node gone", func(t *testing.T, r taker) {
+			r.uses.down.Store(true)
+			takenBy(t, r.homes, r.read, "t2")
+			r.uses.down.Store(false)
+			for range 2 {
+				if err := r.homes.Meter(t.Context(), nil); err != nil {
+					t.Errorf("Meter: %v", err)
+				}
+			}
+			if claims := r.f.cluster.Claims(); len(claims) != 0 {
+				t.Errorf("claims %v are left after two passes, want the orphan swept", claims)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			uses := &lossUses{KubeUses: f.uses}
+			homes := f.homesOver(t, "f1eet/node-1", time.Time{}, uses)
+			sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, time.Hour, time.Second, 0)
+			_, read := keepOne(t, f, homes)
+			tc.take(t, taker{f, homes, uses, read})
+			if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
+				t.Errorf("the record says the home went as %q, want taken", got)
+			}
+		})
+	}
+}
+
+// STORAGE NO NODE REACHED STAYS THE REASON once the taker wrote it: its drop
+// again, or a sweep of the claim it left, says no more than that.
+//
+// Mutation: let taken replace it, and this goes red.
+func TestAnUnreachableHomeStaysUnreachable(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, read := keepOne(t, f, homes)
+	takenBy(t, homes, read, "t2")
+	read.TakenBy, read.Gone = "t2", executorkeep.BoxClaimUnreachable
+	for _, reason := range []executorkeep.BoxLoss{executorkeep.BoxClaimUnreachable, ""} {
+		read.Gone = reason
+		if err := homes.KeptRecords().Forget(t.Context(), read); err != nil {
+			t.Fatalf("Forget: %v", err)
 		}
 	}
-	left := func() []string {
-		t.Helper()
-		// A NODE OF ITS OWN EACH TIME, whose first pass sweeps.
-		if err := f.homes(t, "f1eet/node-1").Meter(t.Context(), nil); err != nil {
-			t.Fatalf("Meter: %v", err)
-		}
-		records, err := f.uses.ListKeptHomes(t.Context())
-		if err != nil {
-			t.Fatalf("ListKeptHomes: %v", err)
-		}
-		var turns []string
-		for _, r := range records {
-			turns = append(turns, r.Turn)
-		}
-		return turns
+	if got := lossOf(t, f, "t1"); got != executorkeep.BoxClaimUnreachable {
+		t.Errorf("the record says the home went as %q, want claim_unreachable", got)
 	}
-	put("t1")
-	now = now.Add(sandbox.KeptBoxMaxAge - time.Second)
-	put("t2")
-	if got := left(); !slices.Equal(got, []string{"t1", "t2"}) {
-		t.Fatalf("a second short of the age the records are of %v, want both", got)
+}
+
+// A BOX KEPT ON A NODE'S DISK IS NEVER ASKED OF THE KUBERNETES CELL: a cluster
+// that does not answer fails neither its lead's read nor its count. A turn
+// whose end named no node may have left a home there, so that cluster's
+// silence is the read's error, and its next turn is counted `failed`; so is
+// one whose lead was read while the cell could not be, though it answers by
+// the take.
+//
+// Mutation: ask the cell whatever the end named, or count a launch with no
+// lead for a home waiting there `not_kept`, and this goes red.
+func TestABoxKeptOnANodesDiskIsNotAskedOfTheCell(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	keepOneFor(t, f, homes, "swe")
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	node.NoLead = true
+	if loss, counted := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxFailed ||
+		counted != "fresh/failed" {
+		t.Errorf("a launch with no lead for the home waiting = %q, counted %q; want failed", loss, counted)
 	}
-	now = now.Add(time.Second)
-	if got := left(); !slices.Equal(got, []string{"t2"}) {
-		t.Errorf("at the age the records are of %v, want t2's alone", got)
+	node.NoLead = false
+	onClaims(f, "list", func(k8stesting.Action) (bool, error) { return true, errors.New("the API server is away") })
+	if err := node.LeadRead(t, "t1", "node-9"); err != nil {
+		t.Errorf("the lead's read of a box node-9 keeps = %v, want the cell not asked", err)
+	}
+	if err := node.LeadRead(t, "t1", ""); err == nil {
+		t.Error("the lead's read of a home the cell could not be asked for answered no error")
+	}
+	if loss, counted := node.Take(t, "t1", "t3", conversing("t3")); loss != executorkeep.BoxFailed ||
+		counted != "fresh/failed" {
+		t.Errorf("the take of a home the cell could not be asked for = %q, counted %q; want failed", loss, counted)
+	}
+	node.KeptOn = "node-9"
+	if loss, counted := node.Take(t, "t1", "t4", conversing("t4")); loss != executorkeep.BoxElsewhere ||
+		counted != "fresh/elsewhere" {
+		t.Errorf("the take of a box node-9 keeps = %q, counted %q; want elsewhere", loss, counted)
 	}
 }

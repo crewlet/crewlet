@@ -3,10 +3,8 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"fmt"
-	"maps"
-	"slices"
-	"time"
+
+	"k8s.io/client-go/util/retry"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -15,16 +13,14 @@ import (
 // WHY A KEPT HOME WENT OUTLIVES ITS CLAIM (ADR-0204). The claim is the home's
 // record, so its deletion would leave the conversation's next turn nothing to
 // read. The fleet's store holds one record per turn that left a home
-// ([coord.KeptHomes]): written at the keep as a home gone by nobody's hand
-// ([executorkeep.BoxGone]), and by whoever lets the home go with its reason,
-// before the claim's delete, so a node that dies between the two leaves a
-// reason beside a claim still kept, which the take reads first. A write that
-// fails is logged and holds up nothing: that turn is told its home is gone.
+// ([coord.KeptHomes]): written once the keep is on its claim, as a home gone by
+// nobody's hand ([executorkeep.BoxGone]), and by whoever lets the home go with
+// its reason, before the claim's delete, so a node that dies between the two
+// leaves a reason beside a claim still kept, which the take reads first. A
+// write that fails is logged and holds up nothing.
 
-// keptLossSweepEvery is how often the box meter's duty removes the records
-// past [KeptBoxMaxAge]: an hour is under a hundredth of that age, and a pass
-// lists every home the fleet kept in a week.
-const keptLossSweepEvery = time.Hour
+// errLossRaced is a record another writer wrote since it was read.
+var errLossRaced = errors.New("sandbox: another node wrote why the kept home went first")
 
 // KeptLoss is why the home turn left is not there for its next turn, "" where
 // it left none here.
@@ -37,66 +33,77 @@ func (h *KubeHomes) KeptLoss(ctx context.Context, turn string) (executorkeep.Box
 }
 
 // noteKept records that turn left a home, gone by nobody's hand until a reason
-// says otherwise: never over a reason a peer wrote since the claim's record.
+// says otherwise. Called once the claim holds the keep, so a keep that failed
+// leaves none; by then a peer may have taken the home or let it go, and what it
+// wrote stays. Unwritten, the keep stands: only a claim deleted outside the
+// engine is then counted as not kept, every reason writing its own record.
 func (s *kubeClaims) noteKept(ctx context.Context, turn string) {
-	if _, err := s.boxes.uses.CreateKeptHome(ctx,
-		coord.KeptHome{Turn: turn, Loss: string(executorkeep.BoxGone)}); err != nil {
+	if err := s.writeLoss(ctx, turn, executorkeep.BoxGone, func(executorkeep.BoxLoss) bool { return false }); err != nil {
 		log.WarnContext(ctx, "kubernetes_home_loss_unrecorded", "turn_id", turn, "error", err.Error(),
-			"detail", "a claim deleted outside the engine is told as a box that was not kept")
+			"detail", "a claim deleted outside the engine is counted as a box that was not kept")
 	}
 }
 
 // noteLoss records why the home turn left is not there for its next turn.
-func (s *kubeClaims) noteLoss(ctx context.Context, turn string, loss executorkeep.BoxLoss) {
-	if err := s.boxes.uses.PutKeptHome(ctx, coord.KeptHome{Turn: turn, Loss: string(loss)}); err != nil {
+// TAKEN IS FINAL but for the turn that took it, whose own reason (storage no
+// node reached) says more and nothing replaces: a watch or an eviction that
+// judged the claim before the take writes over neither.
+func (s *kubeClaims) noteLoss(ctx context.Context, turn string, loss executorkeep.BoxLoss, byTaker bool) {
+	err := s.writeLoss(ctx, turn, loss, func(held executorkeep.BoxLoss) bool {
+		switch held {
+		case executorkeep.BoxClaimUnreachable:
+			return false
+		case executorkeep.BoxTaken:
+			return byTaker
+		}
+		return true
+	})
+	if err != nil {
 		log.WarnContext(ctx, "kubernetes_home_loss_unrecorded", "turn_id", turn, "reason", string(loss),
-			"error", err.Error(), "detail", "its next turn is told the home is gone, not why")
+			"error", err.Error(), "detail", "its next turn is told what the record said before")
 	}
 }
 
-// sweepLosses removes every record [KeptBoxMaxAge] after its last write, on the
-// register's own clock, once per [keptLossSweepEvery]: a conversation's next
-// turn later than that is told its box was not kept.
-func (h *KubeHomes) sweepLosses(ctx context.Context) error {
-	h.sweepMu.Lock()
-	defer h.sweepMu.Unlock()
-	if !h.lossesSwept.IsZero() && time.Since(h.lossesSwept) < keptLossSweepEvery {
-		return nil
-	}
-	records, err := h.uses.ListKeptHomes(ctx)
-	if err != nil {
-		return fmt.Errorf("sandbox: listing why kept homes went: %w", err)
-	}
-	now, err := coord.ReadStoreNow[coord.InPositions](ctx, h.uses)
-	if err != nil {
-		return fmt.Errorf("sandbox: reading the clock kept homes' losses are dated on: %w", err)
-	}
-	var failed []error
-	for _, r := range records {
-		if !r.StoredAt.StoodFor(now, KeptBoxMaxAge) {
-			continue
+// writeLoss writes loss as turn's record where it has none, or over what it
+// holds where replaces says so, at the version read and judged again as read
+// afresh. Not ctx's to cancel: a take or a drop has changed the claim by then.
+// Four tries over a third of a second ([retry.DefaultBackoff]), within one API
+// call's budget: they outlast the few writers of one record (its keep, its
+// taker, the watches that judged it) and a connection's blip, not an outage,
+// which the taker's next write of it makes good ([kubeClaims.Keep]).
+func (s *kubeClaims) writeLoss(ctx context.Context, turn string, loss executorkeep.BoxLoss,
+	replaces func(held executorkeep.BoxLoss) bool) error {
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kubeCallBudget)
+	defer cancel()
+	return retry.OnError(retry.DefaultBackoff, func(error) bool { return ctx.Err() == nil }, func() error {
+		held, found, err := s.boxes.uses.KeptHome(ctx, turn)
+		if err != nil {
+			return err
 		}
-		if _, err := h.uses.DeleteKeptHome(ctx, r.Turn, r.Version); err != nil {
-			failed = append(failed, err)
+		var wrote bool
+		next := coord.KeptHome{Turn: turn, Loss: string(loss), Version: held.Version}
+		switch {
+		case !found:
+			wrote, err = s.boxes.uses.CreateKeptHome(ctx, next)
+		case held.Loss == next.Loss || !replaces(executorkeep.BoxLoss(held.Loss)):
+			return nil
+		default:
+			wrote, err = s.boxes.uses.UpdateKeptHome(ctx, next)
 		}
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("sandbox: removing aged records of kept homes: %w", errors.Join(failed...))
-	}
-	h.lossesSwept = time.Now()
-	return nil
+		if err == nil && !wrote {
+			err = errLossRaced
+		}
+		return err
+	})
 }
 
 // keptHomeMemory keeps the records in this backend's memory, for a node with
-// no fleet store, which runs no box: undated, so none is swept.
+// no fleet store, which runs no box.
 type keptHomeMemory struct {
 	kubeMeterMemory
 
 	losses map[string]coord.KeptHome
-}
-
-func (m *keptHomeMemory) StoreClock(context.Context, coord.BucketClock) (time.Time, error) {
-	return time.Now(), nil
 }
 
 func (m *keptHomeMemory) KeptHome(_ context.Context, turn string) (coord.KeptHome, bool, error) {
@@ -106,32 +113,18 @@ func (m *keptHomeMemory) KeptHome(_ context.Context, turn string) (coord.KeptHom
 	return h, ok, nil
 }
 
-func (m *keptHomeMemory) ListKeptHomes(context.Context) ([]coord.KeptHome, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]coord.KeptHome, 0, len(m.losses))
-	for _, turn := range slices.Sorted(maps.Keys(m.losses)) {
-		out = append(out, m.losses[turn])
-	}
-	return out, nil
+func (m *keptHomeMemory) CreateKeptHome(ctx context.Context, h coord.KeptHome) (bool, error) {
+	h.Version = 0
+	return m.UpdateKeptHome(ctx, h)
 }
 
-func (m *keptHomeMemory) CreateKeptHome(_ context.Context, h coord.KeptHome) (bool, error) {
-	return m.writeKeptHome(h, true)
-}
-
-func (m *keptHomeMemory) PutKeptHome(_ context.Context, h coord.KeptHome) error {
-	_, err := m.writeKeptHome(h, false)
-	return err
-}
-
-func (m *keptHomeMemory) writeKeptHome(h coord.KeptHome, fresh bool) (bool, error) {
+func (m *keptHomeMemory) UpdateKeptHome(_ context.Context, h coord.KeptHome) (bool, error) {
 	if err := h.Validate(); err != nil {
 		return false, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, held := m.losses[h.Turn]; held && fresh {
+	if m.losses[h.Turn].Version != h.Version {
 		return false, nil
 	}
 	if m.losses == nil {
@@ -140,15 +133,5 @@ func (m *keptHomeMemory) writeKeptHome(h coord.KeptHome, fresh bool) (bool, erro
 	m.version++
 	h.Version = m.version
 	m.losses[h.Turn] = h
-	return true, nil
-}
-
-func (m *keptHomeMemory) DeleteKeptHome(_ context.Context, turn string, version uint64) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if held, ok := m.losses[turn]; !ok || version == 0 || held.Version != version {
-		return false, nil
-	}
-	delete(m.losses, turn)
 	return true, nil
 }

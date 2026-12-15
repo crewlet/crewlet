@@ -115,7 +115,7 @@ func keepOneSince(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, since 
 // keepOneFor is [keepOne] of the seat handle's box.
 func keepOneFor(t *testing.T, f *kubeFixture, homes *sandbox.KubeHomes, handle string) (string, sandbox.KeptBox) {
 	t.Helper()
-	return keepOneOf(t, homes, sandbox.KeptBox{Handle: handle,
+	return keepOneOf(t, homes, sandbox.KeptBox{Handle: handle, Harness: "claude-code",
 		BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
 }
 
@@ -195,11 +195,11 @@ func TestAConversationsKubernetesHomeIsKeptOnAClaimAnotherNodeTakes(t *testing.T
 	if err != nil || len(records) != 1 || records[0].Box != box.ID() || records[0].Turn != "t1" {
 		t.Fatalf("another node lists %+v, %v; want the kept home's record", records, err)
 	}
-	if won, err := b.KeptRecords().Take(t.Context(), box.ID(), "t1", "t2"); err != nil || !won {
-		t.Fatalf("the first take = %v, %v; want it won", won, err)
+	if lost, err := b.KeptRecords().Take(t.Context(), box.ID(), "t1", "t2"); err != nil || lost != "" {
+		t.Fatalf("the first take = %q, %v; want it won", lost, err)
 	}
-	if won, err := a.KeptRecords().Take(t.Context(), box.ID(), "t1", "t9"); err != nil || won {
-		t.Fatalf("a second take = %v, %v; want it lost", won, err)
+	if lost, err := a.KeptRecords().Take(t.Context(), box.ID(), "t1", "t9"); err != nil || lost != executorkeep.BoxTaken {
+		t.Fatalf("a second take = %q, %v; want it lost", lost, err)
 	}
 	records, _ = b.KeptRecords().List(t.Context())
 	taken, outcome, err := b.TakeBox(t.Context(), records[0], conversing("t2"))
@@ -295,8 +295,8 @@ func TestAHomeIsClaimedOnlyOnAClassThatFitsAKeptHome(t *testing.T) {
 func takeHome(t *testing.T, homes *sandbox.KubeHomes, record sandbox.KeptBox, turn string) (
 	sandbox.Sandbox, executorkeep.BoxOutcome, error) {
 	t.Helper()
-	if won, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, turn); err != nil || !won {
-		t.Fatalf("taking the record = %v, %v; want it won", won, err)
+	if lost, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, turn); err != nil || lost != "" {
+		t.Fatalf("taking the record = %q, %v; want it won", lost, err)
 	}
 	return homes.TakeBox(t.Context(), record, conversing(turn))
 }
@@ -379,8 +379,8 @@ func TestAKeptHomeIsMountedOnlyByTheTurnThatTookIt(t *testing.T) {
 	f := newKeptKube(t)
 	homes := f.homes(t, "f1eet/node-1")
 	_, record := keepOne(t, f, homes)
-	if won, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil || !won {
-		t.Fatalf("taking the record = %v, %v; want it won", won, err)
+	if lost, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil || lost != "" {
+		t.Fatalf("taking the record = %q, %v; want it won", lost, err)
 	}
 	_, _, err := homes.TakeBox(t.Context(), record, conversing("t3"))
 	var lost interface{ Loss() executorkeep.BoxLoss }
@@ -522,8 +522,8 @@ func TestAKeptHomeWhoseClaimWentAfterItsTakeIsUnreachable(t *testing.T) {
 	f := newKeptKube(t)
 	homes := f.homes(t, "f1eet/node-1")
 	_, record := keepOne(t, f, homes)
-	if won, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil || !won {
-		t.Fatalf("taking the record = %v, %v; want it won", won, err)
+	if lost, err := homes.KeptRecords().Take(t.Context(), record.Box, record.Turn, "t2"); err != nil || lost != "" {
+		t.Fatalf("taking the record = %q, %v; want it won", lost, err)
 	}
 	claims := f.cluster.Claims()
 	if len(claims) != 1 {
@@ -707,8 +707,8 @@ func TestAKeptHomeIsForgottenOnlyAsItWasRead(t *testing.T) {
 	f := newKeptKube(t)
 	homes := f.homes(t, "f1eet/node-1")
 	box, read := keepOne(t, f, homes)
-	if won, err := homes.KeptRecords().Take(t.Context(), box, "t1", "t2"); err != nil || !won {
-		t.Fatalf("Take = %v, %v", won, err)
+	if lost, err := homes.KeptRecords().Take(t.Context(), box, "t1", "t2"); err != nil || lost != "" {
+		t.Fatalf("Take = %q, %v", lost, err)
 	}
 	if err := homes.KeptRecords().Forget(t.Context(), read); err != nil {
 		t.Fatalf("Forget: %v", err)
