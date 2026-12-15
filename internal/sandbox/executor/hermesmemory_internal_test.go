@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -717,7 +718,7 @@ func TestAMemoryDirectoryPastAListingIsNamed(t *testing.T) {
 // lives through every launch. A last listing that is unknown is not reverted.
 //
 // Mutations, each red: keep the creation's copy; take a box whose last
-// listing is unknown.
+// listing is unknown; class a box that did not answer as a refused record.
 func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	t.Parallel()
 	r, box, home := hermesMemoryBox(t)
@@ -794,13 +795,41 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 		if err := replace(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.ReadFile(record); err == nil && name == "its own record made unreadable" {
-			t.Fatal("the case's record is readable to the suite's user, which reads any mode: run it unprivileged")
+		_, err := r.RevertSetup(ctx, box, last)
+		if _, readErr := os.ReadFile(record); readErr == nil && name == "its own record made unreadable" {
+			// ROOT READS ANY MODE, so the box reads its own record whole and
+			// the revert takes it as the engine's.
+			if err != nil {
+				t.Errorf("%s, read as root: the revert answered %v, want the box taken", name, err)
+			}
+			continue
 		}
-		if _, err := r.RevertSetup(ctx, box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
+		if !errors.Is(err, sandbox.ErrSetupUnknown) {
 			t.Errorf("%s: the revert answered %v, want the box not taken (%v)", name, err, sandbox.ErrSetupUnknown)
 		}
 	}
+	// A BOX THAT DID NOT ANSWER is no record refused: the take's own failure,
+	// never a tombstone telling the next turn its setup was unknown.
+	if err := os.WriteFile(record, lastRecord, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	silent := silentRecordBox{Sandbox: box, record: record}
+	if _, err := r.RevertSetup(ctx, silent, last); err == nil || errors.Is(err, sandbox.ErrSetupUnknown) {
+		t.Errorf("a box that did not answer: the revert answered %v, want its read's error", err)
+	}
+}
+
+// silentRecordBox is a box that does not answer a read of record.
+type silentRecordBox struct {
+	sandbox.Sandbox
+	record string
+}
+
+func (b silentRecordBox) ReadFile(ctx context.Context, p string) ([]byte, error) {
+	if p == b.record {
+		return nil, errors.New("the box did not answer")
+	}
+	return b.Sandbox.ReadFile(ctx, p)
 }
 
 // A KEPT BOX'S REVERT KEEPS WHAT A CLEAR KEEPS of the harness's own: the

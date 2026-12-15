@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -162,9 +163,10 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 	}
 	// A RECORD NOT THE ONE THE ENGINE HOLDS carries nothing: what the box's
 	// code may have written is never the setup's, nor one it made unreadable
-	// (a pipe or an oversize file in its place, its mode taken away).
+	// (a pipe or an oversize file in its place, its mode taken away). A box
+	// that did not answer is no such record: its error is the launch's.
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
-	if err != nil && ctx.Err() != nil {
+	if err != nil && !setupRecordRefused(err) {
 		return nil, fmt.Errorf("reading the box's memory record for its setup listing: %w", err)
 	}
 	var rec memoryLaunch
@@ -172,6 +174,14 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		rec = memoryLaunch{}
 	}
 	return rec.Setup, nil
+}
+
+// setupRecordRefused is a read of a launch's memory record the box refused
+// for what stands at its path, not for being unreachable: no regular file, one
+// past what a read takes whole, or one its mode closes.
+func setupRecordRefused(err error) bool {
+	return errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge) ||
+		errors.Is(err, fs.ErrPermission)
 }
 
 // copySetup copies each of files, paths under the box's home, into the
@@ -523,12 +533,13 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	return setup, err
 }
 
-// RevertSetup brings a kept box's shared memory scopes back to its last
-// setup before its take runs the steps again ([sandbox.SetupReverter]): each
-// emptied of everything but what the listing of the launch whose record
-// digest from names holds, judged and put back as a clear does from that
-// launch's copy, the harness's own files kept as a clear keeps them. A record
-// not the engine's, or no listing, is [sandbox.ErrSetupUnknown].
+// RevertSetup brings a box taken for a next turn, kept or sealed, back to its
+// last setup in its shared memory scopes before its take runs the steps again
+// ([sandbox.SetupReverter]): each emptied of everything but what the listing
+// of the launch whose record digest from names holds, judged and put back as
+// a clear does from that launch's copy, the harness's own files kept as a
+// clear keeps them. A record not the engine's or refused, or no listing, is
+// [sandbox.ErrSetupUnknown]; a box that did not answer, the read's error.
 func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) ([]string, error) {
 	if !r.RevertsSetup() {
 		return nil, nil
