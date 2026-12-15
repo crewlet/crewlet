@@ -258,7 +258,7 @@ func TestANodesHoldBookNamesEachTraceByItsRunsRecord(t *testing.T) {
 	})
 	epoch := takeScreenJobsBrowser(t, leases)
 	session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
-	if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
+	if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil), nil,
 		sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserReady}); err != nil {
 		t.Fatalf("openBridge: %v", err)
 	}

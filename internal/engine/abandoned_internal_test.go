@@ -12,7 +12,7 @@ import (
 )
 
 // A CALL NOBODY WAITED FOR IS TOLD TO THE COPY IN ITS BOX, end to end: a
-// `delegate` the job's harness gave up on (mcpbridge.Call.Abandoned) reaches the
+// call the job's harness gave up on (mcpbridge.Call.Abandoned) reaches the
 // session's ledger while the job is parked on its question, before the answer's
 // resume reads the round's log; it is logged as the job's own call, numbered
 // below every read the relaunch makes, and marked. The copy relaunched in its

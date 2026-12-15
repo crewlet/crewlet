@@ -6,7 +6,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -87,13 +86,10 @@ const AskAgainRetry = askAgainRetry
 // ([Bridge.CallTimeout]).
 const CallMargin = callMargin
 
-// THE TOOLS WHOSE BOUND A BOX'S WAIT IS ADDED UP FROM declare it in the shape
+// THE TOOL WHOSE BOUND A BOX'S WAIT IS ADDED UP FROM declares it in the shape
 // the bridge reads ([bounded]): a rename on either side would leave a box's
 // wait at the floor, with nothing to say so.
-var (
-	_ bounded = (*crewletmcp.Tool)(nil)
-	_ bounded = (*subagent.Tool)(nil)
-)
+var _ bounded = (*crewletmcp.Tool)(nil)
 
 // ParkedNote answers a call still running near its harness's ceiling.
 const ParkedNote = parkedNote

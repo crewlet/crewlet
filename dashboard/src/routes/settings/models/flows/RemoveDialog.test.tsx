@@ -97,7 +97,7 @@ afterEach(() => {
 /**
  * The dialog on `sonnet`, Ask Crewlet's model, with `big` one a helper can run
  * on or not. Every place already runs on `big` somewhere: the Backend Engineer
- * reviews on it, QA delegates on it, and the Advisor explains with it, so it is
+ * reviews on it, QA judges on it, and the Advisor explains with it, so it is
  * the one model a removal may move all of them to unasked.
  */
 function open(bigRunsAHelper: boolean) {
@@ -109,7 +109,7 @@ function open(bigRunsAHelper: boolean) {
         helper_problem: bigRunsAHelper ? null : "Its tool runs with tools Crewlet cannot turn off.",
         used_by: [
           ...runs("backend-engineer", "review"),
-          ...runs("qa", "subagent"),
+          ...runs("qa", "judge"),
           { advisor: "findings", position: 0 },
         ],
       }),

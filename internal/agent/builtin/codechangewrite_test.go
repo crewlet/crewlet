@@ -107,7 +107,7 @@ func TestAChangeWriteDeliversToCode(t *testing.T) {
 		if entry.Surface != gitlet.Source {
 			t.Errorf("%s delivers to %q, want Gitlet's surface %q", name, entry.Surface, gitlet.Source)
 		}
-		if !mcp.WritesToSharedSurface(entry.Annotations) || mcp.ReadOnlyProven(entry.Annotations) {
+		if !actsOutside(entry.Annotations) || mcp.ReadOnlyProven(entry.Annotations) {
 			t.Errorf("%s is annotated %+v, want a write to a shared surface", name, entry.Annotations)
 		}
 	}

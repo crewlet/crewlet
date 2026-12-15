@@ -123,11 +123,6 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"turn_engine.max_iterations", ErrOutOfRange,
 		},
 		{
-			"a budget fraction above one",
-			"name: Acme\nturn_engine:\n  delegation:\n    budget_fraction: 1.5\n",
-			"turn_engine.delegation.budget_fraction", ErrOutOfRange,
-		},
-		{
 			"a ceiling below its own base",
 			"name: Acme\nturn_engine:\n  onboarding_max_tool_rounds: 20\n  onboarding_max_tool_rounds_ceiling: 10\n",
 			"turn_engine.onboarding_max_tool_rounds_ceiling", ErrOutOfRange,

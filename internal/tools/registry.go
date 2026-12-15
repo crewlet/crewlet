@@ -53,7 +53,7 @@
 // What a tool's MCP server is FOR ([Entry].ServerDescription) is stamped at
 // registration from [Registry.DescribeServers] (each apply's revision, carried
 // by Clone) and kept ON THE ENTRY, so every
-// cut of a snapshot, a worker's grant rebuilt entry by entry included, keeps
+// cut of a snapshot, one rebuilt entry by entry included, keeps
 // it; [Snapshot].Discoverable prints it beside the server's name. A tool at
 // Needs approval is marked on its entry ([Entry].NeedsApproval) and the
 // SURFACE is the one place such a call is decided (ADR-0077): an executor's
@@ -125,9 +125,9 @@ const (
 // The class is READ, never stored: a failed [Result] carries one value, its
 // [Result.Cause], and these are the only way anything above this package
 // learns its class or whether its write may have landed. Re-exported for the
-// reason the classes are — a builtin, the delegate tool and a reader of a
-// recorded [Call] name them without knowing MCP exists — and as the very
-// functions, so there is one definition to drift from rather than two.
+// reason the classes are — a builtin and a reader of a recorded [Call] name
+// them without knowing MCP exists — and as the very functions, so there is one
+// definition to drift from rather than two.
 var (
 	// Classify states a refusal's class beneath the error that decided it.
 	// See [mcp.Classify].
@@ -204,7 +204,7 @@ type Entry struct {
 	//
 	// ON EVERY ENTRY rather than in a table beside them, because a phase's
 	// universe is a snapshot cut from the registry and recut again (a
-	// worker's grant is built entry by entry, [Snapshot.With]), and a table
+	// phase's own tools are added entry by entry, [Snapshot.With]), and a table
 	// kept beside the entries is one each cut would have to remember to
 	// carry. On the entry, it goes wherever the tool goes.
 	ServerDescription string
@@ -621,10 +621,6 @@ func (r *Registry) KnownReads() []string {
 // not open-world, so this OVER-reports nothing and UNDER-reports a server that
 // annotates nothing: the right asymmetry for "can we PROVE this left the
 // engine", where a false positive would discard work that never went anywhere.
-//
-// Deliberately not [mcp.WritesToSharedSurface], whose default differs:
-// `ReadOnly == No` and an unknown OpenWorld reads true, so an agent's own diary
-// note counts. Right for the sub-agent guard it serves, wrong here.
 func (r *Registry) KnownOpenWorld() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

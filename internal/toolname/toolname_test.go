@@ -24,8 +24,8 @@ import (
 // tools its registry and the operator catalogue register, in both directions)
 // and every name this package declares, read off its own source so a name is
 // covered the day it is added here. Among those are the tools a phase surface
-// offers of its own (the submissions, the discovery pair, `delegate` and the
-// executor's `ask_and_wait`), which no row names. ONE SET, read in
+// offers of its own (the submissions, the discovery pair and the executor's
+// `ask_and_wait`), which no row names. ONE SET, read in
 // [toolnametest.Names], which the runner's suite holds every such tool to as
 // well, so a surface that offers a tool neither source names fails there
 // rather than the walk passing over it unread.
@@ -319,10 +319,10 @@ func constantLiterals(file *ast.File) map[*ast.BasicLit]bool {
 // inside a longer identifier (`activate_tools`, `xactivate_tool`) is another
 // word, and a check that matched it would refuse names nobody shares.
 //
-// A NAME WITH NO UNDERSCORE IS ALSO AN ENGLISH WORD ("delegate"), so it counts
+// A NAME WITH NO UNDERSCORE IS ALSO AN ENGLISH WORD ("deploy"), so it counts
 // only where the text marks it as code: the whole literal, in backticks, or
-// called with a parenthesis. "Do not delegate further" is prose about the act,
-// and a walk that refused it would make every sentence about delegating spell
+// called with a parenthesis. "Do not deploy on Fridays" is prose about the act,
+// and a walk that refused it would make every sentence about deploying spell
 // the tool's name. A snake_case name is never prose, so any word of it counts.
 func spells(text, name string) bool {
 	if !strings.Contains(name, "_") {
@@ -365,14 +365,14 @@ func TestANameIsMatchedAsAWordOfItsOwn(t *testing.T) {
 	}
 	// AND A NAME THAT IS ALSO A WORD COUNTS ONLY AS CODE.
 	for text, want := range map[string]bool{
-		"delegate":                    true,
-		"call `delegate` with tasks":  true,
-		"`delegate(tasks=...)`":       true,
-		"Do not delegate further.":    false,
-		"delegate: two tasks share":   false,
-		"one delegate call may carry": false,
+		"deploy":                    true,
+		"call `deploy` with a ref":  true,
+		"`deploy(ref=...)`":         true,
+		"Do not deploy on Fridays.": false,
+		"deploy: two refs share":    false,
+		"one deploy call may carry": false,
 	} {
-		if got := spells(text, toolname.Delegate); got != want {
+		if got := spells(text, "deploy"); got != want {
 			t.Errorf("spells(%q) = %v, want %v", text, got, want)
 		}
 	}

@@ -75,29 +75,17 @@ func (s *LiveState) noteTurn(agent *agentLive, env Envelope, payload map[string]
 }
 
 // phaseStage is the stage a phase record puts its turn in, and whether it
-// MOVES the stage of a turn the seat already holds. ONLY THE TURN'S OWN PHASES MOVE IT: onboarding, execute and review. A NESTED
-// record (`host_phase` set) is a delegated worker or the round-cap judge,
-// running while its calling phase waits; that phase's events stage the turn.
-//
-// EVERY WORKER RUNS WHILE ITS TURN IS PARKED (`delegate` is the executor's
-// alone, called after the turn parked). Read as a phase, a worker's record
-// un-parked the turn, and the next spawn took it off the seat (the spawn arm of
-// [LiveState.applyTurnEvent] spares a parked turn alone). Such a record still
-// OPENS the turn on a seat holding none: parked under the executor's run, in a
-// phase under any other host.
+// MOVES the stage of a turn the seat already holds. ONLY THE TURN'S OWN PHASES
+// MOVE IT: onboarding, execute and review. A NESTED record (`host_phase` set)
+// is the round-cap judge, running while its calling phase waits; that phase's
+// events stage the turn. Such a record still OPENS the turn, in a phase, on a
+// seat holding none.
 func phaseStage(payload map[string]any) (stage Stage, moves bool) {
-	host := str(payload, "host_phase")
-	switch {
-	case host == string(types.PhaseExecute):
-		return StageParked, false
-	case host != "":
-		return StagePhase, false
-	}
-	return StagePhase, true
+	return StagePhase, str(payload, "host_phase") == ""
 }
 
 // ownFailure reports whether an event is a failure of its turn's own work. A nested record's
-// failure (`host_phase` set: a worker, or a round-cap judge) is that record's alone: the phase
+// failure (`host_phase` set: a round-cap judge) is that record's alone: the phase
 // that called it reads it as an answer, so it fails neither the turn nor the seat.
 func ownFailure(env Envelope, payload map[string]any) bool {
 	return env.Failed && str(payload, "host_phase") == ""
@@ -109,8 +97,8 @@ func ownFailure(env Envelope, payload map[string]any) bool {
 // next tenure began. Applied, it would draw the turn back on the old node,
 // replace the new holder's call, or end the turn while it runs. The epoch
 // rises with every tenure, a holder's return included (A, B, then A again), so
-// the key is exact. A step naming no epoch and a nested record (a worker's,
-// published by the node driving the run's box, see [phaseStage]) pass.
+// the key is exact. A step naming no epoch and a nested record (a judge's, see
+// [phaseStage]) pass.
 func (a *agentLive) superseded(eventType string, payload map[string]any) bool {
 	if a == nil || !tenureStep(eventType, payload) {
 		return false

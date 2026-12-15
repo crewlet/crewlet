@@ -733,7 +733,7 @@ func TestTheScreenOffersAnAdminsSplitsToAnAdminAlone(t *testing.T) {
 
 // AND THE CHART DRAWS EXACTLY THE ENGINE'S PHASE BANDS, IN ITS ORDER.
 //
-// `group=phase` answers four bands the engine folds every phase into ONCE
+// `group=phase` answers three bands the engine folds every phase into ONCE
 // (tokens.PhaseBand), and the dashboard's `BANDS` gives each its hue and its
 // place in the stack. A band the engine answers and the table lacks is drawn in
 // no colour; a band the table carries and the engine dropped is a legend entry

@@ -5,7 +5,7 @@
  * # What the engine enforces, never a copy of it
  *
  * Every number is the engine's own answer (`limits`, an administrator's):
- * the value it holds a turn, a delegation call or a wake-up to, with its
+ * the value it holds a turn, a scheduled turn or a wake-up to, with its
  * default applied where the company document writes none. The page keeps no
  * default of its own, so it can never say a number the engine does not hold.
  * The applied company does not remember whether a value was written, so the
@@ -48,7 +48,7 @@
  */
 
 import { Card, EmptyState, PageNote, SettingsTable } from "@crewlethq/ui";
-import { BellGlyph, CalendarClockGlyph, GaugeGlyph, NetworkGlyph } from "@crewlethq/icons/glyphs";
+import { BellGlyph, CalendarClockGlyph, GaugeGlyph } from "@crewlethq/icons/glyphs";
 import type { ReactNode } from "react";
 import { QueryState } from "~/components/common.tsx";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
@@ -60,13 +60,12 @@ import { useQuery } from "~/lib/useQuery.ts";
  * answers other settings as rows of the same shape for the pages they belong
  * to (the delegated-decision limits on Delegated decisions), never here.
  */
-type PageGroup = "turn" | "delegation" | "notifications" | "schedules";
+type PageGroup = "turn" | "notifications" | "schedules";
 
 /** Each group's heading, in the engine's drawing order. */
 const LIMIT_GROUPS: Readonly<Record<PageGroup, { title: string; note?: string; icon: ReactNode }>> =
   {
     turn: { title: "Guardrails on every turn", icon: <GaugeGlyph size="sm" /> },
-    delegation: { title: "Delegation", icon: <NetworkGlyph size="sm" /> },
     notifications: { title: "Notifications", icon: <BellGlyph size="sm" /> },
     // The one cap a schedule overrides, said once over its row.
     schedules: {
@@ -87,14 +86,6 @@ const LABELS: Readonly<Record<string, string>> = {
   "turn_engine.extension_round_step": "Rounds one extension may grant a first turn",
   "turn_engine.delegation_depth_limit": "Delegation depth",
   "turn_engine.executor_min_budget_tokens": "Tokens an executor launch needs",
-  "turn_engine.delegation.max_parallel": "Workers at once",
-  "turn_engine.delegation.max_tasks_per_call": "Tasks per call",
-  "turn_engine.delegation.max_turns": "Turns per worker",
-  "turn_engine.delegation.max_turns_ceiling": "Most turns a worker may ask for",
-  "turn_engine.delegation.min_tokens_per_task": "Fewest tokens a worker is given",
-  "turn_engine.delegation.budget_fraction": "Share of the budget a call may spend",
-  "turn_engine.delegation.task_timeout_seconds": "One task's time limit",
-  "turn_engine.delegation.call_timeout_seconds": "One call's time limit",
   notification_rate_limit: "Wake-ups per seat",
   notification_coalesce_max_batch: "Notices gathered into one wake-up",
   "schedules.timeout_seconds": "A scheduled turn's time limit",
@@ -110,7 +101,7 @@ export function Limits() {
     .filter((g) => g.rows.length > 0);
   return (
     <>
-      <PageNote>The caps every turn, delegation and wake-up is held to.</PageNote>
+      <PageNote>The caps every turn and wake-up is held to.</PageNote>
       <QueryState error={error} refusal={refusal} detail={detail} loading={loading && !data}>
         {data && rows.length === 0 && (
           <EmptyState

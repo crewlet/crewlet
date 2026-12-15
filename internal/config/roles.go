@@ -94,18 +94,6 @@ type Role struct {
 
 	BehavioralGuidelines []string `yaml:"behavioral_guidelines,omitempty" json:"behavioral_guidelines,omitempty" desc:"How this seat should work; reaches its prompt."`
 
-	// Workers narrows which of the company's delegate templates this seat
-	// may use. EMPTY MEANS EVERY ONE, which is the useful default: a
-	// company that publishes three workers wants its seats using them, and
-	// requiring each seat to opt in turns a shared library into per-seat
-	// copy-paste. Naming any narrows to exactly those.
-	//
-	// A name that no template defines is refused at load. The runtime
-	// filter would otherwise drop it silently and offer the executor a
-	// shorter list, with nothing anywhere saying a worker was meant to be
-	// there.
-	Workers []string `yaml:"workers,omitempty" json:"workers,omitempty" desc:"Delegate templates this seat may use; empty = every one."`
-
 	// TokenBudget is this seat's own ceiling per calendar window, on top
 	// of the company's; a window it does not name is capped only by the
 	// company. See [TokenBudget].
@@ -126,10 +114,9 @@ type Role struct {
 	// operator points somewhere cheaper. They are also where a harness with no
 	// in-box runner serves a seat: only a harness with one can be its executor
 	// ([ExecutorHarnesses]), and any harness can be its reviewer.
-	LLMReview   ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
-	LLMSubagent ProviderKeys `yaml:"llm_subagent,omitempty" json:"llm_subagent,omitzero" desc:"Provider chain for spawned sub-agents."`
-	LLMJudge    ProviderKeys `yaml:"llm_judge,omitempty" json:"llm_judge,omitzero" desc:"Cheap model for the round-cap extension judge."`
-	LLMTriage   ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works."`
+	LLMReview ProviderKeys `yaml:"llm_review,omitempty" json:"llm_review,omitzero" desc:"Provider chain for the reviewer."`
+	LLMJudge  ProviderKeys `yaml:"llm_judge,omitempty" json:"llm_judge,omitzero" desc:"Cheap model for the round-cap extension judge."`
+	LLMTriage ProviderKeys `yaml:"llm_triage,omitempty" json:"llm_triage,omitzero" desc:"Cheap model that triages a wake from somebody other than the requester while the seat's run works."`
 
 	// LearningEnabled overrides the system-wide learning setting for this
 	// seat alone. Unset inherits it; false skips reflection for this
@@ -779,11 +766,9 @@ func (r *Role) Seat() *org.Role {
 		TokenBudget:          r.TokenBudget.Ceilings(),
 		LLM:                  r.LLM.Default,
 		LLMReview:            pick(r.LLMReview, r.LLM.Review),
-		LLMSubagent:          pick(r.LLMSubagent, r.LLM.Subagent),
 		LLMJudge:             pick(r.LLMJudge, r.LLM.Judge),
 		LLMTriage:            pick(r.LLMTriage, r.LLM.Triage),
 		LearningEnabled:      r.LearningEnabled,
-		Workers:              append([]string(nil), r.Workers...),
 		MCPEnv:               r.MCPEnv.Clone(),
 		MCPLimits:            r.MCPLimits.Clone(),
 		Placement:            r.Placement.Seat(),

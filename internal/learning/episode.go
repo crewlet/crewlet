@@ -69,7 +69,7 @@ type Episode struct {
 	// The `work_item` column since node migration 0033, which renamed the
 	// `task_id` it had been declared as: that column never held anything,
 	// because the turn event it was copied from declared a task id and never
-	// set one — and `task_id` means a delegated worker's task elsewhere.
+	// set one — and `task_id` means a schedule fire's run elsewhere.
 	WorkItem  string
 	TurnID    string
 	StartedAt time.Time

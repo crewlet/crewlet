@@ -20,13 +20,11 @@ import (
 // AN EXECUTOR RUN TAKEN OVER WHILE IT WORKS IS SERVED THE SURFACE IT LEFT. The
 // taking node rebuilds it from the run's state: every tool the launch recorded
 // (all it can reach, so no bridged call adds one), its calls counted toward a
-// later repeat and citable by a submission, and its meter from its row's
-// bridged cost.
+// later repeat and citable by a submission.
 //
 // Mutation: drop the launch's record (jira_create refused), seed nothing (a
-// later call counts as the first of its kind), leave the run's calls out of
-// the submission's record (an earlier delivery cannot be cited), or start the
-// meter at zero (the row's total stays larger).
+// later call counts as the first of its kind), or leave the run's calls out of
+// the submission's record (an earlier delivery cannot be cited).
 func TestARunTakenOverIsServedTheSurfaceItLeft(t *testing.T) {
 	t.Parallel()
 	calls := turnctx.NewCallLog()
@@ -36,18 +34,17 @@ func TestARunTakenOverIsServedTheSurfaceItLeft(t *testing.T) {
 		Version: execstate.Version, Round: 1,
 		ActiveTools: []string{"jira_create", "lookup_colleague", "reflect", "slack_history", "slack_post"},
 	}
-	spent := runner.Bridged{Workers: 1, WorkerInput: 4000, WorkerOutput: 400}
 	reopened, err := r.ReopenAgentRun(context.Background(), state, []runner.BridgedCall{
 		// In the order they finished, as the log holds them.
 		{Call: ledger.Call{Name: "jira_create", Args: map[string]any{"summary": "first"},
 			Result: "created"}, Seq: 2},
 		{Call: ledger.Call{Name: "slack_post", Args: map[string]any{"channel": "C1"},
 			Result: "posted"}, Seq: 1},
-	}, nil, nil, nil, spent, false)
+	}, nil, nil, false)
 	if err != nil {
 		t.Fatalf("ReopenAgentRun: %v", err)
 	}
-	surface, meter := reopened.Surface, reopened.Meter
+	surface := reopened.Surface
 
 	active := surface.Active()
 	for _, held := range state.ActiveTools {
@@ -58,9 +55,6 @@ func TestARunTakenOverIsServedTheSurfaceItLeft(t *testing.T) {
 	if n := calls.Ordinal("jira_create", map[string]any{"summary": "second"}); n != 1 {
 		t.Errorf("a create after the recovery counts %d different creates before it, want "+
 			"the one the run made before it", n)
-	}
-	if got := meter.Total(); got != spent {
-		t.Errorf("the meter starts at %+v, want the row's %+v", got, spent)
 	}
 
 	res, err := surface.Execute(context.Background(), llm.ToolCall{
@@ -95,7 +89,7 @@ func TestARunTakenOverIsRefusedANoActionItsRunActedBefore(t *testing.T) {
 	}
 	reopened, err := r.ReopenAgentRun(context.Background(), state, []runner.BridgedCall{
 		{Call: ledger.Call{Name: toolname.A2AAsk, Args: map[string]any{"to": "cto"}, Result: "asked"}, Seq: 1},
-	}, nil, nil, nil, runner.Bridged{}, false)
+	}, nil, nil, false)
 	if err != nil {
 		t.Fatalf("ReopenAgentRun: %v", err)
 	}
@@ -125,7 +119,7 @@ func TestARunTakenOverKeepsTheSkillsItLoaded(t *testing.T) {
 	}, []runner.BridgedCall{
 		{Call: ledger.Call{Name: toolname.LoadToolSkill, Args: map[string]any{"key": "chat-conventions"},
 			Result: "Always thread your reply."}, Seq: 1},
-	}, nil, nil, nil, runner.Bridged{}, false)
+	}, nil, nil, false)
 	if err != nil {
 		t.Fatalf("ReopenAgentRun: %v", err)
 	}

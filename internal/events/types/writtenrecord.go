@@ -48,7 +48,7 @@ const MaxWrittenIDBytes = 256
 // OPERATION'S THRESHOLD, the figure turnctx's MaxWritten defends for items: a
 // run of hours writes to a handful of threads, items and changes, and one past
 // 128 is a sweep. At it, every id at [MaxWrittenIDBytes] in the bytes that
-// escape the most, the set weighs about 200 KiB of the 1.69 MiB the log leaves
+// escape the most, the set weighs about 200 KiB of the 1.75 MiB the log leaves
 // beside its calls (sandbox.LogRestBytes, which its budget test measures). A
 // set at its bound takes no more and drops nothing it holds.
 const MaxWrittenRecords = 128

@@ -21,7 +21,6 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `search_knowledge` | Search the company knowledge base on a query the agent writes; no turn starts with pages searched for it. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
 
-`delegate`, the tool that hands work to short-lived [workers](../concepts/turn-engine.md#workers), is not registered here: it is built per turn for the executor, because it carries that turn's grant.
 ### Worklet and Doclet
 
 Twenty-five more, registered **only where the company runs Worklet or Doclet**
@@ -453,13 +452,10 @@ person as the human seat they hold, while they hold the Gitlet permission —
 and reports their own CI's checks,
 purges a repository's unreachable objects and imports a repository from
 another host, which no seat does. The thirteen reads are reads: none counts as
-a delivery, a [worker](../concepts/turn-engine.md#workers) may be handed any of
-them, and the operator catalogue records no call to one. The twenty-nine
+a delivery, and the operator catalogue records no call to one. The twenty-nine
 writes each deliver to Gitlet, so a turn woken about work on a repository that
-answered by moving a branch, opening a change or reviewing one delivered; no
-worker is ever handed one, since it
-would write with its parent's grant; and every call to one on the operator
-catalogue is recorded as any write is. A seat is offered twenty-six of them —
+answered by moving a branch, opening a change or reviewing one delivered; and
+every call to one on the operator catalogue is recorded as any write is. A seat is offered twenty-six of them —
 every write but `code_report_check`, `code_purge_unreachable` and
 `code_import_repo`, each a person's alone — where
 its `role.code.access` is `full_access`. Below it, no repository's grant lets
@@ -892,7 +888,7 @@ and has a **gate**, which its authority row decides:
 | Growth | `growth` | Each growth product's tools, filed from its catalog: reads, recorded changes, and spend, publishing and account changes an administrator approves first ([The sixteen rules](../concepts/identity-and-access.md#the-sixteen-rules)) |
 | Colleagues | `colleagues` | Finding a colleague, asking another agent a question |
 | Memory and skills | `memory` | The agent's own notes, past turns, sessions and skills |
-| MCP discovery | `discovery` | `list_mcp_server_tools` and `activate_tool`, handed to the onboarding pass and a worker so it can reach its MCP servers' tools (an executor holds every tool its seat does from launch, and its harness defers a server's tools itself) |
+| MCP discovery | `discovery` | `list_mcp_server_tools` and `activate_tool`, handed to the onboarding pass so it can reach its MCP servers' tools (an executor holds every tool its seat does from launch, and its harness defers a server's tools itself) |
 
 | `gate` | Who may call it |
 |---|---|
@@ -1081,8 +1077,7 @@ days, today included (`usage` and `calls` on `GET /mcp-servers/{name}`, see the
   call because it was not running or its session ended under it; `refused`, the
   engine refused it before it ran.
 - **Counts per tool, fleet-wide, for 181 days.** Each turn counts its own calls
-  (every phase's, every delegated worker's and its executor run's, as the bridge
-  recorded them) and states them on the record that ends it. Each data node sums
+  (every phase's and its executor run's, as the bridge recorded them) and states them on the record that ends it. Each data node sums
   its turns' counts into the seat's day in the replicated
   [`usage` domain](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day),
   so the counts survive the node that made the calls. A call counts on the day
@@ -1417,9 +1412,8 @@ A call to a tool at `approve` is never made until a person answers it
   The harness is told the call was not made and to commit, push and end its
   turn; the run parks, its seat free. The question goes to the seat's lead and
   shows in their Inbox.
-- **From any other phase, the call is refused.** The reviewer, delegated
-  workers, the onboarding pass and the side passes run in one turn on the
-  engine host with no run to park, so the call is refused as `forbidden` and
+- **From any other phase, the call is refused.** The reviewer, the onboarding
+  pass and the side passes run in one turn on the engine host with no run to park, so the call is refused as `forbidden` and
   the model is told the seat's own run, its executor, may ask.
 - **What the call would send stays sealed.** The arguments ride the run's
   record encrypted under the fleet keyring, never in the question, call log or
@@ -1872,8 +1866,8 @@ says so (`dependants.oauth`).
 `description` is one line, at most 200 characters with no line breaks or tabs,
 saying what the server is for. A seat's executor is handed it as the server's
 own MCP instructions, which its harness puts before its model beside the
-server's tools; the onboarding pass and a worker, which reach MCP tools by
-discovery, see their MCP servers named under `## Tools to discover` before any
+server's tools; the onboarding pass, which reaches MCP tools by discovery,
+sees its MCP servers named under `## Tools to discover` before any
 tools, with the description beside each name:
 
 ```text
@@ -2024,7 +2018,7 @@ The **Tools** screen shows the strongest thing a tool's hints positively assert,
 
 ### A call is held to the schema its tool advertises
 
-Every call to one of the engine's own tools is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, a worker, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
+Every call to one of the engine's own tools is checked against the JSON schema that tool hands the model, before the tool runs, whoever makes it (a seat's executor run over the tool bridge, a phase on the engine's host, an operator's assistant over `/operator/mcp`, or the work API). Every finding is named in one pass by its path and the shape the tool reads there ([ADR-0059](../../adr/0059-a-tools-contract-is-its-validators-and-every-fault-comes-back-at-once.md)). A third-party MCP server holds its own schema and is not checked here.
 
 - **A value the tool would misread is refused before anything runs.** That covers:
   - a string or a number where `true` or `false` belongs;
@@ -2560,7 +2554,7 @@ A listed key whose value does not resolve (any reference in it) is **left out, w
 
 ### Tool annotation overrides
 
-The engine derives behaviour from a tool's [capabilities](../concepts/tool-capabilities.md); for example the worker guard denies tools that write to a shared surface, classified from the MCP `readOnlyHint` / `destructiveHint` / `openWorldHint` annotations the server advertises. For a server that advertises none, supply them per server via `tool_annotations` (keyed by bare tool name). `tavily-mcp` 0.2.22 advertises none: its five tools only read the web, but unannotated each counts as a possible delivery, so a search-only turn can pass the [delivery check](../concepts/tool-capabilities.md#the-delivery-check-did-this-answer-reach-anybody) and counts as having [acted](../concepts/tool-capabilities.md#did-this-turn-act-outside-the-engine): its `no_action` is sent back and the turn reviewed, and one that broke is given up rather than redelivered. With the keys below each is a read of the world, which neither delivers nor counts as acting, so such a turn may end quietly, and one that broke comes back:
+The engine derives behaviour from a tool's [capabilities](../concepts/tool-capabilities.md); for example the delivery check counts a call of a tool not proven a read, classified from the MCP `readOnlyHint` / `destructiveHint` / `openWorldHint` annotations the server advertises. For a server that advertises none, supply them per server via `tool_annotations` (keyed by bare tool name). `tavily-mcp` 0.2.22 advertises none: its five tools only read the web, but unannotated each counts as a possible delivery, so a search-only turn can pass the [delivery check](../concepts/tool-capabilities.md#the-delivery-check-did-this-answer-reach-anybody) and counts as having [acted](../concepts/tool-capabilities.md#did-this-turn-act-outside-the-engine): its `no_action` is sent back and the turn reviewed, and one that broke is given up rather than redelivered. With the keys below each is a read of the world, which neither delivers nor counts as acting, so such a turn may end quietly, and one that broke comes back:
 
 ```yaml
 mcp_servers:
@@ -2597,7 +2591,7 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 
 | Shape | Where | Why |
 |---|---|---|
-| **Keep both ends** | a recalled turn's ask and its account of what it did, each past 600 bytes (`## Similar prior work` and `query_episodes`, which then names the turn's `id` to read it whole); the round-cap judge's view of the task (past 8 KiB) and the last text (past 4 KiB); a delegated worker's answer past its share of the next task; a turn card's one-line account; an episode's long task or outcome before the monthly compaction | The reader acts on what the text set out to say and how it ended, and cannot page it. The opening and the end are kept in whole lines or words, with a note where the middle was saying how much was left out and where to read it whole (`textcut.Middle`); a cut at one end reads as the whole |
+| **Keep both ends** | a recalled turn's ask and its account of what it did, each past 600 bytes (`## Similar prior work` and `query_episodes`, which then names the turn's `id` to read it whole); the round-cap judge's view of the task (past 8 KiB) and the last text (past 4 KiB); a turn card's one-line account; an episode's long task or outcome before the monthly compaction | The reader acts on what the text set out to say and how it ended, and cannot page it. The opening and the end are kept in whole lines or words, with a note where the middle was saying how much was left out and where to read it whole (`textcut.Middle`); a cut at one end reads as the whole |
 | **Refuse** | `reflect_and_persist` and `mark_onboarded` notes, a `secrets` value, a Slack app manifest name, a search query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
 | **Describe, don't quote** | a task's description and a long custom-field value on a history row (`N bytes`), free text past 600 bytes on a row, a set on a row (what joined and left rather than both sides), a vendor's refusal body (an HTML page's title rather than its markup) | A history row is a log line kept forever on every data node; it says what moved and by how much, and the change record beside it holds the text |
 | **Say it, in whole units** | a prior-work ledger payload past its budget (an argument value or a failed call's error, shown by its size and digest); a long chat thread's middle at turn start (left out, counted); an executor's report or failure past what its record carries (whole lines, the rest counted); a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream's redaction (2 MiB, the start it leaves out said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |

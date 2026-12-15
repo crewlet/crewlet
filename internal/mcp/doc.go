@@ -71,8 +71,8 @@
 //     the caller cannot forget to ask, and cannot ask too late.
 //   - ANNOTATIONS ARE TRI-STATE. "The server did not say" is not "the server
 //     said no". See annotations.go — the SDK's own struct flattens two of the
-//     four hints, and reading it naively inverts the sub-agent guard for every
-//     under-annotated tool in the company.
+//     four hints, and reading it naively has every under-annotated tool in
+//     the company assert it writes.
 //   - A PER-ROLE INSTANCE IS A SEPARATE CHILD. Two roles never share one
 //     server process, because the credentials in its environment are one
 //     seat's identity. See instance.go.

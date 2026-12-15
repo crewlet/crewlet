@@ -30,12 +30,11 @@ export const GROUPS = [
 export const ADMIN_GROUPS: readonly string[] = ["provider"];
 
 /**
- * The four bands a phase breakdown is drawn in, and the data series each one
+ * The three bands a phase breakdown is drawn in, and the data series each one
  * takes — the engine folds every phase into one of them ONCE
  * (`tokens.PhaseBand`: execute is Execute — its run's launches with it, which
- * the engine files there — review is Review, delegated workers are Workers,
- * and everything that is not the turn's own
- * work is Auxiliary — the round-cap judge, the first-turn onboarding, a busy
+ * the engine files there — review is Review, and everything that is not the
+ * turn's own work is Auxiliary — the round-cap judge, the first-turn onboarding, a busy
  * seat's wake triage and a person's answered question), so no screen folds a
  * phase itself.
  *
@@ -45,8 +44,7 @@ export const ADMIN_GROUPS: readonly string[] = ["provider"];
 export const BANDS = [
   { value: "execute", label: "Execute", series: 1 },
   { value: "review", label: "Review", series: 2 },
-  { value: "workers", label: "Workers", series: 3 },
-  { value: "auxiliary", label: "Auxiliary", series: 4 },
+  { value: "auxiliary", label: "Auxiliary", series: 3 },
 ] as const;
 
 /**
@@ -67,7 +65,6 @@ export const BANDS = [
 export const PHASE_BANDS = {
   execute: "execute",
   review: "review",
-  subagent: "workers",
   judge: "auxiliary",
   onboarding: "auxiliary",
   triage: "auxiliary",

@@ -15,9 +15,9 @@ import (
 
 // A COLLECTED ROUND IS EVERY CALL ITS RUN MADE, ITS RECORD'S AND THE ONES IT
 // DID NOT KEEP. A long run's log keeps its calls' head and tail and tallies
-// both the dropped middle and the calls its calls' own work made; the
-// collection is handed both (runner.Resume) and counts them where the round
-// outlives the log: its Work (which seeds the next round's call log, and whose
+// the dropped middle; the collection is handed the tally (runner.Resume) and
+// counts it where the round outlives the log: its Work (which seeds the next
+// round's call log, and whose
 // dropped calls a delivery check reads as the round's) and the execute phase's
 // published record (the dropped calls in its round's count and said by tool).
 //
@@ -33,7 +33,6 @@ func TestACollectedRoundIsEveryCallItsRunMade(t *testing.T) {
 		{Name: "slack_post", Digest: "b", Calls: 19, Failed: 2},
 		{Calls: 3},
 	}
-	absorbed := []ledger.Elided{{Name: "leave_channel", Digest: "w", Calls: 1}}
 	pub := newCapture()
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}, buildOpts{
 		pub: pub,
@@ -43,17 +42,16 @@ func TestACollectedRoundIsEveryCallItsRunMade(t *testing.T) {
 			Answer: "posted the summary",
 			Bridged: []runner.BridgedCall{{Call: ledger.Call{Name: "slack_post", Result: "posted"}, Seq: 1,
 				StartedAt: launched.Add(time.Minute)}},
-			Elided: dropped, Absorbed: absorbed,
-			Run: runner.RunRecord{Harness: "claude-code", SandboxID: "box-1"},
+			Elided: dropped,
+			Run:    runner.RunRecord{Harness: "claude-code", SandboxID: "box-1"},
 		},
 	})
 	w, _, err := r.Resume(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
-	if !slices.Equal(w.Elided, dropped) || !slices.Equal(w.Absorbed, absorbed) {
-		t.Errorf("the collected round's work carries %+v dropped and %+v absorbed, want %+v and %+v",
-			w.Elided, w.Absorbed, dropped, absorbed)
+	if !slices.Equal(w.Elided, dropped) {
+		t.Errorf("the collected round's work carries %+v dropped, want %+v", w.Elided, dropped)
 	}
 
 	var done *types.AgentPhaseCompleted

@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -158,9 +156,9 @@ func published(t *testing.T, pub *collector) (*events.Event, int) {
 
 // worstEmitter is an emitter publishing into pub for a turn its worst
 // trigger woke.
-func worstEmitter(pub *collector, mu *sync.Mutex) emitter {
+func worstEmitter(pub *collector) emitter {
 	return emitter{pub: pub, turn: Turn{RunID: named(64), AgentID: named(64), WorkKey: named(256),
-		Trigger: worstTrigger(), ConversationKey: named(256)}, role: worst(256), tally: &Spend{}, mu: mu}
+		Trigger: worstTrigger(), ConversationKey: named(256)}, role: worst(256), tally: &Spend{}}
 }
 
 // A PHASE'S RECORD AT EVERY BOUND FITS ONE MESSAGE. Every variable payload
@@ -178,8 +176,7 @@ func TestAPhaseRecordAtEveryBoundFitsOneMessage(t *testing.T) {
 	for name, run := range map[string]bool{"a host phase": false, "a collected run": true} {
 		t.Run(name, func(t *testing.T) {
 			pub := &collector{}
-			var mu sync.Mutex
-			worstEmitter(pub, &mu).completed(context.Background(), worstRecord(run))
+			worstEmitter(pub).completed(context.Background(), worstRecord(run))
 			ev, size := published(t, pub)
 			if size > queue.MaxPayloadBytes {
 				t.Fatalf("the record weighs %d bytes, past the queue's %d", size, queue.MaxPayloadBytes)
@@ -193,31 +190,6 @@ func TestAPhaseRecordAtEveryBoundFitsOneMessage(t *testing.T) {
 					rec.ToolsAvailableElided, rec.ToolCatalogueElided)
 			}
 		})
-	}
-}
-
-// A WORKER'S RECORD AT EVERY BOUND FITS ONE MESSAGE, as the turn's own phases'
-// do: a delegated worker's loop answers its MCP tools whole and runs as many
-// rounds as its cap lets it, and its record is held to the same shares.
-//
-// Mutation: carry a worker's calls, prompts or prose whole, and its record is
-// past the ceiling.
-func TestAWorkersRecordAtEveryBoundFitsOneMessage(t *testing.T) {
-	t.Parallel()
-	rec := worstRecord(false)
-	res := subagent.Result{ID: named(256), Worker: named(256), Status: subagent.StatusOK, Text: rec.Result.Text,
-		Rounds: worstRounds, RoundRecords: rec.Result.Rounds, MaxRounds: worstRounds, Model: named(256),
-		ProviderKey: named(256), ToolsAvailable: rec.Available, Executions: rec.Result.Executions,
-		Narration: rec.Result.Narration, SystemPrompt: rec.System, UserPrompt: rec.User,
-		Error: worst(events.MaxDiagnosticBytes + 1)}
-	for i := range 4096 {
-		res.Rejected = append(res.Rejected, fmt.Sprintf("%d%s", i, worst(256)))
-	}
-	pub := &collector{}
-	var mu sync.Mutex
-	worstEmitter(pub, &mu).subagentCompleted(context.Background(), res)
-	if _, size := published(t, pub); size > queue.MaxPayloadBytes {
-		t.Fatalf("the worker's record weighs %d bytes, past the queue's %d", size, queue.MaxPayloadBytes)
 	}
 }
 
@@ -494,8 +466,7 @@ func worstRunning() toolloop.Result {
 func TestARunningPhasesFrameAtEveryBoundStaysUnderAMiB(t *testing.T) {
 	t.Parallel()
 	pub := &collector{}
-	var mu sync.Mutex
-	worstEmitter(pub, &mu).progress(context.Background(), phase.Review, 1, new(liveWords), worstRunning(),
+	worstEmitter(pub).progress(context.Background(), phase.Review, 1, new(liveWords), worstRunning(),
 		roundCaps{max: worstRounds, ceiling: worstRounds})
 	ev, size := published(t, pub)
 	if size > liveFrameBytes {
@@ -525,8 +496,7 @@ func TestARunningPhasesFrameAtEveryBoundStaysUnderAMiB(t *testing.T) {
 func TestARunningPhasesOpeningFrameKeepsItsPromptsToTheirShare(t *testing.T) {
 	t.Parallel()
 	pub := &collector{}
-	var mu sync.Mutex
-	worstEmitter(pub, &mu).prompted(context.Background(), phase.Review, 1, worstPrompt(1<<20, 8),
+	worstEmitter(pub).prompted(context.Background(), phase.Review, 1, worstPrompt(1<<20, 8),
 		worstPrompt(1<<20, 8), roundCaps{})
 	ev, size := published(t, pub)
 	if size > 3*promptBytes+64<<10 {

@@ -110,8 +110,8 @@ func TestAWithheldToolIsOnNoSurface(t *testing.T) {
 // The pair never passes through the registry: it carries only the hints
 // [DiscoveryTools] gives it, and only if the phase surface adds it as built.
 // Listing reads the phase's own universe and activating changes only what it
-// is offered; neither acts as the seat, so a reader of the hints (a worker's
-// guard, the phase's known reads) meeting it unannotated would take a read for
+// is offered; neither acts as the seat, so a reader of the hints (the phase's
+// known reads) meeting it unannotated would take a read for
 // a write. The executor holds no pair (its surface holds every tool from
 // launch), so the surface read is the onboarding pass's.
 //
@@ -130,7 +130,7 @@ func TestTheDiscoveryPairIsProvenReadOnlyOnTheSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	surface, err := r.surfaceWith(context.Background(), r.ownMeter(), phase.Onboarding, 0,
+	surface, err := r.surfaceWith(phase.Onboarding, 0,
 		r.seatSnapshot(), nil, nil)
 	if err != nil {
 		t.Fatalf("surfaceWith: %v", err)
@@ -469,7 +469,7 @@ func TestARunTakenOverIsHeldToTheSessionItsBoxSaysItStarted(t *testing.T) {
 			}, []BridgedCall{
 				{Call: ledger.Call{Name: toolname.LoadToolSkill, Args: map[string]any{"key": "chat-conventions"},
 					Result: "Always thread your reply."}, Seq: 1},
-			}, nil, nil, nil, Bridged{}, false)
+			}, nil, nil, false)
 			if err != nil {
 				t.Fatalf("ReopenAgentRun: %v", err)
 			}

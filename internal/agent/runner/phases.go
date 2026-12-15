@@ -79,11 +79,6 @@ type Config struct {
 	// straight to the rescue path.
 	Judge extension.Judge
 
-	// Subagent is what this turn needs to spawn sub-agents: the company's caps and
-	// a way to read the seat's remaining allowance. Nil leaves spawn_subagent off
-	// every surface.
-	Subagent *SubagentConfig
-
 	// Budget is the shared token counter a turn charges. Nil disables the
 	// per-round charge (embedded single-node).
 	Budget toolloop.BudgetMeter
@@ -153,8 +148,7 @@ type Config struct {
 
 	// Publisher receives the phase telemetry (telemetry.go), the ONLY source of
 	// every agent_* event: without it a seat renders idle for the whole turn and
-	// leaves no durable record it ran. Nil publishes nothing (direct tests, and
-	// sub-agents, whose host phase is the visible one).
+	// leaves no durable record it ran. Nil publishes nothing (direct tests).
 	Publisher queue.Publisher
 
 	// Turn identifies the turn these events belong to.
@@ -217,7 +211,7 @@ type Config struct {
 
 	// Steer is where the turn's notes from a person wait (internal/agent/steer):
 	// taken at the opening of every run of the REVIEWER and by the brief of every
-	// launch of the executor. Never a worker's (a leaf its parent directs), the
+	// launch of the executor. Never the
 	// onboarding pass's (orientation) or the extension judge's (a question about
 	// the phase): a note waiting while one of those runs is read by the next step
 	// of the turn's own.
@@ -420,12 +414,6 @@ type Resume struct {
 	// round: seeded into the call log ([seedCalls]), counted by the delivery checks
 	// and carried on in the record ([turn.Work.Elided]).
 	Elided []ledger.Elided
-
-	// Absorbed is the calls the run's call log took from the round's calls' work (a
-	// delegated worker's under a bridged `delegate`), by identity
-	// (sandbox.BridgeLog.Absorbed): seeded beside the round's calls ([seedCalls])
-	// and carried on in the record ([turn.Work.Absorbed]), read by nothing else.
-	Absorbed []ledger.Elided
 
 	// LateElided is how many of Elided's calls the log took late
 	// (sandbox.BridgeLog.LateElided): dropped, they keep no mark, so every
@@ -876,9 +864,8 @@ func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
 // runs ([AgentRunRequest]).
 //
 // THE BUILT SURFACE, not the snapshot: it also holds what [Runner.surfaceWith]
-// adds (submit_work, `delegate`), so every section gated on a tool being
-// offered reads built's names; from the snapshot `## Your workers` was rendered
-// for no seat. No tool is listed (definitions reach the run over the bridge)
+// adds (submit_work), so every section gated on a tool being offered reads
+// built's names. No tool is listed (definitions reach the run over the bridge)
 // and NO TOOL SKILL either: they are the harness's own ([Runner.handSkills]).
 func (r *Runner) executorPrompt(notes string,
 	history []ledger.Iteration, built *tools.Surface, fresh []steer.Note,
@@ -897,7 +884,6 @@ func (r *Runner) executorSystem(built *tools.Surface) prompts.Prompt {
 		EpisodeRecall:  r.cfg.Context.EpisodeRecall,
 		OpenAsks:       r.cfg.Context.OpenAsks,
 		Systems:        r.cfg.Context.Systems,
-		Workers:        r.workerCatalogue(),
 		Access:         r.cfg.Access,
 	})
 }
@@ -1048,7 +1034,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 	snapshot := r.seatSnapshot()
 	_, offersA2A := snapshot.Lookup(toolname.A2AAsk)
 	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
-	surface, err := r.surfaceWith(ctx, r.ownMeter(), phase.Review, round, snapshot, submit, nil)
+	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
 		return turn.Review{}, err
 	}
@@ -1525,8 +1511,8 @@ func offsetRounds(res toolloop.Result, prior int) toolloop.Result {
 // a phase already out of rounds, so an over-budget judgement is logged,
 // published and treated as "no extension". Its tokens are on the counter
 // anyway ([toolloop.BudgetMeter]), so the next phase's first call is refused
-// before it is made. AND NO JUDGE IS CALLED ON A REFUSAL ALREADY CERTAIN (a
-// delegated worker refused inside the last round): it would be billed then refused.
+// before it is made. AND NO JUDGE IS CALLED ON A REFUSAL ALREADY CERTAIN: it
+// would be billed then refused.
 func (r *Runner) consider(ctx context.Context, ph phase.Phase, iteration, hostRound int,
 	policy extension.Policy, req extension.Request,
 ) (int, extension.Decision) {
@@ -1706,15 +1692,7 @@ type phaseResult struct {
 // surfaceWith builds a phase surface, registering the phase's submission tool
 // on a PRIVATE copy of the snapshot: the tool is per-phase state, and the shared
 // registry would show one phase's submission to the next.
-//
-// The `extra` set is per-TURN: today the sub-agent spawner, bound to one parent
-// turn's grant, which must reach the surface a run is collected against as well
-// as the one it launched with. Injected in this single funnel, so a phase losing
-// the tool mid-turn is not representable.
-//
-// m is where the surface's own calls are charged: the runner's own segment for
-// every surface but the executor's ([meter]).
-func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round int,
+func (r *Runner) surfaceWith(ph phase.Phase, round int,
 	snapshot tools.Snapshot, submit tools.Callable, active []string, loaded ...string,
 ) (_ *tools.Surface, err error) {
 	defer origin.Stamp(&err)
@@ -1785,8 +1763,8 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 	var surface *tools.Surface
 	if discovers(ph) {
 		// AS THE ENTRIES DiscoveryTools BUILDS, hints and all: rewrapped, the pair
-		// would reach the surface unannotated and every reader of the hints (a
-		// worker's guard) would refuse discovery as an unclassifiable write.
+		// would reach the surface unannotated and every reader of the hints
+		// would refuse discovery as an unclassifiable write.
 		for _, entry := range DiscoveryTools(func() *tools.Surface { return surface }) {
 			var err error
 			snapshot, err = snapshot.With(entry)
@@ -1797,25 +1775,6 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 		}
 	}
 
-	// The sub-agent spawner, on the same closure: the child inherits the parent's
-	// LIVE active list, which does not exist until this surface does. Built HERE,
-	// the single funnel, so launch and collection get it from one place and a
-	// collection losing the tool mid-run is not representable.
-	if entry := r.spawnEntry(ctx, m, ph, round, snapshot,
-		func() *tools.Surface { return surface }); entry.Tool != nil {
-		next, err := snapshot.With(entry)
-		if err != nil {
-			// A collision here is an operator's MCP server publishing a first-party tool
-			// name. LOSING THE SPAWNER is the proportionate answer: failing the surface
-			// would kill every Execute phase on that seat while the server is configured.
-			// The subagent package makes the same choice one level down.
-			log.WarnContext(ctx, "spawn_tool_skipped", "phase", ph,
-				"tool", entry.Tool.Name(), "error", err.Error())
-		} else {
-			snapshot = next
-			active = append(active, entry.Tool.Name())
-		}
-	}
 	// Bound to the turn, so a seat-scoped tool knows who is calling without the
 	// seat travelling through the model's arguments, AS THIS PHASE so a tool can
 	// say which leg did it ([turnctx.Turn.InPhase]).
@@ -1832,10 +1791,6 @@ func (r *Runner) surfaceWith(ctx context.Context, m meter, ph phase.Phase, round
 	// (catalogueSurface), and the catalogue's "required" marker is the promise this
 	// keeps.
 	guard := r.guardFor(ph, round, surface, loaded)
-	// RECORDED ONLY HERE, which keeps it the TURN's guard: a sub-agent's child
-	// surface is built elsewhere, and recording inside guardFor would let a child
-	// spawned mid-run overwrite the executor's loaded set, so a park would persist
-	// the worker's.
 	r.mu.Lock()
 	r.guard = guard.skills()
 	r.mu.Unlock()
@@ -1884,7 +1839,7 @@ func (a armedGuard) tools() tools.Guard    { return a.wrap }
 // guardFor arms the required-skill gate for one phase session, or nil.
 //
 // PER SESSION: "loaded" means "the body is in this model's context", and the
-// executor, reviewer and each sub-agent are separate histories. A round-cap
+// executor and the reviewer are separate histories. A round-cap
 // extension continues the same session AND surface, so a load carries across; a
 // self_iterate launches a fresh run and so a fresh guard, as its context started
 // over too.
@@ -1919,8 +1874,6 @@ func promptPhase(ph phase.Phase) prompts.Phase {
 		return prompts.PhaseExecute
 	case phase.Review:
 		return prompts.PhaseReview
-	case phase.Subagent:
-		return prompts.PhaseSubagent
 	default:
 		// Onboarding and anything later: not a phase skills are scoped to; the empty
 		// value matches none, the honest answer.
@@ -1948,8 +1901,8 @@ func (r *Runner) seatSnapshot() tools.Snapshot {
 // executorUniverse is the snapshot an executor's surface is built from: the
 // registry less the phase-scoped tools it must never reach.
 //
-// THE UNIVERSE, NOT ONLY THE ACTIVE LIST: it is what skill triggers match over,
-// a worker's grant is cut from and the delivery check names tools from, so a
+// THE UNIVERSE, NOT ONLY THE ACTIVE LIST: it is what skill triggers match over
+// and the delivery check names tools from, so a
 // tool off the active list alone was still in front of the executor
 // (mark_onboarded, which phaseScoped exists to keep away).
 func (r *Runner) executorUniverse(snapshot tools.Snapshot) tools.Snapshot {

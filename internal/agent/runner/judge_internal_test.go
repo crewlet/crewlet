@@ -36,8 +36,8 @@ func (j *askedJudge) Decide(context.Context, extension.Request) (extension.Decis
 }
 
 // A JUDGE IS NOT CALLED ON A REFUSAL ALREADY CERTAIN. When a phase runs out of
-// rounds with the window already full (a delegated worker or a peer on the
-// seat's counter spent it), the judgement would be billed then refused, and the
+// rounds with the window already full (a peer on the seat's counter spent
+// it), the judgement would be billed then refused, and the
 // only verdict is the rescue. So the meter is asked first, and the answer says
 // why.
 //

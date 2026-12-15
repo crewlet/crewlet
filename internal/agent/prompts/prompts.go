@@ -21,8 +21,6 @@
 //     roster: the reviewer judges one round's record and needs nothing else.
 //   - Onboarding — one-line identity + the one-time setup contract + the
 //     tools it can discover.
-//   - Sub-agent — parent-provided task prompt + the tools it can discover +
-//     the mandated runtime rules.
 //
 // # The engine states only what the model cannot know
 //
@@ -110,7 +108,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // Phase names the pass a prompt is built for. The values are the ones an
@@ -118,17 +115,15 @@ import (
 // not an internal enum.
 type Phase string
 
-// The three passes a prompt is built for. Execute and Review are the turn's
-// own two; Subagent is the short-lived worker one of them spawned.
+// The two passes a prompt is built for, the turn's own.
 //
 // `execute` keeps its wire string although the pass also decides: operators
 // wrote it in every tool skill's `phases:` list, and a rename would silently
 // stop matching them. The set an unknown value is refused against is
 // [github.com/crewlet/crewlet/internal/agent/skills].ParsePhases.
 const (
-	PhaseExecute  Phase = "execute"
-	PhaseReview   Phase = "review"
-	PhaseSubagent Phase = "subagent"
+	PhaseExecute Phase = "execute"
+	PhaseReview  Phase = "review"
 )
 
 // Seat is the narrow, prompt-facing view of the agent a prompt is built for:
@@ -197,21 +192,15 @@ func (s Seat) unit() *org.Unit {
 	return s.Org.UnitFor(s.Role)
 }
 
-// Skill is one entry in a phase's tool-skill catalogue. It has no body: a
-// body is never inlined, the model loads it with load_tool_skill.
+// Skill is one entry in the reviewer's tool-skill catalogue. It has no body:
+// a catalogue names a skill, never inlines one.
 type Skill struct {
-	// Key is what the model passes to load_tool_skill, and the sort key
-	// that fixes catalogue order.
+	// Key names the skill, and is the sort key that fixes catalogue order.
 	Key string
 
 	// Summary is the one-line gloss. It may carry ${VAR} references and be
 	// a multi-line YAML literal; the catalogue renders and flattens it.
 	Summary string
-
-	// Required marks a skill the engine enforces: calls to the tools its
-	// trigger covers are rejected until the model has loaded it in the
-	// current session.
-	Required bool
 }
 
 // Surface is the tool surface a phase will actually have. It scopes which
@@ -242,66 +231,36 @@ type SkillCatalogue interface {
 	Render(text string) string
 }
 
+// skillCatalogueHeader is the catalogue's header. The reviewer is the one
+// phase whose prompt lists the company's skills, and it has no
+// load_tool_skill: it weighs the work against them rather than loading one.
 const skillCatalogueHeader = "\n## Tool skills" +
-	"\nHow this company uses specific tools and MCP servers, one line per " +
-	"skill. `" + toolname.LoadToolSkill + "(key)` fetches a skill's full body when the " +
-	"summary is not enough."
-
-// skillCatalogueReviewHeader is the catalogue's header in Review, which has no
-// load_tool_skill: the other phases' loading instruction would point the
-// reviewer at a tool it lacks, on a surface whose only tool is its submission.
-const skillCatalogueReviewHeader = "\n## Tool skills" +
 	"\nHow this company uses specific tools and MCP servers, one line per " +
 	"skill: weigh the work you are reviewing against these conventions."
 
-const skillCatalogueRequiredNote = "\nThe engine rejects calls to the tools " +
-	"an entry marked `(required — load before use)` covers until you have " +
-	"loaded that skill with `" + toolname.LoadToolSkill + "` in this session."
-
-const requiredMarker = " (required — load before use)"
-
-// skillCatalogue is the one-line-per-skill catalogue section for the active
-// surface, heading first, or nil when no skill fires. Bodies are never
-// inlined; the model loads one with load_tool_skill.
-//
-// Required skills (the default) carry a marker and an enforcement note, so the
-// model learns the contract up front rather than from a blocked call: the
-// guard's error is the recovery path, not the discovery path. Review enforces
-// nothing and has no loader, so there they render unmarked, under a header
-// asking the reviewer to weigh the work against them.
-func skillCatalogue(cat SkillCatalogue, phase Phase, surface Surface) []string {
+// skillCatalogue is the review phase's one-line-per-skill catalogue section
+// for surface, heading first, or nil when no skill fires. Bodies are never
+// inlined. Review enforces nothing, so a required skill renders unmarked; the
+// executor's skills are its harness's own (internal/agent/runner,
+// handedskills.go).
+func skillCatalogue(cat SkillCatalogue, surface Surface) []string {
 	if cat == nil {
 		return nil
 	}
-	skills := cat.SkillsFor(phase, surface)
+	skills := cat.SkillsFor(PhaseReview, surface)
 	if len(skills) == 0 {
 		return nil
 	}
-	var parts []string
 	// Sorted here, not trusted from the catalogue: byte-stability is this
 	// package's promise (package doc, "Byte-stability across rounds").
 	skills = slices.Clone(skills)
 	slices.SortFunc(skills, func(a, b Skill) int { return strings.Compare(a.Key, b.Key) })
-
-	// Enforcement needs a phase that HAS the tools and the loader.
-	enforceable := phase != PhaseReview
-	if enforceable {
-		parts = append(parts, skillCatalogueHeader)
-	} else {
-		parts = append(parts, skillCatalogueReviewHeader)
-	}
-	if enforceable && slices.ContainsFunc(skills, func(s Skill) bool { return s.Required }) {
-		parts = append(parts, skillCatalogueRequiredNote)
-	}
+	parts := []string{skillCatalogueHeader}
 	for _, skill := range skills {
 		// Rendered, then whitespace-collapsed, so a multi-line YAML literal
 		// stays one bullet and a ${var} appears substituted.
 		summary := strings.Join(strings.Fields(cat.Render(skill.Summary)), " ")
-		marker := ""
-		if skill.Required && enforceable {
-			marker = requiredMarker
-		}
-		parts = append(parts, "- `"+skill.Key+"`"+marker+" — "+summary)
+		parts = append(parts, "- `"+skill.Key+"` — "+summary)
 	}
 	return parts
 }

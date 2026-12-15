@@ -159,7 +159,7 @@ func TestALateCallTheMiddleDropsIsCountedLate(t *testing.T) {
 			for i := range MaxBridgeCalls + 1 {
 				call := BridgeCall{Name: fmt.Sprintf("read_%d", i), Seq: i + 1}
 				call.Late = tc.late && i >= MaxBridgeCalls/2
-				l.appendCall(call, nil)
+				l.appendCall(call)
 			}
 			if l.Elided != 1 || l.LateElided != tc.want {
 				t.Fatalf("the log dropped %d calls and counts %d of them late, want 1 and %d", l.Elided,

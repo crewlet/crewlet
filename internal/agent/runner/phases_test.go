@@ -307,8 +307,6 @@ type buildOpts struct {
 	register func(t *testing.T, reg *tools.Registry)
 	// steer is where the turn's notes wait: a box, or a source a case plays.
 	steer runner.SteerSource
-	// subagent arms delegate on the executor's surface.
-	subagent *runner.SubagentConfig
 	// ask is the tool the executor asks a person through, from outside the
 	// seat's registry ([runner.Config.Ask]). Nil offers none.
 	ask runner.RunAsk
@@ -443,7 +441,6 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Publisher:         opts.pub,
 		OnPhase:           opts.onPhase,
 		Steer:             opts.steer,
-		Subagent:          opts.subagent,
 		Ask:               opts.ask,
 		Checkout:          opts.checkout,
 		Browser:           opts.browser,

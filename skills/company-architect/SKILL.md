@@ -196,9 +196,8 @@ live-editable, so the first version does not need to be the last.
    - **OpenAI's** — `harness: codex`, `model: gpt-5`, and the same `auth`, which
      reads an OpenAI API key from `CODEX_API_KEY`, the variable codex signs in
      with; leave `auth` out for a ChatGPT login.
-   - **Any other harness** serves only a seat's reviewer, workers and side
-     passes, through `llm_review`, `llm_subagent`, `llm_judge` or
-     `llm_triage`: every agent seat's executor is its harness's
+   - **Any other harness** serves only a seat's reviewer and side
+     passes, through `llm_review`, `llm_judge` or `llm_triage`: every agent seat's executor is its harness's
      own run, which only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`,
      `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` can be, so the seat's `llm` names one of those beside it.
 
@@ -505,44 +504,6 @@ turn on both, and see
 *how* to use a tool, that is a knowledge-base page published with
 `crewlet confluence import`, not prompt text in
 the config. See [Tool skills](https://docs.crewlet.com/engine/latest/concepts/tool-skills/).
-
-**`workers:` are helpers, not seats.** A worker template is a
-short-lived delegate a seat's executor hands narrowly-scoped work to
-with `delegate` — it runs inside that seat's turn, has no inbox, no
-memory and no identity, cannot write anywhere, and reports back to the
-seat that called it. Reach for one when a seat repeatedly needs the same
-bounded, read-shaped work done (research a question, summarise a long
-page, check three repositories at once). Reach for a **seat** when the
-work has an owner, needs to be addressable by a person, or has to write
-somewhere.
-
-```yaml
-workers:
-  researcher:
-    description: reads the team's pages and reports what they say, with sources
-    system_prompt: |
-      You research a narrow question against the team's knowledge base.
-      Report only what you can point at.
-    # On the default backends these are the engine's own. Swap them for
-    # the vendor's MCP tool names if the company runs Confluence.
-    tools: [search_knowledge, get_page, list_pages]
-    output:
-      type: object
-      properties:
-        findings: {type: string}
-        sources:  {type: array, items: {type: string}}
-      required: [findings]
-```
-
-Two things to get right. **`description` is written for the model
-choosing a worker**, not for the operator reading the file — it is the
-only part of the template the executor sees. And **naming a tool grants
-nothing**: every name still passes the same filter as any delegation, so
-a template can never hand a seat a tool the seat does not already have.
-Declare `output` where the parent will *act* on the answer — fields it
-can index beat prose it has to re-read. Leave `roles[].workers` off
-unless a seat should see a narrower set; empty means every template. See
-[Turn engine: workers](https://docs.crewlet.com/engine/latest/concepts/turn-engine/#workers).
 
 ## Writing style for the fields that become prompts
 

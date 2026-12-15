@@ -40,7 +40,7 @@ func heldBoxCall(ctx context.Context, session *mcp.ClientSession, name string) <
 // A SEAT HANDED ON WHILE A CALL OF ITS RUN IS HELD IS RELEASED AT ONCE. A node
 // gives the lease back once its release returns, and the release ends the
 // seat's executor runs' bridge sessions: waiting out a running call (a
-// delegate, a routed code write) would hold the lease as long, so no peer could
+// question to a colleague, a routed code write) would hold the lease as long, so no peer could
 // take the seat. So the release returns while the call is held, and the box is
 // told at once its call is still running, as a run that goes on, never to end
 // its turn.
@@ -49,7 +49,7 @@ func heldBoxCall(ctx context.Context, session *mcp.ClientSession, name string) <
 // before its cut), and the box is not answered while its call is held.
 func TestASeatHandedOnWhileACallOfItsRunIsHeldIsReleasedAtOnce(t *testing.T) {
 	t.Parallel()
-	held := newHeldTool("delegate")
+	held := newHeldTool("a2a_ask")
 	rig := bridgedRig(t, "t-handed-on", held)
 	if err := rig.engine.backends.Queue.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -61,7 +61,7 @@ func TestASeatHandedOnWhileACallOfItsRunIsHeldIsReleasedAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	answered := heldBoxCall(ctx, run.session, "delegate")
+	answered := heldBoxCall(ctx, run.session, "a2a_ask")
 	select {
 	case <-held.entered:
 	case <-ctx.Done():

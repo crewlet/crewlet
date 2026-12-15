@@ -141,9 +141,7 @@ func (s *Surface) WithGuard(g Guard) *Surface {
 // The tools that speak FOR a seat (asking a colleague, marking an onboarding
 // step, recalling the agent's own episodes): each
 // is an authorization decision, forgeable if the seat arrived in the model's
-// arguments. Also `delegate`, whose workers count their calls on the log of the
-// turn it is called as ([Surface.Admit]'s), so the run's record keeps them with
-// the call that made them.
+// arguments.
 //
 // Optional: a plain Callable (every MCP tool, every discovery meta-tool)
 // knows nothing about turns.
@@ -438,8 +436,6 @@ func (s *Surface) AsksFirst(name string) bool {
 // At admission, so a call later refused or never run is in the log too (it only
 // raises a later count; see [turnctx.CallLog]). The call runs with the
 // arguments admitted here; the call it is handed is read only for its name.
-// What its own work recorded rides its result ([toolloop.ToolResult.Absorbed]),
-// also on a panic, re-raised as a [toolloop.CallPanic] carrying it.
 func (s *Surface) Admit(name string, raw map[string]any) toolloop.Admitted {
 	args := s.ArgsOf(name, raw)
 	calls := s.turn.CallLog().Admit(name, args)
@@ -447,35 +443,9 @@ func (s *Surface) Admit(name string, raw map[string]any) toolloop.Admitted {
 		turn := s.turn
 		if calls != nil {
 			turn = s.turn.WithCalls(calls)
-			defer s.turn.CallLog().Absorb(calls)
 		}
-		defer func() {
-			// RECOVERED ONLY WHERE THERE IS SOMETHING TO CARRY, so every
-			// other panic reaches its recovery untouched.
-			if own := ownWork(calls); len(own) > 0 {
-				if v := recover(); v != nil {
-					panic(&toolloop.CallPanic{Value: v, Absorbed: own})
-				}
-			}
-		}()
-		res, err := s.execute(ctx, name, args, turn, true, false)
-		res.Absorbed = ownWork(calls)
-		return res, err
+		return s.execute(ctx, name, args, turn, true, false)
 	}
-}
-
-// ownWork is what an admitted call's own work recorded on its log
-// ([turnctx.CallLog.Own]), as a call's result hands it on.
-func ownWork(calls *turnctx.CallLog) []toolloop.Called {
-	own := calls.Own()
-	if len(own) == 0 {
-		return nil
-	}
-	out := make([]toolloop.Called, 0, len(own))
-	for _, c := range own {
-		out = append(out, toolloop.Called{Tool: c.Tool, Digest: c.Digest})
-	}
-	return out
 }
 
 // execute is [Surface.Execute] as turn — the surface's own, or a view of it
@@ -642,7 +612,7 @@ func (s *Surface) execute(ctx context.Context, name string, args toolargs.Args,
 // executor's surface records it as the question its run parks on ([Holder]),
 // and every other phase is refused it.
 //
-// A reviewer, worker, onboarding or side pass runs inside one turn on the
+// A reviewer, onboarding or side pass runs inside one turn on the
 // engine host with no run whose row a question could ride, and parking the
 // turn would hold the seat as long as a person takes: so it is refused
 // FORBIDDEN, and the model is told the seat's own executor can ask.

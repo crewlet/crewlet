@@ -347,9 +347,8 @@ const ToldApartNote = "(a call of its own: another call this message tells could
 // the brief below names ([AfterSave.Other]); otherCallsOpening opens them and
 // otherCallsClosing follows their parts. WHY WORDS, NOT LINES: the engine
 // cannot list these calls (an earlier turn's, an earlier round's held only in a
-// summary, ones kept only as a tool and a count, a worker's, which reaches the
-// session only as its report), yet each could be taken for a told call and
-// lose it. TRUE OF EVERY PART: "may" of each (runner's otherCalls), and "no
+// summary, ones kept only as a tool and a count), yet each could be taken for
+// a told call and lose it. TRUE OF EVERY PART: "may" of each (runner's otherCalls), and "no
 // list below holds one by one": the record lists a call or counts it, never
 // both. NEVER "NO LIST BELOW NAMES": the tally (AfterSave.Tally) names the same
 // calls by tool, so such words would have a model count them twice.
@@ -373,9 +372,8 @@ type OtherCalls struct {
 	// EarlierRounds is the told tools of the turn's earlier rounds where the
 	// session may hold those rounds only in a summary's words, less the calls
 	// listed again; Unlisted the told tools of the calls the record no longer
-	// lists one by one; Workers the told tools of the calls workers made under
-	// a delegation.
-	EarlierRounds, Unlisted, Workers ToolsNamed
+	// lists one by one.
+	EarlierRounds, Unlisted ToolsNamed
 }
 
 // ToolsNamed is the tools a part of [OtherCalls] names, defused by the
@@ -410,7 +408,7 @@ func (n ToolsNamed) madeTo(namer string) string {
 // otherCalls is the section [OtherCalls] is told in, "" where no part is:
 // the header, the opening, a bullet per part in the order the session would
 // hold them (the earlier turns, the earlier rounds, the calls the record no
-// longer lists, the workers'), and the closing.
+// longer lists), and the closing.
 func otherCalls(o OtherCalls) string {
 	said := nextTurnWordsFor(NextTurn{Fire: o.Fire})
 	var parts []string
@@ -425,10 +423,6 @@ func otherCalls(o OtherCalls) string {
 	if o.Unlisted.told() {
 		parts = append(parts, "- calls of this "+said.turn+" the record no longer lists one by one"+
 			o.Unlisted.madeTo("it"))
-	}
-	if o.Workers.told() {
-		parts = append(parts, "- calls of workers this "+said.turn+" delegated to, in their reports' words"+
-			o.Workers.madeTo("the record"))
 	}
 	if len(parts) == 0 {
 		return ""

@@ -19,13 +19,13 @@ func TestARunsLogKeepsWhatItsCallsCommitted(t *testing.T) {
 	// calls are among the ones it drops.
 	head := MaxBridgeCalls/2 + 10
 	for i := 1; i <= head; i++ {
-		log.appendCall(BridgeCall{Name: fmt.Sprintf("read%03d", i), Seq: i}, nil)
+		log.appendCall(BridgeCall{Name: fmt.Sprintf("read%03d", i), Seq: i})
 	}
-	log.appendCall(BridgeCall{Name: "create_work_item", Seq: head + 1, Committed: []string{"item"}}, nil)
+	log.appendCall(BridgeCall{Name: "create_work_item", Seq: head + 1, Committed: []string{"item"}})
 	log.appendCall(BridgeCall{Name: "comment_on_work_item", Seq: head + 2,
-		Committed: []string{"comment", "item"}}, nil)
+		Committed: []string{"comment", "item"}})
 	for i := head + 3; i <= MaxBridgeCalls+head+60; i++ {
-		log.appendCall(BridgeCall{Name: fmt.Sprintf("read%03d", i), Seq: i}, nil)
+		log.appendCall(BridgeCall{Name: fmt.Sprintf("read%03d", i), Seq: i})
 	}
 	if slices.ContainsFunc(log.Calls, func(c BridgeCall) bool { return c.Name == "create_work_item" }) {
 		t.Fatal("the bound kept the committing call, so this case proves nothing about a dropped one")

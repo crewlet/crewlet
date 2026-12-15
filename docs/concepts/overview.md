@@ -190,8 +190,7 @@ internal/
 │                         #   gives a typed answer), prefetch/, prompts/,
 │                         #   skills/, skillsync/ (keeps every node's
 │                         #   skill registry current), builtin/,
-│                         #   subagent/ (workers), steer/ (a person's note
-│                         #   to a running turn)
+│                         #   steer/ (a person's note to a running turn)
 ├── queue/                # The EventQueue contract + the jetstream backend
 │                         #   and the in-memory twin, both certified by one
 │                         #   suite

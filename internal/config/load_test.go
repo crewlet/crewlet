@@ -46,11 +46,14 @@ func TestUnknownFieldIsRejected(t *testing.T) {
 	}
 }
 
-// NO SEAT PASS RUNS ON A MODEL OF ITS OWN ANY MORE, so a chain written for
-// one is refused at the path it was written at, not loaded and ignored: a
-// document that still names `llm_auxiliary` (flat or in the `llm` mapping) or
-// a learning share has an author who believes the setting does something.
-func TestTheRetiredLearningSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
+// NO SEAT PASS RUNS ON A MODEL OF ITS OWN ANY MORE, AND NO SEAT FANS OUT
+// THROUGH THE ENGINE, so a chain, template or bound written for either is
+// refused at the path it was written at, not loaded and ignored: a document
+// that still names `llm_auxiliary` or `llm_subagent` (flat or in the `llm`
+// mapping), a learning share, a `workers` template or a delegation bound has
+// an author who believes the setting does something. A seat fans out with
+// its harness's own sub-agents.
+func TestTheRetiredSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, doc, path string }{
 		{"flat", "name: Acme\nroles:\n  - name: CEO\n    llm: fast\n    llm_auxiliary: cheap\n",
@@ -58,6 +61,16 @@ func TestTheRetiredLearningSettingsAreRefusedWhereTheyAreWritten(t *testing.T) {
 		{"in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n      default: fast\n" +
 			"      auxiliary: cheap\n", "roles[0].llm.auxiliary"},
 		{"the learning share", "name: Acme\nlearning:\n  max_share: 0.2\n", "learning.max_share"},
+		{"a sub-agent chain", "name: Acme\nroles:\n  - name: CEO\n    llm: fast\n    llm_subagent: cheap\n",
+			"roles[0].llm_subagent"},
+		{"a sub-agent chain in the llm mapping", "name: Acme\nroles:\n  - name: CEO\n    llm:\n" +
+			"      default: fast\n      subagent: cheap\n", "roles[0].llm.subagent"},
+		{"a seat's worker list", "name: Acme\nroles:\n  - name: CEO\n    workers: [researcher]\n",
+			"roles[0].workers"},
+		{"the worker templates", "name: Acme\nworkers:\n  researcher:\n    description: reads\n",
+			"workers"},
+		{"the delegation bounds", "name: Acme\nturn_engine:\n  delegation:\n    max_parallel: 2\n",
+			"turn_engine.delegation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

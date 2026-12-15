@@ -24,7 +24,7 @@
 // phase asking. This package owns only the shape and the three rules, and
 // [Remarshal], the one mapping from arguments to a typed payload: a decoder
 // that unmarshalled on its own would silently drop a field the payload lacks,
-// so every decoder, delegate's included, goes through it.
+// so every decoder goes through it.
 package structured
 
 import (

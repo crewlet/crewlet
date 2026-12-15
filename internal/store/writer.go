@@ -226,7 +226,6 @@ func SpendFor(eventType string, payload []byte) *Spend {
 	spend := &Spend{
 		Phase:        jsonString(body["phase"]),
 		HostPhase:    jsonString(body["host_phase"]),
-		Worker:       jsonString(body["worker"]),
 		Model:        jsonString(body["model"]),
 		TurnID:       jsonString(body["turn_id"]),
 		WorkKey:      jsonString(body["work_key"]),

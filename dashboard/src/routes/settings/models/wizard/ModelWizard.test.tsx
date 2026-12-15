@@ -908,7 +908,7 @@ test("Review lists a job's first model as the change, never as a fallback, and s
   await screen.findByText("The configuration is valid");
   const moves = screen.getByRole("group", { name: "Who uses a model changes from today" });
   expect(moves.textContent).toContain("Quality Lead");
-  expect(moves.textContent).toContain("Reviewing and delegationsChanged from default to sonnet");
+  expect(moves.textContent).toContain("ReviewingChanged from default to sonnet");
   expect(screen.queryByText(/as a fallback/)).toBeNull();
   expect(screen.getByText("Not run")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Run test call" })).toBeTruthy();

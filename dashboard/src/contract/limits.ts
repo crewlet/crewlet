@@ -2,7 +2,7 @@
  * Which part of the company's work a limit bounds. COPIES of
  * `queries.LimitGroups`, in the engine's drawing order, held by
  * `internal/api`'s `TestTheDashboardReadsExactlyTheLimitsTheEngineSends`.
- * Settings › Limits draws the first four; `delegated` is what every delegate
+ * Settings › Limits draws the first three; `delegated` is what every delegate
  * is held to, answered on `delegated_decisions` beside its rules; `inbox`,
  * `atlas`, `code` and `chat` are the settings Worklet, Atlas, Gitlet and
  * Chatlet change in place; `sign_in` is the company's sign-in policy, answered
@@ -10,7 +10,6 @@
  */
 type LimitGroup =
   | "turn"
-  | "delegation"
   | "notifications"
   | "schedules"
   | "delegated"
@@ -21,12 +20,12 @@ type LimitGroup =
   | "sign_in";
 
 /** What a limit's number counts. COPIES of `queries.LimitUnits`. */
-type LimitUnit = "count" | "seconds" | "fraction" | "per_second" | "days";
+type LimitUnit = "count" | "seconds" | "per_second" | "days";
 
 /**
  * The values a cap admits, as the engine's validator holds it: `config.Range`
  * in Go, the ONE declaration of the bound both read. In the cap's own unit (a
- * share as a fraction of one, a time limit in seconds).
+ * time limit in seconds).
  */
 export interface SettingRange {
   /** The least value admitted, or, with `min_exclusive`, the value every one is above. */

@@ -67,7 +67,7 @@ func failedRow(col func(string) string) (string, []any) {
 }
 
 // turnFailedRow is [failedRow] over a turn's OWN records. A nested record
-// (`host_phase` set: a worker, or a phase's round-cap judge) fails only
+// (`host_phase` set: a phase's round-cap judge) fails only
 // itself: the phase that called it reads its failure as an answer.
 func turnFailedRow() (string, []any) {
 	expr, args := failedRow(nil)
@@ -206,7 +206,7 @@ type Turn struct {
 	// Failed is whether ANY of this turn's own events was a failure, which
 	// is a different question from the outcome: a turn can recover from a
 	// failed provider call and still end well, and an operator looking for
-	// what is going wrong wants both. A worker's or a judge's failure is
+	// what is going wrong wants both. A judge's failure is
 	// that record's alone ([turnFailedRow]).
 	Failed bool `json:"failed"`
 

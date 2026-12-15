@@ -16,7 +16,6 @@ type LimitGroup string
 // The groups, in the order a screen draws them.
 const (
 	LimitTurn          LimitGroup = "turn"
-	LimitDelegation    LimitGroup = "delegation"
 	LimitNotifications LimitGroup = "notifications"
 	LimitSchedules     LimitGroup = "schedules"
 	// LimitDelegated is what every delegate of a delegated decision is held
@@ -38,8 +37,8 @@ const (
 )
 
 // LimitGroups are every group, in drawing order. Settings › Limits draws the
-// first four; `delegated_decisions` answers the delegated rows.
-var LimitGroups = []LimitGroup{LimitTurn, LimitDelegation, LimitNotifications, LimitSchedules, LimitDelegated,
+// first three; `delegated_decisions` answers the delegated rows.
+var LimitGroups = []LimitGroup{LimitTurn, LimitNotifications, LimitSchedules, LimitDelegated,
 	LimitInbox, LimitAtlas, LimitCode, LimitChat, LimitSignIn}
 
 // LimitUnit is what a limit's number counts.
@@ -47,21 +46,19 @@ type LimitUnit string
 
 // The units.
 const (
-	// LimitCount is a whole number of things: iterations, rounds, workers,
-	// tasks, events.
+	// LimitCount is a whole number of things: iterations, rounds, tasks,
+	// events.
 	LimitCount LimitUnit = "count"
 	// LimitSeconds is wall-clock time.
 	LimitSeconds LimitUnit = "seconds"
-	// LimitFraction is a share between 0 and 1.
-	LimitFraction LimitUnit = "fraction"
 	// LimitPerSecond is a rate.
 	LimitPerSecond LimitUnit = "per_second"
 	// LimitDays is a whole number of days: a retention, an idle time.
 	LimitDays LimitUnit = "days"
 )
 
-// LimitUnits are the five.
-var LimitUnits = []LimitUnit{LimitCount, LimitSeconds, LimitFraction, LimitPerSecond, LimitDays}
+// LimitUnits are the four.
+var LimitUnits = []LimitUnit{LimitCount, LimitSeconds, LimitPerSecond, LimitDays}
 
 // LimitRow is one cap: where the company document sets it, the value the
 // engine enforces, and the engine's default for it.
@@ -148,27 +145,6 @@ var limits = []limit{
 	{key: "turn_engine.executor_min_budget_tokens", group: LimitTurn, unit: LimitCount,
 		zeroIsOff: true,
 		read:      func(c *config.Company) float64 { return float64(c.TurnEngine.ExecutorFloor()) }},
-	{key: "turn_engine.delegation.max_parallel", group: LimitDelegation, unit: LimitCount,
-		read: func(c *config.Company) float64 { return float64(c.TurnEngine.Delegation.MaxParallel) }},
-	{key: "turn_engine.delegation.max_tasks_per_call", group: LimitDelegation, unit: LimitCount,
-		read: func(c *config.Company) float64 {
-			return float64(c.TurnEngine.Delegation.MaxTasksPerCall)
-		}},
-	{key: "turn_engine.delegation.max_turns", group: LimitDelegation, unit: LimitCount,
-		read: func(c *config.Company) float64 { return float64(c.TurnEngine.Delegation.MaxTurns) }},
-	// THE CEILING "Turns per worker" is refused above, drawn beside it so a
-	// person told "can be at most N" can see and raise N.
-	{key: "turn_engine.delegation.max_turns_ceiling", group: LimitDelegation, unit: LimitCount,
-		read: func(c *config.Company) float64 { return float64(c.TurnEngine.Delegation.MaxTurnsCeiling) }},
-	{key: "turn_engine.delegation.min_tokens_per_task", group: LimitDelegation, unit: LimitCount,
-		zeroIsOff: true,
-		read:      func(c *config.Company) float64 { return float64(c.TurnEngine.Delegation.PerTaskFloor()) }},
-	{key: "turn_engine.delegation.budget_fraction", group: LimitDelegation, unit: LimitFraction,
-		read: func(c *config.Company) float64 { return c.TurnEngine.Delegation.BudgetFraction }},
-	{key: "turn_engine.delegation.task_timeout_seconds", group: LimitDelegation, unit: LimitSeconds,
-		read: func(c *config.Company) float64 { return c.TurnEngine.Delegation.TaskTimeoutSeconds }},
-	{key: "turn_engine.delegation.call_timeout_seconds", group: LimitDelegation, unit: LimitSeconds,
-		read: func(c *config.Company) float64 { return c.TurnEngine.Delegation.CallTimeoutSeconds }},
 	{key: "notification_rate_limit", group: LimitNotifications, unit: LimitPerSecond,
 		zeroIsOff: true,
 		read:      func(c *config.Company) float64 { return float64(c.NotificationRateLimit) }},

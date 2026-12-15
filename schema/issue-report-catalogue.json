@@ -184,7 +184,6 @@
             "turn",
             "tool_call",
             "prefetch",
-            "subagent",
             "reflection",
             "seat",
             "queue",

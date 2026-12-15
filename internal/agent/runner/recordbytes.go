@@ -313,9 +313,9 @@ const (
 
 	// maxRecordRounds is how many rounds a record lists, each with everything
 	// of it ([keptRounds]); past it the first and newest halves. A company
-	// sets round caps without a ceiling (a worker's `max_turns`, onboarding's
-	// and a judge's extension); this is over ten times the largest default
-	// cap, a worker's twenty.
+	// sets round caps without a ceiling (onboarding's and a judge's
+	// extension); this is over twenty times the largest default cap,
+	// onboarding's ten.
 	maxRecordRounds = 256
 )
 

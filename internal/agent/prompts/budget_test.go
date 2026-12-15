@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/config"
 )
 
 // The measure is part of the contract: someone "simplifying" it to len(s)/4
@@ -36,11 +34,11 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 
 // Reference role: a lead with a roster and a production executor's surface
 // (referenceExecutor), measured with EVERY section a tool on it turns on
-// (escalation, workers, the code guidance): a lead on the default tracker
-// carries the escalation section on every turn. No tool catalogue is measured,
+// (escalation, the code guidance): a lead on the default tracker carries the
+// escalation section on every turn. No tool catalogue is measured,
 // since the harness delivers the definitions and the prompt lists none. The
 // code sections render only for a seat of a company hosting code, so their room
-// is charged to those prompts alone. Measured at ~1,030, so ~3% headroom: the
+// is charged to those prompts alone. Measured at ~941, so ~3% headroom: the
 // next sentence must justify a raise here.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
@@ -49,7 +47,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1060)
+	withinBudget(t, "executor", p, 970)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -58,8 +56,7 @@ func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t))
-	for _, key := range []string{"escalation", "workers", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites,
-		KeyCodeMerging} {
+	for _, key := range []string{"escalation", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging} {
 		if _, ok := slice(p, key); !ok {
 			t.Errorf("the reference executor renders no %q section, so the budgets "+
 				"below are measured on a smaller prompt than production's", key)
@@ -96,50 +93,19 @@ func sectionText(sections ...[]string) string {
 }
 
 // referenceExecutor is the executor input the budgets measure: a lead's
-// surface with every tool that gates a section on it, and the workers the
-// shipped example company configures. The surface is NAMES, all a gate reads:
-// what a tool says reaches the model through its harness, never this prompt.
-// The names are production's: `comment_on_work_item` and `create_work_item`
-// from the default work tracker, `delegate` for a seat with workers, the code
-// tools for a company with `code.backend: gitlet`, and `submit_work`, which
-// every executor adds.
+// surface with every tool that gates a section on it. The surface is NAMES,
+// all a gate reads: what a tool says reaches the model through its harness,
+// never this prompt. The names are production's: `comment_on_work_item` and
+// `create_work_item` from the default work tracker, the code tools for a
+// company with `code.backend: gitlet`, and `submit_work`, which every executor
+// adds.
 func referenceExecutor(t *testing.T) ExecutorInput {
 	t.Helper()
 	return ExecutorInput{
 		AvailableTools: append([]string{
-			escalationTool, "create_work_item", "delegate", "submit_work",
+			escalationTool, "create_work_item", "submit_work",
 		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
-		Workers: referenceWorkers(),
 	}
-}
-
-// referenceWorkers is the `## Your workers` list of the Nimbus example
-// (examples/nimbus.company.yaml): its two templates, rendered by the function
-// production renders them with and in the order it renders them in.
-func referenceWorkers() string {
-	workers := map[string]config.Worker{
-		"researcher": {
-			Description: "reads the team's own pages and reports what they actually " +
-				"say, with the page titles it read",
-			Tools: []string{"search_knowledge", "get_page"},
-			Output: map[string]any{"type": "object", "properties": map[string]any{
-				"findings": map[string]any{}, "sources": map[string]any{}, "gaps": map[string]any{},
-			}},
-		},
-		"synthesist": {
-			Description: "reconciles several workers' findings into one " +
-				"recommendation with its open questions",
-			Output: map[string]any{"type": "object", "properties": map[string]any{
-				"recommendation": map[string]any{}, "disagreements": map[string]any{},
-				"open_questions": map[string]any{},
-			}},
-		},
-	}
-	lines := make([]string, 0, len(workers))
-	for _, name := range config.WorkerNames(workers) {
-		lines = append(lines, config.DescribeWorker(name, workers[name]))
-	}
-	return strings.Join(lines, "\n")
 }
 
 // THE WHOLE TURN, the number that actually bills: moving a section between the
@@ -147,9 +113,9 @@ func referenceWorkers() string {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~2,604 (the prose of both prompts with every gated section, the
+// Measured at ~2,516 (the prose of both prompts with every gated section, the
 // ~1,000-token roster allowance and the `## Human colleagues` note this fixture
-// triggers), ~0.8% under wholeTurnBudget: the next thing that wants room takes
+// triggers), ~0.9% under wholeTurnBudget: the next thing that wants room takes
 // it out of the allowance, or raises the budget with its reason recorded here.
 // The code sections are the exception, charged here rather than to the
 // allowance: they render only for a seat of a company hosting code, while the
@@ -176,7 +142,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 2625
+const wholeTurnBudget = 2540
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

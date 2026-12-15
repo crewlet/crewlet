@@ -22,13 +22,13 @@ func TestALongRunsLogKeepsACallNobodyWaitedForAndCountsOneItDrops(t *testing.T) 
 		for i := range 2 * MaxBridgeCalls {
 			call := BridgeCall{Name: fmt.Sprintf("read_%d", i), Seq: i + 1}
 			if i == MaxBridgeCalls/2+10 {
-				call = BridgeCall{Name: "delegate", Seq: i + 1, Abandoned: true}
+				call = BridgeCall{Name: "run_report", Seq: i + 1, Abandoned: true}
 			}
-			l.appendCall(call, nil)
+			l.appendCall(call)
 		}
 		kept := false
 		for _, call := range l.Calls {
-			kept = kept || (call.Name == "delegate" && call.Abandoned)
+			kept = kept || (call.Name == "run_report" && call.Abandoned)
 		}
 		if !kept || l.Elided != MaxBridgeCalls || l.LateElided != 0 {
 			t.Errorf("the log kept the call nobody waited for: %v, with %d calls dropped and %d of them counted "+
@@ -40,8 +40,7 @@ func TestALongRunsLogKeepsACallNobodyWaitedForAndCountsOneItDrops(t *testing.T) 
 		t.Parallel()
 		var l BridgeLog
 		for i := range MaxBridgeCalls + 1 {
-			l.appendCall(BridgeCall{Name: fmt.Sprintf("read_%d", i), Seq: i + 1, Abandoned: i >= MaxBridgeCalls/2},
-				nil)
+			l.appendCall(BridgeCall{Name: fmt.Sprintf("read_%d", i), Seq: i + 1, Abandoned: i >= MaxBridgeCalls/2})
 		}
 		if l.Elided != 1 || l.LateElided != 1 {
 			t.Errorf("the log dropped %d calls and counts %d of them as held by no save point, want 1 and 1",

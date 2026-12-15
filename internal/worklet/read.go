@@ -102,11 +102,10 @@ type TaskRow struct {
 }
 
 // RowSpend is what one task has cost: the applier's running totals ([Spend]),
-// narrowed to the five a row draws. Tokens only — nothing here is a price.
+// narrowed to the four a row draws. Tokens only — nothing here is a price.
 type RowSpend struct {
 	Tokens   int `json:"tokens"`
 	Turns    int `json:"turns"`
-	Workers  int `json:"workers"`
 	SentBack int `json:"sent_back"`
 	Reopens  int `json:"reopens"`
 }

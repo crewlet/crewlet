@@ -15,7 +15,7 @@
 //     out as the text of a `pre`, where every URL argument would read
 //     `?a=1\u0026b=2` and every markdown or HTML body `\u003ch1\u003e` on the
 //     one screen somebody opens to find out what a tool was called with;
-//   - a TOOL ANSWER (the engine's builtins, a delegated worker's report) is
+//   - a TOOL ANSWER (the engine's builtins) is
 //     spliced into a model's context, which is shown a comment saying
 //     `if a < b && c > d` as six-byte escapes it has to decode back into the
 //     code it is reasoning about — five more bytes each of the turn's context

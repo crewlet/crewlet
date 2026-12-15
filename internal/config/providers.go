@@ -269,7 +269,7 @@ type LLMProvider struct {
 
 	// MaxConcurrent is how many harness processes this provider runs at once on
 	// the engine's own host. A model call made from INSIDE one of its tool calls
-	// on this same entry (a delegated worker) runs in the
+	// on this same entry (an auxiliary pass the tool makes) runs in the
 	// caller's slot, which a run holding the last slot could never free.
 	//
 	// Each is a full Node or Rust runtime at 120 to 630 MiB resident on one

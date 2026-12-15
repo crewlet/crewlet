@@ -93,13 +93,13 @@ func richSeat() Seat {
 	return seatIn(o, "lead")
 }
 
-// richSkills is a catalogue with a required and an advisory skill on every
-// phase, so each phase's skill section renders.
+// richSkills is a catalogue of two skills on every phase, so the reviewer's
+// skill section renders.
 func richSkills() *fakeCatalogue {
-	all := []Phase{PhaseExecute, PhaseReview, PhaseSubagent}
+	all := []Phase{PhaseExecute, PhaseReview}
 	return &fakeCatalogue{skills: []fakeSkill{
 		{key: "chat-conventions", summary: "How we post — threads, never top-level 🧵",
-			required: true, mcpServer: "atlassian", phases: all},
+			mcpServer: "atlassian", phases: all},
 		{key: "pr-etiquette", summary: "Link the ticket.\nSquash on merge.",
 			tool: "read_file", mcpServer: "github", phases: all},
 	}}
@@ -110,12 +110,11 @@ func richSkills() *fakeCatalogue {
 func richExecutorInput() ExecutorInput {
 	return ExecutorInput{
 		AvailableTools: []string{
-			"read_file", "delegate", "comment_on_work_item",
+			"read_file", "comment_on_work_item",
 			// The code tools, so the read and write guidance they gate renders.
 			"code_resolve", "code_read", "code_diff", "code_compare", "code_landed_in", "code_log", "code_blame",
 			"code_get_change", "code_search", "code_commit_files", "code_create_repo", "code_merge_change",
 		},
-		Workers:        "- `researcher` — digs; returns `findings`",
 		EpisodeRecall:  "### 2026-09-30 — deploy 2.2\nposted in #eng",
 		PersonalMemory: "# Diary\n- Ana likes threads",
 		ThreadContext:  "- Ana: ## not a heading of ours\n- Bo: ok",
@@ -145,17 +144,6 @@ func richReviewInput() ReviewInput {
 		OffersA2A:         true,
 		Skills:            richSkills(),
 		MCPServers:        []string{"atlassian", "github"},
-	}
-}
-
-func richSubagentInput() SubagentInput {
-	return SubagentInput{
-		ParentSystemPrompt: "You research incidents.\n\n## Steps\n1. read the timeline — all of it\n",
-		AvailableTools:     []string{"read_file"},
-		Discoverable:       "- `read_file` — read a file",
-		Submits:            true,
-		Skills:             richSkills(),
-		MCPServers:         []string{"atlassian", "github"},
 	}
 }
 

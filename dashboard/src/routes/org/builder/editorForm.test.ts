@@ -543,7 +543,7 @@ test("the parts record as one edit that applies what the form says", () => {
 // setting it is.
 describe("a seat's advanced settings", () => {
   test("each is written as the document spells it, and only when it changed", () => {
-    const data = { ...dev(), learning_enabled: false, llm_judge: "fast", workers: ["a"] };
+    const data = { ...dev(), learning_enabled: false, llm_judge: "fast" };
     const initial = seatForm(data, "", undefined);
     expect(initial.learning).toBe("off");
     expect(initial.phaseModels.llm_judge).toEqual(["fast"]);
@@ -552,7 +552,6 @@ describe("a seat's advanced settings", () => {
       ...initial,
       learning: "" as const,
       phaseModels: { ...initial.phaseModels, llm_judge: ["fast", "smart"] },
-      workers: [],
       placementNode: "node-a",
       placementLabels: ["region=eu", "tier = gpu"],
       pauseTTL: "0",
@@ -566,7 +565,6 @@ describe("a seat's advanced settings", () => {
       set: [
         { path: ["llm_judge"], value: ["fast", "smart"] },
         { path: ["learning_enabled"] },
-        { path: ["workers"] },
         { path: ["placement", "node"], value: "node-a" },
         { path: ["placement", "labels"], value: { region: "eu", tier: "gpu" } },
         { path: ["sandbox", "pause_ttl_seconds"], value: 0 },

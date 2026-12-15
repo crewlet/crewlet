@@ -122,15 +122,13 @@ export interface SeatForm {
   /** The knowledge container the seat writes in (`space`), owned likewise. */
   readonly space: string;
   /**
-   * Each per-phase chain beside `llm` (`llm_review`, `llm_subagent`,
-   * `llm_judge`, `llm_triage`), as keys in order; `null` for one written
+   * Each per-phase chain beside `llm` (`llm_review`, `llm_judge`,
+   * `llm_triage`), as keys in order; `null` for one written
    * as a per-phase mapping, which the editor shows but does not edit.
    */
   readonly phaseModels: Readonly<Record<PhaseModelField, readonly string[] | null>>;
   /** `learning_enabled`: "" for the company's default, else "on" or "off". */
   readonly learning: Learning;
-  /** The delegate templates the seat may use (`workers`); empty is every one. */
-  readonly workers: readonly string[];
   /** The node the seat is pinned to (`placement.node`); "" for none. */
   readonly placementNode: string;
   /** The labels a node must carry (`placement.labels`), each as `key=value`. */
@@ -261,7 +259,6 @@ export function seatForm(
       PHASE_MODEL_FIELDS.map((field) => [field, llmChain(data[field] as PhaseLLM | undefined)]),
     ) as Record<PhaseModelField, string[] | null>,
     learning: data.learning_enabled === true ? "on" : data.learning_enabled === false ? "off" : "",
-    workers: strings(data.workers),
     placementNode: text(getPath(data, ["placement", "node"])),
     placementLabels: labelEntries(getPath(data, ["placement", "labels"])),
     pauseTTL: numberText(getPath(data, ["sandbox", "pause_ttl_seconds"])),
@@ -556,7 +553,6 @@ export function seatParts(
       );
     }),
     ...changed(["learning_enabled"], learningValue(initial.learning), learningValue(form.learning)),
-    ...changed(["workers"], listValue(initial.workers), listValue(form.workers)),
     ...textPart(["placement", "node"], initial.placementNode, form.placementNode, line),
     ...changed(
       ["placement", "labels"],

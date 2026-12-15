@@ -1915,80 +1915,6 @@
         "null"
       ]
     },
-    "Delegation": {
-      "additionalProperties": false,
-      "properties": {
-        "budget_fraction": {
-          "description": "Share of the parent's remaining budget one delegate call may spend.",
-          "maximum": 1,
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "call_timeout_seconds": {
-          "description": "Wall-clock cap on a whole delegate call, waves included.",
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "max_parallel": {
-          "description": "Workers running at once within one delegate call.",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_tasks_per_call": {
-          "description": "Tasks one delegate call may contain.",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_turns": {
-          "description": "Tool rounds one worker may run.",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_turns_ceiling": {
-          "description": "Highest max_turns a worker template may declare.",
-          "minimum": 1,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "min_tokens_per_task": {
-          "description": "Floor on one worker's token share; below it the call is refused (default 500; 0 = no floor).",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "task_timeout_seconds": {
-          "description": "Wall-clock cap on one worker.",
-          "minimum": 0,
-          "type": [
-            "number",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Diagnostics": {
       "additionalProperties": false,
       "properties": {
@@ -4596,29 +4522,6 @@
                     }
                   ]
                 },
-                "subagent": {
-                  "anyOf": [
-                    {
-                      "type": [
-                        "string",
-                        "number",
-                        "boolean",
-                        "null"
-                      ]
-                    },
-                    {
-                      "items": {
-                        "type": [
-                          "string",
-                          "number",
-                          "boolean",
-                          "null"
-                        ]
-                      },
-                      "type": "array"
-                    }
-                  ]
-                },
                 "triage": {
                   "anyOf": [
                     {
@@ -4695,30 +4598,6 @@
             }
           ],
           "description": "Provider chain for the reviewer."
-        },
-        "llm_subagent": {
-          "anyOf": [
-            {
-              "type": [
-                "string",
-                "number",
-                "boolean",
-                "null"
-              ]
-            },
-            {
-              "items": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "null"
-                ]
-              },
-              "type": "array"
-            }
-          ],
-          "description": "Provider chain for spawned sub-agents."
         },
         "llm_triage": {
           "anyOf": [
@@ -4871,21 +4750,6 @@
             "string",
             "number",
             "boolean",
-            "null"
-          ]
-        },
-        "workers": {
-          "description": "Delegate templates this seat may use; empty = every one.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -7328,9 +7192,6 @@
         "conversation_session": {
           "$ref": "#/$defs/ConversationSession"
         },
-        "delegation": {
-          "$ref": "#/$defs/Delegation"
-        },
         "delegation_depth_limit": {
           "description": "Maximum depth of agent-to-agent delegation chains.",
           "minimum": 0,
@@ -7612,77 +7473,6 @@
         "object",
         "null"
       ]
-    },
-    "Worker": {
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "description": "What this worker is for, written for the executor choosing one.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "max_turns": {
-          "description": "Tool rounds this worker may run; 0 takes the runtime cap.",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "model": {
-          "description": "providers.llm key for this worker; empty takes the seat's llm_subagent chain.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "output": {
-          "additionalProperties": {},
-          "description": "JSON Schema for this worker's structured answer. Absent takes the default shape.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "system_prompt": {
-          "description": "The worker's persona and standing instructions. The runtime preamble is appended.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "tools": {
-          "description": "Tools this worker asks for. Still filtered against the caller's own tools at spawn.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "description",
-        "system_prompt"
-      ],
-      "type": [
-        "object",
-        "null"
-      ]
     }
   },
   "$id": "https://docs.crewlet.com/engine/latest/schema/company.schema.json",
@@ -7901,16 +7691,6 @@
         "string",
         "number",
         "boolean",
-        "null"
-      ]
-    },
-    "workers": {
-      "additionalProperties": {
-        "$ref": "#/$defs/Worker"
-      },
-      "description": "Reusable delegate templates, keyed by the name an executor calls them by.",
-      "type": [
-        "object",
         "null"
       ]
     }

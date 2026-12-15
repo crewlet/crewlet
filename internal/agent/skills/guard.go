@@ -21,7 +21,7 @@ import (
 //
 // "Loaded" is tracked per LLM SESSION (one phase's message history), because
 // that decides whether the body is in the model's context: onboarding, the
-// executor, the reviewer and each worker have separate histories. A round-cap
+// executor and the reviewer have separate histories. A round-cap
 // extension continues the same history and surface, so the loaded set carries
 // across it; a self_iterate starts a fresh session and therefore a fresh guard.
 

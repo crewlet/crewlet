@@ -167,7 +167,6 @@ const DOCUMENT: CompanyDocument = {
               name: "SWE",
               handle: "swe",
               email: "swe@example.com",
-              workers: ["test-writer", "reviewer-lite"],
               sandbox: { setup: [{ name: "deps" }], max_turns: 40 },
               placement: { labels: { pool: "build" } },
               token_budget: { week: 3_000_000 },
@@ -1651,7 +1650,6 @@ test("the setup card reads the chart's model and tools, and the document's own r
   expect(setup.textContent).toContain("openai-fallback");
   expect(setup.textContent).toContain("gitlab");
   expect(setup.textContent).toContain("Nodes labelled pool=build");
-  expect(setup.textContent).toContain("test-writer, reviewer-lite");
   expect(within(setup).getByRole("link", { name: "Edit" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=open",
   );
@@ -3707,13 +3705,13 @@ const inFlight = () => new Promise<never>(() => {});
 
 // ARRIVING ON A SEAT DOES NOT MOVE THE PAGE AS EACH QUERY ANSWERS: each card
 // stands its answer's shape while it is asked. Setup drew three rows and a note,
-// then five, and pushed Memory and Schedules down the side.
-test("the setup card stands its five rows while the document is asked", async () => {
+// then four, and pushed Memory and Schedules down the side.
+test("the setup card stands its four rows while the document is asked", async () => {
   mount("#/company/org/seats/swe", { answers: { viewer: OPERATOR, config: inFlight } });
   const setup = (await screen.findByText("Setup")).closest(".crewlet-card") as HTMLElement;
   await waitFor(() => expect(askedFor("config")).toHaveLength(1));
   const terms = [...setup.querySelectorAll("dt")].map((t) => t.textContent);
-  expect(terms).toEqual(["Model", "Sandbox", "Runs on", "Workers", "Tools"]);
+  expect(terms).toEqual(["Model", "Sandbox", "Runs on", "Tools"]);
   expect(setup.textContent).not.toContain("Loading setup…");
 });
 

@@ -32,24 +32,12 @@ type CallLog struct {
 	// every later call, of every tool, as a call that asked for something
 	// else.
 	unknown int
-
-	// base is how many entries this log inherited when it was forked, so
-	// [Absorb] hands back only the calls made on the fork itself.
-	base int
 }
 
 // callEntry is one recorded call: which tool, and what it asked for.
 type callEntry struct {
 	tool   string
 	digest string
-}
-
-// Called is one call as a run's log counts it: its tool, and the digest of
-// what it asked for ([ArgsDigest]). What [CallLog.Own] hands a caller that
-// records a call's own work where a later segment's log is seeded from.
-type Called struct {
-	Tool   string
-	Digest string
 }
 
 // NewCallLog is an empty log, for a run that has called nothing yet.
@@ -115,7 +103,7 @@ const unkept = "unkept"
 // over-count. The bridge admits a call ([CallLog.Admit]) only once the record
 // holds its entry (internal/api/mcpbridge, "A call is on its run's record
 // before it runs"), so no counted call is missing from the seed: listed,
-// in-flight, tallied, [Called] own work ([CallLog.Own]), and closed rounds.
+// in-flight, tallied, and closed rounds.
 func (l *CallLog) Seed(calls ...SeededCall) {
 	if l == nil {
 		return
@@ -190,23 +178,8 @@ func (l *CallLog) OrdinalAmong(family []string, tool string, args map[string]any
 	return n
 }
 
-// Fork is a log for a delegated worker: everything this run has called so
-// far, plus whatever the worker calls on it. Workers write under the parent's
-// unit of work, so each sees what the run did before it; a wave's workers run
-// concurrently, so each counts its OWN calls, or a count would depend on which
-// sibling finished first.
-func (l *CallLog) Fork() *CallLog {
-	if l == nil {
-		return nil
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return &CallLog{entries: append([]callEntry(nil), l.entries...), unknown: l.unknown,
-		base: len(l.entries)}
-}
-
-// Admit records one call when ADMITTED and returns the log it counts from: the
-// run's calls before it, as a [CallLog.Fork].
+// Admit records one call when ADMITTED and returns the log it counts from: a
+// copy of the run's calls before it.
 //
 // FOR CALLS THAT RUN SIDE BY SIDE. A harness makes a response's calls at once
 // and they return in whatever order their tools finish, so counts read against
@@ -214,9 +187,9 @@ func (l *CallLog) Fork() *CallLog {
 // first and a re-run would not reproduce them. Recorded at admission, in
 // arrival order, every count is a function of that order alone.
 //
-// ONE LOCK FOR BOTH HALVES, so two admissions cannot both fork before either
-// records and count as the run's first of their kind. The fork's own records
-// return with [CallLog.Absorb]. A nil log admits nothing and returns nil.
+// ONE LOCK FOR BOTH HALVES, so two admissions cannot both copy before either
+// records and count as the run's first of their kind. A nil log admits
+// nothing and returns nil.
 func (l *CallLog) Admit(tool string, args toolargs.Args) *CallLog {
 	if l == nil {
 		return nil
@@ -224,55 +197,9 @@ func (l *CallLog) Admit(tool string, args toolargs.Args) *CallLog {
 	digest := ArgsDigest(args.Map())
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fork := &CallLog{entries: append([]callEntry(nil), l.entries...), unknown: l.unknown,
-		base: len(l.entries)}
+	before := &CallLog{entries: append([]callEntry(nil), l.entries...), unknown: l.unknown}
 	l.entries = append(l.entries, callEntry{tool: tool, digest: digest})
-	return fork
-}
-
-// Own is the calls made on this log itself, past the ones it was forked with,
-// in the order they were recorded — on a fork, what [CallLog.Absorb] hands back
-// to the log it was forked from — and nil where there are none, or on a nil
-// log.
-//
-// FOR A CALLER THAT RECORDS A CALL WHERE A LATER SEGMENT IS SEEDED FROM. A call
-// admitted on a fork ([CallLog.Admit]) may do work of its own that the run's
-// log takes in once it returns — a `delegate`, whose workers each count their
-// calls on a fork of its fork, absorbed back wave by wave — and a record that
-// keeps the call and not that work leaves a later segment's log short of
-// calls the run's own process counted: a join after a worker's leave, taken
-// for the first join's retry.
-func (l *CallLog) Own() []Called {
-	if l == nil {
-		return nil
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.entries) <= l.base {
-		return nil
-	}
-	own := make([]Called, 0, len(l.entries)-l.base)
-	for _, entry := range l.entries[l.base:] {
-		own = append(own, Called{Tool: entry.tool, Digest: entry.digest})
-	}
-	return own
-}
-
-// Absorb records the calls made on a fork, once the worker that made them is
-// done, so a later count in this run sees them.
-//
-// THE CALLER ORDERS THE FORKS — a wave's workers in task order — so the log a
-// re-run rebuilds is the same log.
-func (l *CallLog) Absorb(fork *CallLog) {
-	if l == nil || fork == nil {
-		return
-	}
-	fork.mu.Lock()
-	own := append([]callEntry(nil), fork.entries[fork.base:]...)
-	fork.mu.Unlock()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.entries = append(l.entries, own...)
+	return before
 }
 
 // ArgsDigest is what one tool call asks for, as a digest of its arguments.

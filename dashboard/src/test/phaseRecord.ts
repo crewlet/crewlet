@@ -62,8 +62,6 @@ export function phaseRecord(over: Partial<PhaseRecord> = {}): PhaseRecord {
     conversationKey: "",
     toolsAvailable: [],
     toolCatalogue: [],
-    worker: "",
-    taskId: "",
     hostPhase: "",
     hostIteration: 0,
     harness: "",

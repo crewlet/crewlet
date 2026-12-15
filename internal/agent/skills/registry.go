@@ -356,7 +356,7 @@ func entries(matching []Skill) []prompts.Skill {
 	out := make([]prompts.Skill, 0, len(matching))
 	for _, s := range matching {
 		out = append(out, prompts.Skill{
-			Key: s.Key, Summary: s.Summary, Required: s.Required,
+			Key: s.Key, Summary: s.Summary,
 		})
 	}
 	return out
@@ -371,8 +371,7 @@ func entries(matching []Skill) []prompts.Skill {
 // statement about the prompt that was sent.
 //
 // Each render is one OFFERING, kept apart: a phase that builds several prompts
-// (a delegate call's workers) offered each, and a merged set would say one
-// prompt carried what two did.
+// offered each, and a merged set would say one prompt carried what two did.
 type Offer struct {
 	registry *Registry
 

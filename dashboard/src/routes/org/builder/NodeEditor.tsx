@@ -2374,12 +2374,9 @@ function RuntimeSection({
   labelsError: string | undefined;
   disabled: boolean;
 }) {
-  const { state } = useBuilder();
-  const company = state.draft.company as CompanyDocument & { workers?: unknown };
-  const templates = isRecord(company.workers) ? Object.keys(company.workers) : [];
   return (
     <>
-      <EditorSection title="Learning and delegation">
+      <EditorSection title="Reflection">
         <ConfigField
           label="Learning"
           kind="choice"
@@ -2390,33 +2387,6 @@ function RuntimeSection({
           help="Off skips reflection after this seat's turns; its episodes are still written."
           error={errorFor(["learning_enabled"])}
         />
-        <FormField
-          label="Workers it may delegate to"
-          optional
-          helperOnFocus
-          helper={
-            templates.length === 0
-              ? "The company publishes no delegate templates yet."
-              : form.workers.length === 0
-                ? "Empty is every template the company publishes."
-                : `Only ${form.workers.join(", ")}.`
-          }
-          error={withProblems(errorFor(["workers"]))}
-        >
-          {(input) => (
-            <TagsInput
-              id={input.id}
-              label="Delegate templates"
-              value={[...form.workers]}
-              onChange={(workers) => set({ workers })}
-              options={templates.map((name) => ({ value: name, label: name }))}
-              allowCustom={false}
-              disabled={disabled || templates.length === 0}
-              aria-describedby={input.describedBy}
-              aria-invalid={input.invalid}
-            />
-          )}
-        </FormField>
       </EditorSection>
       <EditorSection title="Placement">
         <ConfigField

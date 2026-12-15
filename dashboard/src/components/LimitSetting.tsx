@@ -43,8 +43,6 @@ export function limitAmountWords(
   switch (row.unit) {
     case "seconds":
       return fmtSetting(amount);
-    case "fraction":
-      return `${Math.round(amount * 100)}%`;
     case "per_second":
       return `${amount.toLocaleString()} per second`;
     case "count":
@@ -109,12 +107,8 @@ export function LimitSetting({
   const defaultWords = amountWords(cap, cap.default, cap.default_off);
   const bounds = limitBounds(cap);
   const presets = limitPresets(cap);
-  // A SHARE IS TYPED AS A PERCENTAGE: its default and chips in percent too.
-  const shown = (n: number): number => (cap.unit === "fraction" ? Math.round(n * 10_000) / 100 : n);
   const chipWords = (n: number): string =>
-    n === shown(cap.default)
-      ? defaultWords
-      : amountWords(cap, cap.unit === "fraction" ? n / 100 : n, false);
+    n === cap.default ? defaultWords : amountWords(cap, n, false);
   return (
     <SettingEditor<LimitDraft, number | null>
       label={label}
@@ -162,12 +156,12 @@ export function LimitSetting({
               focusOnMount
               value={state}
               onValueChange={set}
-              defaultValue={shown(cap.default)}
+              defaultValue={cap.default}
               {...bounds}
               unit={unit ?? limitUnitWords(cap)}
               presets={presets.map((p) => ({
                 value: limitText(cap, p),
-                label: chipWords(shown(p)),
+                label: chipWords(p),
               }))}
               formatValue={chipWords}
               error={error}

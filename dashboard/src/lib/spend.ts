@@ -57,7 +57,7 @@ export function callsWords(calls: number, tokens: number): string {
 /**
  * A phase band's colour: its data hue, from `BANDS`.
  *
- * The ENGINE folds every phase into one of four bands (`tokens.PhaseBand`) and
+ * The ENGINE folds every phase into one of three bands (`tokens.PhaseBand`) and
  * the contract gives each its hue, so a band is the same colour on every chart
  * whatever the window's biggest band was. Anything else is the residual.
  */

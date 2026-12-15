@@ -53,7 +53,7 @@ func catalogue() []events.Payload {
 		LLMFleetMoved{}, LLMFleetFull{}, LLMFleetRoom{},
 		// agent.go
 		AgentTurnStarted{}, AgentTurnCompleted{}, TurnCompleted{}, AgentPhaseStarted{},
-		AgentPhaseCompleted{}, AgentTurnProgress{}, SubagentBatched{},
+		AgentPhaseCompleted{}, AgentTurnProgress{},
 		// learning.go
 		EpisodeWritten{}, SkillUsed{}, PrefetchSummary{}, ReflectionCompleted{},
 		// executor.go
@@ -206,7 +206,6 @@ var wireTypes = []string{
 	"skill_used",
 	"statelog_record_tampered",
 	"statelog_record_unverifiable",
-	"subagent_batched",
 	"task_assigned",
 	"tool_skill_page_changed",
 	"turn.guard_breach",
@@ -407,12 +406,11 @@ var wireTags = map[string][]string{
 	"seat_placed":                   {"agent_handle", "agent_id", "epoch", "on_node", "role", "since"},
 	"seat_released":                 {"agent_handle", "agent_id", "epoch", "on_node", "reason", "role"},
 	"agent_turn_started":            {"agent_handle", "agent_id", "conversation_key", "resumed", "role", "started_at", "trigger", "turn_id", "work_item", "work_item_basis", "work_key", "seat_epoch"},
-	"agent_turn_completed":          {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "conversation_key", "decision", "elided_calls", "error", "error_file", "error_function", "error_kind", "execute_model", "failed", "input_tokens", "iterations", "model", "output_tokens", "prompt", "prompt_messages", "provider_key", "response", "review_model", "role", "stopped", "subagent_count", "subagent_input_tokens", "subagent_output_tokens", "subagent_tokens", "suspended", "tool_executions", "total_tokens", "trigger", "turn_id", "work_item", "work_item_basis", "work_key", "seat_epoch"},
+	"agent_turn_completed":          {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "conversation_key", "decision", "elided_calls", "error", "error_file", "error_function", "error_kind", "execute_model", "failed", "input_tokens", "iterations", "model", "output_tokens", "prompt", "prompt_messages", "provider_key", "response", "review_model", "role", "stopped", "suspended", "tool_executions", "total_tokens", "trigger", "turn_id", "work_item", "work_item_basis", "work_key", "seat_epoch"},
 	"turn_completed":                {"acted", "agent_handle", "agent_id", "ask", "ask_provenance", "conversation_key", "duration_ms", "ended_at", "interactions", "iterations", "outcome", "park", "pickup_answer", "plan_summary", "review_outcome", "role", "started_at", "suspended", "task_summary", "told_through", "tool_sequence", "turn", "turn_id", "work_item", "work_item_basis", "work_key"},
 	"agent_phase_started":           {"agent_id", "iteration", "phase", "role", "trigger", "turn_id", "work_item", "work_key", "seat_epoch"},
-	"agent_phase_completed":         {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "fleet", "fleet_reason", "harness", "conversation_key", "decision", "delivered_refs", "delivered_refs_elided", "duration_ms", "elided_calls", "empty_answer_rounds", "error", "error_kind", "exhausted_rounds", "failed", "host_iteration", "host_phase", "host_round", "input_tokens", "invocations", "iteration", "launch_id", "max_rounds", "model", "notes", "output_tokens", "phase", "provider_key", "pushed_refs", "pushed_refs_elided", "pushed_refs_unread", "rescue_fired", "response", "role", "round_ceiling", "round_narration", "rounds", "rounds_elided", "rounds_used", "sandbox_id", "share_at_pick", "spend_days", "started_at", "steers", "strategy", "system_prompt", "system_sections", "task_id", "tool_catalogue", "tool_catalogue_elided", "tool_executions", "tools_available", "tools_available_elided", "total_tokens", "trigger", "turn_id", "user_prompt", "user_sections", "work_item", "work_key", "worker", "seat_epoch"},
+	"agent_phase_completed":         {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "fleet", "fleet_reason", "harness", "conversation_key", "decision", "delivered_refs", "delivered_refs_elided", "duration_ms", "elided_calls", "empty_answer_rounds", "error", "error_kind", "exhausted_rounds", "failed", "host_iteration", "host_phase", "host_round", "input_tokens", "invocations", "iteration", "launch_id", "max_rounds", "model", "notes", "output_tokens", "phase", "provider_key", "pushed_refs", "pushed_refs_elided", "pushed_refs_unread", "rescue_fired", "response", "role", "round_ceiling", "round_narration", "rounds", "rounds_elided", "rounds_used", "sandbox_id", "share_at_pick", "spend_days", "started_at", "steers", "strategy", "system_prompt", "system_sections", "tool_catalogue", "tool_catalogue_elided", "tool_executions", "tools_available", "tools_available_elided", "total_tokens", "trigger", "turn_id", "user_prompt", "user_sections", "work_item", "work_key", "seat_epoch"},
 	"agent_turn_progress":           {"agent_id", "cache_read_tokens", "cache_write_tokens", "calls_elided", "elided_calls", "input_tokens", "invocations", "iteration", "max_rounds", "model", "output_tokens", "partial_round", "phase", "prompt", "prompt_messages", "response", "role", "round_ceiling", "round_narration", "round_num", "round_started_at", "rounds", "rounds_elided", "run_started_at", "running_calls", "running_calls_elided", "steers", "tool_executions", "total_tokens", "trigger", "turn_id", "work_item", "work_key", "seat_epoch"},
-	"subagent_batched":              {"failures", "graph", "parent_handle", "round", "started_at", "statuses", "successes", "task_count", "total_tokens", "turn_id", "work_key"},
 	"episode_written":               {"agent_handle", "agent_id", "duration_ms", "review_outcome", "role", "tool_count", "turn_id", "work_key"},
 	"skill_used":                    {"agent_handle", "agent_id", "role", "skill_name", "source_container", "source_page_id", "turn_id", "work_key"},
 	"knowledge_read":                {"agent_handle", "agent_id", "backend", "pages", "phase", "query", "role", "turn_id", "via", "work_key"},

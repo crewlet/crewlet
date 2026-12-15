@@ -25,7 +25,6 @@ import {
   signed,
   tokensTile,
   turnTokens,
-  workersWords,
   seatTabs,
 } from "./profile.ts";
 import { indexOrg } from "~/lib/seats.ts";
@@ -343,12 +342,6 @@ describe("the setup card's words", () => {
       "Nodes labelled pool=build, gpu=no",
     );
     expect(placementWords(role({}))).toBe("Any node");
-  });
-
-  // `workers:` NARROWS the company's templates; empty is every one, not none.
-  test("an empty worker list is every template, never none", () => {
-    expect(workersWords(role({}))).toBe("Every template the company defines");
-    expect(workersWords(role({ workers: ["test-writer"] }))).toBe("test-writer");
   });
 });
 

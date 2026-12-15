@@ -338,7 +338,6 @@ type Uncharged struct {
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
 	WallMs     int `json:"wall_ms,omitempty"`
-	Workers    int `json:"workers,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
 }
 

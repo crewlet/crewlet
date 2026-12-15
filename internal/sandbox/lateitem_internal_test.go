@@ -20,7 +20,7 @@ import (
 func TestALateCallKeepsALaterBuildsKeysThroughThisBuildsWrite(t *testing.T) {
 	t.Parallel()
 	raw := []byte(`{"id":"call:job-2:3","seq":4,"sealed":null,"at":"2026-11-18T09:00:00Z","for":"job-2",` +
-		`"late_call":{"round":"job-1","call":{"name":"delegate","at":"2026-11-18T09:00:00Z","seq":3,` +
+		`"late_call":{"round":"job-1","call":{"name":"run_report","at":"2026-11-18T09:00:00Z","seq":3,` +
 		`"appended":3,"late":true,"span":"s-1"},"origin_node":"n-7"}}`)
 	var note RunNote
 	if err := json.Unmarshal(raw, &note); err != nil {

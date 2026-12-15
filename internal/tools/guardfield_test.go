@@ -27,11 +27,9 @@ import (
 // one fails the build until someone decides whether it displaces the skill gate.
 func TestTheSkillGateStillHoldsTheGuardField(t *testing.T) {
 	t.Parallel()
-	// THE TWO INSTALLERS OF THE SKILL GATE: a phase's surface, and a
-	// worker's child surface built from its parent's.
+	// THE ONE INSTALLER OF THE SKILL GATE: a phase's surface.
 	want := []string{
 		"internal/agent/runner/phases.go",
-		"internal/agent/subagent/subagent.go",
 	}
 	// THROUGH sourcetree, from the module's own root: a counted `../..` is
 	// right from exactly one depth, and a nested checkout under the tree is

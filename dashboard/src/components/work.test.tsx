@@ -290,7 +290,7 @@ test("a card too narrow for its labels names the rest in a +N and keeps the coun
         row={row({
           tags: ["gpu", "backend", "api"],
           due: "2031-04-20",
-          spend: { tokens: 56_200, turns: 3, workers: 0, sent_back: 0, reopens: 0 },
+          spend: { tokens: 56_200, turns: 3, sent_back: 0, reopens: 0 },
         })}
         href="#/worklet/ENG-9"
         chrome={chrome}

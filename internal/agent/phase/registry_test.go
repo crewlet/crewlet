@@ -133,17 +133,17 @@ func TestEveryPhaseReadsItsOwnField(t *testing.T) {
 	// A switch that returns the wrong field for one phase is invisible: the
 	// seat still runs, on the wrong model. Each phase gets a uniquely-named
 	// provider so a crossed wire has somewhere to show up.
-	r := reg(t, "default", "r", "s", "j", "t")
+	r := reg(t, "default", "r", "j", "t")
 	role := &org.Role{
 		Name: "CTO", LLM: org.ProviderKeys{"default"},
-		LLMReview: org.ProviderKeys{"r"}, LLMSubagent: org.ProviderKeys{"s"},
-		LLMJudge: org.ProviderKeys{"j"}, LLMTriage: org.ProviderKeys{"t"},
+		LLMReview: org.ProviderKeys{"r"}, LLMJudge: org.ProviderKeys{"j"},
+		LLMTriage: org.ProviderKeys{"t"},
 	}
 	// The executor has no field of its own: `llm` IS its chain, so it must
 	// resolve to the role default here rather than to any satellite's key.
 	want := map[phase.Phase]string{
 		phase.Execute: "default", phase.Review: "r",
-		phase.Subagent: "s", phase.Judge: "j", phase.Triage: "t",
+		phase.Judge: "j", phase.Triage: "t",
 		// ONBOARDING HAS NO FIELD OF ITS OWN and resolves to the role
 		// default — asserted rather than omitted, so adding an
 		// `llm_onboarding:` without wiring it here fails loudly.
@@ -330,8 +330,6 @@ func TestResolveNamesTheLevelThatDecided(t *testing.T) {
 			[]string{"beta"}, phase.SourceSeat},
 		{"the executor's own llm", seat, phase.Execute, []string{"default", "alpha", "beta"},
 			[]string{"alpha"}, phase.SourceSeat},
-		{"a satellite that names nothing falls to llm", seat, phase.Subagent, []string{"default", "alpha"},
-			[]string{"alpha"}, phase.SourceExecutor},
 		{"onboarding, which has no field, runs on llm", seat, phase.Onboarding, []string{"alpha"},
 			[]string{"alpha"}, phase.SourceExecutor},
 		// THE TRIAGE OF A BUSY SEAT'S WAKE falls to the seat's llm, then

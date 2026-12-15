@@ -272,11 +272,6 @@ type ResumeRequest struct {
 	// claim ([LaunchRecord.ResumeCarry]), best effort.
 	Begin func(ctx context.Context, carry ResumeCarry) error
 
-	// Engine is what the ENGINE spent on the job outside every segment of the
-	// turn (its bridged calls, [LaunchRecord.Bridged]), charged here because no
-	// segment counted it.
-	Engine EngineSpend
-
 	// Ended is how the harness said the run ended (answer, error, success)
 	// VERBATIM, beside Answer's account. A spent plan or rate limit is in there
 	// and only the resuming node can act on it: it holds the entry the run
@@ -1905,7 +1900,6 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		Pushed: result.Pushed, PushedElided: result.PushedElided, PushedUnread: result.PushedUnread,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-		Engine: run.Launch.Bridged,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
 			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
@@ -1974,17 +1968,8 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// ends to new calls first, and a call its harness left running is recorded,
 	// so the resume reads what it committed. A wait this node's stop cut hands
 	// the claim back uncounted ([Coordinator.collectFailed]).
-	drained, err := c.drainCalls(ctx, run)
-	if err != nil {
+	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
-	}
-	// WHAT THE JOB'S CALLS COST ONCE IT IS OVER is read again where the claim's
-	// read cannot be the whole: a run ENDED AT ITS TURN'S CAP made bridge calls
-	// until the end, their spend on the record, not the claim, and a drained
-	// call wrote its own. The resume reads the calls themselves from the log
-	// ([Coordinator.resumeAndSettle]), judging and charging all of them.
-	if ended || drained {
-		run = c.rereadSpend(ctx, run)
 	}
 	if ended {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
@@ -2032,30 +2017,6 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
-}
-
-// rereadSpend is run with what its job's bridged calls cost the engine read
-// again off its row ([LaunchRecord.Bridged]): the run as claimed where the row
-// cannot be read or no longer holds the job.
-//
-// Every append, a session's carry of what it owed included, writes the running
-// total onto the job's record ([PendingStore.AppendBridgeCall]), and the resume
-// charges the engine spend off this run ([ResumeRequest.Engine]). Not read
-// again, a carried call's work (a `delegate`'s workers above all) is in the log
-// and charged nowhere, since the next launch resets the record.
-func (c *Coordinator) rereadSpend(ctx context.Context, run PendingRun) PendingRun {
-	latest, found, err := c.pending.Get(ctx, run.TurnID)
-	switch {
-	case err != nil:
-		// The claim's spend stands; the line says a late call's cost may be missing.
-		log.WarnContext(ctx, "sandbox_run_spend_reread_failed",
-			"turn_id", run.TurnID, "launch_id", run.LaunchID, "error", err.Error())
-	case found && latest.LaunchID == run.LaunchID:
-		// THE NEWER TOTAL ([EngineSpend.Newest]): each figure only grows within
-		// one session's meter.
-		run.Launch.Bridged = run.Launch.Bridged.Newest(latest.Launch.Bridged)
-	}
-	return run
 }
 
 // collectFailed answers a collection that could not read its box back: ask
@@ -2199,16 +2160,10 @@ type runOutcome struct {
 	OutputTokens        int
 	CacheReadTokens     int
 	CacheWriteTokens    int
-	Engine              EngineSpend
 	Ended               RunEnding
 	Asked               *AskedRun
 	Lost                *LostRun
 }
-
-// parkedEngineSpend is what the engine spent on a parked job outside every
-// segment, for the resume its answer drives (its bridged calls), off the job's
-// own record since nothing was collected.
-func parkedEngineSpend(run PendingRun) EngineSpend { return run.Launch.Bridged }
 
 // collect reconnects, reads the result, and pauses the box rather than tearing
 // it down: a relaunch continues in it, a parked run waits in it, a retried
@@ -3770,7 +3725,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			Pushed: outcome.Pushed, PushedElided: outcome.PushedElided, PushedUnread: outcome.PushedUnread,
 			InputTokens: outcome.InputTokens, OutputTokens: outcome.OutputTokens,
 			CacheReadTokens: outcome.CacheReadTokens, CacheWriteTokens: outcome.CacheWriteTokens,
-			Engine: outcome.Engine, Ended: outcome.Ended, Asked: outcome.Asked, Lost: outcome.Lost,
+			Ended: outcome.Ended, Asked: outcome.Asked, Lost: outcome.Lost,
 			Begin: begin,
 		})
 	}

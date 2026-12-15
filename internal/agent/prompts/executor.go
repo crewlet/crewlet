@@ -137,15 +137,9 @@ const codeMergingSection = "\n## Merging a change" +
 // (internal/api/mcpbridge, servers.go).
 type ExecutorInput struct {
 	// AvailableTools is every name on the phase's surface, the tools the
-	// phase adds included (`submit_work`, `delegate`), never the registry
+	// phase adds included (`submit_work`), never the registry
 	// snapshot, which lacks those. It gates every section naming a tool.
 	AvailableTools []string
-
-	// Workers is the rendered `## Your workers` block, one line per delegate
-	// template this seat may name. Gated on `delegate` being on the surface:
-	// otherwise a seat spends a round finding the tool missing and reads the
-	// refusal as a permission decision nobody made.
-	Workers string
 
 	// OpenAsks is the seat's own open questions to the people who triggered
 	// the turn, each with the call that withdraws it.
@@ -243,12 +237,6 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	}
 	if in.EpisodeRecall != "" {
 		b.Heading(KeyEpisodeRecall, "\n## Similar prior work", in.EpisodeRecall)
-	}
-	// Before the code sections: choosing a worker is how to do the work, not
-	// which tool to call. The list alone; what a worker is, is `delegate`'s
-	// description.
-	if in.Workers != "" && slices.Contains(in.AvailableTools, toolname.Delegate) {
-		b.Heading("workers", "\n## Your workers", in.Workers)
 	}
 	// Each code section is gated on every tool its claims rest on: reading,
 	// then finding what to read, then writing, then merging.

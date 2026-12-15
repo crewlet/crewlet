@@ -17,7 +17,7 @@ type (
 )
 
 // A TURN'S LOOKUPS ARE THE WHOLE TURN'S: what one phase looked up is what every
-// Turn derived from it reads — a phase session's and a delegated worker's —
+// Turn derived from it reads — a phase session's and an admitted call's —
 // and what a derived Turn looked up is its parent's too, so a repository a
 // turn names is resolved once however many of its parts read it. A key is its
 // consumer's own: another type spelling the same value names nothing.
@@ -30,9 +30,9 @@ func TestATurnsLookupsAreSharedByEveryTurnDerivedFromIt(t *testing.T) {
 	turn.LookedUp().Store(repoName("site"), "repo-1")
 
 	for name, derived := range map[string]*turnctx.Turn{
-		"a phase":         turn.InPhase(types.PhaseExecute),
-		"a worker":        turn.WithCalls(turnctx.NewCallLog()),
-		"a worker's step": turn.WithCalls(turnctx.NewCallLog()).InPhase(types.PhaseExecute),
+		"a phase":          turn.InPhase(types.PhaseExecute),
+		"an admitted call": turn.WithCalls(turnctx.NewCallLog()),
+		"a call's phase":   turn.WithCalls(turnctx.NewCallLog()).InPhase(types.PhaseExecute),
 	} {
 		got, ok := derived.LookedUp().Load(repoName("site"))
 		if !ok || got != "repo-1" {

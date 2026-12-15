@@ -15,7 +15,7 @@ import (
 )
 
 // waitedTool is a tool that declares the longest one call of it runs, as
-// `delegate` and a seat's MCP server's tools do ([mcpbridge.Bridge.CallTimeout]).
+// a seat's MCP server's tools do ([mcpbridge.Bridge.CallTimeout]).
 type waitedTool struct {
 	name  string
 	bound time.Duration

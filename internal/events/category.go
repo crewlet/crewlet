@@ -324,9 +324,8 @@ var categories = map[string]placement{
 	// A node taking a seat and letting it go: one per tenure's start and
 	// end, bounded by the seat host's claims, drains and rebalances. Stored,
 	// because how long no node held a seat is read back from them.
-	"seat_placed":      {"system", RateEngine},
-	"seat_released":    {"system", RateEngine},
-	"subagent_batched": {"system", RateEngine},
+	"seat_placed":   {"system", RateEngine},
+	"seat_released": {"system", RateEngine},
 	// One launch of an executor's run, as its collection read it: the
 	// executor's spend and its run's own account, stored beside the phase
 	// records of the round that launched it.

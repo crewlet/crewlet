@@ -1130,11 +1130,7 @@ func (d *dispatcher) execute(c *callRec) (res ToolResult) {
 	d.mu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
-			// THE CALL'S OWN PANIC, never the wrapper a surface carried its
-			// work out in ([CallPanic]): this loop's run holds that work in
-			// its log already, and the line names what broke.
-			value, _ := PanicValue(r)
-			perr := turn.Recovered(panics.ScopeToolCall, value)
+			perr := turn.Recovered(panics.ScopeToolCall, r)
 			log.ErrorContext(d.ctx, "tool_panicked", "tool", c.name, "panic", perr.Value,
 				"stack", perr.Stack)
 			d.cut(perr)

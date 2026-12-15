@@ -18,7 +18,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -319,7 +318,7 @@ func TestEveryCodeWriteDeliversToTheCodeSurface(t *testing.T) {
 		// ADDITIVE WRITES ARE NOT IDEMPOTENT: two identical reviews or
 		// comments are two; every other write is held to what its caller read.
 		additive := name == builtin.CodeReviewChangeTool || name == builtin.CodeCommentOnChangeTool
-		if mcp.ReadOnlyProven(entry.Annotations) || !mcp.WritesToSharedSurface(entry.Annotations) ||
+		if mcp.ReadOnlyProven(entry.Annotations) || !actsOutside(entry.Annotations) ||
 			(entry.Annotations.Idempotent == mcp.Yes) == additive {
 			t.Errorf("%s is annotated %+v, want a write to a shared surface, idempotent unless additive", name,
 				entry.Annotations)
@@ -328,30 +327,6 @@ func TestEveryCodeWriteDeliversToTheCodeSurface(t *testing.T) {
 	for _, name := range builtin.CodeToolNames() {
 		if entry, _ := reg.Lookup(name); entry.Surface != "" {
 			t.Errorf("the read %s delivers to %q", name, entry.Surface)
-		}
-	}
-}
-
-// NO WORKER IS GIVEN A CODE WRITE: a delegated worker acts as its parent seat,
-// so it would be a second, unbudgeted writer with the parent's grant; the
-// sub-agent guard refuses every write to a shared surface. It keeps its reads.
-//
-// Mutation: annotate code_commit_files OpenWorld: No → the worker is given it,
-// red.
-func TestNoWorkerIsGivenACodeWrite(t *testing.T) {
-	t.Parallel()
-	reg := codeRegistry(t, writeDeps(newGitletHost(), &codeWrites{}))
-	snap := reg.Snapshot()
-	requested := slices.Concat(builtin.CodeWrites(), builtin.CodeToolNames())
-	grant := subagent.Permit(snap, snap.Names(), requested)
-	for _, name := range builtin.CodeWrites() {
-		if slices.Contains(grant.Active, name) {
-			t.Errorf("a worker was given %s", name)
-		}
-	}
-	for _, name := range builtin.CodeToolNames() {
-		if !slices.Contains(grant.Active, name) {
-			t.Errorf("a worker granted %s was refused it", name)
 		}
 	}
 }

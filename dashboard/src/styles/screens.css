@@ -30,10 +30,9 @@
   box-shadow: inset 2px 0 0 var(--color-feedback-danger);
 }
 /* A HEAD WRAPS, which is rule 15 of the design doc and the one place in this
-   file that was not keeping it. A phase's head is up to sixteen items — the
-   phase tag, the iteration, a delegated task id, a worker template, a role,
-   then the decision, the round cap, the empty-answer count, the count of
-   rounds answered in prose, the rescue, the
+   file that was not keeping it. A phase's head is up to fourteen items — the
+   phase tag, the iteration, a role, then the decision, the round cap, the
+   empty-answer count, the count of rounds answered in prose, the rescue, the
    sandbox, the failure, the live dot, the model, the rounds, the tokens, the
    duration and the time — and every one of them is a tag or a `nowrap` figure
    that cannot break its own label.
@@ -659,7 +658,7 @@
 }
 
 /* The ledger's own frame. It says where the transcript stops and the phase's
-   metadata — the prompt, the tool surface, the workers — begins, which
+   metadata — the prompt, the tool surface, the nested calls — begins, which
    nothing else did: `.phase-body`'s 12px gap put the last round's tool row
    closer to the `Prompt` disclosure below it than to the round it belonged
    to.
@@ -3617,10 +3616,10 @@ a.knowledge-reader-how:hover {
   margin-top: var(--spacing-2);
 }
 
-/* The workers a phase delegated to, rendered INSIDE it.
-   Indented and rail-marked rather than merely stacked: a fan-out of eight
-   flush against its parent's edge reads as eight more phases of the turn,
-   which is the thing nesting them was supposed to stop. The rail is the
+/* The calls a phase made a phase of their own (the judge), rendered INSIDE it.
+   Indented and rail-marked rather than merely stacked: flush against its
+   parent's edge, a nested call reads as another phase of the turn, which is
+   the thing nesting it was supposed to stop. The rail is the
    phase hue of a nested call — muted, like its tag — so the indent says
    "under this" without competing with the phase colour above it. */
 .phase-nest {
@@ -8288,10 +8287,10 @@ ul.md-tasks > li > input[type="checkbox"] {
   border-radius: var(--radius-xs);
   background: var(--color-text-secondary);
 }
-/* A TOOL CALL, A WORKER AND THE JUDGE are the lighter ink at a lower height —
+/* A TOOL CALL AND THE JUDGE are the lighter ink at a lower height —
    the ink every chart here draws a secondary series in, which clears the
    graphic-contrast floor on both themes where a border colour did not. */
-.span-bar:is([data-kind="tool"], [data-kind="worker"], [data-kind="judge"]) {
+.span-bar:is([data-kind="tool"], [data-kind="judge"]) {
   height: 8px;
   background: var(--color-text-tertiary);
 }

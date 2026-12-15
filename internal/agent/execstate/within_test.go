@@ -459,25 +459,21 @@ func encodedSpan(t *testing.T, state execstate.State, budget int) ledger.Iterati
 // AMONG THEM. A turn parks on every launch, so a span is carried into the next
 // park and folded into a wider one: the new span starts at the old one's first
 // round and counts every call the old one counted (failures and unknown
-// outcomes apart) beside every call of the rounds folded with it, absorbed
-// calls too, each under its tool's name; the park says it dropped only the
+// outcomes apart) beside every call of the rounds folded with it, each under
+// its tool's name; the park says it dropped only the
 // rounds it kept whole, never the old span's again.
 //
 // Mutation: count the old span's rounds as dropped again, and the park
-// over-states what it gave up; fold its tallies or absorbed calls away, and a
-// call log under-counts; end a span at its last entry's first round, and the
+// over-states what it gave up; fold its tallies away, and a call log
+// under-counts; end a span at its last entry's first round, and the
 // rounds an earlier span stood for drop out of it.
 func TestADroppedSpanCountsEveryCallItsRoundsMade(t *testing.T) {
 	t.Parallel()
 	state := worst()
 	state.Iterations = longRounds(400)
-	for i := range state.Iterations {
-		state.Iterations[i].Absorbed = []ledger.Elided{{Name: "worker_lookup", Digest: fmt.Sprintf("w%d", i), Calls: 1}}
-	}
 	earlier := ledger.Iteration{Iteration: 2, Through: 10, ArtifactHash: "h10",
 		Elided: []ledger.Elided{{Name: "post_message", Calls: 20, Failed: 5, Unfinished: 1},
-			{Name: "read_file", Calls: 7}},
-		Absorbed: []ledger.Elided{{Name: "worker_lookup", Calls: 4}}}
+			{Name: "read_file", Calls: 7}}}
 	// Round 3's reply is in the earlier span's own count now.
 	earlier.Elided = append(earlier.Elided, ledger.Elided{Name: "post_reply", Calls: 1})
 	state.Iterations = slices.Concat(state.Iterations[:1], []ledger.Iteration{earlier}, state.Iterations[10:])
@@ -495,11 +491,9 @@ func TestADroppedSpanCountsEveryCallItsRoundsMade(t *testing.T) {
 	posts, failed, unfinished, folded := tallyOf(sp.Elided, "post_message")
 	reads, _, _, _ := tallyOf(sp.Elided, "read_file")
 	replies, _, _, _ := tallyOf(sp.Elided, "post_reply")
-	absorbed, _, _, foldedToo := tallyOf(sp.Absorbed, "worker_lookup")
-	if posts != 20+more || failed != 5+more || unfinished != 1 || reads != 7+more || replies != 1 ||
-		absorbed != 4+more || folded || foldedToo {
-		t.Errorf("the span tallies %+v and absorbed %+v; want the earlier span's counts and each of the %d "+
-			"rounds folded with it, under their tools' names", sp.Elided, sp.Absorbed, more)
+	if posts != 20+more || failed != 5+more || unfinished != 1 || reads != 7+more || replies != 1 || folded {
+		t.Errorf("the span tallies %+v; want the earlier span's counts and each of the %d rounds folded "+
+			"with it, under their tools' names", sp.Elided, more)
 	}
 
 	// AN EARLIER SPAN FOLDED LAST: a turn whose ask leaves room for no round
@@ -559,8 +553,8 @@ func TestAStateIsRefusedOnlyForItsOwnContext(t *testing.T) {
 }
 
 // A STATE WHOSE CLOSED ROUNDS' TALLIES OUTGROW ITS SHARE FOLDS THEM BY TOOL. A
-// round's tallies — the calls its record dropped and the ones its calls' own
-// work made — are bounded on its run's row, a turn's rounds are not, and a turn
+// round's tally — the calls its record dropped — is bounded on its run's row,
+// a turn's rounds are not, and a turn
 // of many long rounds carries more identities than the state has room for, past
 // everything else it can give up. Folded by tool, each keeps every call and
 // every failure under its tool's name — which a delivery check reads, and a
@@ -574,8 +568,8 @@ func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing
 	t.Parallel()
 	state := worst()
 	tally := func(round int) []ledger.Elided {
-		out := make([]ledger.Elided, 0, 500)
-		for k := range 500 {
+		out := make([]ledger.Elided, 0, 1000)
+		for k := range 1000 {
 			out = append(out, ledger.Elided{Name: fmt.Sprintf("tool_%d", k%5), Digest: fmt.Sprintf("%064x", round*1000+k),
 				Calls: 2, Failed: k % 2})
 		}
@@ -583,8 +577,7 @@ func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing
 	}
 	state.Iterations = nil
 	for i := range 40 {
-		state.Iterations = append(state.Iterations, ledger.Iteration{Iteration: i + 1, Elided: tally(i),
-			Absorbed: tally(i + 100)})
+		state.Iterations = append(state.Iterations, ledger.Iteration{Iteration: i + 1, Elided: tally(i)})
 	}
 	raw, _ := execstate.Encode(state)
 	if len(raw) <= budget {
@@ -609,8 +602,8 @@ func TestAStateWhoseClosedRoundsTalliesOutgrowItsShareFoldsThemByTool(t *testing
 			calls += e.Calls
 			failed += e.Failed
 		}
-		if calls != 1000 || failed != 250 || len(it.Elided) != 5 {
-			t.Errorf("round %d keeps %d calls (%d failed) in %d entries, want 1000 (250) in 5", it.Iteration,
+		if calls != 2000 || failed != 500 || len(it.Elided) != 5 {
+			t.Errorf("round %d keeps %d calls (%d failed) in %d entries, want 2000 (500) in 5", it.Iteration,
 				calls, failed, len(it.Elided))
 		}
 	}

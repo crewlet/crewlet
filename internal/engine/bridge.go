@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -101,9 +100,8 @@ func unfinishedCalls(entries []sandbox.BridgeCall) []runner.BridgedCall {
 }
 
 // identitiesOf is the tally a run's log keeps of calls it does not list, the
-// round's dropped ones ([sandbox.BridgeLog.Unlisted]) or those absorbed from a
-// bridged call's own work ([sandbox.BridgeLog.Absorbed]), as [ledger.Elided].
-// Hand it the tally through those two readers, never off the fields.
+// round's dropped ones ([sandbox.BridgeLog.Unlisted]), as [ledger.Elided].
+// Hand it the tally through that reader, never off the field.
 func identitiesOf(ids []sandbox.ElidedCall) []ledger.Elided {
 	if len(ids) == 0 {
 		return nil
@@ -129,7 +127,7 @@ func decodeBridgeArgs(raw string, unparsed bool) (args map[string]any, unread bo
 }
 
 // bridgeLedger writes a bridged run's calls on the log beside its pending-run
-// row, each finished one with the run's bridged spend so far, which the row keeps.
+// row.
 //
 // EVERY CALL IS ON THE LOG BEFORE IT RUNS ([bridgeLedger.Begin]), then gets ONE
 // UPDATE as it returns ([bridgeLedger.Record]), so a resumed segment counts
@@ -138,14 +136,10 @@ func decodeBridgeArgs(raw string, unparsed bool) (args map[string]any, unread bo
 //
 // ONE PER SESSION, BOUND TO ITS JOB AND ROUND BEFORE THE BOX EXISTS
 // ([bridgeLedger.bind]): every append names both, so a call outliving its job
-// is listed late in its round, or in the next round where a new one began, its
-// spend nobody's, never filed as the next job's ([sandbox.PendingStore.AppendBridgeCall]).
+// is listed late in its round, or in the next round where a new one began,
+// never filed as the next job's ([sandbox.PendingStore.AppendBridgeCall]).
 type bridgeLedger struct {
 	store sandbox.PendingStore
-
-	// spend is the run's bridged meter, whose running total rides every
-	// record ([runner.BridgedSpend]). Nil records the calls alone.
-	spend bridgedMeter
 
 	// marks is this node's harness connections not yet on their rows, which
 	// a collection here waits for ([connectMarks]); nil holds none.
@@ -219,17 +213,9 @@ const nameDigestPrefix = 8
 
 var _ mcpbridge.Ledger = (*bridgeLedger)(nil)
 
-// bridgedMeter is a run's bridged meter, as the ledger reads it.
-type bridgedMeter interface{ Total() runner.Bridged }
-
-// newBridgeLedger is the ledger of one bridge session. A nil meter records the
-// calls alone, and is never stored as an interface holding a nil pointer.
-func newBridgeLedger(store sandbox.PendingStore, meter *runner.BridgedSpend) *bridgeLedger {
-	l := &bridgeLedger{store: store}
-	if meter != nil {
-		l.spend = meter
-	}
-	return l
+// newBridgeLedger is the ledger of one bridge session.
+func newBridgeLedger(store sandbox.PendingStore) *bridgeLedger {
+	return &bridgeLedger{store: store}
 }
 
 // bind names the job this session serves and its round, as the row names it
@@ -322,13 +308,10 @@ func (l *bridgeLedger) Withdraw(ctx context.Context, runID string, call mcpbridg
 
 // Record is a finished call's ONE UPDATE ([mcpbridge.Ledger.Record]): its
 // entry, found by identity, replaced by the call's listing with its answer,
-// what it committed and the session's running spend. See [mcpbridge.Ledger]
-// for why an error never reaches the box.
+// and what it committed. See [mcpbridge.Ledger] for why an error never reaches
+// the box.
 //
-// The total is read after the call ran, so it includes its own cost; the store
-// keeps the newest of concurrent totals ([sandbox.EngineSpend.Newest]), and a
-// failed update's cost rides the next record, so only a run's last call can
-// lose it, charging the task short rather than past. An update that did not
+// An update that did not
 // land leaves the entry (read as a call of unknown outcome) and answers
 // [mcpbridge.ErrUnrecorded]: the bridge asks again until it lands or the
 // call's bound passes, and logs at warning, so this logs at debug.
@@ -382,12 +365,9 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 			// is held by no save point ([sandbox.BridgeCall.Abandoned]).
 			Abandoned: call.Abandoned,
 		},
-		// What this call's own work added to the run's call log.
-		Absorbed: identitiesCalled(call.Absorbed),
 		// The records its writes created or wrote, which the run's router
 		// hands a wake about to the run ([Engine.routeSeat]).
 		Wrote: call.Wrote,
-		Spent: l.spent(),
 	}
 	recorded, err := l.appendRetrying(ctx, runID, a)
 	if err != nil && !recorded {
@@ -419,8 +399,8 @@ func (l *bridgeLedger) Record(ctx context.Context, runID string, call mcpbridge.
 	// approval, is on the row before its call returns), and its harness is
 	// about to exit: the waiter polls now ([sandbox.Waiter.Nudge]). After the
 	// record, so the poll that finds the run done collects its submission. A
-	// refused call ends nothing. Told even if the spend write failed (the next
-	// record carries it), and for a late call, whose nudge names a job no
+	// refused call ends nothing. Told even if the row's fold of what it wrote
+	// failed (the next record folds it), and for a late call, whose nudge names a job no
 	// waiter polls ([sandbox.Nudge]).
 	if l.nudge != nil && ((sandbox.EndsRun(call.Name) && !call.Failed) || call.Held) {
 		l.nudge(ctx, sandbox.Nudge{TurnID: runID, LaunchID: launch, Why: sandbox.NudgeSubmitted})
@@ -573,35 +553,35 @@ func boxStarted(ledger *bridgeLedger, runID string, continuing func() bool,
 // whether ANY attempt recorded it; a retried record that already landed lands
 // nothing twice ([sandbox.PendingStore.AppendBridgeCall]).
 //
-// RECORDED STICKS: a record writes the log, then the job's spend on its row; a
-// later attempt can only rewrite that spend, so its answer never takes a logged
-// call off the log (and its submission's waiter unnudged). The error answered
-// is the last landed attempt's spend error. A REPLACED JOB answers alike
-// whichever relaunch replaced it (the run's end: not recorded; a carried-on or
-// a new round: recorded with [sandbox.ErrJobReplaced]): nil if no attempt
-// landed before, a late call's spend being nobody's, else that attempt's spend
-// error, a failure while the job could still take it.
+// RECORDED STICKS: a record writes the log, then folds what the log's calls
+// wrote onto its row ([sandbox.PendingRun.WroteKeys]); a later attempt can only
+// fold again, so its answer never takes a logged call off the log (and its
+// submission's waiter unnudged). The error answered is the last landed
+// attempt's fold error. A REPLACED JOB answers alike whichever relaunch
+// replaced it (the run's end: not recorded; a carried-on or a new round:
+// recorded with [sandbox.ErrJobReplaced]): nil if no attempt landed before,
+// else that attempt's fold error.
 func (l *bridgeLedger) appendRetrying(ctx context.Context, runID string, a sandbox.BridgeAppend) (bool, error) {
 	landed := false
-	// spend is what the last attempt that landed answered beside it: why the
-	// spend of its call is not on the job's record, or nil once it is.
-	var spend error
+	// fold is what the last attempt that landed answered beside it: why what
+	// its call wrote is not on the row, or nil once it is.
+	var fold error
 	for attempt := 1; ; attempt++ {
 		recorded, err := l.store.AppendBridgeCall(ctx, runID, a)
 		switch {
 		case recorded && errors.Is(err, sandbox.ErrJobReplaced), landed && !recorded && err == nil:
 			// The job was replaced (its round carried on or a new one begun,
-			// or the run's end since an attempt landed): the spend can no
-			// longer reach this job's row, and nothing is left to retry.
-			return true, spend
+			// or the run's end since an attempt landed): nothing is left to
+			// retry.
+			return true, fold
 		case recorded:
-			landed, spend = true, err
+			landed, fold = true, err
 		}
 		if err != nil && attempt < appendAttempts && sleepCtx(ctx, appendRetryWaits[attempt-1]) {
 			continue
 		}
 		if landed {
-			return true, spend
+			return true, fold
 		}
 		return false, err
 	}
@@ -643,40 +623,6 @@ func (l *bridgeLedger) logger() *slog.Logger {
 		return l.log
 	}
 	return log
-}
-
-// identitiesCalled is the calls a bridged call's own work added to the run's
-// call log ([mcpbridge.Call.Absorbed]), as the log tallies them.
-func identitiesCalled(called []toolloop.Called) []sandbox.ElidedCall {
-	if len(called) == 0 {
-		return nil
-	}
-	out := make([]sandbox.ElidedCall, 0, len(called))
-	for _, c := range called {
-		out = append(out, sandbox.ElidedCall{Name: c.Tool, Digest: c.Digest, Calls: 1})
-	}
-	return out
-}
-
-// spent is the meter's running total in the shape a run's row carries, and
-// nothing where the run has no meter.
-func (l *bridgeLedger) spent() sandbox.EngineSpend {
-	if l.spend == nil {
-		return sandbox.EngineSpend{}
-	}
-	return engineSpendOf(l.spend.Total())
-}
-
-// engineSpendOf is a bridged meter's total in the shape a run's row carries.
-func engineSpendOf(b runner.Bridged) sandbox.EngineSpend {
-	return sandbox.EngineSpend{Workers: b.Workers, WorkerInput: b.WorkerInput,
-		WorkerOutput: b.WorkerOutput}
-}
-
-// bridgedOf is [engineSpendOf] read back, the total a taken-over run's meter
-// starts from ([runner.NewBridgedSpendFrom]).
-func bridgedOf(s sandbox.EngineSpend) runner.Bridged {
-	return runner.Bridged{Workers: s.Workers, WorkerInput: s.WorkerInput, WorkerOutput: s.WorkerOutput}
 }
 
 // encodeArgs renders a call's arguments as the JSON text the log holds, by

@@ -583,8 +583,7 @@ func TestATurnThatDiedOnAFailureTypeReportsFailed(t *testing.T) {
 // A TURN LISTS THE ITEM ITS COMPLETION WAS CHARGED TO, AND NO OTHER.
 //
 // A completion with no `work_item` is a turn on nothing, and a `task_id` on it
-// is never read as one: that key means a delegated worker's task or a schedule
-// fire's run, and the row that joined it to the tracker listed an item for
+// is never read as one: that key means a schedule fire's run, and the row that joined it to the tracker listed an item for
 // turns that were on none.
 func TestATurnWithNoItemListsNone(t *testing.T) {
 	t.Parallel()

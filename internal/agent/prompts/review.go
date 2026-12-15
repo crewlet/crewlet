@@ -168,9 +168,7 @@ func BuildReview(seat Seat, in ReviewInput) Prompt {
 	b := NewBuilder("\n")
 	b.Lead("identity", "Identity", BuildIdentityLine(seat))
 	b.Heading("review_phase", reviewHeader(in))
-	b.Heading("tool_skills", skillCatalogue(in.Skills, PhaseReview, Surface{
-		MCPServers: in.MCPServers,
-	})...)
+	b.Heading("tool_skills", skillCatalogue(in.Skills, Surface{MCPServers: in.MCPServers})...)
 	// Evidence runs oldest-first, so the turn reads as one timeline.
 	if in.EarlierIterations != "" {
 		b.Heading("earlier_rounds", "\n## Earlier rounds (already delivered)", in.EarlierIterations)

@@ -88,13 +88,13 @@ func TestServingNowIsTheWorkInFlightAlone(t *testing.T) {
 // would, so the next tie goes to another member rather than every subject
 // reading the first.
 //
-// SIX MEMBERS, coprime with a seat's five jobs: with five, every seat's five
+// FIVE MEMBERS, coprime with a seat's four jobs: with four, every seat's four
 // picks would take one round of the members each, and its executor land where
 // the last seat's did however well the picks spread.
 func TestIdlePredictionsSpreadAcrossTheMembers(t *testing.T) {
 	t.Parallel()
 	var llm, members, roles strings.Builder
-	for i := 1; i <= 6; i++ {
+	for i := 1; i <= 5; i++ {
 		fmt.Fprintf(&llm, "    p%d: {model: claude-opus-5-5}\n", i)
 		fmt.Fprintf(&members, "p%d, ", i)
 	}
@@ -126,12 +126,12 @@ roles:
 		}
 		count[*a.Now]++
 	}
-	if len(count) != 6 {
-		t.Errorf("11 idle subjects' next picks land on %v, want all six members", count)
+	if len(count) != 5 {
+		t.Errorf("11 idle subjects' next picks land on %v, want all five members", count)
 	}
 	for member, n := range count {
 		if n > 3 {
-			t.Errorf("%s is the next pick of %d subjects, want at most 3 of 11 over six members", member, n)
+			t.Errorf("%s is the next pick of %d subjects, want at most 3 of 11 over five members", member, n)
 		}
 	}
 	for _, m := range got.Fleets[0].Members {

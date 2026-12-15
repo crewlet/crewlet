@@ -667,11 +667,6 @@ type Call struct {
 	// load. The box's word, NO PART OF THE CALL'S IDENTITY.
 	CallID string
 
-	// Absorbed is the calls the run's call log took from the call's OWN WORK (a
-	// `delegate`'s workers), recorded with it so a later segment's log counts them
-	// ([toolloop.ToolResult.Absorbed]).
-	Absorbed []toolloop.Called
-
 	// Committed is the kinds of change the call committed to the run's turn
 	// (turnctx.Written), which its collection settles the turn's outcome by.
 	Committed []types.CommittedChange
@@ -2260,7 +2255,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 			"seat", s.Handle, "tool", r.name, "panic", r.broke.Value, "stack", r.broke.Stack)
 		o.stop(r.broke)
 		res = toolloop.ToolResult{Output: failedInsideNote, Failed: true,
-			Cause: tools.RefusalInternalError, Absorbed: res.Absorbed}
+			Cause: tools.RefusalInternalError}
 	case r.err != nil:
 		// The surface errors only for a call that could not run at all (its turn torn
 		// down), and nothing was recorded.
@@ -2288,7 +2283,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 			"run_id", s.RunID, "seat", s.Handle, "tool", r.name)
 		res = toolloop.ToolResult{Output: suspendNote, Failed: true,
 			Cause: tools.RefusalForbidden, Origin: res.Origin, Server: res.Server,
-			Source: res.Source, Absorbed: res.Absorbed}
+			Source: res.Source}
 	}
 
 	// AND THE FENCE AGAIN ONCE THE TOOL HAS RETURNED. What it did is done,
@@ -2321,7 +2316,7 @@ func (o *binding) conclude(c *bridgedCall, r ran) (answer, func()) {
 			Images: crewletmcp.ImageRecords(res.Images), Cause: res.Cause},
 		Seq: r.seq, StartedAt: r.started.UTC(), Duration: r.took,
 		Origin: res.Origin, Server: res.Server, Source: res.Source, Held: res.Held,
-		Digest: digest, CallID: r.callID, Absorbed: res.Absorbed, Committed: r.written.Since(r.before),
+		Digest: digest, CallID: r.callID, Committed: r.written.Since(r.before),
 		Wrote: r.written.RecordsSince(r.wroteBefore), Abandoned: abandoned,
 	}, r.until)
 	return answer{result: toolsession.Result{Output: res.Output, Failed: res.Failed, Images: res.Images},
@@ -2355,11 +2350,8 @@ func (o *binding) execute(admitted toolloop.Admitted, name string, args map[stri
 ) (res toolloop.ToolResult, broke *turn.PanicError, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			// WHAT THE CALL'S OWN WORK HAD RECORDED when it broke stays on the run's log;
-			// keep it for the call's record ([toolloop.CallPanic]).
-			value, absorbed := toolloop.PanicValue(v)
-			broke = turn.Recovered(panics.ScopeToolCall, value)
-			res, err = toolloop.ToolResult{Absorbed: absorbed}, nil
+			broke = turn.Recovered(panics.ScopeToolCall, v)
+			res, err = toolloop.ToolResult{}, nil
 		}
 	}()
 	// THE SESSION'S JOB rides the call, so a tool writing the run's own row (a

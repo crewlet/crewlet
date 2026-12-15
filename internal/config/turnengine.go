@@ -27,13 +27,6 @@ type TurnEngine struct {
 	// re-doing its work, not merely how many reviews it gets.
 	MaxIterations int `yaml:"max_iterations,omitempty" json:"max_iterations,omitempty" js:"min=0" desc:"Execute/review iterations per turn."`
 
-	// Delegation bounds every `delegate` call: how many workers run at
-	// once, how much of the turn's budget they may spend between them, and
-	// how long any of it may take. Nested here rather than beside the
-	// top-level workers: block because these are the engine's CAPS and
-	// that block is authored content — see [Delegation].
-	Delegation Delegation `yaml:"delegation,omitempty" json:"delegation"`
-
 	// DelegationDepthLimit caps colleague-to-colleague chains. A turn
 	// triggered by another agent inherits its depth plus one; on breach
 	// the turn is terminated as failed.
@@ -124,7 +117,6 @@ const (
 func DefaultTurnEngine() TurnEngine {
 	return TurnEngine{
 		MaxIterations:        3,
-		Delegation:           DefaultDelegation(),
 		DelegationDepthLimit: 3,
 		// 2x the pass's base, which is what an extension is for: a pass
 		// that is genuinely progressing gets a second budget, and one that
@@ -179,8 +171,6 @@ func (t *TurnEngine) validate(path Path) error {
 	// whose context is not known, and disables the dedicated onboarding pass.
 	p.within(at(path, "executor_min_budget_tokens"), float64(t.ExecutorFloor()), "")
 	p.within(at(path, "onboarding_max_tool_rounds"), float64(t.OnboardingRounds()), "")
-
-	p.wrap(t.Delegation.validate(at(path, "delegation")))
 
 	// A ceiling below its own base is not a smaller budget, it is a
 	// contradiction: the pass starts above the ceiling the judge may grant

@@ -26,9 +26,8 @@ import (
 // leading the runs bucket, as two of three are for any bucket. Its arms: read,
 // host.Runs' admission read of every /box/git/ request (PendingStore.Get);
 // raise, a higher code floor each time, so every one writes (RaiseCodeFloor);
-// append, a call that cost the engine nothing, so only the log is written
-// (AppendBridgeCall); append-paid, one that moved the job's spend, so the record
-// is read and written too; begin, the entry every bridged call waits on before
+// append, a call whose record folds what the log's calls wrote onto the record
+// (AppendBridgeCall); begin, the entry every bridged call waits on before
 // it runs (sandbox.AppendBegin; mcpbridge's "A call is on its run's record
 // before it runs"), withdrawn after timing; record, an entry completed in one
 // write (sandbox.AppendRecord). Reports ms-p50, ms-p99, row-bytes, log-bytes;
@@ -114,30 +113,18 @@ func BenchmarkABoxRequestOnItsRun(b *testing.B) {
 		})
 	})
 	output := strings.Repeat("o", 2<<10)
-	appendCall := func(i int, spent sandbox.EngineSpend) error {
-		recorded, err := store.AppendBridgeCall(ctx, turn, sandbox.BridgeAppend{Launch: launch,
-			Call: sandbox.BridgeCall{Name: "read_page",
-				Args: fmt.Sprintf(`{"id":%d,"q":"%s"}`, i, strings.Repeat("q", 240)), Output: output},
-			Spent: spent})
-		switch {
-		case err != nil:
-			return fmt.Errorf("append a call: %w", err)
-		case !recorded:
-			return fmt.Errorf("the append of call %d recorded nothing", i)
-		}
-		return nil
-	}
 	b.Run("append", func(b *testing.B) {
-		measure(b, func(i int) error { return appendCall(i, sandbox.EngineSpend{}) })
-	})
-	// THE SPEND GROWS ON EVERY CALL, from past anything an earlier run of
-	// the arm wrote, so every append moves the record's total and writes it.
-	paid := 0
-	b.Run("append-paid", func(b *testing.B) {
 		measure(b, func(i int) error {
-			paid++
-			return appendCall(i, sandbox.EngineSpend{Workers: paid, WorkerInput: 1000 * paid,
-				WorkerOutput: 200 * paid})
+			recorded, err := store.AppendBridgeCall(ctx, turn, sandbox.BridgeAppend{Launch: launch,
+				Call: sandbox.BridgeCall{Name: "read_page",
+					Args: fmt.Sprintf(`{"id":%d,"q":"%s"}`, i, strings.Repeat("q", 240)), Output: output}})
+			switch {
+			case err != nil:
+				return fmt.Errorf("append a call: %w", err)
+			case !recorded:
+				return fmt.Errorf("the append of call %d recorded nothing", i)
+			}
+			return nil
 		})
 	})
 	// A CALL'S STEPS, each at a place and an instant no earlier arm's call

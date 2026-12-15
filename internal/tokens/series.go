@@ -78,14 +78,14 @@ var AdminGroups = []Group{GroupProvider}
 // AdminOnly reports whether g is one of [AdminGroups].
 func (g Group) AdminOnly() bool { return slices.Contains(AdminGroups, g) }
 
-// Band is one of the four bands a phase breakdown is drawn in.
+// Band is one of the three bands a phase breakdown is drawn in.
 //
-// FOUR, folded ONCE, here: the engine has six phase values, a chart has four
-// data hues, and a phase band a screen folded itself would be the fold that
+// Folded ONCE, here: the engine has five phase values and a chart keeps one
+// hue per band, and a phase band a screen folded itself would be the fold that
 // disagreed with the next screen's.
 type Band string
 
-// The four bands, in the order a chart stacks them.
+// The three bands, in the order a chart stacks them.
 const (
 	// BandExecute is the seat's own turn doing its work: the executor, which
 	// is its harness's own run in a box. Both records of that run are
@@ -97,8 +97,6 @@ const (
 	BandExecute Band = "execute"
 	// BandReview is the reviewer's pass over it.
 	BandReview Band = "review"
-	// BandWorkers is the delegated workers the executor handed tasks to.
-	BandWorkers Band = "workers"
 	// BandAuxiliary is everything that is not the turn's own work: an
 	// `auxiliary_spend` record's calls (a busy seat's wake triage, a
 	// person's Dashboard Assistant — its `auxiliary` phase), the round-cap
@@ -108,7 +106,7 @@ const (
 
 // Bands is the closed set, in stacking order. `contract/spend.ts` `BANDS`
 // holds the dashboard's copy against it.
-var Bands = []Band{BandExecute, BandReview, BandWorkers, BandAuxiliary}
+var Bands = []Band{BandExecute, BandReview, BandAuxiliary}
 
 // PhaseBand is the band a phase value is drawn in.
 //
@@ -121,8 +119,6 @@ func PhaseBand(phase string) Band {
 		return BandExecute
 	case "review":
 		return BandReview
-	case "subagent":
-		return BandWorkers
 	}
 	return BandAuxiliary
 }
@@ -187,8 +183,8 @@ const unattachedUnit = "no unit"
 // rest fold into the residual.
 //
 // FOUR, because that is how many data hues the design system has, plus the
-// residual's neutral — and it is exactly the phase breakdown's band count, so
-// the default grouping never folds. A fifth band would be drawn in a colour
+// residual's neutral, and it holds the phase breakdown's three bands, so the
+// default grouping never folds them. A fifth band would be drawn in a colour
 // the palette does not define.
 const DefaultSeriesGroups = 4
 
@@ -211,7 +207,7 @@ type GroupRow struct {
 	// than a name: a seat's name, a unit's name, and [UnattachedUnitLabel]
 	// for the band of seats in no unit, whose key is no words to print.
 	// Absent where the key is already the words (a phase, a model, a
-	// provider entry, a worker).
+	// provider entry, an auxiliary purpose).
 	Label string `json:"label,omitempty"`
 
 	// Handle is the seat's handle when the grouping is by seat and the
@@ -333,7 +329,7 @@ type Series struct {
 
 	// ByGroup is the legend and the grid: each band's total over the whole
 	// window, biggest first, with the residual last when there is one —
-	// EXCEPT by phase, where ALL FOUR bands are listed, a band nothing spent
+	// EXCEPT by phase, where ALL THREE bands are listed, a band nothing spent
 	// in at zero, in stacking order ([Bands]) every time, so a band's colour
 	// and place never move with the data.
 	ByGroup []GroupRow `json:"by_group"`
@@ -341,7 +337,8 @@ type Series struct {
 	// Totals is the window's whole spend — every cell inside it, including
 	// ones this grouping places in no band at all. It is therefore NOT the
 	// sum of ByGroup, and the difference is the answer to "why does grouping
-	// by worker show less than the rollup": most phases are not a worker's.
+	// by worker show less than the rollup": most records are no auxiliary
+	// purpose's.
 	Totals Bucket `json:"totals"`
 
 	// Grouped is what the bands do cover, so the gap above is a number
@@ -364,7 +361,7 @@ type SeriesOptions struct {
 	Range Range
 
 	// Groups caps the bands. Zero takes DefaultSeriesGroups. A phase
-	// grouping is never capped below its four bands.
+	// grouping is never capped below its three bands.
 	Groups int
 
 	// Seats is the chart ([Seats]), as [Options.Seats] is: a seat band's
@@ -452,11 +449,11 @@ func BucketDaily(cells []Cell, opts SeriesOptions) Series {
 	total := map[string]*Bucket{}
 	if opts.Group == GroupPhase {
 		// EVERY BAND, SPENT OR NOT. By phase the legend is the closed set
-		// in stacking order, so a window with no delegated worker still
-		// answers Workers at zero: a band that came and went with the data
-		// is a legend that disagrees with the sentence under it ("review,
-		// workers and auxiliary calls are the overhead"), and a reader who
-		// cannot find Workers cannot tell "none" from "not measured".
+		// in stacking order, so a window with no review still answers Review
+		// at zero: a band that came and went with the data is a legend that
+		// disagrees with the sentence under it ("review and auxiliary calls
+		// are the overhead"), and a reader who cannot find Review cannot
+		// tell "none" from "not measured".
 		for _, band := range Bands {
 			bucketFor(total, string(band))
 		}
@@ -519,7 +516,7 @@ func BucketDaily(cells []Cell, opts SeriesOptions) Series {
 		ranked = append(ranked, row)
 	}
 	if opts.Group == GroupPhase {
-		// STACKING ORDER, not size: the four bands are a fixed legend, and a
+		// STACKING ORDER, not size: the three bands are a fixed legend, and a
 		// legend whose order follows the data moves Execute's place — and
 		// with a positional palette its colour — whenever review had a big
 		// week.

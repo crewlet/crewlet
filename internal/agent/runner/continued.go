@@ -1004,7 +1004,7 @@ func (r *Runner) checkoutName() string {
 // THAT NO LIST NAMES ([Runner.otherCalls], [prompts.AfterSave.Other]): calls of
 // the conversation's earlier turns, of earlier rounds where the session may hold
 // them only in a summary's words (as.summed), of this turn that the record no
-// longer lists one by one, and of workers under a delegation, each by the tools
+// longer lists one by one, each by the tools
 // the told calls name, in a section before every list saying none is a listed
 // call. The engine holds none as a line to list again, so it says they may be
 // shown and that a told call alike one is a call of its own. Told only where the
@@ -1263,7 +1263,6 @@ func shownNames(names []string, group []BridgedCall, at []int) []string {
 //     dropped calls where some may be shown ([droppedMayShow]) and, where closed
 //     rounds are not summary-only, of every closed tally (no arguments, so any
 //     of its calls reads alike a told call of its tool).
-//   - WORKERS' CALLS UNDER A DELEGATION (roundCalls.absorbed): a prose report.
 
 // The history entry standing for round.of is the round's own, so it is read
 // nowhere here.
@@ -1280,8 +1279,8 @@ func (r *Runner) otherCalls(round roundCalls, history []ledger.Iteration, as tol
 		n.Unnamed = unnamed && len(told) > 0
 		return n
 	}
-	var closed, tallied, absorbed, dropped []string
-	var tallyUnnamed, absorbedUnnamed, droppedUnnamed bool
+	var closed, tallied, dropped []string
+	var tallyUnnamed, droppedUnnamed bool
 	// A closed call listed again is named by nothing else: by tool, it stands
 	// for one listed, so a tool is named exactly where more of its closed calls
 	// are listed nowhere than listed again.
@@ -1301,14 +1300,12 @@ func (r *Runner) otherCalls(round roundCalls, history []ledger.Iteration, as tol
 			closed = append(closed, call.Name)
 		}
 		tallied, tallyUnnamed = talliedNames(tallied, tallyUnnamed, entry.Elided)
-		absorbed, absorbedUnnamed = talliedNames(absorbed, absorbedUnnamed, entry.Absorbed)
 	}
-	absorbed, absorbedUnnamed = talliedNames(absorbed, absorbedUnnamed, round.absorbed)
 	if droppedMayShow(round, as, out) {
 		dropped, droppedUnnamed = talliedNames(dropped, droppedUnnamed, round.elided)
 	}
 	other := prompts.OtherCalls{EarlierTurns: r.cfg.Resume != nil && r.cfg.Resume.Base != nil,
-		Fire: notify.Scheduled(r.cfg.Turn.ConversationKey), Workers: named(absorbed, absorbedUnnamed)}
+		Fire: notify.Scheduled(r.cfg.Turn.ConversationKey)}
 	if as.summed {
 		other.EarlierRounds = named(slices.Concat(closed, tallied), tallyUnnamed)
 		other.Unlisted = named(dropped, droppedUnnamed)

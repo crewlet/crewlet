@@ -55,8 +55,8 @@ func TestDeliveredIgnoresFailedCalls(t *testing.T) {
 // (internal/agent/runner/phases.go), so "not proven read-only" reads true for
 // the executor's own terminator and every turn that closed a round would be
 // abandoned. The rest is annotated and none open-world: the discovery pair is
-// read-only and closed-world, and the sub-agent spawner and
-// `reflect_and_persist` are closed-world writes.
+// read-only and closed-world, and `reflect_and_persist` is a closed-world
+// write.
 func TestATurnsOwnMachineryIsNoAct(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{

@@ -310,34 +310,39 @@ func TestTheWorkKeyOutlivesTheRoundsThatRebuildTheCall(t *testing.T) {
 	}
 }
 
-// A WORKER'S FAILURE IS NOT THE SEAT'S: a delegated worker's or a round-cap judge's record nests
-// under its phase, which reads its failure as an answer. Mutation: record every failed phase
-// completion as the seat's last error, and the worker's and the judge's failures land on the seat.
+// A JUDGE'S FAILURE IS NOT THE SEAT'S, NOR ITS TURN'S: a round-cap judge's record nests under
+// its phase, which reads its failure as an answer. Mutation: record every failed phase completion
+// as the seat's last error, or as its turn's failure, and the judge's failure lands on them.
 func TestANestedRecordsFailureIsNotTheSeatsLastError(t *testing.T) {
 	t.Parallel()
-	for _, host := range []string{"execute", "review"} {
+	judged := func() *livestate.LiveState {
 		s := livestate.New()
-		s.Apply(env("agent_phase_started", map[string]any{
-			"agent_id": "Lead", "turn_id": "tn-1", "phase": host, "iteration": 1,
-		}, at("2026-06-14T12:00:00Z")))
-		s.Apply(env("agent_phase_completed", map[string]any{
-			"agent_id": "Lead", "turn_id": "tn-1", "phase": "subagent", "iteration": 1,
-			"host_phase": host, "host_iteration": 1, "task_id": "spec",
+		s.Apply(env("agent_turn_started", turnPayload("tn-1", nil), at("2026-06-14T12:00:00Z")))
+		s.Apply(env("agent_phase_started", turnPayload("tn-1", map[string]any{
+			"phase": "onboarding", "iteration": 1,
+		}), at("2026-06-14T12:00:01Z")))
+		s.Apply(env("agent_phase_completed", turnPayload("tn-1", map[string]any{
+			"phase": "judge", "iteration": 1, "host_phase": "onboarding", "host_iteration": 1,
 			"failed": true, "error_kind": "no_result",
-		}, at("2026-06-14T12:03:00Z")))
-		if got := overlayOf(t, s, "Lead"); got.LastError != nil {
-			t.Errorf("under %s: last error = %+v, want none for a nested record's failure",
-				host, got.LastError)
-		}
+		}), at("2026-06-14T12:03:00Z")))
+		return s
+	}
 
-		// The turn's own phase failing is the seat's last error.
-		s.Apply(env("agent_phase_completed", map[string]any{
-			"agent_id": "Lead", "turn_id": "tn-1", "phase": host, "iteration": 1,
-			"failed": true, "error_kind": "timeout",
-		}, at("2026-06-14T12:04:00Z")))
-		got := overlayOf(t, s, "Lead").LastError
-		if got == nil || got.Kind != "timeout" || got.Phase != host {
-			t.Errorf("under %s: last error = %+v, want the turn's own %s failure", host, got, host)
-		}
+	s := judged()
+	if got := overlayOf(t, s, "Lead"); got.LastError != nil {
+		t.Errorf("last error = %+v, want none for a nested record's failure", got.LastError)
+	}
+	s.Apply(env("agent_turn_completed", turnPayload("tn-1", nil), at("2026-06-14T12:04:00Z")))
+	if last := overlayOf(t, s, "Lead").LastTurn; last == nil || last.Outcome != livestate.OutcomeCompleted {
+		t.Errorf("last turn = %+v, want tn-1 completed despite its failed judge", last)
+	}
+
+	// The turn's own phase failing is the seat's last error.
+	s = judged()
+	s.Apply(env("agent_phase_completed", turnPayload("tn-1", map[string]any{
+		"phase": "onboarding", "iteration": 1, "failed": true, "error_kind": "timeout",
+	}), at("2026-06-14T12:04:00Z")))
+	if got := overlayOf(t, s, "Lead").LastError; got == nil || got.Kind != "timeout" || got.Phase != "onboarding" {
+		t.Errorf("last error = %+v, want the turn's own onboarding failure", got)
 	}
 }

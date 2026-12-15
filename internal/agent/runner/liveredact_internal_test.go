@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -23,8 +22,7 @@ import (
 func liveFrame(t *testing.T, words *liveWords, res toolloop.Result) (*types.AgentTurnProgress, string) {
 	t.Helper()
 	pub := &collector{}
-	var mu sync.Mutex
-	quietEmitter(pub, &mu).progress(context.Background(), phase.Review, 1, words, res, roundCaps{})
+	quietEmitter(pub).progress(context.Background(), phase.Review, 1, words, res, roundCaps{})
 	ev, _ := published(t, pub)
 	raw, err := json.Marshal(ev)
 	if err != nil {
@@ -364,9 +362,8 @@ func TestAPhasesOpeningFrameShowsNoSecretItsPromptsCarried(t *testing.T) {
 	for _, p := range planted(t) {
 		said := "deploy with\n" + p.text + "\nthen check the logs"
 		pub := &collector{}
-		var mu sync.Mutex
 		system, user := outlined(said), outlined(said)
-		quietEmitter(pub, &mu).prompted(context.Background(), phase.Review, 1, system, user, roundCaps{})
+		quietEmitter(pub).prompted(context.Background(), phase.Review, 1, system, user, roundCaps{})
 		if !reflect.DeepEqual(system, outlined(said)) || !reflect.DeepEqual(user, outlined(said)) {
 			t.Errorf("%s: the prompts were changed: the model's copy must stay as it came", p.name)
 		}

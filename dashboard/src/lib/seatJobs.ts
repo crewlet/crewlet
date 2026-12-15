@@ -13,7 +13,6 @@ export type SatelliteJob = Exclude<SeatJob, "executor">;
 export const SEAT_JOB_WORDS = {
   executor: { label: "Model" },
   review: { label: "Reviewer", runs: "Checks the executor’s work before the turn ends." },
-  subagent: { label: "Sub-agents", runs: "Runs the sub-agents this seat starts." },
   judge: {
     label: "Round-cap judge",
     runs: "Decides whether a phase that ran out of tool rounds is still making progress.",

@@ -21,7 +21,7 @@ func discoveryEntries() []phase.Entry {
 
 // discoverySurface is the fixture's registry as a surface holding the
 // discovery pair and the first-party tools, its MCP tools left to discover:
-// the onboarding pass's and a worker's shape, never the executor's
+// the onboarding pass's shape, never the executor's
 // ([TestTheExecutorHoldsEveryToolItsSeatDoes]). Its pair is bound to this one
 // surface, as [runner.DiscoveryTools] binds every pair.
 func discoverySurface(t *testing.T) (*tools.Surface, map[string]tools.Callable) {
@@ -139,9 +139,8 @@ func TestOneSurfacesActivationDoesNotLeakIntoAnother(t *testing.T) {
 }
 
 // THE DISCOVERY TOOLS ARE EXACTLY THE PAIR internal/toolname NAMES, as a set:
-// the skill guard, the worker deny list, the ledger and the prompts all read
-// that list, so a third tool registered here alone would be guarded,
-// inherited, recorded and never mentioned. Mutation: a third tool in
+// the skill guard, the ledger and the prompts all read that list, so a third
+// tool registered here alone would be guarded, recorded and never mentioned. Mutation: a third tool in
 // DiscoveryTools, or a name changed on one of the two, is red.
 func TestTheDiscoveryToolsAreExactlyTheNamedPair(t *testing.T) {
 	t.Parallel()

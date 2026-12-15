@@ -191,20 +191,18 @@ func TestTheJudgeIsToldWhatItMayActuallyGrant(t *testing.T) {
 //
 // AND NO PHASE A NUDGE NEVER REACHES IS GIVEN A WAY OUT. The executor is its
 // harness's own run and the reviewer runs with no ceiling, so neither is ever
-// extended; a worker's loop has no extension at all, and the hint it was once
-// given — stop calling tools, return a plain-text summary — was the opposite
-// of its contract, which ends in a `submit_result` call.
+// extended.
 func TestTheFinishHintMatchesHowThePhaseEnds(t *testing.T) {
 	t.Parallel()
 	if hint := extension.FinishHint(phase.Onboarding); !strings.Contains(hint, "mark_onboarded") {
 		t.Errorf("the onboarding hint does not name its exit: %q", hint)
 	}
-	for _, ph := range []phase.Phase{phase.Execute, phase.Review, phase.Subagent} {
+	for _, ph := range []phase.Phase{phase.Execute, phase.Review} {
 		if hint := extension.FinishHint(ph); hint != "" {
 			t.Errorf("%s, which no nudge reaches, was given a way out: %q", ph, hint)
 		}
 	}
-	if nudge := extension.Nudge("", phase.Subagent, 2, "x"); strings.HasSuffix(nudge, "\n") {
+	if nudge := extension.Nudge("", phase.Review, 2, "x"); strings.HasSuffix(nudge, "\n") {
 		t.Errorf("a nudge with no hint ends on a dangling line:\n%q", nudge)
 	}
 }

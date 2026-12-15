@@ -873,7 +873,6 @@ function CommentRow({
 const PHASE_WORD: Record<string, string> = {
   execute: "Execute",
   review: "Review",
-  subagent: "Workers",
   judge: "Judge",
   onboarding: "Onboarding",
 };

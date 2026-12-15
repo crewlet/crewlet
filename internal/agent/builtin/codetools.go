@@ -216,11 +216,10 @@ func codeCandidates(deps CodeDeps) []candidate {
 }
 
 // codeAnnotations classifies one code tool for the delivery gate and the
-// sub-agent guard; false for a name that is not one. A READ is read-only and
-// idempotent: a turn of reads delivered nothing, a worker may be handed one,
-// the catalogue audits none. A WRITE changes a surface every colleague reads,
-// so OpenWorld ([mcp.WritesToSharedSurface]): no worker gets one (an
-// unbudgeted second writer with its parent's grant); a call delivers, audited.
+// delivery verifier; false for a name that is not one. A READ is read-only and
+// idempotent: a turn of reads delivered nothing, and the catalogue audits none.
+// A WRITE changes a surface every colleague reads, so OpenWorld: a call acts
+// and delivers, audited.
 // IDEMPOTENT, each held to what its caller read (`expected_head`, a branch's
 // absence, a free name, the version read), so a retry after a lost answer is
 // safe; not a review or a comment, which are additive as a model sees them.
@@ -709,8 +708,8 @@ type refsReadKey struct{ repoID string }
 // is floored at ([CodeDeps.writeFresh]): the write names a head and commits
 // the turn read, and judged on a copy lacking them it is judged again at the
 // log's head — a barrier and a second sync. Kept in the turn's lookups and
-// only ever raised, under its own lock, since the turn's workers resolve refs
-// concurrently. A FACT about what was read, never a resolution: it decides
+// only ever raised, under its own lock, since the turn's calls resolve refs
+// side by side. A FACT about what was read, never a resolution: it decides
 // nothing, and outlives a name the turn forgets ([forget]).
 type refsRead struct {
 	mu sync.Mutex

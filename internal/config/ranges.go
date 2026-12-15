@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Range is the values one numeric setting admits: the bound a validator holds
@@ -81,18 +80,6 @@ func (r Range) refusal(v float64) string {
 // number is a value as a document writes it: 3, 0.25, 1000000.
 func number(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
-// secondsWords is a time limit as a person reads it: whole minutes as
-// minutes, anything else as seconds.
-func secondsWords(seconds float64) string {
-	if seconds >= 60 && seconds == float64(int(seconds)) && int(seconds)%60 == 0 {
-		return words.Count(int(seconds)/60, "minute", "minutes")
-	}
-	if seconds == 1 {
-		return "1 second"
-	}
-	return number(seconds) + " seconds"
-}
-
 // atMost is a pointer to a range's ceiling, for a literal in [settingRanges].
 func atMost(v float64) *float64 { return &v }
 
@@ -110,17 +97,6 @@ var settingRanges = map[string]Range{
 	"turn_engine.extension_round_step":       {Min: 1},
 	"turn_engine.executor_min_budget_tokens": {Min: 0},
 	"turn_engine.onboarding_max_tool_rounds": {Min: 0},
-
-	"turn_engine.delegation.max_parallel":         {Min: 1},
-	"turn_engine.delegation.max_tasks_per_call":   {Min: 1},
-	"turn_engine.delegation.max_turns":            {Min: 1},
-	"turn_engine.delegation.max_turns_ceiling":    {Min: 1},
-	"turn_engine.delegation.min_tokens_per_task":  {Min: 0},
-	"turn_engine.delegation.task_timeout_seconds": {Min: 0, MinExclusive: true},
-	"turn_engine.delegation.call_timeout_seconds": {Min: 0, MinExclusive: true},
-	// A SHARE of the parent's remaining budget, not a token count: above
-	// nothing, and at most all of it.
-	"turn_engine.delegation.budget_fraction": {Min: 0, MinExclusive: true, Max: atMost(1)},
 
 	// THE DELEGATED-DECISION LIMITS (delegated.Limits). A deadline under
 	// five minutes reaches people before a delegate's turn can answer, and

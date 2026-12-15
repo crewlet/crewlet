@@ -15,8 +15,7 @@ import (
 // empty Name an unknown tool (over-counts all); both err safe.
 // Unfinished counts [Call.Unfinished] calls, each also in Failed: a bare failure
 // count would tell the next round a call that may have taken effect did nothing.
-// Also counts a delegated worker's calls ([Iteration.Absorbed]), with Failed and
-// Unfinished unset. The JSON tags are a wire format, carried across a park.
+// The JSON tags are a wire format, carried across a park.
 type Elided struct {
 	Name       string `json:"name,omitempty"`
 	Digest     string `json:"digest,omitempty"`

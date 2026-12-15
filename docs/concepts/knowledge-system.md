@@ -599,7 +599,7 @@ A read names the pages it reached (`pages[{id, container, title, rank}]`), the b
 | `get_page` | The seat read one page in full with `get_page` (Doclet). | the phase that called it |
 | `search` | The seat ran `search_knowledge`; `pages` are the ranked hits shown, `query` what it searched for. | the phase that called it |
 | `skill_loaded` | The seat loaded a [tool skill](tool-skills.md)'s body with `load_tool_skill`; the page is the skill's source. | the phase that loaded it |
-| `skill_injected` | A phase was offered tool skills: its prompt carried the catalogue, or its harness was handed them as its own; `pages` are the pages behind each skill offered. One read per rendered catalogue (the reviewer's and each delegate worker's) and per launch of the executor's run. | the phase offered them |
+| `skill_injected` | A phase was offered tool skills: its prompt carried the catalogue, or its harness was handed them as its own; `pages` are the pages behind each skill offered. One read per rendered catalogue (the reviewer's) and per launch of the executor's run. | the phase offered them |
 
 Rules:
 

@@ -412,7 +412,7 @@ type Iteration struct {
 	//
 	// A SPAN IS ROUNDS A PARK DROPPED: a parked turn whose closed rounds
 	// outgrow their share of the run's row folds whole rounds into one entry
-	// (internal/agent/execstate). It keeps their calls in two tallies by tool,
+	// (internal/agent/execstate). It keeps their calls in a tally by tool,
 	// never a name folded away: a resumed call log seeds them and a delivery
 	// check reads them by name and outcome ([Called]). It keeps the
 	// [Iteration.ArtifactHash] of its LAST round, so the stall guard still
@@ -434,13 +434,6 @@ type Iteration struct {
 	// them as calls of the turn ([Called]) — where the calls themselves are
 	// gone.
 	Elided []Elided `json:"elided_calls,omitempty"`
-
-	// Absorbed is the calls the run's call log took in from the round's own
-	// calls' work — a delegated worker's under a `delegate` — by identity
-	// ([Elided], Failed unset): carried with the round so a later segment's
-	// call log seeds them, and read by nothing else, since the round did not
-	// make them — no delivery check counts a worker's call as the turn's.
-	Absorbed []Elided `json:"absorbed_calls,omitempty"`
 
 	// Reads are the names among the calls above that MCP annotations
 	// positively mark read-only. Carried per-record rather than looked up

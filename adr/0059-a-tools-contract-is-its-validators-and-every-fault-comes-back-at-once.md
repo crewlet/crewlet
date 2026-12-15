@@ -137,7 +137,7 @@ silent cap.
 **Every first-party tool's call is held to the schema it advertises, whoever
 makes it.** Every caller calls a tool through `tools.Invoke`: a phase's surface
 (a seat's executor run, over the tool bridge in `internal/api/mcpbridge`; every
-other phase, over its tool session; a worker), the operator surface (an
+other phase, over its tool session), the operator surface (an
 operator's assistant over `/operator/mcp`, the work API's dispatch) and a
 replay of a run's submission. A test walks the tree and refuses a tool's own
 call made anywhere else, so a caller added later inherits the check by calling
@@ -320,7 +320,7 @@ passes.
 | A page (`html`) | the design contract in `skill:artifacts` | yes, the linter already listed every finding |
 | `answer_brief` | the catalogue schema, which is also its validator (#407) | yes (#407) |
 | Other assistant catalogue tools, and a page action's arguments | the catalogue schema, which is also its validator | yes: `Tool.Check` and `ActionArgs.Check` name every problem, and `Resolver.Prepare` names every name a call cannot place beside them |
-| `submit_work`, `submit_review`, a worker's submit (`structured.Remarshal`) | the hand-written schema, held to its struct by a walk, and checked through `tools.Invoke`, whoever calls | yes: accepted as before, every fault named |
+| `submit_work`, `submit_review` (`structured.Remarshal`) | the hand-written schema, held to its struct by a walk, and checked through `tools.Invoke`, whoever calls | yes: accepted as before, every fault named |
 | A `decision` on a work item (`comment_on_work_item`, `create_work_item`) | the tool's schema, checked through `tools.Invoke`, whoever calls | yes: every rule's fault and every missing reference named |
 | `create_work_item`, `update_work_item`, `write_work_catalogue`, `set_artifact_schema`, `write_artifact_data` and the other first-party seat tools | the advertised schema, checked through `tools.Invoke`, whoever calls | yes: a misread refused before the tool runs; every other finding on its answer |
 | Configuration written through a tool (an assistant proposal) | the route's own check (ADR-0055) | yes, the config validator collects every problem |

@@ -74,18 +74,18 @@ describe("the legend", () => {
 
   // ONE COLOUR PER BAND, from the contract, whatever the window's order.
   //
-  // The engine folds every phase into four bands and `BANDS` gives each its
+  // The engine folds every phase into three bands and `BANDS` gives each its
   // data hue. Positionally, `dataColor(i)` is keyed on a band's ORDER, so a
   // band would change colour whenever a window changed which one was biggest.
   it("draws a phase band in its own hue, not by its position", () => {
     const by_group = [
       { ...bucket(100), group: "execute", other: false, folded: 0 },
-      { ...bucket(50), group: "workers", other: false, folded: 0 },
+      { ...bucket(50), group: "auxiliary", other: false, folded: 0 },
       { ...bucket(9), group: "", other: true, folded: 2 },
     ];
     const bands = bandsOf(series({ by_group }), "phase");
     expect(bands[0]).toMatchObject({ label: "Execute", color: dataColor(0) });
-    expect(bands[1]).toMatchObject({ label: "Workers", color: dataColor(2) });
+    expect(bands[1]).toMatchObject({ label: "Auxiliary", color: dataColor(2) });
     // THE RESIDUAL IS NEVER A BAND.
     expect(bands[2]?.color).toBe(DATA_COLOR_OTHER);
 
@@ -93,7 +93,7 @@ describe("the legend", () => {
     // unit have no colour of their own.
     const seats = bandsOf(series({ by_group }), "seat");
     expect(seats[1]?.color).toBe(dataColor(1));
-    expect(seats[1]?.label).toBe("workers");
+    expect(seats[1]?.label).toBe("auxiliary");
   });
 
   // A SEAT IS NAMED AS THE REST OF THE SCREEN NAMES IT: the engine keys the
@@ -115,7 +115,7 @@ describe("the legend", () => {
   // hue, and a table whose second row took the first hue would draw two bands
   // in one colour.
   it("numbers the bands' hues in stacking order", () => {
-    expect(BANDS.map((b) => b.series)).toEqual([1, 2, 3, 4]);
+    expect(BANDS.map((b) => b.series)).toEqual([1, 2, 3]);
     expect(bandColor("a-band-this-build-never-met")).toBe(DATA_COLOR_OTHER);
     expect(bandLabel("a-band-this-build-never-met")).toBe("a-band-this-build-never-met");
   });
@@ -125,25 +125,24 @@ describe("the legend", () => {
   // keeps one phase one colour on every chart is the band the engine already
   // folds it into: the executor's run is Execute on the Spend chart and in the
   // live list alike, and a newer peer's phase is Auxiliary, where the engine
-  // counts it. Four hues, and nothing outside the ramp.
+  // counts it. Three hues, and nothing outside the ramp.
   it("draws a phase in the hue of the band it folds into", () => {
     expect(phaseColor("execute")).toBe(dataColor(0));
     expect(phaseColor("Execute")).toBe(dataColor(0));
     expect(phaseColor("review")).toBe(dataColor(1));
-    expect(phaseColor("subagent")).toBe(dataColor(2));
     for (const aux of ["judge", "onboarding", "triage", "", "a-phase-from-a-newer-peer"]) {
-      expect(phaseColor(aux)).toBe(dataColor(3));
+      expect(phaseColor(aux)).toBe(dataColor(2));
     }
     // Never a key of the object's prototype read as a band.
-    expect(phaseColor("constructor")).toBe(dataColor(3));
+    expect(phaseColor("constructor")).toBe(dataColor(2));
     const drawn = new Set(Object.keys(PHASE_BANDS).map(phaseColor));
-    expect([...drawn].sort()).toEqual([0, 1, 2, 3].map(dataColor).sort());
+    expect([...drawn].sort()).toEqual([0, 1, 2].map(dataColor).sort());
   });
 });
 
 describe("what falls under no band", () => {
   it("is the gap between the window's total and what the bands cover", () => {
-    // Grouping by worker leaves out every phase that is not a worker's. A
+    // Grouping by worker leaves out every call made inside a phase. A
     // chart whose bands sum to less than the total, with nothing said, reads
     // as spend that went missing.
     expect(unbandedTokens(series({ totals: bucket(100), grouped: bucket(30) }))).toBe(70);

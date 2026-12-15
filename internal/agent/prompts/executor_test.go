@@ -176,7 +176,7 @@ func TestTheCodeHistoryGuidanceNeedsACodeTool(t *testing.T) {
 	const heading = "## Reading the company's code"
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text, heading, "code_*")
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{
-		AvailableTools: []string{"submit_work", "delegate"}}).Text, heading)
+		AvailableTools: []string{"submit_work", "comment_on_work_item"}}).Text, heading)
 
 	held := append([]string{"submit_work"}, CodeHistoryTools()...)
 	p := BuildExecutor(engineer(), ExecutorInput{AvailableTools: held})

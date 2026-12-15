@@ -98,7 +98,7 @@ type Turn struct {
 	//
 	// It is what a write must be idempotent against: only a key surviving a
 	// re-run collapses its repeated comment or tracker operation. EMPTY means
-	// "no ledgerable trigger" (a sub-agent), with no cross-run duplicate. A
+	// "no ledgerable trigger" (a sandbox resume), with no cross-run duplicate. A
 	// scheduled fire is ledgerable (internal/agent/inbox's ledgered set), so its
 	// key derives from the fire, and a merged run's from every fire it stands for.
 	WorkKey string
@@ -160,9 +160,7 @@ type Turn struct {
 	// it came through. Both travel on the work this turn starts — an A2A
 	// ask, a detached executor — so the turn that work wakes inherits
 	// them and is refused at the cap before it runs, rather than the loop
-	// being discovered at runtime. A delegate worker is not a turn and
-	// inherits neither: it is a leaf that contacts nobody, which is what
-	// bounds that construct (see internal/agent/subagent).
+	// being discovered at runtime.
 	Depth int
 	Chain []string
 
@@ -185,7 +183,7 @@ type Turn struct {
 	Answered []string
 
 	// Written records the work items this turn's own writes committed to,
-	// shared by every tool call and every delegate worker of the turn — see
+	// shared by every tool call of the turn — see
 	// [Written] for why it is the one mutable thing a Turn points at.
 	Written *Written
 
@@ -302,7 +300,7 @@ type Turn struct {
 	// the Turn the engine built for the whole turn. Set only through
 	// [Turn.InPhase], by the frame that builds a phase's tool surface, so
 	// a tool reporting what it did can say WHICH phase did it — a read in
-	// the executor and one in a delegate worker are different acts — without
+	// the executor and one in the reviewer are different acts — without
 	// the phase travelling ambiently, which is exactly what this package
 	// refuses (an ambient phase attributes a call to whichever phase last
 	// wrote the context).
@@ -343,7 +341,7 @@ type Turn struct {
 	// it — the scratch repositories its code tools reached — and where its
 	// hold on each is kept: in this process, and on the run row once the turn
 	// has one; see [Holds]. Shared by every Turn derived from this one, like
-	// Calls, so a delegated worker's hold is its parent's. Only grows, and
+	// Calls. Only grows, and
 	// authorizes nothing. The engine builds every seat's turn with one; nil
 	// holds nothing, and a code tool asked to reach a scratch repository for
 	// such a turn refuses rather than reach it unheld.
@@ -390,7 +388,7 @@ func (t *Turn) FenceBoundary() provenance.Boundary {
 // phase.
 //
 // A COPY rather than a write, because a Turn is immutable and the executor, the
-// reviewer and every delegate worker of one turn hold it at once. Everything
+// reviewer of one turn hold it at once. Everything
 // the copy points at is shared with the original — [Turn.Written] above all,
 // which is one set for the whole turn however many phases write into it, and
 // [Turn.Calls], which is one log for the run. Nil in, nil out, for a surface
@@ -439,11 +437,11 @@ func (t *Turn) Answers() *Seen {
 	return t.Seen
 }
 
-// WithCalls is this turn with calls as its log — a delegated worker's view of
-// the run, on a fork of the run's own log ([CallLog.Fork]).
+// WithCalls is this turn with calls as its log: an admitted call's view of the
+// run, counting from the log as it stood at admission ([CallLog.Admit]).
 //
-// A DERIVED TURN, never this one changed: a worker's calls must not reach the
-// parent's log until its wave is done.
+// A DERIVED TURN, never this one changed: the run's own log keeps taking
+// admissions while the call runs.
 func (t *Turn) WithCalls(calls *CallLog) *Turn {
 	if t == nil {
 		return nil
@@ -486,9 +484,7 @@ func (t *Turn) WithholdsContacts(handle string) bool {
 // Derived, not carried: it is a pure function of the org's name and the seat's
 // handle, and a carried copy could disagree with the seat beside it. Empty for a
 // human seat, which has no agent id (see [org.Organization.AgentIDFor]), and
-// outside a turn. The sub-agent fan-out publishes events addressed by agent id
-// too, and needs it from here so a `provider_fallback` inside a delegate call
-// does not go out with the promoted column empty.
+// outside a turn.
 func (t *Turn) AgentID() string {
 	if t == nil || t.Seat == nil || t.Org == nil {
 		return ""
@@ -529,7 +525,7 @@ const MaxWritten = 128
 
 // Written is the set of work items a turn's writes committed to, in the order
 // each was first written. Shared, not copied (see [Turn]): it authorizes
-// nothing and only grows. Concurrent tool calls and delegate workers write to
+// nothing and only grows. Concurrent tool calls write to
 // it, and "did this turn write to exactly one item" asks about all, hence the
 // lock.
 //

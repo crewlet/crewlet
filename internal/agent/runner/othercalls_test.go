@@ -19,7 +19,7 @@ import (
 // LISTED ONES. The lists' words say a call shown twice is ONE call, but the
 // session may also show calls the engine holds no line of: an earlier turn's,
 // an earlier round's in a summary's words, ones the record no longer lists one
-// by one, a worker's. A section before the lists names them by the tools the
+// by one. A section before the lists names them by the tools the
 // told calls name (runner's otherCalls, prompts.AfterSave.Other).
 
 const otherCallsHeading = "## Other calls the session above may show"
@@ -44,7 +44,6 @@ const (
 	earlierRoundsPart = "- calls of this turn's earlier rounds, in full or only in a summary's words, made to" +
 		" `slack_post`"
 	unlistedPart = "- calls of this turn the record no longer lists one by one, made to `slack_post`"
-	workersPart  = "- calls of workers this turn delegated to, in their reports' words, made to `slack_post`"
 )
 
 // otherCallsIn is the section of brief the other calls are told in, "" where
@@ -120,12 +119,11 @@ func TestASessionThatMayHoldAnEarlierTurnIsToldItsCallsAreNoneListed(t *testing.
 // past some may show them, and a late call of a tallied tool could be taken
 // for one. So the brief names the tallied tools a told call names (never
 // another), "tools it does not name" for a nameless count, a closed round's
-// tally too, never a worker's call, every name defused. Every dropped call
+// tally too, every name defused. Every dropped call
 // past a point the session ends at, under words saying its calls are not in
 // it, is named by nothing.
 //
-// Mutation: name every tallied tool, read the workers' calls as the round's,
-// name the dropped calls wherever the session ends, or name a tool undefused,
+// Mutation: name every tallied tool, name the dropped calls wherever the session ends, or name a tool undefused,
 // and a case goes red.
 func TestCallsTheRecordNoLongerListsAreNamedByTheToolsTold(t *testing.T) {
 	t.Parallel()
@@ -135,10 +133,9 @@ func TestCallsTheRecordNoLongerListsAreNamedByTheToolsTold(t *testing.T) {
 	saved.Through = 3
 	bridged := []runner.BridgedCall{heldIssue, latePost("bye", 6)}
 	for name, tc := range map[string]struct {
-		history  []ledger.Iteration
-		resume   runner.Resume
-		want     string
-		absorbed bool
+		history []ledger.Iteration
+		resume  runner.Resume
+		want    string
 	}{
 		"the round's tally, of the told tool alone": {resume: runner.Resume{Bridged: bridged,
 			Elided: []ledger.Elided{{Name: "slack_post", Calls: 3}, {Name: "jira_get", Calls: 1}}},
@@ -154,22 +151,11 @@ func TestCallsTheRecordNoLongerListsAreNamedByTheToolsTold(t *testing.T) {
 			Elided: []ledger.Elided{{Calls: 1}}}}, resume: runner.Resume{Bridged: bridged},
 			want: otherCallsOf("- calls of this turn the record no longer lists one by one, made to tools it" +
 				" does not name")},
-		// BESIDE DROPPED CALLS OF ANOTHER TOOL, so the session may show the
-		// round's dropped calls and only a worker's could name the told tool.
-		"a worker's call": {resume: runner.Resume{Bridged: bridged,
-			Elided:   []ledger.Elided{{Name: "jira_get", Calls: 4}},
-			Absorbed: []ledger.Elided{{Name: "slack_post", Calls: 2}}}, absorbed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			brief := lostRelaunchOver(t, saved, tc.history, tc.resume).Session.Brief
 			got := otherCallsIn(brief)
-			if tc.absorbed {
-				if !strings.Contains(got, workersPart) || strings.Contains(got, "no longer lists") {
-					t.Errorf("a worker's call is named among the calls the record no longer lists:\n%s", brief)
-				}
-				return
-			}
 			if got != tc.want {
 				t.Errorf("the brief tells:\n%s\nwant:\n%s\nin:\n%s", got, tc.want, brief)
 			}
@@ -306,44 +292,6 @@ func TestASessionThatMayHoldItsEarlierRoundsAsASummaryIsToldSo(t *testing.T) {
 	}
 }
 
-// CALLS WORKERS MADE ARE NAMED BY THE TOOLS TOLD. A worker's calls reach the
-// session only in its report's words, never in a told list, so a told call
-// of the same tool could be taken for one: the round's and every closed
-// round's are named where a told call names the tool, and a nameless count as
-// tools the record does not name.
-//
-// Mutation: drop the workers' part, or the closed rounds' workers, and a case
-// goes red.
-func TestCallsWorkersMadeAreNamedByTheToolsTold(t *testing.T) {
-	t.Parallel()
-	bridged := []runner.BridgedCall{heldIssue, latePost("bye", 2)}
-	for name, tc := range map[string]struct {
-		history []ledger.Iteration
-		resume  runner.Resume
-		want    string
-	}{
-		"the round's workers": {resume: runner.Resume{Bridged: bridged,
-			Absorbed: []ledger.Elided{{Name: "slack_post", Calls: 2}, {Name: "jira_get", Calls: 1}}},
-			want: otherCallsOf(workersPart)},
-		"a closed round's workers": {history: []ledger.Iteration{{Iteration: 1,
-			Absorbed: []ledger.Elided{{Name: "slack_post", Calls: 1}}}},
-			resume: runner.Resume{Bridged: bridged}, want: otherCallsOf(workersPart)},
-		"a count that names no tool": {resume: runner.Resume{Bridged: bridged,
-			Absorbed: []ledger.Elided{{Calls: 1}}}, want: otherCallsOf("- calls of workers this turn delegated to," +
-			" in their reports' words, made to tools the record does not name")},
-		"a worker's call of another tool": {resume: runner.Resume{Bridged: bridged,
-			Absorbed: []ledger.Elided{{Name: "jira_get", Calls: 1}}}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			brief := lostRelaunchOver(t, cutOffKept(1), tc.history, tc.resume).Session.Brief
-			if got := otherCallsIn(brief); got != tc.want {
-				t.Errorf("the brief tells:\n%s\nwant:\n%s\nin:\n%s", got, tc.want, brief)
-			}
-		})
-	}
-}
-
 // THE OTHER CALLS ARE TOLD ONLY BESIDE WORDS THAT SAY A CALL MAY BE SHOWN TWICE.
 // A late section holding only a count of dropped late calls still says so, and
 // the other calls are told; a brief whose one list says its calls are not in
@@ -386,8 +334,7 @@ func TestTheOtherCallsAreToldOnlyBesideWordsThatSayACallMayBeShownTwice(t *testi
 	// BESIDE CLAIMING WORDS BUT NO TOLD CALL, a nameless count is not told:
 	// no told call could be taken for its calls.
 	brief = lostRelaunch(t, keptBasis, runner.Resume{Bridged: []runner.BridgedCall{heldIssue},
-		Elided: []ledger.Elided{{Name: "slack_post", Calls: 1}}, LateElided: 1,
-		Absorbed: []ledger.Elided{{Calls: 1}}}).Session.Brief
+		Elided: []ledger.Elided{{Name: "slack_post", Calls: 1}, {Calls: 1}}, LateElided: 1}).Session.Brief
 	if !strings.Contains(brief, lateHeadingLine) {
 		t.Fatalf("the dropped late call is not counted, so the case tests nothing:\n%s", brief)
 	}

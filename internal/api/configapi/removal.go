@@ -103,7 +103,6 @@ func (e *RemovalError) Error() string {
 var jobWords = map[config.ProviderJob]string{
 	config.JobExecutor:  "coding",
 	config.JobReview:    "reviewing work",
-	config.JobSubagent:  "delegated tasks",
 	config.JobJudge:     "onboarding checks",
 	config.JobTriage:    "sorting messages to a busy seat",
 	config.JobAssistant: "Ask Crewlet's chat",
@@ -119,7 +118,6 @@ var phaseJobs = []struct {
 }{
 	{phase.Execute, config.JobExecutor},
 	{phase.Review, config.JobReview},
-	{phase.Subagent, config.JobSubagent},
 	{phase.Judge, config.JobJudge},
 	{phase.Triage, config.JobTriage},
 }
@@ -189,7 +187,7 @@ func readRemoval(text []byte) (RemovalRequest, string, error) {
 		case seat && (r.At.Seat == "" || !job.Valid() ||
 			job == config.JobAssistant || job == config.JobAdvisor):
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs a seat and its job, "+
-				"one of executor, review, subagent, judge or triage", i)
+				"one of executor, review, judge or triage", i)
 		case !seat && r.At.Fleet == "" && r.At.Assistant != AssistantChat && r.At.Advisor != AdvisorFindings:
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs {seat, job}, "+
 				"{assistant: chat}, {advisor: findings} or {fleet: <key>}", i)
@@ -418,16 +416,12 @@ func rewrite(c *config.Company, ref config.ProviderReference, id string, to *str
 			role.LLM.Default = edit(role.LLM.Default)
 		case last == "llm_review":
 			role.LLMReview = edit(role.LLMReview)
-		case last == "llm_subagent":
-			role.LLMSubagent = edit(role.LLMSubagent)
 		case last == "llm_judge":
 			role.LLMJudge = edit(role.LLMJudge)
 		case last == "llm_triage":
 			role.LLMTriage = edit(role.LLMTriage)
 		case ref.Job == config.JobReview:
 			role.LLM.Review = edit(role.LLM.Review)
-		case ref.Job == config.JobSubagent:
-			role.LLM.Subagent = edit(role.LLM.Subagent)
 		case ref.Job == config.JobJudge:
 			role.LLM.Judge = edit(role.LLM.Judge)
 		case ref.Job == config.JobTriage:

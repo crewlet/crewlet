@@ -1540,10 +1540,9 @@ func (n *Notify) checkSnapshot() error {
 // that stops the loop.
 //
 // WHAT A TURN'S TOKENS ARE is the engine's to decide (ADR-0022): its own
-// phases, its delegated workers and the extension judge, plus a collected
-// executor's tokens on the segment that resumed from it. Workers and SentBack
-// are COUNTS (delegated tasks run, reviews that sent work back), not tokens,
-// and like every counter here are omitted at zero.
+// phases and the extension judge, plus a collected executor's tokens on the
+// segment that resumed from it. SentBack is a COUNT (reviews that sent work
+// back), not tokens, and like every counter here is omitted at zero.
 type TurnSpend struct {
 	Turns      int `json:"turns,omitempty"`
 	Rounds     int `json:"rounds,omitempty"`
@@ -1552,7 +1551,6 @@ type TurnSpend struct {
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
 	WallMs     int `json:"wall_ms,omitempty"`
-	Workers    int `json:"workers,omitempty"`
 	SentBack   int `json:"sent_back,omitempty"`
 }
 

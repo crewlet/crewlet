@@ -83,7 +83,6 @@
 | `agent/steer` | A person's note to a running turn: the box one turn holds, the signed wire a note crosses, and the record of where it was read. |
 | `agent/execstate` | The versioned wire format of a turn parked on its executor's run: the turn's bookkeeping and start-of-turn context, serialized into the pending-run row and held to its share of it. |
 | `agent/extension` | The round-cap extension judge: when a phase runs out of tool rounds, a cheap model says whether it is progressing, and the engine grants more rounds or falls through to the rescue path. |
-| `agent/subagent` | `delegate`: the short-lived leaf workers an executor hands work to, as a task graph of tool loops with a persona, a slice of the parent's tools, a declared answer and hard caps. |
 | `agent/inbox` | What wakes a seat, and what it must not be woken by twice. `ledgered` is the completion side |
 | `agent/ledger` | The prior-work ledger: what a seat already did across the `self_iterate` rounds of one turn, structured from what the engine recorded and rendered into each next round. |
 | `agent/prefetch` | Renders the context blocks a turn's prompt is built with, frozen at turn start: knowledge, memory, past work, the chat thread, open asks and named systems. |

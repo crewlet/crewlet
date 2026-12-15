@@ -121,7 +121,6 @@ import {
   tokensTile,
   turnTokens,
   TRAIL_WORDS,
-  workersWords,
   type FeedRow,
   type SeatSection,
   type SeatTab,
@@ -917,9 +916,9 @@ function About({ seat, onboardedAt }: { seat: Seat; onboardedAt?: string | undef
 /**
  * How the seat is set up: the model it runs on and the tools it is granted —
  * both on the org projection, which carries them only to an admin because
- * both are derived from the company document — and where its code runs,
- * which nodes may hold it and which workers it may delegate to, which are the
- * company document's and read only with Admin (or by the seat's lead).
+ * both are derived from the company document — and where its code runs and
+ * which nodes may hold it, which are the company document's and read only
+ * with Admin (or by the seat's lead).
  *
  * AN ABSENT CHAIN OR TOOL LIST IS THE SEAT'S OWN ONLY FOR A READER THE ENGINE
  * WOULD HAVE SENT IT TO ([resolvedAbsence]): "No provider configured" and
@@ -992,22 +991,16 @@ function Setup({
               {placementWords(reading.role)}
               {holder && <span className="muted"> · now {holder}</span>}
             </dd>
-            <dt>Workers</dt>
-            <dd>{workersWords(reading.role)}</dd>
           </>
         ) : reading.state === "unread" ? (
-          // THE ANSWER'S FIVE ROWS WHILE IT IS IN FLIGHT: three rows and a note
-          // grew to five as it landed, pushing Memory and Schedules down.
+          // THE ANSWER'S ROWS WHILE IT IS IN FLIGHT: three rows and a note grew
+          // to four as it landed, pushing Memory and Schedules down.
           <>
             <dt>Sandbox</dt>
             <dd>
               <Skeleton variant="text" rows={1} label="Loading setup" />
             </dd>
             <dt>Runs on</dt>
-            <dd>
-              <Skeleton variant="text" rows={1} />
-            </dd>
-            <dt>Workers</dt>
             <dd>
               <Skeleton variant="text" rows={1} />
             </dd>

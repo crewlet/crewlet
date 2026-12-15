@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -42,9 +41,7 @@ var stagedLogCases = []struct {
 
 // stagedRuns is a coordination store's run records with the next write of a
 // log staged: before it reaches the store, before runs once, and fail, if
-// set, is what it answers instead of landing. And rowAsks counts every
-// read-decide-write of a run's record itself, for a case whose subject is a
-// write that must leave the record alone.
+// set, is what it answers instead of landing.
 type stagedRuns struct {
 	records
 
@@ -59,8 +56,6 @@ type stagedRuns struct {
 	// lost.
 	createFail, rowFail, rowLanded error
 	rowThen                        func()
-
-	rowAsks atomic.Int64
 }
 
 // failNext arms the next create of a run's record to answer create, and the
@@ -86,14 +81,12 @@ func (r *stagedRuns) CreateSandboxRun(ctx context.Context, turnID string, value 
 	return r.records.CreateSandboxRun(ctx, turnID, value, standing)
 }
 
-// MutateSandboxRun counts each read-decide-write of a run's record
-// ([stagedRuns.rowAsks]), answers an armed failure ([stagedRuns.failNext],
+// MutateSandboxRun answers an armed failure ([stagedRuns.failNext],
 // [stagedRuns.failRowThen], [stagedRuns.landRowThenFail]), and makes it as the
 // records would otherwise.
 func (r *stagedRuns) MutateSandboxRun(ctx context.Context, turnID string,
 	decide func(coord.Record) (coord.SandboxRunChange, error)) (coord.Record, bool, error) {
 
-	r.rowAsks.Add(1)
 	r.mu.Lock()
 	fail, then, landed := r.rowFail, r.rowThen, r.rowLanded
 	r.rowFail, r.rowThen, r.rowLanded = nil, nil, nil

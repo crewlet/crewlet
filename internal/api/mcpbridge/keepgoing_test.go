@@ -314,7 +314,7 @@ func TestACallWhoseToolReturnsAtOnceIsToldItRan(t *testing.T) {
 }
 
 // boundedTool declares the longest one call of it runs, as a seat's MCP
-// server's tools and `delegate` do.
+// server's tools do.
 type boundedTool struct {
 	stubTool
 	bound time.Duration

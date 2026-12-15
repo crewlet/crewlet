@@ -592,7 +592,7 @@ func TestAnEarlierRoundsCallIsSaidToBeOfAnEarlierRoundOfTheTurnOrFire(t *testing
 
 // OTHER CALLS ARE SAID TO BE NONE OF THE LISTED ONES. Calls the session may
 // show that no list names (an earlier turn's, an earlier round's in a summary's
-// words, ones the record no longer lists one by one, a worker's) get their own
+// words, ones the record no longer lists one by one) get their own
 // section, each part only where it holds, by the tools it names: right after
 // the held submission, so "below" is every list, closing with words that none
 // is a listed call. A schedule says it in a fire's words; nothing to tell is no
@@ -610,8 +610,8 @@ func TestOtherCallsAreSaidToBeNoneOfTheListedOnes(t *testing.T) {
 		rounds  = "- calls of this turn's earlier rounds, in full or only in a summary's words, made to `slack_post`"
 		dropped = "- calls of this turn the record no longer lists one by one, made to `slack_post`, `jira_get` and" +
 			" `tr_close_issue` and to tools it does not name"
-		workers = "- calls of workers this turn delegated to, in their reports' words, made to tools the record" +
-			" does not name"
+		unnamedRounds = "- calls of this turn's earlier rounds, in full or only in a summary's words, made to tools" +
+			" the record does not name"
 	)
 	post := ToolsNamed{Tools: []string{"slack_post"}}
 	three := ToolsNamed{Tools: []string{"slack_post", "jira_get", "tr_close_issue"}, Unnamed: true}
@@ -624,16 +624,14 @@ func TestOtherCallsAreSaidToBeNoneOfTheListedOnes(t *testing.T) {
 		"the earlier turns alone":    {other: OtherCalls{EarlierTurns: true}, want: head + turns + closing},
 		"the earlier rounds alone":   {other: OtherCalls{EarlierRounds: post}, want: head + rounds + closing},
 		"the calls no longer listed": {other: OtherCalls{Unlisted: three}, want: head + dropped + closing},
-		"the workers' alone":         {other: OtherCalls{Workers: unnamed}, want: head + workers + closing},
-		"every part, in their order": {other: OtherCalls{EarlierTurns: true, EarlierRounds: post, Unlisted: three,
-			Workers: unnamed}, want: head + turns + "\n" + rounds + "\n" + dropped + "\n" + workers + closing},
+		"rounds naming no tool":      {other: OtherCalls{EarlierRounds: unnamed}, want: head + unnamedRounds + closing},
+		"every part, in their order": {other: OtherCalls{EarlierTurns: true, EarlierRounds: post, Unlisted: three},
+			want: head + turns + "\n" + rounds + "\n" + dropped + closing},
 		"a part naming no tool at all": {other: OtherCalls{Unlisted: ToolsNamed{}}},
-		"a schedule's fire": {other: OtherCalls{Fire: true, EarlierTurns: true, EarlierRounds: post, Unlisted: post,
-			Workers: ToolsNamed{Tools: []string{"jira_get"}}},
+		"a schedule's fire": {other: OtherCalls{Fire: true, EarlierTurns: true, EarlierRounds: post, Unlisted: post},
 			want: head + "- calls of this schedule's earlier fires, made before this fire began\n" +
 				"- calls of this fire's earlier rounds, in full or only in a summary's words, made to `slack_post`\n" +
-				"- calls of this fire the record no longer lists one by one, made to `slack_post`\n" +
-				"- calls of workers this fire delegated to, in their reports' words, made to `jira_get`" + closing},
+				"- calls of this fire the record no longer lists one by one, made to `slack_post`" + closing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

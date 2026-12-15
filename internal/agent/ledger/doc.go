@@ -39,9 +39,8 @@
 // (internal/sandbox, rowbytes.go), so a call carries the identity its run
 // counted it by ([Call.Digest]) — or says its arguments, and so its identity,
 // are withheld ([Call.Withheld]) — and a round the identities of the calls its
-// record dropped ([Iteration.Elided]) and of the ones its calls' own work made
-// ([Iteration.Absorbed]): what a later segment's call log is seeded by, what a
-// delivery check reads as calls ([Called], the dropped ones alone), and what a
+// record dropped ([Iteration.Elided]): what a later segment's call log is
+// seeded by, what a delivery check reads as calls ([Called]), and what a
 // reader is told it is not shown ([FormatElided]).
 //
 // The package imports nothing from crewlet but two leaves over the standard

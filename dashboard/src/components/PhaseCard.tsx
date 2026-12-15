@@ -52,8 +52,8 @@
  *     scrolled looking for a heading; then a stack of folds cut at every `##`,
  *     including the ones inside the content a prompt quotes.
  *  7. **The body reads in the order the phase happened**: what it was given
- *     (Prompt, Tool surface), then what it did (the rounds), then what it
- *     delegated. The transcript used to come first and its two inputs sat
+ *     (Prompt, Tool surface), then what it did (the rounds), then the calls
+ *     nested under it. The transcript used to come first and its two inputs sat
  *     underneath it, so the question every round raises — what was it told,
  *     what was it allowed to call — was answered past the end of the answer,
  *     and a phase with forty rounds put a whole scroll between the two. Both
@@ -313,7 +313,7 @@ function ToolRow({
         title={name}
         // A TRANSCRIPT ITEM IS NOT A SECTION OF THE PAGE. uilet wraps a
         // disclosure's trigger in a real heading by default, which is right for
-        // the card's own folds (Prompt, Tool surface, Delegated to) and wrong
+        // the card's own folds (Prompt, Tool surface, Nested calls) and wrong
         // for a tool call: a round with nine of them would put nine headings
         // into the document outline of one phase.
         headingLevel="none"
@@ -349,7 +349,7 @@ function ToolRow({
  *
  * A RUN IS WHAT THE ENGINE STARTS AND ENDS, where a round is one model request
  * the harness's record shows; most phases are one run, and a phase that was
- * steered, delegated or corrected is several — each a harness process handed the
+ * steered or corrected is several — each a harness process handed the
  * conversation so far. A run whose harness showed no requests is ONE round, and its
  * head says so, since that round's timing is the run's.
  */
@@ -855,8 +855,8 @@ export function PhaseCard({
   record: PhaseRecord;
   defaultOpen?: boolean;
   showRole?: boolean;
-  /** The calls this phase made — the workers a `delegate` call ran, the
-      round-cap judge. Rendered INSIDE this card, because that is what
+  /** The calls this phase made a phase of their own — the round-cap judge.
+      Rendered INSIDE this card, because that is what
       `host_phase` has always meant and rendering them as siblings left
       the reader working out which round each belonged to. */
   nested?: PhaseRecord[];
@@ -954,14 +954,6 @@ export function PhaseCard({
             iter {record.iteration}
           </span>
         )}
-        {/* WHICH task and WHICH template. A delegate call of eight
-            otherwise produces eight identical-looking rows, and the one
-            the reader wants is the one that failed. */}
-        {record.taskId && (
-          <span className="t-cell mono truncate" title="delegated task id">
-            {record.taskId}
-          </span>
-        )}
         {/* WHICH LAUNCH, on a launch drawn on its own: its phase word is its
             round's, and the launch id is what tells it from the round's record. */}
         {record.launch && (
@@ -969,17 +961,9 @@ export function PhaseCard({
             {record.launchId ? `launch ${record.launchId.slice(0, 8)}` : "launch"}
           </span>
         )}
-        {/* NEUTRAL, because a worker template is an identity. uilet's tone doc
-            states the rule this card already kept: a tone says what a thing IS,
-            never who it is. */}
-        {record.worker && (
-          <Tag appearance="outline" monospace title="worker template">
-            {record.worker}
-          </Tag>
-        )}
         {!!nested?.length && (
           <Tag appearance="outline" title="calls this phase made">
-            {nested.length} {nested.length === 1 ? "worker" : "workers"}
+            {nested.length} {nested.length === 1 ? "nested call" : "nested calls"}
           </Tag>
         )}
         {showRole && record.role && <span className="t-cell truncate">{record.role}</span>}
@@ -1112,9 +1096,9 @@ export function PhaseCard({
             on the record. On a self-iterating turn that is the number that
             says WHICH round was expensive, which is the question the token
             total makes a reader ask and could not answer. Present on a
-            NESTED call too, now: a worker and the round-cap judge publish no
-            start event, so the pairing this replaced could never give one a
-            duration and "which worker was slow" had no answer anywhere. */}
+            NESTED call too, now: the round-cap judge publishes no start
+            event, so the pairing this replaced could never give it a
+            duration. */}
         {took != null && (
           <span className="phase-meta t-num" title="how long this phase took">
             {fmtDuration(took)}
@@ -1333,7 +1317,7 @@ export function PhaseCard({
 
           {!!nested?.length && (
             <Disclosure
-              title="Delegated to"
+              title="Nested calls"
               count={`${nested.length} · ${fmtCount(
                 nested.reduce((n, r) => n + r.totalTokens, 0),
               )} tokens`}

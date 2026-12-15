@@ -64,14 +64,14 @@ func TestAgentIDIsEmptyWithoutASeatOrAnOrg(t *testing.T) {
 	}
 }
 
-// A DELEGATED WORKER SEES THE SAME PEOPLE WITHHELD AS ITS PARENT, and a turn
-// with no reading withholds nobody rather than panicking.
+// AN ADMITTED CALL SEES THE SAME PEOPLE WITHHELD AS ITS TURN, and a turn with
+// no reading withholds nobody rather than panicking.
 //
 // The reading is pinned with the org for one reason: a roster and a colleague
-// lookup must leave out the same people for the whole of a turn, and a worker
-// derived from it that lost the reading would hand an agent an address its
-// parent was not shown. [turnctx.Turn.WithCalls] is the derivation every
-// delegated worker runs under (agent/subagent), so it is the one held here.
+// lookup must leave out the same people for the whole of a turn, and a call's
+// turn that lost the reading would hand an agent an address the turn was not
+// shown. [turnctx.Turn.WithCalls] is the derivation every admitted call runs
+// under (tools.Surface.Admit), so it is the one held here.
 func TestTheDirectoryReadingTravelsWithTheOrg(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
@@ -80,9 +80,9 @@ func TestTheDirectoryReadingTravelsWithTheOrg(t *testing.T) {
 	o.Normalize()
 	parent := &turnctx.Turn{Seat: o.Roles[0], Org: o,
 		Withheld: func(handle string) bool { return handle == "sarah-chen" }}
-	worker := parent.WithCalls(nil)
-	if !worker.WithholdsContacts("sarah-chen") || worker.WithholdsContacts("lead") {
-		t.Error("a delegated worker does not withhold what its parent withholds")
+	call := parent.WithCalls(nil)
+	if !call.WithholdsContacts("sarah-chen") || call.WithholdsContacts("lead") {
+		t.Error("an admitted call does not withhold what its turn withholds")
 	}
 	var none *turnctx.Turn
 	if none.WithholdsContacts("sarah-chen") || (&turnctx.Turn{}).WithholdsContacts("sarah-chen") {
@@ -168,9 +168,9 @@ func TestPastTheCapTheWriteSetSaysMany(t *testing.T) {
 	}
 }
 
-// EVERY CONCURRENT WRITE IS RECORDED. Tool calls and delegate workers of one
-// turn run at once and share this set, so it is exercised the way they use it,
-// under the race detector.
+// EVERY CONCURRENT WRITE IS RECORDED. Tool calls of one turn run at once and
+// share this set, so it is exercised the way they use it, under the race
+// detector.
 func TestTheWriteSetRecordsConcurrentWrites(t *testing.T) {
 	t.Parallel()
 	var w turnctx.Written
@@ -226,19 +226,18 @@ func TestAWriteSetRebuiltFromAParkContinuesIt(t *testing.T) {
 // A PHASE-BOUND TURN IS A COPY THAT SHARES WHAT THE TURN SHARES.
 //
 // The phase is what lets a tool say which leg of the turn acted, and binding
-// it must not become a write every leg sees: the executor and a delegate
-// worker hold the same turn at once. What the copy points at stays shared,
-// or a write a worker committed would be missing from the set the turn is
-// charged by.
+// it must not become a write every leg sees: the executor and the reviewer
+// hold the same turn. What the copy points at stays shared, or a write the
+// reviewer committed would be missing from the set the turn is charged by.
 func TestAPhaseBoundTurnIsACopySharingItsWriteSet(t *testing.T) {
 	t.Parallel()
 	turn := &turnctx.Turn{RunID: "run-1", WorkKey: "wk", Written: &turnctx.Written{}}
-	bound := turn.InPhase(types.PhaseSubagent)
+	bound := turn.InPhase(types.PhaseReview)
 	if bound == turn {
 		t.Fatal("InPhase returned the turn itself; binding a phase wrote every leg's view")
 	}
-	if bound.Phase != types.PhaseSubagent || bound.RunID != "run-1" || bound.WorkKey != "wk" {
-		t.Errorf("bound turn = %+v; want the turn's values naming the subagent phase", bound)
+	if bound.Phase != types.PhaseReview || bound.RunID != "run-1" || bound.WorkKey != "wk" {
+		t.Errorf("bound turn = %+v; want the turn's values naming the review phase", bound)
 	}
 	if turn.Phase != "" {
 		t.Errorf("the original turn reads phase %q after a bind; want none", turn.Phase)

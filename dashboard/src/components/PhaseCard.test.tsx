@@ -66,8 +66,6 @@ function phase(over: Partial<PhaseRecord> = {}): PhaseRecord {
     conversationKey: "",
     toolsAvailable: [],
     toolCatalogue: [],
-    worker: "",
-    taskId: "",
     hostPhase: "",
     hostIteration: 0,
     harness: "",
@@ -401,12 +399,12 @@ describe("the phase body reads in the order the phase happened", () => {
     toolCatalogue: ["slack"],
   });
 
-  test("the prompt and the tool surface come before the rounds, and the workers after", () => {
+  test("the prompt and the tool surface come before the rounds, and the nested calls after", () => {
     const { container } = render(
       <PhaseCard
         record={FULL}
         defaultOpen
-        nested={[phase({ key: "turn-1|execute|1|w", worker: "researcher" })]}
+        nested={[phase({ key: "turn-1|judge|1", phase: "judge", hostPhase: "execute" })]}
       />,
     );
     // Document order, which is the reading order: every element of the card in
@@ -417,7 +415,7 @@ describe("the phase body reads in the order the phase happened", () => {
     const prompt = at(screen.getByRole("button", { name: /^Prompt/ }));
     const tools = at(screen.getByRole("button", { name: /^Tool surface/ }));
     const ledger = at(container.querySelector(".round-ledger"));
-    const delegated = at(screen.getByRole("button", { name: /^Delegated to/ }));
+    const delegated = at(screen.getByRole("button", { name: /^Nested calls/ }));
 
     // THE CONTROL: "everything is in order" is satisfied by a card that drew
     // none of them, which is the other way to lose a section.
@@ -427,7 +425,7 @@ describe("the phase body reads in the order the phase happened", () => {
     // prompt, then the schema array that went WITH it.
     expect(prompt).toBeLessThan(tools);
     expect(tools).toBeLessThan(ledger);
-    // Then what the rounds spawned.
+    // Then the calls nested under it.
     expect(ledger).toBeLessThan(delegated);
   });
 

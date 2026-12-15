@@ -1622,12 +1622,10 @@ export interface ConfigRole {
   responsibilities?: string[];
   behavioral_guidelines?: string[];
   manages?: string[];
-  workers?: string[];
   /** This seat's own ceilings, per calendar window; absent is uncapped. */
   token_budget?: TokenBudget;
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
-  llm_subagent?: ProviderKeys;
   llm_judge?: ProviderKeys;
   llm_triage?: ProviderKeys;
   /** Unset means the company default, so this is three-valued. */
@@ -1871,7 +1869,6 @@ export type PhaseLLM =
   | {
       default?: ProviderKeys;
       review?: ProviderKeys;
-      subagent?: ProviderKeys;
       judge?: ProviderKeys;
       triage?: ProviderKeys;
     };
@@ -3177,7 +3174,6 @@ export interface WorkFlowEntry {
 export interface WorkRowSpend {
   tokens: number;
   turns: number;
-  workers: number;
   sent_back: number;
   reopens: number;
 }
@@ -3850,7 +3846,6 @@ export interface WorkItemTurn {
   cache_read: number;
   rounds: number;
   wall_ms: number;
-  workers?: number;
   sent_back?: number;
   /** How the turn ended, off its newest segment: its decision, `failed`,
    *  `stopped` where a person's pause ended it, or `suspended` while its
@@ -4062,9 +4057,8 @@ export interface WorkSpend {
   cache_write?: number;
   wall_ms?: number;
   tokens?: number;
-  /** How many delegated tasks its turns ran, and how many reviews sent the
-   *  work back — the two counts that say WHY a task was expensive. */
-  workers?: number;
+  /** How many reviews sent the work back — the count that says WHY a task
+   *  was expensive. */
   sent_back?: number;
 }
 

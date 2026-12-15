@@ -55,12 +55,12 @@ const role = (doc: CompanyDocument, handle: string) =>
   agentRoles(doc as unknown as Record<string, unknown>).get(handle)!;
 
 describe("the categories", () => {
-  // GROUPED BY THE MODEL EACH JOB WANTS: the review with the delegated work (a
-  // strong model), the routines with the onboarding judge and a busy seat's
+  // GROUPED BY THE MODEL EACH JOB WANTS: the review alone (a strong model),
+  // the routines with the onboarding judge and a busy seat's
   // wake triage (a fast one, each a bounded call under a fixed deadline), so
   // one model chosen serves every job it writes.
   it("group the jobs that want the same kind of model", () => {
-    expect(CATEGORY_JOBS.reviews).toEqual(["review", "subagent"]);
+    expect(CATEGORY_JOBS.reviews).toEqual(["review"]);
     expect(CATEGORY_JOBS.routines).toEqual(["judge", "triage"]);
   });
 
@@ -71,7 +71,7 @@ describe("the categories", () => {
 
   it("name the fields they write", () => {
     expect(categoryFields("coding")).toEqual(["llm"]);
-    expect(categoryFields("reviews")).toEqual(["llm_review", "llm_subagent"]);
+    expect(categoryFields("reviews")).toEqual(["llm_review"]);
     expect(categoryFields("routines")).toEqual(["llm_judge", "llm_triage"]);
   });
 });
@@ -171,16 +171,16 @@ describe("intentOf", () => {
   });
 
   it("reads a category split by hand as custom", () => {
-    const uses: Uses = { ...noUses(), jobs: { ...noUses().jobs, review: ["a"] } };
+    const uses: Uses = { ...noUses(), jobs: { ...noUses().jobs, judge: ["a"] } };
     expect(intentOf(uses)).toBe("custom");
-    expect(categoryState(uses, "a", "reviews")).toBe("some");
+    expect(categoryState(uses, "a", "routines")).toBe("some");
   });
 
   it("switches a whole category for one seat", () => {
     const on = withCategory(noUses(), "a", "routines", true);
     expect(on.jobs.judge).toEqual(["a"]);
     expect(on.jobs.triage).toEqual(["a"]);
-    expect(on.jobs.subagent).toEqual([]);
+    expect(on.jobs.review).toEqual([]);
     expect(categoryState(on, "a", "routines")).toBe("all");
     expect(categoryState(withCategory(on, "a", "routines", false), "a", "routines")).toBe("none");
   });
@@ -213,7 +213,6 @@ describe("applyUses", () => {
     );
     const mapped = role(doc, "mapped");
     expect(mapped.llm_review).toBe("big");
-    expect(mapped.llm_subagent).toBe("big");
     // The mapping held only its default once review left it, so it is stored as the scalar.
     expect(mapped.llm).toBe("old");
     expect(dropped).toContainEqual({ seat: "mapped", job: "review", keys: ["fast"] });
@@ -229,7 +228,7 @@ describe("applyUses", () => {
     for (const handle of ["flat", "mapped"]) {
       const r = role(doc, handle);
       expect(r.llm).toBe("big");
-      for (const field of ["llm_review", "llm_subagent", "llm_judge", "llm_triage"])
+      for (const field of ["llm_review", "llm_judge", "llm_triage"])
         expect(r[field]).toBeUndefined();
     }
     expect(role(doc, "lead").llm).toBe("old");

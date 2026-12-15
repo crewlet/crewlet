@@ -357,12 +357,7 @@ export function unpinnedProvider(company: CompanyDocument): string | undefined {
 }
 
 /** The per-phase model fields a seat may carry beside `llm`, as the document names them. */
-export const PHASE_MODEL_FIELDS = [
-  "llm_review",
-  "llm_subagent",
-  "llm_judge",
-  "llm_triage",
-] as const;
+export const PHASE_MODEL_FIELDS = ["llm_review", "llm_judge", "llm_triage"] as const;
 
 // ---------------------------------------------------------------------------
 // Placement

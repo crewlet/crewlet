@@ -1067,7 +1067,7 @@ export function schedulesOf(settings: SeatSettings): ScheduleSpec[] {
  */
 export function llmChain(
   llm: PhaseLLM | undefined,
-  phase?: "default" | "review" | "subagent" | "judge" | "triage",
+  phase?: "default" | "review" | "judge" | "triage",
 ): string[] {
   const keys = (value: ProviderKeys | undefined): string[] =>
     typeof value === "string"
@@ -1087,7 +1087,6 @@ export function llmChain(
   return dedupe([
     ...keys(mapping["default"]),
     ...keys(mapping["review"]),
-    ...keys(mapping["subagent"]),
     ...keys(mapping["judge"]),
     ...keys(mapping["triage"]),
   ]);
@@ -1675,11 +1674,10 @@ const PHASE_DOING: Record<string, { alone: string; on: string }> = {
  * engine charges the turn to — and never a `work_key` a prompt happened to
  * mention. A human seat is not run by the engine and says so.
  *
- * NO WORKER COUNT, and none can be read off the row: `delegate` is the
- * executor's alone, and the executor is its harness, running in its box,
- * which calls it over the bridge while its turn is parked. The engine streams
- * no call the executor makes, so the line says it is executing, and each
- * worker is on the turn's record once it finishes.
+ * NO SUB-AGENT COUNT, and none can be read off the row: the executor is its
+ * harness, running in its box while its turn is parked, and its sub-agents
+ * are the harness's own. The engine streams no call the executor makes, so
+ * the line says it is executing.
  */
 export function stateLine(
   row: AgentRow | null | undefined,

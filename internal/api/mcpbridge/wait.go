@@ -16,7 +16,7 @@ import (
 // bridge cuts nothing at the sum: the harness's cancel ends the wait.
 
 // bounded is a tool that declares the longest one call of it runs
-// ([Bridge.CallTimeout]); a seat's MCP tool and `delegate` implement it.
+// ([Bridge.CallTimeout]); a seat's MCP tool implements it.
 type bounded interface {
 	CallBound() time.Duration
 }
@@ -35,7 +35,7 @@ const callFloor = crewletmcp.DefaultRequestTimeout
 // seconds, three times over: internal/engine's beginBudget (5 s) and
 // appendRetryWaits (1.75 s), internal/toolsession's relistWait (2 s),
 // internal/httprelay's pushWait (5 s), and internal/providers/llm/harness's
-// termGrace (5 s) after `delegate`'s cap. It assumes a store that answers: no
+// termGrace (5 s) after an auxiliary call's cap. It assumes a store that answers: no
 // margin covers an outage. [Session.Started] waits on no store (internal/engine's
 // bridgeLedger.started writes off the request's path). Nothing ties the sum to
 // these waits, which live in packages this one cannot import, so changing one

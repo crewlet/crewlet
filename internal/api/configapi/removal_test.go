@@ -52,7 +52,7 @@ roles:
     handle: backend
     llm:
       default: sonnet
-      subagent: house-review
+      judge: house-review
 assistant:
   model: aux
 `
@@ -191,7 +191,7 @@ func TestARemovalRepointsEveryDependantInOneRevision(t *testing.T) {
 	s.seed(t, removalDoc)
 	body := `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": "sonnet"},
-		{"at": {"seat": "backend", "job": "subagent"}, "to": null}]}`
+		{"at": {"seat": "backend", "job": "judge"}, "to": null}]}`
 
 	code, checked := removeModel(t, s, "house-review", "?dry_run=true", body, nil)
 	if code != http.StatusOK || checked["valid"] != true {
@@ -220,8 +220,8 @@ func TestARemovalRepointsEveryDependantInOneRevision(t *testing.T) {
 				t.Errorf("qa's review = %v, want sonnet where house-review stood", role.LLMReview)
 			}
 		case "backend":
-			if len(role.LLM.Subagent) != 0 || !slices.Equal(role.LLM.Default, config.ProviderKeys{"sonnet"}) {
-				t.Errorf("backend's llm = %+v, want the subagent field cleared and the rest kept", role.LLM)
+			if len(role.LLM.Judge) != 0 || !slices.Equal(role.LLM.Default, config.ProviderKeys{"sonnet"}) {
+				t.Errorf("backend's llm = %+v, want the judge field cleared and the rest kept", role.LLM)
 			}
 		}
 	}
@@ -260,8 +260,7 @@ func TestARemovalSaysWhereAnUnwrittenJobMoves(t *testing.T) {
 	}
 	slices.Sort(moved)
 	want := []string{"pm/executor:default>sonnet",
-		"pm/judge:default>sonnet", "pm/review:default>sonnet", "pm/subagent:default>sonnet",
-		"pm/triage:default>sonnet"}
+		"pm/judge:default>sonnet", "pm/review:default>sonnet", "pm/triage:default>sonnet"}
 	if !slices.Equal(moved, want) {
 		t.Errorf("moves = %v, want %v (qa and backend write their own)", moved, want)
 	}
@@ -377,7 +376,7 @@ func TestARemovalRefusesARepointTheCompanyCannotRun(t *testing.T) {
 
 	code, body := removeModel(t, s, "house-review", "?dry_run=true", `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": null},
-		{"at": {"seat": "backend", "job": "subagent"}, "to": null},
+		{"at": {"seat": "backend", "job": "judge"}, "to": null},
 		{"at": {"seat": "pm", "job": "executor"}, "to": "aux"}]}`, nil)
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("a repoint answering nothing = %d %v", code, body)
@@ -392,7 +391,7 @@ func TestARemovalRefusesARepointTheCompanyCannotRun(t *testing.T) {
 	// A FIELD MOVED ONTO THE ENTRY THIS WRITE REMOVES is refused at the field.
 	code, body = removeModel(t, s, "house-review", "?dry_run=true", `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": "house-review"},
-		{"at": {"seat": "backend", "job": "subagent"}, "to": null}]}`, nil)
+		{"at": {"seat": "backend", "job": "judge"}, "to": null}]}`, nil)
 	problems, _ := body["problems"].([]any)
 	if code != http.StatusUnprocessableEntity || len(problems) != 1 ||
 		problems[0].(map[string]any)["kind"] != "invalid" ||
@@ -426,7 +425,7 @@ func TestARemovalIsAWriteLikeAnyOther(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, removalDoc)
 	body := `{"repoint": [{"at": {"seat": "qa", "job": "review"}, "to": null},
-		{"at": {"seat": "backend", "job": "subagent"}, "to": null}]}`
+		{"at": {"seat": "backend", "job": "judge"}, "to": null}]}`
 
 	// SAID AS NOTHING TO REMOVE: the entity routes' 404 tells a PUT to send
 	// If-None-Match: * to add what it named, which no removal wants.
@@ -462,7 +461,7 @@ func TestARemovalTakesItsSummaryInTheBody(t *testing.T) {
 	s.seed(t, removalDoc)
 	body := `{"_summary": "remove house-review", "repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": null},
-		{"at": {"seat": "backend", "job": "subagent"}, "to": null}]}`
+		{"at": {"seat": "backend", "job": "judge"}, "to": null}]}`
 	if code, got := removeModel(t, s, "house-review", "?dry_run=true", body, nil); code != http.StatusOK ||
 		got["valid"] != true {
 		t.Fatalf("a dry run with _summary = %d %v", code, got)
@@ -490,7 +489,7 @@ func TestARemovalRefusesAFieldAnsweredTwice(t *testing.T) {
 	s.seed(t, removalDoc)
 	body := `{"repoint": [
 		{"at": {"seat": "qa", "job": "review"}, "to": "sonnet"},
-		{"at": {"seat": "backend", "job": "subagent"}, "to": null},
+		{"at": {"seat": "backend", "job": "judge"}, "to": null},
 		{"at": {"seat": "qa", "job": "review"}, "to": null}]}`
 	code, got := removeModel(t, s, "house-review", "", body,
 		map[string]string{"X-Summary": "remove house-review"})

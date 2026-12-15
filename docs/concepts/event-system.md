@@ -1032,7 +1032,7 @@ llm_fleet_full             # no member of a fleet can take work: who waits,
                            # `first_room_member`)
 llm_fleet_room             # a member of a full fleet answered its probe,
                            # and the seats it releases
-subagent_batched, phase.tool_skill_blocked
+phase.tool_skill_blocked
 prompt.size                # one phase's OPENING prompt, measured in BYTES
                            # plus a token approximation: the system and user
                            # text and the tool-definition array its harness is

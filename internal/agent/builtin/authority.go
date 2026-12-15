@@ -576,7 +576,7 @@ func (g *gatedSeat) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // admit is what every call of a gated tool passes on all three paths — the
 // ARGUMENTS, then the AUTHORITY — answering nil to run the tool or the result
 // to answer instead. Arguments are checked here because every caller (a turn,
-// a worker, an executor's bridge, the operator's assistant, the HTTP surface)
+// an executor's bridge, the operator's assistant, the HTTP surface)
 // reaches a builtin through this wrapper ([ErrUndeclaredArgument]).
 func (g *gated) admit(ctx context.Context, args map[string]any) *mcp.Result {
 	if unread := undeclared(g.Callable, args); len(unread) > 0 {

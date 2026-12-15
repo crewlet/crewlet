@@ -68,7 +68,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true,
 		"standintest": true, "statelog": true, "statelogtest": true, "static": true, "steer": true,
 		"steersourcetest": true, "store": true, "storetest": true, "stream": true, "structured": true,
-		"subagent": true, "svgsafe": true, "testbinary": true, "textcut": true, "textindex": true, "tokens": true,
+		"svgsafe": true, "testbinary": true, "textcut": true, "textindex": true, "tokens": true,
 		"toolloop": true, "toolname": true, "toolnametest": true, "tools": true,
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,

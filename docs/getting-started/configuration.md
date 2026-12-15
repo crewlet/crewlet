@@ -71,7 +71,6 @@ policies:                               # optional — org-wide policies (full t
   - "All code must be reviewed before merging"
   - "Communicate decisions in writing"
 
-workers: {...}                          # optional — reusable delegate templates (see below)
 
 roles: [...]                            # optional — root-level org-wide agents (see below)
 units: [...]                            # optional — org structure tree (see below)
@@ -120,17 +119,6 @@ turn_engine:                            # optional — executor/reviewer turn co
                                         #   default_max_turns sets a cap: the run is its
                                         #   harness's loop)
   onboarding_max_tool_rounds: 10        # dedicated first-turn onboarding pass (0 = disabled)
-  delegation:                           # bounds on every `delegate` call — see Turn Engine § Workers
-    max_parallel: 3                     # workers running at once within one call
-    max_tasks_per_call: 8               # tasks one call may contain; over it the call is REFUSED
-    max_turns: 20                       # tool rounds one worker may run (a request above it is clamped)
-    max_turns_ceiling: 40               # highest max_turns a worker template may declare
-    budget_fraction: 0.2                # ONE slice for the whole call, shared by every task in it
-    min_tokens_per_task: 500            # call refused up front if the per-task share falls below this; 0 = no floor
-    task_timeout_seconds: 300           # wall-clock cap on one worker
-    call_timeout_seconds: 900           # wall-clock cap on the whole call, dependency waves included;
-                                        #   also counts toward how long an executor's box waits
-                                        #   for a call (Code Sandbox § The tool bridge)
   executor_min_budget_tokens: 65000     # refuse an executor launch, and park the seat, below
                                         #   this remaining budget with the launch's brief
                                         #   beside it (0 = no floor for a launch whose
@@ -407,7 +395,7 @@ providers:
                                         #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
                                         #   pi) run an executor, so the field is REFUSED on any other
                                         #   harness's entry, where nothing would read it; any
-                                        #   harness serves the reviewer, workers and side passes
+                                        #   harness serves the reviewer and side passes
       state_dir: ""                     # optional — the login + per-seat harness homes, each harness
                                         #   under <state_dir>/<harness>. Empty:
                                         #   $CREWLET_LLM_HARNESS_HOME/<key>, else ~/.crewlet/llm-harness/<key>.
@@ -1878,8 +1866,8 @@ units:
 | `avatar` | dict | no | **Agent seats only.** How the dashboard draws the seat: `character`, one of the thirty Crewlet characters (`crewlet`, `hexlet`, `peaklet`, `prismlet`, `towerlet`, `bricklet`, `gemlet`, `coglet`, `pluslet`, `shieldlet`, `stacklet`, `sparklet`, `cloudlet`, `foxlet`, `rocketlet`, `crownlet`, `cactlet`, `wisplet`, `heartlet`, `flasklet`, `chiplet`, `duolet`, `chatlet`, `pagelet`, `archlet`, `dashlet`, `octlet`, `conelet`, `hivelet`, `folderlet`), and `color`, one of `purple`, `cyan`, `green`, `amber`, `rose` or `blue`. Either may be omitted: the engine picks the absent part from the seat's handle (minted once, never changes), so a renamed seat keeps its look. Every read that serves a seat to the dashboard serves the resolved look. Presentation only: no prompt, route or placement reads it. An id outside those lists, or the block on a human seat, is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to). The org builder offers both as pickers in the seat's editor and Add dialog, which suggests a character no agent wears yet |
 | `goal` | string | no | Individual mission statement |
 | `backstory` | string | no | Personality, background, expertise |
-| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `subagent`, `judge`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer, workers and side passes |
-| `llm_review` / `llm_subagent` | string | no | Per-phase overrides (alternative to the dict-shaped `llm`) |
+| `llm` | string or dict | no | Named LLM provider key: **the executor's**, so the seat's own model. Dict form adds `default`, `review`, `judge`, `triage` keys for the [per-phase model split](../concepts/turn-engine.md#per-phase-llm-models); there is no `execute` key (`llm` is it) and no `sandbox` key (the executor's run is the seat's code work). Only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` entries can run the executor: a seat whose chain holds none of them is refused at its `llm` (a seat naming no `llm`, at the fallback entry's `agent`), naming both remedies. A chain mixing one with another harness validates with an advisory warning: a launch skips the other harness, which still serves the reviewer and side passes |
+| `llm_review` | string | no | Per-phase override (alternative to the dict-shaped `llm`) |
 | `llm_judge` | string | no | Cheap/fast model for the [round-cap extension judge](../concepts/turn-engine.md#round-cap-extension-judge) of the onboarding pass; falls back to `llm` |
 | `llm_triage` | string | no | Cheap/fast model for the [triage](../concepts/turn-engine.md#per-phase-llm-models) of a wake that reaches the seat while its run works, from somebody other than the run's requester ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)); falls back to `llm` |
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
@@ -1898,42 +1886,9 @@ units:
 | `integrations.slack` | dict | no | This seat's own Slack app: `enabled`, and for an app created by hand its `bot_token` and `signing_secret` as whole `${VAR}`s. With an app configuration token on the company block the engine creates the app and seals both under names derived from the handle, so a block of only `enabled: true` is the ordinary one; the seat speaks in its unit's `channel` |
 | `project` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Project` / `org.Role.Project`). The team's tracker project as identity: an item naming nobody in the org chart routes to the unit lead, it is the project the team files work under, and on Worklet it is what an item filed with no `unit` belongs to, whoever filed it (see [Worklet](../guides/worklet.md#which-team-an-item-belongs-to)). **Vendor-neutral**: names a Worklet or Jira project, whichever [`tracker.backend`](#tracker) the company runs, so switching backends does not rewrite the org chart. **Not** an MCP credential, and it does **not** scope knowledge reads. Keys are an upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`), the shape every backend accepts |
 | `space` | string | no | **Authored on a unit or root-level role** (→ `org.Unit.Space` / `org.Role.Space`). The team's knowledge container as identity: a page change naming nobody routes to the unit lead, and it is where the team writes. Vendor-neutral and shaped like `project`. It does **not** scope reads (read scope is the org-wide `knowledge.scope` only). The reserved containers (`knowledge.skills_container`, default `TS`, and `knowledge.root_space`, default `HOME`) are refused here |
-| `workers` | list[string] | no | Which [worker templates](#worker-templates) this seat may delegate to. **Empty means every one**: requiring each seat to opt in turns a shared library into per-seat copy-paste. A name no template defines is refused at load |
 | `sandbox` | dict | no | What this seat's [executor box](../concepts/code-sandbox.md#a-seats-own-box-settings--rolesandbox) reads beyond `providers.sandbox`. Every agent seat's executor is its harness's own run in a box, placed by the `run_in` of the `providers.llm` entry the launch picks (empty takes `providers.sandbox.default_run_in`), so the block places and gates nothing: **absent means the engine-wide settings alone**. Eight keys: `setup`, per-seat provisioning applied after `providers.sandbox.setup`; `env`, the environment injected into the run, where external-service tokens are declared (a `${VAR}` resolving to nothing is left out and the run still starts, logging `sandbox_env_unresolved` naming the key; see [credentials and the run environment](../concepts/code-sandbox.md#credentials-and-the-run-environment)); `optional_keys`, the keys of `env` whose absence is expected, left out without that line (a setup step declares its own `optional_keys`, over its `env` and the paths of its `files`); `mcp.servers`, which of the seat's MCP servers the harness gets beside its tool bridge; `pause_ttl_seconds`, how long a box blocked on a person's answer stays paused (unset inherits `providers.sandbox.default_pause_ttl_seconds`, `0` never holds a paused box, negative refused); `max_turns`, the agentic-round cap on one of the seat's runs (unset inherits `providers.sandbox.default_max_turns`, uncapped when that is unset too; `0` uncapped; negative refused; no ceiling of Crewlet's ([the round cap](../concepts/code-sandbox.md#engine-provider--providerssandbox))); `max_concurrent_runs`, how many of the seat's runs hold it at once, at most one per conversation (unset is 2; below 1 refused; see [how a coding task runs](../concepts/code-sandbox.md#how-a-coding-task-runs)); and `browser`, a headless Chromium in the seat's box that its harness drives, refused unless every run of the seat lands in a `container` box off its host's network, on an entry that keeps the web, and withheld at a launch whose box runs on another kernel than the engine's or may reach the host's loopback, or whose harness would then hide the seat's own tools behind its search (see [a seat's browser](../concepts/code-sandbox.md#a-seats-browser)). Any other key is refused as unknown. A setup step's `files` entry (the seat's or an engine-wide one) that a box the seat runs in would refuse is refused on the write, naming the step, path and seat. A `direct` box writes a file only inside its own home (minted per box), so it takes a relative path and refuses every absolute one; a `container` box writes only under its home mount at `/home/user`; either refuses another account's home (`~name/…`), a backslash after a leading `~` (`~\…`), the home itself and a directory above it. Name such a file relative to the box's home (`.npmrc`, or `~/.npmrc`), which every cell writes under its home, or have a step command write it under `"$HOME"` ([setup steps](../concepts/code-sandbox.md#setup-steps--provisioning-the-box)) |
 | `placement` | dict | no | Which nodes may run this seat; absent means any node that runs seats (see [Placement](../guides/fleet.md#placement)). Agent seats only: a human seat carrying one is refused. `node` pins it to one node id and `labels` names pairs a node must **all** carry under [`node.labels`](../concepts/configuration.md#nodelabels); give both and both must hold. Compared exactly against what a node advertises, so each part takes the shape a node's own is held to. A **label key**: not empty, at most 63 bytes, no whitespace or unprintable character (`zone`, `topology.example.com/rack`). A **label value**: at most 64 bytes of printable characters; may hold inner spaces or be empty, but none around it (a node's values are trimmed). A selector names **at most 16 labels**, as many as a node can carry. **`node`** is a node id: starts with a letter or digit, holds only letters, digits, `.`, `_` or `-`, at most 64 characters, compared as written, so a `${VAR}` is not resolved here. A selector outside these shapes could never match a node, so it is refused at validation naming the field, not left for the fleet to report as `seats_unplaceable` |
 | `schedules` | list | no | Role-scoped recurring tasks, see [Schedules](#schedules) |
-
-### Worker templates
-
-`workers:` holds the reusable delegates a seat's executor hands work to with the `delegate` tool, keyed by the name typed into that call. A template carries the part of a worker that does not change per task (persona, tool set, model, answer shape), so a seat writes only the task.
-
-```yaml
-workers:
-  researcher:
-    description: reads sources and reports findings with citations
-    system_prompt: |
-      You research things carefully and report only what you can point at.
-    tools: [confluence_search, confluence_get_page]   # a REQUEST, not a grant — see below
-    model: fast                                       # a providers.llm key; omit for llm_subagent
-    max_turns: 12                                     # omit for turn_engine.delegation.max_turns
-    output:                                           # omit for the default {result, notes}
-      type: object
-      properties:
-        findings:  {type: string}
-        citations: {type: array, items: {type: string}}
-      required: [findings]
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `description` | string | yes | What this worker is for, written for the **executor choosing one**. The only part of the template that reaches the parent's prompt |
-| `system_prompt` | string | yes | The worker's persona and standing instructions. The runtime preamble (no nesting, no colleague contact, how to answer) is appended, so a template cannot weaken the boundary by forgetting it |
-| `tools` | list[string] | no | Tools this worker asks for. Empty means none (right for a summariser). **Naming a tool grants nothing**: every name still passes the worker filter (the caller's own live tools, minus the engine-control denylist, minus shared-surface writes), so `workers:` is never a privilege-escalation path |
-| `model` | string | no | A `providers.llm` key. An explicit key gets **no fallback chain**: a cheap-model choice that quietly ran elsewhere is worse than a refusal. Omit to take the seat's `llm_subagent` chain |
-| `max_turns` | int | no | Tool rounds this worker may run. Refused at load, not clamped, above `turn_engine.delegation.max_turns_ceiling`: a silent clamp would overrule the operator with a number nothing in the file mentions |
-| `output` | dict | no | The JSON Schema the worker's `submit_result` publishes, so the answer returns as fields the parent can index. Must be an object schema with 1–12 named properties, at most 3 levels deep, whose `required` entries are properties it has; keywords the engine does not read pass through to the provider untouched |
-
-See [Turn Engine — Workers](../concepts/turn-engine.md#workers) for what a `delegate` call looks like and how dependency waves work.
 
 ### Schedules
 

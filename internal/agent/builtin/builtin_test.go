@@ -208,26 +208,24 @@ func TestEveryBuiltinDeclaresWhetherItIsARead(t *testing.T) {
 	}
 }
 
-// EVERY BUILTIN ALSO SAYS WHETHER IT WRITES WHERE A HUMAN CAN READ, for a
-// different consumer: the sub-agent guard, not the delivery gate.
+// EVERY BUILTIN ALSO SAYS WHETHER IT ACTS WHERE A HUMAN CAN READ, for the
+// delivery verifier: a turn that called one acted, whatever it delivered
+// (internal/agent/turn's actsOutside).
 //
-// mcp.WritesToSharedSurface's rule is `ReadOnly == No` AND `OpenWorld != No`,
-// and OpenWorld is a TRI-STATE: a private-state write that leaves it unset is
-// classified as public, and denied to a worker its parent granted it.
+// The verifier's rule is POSITIVE: OpenWorld Yes and ReadOnly not Yes. A
+// shared write that leaves OpenWorld unset is one whose act the verifier
+// misses, and a private write saying Yes is one it counts as acting.
 //
 // The table is EVERY builtin, so a new one cannot be added without deciding
-// which side of the guard it is on.
+// which side of the rule it is on.
 func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 	t.Parallel()
 	shared := map[string]bool{
-		// Leaves the process. ALSO denied to a worker by name, for a
-		// reason narrower than open-world — see the denylist in
-		// internal/agent/subagent.
+		// Leaves the process.
 		builtin.A2AAskTool: true,
 
 		// Private state: read back by this seat's own next turn and by
-		// nobody else. A worker writing one of these writes to its
-		// parent's own memory, which is whose turn it is running.
+		// nobody else.
 		builtin.ReflectAndPersistTool: false,
 		builtin.MarkOnboardedTool:     false,
 
@@ -251,8 +249,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 
 		// And their writes, every one of which a colleague reads: an
 		// item, a comment, a page and a page comment are all surfaces a
-		// human opens, so a worker acting under its parent's name is
-		// kept away from all of them.
+		// human opens.
 		builtin.CreateWorkItemTool: true,
 		builtin.UpdateWorkItemTool: true,
 		builtin.CommentOnWorkTool:  true,
@@ -280,7 +277,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		worklet.WatchWorkItemTool: true,
 
 		// AND THE RANKED SEARCH IS A READ, declared so: the default arm's
-		// ReadOnly=No with OpenWorld unset reads as a shared write.
+		// ReadOnly=No would make a turn of searches read as one that wrote.
 		worklet.SearchWorkItemsTool: false,
 
 		// A PROJECT'S FILES: reading one is a read, and writing or
@@ -324,8 +321,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.WriteArtifactDataTool: true,
 		builtin.SetArtifactSchemaTool: true,
 
-		// GITLET'S READS, every one a proven read: a worker may be
-		// handed any of them.
+		// GITLET'S READS, every one a proven read.
 		builtin.CodeListReposTool: false,
 		builtin.CodeGetRepoTool:   false,
 		builtin.CodeResolveTool:   false,
@@ -335,13 +331,12 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeLandedInTool:  false,
 		builtin.CodeLogTool:       false,
 		builtin.CodeBlameTool:     false,
-		// A repository's changes are read the same way: a worker handed a
-		// change's findings to weigh reads them as its parent would.
+		// A repository's changes are read the same way.
 		builtin.CodeListChangesTool: false,
 		builtin.CodeGetChangeTool:   false,
 
 		// AND ITS WRITES, every one a branch or a repository every colleague
-		// reads: a worker writing one would write with its parent's grant.
+		// reads.
 		builtin.CodeCommitFilesTool:   true,
 		builtin.CodeRevertTool:        true,
 		builtin.CodeCherryPickTool:    true,
@@ -355,14 +350,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeRestoreRepoTool:   true,
 		builtin.CodeProtectBranchTool: true,
 		// A CHANGE'S WRITES, a change every colleague reads and whose
-		// reviewers are woken: a worker opening or closing one would steer
-		// it with its parent's grant.
+		// reviewers are woken.
 		builtin.CodeOpenChangeTool:   true,
 		builtin.CodeUpdateChangeTool: true,
 		builtin.CodeCloseChangeTool:  true,
-		// AND ITS CONVERSATION, which wakes the change's people: a worker
-		// reviewing or dismissing a finding would judge under its parent's
-		// name.
+		// AND ITS CONVERSATION, which wakes the change's people.
 		builtin.CodeRequestReviewTool:   true,
 		builtin.CodeReviewChangeTool:    true,
 		builtin.CodeCommentOnChangeTool: true,
@@ -376,12 +368,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeMergeChangeTool:   true,
 		builtin.CodeDequeueChangeTool: true,
 		builtin.CodeRevertChangeTool:  true,
-		// A COMMIT'S CHECKS: what one said is a read a worker may be handed;
-		// a rerun queues an attempt every colleague's change readiness reads,
-		// and a report is a check result on the same rows — neither a
-		// worker's to make under its parent's grant.
+		// A COMMIT'S CHECKS: what one said is a read; a rerun queues an
+		// attempt every colleague's change readiness reads, and a report is a
+		// check result on the same rows.
 		builtin.CodeGetCheckFailuresTool: false,
-		// A SEARCH OF THE COMPANY'S CODE: a read, and a worker's to make.
+		// A SEARCH OF THE COMPANY'S CODE: a read.
 		builtin.CodeSearchTool:      false,
 		builtin.CodeRerunChecksTool: true,
 		builtin.CodeReportCheckTool: true,
@@ -393,21 +384,19 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.CodeImportRepoTool: true,
 
 		// THE DEPLOYMENT'S HEALTH: two reads of what the fleet already
-		// publishes, which a worker of a granted seat may be handed.
+		// publishes.
 		builtin.FleetHealthTool: false,
 		builtin.CodeStatusTool:  false,
-		// THE ATLAS: reads, narrowed to the seat's own reach, which its
-		// worker reads within as the seat's delegate.
+		// THE ATLAS: reads, narrowed to the seat's own reach.
 		builtin.AtlasSearchTool: false,
 		builtin.AtlasGetTool:    false,
 		builtin.AtlasTraceTool:  false,
 		// AN AGENT'S RECORD IN THE ATLAS, and its dispute: written where
-		// every holder of Atlas and every agent reads, so a worker is never
-		// handed one.
+		// every holder of Atlas and every agent reads.
 		builtin.AtlasRecordTool:  true,
 		builtin.AtlasDisputeTool: true,
 		// A server's read changes nothing; an operate command can change
-		// anything on a server, so a worker is never handed it.
+		// anything on a server.
 		builtin.SSHReadTool:    false,
 		builtin.SSHOperateTool: true,
 		// An approval asked for posts a question the person it asks reads,
@@ -415,7 +404,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.SSHAskOperateTool:   true,
 		builtin.ReviewDelegatedTool: true,
 		// A merge or a deploy asked for carries out, once approved, what
-		// reaches production, so a worker is never handed one.
+		// reaches production.
 		builtin.AskToMergeTool:  true,
 		builtin.AskToDeployTool: true,
 		// CHATLET. Its reads are reads; saying something and
@@ -430,8 +419,7 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.ReactToMessageTool: true,
 		builtin.JoinChannelTool:    false,
 		builtin.LeaveChannelTool:   false,
-		// THE SEAT'S OWN SESSIONS: reads of its own record, which a worker
-		// its parent grants one reads as the seat's delegate.
+		// THE SEAT'S OWN SESSIONS: reads of its own record.
 		builtin.ListSessionsTool: false,
 		builtin.ReadSessionTool:  false,
 		// A GROWTH PRODUCT'S: its reads are reads; every other class changes
@@ -452,15 +440,15 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		want, classified := shared[name]
 		if !classified {
 			t.Errorf("builtin %q is registered and this table does not say whether "+
-				"a sub-agent may call it — decide, then add it", name)
+				"a call of it acts where a person reads — decide, then add it", name)
 			continue
 		}
 		entry, ok := snapshot.Lookup(name)
 		if !ok {
 			t.Fatalf("%q registered but is not in the snapshot", name)
 		}
-		if got := mcp.WritesToSharedSurface(entry.Annotations); got != want {
-			t.Errorf("WritesToSharedSurface(%q) = %v, want %v (annotations %+v)",
+		if got := actsOutside(entry.Annotations); got != want {
+			t.Errorf("%q acts where a person reads = %v, want %v (annotations %+v)",
 				name, got, want, entry.Annotations)
 		}
 	}
@@ -470,21 +458,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 	}
 }
 
-// AN UNSET OPEN-WORLD HINT IS NOT "PRIVATE": the classifier's fail-closed
-// default, held here because a fix in the other direction would quietly
-// remove it.
-func TestAnUnsetOpenWorldHintStillReadsAsAPublicWrite(t *testing.T) {
-	t.Parallel()
-	unset := tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
-	if !mcp.WritesToSharedSurface(unset) {
-		t.Error("a write that never said whether it leaves the process was treated " +
-			"as private — the fail-closed default for an unclassified tool is gone")
-	}
-	said := tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
-	if mcp.WritesToSharedSurface(said) {
-		t.Error("a write that explicitly said it does not leave the process was " +
-			"still treated as public, so the tri-state buys nothing")
-	}
+// actsOutside is the delivery verifier's rule over one tool's annotations
+// (internal/agent/turn's actsOutside): positively open-world and not
+// positively a read. An unset hint is no act, so a shared write must say Yes.
+func actsOutside(a tools.Annotations) bool {
+	return a.OpenWorld == mcp.Yes && a.ReadOnly != mcp.Yes
 }
 
 // --- lookup_colleague ----------------------------------------------------- //
@@ -828,7 +806,7 @@ func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
 		t.Error("the note was keyed on the handle")
 	}
 	// Attributed to the tool, so an operator reading the diary can tell
-	// what the agent CHOSE to keep from what a worker decided for it.
+	// what the agent CHOSE to keep from what the engine decided for it.
 	if !strings.Contains(d.wrote[0].Source, builtin.ReflectAndPersistTool) {
 		t.Errorf("source = %q", d.wrote[0].Source)
 	}

@@ -1375,9 +1375,9 @@ func TestAStaleVersionSaysToReadItAgain(t *testing.T) {
 	}
 }
 
-// THE ANNOTATIONS ARE WHAT THE WORKER GUARD READS. A write to a surface the
-// whole company sees must not be reachable by a sub-agent acting under its
-// parent's name.
+// THE ANNOTATIONS ARE WHAT THE DELIVERY VERIFIER READS. A write to a surface
+// the whole company sees acts, or a turn that filed work reads as one that did
+// nothing.
 func TestTheTrackerWritesAreClassifiedAsSharedWrites(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
@@ -1389,9 +1389,9 @@ func TestTheTrackerWritesAreClassifiedAsSharedWrites(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not registered", name)
 		}
-		if !mcp.WritesToSharedSurface(entry.Annotations) {
-			t.Errorf("%s is not classified as a shared write, so a sub-agent "+
-				"could file work under its parent's name", name)
+		if !actsOutside(entry.Annotations) {
+			t.Errorf("%s is not classified as a shared write, so the verifier "+
+				"misses a turn that filed work", name)
 		}
 	}
 	for _, name := range []string{builtin.ListWorkItemsTool, builtin.GetWorkItemTool} {

@@ -247,7 +247,7 @@ func servingInstruments() []Instrument {
 		{
 			Name: ToolPolicyRefusalLoops, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"tool"},
-			Shows: "Runs of policy refusals a seat's or a worker's write tool answered in a " +
+			Shows: "Runs of policy refusals a seat's write tool answered in a " +
 				"row on one target until it reached the limit (internal/tools." +
 				"PolicyRefusalLimit), each counted once when it did, by `tool`: the model was " +
 				"told to stop retrying and raise a blocker. A climb names a tool whose " +

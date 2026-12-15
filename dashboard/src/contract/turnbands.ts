@@ -187,7 +187,6 @@ export const DID: ReadonlySet<string> = new Set([
   "executor_answered",
   "executor_finished",
   "executor_stopped",
-  "subagent_batched",
   "skill_used",
   "knowledge_read",
   "a2a_channel_opened",

@@ -8,9 +8,9 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// ONE RENDERER, asserted once. Four call sites render this line — the tool
-// registry's catalogue, both list_mcp_server_tools listings, and a sub-agent's
-// surface — and a model sees more than one of them in a single turn, so two
+// ONE RENDERER, asserted once. Three call sites render this line — the tool
+// registry's catalogue and both list_mcp_server_tools listings — and a model
+// sees more than one of them in a single turn, so two
 // implementations is how one starts cutting again. tools.CatalogueLine
 // delegates here; the last case is what holds that true.
 func TestACatalogueLineKeepsTheWholeDescription(t *testing.T) {

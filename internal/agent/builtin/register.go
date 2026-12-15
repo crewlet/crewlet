@@ -381,17 +381,17 @@ type candidate struct {
 	on   bool
 }
 
-// annotationsFor classifies a builtin for the delivery gate and the
-// sub-agent guard, and [AnnotationsFor] for the MCP surfaces this engine
-// serves (docs/concepts/tool-capabilities.md).
+// annotationsFor classifies a builtin for the delivery gate and the delivery
+// verifier, and [AnnotationsFor] for the MCP surfaces this engine serves
+// (docs/concepts/tool-capabilities.md).
 //
 // ReadOnly lets the delivery check see a turn that only read: unannotated
 // is not a known read, so an unannotated read-only builtin would make
 // every recall look like a delivery.
 //
-// OpenWorld is a tri-state: [mcp.WritesToSharedSurface] is `ReadOnly == No`
-// AND `OpenWorld != No`, so a write to private state only (a seat's or a
-// person's own) says `OpenWorld: mcp.No`, or a sub-agent is denied it.
+// OpenWorld is what the verifier counts a call as acting by (positively Yes,
+// and no read), so a write somebody else reads says `OpenWorld: mcp.Yes` and
+// a write to private state only (a seat's or a person's own) says No.
 func annotationsFor(name string) tools.Annotations {
 	if a, ok := growthAnnotations(name); ok {
 		return a
@@ -432,8 +432,12 @@ func annotationsFor(name string) tools.Annotations {
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
 	case A2AAskTool:
 		// It leaves this process. Not destructive (a message, not an edit), and
-		// not idempotent: asking twice spends two of a colleague's turns. A worker
-		// is also denied it by name; see internal/agent/subagent.
+		// not idempotent: asking twice spends two of a colleague's turns.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
+	case WithdrawAskTool, RequestAccessTool, SSHAskOperateTool:
+		// A QUESTION TO A PERSON, or its withdrawal, posted where they read
+		// it: a call of one acts, as a2a_ask's does. Not idempotent: a second
+		// call is a second question, or a withdrawal refused.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case MarkOnboardedTool:
 		// Setting it again sets the same fact about this seat: idempotent.
@@ -559,12 +563,11 @@ func annotationsFor(name string) tools.Annotations {
 		// flip riding the same tool does not make the tool safe.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes, OpenWorld: mcp.Yes}
 	case PostMessageTool, ReplyInThreadTool, SendDMTool:
-		// WORDS ON SOMEBODY ELSE'S SCREEN, a DM's included (it reaches exactly one
-		// second party): shared, so a worker cannot speak in its parent's voice
-		// where the room has no way to tell. Not destructive (no seat is offered
-		// an edit) and not idempotent: a second call is a second message. The
-		// derived key that makes a re-run turn post once is the engine's
-		// protection, not a licence to repeat.
+		// WORDS ON SOMEBODY ELSE'S SCREEN, a DM's included (it reaches exactly
+		// one second party): shared, so a call of one acts. Not destructive (no
+		// seat is offered an edit) and not idempotent: a second call is a second
+		// message. The derived key that makes a re-run turn post once is the
+		// engine's protection, not a licence to repeat.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case ReactToMessageTool:
 		// SHARED, but idempotent where the three above are not: a reaction is
@@ -672,8 +675,9 @@ func annotationsFor(name string) tools.Annotations {
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
 	default:
-		// NO MEMBERS, deliberately: an unclassified builtin is a shared write
-		// until somebody says which it is, the fail-closed direction.
+		// NO MEMBERS, deliberately: an unclassified builtin is no read until
+		// somebody says which it is, so the delivery check never takes a turn
+		// of it for one that only read.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No}
 	}
 }

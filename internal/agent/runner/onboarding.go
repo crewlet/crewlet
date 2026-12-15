@@ -186,7 +186,7 @@ func (r *Runner) Onboard(ctx context.Context) (bool, error) {
 // onboarding never drifts into a second turn engine.
 func (r *Runner) onboardingPass(ctx context.Context, chain string) (bool, error) {
 	snapshot := r.seatSnapshot()
-	surface, err := r.surfaceWith(ctx, r.ownMeter(), phase.Onboarding, 0, snapshot, nil,
+	surface, err := r.surfaceWith(phase.Onboarding, 0, snapshot, nil,
 		onboardingAlwaysOn)
 	if err != nil {
 		return false, err

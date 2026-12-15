@@ -29,9 +29,8 @@
  *    SERIALLY from the model's answer, in the order the round made them, and
  *    marked `placed`, so a reader can tell a stamped instant from an arranged
  *    one;
- *  - a delegate's WORKERS and the round-cap JUDGE under the round whose call
- *    spawned them (`host_round`), or under their phase where the record does
- *    not say which round;
+ *  - the round-cap JUDGE under the round that asked for it (`host_round`), or
+ *    under its phase where the record does not say which round;
  *  - each LAUNCH of the executor in its box as its own span, keyed by its
  *    `launch_id` — two launches in one turn are two spans — from its
  *    announcement to its published record, or to now while it is still out;
@@ -72,7 +71,6 @@ export type SpanKind =
   | "invocation"
   | "model"
   | "tool"
-  | "worker"
   | "judge"
   | "run"
   | "reflection"
@@ -96,7 +94,7 @@ export interface Span {
   failed: boolean;
   /** The phase record this span is part of, "" for a turn-level span. */
   phaseKey: string;
-  /** The round, for a model, tool, worker or judge span; 0 otherwise. */
+  /** The round, for a model, tool or judge span; 0 otherwise. */
   round: number;
   /** The call's index in its phase's `tools`, for a tool span; -1 otherwise. */
   toolIndex: number;
@@ -140,7 +138,7 @@ export interface Waterfall {
 export interface WaterfallInput {
   /** The turn's own events, in any order. */
   events: readonly EventRecord[];
-  /** Every phase record in hand, workers and launches included. */
+  /** Every phase record in hand, nested calls and launches included. */
   phases: readonly PhaseRecord[];
   /** The instant open spans end at. */
   now: number;
@@ -226,7 +224,7 @@ function phaseBegan(p: PhaseRecord): number {
  */
 function phaseNode(
   p: PhaseRecord,
-  workers: readonly PhaseRecord[],
+  nested: readonly PhaseRecord[],
   now: number,
   untimed: Untimed[],
 ): Node | null {
@@ -365,12 +363,12 @@ function phaseNode(
       (host ? host.children : children).push(node);
     });
   }
-  // THE WORKERS AND THE JUDGE, under the round that spawned them.
-  for (const w of workers) {
+  // THE NESTED CALLS (the judge), under the round that asked for them.
+  for (const w of nested) {
     if (w.hostPhase !== p.phase || w.hostIteration !== p.iteration) continue;
     const wBegan = phaseBegan(w);
-    const kind: SpanKind = w.phase === "judge" ? "judge" : "worker";
-    const label = kind === "judge" ? "Round-cap judge" : w.worker || w.taskId || "Worker";
+    const kind: SpanKind = w.phase === "judge" ? "judge" : "phase";
+    const label = kind === "judge" ? "Round-cap judge" : w.phase;
     const wEnd = w.live ? now : w.durationMs > 0 ? wBegan + w.durationMs : 0;
     if (wBegan <= 0 || wEnd <= 0) {
       untimed.push({ id: w.key, kind, label, sub: w.model, phaseKey: w.key });
@@ -446,7 +444,7 @@ function runOf(runs: readonly Invocation[], round: number): Invocation | undefin
  */
 function cliRuns(p: PhaseRecord, children: Node[], now: number, untimed: Untimed[]) {
   // A round's model call, and whatever of that round hangs under the phase
-  // for want of one — a call or a worker whose round nothing timed.
+  // for want of one — a call or a judge whose round nothing timed.
   const ofRound = (n: Node) => n.span.round > 0 && n.span.kind !== "invocation";
   const claimed = (run: Invocation) => (n: Node) =>
     ofRound(n) &&
@@ -667,7 +665,7 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   const untimed: Untimed[] = [];
   const top: Node[] = [];
 
-  const workers = phases.filter((p) => p.hostPhase);
+  const nested = phases.filter((p) => p.hostPhase);
   // THE LAUNCHES ARE RECORDS OF THEIR OWN: each launch of the executor in its
   // box is collected off it as one, and the phases are everything else.
   const runs = phases.filter((p) => p.launch);
@@ -703,7 +701,7 @@ export function buildWaterfall(input: WaterfallInput): Waterfall {
   }
 
   for (const p of own) {
-    const node = phaseNode(p, workers, now, untimed);
+    const node = phaseNode(p, nested, now, untimed);
     if (node) top.push(node);
   }
   top.push(...runNodes(events, runs, now, parked, untimed));

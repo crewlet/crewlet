@@ -107,9 +107,8 @@ Ran Cursor Agent? Use `grok`: Grok Build 2.0 runs Cursor's agent harness.
 Every agent seat's executor is its harness's own run in a [sandbox](code-sandbox.md),
 doing the seat's work and code work alike; this build has a harness runner for
 `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` only, each listed by its built-in profile's
-`executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer,
-workers and side passes (`llm_review`, `llm_subagent`,
-`llm_judge`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
+`executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer
+and side passes (`llm_review`, `llm_judge`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
 its only working tools. A seat whose `llm` chain holds no entry on one of those
 eleven is refused on the write ([Where the harness runs](#where-the-harness-runs)).
 
@@ -392,7 +391,7 @@ doing the most work. The launch comes on top of the first stretch. On breach the
 process *group* is terminated (helpers go too) and the call is reported as
 `timeout`, which the seat's fallback chain carries to its next entry. `0` takes the
 default; a negative value is refused. It bounds the **phases on this host** only
-(reviewer, worker, onboarding pass, side pass): an executor run is its harness's
+(reviewer, onboarding pass, side pass): an executor run is its harness's
 own detached run in a box, never stopped on a clock, its rounds capped only where
 the seat or company sets a turn cap (`role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`).
@@ -402,8 +401,7 @@ their peak memory: each harness is a full Node or Rust runtime, measured at 120
 to 630 MiB resident on one turn ([Each runner's
 memory](code-sandbox.md#each-runners-memory)), so four can hold about 2.5 GB,
 and seats starting turns together could exhaust a small host. A process holds its slot for its whole run, and a model call made from
-*inside* one of its tool calls on the same entry (a delegated worker, a memory
-filter) borrows the run's slot when no free one comes first, since the run is idle
+*inside* one of its tool calls on the same entry (a memory filter) borrows the run's slot when no free one comes first, since the run is idle
 until the call answers and waiting on a slot only its caller can free would wait
 for ever. Subscription plans throttle concurrency well below what an API key
 allows, so a much higher number mostly buys rate-limit errors. A call waiting for a
@@ -517,8 +515,8 @@ store, not on the profile.
 
 `effort` sets how hard the entry's model reasons, in the harness's own words.
 Absent, the engine passes nothing and the harness runs at its default. Set, it
-reaches every run on the entry: the phases on this host (reviewer, workers,
-onboarding, side passes, Ask Crewlet's questions, a model check) and an executor
+reaches every run on the entry: the phases on this host (reviewer, onboarding,
+side passes, Ask Crewlet's questions, a model check) and an executor
 run in a box.
 
 Levels are each harness's own, not one vocabulary: Claude Code has no `none` or
@@ -587,7 +585,7 @@ check it against the version `crewlet llm doctor` reports.
 
 ## Per-phase models
 
-Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_subagent`, `llm_judge` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
+Phase selection resolves by `providers.llm` **key**: `llm`, `llm_review`, `llm_judge` and `llm_triage` each name an entry, including list-form fallback chains, or a [fleet](llm-fleets.md) as `fleet:<key>`. The seat's code work is its executor's run, so it runs on `llm`. See [Turn Engine — per-phase LLM models](turn-engine.md#per-phase-llm-models).
 
 The model goes on the harness's `--model`, so one entry is one model; per-phase models mean one entry per model:
 
@@ -820,7 +818,7 @@ home that the profile does not write: instructions, skills, commands, agents,
 hooks, shell start files and a model settings cache (`grok`'s). They are deleted whenever none of the seat's
 calls is in flight: as its first call opens a generation and as its last closes
 it ([Concurrency within a seat](#concurrency-within-a-seat)). This covers the
-engine-host calls (reviewer, delegated workers, onboarding, side passes); a
+engine-host calls (reviewer, onboarding, side passes); a
 kept session would be a second, invisible memory, making calls non-reproducible
 and carrying one task's context into the next. Crewlet's memory is the
 [agent diary](agent-learning.md), the episode store and, for a seat's executor,
@@ -904,14 +902,14 @@ run it from the state directory you deploy with.
 
 ### Concurrency within a seat
 
-Delegated [workers](turn-engine.md#workers) run in parallel and belong to the
-*same* agent, so they share that seat's home. Pruning is keyed to the seat's
+A seat's calls on this host can run at once (its reviewer beside its wake's
+triage, or two of its turns), and they share that seat's home. Pruning is keyed to the seat's
 in-flight count crossing zero: the first concurrent call wipes and seeds, the
 last to finish wipes again. Each call takes one of the entry's `max_concurrent`
 slots while its harness lives, as does a seat's auxiliary command (an export, a
 usage report), inside the slot of the call it brackets. One exception: a model
-call made from *inside* a run's tool call on the same entry (the workers a
-`delegate` call starts) borrows that run's slot when
+call made from *inside* a run's tool call on the same entry (a memory filter)
+borrows that run's slot when
 the entry has none free, one borrower at a time, since the run's harness is idle
 until the call answers.
 
@@ -930,7 +928,7 @@ the seat's one login home and run in turn.
 sequenceDiagram
     participant P as Reviewer (seat A)
     participant W as Workspace
-    participant S as Worker (seat A, delegated by its executor run)
+    participant S as Wake triage (seat A)
     participant B as Reviewer (seat B)
     P->>W: acquire(A) — in-flight 0→1
     W->>W: prune A/home, seed settings + credentials
@@ -952,7 +950,7 @@ tool rides a prompt and no call is read out of a model's prose
 Where the loop runs, what else it may touch and how long it lives are the
 **phase's** to decide, never the entry's; there is no setting for it:
 
-| | A seat's executor | Every other phase — the reviewer, a delegated worker, the onboarding pass, a side pass |
+| | A seat's executor | Every other phase — the reviewer, the onboarding pass, a side pass |
 |---|---|---|
 | Where it runs | a sandbox box: the launching entry's `run_in`, else `providers.sandbox.default_run_in` | a subprocess of this engine |
 | The harness's shell and editor | **enabled** — the run is a fully permissioned harness | denied — the seat's tools are its only working tools |
@@ -968,8 +966,8 @@ sandbox is needed. The reviewer stays on this host and a separate model call: a
 reviewer must not be the thing reviewed.
 
 So one entry serves both: a seat whose `llm` names a `claude-code` entry runs
-its executor as Claude Code in a box and its reviewer, workers and side passes
-as Claude Code on this host. A harness with no harness runner serves the second
+its executor as Claude Code in a box and its reviewer and side passes as
+Claude Code on this host. A harness with no harness runner serves the second
 column alone — a launch passes over it — and a seat whose executor chain holds
 no `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry is refused on the write.
 
@@ -1025,7 +1023,7 @@ off from is announced against the turn as `provider_fallback`, as a call's is.
 
 **The run names the model exactly as the entry's other calls do.** An entry's
 `model` is in its harness's own grammar, and every call the entry makes on this
-host (reviewer, worker, round-cap judge, wake triage, fallback), like an
+host (reviewer, round-cap judge, wake triage, fallback), like an
 executor run, hands it to the harness as written (`${VAR}` resolved, through the
 profile's `model_args`). For `opencode` the grammar is `<provider>/<model>`,
 split at the first slash, so one value serves both:
@@ -1133,8 +1131,8 @@ own, so the engine's tool loop cannot see one end in prose or ask the model
 again: a run whose model writes its report as text instead of calling
 `submit_work` over the bridge comes back with no submission, and the phase is
 rescued as `incomplete` straight away. On this host a phase that finishes by a
-call — the reviewer by `submit_review`, a worker by `submit_result`, the
-onboarding pass by `mark_onboarded` — follows the same ending with another run,
+call — the reviewer by `submit_review`, the onboarding pass by
+`mark_onboarded` — follows the same ending with another run,
 opened by a corrective naming its tool, up to twice (see
 [Turn Engine](turn-engine.md#round-cap-extension-judge)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
@@ -1261,15 +1259,10 @@ Every bridged call is appended to the run's durable row, bounded at 200 with
 the **middle** dropped. That log is the whole record a resume has, since the
 process collecting a run may not be the one that launched it.
 
-Each append also carries what the run's bridged calls have cost the engine so
-far (the workers the harness delegated to), because they happen after the launching part of the turn
-ended and charged what it spent. The part of the turn that resumes from the run
-pays them to the turn's [work item](../guides/worklet.md#spend-is-on-the-task),
-beside the run's own tokens. Each call is recorded under the run it was made for
-and that run's round (the bridge session is given both before its box exists),
-so a call still in flight when the turn launches its next run (a delegated
-worker outliving its harness) costs nothing on any run's record, where the next
-run's resume would pay for it as its own. How such a call is listed:
+Each call is recorded under the run it was made for and that run's round (the
+bridge session is given both before its box exists), so a call still in flight
+when the turn launches its next run (a slow MCP call outliving its harness) is
+never filed as the next run's own. How such a call is listed:
 
 - It is listed in its round's log, marked late, where the next run carries the
   round on (a loss's relaunch, a person's answer's, a replaced sign-in's, a
@@ -1995,7 +1988,7 @@ Output that is not JSON is still an answer: a banner, a warning, or the vendor's
 A model that spends its whole output budget on hidden reasoning exits 0, reports success, bills output tokens and leaves the answer field **empty**. That is a *model* outcome, so the backend hands it back as an answer of nothing rather than an outage:
 
 - **The round is charged.** An empty answer costs tokens and reaches the budget.
-- **The tool loop asks again.** A run whose model stopped with nothing, or, in a phase that finishes by a call, with prose and no call, is followed by another run opened by a corrective. In every phase that finishes by a call (the reviewer, onboarding, a worker) it is the finishing corrective naming the phase's submission, up to twice in a row on one allowance with a round that answered in prose: a round without the call ends the phase only into its rescue, so a second identical send is worth its round. A loop that does not finish by a call gets a single corrective naming what went wrong: a prose answer is a legitimate finish there, and there is no rescue for a second nudge to beat.
+- **The tool loop asks again.** A run whose model stopped with nothing, or, in a phase that finishes by a call, with prose and no call, is followed by another run opened by a corrective. In every phase that finishes by a call (the reviewer, onboarding) it is the finishing corrective naming the phase's submission, up to twice in a row on one allowance with a round that answered in prose: a round without the call ends the phase only into its rescue, so a second identical send is worth its round. A loop that does not finish by a call gets a single corrective naming what went wrong: a prose answer is a legitimate finish there, and there is no rescue for a second nudge to beat.
 - **It is counted.** `empty_answer_rounds` on the phase record is the number of rounds that reached nobody. It shows in `crewlet llm doctor`, which names an empty answer as such rather than `it said: ""`.
 
 If it repeats, change the entry's **`model`**. There is no per-call effort or thinking budget to turn down: a headless harness takes neither, and its own configuration of the model is the harness's (see [What an entry does not set](#what-an-entry-does-not-set)).
@@ -3037,7 +3030,7 @@ ready, an admin's week of tokens, and the fleets), then **Models**, every model'
 sign-in; **Fleets**, every LLM fleet with its members, their status and usage, its utilization
 strategy and who it serves now; and **Who runs on which model**, Ask Crewlet, the Advisor and every
 seat by name, each with its picker and its status. A seat opens to a row per job the engine resolves
-for it (its executor, then `review`, `subagent`, `judge` and `triage`), each with its
+for it (its executor, then `review`, `judge` and `triage`), each with its
 own picker. Every picker lists **Fleets**, then **Models**, as the org editor's seat pickers do; a
 fleet with no members is an ordinary choice, and a seat on one reads *No members yet* until a member
 joins. A pick asks once, then writes: every job of a seat writes `llm` alone and clears the four
@@ -3427,8 +3420,8 @@ skips all three and says so on each line.
   [seeded with the login](code-sandbox.md#local-sandboxes) and, when it closes, writes back one its
   run refreshed, only while the shared login still holds what the box was seeded with, by the same
   compare-and-swap a seat's refresh takes. A kubernetes box is never handed the login, so an entry run there signs in with a key ([Kubernetes boxes](code-sandbox.md#kubernetes-boxes)). A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
-  entry; any other harness (`custom`) serves its reviewer,
-  workers and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
+  entry; any other harness (`custom`) serves its reviewer
+  and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
 - **No per-call sampling, effort or output cap.** Each is the harness's own configuration of its
   model ([What an entry does not set](#what-an-entry-does-not-set)).
 

@@ -21,9 +21,9 @@ timezone: Europe/Berlin
 token_budget: {day: 3000000, month: 40000000}
 ```
 
-Windows are cut on the company's one [clock](../getting-started/configuration.md#the-companys-clock): a day is local midnight to midnight, a week the ISO week from Monday, a month from the 1st. Every model round on the engine host (reviewer, worker, onboarding pass, side pass) is charged in all three windows it falls in, against the company and its seat, as soon as its reply arrives; what it asked for runs only while every capped window of both had room.
+Windows are cut on the company's one [clock](../getting-started/configuration.md#the-companys-clock): a day is local midnight to midnight, a week the ISO week from Monday, a month from the 1st. Every model round on the engine host (reviewer, onboarding pass, side pass) is charged in all three windows it falls in, against the company and its seat, as soon as its reply arrives; what it asked for runs only while every capped window of both had room.
 
-A seat's executor is its harness's own run in a box, whose requests the engine never sees singly, so its whole spend is charged once, when the run is collected: a **post-charge**. It never refuses and can take a window past its ceiling (`sandbox_spend_over_budget`); the seat's next round and delivery are then refused until the window turns over. What admits a run is the floor at its launch.
+A seat's executor is its harness's own run in a box, whose requests the engine never sees singly, so its whole spend is charged once, when the run is collected: a **post-charge**. That spend is what the harness's own record says the run spent, the sessions of its own sub-agents included. It never refuses and can take a window past its ceiling (`sandbox_spend_over_budget`); the seat's next round and delivery are then refused until the window turns over. What admits a run is the floor at its launch.
 
 **A ceiling has room for one executor run, or it is refused.** Every executor launch, including one mid-turn, needs `turn_engine.executor_min_budget_tokens` (default 65 000: the fixed part of one run's opening request) plus its brief (a token per four bytes) left in every capped window of its seat and the company. A seat short of it is parked until the window turns over. The default is [sized](../concepts/code-sandbox.md#budgets) for the opening request of a seat with only the engine's own tools on every supported harness (about 48 000 tokens on Claude Code, 11 000 on Grok Build, which defers them); a company on a lighter harness can lower it, but a floor below a run's opening request admits runs that cannot finish their first round.
 
@@ -56,7 +56,7 @@ A seat's executor is its harness's own run in a box, whose requests the engine n
 
 A round's size is known only from its reply, so the vendor has billed it by the time it is judged, and **a refused round is counted like any other**. The refusing window reads **over its ceiling** by that round: a day at 98 000 of 100 000 whose next 4 000-token round is refused reads 102 000 of 100 000 on `GET /budgets`, the Spend, Budgets and seat meters and `crewlet budgets show`, and that is the figure the budget park judges. Every later round is refused until the window turns over or the ceiling is raised. The figure is what the company was billed; leaving the refused round out would read below the invoice and let a smaller round in on room already spent.
 
-Because every later round is certain to be refused, **a refusal also stops every later model call of the turn before it is sent**: the next phase, the round-cap judge, the seat's other workers and an executor launch. Each is the gate's refusal like any other, recorded as the window's `refused_at` (the "last refused" on Company › Budgets and in `crewlet budgets show`) the first time a turn holds one there.
+Because every later round is certain to be refused, **a refusal also stops every later model call of the turn before it is sent**: the next phase, the round-cap judge and an executor launch. Each is the gate's refusal like any other, recorded as the window's `refused_at` (the "last refused" on Company › Budgets and in `crewlet budgets show`) the first time a turn holds one there.
 
 - The refused round is the one a turn pays for past its ceiling; a turn running alongside on the same company can still pay for one round of its own before the counter tells it.
 - A turn's own [auxiliary calls](#auxiliary-spend) go through the same meter: a context assembly or tool call that takes a window to its ceiling has its round refused before it is sent, and the turn makes no further auxiliary call while that window is full.
@@ -94,15 +94,14 @@ Settings › Token spend reads named windows only: 7, 30 or 90 company days (it 
 
 181: the longest window is 90 days, comparing it with the 90 before reaches back 180, and one more day covers a window cut on a clock that moved. A window whose first day (or whose previous window's) is older than the floor is refused, naming what to change, rather than drawn short. Every answer states its `horizon` (`days` and `floor`, the oldest company day still answerable) so a screen can say where history ends.
 
-## Reading the chart: four bands
+## Reading the chart: three bands
 
-Split by phase, the chart draws **four bands**, folded once by the engine so no screen folds a phase differently:
+Split by phase, the chart draws **three bands**, folded once by the engine so no screen folds a phase differently:
 
 | Band | What spent it |
 |---|---|
 | **Execute** | The seat's own turn doing its work: the executor, its harness's own run in a box. What the run spent is recorded from the box once per launch (`executor_collected`), which names no phase and is filed here; the executor's own record carries no tokens |
 | **Review** | The reviewer's pass over that work |
-| **Workers** | The short-lived workers an executor delegated tasks to |
 | **Auxiliary** | Everything not the turn's own work: the [auxiliary calls](#auxiliary-spend) (a parked model's probe, a person's Ask Crewlet, the Advisor), the round-cap judge, a busy seat's wake triage and the first-turn onboarding |
 
 The other splits (model, provider entry, seat, unit, worker) draw the four biggest and fold the rest into one "other" band.
@@ -166,4 +165,4 @@ Every figure carries the prompt cache's share of its input: `cache_read_tokens` 
 
 ## Tokens, never money
 
-The dashboard measures spend in tokens only. A price is reported only by an executor's launch, in its harness's own figure, and by no call on this host, so a currency figure would leave out every reviewer, worker and auxiliary call while reading as the company's spend.
+The dashboard measures spend in tokens only. A price is reported only by an executor's launch, in its harness's own figure, and by no call on this host, so a currency figure would leave out every reviewer and auxiliary call while reading as the company's spend.

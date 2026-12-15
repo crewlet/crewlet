@@ -58,8 +58,8 @@ type modelCall struct {
 // text bare until it existed.
 var modelCalls = map[string]modelCall{
 	"internal/agent/toolloop/toolloop.go:Run": {tests: []string{
-		// The engine's own model loop: a seat's reviewer, its onboarding
-		// pass and the workers it delegates to, never its executor, which
+		// The engine's own model loop: a seat's reviewer and its onboarding
+		// pass, never its executor, which
 		// is its harness's run (runner.executeAsAgentRun, below). Every
 		// foreign word in the conversation arrived fenced under the turn's
 		// token, by a wake or by a read.

@@ -110,7 +110,6 @@ roles:
     handle: flat
     llm: big
     llm_review: big
-    llm_subagent: big
     llm_judge: big
     llm_triage: big
 `))

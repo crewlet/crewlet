@@ -35,7 +35,7 @@ func TestACallLandingBeforeASendBacksOpeningReachesTheSentBackJob(t *testing.T) 
 	if err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
-	ledger := &bridgeLedger{store: store, spend: &steppingMeter{}}
+	ledger := &bridgeLedger{store: store}
 	ledger.bind(first.NamedJob(first.OpenedAfter, "", 0))
 	record := func(seq int, call tools.Call) {
 		t.Helper()

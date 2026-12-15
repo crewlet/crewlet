@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/agent/subagent"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -113,9 +111,9 @@ func encoded(t *testing.T, pub *collector) (string, *types.AgentPhaseCompleted) 
 }
 
 // quietEmitter is an emitter publishing into pub.
-func quietEmitter(pub *collector, mu *sync.Mutex) emitter {
+func quietEmitter(pub *collector) emitter {
 	return emitter{pub: pub, turn: Turn{RunID: "run-1", AgentID: "agent-1"}, role: "Engineer",
-		tally: &Spend{}, mu: mu}
+		tally: &Spend{}}
 }
 
 // outlined is a prompt of three parts, the middle holding said.
@@ -133,8 +131,8 @@ func outlined(said string) prompts.Prompt {
 // A PHASE'S RECORD HOLDS NO SECRET ITS WORDS CARRIED. A provider's key, a
 // password and a bearer token, planted in each of the words a record keeps
 // (its answer, notes, failure, both prompts, prose, each kind of tool's
-// answer and a failed call's error, a call's arguments, a worker's record
-// whole and a judge's reason), reach the store as markers, the words around
+// answer and a failed call's error, a call's arguments and a judge's reason),
+// reach the store as markers, the words around
 // them kept; and a prompt's outline still tiles its redacted text.
 //
 // Mutation: drop the redaction at any one path (recordedText for the answer,
@@ -170,8 +168,7 @@ func TestAPhasesRecordHoldsNoSecretItsWordsCarried(t *testing.T) {
 		asCame := recs()
 		for name, rec := range recs() {
 			pub := &collector{}
-			var mu sync.Mutex
-			quietEmitter(pub, &mu).completed(context.Background(), rec)
+			quietEmitter(pub).completed(context.Background(), rec)
 			modelsCopyKept(t, p.name+" in "+name, rec, asCame[name])
 			text, got := encoded(t, pub)
 			holdsNone(t, p.name+" in "+name, text, p)
@@ -197,28 +194,10 @@ func TestAPhasesRecordHoldsNoSecretItsWordsCarried(t *testing.T) {
 			}
 		}
 
-		worker := func() subagent.Result {
-			return subagent.Result{ID: "t1", Worker: "w",
-				Status: subagent.StatusOK, Text: said, SystemPrompt: outlined(said), UserPrompt: outlined(said),
-				Narration:  []toolloop.Narration{{Round: 1, Content: said}},
-				Executions: []toolloop.Execution{{Round: 1, Name: "read_file", Args: map[string]any{"q": said}, Output: said}},
-				Error:      said}
-		}
 		pub := &collector{}
-		var mu sync.Mutex
-		res := worker()
-		quietEmitter(pub, &mu).subagentCompleted(context.Background(), res)
-		if !reflect.DeepEqual(res, worker()) {
-			t.Errorf("%s in a worker's record: the worker's own result was changed: the model's copy must "+
-				"stay as it came", p.name)
-		}
-		text, _ := encoded(t, pub)
-		holdsNone(t, p.name+" in a worker's record", text, p)
-
-		pub = &collector{}
-		quietEmitter(pub, &mu).judged(context.Background(), phase.Execute, 1, 3, 2, extension.Decision{Extend: true,
+		quietEmitter(pub).judged(context.Background(), phase.Execute, 1, 3, 2, extension.Decision{Extend: true,
 			Reason: said}, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC), 0, "2026-11-20")
-		text, _ = encoded(t, pub)
+		text, _ := encoded(t, pub)
 		holdsNone(t, p.name+" in a judge's reason", text, p)
 	}
 }
@@ -282,8 +261,7 @@ func TestAPhasesRecordHoldsNoSecretWhereverItsCutFalls(t *testing.T) {
 				continue
 			}
 			pub := &collector{}
-			var mu sync.Mutex
-			quietEmitter(pub, &mu).completed(context.Background(), c.rec)
+			quietEmitter(pub).completed(context.Background(), c.rec)
 			for j, ex := range c.rec.Result.Executions {
 				if ex.Output != row && ex.Output != big {
 					t.Errorf("%s in %s: call %d's answer was changed: the model's copy must stay as it came",
@@ -369,8 +347,7 @@ func TestAnExecutorRunsRecordHoldsNoSecretItsLogsCutRanAcross(t *testing.T) {
 			res := agentRunResult("", []BridgedCall{{Call: ledger.Call{Name: "fetch", Result: logged},
 				OutputBytes: size}}, nil, RunRecord{}, time.Time{}, time.Time{})
 			pub := &collector{}
-			var mu sync.Mutex
-			quietEmitter(pub, &mu).completed(context.Background(), phaseRecord{Phase: phase.Execute,
+			quietEmitter(pub).completed(context.Background(), phaseRecord{Phase: phase.Execute,
 				Result: res.Result})
 			if out := res.Result.Executions[0].Output; out != logged {
 				t.Errorf("%s cut %d bytes in: the run's call answers %.40q on the loop's result, want the "+
@@ -397,8 +374,7 @@ func TestATurnsSpendHoldsNoSecretAReviewsNotesCarried(t *testing.T) {
 	t.Parallel()
 	for _, p := range planted(t) {
 		pub := &collector{}
-		var mu sync.Mutex
-		e := quietEmitter(pub, &mu)
+		e := quietEmitter(pub)
 		e.completed(context.Background(), phaseRecord{Phase: phase.Review,
 			Decision: string(phase.SelfIterate), Notes: "redo it:\n" + p.text + "\nthen check the logs"})
 		holdsNone(t, p.name+" in the spend's review", e.tally.Review, p)

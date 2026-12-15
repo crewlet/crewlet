@@ -19,16 +19,13 @@ import (
 // one surface: in the shared registry one phase's activation would leak into
 // the next phase or turn.
 //
-// Their names are internal/toolname's: the skill guard, the worker deny list,
-// the prompts and the delivery remedy all spell them, and all sit below this
-// package.
+// Their names are internal/toolname's: the skill guard, the prompts and the
+// delivery remedy all spell them, and all sit below this package.
 
 // DiscoveryTools returns the pair bound to one surface through a getter read
 // at call time: activate must mutate the very Surface the loop reads its
 // definitions from, which cannot resolve the pair before it is in its snapshot
 // (a placeholder Surface assigned over later copies a struct holding a mutex).
-// Exported for [subagent.Config.Discovery]: a sub-agent's prompt names both
-// tools, so a nil Discovery wastes a round each time the child obeys it.
 //
 // The entries carry their own hints because the pair bypasses the registry,
 // and api/mcpbridge fences a stopped run's calls not proven read-only. Both

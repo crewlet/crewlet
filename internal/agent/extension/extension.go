@@ -6,8 +6,7 @@
 // ONE PHASE REACHES IT: onboarding, the only engine-driven phase with a
 // ceiling above its round budget. The executor is its harness's own run,
 // bounded by the run's own turn cap rather than by engine rounds; the reviewer
-// runs on a fixed budget with no ceiling, and a worker's loop has no
-// extension.
+// runs on a fixed budget with no ceiling.
 //
 // THE ARITHMETIC IS SEPARATED FROM THE JUDGE. How many rounds a decision is
 // worth — clamped by the step size, by the headroom under the phase ceiling,
@@ -229,9 +228,7 @@ func (p Policy) Grant(d Decision, used int) int {
 // re-runs on every turn it takes, a silent permanent per-turn cost.
 //
 // Onboarding is every phase a nudge can reach (see the package doc). Any other
-// phase answers "": a worker runs its own loop with no extension and finishes
-// by calling `submit_result`, so a "stop calling tools" hint would contradict
-// its contract, and nothing tests a hint for a phase no nudge reaches.
+// phase answers "": nothing tests a hint for a phase no nudge reaches.
 func FinishHint(ph phase.Phase) string {
 	if ph == phase.Onboarding {
 		return "If you cannot finish in this window, call `" + toolname.MarkOnboarded + "` " +

@@ -77,8 +77,6 @@ function record() {
     conversationKey: "",
     toolsAvailable: [],
     toolCatalogue: [],
-    worker: "",
-    taskId: "",
     hostPhase: "",
     hostIteration: 0,
     harness: "",

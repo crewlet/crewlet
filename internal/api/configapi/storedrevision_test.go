@@ -14,16 +14,9 @@ import (
 // REPLACEABLE through this surface, and nothing that would RUN it accepts it.
 
 // refusedByThisBuild makes a stored document this build's validator refuses:
-// a delegate template naming a model provider the company does not configure,
-// which is the rule a seat naming one breaks, one field along.
+// a seat naming a model provider the company does not configure.
 func refusedByThisBuild(document map[string]any) {
-	document["workers"] = map[string]any{
-		"researcher": map[string]any{
-			"description":   "reads sources and reports findings with citations",
-			"system_prompt": "You research.",
-			"model":         "nonexistent",
-		},
-	}
+	document["roles"] = []any{map[string]any{"name": "CEO", "handle": "ceo", "llm": "nonexistent"}}
 }
 
 // A REVISION THIS BUILD REFUSES IS STILL SERVED.
@@ -93,9 +86,7 @@ func TestAPatchReplacesARevisionThisBuildRefusesOnlyWhenItCorrectsIt(t *testing.
 	}
 
 	fixed := s.do(t, http.MethodPatch, "/config",
-		`{"workers": {"researcher": {"description": "reads sources and reports
-		    findings with citations", "system_prompt": "You research.",
-		    "model": "zulu"}}}`,
+		`{"roles": [{"name": "CEO", "handle": "ceo", "llm": "zulu"}]}`,
 		summaryHeader)
 	if fixed.Code != http.StatusCreated {
 		t.Fatalf("a correcting PATCH = %d, want 201: %s", fixed.Code, fixed.Body)

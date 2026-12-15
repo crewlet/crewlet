@@ -398,11 +398,10 @@ func TestAPersonIsNeverOfferedASeatsSessions(t *testing.T) {
 }
 
 // THE SESSION TOOLS ARE READS: each is annotated read-only and idempotent, so
-// a worker its parent grants one inherits it and the delivery check counts a
-// call as a read, never as a write somebody reads.
+// the delivery check counts a call as a read, never as a write somebody reads.
 //
-// Mutation: drop either from annotationsFor's read arm, and it reads as a
-// shared write.
+// Mutation: drop either from annotationsFor's read arm, and it reads as no
+// read.
 func TestTheSessionToolsAreReads(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{builtin.ListSessionsTool, builtin.ReadSessionTool} {
@@ -410,7 +409,7 @@ func TestTheSessionToolsAreReads(t *testing.T) {
 		if a.ReadOnly != mcp.Yes || a.Idempotent != mcp.Yes {
 			t.Errorf("%s is annotated %+v, want a read-only, idempotent read", name, a)
 		}
-		if mcp.WritesToSharedSurface(a) {
+		if actsOutside(a) {
 			t.Errorf("%s reads as a write to a surface a person reads", name)
 		}
 	}

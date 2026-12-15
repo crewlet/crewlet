@@ -70,14 +70,9 @@ export function limitDraft(row: LimitRow): LimitDraft {
 /** The least and greatest a cap's field steps to, in the unit it is typed in. */
 export function limitBounds(row: LimitRow): { min?: number; max?: number } {
   const range = row.range;
-  if (!range) return row.unit === "seconds" || row.unit === "fraction" ? { min: 0 } : {};
-  const scale = row.unit === "fraction" ? 100 : 1;
-  const step = row.unit === "seconds" ? 1 : 1 / scale;
-  const least = range.or_zero ? 0 : range.min_exclusive ? range.min + step : range.min;
-  return {
-    min: Math.round(least * scale * 100) / 100,
-    ...(range.max === undefined ? {} : { max: Math.round(range.max * scale * 100) / 100 }),
-  };
+  if (!range) return row.unit === "seconds" ? { min: 0 } : {};
+  const least = range.or_zero ? 0 : range.min_exclusive ? range.min + 1 : range.min;
+  return { min: least, ...(range.max === undefined ? {} : { max: range.max }) };
 }
 
 /** Common durations a duration's chips offer, in seconds. */
@@ -89,23 +84,13 @@ const DURATION_LADDER = [
 /** Common numbers of days a day count's chips offer. */
 const DAYS_LADDER = [1, 7, 14, 30, 90, 180, 365, 730, 1_825, 3_650];
 
-/** Common shares a percentage's chips offer, as fractions of one. */
-const FRACTION_LADDER = [0.1, 0.25, 0.5, 0.75, 1];
-
 /**
  * The values a cap's chips offer beside its default, in the cap's own unit:
  * the four of a common ladder nearest the default that the range admits. A
  * count has no common values, so it offers only its default.
  */
 export function limitPresets(row: LimitRow): number[] {
-  const ladder =
-    row.unit === "seconds"
-      ? DURATION_LADDER
-      : row.unit === "days"
-        ? DAYS_LADDER
-        : row.unit === "fraction"
-          ? FRACTION_LADDER
-          : [];
+  const ladder = row.unit === "seconds" ? DURATION_LADDER : row.unit === "days" ? DAYS_LADDER : [];
   const around = Math.log(Math.max(row.default, ladder[0] ?? 1));
   return ladder
     .filter((v) => v !== row.default && (!row.range || rangeAdmits(row.range, v)))
@@ -117,8 +102,6 @@ export function limitPresets(row: LimitRow): number[] {
 /** The field's suffix for a cap of this unit. */
 export function limitUnitWords(row: LimitRow): string | undefined {
   switch (row.unit) {
-    case "fraction":
-      return "%";
     case "per_second":
       return "per second";
     case "days":
@@ -131,9 +114,6 @@ export function limitUnitWords(row: LimitRow): string | undefined {
 
 /** A cap's value as its field shows it: the number a person would type. */
 export function limitText(row: LimitRow, value: number): string {
-  // A SHARE IS TYPED AS A PERCENTAGE, rounded to what a float keeps of it:
-  // 0.35 times 100 is 35.00000000000001.
-  if (row.unit === "fraction") return String(Math.round(value * 10_000) / 100);
   if (row.unit === "seconds") return durationText(value);
   return String(value);
 }
@@ -159,8 +139,6 @@ function notOfUnit(row: LimitRow, typed: string): string {
   switch (row.unit) {
     case "seconds":
       return `“${typed}” is not a duration.`;
-    case "fraction":
-      return `“${typed}” is not a percentage.`;
     case "per_second":
     case "count":
       return `“${typed}” is not a whole number.`;
@@ -172,8 +150,6 @@ function notOfUnit(row: LimitRow, typed: string): string {
 /** A bound in the cap's own unit, as a sentence says it. */
 function boundWords(row: LimitRow, n: number): string {
   switch (row.unit) {
-    case "fraction":
-      return `${Math.round(n * 10_000) / 100}%`;
     case "seconds":
       // AS A SETTING'S DURATION READS everywhere else ("5 minutes"), never a
       // count of seconds a person converts in their head; a zero bound is
@@ -262,7 +238,7 @@ function rangeHint(row: LimitRow, range: SettingRange, zeroWords?: string, unit?
  */
 export function readLimit(row: LimitRow, draft: LimitDraft, zeroWords?: string): TypedLimit {
   if (typeof draft !== "string") return readDurationDraft(row, draft, zeroWords);
-  const typed = draft.trim().replace(/%$/, "").trim();
+  const typed = draft.trim();
   if (typed === "") return { ok: true, value: null };
   if (row.unit === "seconds") return readDuration(row, typed, zeroWords);
   // A SIGN IS READ, so -2 is told the cap's range rather than that it is not
@@ -272,9 +248,6 @@ export function readLimit(row: LimitRow, draft: LimitDraft, zeroWords?: string):
   if (!Number.isFinite(n)) return { ok: false, error: notOfUnit(row, typed) };
   let value: number;
   switch (row.unit) {
-    case "fraction":
-      value = Math.round(n * 100) / 10_000;
-      break;
     case "count":
     case "per_second":
     case "days":
@@ -391,7 +364,7 @@ export function limitPlan(
       summary:
         value === null
           ? `${area}: ${label} back to the default (${row.key})`
-          : `${area}: ${label} set to ${row.unit === "seconds" ? fmtSetting(value) : limitText(row, value)}${row.unit === "fraction" ? "%" : ""} (${row.key})`,
+          : `${area}: ${label} set to ${row.unit === "seconds" ? fmtSetting(value) : limitText(row, value)} (${row.key})`,
     };
   };
 }

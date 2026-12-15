@@ -255,17 +255,16 @@ func cutProse(rounds, parked []ledger.Iteration, tier int, pieces ...prose) int 
 	return n
 }
 
-// foldTallies folds every closed round's two tallies by tool ([byTool]),
+// foldTallies folds every closed round's tally by tool ([byTool]),
 // marking each round it changed in folded, and answers how many rounds folded
-// marks: a round's tallies folded once and then again, once its calls were
-// folded into them, are one round's.
+// marks: a round's tally folded once and then again, once its calls were
+// folded into it, is one round's.
 func foldTallies(rounds []ledger.Iteration, folded []bool) int {
 	n := 0
 	for i := range rounds {
 		elided, changed := byTool(rounds[i].Elided)
-		absorbed, changedToo := byTool(rounds[i].Absorbed)
-		if changed || changedToo {
-			rounds[i].Elided, rounds[i].Absorbed = elided, absorbed
+		if changed {
+			rounds[i].Elided = elided
 			folded[i] = true
 		}
 		if folded[i] {
@@ -380,7 +379,7 @@ func keptArgs(args map[string]any, tier int) (map[string]any, bool) {
 }
 
 // cloneRounds copies rounds deeply enough that condensing the copy leaves the
-// caller's untouched: each round, its calls and its two tallies, which a call
+// caller's untouched: each round, its calls and its tally, which a call
 // folded into one counts in place ([tallied]). A call's arguments are replaced
 // whole when they are condensed ([keptArgs]), never changed in place.
 func cloneRounds(rounds []ledger.Iteration) []ledger.Iteration {
@@ -388,7 +387,6 @@ func cloneRounds(rounds []ledger.Iteration) []ledger.Iteration {
 	for i := range out {
 		out[i].Calls = slices.Clone(out[i].Calls)
 		out[i].Elided = slices.Clone(out[i].Elided)
-		out[i].Absorbed = slices.Clone(out[i].Absorbed)
 	}
 	return out
 }
@@ -403,7 +401,7 @@ func spanned(rounds []ledger.Iteration, from, to int) []ledger.Iteration {
 }
 
 // span is rounds folded into one entry standing for them
-// ([ledger.Iteration.Through]): their two tallies merged by tool — every call,
+// ([ledger.Iteration.Through]): their tallies merged by tool — every call,
 // failure and unknown outcome counted under its tool's name, never a name
 // folded away — and the artifact hash of the last of them, the round before
 // whatever follows the span. Nothing of their prose.
@@ -420,10 +418,8 @@ func span(rounds []ledger.Iteration) ledger.Iteration {
 		ArtifactHash: last.ArtifactHash}
 	for _, round := range rounds {
 		out.Elided = append(out.Elided, round.Elided...)
-		out.Absorbed = append(out.Absorbed, round.Absorbed...)
 	}
 	out.Elided, _ = byTool(out.Elided)
-	out.Absorbed, _ = byTool(out.Absorbed)
 	return out
 }
 

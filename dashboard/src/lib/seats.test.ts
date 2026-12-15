@@ -1046,9 +1046,10 @@ describe("llmChain", () => {
   // the common mapping — one strong model for most phases, a cheap one for the
   // judge — reads as five models on the seat page.
   test("one key named by several phases is listed once", () => {
-    expect(
-      llmChain({ default: "big", review: "big", judge: "tiny", subagent: ["big", "tiny"] }),
-    ).toEqual(["big", "tiny"]);
+    expect(llmChain({ default: "big", review: ["big", "tiny"], judge: "tiny" })).toEqual([
+      "big",
+      "tiny",
+    ]);
   });
 
   // A PHASE FALLS BACK TO `default`, exactly as the engine's own resolution
