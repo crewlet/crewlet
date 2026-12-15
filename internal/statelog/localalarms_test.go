@@ -2,6 +2,7 @@ package statelog_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,5 +85,30 @@ func TestEvaluateLocalJudgesNoOtherRule(t *testing.T) {
 	}
 	if got := statelog.EvaluateLocal(r); len(got) != 0 {
 		t.Errorf("a node's own table raised %v from inputs only a data node holds", kindsOf(got))
+	}
+}
+
+// SPEND_UNREAD STANDS ON A CUT FIGURE TOO: a node whose window holds only
+// launches whose spend was read in part raises it, and its detail names the
+// kinds, none unknown and each cut, since a cut figure counts against a seat's
+// cap short as an unknown one does.
+//
+// Mutation: raise the alarm on unknown launches alone, or drop the kinds from
+// its detail, and this goes red.
+func TestSpendUnreadStandsOnACutFigure(t *testing.T) {
+	t.Parallel()
+	r := statelog.Reading{SpendUnread: 2, SpendUnreadUnknown: 0, SpendUnreadSeat: "swe",
+		SpendUnreadAgo: time.Hour}
+	var found *statelog.Alarm
+	for _, a := range statelog.EvaluateLocal(r) {
+		if a.Kind == statelog.KindSpendUnread {
+			found = &a
+		}
+	}
+	switch {
+	case found == nil:
+		t.Fatal("two cut launches raise no spend_unread")
+	case !strings.Contains(found.Detail, "0 unknown, 2 cut"):
+		t.Errorf("spend_unread's detail %q does not name its kinds, 0 unknown and 2 cut", found.Detail)
 	}
 }
