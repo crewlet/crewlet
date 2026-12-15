@@ -1312,7 +1312,7 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 // set, and its name a reason that no longer holds.
 var zeroInTheWorstRow = func() map[string]string {
 	zero := map[string]string{
-		"MemoryAuthors.Turn": "the row is the turn's, so its memory ledger names none (PendingRun.MemoryAuthors); " +
+		"MemoryAuthors.TurnProvenance.Turn": "the row is the turn's, so its memory ledger names none (PendingRun.MemoryAuthors); " +
 			"the take names it as it applies",
 		"Repos[0].Change": "a change the job works on is never beside an ask to open one (RunRepo.ValidateFor " +
 			"refuses the two together), and the ask, which the worst row sets, weighs more",
@@ -1784,15 +1784,19 @@ func worstCount() *ResumedCount {
 }
 
 // worstMemoryAuthors is a turn's memory ledger at its widest: every named
-// author of the longest kind at a seat handle's bound, the count past them at
-// its widest, and both flags.
-func worstMemoryAuthors() executorkeep.TurnProvenance {
-	p := executorkeep.TurnProvenance{MoreAuthors: math.MaxInt, Outside: true, Web: true}
+// author of the longest kind at a seat handle's bound, every hash past them,
+// the count at its widest, and both flags.
+func worstMemoryAuthors() executorkeep.AuthorLedger {
+	l := executorkeep.AuthorLedger{TurnProvenance: executorkeep.TurnProvenance{MoreAuthors: math.MaxInt,
+		Outside: true, Web: true}}
 	for range executorkeep.TurnAuthorsMax {
-		p.Authors = append(p.Authors, executorkeep.EntryAuthor{Kind: iam.ActorOperator,
+		l.Authors = append(l.Authors, executorkeep.EntryAuthor{Kind: iam.ActorOperator,
 			Seat: strings.Repeat("a", iam.MaxLogin)})
 	}
-	return p
+	for range executorkeep.TurnMoreAuthorsMax {
+		l.Seen = append(l.Seen, strings.Repeat("f", 16))
+	}
+	return l
 }
 
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
@@ -1817,7 +1821,7 @@ func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
 	t.Parallel()
 	run := worstRow(t)
 	without := run
-	without.MemoryAuthors, without.MemoryLeftOut, without.Launch.MemoryLaunch = executorkeep.TurnProvenance{}, nil, ""
+	without.MemoryAuthors, without.MemoryLeftOut, without.Launch.MemoryLaunch = executorkeep.AuthorLedger{}, nil, ""
 	weight := encoded(t, run) - encoded(t, without)
 	t.Logf("a run's memory fields weigh %d of their %d", weight, memoryRowBytes)
 	if weight > memoryRowBytes {

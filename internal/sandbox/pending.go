@@ -1488,12 +1488,12 @@ type PendingRun struct {
 
 	// MemoryAuthors is who the turn read the words of, for its harness
 	// memory's provenance (#2612, harnessmemory.go): the authors of every
-	// fenced answer its bridge served and the senders that woke it, at most
-	// executorkeep.TurnAuthorsMax named and the rest counted, and whether any
-	// is outside the company ([PendingStore.AddMemoryAuthors]). Its Turn is
-	// left empty: the row is the turn's. UNIONED across the turn's launches,
-	// as CodeHolds is: a later job's memory may hold what an earlier one read.
-	MemoryAuthors executorkeep.TurnProvenance `json:"memory_authors,omitzero"`
+	// fenced answer its bridge served and the senders that woke it, as an
+	// [executorkeep.AuthorLedger] counts them, and whether any is outside the
+	// company ([PendingStore.AddMemoryAuthors]). Its Turn is left empty: the
+	// row is the turn's. UNIONED across the turn's launches, as CodeHolds is:
+	// a later job's memory may hold what an earlier one read.
+	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
 
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
 	// each file named by why ([PendingStore.RecordMemoryLeftOut]): past a

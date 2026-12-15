@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -132,11 +133,12 @@ func TestAnApplyNoDataNodeTookIsNamedOnTheRun(t *testing.T) {
 }
 
 // A TURN'S MEMORY LEDGER IS WRITTEN ONLY WHEN IT CHANGES: a read of an author
-// it already names, or of nobody, leaves the row unwritten, so a turn reading
-// one page a hundred times costs the coordination store one write.
+// it already names, or already counted past the named, or of nobody, leaves
+// the row unwritten, so a turn reading one page a hundred times costs the
+// coordination store one write.
 //
-// Mutation: have AddMemoryAuthors report a write whatever Add answered, and
-// this goes red.
+// Mutation: have AddMemoryAuthors report a write whatever Add answered, or
+// count every read past the named, and this goes red.
 func TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -153,6 +155,10 @@ func TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain(t *testing.T) {
 		{[]provenance.Author{{Kind: iam.ActorAgent, Seat: "swe"}, person}, false},
 		{[]provenance.Author{{}}, true},
 		{[]provenance.Author{{}}, false},
+		{agents("a", 5), true},
+		{agents("past", 1), true},
+		{agents("past", 1), false},
+		{append(agents("a", 5), agents("past", 1)...), false},
 	} {
 		wrote, err := store.AddMemoryAuthors(ctx, "t1", step.authors)
 		if err != nil {
@@ -166,7 +172,17 @@ func TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run.MemoryAuthors; len(got.Authors) != 3 || !got.Outside || got.MoreAuthors != 0 {
-		t.Errorf("the ledger holds %+v, want the person, the seat and an outside party", got)
+	if got := run.MemoryAuthors; len(got.Authors) != executorkeep.TurnAuthorsMax || !got.Outside ||
+		got.MoreAuthors != 1 {
+		t.Errorf("the ledger holds %+v, want eight named, an outside party among them, and one more", got)
 	}
+}
+
+// agents is n agent seats named prefix and a number.
+func agents(prefix string, n int) []provenance.Author {
+	out := make([]provenance.Author, n)
+	for i := range out {
+		out[i] = provenance.Author{Kind: iam.ActorAgent, Seat: fmt.Sprintf("%s%d", prefix, i)}
+	}
+	return out
 }

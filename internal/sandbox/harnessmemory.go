@@ -120,7 +120,7 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 		c.recordMemoryLeftOut(ctx, current, executorkeep.LeftOuts{})
 		return
 	}
-	prov := current.MemoryAuthors
+	prov := current.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = current.TurnID, prov.Web || take.Web
 	left, err := c.memory.ApplyMemory(ctx, MemoryCapture{Handle: current.AgentHandle, Harness: take.Harness,
 		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut})

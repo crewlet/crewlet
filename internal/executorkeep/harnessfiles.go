@@ -99,6 +99,13 @@ const (
 	// caps inside one read answer. Outside covers every author, named or not.
 	TurnAuthorsMax = 8
 
+	// TurnMoreAuthorsMax bounds the authors past the named that a ledger kept
+	// as the turn reads ([AuthorLedger]) tells apart, one 8-byte hash each:
+	// FIFTY-SIX, so it tells sixty-four authors apart in all, more than a turn
+	// reads short of a public channel, in about a kibibyte of the run's row.
+	// Past them it says more than that many and is written no more.
+	TurnMoreAuthorsMax = 56
+
 	// LeftOutNamedMax bounds the files an apply names as left out, the rest
 	// counted ([LeftOuts.More]): sixteen paths at their bound, escaped, keep
 	// the naming under a quarter of a record.
@@ -211,40 +218,57 @@ type TurnProvenance struct {
 	Web         bool          `json:"web,omitempty"`
 }
 
-// NewTurnProvenance is turn's provenance from every author it read, each once
-// in the order first read, the first [TurnAuthorsMax] named and the rest
-// counted; Outside is decided over all of them.
+// NewTurnProvenance is turn's provenance from every author it read, as an
+// [AuthorLedger] counts them.
 func NewTurnProvenance(turn string, authors []provenance.Author, web bool) TurnProvenance {
-	p := TurnProvenance{Turn: turn, Web: web}
-	seen := map[provenance.Author]bool{}
+	var l AuthorLedger
 	for _, a := range authors {
-		if !seen[a] {
-			seen[a] = true
-			p.Add(a)
-		}
+		l.Add(a)
 	}
-	return p
+	l.Turn, l.Web = turn, web
+	return l.TurnProvenance
 }
 
-// Add records that the turn read a, answering whether p changed: a named
-// author again changes nothing, and one past the named [TurnAuthorsMax] is
-// counted. A LEDGER KEPT AS THE TURN READS (the run's row) holds no more than
-// p, so it counts an unnamed author once per read that names them: the count
-// says how many reads went unnamed, never fewer authors than there were.
-func (p *TurnProvenance) Add(a provenance.Author) bool {
-	outside := p.Outside || a.Outside()
-	changed := outside != p.Outside
-	p.Outside = outside
+// AuthorLedger is a turn's provenance as it is gathered while the turn reads
+// (a run's row): the first [TurnAuthorsMax] authors named, and an 8-byte hash
+// of each one past them in Seen, so reading an author again changes nothing.
+// Past [TurnMoreAuthorsMax] hashes, MoreAuthors stops at one more than them,
+// which says more than that many ([TurnProvenance.MorePast]).
+type AuthorLedger struct {
+	TurnProvenance
+	Seen []string `json:"seen,omitempty"`
+}
+
+// Add records that the turn read a, answering whether the ledger changed: an
+// author it already holds, or any past its count's stop, changes nothing.
+func (l *AuthorLedger) Add(a provenance.Author) bool {
+	changed := false
+	if a.Outside() && !l.Outside {
+		l.Outside, changed = true, true
+	}
 	named := EntryAuthor{Kind: a.Kind, Seat: a.Seat}
 	switch {
-	case slices.Contains(p.Authors, named):
-	case len(p.Authors) < TurnAuthorsMax:
-		p.Authors, changed = append(p.Authors, named), true
+	case slices.Contains(l.Authors, named):
+	case len(l.Authors) < TurnAuthorsMax:
+		l.Authors, changed = append(l.Authors, named), true
+	case l.MorePast():
 	default:
-		p.MoreAuthors, changed = p.MoreAuthors+1, true
+		sum := sha256.Sum256([]byte(string(named.Kind) + "\x00" + named.Seat))
+		h := hex.EncodeToString(sum[:8])
+		switch {
+		case slices.Contains(l.Seen, h):
+		case len(l.Seen) < TurnMoreAuthorsMax:
+			l.Seen, l.MoreAuthors, changed = append(l.Seen, h), len(l.Seen)+1, true
+		default:
+			l.MoreAuthors, changed = TurnMoreAuthorsMax+1, true
+		}
 	}
 	return changed
 }
+
+// MorePast reports whether MoreAuthors is past [TurnMoreAuthorsMax]: more
+// than that many authors past the named, however many more.
+func (p TurnProvenance) MorePast() bool { return p.MoreAuthors > TurnMoreAuthorsMax }
 
 // Validate refuses provenance no reader could trust: no turn or one past
 // [TurnIDMaxBytes], authors past their bound, a kind no build names, a seat
