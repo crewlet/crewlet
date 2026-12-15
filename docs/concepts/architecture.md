@@ -161,7 +161,7 @@ the store file; see [Coordination](coordination.md) for the line between the
 two estates and [section 5](#5-where-state-lives) for which fact lives where. On
 an external broker it rides the queue's own connection; on the embedded one it
 holds a second connection to the same in-process server, shared with the
-seat-memory replay and the backup's stream copies so none sits on the read loop
+backup's stream copies so none sits on the read loop
 every mailbox consumes through. A node's holds ride a lease connection of their
 own on every topology, so no bulk the node sends queues a renewal where the path
 shares fairly between connections. The
