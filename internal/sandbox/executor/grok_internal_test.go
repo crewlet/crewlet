@@ -580,7 +580,7 @@ func TestAGrokDaemonLogIsReadAsPinnedOrNotAtAll(t *testing.T) {
 				continue
 			}
 			var g grokDaemon
-			if g.line(l); g.partial || len(g.seen) != 1 {
+			if g.line(l); g.partial || g.seen.len() != 1 {
 				t.Errorf("%s: a request line read partial: %.120s", name, l)
 			}
 		}
