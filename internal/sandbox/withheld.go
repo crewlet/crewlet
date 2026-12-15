@@ -1,5 +1,7 @@
 package sandbox
 
+import "github.com/crewlet/crewlet/internal/events/types"
+
 // A Withholding is a piece of a run's box a read of it refused, or did not
 // show, and why: counted by the node's [CollectMeter], so what a collection
 // gives up is seen beside what it reads.
@@ -75,6 +77,9 @@ func (r WithheldReason) Valid() bool {
 // ([CoordinatorOptions.Collects]).
 type CollectMeter interface {
 	Withheld(Withholding)
+	// SpendGap counts one launch whose record says its spend falls short of
+	// what it spent ([Result.SpendGap]), by gap and harness.
+	SpendGap(gap types.SpendGap, harness string)
 }
 
 // countWithheld hands each of withheld to meter, where there is one: a read returns

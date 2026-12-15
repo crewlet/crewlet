@@ -1205,7 +1205,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 				Phase: t.Phase, Worker: t.Worker, Model: t.Model,
 				ProviderKey: t.ProviderKey, Input: t.Input, Output: t.Output,
 				CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, Total: t.Total,
-				Calls: t.Calls,
+				Calls: t.Calls, Gapped: t.Gapped,
 			})
 		}
 		reads := make([]Read, 0, len(s.Reads))
@@ -1228,7 +1228,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 			ledger = append(ledger, LedgerRow{Wake: l.Wake, Disposition: l.Disposition,
 				Outcome: l.Outcome, Turns: l.Turns,
 				Input: int64(t.Input), Output: int64(t.Output), CacheRead: int64(t.CacheRead),
-				CacheWrite: int64(t.CacheWrite)})
+				CacheWrite: int64(t.CacheWrite), Gapped: int64(t.Gapped)})
 		}
 		rec.Ledger, rec.LedgerElided = capLedger(ledger)
 		rec.LedgerUntallied = s.Turns.Untallied

@@ -162,6 +162,19 @@ A seat's day that counts any of them is usage record version 3, and one that cou
 
 Every figure carries the prompt cache's share of its input: `cache_read_tokens` (served from the cache) and `cache_write_tokens` (stored into it). They are a **breakdown** of `input_tokens`, never an addition (the backend adds the harness's reported cache counts into its input total), so the share of input a cache served is `cache_read_tokens / input_tokens`, and `total_tokens` is input plus output. A harness that reports no cache counts carries zero for both; one that reports no usage at all is charged an estimate, four characters a token, which `crewlet llm doctor` names on its `token usage` line.
 
+## Spend Crewlet could not read
+
+An executor run's spend is read off what its harness left in its box: its stream, its own records, its session's reports. Where that read fails or is cut short, the run's figure is marked rather than passed off as whole:
+
+- **unknown**: nothing read states what the run spent. Its box was lost or stopped before it was read, its stream ended with no usage while it made requests, its rollout lines did not read, an Antigravity CLI stream holds no event, or an OpenCode run continuing a session has no report of the session before it (charged nothing rather than the session's whole spend). The run is charged zero.
+- **cut**: part of it was read. A line past what the read keeps (a usage line's tokens unread), a stream still being written, a Claude Code result whose per-model figures did not read, a Gemini CLI run charged its chat file's sums, a Qwen Code run whose chat file is missing, changed while read, behind its stream or holds a line or tokens it could not read, or an Antigravity CLI run whose stream ended with no result. The run is charged what was read, a lower bound.
+
+Spend Crewlet could not read counts as zero against a seat's cap, so the seat can spend past its cap by that much.
+
+Every figure that sums runs carries how many of them were not read whole (`gapped`): a seat's or a period's spend, a turn, a work item (`spend_gapped`), a ledger row and the live window. The dashboard shows such a figure as "at least" it, or "unknown" where it is zero. Each gap is logged (`sandbox_spend_gap`) and counted in `crewlet.executor.spend.gaps` by kind and harness, and a run of either kind raises [`spend_unread`](../reference/alarms.md#every-alarm) on the node that collected it, for a company day, the window of a seat's daily cap.
+
+Requests a harness's own record states nothing for are not marked: they are part of how that harness is read, not a read that failed, and its runner's section in [Code sandbox](../concepts/code-sandbox.md#harnesses) says what it leaves out (Grok Build's session-title and compaction requests).
+
 ## Tokens, never money
 
 The dashboard measures spend in tokens only. A price is reported only by an executor's launch, in its harness's own figure, and by no call on this host, so a currency figure would leave out every reviewer, worker and auxiliary call while reading as the company's spend.

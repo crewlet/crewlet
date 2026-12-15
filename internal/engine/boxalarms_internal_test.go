@@ -126,7 +126,7 @@ func TestBothAlarmPassesReadTheNodesBoxes(t *testing.T) {
 	}
 	read := false
 	r := onDutysClock(&retention{boxes: func(time.Time, *statelog.Reading) { read = true }})
-	r.measures().read(&statelog.Reading{}, time.Now(), nil)
+	r.measures().read(t.Context(), &statelog.Reading{}, time.Now(), nil)
 	if !read {
 		t.Error("a data node's measures read none of its boxes")
 	}

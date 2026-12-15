@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envfile"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -314,6 +315,16 @@ type sessionTotals interface {
 	// `--version` printed it, restores a continued session's totals. A
 	// version that cannot be read is taken for a current release.
 	TotalsRestored(version string) bool
+}
+
+// spendGapper is a decoder that knows where its run's spend could not be read
+// whole: a record it could not read, a read past its bound, a usage it was
+// never handed ([sandbox.Result.SpendGap]). Optional: one that cannot miss any
+// states none. A request its harness never states a usage for is no gap: no
+// read could have found it (docs/guides/budgets-and-spend.md).
+type spendGapper interface {
+	// spendGap is that gap and its sentence, "" for none.
+	spendGap() (types.SpendGap, types.SpendGapWhy)
 }
 
 // runSpender is a decoder that read the run's OWN spend off its stream: the
@@ -1253,6 +1264,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		unheld    string
 		inFlight  int
 		undecided int
+		gap       types.SpendGap
+		gapWhy    types.SpendGapWhy
 	)
 	var last streamLast
 	if out.Events {
@@ -1264,6 +1277,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			refused = append(refused, refusal)
 		}
 		result, spent, request = streamed.result, streamed.spent, streamed.request
+		gap, gapWhy = streamed.gap, streamed.gapWhy
 		window, limits, ended = streamed.window, streamed.limits, streamed.ended
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
 		undecided, last = streamed.undecided, streamed.last
@@ -1284,15 +1298,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: sandbox.WithheldChanged})
 		}
-		var gap spendGap
-		spent, gap = chargedSpend(spent, requests, got.spent)
-		if gap.open() {
-			log.WarnContext(ctx, "harness_spend_gap", "harness", r.harness.Name(),
-				"uncharged", gap.uncharged, "unread", gap.unread, "record_behind", gap.recordBehind,
-				"recorded", gap.recorded, "streamed", gap.streamed,
-				"detail", "the run's charge may leave out requests its record could not read; the "+
-					"figure charged is a lower bound")
-		}
+		var charge spendGap
+		spent, charge = chargedSpend(spent, requests, got.spent)
+		gap, gapWhy = charge.mark(spent, got.changed, gap, gapWhy)
 		requests, undecided, doubted = got.count.Requests, got.count.Undecided, got.doubted
 		if unheld == "" {
 			unheld = got.unheld
@@ -1424,6 +1432,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading what the run itself spent: %w", err)
 	}
+	if gap != "" {
+		result.SpendGap, result.SpendGapWhy = gap, gapWhy
+	}
+	result = silentZero(result, spent, requests)
 
 	// The transcript is the observability surface of an agent with no
 	// telemetry: the parser's from streamed events, else the error stream's
@@ -1914,11 +1926,12 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 	case read.change == sandbox.FileChanged:
 		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
 			stream.from+read.read, stream.size))
-		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal}},
-			refusal, nil
+		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal},
+			gap: types.SpendUnknown, gapWhy: types.SpendWhyStreamChanged}, refusal, nil
 	case !read.whole():
 		decoded.result.Transcript = strings.TrimSpace(unendedNote() + "\n" + decoded.result.Transcript)
 		if !decoded.ended {
+			decoded = decoded.unended()
 			// ITS ANSWER AND ERROR MAY STILL GROW: a decoder joins them
 			// across events (OpenCode's chunks of one message), so a later
 			// event could join them and redact them otherwise. Withheld, not
@@ -1928,6 +1941,32 @@ func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, kee
 		}
 	}
 	return decoded, "", nil
+}
+
+// unended is d of a stream that had not said how its run ended: what the run
+// spent since was not read either, so its spend is at least what it stated so
+// far, or unknown, unless its decoder found a gap of its own.
+func (d decodedStream) unended() decodedStream {
+	if d.gap != "" {
+		return d
+	}
+	d.gap, d.gapWhy = types.SpendUnknown, types.SpendWhyStreamUnended
+	if d.spent != nil {
+		d.gap = types.SpendCut
+	}
+	return d
+}
+
+// silentZero is result, charged by a harness that stated no spend of its own
+// (spent nil), marked unknown where its stream shows requests and it was
+// charged nothing: a usage line that went missing is never read as free.
+func silentZero(result sandbox.Result, spent *runSpend, requests int) sandbox.Result {
+	if result.SpendGap != "" || spent != nil || requests <= 0 || result.InputTokens+result.OutputTokens != 0 {
+		return result
+	}
+	result.SpendGap = types.SpendUnknown
+	result.SpendGapWhy = types.SpendWhyNothingStated
+	return result
 }
 
 // unendedError is the failure of a run whose event stream was still being
@@ -2027,6 +2066,10 @@ type decodedStream struct {
 	// ([Decoder.InFlight]); undecided the skipped lines that may hold a
 	// request the count could not read ([Decoder.Undecided]).
 	inFlight, undecided int
+	// gap and gapWhy are how the spend read off the stream falls short
+	// ([spendGapper], [Runner.decodeStream]).
+	gap    types.SpendGap
+	gapWhy types.SpendGapWhy
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

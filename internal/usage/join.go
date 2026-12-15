@@ -71,7 +71,7 @@ const (
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatTokensSQL = `
 		SELECT phase, worker, model, provider_key, input, output, cache_read,
-		       cache_write, total, calls
+		       cache_write, total, calls, gapped
 		  FROM usage_tokens INDEXED BY sqlite_autoindex_usage_tokens_1
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatReadsSQL = `
@@ -84,7 +84,7 @@ const (
 		  FROM usage_tool_calls
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatLedgerSQL = `
-		SELECT wake, disposition, outcome, turns, input, output, cache_read, cache_write
+		SELECT wake, disposition, outcome, turns, input, output, cache_read, cache_write, gapped
 		  FROM usage_turn_ledger
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatRefusalsSQL = `
@@ -245,8 +245,12 @@ func appliedCells(ctx context.Context, tx *sql.Tx, query string, role *string,
 		var t Tokens
 		dest := []any{&t.Phase, &t.Worker, &t.Model, &t.ProviderKey, &t.Input,
 			&t.Output, &t.CacheRead, &t.CacheWrite, &t.Total, &t.Calls}
+		// A SEAT'S CELLS carry their gapped launches; a person's, which only
+		// auxiliary calls fill, have no column for it ([Tokens.Gapped]).
 		if role != nil {
 			dest = append([]any{role}, dest...)
+		} else {
+			dest = append(dest, &t.Gapped)
 		}
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
@@ -346,7 +350,7 @@ func appliedLedger(ctx context.Context, tx *sql.Tx, s Subject) ([]LedgerRow, err
 	for rows.Next() {
 		var l LedgerRow
 		if err := rows.Scan(&l.Wake, &l.Disposition, &l.Outcome, &l.Turns, &l.Input, &l.Output,
-			&l.CacheRead, &l.CacheWrite); err != nil {
+			&l.CacheRead, &l.CacheWrite, &l.Gapped); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -604,7 +608,7 @@ func joinCells(d, a []Tokens) []Tokens {
 		c := &out[i]
 		c.Input, c.Output = max(c.Input, t.Input), max(c.Output, t.Output)
 		c.CacheRead, c.CacheWrite = max(c.CacheRead, t.CacheRead), max(c.CacheWrite, t.CacheWrite)
-		c.Total, c.Calls = max(c.Total, t.Total), max(c.Calls, t.Calls)
+		c.Total, c.Calls, c.Gapped = max(c.Total, t.Total), max(c.Calls, t.Calls), max(c.Gapped, t.Gapped)
 	}
 	slices.SortFunc(out, compareCell)
 	return out
@@ -716,6 +720,7 @@ func joinLedger(d []LedgerRow, dElided int, a []LedgerRow, aElided int) ([]Ledge
 		c := &all[i]
 		c.Turns, c.Input, c.Output = max(c.Turns, l.Turns), max(c.Input, l.Input), max(c.Output, l.Output)
 		c.CacheRead, c.CacheWrite = max(c.CacheRead, l.CacheRead), max(c.CacheWrite, l.CacheWrite)
+		c.Gapped = max(c.Gapped, l.Gapped)
 	}
 	held := max(len(d)+dElided, len(a)+aElided, len(all))
 	kept, _ := capLedger(all)

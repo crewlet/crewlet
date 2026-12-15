@@ -380,9 +380,16 @@ trace, which the card links to.
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,
 `spend_cache_read`, `spend_cache_write`, `spend_wall_ms`, `spend_tokens`
 (input plus output; the `sort=spend_tokens` key, named after the column like
-every total), `spend_workers` and `spend_sent_back`. Every one can be totalled
+every total), `spend_workers`, `spend_sent_back` and `spend_gapped`. Every one can be totalled
 over a board, including as a `median` or `p90`, which answer the value a task
 actually holds rather than an average of two.
+
+**Spend Crewlet could not read.** `spend_gapped` counts the task's turns with
+a run whose spend Crewlet could not read whole. A task with any shows its tokens
+as "at least" that figure, or "unknown" where it is zero, and so does a total
+over `spend_tokens`, `spend_input`, `spend_output`, `spend_cache_read` or
+`spend_cache_write`, which carries the set's count as `gapped`
+([Spend Crewlet could not read](budgets-and-spend.md#spend-crewlet-could-not-read)).
 
 ## The catalogue
 

@@ -1,5 +1,7 @@
 package types
 
+import "slices"
+
 // SpendDay is one budget day's share of a spend record ([AgentPhaseCompleted],
 // [ExecutorCollected], [AuxiliarySpend]): what was charged in the day window
 // labelled Day (`2026-09-23`, the company's day on the fleet's time), and the
@@ -20,3 +22,83 @@ type SpendDay struct {
 	// ones leave.
 	Calls int `json:"calls"`
 }
+
+// SpendGap is how a run's spend figure falls short of what it spent, where
+// the runner could not read it whole: [SpendUnknown], no figure at all, or
+// [SpendCut], a figure that is a lower bound. The zero value is no gap, which
+// is never the same as a spend of zero.
+//
+// A SUM KEEPS A COUNT, NOT A KIND: a turn or a day holding gapped runs says
+// how many ([TurnTokens.Gapped]), and a reader draws it as unknown where the
+// figure is zero and "at least" the figure otherwise (the dashboard's
+// spendFigure, dashboard/src/lib/spend.ts). A cap
+// counts the figure as it stands, so unread spend counts as zero against it
+// (docs/guides/budgets-and-spend.md, "Spend Crewlet could not read").
+type SpendGap string
+
+// The gaps this build writes.
+const (
+	SpendUnknown SpendGap = "unknown"
+	SpendCut     SpendGap = "cut"
+)
+
+// SpendGaps is the closed set.
+var SpendGaps = []SpendGap{SpendUnknown, SpendCut}
+
+// Valid reports whether g is one of [SpendGaps]. The zero value is not: it is
+// no gap.
+func (g SpendGap) Valid() bool { return slices.Contains(SpendGaps, g) }
+
+// Gapped reports whether g marks a gap: any value but the zero one, so a kind
+// a newer build writes still marks its run's figure short.
+func (g SpendGap) Gapped() bool { return g != "" }
+
+// SpendGapWhy is why a run's spend was not read whole: one of Crewlet's own
+// phrases, a closed set, so no harness's words ever reach the launch record or
+// a person's screen, and nothing here needs fencing.
+type SpendGapWhy string
+
+// The reasons this build writes, each set by one reader of a run's spend.
+const (
+	SpendWhyNoResult           SpendGapWhy = "result line missing"
+	SpendWhyModelUsageUnread   SpendGapWhy = "per-model usage unread"
+	SpendWhySubagentsUnsaid    SpendGapWhy = "sub-agents' usage unstated"
+	SpendWhyRolloutUnread      SpendGapWhy = "rollout line past the read bound"
+	SpendWhyNoResponse         SpendGapWhy = "completed turn states no response"
+	SpendWhyResponsesUnread    SpendGapWhy = "responses past the read bound"
+	SpendWhyReportBefore       SpendGapWhy = "opening report missing"
+	SpendWhyReportsMissing     SpendGapWhy = "opening and closing reports missing"
+	SpendWhyReportAfter        SpendGapWhy = "closing report missing"
+	SpendWhyResultUnread       SpendGapWhy = "result totals unread"
+	SpendWhyStreamUnended      SpendGapWhy = "event stream still being written"
+	SpendWhyStreamChanged      SpendGapWhy = "event stream changed while read"
+	SpendWhyNothingStated      SpendGapWhy = "requests made, no spend stated"
+	SpendWhyRecordMissing      SpendGapWhy = "request record missing"
+	SpendWhyRecordBehind       SpendGapWhy = "request record behind its stream"
+	SpendWhyRecordChanged      SpendGapWhy = "request record changed while read"
+	SpendWhyRecordLineUnread   SpendGapWhy = "request record line unread"
+	SpendWhyRecordTokensUnread SpendGapWhy = "request's tokens unread in its record"
+	SpendWhyUsageLineUnread    SpendGapWhy = "usage line past the read bound"
+	SpendWhyEndedUnsaid        SpendGapWhy = "stream ended with no result"
+	SpendWhyStreamMissing      SpendGapWhy = "event stream holds no event"
+	SpendWhyBoxLost            SpendGapWhy = "box lost before it was read"
+	SpendWhyStopUnread         SpendGapWhy = "stopped run's box unread"
+)
+
+// SpendGapWhys is the closed set.
+var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, SpendWhySubagentsUnsaid,
+	SpendWhyRolloutUnread, SpendWhyNoResponse, SpendWhyResponsesUnread, SpendWhyReportBefore,
+	SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhyResultUnread, SpendWhyStreamUnended,
+	SpendWhyStreamChanged, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
+	SpendWhyRecordChanged, SpendWhyRecordLineUnread, SpendWhyRecordTokensUnread,
+	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread}
+
+// Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
+// writes is a value this one shows as it stands, never a panic.
+func (w SpendGapWhy) Valid() bool { return slices.Contains(SpendGapWhys, w) }
+
+// SpendUnreadWords is the one sentence the budgets guide, the `spend_unread`
+// alarm and the dashboard say of spend a runner could not read, word for word
+// (TestTheUnreadSpendSentenceIsSaidAlike).
+const SpendUnreadWords = "Spend Crewlet could not read counts as zero against a seat's cap, " +
+	"so the seat can spend past its cap by that much."
