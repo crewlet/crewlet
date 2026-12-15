@@ -219,6 +219,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// person's own instruction directories (pi, ps).
 	line(`pi=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-}; ps=${COPILOT_CUSTOM_INSTRUCTIONS_DIRS+1}`)
 	b.WriteString(Copilot{}.checkoutHome(paths).prepare())
+	b.WriteString(recordsDue())
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " ")))
 	b.WriteString(copilotUsage())
 	b.WriteString(copilotCapture(paths))
@@ -439,7 +440,7 @@ func copilotUsage() string {
       index($0, "{\"type\":\"session.compaction_complete\"") == 1 && match($0, /"compactionTokensUsed":[{][^{}]*[}]/) {
         print "{\"type\":\"` + copilotCompactionMark + `\",\"data\":{" substr($0, RSTART, RLENGTH) "}}" }' "$@" 2> /dev/null || crunread
   fi
-else
+  ` + recordsRead() + `else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2
 fi
 `

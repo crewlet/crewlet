@@ -214,6 +214,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 		q(paths.HermesRunStart()), q(paths.HermesStateDB()))
 	line(`set -- -c "$sid"; [ "$k" = yes ] || set -- "$@" --create-if-missing`)
 	launch := hermesLaunch(req, paths)
+	b.WriteString(recordsDue())
 	b.WriteString(launchHarness(launch, paths))
 	b.WriteString(hermesDiscard(paths, launch))
 	line(`endgw; hput`)
@@ -320,7 +321,7 @@ gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { rea
 func hermesRecordLines(paths Paths) string {
 	record := shellword.Quote(paths.HermesRecord())
 	return unreadRecordShell + `if crrecord ` + record + `; then sed 's/^/{"type":"` + hermesRequestEvent +
-		`","line":/; s/$/}/' ` + record + " || crunread; fi\n"
+		`","line":/; s/$/}/' ` + record + " || crunread; fi\n" + recordsRead()
 }
 
 // hermesDiscard relaunches the client once where Hermes refused to run the

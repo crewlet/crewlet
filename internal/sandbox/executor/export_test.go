@@ -590,9 +590,21 @@ func HermesCharged(stdout []byte) sandbox.Result {
 // HermesCarryScript is the carry script a Hermes run's box holds.
 var HermesCarryScript = hermesCarryScript
 
+// RecordsDueMark and RecordsReadMark are the lines a script that reads its
+// run's records writes before its harness starts and once it has read them.
+const (
+	RecordsDueMark  = recordsDueMark
+	RecordsReadMark = recordsReadMark
+)
+
 // RecordParts is the parts of h's script that read what the run of session
 // spent off its own records: before its harness starts, and once it exits.
 func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
+	before, after = recordParts(t, h, p, session)
+	return before + recordsDue(), after
+}
+
+func recordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
 	t.Helper()
 	q := shellword.Quote
 	s := "s=" + q(session) + "\n"
@@ -607,8 +619,7 @@ func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ": > " + q(p.GeminiUsageBefore()) + "\n", "node " + q(helper) + " usage " + q(p.GeminiChats()) + " " +
-			q(session) + " " + q(p.GeminiUsageBefore()) + "\n"
+		return s + ": > " + q(p.GeminiUsageBefore()) + "\n", geminiUsage(helper, p) + "\n"
 	case GrokName:
 		return grokRunStart(p), grokDaemonUsage(p)
 	case HermesName:
@@ -618,7 +629,7 @@ func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	case MuseName:
 		childrenBefore, children := museChildUsage(p)
 		tracesBefore, traces := museTraces(p)
-		return s + childrenBefore + tracesBefore, children + traces
+		return s + childrenBefore + tracesBefore, traces + children
 	}
 	t.Fatalf("%s reads no record by its script", h.Name())
 	return "", ""

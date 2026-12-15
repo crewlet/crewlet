@@ -150,6 +150,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	line(`kserver() { p=$(cat %s 2> /dev/null) || p=; case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2> /dev/null && end "$p" ;; esac; }`,
 		q(paths.KimiServerPid()))
 	b.WriteString(home.gate())
+	b.WriteString(recordsDue())
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	line(`kserver; kput; trap - EXIT TERM INT HUP`)
 	line(`%s`, kimiRestoreMCP(paths))
@@ -191,8 +192,12 @@ func kimiUsage(paths Paths) string {
 	return unreadRecordShell + `if command -v awk > /dev/null 2>&1; then
   printf '%s\n' '{"type":"` + kimiUsageMark + `"}'
   if [ -n "$s" ] && crrecords ` + q(paths.KimiSessions()) + `; then
-    if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else for kd in ` + q(paths.KimiSessions()) + `/*; do
-      crdirect "$kd" || continue
+    if ! crplain ` + q(paths.KimiLinesBefore()) + `; then crunread; else
+    # THE WORKSPACE THAT HOLDS THE SESSION (kh), or every one where none does.
+    kimiholds() { [ ! -L "$kd" ] && { [ -e "$kd/$s" ] || [ -L "$kd/$s" ]; }; }
+    kh=; for kd in ` + q(paths.KimiSessions()) + `/*; do kimiholds && kh=1; done
+    for kd in ` + q(paths.KimiSessions()) + `/*; do
+      if [ -n "$kh" ]; then kimiholds || continue; else crdirect "$kd" || continue; fi
       [ -d "$kd" ] && crrecords "$kd/$s" && crrecords "$kd/$s/agents" || continue
       for w in "$kd/$s"/agents/*; do
         if [ -f "$w" ] && [ ! -L "$w" ]; then continue; fi
@@ -204,7 +209,7 @@ func kimiUsage(paths Paths) string {
       done
     done; fi
   fi
-else
+  ` + recordsRead() + `else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2
 fi
 `

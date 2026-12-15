@@ -396,8 +396,11 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 // requests are counted off was not read whole, for reason.
 func uncountedCap(turnCap int, reason sandbox.WithheldReason) string {
 	what := "could not be read where the run left it"
-	if reason == sandbox.WithheldChanged {
+	switch reason {
+	case sandbox.WithheldChanged:
 		what = "changed while it was counted"
+	case sandbox.WithheldUnreached:
+		what = "was not read before its script ended"
 	}
 	return fmt.Sprintf("this run had a turn cap of %d model requests, and its record of them %s, so its "+
 		"requests were not counted", turnCap, what)

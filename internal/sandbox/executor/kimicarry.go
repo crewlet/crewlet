@@ -182,7 +182,8 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 // nothing, and says so ([unreadRecordShell]).
 func kimiLinesBefore(paths Paths) string {
 	q := shellword.Quote
-	return unreadRecordShell + `: > ` + q(paths.KimiLinesBefore()) + `; if [ -n "$s" ]; then kf=; crwhole ` + q(paths.KimiSessions()) +
+	return unreadRecordShell + `: > ` + q(paths.KimiLinesBefore()) + `; if [ -n "$s" ]; then kf= kh=; for kd in ` + q(paths.KimiSessions()) +
+		`/*/"$s"; do [ ! -d "$kd" ] || { kh=1; crwhole "$kd" || kf=1; }; done; [ -n "$kh" ] || crwhole ` + q(paths.KimiSessions()) +
 		` || kf=1; for w in ` + q(paths.KimiSessions()) + `/*/"$s"/agents/*/wire.jsonl; do [ -f "$w" ] || continue; ` +
 		`kb=$(wc -l < "$w") || kf=1; printf '%s %s\n' "${kb##* }" "$w"; done >> ` + q(paths.KimiLinesBefore()) +
 		`; [ -z "$kf" ] || rm -f ` + q(paths.KimiLinesBefore()) + `; fi

@@ -623,9 +623,8 @@ type eventReading struct {
 	lines   streamLines
 	last    *streamLast
 	account *decodedStream
-	// unread is whether the stream said a record of the run unread
-	// ([unreadRecordMark]), a line no decoder is handed.
-	unread bool
+	// records is what the stream's own lines say of the run's records.
+	records recordMarks
 	// own is the transcript of a decoder with none of its own (a suite's).
 	own transcriptLines
 }
@@ -659,8 +658,7 @@ func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 				// The line is what of held its break left, from held's start.
 				e.last.mark(e.lines.taken-int64(len(e.lines.held)), line)
 			}
-			if saysUnreadRecord(line) {
-				e.unread = true
+			if e.records.take(line) {
 				return nil
 			}
 			e.dec.Line(line)
@@ -714,8 +712,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if gapper, ok := events.(spendGapper); ok {
 		out.gap, out.gapWhy = gapper.spendGap()
 	}
-	if out.unread = e.unread; out.unread {
-		out.gap, out.gapWhy = unreadGap(events, out.spent, out.gap, out.gapWhy)
+	if unread, why := e.records.short(); unread != "" {
+		out.unread = unread
+		out.gap, out.gapWhy = unreadGap(events, out.spent, out.gap, out.gapWhy, why)
 	}
 	if reader, ok := events.(contextReader); ok {
 		out.request = reader.request()

@@ -161,9 +161,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				}
 			}
 			before, after := executor.RecordParts(t, c.harness, p, session)
-			refused := ""
+			refused, killed := "", false
 			if refuse != nil {
 				refused = refuse(p, box.bin) + "\n"
+				killed = strings.HasPrefix(refused, killsItself)
 			}
 			if earlier {
 				before = "k=yes\n" + written + refused + before
@@ -178,7 +179,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			script.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			script.Cancel = func() error { return syscall.Kill(-script.Process.Pid, syscall.SIGKILL) }
 			added, err := script.Output()
-			if err != nil {
+			if err != nil && !killed {
 				t.Fatalf("the script's parts failed: %v", err)
 			}
 			stream := requestStreams[c.harness.Name()](1)
@@ -200,7 +201,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if executor.StoreCounted(c.harness) && (failing != nil || c.harness.Name() != executor.HermesName) {
 				// THE LIVE COUNT ASKS THE BOX ALONE, with no stream to say it.
 				live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 1000})).Read(t.Context(), box)
-				if root := os.Geteuid() == 0; (err != nil) != (refuse != nil) && !root && !earlier { // permissions close nothing to root.
+				if root := os.Geteuid() == 0; (err != nil) != (refuse != nil) && !root && !earlier && !killed { // permissions close nothing to root.
 					t.Errorf("the live count read %+v (%v); want an error where a record is refused, and none where none is", live, err)
 				}
 			}
@@ -210,26 +211,26 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			}
 			return res
 		}
-		withheld := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: sandbox.WithheldRefused}
 		whole := func(t *testing.T, res sandbox.Result) {
 			t.Helper()
 			if res.InputTokens != c.in || res.OutputTokens != c.out {
 				t.Errorf("charged %d in, %d out, want its records' %d and %d", res.InputTokens, res.OutputTokens, c.in, c.out)
 			}
-			if !res.Success || res.SpendGapWhy == types.SpendWhyRecordRefused || slices.Contains(res.Withheld, withheld) {
+			if !res.Success || res.SpendGapWhy == types.SpendWhyRecordRefused || len(res.Withheld) > 0 {
 				t.Errorf("success %v (%q), marked %q (%q), withheld %v; want every record read", res.Success, res.Error,
 					res.SpendGap, res.SpendGapWhy, res.Withheld)
 			}
 		}
-		short := func(t *testing.T, res sandbox.Result) {
+		shortFor := func(t *testing.T, res sandbox.Result, reason sandbox.WithheldReason, why types.SpendGapWhy) {
 			t.Helper()
+			withheld := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: reason}
 			want := types.SpendCut
 			if res.InputTokens+res.OutputTokens+res.CacheReadTokens == 0 {
 				want = types.SpendUnknown
 			}
-			if res.SpendGap != want || res.SpendGapWhy != types.SpendWhyRecordRefused {
+			if res.SpendGap != want || res.SpendGapWhy != why {
 				t.Errorf("charged %d in, %d out, marked %q (%q); want %q (%q)", res.InputTokens, res.OutputTokens,
-					res.SpendGap, res.SpendGapWhy, want, types.SpendWhyRecordRefused)
+					res.SpendGap, res.SpendGapWhy, want, why)
 			}
 			if !slices.Contains(res.Withheld, withheld) {
 				t.Errorf("withheld %v, want the record named", res.Withheld)
@@ -238,10 +239,44 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
 			}
 		}
+		short := func(t *testing.T, res sandbox.Result) {
+			t.Helper()
+			shortFor(t, res, sandbox.WithheldRefused, types.SpendWhyRecordRefused)
+		}
 		t.Run(c.harness.Name()+"/as the harness left them", func(t *testing.T) {
 			t.Parallel()
 			whole(t, collect(t, false, nil))
 		})
+		// A SCRIPT THAT ENDED once its harness had, before it read a record.
+		t.Run(c.harness.Name()+"/never read", func(t *testing.T) {
+			t.Parallel()
+			shortFor(t, collect(t, false, func(executor.Paths, string) string { return killsItself }),
+				sandbox.WithheldUnreached, types.SpendWhyRecordUnreached)
+		})
+		// WHAT AN EARLIER RUN LEFT beside this one's record is none of its own,
+		// at its launch or its end: a link, here to what holds the record, or a
+		// directory closed.
+		if root := besideRecords[c.harness.Name()]; root != nil {
+			for how, command := range map[string]string{
+				"a link":             `set -- "$at"/*; ln -s "$1" "$at/stray"`,
+				"a closed directory": `mkdir "$at/stray" && chmod 000 "$at/stray"`,
+			} {
+				stray := func(p executor.Paths, _ string) string {
+					return "at=" + shellword.Quote(root(p)) + "\n" + command
+				}
+				t.Run(c.harness.Name()+"/beside its record/"+how, func(t *testing.T) {
+					t.Parallel()
+					whole(t, collect(t, false, stray))
+				})
+				t.Run(c.harness.Name()+"/beside its record at the launch/"+how, func(t *testing.T) {
+					t.Parallel()
+					if res := collect(t, true, stray); res.InputTokens+res.OutputTokens != 0 || len(res.Withheld) > 0 {
+						t.Errorf("charged %d in, %d out, withheld %v; want none of an earlier run's, and nothing withheld",
+							res.InputTokens, res.OutputTokens, res.Withheld)
+					}
+				})
+			}
+		}
 		for what := range c.refused(executor.Paths{}) {
 			dir := strings.HasSuffix(what, "/")
 			for how, command := range unreadableBy {
@@ -301,6 +336,60 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			} else if res.Success || !strings.Contains(res.Error, "its requests were not counted") || !res.SpendGap.Gapped() {
 				// Its logs unmeasured, it is read off its stream alone.
 				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
+			}
+		})
+	}
+}
+
+// besideRecords is the directory each harness files every session's record
+// below, and finds the run's own in by its name.
+var besideRecords = map[string]func(executor.Paths) string{
+	executor.CodexName: executor.Paths.CodexSessions,
+	executor.KimiName:  executor.Paths.KimiSessions,
+	executor.MuseName:  executor.Paths.MuseSessions,
+}
+
+// killsItself is the shell that ends the script running it at once, as a kill
+// of its job does.
+const killsItself = "kill -s KILL $$"
+
+// EVERY SCRIPT THAT READS ITS RUN'S RECORDS SAYS THAT IT WILL, BEFORE ITS HARNESS
+// STARTS, AND THAT IT HAS, so one ended in between is told from one that read
+// them; a script that reads none says neither. Each runner's whole script runs
+// in a real box over a stand-in for its harness.
+//
+// Mutation: leave either line out of a runner's script, or write the second
+// before the harness is over, and its row goes red.
+func TestAScriptThatReadsRecordsSaysWhenItHas(t *testing.T) {
+	t.Parallel()
+	reads := []string{executor.CodexName, executor.CopilotName, executor.GeminiCLIName, executor.GrokName,
+		executor.HermesName, executor.KimiName, executor.MuseName}
+	for _, name := range executor.Names() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, b, _ := shellRows[name].box(t)
+			seat := seatEnv()
+			seat[shellRows[name].signIn] = "sign-in-placeholder"
+			if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(shellRows[name].scenario)); err != nil {
+				t.Fatal(err)
+			}
+			handle, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "begin", Env: launchEnv(t, name, runner, b, seat)})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			awaitOver(t, runner, b, handle, time.Minute, "a stand-in printing its environment takes seconds")
+			var said []string
+			for line := range strings.Lines(boxFile(t, b, executor.PathsFor(b).Result())) {
+				if line = strings.TrimSpace(line); line == executor.RecordsDueMark || line == executor.RecordsReadMark {
+					said = append(said, line)
+				}
+			}
+			want := []string(nil)
+			if slices.Contains(reads, name) {
+				want = []string{executor.RecordsDueMark, executor.RecordsReadMark}
+			}
+			if !slices.Equal(said, want) {
+				t.Errorf("the script said %q, want %q", said, want)
 			}
 		})
 	}

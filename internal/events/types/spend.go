@@ -78,6 +78,7 @@ const (
 	SpendWhyRecordBehind       SpendGapWhy = "request record behind its stream"
 	SpendWhyRecordChanged      SpendGapWhy = "request record changed while read"
 	SpendWhyRecordRefused      SpendGapWhy = "request record refused by its box"
+	SpendWhyRecordUnreached    SpendGapWhy = "request record not read before its script ended"
 	SpendWhyRecordLineUnread   SpendGapWhy = "request record line unread"
 	SpendWhyRecordTokensUnread SpendGapWhy = "request's tokens unread in its record"
 	SpendWhyUsageLineUnread    SpendGapWhy = "usage line past the read bound"
@@ -96,7 +97,7 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyRolloutUnread, SpendWhyNoResponse, SpendWhyResponsesUnread, SpendWhyReportBefore,
 	SpendWhyReportsMissing, SpendWhyReportAfter, SpendWhyResultUnread, SpendWhyStreamUnended,
 	SpendWhyStreamChanged, SpendWhyStreamRefused, SpendWhyNothingStated, SpendWhyRecordMissing, SpendWhyRecordBehind,
-	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordLineUnread, SpendWhyRecordTokensUnread,
+	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordUnreached, SpendWhyRecordLineUnread, SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
 	SpendWhyMemoryUncounted, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial}
 

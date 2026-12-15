@@ -70,7 +70,7 @@ func grokDaemonPast(paths Paths) string {
 func grokDaemonUsage(paths Paths) string {
 	return unreadRecordShell + `if [ -n "$gsz" ]; then printf '\n%s\n' ` +
 		shellword.Quote(`{"type":"`+grokUsageMark+`"}`) + `; if crplain ` + shellword.Quote(paths.GrokDaemonStart()) +
-		`; then ` + grokDaemonPast(paths) + `; else crunread; fi; fi` + "\n"
+		`; then ` + grokDaemonPast(paths) + `; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
 // storeRequests implements [storeCounted]: the requests the daemon logs gained
