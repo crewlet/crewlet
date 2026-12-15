@@ -14,15 +14,13 @@ import (
 )
 
 // EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE: a row of [harnessMemory]
-// of a valid state, saying what was measured or read and where. A memoryOn row
-// names its root, its scopes and how the box turns it on, and every format it
-// names is one the log's writer keeps ([executorkeep.BuiltinFormats]); a row
-// that is not on names no root, no scope and no format. Every row says whether its
+// of a valid state, saying what was measured or read and where. An on row
+// names its root, its scopes and a format the log's writer keeps
+// ([executorkeep.BuiltinFormats]), no other row any; an on or off row pins its
+// switches or says why it has none (Unswitched). Every row says whether its
 // harness's memory makes calls of its own, an off row pinning what switches
-// them off and a counted one naming its spend reader, and every pin names its
-// layer and what is above it. Every row is a registered runner's.
-//
-// An on or off row with no switch to pin says why instead (Unswitched).
+// them off and a counted one naming its spend reader; every pin names its
+// layer and what is above it; every row is a registered runner's.
 //
 // Mutations, each red: drop a row; leave a row's Why empty; name a format no
 // build keeps; give a memoryNone row a scope; leave a row's background unsaid;
