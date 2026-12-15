@@ -6,7 +6,9 @@
 // process, at most control.guard_frames frames and control.guard_roots closed
 // roots deep; the field sensitive, unknown or safe by facts the page cannot
 // fake in that world. An unknown field takes an id of the boot, by which a
-// person's word lets their typing into it for one hold.
+// person's word lets their typing into it for one hold, while its document
+// lives, or, where its typing may reach a document the guard did not read,
+// until Playwright tells its page that a frame navigated or went (unread).
 // internal/browser/boxhelper/control's package doc carries the argument.
 
 import { send } from "./cdp.mjs"
@@ -95,6 +97,10 @@ const OPAQUE = new Set(["canvas", "embed", "object", "iframe", "frame", "fencedf
 // OWNERS are the elements whose frame the descent enters: DevTools gives a
 // document's element its own frame's id too, which names no frame within.
 const OWNERS = new Set(["iframe", "frame", "object", "embed"])
+// ENDINGS are what Playwright tells a page once a document of it may have
+// ended: a frame of it navigated, or was taken away, which no navigation
+// tells (both pins).
+const ENDINGS = Object.freeze(["framenavigated", "framedetached"])
 const INDICATOR = "-webkit-calendar-picker-indicator"
 
 // FOLLOW answers the element focused under from, a document or a shadow root,
@@ -285,8 +291,11 @@ export class Guard {
     this.frames = new WeakMap()
     // ids are the unknown fields' ids, by field, the last FIELDS_KEPT used,
     // numbered in boot; overrides the person's words, {job, epoch, boot,
-    // ids}, of one hold.
+    // ids}, of one hold; endings, by page, {count}, how many of ENDINGS
+    // Playwright told it since the guard first named a field there whose
+    // typing may reach a document it did not read.
     this.ids = new Map()
+    this.endings = new WeakMap()
     this.next = 1
     this.boot = undefined
     this.overrides = undefined
@@ -301,7 +310,7 @@ export class Guard {
   // tried once more on fresh worlds and sessions, then is unknown, logged
   // without a word of the page.
   async check(record, { copy } = {}) {
-    if (record.session === undefined) return this.unknown(pageKey(record))
+    if (record.session === undefined) return this.unknown(record, pageKey(record))
     for (let attempt = 1; ; attempt++) {
       const at = { key: pageKey(record) }
       try {
@@ -310,7 +319,7 @@ export class Guard {
         this.forget(record)
         if (attempt > 1) {
           this.log("guard_failed", { error: describe(err) })
-          return this.unknown(at.key)
+          return this.unknown(record, at.key)
         }
       }
     }
@@ -339,7 +348,7 @@ export class Guard {
         at.key = key
         const closed = node.shadowRoots?.find((r) => r.shadowRootType === "closed")
         if (closed !== undefined) {
-          if (++roots > this.bounds.guard_roots) return this.unknown(key)
+          if (++roots > this.bounds.guard_roots) return this.unknown(record, key)
           const { object: root } = await send(session, "DOM.resolveNode", {
             backendNodeId: closed.backendNodeId,
             executionContextId: context,
@@ -351,10 +360,10 @@ export class Guard {
             continue
           }
         } else if (node.frameId !== undefined && OWNERS.has(node.localName)) {
-          if (++frames > this.bounds.guard_frames) return this.unknown(key)
+          if (++frames > this.bounds.guard_frames) return this.unknown(record, key)
           if (!tree.loaders.has(node.frameId)) {
             const entered = await this.frameSession(record, node.frameId)
-            if (entered === undefined) return this.unknown(key)
+            if (entered === undefined) return this.unknown(record, key)
             session = entered.session
             touched.add(session)
             tree = entered.tree ?? (await frameTree(session))
@@ -369,7 +378,12 @@ export class Guard {
         if (found.picker === "calendar" && (await onIndicator(session, context, node, group))) {
           found.picker = "indicator"
         }
-        if (found.class === "unknown") found.field = this.idOf(key)
+        // The branch above takes an embed, object or frame that holds a
+        // document, so only a fenced frame comes here holding one unread: a
+        // PDF's plugin is an embed in its viewer's document, read by now.
+        if (found.class === "unknown") {
+          found.field = node.localName === "fencedframe" ? this.unread(record, key) : this.idOf(key)
+        }
         if (copy !== undefined && found.class !== "sensitive") {
           found.copied = await this.selected(session, context, object, copy, group)
         }
@@ -412,13 +426,31 @@ export class Guard {
     return value(session, object, SELECTED, [chars, true], group)
   }
 
-  // unknown is the finding of a field the guard could not read, named by key:
-  // past a bound or in a frame the descent could not enter, the deepest
-  // element; where it failed twice, the deepest it reached; on a page with no
-  // session, the page. It takes text as the browser commits it, once a
-  // person's word names it.
-  unknown(key) {
-    return { class: "unknown", typed: false, inserts: true, picker: "", field: this.idOf(key) }
+  // unknown is the finding of a field the guard could not read on record's
+  // page, named as unread names key: past a bound or in a frame the descent
+  // could not enter, the deepest element; where it failed twice, the deepest
+  // it reached; on a page with no session, the page. It takes text as the
+  // browser commits it, once a person's word names it.
+  unknown(record, key) {
+    return { class: "unknown", typed: false, inserts: true, picker: "", field: this.unread(record, key) }
+  }
+
+  // unread is the id of the field key names on record's page where its
+  // typing may reach a document the guard did not read, whose end key cannot
+  // tell: named anew each time Playwright tells the page that a document of
+  // it may have ended (ENDINGS), whichever frame's, as the guard cannot tell
+  // whose takes the typing, and at a navigation within a document too, told
+  // alike, so a person's word on it ends there, early perhaps. Nothing tells
+  // of a document its page's own script writes over in place, by a
+  // javascript: address or document.open (both pins): a word outlasts it.
+  unread(record, key) {
+    let ended = this.endings.get(record.page)
+    if (ended === undefined) {
+      ended = { count: 0 }
+      this.endings.set(record.page, ended)
+      for (const told of ENDINGS) record.page.on(told, () => ended.count++)
+    }
+    return this.idOf(`${key} after ${ended.count}`)
   }
 
   // world is the guard's world in frameId on session, made once per frame

@@ -528,6 +528,16 @@
 //                                          text, its picker, an unknown
 //                                          field's id; null with no page in
 //                                          view
+//   {"op":"sessionless"}                   the page in view of that supervisor
+//                                          holds no DevTools session of the
+//                                          helper's from now on, as the
+//                                          registry leaves a page whose
+//                                          session failed to open, the one
+//                                          opened or opening let go: its tab
+//   {"op":"framed","url":U,"gone":G}       answer once a frame of the page in
+//                                          view of that supervisor is at U, or
+//                                          with G true once none is, as
+//                                          Playwright tells the page
 //   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
 //                                          fields a, b and a again from N,
 //                                          beside a registry of boot
@@ -537,6 +547,14 @@
 //                                          page whose every DevTools call
 //                                          fails, with how many descents it
 //                                          tried and what it logged
+//   {"op":"field_documents"}               by way the guard may find a
+//                                          field, the ids a guard of its own
+//                                          names the field focused on a
+//                                          stand-in page: read twice, once
+//                                          Playwright told the page a frame of
+//                                          it navigated, once it told one was
+//                                          taken away, and once the frames the
+//                                          session shows hold another document
 //   {"op":"field_words"}                   whether a person's word on f1,
 //                                          said for job J's epoch 1, holds for
 //                                          that hold, for epoch 2, and once
@@ -1305,6 +1323,40 @@ function standIn({ inView = false } = {}) {
     unpin() {},
   }
   return { frame, page, ctx, pages }
+}
+
+// focusing is a stand-in DevTools session showing frames F0 to F<depth>, each
+// holding the document doc.loader names, whose element n, focused in frame
+// n's guard world or inside element n-1's closed root, is as node(n)
+// describes it, saying tag of itself in that world: where tag is undefined,
+// that read fails, as a call to a page going away does.
+function focusing(doc, depth, node, tag) {
+  const n = (id) => Number(String(id).slice(1))
+  const answers = {
+    "Page.getFrameTree": () => ({
+      frameTree: {
+        frame: { id: "F0", loaderId: doc.loader },
+        childFrames: Array.from({ length: depth }, (_, i) => ({ frame: { id: `F${i + 1}`, loaderId: doc.loader } })),
+      },
+    }),
+    "Page.createIsolatedWorld": ({ frameId }) => ({ executionContextId: n(frameId) }),
+    "Runtime.evaluate": ({ contextId }) => ({ result: { objectId: `e${contextId}` } }),
+    "DOM.describeNode": ({ objectId }) => ({ node: { backendNodeId: n(objectId), ...node(n(objectId)) } }),
+    "DOM.resolveNode": ({ backendNodeId }) => ({ object: { objectId: `r${backendNodeId}` } }),
+    "Runtime.callFunctionOn": ({ objectId, returnByValue }) => {
+      if (returnByValue !== true) return { result: { objectId: `e${n(objectId) + 1}` } }
+      if (tag === undefined) throw new Error("the probe's page went away")
+      return { result: { value: { tag } } }
+    },
+    "Runtime.releaseObjectGroup": () => ({}),
+  }
+  return {
+    send: async (method, params = {}) => {
+      if (!Object.hasOwn(answers, method)) throw new Error(`the probe's page answers no ${method}`)
+      return answers[method](params)
+    },
+    detach: async () => {},
+  }
 }
 
 const commands = {
@@ -2268,6 +2320,38 @@ const commands = {
     const record = attachedControl?.view.pages.view
     return { focused: record === undefined ? null : await attachedControl.guard.check(record) }
   },
+  // sessionless leaves the page in view with no session of the helper's, as
+  // the registry's open does once it fails: one it sets later is let go.
+  sessionless() {
+    const record = attachedControl?.view.pages.view
+    if (record === undefined) throw new Error("no page is in view")
+    const opened = record.session
+    Object.defineProperty(record, "session", {
+      configurable: true,
+      get: () => undefined,
+      set: (session) => void session?.detach().catch(() => {}),
+    })
+    opened?.detach().catch(() => {})
+    return { tab: record.id }
+  },
+  // framed answers once a frame of the page in view is at url, or with gone
+  // once none is: Playwright sets a frame's address, or forgets the frame, as
+  // it tells the page, in one turn.
+  async framed({ url, gone = false }) {
+    const page = attachedControl?.view.pages.view?.page
+    if (page === undefined) throw new Error("no page is in view")
+    const tells = ["framenavigated", "framedetached"]
+    await new Promise((resolve) => {
+      const told = () => {
+        if (page.frames().some((frame) => frame.url() === url) === gone) return
+        for (const event of tells) page.off(event, told)
+        resolve()
+      }
+      for (const event of tells) page.on(event, told)
+      told()
+    })
+    return { url }
+  },
   // field_ids is the guard's ids of fields a, b and a again from next,
   // beside a registry of boot 00000000000000f0 that draws 00000000000000a1
   // next, and its finding on a page whose every DevTools call fails, each
@@ -2288,8 +2372,58 @@ const commands = {
         throw new Error(`the probe's page answers no ${method}`)
       },
     }
-    const failed = await g.check({ id: "t1", session: failing })
+    const failed = await g.check({ id: "t1", page: standIn().page, session: failing })
     return { ids, boot: pages.boot, failed, tried, logged }
+  },
+  // field_documents is, by way, the guard's ids of the field focused on a
+  // stand-in page, on a guard of its own: read twice, once Playwright told the
+  // page a frame of it navigated, once it told one was taken away, and once
+  // the frames the session shows hold another document: on a page with no
+  // session (sessionless), every DevTools call failing (failing), the descent
+  // failing once it described an element (failed_after), past the closed
+  // roots' and the frames' bounds (past_roots, past_frames), at a frame it
+  // cannot enter (not_entered), and on a fenced frame, a plugin's embed and a
+  // canvas its world classes unknown.
+  async field_documents() {
+    const bounds = (await readConfig(folder)).control
+    // ways are each way's session, or the focus a session focusing shows.
+    const ways = {
+      sessionless: undefined,
+      failing: { send: async (method) => Promise.reject(new Error(`the probe's page answers no ${method}`)) },
+      failed_after: { node: () => ({ localName: "div" }) },
+      past_roots: {
+        node: (n) => ({ localName: "div", shadowRoots: [{ shadowRootType: "closed", backendNodeId: n }] }),
+      },
+      past_frames: { node: (n) => ({ localName: "iframe", frameId: `F${n + 1}` }) },
+      not_entered: { node: () => ({ localName: "iframe", frameId: "X1" }) },
+      fenced: { node: () => ({ localName: "fencedframe" }), tag: "fencedframe" },
+      embed: { node: () => ({ localName: "embed" }), tag: "embed" },
+      canvas: { node: () => ({ localName: "canvas" }), tag: "canvas" },
+    }
+    const ids = {}
+    for (const [way, focus] of Object.entries(ways)) {
+      const boot = "00000000000000f0"
+      const pages = new Pages({ boot, newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
+      const g = new guard.Guard({ pages, log: () => {}, bounds })
+      const main = {}
+      const page = Object.assign(new EventEmitter(), {
+        frames: () => [main],
+        mainFrame: () => main,
+        context: () => ({ newCDPSession: async () => Promise.reject(new Error("the probe opens no session")) }),
+      })
+      const doc = { loader: "L1" }
+      const session = focus?.node === undefined ? focus : focusing(doc, bounds.guard_frames, focus.node, focus.tag)
+      const record = { id: "t1", page, session }
+      const field = async () => (await g.check(record)).field
+      ids[way] = [await field(), await field()]
+      for (const told of ["framenavigated", "framedetached"]) {
+        page.emit(told, main)
+        ids[way].push(await field())
+      }
+      doc.loader = "L2"
+      ids[way].push(await field())
+    }
+    return { ids }
   },
   // field_words is whether a person's word on f1, said for job J's epoch 1,
   // holds for that hold, for epoch 2, and once the registry, of boot
