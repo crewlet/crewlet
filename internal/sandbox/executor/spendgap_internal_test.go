@@ -13,7 +13,7 @@ import (
 func gapOf(dec interface {
 	Decoder
 	spendGapper
-}, text string) (types.SpendGap, string) {
+}, text string) (types.SpendGap, types.SpendGapWhy) {
 	decodeAll(dec, []byte(text))
 	return dec.spendGap()
 }
@@ -244,6 +244,8 @@ func TestARecordChargedRunIsMarkedWhereItsRecordFallsShort(t *testing.T) {
 			types.SpendWhyRecordMissing},
 		{"a record behind its stream", some, 3, &recordSpend{spend: *some, requests: 2}, "", types.SpendCut,
 			types.SpendWhyRecordBehind},
+		{"a record behind a stream that stated nothing", nil, 3, &recordSpend{spend: *some, requests: 2}, "",
+			types.SpendUnknown, types.SpendWhyRecordBehind},
 		{"a record with a line unread", nil, 2, &recordSpend{spend: *some, requests: 3, unread: 1}, "",
 			types.SpendCut, types.SpendWhyRecordUnread},
 		{"a record with tokens unread", nil, 2, &recordSpend{spend: *some, requests: 3, uncharged: 1}, "",
