@@ -1244,11 +1244,14 @@ const (
 	// sealed to move while this node's restores stayed busy past the launch's
 	// wait.
 	NextBoxUnrestored NextBox = "unrestored"
+	// NextBoxMismatch is a new box, the one the last turn left no longer
+	// fitting this turn's harness, cell, image or setup steps.
+	NextBoxMismatch NextBox = "mismatch"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored}
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1321,6 +1324,10 @@ func BuildNextTurn(m NextTurn) string {
 			w.WriteString("The box your last " + said.turn + " left was sealed to move with this " +
 				"conversation, but this node was restoring as many boxes as it holds at once for longer " +
 				"than a launch waits, so it was not restored. ")
+		case NextBoxMismatch:
+			w.WriteString("The box your last " + said.turn + " left was kept, but what this " + said.turn +
+				" runs with has changed since (its harness, its box's image or setup steps), so that box no" +
+				" longer fits and was let go. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {

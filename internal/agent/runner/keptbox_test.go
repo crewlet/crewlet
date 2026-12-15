@@ -71,10 +71,11 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 // phase's record holds, of the briefs a next turn is written, the one for the
 // box its launch says it got ([runner.SessionDecision]): its last turn's box,
 // as kept or made again, or a new one whose last box was taken, is on another
-// node or is gone, else any new box.
+// node, is gone or no longer fits, else any new box.
 //
 // Mutation: publish Brief for a recreated box, or Replaced for a box gone,
-// taken, elsewhere or not moved by its keeper, and a case goes red.
+// taken, elsewhere, not moved by its keeper or no longer fitting, and a case
+// goes red.
 func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 	t.Parallel()
 	basis := baseBasis
@@ -104,6 +105,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Unsealed }},
 		"its node's restores busy": {d: runner.SessionDecision{Moved: executorkeep.BoxRestoreBusy, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Unrestored }},
+		"no longer fitting": {d: runner.SessionDecision{Moved: executorkeep.BoxMismatch, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Mismatch }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

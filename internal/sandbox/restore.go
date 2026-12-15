@@ -1311,9 +1311,10 @@ type SessionContinuation struct {
 	// ([executorkeep.BoxTaken]), another node keeps ([executorkeep.BoxElsewhere]),
 	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
 	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
-	// restores ([executorkeep.BoxRestoreBusy]): Replaced's, saying so. ""
-	// hands Replaced.
-	Taken, Elsewhere, Gone, Unsealed, Unrestored string
+	// restores ([executorkeep.BoxRestoreBusy]), or that no longer fits the
+	// launch ([executorkeep.BoxMismatch]): Replaced's, saying so. "" hands
+	// Replaced.
+	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch string
 
 	// Recreated is Brief where the box's container was made again over its
 	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
@@ -2242,6 +2243,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
 	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":
 		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
+	case req.keptLoss == executorkeep.BoxMismatch && want.Mismatch != "":
+		brief, moved = want.Mismatch, executorkeep.BoxMismatch
 	}
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,

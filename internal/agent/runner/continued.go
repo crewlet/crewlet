@@ -642,6 +642,13 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
 	}
+	if base.Box != nil || base.KeptOn != "" || base.Sealed != nil {
+		// A BOX KEPT OR SEALED that no longer fits this turn's harness, cell,
+		// image or setup: the take's or the restore's to judge.
+		mismatch := next
+		mismatch.Box = prompts.NextBoxMismatch
+		out.Mismatch = prompts.BuildNextTurn(mismatch) + "\n\n" + fresh
+	}
 	if sealed := base.Sealed; sealed != nil {
 		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
 		// with the paths its scan removed as the box's own code named them;
@@ -2115,6 +2122,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
 			case d.Moved == executorkeep.BoxRestoreBusy:
 				handed = prompts.Prompt{Text: b.kept.Unrestored}
+			case d.Moved == executorkeep.BoxMismatch:
+				handed = prompts.Prompt{Text: b.kept.Mismatch}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

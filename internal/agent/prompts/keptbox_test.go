@@ -69,6 +69,13 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 	}
 
+	mismatch := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxMismatch})
+	for _, want := range []string{"has changed since", "no longer fits", "You are in a new box"} {
+		if !strings.Contains(mismatch, want) {
+			t.Errorf("the lead of a run whose box no longer fits lacks %q:\n%s", want, mismatch)
+		}
+	}
+
 	unsealed := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnsealed})
 	for _, want := range []string{"sealed to move with this conversation", "could not be read back whole",
 		"You are in a new box"} {

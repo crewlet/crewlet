@@ -1,13 +1,13 @@
 [
   {"name": "a box kept here", "box": true, "kept_on": true,
-   "leads": ["Brief", "Elsewhere", "Gone", "Recreated", "Replaced", "Taken"]},
+   "leads": ["Brief", "Elsewhere", "Gone", "Mismatch", "Recreated", "Replaced", "Taken"]},
   {"name": "a box kept here, its end naming no node", "box": true,
-   "leads": ["Brief", "Gone", "Recreated", "Replaced", "Taken"]},
+   "leads": ["Brief", "Gone", "Mismatch", "Recreated", "Replaced", "Taken"]},
   {"name": "a sealed box", "sealed": true, "kept_on": true,
-   "leads": ["Elsewhere", "Gone", "Replaced", "Restored", "Taken", "Unrestored", "Unsealed"]},
+   "leads": ["Elsewhere", "Gone", "Mismatch", "Replaced", "Restored", "Taken", "Unrestored", "Unsealed"]},
   {"name": "a sealed box, its end naming no node", "sealed": true,
-   "leads": ["Replaced", "Restored", "Taken", "Unrestored", "Unsealed"]},
+   "leads": ["Mismatch", "Replaced", "Restored", "Taken", "Unrestored", "Unsealed"]},
   {"name": "a box kept on a node, none waiting here", "kept_on": true,
-   "leads": ["Elsewhere", "Gone", "Replaced", "Taken"]},
+   "leads": ["Elsewhere", "Gone", "Mismatch", "Replaced", "Taken"]},
   {"name": "no box kept", "leads": ["Replaced"]}
 ]
