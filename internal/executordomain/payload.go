@@ -308,7 +308,9 @@ type HarnessEntries struct {
 func (f HarnessPut) Inline() bool { return f.Object == "" }
 
 // BoxArchive names, takes or releases the sealed box a turn left (ADR-0204),
-// on its conversation's subject, at [BoxArchiveVersion].
+// on its conversation's subject: at [boxArchiveVersion], or a name carrying
+// its memory record at [boxArchiveMemoryVersion]; [BoxArchiveVersion] is the
+// higher, which its writers' gate asks of every reader.
 //
 // NAME writes the turn's row ([executorkeep.BoxArchiveRow]) while the turn's
 // session row still names a session, then releases the seat's oldest

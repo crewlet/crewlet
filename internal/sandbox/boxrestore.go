@@ -363,6 +363,13 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	case row.BoxSince.IsZero() || sealedSince(row).StoodFor(runsNow, KeptBoxMaxAge):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseAged)
 		return keptTake{reason: executorkeep.BoxAged}, true
+	case row.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness):
+		// NO RECORD TO BRING ITS MEMORY BACK BY, for good: refused before the
+		// take and the restore, and released as a mismatch is.
+		log.WarnContext(ctx, "sandbox_sealed_setup_unknown", "turn_id", req.Turn.TurnID, "sealed_turn", row.Turn,
+			"detail", "the sealed box names no memory record, so the launch starts in a new box")
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
+		return keptTake{reason: executorkeep.BoxSetupUnknown}, true
 	}
 	// ONE OF THE NODE'S RESTORES, waited for before the take, so a launch
 	// that waits past [RestoreWait] has taken nothing: it starts in a new box,
@@ -413,6 +420,14 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		since: sealedSince(row), setupLost: lost}, true
 }
 
+// revertsSetup says whether a box taken for harness is brought back to its
+// last setup ([SetupReverter.RevertsSetup]).
+func revertsSetup(m *Manager, harness string) bool {
+	runner, err := m.RunnerFor(harness)
+	reverter, ok := runner.(SetupReverter)
+	return err == nil && ok && reverter.RevertsSetup()
+}
+
 // dropRestored deletes a box restored for a launch that cannot use it.
 func (c *Coordinator) dropRestored(ctx context.Context, m *Manager, placement Placement, box string) {
 	kill, cancel := detached(ctx)
@@ -455,8 +470,7 @@ func (c *Coordinator) sealedLoss(ctx context.Context, row executorkeep.BoxArchiv
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
 		return executorkeep.BoxMismatch
 	case errors.Is(err, ErrSetupUnknown):
-		// Left to its session's release, the seat's budget or the age sweep,
-		// as a failed restore is: no release reason names it.
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch) // its record is not the engine's, for good
 		return executorkeep.BoxSetupUnknown
 	}
 	return executorkeep.BoxFailed

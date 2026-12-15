@@ -416,9 +416,11 @@ type SessionContinuation struct {
 	// home is gone, Unsealed where its sealed home could not be read back,
 	// Unrestored where the node's restores stayed busy past the launch's wait,
 	// Mismatch where it no longer fits this turn, Unreachable where no node
-	// mounted its storage in time, Elsewhere where another node keeps it.
+	// mounted its storage in time, SetupUnknown where the box, kept or sealed,
+	// names no record of its setup to bring its harness's shared memory back
+	// to, and Elsewhere where another node keeps it ([BaseBasis.KeptOn]).
 	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
-	Unreachable string
+	Unreachable, SetupUnknown string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing

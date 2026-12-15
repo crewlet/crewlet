@@ -103,6 +103,13 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 	}
 
+	setupUnknown := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxSetupUnknown})
+	for _, want := range []string{"could not be brought back to its setup", "You are in a new box"} {
+		if !strings.Contains(setupUnknown, want) {
+			t.Errorf("the lead of a run whose last box's setup is unknown lacks %q:\n%s", want, setupUnknown)
+		}
+	}
+
 	taken := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxTaken})
 	for _, want := range []string{"went on with another conversation's turn", "You are in a new box",
 		"FRESH checkout"} {

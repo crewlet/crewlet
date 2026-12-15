@@ -52,6 +52,16 @@ type NewBoxArchive struct {
 	Budget int64
 }
 
+// NewBoxArchiveOf is the name of row's sealed box under the seat's budget:
+// every field the row's name records, so the engine's port drops none of the
+// sandbox's row on its way to the log.
+func NewBoxArchiveOf(row executorkeep.BoxArchiveRow, budget int64) NewBoxArchive {
+	return NewBoxArchive{Handle: row.Handle, Turn: row.Turn, ConversationKey: row.ConversationKey,
+		Object: row.Object, Base: row.Base, BaseKey: row.BaseKey, ImageID: row.ImageID, Harness: row.Harness,
+		Cell: row.Cell, Setup: row.Setup, BoxSince: row.BoxSince, LeftOut: row.LeftOut,
+		LeftOutMore: row.LeftOutMore, MemoryLaunch: row.MemoryLaunch, Budget: budget}
+}
+
 // validate refuses an archive the rows could not name.
 func (n NewBoxArchive) validate() error {
 	if err := checkTurn(n.Handle, n.Turn, n.ConversationKey, ""); err != nil {

@@ -638,12 +638,13 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		// gone, whether before this probe or after. The keeper's record says
 		// which, so they are the sandbox's to pick (internal/sandbox's
 		// takeKeptBox).
-		taken, gone, unreachable := next, next, next
+		taken, gone, unreachable, setupUnknown := next, next, next, next
 		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
-		unreachable.Box = prompts.NextBoxUnreachable
+		unreachable.Box, setupUnknown.Box = prompts.NextBoxUnreachable, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
 		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
+		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
 	}
 	if base.Box != nil || base.KeptOn != "" || base.BoxLost || base.Sealed != nil {
 		// A BOX KEPT OR SEALED that no longer fits this turn's harness, cell,
@@ -664,12 +665,13 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
-		taken, unsealed, unrestored := next, next, next
+		taken, unsealed, unrestored, setupUnknown := next, next, next, next
 		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
-		unrestored.Box = prompts.NextBoxUnrestored
+		unrestored.Box, setupUnknown.Box = prompts.NextBoxUnrestored, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
 		out.Unrestored = prompts.BuildNextTurn(unrestored) + "\n\n" + fresh
+		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
@@ -2129,6 +2131,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Unrestored}
 			case d.Moved == executorkeep.BoxMismatch:
 				handed = prompts.Prompt{Text: b.kept.Mismatch}
+			case d.Moved == executorkeep.BoxSetupUnknown:
+				handed = prompts.Prompt{Text: b.kept.SetupUnknown}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

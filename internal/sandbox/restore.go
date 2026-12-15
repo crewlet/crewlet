@@ -1306,16 +1306,17 @@ type SessionContinuation struct {
 	// gone; Replaced in every other box.
 	Base bool
 
-	// Taken, Elsewhere, Gone, Unsealed and Unrestored are the run's prompt for
-	// a Base launch in a new box whose last turn's box another turn took first
-	// ([executorkeep.BoxTaken]), another node keeps ([executorkeep.BoxElsewhere]),
-	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
-	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
-	// restores ([executorkeep.BoxRestoreBusy]), or that no longer fits the
-	// launch ([executorkeep.BoxMismatch]), or whose storage no node could mount
-	// in time ([executorkeep.BoxClaimUnreachable]): Replaced's, saying so. ""
-	// hands Replaced.
-	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable string
+	// Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable and
+	// SetupUnknown are the run's prompt for a Base launch in a new box whose
+	// last turn's box another turn took first ([executorkeep.BoxTaken]), another
+	// node keeps ([executorkeep.BoxElsewhere]), whose home is gone
+	// ([executorkeep.BoxGone]), whose sealed home could not be read back
+	// ([executorkeep.BoxArchiveMissing]) or waited past the node's restores
+	// ([executorkeep.BoxRestoreBusy]), that no longer fits the launch
+	// ([executorkeep.BoxMismatch]), whose storage no node could mount in time
+	// ([executorkeep.BoxClaimUnreachable]), or that named no setup to bring back
+	// ([executorkeep.BoxSetupUnknown]): Replaced's, saying so. "" hands Replaced.
+	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable, SetupUnknown string
 
 	// Recreated is Brief where the box was made again over its home (a
 	// container made again, [executorkeep.BoxRecreated], or a kubernetes
@@ -1484,8 +1485,9 @@ type LaunchDecision struct {
 	// [executorkeep.BoxClaimUnreachable], handed [SessionContinuation.Unreachable],
 	// [executorkeep.BoxMismatch], handed [SessionContinuation.Mismatch],
 	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
-	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
-	// "" for every other brief.
+	// [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored],
+	// or [executorkeep.BoxSetupUnknown], handed
+	// [SessionContinuation.SetupUnknown]; "" for every other brief.
 	Moved executorkeep.BoxLoss
 
 	// Exact says the brief handed is one told by a reading of what the session
@@ -2251,6 +2253,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
 	case req.keptLoss == executorkeep.BoxMismatch && want.Mismatch != "":
 		brief, moved = want.Mismatch, executorkeep.BoxMismatch
+	case req.keptLoss == executorkeep.BoxSetupUnknown && want.SetupUnknown != "":
+		brief, moved = want.SetupUnknown, executorkeep.BoxSetupUnknown
 	}
 	carried := &CarriedSession{Archive: archive, Body: body, Replace: replace}
 	return continuedLaunch{brief: brief, fresh: req.Brief, session: base.SessionID, inPlace: inPlace,

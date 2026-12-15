@@ -864,19 +864,22 @@ func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox,
 	return runner, lost, ApplySetup(ctx, box, steps, req.Spec.Env)
 }
 
-// SetupReverter is a runner that brings a kept box's harness memory back to
-// the box's last setup before the take runs its steps again: each shared
-// scope to what the listing of the launch whose record digest from names
-// holds, judged by content and put back from that launch's copy. lost names
-// each scope it could not; [ErrSetupUnknown] is a last listing not had,
-// whose box is not taken.
+// SetupReverter is a runner that brings a box a next turn takes, kept or
+// restored from its seal, back to the box's last setup before its steps run
+// again: each shared scope of its harness's memory to what the listing of the
+// launch whose record digest from names holds, judged by content and put back
+// from that launch's copy. lost names each scope it could not;
+// [ErrSetupUnknown] is a last listing not had, whose box is not taken.
+// RevertsSetup says whether the harness has such a scope, so a box naming no
+// record is refused before it is taken.
 type SetupReverter interface {
 	RevertSetup(ctx context.Context, box Sandbox, from string) (lost []string, err error)
+	RevertsSetup() bool
 }
 
-// ErrSetupUnknown is a kept box whose last launch's setup listing is unknown:
-// what of its harness's shared memory is the setup's cannot be told.
-var ErrSetupUnknown = errors.New("sandbox: the kept box's last setup listing is unknown")
+// ErrSetupUnknown is a box whose last launch's setup listing is unknown: what
+// of its harness's shared memory is the setup's cannot be told.
+var ErrSetupUnknown = errors.New("sandbox: the box's last setup listing is unknown")
 
 // keptOf is the record of the box turn left on this node's disk, false for
 // none: the node's file alone, never a cell's own records ([selfRecording]).

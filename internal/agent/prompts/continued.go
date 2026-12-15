@@ -1251,11 +1251,16 @@ const (
 	// kept on storage no node could mount within the launch's wait, or gone
 	// from under it.
 	NextBoxUnreachable NextBox = "unreachable"
+	// NextBoxSetupUnknown is a new box, the one the last turn left, kept or
+	// sealed, naming no record of its setup that its harness's shared memory
+	// could be brought back to.
+	NextBoxSetupUnknown NextBox = "setup_unknown"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable}
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable,
+	NextBoxSetupUnknown}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1335,6 +1340,10 @@ func BuildNextTurn(m NextTurn) string {
 		case NextBoxUnreachable:
 			w.WriteString("The box your last " + said.turn + " left was kept on storage that no node " +
 				"could reach in time, so it is gone. ")
+		case NextBoxSetupUnknown:
+			w.WriteString("The box your last " + said.turn + " left could not be brought back to its setup: " +
+				"what its setup put in your harness's memory beside yours could no longer be told, so it was " +
+				"not used. ")
 		}
 		w.WriteString("You are in a new box")
 		if m.Checkout == "" {
