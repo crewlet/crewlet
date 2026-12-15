@@ -1,0 +1,13 @@
+-- A kept box names its last launch's memory record.
+--
+-- `memory_launch` is the digest of the record of what the box's last job's
+-- launch restored of its harness's memory (sandbox.KeptBox.MemoryLaunch).
+-- The turn that takes the box brings its shared memory scopes back to that
+-- launch's setup listing before its own setup steps run, so a row without it
+-- is a box whose setup is unknown, and no take reverts it.
+--
+-- NO BACKFILL: no row written before this build names a launch, and '' is
+-- what such a row means.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as every column of kept_boxes.
+ALTER TABLE kept_boxes ADD COLUMN memory_launch TEXT NOT NULL DEFAULT '';

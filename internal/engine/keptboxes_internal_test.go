@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -26,15 +26,21 @@ func keptRecord(box, turn string, at time.Time) sandbox.KeptBox {
 		RemovedMore: 2}
 }
 
-// A KEPT BOX'S RECORD OUTLIVES ITS NODE'S RESTART, whole, in the node's own
-// file. Mutation: drop a column from Keep's write, and the record read back
-// after the reopen differs.
+// A KEPT BOX'S RECORD OUTLIVES ITS NODE'S RESTART, every field of it, in the
+// node's own file. The record sets every field and the read is compared field
+// by field over [sandbox.KeptBox] by reflection, so a field added later and
+// left out of Keep or List fails here. Mutation: drop memory_launch from
+// Keep's write, and the record read back names no launch.
 func TestAKeptBoxsRecordOutlivesItsNodesRestart(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "node.db")
 	db := storetest.OpenNode(t, path, store.Options{})
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	want := keptRecord("box-1", "turn-1", at)
+	want.TakenBy, want.Gone, want.MemoryLaunch = "turn-2", executorkeep.BoxTaken, "sha256:launch"
+	for _, name := range keptFieldsUnset(want) {
+		t.Errorf("the record leaves %s unset, so its round trip proves nothing: set it", name)
+	}
 	if err := (keptBoxes{db: db}).Keep(t.Context(), want); err != nil {
 		t.Fatalf("Keep: %v", err)
 	}
@@ -50,12 +56,81 @@ func TestAKeptBoxsRecordOutlivesItsNodesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(got) != 1 || !slices.Equal(got[0].Removed, want.Removed) || got[0].Box != want.Box ||
-		got[0].Turn != want.Turn || got[0].SetupKey != want.SetupKey || got[0].ImageID != want.ImageID ||
-		got[0].Bytes != want.Bytes || !got[0].KeptAt.Equal(want.KeptAt) || !got[0].BoxSince.Equal(want.BoxSince) ||
-		got[0].RemovedMore != want.RemovedMore || got[0].Placement != want.Placement || got[0].Handle != want.Handle {
-		t.Fatalf("after the restart the records are %+v, want [%+v]", got, want)
+	if len(got) != 1 {
+		t.Fatalf("after the restart the node keeps %d records, want 1: %+v", len(got), got)
 	}
+	for _, name := range keptFieldsDiffering(got[0], want) {
+		t.Errorf("after the restart %s differs: got %+v, want %+v", name, got[0], want)
+	}
+}
+
+// A KEPT BOX KEPT AGAIN IS RECORDED AS ITS LATEST KEEP, every field: the
+// turn that took it keeps it at its end under the same box, and the next take
+// reverts by that keep's launch. The second keep changes every field but the
+// box. Mutation: drop memory_launch from Keep's conflict update, and the
+// record still names the first keep's launch.
+func TestAKeptBoxKeptAgainIsRecordedAsItsLatestKeep(t *testing.T) {
+	t.Parallel()
+	kept := keptBoxes{db: storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	first := keptRecord("box-1", "turn-1", at)
+	first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
+	again := sandbox.KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
+		Placement: sandbox.Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
+		KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
+		Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3", Gone: executorkeep.BoxTaken,
+		MemoryLaunch: "sha256:launch-2"}
+	if unset := keptFieldsUnset(first); len(unset) != 0 {
+		t.Fatalf("the first keep leaves %v unset", unset)
+	}
+	if d := keptFieldsDiffering(first, again); len(d) != reflect.TypeFor[sandbox.KeptBox]().NumField()-1 {
+		t.Fatalf("the second keep changes %v; it must change every field but Box", d)
+	}
+	for _, rec := range []sandbox.KeptBox{first, again} {
+		if err := kept.Keep(t.Context(), rec); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+	}
+	got, err := kept.List(t.Context())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("the node keeps %d records of one box, want 1: %+v", len(got), got)
+	}
+	for _, name := range keptFieldsDiffering(got[0], again) {
+		t.Errorf("after the second keep %s differs: got %+v, want %+v", name, got[0], again)
+	}
+}
+
+// keptFieldsUnset names the fields of k at their zero value.
+func keptFieldsUnset(k sandbox.KeptBox) []string {
+	v := reflect.ValueOf(k)
+	var unset []string
+	for i := range v.NumField() {
+		if v.Field(i).IsZero() {
+			unset = append(unset, v.Type().Field(i).Name)
+		}
+	}
+	return unset
+}
+
+// keptFieldsDiffering names the fields of a and b that differ: by a field's
+// own Equal where its type has one (an instant), else by deep equality.
+func keptFieldsDiffering(a, b sandbox.KeptBox) []string {
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	var differ []string
+	for i := range va.NumField() {
+		fa, fb := va.Field(i), vb.Field(i)
+		same := reflect.DeepEqual(fa.Interface(), fb.Interface())
+		if eq := fa.MethodByName("Equal"); eq.IsValid() {
+			same = eq.Call([]reflect.Value{fb})[0].Bool()
+		}
+		if !same {
+			differ = append(differ, va.Type().Field(i).Name)
+		}
+	}
+	return differ
 }
 
 // ONE NEXT TURN TAKES A KEPT BOX, however many race for it, and none takes it
