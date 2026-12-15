@@ -70,6 +70,80 @@ type memoryLaunch struct {
 	// launch resolved it ([memoryScope.Key]); a keyed scope it does not name
 	// was neither restored nor is taken.
 	Keys map[string]string `json:"keys,omitempty"`
+
+	// Setup is each file the box's setup left in a shared scope, by its path
+	// under the box's home, with its digest ([memorySetup]): the setup's,
+	// never the seat's. Nil is a setup no listing was read for, whose shared
+	// scopes are neither emptied, restored nor taken
+	// ([executorkeep.LeftSetupUnknown]); empty is one that left nothing, so
+	// it is never omitted.
+	Setup map[string]string `json:"setup"`
+}
+
+// memorySetup is what box's setup left in row's shared scopes, by path under
+// the box's home and digest, as src says to read it: listed in a box made for
+// this job, before anything of the seat's runs in it; else carried from the
+// record of the job the box was made for, read before the clear removes it
+// and only where its digest is the one the engine holds. Nil, the listing
+// unknown, where row shares no scope, src is the zero value, that record is
+// not the engine's, or the listing is past what a clear lists.
+func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	src sandbox.MemorySetup) (map[string]string, error) {
+	scopes := sharedListScopes(paths, row)
+	switch {
+	case !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }):
+		return nil, nil
+	case src.Made:
+		read, err := listScopes(ctx, box, paths, row, nil, scopes, memoryListEach(), memoryClearListingMaxBytes)
+		if err != nil || !read.complete {
+			return nil, err
+		}
+		out := make(map[string]string, len(read.files)+len(read.tooLarge)+len(read.unread))
+		for p, content := range read.files {
+			out[row.homeRel(paths, p)] = executorkeep.FileDigest(content)
+		}
+		for _, p := range slices.Concat(read.tooLarge, read.unread) {
+			out[row.homeRel(paths, p)] = ""
+		}
+		return out, nil
+	case src.From == "":
+		return nil, nil
+	}
+	// A RECORD NOT THE ONE THE ENGINE HOLDS carries nothing: what the box's
+	// code may have written is never the setup's.
+	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
+	if err != nil {
+		return nil, fmt.Errorf("reading the box's memory record for its setup listing: %w", err)
+	}
+	var rec memoryLaunch
+	if memoryLaunchDigest(raw) != src.From || json.Unmarshal(raw, &rec) != nil {
+		rec = memoryLaunch{}
+	}
+	return rec.Setup, nil
+}
+
+// sharedListScopes is how a listing finds row's shared scopes: never keyed,
+// and never one in a checkout, which is the repository's.
+func sharedListScopes(paths Paths, row memoryStore) []memoryListScope {
+	var out []memoryListScope
+	for _, ls := range memoryListScopes(paths, row, nil) {
+		if sc, _ := row.scopeOf(paths, ls.stored); sc.Shared && ls.checkout == "" {
+			out = append(out, ls)
+		}
+	}
+	return out
+}
+
+// homeRel is rel, a path under row's root, as a path under the box's home.
+func (row memoryStore) homeRel(paths Paths, rel string) string {
+	return strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")
+}
+
+// sharedUnknown reports whether p lies in a shared scope of row, in a launch
+// whose setup listing is unknown.
+func (row memoryStore) sharedUnknown(paths Paths, p string, setup map[string]string) bool {
+	scope, in := row.scopeOf(paths, p)
+	return in && scope.Shared && setup == nil
 }
 
 // memoryListingMaxBytes bounds what a take reads of a listing: the set's
@@ -102,6 +176,16 @@ func (m memoryRead) listed() map[string]bool {
 	for _, p := range slices.Concat(m.tooLarge, m.unread) {
 		out[p] = true
 	}
+	return out
+}
+
+// without is m less every path drop holds.
+func (m memoryRead) without(drop func(string) bool) memoryRead {
+	out := m
+	out.files = maps.Clone(m.files)
+	maps.DeleteFunc(out.files, func(p, _ string) bool { return drop(p) })
+	out.tooLarge = slices.DeleteFunc(slices.Clone(m.tooLarge), drop)
+	out.unread = slices.DeleteFunc(slices.Clone(m.unread), drop)
 	return out
 }
 
@@ -296,11 +380,19 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 // stored set is the seat's memory, and what an earlier job left in the box
 // was taken at its end or is lost with it. A shared scope keeps what its
 // owners are shown to own ([Runner.clearShared]).
-func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest) error {
-	q := shellword.Quote
-	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " + q(paths.memoryOwnerRead())
+func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	req sandbox.RunRequest) (map[string]string, error) {
 	row, on := memoryOf(r.harness.Name())
 	on = on && req.Memory != nil
+	var setup map[string]string
+	if on {
+		var err error
+		if setup, err = memorySetup(ctx, box, paths, row, req.MemorySetup); err != nil {
+			return nil, err
+		}
+	}
+	q := shellword.Quote
+	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " + q(paths.memoryOwnerRead())
 	if on {
 		for _, s := range row.Scopes {
 			if s.Shared {
@@ -314,10 +406,10 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			cmd += " && " + rm
 		}
 	}
-	if err := execOK(ctx, box, cmd, "emptying the seat's memory"); err != nil || !on {
-		return err
+	if err := execOK(ctx, box, cmd, "emptying the seat's memory"); err != nil || !on || setup == nil {
+		return setup, err
 	}
-	return r.clearShared(ctx, box, paths, row, req)
+	return setup, r.clearShared(ctx, box, paths, row, req, setup)
 }
 
 // clearShared empties row's shared scopes in box of everything no owner is
@@ -325,16 +417,11 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 // left there would otherwise load into this seat's run, and be taken for its
 // own. Kept are the harness's own files ([memoryStore.Others]) and its state
 // ([memoryStore.Never]), what the run's script installs ([memoryStore.Installs]),
-// and what the box's setup left there ([sandbox.RunRequest.SetupListing]);
-// a directory emptied is removed. A scope in a checkout is the repository's.
+// and what the box's setup left there (setup, [memorySetup]); a directory
+// emptied is removed. A scope in a checkout is the repository's.
 func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	req sandbox.RunRequest) error {
-	var scopes []memoryListScope
-	for _, ls := range memoryListScopes(paths, row, nil) {
-		if sc, _ := row.scopeOf(paths, ls.stored); sc.Shared && ls.checkout == "" {
-			scopes = append(scopes, ls)
-		}
-	}
+	req sandbox.RunRequest, setup map[string]string) error {
+	scopes := sharedListScopes(paths, row)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -363,8 +450,8 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	listed := read.listed()
 	kept := map[string]bool{}
 	for p := range listed {
-		_, setup := req.SetupListing[strings.TrimPrefix(path.Join(root, p), paths.Home+"/")]
-		kept[p] = setup || seeded[p] || installedIn(installs, p)
+		_, placed := setup[row.homeRel(paths, p)]
+		kept[p] = placed || seeded[p] || installedIn(installs, p)
 	}
 	// A SKILL NO OWNER NAMES GOES WHOLE, its never-listed state (.git, its
 	// dependencies) with it, unless something kept lies under it.
@@ -423,7 +510,7 @@ const memoryRemoveCommandBytes = 64 << 10
 // restore, answering its record's digest; empty where the launch carries no
 // memory.
 func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
-	req sandbox.RunRequest) (string, error) {
+	req sandbox.RunRequest, setup map[string]string) (string, error) {
 	mem := req.Memory
 	row, on := memoryOf(r.harness.Name())
 	if !on || mem == nil {
@@ -438,7 +525,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		return "", err
 	}
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
-		Base: map[string]executorkeep.FileBase{}, Keys: keys}
+		Base: map[string]executorkeep.FileBase{}, Keys: keys, Setup: setup}
 	for p, content := range delivered.files {
 		rec.Delivered[p] = executorkeep.FileDigest(content)
 	}
@@ -464,7 +551,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		_, isDelivered := rec.Delivered[f.Path]
 		scope, in := row.scopeOf(paths, f.Path)
 		at, placed := row.toBox(f.Path, keys)
-		if !in || !placed || isDelivered || installedIn(rec.Installed, f.Path) ||
+		if !in || !placed || isDelivered || installedIn(rec.Installed, f.Path) || row.sharedUnknown(paths, f.Path, setup) ||
 			slices.Contains(delivered.inCheckout, scope.stored()) || !executorkeep.ValidHarnessPath(f.Path) {
 			continue
 		}
@@ -616,6 +703,13 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		skipped[p] = true
 		take.LeftOut.Add(p, executorkeep.LeftInCheckout)
 	}
+	for _, s := range row.Scopes {
+		if s.Shared && rec.Setup == nil {
+			skipped[s.stored()] = true
+			take.LeftOut.Add(s.stored(), executorkeep.LeftSetupUnknown)
+		}
+	}
+	read = read.without(func(p string) bool { return row.sharedUnknown(paths, p, rec.Setup) })
 	for i, p := range read.otherKeys {
 		if i == memoryOtherKeysNamedMax {
 			take.LeftOut.Count(len(read.otherKeys) - i)
@@ -652,6 +746,12 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			}
 			continue
 		}
+		if was, ok := rec.Setup[row.homeRel(paths, p)]; ok {
+			if was != "" && was != executorkeep.FileDigest(content) {
+				take.LeftOut.Add(p, executorkeep.LeftDelivered)
+			}
+			continue
+		}
 		if seeded[p] {
 			continue
 		}
@@ -677,13 +777,18 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		}
 		take.Changes = append(take.Changes, change)
 	}
+	theirs := func(p string) bool {
+		_, delivered := rec.Delivered[p]
+		_, placed := rec.Setup[row.homeRel(paths, p)]
+		return delivered || placed || seeded[p] || installedIn(rec.Installed, p)
+	}
 	for _, p := range read.tooLarge {
-		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
+		if !theirs(p) {
 			take.LeftOut.Add(p, executorkeep.LeftTooLarge)
 		}
 	}
 	for _, p := range read.unread {
-		if _, ok := rec.Delivered[p]; !ok && !seeded[p] && !installedIn(rec.Installed, p) {
+		if !theirs(p) {
 			take.LeftOut.Add(p, executorkeep.LeftBadPath)
 		}
 	}

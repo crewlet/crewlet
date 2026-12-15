@@ -28,6 +28,10 @@ func memoryBox(t *testing.T) (*Runner, sandbox.Sandbox, string) {
 
 // put writes content at rel under dir on the host, as a harness or a config
 // in the box would.
+// noSetup is the setup listing of a box whose setup left nothing: known,
+// and empty.
+var noSetup = map[string]string{}
+
 func put(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	p := filepath.Join(dir, rel)
@@ -78,10 +82,10 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 		{Path: "build.md", Content: "make build\n"},
 		{Path: "gone.md", Content: "to be deleted\n"},
 	}}
-	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
-	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	digest, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup)
 	if err != nil || digest == "" {
 		t.Fatalf("restoreMemory = %q, %v", digest, err)
 	}
@@ -161,11 +165,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		{Path: "delivered.md", Content: "the seat's copy\n"},
 		{Path: "own.md", Content: "the seat's own\n"},
 	}}
-	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
 	put(t, dir, "delivered.md", "the launch's copy\n")
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
@@ -189,10 +193,10 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
 	r2, box2, dir2 := memoryBox(t)
 	put(t, dir2, "kept.md", "the box's own\n")
-	if err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
+	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}); err != nil || digest != "" {
+	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}, noSetup); err != nil || digest != "" {
 		t.Fatalf("a launch carrying no memory restored %q, %v", digest, err)
 	}
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
@@ -214,10 +218,10 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	ctx := t.Context()
 	paths := PathsFor(box)
 	mem := &sandbox.HarnessMemory{}
-	if err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
 		t.Fatal(err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
@@ -256,10 +260,10 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	paths := PathsFor(box)
 	launcher := NewClaudeCode()
 	mem := &sandbox.HarnessMemory{}
-	if err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	if _, err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
 		t.Fatal(err)
 	}
-	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	launch, err := launcher.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup)
 	if err != nil {
 		t.Fatal(err)
 	}

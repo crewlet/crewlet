@@ -1211,6 +1211,22 @@ type CallIdentifier interface{ CallIDMeta() string }
 // early. EXPORTED so a runner asserts it implements it.
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
+// MemorySetup says where a job's listing of what its box's setup left in the
+// harness's shared memory comes from. Taken in the box after its last setup
+// step and before anything of the seat's runs, it is never taken again over a
+// home a job wrote in: a box a later job continues in carries the listing of
+// the job it was made for, by that job's record. The zero value is neither,
+// a listing unknown ([executorkeep.LeftSetupUnknown]).
+type MemorySetup struct {
+	// Made is a box made for this job, its setup just applied: the runner
+	// lists it before its clear.
+	Made bool
+	// From is the digest of the record ([RunHandle.MemoryLaunch]) of the job
+	// the box was made for, or that carried its listing on; empty where that
+	// job restored no memory.
+	From string
+}
+
 // RunRequest is one launch's inputs.
 //
 // NEVER PERSISTED: a run is started once, by the node that launched it, and
@@ -1303,12 +1319,9 @@ type RunRequest struct {
 	// launch carries none: the runner then neither restores nor takes it.
 	Memory *HarnessMemory
 
-	// SetupListing is each file the box's setup left in a shared scope of
-	// its runner's memory, by its path under the box's home, with its
-	// digest: the setup's, which a launch's clear keeps where it removes
-	// what no owner names (internal/sandbox/executor/harnesscarry.go). Nil
-	// where no listing was recorded, which keeps nothing a setup placed.
-	SetupListing map[string]string
+	// MemorySetup is where the runner's listing of what the box's setup left
+	// in the harness's shared memory comes from (harnesscarry.go).
+	MemorySetup MemorySetup
 
 	// WebDenied is the entry's `web_tools: denied`: the runner hands its
 	// harness none of the harness's own web tools, as the entry's runs on the

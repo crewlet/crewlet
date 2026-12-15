@@ -383,12 +383,17 @@ const (
 	// LeftInCheckout is a memory directory inside a repository's checkout:
 	// the repository's to keep, not the seat's, so neither restored nor taken.
 	LeftInCheckout LeftOutReason = "in_checkout"
+
+	// LeftSetupUnknown is a memory directory the harness shares with the
+	// box's setup, in a box whose setup the engine cannot list: what of it is
+	// the setup's is not known, so it is neither emptied, restored nor taken.
+	LeftSetupUnknown LeftOutReason = "setup_unknown"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout}
+	LeftInCheckout, LeftSetupUnknown}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

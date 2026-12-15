@@ -3532,6 +3532,11 @@ type PriorBox struct {
 	// the reset removed ([openNotes]): that job is over, so the launch reports each
 	// ([CoordinatorOptions.WakesEnded]), and its delivery runs as a turn of its own.
 	Wakes []RunNote
+
+	// MemoryLaunch is the digest of the box's record of what that job's
+	// launch restored of its harness's memory ([LaunchRecord.MemoryLaunch]),
+	// whose setup listing a job continuing in the box carries ([MemorySetup]).
+	MemoryLaunch string
 }
 
 // KeptBoxMaxAge is how old a turn's box may be ([PendingRun.BoxSince]) for a

@@ -77,6 +77,11 @@ type KeptBox struct {
 	// kept until the session is released so the next turn is told why.
 	TakenBy string
 	Gone    executorkeep.BoxLoss
+
+	// MemoryLaunch is the digest of the record of what its last job's
+	// launch restored of its harness's memory ([LaunchRecord.MemoryLaunch]),
+	// whose setup listing the job taking the box carries ([MemorySetup]).
+	MemoryLaunch string
 }
 
 // waiting reports whether k's box is on the node and no turn has taken it.
@@ -290,7 +295,7 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) bool {
 	record := KeptBox{Box: run.SandboxID, Seat: run.AgentID, Handle: run.AgentHandle, Turn: run.TurnID,
 		Harness: run.Harness, Placement: Placement(run.Placement), ImageID: facts.ImageID,
 		SetupKey: facts.SetupKey, Bytes: facts.Bytes, KeptAt: c.now().UTC(), BoxSince: run.BoxSince,
-		Removed: removed, RemovedMore: more}
+		Removed: removed, RemovedMore: more, MemoryLaunch: run.Launch.MemoryLaunch}
 	if err := c.kept.store.Keep(ctx, record); err != nil {
 		c.notKept(ctx, run, fmt.Errorf("its record could not be written to the node's file: %w", err))
 		return false
@@ -526,6 +531,8 @@ type keptTake struct {
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
 	// row keeps ([BoxRef.Since]).
 	since coord.Stored[coord.InRuns]
+	// memoryLaunch is a kept box's [KeptBox.MemoryLaunch].
+	memoryLaunch string
 }
 
 // takeKept takes the box the turn's base turn left, for a launch that continues
@@ -671,7 +678,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
-	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince}
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, memoryLaunch: r.MemoryLaunch}
 }
 
 // keptOf is the record of the box turn left on this node, false for none: what
