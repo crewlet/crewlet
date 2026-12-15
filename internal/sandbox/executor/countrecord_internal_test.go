@@ -61,8 +61,8 @@ func TestACollectedRequestRecordStandsForOneVersionOfItsFile(t *testing.T) {
 					}
 				}}
 			}
-			count, unheld, _, changed, err := New(QwenCode{}).collectedRecords(t.Context(), b,
-				sandbox.RequestCount{}, turnCap)
+			got, err := New(QwenCode{}).collectedRecords(t.Context(), b, sandbox.RequestCount{}, turnCap)
+			count, unheld, changed := got.count, got.unheld, got.changed
 			switch {
 			case err != nil:
 				t.Fatal(err)

@@ -138,6 +138,14 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		"grok", "--output-format", "streaming-json",
 		// No run asks: a headless one that would is refused the call.
 		"--always-approve", "--no-auto-update",
+		// NO MEMORY-V2: its capture is a model request after every turn and its
+		// Dream more, none in the session's count, and the store is carried by
+		// nobody. The flag outranks GROK_MEMORY, every config layer and so the
+		// remote managed setting below them (measured on 2.0.15: 0 capture
+		// calls). Only a requirements.toml outranks it: an org's signed one,
+		// /etc/grok's, or an unsigned ~/.grok/requirements.toml for the one
+		// launch it is there at, as Grok deletes it then (measured).
+		"--no-memory",
 		"--disallowed-tools", q(strings.Join(grokDenied, ",")),
 	}
 	if req.WebDenied {
