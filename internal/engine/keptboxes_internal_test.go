@@ -83,7 +83,7 @@ func TestAKeptBoxKeptAgainIsRecordedAsItsLatestKeep(t *testing.T) {
 	if unset := keptFieldsUnset(first); len(unset) != 0 {
 		t.Fatalf("the first keep leaves %v unset", unset)
 	}
-	if d := keptFieldsDiffering(first, again); len(d) != reflect.TypeFor[sandbox.KeptBox]().NumField()-1 {
+	if d := keptFieldsDiffering(first, again); len(d) != len(keptStoredFields())-1 {
 		t.Fatalf("the second keep changes %v; it must change every field but Box", d)
 	}
 	for _, rec := range []sandbox.KeptBox{first, again} {
@@ -103,31 +103,44 @@ func TestAKeptBoxKeptAgainIsRecordedAsItsLatestKeep(t *testing.T) {
 	}
 }
 
-// keptFieldsUnset names the fields of k at their zero value.
+// keptStoredFields is every field of [sandbox.KeptBox] the node's record
+// holds: the exported ones. The unexported are the kubernetes cell's claim
+// on a home and a box end's own note, which a node file never holds.
+func keptStoredFields() []reflect.StructField {
+	var stored []reflect.StructField
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[sandbox.KeptBox]()) {
+		if f.IsExported() {
+			stored = append(stored, f)
+		}
+	}
+	return stored
+}
+
+// keptFieldsUnset names the stored fields of k at their zero value.
 func keptFieldsUnset(k sandbox.KeptBox) []string {
 	v := reflect.ValueOf(k)
 	var unset []string
-	for i := range v.NumField() {
-		if v.Field(i).IsZero() {
-			unset = append(unset, v.Type().Field(i).Name)
+	for _, f := range keptStoredFields() {
+		if v.FieldByIndex(f.Index).IsZero() {
+			unset = append(unset, f.Name)
 		}
 	}
 	return unset
 }
 
-// keptFieldsDiffering names the fields of a and b that differ: by a field's
-// own Equal where its type has one (an instant), else by deep equality.
+// keptFieldsDiffering names the stored fields of a and b that differ: by a
+// field's own Equal where its type has one (an instant), else deep equality.
 func keptFieldsDiffering(a, b sandbox.KeptBox) []string {
 	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
 	var differ []string
-	for i := range va.NumField() {
-		fa, fb := va.Field(i), vb.Field(i)
+	for _, f := range keptStoredFields() {
+		fa, fb := va.FieldByIndex(f.Index), vb.FieldByIndex(f.Index)
 		same := reflect.DeepEqual(fa.Interface(), fb.Interface())
 		if eq := fa.MethodByName("Equal"); eq.IsValid() {
 			same = eq.Call([]reflect.Value{fb})[0].Bool()
 		}
 		if !same {
-			differ = append(differ, va.Type().Field(i).Name)
+			differ = append(differ, f.Name)
 		}
 	}
 	return differ
