@@ -613,3 +613,64 @@ func TestAHermesHandKeepsToItsShareOfTheTurnBudgetLessHermessHints(t *testing.T)
 		}
 	}
 }
+
+// hermesAuxProbe registers the plugin with a stand-in of Hermes's plugin
+// context and hands it, as 0.23.3 does, one loop response, one compression's
+// summary (an auxiliary call) and one auxiliary attempt that failed with no
+// response.
+const hermesAuxProbe = `import importlib.util, os, sys
+os.environ["CREWLET_HERMES_PLUGIN"] = sys.argv[2]
+spec = importlib.util.spec_from_file_location("crewlet_plugin", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+hooks = {}
+class Ctx:
+    def register_hook(self, name, fn, **kw):
+        hooks[name] = fn
+m.register(Ctx())
+hooks["post_api_request"](session_id="run", api_request_id="r1", turn_id="t1", model="m", finish_reason="stop",
+                          context_length=100000, usage={"input_tokens": 600, "output_tokens": 7,
+                          "cache_read_tokens": 400, "cache_write_tokens": 0}, response={})
+hooks["post_auxiliary_call"](session_id="run", api_request_id="r2", aux_task="compression", model="m",
+                             usage={"input_tokens": 80004, "output_tokens": 11, "cache_read_tokens": 0,
+                             "cache_write_tokens": 0, "prompt_tokens": 80004, "total_tokens": 80015})
+hooks["post_auxiliary_call"](session_id="run", api_request_id="r3", aux_task="compression", model="m",
+                             usage=None, error="attempt ended without a response")
+`
+
+// HERMES'S PLUGIN RECORDS EVERY REQUEST THE RUN SPENDS ON, an auxiliary call's
+// too: a compression's summary reports only to post_auxiliary_call (measured
+// on 0.23.3), so the run is charged and counted it beside its loop's
+// responses; an attempt that failed with no response is neither.
+//
+// Mutation: leave post_auxiliary_call unregistered, or record an attempt that
+// stated no usage, and the run's spend or count is wrong.
+func TestHermesChargesAndCountsAnAuxiliaryCallOnce(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's plugin", "install python3")
+	plugin, settings := hermesPluginOf(t, sandbox.RunRequest{})
+	dir := t.TempDir()
+	record := filepath.Join(dir, "hermes-requests.jsonl")
+	settings["record"] = record
+	settingsFile := filepath.Join(dir, "settings.json")
+	raw, _ := json.Marshal(settings)
+	if err := os.WriteFile(settingsFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(python, "-I", "-c", hermesAuxProbe, plugin, settingsFile).CombinedOutput(); err != nil {
+		t.Fatalf("the plugin's hooks: %v: %s", err, out)
+	}
+	lines, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := `{"type": "result", "session_id": "run", "exit_code": 0, "text": "done"}` + "\n"
+	for _, l := range strings.Split(strings.TrimSpace(string(lines)), "\n") {
+		stream += `{"type":"crewlet.hermes_request","line":` + l + "}\n"
+	}
+	res := executor.HermesCharged([]byte(stream))
+	if res.InputTokens != 600+400+80004 || res.CacheReadTokens != 400 || res.OutputTokens != 7+11 || res.Turns != 2 {
+		t.Errorf("charged in %d (cache %d), out %d over %d requests; want 81004 (400), 18 over the loop's and the "+
+			"summary's 2", res.InputTokens, res.CacheReadTokens, res.OutputTokens, res.Turns)
+	}
+}

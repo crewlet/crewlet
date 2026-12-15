@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -190,11 +191,13 @@ db.commit()
 // past where the run began, but the notes Hermes writes as one, an
 // interrupt's and a failed turn's, which no answer carries the marks of
 // (measured on 0.23.3); never another session's rows, and none of a store
-// holding no messages.
+// holding no messages. Added to them, the auxiliary calls the run's plugin
+// recorded (a compression's summary), which leave no row, but never the
+// loop's responses the record also holds, nor a line torn mid-write.
 //
 // Mutation: count every assistant row, count the run's newest session alone,
-// count its compaction lineage alone, or count from the store's first row,
-// and the count is not 4.
+// count its compaction lineage alone, count from the store's first row, or
+// count every record line, and the count is not 4 and 6.
 func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
@@ -202,10 +205,11 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesStore, db).CombinedOutput(); err != nil {
 		t.Fatalf("writing the store: %v: %s", err, out)
 	}
+	record := filepath.Join(t.TempDir(), "hermes-requests.jsonl")
 	count := func(dbPath, after string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), python, "-I", "hermes_carry.py", "requests", dbPath, "t",
-			after).CombinedOutput()
+			after, record).CombinedOutput()
 		if err != nil {
 			t.Fatalf("hermes_carry.py requests: %v: %s", err, out)
 		}
@@ -216,5 +220,15 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	}
 	if got := count(filepath.Join(t.TempDir(), "none.db"), "0"); got != "crewlet-carry ok 0" {
 		t.Errorf("a store not there reads %q, want none", got)
+	}
+	lines := `{"api_request_id":"a1","turn_id":"t","usage":{"input_tokens":5}}` + "\n" +
+		`{"api_request_id":"a2","aux_task":"compression","usage":{"input_tokens":80004}}` + "\n" +
+		`{"api_request_id":"a3","aux_task":"title_generation","usage":{"input_tokens":9}}` + "\n" +
+		`{"api_request_id":"a4","aux_task":"compre`
+	if err := os.WriteFile(record, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(db, "1"); got != "crewlet-carry ok 6" {
+		t.Errorf("the run's answers and recorded auxiliary calls read %q, want 4 and 2", got)
 	}
 }
