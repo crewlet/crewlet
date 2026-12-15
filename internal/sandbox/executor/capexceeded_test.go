@@ -150,14 +150,18 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 		}
 	}
 	if h.Name() == executor.GrokName {
-		// ITS SESSION'S usage.json BESIDE IT, which its collection counts: as
-		// many model calls as the stream's `end` states, the run a resume.
+		// ITS DAEMON LOGS BESIDE IT, asked through the box, which its
+		// collection counts: as many requests as the stream's `end` states.
 		made := 0
 		if m := regexp.MustCompile(`"modelCalls":([0-9]+)`).FindStringSubmatch(stream); m != nil {
 			made, _ = strconv.Atoi(m[1])
 		}
-		b.Put(p.GrokRunStart()+"/session", fixtureSession+"\n")
-		b.Put(p.GrokSessions()+"/"+fixtureSession+"/usage.json", fmt.Sprintf(`{"session":{"modelCalls":%d}}`, made))
+		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if strings.Contains(cmd, "daemon-logs") {
+				return sandbox.ExecResult{Stdout: fmt.Sprintf("requests %d\n", made)}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
 	}
 	if h.Name() == executor.OpenCodeName {
 		// ITS COUNT PLUGIN'S COUNTER BESIDE IT, loaded: a request for each step

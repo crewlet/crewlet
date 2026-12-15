@@ -81,8 +81,8 @@ const grokRecordMark = "crewlet.main_record"
 // words of the main agent's last request that called no tool, off the main
 // session's record the script adds after the mark ([grokMainRecord]), and off
 // the stream only where it added none; how it ended, off its `end`, any
-// `error` and the cap's event; the calls for its transcript; its spend, off
-// every request's `usage`.
+// `error` and the cap's event; the calls for its transcript; its spend and
+// count, off the daemon log lines the script adds ([grokDaemon]).
 type grokEvents struct {
 	undecidedLines
 
@@ -110,10 +110,11 @@ type grokEvents struct {
 	calls peakMap[string, museCall]
 	seq   int
 
-	// spent is every `usage` line's: a subagent's ride the run's one stream,
-	// untagged (measured on 2.0.15), and are its spend; calls is the end's
-	// count of the run's model calls ([grokEvents.Requests]); spentLines
-	// whether any `usage` line was read.
+	// daemon is the run's requests off its daemon logs. spent is every
+	// `usage` line's, a subagent's among them, untagged (measured on 2.0.15),
+	// read where daemon holds no figure; modelCalls is the end's count;
+	// spentLines whether any `usage` line was read.
+	daemon     grokDaemon
 	spent      grokUsage
 	modelCalls int
 	spentLines bool
@@ -137,6 +138,10 @@ func (d *grokEvents) Entries(end bool) []string {
 // that made a call, so it takes the answer back.
 func (d *grokEvents) Skipped(line LongLine) {
 	n, bound := line.Size, line.Bound
+	if d.daemon.read && !d.marked {
+		d.daemon.partial = true
+		return
+	}
 	if lineType(line) == "" {
 		d.undecided++
 	}
@@ -149,15 +154,21 @@ func (d *grokEvents) Skipped(line LongLine) {
 
 // Line implements [Decoder].
 func (d *grokEvents) Line(line []byte) {
-	if len(bytes.TrimSpace(line)) == 0 {
+	trimmed := bytes.TrimSpace(line)
+	switch {
+	case len(trimmed) == 0:
 		return
-	}
-	if d.marked {
+	case d.marked:
 		d.record(line)
 		return
-	}
-	if bytes.Equal(bytes.TrimSpace(line), []byte(`{"type":"`+grokRecordMark+`"}`)) {
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokRecordMark+`"}`)):
 		d.marked = true
+		return
+	case bytes.Equal(trimmed, []byte(`{"type":"`+grokUsageMark+`"}`)):
+		d.daemon.read = true
+		return
+	case d.daemon.read:
+		d.daemon.line(trimmed)
 		return
 	}
 	d.sawLine = true
@@ -314,13 +325,23 @@ func (d *grokEvents) spend(u grokUsage) {
 	d.spent.Output += u.Output
 }
 
-// runSpend is the run's own spend ([runSpender]): every `usage` line's, its
-// subagents' included, the prompt not served from the cache as Grok states it.
-// Stated wherever a line was read. The session-title request and a
-// compaction's state no `usage` (measured on 2.0.15), so the run is charged
-// the rest of its requests. Grok's `end` total omits a background subagent's
-// and says `usage_is_incomplete`, so it is not read.
+// daemonFigure reports whether the daemon lines are the run's whole spend and
+// count: the script added them, each read, and none missing where the stream
+// shows a request answered (a log not where the run reads it).
+func (d *grokEvents) daemonFigure() bool {
+	return d.daemon.read && !d.daemon.partial && (len(d.daemon.seen) > 0 || d.spent == grokUsage{})
+}
+
+// runSpend is the run's own spend ([runSpender]): its daemon lines'
+// ([grokDaemon]), else, a lower bound, every `usage` line's, its subagents'
+// included, the prompt not served from the cache as Grok states it, stated
+// wherever a line was read; the session-title request and a compaction's state
+// no `usage` (measured on 2.0.15). Grok's `end` total omits a background
+// subagent's and says `usage_is_incomplete`, so it is not read.
 func (d *grokEvents) runSpend() (runSpend, bool) {
+	if d.daemonFigure() {
+		return d.daemon.spent, true
+	}
 	if !d.spentLines {
 		return runSpend{}, false
 	}
@@ -336,12 +357,17 @@ func (d *grokEvents) limitReport() string { return d.limit }
 // `error`, which 2.0.15 prints with no `end` after it (measured).
 func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "" }
 
-// Requests implements [Decoder]: the model calls the run's `end` counts, its
-// main agent's and a foreground subagent's (measured on 2.0.15), none before
-// it. The run's count is its session's ([Grok.storeRequests]), which a live
-// count and the collection read in this one's place; this one is the result's
-// turns alone.
-func (d *grokEvents) Requests() int { return d.modelCalls }
+// Requests implements [Decoder]: the run's daemon lines ([grokDaemon]), else
+// the model calls its `end` counts, its main agent's and a foreground
+// subagent's (measured on 2.0.15), none before it. The cap's count is the
+// logs' read live ([Grok.storeRequests]), which a live count and the
+// collection read in this one's place; this one is the result's turns alone.
+func (d *grokEvents) Requests() int {
+	if d.daemonFigure() {
+		return len(d.daemon.seen)
+	}
+	return d.modelCalls
+}
 
 // InFlight implements [Decoder]: none, as Grok's own --max-turns stops before
 // the next request (measured on 2.0.15: a cap of 3, 3 requests of its loop).
@@ -360,11 +386,11 @@ func (d *grokEvents) Result() sandbox.Result {
 	if d.marked {
 		text = d.recorded
 	}
-	// TURNS ARE THE PROVIDER CALLS THE END COUNTS (tokens.LaunchCalls), a
-	// foreground subagent's included; Grok's own `num_turns` counts the main
-	// agent's alone.
+	// TURNS ARE THE PROVIDER CALLS (tokens.LaunchCalls), every agent's
+	// ([grokEvents.Requests]); Grok's own `num_turns` counts the main agent's
+	// alone.
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text),
-		Turns: d.modelCalls}
+		Turns: d.Requests()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
