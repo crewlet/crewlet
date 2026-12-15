@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -315,5 +316,47 @@ func TestNothingAgyLoadsAgentsOrPluginsFromIsCarried(t *testing.T) {
 		if row.neverCarried(p) {
 			t.Errorf("%s is held never carried, though agy loads no agent or plugin from it", p)
 		}
+	}
+}
+
+// A CHAIN'S MEMORY NOTE NAMES EACH CARRYING HARNESS ONCE, in chain order:
+// whichever member a launch picks finds its own note, a chain naming one
+// harness twice is told once, and a harness whose memory is not carried, or
+// that needs no note, adds nothing a run of it could act on wrongly.
+func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
+	t.Parallel()
+	rows := map[string]memoryStore{
+		"told":   {State: memoryOn, Told: "TOLD keeps it here."},
+		"second": {State: memoryOn, Told: "SECOND keeps it there."},
+		"silent": {State: memoryOn},
+		"off":    {State: memoryOff, Told: "OFF would say this."},
+	}
+	for _, tc := range []struct {
+		chain []string
+		want  string
+	}{
+		{[]string{"told"}, "TOLD keeps it here."},
+		{[]string{"silent"}, ""},
+		{[]string{"told", "told"}, "TOLD keeps it here."},
+		{[]string{"second", "silent", "told", "second"}, "SECOND keeps it there.\nTOLD keeps it here."},
+		{[]string{"off", "unknown"}, ""},
+	} {
+		if got := memoryNotes(rows, tc.chain); got != tc.want {
+			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)
+		}
+	}
+}
+
+// EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
+// ([prompts.MemoryNoteTokens]): a chain may name every carrying harness, and a
+// longer note added later fails here rather than past the executor prompt's
+// budget, which is measured with that room and no more.
+func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
+	t.Parallel()
+	all := memoryNotes(harnessMemory, Names())
+	if !prompts.MemoryNoteFits(all) {
+		t.Errorf("the runners' memory notes together are ~%d code points, past the %d tokens the "+
+			"executor prompt's budget charges for them (prompts.MemoryNoteTokens): shorten a note, "+
+			"or raise the room with its reason", len([]rune(all)), prompts.MemoryNoteTokens)
 	}
 }

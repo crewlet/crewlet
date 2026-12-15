@@ -134,6 +134,12 @@ type memoryStore struct {
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
 
+	// Told is where and how the harness keeps what the seat saves, in words
+	// naming the harness, for a memoryOn harness that would not otherwise find
+	// it: the seat's prompt carries it ([MemoryNotes]). Constant: nothing a
+	// company configures or a person writes goes into it.
+	Told string
+
 	// WebMarks are what the run's stream holds where its harness called its
 	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
 	// which a take flags as words read from outside the company that no
@@ -302,6 +308,28 @@ func (row memoryStore) neverCarried(rel string) bool {
 		}
 	}
 	return false
+}
+
+// MemoryNotes is the note the seat's prompt carries for its executor chain's
+// runners, in chain order: each carrying runner's Told, once, however often
+// the chain names it ([prompts.ExecutorInput.MemoryNote]).
+func MemoryNotes(runners []string) string {
+	return memoryNotes(harnessMemory, runners)
+}
+
+// memoryNotes is [MemoryNotes] over rows.
+func memoryNotes(rows map[string]memoryStore, runners []string) string {
+	var notes []string
+	seen := map[string]bool{}
+	for _, r := range runners {
+		row, ok := rows[r]
+		if !ok || seen[r] || row.State != memoryOn || row.Told == "" {
+			continue
+		}
+		seen[r] = true
+		notes = append(notes, row.Told)
+	}
+	return strings.Join(notes, "\n")
 }
 
 // memoryOf is runner's row, and whether its memory is on and carried.
