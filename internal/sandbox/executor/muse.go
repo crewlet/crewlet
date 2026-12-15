@@ -386,8 +386,8 @@ func museSessionGate(session Session, paths Paths, rewired bool) string {
 // add to its stream (the script's stdout) what its subagents spent: before
 // the launch, the number of lines of every subagent's record the session
 // already holds ([Paths.MuseChildLines]); after it, the mark
-// ([museChildMark]) and every `model_completed` record past those lines, the
-// requests this process's subagents made. Muse's `run.usage` counts the main
+// ([museChildMark]) and every `model_completed` record and compaction candidate
+// past those lines, the requests this process's subagents made. Muse's `run.usage` counts the main
 // thread alone and its stream carries nothing of a child (measured on 1.4.25),
 // so these are the rest of the run's spend ([museEvents.runSpend]).
 func museChildUsage(paths Paths) (before, after string) {
@@ -399,21 +399,22 @@ func museChildUsage(paths Paths) (before, after string) {
 	after = museFind(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
 		`if [ -n "$x" ] && [ -d "$x/subagent" ]; then find "$x/subagent" -type f -name session.jsonl 2> /dev/null | ` +
 		`while IFS= read -r f; do n=$(sed -n "s|^ *\([0-9][0-9]*\) $f\$|\1|p" ` + lines + ` | head -n 1); n=${n:-0}; ` +
-		linesPast("n", `"$f"`) + ` | grep -F '"kind":"model_completed"'; done; fi` + "\n"
+		linesPast("n", `"$f"`) + ` | grep -F -e '"kind":"model_completed"' -e ` + q(museCandidateNeedle) + `; done; fi` + "\n"
 	return before, after
 }
 
 // museTraces is the two parts of a run's script around its harness that read
-// its model requests off the main thread's session.jsonl ([museTraceKind]):
-// before the launch, the file's lines as the run begins (mb); after it, on an
-// end too, the run's own traces added to the stream ([museTraceEvent]).
+// its model requests off the main thread's session.jsonl ([museTraceKind],
+// [museCompactions]): before the launch, the file's lines as the run begins
+// (mb); after it, on an end too, the run's own traces and compaction
+// candidates added to the stream ([museTraceEvent]).
 func museTraces(paths Paths) (before, after string) {
 	q := shellword.Quote
 	sessions := q(paths.MuseSessions())
 	before = `mb=0; for y in ` + sessions + `/*/*/*/"$s"; do [ -s "$y/session.jsonl" ] && [ ! -L "$y" ] && mb=$(wc -l < "$y/session.jsonl" | tr -d ' '); done
 `
-	after = museFind(paths) + `if [ -n "$x" ]; then ` + linesPast("mb", `"$x/session.jsonl"`) + ` | grep -F ` +
-		q(museTraceNeedle) + ` | sed 's/^/{"payload_type":"` + museTraceEvent + `","line":/; s/$/}/'; fi
+	after = museFind(paths) + `if [ -n "$x" ]; then ` + linesPast("mb", `"$x/session.jsonl"`) + ` | grep -F -e ` +
+		q(museTraceNeedle) + ` -e ` + q(museCandidateNeedle) + ` | sed 's/^/{"payload_type":"` + museTraceEvent + `","line":/; s/$/}/'; fi
 `
 	return before, after
 }
