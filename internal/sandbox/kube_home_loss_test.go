@@ -780,10 +780,11 @@ func TestATakenHomeIsRecordedTakenByWhateverEndsItsBox(t *testing.T) {
 // A LAUNCH WHOSE SETUP FAILS IN A TAKEN HOME IS HELD FOR ONE END'S WRITES, NOT
 // TWO, where the store is away: the box's teardown makes them, so the take's
 // drop after it makes none. Where the pod was gone already and no teardown ran,
-// the drop makes them.
+// or it wrote another turn's home, the drop makes them.
 //
 // Mutation: have the drop write whatever the teardown did and the first case
-// goes red; have it never write and the second does.
+// goes red; have it never write and the second does; have it skip for a
+// teardown that wrote any home and the third does.
 func TestAFailedSetupsDropWritesTheTakenHomeOnce(t *testing.T) {
 	t.Parallel()
 	t.Run("its setup failed", func(t *testing.T) {
@@ -820,6 +821,18 @@ func TestAFailedSetupsDropWritesTheTakenHomeOnce(t *testing.T) {
 		node.Drop(t, sandbox.KeptBox{Box: box.ID(), Turn: "t1", TakenBy: "t2", Placement: sandbox.Kubernetes}, "")
 		if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
 			t.Errorf("the record says the home went as %q, want taken", got)
+		}
+	})
+	t.Run("its pod names another turn's home", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes, _, box := tookWhileAway(t, f)
+		node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+		node.Drop(t, sandbox.KeptBox{Box: box.ID(), Turn: "t0", TakenBy: "t2", Placement: sandbox.Kubernetes}, "")
+		for _, turn := range []string{"t0", "t1"} { // THE DROP'S, AND THE POD'S
+			if got := lossOf(t, f, turn); got != executorkeep.BoxTaken {
+				t.Errorf("%s's record says its home went as %q, want taken", turn, got)
+			}
 		}
 	})
 }
