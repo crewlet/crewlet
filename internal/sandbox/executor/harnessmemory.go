@@ -400,15 +400,35 @@ var harnessMemory = map[string]memoryStore{
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
-	QwenCodeName: {State: memoryOff,
+	QwenCodeName: {State: memoryOn, Root: Paths.QwenMemoryDir,
+		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
+			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
+		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+		// Its extractor's own state beside each project's notes, and the dream's lock.
+		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
+			qwenMemoryDir + "/**/consolidation.lock"},
+		// Memory off where the box's key would end the session ([qwenMemoryFits]).
 		Pins: []memoryPin{
-			{Setting: "memory.enableManagedAutoMemory", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
 			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
 		},
-		// Its managed memory's extraction and dream are model calls of their own.
-		Background: backgroundOff,
-		Why: "off: 0.28.4 keys its project memory by the box's absolute path, which a " +
-			"carry must re-key, and rebuilds MEMORY.md from its topic files (read, core/src/memory at v0.28.4)"},
+		// Extraction and recall are model calls of their own, which its usage
+		// file counts with the turn's ([markTotal]); the dream stays off.
+		Background: backgroundCounted,
+		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
+		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
+			"session's start; a note's body as recall picks it",
+		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
+		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
+			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
+			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
+			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
+			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference " +
+			"beside a MEMORY.md rebuilt from them only after an extractor write (testdata/qwen/0.28.4/memory); " +
+			"extraction counted by the usage file and no other side call under the run's tier (tiers.json, " +
+			"s0-qwen19); the loader's bounds read from its bundle; its web tools' names read there (s0-qwen20) " +
+			"as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of

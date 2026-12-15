@@ -1,0 +1,18 @@
+# qwen code 0.28.4 under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace: the directory under ~/.qwen/projects/ a
+# cwd's memory gets: realpath<TAB>directory, split at the line's last tab; none where the key passed 255 bytes
+# and the session failed (ENAMETOOLONG). s0-qwen15 and s0-qwen16; Real.Target was a symlink's target.
+/tmp/probe/home/workspace	-tmp-probe-home-workspace
+/tmp/probe/keys/plain	-tmp-probe-keys-plain
+/tmp/probe/keys/A.B_c d+e@f	-tmp-probe-keys-A-B-c-d-e-f
+/tmp/probe/keys/x--y-	-tmp-probe-keys-x--y-
+/tmp/probe/keys/café	-tmp-probe-keys-caf-
+/tmp/probe/keys/Real.Target	-tmp-probe-keys-Real-Target
+/tmp/probe/keys/repo	-tmp-probe-keys-repo
+/tmp/probe/keys/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq	-tmp-probe-keys-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+/tmp/probe/keys/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr	none
+/tmp/probe/keys/UPPER.lower~1	-tmp-probe-keys-UPPER-lower-1
+/tmp/probe/keys/repo/sub	-tmp-probe-keys-repo-sub
+/tmp/probe/keys/smile😀x	-tmp-probe-keys-smile--x
+/tmp/probe/keys/tab	x	-tmp-probe-keys-tab-x
+/tmp/probe/keys/sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss	-tmp-probe-keys-sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+/tmp/probe/keys/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt	none
