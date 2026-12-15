@@ -815,9 +815,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: loss}
 	}
 	var runner Runner
-	var lost []string
+	var setupLost []string
 	if err == nil {
-		runner, lost, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
+		runner, setupLost, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
 	}
 	if errors.Is(err, ErrSetupUnknown) {
 		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
@@ -837,7 +837,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
 	_, homeOnly := keeper.(homeKeeper)
-	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, setupLost: lost,
+	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, setupLost: setupLost,
 		homeOnly: homeOnly}
 }
 
