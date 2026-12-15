@@ -24,7 +24,7 @@ import (
 // calls and a subagent the deny refused; resumed continued it with a second
 // brief; notes took a hook's system message; capped ended on the cap hook's
 // terminate (its words this runner's); quota and badkey ended on the API's
-// refusals.
+// refusals; checkpoint compacted its conversation twice.
 func agyFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "agy", "1.5.30", name))
@@ -79,6 +79,28 @@ func TestAnAntigravityStreamCollectsAsItEnded(t *testing.T) {
 				t.Errorf("limit report %q, want one naming %q", res.Limits, tc.limit)
 			}
 		})
+	}
+}
+
+// AN ANTIGRAVITY CHECKPOINT IS CHARGED ONCE AND COUNTED: its step sums the
+// summary requests no response shows, and the responses are the other requests.
+// Measured on 1.5.30 against a stand-in giving each of 12 requests its own
+// usage: six responses (2,034,207 input) and two checkpoints (3,028,470 for
+// five summary requests, 609,690 for one) are its 5,672,367 exactly.
+//
+// Mutations, each red: skip a checkpoint's usage; charge it twice; count no
+// request for it.
+func TestAnAntigravityCheckpointIsChargedOnceAndCounted(t *testing.T) {
+	t.Parallel()
+	res := AntigravityCLI{}.Parse(agyFixture(t, "checkpoint.stream.jsonl"))
+	const input, cached, output = 5_672_367, 3_666, 5_886
+	if res.InputTokens != input+cached || res.CacheReadTokens != cached || res.OutputTokens != output {
+		t.Errorf("charged %d input (%d cached), %d output; want %d (%d), %d", res.InputTokens,
+			res.CacheReadTokens, res.OutputTokens, input+cached, cached, output)
+	}
+	if res.Turns != 8 || !res.Success || res.Text != "OK" {
+		t.Errorf("turns %d, success %v, answer %q; want 8 (six responses, two checkpoints), true, OK (%s)",
+			res.Turns, res.Success, res.Text, res.Error)
 	}
 }
 

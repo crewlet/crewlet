@@ -33,9 +33,11 @@ const agyDeniedEvent = "crewlet_denied"
 
 // agyStep is one `step_update`: a model response (`agent_response`, written
 // once, DONE, with the response's whole words and that request's own usage),
-// a tool step (ACTIVE as it starts, then DONE or ERROR), or the run's input
-// (`user_input`). Measured on 1.5.30 against a stand-in streaming each
-// response in several chunks: no partial response step is written.
+// a checkpoint (written once, DONE, with the summed usage of the summary
+// requests that compacted the conversation), a tool step (ACTIVE as it starts,
+// then DONE or ERROR), or the run's input (`user_input`). Measured on 1.5.30
+// against a stand-in streaming each response in several chunks: no partial
+// response step is written.
 type agyStep struct {
 	ConversationID string   `json:"conversation_id"`
 	Index          int      `json:"step_index"`
@@ -79,6 +81,7 @@ const (
 	agyFailed      = "ERROR"
 	agyActive      = "ACTIVE"
 	agyResponse    = "agent_response"
+	agyCheckpoint  = "checkpoint"
 	agyToolStep    = "tool"
 	agySubagent    = "subagent"
 	agyUserInput   = "user_input"
@@ -100,8 +103,8 @@ var agyLimitWords = []string{"QuotaFailure", "PerDay"}
 // agyEvents decodes an Antigravity CLI run's stream ([Decoder]): its answer,
 // the words of the last response that made no call; how it ended, off its
 // last `result`; the calls for its transcript; its spend, off every
-// response's own usage, never a result's, which sums the whole conversation
-// a resumed run continues.
+// response's and checkpoint's own usage, never a result's, which sums the
+// whole conversation a resumed run continues.
 type agyEvents struct {
 	undecidedLines
 
@@ -226,6 +229,9 @@ func (d *agyEvents) step(s *agyStep) {
 		if !d.following {
 			d.answer = text
 		}
+	case s.Type == agyCheckpoint && s.State == agyDone:
+		d.requests++
+		d.spend(s.Usage)
 	case s.Type == agyUserInput:
 		d.answer = ""
 	case s.Type == agyToolStep || s.Type == agySubagent:
@@ -330,9 +336,11 @@ func (d *agyEvents) spend(u agyUsage) {
 	d.spent.Output += u.Output
 }
 
-// runSpend is the run's own spend ([runSpender]): every response's own
-// usage. A `result` states the whole conversation's, a continued session's
-// earlier runs included (measured on 1.5.30), so it is never read.
+// runSpend is the run's own spend ([runSpender]): every response's and every
+// checkpoint's own usage, which together are each request's once (measured on
+// 1.5.30: a response is one main-loop request, a checkpoint the summary
+// requests no response shows). A `result` states the whole conversation's, a
+// continued session's earlier runs included, so it is never read.
 func (d *agyEvents) runSpend() (runSpend, bool) {
 	if !d.spentLines {
 		return runSpend{}, false
@@ -346,14 +354,16 @@ func (d *agyEvents) limitReport() string { return d.limit }
 // Ended implements [Decoder]: a `result`.
 func (d *agyEvents) Ended() bool { return d.results > 0 }
 
-// Requests implements [Decoder]: the model responses the stream shows, one
-// `agent_response` step each. A subagent's are in its own conversation, not
-// this stream (measured on 1.5.30), and every subagent tool is refused
-// ([agyDenied]).
+// Requests implements [Decoder]: one for each `agent_response` step and one
+// for each checkpoint, whose summary requests the stream sums: agy asks again
+// while the model answers with no summary (five times, measured on 1.5.30), so
+// one is the fewest it made. A subagent's are in its own conversation, not
+// this stream, and every subagent tool is refused ([agyDenied]).
 func (d *agyEvents) Requests() int { return d.requests }
 
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
-// the request past it is sent (internal/notehelper's agy-hook).
+// a main-loop request past it is sent (internal/notehelper's agy-hook), and a
+// checkpoint's requests show only once it is done.
 func (d *agyEvents) InFlight() int { return 0 }
 
 // Result implements [Decoder]: the answer, and how the run ended.
