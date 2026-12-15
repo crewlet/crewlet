@@ -425,7 +425,7 @@ export interface ExecutorSessionAnswer {
  *  (`executor.PlanKinds`): in files beside its record, which a person may
  *  reset; inside the record, read as its newest plan call and never reset; or
  *  nowhere a session carries. */
-export type PlanKind = "files" | "in_record" | "none";
+type PlanKind = "files" | "in_record" | "none";
 
 /** One plan or task file, or the plan call that wrote one: the harness's
  *  model's words, redacted. */
@@ -440,7 +440,8 @@ export interface PlanFile {
   /** The size of its whole redaction, or as recorded where it was not read
    *  whole. */
   bytes: number;
-  cut?: boolean;
+  /** Its text is an opening of it, or none: past the read's bound. */
+  cut: boolean;
 }
 
 /** What a read of a session's plans came to. */

@@ -73,7 +73,7 @@ type PlanFile struct {
 	// whole: past the read's bound, or too long to redact whole.
 	Text  string `json:"text" untrusted:"fence"`
 	Bytes int    `json:"bytes"`
-	Cut   bool   `json:"cut,omitempty"`
+	Cut   bool   `json:"cut"`
 }
 
 // PlanStoreOf is what a session harness wrote is told of its plans before

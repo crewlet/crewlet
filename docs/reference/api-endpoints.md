@@ -8120,7 +8120,7 @@ transcript is (`audit.seat.read`).
     "kind": "files",
     "resettable": true,
     "files": [
-      { "path": "tasks/0f6d…/1.json", "text": "{\"subject\":\"Fix the race\",…}", "bytes": 212 }
+      { "path": "tasks/0f6d…/1.json", "text": "{\"subject\":\"Fix the race\",…}", "bytes": 212, "cut": false }
     ]
   },
   "reset": { "by_kind": "person", "by": "ada", "at": "2026-11-02T09:00:00Z", "pending": true,

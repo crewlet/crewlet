@@ -48,7 +48,7 @@ function answer(over: Partial<ExecutorSessionPlansAnswer> = {}): ExecutorSession
     plans: {
       kind: "files",
       resettable: true,
-      files: [{ path: `tasks/${TURN}/1.json`, text: '{"subject":"Fix the race"}', bytes: 26 }],
+      files: [{ path: `tasks/${TURN}/1.json`, text: '{"subject":"Fix the race"}', bytes: 26, cut: false }],
     },
     reset: null,
     bounds: { bytes: 1 << 20, files: 200 },
@@ -99,7 +99,7 @@ test("a session whose harness keeps its plans in the record shows its plan read-
     why: "kept in the conversation record",
     resettable: false,
     not_resettable: "its plans are kept in the conversation record, which is never rewritten",
-    files: [{ tool: "TodoList", at: "2026-10-30T12:01:00Z", text: '{"todos":[]}', bytes: 12 }],
+    files: [{ tool: "TodoList", at: "2026-10-30T12:01:00Z", text: '{"todos":[]}', bytes: 12, cut: false }],
   };
   render(
     <SessionPlansView
