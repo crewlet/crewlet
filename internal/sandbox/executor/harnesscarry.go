@@ -83,19 +83,28 @@ func (m memoryRead) listed() map[string]bool {
 	return out
 }
 
-// memoryListCommand writes into out a record of every file under root: `F`,
-// its path, its size and its bytes for a regular file within the per-file
-// bound; `B` and its path for one past it; `L` and its path for a link or
-// anything else, never followed. Paths are NUL-ended; a missing root lists
+// memoryListCommand writes into out a record of every file under root, each
+// as [memoryListEach] names it. Paths are NUL-ended; a missing root lists
 // nothing.
 func memoryListCommand(root, out string) string {
-	each := `max=$1; shift; for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
-		`n=$(wc -c < "$f") || continue; n=$((n+0)); if [ "$n" -gt "$max" ]; then printf 'B%s\0' "$f"; ` +
-		`else printf 'F%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; fi; done`
 	return `LC_ALL=C; export LC_ALL; mkdir -p -- ` + shellword.Quote(path.Dir(out)) + ` && : > ` +
 		shellword.Quote(out) + ` || exit 1; cd -- ` + shellword.Quote(root) +
-		` 2>/dev/null || exit 0; find . ! -type d -exec sh -c ` + shellword.Quote(each) + ` _ ` +
-		strconv.Itoa(executorkeep.HarnessFileMaxBytes) + ` {} + >> ` + shellword.Quote(out)
+		` 2>/dev/null || exit 0; find . ! -type d -exec sh -c ` + shellword.Quote(memoryListEach()) +
+		` _ {} + >> ` + shellword.Quote(out)
+}
+
+// memoryListEach is the listing's script over the files it is handed: `F`,
+// its path, its size and its bytes for a regular file within the per-file
+// bound; `B` and its path for one past it; `L` and its path for a link,
+// anything else, never followed, or a file whose size reads as no number.
+// The size is held by its digits ([sizePast]), never by the shell's
+// arithmetic, which a 32-bit shell wraps past 2 GiB.
+func memoryListEach() string {
+	limit := int64(executorkeep.HarnessFileMaxBytes)
+	return `for f; do if [ -L "$f" ] || [ ! -f "$f" ]; then printf 'L%s\0' "$f"; continue; fi; ` +
+		`n=$(wc -c < "$f" | tr -d ' ') || continue; if ` + sizePast("n", limit) + `; then printf 'B%s\0' "$f"; ` +
+		`elif ` + sizeWithin("n", limit) + `; then printf 'F%s\0%s\0' "$f" "$n"; head -c "$n" -- "$f"; ` +
+		`else printf 'L%s\0' "$f"; fi; done`
 }
 
 // listMemory lists row's scopes in box, keeping what lies in a scope and
