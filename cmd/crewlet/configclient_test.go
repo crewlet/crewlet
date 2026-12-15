@@ -25,7 +25,7 @@ func largeHierarchy(seats int) map[string]any {
 			"path": fmt.Sprintf("units[3].children[1].roles[%d]", i), "handle": handle,
 			"name": "Platform Engineer", "kind": "agent", "unit_path": "units[3].children[1]",
 			"placed_by_ref": false, "manager": "cto", "managers": []string{"cto"},
-			"reports": nil, "auto_reports": nil, "onboarding_chain": []string{"Engineering", "Platform"},
+			"reports": nil, "auto_reports": nil,
 		})
 	}
 	return map[string]any{"seats": list, "units": []any{}}

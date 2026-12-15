@@ -605,7 +605,6 @@ const READ_ORG: OrgProjection = {
         managers: [],
         reports: ["dev"],
         auto_reports: [],
-        onboarding_chain: [],
       },
       {
         handle: "designer",
@@ -615,7 +614,6 @@ const READ_ORG: OrgProjection = {
         managers: ["dev"],
         reports: [],
         auto_reports: ["designer"],
-        onboarding_chain: [],
       },
       {
         handle: "dev",
@@ -625,7 +623,6 @@ const READ_ORG: OrgProjection = {
         managers: ["ceo"],
         reports: ["designer"],
         auto_reports: ["designer"],
-        onboarding_chain: [],
       },
     ],
     units: [

@@ -49,14 +49,13 @@ const (
 	// refuses an answer from anybody but the person asked.
 	ClassAppOrAsked Class = "app_or_asked"
 
-	// ClassSelf — the acting principal's OWN working state: its diary, its
-	// episodes, its skills, its onboarding marker, a tool skill it loads
-	// into this session, its executor sessions.
+	// ClassSelf — the acting principal's OWN working state: its skills, a
+	// tool skill it loads into this session, its executor sessions.
 	//
 	// NO ADMIN PATH, which makes it its own class rather than
 	// [ClassOwnRecord]. internal/agent/builtin states the boundary: these
-	// verbs take no handle at all, or per-seat memory would become shared.
-	// Somebody else READING a seat's memory is a different verb with its
+	// verbs take no handle at all, or one seat's state would become shared.
+	// Somebody else READING a seat's trail is a different verb with its
 	// own rule ([ActionSeatTrailRead]); admitting it here too would be a
 	// second answer to one question, the drift this package exists to remove.
 	ClassSelf Class = "self"

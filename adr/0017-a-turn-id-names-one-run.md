@@ -19,7 +19,7 @@ A turn has **two identities and they are different values**.
 - **The work key** names the UNIT OF WORK — `internal/workkey`'s digest of the
   trigger events a dispatch derived it from. It is stable across a re-run and
   across nodes, and it is what a write that must happen once per unit of work
-  is keyed on: the completion ledger, the episode row, and every derived tracker operation and comment id.
+  is keyed on: the completion ledger and every derived tracker operation and comment id.
 
 Both travel together — on `turnctx.Turn`, on `runner.Turn`, on the turn and
 phase events, and as two columns on `crewlet_events`. A leaf takes whichever
@@ -57,8 +57,7 @@ in the same direction — each one *kept the older attempt*:
 The mirror alternative — make it the run and let the once-per-unit-of-work
 writes key on that — fails in the other direction and worse, because those
 writes FAIL OPEN: `ON CONFLICT DO NOTHING` simply stops firing. A retry would
-write a second episode, re-count an interaction, post a second comment and
-file a second tracker operation, and nothing would report it.
+post a second comment and file a second tracker operation, and nothing would report it.
 
 ## What this does not decide
 

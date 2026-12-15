@@ -296,10 +296,14 @@ test("a seat that runs on the model for more than one job is told apart by the p
     { at: { seat: "qa", job: "executor" }, segments: ["roles", 1, "llm"], chain: ["sonnet"] },
     { at: { seat: "qa", job: "review" }, segments: ["roles", 1, "llm_review"], chain: ["sonnet"] },
     { at: { seat: "pm", job: "review" }, segments: ["roles", 2, "llm_review"], chain: ["sonnet"] },
-    { at: { seat: "ds", job: "judge" }, segments: ["roles", 3, "llm_judge"], chain: ["sonnet"] },
+    { at: { seat: "ds", job: "triage" }, segments: ["roles", 3, "llm_triage"], chain: ["sonnet"] },
     { at: { seat: "ds", job: "executor" }, segments: ["roles", 3, "llm"], chain: ["sonnet"] },
-    { at: { seat: "ops", job: "triage" }, segments: ["roles", 4, "llm_triage"], chain: ["sonnet"] },
-    { at: { seat: "ops", job: "judge" }, segments: ["roles", 4, "llm_judge"], chain: ["sonnet"] },
+    { at: { seat: "ops", job: "review" }, segments: ["roles", 4, "llm_review"], chain: ["sonnet"] },
+    {
+      at: { seat: "ops", job: "subagent" },
+      segments: ["roles", 4, "llm_subagent"],
+      chain: ["sonnet"],
+    },
     REFS[2]!,
     ADVISOR_REF,
   ];
@@ -313,11 +317,10 @@ test("a seat that runs on the model for more than one job is told apart by the p
     "QA, coding",
     "QA, reviews",
     "Product Manager",
-    // NEVER "evaluations" where the page says Routines.
     "Design Systems, routines",
     "Design Systems, coding",
-    "Ops, routines (sorting messages to a busy seat)",
-    "Ops, routines (onboarding checks)",
+    "Ops, reviews (reviewing)",
+    "Ops, reviews (delegations)",
     "Ask Crewlet",
     "The Advisor",
   ]);

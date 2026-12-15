@@ -2,11 +2,11 @@ package builtin
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -15,9 +15,9 @@ import (
 // Telemetry is where a builtin's own lifecycle events go: a one-method
 // consumer interface, satisfied by the engine's queue.
 //
-// A skill sends one event per LOAD, not the per-offer stamp
-// internal/learning keeps silent: that fires for every skill a prompt merely
-// listed and would put the catalogue's size into the event stream. The
+// A skill sends one event per LOAD, never one per offer: that would fire for
+// every skill a prompt merely listed and put the catalogue's size into the
+// event stream. The
 // knowledge tools (get_page, search_knowledge, load_tool_skill) publish a
 // `knowledge_read` through it too, naming the pages a call reached.
 type Telemetry interface {
@@ -89,26 +89,20 @@ func knowledgeRead(turn *turnctx.Turn, via types.KnowledgeReadVia, backend, quer
 	}
 }
 
-// Recaller is the turn-start prefetch's own semantic search, reachable as a tool.
-//
-// Satisfied by *prefetch.Fetcher, declared as just these two methods so a
-// builtin reaches the search but cannot render a block. It is deliberately the
-// push side's implementation: a second one would drift from the block the
-// model was shown at turn start.
-type Recaller interface {
-	// RecallEpisodes returns past turns similar to text, most similar
-	// first, and how many of the seat's turns it could not search. An error
-	// means the search could not run (not "none"): wrapping
-	// [learning.ErrNoEmbeddings] is a company with no embeddings, anything
-	// else a failed search. An embedder's failure keeps its class through
-	// the wrap ([embeddings.ErrConfiguration], [embeddings.ErrRefused],
-	// [embeddings.ErrTransient]), which says whether asking again can help.
-	RecallEpisodes(ctx context.Context, seat *org.Role, text string, limit int) (learning.EpisodeSearch, error)
-
-	// SearchMemories returns the seat's notes most similar to hint, most
-	// similar first, at most limit, each one the turn may be shown: a
-	// preference note only where its person is among senders. Its errors are
-	// RecallEpisodes'.
-	SearchMemories(ctx context.Context, seat *org.Role, agentID, hint string,
-		senders []learning.Subject, limit int) ([]learning.DiaryEntry, error)
+// seatAgentID resolves the DERIVED agent id for the acting seat, never the
+// handle: the events a builtin publishes are filed under it (ADR-0013).
+func seatAgentID(turn *turnctx.Turn) (string, string) {
+	seat, err := turn.RequireSeat()
+	if err != nil {
+		return "", "can only be called during a turn, on behalf of a seat."
+	}
+	if turn.Org == nil {
+		return "", "has no organization in scope."
+	}
+	id, ok := turn.Org.AgentIDFor(seat)
+	if !ok {
+		return "", fmt.Sprintf("is not available to %s, which is a %s seat.",
+			seat.Handle(), org.KindHuman)
+	}
+	return id.String(), ""
 }

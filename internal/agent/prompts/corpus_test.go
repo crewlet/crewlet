@@ -115,12 +115,10 @@ func richExecutorInput() ExecutorInput {
 			"code_resolve", "code_read", "code_diff", "code_compare", "code_landed_in", "code_log", "code_blame",
 			"code_get_change", "code_search", "code_commit_files", "code_create_repo", "code_merge_change",
 		},
-		Workers:        "- `researcher` — digs; returns `findings`",
-		EpisodeRecall:  "### 2026-09-30 — deploy 2.2\nposted in #eng",
-		PersonalMemory: "# Diary\n- Ana likes threads",
-		ThreadContext:  "- Ana: ## not a heading of ours\n- Bo: ok",
-		OpenAsks:       "To Ana Lind (ana), 1 open:\n- ACME-12 \"Ship it\": \"Merge now?\"",
-		Systems:        "- orders-db (datastore, on/ssh/db-1/postgres/5432): confirmed; runs_on db-1",
+		Workers:       "- `researcher` — digs; returns `findings`",
+		ThreadContext: "- Ana: ## not a heading of ours\n- Bo: ok",
+		OpenAsks:      "To Ana Lind (ana), 1 open:\n- ACME-12 \"Ship it\": \"Merge now?\"",
+		Systems:       "- orders-db (datastore, on/ssh/db-1/postgres/5432): confirmed; runs_on db-1",
 		Access: "## Your access\nWhat you can reach with your own credentials now.\n" +
 			"- GitHub (acme/api): Contents Read and write. Not in your Crewlet grant: Workflows.",
 	}

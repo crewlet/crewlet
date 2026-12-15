@@ -118,9 +118,6 @@ func TestTheOrgProjectionCarriesTheDerivedHierarchy(t *testing.T) {
 		t.Errorf("the CTO = %+v, want no authored position on a projection "+
 			"derived from the chart", cto)
 	}
-	if !slices.Contains(cto.OnboardingChain, "Engineering") {
-		t.Errorf("the CTO's onboarding chain = %v, want the unit it was placed in", cto.OnboardingChain)
-	}
 	if got := unitIn(t, derived, "Engineering"); got.Lead != "cto" ||
 		got.LeadInherited || !slices.Contains(got.Seats, "cto") {
 		t.Errorf("Engineering = %+v, want the CTO as its declared lead and a member", got)

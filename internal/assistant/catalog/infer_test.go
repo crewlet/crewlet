@@ -20,7 +20,6 @@ import (
 var readRoutes = []catalog.Route{
 	{Pattern: "GET /agents"},
 	{Pattern: "GET /agents/{id}"},
-	{Pattern: "GET /agents/{id}/memory"},
 	{Pattern: "GET /agents/{id}/sessions"},
 	{Pattern: "GET /agents/{id}/sessions/{turn_id}"},
 	{Pattern: "GET /config"},
@@ -356,7 +355,7 @@ func TestAGenericRequestIsTitledByWhatItReaches(t *testing.T) {
 		{"HEAD /agents", nil, "Agents"},
 		{"GET /config/roles/{id}", map[string]string{"id": "engineer"}, "Seat · engineer"},
 		{"PUT /config/roles/{id}", map[string]string{"id": "crewlet-swe"}, "Seat · crewlet-swe"},
-		{"GET /agents/{id}/memory", map[string]string{"id": "ceo"}, "Memory · ceo"},
+		{"GET /agents/{id}/sessions", map[string]string{"id": "ceo"}, "Sessions · ceo"},
 		{"GET /mcp-servers", nil, "MCP servers"},
 		{"GET /tokens/breakdown", nil, "Tokens breakdown"},
 		{"GET /config/revisions", nil, "Configuration revisions"},

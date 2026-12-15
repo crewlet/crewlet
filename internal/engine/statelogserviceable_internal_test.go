@@ -33,7 +33,7 @@ func TestANodeBehindOnItsLogKeepsTheSeatsItHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	back, err := OpenBackends(t.Context(), &b, cfg, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

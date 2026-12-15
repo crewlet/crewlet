@@ -59,9 +59,8 @@ func (e *Engine) RecheckGitHub() {
 // Before the publish: the party registry, so no reader finds a company
 // [Engine.Registry] cannot resolve (an apply's earlier index is kept), and
 // what Gitlet reads off the current epoch alone, carried from the one being
-// replaced ([Engine.codeInForce], [Engine.codeRoster]). After: a store learns
-// a vector width only if it has none ([store.DB.LearnEmbeddingDim]); the
-// shared MCP catalogue is refiled, as mid-build changes were filed on the old
+// replaced ([Engine.codeInForce], [Engine.codeRoster]). After: the shared MCP
+// catalogue is refiled, as mid-build changes were filed on the old
 // epoch ([Engine.sharedCatalogueChanged]), before the skill audit reads it.
 // The activation is stamped at build ([stampActivation]).
 func (e *Engine) installEpoch(ctx context.Context, c *Company) {
@@ -91,11 +90,6 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 			"detail", "the company configures no model provider: its seats are "+
 				"placed and keep what arrives on their inboxes, but none takes a "+
 				"turn until a revision adds one under providers.llm")
-	}
-	// Backends are always present on a running engine; a `crewlet validate`
-	// engine applies to nothing and has no store to tell.
-	if e.backends != nil && e.backends.Store != nil {
-		e.backends.Store.LearnEmbeddingDim(embeddingWidth(c))
 	}
 	e.auditSkills()
 	// A revision can declare or drop the catalogue, or change its image or
@@ -129,16 +123,6 @@ func (e *Engine) indexes(c *Company) bool {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	return e.notify.registry != nil && e.notify.registryFor == c
-}
-
-// embeddingWidth is the vector width an epoch's embeddings provider produces,
-// or 0 for a company that configures none: "no declared width", against which
-// the store applies no dimension check ([store.DB.LearnEmbeddingDim]).
-func embeddingWidth(c *Company) int {
-	if c == nil || c.Config == nil || c.Config.Providers.Embeddings == nil {
-		return 0
-	}
-	return c.Config.Providers.Embeddings.Width()
 }
 
 // Apply publishes a new epoch, returning this node's outcome and the stages it
@@ -175,7 +159,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	}
 	applied = append(applied, "secrets")
 	// THE BUILD, which changes nothing; [Buildable] runs the same one.
-	next, sandboxManager, built, err := buildRevision(cfg, e.resolver(), e.plans, e.ledger, e.sandboxOtel, e.fakePlay,
+	next, sandboxManager, built, err := buildRevision(cfg, e.resolver(), e.plans, e.ledger, e.sandboxOtel, e.fake,
 		homeMeter{metrics: e.metrics}, e.boxOwner, e.kubeUses())
 	applied = append(applied, built...)
 	if err != nil {
@@ -239,21 +223,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", err)
 	}
 	applied = append(applied, "tools")
-	// The learning workers are rebuilt (they hold the epoch's org); the
-	// dispatcher, its subscription and redelivery ring stay. BUILT here,
-	// SWAPPED IN after the bundles below: live workers run the revision at
-	// once, so they must follow the bundles and every stage that can refuse. A failed swap keeps the previous workers (a stale
-	// org is a smaller wrong than no reflection), except on a node's first
-	// company, whose dispatcher is attached here ([Engine.prepareReflection]).
-	// Named in the trail here because the swap cannot fail.
-	installReflection, attachErr := e.prepareReflection(ctx, next)
-	if attachErr != nil {
-		log.WarnContext(ctx, "config_apply_failed", "error", attachErr,
-			"detail", "the reflect dispatcher could not be attached for this "+
-				"node's first company; the revision is not served here yet")
-		return configplane.StatusError, applied, fmt.Errorf("engine: apply: %w", attachErr)
-	}
-	applied = append(applied, "learning")
 	// Only the sandbox MANAGER is swapped: the coordinator and waiter hold this
 	// process's busy set and poll loop, and rebuilding them would forget
 	// mid-run seats and start a second loop ([sandbox.Coordinator.SetManager]).
@@ -323,11 +292,10 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	// one per state directory, shared with the running seats, so a refused
 	// revision's bundle would sign them in as an account no published
 	// revision names, and survive every retry ([Company.restoreBundles]). And
-	// before anything runs the revision's models (reflection swaps in next,
-	// turns follow the publish), so the first call finds the login.
+	// before anything runs the revision's models (turns follow the publish),
+	// so the first call finds the login.
 	next.restoreBundles(ctx)
 	next.warnAncestorFiles(ctx)
-	installReflection()
 	previous := e.Company()
 	e.installEpoch(ctx, next)
 	applied = append(applied, "epoch")
@@ -339,12 +307,6 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.rebuildMaintenance(ctx)
 		applied = append(applied, "maintenance")
 	}
-
-	// THE RETENTION PASS follows after the swap, with this revision's
-	// bounds; the loop keeps running and keeps its clock
-	// ([Engine.reconfigureRetention]).
-	e.reconfigureRetention(next)
-	applied = append(applied, "episode_retention")
 
 	// EVERYTHING DERIVED FROM THE COMPANY, AFTER the pointer moves, so no
 	// refusal rebuilds the derived state of an epoch that never became
@@ -381,7 +343,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 // workspace registry): a later revision driving another harness from the same
 // directory is refused until a restart.
 func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
-	otel *sandbox.OtelReceiver, play fakePlayer, homes sandbox.HomeMeter, owner string,
+	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner string,
 	uses sandbox.KubeUses) (*Company, *sandbox.Manager, []string, error) {
 
 	next, err := newCompany(cfg, env, plans, ledger)
@@ -389,7 +351,7 @@ func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Pla
 		return nil, nil, nil, err
 	}
 	built := []string{"company"}
-	manager, err := buildSandbox(next.Config, env, otel, play, homes, owner, uses)
+	manager, err := buildSandbox(next.Config, env, otel, fake, homes, owner, uses)
 	if err != nil {
 		return nil, nil, built, err
 	}
@@ -426,7 +388,7 @@ func signIns(c *Company) []harness.SignInID {
 // the boot snapshot ([Engine.bootSecrets]), which an apply re-reads; a value
 // rotated in between is the rotation gesture, not a different revision.
 func (e *Engine) Buildable(cfg *config.Company) error {
-	_, _, _, err := buildRevision(cfg, e.resolver(), nil, nil, nil, e.fakePlay, nil, e.boxOwner, nil)
+	_, _, _, err := buildRevision(cfg, e.resolver(), nil, nil, nil, e.fake, nil, e.boxOwner, nil)
 	return err
 }
 

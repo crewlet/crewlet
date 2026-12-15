@@ -153,7 +153,7 @@ describe("where the absorbed rows went", () => {
     const turn = [
       event("agent_phase_started", { timestamp: "1" }),
       event("provider_fallback", { timestamp: "2" }),
-      event("episode_written", { timestamp: "3" }),
+      event("skill_used", { timestamp: "3" }),
     ];
     expect(absorbedGroups(turn).map((g) => g.type)).toEqual(["agent_phase_started"]);
     expect(absorbedGroups(tellStory(turn).absorbed).map((g) => g.type)).toEqual([
@@ -187,12 +187,6 @@ describe("weight", () => {
     expect(bandOf(event("skill_used", { payload: { failed: true } }))).toBe("went_wrong");
   });
 
-  test("the learning aftermath is its own question, not a failure and not work", () => {
-    for (const type of ["episode_written", "reflection_completed"]) {
-      expect(bandOf(event(type)), type).toBe("left_behind");
-    }
-  });
-
   test("a healthy turn can say nothing went wrong", () => {
     // The old panel was never empty, so "nothing went wrong here" was not a
     // state the screen could reach — and a section that is always full is a
@@ -201,14 +195,11 @@ describe("weight", () => {
       event("agent_phase_started"),
       event("agent_phase_completed"),
       event("prefetch_summary"),
-      event("episode_written"),
-      event("reflection_completed"),
       event("agent_turn_completed"),
       event("turn_completed"),
     ]);
     expect(story.wentWrong).toHaveLength(0);
     expect(story.given).toHaveLength(1);
-    expect(story.leftBehind).toHaveLength(2);
   });
 });
 
@@ -280,20 +271,32 @@ describe("the prefetch", () => {
     return event("prefetch_summary", {
       payload: {
         turn_id: "t1",
-        personal_memory_hit: true,
-        personal_memory_bytes: 512,
-        episode_recall_hit: false,
+        open_asks_hit: true,
+        open_asks_bytes: 512,
+        systems_hit: false,
         ...over,
       },
     });
   }
 
-  test("all three blocks are named, hit or not", () => {
+  test("every block is named, hit or not", () => {
     // The event's own summary is "1/3 hits", which is right for a feed and
     // useless on the screen about this turn: WHICH one is the whole question.
     const blocks = prefetchBlocks(prefetch());
-    expect(blocks).toHaveLength(3);
-    expect(blocks.filter((b) => b.hit).map((b) => b.label)).toEqual(["Personal memory"]);
+    expect(blocks.map((b) => b.label)).toEqual(["The thread so far", "Open asks", "Systems"]);
+    expect(blocks.filter((b) => b.hit).map((b) => b.label)).toEqual(["Open asks"]);
+  });
+
+  test("the systems block says how many entries the ask named", () => {
+    const blocks = prefetchBlocks(
+      prefetch({ systems_hit: true, systems_bytes: 900, systems_named: 2 }),
+    );
+    expect(blocks.find((b) => b.label === "Systems")).toEqual({
+      label: "Systems",
+      hit: true,
+      bytes: 900,
+      note: "2 named",
+    });
   });
 
   test("the thread the turn was woken in counts its messages", () => {
@@ -343,31 +346,7 @@ describe("the prefetch", () => {
     );
   });
 
-  test("the thread block is never gated", () => {
-    // It is what makes a thin trigger thick: the trigger body is still a bare
-    // pointer, so the flag stays set, and this block still ran.
-    const blocks = prefetchBlocks(
-      prefetch({ trigger_requires_recon: true, thread_context_hit: false }),
-    );
-    expect(blocks.find((b) => b.label === "The thread so far")!.gated).toBe("");
-  });
-
-  test("gated is not the same as empty", () => {
-    // Every block degrades to empty on failure by design, so an unreachable
-    // store and a search that genuinely found nothing render as the same
-    // nothing. `trigger_requires_recon`
-    // is the field that separates a configuration problem from a quiet turn,
-    // and it is the whole reason the engine puts it on the wire.
-    const blocks = prefetchBlocks(prefetch({ trigger_requires_recon: true }));
-    const recall = blocks.find((b) => b.label === "Similar prior work")!;
-    expect(recall.hit).toBe(false);
-    expect(recall.gated).toBeTruthy();
-    // A block that HIT was not gated whatever the flag says: the gate stops
-    // the similarity search, and personal memory still shows its newest notes.
-    expect(blocks.find((b) => b.label === "Personal memory")!.gated).toBe("");
-  });
-
-  test("no prefetch event means no blocks, not five empty ones", () => {
+  test("no prefetch event means no blocks, not three empty ones", () => {
     // A turn whose prefetch event fell outside the store's window has no
     // answer here, which is different from a turn whose every block missed.
     expect(prefetchBlocks(undefined)).toEqual([]);
@@ -406,13 +385,11 @@ describe("what each phase's prompt weighed", () => {
     // The control. Without it every case below passes on a build that
     // returns nothing at all.
     const rows = promptWeights([
-      size("onboarding", 0, 3_046),
       size("execute", 1, 6_807),
       size("review", 1, 2_071),
       size("execute", 2, 7_646),
     ]);
     expect(rows.map((r) => `${r.phase}|${r.iteration}`)).toEqual([
-      "onboarding|0",
       "execute|1",
       "review|1",
       "execute|2",
@@ -445,14 +422,12 @@ describe("what each phase's prompt weighed", () => {
 
   test("rows come back in publish order, so they read down the page as the turn ran", () => {
     const rows = promptWeights([
-      size("onboarding", 0, 3_046),
       size("execute", 1, 6_807),
       size("review", 1, 2_071),
       size("execute", 2, 7_646),
       size("review", 2, 2_400),
     ]);
     expect(rows.map((r) => `${r.phase}|${r.iteration}`)).toEqual([
-      "onboarding|0",
       "execute|1",
       "review|1",
       "execute|2",

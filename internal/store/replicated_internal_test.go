@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -242,56 +241,5 @@ func TestANodeThatHasBeenClosedChangesItsSlotNoMore(t *testing.T) {
 
 	if err := node.CloseReplicated(); !errors.Is(err, ErrNoEstate) {
 		t.Errorf("a close on a closed node = %v, want ErrNoEstate", err)
-	}
-}
-
-// A WIDTH LEARNED WHILE THE REPLICATED ESTATE IS BEING OPENED IS NOT LOST.
-//
-// [DB.OpenReplicated] reads the node's width and publishes the handle under
-// the slot's lock, and opening a file takes long enough for an apply to learn
-// a width in between. Read without that lock, the learner found the slot
-// empty while the open had already taken width 0, and the estate came up with
-// its dimension guard off for good — the two-widths state
-// [DB.LearnEmbeddingDim] exists to prevent. So the width is learned while an
-// adoption's reopen HOLDS the lock, and the reopened handle must carry it.
-func TestAWidthLearnedDuringAReopenReachesTheReopenedEstate(t *testing.T) {
-	t.Parallel()
-	node, err := OpenNode(t.Context(), filepath.Join(t.TempDir(), "node.db"), Options{})
-	if err != nil {
-		t.Fatalf("open the node: %v", err)
-	}
-	defer func() { _ = node.Close() }()
-	if _, err := node.OpenReplicated(t.Context(), 1); err != nil {
-		t.Fatalf("open the replicated estate: %v", err)
-	}
-	if err := node.CloseReplicated(); err != nil {
-		t.Fatalf("close the replicated estate: %v", err)
-	}
-
-	reopened := make(chan error, 1)
-	go func() {
-		_, err := node.OpenReplicated(t.Context(), 1)
-		reopened <- err
-	}()
-	// Learn once the reopen holds the lock — or has already finished, which
-	// is the interleaving that was always right and still is.
-	for node.slot.mu.TryLock() {
-		node.slot.mu.Unlock()
-		if node.slot.open.Load() != nil {
-			break
-		}
-		runtime.Gosched()
-	}
-	node.LearnEmbeddingDim(64)
-	if err := <-reopened; err != nil {
-		t.Fatalf("reopen the replicated estate: %v", err)
-	}
-	held := node.slot.open.Load()
-	if held == nil {
-		t.Fatal("the reopened estate is not in the node's slot")
-	}
-	if got := held.EmbeddingDim(); got != 64 {
-		t.Errorf("a replicated estate reopened while the node learned its width "+
-			"reports %d, want 64: its dimension guard is off", got)
 	}
 }

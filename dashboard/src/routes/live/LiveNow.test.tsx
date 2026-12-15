@@ -1014,13 +1014,6 @@ test("every card's title is a heading one under the page's title", async () => {
 test("the phase picker names each phase in the running cards' words, Context first", () => {
   const phase = liveFilterKeys([], () => 0).phase!;
   const values = phase.values ?? [];
-  expect(values).toEqual(["context", "execute", "review", "onboarding", "subagent", "judge"]);
-  expect(values.map((v) => phase.words!(v))).toEqual([
-    "Context",
-    "Execute",
-    "Review",
-    "Onboarding",
-    "Subagent",
-    "Judge",
-  ]);
+  expect(values).toEqual(["context", "execute", "review", "subagent"]);
+  expect(values.map((v) => phase.words!(v))).toEqual(["Context", "Execute", "Review", "Subagent"]);
 });

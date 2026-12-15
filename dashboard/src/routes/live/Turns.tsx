@@ -25,8 +25,7 @@
  * # A turn that has not finished is not a turn that finished instantly
  *
  * `complete` says whether the turn ended, and the duration is the turn's OWN
- * measurement rather than the span of its events — the span covers the
- * reflection pass that publishes afterwards. Rendering a running turn's zero
+ * measurement rather than the span of its events. Rendering a running turn's zero
  * as a duration would make the busiest turns look like the cheapest. A turn
  * waiting on its executor in its box is `parked`, which is neither: it has
  * completed a segment and will complete again, so it is marked as such rather

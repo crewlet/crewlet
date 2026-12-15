@@ -14,10 +14,10 @@ import (
 // only who a write is attributed to differs ([WorkDeps.Actor]), since a second
 // copy drifts on trims, defaults and refusals, and only one copy gets tested.
 //
-// Deliberately absent: the tools that need a turn. The memory tools (a diary is
-// a seat's), the skill tools (loaded into a phase), `a2a_ask` (nobody here for
-// the answer to come back to) and `lookup_colleague` (resolves against the
-// turn's org). A run a seat parked on a question is a person's to answer,
+// Deliberately absent: the tools that need a turn. The session tools (a
+// session is a seat's), the skill tools (loaded into a phase), `a2a_ask`
+// (nobody here for the answer to come back to) and `lookup_colleague`
+// (resolves against the turn's org). A run a seat parked on a question is a person's to answer,
 // though: `answer_executor`.
 
 // OperatorDeps are the halves an operator surface can serve.

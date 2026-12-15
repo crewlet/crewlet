@@ -63,8 +63,6 @@ export function reviewChanges(): ChangeSet {
     moved: [{ ref: sre, from: platform, to: sales }],
     edited: [{ ref: dev, fields: ["goal"] }],
     companyRename: { before: "Acme", after: "Acme Labs" },
-    onboarding: [{ cause: "company_rename", seats: [vp, dev, sre] }],
-    unitRenames: [],
     reportsTo: [{ ref: sre, before: vp, after: null, orderOnly: false }],
     leads: [],
     channels: [],

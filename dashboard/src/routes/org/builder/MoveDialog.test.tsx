@@ -52,9 +52,6 @@ describe("a seat", () => {
       "Dev · Reports to today: VP Engineering",
       "Dev · Tool credentials: Removed: tracker",
     ]);
-    expect(
-      screen.getByText("1 agent seat onboards again, because the units above it change: Dev."),
-    ).toBeDefined();
     fireEvent.click(moveButton());
     expect(view.state().log.ops[0]).toMatchObject({
       type: "move",

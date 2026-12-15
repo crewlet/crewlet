@@ -77,8 +77,7 @@ func TestASubagentPhaseCarriesTheRoundItRanIn(t *testing.T) {
 }
 
 // A NESTED PHASE PUBLISHES ITS OWN DURATION, because nothing else can give it
-// one: a worker and the round-cap judge publish no `agent_phase_started` to
-// pair with, so without the worker's own measure no screen can say which
+// one: a worker publishes no `agent_phase_started` to pair with, so without the worker's own measure no screen can say which
 // worker of a fan-out was slow.
 func TestASubagentPhaseCarriesTheWorkersOwnWallClock(t *testing.T) {
 	t.Parallel()

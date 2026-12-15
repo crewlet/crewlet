@@ -12,9 +12,9 @@
 // It used to be the other way round: a list of prefixes that always needed a
 // token, with everything else following `allow_anonymous_read`, which defaulted
 // to open and could not be closed durably because it was an `omitempty` bool
-// whose safe value was its zero. Under it /events, /agents/{id}/memory and
-// /ws/stream served full LLM transcripts — prompts, tool arguments, diary
-// entries — to anyone who could reach the port. There is no such posture now:
+// whose safe value was its zero. Under it /events and /ws/stream served full
+// LLM transcripts — prompts, tool arguments — to anyone who could reach the
+// port. There is no such posture now:
 // [Unguarded] is the whole of the exemption, every other route needs a
 // credential whatever its method, and a script that only reads what the
 // company is doing holds a service account's machine token carrying no
@@ -386,9 +386,9 @@ func Unguarded(path string) bool {
 //
 // EVERY GUARDED ROUTE NEEDS A CREDENTIAL, reads included. There is no longer a
 // posture in which a GET serves without one: `allow_anonymous_read` defaulted
-// to open over a read surface carrying LLM transcripts, diary entries and the
-// whole event stream, and it was a bool whose safe value was its zero and
-// which was `omitempty`, so closing it did not survive an export round trip. A
+// to open over a read surface carrying LLM transcripts and the whole event
+// stream, and it was a bool whose safe value was its zero and which was
+// `omitempty`, so closing it did not survive an export round trip. A
 // deliberately public reader is a service account's machine token carrying no
 // permission at all, which reads the overview every resolved principal reads
 // and nothing else (ADR-0033) — never a Tier A entry, whose `grants` config

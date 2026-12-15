@@ -88,8 +88,7 @@
 // queue behind what the node sent, and its answer behind what the link is
 // bringing back. So a link has ONE window ([Window], [LinkWindow]), owned by
 // its queue's connection and shared first come first served by the object
-// store's puts, its downloads' and walks' pulls, and a memory replay's pulls;
-// one window each way held such a request 7.75 seconds at the floor
+// store's puts and its downloads' and walks' pulls; one window each way held such a request 7.75 seconds at the floor
 // (ADR-0161).
 package jsapi
 

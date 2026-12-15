@@ -98,9 +98,9 @@
 // require the link to reach the broker's own sockets.
 //
 // WHAT READS IT (ADR-0155): a wait across a link ends for silence only while
-// the link carries nothing at the floor. A seat's hydration
-// (internal/learning/memsync, Config.Link) refuses a replay that heard nothing
-// only where the link did not move over it, and internal/jsprovision's
+// the link carries nothing at the floor. The object store's transfers
+// (internal/objstore/natsobj, Config.Link) hold a wait that heard nothing
+// while the link moves over it, and internal/jsprovision's
 // Timing.Following holds hedged requests' ceilings past their spans while it
 // moves.
 //
@@ -350,7 +350,6 @@ const (
 	streamConfig        = "CREWLET_CONFIG"
 	streamDeadLetter    = "CREWLET_DLQ"
 	streamCustody       = "CREWLET_CUSTODY"
-	streamMemory        = topics.MemoryStream
 
 	// derivedPrefix names a stream provisioned for a subject namespace the
 	// engine does not itself define.
@@ -554,23 +553,6 @@ func engineStreams(eventRetention time.Duration) []streamSpec {
 			subjects:  []string{topics.ConfigPrefix + ">"},
 			retention: jetstream.LimitsPolicy,
 			maxAge:    time.Hour,
-		},
-		{
-			// A seat's memory, one subject per row, ONE MESSAGE PER
-			// SUBJECT: a keyed table, so a node acquiring a seat reads
-			// the memory as it stands, not every write that produced it.
-			//
-			// No age bound: what a seat still remembers is the learning
-			// subsystem's decision, and expiry here would delete memory
-			// the seat still holds locally. No byte or count limit
-			// either: with discard old, one would drop the oldest row
-			// for any message, a hydration's barrier among them
-			// (topics.MemoryBarrierToken), where one per subject drops
-			// only what a newer message on that subject replaces.
-			name:          streamMemory,
-			subjects:      []string{topics.MemoryPrefix + ">"},
-			retention:     jetstream.LimitsPolicy,
-			maxPerSubject: 1,
 		},
 		{
 			// A stateless node's events on their way into one data

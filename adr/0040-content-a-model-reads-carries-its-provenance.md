@@ -16,13 +16,7 @@
   - `internal/engine.TestTheTurnsAskIsFencedAsItsTriggerIs`
   - `internal/knowledge.TestRenderFencesEveryHitUnderItsBackendsLabel`
   - `internal/estate.TestAKnowledgeHitsLabelCrossesTheWire`
-  - `internal/learning.TestAPastTurnsAskIsFencedAsWhoeverWroteIt`
-  - `internal/agent/prefetch.TestAPastTurnsAskIsFencedInTheBlock`
-  - `internal/agent/builtin.TestQueryEpisodesFencesWhatAPastTurnWasAskedAsWhoeverWroteIt`
   - `internal/agent/prefetch.TestEveryBlockDefusesWhatItReads`
-  - `internal/agent/builtin.TestWhatASeatRemembersReachesItDefused`
-  - `internal/agent/extension.TestTheJudgeReadsForeignWordsUnderItsOwnTokenAndItsReasonIsDefused`
-  - `internal/agent/runner.TestTheJudgeIsToldTheTurnsTokenAndItsReasonReachesTheSeatDefused`
   - `internal/provenance.TestEveryModelCallIsAccountedFor`
   - `internal/provenance.TestTextOnAHostedSurfaceIsTrustedByOneRule`
   - `internal/provenance.TestEveryTrustDecisionIsAccountedFor`
@@ -116,19 +110,13 @@ it first reached (ADR-0073's amendment on a session's leads), it is fenced as it
 was, under the token of the segment that tells it again. The label each of those words was read under is a value
 (`provenance.Label`) decided once, where the delivery is in hand, and carried
 on the turn's record of what it was asked — each inbound body's, and the ask's
-merged — across a suspension too, and onto the episode the turn writes, so
-every reader after the turn fences the same words the same way rather than
-deciding again from what it can no longer see: a seat recalling a turn a month
-on (the turn-start block of similar prior work, `query_episodes`) reads what that turn was asked fenced under the label it was
-first read with, a stranger's message as a stranger's and never as its own
-memory, and one rendering of a past turn serves both. A past turn's account,
+merged — across a suspension too, so every segment after the first fences
+the same words the same way rather than deciding again from what it can no
+longer see. A past turn's account,
 wherever it is handed back to a seat, is defused under the turn's token. Every
 model call that reads somebody else's words on the seat's behalf reads them
-under a token minted for that call and beside the standing sentence: the judge
-that decides
-whether an exhausted onboarding pass gets more rounds, which reads the fences
-of the turn's ask moved onto its own call's token and whose reason reaches the
-seat defused, and the wake triage reading a message that arrived mid-turn. Every
+under a token minted for that call and beside the standing sentence: the wake
+triage reading a message that arrived mid-turn. Every
 function in the tree that builds a model's input, a provider request or the
 launch of a coding CLI's run (every seat's executor), names the test that
 holds its fences, or why it reads nobody's words, and a walk refuses one that

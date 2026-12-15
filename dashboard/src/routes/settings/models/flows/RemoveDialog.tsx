@@ -374,7 +374,6 @@ const JOB_DETAIL: Record<SeatJob, string> = {
   executor: "coding",
   review: "reviewing",
   subagent: "delegations",
-  judge: "onboarding checks",
   triage: "sorting messages to a busy seat",
 };
 

@@ -276,17 +276,38 @@ func (s *suite) runScatter(t *testing.T) {
 		}
 	})
 
-	t.Run("a_request_nobody_serves_is_answered_by_nobody", func(t *testing.T) {
+	// AN ASK NOBODY SERVES RETURNS AT ONCE: an asker that would wait minutes
+	// for one process's answer (a next turn asking for its kept box) learns
+	// that no process serves the subject, an older build or a node gone, from
+	// the ask itself. Asked under hangFor, which a healthy ask never spends, so
+	// the deadline still unspent is the signal, never a clock's "soon".
+	t.Run("an_ask_nobody_serves_returns_at_once_with_no_replies_and_no_error", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
-		deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+		subject := ns(t) + ".unserved"
+		deadline, cancel := context.WithTimeout(ctx, hangFor)
 		defer cancel()
-		replies, err := q.Ask(deadline, ns(t)+".unserved", []byte("q"), 1)
-		if err != nil {
-			t.Fatalf("asking a subject nobody serves is not an error: %v", err)
+		for _, want := range []int{1, 0} {
+			replies, err := q.Ask(deadline, subject, []byte("q"), want)
+			switch {
+			case err != nil:
+				t.Fatalf("an ask (want %d) nobody serves failed: %v, want no error", want, err)
+			case len(replies) != 0:
+				t.Fatalf("an ask (want %d) nobody serves was answered %d times", want, len(replies))
+			case deadline.Err() != nil:
+				t.Fatalf("an ask (want %d) nobody serves waited out its deadline (%s): %v", want, hangFor,
+					deadline.Err())
+			}
 		}
-		if len(replies) != 0 {
-			t.Fatalf("a subject nobody serves answered %d times", len(replies))
+		handed := 0
+		err := q.AskEach(deadline, subject, []byte("q"), func([]byte) bool { handed++; return true })
+		switch {
+		case err != nil:
+			t.Fatalf("an ask each nobody serves failed: %v, want no error", err)
+		case handed != 0:
+			t.Fatalf("an ask each nobody serves was handed %d replies", handed)
+		case deadline.Err() != nil:
+			t.Fatalf("an ask each nobody serves waited out its deadline (%s): %v", hangFor, deadline.Err())
 		}
 	})
 

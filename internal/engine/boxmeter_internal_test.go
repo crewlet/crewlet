@@ -36,7 +36,7 @@ func TestTheBoxMeterCountsTheCellOnlyUnderItsDuty(t *testing.T) {
 		RuntimeClass: "gvisor", DefaultSize: config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling: config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
 	}}
-	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, "node-1", fleet)
+	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, "node-1", fleet)
 	if err != nil {
 		t.Fatalf("build the kubernetes cell: %v", err)
 	}

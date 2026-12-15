@@ -126,7 +126,6 @@ function kindOf(detail: PageDetail, who: Who): string {
   return [
     detail.page.status === "draft" ? "Draft" : "",
     detail.page.status === "trashed" ? "In the trash" : "",
-    detail.onboarding ? "Onboarding, read first by every new seat" : "",
     skill,
   ]
     .filter(Boolean)

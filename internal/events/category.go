@@ -430,18 +430,16 @@ var categories = map[string]placement{
 	// asked before it begins are one.
 	"code_expunged": {"system", RateEngine},
 
-	// Learning: the reflection pass, the turn-start prefetch and the tool
-	// skill loads, grouped so a dashboard's category filter can include or
+	// Turn: the turn's record, the turn-start prefetch and the tool skill
+	// loads, grouped so a dashboard's category filter can include or
 	// exclude all of that traffic with one toggle.
-	"turn_completed":       {"learning", RateEngine},
-	"episode_written":      {"learning", RateEngine},
-	"reflection_completed": {"learning", RateEngine},
-	"prefetch_summary":     {"learning", RateEngine},
-	"skill_used":           {"learning", RateEngine},
+	"turn_completed":   {"turn", RateEngine},
+	"prefetch_summary": {"turn", RateEngine},
+	"skill_used":       {"turn", RateEngine},
 	// A seat reading the knowledge base, stored beside the skill loads it
 	// generalises: which pages the company's staff actually open is the
 	// question a knowledge base is curated against.
-	"knowledge_read": {"learning", RateEngine},
+	"knowledge_read": {"turn", RateEngine},
 }
 
 // excluded are the types deliberately kept OUT of the event store, each with
@@ -513,11 +511,6 @@ var excluded = map[string]Exclusion{
 		"control topic once a parked run's wait is over, and never a turn. " +
 		"The run's carrying on is its own executor_launched row, so " +
 		"categorising this would record the run twice"},
-	"reflection_due": {Cause: CauseAlreadyRecorded, Reason: "the WAKE that puts a finished turn in front of " +
-		"reflection on the seat's holder. The turn is already a row " +
-		"(turn_completed), and what reflecting on it did is its own row " +
-		"(reflection_completed), so categorising this would write the turn a " +
-		"second time — the reason a2a_request is kept out above"},
 	"custody_batch": {Cause: CauseAlreadyRecorded, Reason: "a CARRIER, not an event: a node without `data` keeps " +
 		"no event log, so it publishes its events in batches and one data " +
 		"node writes each event inside as the row it is (ADR-0025). A row " +

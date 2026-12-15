@@ -74,14 +74,14 @@ test("several missing nodes are costed in the plural", () => {
 
 test("a caller's own cost takes the form that matches the count", () => {
   const lost = {
-    one: "Its agents are listed without counts",
-    many: "Their agents are listed without counts",
+    one: "The backups it took are not here",
+    many: "The backups they took are not here",
   };
   const missing = (ids: string[]) => [{ complete: false, nodes: ids.map((id) => node(id, false)) }];
   const { container, rerender } = render(
-    <CoverageNote coverage={missing(["c"])} what="Diaries" lost={lost} />,
+    <CoverageNote coverage={missing(["c"])} what="this history" lost={lost} />,
   );
-  expect(read(container).cost).toBe("Its agents are listed without counts.");
-  rerender(<CoverageNote coverage={missing(["c", "d"])} what="Diaries" lost={lost} />);
-  expect(read(container).cost).toBe("Their agents are listed without counts.");
+  expect(read(container).cost).toBe("The backups it took are not here.");
+  rerender(<CoverageNote coverage={missing(["c", "d"])} what="this history" lost={lost} />);
+  expect(read(container).cost).toBe("The backups they took are not here.");
 });

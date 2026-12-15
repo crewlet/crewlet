@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -27,23 +26,6 @@ import (
 // already reconciles.
 type WorkSearcher interface {
 	Search(ctx context.Context, q worklet.SearchQuery) (worklet.SearchAnswer, error)
-}
-
-// SeatMemory is a seat's memory, answered by the node holding the seat — the
-// reads this surface makes of [memread.Reader].
-//
-// Consumer-defined like every other seam here, and over memread's own answer
-// types: the rows stay one shape rather than a copy this package would have to
-// keep matching, and the shape is built where every node (not only one serving
-// this API) can build it.
-//
-// HANDED A [memread.Seat] WHOLE — its agent id and its handle — resolved by
-// this package from the org its answer is made of, so the node that answers
-// never resolves a handle against an org the asker's may differ from.
-type SeatMemory interface {
-	Memory(ctx context.Context, seat memread.Seat, q memread.MemoryQuery) (memread.Memory, error)
-	Episode(ctx context.Context, seat memread.Seat, id string) (memread.EpisodeDetail, error)
-	Overview(ctx context.Context, seats []memread.Seat) (memread.Overview, error)
 }
 
 // DefaultSearchLimit is what a caller that names none gets.

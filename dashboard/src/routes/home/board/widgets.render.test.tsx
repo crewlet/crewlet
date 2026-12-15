@@ -63,7 +63,6 @@ const seat = (name: string, handle: string, kind: string, managers: string[] = [
   managers,
   reports: [],
   auto_reports: [],
-  onboarding_chain: [],
 });
 
 const ORG = {
@@ -444,7 +443,6 @@ const PARTIAL: Record<string, unknown> = {
   page_activity: { changes: [], complete: false },
   pages: { pages: [], total: 0, complete: false },
   containers: { containers: [{ key: "ENG", name: "Engineering" }] },
-  memory_overview: { seats: [], coverage: SHORT_A_NODE },
   turns: { turns: [], coverage: SHORT_A_NODE },
   events: { events: [], coverage: SHORT_A_NODE },
   config_audit: [],

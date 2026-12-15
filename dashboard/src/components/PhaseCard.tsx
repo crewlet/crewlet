@@ -855,8 +855,8 @@ export function PhaseCard({
   record: PhaseRecord;
   defaultOpen?: boolean;
   showRole?: boolean;
-  /** The calls this phase made — the workers a `delegate` call ran, the
-      round-cap judge. Rendered INSIDE this card, because that is what
+  /** The calls this phase made — the workers a `delegate` call ran.
+      Rendered INSIDE this card, because that is what
       `host_phase` has always meant and rendering them as siblings left
       the reader working out which round each belonged to. */
   nested?: PhaseRecord[];
@@ -1112,9 +1112,9 @@ export function PhaseCard({
             on the record. On a self-iterating turn that is the number that
             says WHICH round was expensive, which is the question the token
             total makes a reader ask and could not answer. Present on a
-            NESTED call too, now: a worker and the round-cap judge publish no
-            start event, so the pairing this replaced could never give one a
-            duration and "which worker was slow" had no answer anywhere. */}
+            NESTED call too, now: a worker publishes no start event, so the
+            pairing this replaced could never give one a duration and "which
+            worker was slow" had no answer anywhere. */}
         {took != null && (
           <span className="phase-meta t-num" title="how long this phase took">
             {fmtDuration(took)}

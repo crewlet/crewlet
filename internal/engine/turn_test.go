@@ -1834,10 +1834,9 @@ func TestACoalescedConversationReachesTheTurnAsOneDigest(t *testing.T) {
 //
 // The merged event replaces the envelopes, so each fact that bounded the
 // partition is carried onto it: the deepest delegation (or an ask beside a
-// shallow mention resets the ping-pong guard's cap), the delivery obligation
-// (or one direct ask in a burst of broadcasts becomes ignorable traffic), and
-// the recon flag (or a bare pointer merged with a substantive message stops
-// telling the prefetch to go and look).
+// shallow mention resets the ping-pong guard's cap) and the delivery
+// obligation (or one direct ask in a burst of broadcasts becomes ignorable
+// traffic).
 func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	t.Parallel()
 	r := &recorder{result: turn.Result{Decision: phase.Done}}
@@ -1847,7 +1846,6 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	asked := said("bo", "can you review this?", clock.Add(time.Minute))
 	if n, ok := events.DataAs[*types.ExternalNotification](asked); ok {
 		n.Addressed = true
-		n.ContextRequiresRecon = true
 	}
 	passing.DelegationDepth, passing.DelegationChain = 3, []string{"a", "b", "c"}
 
@@ -1875,12 +1873,9 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	if !note.Addressed {
 		t.Error("the ask was laundered by the merge — the seat may now end in silence")
 	}
-	if !note.ContextRequiresRecon {
-		t.Error("the pointer was laundered by the merge — the prefetch will search on it")
-	}
 	if len(note.Messages) != 2 {
-		t.Errorf("the merged ask carries %d constituents, want both — the learning "+
-			"workers observe each distinct sender", len(note.Messages))
+		t.Errorf("the merged ask carries %d constituents, want both — the turn's "+
+			"record names each distinct sender", len(note.Messages))
 	}
 	// BOTH KEYS ride the merged envelope: from here on it IS the partition,
 	// and a reader handed it must be able to ask either question.
@@ -2018,10 +2013,10 @@ func TestATriggerTheLedgerAlreadyWorkedIsRecordedAsSkipped(t *testing.T) {
 
 // THE MERGED DIGEST IS WHAT THE TURN'S CONTEXT IS BUILT FROM.
 //
-// Its constituent list is the one place a conversation's senders, per-message
-// bodies and recon flags are combined, so the prefetch and the learning
-// workers read it rather than re-deriving them from the partition: two answers
-// to one question are free to disagree.
+// Its constituent list is the one place a conversation's senders and
+// per-message bodies are combined, so the prefetch and the turn's record read
+// it rather than re-deriving them from the partition: two answers to one
+// question are free to disagree.
 func TestTheMergedAskCarriesEverySpeakerInTheOrderTheySpoke(t *testing.T) {
 	t.Parallel()
 	r := &recorder{result: turn.Result{Decision: phase.Done}}
@@ -2077,7 +2072,7 @@ func TestARedeliveredTriggerRunsUnderItsOwnIdentity(t *testing.T) {
 	}
 	if r.reqs[0].WorkKey != r.reqs[1].WorkKey {
 		t.Errorf("the work key changed across a redelivery (%q then %q) — the "+
-			"completion ledger and the episode row could no longer collapse it",
+			"completion ledger could no longer collapse it",
 			r.reqs[0].WorkKey, r.reqs[1].WorkKey)
 	}
 	if r.reqs[0].RunID == r.reqs[1].RunID {

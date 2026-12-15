@@ -157,7 +157,7 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 	if l.conversation != nil {
 		// THE TURN'S FIRST LAUNCH: the head its dispatch read, which no
 		// record or row of the turn exists yet to say anything more of.
-		return keptBoxBasis(ctx, rt.coordinator, l.seat.Handle(), l.conversation.basis(restores)), nil
+		return keptBoxBasis(ctx, rt.coordinator, l.engine, l.boxAsker(), l.conversation.basis(restores)), nil
 	}
 	continued, why := rt.coordinator.ContinuedCapture(ctx, l.turn.RunID, restores)
 	if base := continued.Base; base != nil {
@@ -167,7 +167,7 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		basis.KeptTurn, basis.CopyNextRequest = continued.KeptTurn, continued.CopyNextRequest
 		basis.CopyPlain = continued.CopyPlain
 		basis.NotContinued = continued.NotContinued
-		return keptBoxBasis(ctx, rt.coordinator, l.seat.Handle(), basis), continued.Summary
+		return keptBoxBasis(ctx, rt.coordinator, l.engine, l.boxAsker(), basis), continued.Summary
 	}
 	if why != "" {
 		// THE SESSION THE TURN KEEPS, or else the base it froze, where the
@@ -560,9 +560,10 @@ type boxesLeft interface {
 // keptBoxBasis is basis with the box its conversation's last turn left, where
 // this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]),
 // else where the executor log names it sealed to move
-// ([sandbox.Coordinator.SealedBoxOf]): the lead for that box is written only
-// then. A record that cannot be read writes none, and the launch takes no box.
-func keptBoxBasis(ctx context.Context, coordinator boxesLeft, handle string,
+// ([sandbox.Coordinator.SealedBoxOf]), else where its keeper, asked, seals it
+// to move here ([boxMover]): the lead for that box is written only then. A
+// record that cannot be read writes none, and the launch takes no box.
+func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
 	basis runner.SessionBasis) runner.SessionBasis {
 
 	if !basis.ContinuesBase() {
@@ -579,14 +580,21 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, handle string,
 	case found && kept.TakenBy == "" && kept.Gone == "":
 		base.Box = &runner.KeptBoxBasis{Removed: kept.Removed, RemovedMore: kept.RemovedMore}
 	case !found:
-		sealed, named, err := coordinator.SealedBoxOf(ctx, handle, basis.Base.Turn)
+		sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
 		if err != nil {
-			log.WarnContext(ctx, "executor_sealed_box_unread", "turn", basis.Base.Turn, "error", err.Error(),
+			log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
 				"detail", "the launch starts in a new box")
 			return basis
 		}
 		if !named {
-			return basis
+			moved := mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn, asker: asker})
+			if moved == (movedBox{}) {
+				return basis
+			}
+			sealed, base.Unmoved = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
+			if base.Unmoved != "" {
+				break
+			}
 		}
 		base.Sealed = &sealed
 	default:
@@ -594,6 +602,31 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, handle string,
 	}
 	basis.Base = &base
 	return basis
+}
+
+// movedRow is the sealed box the keeper's answer names, read at
+// `linearizable` after the answer ([boxArchives.Read]), so it holds the name
+// the keeper waited for; restored only where the row names the answer's
+// object. Else why the launch starts in a new box.
+func movedRow(ctx context.Context, coordinator boxesLeft, handle, turn string,
+	moved movedBox) (executorkeep.BoxArchiveRow, executorkeep.BoxLoss) {
+
+	if moved.loss != "" {
+		return executorkeep.BoxArchiveRow{}, moved.loss
+	}
+	row, named, err := coordinator.SealedBoxOf(ctx, handle, turn)
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", turn, "error", err.Error(),
+			"detail", "its keeper sealed it, and the launch starts in a new box")
+		return executorkeep.BoxArchiveRow{}, executorkeep.BoxFailed
+	case !named || row.Object.Key.String() != moved.object:
+		log.WarnContext(ctx, "executor_sealed_box_unnamed", "turn", turn, "object", moved.object,
+			"detail", "the log does not name the object its keeper answered with, so the launch "+
+				"starts in a new box")
+		return executorkeep.BoxArchiveRow{}, executorkeep.BoxArchiveMissing
+	}
+	return row, ""
 }
 
 // sandboxSession is the session a launch continues in the sandbox layer's
@@ -614,7 +647,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
 			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
 			Recreated: s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
-			Sealed: s.Basis.Base.Sealed}
+			Sealed: s.Basis.Base.Sealed, Unmoved: s.Basis.Base.Unmoved}
 	case !s.Basis.Continues():
 		return nil
 	}

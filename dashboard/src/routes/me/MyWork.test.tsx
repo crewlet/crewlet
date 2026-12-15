@@ -146,7 +146,6 @@ const derivedSeat = (
   managers: managers.length ? managers : null,
   reports: reports.length ? reports : null,
   auto_reports: null,
-  onboarding_chain: null,
 });
 
 /** Two seats, and nobody reports to anybody. */

@@ -103,8 +103,7 @@ type Record struct {
 	// [PhaseAuxiliary] on an auxiliary record, the `auxiliary_spend` event,
 	// for the same reason.
 	Phase string `json:"phase"`
-	// HostPhase is the phase a nested call ran under: a delegated worker,
-	// or the round-cap extension judge.
+	// HostPhase is the phase a nested call ran under: a delegated worker's.
 	HostPhase string `json:"host_phase"`
 	// Worker names what an auxiliary record's calls were FOR — its
 	// purpose, `wake_triage` or `provider_probe` — and is set only when
@@ -200,7 +199,7 @@ type PhaseCounts struct {
 //     counted on each launch's record ([LaunchCalls]); counting the round too
 //     would add a call nobody made.
 //   - Every other phase covers its rounds: its `rounds` list's length, else
-//     its `rounds_used`, else one (a judge's single call).
+//     its `rounds_used`, else one (a single call).
 //
 // ONE RULE FOR BOTH PRODUCERS (the event store's writer and the live
 // projection). The executor's phase name is spelled here so this package stays
@@ -364,9 +363,8 @@ const TopProviderSeats = 3
 // calls outside a phase were for — a busy seat's wake triage, a parked model's
 // probe, Ask Crewlet, the Advisor. Its rows sum to the records of the `auxiliary` phase
 // ([PhaseAuxiliary]), which is PART of the Auxiliary band and not the whole of
-// it: [PhaseBand] also files the round-cap judge's phase, the first-turn
-// onboarding and any phase this build does not know there, and none of those
-// is a purpose here — so the band is this breakdown plus those phases.
+// it: [PhaseBand] also files any phase this build does not know there, which
+// is no purpose here — so the band is this breakdown plus those phases.
 type WorkerRow struct {
 	Worker string `json:"worker"`
 	Bucket

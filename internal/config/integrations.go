@@ -633,17 +633,15 @@ func (s *Slack) Status() WorkingStatus {
 // inspects what the agent is doing, so a line naming real work ("is
 // checking Jira...") is a claim that is false most of the time it shows.
 type StatusPhrases struct {
-	Onboarding []string `yaml:"onboarding,omitempty" json:"onboarding,omitempty" desc:"Lines shown during the first-turn onboarding pass."`
-	Execute    []string `yaml:"execute,omitempty" json:"execute,omitempty" desc:"Lines shown while the agent works."`
-	Review     []string `yaml:"review,omitempty" json:"review,omitempty" desc:"Lines shown while the reviewer judges the work."`
+	Execute []string `yaml:"execute,omitempty" json:"execute,omitempty" desc:"Lines shown while the agent works."`
+	Review  []string `yaml:"review,omitempty" json:"review,omitempty" desc:"Lines shown while the reviewer judges the work."`
 	// Default covers any phase added later that has no pool of its own.
 	Default []string `yaml:"default,omitempty" json:"default,omitempty" desc:"Lines for any phase with no pool of its own."`
 }
 
 // IsZero lets an unset block drop out of a round trip.
 func (s StatusPhrases) IsZero() bool {
-	return len(s.Onboarding) == 0 && len(s.Execute) == 0 &&
-		len(s.Review) == 0 && len(s.Default) == 0
+	return len(s.Execute) == 0 && len(s.Review) == 0 && len(s.Default) == 0
 }
 
 // atlassianDeployment is the deployment a Jira or Confluence block is on as far

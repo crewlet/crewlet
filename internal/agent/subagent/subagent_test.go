@@ -301,9 +301,9 @@ func newWorld(t *testing.T) *world {
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes})
 	// The private-state writes. Each says OpenWorld explicitly, which is
 	// what makes it reachable by a worker its parent granted it to.
-	add("reflect_and_persist", tools.OriginBuiltin,
+	add("set_pins", tools.OriginBuiltin,
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No})
-	add("mark_onboarded", tools.OriginBuiltin,
+	add("mark_inbox", tools.OriginBuiltin,
 		tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No})
 	w.snapshot = w.registry.Snapshot()
 	return w
@@ -543,21 +543,21 @@ func TestAGrantRefusesToolsThatWriteToASharedSurface(t *testing.T) {
 // annotation fix restores.
 //
 // The classifier asks whether a sub-agent would "write to a surface a human
-// reads, under the parent agent's identity" — a diary note and the onboarding
-// marker are read back by this seat's own next turn and by nobody else. They were
-// denied anyway, because their OpenWorld hint was UNSET rather than false, and
-// the filter's rule is `ReadOnly == No` AND `OpenWorld != No`. So a founder who
-// named `reflect_and_persist` in a worker template got a worker that could not
-// call it, with the rejection blamed on writing somewhere a human could read.
-func TestAWorkerMayBeGrantedAWriteToItsParentsOwnMemory(t *testing.T) {
+// reads, under the parent agent's identity" — a seat's pins and its inbox marks
+// are its own state, read back by nobody else. A write whose OpenWorld hint is
+// UNSET rather than false is denied, because the filter's rule is
+// `ReadOnly == No` AND `OpenWorld != No`; one saying No is grantable, or a
+// founder who named it in a worker template gets a worker that cannot call it,
+// the rejection blamed on writing somewhere a human could read.
+func TestAWorkerMayBeGrantedAWriteToItsParentsOwnState(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	g := subagent.Permit(w.snapshot, w.parentAll(),
-		[]string{"reflect_and_persist", "mark_onboarded"})
+		[]string{"set_pins", "mark_inbox"})
 
-	for _, name := range []string{"reflect_and_persist", "mark_onboarded"} {
+	for _, name := range []string{"set_pins", "mark_inbox"} {
 		if !slices.Contains(g.Active, name) {
-			t.Errorf("%s writes only the parent's own memory and was refused: "+
+			t.Errorf("%s writes only the parent's own state and was refused: "+
 				"active=%v rejected=%v", name, g.Active, g.Rejected)
 		}
 	}

@@ -21,14 +21,12 @@ const (
 	DefaultBaseURL = "https://api.openai.com/v1"
 
 	// EmbedTimeout bounds one [Provider.Embed] request: the ceiling for a
-	// caller that sets no tighter deadline (an episode embedded after its turn
-	// has the same fifteen seconds, learning.DefaultEmbedTimeout).
+	// caller that sets no tighter deadline.
 	//
 	// Short: every caller has something waiting, and no vector (so no
 	// similarity search) beats waiting two minutes. A tighter context deadline
-	// wins, and two two-second budgets do: search.QueryEmbedBudget, shared BY
-	// REFERENCE by a turn's ask and a recall hint (prefetch.EmbedBudget), and
-	// learning.DiaryEmbedBudget, its OWN, sharing only the figure.
+	// wins, as search.QueryEmbedBudget's two seconds does for a knowledge
+	// search's query vector.
 	EmbedTimeout = 15 * time.Second
 
 	// BatchTimeout bounds one request of a [Provider.EmbedBatch] call.
@@ -432,8 +430,8 @@ func (p *Provider) Embed(ctx context.Context, text string) ([]float32, error) {
 	}
 	// float64 on the wire, float32 in the store. The narrowing is lossless
 	// for what these values are — unit-ish components with a handful of
-	// significant digits — and halves what a company's whole episode
-	// history costs to hold.
+	// significant digits — and halves what a company's vectors cost to
+	// hold.
 	raw := res.Data[0].Embedding
 	vector := make([]float32, len(raw))
 	for i, v := range raw {

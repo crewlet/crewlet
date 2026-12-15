@@ -727,7 +727,7 @@ func TestEveryCallInFlightAppearsAndEachClears(t *testing.T) {
 	read := map[string]any{"id": "call-2", "round": 1, "name": "read_file",
 		"started_at": "2026-06-14T12:00:02Z"}
 	s.Apply(env("agent_turn_progress", with(base, map[string]any{
-		"round_num": 0, "max_rounds": 8, "round_ceiling": 24,
+		"round_num": 0, "max_rounds": 8,
 		"round_started_at":  "2026-06-14T12:00:01Z",
 		"run_started_at":    "2026-06-14T12:00:00Z",
 		"cache_read_tokens": 900, "cache_write_tokens": 40,
@@ -746,7 +746,7 @@ func TestEveryCallInFlightAppearsAndEachClears(t *testing.T) {
 	if got := names(call); !slices.Equal(got, []string{"search_knowledge", "read_file"}) {
 		t.Fatalf("running calls = %v, want both calls of the response in flight", got)
 	}
-	if call.MaxRounds != 8 || call.RoundCeiling != 24 || call.RoundStartedAt != "2026-06-14T12:00:01Z" ||
+	if call.MaxRounds != 8 || call.RoundStartedAt != "2026-06-14T12:00:01Z" ||
 		call.RunStartedAt != "2026-06-14T12:00:00Z" || call.CacheReadTokens != 900 || call.CacheWriteTokens != 40 || len(call.Rounds) != 1 ||
 		call.Node != "core-1" || call.WorkItem == nil || call.WorkItem.Key != "ENG-1" ||
 		call.RoundsUsed != 1 {

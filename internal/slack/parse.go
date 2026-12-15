@@ -472,8 +472,8 @@ func metadata(body, event map[string]any, seat Seat, msg notify.ChatMessage,
 		notify.ChannelTypeField: kind,
 		// The canonical shape beside the third-party app's own word. Both,
 		// because the raw one is what a prompt and an operator
-		// recognise and the canonical one is what the learning workers
-		// read — and the mapping belongs here, in the only code that
+		// recognise and the canonical one is what the turn's record
+		// carries — and the mapping belongs here, in the only code that
 		// knows what "mpim" means.
 		notify.ChannelKindField: string(canonicalKind(kind)),
 		notify.MessageIDField:   ts,

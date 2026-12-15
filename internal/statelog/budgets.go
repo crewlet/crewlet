@@ -8,8 +8,8 @@ const (
 	// ApplyTxRowBudget is how many rows one transaction may write before it
 	// ends at the next record boundary.
 	//
-	// The store has one writer, and learning, the knowledge base and config
-	// revisions compete for it, each with a bounded retry budget. One
+	// The store has one writer, and the knowledge base and config revisions
+	// compete for it, each with a bounded retry budget. One
 	// transaction over a whole backlog (a restart's catch-up, a cross-project
 	// move re-keying up to a thousand tasks) would hold the writer for all of
 	// it and starve them; 4,000 rows is about two seconds at the measured drain

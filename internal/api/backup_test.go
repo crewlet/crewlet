@@ -62,8 +62,8 @@ func (f *fakeBackup) Take(_ context.Context, dir string) (backup.Manifest, error
 	return f.took, nil
 }
 
-// A backup copies every credential the company holds and every seat's memory
-// to a path the caller names, so a caller presenting no credential is refused
+// A backup copies every credential the company holds to a path the caller
+// names, so a caller presenting no credential is refused
 // before the backup subsystem is reached.
 func TestABackupIsRefusedWithoutAToken(t *testing.T) {
 	t.Parallel()

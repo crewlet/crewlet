@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -124,7 +123,8 @@ import (
 // estate router so every node answers (estate.ExecutorReads).
 //
 // Consumer-defined like every other seam here, and over the domain's own row
-// type for the reason [SeatMemory] is over memread's: the row stays one shape.
+// type: the row stays one shape rather than a copy this package would have to
+// keep matching.
 type ExecutorSessions interface {
 	Sessions(ctx context.Context, handle, cursor string, limit int,
 		fresh statelog.Freshness) (executordomain.Page, error)
@@ -408,7 +408,7 @@ const laterTranscriptPage = "said on the transcript's first page, which a later 
 // it — or, on a node wired with nothing to ask ([Sources.RelaunchTargets]), a
 // target that cannot be said: every row that asks is then undecided, as a live
 // one whose run record could not be read is.
-func (s Sources) relaunchTargets(ctx context.Context, seat memread.Seat,
+func (s Sources) relaunchTargets(ctx context.Context, seat trailedSeat,
 	rows []rowContinuity) []sandbox.RelaunchTarget {
 
 	targets := make([]sandbox.RelaunchTarget, len(rows))

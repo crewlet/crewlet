@@ -58,7 +58,7 @@ const LIMITS: LimitsAnswer = {
   limits: [
     row({ key: "turn_engine.max_iterations", group: "turn", range: { min: 1 } }),
     row({
-      key: "turn_engine.onboarding_max_tool_rounds",
+      key: "turn_engine.delegation_depth_limit",
       group: "turn",
       value: 7,
       default: 10,
@@ -106,15 +106,15 @@ test("draws each group as a table named by its card, in the engine's order", asy
 test("each cap carries its name, its key to copy, its value and its source", async () => {
   await show(LIMITS);
   const turn = screen.getByRole("table", { name: "Guardrails on every turn" });
-  const changed = within(turn).getByRole("row", { name: /Tool rounds on a first turn/ });
+  const changed = within(turn).getByRole("row", { name: /Delegation depth/ });
   // THE KEY BEHIND THE ROW'S COPY CONTROL (kit 0.128.2), never a line of the
   // document's spelling under the name.
   expect(
     within(changed).getByRole("button", {
-      name: "Copy the setting's key, turn_engine.onboarding_max_tool_rounds",
+      name: "Copy the setting's key, turn_engine.delegation_depth_limit",
     }),
   ).toBeDefined();
-  expect(within(changed).queryByText("turn_engine.onboarding_max_tool_rounds")).toBeNull();
+  expect(within(changed).queryByText("turn_engine.delegation_depth_limit")).toBeNull();
   expect(
     within(changed)
       .getAllByRole("cell")
@@ -181,7 +181,7 @@ test("a node running no company says why there is nothing to show", async () => 
 // Changing a cap
 // ---------------------------------------------------------------------------
 
-const DOC = { name: "Acme", turn_engine: { onboarding_max_tool_rounds: 7 } };
+const DOC = { name: "Acme", turn_engine: { delegation_depth_limit: 7 } };
 
 /** Opens one cap's field, types `value` and submits it. */
 async function change(name: RegExp, value: string) {
@@ -277,11 +277,10 @@ test("an emptied field removes the key, which is the default", async () => {
     return savedAnswer();
   });
   await show(LIMITS);
-  await change(/Change Tool rounds on a first turn/, "");
+  await change(/Change Delegation depth/, "");
   expect(calls[3]!.body).toEqual({
-    turn_engine: { onboarding_max_tool_rounds: null },
-    _summary:
-      "Limits: Tool rounds on a first turn back to the default (turn_engine.onboarding_max_tool_rounds)",
+    turn_engine: { delegation_depth_limit: null },
+    _summary: "Limits: Delegation depth back to the default (turn_engine.delegation_depth_limit)",
   });
 });
 
@@ -301,7 +300,7 @@ function heldReason(button: HTMLElement): string {
 test("Save is held while the value typed is the one in force", async () => {
   const calls = stubEngine(() => engineAnswer(DOC, 200, { ETag: '"r1"' }));
   await show(LIMITS);
-  await change(/Change Tool rounds on a first turn/, "7");
+  await change(/Change Delegation depth/, "7");
   expect(calls).toEqual([]);
   expect(saveButton().getAttribute("aria-disabled")).toBe("true");
   expect(heldReason(saveButton())).toContain("This is the limit already.");
@@ -339,10 +338,8 @@ test.each([
 // those words, a range is said as the field says it, and anything else as a
 // value the rest of the configuration cannot take.
 test("a value the engine refuses is said in a person's words, and nothing is saved", async () => {
-  const line =
-    "turn_engine.onboarding_max_tool_rounds_ceiling: value out of range: must be at least onboarding_max_tool_rounds (40), got 20";
-  const said =
-    "Tool rounds on a first turn can be at most 20, the most an extension may grant a first turn.";
+  const line = "turn_engine.delegation_depth_limit: value out of range: must be at most 20, got 40";
+  const said = "Delegation depth can be at most 20.";
   const calls = stubEngine((call) => {
     if (call.method === "GET") return engineAnswer(DOC, 200, { ETag: '"r1"' });
     return engineAnswer(
@@ -352,8 +349,8 @@ test("a value the engine refuses is said in a person's words, and nothing is sav
         hint: "The whole company is checked on every change.",
         problems: [
           {
-            path: "turn_engine.onboarding_max_tool_rounds_ceiling",
-            segments: ["turn_engine", "onboarding_max_tool_rounds_ceiling"],
+            path: "turn_engine.delegation_depth_limit",
+            segments: ["turn_engine", "delegation_depth_limit"],
             kind: "out_of_range",
             message: line,
             said,
@@ -364,7 +361,7 @@ test("a value the engine refuses is said in a person's words, and nothing is sav
     );
   });
   await show(LIMITS);
-  await change(/Change Tool rounds on a first turn/, "40");
+  await change(/Change Delegation depth/, "40");
   const refused = screen.getByText(said).closest('[role="status"]')!;
   expect(refused.textContent).not.toContain("turn_engine.");
   expect(refused.textContent).not.toContain("The whole company is checked");
@@ -485,13 +482,6 @@ test("the ceilings and floors a cap is held to are named rows with pencils", asy
         range: { min: 0 },
       }),
       row({
-        key: "turn_engine.extension_round_step",
-        group: "turn",
-        value: 8,
-        default: 8,
-        range: { min: 1 },
-      }),
-      row({
         key: "turn_engine.executor_min_budget_tokens",
         group: "turn",
         value: 65000,
@@ -503,7 +493,6 @@ test("the ceilings and floors a cap is held to are named rows with pencils", asy
   for (const name of [
     "Most turns a worker may ask for",
     "Fewest tokens a worker is given",
-    "Rounds one extension may grant a first turn",
     "Tokens an executor launch needs",
   ]) {
     const line = screen.getByRole("row", { name: new RegExp(name) });

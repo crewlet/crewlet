@@ -210,7 +210,7 @@ test("a live turn counts from the start the turns table prints", () => {
 // label — "1m 40s 1m 53s" — two answers to one question.
 test("a running turn's header gives one duration, the running clock", () => {
   const live = groupTurns([
-    phase({ key: "t1|onboarding|1", phase: "onboarding", at: "2026-09-13T10:01:40Z" }),
+    phase({ key: "t1|review|1", phase: "review", at: "2026-09-13T10:01:40Z" }),
     phase({ live: true, startedAt: "2026-09-13T10:01:40Z", at: "2026-09-13T10:01:40Z" }),
   ])[0]!;
   const { container } = draw(<TurnCard group={live} />);
@@ -227,7 +227,7 @@ test("a running turn's header gives one duration, the running clock", () => {
 // a phone, and a phase row that could not wrap shrank its tags to empty circles.
 test("a turn head holds its title and phases apart from its facts", () => {
   const live = groupTurns([
-    phase({ key: "t1|onboarding|1", phase: "onboarding", at: "2026-09-13T10:01:40Z" }),
+    phase({ key: "t1|review|1", phase: "review", at: "2026-09-13T10:01:40Z" }),
     phase({ live: true, startedAt: "2026-09-13T10:01:40Z", at: "2026-09-13T10:01:40Z" }),
   ])[0]!;
   const { container } = draw(<TurnCard group={live} />);
@@ -237,7 +237,7 @@ test("a turn head holds its title and phases apart from its facts", () => {
   expect(what.getAttribute("style")).toBeNull();
   const phases = what.querySelector(".row") as HTMLElement;
   expect(phases.classList.contains("wrap")).toBe(true);
-  expect(phases.textContent).toContain("onboarding");
+  expect(phases.textContent).toContain("review");
   expect(facts.textContent).toContain("running");
   expect(facts.querySelector("time")).toBeTruthy();
   expect(
@@ -281,10 +281,11 @@ test("the trigger line clamps rather than being cut at one line", () => {
 // them, so what was moving was a closed row inside an open card.
 test("an open running turn opens the phase it is on, and not the settled one", () => {
   const group = groupTurns([
-    phase({ key: "t1|onboarding|1", phase: "onboarding" }),
+    phase({ key: "t1|execute|1", phase: "execute" }),
     phase({
-      key: "t1|execute|1",
+      key: "t1|execute|2",
       phase: "execute",
+      iteration: 2,
       live: true,
       startedAt: "2026-09-13T10:03:00Z",
       at: "2026-09-13T10:05:00Z",
