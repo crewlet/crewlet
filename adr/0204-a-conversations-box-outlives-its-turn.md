@@ -105,10 +105,11 @@ each the fallback for the one before:
    it unchecked where refused. `crewlet-operator` grants those verbs and no
    StorageClass read; it checks the class itself and names it to the engine
    only while the class binds at first consumer and reclaims by Delete; its
-   admission accepts from the engine only home claims of that class and size
-   and refuses any resize; and it bounds them with a quota on their count,
-   which with that size pin bounds their bytes. A `requests.storage` bound
-   would refuse the expansion of other volumes sharing the class
+   admission accepts from the engine only home claims of that class, each of
+   at most `home_bytes`, and refuses any resize; and it bounds them with a
+   quota on their count, so they hold at most that count times `home_bytes`.
+   A `requests.storage` bound would refuse the expansion of other volumes
+   sharing the class
    ([Box Pods](https://github.com/crewlet/crewlet-operator/blob/main/docs/reference/box-pods.md)).
 2. **Archived only when it has to move**: sealed to the object store when the
    next turn lands on another node or the node needs the room, never at a

@@ -1122,8 +1122,8 @@ A `kubernetes` box's home is kept on a claim of
 the boxes namespace's quota bounds rather than this budget: give the quota's
 `persistentvolumeclaims` room for one claim per conversation you expect to
 continue. A home's claim is made at `home_bytes` and never resized, so the
-homes hold that count times `home_bytes`; a `requests.storage` bound on a class
-other volumes share would refuse their expansion too ([A kubernetes box's home
+homes hold at most that count times `home_bytes`; a `requests.storage` bound on
+a class other volumes share would refuse their expansion too ([A kubernetes box's home
 kept on a claim](../concepts/code-sandbox.md#a-kubernetes-boxs-home-kept-on-a-claim)).
 On `store.objects.backend: s3` an evicted kept box is [sealed to the
 bucket](../concepts/code-sandbox.md#a-box-sealed-to-move) rather than deleted:
