@@ -20,11 +20,15 @@ import (
 // switches or says why it has none (Unswitched). Every row says whether its
 // harness's memory makes calls of its own, an off row pinning what switches
 // them off and a counted one naming its spend reader; every pin names its
-// layer and what is above it; every row is a registered runner's.
+// layer and what is above it; an on row names the marks its stream shows a
+// web call by, or why it has none (NoWebMarks); every row is a registered
+// runner's.
 //
 // Mutations, each red: drop a row; leave a row's Why empty; name a format no
 // build keeps; give a memoryNone row a scope; leave a row's background unsaid;
-// leave an on row with neither pins nor Unswitched, or give it both.
+// leave an on row with neither pins nor Unswitched, or give it both; drop an
+// on row's WebMarks (Claude Code's, Muse Code's, Hermes Agent's) with no
+// NoWebMarks said.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -52,6 +56,12 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		}
 		if on && row.Loader == "" {
 			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
+		}
+		marked, unmarked := len(row.WebMarks) > 0, row.NoWebMarks != ""
+		if (on && marked == unmarked) || (!on && (marked || unmarked)) {
+			t.Errorf("%s's %s row names %d web marks and says %q of having none: an on row names how its "+
+				"stream shows its harness's web tools or says why it cannot, never both, no other row either",
+				name, row.State, len(row.WebMarks), row.NoWebMarks)
 		}
 		if switched := row.State == memoryOn || row.State == memoryOff; switched &&
 			(len(row.Pins) > 0) == (row.Unswitched != "") {

@@ -158,6 +158,12 @@ type memoryStore struct {
 	// fence names ([executorkeep.TurnProvenance.Web]).
 	WebMarks []string
 
+	// NoWebMarks is why an on row's stream holds no web mark, and how that
+	// was measured or read: a harness offering no web tool of its own, or one
+	// whose stream does not name its tool. An on row names its WebMarks or
+	// this, never both, so a take that cannot see its run's web says so.
+	NoWebMarks string
+
 	// Why is what was measured or read, and where: the source of each fact.
 	Why string
 }
