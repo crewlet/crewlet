@@ -388,6 +388,36 @@ func TestACapturesSealedFileIsKeptInItsObject(t *testing.T) {
 	}
 }
 
+// AN APPLY THAT CHANGES NO FILE STILL RECORDS WHAT IT LEFT OUT: a take a
+// still-running harness or a rewritten launch record keeps from merging names
+// its files on the log beside the set, keeping every file as it stood, and
+// the next apply that leaves nothing out clears the naming.
+//
+// Mutation: publish nothing for an apply with no file, and the set never
+// names them; leave the naming on an empty apply, and it outlives its take.
+func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(), memory("memory/a.md", nil, some("kept"))))
+	ht := turnOf(newTurnID())
+	ht.LeftOut.Add("memory/a.md", executorkeep.LeftStillRunning)
+	applyTurn(t, w, ht)
+	set := harnessSet(t, n)
+	want := []executorkeep.LeftOut{{Path: "memory/a.md", Why: executorkeep.LeftStillRunning}}
+	if f, ok := fileIn(set, "memory/a.md"); !ok || f.Content != "kept" {
+		t.Errorf("the file reads %+v after an apply of no file; want it as kept", f)
+	}
+	if set.LeftOut == nil || set.LeftOut.Turn != ht.Provenance.Turn || !slices.Equal(set.LeftOut.Files, want) {
+		t.Fatalf("the set's left-out row is %+v; want %+v of turn %s", set.LeftOut, want, ht.Provenance.Turn)
+	}
+	applyTurn(t, w, turnOf(newTurnID()))
+	if set := harnessSet(t, n); set.LeftOut != nil {
+		t.Errorf("an apply that left nothing out kept %+v named", set.LeftOut)
+	}
+}
+
 // A CHANGE NO CAPTURE MAKES IS REFUSED, NEVER GUESSED AT: content inline and
 // in an object at once, inline content its digest does not name, and a base
 // keying one entry twice. Mutation: drop a check, and that change applies.

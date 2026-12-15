@@ -334,6 +334,11 @@ const (
 	// the request reached runs an older build, which refused its shape
 	// during a rolling upgrade. The stored copy stands.
 	LeftUnapplied LeftOutReason = "unapplied"
+
+	// LeftStillRunning is a file a run changed while its harness was still
+	// running when its box was read last (a stop or a cap whose end the job
+	// did not take): a harness mid-write leaves a file no merge can trust.
+	LeftStillRunning LeftOutReason = "still_running"
 )
 
 // LeftOut is one file an apply did not keep, and why: its stored copy, if

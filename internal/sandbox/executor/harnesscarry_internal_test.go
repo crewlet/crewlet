@@ -233,3 +233,53 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 		t.Fatalf("a run that called WebFetch is not flagged web: %+v, %v", take, err)
 	}
 }
+
+// ANOTHER NODE'S TAKE SEES WHAT THE RUN SAW OF THE WEB: a loss is read by
+// whichever node reaches the box, a runner of its own attaching to it, and
+// its take reads the flag and the launch's record off the box alone.
+//
+// Mutation: keep the flag or the launch's record on the launching runner
+// rather than in the box, and the other node's take loses them.
+func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	state := t.TempDir()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: state})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	box, err := local.Create(ctx, sandbox.Spec{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	paths := PathsFor(box)
+	launcher := NewClaudeCode()
+	mem := &sandbox.HarnessMemory{}
+	if err := launcher.clearMemory(ctx, box, paths, mem); err != nil {
+		t.Fatal(err)
+	}
+	launch, err := launcher.restoreMemory(ctx, box, paths, mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, paths.claudeMemoryDir(), "notes.md", "what the run learned")
+	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"tool_use","id":"t1","name":"WebSearch","input":{}}`+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: state})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	attached, err := other.Attach(ctx, box.ID())
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil)
+	if err != nil {
+		t.Fatalf("TakeMemory: %v", err)
+	}
+	if !take.Web || take.Launch != launch || len(take.Changes) != 1 {
+		t.Errorf("another node's take = %+v, want the web flag, launch %s and the one file", take, launch)
+	}
+}

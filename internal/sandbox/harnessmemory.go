@@ -70,10 +70,13 @@ type MemoryWrites interface {
 	ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts, error)
 }
 
-// keepMemory takes run's harness memory from box at a take's final point and
-// applies it, recording on the run what was left out. Best effort: a failure
-// is logged and costs this turn's memory, never the take of its session.
-func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbox, runner Runner) {
+// keepMemory takes run's harness memory from box at a read that is the job's
+// last and applies it, recording on the run what was left out. A job still
+// running (over false: its stop or cap did not end it) has every change named
+// [executorkeep.LeftStillRunning] instead, a harness mid-write leaving files
+// no merge can trust. Best effort: a failure is logged and costs this turn's
+// memory, never the take of its session.
+func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbox, runner Runner, over bool) {
 	taker, ok := runner.(MemoryTaker)
 	if !ok || c.memory == nil {
 		return
@@ -88,11 +91,29 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", err.Error())
 		return
 	}
+	if !over {
+		take = take.leftAll(executorkeep.LeftStillRunning)
+	}
 	c.applyMemory(ctx, run, take)
 }
 
+// leftAll is take with every change named left out for why instead, ahead of
+// what it already left out: applied, it changes no file and keeps the naming.
+func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
+	var left executorkeep.LeftOuts
+	for _, f := range t.Changes {
+		left.Add(f.Path, why)
+	}
+	left.Join(t.LeftOut)
+	t.Changes, t.LeftOut = nil, left
+	return t
+}
+
 // applyMemory applies take of run's box, against the row as it stands now:
-// its ledger has grown with every call since the read's copy was claimed.
+// its ledger has grown with every call since the read's copy was claimed. A
+// take naming files left out is applied with them whether or not it changes
+// any, so the executor log keeps them beside the seat's set once the run's
+// record is gone.
 func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take MemoryTake) {
 	if take.Launch == "" {
 		return
@@ -109,14 +130,9 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 		// THE BOX'S RECORD OF ITS LAUNCH IS NOT THE ONE THE LAUNCH WROTE: the
 		// run rewrote it, or another launch did. Nothing is applied against a
 		// base this turn cannot vouch for.
-		var left executorkeep.LeftOuts
-		for _, f := range take.Changes {
-			left.Add(f.Path, executorkeep.LeftUnbased)
-		}
-		left.Join(take.LeftOut)
-		c.recordMemoryLeftOut(ctx, current, left)
-		return
-	case take.Empty():
+		take = take.leftAll(executorkeep.LeftUnbased)
+	}
+	if take.Empty() {
 		c.recordMemoryLeftOut(ctx, current, executorkeep.LeftOuts{})
 		return
 	}

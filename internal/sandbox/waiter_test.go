@@ -239,9 +239,12 @@ func (r *waiterRig) launchingAs(turnID string, lease Fence, shape func(*PendingR
 	if r.runner.MintsSession() {
 		session = run.SessionID
 	}
+	// What a shaped launch restored of the harness's memory is the box's
+	// word on it, which the attach writes ([BoxRef.MemoryLaunch]).
 	if err := r.pending.AttachSandbox(ctx, turnID, BoxRef{
 		SandboxID: box.ID(), CommandID: "cmd-1", SessionID: session,
 		Harness: "claude-code", PauseTTLSec: DefaultPauseTTL.Seconds(),
+		MemoryLaunch: run.Launch.MemoryLaunch,
 	}, lease); err != nil {
 		r.t.Fatalf("AttachSandbox: %v", err)
 	}

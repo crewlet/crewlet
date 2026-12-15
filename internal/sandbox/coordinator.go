@@ -2421,11 +2421,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	at.summary = c.foundSummary(ctx, run, runner, asked, reading.Summary)
 	spooled, kept := c.takeCapture(ctx, run, box, runner, at)
 	result.Kept = kept
-	// AND ITS HARNESS'S OWN MEMORY, once the job is over: a harness still
-	// working may be writing it (harnessmemory.go).
-	if at.final {
-		c.keepMemory(ctx, run, box, runner)
-	}
+	// AND ITS HARNESS'S OWN MEMORY: applied once the job is over, named left
+	// out where a stop or a cap did not end it (harnessmemory.go).
+	c.keepMemory(ctx, run, box, runner, at.final)
 	c.keepLater(ctx, spooled)
 	// HOW THE JOB'S HARNESS ENDED, drawn by the line the take was: carried back
 	// with the result, and recorded by a collection's read whether or not the

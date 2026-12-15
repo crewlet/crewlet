@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,11 +16,21 @@ import (
 
 // memoryApplies records each capture handed it, and answers left.
 type memoryApplies struct {
+	mu   sync.Mutex
 	got  []MemoryCapture
 	left func(MemoryCapture) executorkeep.LeftOuts
 }
 
+// applied is every capture handed it so far.
+func (m *memoryApplies) applied() []MemoryCapture {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.got)
+}
+
 func (m *memoryApplies) ApplyMemory(_ context.Context, c MemoryCapture) (executorkeep.LeftOuts, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.got = append(m.got, c)
 	if m.left == nil {
 		return c.LeftOut, nil
@@ -54,8 +66,9 @@ func memoryChange(path, content string) executorkeep.FileChange {
 // LAUNCH DID NOT WRITE. The apply carries the turn and every author its ledger
 // holds: the senders that woke it, added at attach, and a fenced read's
 // authors added after the claim, which the take's own copy of the row does not
-// hold. A take whose box answers another record's digest applies nothing and
-// names every file unbased on the run.
+// hold. A take whose box answers another record's digest changes nothing: it
+// is handed on naming every file unbased, so the log keeps the naming, and
+// the run records it.
 //
 // Mutations, each red: apply off the claimed copy (the late author is lost);
 // apply a take whose digest differs; drop the senders at attach.
@@ -84,8 +97,9 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 
 	c.applyMemory(ctx, run, MemoryTake{Harness: "claude-code", Launch: "rewritten",
 		Changes: []executorkeep.FileChange{memoryChange("b.md", "b")}})
-	if len(writes.got) != 1 {
-		t.Fatal("a take whose box's launch record was rewritten was applied")
+	if len(writes.got) != 2 || len(writes.got[1].Changes) != 0 {
+		t.Fatalf("a take whose box's launch record was rewritten was handed on as %+v, want its naming "+
+			"alone", writes.got[1:])
 	}
 	got, _, err := store.Get(ctx, "t1")
 	if err != nil {
@@ -178,6 +192,12 @@ func TestAnAuthorTheLedgerHoldsIsNeverWrittenAgain(t *testing.T) {
 	}
 }
 
+// restoredAt shapes a run whose launch restored its harness memory under the
+// box record digest ([LaunchRecord.MemoryLaunch]).
+func restoredAt(digest string) func(*PendingRun) {
+	return func(run *PendingRun) { run.Launch.MemoryLaunch = digest }
+}
+
 // agents is n agent seats named prefix and a number.
 func agents(prefix string, n int) []provenance.Author {
 	out := make([]provenance.Author, n)
@@ -185,4 +205,93 @@ func agents(prefix string, n int) []provenance.Author {
 		out[i] = provenance.Author{Kind: iam.ActorAgent, Seat: fmt.Sprintf("%s%d", prefix, i)}
 	}
 	return out
+}
+
+// A STOP TAKES ITS JOB'S MEMORY ONCE THE HARNESS IS GONE, AND NAMES IT LEFT
+// OUT WHERE IT IS NOT. A stop whose end (its ask, then its kill) ended the job
+// applies what the run changed; one whose job outlived even its kill hands on
+// every changed file named still_running and changes none, so the log keeps
+// the naming and no merge trusts a file a harness may be mid-way through.
+//
+// Mutation: take a stopped job's memory as final whether or not its end took,
+// or take none from a job still running, and a case goes red.
+func TestAStopTakesItsMemoryOnceTheHarnessIsGone(t *testing.T) {
+	for name, killEnds := range map[string]bool{"a kill that ends it": true, "a kill that does not": false} {
+		t.Run(name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				rig, _, _ := keepingRig(t)
+				rig.coordinator.endWait = 50 * time.Millisecond
+				writes := &memoryApplies{}
+				rig.coordinator.memory = writes
+				rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+						Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
+				}
+				launched := rig.launchWith("t1", restoredAt("launch-digest"))
+				rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+				rig.coordinator.countRun("swe", StatusRunning)
+				box := rig.provider.Box(launched.SandboxID)
+				rig.runner.EndFunc = func(context.Context, Sandbox, RunHandle) (EndAsk, error) { return EndAsked, nil }
+				box.KillJobFunc = func(context.Context, string) error {
+					if killEnds {
+						rig.runner.EndJobIn(box)
+					}
+					return nil
+				}
+				if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+					t.Fatalf("StopSeat: %v", err)
+				}
+				rig.fireRetries()
+				rig.awaitKeeps()
+				rig.fireRetries()
+
+				got := writes.applied()
+				if len(got) != 1 {
+					t.Fatalf("the stop handed on %d takes of the job's memory, want one", len(got))
+				}
+				want := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md",
+					Why: executorkeep.LeftStillRunning}}}
+				switch {
+				case killEnds && (len(got[0].Changes) != 1 || !got[0].LeftOut.Empty()):
+					t.Errorf("the ended job's memory was handed on as %+v, want a.md applied", got[0])
+				case !killEnds && (len(got[0].Changes) != 0 || !slices.Equal(got[0].LeftOut.Files, want.Files)):
+					t.Errorf("the running job's memory was handed on as %+v, want a.md named still running",
+						got[0])
+				}
+			})
+		})
+	}
+}
+
+// A LOSS READ ON THE BOX'S HOST CARRIES WHAT ITS TAKE SAW OF THE WEB: the node
+// ending a lost run reads its box where the box lives, whichever node launched
+// it, and the web flag its take read off the box's stream is the apply's,
+// beside the ledger the row kept.
+//
+// Mutation: apply a take with the row's flag alone, and this goes red.
+func TestALossCarriesTheWebItsTakeSaw(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		writes := &memoryApplies{}
+		rig.coordinator.memory = writes
+		rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+			return MemoryTake{Harness: "claude-code", Launch: "launch-digest", Web: true,
+				Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
+		}
+		rig.launchingAs("t1", rigLease, restoredAt("launch-digest"))
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		if err := rig.recoverSeat(t.Context(), "node-b:1", 9); err != nil {
+			t.Fatalf("RecoverSeat: %v", err)
+		}
+		rig.fireRetries()
+		rig.awaitKeeps()
+		rig.fireRetries()
+		got := writes.applied()
+		if len(got) != 1 || !got[0].Provenance.Web || got[0].Provenance.Turn != "t1" ||
+			len(got[0].Changes) != 1 {
+			t.Fatalf("the loss handed on %+v, want one take of turn t1 applying a.md and saying it read "+
+				"the web", got)
+		}
+	})
 }
