@@ -346,3 +346,36 @@ func TestNothingAgyLoadsAgentsOrPluginsFromIsCarried(t *testing.T) {
 		}
 	}
 }
+
+// A `**` INSIDE A NEVER GLOB MATCHES ANY RUN OF NAMES, as a leading one does:
+// `.hermes/**/.*` keeps a skill's .git and Hermes's .hub/lock.json out at any
+// depth under .hermes, never the SKILL.md beside them nor .hermes itself; a
+// glob still names a path and everything under it, and Claude Code's row,
+// which names none, carries all its scope holds.
+//
+// Mutation: let `**` match one name alone, or none never, and a case goes red.
+func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
+	t.Parallel()
+	row := memoryStore{Never: []string{".hermes/**/.*", "**/*.lock", ".hermes/skills/cache"}}
+	for rel, never := range map[string]bool{
+		".hermes/skills/deploy/SKILL.md":      false,
+		".hermes/skills/deploy/.git/HEAD":     true,
+		".hermes/skills/.hub/lock.json":       true,
+		".hermes/skills/.bundled_manifest":    true,
+		".hermes/.env":                        true,
+		".hermes/skills/a/b/c/.cache/x":       true,
+		".hermes/skills/deploy/state.lock":    true,
+		".local/share/muse/memory/.muse.lock": true,
+		".hermes/skills/cache/x/y.md":         true,
+		".hermes/skills/cached/SKILL.md":      false,
+		".hermes/skills/deploy/notes.lock.md": false,
+		".other/.hidden":                      false,
+	} {
+		if got := row.neverCarried(rel); got != never {
+			t.Errorf("%s is never carried: %v, want %v", rel, got, never)
+		}
+	}
+	if claude := harnessMemory[ClaudeCodeName]; len(claude.Never) != 0 {
+		t.Errorf("Claude Code's row names Never %v; its scope is carried whole", claude.Never)
+	}
+}

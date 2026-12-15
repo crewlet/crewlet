@@ -119,7 +119,9 @@ type memoryStore struct {
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
 	// from. A glob names a path and everything under it, each `*` within one
-	// name, and a leading `**/` matches at any depth.
+	// name and each `**` any run of names, none included: a leading `**/`
+	// matches at any depth, and `.hermes/**/.*` a hidden name anywhere under
+	// .hermes, never .hermes itself.
 	Never []string
 
 	// Pins are the switches the launch sets to turn the store on, or keep it
@@ -302,19 +304,32 @@ var harnessMemory = map[string]memoryStore{
 func (row memoryStore) neverCarried(rel string) bool {
 	names := strings.Split(rel, "/")
 	for _, never := range row.Never {
-		glob, anywhere := strings.CutPrefix(never, "**/")
-		for from := range names {
-			if from > 0 && !anywhere {
-				break
-			}
-			for to := from + 1; to <= len(names); to++ {
-				if ok, _ := path.Match(glob, strings.Join(names[from:to], "/")); ok {
-					return true
-				}
-			}
+		if globPrefix(strings.Split(never, "/"), names) {
+			return true
 		}
 	}
 	return false
+}
+
+// globPrefix reports whether glob, name by name, matches names or a run of
+// them from the first: `**` any run of names, none included, every other
+// name as [path.Match] has it.
+func globPrefix(glob, names []string) bool {
+	switch {
+	case len(glob) == 0:
+		return true
+	case glob[0] == "**":
+		for i := range len(names) + 1 {
+			if globPrefix(glob[1:], names[i:]) {
+				return true
+			}
+		}
+		return false
+	case len(names) == 0:
+		return false
+	}
+	ok, _ := path.Match(glob[0], names[0])
+	return ok && globPrefix(glob[1:], names[1:])
 }
 
 // memoryOf is runner's row, and whether its memory is on and carried.
