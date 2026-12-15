@@ -91,3 +91,6 @@ func WaitKubeHomesWithin(k *KubeBoxes, take, provision, look, orphan time.Durati
 // RetryKubeTooksEvery has k's teardowns write a taken home that often, as many
 // times as they do.
 func RetryKubeTooksEvery(k *KubeBoxes, every time.Duration) { k.homeWaits.took = every }
+
+// KubeTookTries is how often one end of a taker's box or take tries to write it.
+const KubeTookTries = int(kubeTookBudget / kubeTookRetry)

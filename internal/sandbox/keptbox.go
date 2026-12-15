@@ -88,6 +88,11 @@ type KeptBox struct {
 	// only its ActivatedAt, and the pointer's CAS orders it.
 	claim     string
 	activated int64
+
+	// noted is whether the box's end already wrote the kubernetes home it took
+	// taken ([takenEnder]), or spent its time trying: its drop writes it no
+	// second time, which would hold the launch dropping it as long again.
+	noted bool
 }
 
 // launchKey is the setup key a seat's newest launch here would make a box
@@ -190,6 +195,13 @@ type selfRecording interface {
 	KeptRecords() KeptBoxes
 	KeptLoss(ctx context.Context, turn string) (executorkeep.BoxLoss, error)
 	Activated() time.Time
+}
+
+// takenEnder is a cell whose end of a box writes the kept home it took taken
+// itself, for whoever ends it ([KubeBoxes.noteTook]). endTaken is its Kill,
+// answering the turn that left the home so noted, "" for none.
+type takenEnder interface {
+	endTaken(ctx context.Context, box string) (turn string, err error)
 }
 
 // recordsOf is where a box keeper keeps is recorded: its own records where it
@@ -555,7 +567,14 @@ func (c *Coordinator) dropKept(ctx context.Context, r KeptBox, reason executorke
 		return false
 	}
 	if provider, err := m.Provider(r.Placement); err == nil {
-		if err := provider.Kill(killCtx, r.Box); err != nil {
+		if ender, ok := provider.(takenEnder); ok {
+			var turn string
+			turn, err = ender.endTaken(killCtx, r.Box)
+			r.noted = turn != "" && turn == r.Turn
+		} else {
+			err = provider.Kill(killCtx, r.Box)
+		}
+		if err != nil {
 			log.WarnContext(ctx, "sandbox_kept_reclaim_failed", "sandbox_id", r.Box, "turn_id", r.Turn,
 				"error", err.Error())
 			return false

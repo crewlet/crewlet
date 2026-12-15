@@ -201,6 +201,8 @@ func TestAHomeTakenSinceItWasReadKeepsItsClaimAndIsToldTaken(t *testing.T) {
 type lossUses struct {
 	sandbox.KubeUses
 	down atomic.Bool
+	// reads counts the reads of a kept home's record, refused ones too.
+	reads atomic.Int64
 	// beforeRead and beforeWrite each run once, at the next read and write.
 	beforeRead, beforeWrite func()
 }
@@ -219,6 +221,7 @@ func (u *lossUses) reach(ctx context.Context, hook *func()) error {
 }
 
 func (u *lossUses) KeptHome(ctx context.Context, turn string) (coord.KeptHome, bool, error) {
+	u.reads.Add(1)
 	if err := u.reach(ctx, &u.beforeRead); err != nil {
 		return coord.KeptHome{}, false, err
 	}
@@ -772,6 +775,53 @@ func TestATakenHomeIsRecordedTakenByWhateverEndsItsBox(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A LAUNCH WHOSE SETUP FAILS IN A TAKEN HOME IS HELD FOR ONE END'S WRITES, NOT
+// TWO, where the store is away: the box's teardown makes them, so the take's
+// drop after it makes none. Where the pod was gone already and no teardown ran,
+// the drop makes them.
+//
+// Mutation: have the drop write whatever the teardown did and the first case
+// goes red; have it never write and the second does.
+func TestAFailedSetupsDropWritesTheTakenHomeOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("its setup failed", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		uses := &lossUses{KubeUses: f.uses}
+		homes := f.homesOver(t, "f1eet/node-1", time.Time{}, uses)
+		sandbox.RetryKubeTooksEvery(homes.KubeBoxes, time.Millisecond)
+		_, read := keepOneFor(t, f, homes, "swe")
+		node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+		uses.down.Store(true)
+		uses.reads.Store(0)
+		loss, counted := node.Take(t, "t1", "t2", conversing("t2"),
+			sandbox.SetupStep{Name: "breaks", Commands: []string{"exit 1"}, EveryBox: true})
+		if loss != executorkeep.BoxFailed || counted != "fresh/failed" {
+			t.Errorf("the launch = %q, counted %q; want failed", loss, counted)
+		}
+		if claims := f.cluster.Claims(); len(claims) != 0 {
+			t.Errorf("claims %v are left of %s, want its home gone", claims, read.Box)
+		}
+		if got, want := uses.reads.Load(), int64(retry.DefaultBackoff.Steps+sandbox.KubeTookTries); got != want {
+			t.Errorf("the launch tried the record %d times, want %d: the take's and one end's", got, want)
+		}
+	})
+	t.Run("its pod gone first", func(t *testing.T) {
+		t.Parallel()
+		f := newKeptKube(t)
+		homes, _, box := tookWhileAway(t, f)
+		if err := f.cluster.API().Core.CoreV1().Pods(kubeNamespace).Delete(t.Context(), box.ID(),
+			metav1.DeleteOptions{}); err != nil {
+			t.Fatalf("deleting the pod: %v", err)
+		}
+		node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+		node.Drop(t, sandbox.KeptBox{Box: box.ID(), Turn: "t1", TakenBy: "t2", Placement: sandbox.Kubernetes}, "")
+		if got := lossOf(t, f, "t1"); got != executorkeep.BoxTaken {
+			t.Errorf("the record says the home went as %q, want taken", got)
+		}
+	})
 }
 
 // backPastATake has uses, which is down, answer again once it refused as many

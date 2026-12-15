@@ -232,6 +232,7 @@ func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentV
 var (
 	_ boxKeeper     = (*KubeHomes)(nil)
 	_ selfRecording = (*KubeHomes)(nil)
+	_ takenEnder    = (*KubeHomes)(nil)
 	_ homeProvider  = (*KubeHomes)(nil)
 )
 
@@ -1007,12 +1008,14 @@ func (s *kubeClaims) wentAs(ctx context.Context, turn string) (executorkeep.BoxL
 //
 // WHY IT WENT IS WRITTEN FIRST ([kubeClaims.noteLoss]): box's reason, else a
 // home released with its session, not kept. The taker's own drop writes it (or
-// taken, where it has none) before it looks for the claim, which may be gone
-// already; any other writes it only where the claim is still box's, and gives
-// it back to taken where a take won in between.
+// taken, where it has none and its box's end did not, [KeptBox.noted]) before
+// it looks for the claim, which may be gone already; any other writes it only
+// where the claim is still box's, and gives it back to taken where a take won
+// in between.
 func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
-	if box.TakenBy != "" {
-		s.noteEnd(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxTaken))
+	if why := cmp.Or(box.Gone, executorkeep.BoxTaken); box.TakenBy != "" &&
+		(!box.noted || why != executorkeep.BoxTaken) {
+		s.noteEnd(ctx, box.Turn, why)
 	}
 	name := box.claim
 	if name == "" {

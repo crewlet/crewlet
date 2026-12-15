@@ -349,15 +349,23 @@ func (k *KubeBoxes) boxOf(pod *corev1.Pod) *kubeBox {
 // already gone is no error. The box is counted to its end, and what it used
 // kept for its seat, first.
 func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
+	_, err := k.endTaken(ctx, sandboxID)
+	return err
+}
+
+// endTaken is [KubeBoxes.Kill], answering the turn whose home the box took,
+// which its end wrote taken ([KubeBoxes.noteTook]): "" where it took none, or
+// was gone already and nothing here wrote it.
+func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID string) (string, error) {
 	if !kubeBoxID.MatchString(sandboxID) {
-		return nil
+		return "", nil
 	}
 	pod, at, err := k.getAt(ctx, sandboxID)
 	switch {
 	case apierrors.IsNotFound(err):
-		return nil
+		return "", nil
 	case err != nil:
-		return kubeRefusal(ctx, "read the box's pod", err)
+		return "", kubeRefusal(ctx, "read the box's pod", err)
 	}
 	// COUNTED TO NOW BEFORE IT GOES. A kill stops a box all the same where
 	// the count fails: the meter has counted it to its last pass.
@@ -365,7 +373,7 @@ func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 	if err != nil {
 		log.WarnContext(ctx, "kubernetes_box_end_not_counted", "sandbox_id", sandboxID, "error", err.Error())
 	}
-	return k.retire(ctx, pod, peak)
+	return pod.Annotations[kubeAnnotateTook], k.retire(ctx, pod, peak)
 }
 
 // RunBoxes lists the box pods this node made for a run, for its host's sweep

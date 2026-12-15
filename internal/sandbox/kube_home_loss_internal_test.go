@@ -22,7 +22,7 @@ import (
 // this goes red.
 func TestATeardownOutlastsAnElectionAndKeepsTimeForItsDelete(t *testing.T) {
 	t.Parallel()
-	span := time.Duration(kubeTookBudget/kubeTookRetry-1) * kubeTookRetry
+	span := (kubeTookBudget/kubeTookRetry - 1) * kubeTookRetry
 	if span < jsprovision.Election || span > kubeTookBudget {
 		t.Errorf("the writes span %v of %v, want at least an election's %v", span, kubeTookBudget, jsprovision.Election)
 	}
