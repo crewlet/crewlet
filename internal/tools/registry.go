@@ -192,8 +192,8 @@ type Entry struct {
 	// its SERVER ([deliverySurface]). First-party because keying on ORIGIN
 	// fails for a builtin that reaches the asker (a work-item comment). Not
 	// derived from Annotations: a write (ReadOnly==No && OpenWorld!=No) is
-	// also reflect_and_persist, a turn's own diary, and a2a_ask would count
-	// though the engine carries its answer back.
+	// also a2a_ask, which would count though the engine carries its answer
+	// back.
 	Surface string
 
 	// ServerDescription is what the operator says this tool's MCP server is
@@ -535,7 +535,7 @@ func (r *Registry) MCPNames() []string {
 // POSITIVELY say it is a read (fail closed), to its own SERVER, the name an
 // inbound notification from that vendor reports itself under. A first-party
 // tool delivers only when registered with [DeliversTo]: a work-item comment
-// reaches the tracker, a diary write nobody.
+// reaches the tracker, a2a_ask nobody (the engine carries its answer back).
 //
 // Not an origin test (a seat answering in in-process Worklet looped to
 // failure), nor a flat set of NAMES (a tracker write would discharge a Slack
@@ -623,8 +623,8 @@ func (r *Registry) KnownReads() []string {
 // engine", where a false positive would discard work that never went anywhere.
 //
 // Deliberately not [mcp.WritesToSharedSurface], whose default differs:
-// `ReadOnly == No` and an unknown OpenWorld reads true, so an agent's own diary
-// note counts. Right for the sub-agent guard it serves, wrong here.
+// `ReadOnly == No` and an unknown OpenWorld reads true, so a write that stays
+// inside the engine counts. Right for the sub-agent guard it serves, wrong here.
 func (r *Registry) KnownOpenWorld() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

@@ -83,7 +83,7 @@ func TestABoxOwnerWithoutAFleetTagRefusesTheBuild(t *testing.T) {
 		DefaultSize: config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling:     config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
 	}}
-	_, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, fleetBoxOwner(nil, "node-1"), nil)
+	_, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, fleetBoxOwner(nil, "node-1"), nil)
 	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
 		t.Fatalf("building the kubernetes cell with no fleet tag = %v, want a refusal naming the keyring", err)
 	}

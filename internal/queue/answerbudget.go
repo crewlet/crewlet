@@ -45,8 +45,6 @@ const (
 	AnswerBoxRead AnswerKind = "box_read"
 	// AnswerHistory is a turn's or an agent's phases' history (internal/eventfan).
 	AnswerHistory AnswerKind = "history"
-	// AnswerMemory is a page of a seat's memory (internal/learning/memread).
-	AnswerMemory AnswerKind = "memory"
 	// AnswerReplay is an assistant turn's replay (internal/assistant/live).
 	AnswerReplay AnswerKind = "replay"
 	// AnswerLiveRelay is a live relay's batches (internal/engine).
@@ -71,7 +69,7 @@ const (
 )
 
 // AnswerKinds is every kind this build holds for.
-var AnswerKinds = []AnswerKind{AnswerBoxRead, AnswerHistory, AnswerMemory, AnswerReplay,
+var AnswerKinds = []AnswerKind{AnswerBoxRead, AnswerHistory, AnswerReplay,
 	AnswerLiveRelay, AnswerBridge, AnswerTail, AnswerCodeSearch, AnswerSlice, AnswerMCPCheck, AnswerEstate,
 	AnswerBrowserView}
 

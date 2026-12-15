@@ -126,8 +126,8 @@ type Recent struct {
 	Baseline *ToldRow
 
 	// Since is every told record at or after the instant asked, newest first,
-	// at most [MaxRecentTold]: the changes a seat's older notes may predate,
-	// read without their snapshots, which a dispatch does not need.
+	// at most [MaxRecentTold], read without their snapshots, which a dispatch
+	// does not need.
 	Since []ToldRow
 
 	// Position is where the answer is current through, and Complete false
@@ -141,7 +141,7 @@ type Recent struct {
 }
 
 // Recent reads seat handle's baseline and its told records since `since`, in
-// one read: what a turn's dispatch diffs against and its memory is checked by.
+// one read: what a turn's dispatch diffs against, and where its own record lies.
 func (r *Reader) Recent(ctx context.Context, handle string, since time.Time,
 	fresh statelog.Freshness) (Recent, error) {
 

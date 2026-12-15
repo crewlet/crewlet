@@ -429,7 +429,6 @@ describe("whose record this page asks for", () => {
     managers: managers.length ? managers : null,
     reports: reports.length ? reports : null,
     auto_reports: null,
-    onboarding_chain: null,
   });
   const roles = ["ana", "ceo", "bo"].map((handle) => ({ name: handle, handle, kind: "human" }));
   // Ana leads the CEO; Bo leads nobody.
@@ -482,7 +481,6 @@ describe("mayReadTrail", () => {
     managers: managers.length ? managers : null,
     reports: reports.length ? reports : null,
     auto_reports: null,
-    onboarding_chain: null,
   });
   // Ana leads the agent; Bo leads nobody.
   const roles = ["ana", "agent", "bo"].map((handle) => ({

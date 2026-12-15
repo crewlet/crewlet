@@ -117,13 +117,9 @@ func TestTheEncodedWidthIsTwoByteAligned(t *testing.T) {
 			for i := range v {
 				v[i] = 1
 			}
-			blob, err := db.EncodeVector(v)
-			if err != nil {
-				return err
-			}
 			var length int
 			if err := tx.QueryRowContext(t.Context(),
-				`SELECT length(vector1bit(?))`, blob).Scan(&length); err != nil {
+				`SELECT length(vector1bit(?))`, packRaw(v)).Scan(&length); err != nil {
 				return err
 			}
 			if want := search.CodeBytes(dimensions); length != want {
@@ -152,10 +148,7 @@ func TestTheDriverQuantizesTheBlobTheRecordCarries(t *testing.T) {
 	t.Parallel()
 	db := open(t)
 	v := []float32{0, 1, -1, 0, 0.5, -0.5, 2, -2}
-	blob, err := db.EncodeVector(v)
-	if err != nil {
-		t.Fatal(err)
-	}
+	blob := packRaw(v)
 	if err := db.Read(t.Context(), func(tx *sql.Tx) error {
 		var distance float64
 		if err := tx.QueryRowContext(t.Context(),

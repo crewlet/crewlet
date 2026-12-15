@@ -250,6 +250,7 @@ const (
 
 	ExecutorBoxArchiveBytes   = "crewlet.executor.box_archive.bytes"
 	ExecutorBoxArchiveRestore = "crewlet.executor.box_archive.restore"
+	ExecutorBoxArchiveWait    = "crewlet.executor.box_archive.wait"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before the

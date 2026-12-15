@@ -31,27 +31,6 @@ var _ notify.Prompt = Prompt{}
 // Source implements [notify.Prompt].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: true for a pointer, false for
-// prose. The flag also suppresses personal-memory and episode recall, so
-// setting it on a wake that carries its meaning costs the seat its context for
-// nothing. A comment carries what somebody said; a bare transition is a
-// pointer at a task the seat must read first.
-func (Prompt) RequiresRecon(n notify.Inbound) bool {
-	if metaAddress(n.Metadata) == "" {
-		return false
-	}
-	switch ChangeKind(n.EventType) {
-	case ChangeComment, ChangeCommentEdited:
-		return strings.TrimSpace(n.Body) == ""
-	case ChangePrioritised:
-		// Not a pointer: it names the task, who put it there and the position.
-		// It reaches this switch only as the one non-task wake carrying a task
-		// key (the top of the list), which alone would make it a pointer.
-		return false
-	}
-	return true
-}
-
 // SubjectIsLabel implements [notify.Prompt]: never — the subject names the
 // task and its title, which on a comment is the only place the topic is named
 // at all.
@@ -323,8 +302,8 @@ func promptOpener(b *strings.Builder, n notify.Inbound, parties notify.Parties,
 	promptHeader(b, n, parties)
 	// A comment is quoted whatever brought it here: to an assignee, reporter
 	// or watcher the change IS the remark. [promptChanged] leaves a comment's
-	// body to this opener and [Prompt.RequiresRecon] reports it as carried,
-	// so dropping it would send the seat to read the task for it.
+	// body to this opener, so dropping it would send the seat to read the
+	// task for it.
 	switch ChangeKind(n.EventType) {
 	case ChangeComment, ChangeCommentEdited:
 		quoted = true

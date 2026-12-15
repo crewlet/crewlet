@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -170,12 +171,85 @@ func TestANextTurnsLeadIsWrittenForTheBoxItsLastTurnLeft(t *testing.T) {
 			t.Parallel()
 			left := tc.left
 			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1"}}
-			got := keptBoxBasis(t.Context(), &left, "swe", basis)
+			got := keptBoxBasis(t.Context(), &left, movingNothing{}, boxAsker{handle: "swe"}, basis)
 			if (got.Base.Box != nil) != tc.kept || (got.Base.Sealed != nil) != tc.seals || left.sealedRead != tc.reads {
 				t.Errorf("the basis holds a kept box %v and a sealed one %v after %d reads, want %v, %v, %d",
 					got.Base.Box != nil, got.Base.Sealed != nil, left.sealedRead, tc.kept, tc.seals, tc.reads)
 			}
 			if basis.Base.Box != nil || basis.Base.Sealed != nil {
+				t.Error("the caller's basis was written through")
+			}
+		})
+	}
+}
+
+// movingNothing is a node that asks no keeper: the box is kept here or
+// nowhere.
+type movingNothing struct{}
+
+func (movingNothing) moveKept(context.Context, keptAsk) movedBox { return movedBox{} }
+
+// movingTo is a keeper's answer to the ask, with the row the log names once it
+// has answered: then, written into left as the answer comes.
+type movingTo struct {
+	moved movedBox
+	then  *executorkeep.BoxArchiveRow
+	left  *boxesLeftOf
+	asked []keptAsk
+}
+
+func (m *movingTo) moveKept(_ context.Context, ask keptAsk) movedBox {
+	m.asked = append(m.asked, ask)
+	if m.then != nil {
+		m.left.sealed = m.then
+	}
+	return m.moved
+}
+
+// A NEXT TURN RESTORES ONLY THE ROW ITS KEEPER NAMED: where the log names no
+// sealed box of its last turn and another node keeps it, the launch asks that
+// node, then reads the row again, after the answer, and writes the restored
+// lead only where the row names the object the keeper answered with; any
+// other row, or an answer naming no object, starts it in a new box, told why.
+//
+// Mutation: restore whatever row the log names after the answer, or ask
+// nobody, and a case goes red.
+func TestANextTurnRestoresOnlyTheRowItsKeeperNamed(t *testing.T) {
+	t.Parallel()
+	named := &executorkeep.BoxArchiveRow{Handle: "swe", Turn: "turn-1"}
+	named.Object.Key = objstore.KeyAt(time.Now())
+	other := *named
+	other.Object.Key = objstore.KeyAt(time.Now())
+	for name, tc := range map[string]struct {
+		moved   movedBox
+		then    *executorkeep.BoxArchiveRow
+		seals   bool
+		unmoved executorkeep.BoxLoss
+	}{
+		"sealed and named":      {moved: movedBox{object: named.Object.Key.String()}, then: named, seals: true},
+		"sealed, another named": {moved: movedBox{object: named.Object.Key.String()}, then: &other, unmoved: executorkeep.BoxArchiveMissing},
+		"sealed, nothing named": {moved: movedBox{object: named.Object.Key.String()}, unmoved: executorkeep.BoxArchiveMissing},
+		"not sealed":            {moved: movedBox{loss: executorkeep.BoxArchiveSlow}, unmoved: executorkeep.BoxArchiveSlow},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			left := boxesLeftOf{}
+			mover := &movingTo{moved: tc.moved, then: tc.then, left: &left}
+			basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "turn-1", KeptOn: "node-a"}}
+			got := keptBoxBasis(t.Context(), &left, mover, boxAsker{handle: "swe", turn: "turn-2",
+				conversation: "chat:D1"}, basis)
+			if want := (keptAsk{keptOn: "node-a", baseTurn: "turn-1", asker: boxAsker{handle: "swe",
+				turn: "turn-2", conversation: "chat:D1"}}); len(mover.asked) != 1 || mover.asked[0] != want {
+				t.Fatalf("the launch asked %+v, want once, %+v", mover.asked, want)
+			}
+			if (got.Base.Sealed != nil) != tc.seals || got.Base.Unmoved != tc.unmoved {
+				t.Errorf("the basis restores %v, unmoved %q; want %v, %q", got.Base.Sealed != nil,
+					got.Base.Unmoved, tc.seals, tc.unmoved)
+			}
+			if tc.seals && got.Base.Sealed.Object.Key != named.Object.Key {
+				t.Errorf("the basis restores %v, want the object the keeper named", got.Base.Sealed.Object.Key)
+			}
+			if basis.Base.Sealed != nil || basis.Base.Unmoved != "" {
 				t.Error("the caller's basis was written through")
 			}
 		})

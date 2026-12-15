@@ -1,0 +1,14 @@
+-- A page is no longer derived as a seat's onboarding page: the first-turn
+-- onboarding pass that walked the Onboarding pages is gone, and nothing reads
+-- the mark (`doclet.Detail.Onboarding`, the listing's `onboarding` narrowing).
+--
+-- WHO HAS TO AGREE ON IT: this build alone. `pages_skills` is DIVERGENT (0005):
+-- each build derives its own row at apply, so dropping the column is safe
+-- across a rolling upgrade for the reason 0064 gives. The only statement naming
+-- it was this binary's own applier insert and reads, and no peer's apply
+-- depends on this one's. No index, view or trigger names the column (0067's
+-- index is on `updated_at` and `page_id`), so Turso drops it.
+--
+-- 0005 IS NOT EDITED: `schema_migrations` keys on the filename, so a database
+-- that applied it would never see the change.
+ALTER TABLE pages_skills DROP COLUMN onboarding;

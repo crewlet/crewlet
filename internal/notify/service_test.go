@@ -282,12 +282,6 @@ func TestADeliveryWakesTheSeatItNames(t *testing.T) {
 	if !strings.Contains(n.Body, "How to triage") || !strings.Contains(n.Body, "please look") {
 		t.Fatalf("the rendered trigger is %q", n.Body)
 	}
-	// A webhook naming a thing-that-changed is a POINTER: the turn-start
-	// similarity searches skip their embedding, because ranking against a
-	// bare pointer is near-guaranteed to be worth nothing.
-	if !n.ContextRequiresRecon {
-		t.Fatal("a pointer trigger did not ask for recon")
-	}
 	// BOTH KEYS ride along in the metadata copy: the partition key so the
 	// inbox coalescer groups without re-deriving the third-party app's rule,
 	// and the identity so a person reading a stored event is not told the
@@ -629,28 +623,6 @@ func TestTwoDeliveriesInOneConversationShareAPartition(t *testing.T) {
 	}
 	if !notify.Derived(first) {
 		t.Errorf("key %q is the per-event fallback, so nothing can coalesce", first)
-	}
-}
-
-// Most webhooks concern nobody here. Recording a skip for each would bury
-// the ones that matter.
-// And a self-contained trigger does NOT ask for recon: the third-party app
-// decides per event type, and a service that answered for it would send
-// every seat looking behind a message that is already the whole context.
-func TestASelfContainedTriggerDoesNotAskForRecon(t *testing.T) {
-	h := newService(t, nil)
-	r := to(notify.Recipient{Handle: "engineering-lead"}, "the whole thing")
-	r.EventType = "message"
-	h.parser.out = []notify.Routed{r}
-
-	h.svc.Handle(t.Context(), delivery("tracker"))
-	woken := h.inbox(t, "engineering-lead")
-	if len(woken) != 1 {
-		t.Fatalf("the seat was woken %d times", len(woken))
-	}
-	n, _ := events.DataAs[*types.ExternalNotification](woken[0])
-	if n.ContextRequiresRecon {
-		t.Fatal("a self-contained trigger asked for recon")
 	}
 }
 

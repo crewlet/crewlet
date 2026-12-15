@@ -588,7 +588,7 @@ func bootCodeNode(t *testing.T, b *config.Bootstrap, company *config.Company,
 	activatedAt time.Time) (*Engine, *Backends) {
 	t.Helper()
 	RequireNodeGit(t, b, company)
-	back, err := OpenBackends(t.Context(), b, company, nil)
+	back, err := OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

@@ -663,7 +663,7 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 //
 // EVERY PART OR NONE. A backup missing an estate is not a partial backup, it
 // is an unrestorable one: the store alone loses every lease, ledger and
-// credential, and the streams alone lose every seat's memory. So a failure
+// credential, and the streams alone lose the company's own history. So a failure
 // anywhere leaves the directory WITHOUT a manifest, which is exactly how a
 // reader tells debris from a backup.
 func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {

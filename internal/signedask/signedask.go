@@ -254,7 +254,7 @@
 // # What it does not cover
 //
 // The scatters whose answer is READ — the fleet's history, a search slice, a
-// held seat's memory, a sandbox's live tail, each handed back to the one
+// sandbox's live tail, each handed back to the one
 // caller that asked as the answer to its question — carry no instruction a
 // node carries out and nothing a node shows as another's content, so they are
 // not channels here; and the queue's own event envelopes, custody batches

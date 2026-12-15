@@ -13,12 +13,11 @@ import (
 // rather than false.
 //
 // It is the org model's type, aliased rather than redeclared: a config's
-// learning_enabled and a seat's are the same value moving between layers.
+// schedule toggles and a seat's are the same value moving between layers.
 //
-// A plain bool would be a bug in every field that uses it: an unset
-// learning_enabled means "inherit the system setting" while false means "opt
-// this seat out", and extension_enabled and the schedule toggles default to
-// TRUE, so a bare bool would silently disable everything not annotated.
+// A plain bool would be a bug in every field that uses it: the schedule
+// toggles and conversation_session.enabled default to TRUE, so a bare bool
+// would silently disable everything not annotated.
 type Toggle = org.Toggle
 
 // ProviderKeys is an ordered LLM provider fallback chain, written as a bare
@@ -35,15 +34,14 @@ type ProviderKeys = org.ProviderKeys
 //	llm: [fast, backup]               # a fallback chain for every phase
 //	llm: {default: fast, review: big} # a chain per phase
 //
-// Phases differ in kind of work (reviewing wants a strong model, the extension
-// judge a cheap one), and four flat fields leave one stale. It decodes to ONE
+// Phases differ in kind of work (reviewing wants a strong model, triage a
+// cheap one), and three flat fields leave one stale. It decodes to ONE
 // type, not an `any`, so no consumer type-switches. A phase unset here falls
 // back to Default; a flat llm_<phase> field on the seat wins over both.
 type PhaseLLM struct {
 	Default  ProviderKeys `yaml:"default,omitempty" json:"default,omitzero"`
 	Review   ProviderKeys `yaml:"review,omitempty" json:"review,omitzero"`
 	Subagent ProviderKeys `yaml:"subagent,omitempty" json:"subagent,omitzero"`
-	Judge    ProviderKeys `yaml:"judge,omitempty" json:"judge,omitzero"`
 	Triage   ProviderKeys `yaml:"triage,omitempty" json:"triage,omitzero"`
 }
 
@@ -144,7 +142,7 @@ func (p PhaseLLM) MarshalJSON() ([]byte, error) {
 // phases lists every chain in the order a per-phase mapping declares them,
 // so IsZero, the fallback resolution and the schema all read one list.
 func (p *PhaseLLM) phases() []ProviderKeys {
-	return []ProviderKeys{p.Default, p.Review, p.Subagent, p.Judge, p.Triage}
+	return []ProviderKeys{p.Default, p.Review, p.Subagent, p.Triage}
 }
 
 // IsZero reports that nothing was configured, which is what lets both

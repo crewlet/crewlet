@@ -50,7 +50,7 @@ describe("an untouched form", () => {
   // trimmed name, so a stored name with spaces around it differs from what a
   // rename would write, and asking only that question renamed such a node
   // whenever anything else in its form was applied. Renaming a unit re-keys
-  // its schedules and makes every agent under it onboard again.
+  // its schedules.
   test("a name the document stored with spaces is not a rename until somebody types", () => {
     const padded: ConfigRole = { name: " Dev ", goal: "Build" };
     const initial = seatForm(padded, "", undefined);
@@ -543,15 +543,13 @@ test("the parts record as one edit that applies what the form says", () => {
 // setting it is.
 describe("a seat's advanced settings", () => {
   test("each is written as the document spells it, and only when it changed", () => {
-    const data = { ...dev(), learning_enabled: false, llm_judge: "fast", workers: ["a"] };
+    const data = { ...dev(), llm_review: "fast", workers: ["a"] };
     const initial = seatForm(data, "", undefined);
-    expect(initial.learning).toBe("off");
-    expect(initial.phaseModels.llm_judge).toEqual(["fast"]);
+    expect(initial.phaseModels.llm_review).toEqual(["fast"]);
     expect(seatParts("seat:dev", data, initial, initial, { editableHandle: false })).toEqual([]);
     const form = {
       ...initial,
-      learning: "" as const,
-      phaseModels: { ...initial.phaseModels, llm_judge: ["fast", "smart"] },
+      phaseModels: { ...initial.phaseModels, llm_review: ["fast", "smart"] },
       workers: [],
       placementNode: "node-a",
       placementLabels: ["region=eu", "tier = gpu"],
@@ -564,8 +562,7 @@ describe("a seat's advanced settings", () => {
       type: "updateSeat",
       target: "seat:dev",
       set: [
-        { path: ["llm_judge"], value: ["fast", "smart"] },
-        { path: ["learning_enabled"] },
+        { path: ["llm_review"], value: ["fast", "smart"] },
         { path: ["workers"] },
         { path: ["placement", "node"], value: "node-a" },
         { path: ["placement", "labels"], value: { region: "eu", tier: "gpu" } },

@@ -16,9 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -98,30 +96,6 @@ func TestTheExecutorsPromptTravelsInItsTwoHalves(t *testing.T) {
 	}
 	if strings.Contains(req.System, "post the weekly summary") {
 		t.Errorf("the turn's ask rides the system half:\n%s", req.System)
-	}
-}
-
-// THE COLLECTION REACHES ONLY WHAT THE LAUNCH DID.
-//
-// A resume rebuilds the executor's surface from the registry, so the narrowing
-// must hold there too: built from the whole registry it could reach
-// mark_onboarded, and a replayed citation would be judged against a surface
-// the run never had.
-func TestACollectedRunReachesOnlyWhatItsLaunchDid(t *testing.T) {
-	t.Parallel()
-	marker := func(t *testing.T, reg *tools.Registry) {
-		if err := reg.Register(stubTool{name: toolname.MarkOnboarded, out: "ok"}, tools.OriginBuiltin); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-	got := executeRound(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-		buildOpts{register: marker}, 1, "", nil,
-		run{calls: []llm.ToolCall{{ID: "s", Name: "slack_post"}}, text: "done"}, runner.RunRecord{})
-	if slices.Contains(got.surface.Catalogue, toolname.MarkOnboarded) {
-		t.Error("the collected executor can reach mark_onboarded")
-	}
-	if slices.Contains(toolNames(got.launch.Surface.ToolDefs()), toolname.MarkOnboarded) {
-		t.Error("the launched run was offered mark_onboarded")
 	}
 }
 

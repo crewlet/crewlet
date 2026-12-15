@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -38,9 +37,7 @@ roles:
 // out exactly what the same seat's executor is not handed, so a turn's
 // surfaces and Settings › MCP & tools' per-agent count cannot part. One seat
 // carries the health grant and full_access and the other neither, so they are
-// withheld different builtins. mark_onboarded is left out: the one builtin a
-// phase scopes (the runner's phaseScoped), offered to onboarding and never to
-// the executor shownTools reads.
+// withheld different builtins.
 //
 // Mutation: move the code-tier layer into withheldFrom alone and dev is not
 // shown code_commit_files that WithheldBuiltins counts; a layer added to
@@ -82,7 +79,7 @@ func TestAnAgentIsCountedTheBuiltinsItsTurnIsShown(t *testing.T) {
 		shown, held := shownTools(t, c, handle, reg), withheld(handle)
 		for _, entry := range snapshot.Entries() {
 			name := entry.Name()
-			if entry.Origin != tools.OriginBuiltin || name == toolname.MarkOnboarded {
+			if entry.Origin != tools.OriginBuiltin {
 				continue
 			}
 			if offered := !slices.Contains(held, name); offered != slices.Contains(shown, name) {

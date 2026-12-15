@@ -272,10 +272,6 @@ roles:
 		t.Errorf("turn-engine defaults differ:\n authored %+v\n stored   %+v",
 			authored.TurnEngine, stored.TurnEngine)
 	}
-	if !reflect.DeepEqual(authored.Learning, stored.Learning) {
-		t.Errorf("learning defaults differ:\n authored %+v\n stored   %+v",
-			authored.Learning, stored.Learning)
-	}
 }
 
 // exampleCompany reads the Nimbus example, the repository's largest config.

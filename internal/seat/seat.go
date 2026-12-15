@@ -208,10 +208,9 @@ const (
 	// take it at once. A failure that reaches the host has outlasted its own
 	// retries: a bad MCP command or an unresolved credential never clears by
 	// itself, and a broker's passing answer is asked again inside the hook
-	// within that read's bound (memsync's minute, a pull nobody serves yet
-	// included). Retrying on the next sweep spins claim, spawn, fail, release,
-	// an MCP fork each time; a TTL cuts twelve attempts a minute to one. Not
-	// permanent: config changes.
+	// within that read's own bound. Retrying on the next sweep spins claim,
+	// spawn, fail, release, an MCP fork each time; a TTL cuts twelve attempts
+	// a minute to one. Not permanent: config changes.
 	//
 	// ONE TTL, not the number 45: a host with a shorter TTL derives its
 	// backoff from it. This is the value at the shipped TTL.

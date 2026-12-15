@@ -96,7 +96,7 @@ func parsedCompany(t *testing.T, doc string) *config.Company {
 // subject is the topology rather than the store.
 func openBackends(t *testing.T, b *config.Bootstrap) (*engine.Backends, error) {
 	t.Helper()
-	return engine.OpenBackends(t.Context(), b, parsedCompany(t, companyDoc), nil)
+	return engine.OpenBackends(t.Context(), b, nil)
 }
 
 func TestTheDefaultTopologyRunsWithNoExternalService(t *testing.T) {
@@ -230,7 +230,7 @@ func TestLocalCoordinationNeedsNoBroker(t *testing.T) {
 
 func TestNoBootstrapIsRefused(t *testing.T) {
 	t.Parallel()
-	if _, err := engine.OpenBackends(context.Background(), nil, parsedCompany(t, companyDoc), nil); err == nil {
+	if _, err := engine.OpenBackends(context.Background(), nil, nil); err == nil {
 		t.Error("a nil bootstrap opened backends")
 	}
 }
@@ -241,7 +241,7 @@ func TestAnUnknownStreamTypeNamesItself(t *testing.T) {
 	// and an error not naming the value sends a reader to the code instead of
 	// their config.
 	b := bootstrap(t, func(b *config.Bootstrap) { b.Stream.Type = "kafka" })
-	_, err := engine.OpenBackends(context.Background(), b, parsedCompany(t, companyDoc), nil)
+	_, err := engine.OpenBackends(context.Background(), b, nil)
 	if err == nil {
 		t.Fatal("an unknown stream type opened backends")
 	}
@@ -357,82 +357,6 @@ func TestTheStoreOpensWithTheOtherSlots(t *testing.T) {
 		     (scope_type, scope_id, schedule_name, fire_label, scheduled_at, fired_at)
 		 VALUES ('role', 'ceo', 'standup', '20260101T0900', 1, 1)`); err != nil {
 		t.Errorf("the store opened without its schema: %v", err)
-	}
-}
-
-func TestTheStoreTakesItsVectorWidthFromTheCompany(t *testing.T) {
-	t.Parallel()
-	// The store alone knows how wide its packed vector BLOBs are, and Tier B's
-	// model decides it: a width it was never told refuses every write from the
-	// right one, and recall stops returning anything.
-	const doc = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-  embeddings:
-    type: openai
-    model: text-embedding-3-large
-    api_key: ${K}
-    dimensions: 3072
-roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-`
-	b := bootstrap(t, func(b *config.Bootstrap) {
-		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	})
-	back, err := engine.OpenBackends(t.Context(), b, parsedCompany(t, doc), nil)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	t.Cleanup(func() { back.Close(t.Context()) })
-	if got := back.Store.EmbeddingDim(); got != 3072 {
-		t.Errorf("embedding width = %d, want the configured 3072", got)
-	}
-}
-
-func TestNoEmbeddingProviderIsAWidthOfNoneNotADefault(t *testing.T) {
-	t.Parallel()
-	// The counterfactual: the width is READ, not guessed. "No similarity
-	// recall" is a real answer; inventing 1536 would let a vector of that width
-	// be written to a company that can produce none.
-	b := bootstrap(t, func(b *config.Bootstrap) {
-		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	})
-	back, err := openBackends(t, b)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	t.Cleanup(func() { back.Close(t.Context()) })
-	if got := back.Store.EmbeddingDim(); got != 0 {
-		t.Errorf("embedding width = %d, want 0 for a company with no embeddings", got)
-	}
-}
-
-// NO COMPANY OPENS AT WIDTH 0, because a node opens its store before it can
-// read the company out of it, and a node with no active revision has none.
-//
-// Safe because a store never told a width LEARNS it from the first revision it
-// applies and holds it from then on (TestTheEmbeddingWidthIsLearnedOnceAndHeld):
-// 0 is "not yet told", never a width a write is checked against. If that stops
-// being true this must become a refusal again, since a store stuck at the
-// wrong width refuses every write from the right one.
-func TestNoCompanyOpensAtWidthZero(t *testing.T) {
-	t.Parallel()
-	b := bootstrap(t, func(b *config.Bootstrap) {
-		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	})
-	back, err := engine.OpenBackends(t.Context(), b, nil, nil)
-	if err != nil {
-		t.Fatalf("a nil company was refused: %v", err)
-	}
-	t.Cleanup(func() { back.Close(t.Context()) })
-	if got := back.Store.EmbeddingDim(); got != 0 {
-		t.Errorf("embedding width = %d, want 0 until an apply says otherwise", got)
 	}
 }
 
@@ -837,17 +761,15 @@ func TestABootAgainstAServerBelowTheContractIsRefusedByName(t *testing.T) {
 	}
 }
 
-// THE WIDTH IS LEARNED ONCE AND THEN HELD.
+// AN APPLY MAY MOVE THE EMBEDDING WIDTH. Search keeps each (model, width)
+// pair as a space of its own and refuses a vector of any other width at
+// publish (internal/search's pack), so the engine holds no width of its own:
+// the epoch's embedder is rebuilt at the new width, and dropping the provider
+// leaves none.
 //
-// The width belongs to the vectors in the file, not to the config, so
-// buildEmbedder refuses a revision whose width differs and tells the operator
-// to restart; a store never told one (no active revision at boot, no rows)
-// learns it from its first epoch. The way back must NOT work: were it
-// re-stated on every apply, dropping the provider would set 0 and turn the
-// guard off, and re-adding it at another width would put two widths in one
-// recall pool, which the reader matches neither of and EncodeVector,
-// checking nothing against 0, would never report.
-func TestTheEmbeddingWidthIsLearnedOnceAndHeld(t *testing.T) {
+// Mutation: hold the first width against a later apply, and the narrow
+// revision is refused.
+func TestAnApplyMayMoveTheEmbeddingWidth(t *testing.T) {
 	t.Parallel()
 	const noVectors = `
 name: Acme
@@ -881,49 +803,22 @@ roles:
 	narrow := strings.Replace(wide, "dimensions: 3072", "dimensions: 1536", 1)
 	narrow = strings.Replace(narrow, "text-embedding-3-large", "text-embedding-3-small", 1)
 
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, noVectors),
+	e := newEngine(t, engine.Options{Company: parsedCompany(t, wide),
 		Environment: config.MapSource{"K": "test-key"}})
-	if got := e.Backends().Store.EmbeddingDim(); got != 0 {
-		t.Fatalf("booted at width %d, want 0 for a company with no embeddings", got)
+	if got := engine.EmbedderWidth(e); got != 3072 {
+		t.Fatalf("booted with an embedder %d wide, want 3072", got)
 	}
-
-	// LEARNED: the unconfigured node's first revision turns the dimension
-	// guard on.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, wide), time.Now()); err != nil {
-		t.Fatalf("apply the embedding provider: %v", err)
+	if _, _, err := e.Apply(t.Context(), parsedCompany(t, narrow), time.Now()); err != nil {
+		t.Fatalf("a revision moving the width was refused: %v", err)
 	}
-	if got := e.Backends().Store.EmbeddingDim(); got != 3072 {
-		t.Fatalf("after the first apply the width is %d, want 3072 — the "+
-			"dimension guard stays off for the life of the process", got)
+	if got := engine.EmbedderWidth(e); got != 1536 {
+		t.Errorf("after the narrow apply the embedder is %d wide, want 1536", got)
 	}
-	if _, err := e.Backends().Store.EncodeVector(make([]float32, 3072)); err != nil {
-		t.Errorf("a vector from the applied provider was refused: %v", err)
-	}
-	if _, err := e.Backends().Store.EncodeVector(make([]float32, 1536)); err == nil {
-		t.Error("a mis-sized vector was accepted: the guard did not come on")
-	}
-
-	// HELD: a revision changing it is refused, by the guard that already
-	// existed.
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, narrow), time.Now()); err == nil {
-		t.Error("a revision changing the store's width was applied")
-	}
-	if got := e.Backends().Store.EmbeddingDim(); got != 3072 {
-		t.Errorf("a refused apply moved the width to %d", got)
-	}
-
-	// AND HELD ACROSS A REMOVAL, the two-step way around the guard: dropping
-	// the provider must not reset the width to "never told".
 	if _, _, err := e.Apply(t.Context(), parsedCompany(t, noVectors), time.Now()); err != nil {
 		t.Fatalf("apply the removal: %v", err)
 	}
-	if got := e.Backends().Store.EmbeddingDim(); got != 3072 {
-		t.Fatalf("dropping the embeddings provider reset the width to %d; "+
-			"re-adding it at another width would now be accepted and the "+
-			"recall pool would hold rows of two widths", got)
-	}
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, narrow), time.Now()); err == nil {
-		t.Error("removing and re-adding the provider changed the width")
+	if got := engine.EmbedderWidth(e); got != 0 {
+		t.Errorf("a company with no embeddings provider left an embedder %d wide", got)
 	}
 }
 

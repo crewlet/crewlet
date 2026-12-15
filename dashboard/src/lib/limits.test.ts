@@ -152,7 +152,7 @@ test("the engine's refusal of a cap is said without the document's keys", () => 
   );
   expect(
     limitRefusal(rounds, [
-      at("turn_engine.onboarding_max_tool_rounds_ceiling", { said: "Rounds can be at most 20." }),
+      at("turn_engine.delegation.max_turns", { said: "Rounds can be at most 20." }),
     ]),
   ).toBe("Rounds can be at most 20.");
   expect(limitRefusal(rounds, [at("mcp_servers.0.name")])).toBe(

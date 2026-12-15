@@ -352,6 +352,11 @@ func (s Session) Kept() executorkeep.TurnRow {
 	}
 }
 
+// PlansResetApplies is when a person's plan reset takes effect, as every
+// surface that records or shows one says it.
+const PlansResetApplies = "It applies from the conversation's next launch; a job running now keeps its " +
+	"plans until it ends."
+
 // PlansResetBeforeRead reports whether a person reset the plans of the row's
 // conversation after its turn read it: the reset landed PAST the row's
 // ReadThrough, a row that read nothing counting as before. A turn reading

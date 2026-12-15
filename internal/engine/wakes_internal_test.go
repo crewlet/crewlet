@@ -80,7 +80,7 @@ func watchedBackends(t *testing.T, cfg *config.Company) (*config.Bootstrap, *Bac
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
-	back, err := OpenBackends(t.Context(), &b, cfg, nil)
+	back, err := OpenBackends(t.Context(), &b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

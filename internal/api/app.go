@@ -1524,9 +1524,9 @@ func (a *App) mountDeployment(mux authz.Mux) error {
 // list without standing the deployment up. A POST says what it does
 // ([authz.Effect]); every other route passes none.
 func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc)) {
-	// A POST, never opened by a read posture: copying every credential and
-	// seat memory to a caller-named path is not a read. No budget reset sits
-	// beside it: a window's turnover IS the reset (ADR-0019).
+	// A POST, never opened by a read posture: copying every credential to a
+	// caller-named path is not a read. No budget reset sits beside it: a
+	// window's turnover IS the reset (ADR-0019).
 	mount("POST /backup", authz.EffectCreates, a.serveBackup)
 	// The move of the company's files to an S3 bucket. See objectsmigrate.go.
 	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)

@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,8 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/learning"
-	"github.com/crewlet/crewlet/internal/learning/memread"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/search"
@@ -679,60 +676,11 @@ func TestAQuestionWithNoSourceIsUnknownRatherThanEmpty(t *testing.T) {
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil)})
 	for _, what := range []string{
 		"fleet", "schedules", "integrations", "executor_sessions",
-		"agent_memory", "config", "config_audit", "config_diff",
+		"config", "config_audit", "config_diff",
 	} {
 		if _, err := r.Answer(everyGrant(t), what, nil); err == nil {
 			t.Errorf("%s answered from a registry with no source for it", what)
 		}
-	}
-}
-
-// --- agent memory ----------------------------------------------------------
-
-// The memory itself — its halves, its totals, its pages, who answers it — is
-// memread's, certified there. What this surface owns is that a question names
-// a seat and reaches the holder by the HANDLE its lease is found by.
-
-func TestAgentMemoryNeedsASeat(t *testing.T) {
-	t.Parallel()
-	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Memory: &stubMemory{}})
-	if _, err := r.Answer(everyGrant(t), "agent_memory", nil); err == nil {
-		t.Fatal("an agent_memory query with no id was answered")
-	}
-}
-
-// A MEMORY QUESTION REACHES THE HOLDER WITH THE SEAT WHOLE, resolved from the
-// handle it was asked by — the seat's agent id (its lease and diary) and its
-// handle (the rest of its memory). The derived agent id is NOT a name the question takes: a seat is
-// named by its handle on every surface, and a uuid names no seat a person can
-// read.
-func TestAgentMemoryIsAskedOfTheHolderWithTheSeatWhole(t *testing.T) {
-	t.Parallel()
-	cfg := company(t)
-	organization, err := cfg.Organization()
-	if err != nil {
-		t.Fatalf("organization: %v", err)
-	}
-	agentID, ok := organization.AgentIDFor(organization.AgentSeatByHandle("cto"))
-	if !ok {
-		t.Fatal("the fixture has no cto seat")
-	}
-	memory := &stubMemory{}
-	answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Company: companySource(t, cfg),
-		Memory:  memory,
-	}, "agent_memory", map[string]any{"id": "cto", "limit": 1})
-	if memory.seat.ID != agentID || memory.seat.Handle != "cto" ||
-		memory.limit != 1 {
-		t.Errorf("the holder was asked about %+v at %d, want cto whole at 1",
-			memory.seat, memory.limit)
-	}
-	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), Memory: &stubMemory{}})
-	if _, err := r.Answer(everyGrant(t), "agent_memory",
-		map[string]any{"id": agentID.String()}); !errors.Is(err, queries.ErrNotFound) {
-		t.Errorf("asked by the seat's uuid: %v, want not found", err)
 	}
 }
 
@@ -1385,127 +1333,6 @@ func declaredFields(t *testing.T, iface string) map[string]bool {
 		t.Fatalf("interface %s declares no fields, so this gate asserts about nothing", iface)
 	}
 	return out
-}
-
-// THE MEMORY SCREEN READS WHAT THIS ANSWER SENDS.
-//
-// The seat page's memory tab is typed by `AgentMemory` and its row shapes
-// (`contract/memory.ts`); this holds them to the answer, so a declared field
-// never sent reads as undefined and a sent field gets no name in the client.
-//
-// Every row shape is held both ways over a fixture that fills every half: a
-// diary entry, an episode and an onboarding marker.
-func TestTheMemoryScreenReadsWhatThisAnswerSends(t *testing.T) {
-	t.Parallel()
-	db := openStore(t)
-	cfg := company(t)
-	// THE SEAT'S OWN ID, which its diary and onboarding marker are keyed by —
-	// derived as every node derives it, never invented by the fixture.
-	organization, err := cfg.Organization()
-	if err != nil {
-		t.Fatalf("organization: %v", err)
-	}
-	id, ok := organization.AgentIDFor(organization.AgentSeatByHandle("ceo"))
-	if !ok {
-		t.Fatal("the fixture has no ceo seat")
-	}
-	ceo := id.String()
-	stores := &memread.Stores{
-		Diary: learning.NewDiary(db), Episodes: learning.NewEpisodes(db),
-		Onboarding: learning.NewOnboarding(db),
-		Fleet:      fleettime.New(func() time.Time { return pinned }, nil),
-	}
-	if err := stores.Diary.Write(t.Context(), learning.DiaryEntry{
-		ID: "d-1", AgentID: ceo, Kind: learning.DiaryShort,
-		Content:  "the release window moved to Thursday",
-		TTLUntil: stores.Fleet.LapseIn(time.Hour), Source: "tool:reflect_and_persist",
-		TurnID: "turn-1", CreatedAt: stores.Fleet.Started(),
-	}); err != nil {
-		t.Fatalf("diary: %v", err)
-	}
-	if _, err := stores.Episodes.Append(t.Context(), learning.Episode{
-		ID: "ep-1", Handle: "ceo", TurnID: "turn-1",
-		TaskSummary: "answered the on-call page", PlanSummary: "read the alert, then paged",
-		ToolSequence:  []string{"read_alert", "page"},
-		ReviewOutcome: "done", WorkKey: "native:OPS-7", ConversationKey: "slack:C1",
-		StartedAt: pinned, EndedAt: pinned.Add(time.Minute), Duration: time.Minute,
-	}); err != nil {
-		t.Fatalf("episode: %v", err)
-	}
-	if err := stores.Onboarding.Mark(t.Context(), learning.Marker{
-		AgentID: ceo, ChainHash: "chain-1", Handle: "ceo",
-	}, pinned); err != nil {
-		t.Fatalf("onboarding: %v", err)
-	}
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
-		Company: companySource(t, cfg),
-	}, "agent_memory", map[string]any{"id": "ceo"}))
-
-	holdShape(t, "AgentMemory", []map[string]any{body}, false)
-	holdShape(t, "DiaryEntry", rowsOf(t, body["diary"]), false)
-	holdShape(t, "DiaryEntry", []map[string]any{asMap(t, body["latest_reflection"])}, false)
-	episodes := rowsOf(t, body["episodes"])
-	holdShape(t, "Episode", episodes, false)
-	// ONE EPISODE WHOLE, which the listing carries the openings of: the
-	// same row shape, inside its own answer.
-	detail := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
-		Company: companySource(t, cfg),
-	}, "agent_episode", map[string]any{"id": "ceo", "episode": "ep-1"}))
-	holdShape(t, "AgentEpisode", []map[string]any{detail}, false)
-	holdShape(t, "Episode", []map[string]any{asMap(t, detail["episode"])}, false)
-
-	// THE DIARIES LIST'S ANSWER, over the same memory: one row per agent
-	// seat in the chart, each with its totals and its newest note.
-	overview := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
-		Company: companySource(t, cfg),
-	}, "memory_overview", nil))
-	holdShape(t, "MemoryOverview", []map[string]any{overview}, false)
-	seats := rowsOf(t, overview["seats"])
-	holdShape(t, "MemoryOverviewSeat", seats, false)
-	var reflections []map[string]any
-	for _, seat := range seats {
-		if r, ok := seat["latest_reflection"].(map[string]any); ok {
-			reflections = append(reflections, r)
-		}
-	}
-	holdShape(t, "DiaryEntry", reflections, false)
-}
-
-// THE OVERVIEW LISTS EVERY AGENT SEAT, and no person.
-//
-// The Knowledge home once drew a dozen diaries and stopped, so the thirteenth
-// agent had no diary anywhere a reader could find it. Fourteen agents and a
-// person: fourteen rows, in handle order, the person absent — a human seat
-// keeps no memory the engine writes.
-func TestTheMemoryOverviewListsEveryAgentSeat(t *testing.T) {
-	t.Parallel()
-	var doc strings.Builder
-	doc.WriteString("name: Acme\nproviders:\n  sandbox: {fake: true}\n  llm:\n    z: {model: m}\nroles:\n")
-	for i := range 14 {
-		fmt.Fprintf(&doc, "  - name: Agent %02d\n    handle: agent-%02d\n    llm: z\n", i, 13-i)
-	}
-	doc.WriteString("  - name: Founder\n    kind: human\n    contact: {slack_user_id: U0FOUNDER}\n")
-	cfg, err := config.ParseCompany([]byte(doc.String()))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	stores := &memread.Stores{}
-	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Memory:  &memread.Reader{Owner: "node-a:1", Local: stores},
-		Company: companySource(t, cfg),
-	}, "memory_overview", nil))
-	seats := rowsOf(t, body["seats"])
-	if len(seats) != 14 {
-		t.Fatalf("%d rows, want all 14 agent seats", len(seats))
-	}
-	for i, seat := range seats {
-		if want := fmt.Sprintf("agent-%02d", i); seat["handle"] != want {
-			t.Errorf("row %d is %v, want %s — every agent, in handle order", i, seat["handle"], want)
-		}
-	}
 }
 
 // brokenPlane is a config plane that answers nothing, for the case where the

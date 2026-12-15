@@ -49,11 +49,11 @@ func (l *domainLog) stats(ctx context.Context) time.Time {
 	return info.Created
 }
 
-// syncer is the memory changelog's hydration, reverted.
+// syncer is a method reading a named stream's cached info, reverted.
 type syncer struct{ js jetstream.JetStream }
 
 func (s *syncer) checkIdentity(ctx context.Context) time.Time {
-	info, _ := s.js.Stream(ctx, "CREWLET_MEMORY")
+	info, _ := s.js.Stream(ctx, "CREWLET_EVENTS")
 	return info.CachedInfo().Created
 }
 

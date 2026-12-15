@@ -101,7 +101,7 @@ func TestANodesPageCacheIsSharedByEveryConnectionItHolds(t *testing.T) {
 		b := testBootstrap(t)
 		b.Node.Roles = c.roles
 		b.Store.Scratch = c.logs == 0
-		opts := storeOptions(&b, nil, memory)
+		opts := storeOptions(&b, memory)
 		if want := store.PageCacheKiB(memory, opts.NodeConnections(c.logs)); opts.PageCacheKiB != want {
 			t.Errorf("roles %v: each connection caches %d KiB, want %d, a share over the %d connections "+
 				"of the files the node holds", c.roles, opts.PageCacheKiB, want, opts.NodeConnections(c.logs))
@@ -140,10 +140,10 @@ func TestTheDeploymentGuideSizesThePageCacheAsTheNodeDoes(t *testing.T) {
 	page := strings.Join(strings.Fields(string(raw)), " ")
 	b := testBootstrap(t)
 	b.Store.MaxOpenConns = store.MinReaderConns
-	conns := storeOptions(&b, nil, 0).NodeConnections(estateLogs())
+	conns := storeOptions(&b, 0).NodeConnections(estateLogs())
 	wants := []string{fmt.Sprintf("A data node on up to eight cores holds %d connections", conns)}
 	for _, gib := range []int64{2, 4, 8, 16} {
-		kib := storeOptions(&b, nil, gib<<30).PageCacheKiB
+		kib := storeOptions(&b, gib<<30).PageCacheKiB
 		all := fmt.Sprintf("%d MiB", int64(conns*kib)>>10)
 		if int64(conns*kib)>>10 == 1024 {
 			all = "1 GiB"
@@ -186,7 +186,7 @@ func TestADataNodeHoldsTheEstateForTheWholeRegister(t *testing.T) {
 			b.Node.Roles = c.roles
 			b.Store.Path = filepath.Join(t.TempDir(), "node.db")
 			b.Store.Scratch = !c.holds
-			opts := storeOptions(&b, nil, 0)
+			opts := storeOptions(&b, 0)
 			if opts.Scratch == c.holds {
 				t.Errorf("roles %v open the node's own file with scratch=%v, want %v: "+
 					"only a node that holds no data may discard its store at boot",

@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
-	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -225,16 +224,8 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		// internal/agent/subagent.
 		builtin.A2AAskTool: true,
 
-		// Private state: read back by this seat's own next turn and by
-		// nobody else. A worker writing one of these writes to its
-		// parent's own memory, which is whose turn it is running.
-		builtin.ReflectAndPersistTool: false,
-		builtin.MarkOnboardedTool:     false,
-
 		// Pure reads, short-circuited before OpenWorld is consulted.
 		builtin.LookupColleagueTool: false,
-		builtin.QueryEpisodesTool:   false,
-		builtin.RefreshMemoryTool:   false,
 		builtin.LoadToolSkillTool:   false,
 		builtin.SearchKnowledgeTool: false,
 
@@ -785,214 +776,6 @@ func TestAnEmptyBriefIsRefusedWithTheReason(t *testing.T) {
 	}
 }
 
-// --- the memory tools ----------------------------------------------------- //
-
-type diaryStore struct{ wrote []learning.DiaryEntry }
-
-func (d *diaryStore) Write(_ context.Context, e learning.DiaryEntry) error {
-	d.wrote = append(d.wrote, e)
-	return nil
-}
-
-func (d *diaryStore) RecentHeldTo(_ context.Context, agentID string, c learning.Currency, _ fleettime.Clock,
-	limit int) ([]learning.DiaryEntry, error) {
-	var out []learning.DiaryEntry
-	for _, e := range d.wrote {
-		if e.AgentID == agentID && e.ShownTo(c.Senders) && len(out) < limit {
-			out = append(out, e)
-		}
-	}
-	return out, nil
-}
-
-func TestANoteIsKeptAgainstTheDerivedAgentID(t *testing.T) {
-	t.Parallel()
-	// The DERIVED id, never the handle: a seat removed and created again
-	// under another handle is another seat, with a memory of its own.
-	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	turn := turnFor(t, "agent-ceo")
-	if res := callFor(t, tool, turn, map[string]any{
-		"content": "Deploys go out on Thursdays.",
-	}); res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if len(d.wrote) != 1 {
-		t.Fatalf("wrote %d", len(d.wrote))
-	}
-	want, _ := turn.Org.AgentIDFor(turn.Seat)
-	if d.wrote[0].AgentID != want.String() {
-		t.Errorf("agent id = %q, want the derived one", d.wrote[0].AgentID)
-	}
-	if d.wrote[0].AgentID == turn.Handle() {
-		t.Error("the note was keyed on the handle")
-	}
-	// Attributed to the tool, so an operator reading the diary can tell
-	// what the agent CHOSE to keep from what a worker decided for it.
-	if !strings.Contains(d.wrote[0].Source, builtin.ReflectAndPersistTool) {
-		t.Errorf("source = %q", d.wrote[0].Source)
-	}
-}
-
-// A NOTE SAYS WHAT IT IS ABOUT, AS THE SEAT NAMES IT. The class is stored with
-// the note, company where the seat names none, and one outside the closed set
-// is refused naming the set, never kept as something else.
-//
-// Mutation: drop the class, default it to anything but company, or keep an
-// unknown one, and this goes red.
-func TestANoteSaysWhatItIsAboutAsTheSeatNamesIt(t *testing.T) {
-	t.Parallel()
-	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	turn := turnFor(t, "agent-ceo")
-	for _, args := range []map[string]any{
-		{"content": "My box has no browser.", "about": "capability"},
-		{"content": "Deploys go out on Thursdays."},
-	} {
-		if res := callFor(t, tool, turn, args); res.Failed {
-			t.Fatalf("%v failed: %s", args, res.Output)
-		}
-	}
-	if len(d.wrote) != 2 || d.wrote[0].About != learning.AboutCapability || d.wrote[1].About != learning.AboutCompany {
-		t.Fatalf("kept %+v, want a capability note and a company note", d.wrote)
-	}
-	res := callFor(t, tool, turn, map[string]any{"content": "A guess.", "about": "rumour"})
-	if !res.Failed || len(d.wrote) != 2 || !strings.Contains(res.Output, "platform") {
-		t.Errorf("an unknown class answered %+v and kept %d notes, want a refusal naming the set", res, len(d.wrote))
-	}
-}
-
-func TestAnOverlongNoteIsRefusedWithTheReason(t *testing.T) {
-	t.Parallel()
-	// A note is re-read in later prompts, so its cost is paid on every turn
-	// that recalls it — not once.
-	d := &diaryStore{}
-	tool := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"),
-		map[string]any{"content": strings.Repeat("x", 5000)})
-	if !res.Failed || len(d.wrote) != 0 {
-		t.Errorf("res = %+v, wrote %d", res, len(d.wrote))
-	}
-	if !strings.Contains(res.Output, "knowledge base") {
-		t.Errorf("the refusal does not say where the long version belongs:\n%s", res.Output)
-	}
-}
-
-func TestRefreshReadsOnlyThisSeatsNotes(t *testing.T) {
-	t.Parallel()
-	d := &diaryStore{}
-	write := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.ReflectAndPersistTool)
-	read := registered(t, builtin.Deps{Fleet: fleettime.New(nil, nil), Diary: d}, builtin.RefreshMemoryTool)
-
-	callFor(t, write, turnFor(t, "agent-ceo"), map[string]any{"content": "ceo fact"})
-	callFor(t, write, turnFor(t, "agent-cto"), map[string]any{"content": "cto fact"})
-
-	res := callFor(t, read, turnFor(t, "agent-ceo"), nil)
-	if strings.Contains(res.Output, "cto fact") {
-		t.Errorf("one seat read another's notes:\n%s", res.Output)
-	}
-	if !strings.Contains(res.Output, "ceo fact") {
-		t.Errorf("a seat could not read its own notes:\n%s", res.Output)
-	}
-}
-
-type episodeStore struct{ episodes []learning.Episode }
-
-func (e *episodeStore) Recent(_ context.Context, handle string, limit int) ([]learning.Episode, error) {
-	var out []learning.Episode
-	for _, ep := range e.episodes {
-		if ep.Handle == handle && len(out) < limit {
-			out = append(out, ep)
-		}
-	}
-	return out, nil
-}
-
-func (e *episodeStore) Get(_ context.Context, handle, id string) (learning.Episode, bool, error) {
-	for _, ep := range e.episodes {
-		if ep.Handle == handle && ep.ID == id {
-			return ep, true, nil
-		}
-	}
-	return learning.Episode{}, false, nil
-}
-
-func (e *episodeStore) ForConversation(_ context.Context, handle, conv string, limit int) ([]learning.Episode, error) {
-	var out []learning.Episode
-	for _, ep := range e.episodes {
-		if ep.Handle == handle && ep.ConversationKey == conv && len(out) < limit {
-			out = append(out, ep)
-		}
-	}
-	return out, nil
-}
-
-func TestRecallIsBoundedByWhatAModelWillRead(t *testing.T) {
-	t.Parallel()
-	// Recall goes into a prompt, and a tool that honoured "limit: 500"
-	// would let one call spend a phase's whole context on history.
-	store := &episodeStore{}
-	for i := range 100 {
-		store.episodes = append(store.episodes, learning.Episode{
-			ID: string(rune('a' + i%26)), Handle: "agent-ceo",
-			TaskSummary: "did a thing", StartedAt: time.Now().UTC(),
-		})
-	}
-	tool := registered(t, builtin.Deps{Episodes: store}, builtin.QueryEpisodesTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"limit": 500})
-	if res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if n := strings.Count(res.Output, "did a thing"); n > 25 {
-		t.Errorf("recalled %d turns; the cap is 25", n)
-	}
-}
-
-func TestNoEarlierTurnsIsAnAnswerNotAFailure(t *testing.T) {
-	t.Parallel()
-	// "This is new work" is useful. A failed result would make the model
-	// treat its own fresh start as a broken tool.
-	tool := registered(t, builtin.Deps{Episodes: &episodeStore{}}, builtin.QueryEpisodesTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), nil)
-	if res.Failed {
-		t.Errorf("an empty history was reported as a failure: %s", res.Output)
-	}
-}
-
-type onboardingStore struct{ marks []learning.Marker }
-
-func (o *onboardingStore) Mark(_ context.Context, m learning.Marker, _ time.Time) error {
-	o.marks = append(o.marks, m)
-	return nil
-}
-
-func TestOnboardingIsMarkedAgainstTheChainItWasDoneFor(t *testing.T) {
-	t.Parallel()
-	// The chain hash makes the marker specific to THIS org shape: a company
-	// whose management chain changed is a different orientation, and a
-	// marker that ignored it would leave a seat permanently un-onboarded to
-	// its new context.
-	store := &onboardingStore{}
-	tool := registered(t, builtin.Deps{Onboarding: store}, builtin.MarkOnboardedTool)
-	turn := turnFor(t, "agent-ceo")
-	if res := callFor(t, tool, turn, map[string]any{"notes": "read the charter"}); res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if len(store.marks) != 1 {
-		t.Fatalf("marks = %d", len(store.marks))
-	}
-	got := store.marks[0]
-	if got.Handle != "agent-ceo" || got.Role != "Agent CEO" {
-		t.Errorf("marker = %+v", got)
-	}
-	if got.ChainHash == "" || got.ChainHash != learning.ChainHash(turn.Org, turn.Seat) {
-		t.Errorf("chain hash = %q", got.ChainHash)
-	}
-	if got.Summary != "read the charter" {
-		t.Errorf("summary = %q", got.Summary)
-	}
-}
-
 // --- the seat boundary ---------------------------------------------------- //
 
 func TestEverySeatScopedToolRefusesWithoutASeat(t *testing.T) {
@@ -1038,9 +821,7 @@ func (searcher) Search(context.Context, knowledge.Query) knowledge.Result {
 
 func fullDeps(t *testing.T) builtin.Deps {
 	t.Helper()
-	return builtin.Deps{Fleet: fleettime.New(nil, nil),
-		A2A: &asker{}, Episodes: &episodeStore{}, Diary: &diaryStore{},
-		Onboarding: &onboardingStore{},
+	return builtin.Deps{A2A: &asker{},
 		// AND THE WITHDRAWAL, both its halves.
 		Withdraw: builtin.WithdrawDeps{Clock: fleettime.New(nil, nil), Resolver: (&resolverFake{}).as, Desk: &deskFake{}},
 		// EVERY builtin, so a test that asks "is each one classified" asks

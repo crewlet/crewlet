@@ -165,7 +165,7 @@ func TestATestsNodeOnAnExternalBrokerIsSizedByItsAccount(t *testing.T) {
 				ctx = engine.SizedByTheMachine(ctx, "this case is about what a node derives where its "+
 					"broker's account states no limit")
 			}
-			back, err := engine.OpenBackends(ctx, b, parsedCompany(t, companyDoc), nil)
+			back, err := engine.OpenBackends(ctx, b, nil)
 			if err == nil {
 				t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
 			}

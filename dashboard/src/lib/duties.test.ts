@@ -13,7 +13,6 @@ const ENGINE_DUTIES = [
   "iam_sweep",
   "integration-reconcile",
   "launch-node-watch",
-  "learning",
   "embeddings",
   "maintenance",
   "atlas-collect",

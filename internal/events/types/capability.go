@@ -60,7 +60,7 @@ func (e AgentCapabilityTold) SummaryFor(actor string) string {
 }
 
 // ToldPosition is a place on the access log's stream, where a seat's told
-// records are: what a note was told through, or where an access change lies.
+// records are: where a told record or an access change lies.
 // Packed is statelog.Position.Packed, the one form a column compares, and
 // KeyedTo the stream's creation instant, its identity: a stream remade from
 // scratch counts from 1 again, so a position read on another stream orders
@@ -78,7 +78,7 @@ var ErrUnordered = errors.New("the two told positions are not on one known strea
 
 // Before reports whether p lies strictly before q on one stream. Unknown or
 // foreign is [ErrUnordered], never false: false reads as "after", which would
-// clear a note a change may have made wrong.
+// end an access review the change still owes.
 func (p ToldPosition) Before(q ToldPosition) (bool, error) {
 	if !p.Ordered() || !q.Ordered() || p.Stream != q.Stream || !p.KeyedTo.Equal(q.KeyedTo) {
 		return false, ErrUnordered

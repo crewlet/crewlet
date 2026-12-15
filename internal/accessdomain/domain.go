@@ -34,14 +34,12 @@ const MaxRecordBytes = 256 << 10
 // minutes, which outlasts a publisher's retry budget.
 const AccessLogDuplicates = 2 * time.Minute
 
-// LinearizableReadsPerSeatDay is this log's read model: TWO `linearizable`
-// reads a turn at the reference company's thirty turns a seat a day. A turn's
-// dispatch and its prefetch (which holds back a memory note the seat has not
-// been told) both read what the seat was last told (internal/engine's
-// seatTold); counting one trips the census-drift alarm on ordinary turns. A
+// LinearizableReadsPerSeatDay is this log's read model: ONE `linearizable` read
+// a turn at the reference company's thirty turns a seat a day, the turn's
+// dispatch reading what the seat was last told (internal/engine's seatTold). A
 // review of a seat's access reads it only when that access changed, a few
 // times a week.
-const LinearizableReadsPerSeatDay = 60
+const LinearizableReadsPerSeatDay = 30
 
 // Stream is the access log, at the domain's whole budget.
 func (Domain) Stream() statelog.StreamSpec {

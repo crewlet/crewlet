@@ -80,7 +80,7 @@ function company(): ModelsData {
         model: "gpt-6.1",
         health: "no_sign_in",
         sign_in: signIn({ route: "none", variable: null, source: "none", resolves: false }),
-        used_by: runs("pm", "triage", "judge"),
+        used_by: runs("pm", "triage", "review"),
       }),
     ],
     alarms: ALARMS,

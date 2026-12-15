@@ -23,10 +23,6 @@ import (
 // completes once per segment — the dispatch, then a resume per collected run,
 // often on another node — each under [segmentOpID], so a re-run or redelivered
 // segment counts once, and only the dispatch counts a turn.
-//
-// REFLECTION IS NOT CHARGED: it runs after the turn, on the seat's behalf, and
-// charging it would make a task's cost depend on how much its seat had to
-// remember (ADR-0022's amendment).
 
 // segmentCharge is what one completed segment charges, decided once.
 type segmentCharge struct {
@@ -170,18 +166,16 @@ func (t turnTelemetry) chargeFor(spend runner.Spend, res turn.Result, err error,
 // segmentTokens is the segment's model tokens, the one sum the turn's tally
 // and its item's charge both read: its phases as their records state them (a
 // phase resumed across a park is paid by the segment it finished in, never
-// twice), its delegated workers and extension judge, metered beside the
-// phases, and the run it collected — that run's usage and the workers the
-// engine ran for it while no segment ran ([runner.BridgedSpend],
-// [sandbox.ResumeRequest.Engine]). No auxiliary call is in it: a wake
-// triage's spend is the ledger's alone (ADR-0022).
+// twice), its delegated workers, metered beside the phases, and the run it
+// collected — that run's usage and the workers the engine ran for it while no
+// segment ran ([runner.BridgedSpend], [sandbox.ResumeRequest.Engine]). No
+// auxiliary call is in it: a wake triage's spend is the ledger's alone
+// (ADR-0022).
 func (t turnTelemetry) segmentTokens(spend runner.Spend) types.TurnTokens {
 	job := t.jobEngine
 	return types.TurnTokens{
-		Input: spend.InputTokens + spend.WorkerInput + spend.JudgeInput + t.jobInput +
-			job.WorkerInput,
-		Output: spend.OutputTokens + spend.WorkerOutput + spend.JudgeOutput + t.jobOutput +
-			job.WorkerOutput,
+		Input:      spend.InputTokens + spend.WorkerInput + t.jobInput + job.WorkerInput,
+		Output:     spend.OutputTokens + spend.WorkerOutput + t.jobOutput + job.WorkerOutput,
 		CacheRead:  spend.CacheRead + t.jobCacheRead,
 		CacheWrite: spend.CacheWrite + t.jobCacheWrite,
 		Gapped:     gapped(t.jobGap),

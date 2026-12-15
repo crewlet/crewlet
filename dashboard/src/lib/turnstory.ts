@@ -16,11 +16,9 @@
  *     its own completed record says that, its duration included (see
  *     `phaseDuration` in ./phases.ts).
  *
- *  2. **Everything left had the same weight.** `reflection_completed` is a
- *     sentinel whose own payload doc says it carries no per-worker outcome
- *     because its job is to flip a seat back to idle. A guard breach is a turn
- *     the engine stopped. Rendered as two identical rows, an operator scanning
- *     for the second reads past it.
+ *  2. **Everything left had the same weight.** A guard breach is a turn the
+ *     engine stopped. Rendered as a row like any other, an operator scanning
+ *     for it reads past it.
  *
  *  3. **A healthy turn could not say so.** The panel was never empty, so
  *     "nothing went wrong here" was not a state the screen could reach — and
@@ -28,8 +26,9 @@
  *
  * So the rows are split by the question they answer. WENT_WRONG is loud and
  * usually absent. GIVEN is what the turn was given to work from — its prompt,
- * before it ran, and any note a person sent it while it ran. LEFT_BEHIND is what the company learned from it, after. Anything this
- * build has no opinion about falls through to REST rather than being dropped:
+ * before it ran, and any note a person sent it while it ran. DID is the work it
+ * did that is not a phase. Anything this build has no opinion about falls
+ * through to REST rather than being dropped:
  * the event registry is additive-only and a type published by a newer node
  * must still render.
  *
@@ -39,7 +38,7 @@
  * is the rules that FILE a row into one of them.
  */
 
-import { ABSORBED, DID, GIVEN, LEFT_BEHIND, WENT_WRONG } from "~/contract/turnbands.ts";
+import { ABSORBED, DID, GIVEN, WENT_WRONG } from "~/contract/turnbands.ts";
 import type { EventRecord } from "~/protocol/index.ts";
 
 /**
@@ -55,7 +54,7 @@ import type { EventRecord } from "~/protocol/index.ts";
  * a member of this union, or it is a second rule waiting to drift from the
  * first.
  */
-export type Band = "went_wrong" | "given" | "did" | "left_behind" | "absorbed" | "rest";
+export type Band = "went_wrong" | "given" | "did" | "absorbed" | "rest";
 
 /**
  * Where this row already is, in the words [ABSORBED] names it with — and the
@@ -100,7 +99,6 @@ export function bandOf(event: EventRecord): Band {
   if (isFailed(event)) return "went_wrong";
   if (WENT_WRONG.has(event.type)) return "went_wrong";
   if (GIVEN.has(event.type)) return "given";
-  if (LEFT_BEHIND.has(event.type)) return "left_behind";
   if (DID.has(event.type)) return "did";
   return "rest";
 }
@@ -124,7 +122,6 @@ export interface Story {
   wentWrong: EventRecord[];
   given: EventRecord[];
   did: EventRecord[];
-  leftBehind: EventRecord[];
   /**
    * Everything this build has no opinion about — and NOTHING absorbed.
    *
@@ -163,7 +160,6 @@ export function tellStory(events: readonly EventRecord[]): Story {
     wentWrong: [],
     given: [],
     did: [],
-    leftBehind: [],
     rest: [],
     absorbed: [],
   };
@@ -180,9 +176,6 @@ export function tellStory(events: readonly EventRecord[]): Story {
         break;
       case "did":
         story.did.push(event);
-        break;
-      case "left_behind":
-        story.leftBehind.push(event);
         break;
       default:
         story.rest.push(event);
@@ -318,8 +311,6 @@ export interface PrefetchBlock {
   label: string;
   hit: boolean;
   bytes: number;
-  /** Set when the block was not searched at all, with why. */
-  gated: string;
   /** Extra detail the block alone can say. */
   note: string;
 }
@@ -329,25 +320,17 @@ export interface PrefetchBlock {
  *
  * The event's own one-line summary collapses this to "2/5 hits", which is the
  * right shape for a feed and the wrong one for the screen about this turn:
- * every block degrades to empty on failure by design, so an unreachable store
- * and a search that found nothing render as the same nothing.
- * `trigger_requires_recon` is the field that tells "empty because gated" from
- * "the search ran and found nothing", and it is the difference between a
- * configuration problem and a quiet turn.
+ * which block the prompt got is the whole question here. Every block the
+ * engine measures (`types.PrefetchSummary`) is named, hit or not.
  */
 export function prefetchBlocks(event: EventRecord | undefined): PrefetchBlock[] {
   const p = event?.payload as Record<string, unknown> | undefined;
   if (!p) return [];
-  const gated = p.trigger_requires_recon === true;
-  const thin = gated ? "skipped for this trigger" : "";
+  const named = Number(p.systems_named ?? 0);
   return [
-    // NOT GATED, and that is the point of it: this block is what makes a thin
-    // trigger thick. `trigger_requires_recon` says the trigger BODY is a
-    // pointer, which is still true of a "+1" whose thread the engine handed
-    // over — so the flag stays set and this block still ran.
-    block("The thread so far", p, "thread_context", "", threadNote(p)),
-    block("Personal memory", p, "personal_memory", thin),
-    block("Similar prior work", p, "episode_recall", thin),
+    block("The thread so far", p, "thread_context", threadNote(p)),
+    block("Open asks", p, "open_asks"),
+    block("Systems", p, "systems", named > 0 ? `${named} named` : ""),
   ];
 }
 
@@ -377,21 +360,11 @@ function threadNote(p: Record<string, unknown>): string {
     : handed;
 }
 
-function block(
-  label: string,
-  p: Record<string, unknown>,
-  key: string,
-  gated: string,
-  note = "",
-): PrefetchBlock {
-  const hit = p[`${key}_hit`] === true;
+function block(label: string, p: Record<string, unknown>, key: string, note = ""): PrefetchBlock {
   return {
     label,
-    hit,
+    hit: p[`${key}_hit`] === true,
     bytes: Number(p[`${key}_bytes`] ?? 0),
-    // A block that HIT was not gated, whatever the flag says: the gate stops
-    // the aux-LLM call, and only the three filters behind it are affected.
-    gated: hit ? "" : gated,
     note,
   };
 }

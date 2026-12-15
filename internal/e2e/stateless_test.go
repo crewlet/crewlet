@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -961,4 +962,24 @@ func probeAt(t *testing.T, srv *httptest.Server, method, path string) (int, map[
 			res.StatusCode, err)
 	}
 	return res.StatusCode, body
+}
+
+// wakeWithMessage publishes a substantive trigger from the founder's chat
+// account.
+func wakeWithMessage(t *testing.T, n *node, handle string) {
+	t.Helper()
+	body := "can you send the weekly numbers, plainly, no preamble"
+	ev := events.New(types.ExternalNotification{
+		NotificationSource: "slack", SourceEventType: "message",
+		Sender: "Jane Doe", Subject: "weekly numbers",
+		Body: body, SalientBody: &body,
+		Metadata: map[string]string{
+			notify.ActorField:       "U0FOUNDER",
+			notify.ChannelKindField: string(types.ChannelDM),
+		},
+	}, events.TraceContext{})
+	if err := n.engine.Backends().Queue.Publish(t.Context(),
+		seatInbox(t, n, handle), ev); err != nil {
+		t.Fatalf("wake %s: %v", handle, err)
+	}
 }

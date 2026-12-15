@@ -89,18 +89,18 @@ func TestAPublishedSkillIsHandedToTheExecutorsHarness(t *testing.T) {
 	t.Parallel()
 	n := start(t)
 	waitForSeat(t, n, "ceo")
-	publish(t, n, toolSkill("recall-conventions", "query_episodes", true))
+	publish(t, n, toolSkill("colleague-conventions", "lookup_colleague", true))
 
 	n.wake(t, "ceo", "How did the week go?")
 	waitForTurn(t, n)
 
-	want := "crewlet:recall-conventions — how this company uses query_episodes " +
+	want := "crewlet:colleague-conventions — how this company uses lookup_colleague " +
 		"Required: load this skill before you call the tools it covers."
 	if listed := executorSkills(t, n); !slices.Contains(listed, want) {
 		t.Fatalf("the executor's harness listed %q, want %q", listed, want)
 	}
 	system := executorPrompt(t, n)
-	for _, unwanted := range []string{"## Tool skills", "recall-conventions", "load_tool_skill",
+	for _, unwanted := range []string{"## Tool skills", "colleague-conventions", "load_tool_skill",
 		// The BODY is in front of nobody until it is loaded: a company
 		// with twenty servers would otherwise spend every request on
 		// documentation for tools this turn will not touch.
@@ -168,13 +168,13 @@ func TestATrashedSkillPageLeavesTheRegistry(t *testing.T) {
 	n := start(t)
 	waitForSeat(t, n, "ceo")
 
-	written := publish(t, n, toolSkill("recall-conventions", "query_episodes", true))
+	written := publish(t, n, toolSkill("colleague-conventions", "lookup_colleague", true))
 	if _, err := n.engine.PagesStore().Trash(t.Context(), pageOperator(),
 		written[0].Page.ID); err != nil {
 		t.Fatalf("trash the skill page: %v", err)
 	}
 	waitFor(t, "the trashed page's skill to leave the registry", func() bool {
-		_, ok := n.engine.Skills().Get("recall-conventions")
+		_, ok := n.engine.Skills().Get("colleague-conventions")
 		return !ok
 	})
 }
@@ -188,7 +188,7 @@ func TestAnOrdinaryPageInTheContainerIsNotASkill(t *testing.T) {
 
 	waitFor(t, "the native backends to hydrate", hydrated(t, n.engine))
 	writeSkillsPage(t, n, "Project home", "# Welcome\n\nRead the runbooks.")
-	publish(t, n, toolSkill("recall-conventions", "query_episodes", true))
+	publish(t, n, toolSkill("colleague-conventions", "lookup_colleague", true))
 
 	if got := n.engine.Skills().Len(); got != 1 {
 		t.Fatalf("the walk registered %d skills, want just the real one", got)
@@ -206,12 +206,12 @@ func TestOperatorVariablesAreSubstitutedIntoASkill(t *testing.T) {
 	}, env: map[string]string{"CREWLET_TEST_TENANT": "nimbus"}})
 	waitForSeat(t, n, "ceo")
 
-	with := toolSkill("recall-conventions", "query_episodes", true)
+	with := toolSkill("colleague-conventions", "lookup_colleague", true)
 	with.Summary = "recall on ${tenant}"
 	with.Body = "the ${tenant} workspace keeps its runbooks in TS"
 	publish(t, n, with)
 
-	loaded, ok := n.engine.Skills().Load("recall-conventions")
+	loaded, ok := n.engine.Skills().Load("colleague-conventions")
 	if !ok {
 		t.Fatal("the skill has no body")
 	}
@@ -219,7 +219,7 @@ func TestOperatorVariablesAreSubstitutedIntoASkill(t *testing.T) {
 		t.Fatalf("the variable was not substituted:\n%s", loaded.Body)
 	}
 	offered := n.engine.Skills().SkillsFor(prompts.PhaseExecute,
-		prompts.Surface{Tools: []string{"query_episodes"}})
+		prompts.Surface{Tools: []string{"lookup_colleague"}})
 	if len(offered) != 1 {
 		t.Fatalf("offered %+v", offered)
 	}

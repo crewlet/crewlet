@@ -693,7 +693,7 @@ describe("emphasis", () => {
 
       it("keeps a tool catalogue's names whole", () => {
         // The "- name: description" lines of a "## Tools to discover" list
-        // (an onboarding or worker prompt) and of a list_mcp_server_tools
+        // (a worker prompt) and of a list_mcp_server_tools
         // answer, which name every tool bare — the prompt reader's default
         // view of what the model was told.
         const el = inline(

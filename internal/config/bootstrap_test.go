@@ -128,8 +128,8 @@ func TestBootstrapValidatorRejections(t *testing.T) {
 		// and fails silently) or carries more than an origin, which would
 		// admit every page of its host once the rest is dropped.
 		// THE WILDCARD IS REFUSED, not honoured: it would let any site a
-		// logged-in operator visits read LLM transcripts, diary entries and
-		// the whole event stream.
+		// logged-in operator visits read LLM transcripts, pages and the whole
+		// event stream.
 		{"wildcard origin", "api:\n  auth:\n    allowed_origins: ['*']\n", "api.auth.allowed_origins[0]", ErrShape},
 		{"origin with no scheme", "api:\n  auth:\n    allowed_origins: [ops.example.com]\n", "api.auth.allowed_origins[0]", ErrShape},
 		{"origin with a trailing slash", "api:\n  auth:\n    allowed_origins: ['https://ops.example.com/']\n", "api.auth.allowed_origins[0]", ErrShape},

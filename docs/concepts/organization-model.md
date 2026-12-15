@@ -100,10 +100,9 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── TokenBudget TokenCeilings          (this seat's own ceiling per window, on
 │                                       top of the company's; absent = uncapped)
 ├── LLM, LLMReview, LLMSubagent,
-│   LLMJudge, LLMTriage ProviderKeys   (the executor's chain and the per-phase
+│   LLMTriage ProviderKeys             (the executor's chain and the per-phase
 │                                       satellites; see Turn Engine)
 ├── Workers []string                   (the worker templates this seat may use)
-├── LearningEnabled Toggle             (per-seat override for agent learning)
 ├── Sandbox *RoleSandbox               (role.sandbox: what the seat's executor
 │                                       box reads: setup, env, optional_keys, mcp,
 │                                       pause_ttl_seconds, max_turns,
@@ -369,7 +368,6 @@ roles:
 
 - **Mailbox** (and mail still addressed to it): kept 24 hours after the seat leaves the running company's agent seats, then retired. A seat restored within a day finds its backlog; one added under the same handle later starts empty.
 - **Executor**, on any turn it is out for: kept the same 24 hours and ended when the mailbox is retired, each launch announced as lost.
-- **Memory** (diary, episodes, onboarding markers): kept, keyed by the handle or the agent id derived from it, so a seat added again under the same handle reattaches to it.
 - **A removed human seat's chat read state** (how far its holder had read in each room, mutes, do-not-disturb): kept 24 hours, then forgotten.
 - **A removed human seat's Home board** (the widgets its holder placed on the dashboard's Home): kept 24 hours, then forgotten.
 - **An agent seat made a person's** gets the same 24 hours; it is the one departure that can be reversed: made an agent's again within them, it is the same seat and returns to its backlog.
@@ -420,7 +418,7 @@ So **renaming a unit moves nothing** as long as its key stays. The **key** never
 
 References *inside the org chart itself* (a unit's `lead`, a `manages` entry, a root seat's `unit:`) are stricter, resolved against their own document: a unit by key, a seat by handle. One naming nothing is a [dangling reference](#dangling-references), not silently ignored.
 
-**A new key does not take the old one's work.** Work keeps the key it was filed under and nothing rewrites it; see [Naming a team](../guides/worklet.md#naming-a-team-its-key-or-its-name). Nor does a new name re-onboard anybody: onboarding turns on the chain of unit keys and handles above a seat (see [Onboarding convention](#onboarding-convention)).
+**A new key does not take the old one's work.** Work keeps the key it was filed under and nothing rewrites it; see [Naming a team](../guides/worklet.md#naming-a-team-its-key-or-its-name).
 
 ### Management Hierarchy
 
@@ -591,16 +589,6 @@ Each line also carries `epoch`, `revision` and a `detail` sentence saying what t
 **What was written is reported, once.** A dangling lead is reported on the unit that declares it, not on child units that inherit it. A child that writes the same name itself is reported separately (a second place to correct). A `manages` entry keying a unit with no seats resolves to nobody but is not reported.
 
 **Remove a stale GitLab access level promptly.** An override names a seat by handle, so it dangles only when no seat holds the key, and then grants its level to whichever seat is next given that handle. It is reported whether or not GitLab is enabled, since re-enabling is when the stale grant takes effect.
-
----
-
-## Onboarding convention
-
-Each unit (and the organisation root) is expected to publish a page titled exactly **`Onboarding`** in its knowledge-base container (its Confluence space, on that backend). On an agent seat's first turn for its current org chain, a dedicated [onboarding pass](turn-engine.md#first-turn-onboarding) runs before the executor, its prompt listing the unit chain (org, ancestor units, own unit) under `## What to do`. The agent reads each `Onboarding` page with its knowledge-base tools (`search_knowledge` on either backend, then `get_page` on Doclet or the Confluence server's own page tools on Confluence), activating them from the tools its prompt lists, captures the conventions that matter via `reflect_and_persist`, and calls `mark_onboarded` when done. The pass does not run again for that org chain. The executor is never told to onboard and never reaches `mark_onboarded`.
-
-Re-onboarding fires automatically when the structure changes (the role moves between units, a new ancestor unit is inserted): the engine recomputes a chain hash and the prior marker no longer matches. A **rename** is not structural: the hash is built from the company name, the keys of the units in the chain and the seat's handle, so relabelling a division or person re-onboards nobody. A different key or handle is a removal plus a creation, and the seat it leaves in the chain onboards as new. Source-page drift is **not** automatic: the agent re-reads at its own discretion, or on a page-update notification routed through the notification pipeline.
-
-This mirrors a real new hire: a founder maintains an `Onboarding` page per scope, with no YAML config pointing at it. See [Agent Learning](agent-learning.md).
 
 ---
 

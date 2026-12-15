@@ -102,7 +102,7 @@ func TestAnAnonymousCallerIsRefusedByARunningEngine(t *testing.T) {
 	if conn, _, err := websocket.Dial(t.Context(), target, nil); err == nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 		t.Error("a socket opened with no credential: this company's LLM " +
-			"transcripts, diary entries and roster are served to whoever can " +
+			"transcripts, sessions and roster are served to whoever can " +
 			"reach the port")
 	}
 

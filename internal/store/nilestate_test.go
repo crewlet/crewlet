@@ -66,10 +66,6 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 				t.Errorf("a handle that is not open named %v as foreign", foreign)
 			}
 		},
-		"EncodeVector": func(t *testing.T) {
-			_, err := d.EncodeVector([]float32{1, 2, 3})
-			wantErrNoEstate(t, err)
-		},
 		"SpendUnread": func(t *testing.T) {
 			got, err := d.SpendUnread(ctx, time.Time{}, time.Now())
 			wantErrNoEstate(t, err)
@@ -168,11 +164,6 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 				t.Error("Scratch() = true on a handle that is not open, want false")
 			}
 		},
-		"EmbeddingDim": func(t *testing.T) {
-			if got := d.EmbeddingDim(); got != 0 {
-				t.Errorf("EmbeddingDim() = %d, want no configured width", got)
-			}
-		},
 		"Caps": func(t *testing.T) { _ = d.Caps() },
 		"Copies": func(t *testing.T) {
 			if got := d.Copies(); len(got) != 0 {
@@ -217,8 +208,7 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 				t.Error("a handle that is not open opened a replicated estate")
 			}
 		},
-		"CloseReplicated":   func(t *testing.T) { wantErrNoEstate(t, d.CloseReplicated()) },
-		"LearnEmbeddingDim": func(t *testing.T) { d.LearnEmbeddingDim(768) },
+		"CloseReplicated": func(t *testing.T) { wantErrNoEstate(t, d.CloseReplicated()) },
 		"SetEventSeats": func(t *testing.T) {
 			d.SetEventSeats(func(string) (string, bool) { return "", false })
 			d.SetEventSeats(nil)

@@ -333,34 +333,6 @@ func TestClosingANodeClosesItsReplicatedEstate(t *testing.T) {
 	}
 }
 
-// THE REPLICATED ESTATE IS OPENED AT THE WIDTH THE NODE HAS LEARNED, and
-// learns what the node learns afterwards.
-//
-// The width describes the vectors a node holds, whichever file they are in, so
-// a file that did not know it would leave the dimension guard off for its rows
-// alone — the two-widths state [store.DB.LearnEmbeddingDim] exists to prevent.
-// An adoption closes and reopens the file under the node, so the reopen must
-// come back at the width the node learned while it was open.
-func TestTheReplicatedEstateLearnsTheNodesEmbeddingWidth(t *testing.T) {
-	t.Parallel()
-	node, early := openReplicated(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
-	defer func() { _ = node.Close() }()
-	node.LearnEmbeddingDim(64)
-	if got := early.EmbeddingDim(); got != 64 {
-		t.Errorf("a replicated estate open when the node learned its width reports %d, want 64", got)
-	}
-	if err := node.CloseReplicated(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	reopened, err := node.OpenReplicated(t.Context(), 1)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
-	if got := reopened.EmbeddingDim(); got != 64 {
-		t.Errorf("a replicated estate reopened after the node learned its width reports %d, want 64", got)
-	}
-}
-
 // A REPLICATED ESTATE CLOSED UNDER A CALLER ANSWERS ErrNoEstate, like one
 // never open.
 //

@@ -1141,8 +1141,7 @@ units:
         handle: chief
         token_budget: {day: 100000, month: 2000000}
         llm: [claude-sonnet, gpt-4o]
-        llm_judge: claude-haiku
-        learning_enabled: false
+        llm_triage: claude-haiku
         placement:
           node: node-a
           labels:
@@ -1177,12 +1176,11 @@ units:
 	if got := ceo.Handle(); got != "chief" {
 		t.Errorf("handle = %q, want chief", got)
 	}
-	if !slices.Equal(ceo.LLM, ProviderKeys{"claude-sonnet", "gpt-4o"}) || !slices.Equal(ceo.LLMJudge, ProviderKeys{"claude-haiku"}) {
-		t.Errorf("llm = %v, llm_judge = %v", ceo.LLM, ceo.LLMJudge)
+	if !slices.Equal(ceo.LLM, ProviderKeys{"claude-sonnet", "gpt-4o"}) || !slices.Equal(ceo.LLMTriage, ProviderKeys{"claude-haiku"}) {
+		t.Errorf("llm = %v, llm_triage = %v", ceo.LLM, ceo.LLMTriage)
 	}
-	if want := (TokenCeilings{period.Day: 100000, period.Month: 2000000}); !maps.Equal(ceo.TokenBudget, want) ||
-		ceo.LearningEnabled.Or(true) {
-		t.Errorf("token_budget = %v, learning_enabled = %v", ceo.TokenBudget, ceo.LearningEnabled)
+	if want := (TokenCeilings{period.Day: 100000, period.Month: 2000000}); !maps.Equal(ceo.TokenBudget, want) {
+		t.Errorf("token_budget = %v", ceo.TokenBudget)
 	}
 	if ceo.Placement.Node != "node-a" || ceo.Placement.Labels["zone"] != "eu-west" {
 		t.Errorf("placement = %+v", ceo.Placement)

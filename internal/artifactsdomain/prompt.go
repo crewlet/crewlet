@@ -26,10 +26,6 @@ var (
 // Source implements [notify.Prompt]: [Source].
 func (Prompt) Source() string { return Source }
 
-// RequiresRecon implements [notify.Prompt]: a remark carries its words and
-// needs none; a resolve or a reopen is a pointer at a thread.
-func (Prompt) RequiresRecon(n notify.Inbound) bool { return strings.TrimSpace(n.Body) == "" }
-
 // SubjectIsLabel implements [notify.Prompt]: never, the subject is the
 // artifact's title.
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return false }

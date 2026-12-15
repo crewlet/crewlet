@@ -209,7 +209,7 @@ func TestYourAccessIsInEverySystemPrompt(t *testing.T) {
 		Org: &org.Organization{Name: "Example", Policies: []string{"Only the SRE operates production."}}}
 	for _, in := range []prompts.ExecutorInput{
 		{Access: access},
-		{Access: access, PersonalMemory: "- a note", ThreadContext: "- a message"},
+		{Access: access, OpenAsks: "- an ask", ThreadContext: "- a message"},
 	} {
 		p := prompts.BuildExecutor(seat, in)
 		if !strings.Contains(p.Text, "\n"+access) {

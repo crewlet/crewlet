@@ -63,8 +63,8 @@ func serve(t *testing.T, g *auth.Guard, method, path, header string) (*http.Resp
 //
 // This asserted the opposite until `allow_anonymous_read` was deleted: a GET
 // of /events served without one, by default, and /events and
-// /agents/{id}/memory carry full LLM transcripts — prompts, tool arguments,
-// diary entries.
+// /agents/{id}/sessions carry full LLM transcripts — prompts, tool arguments,
+// command output.
 func TestEveryGuardedRouteNeedsACredentialWhateverTheMethod(t *testing.T) {
 	t.Parallel()
 	// THROUGH THE MIDDLEWARE, because the method is what this case is
@@ -77,7 +77,7 @@ func TestEveryGuardedRouteNeedsACredentialWhateverTheMethod(t *testing.T) {
 	for _, method := range []string{
 		"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE",
 	} {
-		for _, path := range []string{"/events", "/agents", "/agents/x/memory"} {
+		for _, path := range []string{"/events", "/agents", "/agents/x/sessions"} {
 			res, _ := serve(t, g, method, path, "")
 			if res.StatusCode != http.StatusUnauthorized {
 				t.Errorf("%s %s answered %d without a credential, want 401",

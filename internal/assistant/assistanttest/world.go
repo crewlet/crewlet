@@ -193,6 +193,7 @@ var ProposalArgs = map[string]map[string]any{
 	"resume_agent":              {"handle": "pm"},
 	"steer_turn":                {"turn_id": RecordID, "note": "Use the staging branch."},
 	"reset_agent_plans":         {"handle": "pm", "turn_id": RecordID},
+	"delete_agent_memory":       {"handle": "pm", "harness": "claude-code", "path": "memory/notes.md"},
 	"answer_executor":           {"turn_id": RecordID, "launch_id": "launch-1", "choice": "main"},
 	"create_page":               {"title": "Onboarding", "body": "Welcome."},
 	"edit_page":                 {"page": RecordID, "base_version": float64(2), "body": "Step one, then two."},

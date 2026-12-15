@@ -143,10 +143,8 @@ func compactKeys(in []string) ProviderKeys {
 // Toggle is a boolean a config may leave unset, where unset is a third
 // answer rather than false.
 //
-// Three fields need it: an unset learning_enabled means "inherit the system
-// setting", false "opt this seat out"; schedule enabled and catchup default to
-// TRUE, so a bare bool would disable every schedule an operator did not
-// annotate. The zero Toggle is unset, so the zero Schedule is enabled.
+// Schedule enabled and catchup need it: both default to TRUE, so a bare bool
+// would disable every schedule an operator did not annotate. The zero Toggle is unset, so the zero Schedule is enabled.
 //
 // A struct rather than a *bool so no consumer can dereference a nil and
 // reading it forces a decision: [Toggle.Or] takes the default that applies

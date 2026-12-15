@@ -35,9 +35,8 @@ import (
 // agentIDNamespace is a fixed UUIDv4, chosen once and frozen.
 //
 // Changing it re-derives every agent id and orphans every per-seat row
-// written before the change — diary, episodes, onboarding markers. The seat
-// keeps working; it has simply lost its
-// memory. Treat as load-bearing.
+// written before the change: the seat keeps working, and loses everything kept
+// under its id. Treat as load-bearing.
 //
 // The value is arbitrary and must never change: every per-agent row in every
 // deployed store is keyed on ids derived from it, so a new namespace orphans
@@ -63,7 +62,7 @@ var nonSlugRunes = regexp.MustCompile(NonSlugPattern)
 // This is the SINGLE canonical handle derivation. Every layer that needs a
 // handle — the engine spawning a seat, a webhook route, the dashboard —
 // calls this one function, because a divergent reimplementation produces a
-// different derived agent id and silently orphans that seat's memory.
+// different derived agent id and silently orphans that seat's mailbox.
 func Slugify(name string) string {
 	s := strings.ToLower(strings.TrimSpace(name))
 	s = nonSlugRunes.ReplaceAllString(s, "-")

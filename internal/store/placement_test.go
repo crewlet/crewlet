@@ -92,9 +92,8 @@ type placement struct {
 
 	// Why answers "who has to agree on this, and what would a peer's copy
 	// get wrong?" — in terms of the FACT rather than of the code. "The
-	// learning subsystem writes it" is not an answer; "a seat's own
-	// observation, carried between nodes by a compacted changelog rather
-	// than agreed on" is.
+	// scheduler writes it" is not an answer; "this node's audit row for the
+	// fires it ran, the claim to run one being coordination's" is.
 	Why string
 }
 
@@ -221,41 +220,6 @@ var nodeEstatePlacements = []placement{
 			"and the split is argued at internal/schedule/sharedclaim.go: it " +
 			"used to be here alone, and a duty moving between nodes gave the " +
 			"new holder an empty ledger, so every company got two standups.",
-	},
-
-	// -----------------------------------------------------------------
-	// What a seat remembers. Best effort by design, and carried between
-	// nodes by a compacted changelog rather than agreed on — see
-	// internal/learning/memsync, which is why replication is not the
-	// answer here and a peer's copy converges rather than arbitrates.
-	// -----------------------------------------------------------------
-	{
-		Table: "agent_diary",
-		Why: "A seat's private observations, written by whichever node ran " +
-			"its turn and hydrated onto a node before that seat's mailbox " +
-			"attaches. Nothing reads another seat's diary, so there is no " +
-			"company-wide question for a peer's copy to answer differently.",
-	},
-	{
-		Table: "episodes",
-		Why: "One row per completed turn for that seat's own recall. Same " +
-			"lifecycle as the diary.",
-	},
-	{
-		Table: "agent_onboarding_markers",
-		Why: "Whether a seat has read its unit's onboarding pages, keyed on " +
-			"the derived agent id. Re-onboarding is cheap and the marker " +
-			"re-derives from the org chain, so a node that has not seen one " +
-			"runs the pass again rather than being wrong.",
-	},
-	{
-		Table: "memory_change_sequence",
-		Why: "The counter this node stamps its own memory rows from, so its " +
-			"memory sync can carry what changed since the last row the " +
-			"changelog acknowledged. It " +
-			"orders THIS node's writes for THIS node's exports, and a peer " +
-			"stamps the rows it hydrates from its own — a shared value would " +
-			"order nothing either node exports.",
 	},
 
 	// -----------------------------------------------------------------
@@ -502,7 +466,7 @@ func isTableish(s string) bool {
 	for _, prefix := range []string{
 		"crewlet_", "agent_", "tracker_", "pages_", "kb_", "statelog_",
 		"conversation_", "scheduled_",
-		"chat_", "company_", "secret_", "stream_", "episodes",
+		"chat_", "company_", "secret_", "stream_",
 	} {
 		if strings.HasPrefix(s, prefix) {
 			return true
