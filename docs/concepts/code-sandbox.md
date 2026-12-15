@@ -1648,7 +1648,7 @@ Each runner's own stop, and the record the engine counts the run off, live and a
 
 | Runner | Its own stop | The engine's count | Allowance | Lag | In no record |
 |---|---|---|---|---|---|
-| [Claude Code](#claude-code) | `--max-turns`, in the harness | its stream | 0 | live 0.22 / 0.50 s | a compaction summary asked again after Claude Code rejects one |
+| [Claude Code](#claude-code) | `--max-turns`, in the harness | its stream | 0 | live 0.22 / 0.50 s | a compaction summary asked again after Claude Code rejects one, at most once a compaction (2 requests for each of 3 rejected, measured) |
 | [Codex](#codex) | the note helper, beside Codex in the box, which interrupts the turn at the cap-th response | its rollout's `token_usage_record` lines, one a response, a compaction's included (a `token_count` repeats before a compaction and is zeroed after it); at collection, the rollout's lines the script appends to the stream | 1: the helper hears the cap-th response after Codex may have made the next request (6 runs of 20 stopped after 4) | 0.10 / 0.16 s | none found; not measured: a subagent's |
 | [Gemini CLI](#gemini-cli) | `model.maxSessionTurns`, in the harness, which counts main-model requests alone | the larger of its chat file and its telemetry's count | 0 | chat file 0.07 / 0.14 s; telemetry's count 1.02 / 1.11 s | side calls on its flash model in the last batch before an exit that skips its telemetry's flush; not measured: a subagent's, a compaction's |
 | [Qwen Code](#qwen-code) | `model.maxSessionTurns`, in the harness | the larger of its stream and its chat file's answered-request records | 0 | live 0.28 / 0.50 s | none found; not measured: a subagent's |
