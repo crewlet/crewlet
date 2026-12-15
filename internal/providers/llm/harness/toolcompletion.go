@@ -104,6 +104,13 @@ func (p *Provider) toolCompletion(
 	}); ok {
 		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(out.text, res.stderr)))
 	}
+	// A failure the profile names says why the run never reached its server
+	// (a harness that refuses a run before it starts one); unnamed, not
+	// reaching it is the news.
+	if failed && out.says != "" {
+		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", failedRun(p.harness, res.exitCode, out.says),
+			failureDetail(res.stderr, events)))
+	}
 	if !connected {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness never reached the seat's tools: "+
 			"it did not list the crewlet server's tools, so the profile's mcp block does not "+

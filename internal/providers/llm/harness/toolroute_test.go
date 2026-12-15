@@ -389,6 +389,31 @@ func TestARunThatNeverReachedItsToolsIsAServerFailure(t *testing.T) {
 	}
 }
 
+// A FAILURE THE PROFILE NAMES IS SAID BEFORE "NEVER REACHED ITS TOOLS". A
+// harness that refuses a run before it starts its servers never lists the
+// seat's tools either, and the route's failure would send the reader to the
+// profile's mcp block; the profile's error_match says what actually went wrong.
+//
+// Mutation: test the route before the named failure, and the error is the
+// route's.
+func TestAFailureTheProfileNamesIsSaidBeforeTheRoute(t *testing.T) {
+	t.Parallel()
+	const says = "it refused the run before it started a server"
+	p := fakeClaude(t, fakeScript{NoConnect: true, Exit: 1, IsError: true, Subtype: "error_refused",
+		Result: "refused", Responses: []fakeResponse{{Usage: fakeUsage{Input: 10, Output: 5}}}}, func(c *Config) {
+		c.Overrides["error_match"] = []any{map[string]any{
+			"match": []any{map[string]any{"path": []any{"subtype"}, "equals": "error_refused"}},
+			"says":  says,
+		}}
+	})
+	host := newTestHost(t, "search")
+	_, err := p.Complete(t.Context(), phase(host))
+	if llm.KindOf(err) != llm.KindServer || !strings.Contains(err.Error(), says) ||
+		strings.Contains(err.Error(), "never reached") {
+		t.Fatalf("err = %v, want a server failure saying %q, not the route's", err, says)
+	}
+}
+
 // timeout_seconds BOUNDS A STRETCH OF THE MODEL'S OWN WORK, NOT THE RUN. A
 // tool the engine runs stops the clock — the model is not working, and a long
 // call is bounded by its own deadline — and a fresh stretch starts when it
