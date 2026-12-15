@@ -75,10 +75,11 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
-// owner names this node's off-host boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
+// fake is the engine's double ([fakeCell]): what a `providers.sandbox.fake` company's runs do and
+// the boxes they run in; owner names this node's off-host boxes ([fleetBoxOwner]); uses keeps what
+// kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
+	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
 		return nil, nil
@@ -88,7 +89,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	// container backend for a company whose seats all run direct, and failed
 	// the apply demanding an image the validator had just refused as a field
 	// nothing would read.
-	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes, owner, uses)
+	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), fake.boxes, homes, owner, uses)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +98,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	}
 	runners := sandboxRunners()
 	if spec.Fake {
-		runners = fakeRunners(play)
+		runners = fakeRunners(fake.play)
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
 		Providers:         providers,
@@ -134,6 +135,28 @@ var _ sandbox.SessionSaver = (*executor.Runner)(nil)
 // with the request it was started with, answering its result. See
 // [sandbox.FakeRunner.Player].
 type fakePlayer = func(ctx context.Context, req sandbox.RunRequest) sandbox.Result
+
+// fakeCell is the double as one engine holds it: what its runs do, and one
+// provider per cell that every catalogue an apply builds hands its boxes to.
+//
+// BUILT ONCE PER ENGINE, as a real box outlives a manager swap (a local box is
+// a directory, a container or pod lives outside the process): a double minted
+// per apply forgot every box a live run was in, so the next apply made each
+// one "gone". Per engine, never a package global: two engines in one process
+// are two hosts, and a host never reaches another's boxes.
+type fakeCell struct {
+	play  fakePlayer
+	boxes map[config.Placement]*sandbox.FakeProvider
+}
+
+// newFakeCell is the double for an engine whose fake runs play play.
+func newFakeCell(play fakePlayer) fakeCell {
+	boxes := make(map[config.Placement]*sandbox.FakeProvider, len(config.Placements))
+	for _, placement := range config.Placements {
+		boxes[placement] = sandbox.NewFakeProvider()
+	}
+	return fakeCell{play: play, boxes: boxes}
+}
 
 // fakeRunners is every runner [sandboxRunners] registers, as the in-process
 // double, each playing its runs with play.
@@ -187,7 +210,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
+	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
+	uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
 	// randomly, and an error naming whichever backend happened to come
@@ -196,7 +220,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 		if _, want := reached[placement]; !want {
 			continue
 		}
-		provider, err := buildSandboxProvider(spec, env, placement, homes, owner, uses)
+		provider, err := buildSandboxProvider(spec, env, placement, doubles[placement], homes, owner, uses)
 		if err != nil {
 			return nil, err
 		}
@@ -206,14 +230,17 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 }
 
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
 		// without a real box. Named in config rather than inferred, so
 		// nobody runs one by accident — and it answers every placement,
 		// so a demonstration config differs from a real one in exactly
-		// one line.
-		return sandbox.NewFakeProvider(), nil
+		// one line. The engine's own, never a fresh one ([fakeCell]).
+		if double == nil {
+			return nil, fmt.Errorf("engine: no double for run_in %q to hand the fake sandbox's boxes to", placement)
+		}
+		return double, nil
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
@@ -2795,7 +2822,7 @@ func (e *Engine) sandboxCoordinator() *sandbox.Coordinator {
 // An apply builds the catalogue itself, earlier, so that a revision whose
 // catalogue cannot be built is refused before anything else moves.
 func (e *Engine) startSandboxFor(ctx context.Context, c *Company) error {
-	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics},
+	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fake, homeMeter{metrics: e.metrics},
 		e.boxOwner, e.kubeUses())
 	if err != nil {
 		return err

@@ -636,10 +636,10 @@ type Engine struct {
 	// in its own file across a restart ([Engine.keepMCPDown]).
 	mcpDown mcpDown
 
-	// fakePlay is Options.fakePlay: what a `providers.sandbox.fake` company's
-	// runs do, nil for the double's own demonstration. Kept because every
-	// apply rebuilds the catalogue.
-	fakePlay fakePlayer
+	// fake is the double a `providers.sandbox.fake` company's catalogue is
+	// built over: Options.fakePlay's runs, in boxes every apply's catalogue
+	// shares ([fakeCell]). Kept because every apply rebuilds the catalogue.
+	fake fakeCell
 
 	// mirrorSeams is Options.mirrorSeams, kept likewise: nil builds a Gitlet
 	// node's mirrors with the one outbound dial and the wall clock
@@ -1789,7 +1789,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		compactorEstate:     opts.compactorEstate,
 		homeSeams:           opts.homeSeams,
 		committerPublisher:  opts.committerPublisher,
-		fakePlay:            opts.fakePlay,
+		fake:                newFakeCell(opts.fakePlay),
 		plans:               plans,
 		mirrorSeams:         opts.mirrorSeams,
 		usageEvery:          opts.usageEvery,

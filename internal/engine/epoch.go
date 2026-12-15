@@ -159,7 +159,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	}
 	applied = append(applied, "secrets")
 	// THE BUILD, which changes nothing; [Buildable] runs the same one.
-	next, sandboxManager, built, err := buildRevision(cfg, e.resolver(), e.plans, e.ledger, e.sandboxOtel, e.fakePlay,
+	next, sandboxManager, built, err := buildRevision(cfg, e.resolver(), e.plans, e.ledger, e.sandboxOtel, e.fake,
 		homeMeter{metrics: e.metrics}, e.boxOwner, e.kubeUses())
 	applied = append(applied, built...)
 	if err != nil {
@@ -343,7 +343,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 // workspace registry): a later revision driving another harness from the same
 // directory is refused until a restart.
 func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
-	otel *sandbox.OtelReceiver, play fakePlayer, homes sandbox.HomeMeter, owner string,
+	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner string,
 	uses sandbox.KubeUses) (*Company, *sandbox.Manager, []string, error) {
 
 	next, err := newCompany(cfg, env, plans, ledger)
@@ -351,7 +351,7 @@ func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Pla
 		return nil, nil, nil, err
 	}
 	built := []string{"company"}
-	manager, err := buildSandbox(next.Config, env, otel, play, homes, owner, uses)
+	manager, err := buildSandbox(next.Config, env, otel, fake, homes, owner, uses)
 	if err != nil {
 		return nil, nil, built, err
 	}
@@ -388,7 +388,7 @@ func signIns(c *Company) []harness.SignInID {
 // the boot snapshot ([Engine.bootSecrets]), which an apply re-reads; a value
 // rotated in between is the rotation gesture, not a different revision.
 func (e *Engine) Buildable(cfg *config.Company) error {
-	_, _, _, err := buildRevision(cfg, e.resolver(), nil, nil, nil, e.fakePlay, nil, e.boxOwner, nil)
+	_, _, _, err := buildRevision(cfg, e.resolver(), nil, nil, nil, e.fake, nil, e.boxOwner, nil)
 	return err
 }
 
