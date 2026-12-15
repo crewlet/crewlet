@@ -467,7 +467,7 @@ func harnessSetOf(handle, harness string) executordomain.HarnessSet {
 func harnessTurnOf(harness string) executordomain.HarnessTurn {
 	captured := "- memory/a.md a\n- memory/b.md b\n"
 	base := executorkeep.BaseOf(executorkeep.WholeFile, "- memory/a.md a\n")
-	base.Unsplit = true
+	base.Unsplit, base.Executable = true, true
 	sealed := executorkeep.SealedObject{Object: objstore.Object{Key: sessionKey,
 		Hash: objstore.HashOf([]byte(captured)), Size: int64(len(captured))}, ContentKey: "k1"}
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
