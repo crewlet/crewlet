@@ -314,6 +314,32 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	homes := coord.BoxHomeMeterShard{Shard: 0, FoldedGiBSec: math.MaxInt64, Passed: widestAt}
+	for i := 0; len(homes.Homes) < coord.MaxBoxHomeMeterHomes; i++ {
+		if uid := numbered(i, coord.MaxBoxMeterUID); coord.BoxHomeMeterShardOf(uid) == homes.Shard {
+			homes.Homes = append(homes.Homes, coord.BoxHomeMeterEntry{UID: uid, HomeGiBSeconds: math.MaxInt64,
+				Gone: widestAt})
+		}
+	}
+	add(PositionsWidest{Class: coord.BoxHomeMeterClass, Key: coord.BoxHomeMeterKey(homes.Shard),
+		Bound: coord.SmallValueBytes, Record: homes,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.PutBoxHomeMeterShard(ctx, homes)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := homes.Clone()
+			for i := 0; ; i++ {
+				uid := numbered(1_000_000+i, coord.MaxBoxMeterUID)
+				if coord.BoxHomeMeterShardOf(uid) == past.Shard {
+					past.Homes = append(past.Homes, coord.BoxHomeMeterEntry{UID: uid})
+					break
+				}
+			}
+			_, _, err := f.PutBoxHomeMeterShard(ctx, past)
+			return err
+		}})
+
 	held := coord.ConversationHold{Seat: seat, Conversation: escaped(coord.MaxConversationIDBytes),
 		Kind: escaped(256), Basis: escaped(256), At: widestAt}
 	add(PositionsWidest{Class: coord.ConversationHoldClass,

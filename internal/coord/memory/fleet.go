@@ -115,7 +115,10 @@ type Fleet struct {
 	// are drawn from.
 	boxMeter  map[int]coord.BoxMeterShard
 	boxMeterV uint64
-	mailboxes map[uuid.UUID]coord.MailboxRecord
+	// boxHomeMeter is the box home meter's shards, versioned likewise.
+	boxHomeMeter  map[int]coord.BoxHomeMeterShard
+	boxHomeMeterV uint64
+	mailboxes     map[uuid.UUID]coord.MailboxRecord
 
 	// objectBackend is the fleet's recorded object backend, empty until a
 	// node records one, and objectCollection the collector's last report.
@@ -336,6 +339,7 @@ func NewFleet() *Fleet {
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
 		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
 		boxMeter:          map[int]coord.BoxMeterShard{},
+		boxHomeMeter:      map[int]coord.BoxHomeMeterShard{},
 		mailboxes:         map[uuid.UUID]coord.MailboxRecord{},
 		pauses:            map[uuid.UUID]coord.SeatPause{},
 		uploads:           map[string]versioned{},

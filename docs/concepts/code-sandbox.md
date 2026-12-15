@@ -403,13 +403,14 @@ The `kubernetes:` backend runs each box as a pod the engine starts itself, in th
 
 ### Counting what the boxes use
 
-The company's kubernetes boxes are counted by one node at a time, the `box-meter` [singleton duty](seat-ownership.md#singleton-duties), into three meters on the [usage totals](../guides/operate.md#usage-totals) ([ADR-0197](../../adr/0197-the-fleet-counts-every-kubernetes-box-once.md)):
+The company's kubernetes boxes are counted by one node at a time, the `box-meter` [singleton duty](seat-ownership.md#singleton-duties), into four meters on the [usage totals](../guides/operate.md#usage-totals) ([ADR-0197](../../adr/0197-the-fleet-counts-every-kubernetes-box-once.md)):
 
 | Meter | Counts |
 |---|---|
 | `box_seconds` | The time box pods ran, from each pod's start to its end as its record states it. |
 | `box_cpu_above_default_millicore_seconds` | The CPU box pods used above `default_size`, in millicore-seconds. |
 | `box_memory_above_default_mib_seconds` | The memory box pods held above `default_size`, in MiB-seconds. |
+| `box_home_gib_seconds` | The storage box homes' claims held, in GiB-seconds, kept homes waiting for their next turn included. |
 
 - **Every 15 seconds** the meter lists every box pod in the namespace, whichever node made it, at the API server's time, and reads the cluster's resource metrics API (`metrics.k8s.io`, as [metrics-server](https://github.com/kubernetes-sigs/metrics-server) serves it) for the namespace. The engine's account needs `list` on `pods.metrics.k8s.io` there. The meter counts every box pod in the namespace, which the engine manages alone.
 - **Box time is read off each pod's record**, so a pod that ran while no meter did, or across a restart or a move of the duty, is counted once and in full when a meter next reads it.
@@ -419,7 +420,8 @@ The company's kubernetes boxes are counted by one node at a time, the `box-meter
 - **An ended pod no node removes is removed by the meter** ten minutes after it ended, by its UID, once its figures are filed, and the engine logs `kubernetes_box_ended_pod_removed`, so a node that left holds none of the meter's room.
 - **A running box whose node left the fleet is ended by the meter** once the node has been gone from the fleet's roster for `host_grace_seconds` plus a minute (four polls), by the API server's clock: counted to its end, deleted by its UID with its peaks kept for its seat, and logged `kubernetes_box_abandoned_removed`. A node the roster cannot answer for is not judged that pass.
 - **Each pass and each count gives up after 45 seconds**, and a pass whose pod list is older than the last pass that changed a shard moves no box there, so a stalled pass never counts a box twice. A node whose pass fails gives the duty back for a peer to take.
-- **The figures are kept per box in the coordination store** (the `box_meter` class, 32 shards of 56 boxes that only grow), live and those gone for less than five minutes. Boxes hash to shards unevenly, so the meter counts about 1,100 boxes at once with room to spare. A gone box is never folded early to make room: a shard with no room logs `kubernetes_box_meter_full`, and the box it could not file is not counted until a gone box in that shard is folded.
+- **A box's home is counted apart from its pod**, since a kept home outlives it. Each pass also lists the fleet's home claims and counts each one's size from its creation to its deletion, or to the API server's time, owned by a box or waiting for its conversation's next turn alike. Its size is its volume's capacity once bound, which a provisioner may round up past the request, and its request until then; each home's figure is rounded down to whole GiB-seconds once, from its bytes. No node counts a claim's end, so a claim deleted between two passes loses at most the time since the last.
+- **The figures are kept per box in the coordination store** (the `box_meter` class, 32 shards of 43 boxes that only grow), live and those gone for less than five minutes. Boxes hash to shards unevenly, so the meter counts about 850 boxes at once with room to spare. Homes are kept the same way (the `box_home_meter` class, 32 shards of 109 homes), about 2,400 at once, and a home shard with no room logs `kubernetes_box_home_meter_full`. A gone box is never folded early to make room: a shard with no room logs `kubernetes_box_meter_full`, and the box it could not file is not counted until a gone box in that shard is folded.
 
 ### Bring your own image
 

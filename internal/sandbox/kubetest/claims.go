@@ -71,6 +71,7 @@ type claimState struct {
 	classes   map[string]*storagev1.StorageClass
 	noClasses bool
 	hold      bool
+	unit      int64
 	quota     ClaimQuota
 	refused   int
 	claims    map[string]*corev1.PersistentVolumeClaim
@@ -122,6 +123,15 @@ func (c *Cluster) RefuseClasses() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.claims.noClasses = true
+}
+
+// RoundVolumes has the provisioner bind each claim to a volume of its request
+// rounded up to a whole unit of bytes, as one that allocates in fixed units
+// does (a whole GiB, say); 0 binds the request exactly.
+func (c *Cluster) RoundVolumes(unit int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.claims.unit = unit
 }
 
 // HoldProvisioning has the provisioner leave a claim the scheduler selected a
@@ -365,8 +375,12 @@ func (c *Cluster) bindLocked(pvc *corev1.PersistentVolumeClaim, node string) {
 	if class := c.classOfLocked(pvc); class != nil {
 		metav1.SetMetaDataAnnotation(&pvc.ObjectMeta, "volume.kubernetes.io/storage-provisioner", class.Provisioner)
 	}
+	capacity := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+	if unit := c.claims.unit; unit > 0 {
+		capacity = *resource.NewQuantity((capacity.Value()+unit-1)/unit*unit, resource.BinarySI)
+	}
 	pvc.Status = corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound, AccessModes: pvc.Spec.AccessModes,
-		Capacity: corev1.ResourceList{corev1.ResourceStorage: pvc.Spec.Resources.Requests[corev1.ResourceStorage]}}
+		Capacity: corev1.ResourceList{corev1.ResourceStorage: capacity}}
 	c.bumpLocked(&pvc.ObjectMeta)
 }
 

@@ -398,3 +398,35 @@ func TestAStorageClassReadIsRefusedWhereRBACRefusesIt(t *testing.T) {
 		t.Fatalf("reading a class RBAC refuses = %v, want forbidden", err)
 	}
 }
+
+// A PROVISIONER THAT ALLOCATES IN WHOLE UNITS BINDS A VOLUME OF THE REQUEST
+// ROUNDED UP to the next unit, so a claim's capacity once bound may pass its
+// request, and the request is never changed.
+//
+// Mutation: bind the request exactly while a unit is set, round down, or round
+// a request already whole, and this goes red.
+func TestARoundingProvisionerBindsTheRequestRoundedUpToAWholeUnit(t *testing.T) {
+	t.Parallel()
+	cluster := New(t)
+	core := cluster.API().Core
+	cluster.AddClass(waitingClass("gold"))
+	cluster.RoundVolumes(1 << 30)
+	for name, size := range map[string]string{"home-a": "1500Mi", "home-b": "2Gi"} {
+		if _, err := core.CoreV1().PersistentVolumeClaims(ns).Create(t.Context(), homeClaim(name, "gold", size),
+			metav1.CreateOptions{}); err != nil {
+			t.Fatalf("creating %s: %v", name, err)
+		}
+		start(t, core, cluster, boxPod("box-"+name, name))
+	}
+	for name, want := range map[string]string{"home-a": "2Gi", "home-b": "2Gi"} {
+		pvc, _ := cluster.Claim(name)
+		got := pvc.Status.Capacity[corev1.ResourceStorage]
+		if pvc.Status.Phase != corev1.ClaimBound || got.Cmp(resource.MustParse(want)) != 0 {
+			t.Errorf("%s bound %s at %s, want Bound at %s", name, pvc.Status.Phase, got.String(), want)
+		}
+	}
+	pvc, _ := cluster.Claim("home-a")
+	if asked := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; asked.Cmp(resource.MustParse("1500Mi")) != 0 {
+		t.Errorf("the request became %s, want 1500Mi kept", asked.String())
+	}
+}

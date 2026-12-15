@@ -21,13 +21,14 @@ import (
 // limit stays the ceiling. A check, which belongs to no seat, asks the default.
 
 // KubeUses is where what each seat's last boxes used is kept, and what every
-// box used is counted: the fleet's coordination store ([coord.BoxUses],
-// [coord.BoxMeters]), so every node asks the same size and each box is counted
-// once.
+// box and box home used is counted: the fleet's coordination store
+// ([coord.BoxUses], [coord.BoxMeters], [coord.BoxHomeMeters]), so every node
+// asks the same size and each box and home is counted once.
 type KubeUses interface {
 	SeatBoxUse(ctx context.Context, seat uuid.UUID) (coord.SeatBoxUse, bool, error)
 	PutSeatBoxUse(ctx context.Context, u coord.SeatBoxUse) error
 	coord.BoxMeters
+	coord.BoxHomeMeters
 }
 
 const (

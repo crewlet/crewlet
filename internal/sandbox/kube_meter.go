@@ -42,11 +42,12 @@ const kubeCountBudget = 3 * KubeMeterInterval
 // it, so a node that left holds no slot of the meter for ever.
 const KubeEndedGrace = 10 * time.Minute
 
-// kubeMeterMemory keeps the box meter's shards in this backend's memory, for
-// a node with no fleet store.
+// kubeMeterMemory keeps the box meter's and the box home meter's shards in
+// this backend's memory, for a node with no fleet store.
 type kubeMeterMemory struct {
 	mu      sync.Mutex
 	shards  map[int]coord.BoxMeterShard
+	homes   map[int]coord.BoxHomeMeterShard
 	version uint64
 }
 
