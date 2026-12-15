@@ -479,6 +479,29 @@ func TestAPersonDeletesAFileAndItsIndexLinesGo(t *testing.T) {
 	}
 }
 
+// A PERSON'S DELETE OF A CLAUDE CODE MEMORY TAKES ITS MEMORY.md LINE: the
+// delete goes through the writer's registered formats, so Claude Code's own
+// index drops the line naming the topic file deleted, and keeps the rest.
+// Mutation: plan a person's delete with no format, or the whole file's, and
+// the index still points at a file that is gone.
+func TestAPersonsDeleteOfAClaudeMemoryTakesItsIndexLine(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	applyTurn(t, w, turnOf(newTurnID(),
+		change("MEMORY.md", executorkeep.ClaudeMemoryIndex, nil, some("- [A](a.md) - about a\n- [B](b.md) - about b\n")),
+		memory("a.md", nil, some("A")), memory("b.md", nil, some("B"))))
+
+	if _, err := w.RemoveHarnessFile(t.Context(), personDelete("b.md", ""), "ana", "claude-code",
+		"b.md"); err != nil {
+		t.Fatalf("the person's delete: %v", err)
+	}
+	if f, _ := fileIn(harnessSet(t, n), "MEMORY.md"); f.Content != "- [A](a.md) - about a\n" {
+		t.Errorf("MEMORY.md is %q after b.md's delete, want only a.md's line", f.Content)
+	}
+}
+
 // A PERSON DELETES ONE ENTRY, AND AN EMPTIED FILE GOES: deleting a file's last
 // entry removes the file, and with it every index line naming it. Mutation:
 // keep a file with no entry, and an empty index stays behind.
