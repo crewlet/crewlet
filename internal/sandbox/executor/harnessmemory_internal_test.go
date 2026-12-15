@@ -3,8 +3,10 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -50,9 +52,13 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's %s row names root %v, %d scopes and %d formats: an on row names a root and its "+
 				"scopes, no other row any", name, row.State, row.Root != nil, len(row.Scopes), len(row.Formats))
 		}
-		if on && (len(row.Pins) == 0 || row.Loader == "") {
-			t.Errorf("%s's memory is on and its row pins no switch (%d) or says not what its loader reads (%q)",
-				name, len(row.Pins), row.Loader)
+		if on && ((len(row.Pins) == 0) == (row.Switchless == "") || row.Loader == "") {
+			t.Errorf("%s's memory is on and its row pins %d switches, says %q of having none, or says not "+
+				"what its loader reads (%q): an on row pins its switches or says why it has none",
+				name, len(row.Pins), row.Switchless, row.Loader)
+		}
+		if !on && row.Switchless != "" {
+			t.Errorf("%s's %s row says why it pins no switch: only an on row may", name, row.State)
 		}
 		switch {
 		case !row.Background.Valid():
@@ -348,9 +354,11 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 }
 
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
-// ([prompts.MemoryNoteTokens]): a chain may name every carrying harness, and a
-// longer note added later fails here rather than past the executor prompt's
-// budget, which is measured with that room and no more.
+// ([prompts.MemoryNoteTokens], 120): a chain may name every carrying harness,
+// and a longer note added later fails here rather than past the executor
+// prompt's budget, which is measured with that room and no more. Antigravity
+// CLI's, the one note today, is ~101: its two places, their frontmatter and
+// the 20,000-token rules budget it measured (testdata/agy/1.5.30/memory).
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, Names())
@@ -358,5 +366,81 @@ func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 		t.Errorf("the runners' memory notes together are ~%d code points, past the %d tokens the "+
 			"executor prompt's budget charges for them (prompts.MemoryNoteTokens): shorten a note, "+
 			"or raise the room with its reason", len([]rune(all)), prompts.MemoryNoteTokens)
+	}
+}
+
+// AGY CARRIES THE RULES AND SKILLS IT WRITES FOR ITSELF, AND NOTHING ELSE IT
+// LOADS: a rule file and every file of a skill's directory under
+// ~/.gemini/config are the seat's; a hook or server file, a discovery index
+// (which may point anywhere), agy's own settings and session state, and the
+// sign-in are never carried, wherever a scope holds them; and what agy loads
+// from outside ~/.gemini/config lasts only its turn.
+//
+// Mutations, each red: drop any Never entry this lists; carry ~/.gemini
+// whole; give the row a third scope, `agents`.
+func TestAgyCarriesItsOwnRulesAndSkillsAndNothingElse(t *testing.T) {
+	t.Parallel()
+	row, on := memoryOf(AntigravityCLIName)
+	if !on {
+		t.Fatal("Antigravity CLI's memory is not carried")
+	}
+	paths := Paths{Home: "/home/crewlet"}
+	for _, rel := range []string{"rules/build.md", "rules/.hidden.md", "skills/deploy/SKILL.md",
+		"skills/deploy/scripts/go.sh", "skills/deploy/docs/notes.md"} {
+		if _, ok := row.scopeOf(paths, rel); !ok {
+			t.Errorf("%s is not carried; it is a rule or a skill agy writes for itself", rel)
+		}
+	}
+	for _, rel := range []string{"skills/deploy/hooks.json", "skills/deploy/mcp_config.json", "rules/rules.json",
+		"skills/skills.json", "skills/p/plugins.json", "skills/a/agents.json", "skills/a/.agents/agents/x.md",
+		"config.json", "projects/default-cli-project.json", "hooks.json", "mcp_config.json", "agents/x.md",
+		"plugins/p/plugin.json", "workflows/w.md", "../skills/s/SKILL.md", "../AGENTS.md", "../GEMINI.md"} {
+		if _, ok := row.scopeOf(paths, rel); ok {
+			t.Errorf("%s is carried; agy loads code or configuration from it, or it is not agy's own", rel)
+		}
+	}
+	for _, home := range []string{".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/conversations/c.pb",
+		".gemini/antigravity-cli/brain/c/task.md", ".config/gcloud/application_default_credentials.json",
+		".gemini/config/hooks.json", ".gemini/config/mcp_config.json", ".gemini/config/projects/p.json",
+		".gemini/config/config.json", ".gemini/config/rules/rules.json", ".gemini/config/skills/s/hooks.json"} {
+		if !row.neverCarried(home) {
+			t.Errorf("~/%s is not held never carried", home)
+		}
+	}
+}
+
+// THE PLACES AGY'S NOTE NAMES ARE THE ONES ITS ROW CARRIES, AND A HOME HOLDING
+// ONLY THEM LOADS THEM: the fixture is the first request of an agy start, as a
+// box starts it, from a home holding nothing but one always-on rule and one
+// skill (testdata/agy/1.5.30/memory), so the carried set rests on nothing
+// uncarried. The rule's body is inlined in its frame, the skill listed by its
+// description and its body left to be read.
+//
+// Mutations, each red: point the note at ~/.gemini/rules; rename a scope.
+func TestAgyLoadsWhatItsNoteNamesFromAHomeHoldingNothingElse(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/agy/1.5.30/memory/system-instruction.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := string(raw)
+	frame := regexp.MustCompile(`<RULE\[(/\S+)/\.gemini/config/rules/build\.md\]>\s*RULEBODY-ALWAYS`).
+		FindStringSubmatch(fixture)
+	if frame == nil {
+		t.Fatalf("the fixture inlines no always-on rule from ~/.gemini/config/rules:\n%s", fixture)
+	}
+	row := harnessMemory[AntigravityCLIName]
+	root := row.Root(Paths{Home: frame[1]})
+	listed := "- deploy-steps (" + root + "/skills/deploy-steps/SKILL.md): SKILLDESC-DEPLOY"
+	if !strings.Contains(fixture, listed) || strings.Contains(fixture, "SKILLBODY-DEPLOY") {
+		t.Errorf("the fixture does not list the skill by its description alone (%q):\n%s", listed, fixture)
+	}
+	for _, s := range row.Scopes {
+		if !strings.Contains(fixture, root+"/"+s.Dir+"/") {
+			t.Errorf("agy loaded nothing from the carried scope %q", s.Dir)
+		}
+		if !strings.Contains(row.Told, "`~/.gemini/config/"+s.Dir+"/") {
+			t.Errorf("agy's note does not name the carried scope %q: %q", s.Dir, row.Told)
+		}
 	}
 }

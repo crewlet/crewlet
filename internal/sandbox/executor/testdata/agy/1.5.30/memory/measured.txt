@@ -1,0 +1,42 @@
+# antigravity-cli 1.5.30, headless (stream-json), started as a box starts it:
+# --agent crewlet-<hex> (edit_file, read_file, run_command, update_steps,
+# write_file), --settings {"modelProvider":"gemini"}, --add-dir <home>, from a
+# run directory of its own, against a stand-in model; each fact read off the
+# first request the stand-in was sent.
+#
+# Where it keeps what it writes for itself, and what the next start loads:
+#   ~/.gemini/config/rules/<n>.md   a rule, one file, no index. trigger:
+#                                   always_on: its body inlined as
+#                                   <RULE[<path>]>, frontmatter stripped;
+#                                   model_decision: "<path>: <description>"
+#                                   listed, the body read on demand; no
+#                                   frontmatter or glob: nothing at start
+#   ~/.gemini/config/skills/<n>/    a skill, one directory with SKILL.md
+#                                   (name, description frontmatter), no index:
+#                                   listed "<name> (<path>): <description>",
+#                                   the body read on demand; a flat
+#                                   skills/<n>.md is not loaded
+#   a home holding only those two directories, no *.json anywhere, no
+#   settings and no sign-in: both loaded (system-instruction.txt); agy then
+#   wrote config/.migrated, config.json, mcp_config.json and projects/
+#
+# Not carried, though agy loads them: ~/.gemini/skills/<n>/ (the Gemini CLI
+# runner's tool skills land there), ~/.gemini/AGENTS.md and GEMINI.md, the
+# home's AGENTS.md and GEMINI.md, and the rules and skills of the home's
+# .agents, .agent, _agents and _agent (agent-definition places).
+#
+# Under --agent, nothing names these places: the bundled agy-customizations
+# skill that documents them is listed only without --agent.
+#
+# Background calls: none. A run whose model wrote a rule and a skill through
+# run_command made two requests for its two responses, a run with them in
+# place one for one; agy wrote nothing under rules or skills by itself.
+#
+# The loader, per start:
+#   40 always-on rules of 4 KB    14 inlined (about 56 KB), the other 26
+#                                 named by path, "exceeded the rules token
+#                                 budget" (agy's rules doc: 20,000 tokens)
+#   1 always-on rule of 60 KB     none of its body: "<truncated 60028 bytes>"
+#   150 skills, 1 KB descriptions 55 listed (about 57 KB), the rest named
+#                                 "excluded due to context budget limits"
+#   60 model_decision rules, 1 KB all 60 descriptions listed

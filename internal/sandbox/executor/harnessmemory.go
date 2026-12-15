@@ -122,6 +122,10 @@ type memoryStore struct {
 	// name, and a leading `**/` matches at any depth.
 	Never []string
 
+	// Switchless is why an on row pins nothing: its harness loads the store
+	// at every start, and no setting turns that off, measured.
+	Switchless string
+
 	// Pins are the switches the launch sets to turn the store on, or keep it
 	// or its background calls off.
 	Pins []memoryPin
@@ -191,15 +195,33 @@ const claudeMemoryIndex = "MEMORY.md"
 // harnessMemory is every registered runner's memory store, keyed by its name
 // (TestEveryRegisteredRunnerDeclaresItsMemoryStore).
 var harnessMemory = map[string]memoryStore{
-	AntigravityCLIName: {State: memoryNone,
+	AntigravityCLIName: {State: memoryOn, Root: Paths.AgyCustomizations,
+		Scopes: []memoryScope{{Dir: "rules", Kind: executorkeep.FileInstructions},
+			{Dir: "skills", Kind: executorkeep.FileSkill}},
 		// What carrying these would do: put code or configuration into what
-		// the next turn loads, its agents and plugins.
+		// the next turn loads (its agents, plugins, hooks, servers and the
+		// files that index them), a session's own record or its sign-in.
 		Never: []string{".gemini/config/agents", ".gemini/config/plugins", ".gemini/antigravity-cli/plugins",
-			"**/.agents", "**/.agent", "**/_agents", "**/_agent"},
+			"**/.agents", "**/.agent", "**/_agents", "**/_agent", ".gemini/antigravity-cli",
+			".gemini/config/config.json", ".gemini/config/projects", ".config/gcloud", "**/hooks.json",
+			"**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"},
+		Switchless: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
+			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
 		Background: backgroundNone,
-		Why: "not carried: 1.5.30, the release the runner pins, offers no memory tool (measured, " +
-			"testdata/agy/1.5.30/plans/measured.txt) and keeps no memory store; the rules and skills it writes " +
-			"for itself under ~/.gemini/config are not carried"},
+		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
+			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +
+			"description up to a context budget (55 of 150 with 1 KB descriptions), bodies read on demand",
+		Told: "Antigravity CLI keeps across turns only a rule, `~/.gemini/config/rules/<name>.md` opening " +
+			"with the frontmatter `trigger: always_on`, loaded into every turn (about 20,000 tokens of rules " +
+			"in all; past that a rule is only named), and a skill, `~/.gemini/config/skills/<name>/SKILL.md` " +
+			"with `name` and `description` frontmatter, listed by its description. Anything you write " +
+			"elsewhere lasts only for this turn.",
+		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
+			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
+			"directory, neither indexed, and a home holding only the two directories loads both. Not carried: " +
+			"~/.gemini/skills, where the Gemini CLI runner delivers its tool skills; ~/.gemini/AGENTS.md, " +
+			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
+			"home's agent-definition places"},
 	ClaudeCodeName: {State: memoryOn, Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},

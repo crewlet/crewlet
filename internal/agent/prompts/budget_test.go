@@ -40,8 +40,8 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // workers, the code guidance) and no tool catalogue, which the harness
 // delivers. The code sections render only for a company hosting code, so
 // their room is charged to those prompts alone. Measured at ~1,227, with
-// `## Your memory` (~77, ADR-0211) and the notes' room (MemoryNoteTokens):
-// ~3% headroom, so the next sentence must justify a raise.
+// `## Your memory` (~77, ADR-0211) and the notes' room (MemoryNoteTokens; agy's
+// note, today's one, ~101): ~3% headroom, so the next sentence must justify a raise.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,

@@ -196,8 +196,8 @@ type ExecutorInput struct {
 	// the note of each harness of the seat's executor chain that carries
 	// memory and has one, so whichever member a launch picks is told its own.
 	// From the chain's configuration, never the round, so the prompt stays
-	// byte-stable across a turn's rounds. Empty for every engine-host phase,
-	// whose harness keeps memory off.
+	// byte-stable across a turn's rounds and changes only with the chain.
+	// Empty for every engine-host phase, whose harness keeps memory off.
 	MemoryNote string
 
 	// Access is the rendered "## Your access" section (internal/capability's
