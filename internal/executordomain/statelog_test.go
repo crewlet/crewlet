@@ -311,6 +311,17 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
 			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveRelease,
 			Object: objstore.KeyAt(suiteStamped).String(), Reason: executorkeep.BoxReleaseRestored}
+	case "BoxArchive.MemoryLaunch":
+		// A SEALED BOX NAMING ITS LAST LAUNCH'S MEMORY RECORD: an older build
+		// retains the name rather than keep a row no restore is brought back
+		// to that launch's setup by.
+		op, scope = executordomain.OpBoxArchive, seatScope(id)
+		payload = executordomain.BoxArchive{V: 1, Handle: id, Turn: suiteTurn(id),
+			ConversationKey: suiteConversation, Act: executordomain.BoxArchiveName,
+			Object: objstore.KeyAt(suiteStamped).String(), ObjectHash: string(objstore.HashOf([]byte(id))),
+			ObjectSize: 1 << 20, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
+			Setup: "setup-1", BoxSince: suiteStamped, Budget: executorkeep.BoxArchiveMaxBytes,
+			MemoryLaunch: strings.Repeat("ab", 32)}
 	case "RecordEnvelope.Op plans_reset":
 		// A PERSON'S RESET OF A CONVERSATION'S PLANS: an older build retains the
 		// record rather than restore the plans the person reset.

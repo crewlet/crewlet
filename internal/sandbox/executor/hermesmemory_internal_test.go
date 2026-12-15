@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -733,6 +734,62 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 		if _, err := r.RevertSetup(ctx, box, from); !errors.Is(err, sandbox.ErrSetupUnknown) {
 			t.Errorf("%s: the revert answered %v, want the box not taken (%v)", name, err, sandbox.ErrSetupUnknown)
 		}
+	}
+	record := paths.memoryLaunchRecord()
+	for name, replace := range map[string]func() error{
+		"a pipe for its record": func() error { return errors.Join(os.Remove(record), syscall.Mkfifo(record, 0o600)) },
+		"an oversize record": func() error { // never written through the other case's pipe
+			return errors.Join(os.Remove(record),
+				os.WriteFile(record, []byte(strings.Repeat("x", sandbox.MaxFileBytes+1)), 0o600))
+		},
+	} {
+		if err := replace(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.RevertSetup(ctx, box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
+			t.Errorf("%s: the revert answered %v, want the box not taken (%v)", name, err, sandbox.ErrSetupUnknown)
+		}
+	}
+}
+
+// A KEPT BOX'S REVERT KEEPS WHAT A CLEAR KEEPS of the harness's own: the
+// skills Hermes's start synced (.bundled_manifest) and the hub's
+// (.hub/lock.json), whose records the revert never lists, so a skill of
+// theirs removed would never come back. The seat's own skill goes.
+//
+// Mutation: keep the harness's own skills only where a run is launching, and
+// it goes red.
+func TestAKeptBoxsRevertKeepsTheHarnesssOwnSkills(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	ctx := t.Context()
+	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+	last := launchMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: "skills/mine/SKILL.md", Content: hermesSkill("mine")}}}, sandbox.MemorySetup{Made: true})
+	theirs := map[string]string{
+		"skills/.bundled_manifest":          "apple-notes:0123abcd\n",
+		"skills/apple/DESCRIPTION.md":       "Apple apps\n",
+		"skills/apple/apple-notes/SKILL.md": hermesSkill("apple-notes"),
+		"skills/.hub/lock.json":             `{"installed": {"fetched": {"install_path": "fetched-dir"}}}`,
+		"skills/fetched-dir/SKILL.md":       hermesSkill("fetched"),
+		"skills/fetched-dir/scripts/x.sh":   "echo x\n",
+	}
+	for rel, content := range theirs {
+		put(t, home, rel, content)
+	}
+	if lost, err := r.RevertSetup(ctx, box, last); err != nil || len(lost) != 0 {
+		t.Fatalf("the revert lost %v (%v), want nothing", lost, err)
+	}
+	for rel, want := range theirs {
+		if got, err := os.ReadFile(filepath.Join(home, rel)); err != nil || string(got) != want {
+			t.Errorf("after the revert %s holds %q (%v), want the harness's own %q", rel, got, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(home, "skills/mine")); err == nil {
+		t.Error("the revert left the seat's own skill, which a new box would not hold")
+	}
+	if _, err := os.Stat(filepath.Join(home, "skills/from-setup/SKILL.md")); err != nil {
+		t.Error("the revert removed the setup's skill")
 	}
 }
 

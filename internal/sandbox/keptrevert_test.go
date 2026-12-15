@@ -9,22 +9,49 @@ import (
 )
 
 // revertingRunner is a [FakeRunner] that brings a kept box back to its last
-// setup ([SetupReverter]), noting how many of the box's commands had run when
-// it did.
+// setup ([SetupReverter]) as a runner does: a box whose last launch named no
+// memory record is [ErrSetupUnknown]. It notes the record each revert was
+// held to and how many of the box's commands had run when it did.
 type revertingRunner struct {
 	*FakeRunner
-	answer error
-	lost   []string
+	lost []string
 
-	mu sync.Mutex
-	at []int
+	mu    sync.Mutex
+	at    []int
+	froms []string
 }
 
-func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, _ string) ([]string, error) {
+func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from string) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.at = append(r.at, len(box.(*FakeSandbox).Execs()))
-	return r.lost, r.answer
+	r.froms = append(r.froms, from)
+	if from == "" {
+		return nil, ErrSetupUnknown
+	}
+	return r.lost, nil
+}
+
+// reverted is the record each revert so far was held to.
+func (r *revertingRunner) reverted() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.froms)
+}
+
+// reverting installs a [revertingRunner] over rig's runner on a manager of
+// provider, its jobs naming memory records where records says.
+func reverting(t *testing.T, rig *coordRig, provider Provider, records bool) (*revertingRunner, *Manager) {
+	t.Helper()
+	rig.runner.MemoryRecords = records
+	reverter := &revertingRunner{FakeRunner: rig.runner, lost: []string{"skills"}}
+	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
+		Runners: map[string]Runner{"claude-code": reverter}, KeptBoxesMaxBytes: 32 << 30})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	rig.coordinator.SetManager(m)
+	return reverter, m
 }
 
 // A KEPT BOX IS BROUGHT BACK TO ITS LAST SETUP BEFORE ITS STEPS RUN AGAIN, so
@@ -39,24 +66,17 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 	t.Parallel()
 	const step = "echo every-box-step"
 	for name, c := range map[string]struct {
-		answer error
-		kept   bool
-		count  string
+		kept  bool
+		count string
 	}{
 		"reverted": {kept: true, count: "in_place/"},
-		"unknown":  {answer: ErrSetupUnknown, count: "fresh/setup_unknown"},
+		"unknown":  {count: "fresh/setup_unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, _, meter, _ := keepingNode(t, 32<<30)
-				reverter := &revertingRunner{FakeRunner: rig.runner, answer: c.answer, lost: []string{"skills"}}
-				m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
-					Runners: map[string]Runner{"claude-code": reverter}, KeptBoxesMaxBytes: 32 << 30})
-				if err != nil {
-					t.Fatalf("NewManager: %v", err)
-				}
-				rig.coordinator.SetManager(m)
+				reverter, m := reverting(t, rig, provider, c.kept)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 				run0 := rig.get("t2")
 				if stamped, err := rig.pending.StampCapture(t.Context(), "t2",
@@ -107,6 +127,88 @@ func TestAKeptBoxIsBroughtBackToItsLastSetupBeforeItsStepsRunAgain(t *testing.T)
 				}
 				if !c.kept && !slices.Contains(provider.KilledIDs(), box) {
 					t.Error("the kept box whose last listing is unknown was not reclaimed")
+				}
+			})
+		})
+	}
+}
+
+// A KEPT BOX IS BROUGHT BACK TO THE SETUP OF THE LAST LAUNCH IN IT, never an
+// earlier one's: each take's revert is held to the memory record of the job
+// the box was kept from, as its keep wrote it and its take read it back, so a
+// step run in every box keeps what the launch before it updated.
+//
+// Mutations, each red: revert against no record; keep a box under an earlier
+// launch's record.
+func TestAKeptBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, _, _, _ := keepingNode(t, 32<<30)
+		reverter, m := reverting(t, rig, provider, true)
+		var want []string
+		ended := logbook.endedTurn(t, "b1", "s-base", "b1's")
+		for _, turn := range []string{"t2", "t3"} {
+			var kept KeptBox
+			kept, ended = keptFor(t, rig, m, logbook, turn, ended)
+			if kept.MemoryLaunch == "" || slices.Contains(want, kept.MemoryLaunch) {
+				t.Fatalf("%s's box was kept under memory record %q, want its own launch's", turn, kept.MemoryLaunch)
+			}
+			want = append(want, kept.MemoryLaunch)
+		}
+		launchBase(t, rig, m, logbook, "t4", ended, nil)
+		if got := reverter.reverted(); !slices.Equal(got, want) {
+			t.Errorf("the takes reverted against %v, want each kept box's last launch's %v", got, want)
+		}
+	})
+}
+
+// A SEALED BOX IS BROUGHT BACK TO ITS LAST LAUNCH'S SETUP AS A KEPT ONE IS:
+// its row names the record its box was kept under, and the restore's revert
+// is held to it before the steps run again, the job listing afresh; a row
+// naming none is not taken: the turn starts in a new box, counted
+// `setup_unknown`, the restored one deleted.
+//
+// Mutations, each red: seal a box naming no record; restore without the
+// revert; take a restore whose revert answers the listing unknown.
+func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		records bool
+		count   string
+	}{
+		"reverted": {records: true, count: "restored/"},
+		"unknown":  {count: "fresh/setup_unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, _, meter, _, sealed := sealingNode(t, 32<<30)
+				reverter, m := reverting(t, rig, provider, c.records)
+				kept, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+				evict(t, rig)
+				row, named := sealed.row("t2")
+				if !named || row.MemoryLaunch != kept.MemoryLaunch {
+					t.Fatalf("the sealed box names memory record %q (%v), want its kept box's %q", row.MemoryLaunch,
+						named, kept.MemoryLaunch)
+				}
+				restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
+				if got := reverter.reverted(); !slices.Equal(got, []string{kept.MemoryLaunch}) {
+					t.Errorf("the restore reverted against %v, want the sealed box's [%s]", got, kept.MemoryLaunch)
+				}
+				box := rig.get("t3").SandboxID
+				if restored := provider.restoredFrom(box) != ""; restored != c.records {
+					t.Errorf("t3 ran in a restored box: %v, want %v", restored, c.records)
+				}
+				started := rig.runner.Started()
+				want := MemorySetup{Made: true}
+				if c.records {
+					want.Lost = []string{"skills"}
+				}
+				if got := started[len(started)-1].MemorySetup; !reflect.DeepEqual(got, want) {
+					t.Errorf("t3's runner was told its listing comes from %+v, want %+v", got, want)
+				}
+				if said := meter.said(); said[len(said)-1] != c.count {
+					t.Errorf("t3's box was counted %v, want %s last", said, c.count)
 				}
 			})
 		})

@@ -3,6 +3,7 @@ package executordomain
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -42,6 +43,10 @@ type NewBoxArchive struct {
 	LeftOut     []string `untrusted:"name"`
 	LeftOutMore int
 
+	// MemoryLaunch is the digest of its box's last launch's memory record, ""
+	// for none: a SHA-256, in hex.
+	MemoryLaunch string
+
 	// Budget is the seat's box archive budget as the revision the fleet runs
 	// states it: no smaller than [executorkeep.BoxArchiveMaxBytes].
 	Budget int64
@@ -68,6 +73,8 @@ func (n NewBoxArchive) validate() error {
 		return invalid("a sealed box names the harness, cell and setup its restore must match")
 	case n.BoxSince.IsZero():
 		return invalid("a sealed box names its box's date, which its age counts from")
+	case n.MemoryLaunch != "" && !lowerSHA256(n.MemoryLaunch):
+		return invalid("a sealed box's memory record digest %q is no SHA-256 in lowercase hex", n.MemoryLaunch)
 	case len(n.LeftOut) > executorkeep.BoxLeftOutMax || n.LeftOutMore < 0:
 		return invalid("a sealed box names at most %d paths it left out, and counts the rest",
 			executorkeep.BoxLeftOutMax)
@@ -76,6 +83,12 @@ func (n NewBoxArchive) validate() error {
 			n.Budget, executorkeep.BoxArchiveMaxBytes)
 	}
 	return nil
+}
+
+// lowerSHA256 reports whether s is a SHA-256 in lowercase hex.
+func lowerSHA256(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == 32 && hex.EncodeToString(b) == s
 }
 
 // NameBoxArchive names the sealed box a turn left, under the operation
@@ -96,7 +109,7 @@ func (w *Writer) NameBoxArchive(ctx context.Context, c Call, n NewBoxArchive) (s
 		Act: BoxArchiveName, Object: n.Object.Key.String(), ObjectHash: string(n.Object.Hash),
 		ObjectSize: n.Object.Size, Base: n.Base, BaseKey: n.BaseKey, ImageID: n.ImageID, Harness: n.Harness,
 		Cell: n.Cell, Setup: n.Setup, BoxSince: n.BoxSince.UTC(), Budget: n.Budget, LeftOut: n.LeftOut,
-		LeftOutMore: n.LeftOutMore}
+		LeftOutMore: n.LeftOutMore, MemoryLaunch: n.MemoryLaunch}
 	subject := ConversationSubject(n.Handle, n.ConversationKey, n.Turn)
 	scope := seatScope(n.Handle)
 	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,

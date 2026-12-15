@@ -84,7 +84,7 @@ func (a boxArchives) Name(ctx context.Context, row executorkeep.BoxArchiveRow, b
 		executordomain.NewBoxArchive{Handle: row.Handle, Turn: row.Turn, ConversationKey: row.ConversationKey,
 			Object: row.Object, Base: row.Base, BaseKey: row.BaseKey, ImageID: row.ImageID, Harness: row.Harness,
 			Cell: row.Cell, Setup: row.Setup, BoxSince: row.BoxSince, Budget: budget, LeftOut: row.LeftOut,
-			LeftOutMore: row.LeftOutMore})
+			LeftOutMore: row.LeftOutMore, MemoryLaunch: row.MemoryLaunch})
 	if errors.Is(err, executordomain.ErrBoxArchiveNamed) {
 		return fmt.Errorf("%w: %w", sandbox.ErrNoBoxArchive, err)
 	}

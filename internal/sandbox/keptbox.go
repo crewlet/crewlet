@@ -80,7 +80,8 @@ type KeptBox struct {
 
 	// MemoryLaunch is the digest of the record of what its last job's
 	// launch restored of its harness's memory ([LaunchRecord.MemoryLaunch]),
-	// whose setup listing the job taking the box carries ([MemorySetup]).
+	// whose setup a take brings the box back to before its steps run again
+	// ([SetupReverter]); sealed, the box's row names it too.
 	MemoryLaunch string
 }
 
@@ -663,25 +664,15 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxGone}
 	}
 	var runner Runner
-	if err == nil {
-		runner, err = m.RunnerFor(req.Spec.Harness)
-	}
-	// ITS HARNESS'S SHARED MEMORY BACK TO THE BOX'S LAST SETUP FIRST, so the
-	// steps run again over what a new box's would ([SetupReverter]).
 	var lost []string
-	if reverter, ok := runner.(SetupReverter); ok && err == nil {
-		lost, err = reverter.RevertSetup(ctx, box, r.MemoryLaunch)
+	if err == nil {
+		runner, lost, err = readyTaken(ctx, m, req, box, r.MemoryLaunch, slices.Concat(steps, rest[prefix:]))
 	}
 	if errors.Is(err, ErrSetupUnknown) {
 		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"detail", "the launch starts in a new box")
 		c.dropKept(ctx, r, executorkeep.BoxSetupUnknown)
 		return keptTake{reason: executorkeep.BoxSetupUnknown}
-	}
-	if err == nil {
-		stop := keepProvisioning(ctx, box)
-		err = ApplySetup(ctx, box, slices.Concat(steps, rest[prefix:]), req.Spec.Env)
-		stop()
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
@@ -692,6 +683,29 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
 	return keptTake{box: box, runner: runner, outcome: outcome, since: r.BoxSince, setupLost: lost}
+}
+
+// readyTaken readies box, kept or restored from its seal, for a next turn's
+// launch: its harness's shared memory brought back to the setup of the last
+// launch in it, whose record's digest from is ([SetupReverter]), FIRST, so the
+// steps then run again over what a new box's would. It answers the launch's
+// runner and the scopes the revert lost; [ErrSetupUnknown] is a box not to be
+// taken.
+func readyTaken(ctx context.Context, m *Manager, req LaunchRequest, box Sandbox, from string,
+	steps []SetupStep) (Runner, []string, error) {
+	runner, err := m.RunnerFor(req.Spec.Harness)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lost []string
+	if reverter, ok := runner.(SetupReverter); ok {
+		if lost, err = reverter.RevertSetup(ctx, box, from); err != nil {
+			return nil, nil, err
+		}
+	}
+	stop := keepProvisioning(ctx, box)
+	defer stop()
+	return runner, lost, ApplySetup(ctx, box, steps, req.Spec.Env)
 }
 
 // SetupReverter is a runner that brings a kept box's harness memory back to

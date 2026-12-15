@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,6 +130,48 @@ func TestATakeCutShortIsFinishedByItsRelaunch(t *testing.T) {
 	if _, err := n.reader().BoxArchive(ctx, "ana", base,
 		statelog.Freshness{Level: statelog.ReadStale}); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("the released box reads %v, want ErrNotFound", err)
+	}
+}
+
+// A SEALED BOX'S ROW NAMES ITS LAST LAUNCH'S MEMORY RECORD as its name gave
+// it, which a restore brings the box's memory back to that launch's setup by;
+// a digest that is no SHA-256 in lowercase hex is refused, and a name carrying
+// one is stamped at the version every reader is gated to, which an older build
+// retains rather than apply without it.
+//
+// Mutations, each red: drop the column from the apply or the read; accept any
+// digest; drop the field's versioned row.
+func TestASealedBoxsRowNamesItsLastLaunchsMemoryRecord(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	ctx := t.Context()
+	base := newTurnID()
+	n.recorded(newCaptureOf("ana", "chat:a", base, 1, 1<<20, 64<<20))
+	n.completed("ana", base, "chat:a")
+	box := newBoxOf("ana", "chat:a", base, 1<<20)
+	digest := strings.Repeat("ab", 32)
+	for _, bad := range []string{"not a digest", strings.ToUpper(digest), digest[:62]} {
+		box.MemoryLaunch = bad
+		if _, err := n.writer.NameBoxArchive(ctx, engineCall(), box); !errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("a box naming memory record %q: %v, want ErrInvalid", bad, err)
+		}
+	}
+	box.MemoryLaunch = digest
+	if _, err := n.writer.NameBoxArchive(ctx, engineCall(), box); err != nil {
+		t.Fatalf("name the base's box: %v", err)
+	}
+	row, err := n.reader().BoxArchive(ctx, "ana", base, statelog.Freshness{Level: statelog.ReadStale})
+	if err != nil || row.MemoryLaunch != digest {
+		t.Errorf("the base's box names memory record %q (%v), want %q", row.MemoryLaunch, err, digest)
+	}
+	raw, err := carryingSuiteRecord(statelog.VersionedField{Name: "BoxArchive.MemoryLaunch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env, err := executordomain.DecodeEnvelope(raw); err != nil || env.V != executordomain.BoxArchiveVersion ||
+		env.V <= 17 {
+		t.Errorf("a name carrying its memory record is stamped %d (%v), want the %d its gate asks, above the "+
+			"box archive op's 17", env.V, err, executordomain.BoxArchiveVersion)
 	}
 }
 

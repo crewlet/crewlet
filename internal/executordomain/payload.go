@@ -348,6 +348,11 @@ type BoxArchive struct {
 	LeftOut     []string `json:"left_out,omitempty" untrusted:"name"`
 	LeftOutMore int      `json:"left_out_more,omitempty"`
 
+	// MemoryLaunch is a name's: the digest of its box's last launch's memory
+	// record ([executorkeep.BoxArchiveRow.MemoryLaunch]). Stamped
+	// [boxArchiveMemoryVersion].
+	MemoryLaunch string `json:"memory_launch,omitempty"`
+
 	// By is a take's next turn; Reason a release's.
 	By     string                  `json:"by,omitempty"`
 	Reason executorkeep.BoxRelease `json:"reason,omitempty"`

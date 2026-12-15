@@ -1,0 +1,12 @@
+-- A sealed box names the record of what its last launch restored of its
+-- harness's memory, so a restore brings the box's shared memory back to that
+-- launch's setup before its steps run again (docs/concepts/code-sandbox.md).
+--
+-- `memory_launch` is that record's digest, a SHA-256 in lowercase hex, ''
+-- for none, copied from a name as every other column of the row is (0230).
+--
+-- NO BACKFILL: no record written before this build says it, and one that does
+-- is stamped at executor record version 21, which an older build retains
+-- rather than applies without it. A row naming none is not restored for a
+-- harness whose memory a setup shares.
+ALTER TABLE executor_box_archives ADD COLUMN memory_launch TEXT NOT NULL DEFAULT '';

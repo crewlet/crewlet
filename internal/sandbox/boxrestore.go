@@ -307,7 +307,7 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 	sealed := executorkeep.BoxArchiveRow{Handle: r.Handle, Turn: r.Turn, ConversationKey: row.ConversationKey,
 		Object: obj, Base: home.Base, BaseKey: home.BaseKey, ImageID: r.ImageID, Harness: r.Harness,
 		Cell: string(r.Placement), Setup: r.SetupKey, BoxSince: r.BoxSince.Shown(), LeftOut: removed,
-		LeftOutMore: r.RemovedMore}
+		LeftOutMore: r.RemovedMore, MemoryLaunch: r.MemoryLaunch}
 	name, cancel := detached(ctx)
 	defer cancel()
 	err = c.kept.archives.Name(name, sealed, budget)
@@ -394,13 +394,9 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	box, err := c.openRestore(ctx, sealer, req, rest, row)
 	release()
 	var runner Runner
+	var lost []string
 	if err == nil {
-		runner, err = m.RunnerFor(req.Spec.Harness)
-	}
-	if err == nil {
-		stop := keepProvisioning(ctx, box)
-		err = ApplySetup(ctx, box, slices.Concat(credentials, rest[prefix:]), req.Spec.Env)
-		stop()
+		runner, lost, err = readyTaken(ctx, m, req, box, row.MemoryLaunch, slices.Concat(credentials, rest[prefix:]))
 	}
 	if err != nil {
 		if box != nil {
@@ -414,7 +410,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	log.InfoContext(ctx, "sandbox_sealed_restored", "turn_id", req.Turn.TurnID, "sandbox_id", box.ID(),
 		"sealed_turn", row.Turn, "base", string(row.Base), "sealed_bytes", row.Object.Size)
 	return keptTake{box: box, runner: runner, outcome: executorkeep.BoxRestored, sealed: &row,
-		since: sealedSince(row)}, true
+		since: sealedSince(row), setupLost: lost}, true
 }
 
 // dropRestored deletes a box restored for a launch that cannot use it.
@@ -458,6 +454,10 @@ func (c *Coordinator) sealedLoss(ctx context.Context, row executorkeep.BoxArchiv
 	case errors.Is(err, ErrBoxBaseMismatch):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
 		return executorkeep.BoxMismatch
+	case errors.Is(err, ErrSetupUnknown):
+		// Left to its session's release, the seat's budget or the age sweep,
+		// as a failed restore is: no release reason names it.
+		return executorkeep.BoxSetupUnknown
 	}
 	return executorkeep.BoxFailed
 }

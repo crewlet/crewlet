@@ -161,9 +161,13 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		return nil, nil
 	}
 	// A RECORD NOT THE ONE THE ENGINE HOLDS carries nothing: what the box's
-	// code may have written is never the setup's.
+	// code may have written is never the setup's, a pipe or an oversize file
+	// in its place included.
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
-	if err != nil {
+	switch {
+	case errors.Is(err, sandbox.ErrNotRegularFile) || errors.Is(err, sandbox.ErrFileTooLarge):
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("reading the box's memory record for its setup listing: %w", err)
 	}
 	var rec memoryLaunch
@@ -526,8 +530,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 // setup before its take runs the steps again ([sandbox.SetupReverter]): each
 // emptied of everything but what the listing of the launch whose record
 // digest from names holds, judged and put back as a clear does from that
-// launch's copy. A record not the engine's, or no listing, is
-// [sandbox.ErrSetupUnknown].
+// launch's copy, the harness's own files kept as a clear keeps them. A record
+// not the engine's, or no listing, is [sandbox.ErrSetupUnknown].
 func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) ([]string, error) {
 	row, on := memoryOf(r.harness.Name())
 	if !on || !slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared }) {
@@ -545,15 +549,17 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	return slices.Sorted(maps.Keys(lost)), err
 }
 
+var _ sandbox.SetupReverter = (*Runner)(nil)
+
 // clearShared empties row's shared scopes in box of everything no owner is
 // shown to own, ON A FIRST LAUNCH TOO: what another seat or an older build
 // left there would otherwise load into this seat's run, and be taken for its
 // own. Kept are the harness's own files ([memoryStore.Others]) and its state
 // ([memoryStore.Never]), what the run's script installs ([memoryStore.Installs]),
-// and the box's setup (setup, [memorySetup]) as [judgeSetup] finds it, the
-// setup's alone for a revert (req nil); a directory emptied is removed. A
-// scope in a checkout is the repository's. It answers the scopes whose setup
-// was lost.
+// and the box's setup (setup, [memorySetup]) as [judgeSetup] finds it; a
+// revert (req nil) keeps no install, which the run's script writes after the
+// restore. A directory emptied is removed; a scope in a checkout is the
+// repository's. It answers the scopes whose setup was lost.
 func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	req *sandbox.RunRequest, setup map[string]setupFile) (map[string]bool, error) {
 	scopes := sharedListScopes(paths, row)
@@ -574,7 +580,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 		return nil, err
 	}
 	var seeded map[string]bool
-	if row.Others != nil && req != nil {
+	if row.Others != nil {
 		if seeded, _, err = row.Others(ctx, box, paths, read, nil); err != nil {
 			return nil, err
 		}

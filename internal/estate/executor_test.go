@@ -304,6 +304,10 @@ func (l *logbook) SealedKeys(context.Context) (executordomain.SealedCount, error
 // [sessionKey]'s reason.
 var boxKey = objstore.KeyAt(crossedAt)
 
+// memoryLaunch is the digest every case's sealed box names of its last
+// launch's memory record.
+const memoryLaunch = "5160bd218fe70bef87f3d0d7921cfeff02a4aff0c26e5ed115e46bdb2ed58cf6"
+
 // boxOf is the sealed box handle's turn left, with every field set.
 func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 	object := objstore.Object{Key: boxKey, Hash: objstore.HashOf([]byte("box/" + turn)), Size: 1 << 20}
@@ -311,7 +315,7 @@ func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 		Object: object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img",
 		Harness: "claude-code", Cell: "container", Setup: "setup-1", BoxSince: crossedAt,
 		MadeAt: crossedAt.Add(time.Hour), LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
-		TakenBy: liveTurn}
+		MemoryLaunch: memoryLaunch, TakenBy: liveTurn}
 }
 
 func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
@@ -763,7 +767,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	newBox := executordomain.NewBoxArchive{Handle: "swe", Turn: endedTurn, ConversationKey: conversation,
 		Object: boxOf("swe", endedTurn).Object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1",
 		ImageID: "sha256:img", Harness: "claude-code", Cell: "container", Setup: "setup-1",
-		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2}
+		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
+		MemoryLaunch: memoryLaunch}
 	whole(t, "the case's box", newBox)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {

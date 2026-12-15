@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = harnessExecutableVersion
+const RecordVersion = boxArchiveMemoryVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -155,13 +155,22 @@ const planResetVersion = 19
 // script does not run. Gated as [HarnessRecordVersion] is.
 const harnessExecutableVersion = 20
 
+// boxArchiveMemoryVersion stamps a sealed box's name carrying the digest of
+// its last launch's memory record ([BoxArchive.MemoryLaunch]), which the apply
+// keeps on the archive's row. An older build retains it: applied without it,
+// its row would name no record, and no restore from it would be taken. Gated
+// as [BoxArchiveVersion] is.
+const boxArchiveMemoryVersion = 21
+
 // PlanResetRecordVersion is what a plan reset is stamped at, exported for the
 // gate that writes one only once every reader reads it.
 const PlanResetRecordVersion = planResetVersion
 
-// BoxArchiveVersion is what a sealed box's every record is stamped at,
-// exported for the gate that archives a box only once every reader reads it.
-const BoxArchiveVersion = boxArchiveVersion
+// BoxArchiveVersion is the highest version a sealed box's record is stamped
+// at: the op's own ([boxArchiveVersion]) or, for a name carrying its memory
+// record's digest, that field's ([boxArchiveMemoryVersion]). Exported for the
+// gate that archives a box only once every reader reads them all.
+const BoxArchiveVersion = max(boxArchiveVersion, boxArchiveMemoryVersion)
 
 // KeptOnEndVersion is what an end naming the node that kept its box is stamped
 // at, exported for the gate that writes the field only once every reader reads
@@ -244,6 +253,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpPlansReset)},
 	{Name: "HarnessFiles.Put.Executable", Since: harnessExecutableVersion,
 		Path: []string{"mutation", "put", "executable"}},
+	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
+		Path: []string{"mutation", "memory_launch"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
