@@ -2,16 +2,23 @@ package sandbox
 
 import (
 	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // selfRecordingProvider is a [keepingProvider] whose cell records the boxes it
 // keeps itself ([selfRecording]), where every node reads them.
 type selfRecordingProvider struct {
 	*keepingProvider
-	own *keptStore
+	own       *keptStore
+	activated time.Time
 }
 
 func (p *selfRecordingProvider) KeptRecords() KeptBoxes { return p.own }
+
+func (p *selfRecordingProvider) Activated() time.Time { return p.activated }
 
 // A BOX WHOSE CELL RECORDS IT ITSELF IS KEPT, FOUND, TAKEN AND DROPPED IN ITS
 // CELL'S RECORDS, never the node's file: the turn's end names no node, since
@@ -67,6 +74,62 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 		}
 		if _, ok := own.record(box); ok {
 			t.Error("a dropped box's record stayed in its cell's records")
+		}
+	})
+}
+
+// A CELL'S OWN RECORD IS DROPPED FOR A SETUP CHANGE ONLY BY A LATER REVISION'S
+// KEY: every node watches the fleet's records, and one still on an older
+// revision than the record's keeper makes another key for the same seat; its
+// watch leaves the record waiting, as one on a later revision does where the
+// key matches, and one on a later revision drops it where it differs.
+//
+// Mutation: drop the revision comparison in watchKept, or compare it the
+// other way, and this goes red.
+func TestACellsOwnRecordIsDroppedForASetupChangeOnlyByALaterRevision(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		own := newKeptStore()
+		keptUnder := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+		rig, logbook, _, _, _, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+			return &selfRecordingProvider{keepingProvider: p, own: own, activated: keptUnder.Add(-time.Hour)}
+		})
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		logbook.endedTurn(t, "t2", "s-t2", "t2's")
+		r, _ := own.record(run.SandboxID)
+		rig.coordinator.kept.mu.Lock()
+		launched := rig.coordinator.kept.keys[r.Handle]
+		rig.coordinator.kept.mu.Unlock()
+		if want := configplane.ActivationStamp(keptUnder.Add(-time.Hour)); launched.activated != want {
+			t.Fatalf("the launch's key was made under %d, want its cell's revision %d", launched.activated, want)
+		}
+		r.activated = configplane.ActivationStamp(keptUnder)
+		_ = own.Keep(t.Context(), r)
+		for _, tc := range []struct {
+			name    string
+			under   time.Time
+			key     string
+			dropped bool
+		}{
+			{"an older revision's other key", keptUnder.Add(-time.Minute), r.SetupKey + "-changed", false},
+			{"its own revision's other key", keptUnder, r.SetupKey + "-changed", false},
+			{"a later revision's same key", keptUnder.Add(time.Hour), r.SetupKey, false},
+			{"a later revision's other key", keptUnder.Add(time.Millisecond), r.SetupKey + "-changed", true},
+		} {
+			rig.coordinator.kept.mu.Lock()
+			rig.coordinator.kept.keys[r.Handle] = launchKey{key: tc.key,
+				activated: configplane.ActivationStamp(tc.under)}
+			rig.coordinator.kept.mu.Unlock()
+			rig.coordinator.WatchKept(t.Context())
+			got, ok := own.record(run.SandboxID)
+			if dropped := !ok || got.Gone == executorkeep.BoxMismatch; dropped != tc.dropped {
+				t.Fatalf("with %s the record = %+v (%v): dropped %v, want %v", tc.name, got, ok, dropped,
+					tc.dropped)
+			}
 		}
 	})
 }

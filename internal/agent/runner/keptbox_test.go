@@ -47,6 +47,8 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 			"made again from the same image", "`repo/.env`"}, never: []string{"You are in a new box"}},
 		"its box gone": {brief: s.Gone, says: []string{"its files are gone from the node's disk",
 			"You are in a new box"}},
+		"its box unreachable": {brief: s.Unreachable, says: []string{"kept on storage that no node could reach",
+			"You are in a new box"}, never: []string{"node's disk"}},
 		"its box taken": {brief: s.Taken, says: []string{"went on with another conversation's turn",
 			"You are in a new box"}},
 		"its box elsewhere": {brief: s.Elsewhere, says: []string{"kept on the node your seat ran on then",
@@ -107,6 +109,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Unrestored }},
 		"no longer fitting": {d: runner.SessionDecision{Moved: executorkeep.BoxMismatch, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Mismatch }},
+		"its storage unreachable": {d: runner.SessionDecision{Moved: executorkeep.BoxClaimUnreachable, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Unreachable }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

@@ -25,16 +25,17 @@ type nextTurnCase struct {
 // leadWords are the words a case's continuation carries for each lead the
 // runner writes.
 var leadWords = map[string]string{
-	"Brief":      "in the box your last turn left, then the fresh brief",
-	"Recreated":  "in the box your last turn left, made again, then the fresh brief",
-	"Restored":   "your last turn's home, moved into a new box, then the fresh brief",
-	"Taken":      "your last turn's box went on elsewhere, then the fresh brief",
-	"Gone":       "your last turn's box is gone, then the fresh brief",
-	"Unsealed":   "your last turn's sealed box could not be read back, then the fresh brief",
-	"Unrestored": "your last turn's box waited past the node's restores, then the fresh brief",
-	"Elsewhere":  "your last turn's box is on another node, then the fresh brief",
-	"Mismatch":   "your last turn's box no longer fits, then the fresh brief",
-	"Replaced":   "a new turn of this conversation begins here, then the fresh brief",
+	"Brief":       "in the box your last turn left, then the fresh brief",
+	"Recreated":   "in the box your last turn left, made again, then the fresh brief",
+	"Restored":    "your last turn's home, moved into a new box, then the fresh brief",
+	"Taken":       "your last turn's box went on elsewhere, then the fresh brief",
+	"Gone":        "your last turn's box is gone, then the fresh brief",
+	"Unsealed":    "your last turn's sealed box could not be read back, then the fresh brief",
+	"Unrestored":  "your last turn's box waited past the node's restores, then the fresh brief",
+	"Elsewhere":   "your last turn's box is on another node, then the fresh brief",
+	"Mismatch":    "your last turn's box no longer fits, then the fresh brief",
+	"Unreachable": "your last turn's box was on storage no node reached, then the fresh brief",
+	"Replaced":    "a new turn of this conversation begins here, then the fresh brief",
 }
 
 // runnerWrote is the continuation a next turn's runner writes for read: what
@@ -161,7 +162,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Gone", counts: "fresh/gone", moved: executorkeep.BoxGone},
 		"kept on another node": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept.Box); err != nil {
+				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				return nil, "node-b"
@@ -169,7 +170,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Elsewhere", counts: "fresh/elsewhere", moved: executorkeep.BoxElsewhere},
 		"kept on another node, this node sealing nothing": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, sealed *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept.Box); err != nil {
+				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				sealed.mu.Lock()
@@ -180,7 +181,7 @@ func TestANextTurnIsHandedTheLeadForWhereverItsLastBoxWent(t *testing.T) {
 			lead: "Replaced", counts: "fresh/archive_off"},
 		"kept nowhere": {
 			left: func(t *testing.T, rig *coordRig, kept KeptBox, _ *sealedLog) (*executorkeep.BoxArchiveRow, string) {
-				if err := rig.coordinator.kept.store.Forget(t.Context(), kept.Box); err != nil {
+				if err := rig.coordinator.kept.store.Forget(t.Context(), kept); err != nil {
 					t.Fatal(err)
 				}
 				return nil, ""

@@ -99,9 +99,9 @@ func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 }
 
 // Forget implements [sandbox.KeptBoxes].
-func (k keptBoxes) Forget(ctx context.Context, box string) error {
+func (k keptBoxes) Forget(ctx context.Context, box sandbox.KeptBox) error {
 	return k.db.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box)
+		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box.Box)
 		return err
 	})
 }

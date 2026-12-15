@@ -43,7 +43,7 @@ func FitError(nodes int, preFilter string, reasons map[string]int, postFilter st
 	return reasonMsg
 }
 
-// ResourceList is list as the quota admission prints one in its refusal.
+// ResourceList prints list as the quota admission does in its refusal.
 // Adapted from k8s.io/apiserver
 // pkg/admission/plugin/resourcequota/controller.go@v0.37.3 (prettyPrint);
 // changed: its keys are sorted by slices.Sorted.

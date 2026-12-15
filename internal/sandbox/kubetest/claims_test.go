@@ -173,6 +173,31 @@ func TestAPodWhoseVolumeNoNodeReachesIsToldWhy(t *testing.T) {
 	}
 }
 
+// A POD WHOSE CLAIM'S CLASS IS GONE IS REFUSED AT PREFILTER, in the
+// scheduler's words: the claim is read as one of an Immediate class, unbound,
+// and no node is counted. With its class back, its first pod binds it.
+//
+// Mutation: place the pod, or word the refusal as a node's, and this goes red.
+func TestAPodWhoseClaimsClassIsGoneIsRefusedAtPreFilter(t *testing.T) {
+	t.Parallel()
+	cluster := New(t)
+	core := cluster.API().Core
+	cluster.SetNodes("node-1", "node-2")
+	if _, err := core.CoreV1().PersistentVolumeClaims(ns).Create(t.Context(), homeClaim("home-a", "gone", "10Gi"),
+		metav1.CreateOptions{}); err != nil {
+		t.Fatalf("creating the claim: %v", err)
+	}
+	pod := start(t, core, cluster, boxPod("box-a", "home-a"))
+	if got, want := unschedulable(pod), "0/2 nodes are available: "+UnboundImmediate+
+		". preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling."; got != want {
+		t.Fatalf("with its claim's class gone the pod is told\n%q\nwant\n%q", got, want)
+	}
+	cluster.AddClass(waitingClass("gone"))
+	if pod, _ = cluster.Pod("box-a"); pod.Spec.NodeName != "node-1" || !ready(pod) {
+		t.Fatalf("with the class back the pod is on %q, ready %v", pod.Spec.NodeName, ready(pod))
+	}
+}
+
 // A CLAIM QUOTA REFUSES A CLAIM PAST ITS CLASS'S BYTES in the quota
 // admission's words, counts a deleting claim until it is removed, and leaves
 // another class's claim alone.

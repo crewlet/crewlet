@@ -439,6 +439,41 @@ type KubernetesSandbox struct {
 	// admission rule ([Company.validateBrowserSeats]), read through
 	// [SandboxProvider.ChromiumSandbox].
 	ChromiumSandbox browser.ChromiumSandbox `yaml:"chromium_sandbox,omitempty" json:"chromium_sandbox,omitempty" js:"enum=required|waived" desc:"Chromium's own sandbox in a browser seat's kubernetes box: required (default) or waived, which runs Chromium with --no-sandbox."`
+
+	// StorageClass, where set, keeps a conversation's box home on a
+	// PersistentVolumeClaim of this class, so its next turn continues in it on
+	// any node (ADR-0204); unset, every home is the pod's own and goes with
+	// it. The class binds at its claim's first pod (WaitForFirstConsumer) and
+	// reclaims by Delete, which the engine checks before it keeps a box.
+	StorageClass string `yaml:"storage_class,omitempty" json:"storage_class,omitempty" desc:"The StorageClass a conversation's box home is kept on, as a PersistentVolumeClaim its next turn continues in on any node: one whose volumes are encrypted at rest, since a kept home is plaintext on its volume. It binds at its claim's first pod (volumeBindingMode WaitForFirstConsumer) and deletes its volumes (reclaimPolicy Delete). Unset, no box is kept: every home goes with its pod."`
+
+	// HomeBytes is the size of each kept home's claim, read through
+	// [KubernetesSandbox.HomeSize]: unset is [DefaultKubeHomeBytes].
+	HomeBytes *int64 `yaml:"home_bytes,omitempty" json:"home_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"The size of each kept home's claim, in bytes, with storage_class. Unset = 10 GiB, over twice the largest turn-end home measured (4.08 GB, a cold Go build); 1 GiB to 1 TiB."`
+}
+
+// DefaultKubeHomeBytes is a kept home's claim size where home_bytes is unset:
+// over twice the largest turn-end home measured (4.08 GB, a cold Go build on a
+// 2-core build VM), so one such build and its next turn's fit.
+const DefaultKubeHomeBytes int64 = 10 << 30
+
+// MinKubeHomeBytes is the least home_bytes takes: below a checkout and a
+// harness's own files (0.83 GB measured with Claude Code), a home fills at its
+// first turn.
+const MinKubeHomeBytes int64 = 1 << 30
+
+// maxKubeHomeBytes is the most home_bytes takes, 1 TiB, a hundred times the
+// default: a larger value is a unit mistake (a size in KiB written as bytes'
+// worth), not a home.
+const maxKubeHomeBytes int64 = 1 << 40
+
+// HomeSize is a kept home's claim size ([KubernetesSandbox.HomeBytes]): unset
+// is the default.
+func (k *KubernetesSandbox) HomeSize() int64 {
+	if k == nil || k.HomeBytes == nil {
+		return DefaultKubeHomeBytes
+	}
+	return *k.HomeBytes
 }
 
 // MinBoxRunSeconds is the shortest hard time limit a box may have: a box
@@ -524,6 +559,19 @@ func (k *KubernetesSandbox) validate(path Path) error {
 		p.add(at(path, "max_run_seconds"), ErrOutOfRange,
 			"%d (every box pod needs a hard time limit of at least %d seconds: a box starts and provisions "+
 				"within minutes)", k.MaxRunSeconds, MinBoxRunSeconds)
+	}
+	if k.StorageClass != "" {
+		if err := kubeName("a StorageClass", validation.IsDNS1123Subdomain, k.StorageClass); err != nil {
+			p.add(at(path, "storage_class"), ErrShape, "%v", err)
+		}
+	}
+	switch v := k.HomeBytes; {
+	case v != nil && k.StorageClass == "":
+		p.add(at(path, "home_bytes"), ErrConflict,
+			"a kept home's size takes storage_class, the class its claim is made in: set it, or remove home_bytes")
+	case v != nil && (*v < MinKubeHomeBytes || *v > maxKubeHomeBytes):
+		p.add(at(path, "home_bytes"), ErrOutOfRange, "%d is outside %d..%d bytes", *v, MinKubeHomeBytes,
+			maxKubeHomeBytes)
 	}
 	return p.err()
 }

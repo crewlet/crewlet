@@ -44,6 +44,11 @@ const (
 	// bound volume cannot reach, alike in every minor the operator supports
 	// (1.36 and 1.37): binder.go:66 at v1.36.8 and at v1.37.3.
 	AffinityConflict = "node(s) didn't match PersistentVolume's node affinity"
+	// UnboundImmediate is the volume binding PreFilter's reason for a pod
+	// whose claim is unbound and not of a WaitForFirstConsumer class, which a
+	// class that does not exist is read as: volume_binding.go:378 at v1.36.8
+	// and :372 at v1.37.3, component-helpers pv_helpers.go:104 at both.
+	UnboundImmediate = "pod has unbound immediate PersistentVolumeClaims"
 
 	notHelpful = "Preemption is not helpful for scheduling"
 	noVictims  = "No preemption victims found for incoming pod"
@@ -111,11 +116,14 @@ func (c *Cluster) FillNode(name, reason string) {
 	c.kubelet(started)
 }
 
-// AddClass stores a storage class.
+// AddClass stores a storage class, and schedules again the pods waiting on
+// one, as a class's add requeues them.
 func (c *Cluster) AddClass(class storagev1.StorageClass) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.claims.classes[class.Name] = class.DeepCopy()
+	started := c.rescheduleLocked()
+	c.mu.Unlock()
+	c.kubelet(started)
 }
 
 // RefuseClasses refuses every storage class read, as RBAC refuses one.
@@ -293,6 +301,9 @@ func (c *Cluster) scheduleLocked(pod *corev1.Pod) bool {
 	}
 	reasons := map[string]int{}
 	on, bound := c.claims.volumeOn[name]
+	if !bound && c.classOfLocked(pvc) == nil {
+		return c.unschedulableLocked(pod, c.fitError(UnboundImmediate, nil))
+	}
 	if !bound {
 		if pvc.Annotations[SelectedNode] != "" {
 			return false // its provisioner holds it, and the binding cycle waits

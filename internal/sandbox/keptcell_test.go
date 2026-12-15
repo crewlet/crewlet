@@ -1,0 +1,127 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
+
+// unreachableCell is a cell recording its kept boxes itself whose take finds
+// none reachable, as a kept kubernetes home no node reaches ([claimUnreachable]).
+type unreachableCell struct {
+	*selfRecordingProvider
+}
+
+func (p *unreachableCell) TakeBox(context.Context, KeptBox, Spec) (Sandbox, executorkeep.BoxOutcome, error) {
+	return nil, "", claimUnreachable{errors.New("no node reaches the kept home's volume")}
+}
+
+// A CELL KEEPING ITS BOXES WHERE EVERY NODE REACHES THEM IS HELD TO NONE OF THE
+// NODE'S DISK: a node whose kept-box budget is 0 keeps its box all the same,
+// the budget being the node disk's alone.
+//
+// Mutation: hold such a cell to the node's budget in keepable or keepBox, and
+// the box is reclaimed.
+func TestACellKeepingItsOwnBoxesIsHeldToNoNodeBudget(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		own := newKeptStore()
+		rig, logbook, _, node, _, m := keepingNodeOf(t, 0, func(p *keepingProvider) Provider {
+			return &selfRecordingProvider{keepingProvider: p, own: own}
+		})
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept on a node whose budget is 0, though its cell keeps it off the node")
+		}
+		if r, ok := own.record(run.SandboxID); !ok || !r.waiting() {
+			t.Fatalf("the cell's record = %+v (%v), want it waiting", r, ok)
+		}
+		if records, _ := node.List(t.Context()); len(records) != 0 {
+			t.Errorf("the node's file records %+v, want nothing", records)
+		}
+	})
+}
+
+// A KEPT HOME NO NODE REACHES IS TOLD ITS STORAGE WAS UNREACHABLE, COUNTED AS
+// ITS OWN LOSS: the next turn starts in a new box with the unreachable box's
+// lead, never the gone box's (whose words name a node's disk), the outcome
+// `fresh/claim_unreachable`, and the record the take won is dropped.
+//
+// Mutation: map every take error the cell names to box_gone, hand such a loss
+// the gone box's lead, or keep the record as read before the take, and this
+// goes red.
+func TestAKeptHomeNoNodeReachesIsToldItsStorageWasUnreachable(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		own := newKeptStore()
+		rig, logbook, _, _, meter, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+			return &unreachableCell{&selfRecordingProvider{keepingProvider: p, own: own}}
+		})
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		finish(t, rig, "t2")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		var decided []LaunchDecision
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), &decided)
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != leadWords["Unreachable"] {
+			t.Errorf("the next turn was handed %q, want the unreachable box's lead", last.Brief)
+		}
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxClaimUnreachable || decided[0].InPlace {
+			t.Errorf("the next turn's caller was told %+v, want a new box, its last unreachable", decided)
+		}
+		if got := meter.said(); !slices.Contains(got, "fresh/claim_unreachable") {
+			t.Errorf("the next turns' boxes were counted %v, want fresh/claim_unreachable", got)
+		}
+		r, ok := own.record(run.SandboxID)
+		if !ok || r.Gone != executorkeep.BoxClaimUnreachable || r.TakenBy != "t3" {
+			t.Errorf("the record = %+v (%v), want the taken record dropped as unreachable", r, ok)
+		}
+	})
+}
+
+// A KEPT HOME WHOSE SETUP CHANGED IS TOLD SO AT ITS TAKE: the next turn of a
+// cell keeping its own records, launched under another setup key, starts in a
+// new box with the mismatched box's lead, counted `fresh/mismatch`, as a box
+// kept on a node's disk is.
+//
+// Mutation: hand a cell's own record's refusal the generic lead, or count it
+// as another loss, and this goes red.
+func TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		own := newKeptStore()
+		var provider *keepingProvider
+		rig, logbook, _, _, meter, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+			provider = p
+			return &selfRecordingProvider{keepingProvider: p, own: own}
+		})
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !rig.coordinator.keepBox(t.Context(), run) {
+			t.Fatal("the box was not kept")
+		}
+		finish(t, rig, "t2")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		provider.key = "setup-2"
+		var decided []LaunchDecision
+		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), &decided)
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != "your last turn's box no longer fits, then the fresh brief" {
+			t.Errorf("the next turn was handed %q, want the mismatched box's lead", last.Brief)
+		}
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxMismatch || decided[0].InPlace {
+			t.Errorf("the next turn's caller was told %+v, want a new box, its last no longer fitting", decided)
+		}
+		if got := meter.said(); !slices.Contains(got, "fresh/mismatch") {
+			t.Errorf("the next turns' boxes were counted %v, want fresh/mismatch", got)
+		}
+	})
+}

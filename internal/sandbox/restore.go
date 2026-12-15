@@ -1312,9 +1312,10 @@ type SessionContinuation struct {
 	// whose home is gone ([executorkeep.BoxGone]), whose sealed home could not
 	// be read back ([executorkeep.BoxArchiveMissing]) or waited past the node's
 	// restores ([executorkeep.BoxRestoreBusy]), or that no longer fits the
-	// launch ([executorkeep.BoxMismatch]): Replaced's, saying so. "" hands
-	// Replaced.
-	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch string
+	// launch ([executorkeep.BoxMismatch]), or whose storage no node could mount
+	// in time ([executorkeep.BoxClaimUnreachable]): Replaced's, saying so. ""
+	// hands Replaced.
+	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable string
 
 	// Recreated is Brief where the box's container was made again over its
 	// home ([executorkeep.BoxRecreated]), saying what went with the old one,
@@ -1479,6 +1480,8 @@ type LaunchDecision struct {
 	// [executorkeep.BoxElsewhere] or [SessionContinuation.Unmoved]'s reason,
 	// handed [SessionContinuation.Elsewhere],
 	// [executorkeep.BoxGone], handed [SessionContinuation.Gone],
+	// [executorkeep.BoxClaimUnreachable], handed [SessionContinuation.Unreachable],
+	// [executorkeep.BoxMismatch], handed [SessionContinuation.Mismatch],
 	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
 	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
 	// "" for every other brief.
@@ -2239,6 +2242,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Elsewhere, executorkeep.BoxElsewhere
 	case req.keptLoss == executorkeep.BoxGone && want.Gone != "":
 		brief, moved = want.Gone, executorkeep.BoxGone
+	case req.keptLoss == executorkeep.BoxClaimUnreachable && want.Unreachable != "":
+		brief, moved = want.Unreachable, executorkeep.BoxClaimUnreachable
 	case req.keptLoss == executorkeep.BoxArchiveMissing && want.Unsealed != "":
 		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
 	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":

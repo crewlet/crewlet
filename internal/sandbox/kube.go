@@ -99,6 +99,15 @@ type KubeBoxesOptions struct {
 	// HostGrace is how long a box's node may be gone from the fleet before
 	// the meter's sweep ends its boxes ([DefaultHostGrace] where zero).
 	HostGrace time.Duration
+	// StorageClass, where set, is the class a conversation's box home is
+	// claimed in, so its next turn continues in it ([KubeHomes]); HomeBytes
+	// is each claim's size.
+	StorageClass string
+	HomeBytes    int64
+	// Activated is the activation instant of the revision these options were
+	// built from ([coord.ActivationAt]), recorded on each home claim beside
+	// its setup key ([KubeHomes.Activated]); zero where no activation named it.
+	Activated time.Time
 	// API reaches the Kubernetes API of the cluster the engine runs in.
 	API *KubeAPI
 }
@@ -125,6 +134,13 @@ type KubeBoxes struct {
 
 	// startBudget is [kubeStartBudget], a field for a test.
 	startBudget time.Duration
+	// homeWaits are a kept home's waits ([kubeHomeWaitsOf]), a field for a test.
+	homeWaits kubeHomeWaits
+
+	// classSaid is what the home claims' storage class was last found to be
+	// ([KubeBoxes.classFits]), and classChecked whether it was read at all.
+	classSaid    string
+	classChecked bool
 }
 
 var _ Provider = (*KubeBoxes)(nil)
@@ -149,6 +165,8 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 		return nil, errors.New("sandbox: a kubernetes box needs its hard time limit")
 	case opts.API == nil || opts.API.Core == nil || opts.API.Metrics == nil || opts.API.Exec == nil:
 		return nil, errors.New("sandbox: a kubernetes box needs the Kubernetes API to reach")
+	case opts.StorageClass != "" && opts.HomeBytes <= 0:
+		return nil, errors.New("sandbox: a kept kubernetes home needs its claim's size")
 	}
 	if opts.HostGrace <= 0 {
 		opts.HostGrace = DefaultHostGrace
@@ -161,7 +179,7 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	}
 	return &KubeBoxes{
 		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses,
-		absent: map[string]time.Time{}, startBudget: kubeStartBudget,
+		absent: map[string]time.Time{}, startBudget: kubeStartBudget, homeWaits: kubeHomeWaitsOf,
 	}, nil
 }
 
@@ -186,6 +204,14 @@ type podClient interface {
 // size, full or closed by the cluster's operator, says nothing of the seat's
 // size, and asking for that size again costs one refused call.
 func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
+	return k.create(ctx, spec, nil)
+}
+
+// create is [KubeBoxes.Create] for a box whose home is home's claim: one it
+// makes for the box, or a kept one it takes ([KubeHomes]); nil is the pod's
+// own. A new claim no provisioner binds in time gives way to a box on the
+// pod's own home, kept by nobody.
+func (k *KubeBoxes) create(ctx context.Context, spec Spec, home *kubeHome) (Sandbox, error) {
 	if spec.Placement != Kubernetes {
 		return nil, fmt.Errorf("sandbox: the kubernetes backend makes boxes in the %q cell, not %q",
 			Kubernetes, spec.Placement)
@@ -195,7 +221,7 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	}
 	seat := kubeSeat(spec)
 	size := k.sizeFor(ctx, seat)
-	box, err := k.start(ctx, spec, seat, size)
+	box, err := k.startHome(ctx, spec, seat, size, home)
 	var refused notGranted
 	if err == nil || size == k.opts.DefaultSize || !errors.As(err, &refused) {
 		return box, err
@@ -207,7 +233,7 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	if !quota {
 		k.noteUngranted(seat)
 	}
-	box, err = k.start(ctx, spec, seat, k.opts.DefaultSize)
+	box, err = k.startHome(ctx, spec, seat, k.opts.DefaultSize, home)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: the cluster did not grant the box at its seat's learned size of %dm CPU "+
 			"and %d MiB (%v), and at the default size: %w", size.CPUMillicores, size.MemoryMiB, refused.err, err)
@@ -218,18 +244,35 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	return box, nil
 }
 
-// start makes one box for spec at size: its pod first, then the Secret its
-// pod mounts and owns (the kubelet waits for a mounted Secret), then the wait
-// for the pod to be ready.
-func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize) (_ Sandbox, err error) {
+// startHome is [KubeBoxes.start], once more on the pod's own home where a new
+// home claim was not provisioned in time ([kubeClaimProvisionWait]).
+func (k *KubeBoxes) startHome(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
+	home *kubeHome) (Sandbox, error) {
+	box, err := k.start(ctx, spec, seat, size, home)
+	if !errors.Is(err, errHomeUnprovisioned) {
+		return box, err
+	}
+	log.WarnContext(ctx, "kubernetes_box_home_unprovisioned", "seat", seat.String(), "error", err.Error(),
+		"detail", "the box starts on its pod's own home, and its conversation's next turn starts in a new box")
+	return k.start(ctx, spec, seat, size, nil)
+}
+
+// start makes one box for spec at size: its home's claim first where home
+// asks for one (ADR-0204's order, [KubeHomes]), its pod, the claim then owned
+// by the pod, then the Secret its pod mounts and owns (the kubelet waits for a
+// mounted Secret), then the wait for the pod to be ready.
+func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
+	home *kubeHome) (_ Sandbox, err error) {
 	name, err := kubeBoxName()
 	if err != nil {
 		return nil, err
 	}
+	claim := k.homeClaim(ctx, name, spec, home)
 	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
-	made, err := k.pods().Create(bounded, k.pod(name, spec, seat, size), metav1.CreateOptions{})
+	made, err := k.pods().Create(bounded, k.pod(name, spec, seat, size, claim), metav1.CreateOptions{})
 	cancel()
 	if err != nil {
+		k.unclaim(context.WithoutCancel(ctx), home, claim)
 		return nil, k.createRefusal(ctx, err)
 	}
 	defer func() {
@@ -238,9 +281,21 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			if _, counted := k.countEndOf(cleanup, name); counted != nil {
 				log.Warn("kubernetes_box_end_not_counted", "sandbox_id", name, "error", counted.Error())
 			}
+			// UNCLAIMED FIRST: a kept home taken goes back to no owner before its
+			// pod goes, or the collector would delete it with the pod.
+			k.unclaim(cleanup, home, claim)
 			k.remove(cleanup, name, made.UID)
 		}
 	}()
+	if claim != nil {
+		taker := ""
+		if home.taking() {
+			taker = spec.TurnID
+		}
+		if err = k.ownClaim(ctx, claim, made, taker); err != nil {
+			return nil, err
+		}
+	}
 	immutable := true
 	bounded, cancel = context.WithTimeout(ctx, kubeCallBudget)
 	_, err = k.api.Core.CoreV1().Secrets(k.opts.Namespace).Create(bounded, &corev1.Secret{
@@ -255,7 +310,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 	if err != nil {
 		return nil, kubeRefusal(ctx, "store the box's Secret", err)
 	}
-	ready, err := k.awaitReady(ctx, made)
+	ready, err := k.awaitReady(ctx, made, home, claim)
 	if err != nil {
 		return nil, err
 	}
@@ -475,15 +530,30 @@ func (k *KubeBoxes) remove(ctx context.Context, name string, uid types.UID) {
 
 // awaitReady watches pod until it is ready, bounded by the start budget. A
 // pod that ended, was deleted or cannot start as written is refused at once.
-func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
-	bounded, cancel := context.WithTimeout(ctx, k.startBudget)
+// A pod mounting claim also waits on it, home's wait on top of the budget
+// ([kubeHomeWait]).
+func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeHome,
+	claim *corev1.PersistentVolumeClaim) (*corev1.Pod, error) {
+	budget := k.startBudget
+	var wait *kubeHomeWait
+	if claim != nil {
+		wait = &kubeHomeWait{boxes: k, claim: claim.Name, taking: home.taking()}
+		budget += wait.extra()
+	}
+	bounded, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	name, last := pod.Name, pod
 	var err error
 	for {
+		var stalled error
+		if wait != nil && err == nil && !podReady(last) && !podEnded(last) {
+			stalled = wait.judge(bounded, last)
+		}
 		switch {
 		case podReady(last):
 			return last, nil
+		case stalled != nil:
+			return nil, stalled
 		case podStuck(last) != "":
 			return nil, Because(WhyConfiguration, fmt.Errorf("sandbox: the box's pod cannot start: %s; check "+
 				"providers.sandbox.kubernetes", podStuck(last)))
@@ -496,7 +566,7 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 			return nil, ctx.Err()
 		case bounded.Err() != nil:
 			late := Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's pod was not ready within %s (%s)",
-				k.startBudget, podWaitSaid(last)))
+				budget, podWaitSaid(last)))
 			if podUnscheduled(last) {
 				return nil, notGranted{late}
 			}
@@ -518,11 +588,22 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 		case err != nil:
 			return nil, kubeRefusal(ctx, "watch the box's pod", err)
 		}
+		watching, stop := bounded, context.CancelFunc(func() {})
+		if next := wait.next(); !next.IsZero() {
+			watching, stop = context.WithDeadline(bounded, next)
+		}
+		// A HOME'S WAIT also reads the scheduler's every new word on the pod.
+		said := wait.said(last)
 		var seen *corev1.Pod
-		seen, err = k.watchPod(bounded, name, last.ResourceVersion,
-			func(p *corev1.Pod) bool { return podReady(p) || podEnded(p) || podStuck(p) != "" })
+		seen, err = k.watchPod(watching, name, last.ResourceVersion, func(p *corev1.Pod) bool {
+			return podReady(p) || podEnded(p) || podStuck(p) != "" || wait.said(p) != said
+		})
+		stop()
 		if seen != nil {
 			last = seen
+		}
+		if wait != nil && bounded.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			err = nil // ITS HOME'S NEXT LOOK, not the budget's end
 		}
 	}
 }
@@ -568,7 +649,8 @@ func (k *KubeBoxes) watchPod(ctx context.Context, name, rv string, done func(*co
 // docs/reference/box-pods.md in the operator writes it: the plain box image
 // sleeping out its deadline under the pod's pause process, which shares its
 // process namespace so it reaps what a box's exec leaves behind.
-func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize) *corev1.Pod {
+func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
+	claim *corev1.PersistentVolumeClaim) *corev1.Pod {
 	yes, no := true, false
 	user := int64(KubeBoxUser)
 	deadline := int64(k.opts.MaxRunSeconds)
@@ -585,6 +667,12 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize) *
 	}
 	empty := func(name string) corev1.Volume {
 		return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+	}
+	homeVolume := empty("home")
+	if claim != nil {
+		annotations[kubeAnnotateClaim] = claim.Name
+		homeVolume = corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name}}}
 	}
 	var runtimeClass *string
 	if k.opts.RuntimeClass != "" {
@@ -623,7 +711,7 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize) *
 			Volumes: []corev1.Volume{
 				{Name: "run", VolumeSource: corev1.VolumeSource{
 					Secret: &corev1.SecretVolumeSource{SecretName: name, DefaultMode: &mode}}},
-				empty("home"), empty("tmp"), empty("state"),
+				homeVolume, empty("tmp"), empty("state"),
 			},
 		},
 	}
@@ -699,7 +787,7 @@ func (k *KubeBoxes) Room(ctx context.Context) error {
 	seat := kubeSeat(spec)
 	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
 	defer cancel()
-	if _, err := k.pods().Create(bounded, k.pod(name, spec, seat, k.sizeFor(ctx, seat)),
+	if _, err := k.pods().Create(bounded, k.pod(name, spec, seat, k.sizeFor(ctx, seat), nil),
 		metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
 		return k.createRefusal(ctx, err)
 	}

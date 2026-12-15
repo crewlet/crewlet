@@ -78,7 +78,8 @@ import (
 // fake is the engine's double ([fakeCell]); owner names this node's off-host
 // boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
+	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	activated time.Time) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
 		return nil, nil
@@ -88,7 +89,8 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	// container backend for a company whose seats all run direct, and failed
 	// the apply demanding an image the validator had just refused as a field
 	// nothing would read.
-	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), fake.boxes, homes, owner, uses)
+	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), fake.boxes, homes, owner, uses,
+		activated)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +212,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
 	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
-	uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
+	uses sandbox.KubeUses, activated time.Time) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
 	// randomly, and an error naming whichever backend happened to come
@@ -219,7 +221,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 		if _, want := reached[placement]; !want {
 			continue
 		}
-		provider, err := buildSandboxProvider(spec, env, placement, doubles[placement], homes, owner, uses)
+		provider, err := buildSandboxProvider(spec, env, placement, doubles[placement], homes, owner, uses, activated)
 		if err != nil {
 			return nil, err
 		}
@@ -228,8 +230,11 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 	return built, nil
 }
 
+// activated is the instant the revision was activated ([Company.ActivatedAt]),
+// which a kubernetes home's claim records beside its setup key.
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	activated time.Time) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
 		// without a real box. Named in config rather than inferred, so
@@ -255,8 +260,19 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
 		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
-		opts.API, opts.Uses = api, uses
-		return sandbox.NewKubeBoxes(opts)
+		opts.API, opts.Uses, opts.Activated = api, uses, activated
+		boxes, err := sandbox.NewKubeBoxes(opts)
+		switch {
+		case err != nil:
+			return nil, err
+		case opts.StorageClass == "":
+			return boxes, nil
+		}
+		homes, err := sandbox.NewKubeHomes(boxes)
+		if err != nil {
+			return nil, err
+		}
+		return homes, nil
 	default:
 		// UNREACHABLE THROUGH A PARSED CONFIG, because the closed set and
 		// this switch are the same list.
@@ -285,6 +301,7 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
 		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace,
+		StorageClass: k.StorageClass, HomeBytes: k.HomeSize(),
 	}
 }
 
@@ -2822,7 +2839,7 @@ func (e *Engine) sandboxCoordinator() *sandbox.Coordinator {
 // catalogue cannot be built is refused before anything else moves.
 func (e *Engine) startSandboxFor(ctx context.Context, c *Company) error {
 	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fake, homeMeter{metrics: e.metrics},
-		e.boxOwner, e.kubeUses())
+		e.boxOwner, e.kubeUses(), c.ActivatedAt)
 	if err != nil {
 		return err
 	}

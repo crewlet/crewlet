@@ -1098,6 +1098,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	req.Spec.TurnID = req.Turn.TurnID
 	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
 	req.Spec.Seat = req.Turn.AgentID
+	// AND FOR ITS CONVERSATION, whose next turn a kept home serves ([Spec.Conversation]).
+	req.Spec.Conversation = req.Turn.ConversationKey
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values

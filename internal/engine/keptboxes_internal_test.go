@@ -108,10 +108,10 @@ func TestOneNextTurnTakesAKeptBox(t *testing.T) {
 	if took, err := kept.Take(t.Context(), "box-2", "turn-2", "next-e"); err != nil || took {
 		t.Fatalf("a take of an evicted box = %v, %v; want refused", took, err)
 	}
-	if err := kept.Forget(t.Context(), "box-2"); err != nil {
+	if err := kept.Forget(t.Context(), sandbox.KeptBox{Box: "box-2"}); err != nil {
 		t.Fatalf("Forget: %v", err)
 	}
-	if err := kept.Forget(t.Context(), "box-2"); err != nil {
+	if err := kept.Forget(t.Context(), sandbox.KeptBox{Box: "box-2"}); err != nil {
 		t.Fatalf("Forget of a record already gone: %v", err)
 	}
 }

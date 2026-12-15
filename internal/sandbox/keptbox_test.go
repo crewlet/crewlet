@@ -56,10 +56,10 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 	return out, nil
 }
 
-func (s *keptStore) Forget(_ context.Context, box string) error {
+func (s *keptStore) Forget(_ context.Context, box KeptBox) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.boxes, box)
+	delete(s.boxes, box.Box)
 	return nil
 }
 
@@ -554,7 +554,7 @@ func TestNoSweepReclaimsAKeptBox(t *testing.T) {
 		if slices.Contains(provider.KilledIDs(), run.SandboxID) {
 			t.Fatal("the sweep reclaimed a kept box")
 		}
-		if err := store.Forget(t.Context(), run.SandboxID); err != nil {
+		if err := store.Forget(t.Context(), KeptBox{Box: run.SandboxID}); err != nil {
 			t.Fatalf("Forget: %v", err)
 		}
 		waiter.sweep(t.Context(), m, nil, "")
@@ -615,7 +615,7 @@ func TestTheWatchReleasesAKeptBoxNoNextTurnCanTake(t *testing.T) {
 				if tc.setup {
 					// A launch of the seat read a setup key the box was not made with.
 					rig.coordinator.kept.mu.Lock()
-					rig.coordinator.kept.keys["swe"] = "setup-2"
+					rig.coordinator.kept.keys["swe"] = launchKey{key: "setup-2"}
 					rig.coordinator.kept.mu.Unlock()
 				}
 				rig.coordinator.WatchKept(t.Context())
@@ -648,7 +648,7 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, _, provider, store, _, m := keepingNode(t, 3<<30)
-		keeper := rig.coordinator.keeperOf(Direct)
+		keeper := rig.coordinator.diskKeeperOf(Direct)
 		at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
 		for i, id := range []string{"old", "mid"} {
 			if _, err := provider.Create(t.Context(), Spec{}); err != nil {

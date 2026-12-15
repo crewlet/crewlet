@@ -102,6 +102,12 @@ type Spec struct {
 	// [Coordinator.Launch], never by a caller.
 	Seat string
 
+	// Conversation is the conversation whose turn the box serves, "" for
+	// none: a kubernetes cell keeping homes claims one only for a box whose
+	// next turn may continue in it ([KubeHomes]). Set by [Coordinator.Launch],
+	// never by a caller.
+	Conversation string
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose

@@ -637,10 +637,12 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		// a new box where another turn took it or its home is gone, whether
 		// before this probe or after. The node's record says which, so they
 		// are the sandbox's to pick (internal/sandbox's takeKeptBox).
-		taken, gone := next, next
+		taken, gone, unreachable := next, next, next
 		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
+		unreachable.Box = prompts.NextBoxUnreachable
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
+		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
 	}
 	if base.Box != nil || base.KeptOn != "" || base.Sealed != nil {
 		// A BOX KEPT OR SEALED that no longer fits this turn's harness, cell,
@@ -2118,6 +2120,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Taken}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
+			case d.Moved == executorkeep.BoxClaimUnreachable:
+				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
 			case d.Moved == executorkeep.BoxRestoreBusy:

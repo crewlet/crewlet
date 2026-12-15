@@ -417,7 +417,9 @@ func serviceInstruments() []Instrument {
 				"wait), or kept on another node, asked to seal it, and " +
 				"`archive_slow` (no answer within the launch's wait), " +
 				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
-				"`keeper_gone` (no process of that node took the ask). Mostly " +
+				"`keeper_gone` (no process of that node took the ask), or " +
+				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
+				"mount within the take's wait). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
 				"for its conversations.",
 		},

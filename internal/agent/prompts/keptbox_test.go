@@ -76,6 +76,17 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		}
 	}
 
+	unreachable := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnreachable})
+	for _, want := range []string{"kept on storage that no node could reach", "so it is gone",
+		"You are in a new box"} {
+		if !strings.Contains(unreachable, want) {
+			t.Errorf("the lead of a run whose box no node reached lacks %q:\n%s", want, unreachable)
+		}
+	}
+	if strings.Contains(unreachable, "node's disk") {
+		t.Errorf("the lead of a run whose box no node reached names a node's disk:\n%s", unreachable)
+	}
+
 	unsealed := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnsealed})
 	for _, want := range []string{"sealed to move with this conversation", "could not be read back whole",
 		"You are in a new box"} {
