@@ -313,13 +313,12 @@ func (f HarnessPut) Inline() bool { return f.Object == "" }
 // higher, which its writers' gate asks of every reader.
 //
 // NAME writes the turn's row ([executorkeep.BoxArchiveRow]) while the turn's
-// session row still names a session, then releases the seat's oldest
-// archives while they pass Budget together. TAKE records By as the next turn
-// restoring it, where the row names Object, By is live and continues this
-// turn's session (its row's base), and no live turn took it first: a taker
-// whose turn ended without restoring it is taken over. RELEASE removes the
-// row where it names Object, for Reason. Each writes nothing where the rows
-// no longer admit it.
+// session row still names a session, then releases the seat's oldest archives
+// while they pass Budget together. TAKE records By as the next turn restoring
+// it, where the row names Object, By is live and continues this turn's session
+// (its row's base), and no live turn took it first: a taker whose turn ended
+// without restoring it is taken over. RELEASE removes the row where it names
+// Object, for Reason. Each writes nothing where the rows no longer admit it.
 type BoxArchive struct {
 	V int `json:"v"`
 
