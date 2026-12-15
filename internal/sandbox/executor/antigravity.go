@@ -564,9 +564,15 @@ func agyAgentName(nonce string) string { return "crewlet-" + nonce }
 // still refuses each of [agyDenied] by name.
 var agyBoxTools = []string{"edit_file", "read_file", "run_command", "update_steps", "write_file"}
 
-// agyAgentDirs are where a root holds agent definitions, every spelling agy
-// 1.5.30 reads (measured).
-var agyAgentDirs = []string{".agents/agents", ".agent/agents", "_agents/agents", "_agent/agents"}
+// agyRootDirs are a root's customization directory, every spelling agy 1.5.30
+// reads (measured): each holds hooks.json, mcp_config.json, agents/ and
+// plugins/.
+var agyRootDirs = []string{".agents", ".agent", "_agents", "_agent"}
+
+// agyPluginFiles are where a plugin directory (`plugins/<p>/`) holds the
+// files agy 1.5.30 loads from it that can name a run's hook or server
+// (measured): one level of plugins, no deeper.
+var agyPluginFiles = []string{"hooks.json", "hooks/hooks.json", "mcp_config.json"}
 
 // agyAgentBody is the agent's prompt: agy's own identity section and its
 // pointer to the conversation's transcript give way to an agent's body
@@ -681,25 +687,49 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 }
 
 // agyGuard is the part of a run's script that defines agyguard: false, saying
-// which file names which, where the home's customization root or any root's
-// `.agents/` defines a name of the run's own ([Paths.AgyNames]) in its
-// hooks.json or mcp_config.json. Such a file would shadow the run's server or
-// switch its hooks off (a home's `{"<name>":{"enabled":false}}`, measured on
-// 1.5.30); with names drawn per run only a file written for this run can. It
-// sets an, the run's agent ([agyAgentName]), and is false too where the home's
-// agents directory or a root's, in any spelling agy reads ([agyAgentDirs]),
-// holds a definition of that name, by its file's name or its own.
+// which file names which, where any hooks.json or mcp_config.json agy loads
+// ([agyNamingFiles]) names one of the run's own names ([Paths.AgyNames]). Such
+// a file would shadow the run's server or switch its hooks off (a
+// `{"<name>":{"enabled":false}}`, measured on 1.5.30); with names drawn per run
+// only a file written for this run can. It sets an, the run's agent
+// ([agyAgentName]), and is false too where the home's agents directory or a
+// root's, in any spelling agy reads ([agyRootDirs]), holds a definition of that
+// name, by its file's name or its own.
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
 	agents := []string{q(paths.AgyConfig()) + "/agents/*"}
 	for _, root := range []string{q(paths.Home), q(paths.Home) + "/*"} {
-		for _, dir := range agyAgentDirs {
-			agents = append(agents, root+"/"+dir+"/*")
+		for _, dir := range agyRootDirs {
+			agents = append(agents, root+"/"+dir+"/agents/*")
 		}
 	}
-	return fmt.Sprintf(`agyguard() { for f in %[1]s/hooks.json %[1]s/mcp_config.json %[2]s/.agents/hooks.json %[2]s/.agents/mcp_config.json %[2]s/*/.agents/hooks.json %[2]s/*/.agents/mcp_config.json; do [ -f "$f" ] || continue; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then printf 'crewlet: %%s defines %%s, the name of this run'"'"'s own %%s; remove it there\n' "$f" "$name" "$kind" >&2; return 1; fi; done < %[3]s; done
-an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[3]s
+	return fmt.Sprintf(`agyguard() { for f in %[1]s; do [ -f "$f" ] || continue; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then printf 'crewlet: %%s defines %%s, the name of this run'"'"'s own %%s; remove it there\n' "$f" "$name" "$kind" >&2; return 1; fi; done < %[2]s; done
+an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[2]s
 [ -n "$an" ] || { echo 'crewlet: the run has no agent name to start as' >&2; return 1; }
-for f in %[4]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE "^name:[[:space:]]*[\"']?$an[\"']?[[:space:]]*$" "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
-`, q(paths.AgyConfig()), q(paths.Home), q(paths.AgyNames()), strings.Join(agents, " "))
+for f in %[3]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE "^name:[[:space:]]*[\"']?$an[\"']?[[:space:]]*$" "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
+`, strings.Join(agyNamingFiles(paths), " "), q(paths.AgyNames()), strings.Join(agents, " "))
+}
+
+// agyNamingFiles are the shell globs of every hooks.json and mcp_config.json agy
+// 1.5.30 loads at a start (measured): the home's customization root and its
+// plugins, the antigravity-cli home's plugins, and the home's and each
+// checkout's root directory, in every spelling, with its plugins.
+func agyNamingFiles(paths Paths) []string {
+	q := shellword.Quote
+	files := []string{q(paths.AgyConfig()) + "/hooks.json", q(paths.AgyConfig()) + "/mcp_config.json"}
+	plugins := []string{q(paths.AgyConfig()) + "/plugins/*", q(paths.AgyHome()) + "/plugins/*"}
+	// agy loads the run directory as a root too; it needs no read, made afresh
+	// for each start and removed at its end ([agyRunDir]).
+	for _, root := range []string{q(paths.Home), q(paths.Home) + "/*"} {
+		for _, dir := range agyRootDirs {
+			files = append(files, root+"/"+dir+"/hooks.json", root+"/"+dir+"/mcp_config.json")
+			plugins = append(plugins, root+"/"+dir+"/plugins/*")
+		}
+	}
+	for _, plugin := range plugins {
+		for _, f := range agyPluginFiles {
+			files = append(files, plugin+"/"+f)
+		}
+	}
+	return files
 }
