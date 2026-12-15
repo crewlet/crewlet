@@ -5,7 +5,7 @@
  * queries before it draws one.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import {
@@ -22,8 +22,14 @@ import type { HarnessFileAnswer, HarnessMemoryFile } from "~/contract/harnessMem
 // (`HarnessMemoryDelete.test.tsx`) holds the dialog and the press; these hold
 // where the listing draws one.
 vi.mock("./HarnessMemoryDelete.tsx", () => ({
-  DeleteMemoryButton: ({ target }: { target: { path: string; entry?: string } }) => (
-    <button type="button">{`delete ${target.path}${target.entry ? ` # ${target.entry}` : ""}`}</button>
+  DeleteMemoryButton: ({
+    target,
+  }: {
+    target: { path: string; entry?: string; skill?: boolean };
+  }) => (
+    <button type="button">
+      {`delete ${target.skill ? "skill " : ""}${target.path}${target.entry ? ` # ${target.entry}` : ""}`}
+    </button>
   ),
 }));
 
@@ -281,4 +287,47 @@ test("every file row and every keyed entry carries its own delete", () => {
   expect(screen.getByText("delete memory/MEMORY.md")).toBeTruthy();
   expect(screen.getByText("delete memory/MEMORY.md # notes.md")).toBeTruthy();
   expect(screen.getAllByText(/^delete /)).toHaveLength(2);
+});
+
+// A SKILL IS ONE ENTRY: its files are listed under its directory, whose one
+// delete takes the directory; a file of it, or a keyed entry of one, offers
+// none, since the engine refuses deleting part of a skill. A file of no skill
+// keeps its own.
+test("a skill lists its files under one delete of its directory, and they offer none", () => {
+  const inSkill = { skill: "skills/deploy", kind: "skill" as const };
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [
+              file(),
+              file({ path: "skills/deploy/SKILL.md", ...inSkill }),
+              file({ path: "skills/deploy/run.sh", ...inSkill }),
+            ],
+            left_out: null,
+          },
+        ]}
+        now={NOW}
+      />
+      <HarnessFileView
+        skill="skills/deploy"
+        answer={answer({
+          file: file({ path: "skills/deploy/SKILL.md", kind: "skill" }),
+          parts: [{ key: "steps", text: "make deploy", read: null }],
+        })}
+      />
+    </Router>,
+  );
+  const skill = screen.getByRole("group", { name: "The skill skills/deploy" });
+  expect(within(skill).getByText("skills/deploy/SKILL.md")).toBeTruthy();
+  expect(within(skill).getByText("skills/deploy/run.sh")).toBeTruthy();
+  expect(within(skill).getByText("2 files")).toBeTruthy();
+  expect(screen.getByText("steps")).toBeTruthy();
+  expect(screen.getAllByText(/^delete /).map((b) => b.textContent)).toEqual([
+    "delete memory/MEMORY.md",
+    "delete skill skills/deploy",
+  ]);
 });

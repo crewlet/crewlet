@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -300,11 +301,11 @@ var spendGapRows = map[string]spendGapRow{
 	GeminiCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyResultUnread}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordLineUnread,
-		types.SpendWhyRecordTokensUnread, types.SpendWhyRecallUncounted}},
+		types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter}},
 	CopilotName: {Cases: usageLines},
-	GrokName:    {Cases: usageLines},
+	GrokName:    {Cases: slices.Concat(usageLines, []types.SpendGapWhy{types.SpendWhyMemoryUncounted})},
 	MuseName:    {Cases: usageLines},
 	KimiName:    {Cases: usageLines},
 	HermesName:  {Cases: usageLines},

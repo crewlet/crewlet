@@ -137,6 +137,25 @@ func TestAnExecutorRecordFromANewerBuildKeepsItsSubjectAcrossTheWire(t *testing.
 	}
 }
 
+// A DELETE OF ONE FILE OF A SKILL KEEPS ITS SKILL ACROSS THE WIRE: the engine
+// answers a person with the directory to delete instead, which
+// [executordomain.PartOfSkillError] carries as a field, and the refusal stays
+// an ErrInvalid.
+//
+// Mutation: drop executordomain.PartOfSkillError from typedKinds and errors.As
+// finds nothing.
+func TestAPartOfASkillKeepsItsSkillAcrossTheWire(t *testing.T) {
+	t.Parallel()
+	original := fmt.Errorf("remove: %w",
+		&executordomain.PartOfSkillError{Path: "skills/deploy/go.sh", Skill: "skills/deploy"})
+	got := throughWire(t, original)
+	var part *executordomain.PartOfSkillError
+	if !errors.As(got, &part) || part.Skill != "skills/deploy" || part.Path != "skills/deploy/go.sh" ||
+		!errors.Is(got, executordomain.ErrInvalid) {
+		t.Fatalf("errors.As(*executordomain.PartOfSkillError) after the wire = %+v, from %v", part, got)
+	}
+}
+
 // A REFUSAL CROSSES WITH ITS REASON AND ITS CAUSE: a tool branches on the
 // reason (`op_reused` has a remedy of its own), and the cause still answers
 // errors.Is (a stream recreated behind `wrong_stream`). The copy's writer and

@@ -187,7 +187,7 @@ func markTotal(spent *runSpend, requests int, total usageTotal, gap types.SpendG
 // nothing, because the calls only the total counts may be left out.
 func recallUncounted(spent *runSpend) (types.SpendGap, types.SpendGapWhy) {
 	if spent == nil {
-		return types.SpendUnknown, types.SpendWhyRecallUncounted
+		return types.SpendUnknown, types.SpendWhyMemoryUncounted
 	}
-	return shortBy(*spent, types.SpendWhyRecallUncounted)
+	return shortBy(*spent, types.SpendWhyMemoryUncounted)
 }

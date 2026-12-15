@@ -82,9 +82,9 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	// And the run's figure is a lower bound, marked as one.
 	chat = qwenSecondRunChat
 	if _, _, gap, gapWhy := markTotal(&chat, 2, total, "", ""); gap != types.SpendCut ||
-		gapWhy != types.SpendWhyRecallUncounted {
+		gapWhy != types.SpendWhyMemoryUncounted {
 		t.Fatalf("a run with no usage line was marked %q (%q); want cut, %q", gap, gapWhy,
-			types.SpendWhyRecallUncounted)
+			types.SpendWhyMemoryUncounted)
 	}
 }
 
@@ -118,9 +118,9 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 		wantWhy types.SpendGapWhy
 	}{
 		{"unread, the record charged some", &runSpend{input: 20, output: 10}, unread, "", "", types.SpendCut,
-			types.SpendWhyRecallUncounted},
+			types.SpendWhyMemoryUncounted},
 		{"unread, the record charged nothing", nil, unread, "", "", types.SpendUnknown,
-			types.SpendWhyRecallUncounted},
+			types.SpendWhyMemoryUncounted},
 		{"unread over the record's own mark", &runSpend{input: 20}, unread, types.SpendCut,
 			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
 		{"whole", &runSpend{input: 20, output: 10}, whole, "", "", "", ""},

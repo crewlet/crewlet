@@ -45,6 +45,23 @@ var FileKinds = []FileKind{FileMemory, FileSkill, FileInstructions}
 // Valid reports whether a kind off the wire is one this build knows.
 func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
 
+// SkillFile is the file whose directory is a skill: the directory and every
+// file under it are one entry, kept and deleted whole ([SkillDir]).
+const SkillFile = "SKILL.md"
+
+// SkillDir is the skill directory a skill file at p belongs to: the nearest
+// ancestor directory d for which holds reports `d/SKILL.md` kept, so a skill
+// nested in a category (`skills/<cat>/<name>/SKILL.md`) is its own. ok is
+// false for a file under no such directory, which is its own entry.
+func SkillDir(p string, holds func(string) bool) (dir string, ok bool) {
+	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+		if holds(d + "/" + SkillFile) {
+			return d, true
+		}
+	}
+	return "", false
+}
+
 // THE BOUNDS ON A SEAT'S HARNESS FILES, declared here because the sandbox
 // captures to them and the log's writer leaves out what is past them (package
 // doc, "A seat's harness files"). P2's measured loaders re-check each figure.
