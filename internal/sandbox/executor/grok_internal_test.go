@@ -545,6 +545,48 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 	}
 }
 
+// NO MEMORY-V2 STORE AND NO CAPTURE CALL IN A SEAT'S BOX: every launch, new
+// or resumed, web denied or not, capped or not, passes --no-memory, which
+// outranks GROK_MEMORY and every config layer (measured on 2.0.15), and the
+// runner never sets GROK_MEMORY itself.
+//
+// Mutation, red: drop --no-memory from the launch.
+func TestEveryGrokLaunchKeepsMemoryOff(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	const session = "11111111-2222-4333-8444-00000000a001"
+	fresh := sandbox.RunRequest{Brief: "Do the task.", System: "RULE"}
+	resumed := sandbox.RunRequest{Brief: "Go on.", Resume: session, WebDenied: true, Model: "grok-x", Effort: "high",
+		Limits: sandbox.Limits{MaxTurns: 3}}
+	for name, launch := range map[string]struct {
+		req sandbox.RunRequest
+		s   Session
+	}{
+		"fresh":   {fresh, Session{ID: session}},
+		"resumed": {resumed, Session{ID: session, Continues: true, Fresh: "11111111-2222-4333-8444-0000000000a9"}},
+	} {
+		var lines []string
+		for line := range strings.Lines(grokScript(launch.req, launch.s, paths, sandbox.JobStopGrace)) {
+			if strings.Contains(line, "grok --output-format") {
+				lines = append(lines, line)
+			}
+		}
+		if len(lines) == 0 {
+			t.Fatalf("the %s launch's script runs no grok", name)
+		}
+		for _, line := range lines {
+			if !slices.Contains(strings.Fields(line), "--no-memory") {
+				t.Errorf("the %s launch runs grok without --no-memory: %s", name, line)
+			}
+		}
+		for _, pin := range (Grok{}).Pins(t.Context(), launch.req, paths) {
+			if pin.Name == "GROK_MEMORY" {
+				t.Errorf("the runner pins GROK_MEMORY=%s, which --no-memory alone decides", pin.Value)
+			}
+		}
+	}
+}
+
 // ONE GROK HOOK ANSWER CARRIES ITS NOTES AND TOKEN WITHIN THE 10,000
 // CHARACTERS 2.0.15 HANDS ITS MODEL, the head that names the hook counted, so
 // the token stays whole at its end.
