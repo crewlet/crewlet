@@ -78,13 +78,14 @@ const kubeEnd = "crewlet-end"
 func kubeStat(at string) string { return "stat -L -c " + shellword.Quote(kubeStatFormat) + " " + at }
 
 // kubeOpen is the script that opens the file at p once, as fd 3, and says
-// what it is: absent, not a regular file (a link at it included), or a file,
-// with its open's identity. read then reads fd 3 to stdout, failing the exec
+// what it is: absent, not a regular file (a link at it included), closed to
+// the box's own user, or a file, with its open's identity. read then reads fd 3 to stdout, failing the exec
 // where it fails; and the identity of fd 3 once read goes to stderr.
 func kubeOpen(p, read string) string {
 	return "p=" + shellword.Quote(p) + "\n" +
 		`if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo ` + kubeAbsent + "; exit 0; fi\n" +
 		`if [ -L "$p" ] || [ ! -f "$p" ]; then ` + kubeKind + `; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n" +
+		`if [ ! -r "$p" ]; then echo ` + kubeDenied + "; exit 0; fi\n" +
 		`exec 3< "$p" || exit 1` + "\n" +
 		`i=$(` + kubeStat("/proc/$$/fd/3") + `) || exit 1; echo "` + kubeFile + ` $i"` + "\n" +
 		read + " || exit 1\n" +
@@ -204,6 +205,10 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 			kind = "something other than a file"
 		}
 		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kind}
+	case kubeDenied:
+		_ = s.Close()
+		return FileIdentity{}, nil, &PathRefusedError{Path: p, Refusal: PathDenied,
+			err: fmt.Errorf("sandbox: kubernetes box %s may not read %s: its permissions refuse the box's user", b.id, p)}
 	case kubeFile:
 		if id, perr := parseKubeIdentity(value); perr == nil {
 			if err := s.sought(span, id.Size); err != nil {

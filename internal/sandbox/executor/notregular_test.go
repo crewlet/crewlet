@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -102,6 +103,14 @@ func TestAPieceThatIsNotARegularFileDegradesOnlyItself(t *testing.T) {
 			// error would lose with the record.
 			if res.InputTokens != 30+2400+51200 || res.CostUSD != 0.1834 {
 				t.Errorf("input %d, cost %v; want the run's spend still collected", res.InputTokens, res.CostUSD)
+			}
+			// AND A STREAM NOT READ IS NAMED, what it stated alone being lost.
+			wantGap, wantWhy := types.SpendGap(""), types.SpendGapWhy("")
+			if tc.name == "event stream" {
+				wantGap, wantWhy = types.SpendCut, types.SpendWhyStreamRefused
+			}
+			if res.SpendGap != wantGap || res.SpendGapWhy != wantWhy {
+				t.Errorf("the spend is marked %q (%q), want %q (%q)", res.SpendGap, res.SpendGapWhy, wantGap, wantWhy)
 			}
 		})
 	}

@@ -206,7 +206,7 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	written := map[string]map[memoryLayer]map[string]string{
 		ClaudeCodeName: {layerSettingsFile: flatSettings(t,
 			newClaudePinnedSettings(claudeSettingsPin(sandbox.ExecutorWindow{Tokens: 200_000})))},
-		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false))},
+		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
 	}

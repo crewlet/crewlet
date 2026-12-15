@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -498,7 +499,7 @@ func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (
 		return sandbox.RequestCount{}, false, nil
 	}
 	got, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
-	return got.count, got.changed, err
+	return got.count, got.unread == sandbox.WithheldChanged, err
 }
 
 // StoreCounted reports whether h is counted off its session store, asked
@@ -584,4 +585,52 @@ func HermesCharged(stdout []byte) sandbox.Result {
 	res := decodeAll(dec, stdout)
 	spent, _ := dec.runSpend()
 	return spent.on(res)
+}
+
+// HermesCarryScript is the carry script a Hermes run's box holds.
+var HermesCarryScript = hermesCarryScript
+
+// RecordsDueMark and RecordsReadMark are the lines a script that reads its
+// run's records writes before its harness starts and once it has read them.
+const (
+	RecordsDueMark  = recordsDueMark
+	RecordsReadMark = recordsReadMark
+)
+
+// RecordParts is the parts of h's script that read what the run of session
+// spent off its own records: before its harness starts, and once it exits.
+func RecordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
+	before, after = recordParts(t, h, p, session)
+	return before + recordsDue(), after
+}
+
+func recordParts(t *testing.T, h Harness, p Paths, session string) (before, after string) {
+	t.Helper()
+	q := shellword.Quote
+	s := "s=" + q(session) + "\n"
+	switch h.Name() {
+	case CodexName:
+		return "sid=" + q(session) + " tid= before=0 r=\n" + codexRunStart(p, session), codexFinish(p) + "finish\n"
+	case CopilotName:
+		return "ev=" + q(p.CopilotHome()+"/"+copilotSessionState+"/"+session+"/events.jsonl") + "\n" +
+			copilotJournalAtLaunch(), copilotUsage()
+	case GeminiCLIName:
+		helper, err := filepath.Abs("gemini_helper.mjs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s + ": > " + q(p.GeminiUsageBefore()) + "\n", geminiUsage(helper, p) + "\n"
+	case GrokName:
+		return grokRunStart(p), grokDaemonUsage(p)
+	case HermesName:
+		return "", hermesRecordLines(p)
+	case KimiName:
+		return s + kimiLinesBefore(p), kimiUsage(p)
+	case MuseName:
+		childrenBefore, children := museChildUsage(p)
+		tracesBefore, traces := museTraces(p)
+		return s + childrenBefore + tracesBefore, traces + children
+	}
+	t.Fatalf("%s reads no record by its script", h.Name())
+	return "", ""
 }

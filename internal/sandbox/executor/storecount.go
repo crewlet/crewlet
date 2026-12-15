@@ -1,10 +1,13 @@
 package executor
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -18,6 +21,46 @@ type storeCounted interface {
 	// storeRequests is the requests the store holds for the run; ok is false
 	// while the run has not recorded where it began in the store.
 	storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (requests int, ok bool, err error)
+}
+
+// errStoreAnswer is a store the box answered for with no count: a file that is
+// not the store its harness writes, which a retry would read again.
+var errStoreAnswer = errors.New("executor: the run's session store does not read as its harness writes it")
+
+// storeCountWait bounds one count asked of the box, which answers
+// [errStoreAnswer] past it: 32 s, as [sandbox.FailureReadWait] bounds the
+// collection's other read of a file whose length is the box's to choose. One
+// past it is likely waiting on what was put in a record's place once it was
+// judged, and would hold the collection for the box's own two minutes
+// ([sandbox.ControlTimeout]) a count.
+const storeCountWait = sandbox.FailureReadWait
+
+// storeCountBounded is cmd, a count asked of the box, ending IN THE BOX at
+// wait with every process it started: an exec's timeout stops only the
+// engine's wait ([sandbox.Sandbox.Exec]), and a count stuck on a pipe put in a
+// record's place would pile up a process a tick until the box ends. A watcher
+// KILLs the shell's process group at wait; a count ending first TERMs it, and
+// its trap KILLs its sleep (`$!`): a TERM landing before the sleep's exec is
+// caught by the handler it inherits, and lost. Neither waits on the other:
+// busybox ash's wait can miss a child's end there. `-$$` is the shell's own group in every cell: a
+// direct exec is detached into one, a container's or a pod's leads its session
+// (runc; local_box.go's containerBox.StartBackground), and where a runtime
+// leads none the kill finds no such group, since a live shell's pid names one
+// only it leads. Its stdio is /dev/null, so no exec waits on the watcher.
+func storeCountBounded(cmd string, wait time.Duration) string {
+	return fmt.Sprintf("( trap 'kill -s KILL $! 2> /dev/null; exit 0' TERM; sleep %d & wait $!; "+
+		"kill -s KILL -- -$$ ) > /dev/null 2>&1 < /dev/null & crw=$!\n( %s\n)\ncrx=$?; kill $crw 2> /dev/null; "+
+		"exit $crx\n",
+		int(wait.Seconds()), cmd)
+}
+
+// unreadStore is why a store's count could not be read where the box answered
+// ([refusedRecord], [errStoreAnswer]), "" for a box that did not or no error.
+func unreadStore(err error) sandbox.WithheldReason {
+	if errors.Is(err, errStoreAnswer) {
+		return sandbox.WithheldRefused
+	}
+	return refusedRecord(err)
 }
 
 // storeCount is one live count of a job off its harness's store
@@ -57,20 +100,25 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 	}
 	session, from, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	after := lineCount(from)
-	if !ok || after < 0 || !sandbox.ValidSessionID(session) {
+	if len(bytes.TrimSpace(raw)) == 0 {
 		return 0, false, nil
 	}
+	if !ok || after < 0 || !sandbox.ValidSessionID(session) {
+		return 0, false, fmt.Errorf("executor: where the run began in its Hermes session reads %q: %w",
+			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
+	}
 	q := shellword.Quote
-	res, err := box.Exec(ctx, hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d %s",
-		q(paths.HermesStateDB()), q(session), after, q(paths.HermesRecord())), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, storeCountBounded(hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d %s",
+		q(paths.HermesStateDB()), q(session), after, q(paths.HermesRecord())), storeCountWait),
+		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)
 	}
 	count, said := strings.CutPrefix(strings.TrimSpace(res.Stdout), "crewlet-carry ok ")
 	n, err := strconv.Atoi(count)
 	if !said || err != nil || n < 0 {
-		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s",
-			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit))
+		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s: %w",
+			firstLine(res.Stdout, transcriptDetailLimit), firstLine(res.Stderr, transcriptDetailLimit), errStoreAnswer)
 	}
 	return n, true, nil
 }
