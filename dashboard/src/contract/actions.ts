@@ -334,6 +334,17 @@ export const ACTIONS = {
     reask: false,
     scope: "person",
   },
+  delete_seat_memory: {
+    // A FILE OR AN ENTRY OF A SEAT'S HARNESS MEMORY, deleted from its Memory
+    // section: the executor log's record, which no question reads at a floor,
+    // so it raises none; the seat's memory listing and the file are asked
+    // again, and show the delete once this node has applied it.
+    args: ["handle", "harness", "path", "entry"],
+    domain: null,
+    apps: [],
+    refreshes: ["seat_harness_memory", "seat_harness_file"],
+    scope: "person",
+  },
   run_schedule: {
     // A SCHEDULE'S RUN NOW, on its page and its peek: one fire off its cron,
     // for every seat it wakes. It writes no log a question reads (the claim
