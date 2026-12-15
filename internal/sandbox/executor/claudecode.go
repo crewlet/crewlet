@@ -1185,7 +1185,8 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 		// THE SEAT'S MEMORY ON (#2612), over the wrapper's "1"
 		// ([claudeSessionLayout]) and whatever a repository's settings say: a
 		// defined, false value is "forced_on", which no setting outranks
-		// (2.1.310 to 2.1.330, read from each binary).
+		// (2.1.310 to 2.1.330, read from each binary). So autoMemoryEnabled
+		// is not set: the env outranks it (read from 2.1.330).
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
 	}
 	for _, name := range claudeResumeSwitches {

@@ -99,8 +99,9 @@ var harnessMemory = map[string]memoryStore{
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
 		Switch: "the pinned settings' env sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 (forced on, outranking every " +
-			"setting) and blanks CLAUDE_CODE_POST_TURN_MEMORY*, and autoDreamEnabled is false: both passes are " +
-			"background model calls whose spend no run's stream counts; below 2.1.310 memory stays off",
+			"setting, so autoMemoryEnabled is not set: the env outranks it, read from 2.1.330) and blanks " +
+			"CLAUDE_CODE_POST_TURN_MEMORY*, and autoDreamEnabled is false: both passes are background model " +
+			"calls whose spend no run's stream counts; below 2.1.310 memory stays off",
 		Loader:   "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "read, not measured (a run needs a login), from the 2.1.330 linux-x64 binary: the directory " +
