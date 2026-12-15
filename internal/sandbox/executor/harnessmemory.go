@@ -173,6 +173,12 @@ const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, 
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
 
+// hermesManagedAbove is why nothing flips a switch a Hermes run's overlay pins.
+const hermesManagedAbove = "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes " +
+	"merges it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 at " +
+	"v0.23.3, which agent/agent_init.py reads both intervals from), the box's own managed scope goes under the " +
+	"run's keys (hermesInstallOverlay), and a checkout names no configuration"
+
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
 
@@ -234,16 +240,15 @@ var harnessMemory = map[string]memoryStore{
 		Why: "2.0.15 offers no memory tool any fixture records, and no store was found reading it; " +
 			"#2612 P2b measures it (memtrace/ is written, and is not memory)"},
 	HermesName: {State: memoryOff,
-		Pins: []memoryPin{{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged,
-			Above: "the run's managed scope (HERMES_MANAGED_DIR, hermesOverlay), the top layer: Hermes merges " +
-				"it over the home's config.yaml per leaf (measured on 0.23.3; read, hermes_cli/config.py:2072-2081 " +
-				"at v0.23.3, which agent/agent_init.py:1177 reads the interval from), the box's own managed " +
-				"scope goes under the run's keys (hermesInstallOverlay), and a checkout names no configuration"}},
-		// The memory review, a fork of its own every nudge_interval turns.
+		Pins: []memoryPin{
+			{Setting: "memory.nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
+			{Setting: "skills.creation_nudge_interval", Value: "0", Layer: layerManaged, Above: hermesManagedAbove},
+		},
+		// The memory and skill reviews, each a fork of its own every tenth turn.
 		Background: backgroundOff,
 		Why: "turned on in #2612 P2b: 0.23.3 writes ~/.hermes/memories/MEMORY.md and USER.md, entries joined " +
-			"by \\n§\\n, which no format here keys yet (read, tools/memory_tool.py at v0.23.3); its memory review " +
-			"(agent/turn_context.py, background_review.py at v0.23.3, read)"},
+			"by \\n§\\n, which no format here keys yet (read, tools/memory_tool.py at v0.23.3); its memory and skill " +
+			"reviews (agent/turn_context.py, agent_init.py:1177 and 1221, background_review.py at v0.23.3, read)"},
 	KimiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why: "2.7.2 offers no memory tool (measured, testdata/kimi/2.7.2/plans) and its bundle holds no " +
