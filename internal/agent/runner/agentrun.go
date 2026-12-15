@@ -780,6 +780,11 @@ type BaseBasis struct {
 	Box    *KeptBoxBasis
 	KeptOn string
 	Sealed *executorkeep.BoxArchiveRow
+
+	// Unmoved is why the box KeptOn names was not moved here, where the
+	// launch asked that node to seal it (internal/engine's
+	// boxarchiveasker.go): "" where it was, or where nothing was asked.
+	Unmoved executorkeep.BoxLoss
 }
 
 // KeptBoxBasis is the box a conversation's last turn left, kept where it ran:

@@ -665,10 +665,33 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		// KEPT ON ANOTHER NODE where the launch runs there: which node is
 		// the sandbox's to judge, so the lead is written whenever one keeps it.
 		elsewhere := next
-		elsewhere.Box = prompts.NextBoxElsewhere
+		elsewhere.Box, elsewhere.Unmoved = prompts.NextBoxElsewhere, unmoved(base.Unmoved)
 		out.Elsewhere = prompts.BuildNextTurn(elsewhere) + "\n\n" + fresh
 	}
 	return out
+}
+
+// unmoved is why a box kept on another node was not moved here, as its lead
+// tells it ([prompts.NextUnmoved]): every keeper's reason past those the
+// lead names is a box that node no longer had to move.
+func unmoved(loss executorkeep.BoxLoss) prompts.NextUnmoved {
+	switch loss {
+	case "":
+		return prompts.NextUnmovedNone
+	case executorkeep.BoxArchiveSlow:
+		return prompts.NextUnmovedSlow
+	case executorkeep.BoxKeeperBusy:
+		return prompts.NextUnmovedBusy
+	case executorkeep.BoxKeeperRefused:
+		return prompts.NextUnmovedRefused
+	case executorkeep.BoxKeeperWithdrawn:
+		return prompts.NextUnmovedStopping
+	case executorkeep.BoxKeeperGone:
+		return prompts.NextUnmovedGone
+	case executorkeep.BoxTooLarge:
+		return prompts.NextUnmovedTooLarge
+	}
+	return prompts.NextUnmovedLost
 }
 
 // lostSection is what a brief tells of the session its run does not continue
@@ -2081,10 +2104,11 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
 				handed = prompts.Prompt{Text: b.kept.Brief}
+			case d.Moved == executorkeep.BoxElsewhere,
+				d.Moved != "" && d.Moved == b.kept.Basis.Base.Unmoved:
+				handed = prompts.Prompt{Text: b.kept.Elsewhere}
 			case d.Moved == executorkeep.BoxTaken:
 				handed = prompts.Prompt{Text: b.kept.Taken}
-			case d.Moved == executorkeep.BoxElsewhere:
-				handed = prompts.Prompt{Text: b.kept.Elsewhere}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
 			case d.Moved == executorkeep.BoxArchiveMissing:

@@ -707,6 +707,40 @@ func TestALaunchWithNoLeadForTheBoxKeptHereTakesItNot(t *testing.T) {
 	})
 }
 
+// A NEXT TURN WHOSE KEEPER DID NOT MOVE ITS BOX IS TOLD WHY: the launch asked
+// the node keeping it to seal it to move, and that node did not, so the run
+// starts in a new box with the lead saying where its box is and why it stayed,
+// and the launch counts the ask's reason rather than `elsewhere`.
+// Mutation: count `elsewhere`, or hand the lead for any new box, and this goes
+// red.
+func TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, _, _, meter, m := keepingNode(t, 32<<30)
+		rig.coordinator.node = "node-a"
+		read := frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		read.Session.KeptOn = "node-b"
+		req := continuingBase("t2", read)
+		req.Session = runnerWrote(t, rig, read, nil)
+		req.Session.Unmoved = executorkeep.BoxArchiveSlow
+		var decided []LaunchDecision
+		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		started := rig.runner.Started()
+		if last := started[len(started)-1]; last.Brief != req.Session.Elsewhere {
+			t.Errorf("the run was handed %q, want the lead saying why its box stayed", last.Brief)
+		}
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxArchiveSlow || decided[0].InPlace {
+			t.Errorf("the launch's caller was told %+v, want a new box, its last box not moved in time", decided)
+		}
+		if got := meter.said(); !slices.Equal(got, []string{"fresh/archive_slow"}) {
+			t.Errorf("the next turn's box was counted %v, want fresh/archive_slow", got)
+		}
+	})
+}
+
 // A NEXT TURN LAUNCHED ON ANOTHER NODE THAN ITS BOX is told where its box is: its
 // base's end names the node that kept the box, which is not this one, so the
 // launch starts in a new box, hands the lead saying so and counts `elsewhere`.

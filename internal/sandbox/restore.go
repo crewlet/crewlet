@@ -1327,6 +1327,11 @@ type SessionContinuation struct {
 	// restores where it finds no box of that turn here (boxrestore.go).
 	Sealed *executorkeep.BoxArchiveRow
 
+	// Unmoved is why the box another node keeps was not moved here, where the
+	// caller asked that node to seal it: the launch's reason in its place
+	// ([executorkeep.BoxElsewhere]), handed Elsewhere. "" where none was asked.
+	Unmoved executorkeep.BoxLoss
+
 	// Brief is the run's prompt where the box is the one the session was last
 	// worked in, its working tree as the job before left it.
 	Brief string
@@ -1470,7 +1475,8 @@ type LaunchDecision struct {
 
 	// Moved is why a Base launch's run is in a new box where its brief says so:
 	// [executorkeep.BoxTaken], handed [SessionContinuation.Taken],
-	// [executorkeep.BoxElsewhere], handed [SessionContinuation.Elsewhere],
+	// [executorkeep.BoxElsewhere] or [SessionContinuation.Unmoved]'s reason,
+	// handed [SessionContinuation.Elsewhere],
 	// [executorkeep.BoxGone], handed [SessionContinuation.Gone],
 	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
 	// or [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored];
@@ -2194,6 +2200,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, replace, inPlace, recreated = want.Recreated, true, true, true
 	case req.inKept:
 		brief, replace, inPlace = want.Brief, true, true
+	case req.keptLoss != "" && req.keptLoss == want.Unmoved && want.Elsewhere != "":
+		brief, moved = want.Elsewhere, req.keptLoss
 	case req.keptLoss == executorkeep.BoxTaken && want.Taken != "":
 		brief, moved = want.Taken, executorkeep.BoxTaken
 	case req.keptLoss == executorkeep.BoxElsewhere && want.Elsewhere != "":

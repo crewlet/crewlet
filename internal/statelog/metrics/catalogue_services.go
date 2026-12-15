@@ -412,9 +412,12 @@ func serviceInstruments() []Instrument {
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
-				"another node, and the object store is not s3) or `restore_busy` " +
+				"another node, and the object store is not s3), `restore_busy` " +
 				"(sealed, and the node's restores stayed busy past the launch's " +
-				"wait). Mostly " +
+				"wait), or kept on another node, asked to seal it, and " +
+				"`archive_slow` (no answer within the launch's wait), " +
+				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
+				"`keeper_gone` (no process of that node took the ask). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes` is too small " +
 				"for its conversations.",
 		},
@@ -437,6 +440,19 @@ func serviceInstruments() []Instrument {
 				"live, by `base` (`delta` or `whole`). A box at its bound " +
 				"restores in about 45 s on two cores; much longer is a slow " +
 				"object store or box disk.",
+		},
+		{
+			Name: ExecutorBoxArchiveWait, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Attributes: []string{"answer"},
+			Shows: "How long a conversation's next turn launched on this node " +
+				"waited for the node keeping its last turn's box to seal it to " +
+				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
+				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
+				"`busy`, `refused`, `withdrawn` (the keeper draining or restarting), " +
+				"`none` (no answer within the six minutes a launch waits), " +
+				"`unserved` (no process of that node serves the ask: gone, or an " +
+				"older build) or `unsent`. Near six minutes is a keeper sealing at " +
+				"the bound against an object store slower than 22 MB/s.",
 		},
 		{
 			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,

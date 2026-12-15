@@ -605,6 +605,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		switch on := opened.Base.Session.KeptOn; {
 		case on != "" && on != c.node && c.archiveOff(ctx):
 			return keptTake{reason: executorkeep.BoxArchiveOff}
+		case on != "" && on != c.node && req.Session != nil && req.Session.Unmoved != "":
+			// ASKED OF ITS KEEPER, which did not move it: why, as the ask heard.
+			return keptTake{reason: req.Session.Unmoved}
 		case on != "" && on != c.node:
 			return keptTake{reason: executorkeep.BoxElsewhere}
 		case on == "" && !c.keptOnRead(ctx):
