@@ -363,7 +363,8 @@ const (
 	WebToolsAllowed WebTools = "allowed"
 	// WebToolsDenied runs the harness with web off through the profile's
 	// [WebDenial]; Load refuses it on a profile with none rather than run a
-	// harness that still fetches.
+	// harness that still fetches, unless the harness has no web tool to turn
+	// off ([Profile.NoWebTools]).
 	WebToolsDenied WebTools = "denied"
 	// WebToolsSearch runs the harness with its vendor's web search and no
 	// other tool, through the profile's [WebSearch]: Ask Crewlet's search run,
@@ -1257,6 +1258,11 @@ type Profile struct {
 	// WebDenial is how the harness turns its web tools off, or nil where no
 	// measured way exists ([WebDenial]).
 	WebDenial *WebDenial `yaml:"web_denial,omitempty"`
+	// NoWebTools says the harness's runs have no web tool of their own on any
+	// route, by construction, so there is nothing for a [WebDenial] to turn
+	// off: `web_tools: denied` is the run as it stands, and allowed keeps no
+	// web either. WebToolsNote says how that holds.
+	NoWebTools bool `yaml:"no_web_tools,omitempty"`
 	// WebSearch is this harness's search-only run, or nil where it has no
 	// measured one. See [WebSearch].
 	WebSearch *WebSearch `yaml:"web_search,omitempty"`
@@ -1419,8 +1425,9 @@ func (p *Profile) EffectiveWebTools() WebTools {
 	return p.WebTools
 }
 
-// CanDenyWeb reports whether the profile has a way to turn its web tools off.
-func (p *Profile) CanDenyWeb() bool { return p.WebDenial.changes() }
+// CanDenyWeb reports whether the profile can run with no web tool: it has a
+// way to turn them off, or none to turn off ([Profile.NoWebTools]).
+func (p *Profile) CanDenyWeb() bool { return p.NoWebTools || p.WebDenial.changes() }
 
 // withWebDenied is the profile run with web off: stance set, every field the
 // denial names replaced. The denial is kept (the doctor prints it), so applying
@@ -2007,6 +2014,14 @@ func (p *Profile) validateWebStance(add func(string, ...any)) {
 		add("web_tools is search but the profile has no web_search, so this harness has " +
 			"no measured search-only run")
 	}
+	if p.NoWebTools && p.WebDenial != nil {
+		add("no_web_tools says the harness has no web tool, so web_denial has nothing to " +
+			"turn off: remove one of them")
+	}
+	if p.NoWebTools && p.WebSearch != nil {
+		add("no_web_tools says the harness has no web tool, but web_search runs its web " +
+			"search: remove one of them")
+	}
 	if p.WebDenial != nil && !p.WebDenial.changes() {
 		add("web_denial sets none of complete_args, seed_files, system_prompt and " +
 			"append_system_prompt, so it turns nothing off; say what the harness runs with " +
@@ -2017,7 +2032,7 @@ func (p *Profile) validateWebStance(add func(string, ...any)) {
 		add("web_denial.mcp is set but the profile has no mcp block to replace it in")
 	}
 	switch {
-	case p.EffectiveWebTools() == WebToolsDenied && p.WebDenial == nil:
+	case p.EffectiveWebTools() == WebToolsDenied && p.WebDenial == nil && !p.NoWebTools:
 		// Refused rather than run: a helper runs an entry on exactly this
 		// claim, which the harness would not honour.
 		add("web_tools is denied but the profile has no web_denial, so this harness "+

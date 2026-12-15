@@ -630,17 +630,15 @@ func TestTheDoctorProvesAWebFetchIsRefused(t *testing.T) {
 }
 
 // EVERY PROFILE THAT CAN SERVE THE ASSISTANT TURNS THE WEB OFF. For each
-// built-in with a web_denial, the profile Load returns for an entry setting
-// `web_tools: denied` must offer the model no web tool by any of the
-// spellings this table uses, keep its local tools denied, and differ from the
-// seats' profile, whose web stays on.
+// built-in with a web_denial or no web tool, the profile Load returns for an
+// entry setting `web_tools: denied` must offer the model no web tool by any of
+// the spellings this table uses, keep its local tools denied, and differ from
+// the seats' profile unless it has no web tool to turn off.
 //
-// The set itself is pinned: it is the S2 measurement (Claude Code and Codex
-// measured refused, OpenCode derived from its policy format, pi shipping no
-// web tool), Copilot's (web_fetch measured absent on 1.0.114) and Kimi
-// Code's agent file (measured refused on 2.7.2), and a
-// profile gaining a web_denial is a decision that lands here with its
-// measurement.
+// The set itself is pinned: the S2 measurement (Claude Code and Codex refused,
+// OpenCode derived from its policy format, pi shipping no web tool), Copilot's
+// (web_fetch absent on 1.0.114) and Kimi Code's agent file (refused on 2.7.2);
+// a profile joining it is a decision that lands here with its measurement.
 func TestEveryAssistantProfileTurnsTheWebOff(t *testing.T) {
 	t.Parallel()
 	want := []string{"claude-code", "codex", "copilot", "kimi-code", "opencode", "pi"}
@@ -711,7 +709,7 @@ func TestEveryAssistantProfileTurnsTheWebOff(t *testing.T) {
 			if name == "claude-code" && !allowsAfterFlag(p.CompleteArgs, "--disallowedTools", "WebFetch", "WebSearch") {
 				t.Errorf("claude-code must put both web tools on --disallowedTools: %q", p.CompleteArgs)
 			}
-			if name != "pi" && slices.Equal(p.CompleteArgs, seat.CompleteArgs) &&
+			if !seat.NoWebTools && slices.Equal(p.CompleteArgs, seat.CompleteArgs) &&
 				slices.Equal(p.SeedFiles, seat.SeedFiles) && slices.Equal(channelTemplates(&p), channelTemplates(&seat)) {
 				t.Error("the denied profile runs exactly as the seats' does, so it denies nothing")
 			}

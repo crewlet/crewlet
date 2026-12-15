@@ -4563,7 +4563,7 @@ pi:
   # --no-tools AND NOT an allowlist, which is the opposite of every other
   # profile here, because there is no web tool to keep: Web is the one local
   # tool this backend never denies, and on this harness there is none to deny.
-  complete_args: &pi_args
+  complete_args:
     - "-p"
     - "--no-tools"
     - "--no-context-files"
@@ -4578,9 +4578,10 @@ pi:
     args: [["--no-tools"], ["--no-extensions"]]
     note: "--no-tools sent the request's tool array empty and --no-extensions loads no extension, which could register tools; measured on 1.6.0"
   # WEB OFF CHANGES NOTHING HERE, because there is no web tool to turn off:
-  # `--no-tools` already sends the tool array empty (measured above). The
-  # denial therefore names the same argv, by reference so the two cannot
-  # drift, and an entry may say `web_tools: denied` truthfully.
+  # `--no-tools` already sends the tool array empty (measured above), and the
+  # mcp block's argv names none either, so an entry may say `web_tools:
+  # denied` truthfully.
+  no_web_tools: true
   web_tools_note: "no web tool in this harness's built-in set; --no-tools sends the tool array empty (measured on 1.6.0)"
   model_args: ["--model", "{model}"]
   # `--thinking`, read from 1.6.0 (dist/cli/args.js): an unknown level is
@@ -4706,7 +4707,7 @@ pi:
   # record on stdout, but a failed request there exits 0 with nothing on
   # stderr, where a failure, and a spent plan's words, are read.
   mcp:
-    complete_args: &pi_mcp_args
+    complete_args:
       - "-p"
       - "--no-tools"
       - "--no-context-files"
@@ -4734,13 +4735,6 @@ pi:
     tool_timeout_seconds: 600
     relists: true
     concurrency: at_once
-  web_denial:
-    complete_args: *pi_args
-    # A RUN WITH TOOLS runs the mcp block's own argv, which names no web
-    # tool either: restated by reference, so the denial covers every argv
-    # the harness runs and cannot drift from it.
-    mcp:
-      complete_args: *pi_mcp_args
   # EACH REQUEST, FROM THE SESSION FILE, which the harness appends an entry to as
   # each message completes: an assistant message is a response — its id, its
   # model, its prose and calls as content blocks, why it stopped, and its
